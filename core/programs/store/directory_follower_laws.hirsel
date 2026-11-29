@@ -92,6 +92,8 @@ fn follower_cold_fixture(d: Dir, c: Clock, r: Random, tasks: Tasks, options: Ope
 @test
 fn test_directory_follower_cold_value(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
+    let (follower_time, take hand) = provide.clock(0, 1369353600000)
+    let mut ticks = take hand
     let options = directory_cold_follower_options()?
     let value = l96_blob_value(23, 2000)
     let rows = follower_cold_fixture(d, c, r, tasks, options, value)?
@@ -99,7 +101,7 @@ fn test_directory_follower_cold_value(d: Dir, c: Clock, r: Random, tasks: Tasks)
     let service = follower_law_service(tasks, plan, 1)?
     let mut ids = followers()
     let f = match follower(mut ids, follower_slot(follower_owner(service)?, plan)?, log_authority(
-        d), c, None) {
+        d), follower_time, None) {
         Ok(take opened) => take opened,
         Error(Unsupported(0x0031)) => fail(
             "Directory follower refused the Tiered MANIFEST with Unsupported(0x0031)"),
@@ -108,6 +110,7 @@ fn test_directory_follower_cold_value(d: Dir, c: Clock, r: Random, tasks: Tasks)
     {
         let snap = snapshot_follower(f, follower_main(f))?
         let reading = follower_reader(f, VALUE_LIMIT + 1048576)?
+        clock.advance_to(mut ticks, 300001000000u64)
         let _ = take f
         if get(reading, snap, rows, 7)? != Some(take value) {
             fail("Directory follower lost the writer's Cold bytes")

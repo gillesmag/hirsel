@@ -1684,8 +1684,7 @@ fn disk_cut_with_limit_emitted(mut db: Db, take requested: HolderDelta, write_se
             take cut_plan, mut buffers))?
         let manifest.PackBuffers(out: take out, ..) = take buffers
         let mut page_record = take out
-        let archive_plan = plan_dir_cut_archive(d, db, layout, staged.compaction, seq, prev_first,
-            manifest_bytes)?
+        let archive_plan = plan_dir_cut_archive(d, db, layout, staged.compaction, seq, prev_first)?
         let (take pages, take compaction, take removals) = retire_dir_cut_with_holds(db, delta,
             layout, holders, staged.compaction, archive_plan, prev_first, seq)?
         fill_cut_manifest(mut page_record, db, delta, staged.roots, generation, seq,

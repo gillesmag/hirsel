@@ -46,12 +46,8 @@ fn capture_lease(db: Db, primary: pages.PageTree, bases: pages.TailBases, branch
     }
     let now = host.mono_ns(db.clock)
     let generation = db.accounting.checkpointed
-    let token = arc.new(pages.CaptureLease(generation,
-        deadline: if disk.options.lease_generations == 0 {
-        now
-    } else {
-        clock.deadline_after_ms(now, disk.options.lease_ms)
-    }))
+    let token = arc.new(pages.CaptureLease(generation, deadline: clock.deadline_after_ms(now,
+        disk.options.lease_ms)))
     let held = HeldCapture(token: arc.share(token), checkpoint: object_writer.installed_checkpoint(
         object_state(db)), inventories: take inventories)
     let evicted = cell.with(leases.live, (take held, now, disk.options.lease_generations),
@@ -82,7 +78,7 @@ fn register_capture(mut active: List[HeldCapture], take input: (HeldCapture, u64
     Arc[pages.LeaseFloor]] {
     let (take capture, now, limit) = take input
     prune_captures(mut active, now)
-    if limit == 0 || capture.token.deadline <= now {
+    if capture.token.deadline <= now {
         return None
     }
     let mut generations = 1u64

@@ -4,7 +4,6 @@ pub opaque type ObjectWriterState {
     health: Latest[status.Health],
     reclaims: Latest[ReclaimFailures],
     archive_observed: Latest[ArchiveObservedState],
-    archive_timer: Option[Task[()]],
     unhealthy: Option[Receiver[()]],
     export_lifetime: Option[Sender[()]],
     watch: Option[Task[()]],
@@ -153,14 +152,14 @@ pub fn start_slot_relay(mut worker: ObjectWorkerOpen, tasks: Tasks, take answers
     Ok(())
 }
 
-pub fn activate_worker(take opening: ObjectWorkerOpen, take requests: std.object.Requests,
+pub fn stage_worker(take opening: ObjectWorkerOpen, take requests: std.object.Requests,
     take workers: Option[std.object.Workers], take src_bucket: std.object.Bucket,
     take register: history.HistoryRegister, take metadata: Bytes,
     take workspace: history.HistoryBuffers, op_ms: u64, sweep: manifest.SweepCursor,
     generation: u64, uncovered: u64, next_pack: u64, take names_in_order: List[String],
     take locator: history.HistoryLocator, cache: Option[pager.ObjectsCache], take link: Option[
-    host_stream.SlotLink]) -> Result[(ObjectWriterState, bool), (std.object.Requests, Option[
-    std.object.Workers])] waits {
+    host_stream.SlotLink]) -> (ObjectWriterState, bool, Sender[ObjectJournalStart],
+    ObjectJournalStart) {
     let ObjectWorkerOpen(start: take start, frames: take frames,
         journal_received: take journal_received, written_send: take written_send,
         written_receive: take written_receive, synced_receive: take synced_receive,
@@ -204,15 +203,11 @@ pub fn activate_worker(take opening: ObjectWorkerOpen, take requests: std.object
         authority: take metadata, buffers: take workspace, op_ms, failed_polls: 0, sweep,
         issued_generation: generation, next_pack, export_lease: None, reclaim: None,
         weak: take publisher, stream: take link, archive_reclaim: None)
-    if let Error(Closed(take unsent)) = channel.send(start, take startup) {
-        let ObjectJournalStart(requests: take returned, ..) = take unsent
-        return Error((take returned, take workers))
-    }
     let object = ObjectWriterState(workers: take workers, source_bucket: take src_bucket,
         health: take health_state, reclaims: take reclaims_state,
-        archive_observed: take archive_observed_state, archive_timer: None, unhealthy: Some(
-        take health_rx), export_lifetime: None, watch: None, terminal: take health_tx,
-        locator: take locator, levels: take names_in_order, weak: take waiters, pair: head.pair,
+        archive_observed: take archive_observed_state, unhealthy: Some(take health_rx),
+        export_lifetime: None, watch: None, terminal: take health_tx, locator: take locator,
+        levels: take names_in_order, weak: take waiters, pair: head.pair,
         authority_kind: head.authority_kind, origin: head.origin, recovered: head.checkpoint,
         installed_checkpoint: head.checkpoint, entries: head.entry.seq - head.checkpoint.seq,
         failed: None, stream: attached_sid, attached, has_sealed, drop_attach_on_cut: false, cache,
@@ -220,7 +215,13 @@ pub fn activate_worker(take opening: ObjectWorkerOpen, take requests: std.object
         acks: take journal_received, accounting: journal.queue_accounting(uncovered),
         written: take written_receive, written_send: take written_send, synced: Some(
         take synced_receive), writer: take work, timer: take timer)
-    Ok((take object, force_open_cut))
+    (take object, force_open_cut, take start, take startup)
+}
+
+pub fn refused_open_client(mut writer: ObjectWriterState, take initial: ObjectJournalStart) ->
+    std.object.Client {
+    let ObjectJournalStart(requests: take requests, ..) = take initial
+    std.object.attach(take requests, replace(mut writer.workers, None))
 }
 
 pub fn return_object_journal(take lane: ObjectJournalSession, resume: Sender[ObjectJournalStart]) ->
@@ -330,30 +331,6 @@ pub fn archive_observed(writer: ObjectWriterState) -> ArchiveObservedState {
         known: current.known)
 }
 
-pub fn start_archive_tick(mut writer: ObjectWriterState, tasks: Tasks, c: Clock, archive_ms: u64) ->
-    Result[Option[Task[()]], types.Failure] {
-    let old = replace(mut writer.archive_timer, None)
-    if !writer.attached || archive_ms == 0 {
-        return Ok(take old)
-    }
-    let input = ArchiveTickTimer(clock: c, journal: channel.sender(writer.journal),
-        interval_ns: int.saturating_mul(archive_ms, 1000000))
-    match task.try_spawn(tasks, bytes OBJECT_TIMER_GRANT, take input, archive_tick_timer) {
-        Ok(take running) => {
-            writer.archive_timer = Some(take running)
-            Ok(take old)
-        },
-        Error((problem, _)) => {
-            writer.archive_timer = take old
-            Error(Full(Allocation(problem)))
-        },
-    }
-}
-
-pub fn take_archive_tick(mut writer: ObjectWriterState) -> Option[Task[()]] {
-    replace(mut writer.archive_timer, None)
-}
-
 pub fn send_archive_reclaim(writer: ObjectWriterState, take cfg: Option[
     ObjectArchiveReclaimConfig]) waits {
     let _ = channel.send(writer.journal, SetArchiveReclaim(take cfg))
@@ -460,17 +437,11 @@ pub fn close_worker(take state: ObjectWriterState, take prior: Option[types.Fail
     let mut failure = take prior
     let ObjectWriterState(workers: take workers, health: take live_health,
         reclaims: take live_reclaims, archive_observed: take live_archive_obs,
-        archive_timer: take archive_timer, unhealthy: take unhealthy,
-        export_lifetime: take export_lifetime, locator: take locator, levels: take level_names,
-        weak: take waiters, failed: take failed_state, terminal: take terminal, watch: take watch,
-        journal: take frames, acks: take acknowledgements, writer: take writer, timer: take timer,
-        written: take notices, written_send: take notice_to, accounting: take accounting, ..) =
-        take state
-    if let Some(take running) = take archive_timer {
-        let mut at = take running
-        task.cancel(mut at)
-        let _ = task.join(take at)
-    }
+        unhealthy: take unhealthy, export_lifetime: take export_lifetime, locator: take locator,
+        levels: take level_names, weak: take waiters, failed: take failed_state,
+        terminal: take terminal, watch: take watch, journal: take frames,
+        acks: take acknowledgements, writer: take writer, timer: take timer, written: take notices,
+        written_send: take notice_to, accounting: take accounting, ..) = take state
     if let Some(take running) = take timer {
         let mut t = take running
         task.cancel(mut t)

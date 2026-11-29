@@ -46,7 +46,7 @@ def store_reference():
     constants = dict(re.findall(r"^const (\w+): \w+ = (\d+)$", source, re.M))
     sections = []
 
-    def fields(record_name, prefix):
+    def fields(record_name, prefix, boundary="at open", required=False):
         record = source.split(f"pub type {record_name}: cross {{", 1)[1].split("}", 1)[0]
         description = []
         for line in record.splitlines():
@@ -54,7 +54,8 @@ def store_reference():
             if line.startswith("/// "):
                 description.append(line[4:])
             elif line:
-                field = re.fullmatch(r"(\w+): Option\[(\w+)\],", line)
+                pattern = r"(\w+): (\w+)," if required else r"(\w+): Option\[(\w+)\],"
+                field = re.fullmatch(pattern, line)
                 if not field:
                     raise ValueError(f"invalid Store setting declaration at {line}")
                 name, value_type = field.groups()
@@ -69,10 +70,12 @@ def store_reference():
                 anchor = key.replace("_", "-").replace(".", "-")
                 sections.append(f'\n<a id="{anchor}"></a>\n\n'
                                 f'## `{key}`\n\nStore binds this `{value_type}` '
-                                f'at open. {prose}\n')
+                                f'{boundary}. {prose}\n')
                 description.clear()
 
     fields("Settings", "store")
+    fields("PreviewSettings", "preview", "at admission or extension", required=True)
+    fields("ArchiveExpirySettings", "archive", "when planning expiry", required=True)
     return "".join(sections).encode()
 
 

@@ -18,8 +18,6 @@ pub const ARCHIVE_SOURCE_LOG: u8 = 0
 
 pub const ARCHIVE_SOURCE_OBJECTS: u8 = 1
 
-pub const ARCHIVE_DEFAULT_TICK_MS: u64 = 1000
-
 pub const ARCHIVE_HEAD_INTERVAL_MAX: u64 = 16
 
 pub fn archive_kind_limit(kind: u16) -> Option[u64] {
@@ -782,4 +780,16 @@ pub fn decode_archive_index(key: String, expected_store: types.StoreKey,
     }
     Ok(ArchiveIndexSegmentRep(ordinal, prev, bases: take bases,
         spilled_intervals: take spilled_intervals))
+}
+
+// None is a union longer than any representable hold budget.
+pub fn archive_sum(total: Option[u64], n: u64) -> Option[u64] {
+    int.checked_add(total?, n)
+}
+
+pub fn archive_fits(total: Option[u64], budget: u64) -> bool {
+    match total {
+        Some(n) => n <= budget,
+        None => false,
+    }
 }

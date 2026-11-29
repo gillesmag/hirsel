@@ -117,9 +117,9 @@ fn archive_secure_direct(source: ArchivePackSource, mut sink: std.object.Client,
 // overwritten later in the interval, and count shared names only once.
 pub fn retained_entry_names(mut client: std.object.Client, id: types.StoreKey,
     newest: pages.HistoryRef, mark: pages.HistoryRef, live: Map[String, ()], mut seen: Map[String,
-    ()], deadline: u64) -> Result[u64, types.Failure] waits {
+    ()], deadline: u64) -> Result[Option[u64], types.Failure] waits {
     let mut entry = newest
-    let mut added = 0u64
+    let mut added = Some(0u64)
     while entry.seq > mark.seq {
         let key = history_read_key("e-", entry)?
         let raw = history_read_object(mut client, key, entry, deadline)?
@@ -140,7 +140,7 @@ pub fn retained_entry_names(mut client: std.object.Client, id: types.StoreKey,
                     if !map.contains(live, name) && !map.contains(seen, name) {
                         types.capacity(map.try_reserve(mut seen, 1))?
                         map.insert(mut seen, take name, ())
-                        added = int.saturating_add(added, place.pack_len)
+                        added = format.archive_sum(added, place.pack_len)
                     }
                 }
             }
@@ -149,7 +149,7 @@ pub fn retained_entry_names(mut client: std.object.Client, id: types.StoreKey,
         if !map.contains(live, key) && !map.contains(seen, key) {
             types.capacity(map.try_reserve(mut seen, 1))?
             map.insert(mut seen, take key, ())
-            added = int.saturating_add(added, entry.len)
+            added = format.archive_sum(added, entry.len)
         }
         entry = history_length(pred, entry.seq - 1)
     }

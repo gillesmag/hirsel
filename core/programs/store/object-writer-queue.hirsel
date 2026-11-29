@@ -24,21 +24,6 @@ fn journal_idle_timer(take timer: JournalIdleTimer) waits {
     }
 }
 
-type ArchiveTickTimer: send {
-    clock: Clock,
-    journal: Sender[JournalMsg],
-    interval_ns: u64
-}
-
-fn archive_tick_timer(take timer: ArchiveTickTimer) waits {
-    loop {
-        std.clock.sleep_ns(timer.clock, timer.interval_ns)
-        if let Error(_) = channel.send(timer.journal, ArchiveSettleTick) {
-            return
-        }
-    }
-}
-
 type JournalChannels {
     frames: Sender[JournalMsg],
     queued: Receiver[JournalMsg],

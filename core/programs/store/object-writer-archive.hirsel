@@ -3,7 +3,6 @@
 pub type ObjectArchiveReclaimConfig: send {
     binding_id: u64,
     hold_bytes: u64,
-    hold_bytes_explicit: bool,
     sink_control: Sender[history.ArchiveLaneMsg],
     clock: Clock,
     op_ms: u64
@@ -45,7 +44,7 @@ pub fn archive_observed_now(lane: ObjectJournalSession, c: Option[Clock]) -> Arc
 // hold checkpoint `cp_ref` and its dependency closure (`e-`, `m-`, `l-`, `p-`).
 fn checkpoint_additional_closure(mut client: std.object.Client, head: history.HistoryHead,
     cp_ref: pages.HistoryRef, live_keys: Map[String, ()], mut seen_keys: Map[String, ()],
-    deadline: u64) -> Result[(u64, List[String]), types.Failure] waits {
+    deadline: u64) -> Result[Option[u64], types.Failure] waits {
     let e_key = history.history_read_key("e-", cp_ref)?
     let e_raw = history.history_read_object(mut client, e_key, cp_ref, deadline)?
     let mark = manifest.disk_allocation(scoped fn() -> Result[history.HistoryMark, types.Failure] {
@@ -54,44 +53,35 @@ fn checkpoint_additional_closure(mut client: std.object.Client, head: history.Hi
     let mut at = head
     at.checkpoint = cp_ref
     let located = history.history_locator(mut client, at, mark, e_raw, deadline)?
-    let mut keys: List[String] = list.new()
-    let mut added = 0u64
+    let mut added = Some(0u64)
     let m_key = history.history_read_key("m-", mark.manifest)?
     if !map.contains(live_keys, m_key) && !map.contains(seen_keys, m_key) {
         types.capacity(map.try_reserve(mut seen_keys, 1))?
         map.insert(mut seen_keys, string.from(m_key), ())
-        added = int.saturating_add(added, mark.manifest.len)
+        added = format.archive_sum(added, mark.manifest.len)
     }
-    types.capacity(list.try_reserve(mut keys, 1))?
-    list.push(mut keys, take m_key)
     for item in history.locator_chunks(located) {
         let l_key = history.history_read_key("l-", item)?
         if !map.contains(live_keys, l_key) && !map.contains(seen_keys, l_key) {
             types.capacity(map.try_reserve(mut seen_keys, 1))?
             map.insert(mut seen_keys, string.from(l_key), ())
-            added = int.saturating_add(added, item.len)
+            added = format.archive_sum(added, item.len)
         }
-        types.capacity(list.try_reserve(mut keys, 1))?
-        list.push(mut keys, take l_key)
     }
     for (_, item) in history.locator_rows(located) {
         let p_key = history.history_read_key("p-", item)?
         if !map.contains(live_keys, p_key) && !map.contains(seen_keys, p_key) {
             types.capacity(map.try_reserve(mut seen_keys, 1))?
             map.insert(mut seen_keys, string.from(p_key), ())
-            added = int.saturating_add(added, item.len)
+            added = format.archive_sum(added, item.len)
         }
-        types.capacity(list.try_reserve(mut keys, 1))?
-        list.push(mut keys, take p_key)
     }
     if !map.contains(live_keys, e_key) && !map.contains(seen_keys, e_key) {
         types.capacity(map.try_reserve(mut seen_keys, 1))?
         map.insert(mut seen_keys, string.from(e_key), ())
-        added = int.saturating_add(added, cp_ref.len)
+        added = format.archive_sum(added, cp_ref.len)
     }
-    types.capacity(list.try_reserve(mut keys, 1))?
-    list.push(mut keys, take e_key)
-    Ok((added, take keys))
+    Ok(added)
 }
 
 // Bound `objects@1` cut retention within `hold_bytes` (A3: zero foreground
@@ -100,9 +90,8 @@ fn checkpoint_additional_closure(mut client: std.object.Client, head: history.Hi
 // plus unarchived earlier checkpoints that fit inside `hold_bytes` (up to 254).
 pub fn archive_retain_for_cut_with_live(mut lane: ObjectJournalSession,
     previous: history.HistoryMark, prior: pages.HistoryRef, current_seq: u64, retain: u8,
-    binding_id: u64, hold_bytes: u64, hold_bytes_explicit: bool, witnessed_through: u64,
-    ordinary_keys: Map[String, ()], deadline: u64) -> Result[history.HistoryRetention,
-    types.Failure] waits {
+    binding_id: u64, hold_bytes: u64, witnessed_through: u64, ordinary_keys: Map[String, ()],
+    deadline: u64) -> Result[history.HistoryRetention, types.Failure] waits {
     let ordinary = history_retain(previous, prior, current_seq, retain)?
     if binding_id == 0 {
         return Ok(take ordinary)
@@ -120,12 +109,7 @@ pub fn archive_retain_for_cut_with_live(mut lane: ObjectJournalSession,
     if total <= ordinary_count {
         return Ok(take ordinary)
     }
-    let budget = if hold_bytes_explicit {
-        hold_bytes
-    } else {
-        // Default budget when unspecified: generous 64 MiB for Bucket cuts.
-        67108864u64
-    }
+    let budget = hold_bytes
     // Build the ordinary live key set (from `prior` and any other ordinary retained).
     let mut live_keys: Map[String, ()] = clone(ordinary_keys)
     for i in total - ordinary_count .. total {
@@ -160,17 +144,17 @@ pub fn archive_retain_for_cut_with_live(mut lane: ObjectJournalSession,
             break
         }
         let mut trial_seen: Map[String, ()] = clone(seen_extra)
-        let added = match checkpoint_additional_closure(mut lane.client, head, cp, live_keys,
-            mut trial_seen, deadline) {
-            Ok((bytes_add, _)) => bytes_add,
-            Error(_) => break,
+        let Some(added) = checkpoint_additional_closure(mut lane.client, head, cp, live_keys,
+            mut trial_seen, deadline)? else {
+            break
         }
-        let group_bytes = history.retained_entry_names(mut lane.client, head.store, newest, cp,
-            live_keys, mut trial_seen, deadline)?
-        let candidate_total = int.saturating_add(used_bytes, int.saturating_add(added, group_bytes))
-        if candidate_total <= budget {
+        let Some(group_bytes) = history.retained_entry_names(mut lane.client, head.store, newest,
+            cp, live_keys, mut trial_seen, deadline)? else {
+            break
+        }
+        if added <= budget - used_bytes && group_bytes <= budget - used_bytes - added {
             newest = cp
-            used_bytes = candidate_total
+            used_bytes += added + group_bytes
             seen_extra = take trial_seen
             types.capacity(list.try_reserve(mut extra_rev, 1))?
             list.push(mut extra_rev, cp)
@@ -221,11 +205,7 @@ pub fn archive_reclaim_protect(mut lane: ObjectJournalSession, mut pass: Reclaim
     // is already protected by `reclaim_capture` / `history_dead_key`. Add any
     // unarchived `e-` in `pass.chain` (seq > acked_through) to `pass.leased` so
     // even if a caller adjusts `pass.floor`, unarchived units stay protected within budget.
-    let budget = if cfg.hold_bytes_explicit {
-        cfg.hold_bytes
-    } else {
-        67108864u64
-    }
+    let budget = cfg.hold_bytes
     let mut held_bytes = 0u64
     let chain_len = list.len(pass.chain)
     let mut idx = chain_len
@@ -240,10 +220,10 @@ pub fn archive_reclaim_protect(mut lane: ObjectJournalSession, mut pass: Reclaim
         let key = history.history_read_key("e-", item)?
         if !map.contains(pass.leased, key) {
             if seq < pass.floor {
-                if int.saturating_add(held_bytes, item.len) > budget {
+                if item.len > budget - held_bytes {
                     break
                 }
-                held_bytes = int.saturating_add(held_bytes, item.len)
+                held_bytes += item.len
             }
             types.capacity(map.try_reserve(mut pass.leased, 1))?
             map.insert(mut pass.leased, take key, ())

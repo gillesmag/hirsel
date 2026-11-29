@@ -649,7 +649,7 @@ fn stream_claim_live_attempt[T](take input: history.ObjectPackRead,
             take problem))),
     }
     let history.ObjectPackRead(following, last_domain, replay_domain, observed: take observed,
-        direct_floor, writer_claim, preview: take preview, archiving, authority_kind,
+        direct_floor, writer_claim, preview: take preview, archive_binding, authority_kind,
         client: take transport, locator: take locator, deadline, admitted_base: take base,
         stream_root: take stream_root, cache) = take input
     let (take client, take reused, take step) = host_stream.stream_claim_live(take transport,
@@ -698,7 +698,7 @@ fn stream_claim_live_attempt[T](take input: history.ObjectPackRead,
         ClaimConflict => stream_claim_conflict(client, head, work.witness),
     }
     let restored = history.ObjectPackRead(following, last_domain, replay_domain,
-        observed: take observed, direct_floor, writer_claim, preview: take preview, archiving,
+        observed: take observed, direct_floor, writer_claim, preview: take preview, archive_binding,
         authority_kind, client: take client, locator: take locator, deadline,
         admitted_base: take base, stream_root: take stream_root, cache)
     (take restored, take reused, take outcome)

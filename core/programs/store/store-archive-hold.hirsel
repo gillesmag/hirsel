@@ -41,8 +41,8 @@ fn combine_segment_lease(export_span: Option[(u64, u64)], archive_seg_first: Opt
 }
 
 fn plan_dir_cut_archive(d: Dir, db: Db, layout: manifest.PagedCutLayout,
-    compaction: pager.TieredCompaction, seq: u64, ordinary_prev_first: u64,
-    manifest_estimate: u64) -> Result[manifest.DirArchiveCutPlan, Error] waits {
+    compaction: pager.TieredCompaction, seq: u64, ordinary_prev_first: u64) -> Result[
+    manifest.DirArchiveCutPlan, Error] waits {
     let state = disk_state(db)
     let old_packs = disk_live_pack_seqs(state.packs)?
     let mut next_packs = layout_live_packs(layout)?
@@ -75,8 +75,7 @@ fn plan_dir_cut_archive(d: Dir, db: Db, layout: manifest.PagedCutLayout,
     }
     failure_result_from_rep(manifest.plan_directory_archive_cut(d, store_key_to_rep(db.store),
         state.archive_hold, state.pending_binding, db.accounting.checkpointed, journal.first_live(
-        state.retention), seq, ordinary_prev_first, export_first, old_packs, next_packs,
-        manifest_estimate))
+        state.retention), seq, ordinary_prev_first, export_first, old_packs, next_packs))
 }
 
 fn retire_dir_cut_with_holds(db: Db, delta: HolderDelta, layout: manifest.PagedCutLayout,
@@ -100,12 +99,11 @@ fn retire_dir_cut_with_holds(db: Db, delta: HolderDelta, layout: manifest.PagedC
 fn install_dir_archive_plan(mut state: DiskState, take plan: manifest.DirArchiveCutPlan) -> List[
     u64] {
     let manifest.DirArchiveCutPlan(new_binding, new_prev_first, kept_receipts: take kept_receipts,
-        unlink_after_sync: take unlink_after, released_unarchived, effective_hold_bytes,
-        hold_bytes_explicit, ..) = take plan
+        unlink_after_sync: take unlink_after, released_unarchived, effective_hold_bytes, ..) =
+        take plan
     state.pending_binding = None
     state.archive_hold.binding_id = new_binding
     state.archive_hold.hold_bytes = effective_hold_bytes
-    state.archive_hold.hold_bytes_explicit = hold_bytes_explicit
     state.archive_hold.receipts = take kept_receipts
     state.archive_hold.prev_first = new_prev_first
     if new_binding == 0 {
@@ -298,6 +296,11 @@ fn open_directory_settings(tasks: Tasks, d: Dir, c: Clock, r: Random, input: Ope
         return Error(Unsupported(1))
     }
     let supplied = view input.settings
+    if let Some(_) = supplied.archive {
+        if let ServingBound(_, _) = mode {} else {
+            return Error(Missing("store.archive.binding"))
+        }
+    }
     let expected = input.expect
     if let Some(key) = invalid_store_setting(Directory, supplied) {
         return Error(Missing(take key))
@@ -355,10 +358,7 @@ fn open_archive_session(tasks: Tasks, d: Dir, c: Clock, r: Random, options: Open
     let mut db = open_started(tasks, d, c, r, options, cadence_spec, take session, take preview)?
     if let ServingBound(_, hold_bytes) = mode {
         edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
-            if let Some(limit) = hold_bytes {
-                state.archive_hold.hold_bytes = limit
-                state.archive_hold.hold_bytes_explicit = true
-            }
+            state.archive_hold.hold_bytes = history.size_or(hold_bytes, 0)
         })
     }
     Ok(take db)
@@ -408,16 +408,6 @@ fn detach_directory_archive_funded(tasks: Tasks, d: Dir, c: Clock, r: Random, op
     Ok(take db)
 }
 
-/// Opens a Directory store configured for an archive binding (used when sink is
-/// configured, including while unreachable within `hold_bytes`, §15.7).
-pub fn open_directory_bound(tasks: Tasks, d: Dir, c: Clock, r: Random, input: Opening,
-    binding_id: u64, hold_bytes: Option[u64]) -> Result[Db, Error] waits {
-    if binding_id == 0 {
-        return Error(Missing("binding_id"))
-    }
-    open_directory_settings(tasks, d, c, r, input, ServingBound(binding_id, hold_bytes))
-}
-
 fn open_directory_bound_funded(tasks: Tasks, d: Dir, c: Clock, r: Random, options: OpenPlan,
     binding_id: u64, hold_bytes: Option[u64]) -> Result[Db, Error] waits {
     if binding_id == 0 {
@@ -436,7 +426,7 @@ pub fn archive_binding_id(db: Db) -> u64 {
 }
 
 /// Installs a nonzero `binding_id` and optional `hold_bytes` via an explicit cut.
-pub fn bind_archive_hold(mut db: Db, binding_id: u64, hold_bytes: Option[u64]) -> Result[Ticket,
+fn bind_archive_hold(mut db: Db, binding_id: u64, hold_bytes: Option[u64]) -> Result[Ticket,
     Error] waits {
     healthy(db)?
     if !is_disk(db) {
@@ -447,17 +437,16 @@ pub fn bind_archive_hold(mut db: Db, binding_id: u64, hold_bytes: Option[u64]) -
     }
     failure_result_from_rep(manifest.independent_source(manifest.pack_restore_origin(disk_state(
         db).packs)))?
+    let previous_limit = disk_state(db).archive_hold.hold_bytes
     edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
         state.pending_binding = Some(binding_id)
-        if let Some(limit) = hold_bytes {
-            state.archive_hold.hold_bytes = limit
-            state.archive_hold.hold_bytes_explicit = true
-        }
+        state.archive_hold.hold_bytes = history.size_or(hold_bytes, 0)
     })
     let result = cut_install(mut db, NoHolderChange)
     if let Error(_) = result {
         edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
             state.pending_binding = None
+            state.archive_hold.hold_bytes = previous_limit
         })
     }
     take result

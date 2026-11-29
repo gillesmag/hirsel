@@ -232,15 +232,13 @@ fn soak_archive(n: Net, d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, r
         "us-east-1"), bucket: string.from("drill"), prefix: string.from("soak/"), style: Path)
     let creds = std.cred.from_secret(string.from("writer"), secret.share(root), string.new())
     let lanes = std.object.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
-    let mut cfg_archive = archive_options(1, 12000)
-    cfg_archive.archive_ms = 1000
     let deadline = std.clock.deadline_after_ms(host.mono_ns(c), 12000)
     let sink = match std.object.start(n, tasks, take cfg, take creds, None, System, c, r, lanes,
         deadline) {
         Ok(take client) => take client,
         Error(_) => fail("could not start the soak archive client"),
     }
-    archived(log_authority(d), take sink, cfg_archive)
+    archived(log_authority(d), take sink, 1)
 }
 
 fn soak_read_u64(input: Stdin, mut buf: Bytes) -> u64 waits {
@@ -352,6 +350,8 @@ pub fn soak_place(d: Dir, n: Net, c: Clock, r: Random, tasks: Tasks, argv: Args,
     let mut options = writer_opening(Directory, 805306368, default_settings())
     options.settings.create = Some(create)
     let authority = if ship {
+        options.settings.archive = Some(ArchiveSettings(binding: Some(1u64), op_ms: Some(12000u64),
+            tick_ms: None, hold_bytes: None, task_bytes: None))
         result.unwrap(soak_archive(n, d, c, r, tasks, argv, archive))
     } else {
         log_authority(d)

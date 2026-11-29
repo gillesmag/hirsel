@@ -212,8 +212,8 @@ fn direct_directory_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: BucketSi
         fail("expiry forgot an overwritten journal-only reference")
     }
     std.object.erase(mut sink, dst, due) ?=> Remote
-    if let Ok(_) = archive_expire(mut sink, id, KeepFromBase(m.generation), None, None, scratch,
-        DF_OP_MS) {
+    if let Ok(_) = archive_expire(mut sink, id, ArchiveExpirySettings(keep_from: KeepFromBase(
+        m.generation)), None, None, scratch, DF_OP_MS) {
         fail("expiry accepted damage to a promised pack")
     }
     let next_path = failure_result_from_rep(manifest.journal_path(seq + 1, ""))?
@@ -226,8 +226,7 @@ fn direct_directory_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: BucketSi
     for slack in[0u64, 1u64] {
         let hold = manifest.recovered_archive_hold(42, Some(budget - slack), seq, list.new())
         let cut_plan = failure_result_from_rep(manifest.plan_directory_archive_cut(src, owner, hold,
-            None, m.generation, seq, seq + 1, seq + 1, None, list.new(), map.new(), list.len(
-            current)))?
+            None, m.generation, seq, seq + 1, seq + 1, None, list.new(), map.new()))?
         if map.contains(cut_plan.protected_packs, place.pack) != (slack == 0) ||
             cut_plan.released_unarchived != (slack != 0) {
             fail("wrong direct pack receipt budget")
@@ -448,12 +447,12 @@ fn direct_bucket_archive_law(d: Dir, sim: BucketSim, r: Random, tasks: Tasks,
     let mut seen: Map[String, ()] = map.new()
     let held = failure_result_from_rep(history.retained_entry_names(mut writer.source.client,
         start.store, newest, start.entry, map.new(), mut seen, due))?
-    if held != newest.len + place.pack_len || !map.contains(seen, name) {
+    if held != Some(newest.len + place.pack_len) || !map.contains(seen, name) {
         fail("GROUP receipt missed its overwritten pack")
     }
     let shared = failure_result_from_rep(history.retained_entry_names(mut writer.source.client,
         start.store, newest, start.entry, map.new(), mut seen, due))?
-    if shared != 0 {
+    if shared != Some(0u64) {
         fail("GROUP receipt double-charged a shared key")
     }
     let _ = failure_result_from_rep(history.archive_step_objects(r, channel.sender(source),

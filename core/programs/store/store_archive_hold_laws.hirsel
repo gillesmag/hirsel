@@ -1,3 +1,9 @@
+fn archive_law_plan(plan: OpenPlan, settings: ArchiveSettings) -> OpenPlan {
+    let mut configured: OpenPlan = clone(plan)
+    configured.archive = Some(settings)
+    take configured
+}
+
 // Phase 3 laws L-A2 (byte-bounded durable holds, unified cleanup, shared pack
 // deduplication, unconfigured/tool reopen) and L-A10 (all 13 Directory handoff
 // cut crash interleavings). STORE-SPEC §15.7–§15.8.
@@ -13,6 +19,17 @@ fn archive_hold_settings(create: bool) -> Settings {
 
 fn archive_hold_options(create: bool) -> OpenPlan {
     result.unwrap(bind_settings(Directory, 67108864u64, archive_hold_settings(create)))
+}
+
+fn archive_budget_writer(tasks: Tasks, directory: Dir, c: Clock, r: Random, sim: BucketSim,
+    limit: u64, seed: u64) -> Result[Db, Error] waits {
+    let sink = arch_law_sink_client(sim, tasks, seed, "la2-budget/")?
+    let mut settings = archive_hold_settings(false)
+    settings.archive = Some(ArchiveSettings(binding: Some(42u64), op_ms: Some(DF_OP_MS),
+        tick_ms: Some(60000u64), hold_bytes: Some(limit), task_bytes: None))
+    let request = writer_opening(Directory, directory_writer_need(settings), settings)
+    Ok(open_authority(tasks, archived(log_authority(directory), take sink, 42)?, c, r,
+        request) ?=> |refusal| clone(refusal.error))
 }
 
 fn archive_hold_table(mut db: Db) -> Result[Table[u64, Bytes], Error] waits {
@@ -276,9 +293,10 @@ fn test_la2_directory_durable_hold_and_budget(d: Dir, c: Clock, r: Random, tasks
     // Let the background worker archive this cut before a foreground step polls it.
     let sim = df_complete_expired_sim(tasks, c, 3740)
     let sink = arch_law_sink_client(sim, tasks, 1, string.from("la2-reclaim/"))?
-    let mut config = archive_options(42, DF_OP_MS)
-    config.archive_ms = 60000
-    start_archive_lane(mut probe_db, take sink, config, false)?
+    let config = ArchiveSettings(binding: Some(42u64), op_ms: Some(DF_OP_MS), tick_ms: Some(
+        60000u64), hold_bytes: Some(need_both), task_bytes: None)
+    let (policy, take grant) = prepare_granted_archive(tasks, Some(config), 42)?
+    start_archive_lane(mut probe_db, take sink, policy, take grant, false)
     let control = archive_control_sender(probe_db)?
     // The first tick publishes the base and the second ships its journal header.
     for _ in 0u64 .. 2 {
@@ -302,10 +320,8 @@ fn test_la2_directory_durable_hold_and_budget(d: Dir, c: Clock, r: Random, tasks
         fail("L-A2: probe cut did not retire a receipt pack")
     }
     close(take probe_db)?
-    let _ = bucket_law_report(take sim)
     // At exact equality (`hold_bytes == need_both`): BOTH receipts MUST survive!
-    let mut eq_db = open_directory_bound_funded(tasks, copy_eq, c, r, archive_hold_options(false),
-        42u64, Some(need_both))?
+    let mut eq_db = archive_budget_writer(tasks, copy_eq, c, r, sim, need_both, 2)?
     let eqt = table(mut eq_db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let _ = archive_hold_put(mut eq_db, eqt, 3u64, 0x44u8, 256)?
     let _ = checkpoint(mut eq_db)?
@@ -316,8 +332,7 @@ fn test_la2_directory_durable_hold_and_budget(d: Dir, c: Clock, r: Random, tasks
     close(take eq_db)?
     // At 1 byte over (`hold_bytes == need_both - 1`): oldest receipt `m-<gen_bound>` MUST be released,
     // newer receipt `m-<gen_after>` retained, and primary writes + backup MUST continue!
-    let mut over_db = open_directory_bound_funded(tasks, copy_over, c, r, archive_hold_options(
-        false), 42u64, Some(need_both - 1))?
+    let mut over_db = archive_budget_writer(tasks, copy_over, c, r, sim, need_both - 1, 3)?
     let overt = table(mut over_db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let _ = archive_hold_put(mut over_db, overt, 3u64, 0x44u8, 256)?
     let _ = checkpoint(mut over_db)?
@@ -343,6 +358,7 @@ fn test_la2_directory_durable_hold_and_budget(d: Dir, c: Clock, r: Random, tasks
     }
     release_export(mut over_db, kept_att)
     close(take over_db)?
+    let _ = bucket_law_report(take sim)
     let _ = archive_hold_check_all_present(copy_over, id)?
     let _ = (m_rec, exact_extra)
     Ok(())
@@ -756,17 +772,17 @@ fn ap21_historical_pack_budget(d: Dir, c: Clock) -> Result[(), Error] waits {
         let hold = manifest.recovered_archive_hold(42, Some(budget), 1, list.new())
         // An active catch-up lease independently owns the same segment and pack.
         let leased = failure_result_from_rep(manifest.plan_directory_archive_cut(dir, id, hold,
-            None, 1, 1, 2, 1, Some(1), list.new(), map.new(), 4096))?
+            None, 1, 1, 2, 1, Some(1), list.new(), map.new()))?
         if !map.contains(leased.protected_packs, 7u64) || list.len(leased.kept_receipts) != 1 {
             return Error(Missing("charged an export dependency twice"))
         }
         let detached = failure_result_from_rep(manifest.plan_directory_archive_cut(dir, id, hold,
-            Some(0), 1, 1, 2, 1, Some(1), list.new(), map.new(), 4096))?
+            Some(0), 1, 1, 2, 1, Some(1), list.new(), map.new()))?
         if !map.contains(detached.protected_packs, 7u64) {
             return Error(Missing("detach released an export dependency"))
         }
         let plan = failure_result_from_rep(manifest.plan_directory_archive_cut(dir, id, hold, None,
-            1, 1, 2, 1, None, list.new(), map.new(), 4096))?
+            1, 1, 2, 1, None, list.new(), map.new()))?
         if map.contains(plan.protected_packs, 7u64) != (discount == 0) {
             return Error(Missing("historical pack budget"))
         }

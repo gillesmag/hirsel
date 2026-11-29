@@ -48,7 +48,8 @@ fn preview_command(work: Dir, tasks: Tasks, c: Clock, r: Random, out: Stdout, er
     let child = archive_parent(operand(argv, 4)?)?
     if verb == "preview-admit" {
         let until = count_arg(argv, 5)?
-        return match store.preview_admit(mut src, child, token, until, ARCHIVE_OP_MS) {
+        return match store.preview_admit(mut src, child, token, store.PreviewSettings(
+            until_ms: until), ARCHIVE_OP_MS) {
             Ok(hold) => preview_result(out, hold, until, "held"),
             Error(e) => preview_failure(err, e),
         }
@@ -61,7 +62,8 @@ fn preview_command(work: Dir, tasks: Tasks, c: Clock, r: Random, out: Stdout, er
         }
     }
     if verb == "preview-extend" {
-        if let Error(e) = store.preview_extend(mut src, hold, count_arg(argv, 7)?, ARCHIVE_OP_MS) {
+        if let Error(e) = store.preview_extend(mut src, hold, store.PreviewSettings(
+            until_ms: count_arg(argv, 7)?), ARCHIVE_OP_MS) {
             return preview_failure(err, e)
         }
     } else if verb == "preview-mount" {

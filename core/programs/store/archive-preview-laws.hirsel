@@ -136,8 +136,8 @@ fn la14_directory(d: Dir, c: Clock, sim: BucketSim, r: Random, tasks: Tasks, out
         fail("selected base without journal-only chunk")
     }
     let id = StoreId(hi: 3468, lo: 1)
-    let hold = result.unwrap(preview_admit(mut sink, id, point.token, 18446744073709551615u64,
-        DF_OP_MS))
+    let hold = result.unwrap(preview_admit(mut sink, id, point.token, PreviewSettings(
+        until_ms: 18446744073709551615u64), DF_OP_MS))
     let opener = std.object.opener(sink)
     let origin = deploy_result(preview_origin(hold, point,[1; 16]))?
     let read_source = deploy_result(preview_source(opener, hold.record.child, origin, DF_OP_MS))?
@@ -211,8 +211,8 @@ fn la14_directory(d: Dir, c: Clock, sim: BucketSim, r: Random, tasks: Tasks, out
     }
     let child_client = deploy_result(arch_law_sink_client(sim, tasks, 3469, "preview-child/"))?
     let second = StoreId(hi: 3468, lo: 2)
-    let other_hold = result.unwrap(preview_admit(mut sink, second, point.token,
-        18446744073709551615u64, DF_OP_MS))
+    let other_hold = result.unwrap(preview_admit(mut sink, second, point.token, PreviewSettings(
+        until_ms: 18446744073709551615u64), DF_OP_MS))
     let mut dest = take child_client
     let names = RestoreNamespaces(source_place: None, host_stream: None)
     let _ = std.object.stat(opener, "mount-begin", due)
@@ -416,8 +416,8 @@ fn la14_directory(d: Dir, c: Clock, sim: BucketSim, r: Random, tasks: Tasks, out
         DF_OP_MS))? else {
         fail("missing recreated archive")
     }
-    let new_hold = result.unwrap(preview_admit(mut sink, id, again_point.token,
-        18446744073709551615u64, DF_OP_MS))
+    let new_hold = result.unwrap(preview_admit(mut sink, id, again_point.token, PreviewSettings(
+        until_ms: 18446744073709551615u64), DF_OP_MS))
     if new_hold.incarnation == hold.incarnation || new_hold.record.stamp != hold.record.stamp ||
         again_point.token != point.token {
         fail("recreation must repeat the old boundary and stamp under a fresh incarnation")

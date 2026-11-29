@@ -298,17 +298,47 @@ Store binds this `u64` at open. Bucket writers. Defaults to 4096 entries. Requir
 
 Store binds this `u8` at open. Bucket writers. Defaults to 2 checkpoints. Accepts 1 through 255. Leases and pins still protect their roots.
 
-<a id="store-lease-ms"></a>
+<a id="store-snapshot-lease-ms"></a>
 
-## `store.lease_ms`
+## `store.snapshot.lease_ms`
 
-Store binds this `u64` at open. Bucket writers. A capture's generation lease expires after this many milliseconds. Defaults to 300000. Zero expires it immediately.
+Store binds this `u64` at open. Bucket and sim holders. Defaults to 300000 milliseconds. Requires a positive duration representable in nanoseconds. Each capture retains its own deadline.
 
-<a id="store-lease-generations"></a>
+<a id="store-snapshot-lease-generations"></a>
 
-## `store.lease_generations`
+## `store.snapshot.lease_generations`
 
-Store binds this `u64` at open. Bucket writers. The maximum number of distinct generations protected by live captures. Defaults to 8. Zero disables protection.
+Store binds this `u64` at open. Bucket and sim holders. Defaults to 8 generations. Requires a positive count. Capturing another generation first expires the oldest if necessary.
+
+<a id="store-archive-binding"></a>
+
+## `store.archive.binding`
+
+Store binds this `u64` at open. Directory and Bucket. Required for archiving. The nonzero binding must match the explicitly granted sink and the installed binding on reopen.
+
+<a id="store-archive-op-ms"></a>
+
+## `store.archive.op_ms`
+
+Store binds this `u64` at open. Required for an archive sink. Each operation gets a positive time budget in milliseconds representable in nanoseconds.
+
+<a id="store-archive-tick-ms"></a>
+
+## `store.archive.tick_ms`
+
+Store binds this `u64` at open. Archive polling interval. Defaults to 1000 milliseconds. Requires a positive duration representable in nanoseconds.
+
+<a id="store-archive-hold-bytes"></a>
+
+## `store.archive.hold_bytes`
+
+Store binds this `u64` at open. Additional source bytes retained exclusively for the archive. Defaults to None. Retain a complete dependency set at equality and release the oldest sets above the limit. Primary writes continue.
+
+<a id="store-archive-task-bytes"></a>
+
+## `store.archive.task_bytes`
+
+Store binds this `u64` at open. Defaults to 33554432 bytes. The opener must fund the positive worker grant before starting archive work.
 
 <a id="store-stream-retention-ms"></a>
 
@@ -327,3 +357,15 @@ Store binds this `u64` at open. All writers. Defaults to 256 streams. Limits new
 ## `store.streams_max`
 
 Store binds this `u64` at open. Genesis, all Stores. Defaults to one stream per 4096 resident bytes. A recorded quota takes precedence at reopen and refuses an explicit mismatch. Zero disables new streams.
+
+<a id="preview-until-ms"></a>
+
+## `preview.until_ms`
+
+Store binds this `u64` at admission or extension. Required absolute wall time in milliseconds. Admission binds the deadline to the child, incarnation and stamp. An extension may only raise it. A listed hold protects its complete closure until its removal by CAS.
+
+<a id="archive-keep-from"></a>
+
+## `archive.keep_from`
+
+Store binds this `ExpiryCutoff` when planning expiry. Required retained base ordinal or wall time in milliseconds. Round down to a verified base within the PITR window and protect each surviving hold. Erasure requires approval of the current plan and a published floor.

@@ -83,8 +83,8 @@ fn preview_position(head: format.ArchiveHeadRep, child: types.StoreKey) -> u64 {
     i
 }
 
-pub fn preview_admit(mut src: std.object.Client, child: StoreId, token: RestoreToken, until_ms: u64,
-    op_ms: u64) -> Result[PreviewHold, PreviewError] waits {
+pub fn preview_admit(mut src: std.object.Client, child: StoreId, token: RestoreToken,
+    settings: PreviewSettings, op_ms: u64) -> Result[PreviewHold, PreviewError] waits {
     let id = store_key_to_rep(child)
     let due = std.object.deadline_after_ms(src, op_ms)
     let mut stamped: Option[(Inline[u8, 16], format.PreviewHoldRep)] = None
@@ -124,7 +124,7 @@ pub fn preview_admit(mut src: std.object.Client, child: StoreId, token: RestoreT
         let mut candidate = take observed
         candidate.rev = failure_result_from_rep(history.history_next_id(candidate.rev)) ?=> Store
         let h = format.PreviewHoldRep(child: id, binding_id: token.binding_id,
-            boundary: token.boundary, until_ms, stamp: candidate.rev)
+            boundary: token.boundary, until_ms: settings.until_ms, stamp: candidate.rev)
         stamped = Some((candidate.incarnation, h))
         failure_result_from_rep(types.capacity(list.try_reserve(mut candidate.holds, 1))) ?=> Store
         list.push(mut candidate.holds, h)
@@ -180,9 +180,9 @@ fn change_preview_hold(mut src: std.object.Client, hold: PreviewHold, extend_to:
     }
 }
 
-pub fn preview_extend(mut src: std.object.Client, hold: PreviewHold, until_ms: u64, op_ms: u64) ->
-    Result[(), PreviewError] waits {
-    change_preview_hold(mut src, hold, Some(until_ms), op_ms)
+pub fn preview_extend(mut src: std.object.Client, hold: PreviewHold, settings: PreviewSettings,
+    op_ms: u64) -> Result[(), PreviewError] waits {
+    change_preview_hold(mut src, hold, Some(settings.until_ms), op_ms)
 }
 
 pub fn preview_release(mut src: std.object.Client, hold: PreviewHold, op_ms: u64) -> Result[(),

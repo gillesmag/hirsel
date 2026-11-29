@@ -1,6 +1,7 @@
 pub type Kind: send = Memory | Directory | Bucket(std.object.LaneConfig)
 
 type OpenPlan: send {
+    archive: Option[ArchiveSettings],
     scrub_pace: Option[ScrubConfig],
     round_history: u64,
     journal_timing: bool,
@@ -76,14 +77,14 @@ pub opaque type WriterPlan: send {
 }
 
 type WriterParts: send {
-    terms: Inline[(String, u64), 18],
+    terms: Inline[(String, u64), 22],
     count: u64
 }
 
 fn writer_parts() -> WriterParts {
     WriterParts(terms: [("", 0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0), ("",
-        0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0)],
-        count: 0)
+        0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0), ("",
+        0), ("", 0), ("", 0), ("", 0)], count: 0)
 }
 
 fn writer_add(mut parts: WriterParts, take name: String, n: u64) {
@@ -423,10 +424,11 @@ fn writer_settings(kind: Kind, o: OpenPlan) -> Settings {
         configured.claim_ms = Some(o.claim_ms)
         configured.head_poll_ms = Some(o.head_poll_ms)
         configured.checkpoint_entries = Some(o.checkpoint_entries)
-        configured.lease_ms = Some(o.lease_ms)
-        configured.lease_generations = Some(o.lease_generations)
+        configured.snapshot = Some(SnapshotSettings(lease_ms: Some(o.lease_ms),
+            lease_generations: Some(o.lease_generations)))
         configured.retained_checkpoints = Some(o.retain)
     }
+    configured.archive = o.archive
     configured.stream_retention_ms = Some(o.stream_retention_ms)
     configured.streams_per_caller_max = Some(o.streams_per_caller_max)
     configured.streams_max = o.streams_max
@@ -493,8 +495,9 @@ fn make_sized_options(kind: Kind, o: Settings, commits: u32, group: u64, checkpo
     } else {
         wait_ticket_groups
     }
-    OpenPlan(scrub_pace: pace, round_history: history.size_or(scrub.round_history,
-        MAX_SCRUB_ROUNDS), journal_timing: timing, wait_for_ticket: wait,
+    let lifetime = snapshot_fields(o.snapshot)
+    OpenPlan(archive: o.archive, scrub_pace: pace, round_history: history.size_or(
+        scrub.round_history, MAX_SCRUB_ROUNDS), journal_timing: timing, wait_for_ticket: wait,
         head_directory_bytes: o.head_directory_bytes, create: match o.create {
         Some(value) => value,
         None => true
@@ -512,11 +515,11 @@ fn make_sized_options(kind: Kind, o: Settings, commits: u32, group: u64, checkpo
         DEFAULT_BUCKET_CHECKPOINT_ENTRIES), retain: match o.retained_checkpoints {
         Some(value) => value,
         None => DEFAULT_BUCKET_RETAIN
-    }, lease_ms: history.size_or(o.lease_ms, DEFAULT_LEASE_MS), lease_generations: history.size_or(
-        o.lease_generations, DEFAULT_LEASE_GENERATIONS), stream_retention_ms: history.size_or(
-        o.stream_retention_ms, STREAM_RETENTION_MS), streams_per_caller_max: history.size_or(
-        o.streams_per_caller_max, DEFAULT_STREAMS_PER_CALLER), streams_max: o.streams_max,
-        limits: o.limits)
+    }, lease_ms: history.size_or(lifetime.lease_ms, DEFAULT_LEASE_MS),
+        lease_generations: history.size_or(lifetime.lease_generations, DEFAULT_LEASE_GENERATIONS),
+        stream_retention_ms: history.size_or(o.stream_retention_ms, STREAM_RETENTION_MS),
+        streams_per_caller_max: history.size_or(o.streams_per_caller_max,
+        DEFAULT_STREAMS_PER_CALLER), streams_max: o.streams_max, limits: o.limits)
 }
 
 // The Directory journal worker's grant beyond its group buffer, holding its
@@ -611,6 +614,15 @@ fn disk_reservation(kind: Kind, share: u64, o: Settings) -> Result[(OpenPlan, Wr
     let mut valid = commits != 0 && pack != 0 && floor != None && journal_budget >=
         minimum_journal && group > 0 && group <= 4294967295u64 && types.limits_fit(limits_to_rep(l))
     let mut parts = writer_parts()
+    if let Some(settings) = o.archive {
+        let policy = result.unwrap(archive_policy(settings))
+        writer_add(mut parts, "store.archive.task_bytes", history.size_or(charge.task(bytes[()],
+            policy.task_bytes), unbounded))
+        writer_add(mut parts, "archive_control", archive_control_charge())
+        if let Bucket(_) = kind {
+            writer_add(mut parts, "archive_source_bridge", archive_bridge_charge())
+        }
+    }
     let mut cut_parts = writer_parts()
     let mut recovery = journal.JOURNAL_CHUNK_BYTES + frame
     if let Bucket(config) = kind {

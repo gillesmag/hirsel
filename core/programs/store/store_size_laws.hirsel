@@ -244,9 +244,9 @@ fn granted_bucket_cut(take input: GrantedBucketOpen) -> Result[(), Error] waits 
 //   lane: 1,048,576
 //   history: 2 × round8(65,536 + 112 + 33) + 2 × 65,776 + round8(60) = 262,992
 //   worker: 4 × 65,536 + 524,288 + 1,000 × (1,032 + 8 + 72) + 288 + 64 = 1,898,784
-//   timer: 4,096 + 288 = 4,384 plus its 64-byte channel. Journal channels: 28,763. State excluding directory handles: 1,768.
+//   timer: 4,096 + 288 = 4,384 plus its 64-byte channel. Journal channels: 28,762. State excluding directory handles: 1,768.
 //   Directory and preparation: 2 × 45,352 plus the 8,192-byte walk.
-//   lifetime before resident = 3,344,227. Resident adds 1,048,576.
+//   lifetime before resident = 3,344,226. Resident adds 1,048,576.
 // Journal holds two 16,777,296 B frames. Recovery holds an entry and
 // decoded frame (33,554,744 B), or one checkpoint entry and one pack.
 // The cut wins at 68,493,788 B:
@@ -256,17 +256,16 @@ fn granted_bucket_cut(take input: GrantedBucketOpen) -> Result[(), Error] waits 
 //     16,777,736 for the comparison buffer, 2 × 65,776 for heads and 64 for the key
 //   PUT: max(8 MiB + 24 for one multipart part, 16,777,736 for the encoded MANIFEST)
 //   cut work: 65,536 + 2 × ceil(1,048,576 / 11) + (4,096 + 16,711,680)
-// T_floor = 72,886,591. The place needs T_floor + 80 + 1,466 = 72,888,137
-// (the follower starter's 1,466 is L85's; OpenPlan carries its 32-byte limits
-// and its 80-byte claim_auth, plus a 16-byte optional head directory grant).
+// T_floor = 72,886,590. The place needs T_floor + 80 + 1,787 = 72,888,457
+// The follower starter's provision carries the OpenPlan in both its box and reply slot (§12.5).
 @test
 fn bucket_place_plan_at_floor(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let lanes = bucket_law_lanes(1)
     let kind: Kind = Bucket(lanes)
     let mut o = group_override(65536)
     o.pack_bytes = Some(65536)
-    let writer_need = 72886591u64
-    let need = 72888137u64
+    let writer_need = 72886590u64
+    let need = 72888457u64
     let place = result.unwrap(planned(kind, need, o))
     if planned_bytes(place) != need || opening_plan(place).resident_limit != history.MIB {
         fail("§1.1: the Bucket place plan at its exact share")
@@ -295,6 +294,17 @@ fn bucket_place_plan_at_floor(c: Clock, r: Random, tasks: Tasks) -> Result[(), E
     if writer_bytes(writer) != writer_need {
         fail("§1.1: the Bucket writer plan at its exact grant")
     }
+    let archive = ArchiveSettings(binding: Some(7u64), op_ms: Some(1u64), tick_ms: None,
+        hold_bytes: None, task_bytes: None)
+    let arch_plan = result.unwrap(writer_plan_funded(kind, archive_law_plan(opening_plan(place),
+        archive)))
+    let before = writer_law_room()
+    let reserved = reserve_archive_worker(tasks, result.unwrap(archive_policy(archive)), true)?
+    let allocated = before - writer_law_room()
+    if writer_bytes(arch_plan) - writer_need != allocated {
+        fail("Bucket writer share missed an archive startup allocation")
+    }
+    let _ = take reserved
     let sim = bucket_law_sim(tasks, c, 2151, None, list.new())
     let input = GrantedBucketOpen(endpoint: clone(sim.endpoint), network: sim.network, c: sim.time,
         r, tasks, options: planned_opening(place))
@@ -305,7 +315,7 @@ fn bucket_place_plan_at_floor(c: Clock, r: Random, tasks: Tasks) -> Result[(), E
 }
 
 // §1.1 and §11.1 AP4a: the same Bucket place with the small limits. The
-// lifetime terms (3,344,227 before resident) do not depend on the limits.
+// lifetime terms (3,344,226 before resident) do not depend on the limits.
 // The cut still wins, at 1,909,236 B:
 //   output: round8(72 + 16 + 244 + 65,536 + 20 + 166) = 66,056 (MANIFEST file bound)
 //   workspace: 1,057,000 for the packet, 66,056 for the comparison
@@ -314,8 +324,8 @@ fn bucket_place_plan_at_floor(c: Clock, r: Random, tasks: Tasks) -> Result[(), E
 //   cut work: 65,536 + 2 × 95,326 + (4,096 + 262,144) = 522,428
 // above the write peak 2 × 327,760 = 655,520 and recovery
 // max(327,912 + 327,760, 1,057,000 + 66,056) = 1,123,056.
-// T_floor = 3,344,227 + 1,048,576 + 1,909,236 = 6,302,039; the place needs
-// 6,302,039 + 80 + 1,466 = 6,303,585 (72,888,137 at the ceilings).
+// T_floor = 3,344,226 + 1,048,576 + 1,909,236 = 6,302,038; the place needs
+// 6,302,038 + 80 + 1,787 = 6,303,905 (72,888,457 at the ceilings).
 @test
 fn small_bucket_place_plan_at_floor(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let lanes = bucket_law_lanes(1)
@@ -323,8 +333,8 @@ fn small_bucket_place_plan_at_floor(c: Clock, r: Random, tasks: Tasks) -> Result
     let mut o = group_override(65536)
     o.pack_bytes = Some(65536)
     o.limits = Some(small_place_limits())
-    let writer_need = 6302039u64
-    let need = 6303585u64
+    let writer_need = 6302038u64
+    let need = 6303905u64
     let place = result.unwrap(planned(kind, need, o))
     if planned_bytes(place) != need || opening_plan(place).resident_limit != history.MIB {
         fail("§11.1 AP4a: the small Bucket place plan at its exact share")
@@ -433,7 +443,14 @@ fn directory_grows_past_default(c: Clock) -> Result[(), Error] {
 fn store_settings_removed_keys_refuse() -> Result[(), ()] {
     let budget = std.data.Limits(input_bytes: 8192, depth: 32, nodes: 256, collection: 64,
         decoded_bytes: 32768, comparison_bytes: 8192, diagnostics: 4)
-    for source in[b"store.Options()", b"store.Overrides()",
+    for source in[b"store.Options()", b"store.Overrides()", b"store.Settings(lease_ms: Some(1))",
+        b"store.Settings(lease_ms: Some(1), snapshot: Some(SnapshotSettings(lease_ms: Some(1))))",
+        b"store.Settings(lease_generations: Some(1))",
+        b"store.Settings(lease_generations: Some(1), snapshot: Some(SnapshotSettings(lease_generations: Some(1))))",
+        b"store.Settings(archive: Some(ArchiveSettings(archive_ms: Some(1))))",
+        b"store.Settings(archive: Some(ArchiveSettings(archive_ms: Some(1), tick_ms: Some(1))))",
+        b"store.Settings(archive: Some(ArchiveSettings(binding_id: Some(1))))",
+        b"store.Settings(archive: Some(ArchiveSettings(binding_id: Some(1), binding: Some(1))))",
         b"store.Settings(checkpoint_task_bytes: Some(65536))",
         b"store.Settings(checkpoint_task_bytes: Some(65536), checkpoint_bytes: Some(65536))",
         b"store.Settings(retain: Some(2))", b"store.Settings(target_ms: Some(1))",
@@ -463,6 +480,71 @@ fn store_setting_refusals() -> Result[(), ()] {
     let directory_kind: Kind = Directory
     let memory_kind: Kind = Memory
     let bucket_kind: Kind = Bucket(lanes)
+    for (kind, field, source) in[
+        (bucket_kind, "store.snapshot.lease_ms",
+            b"store.Settings(snapshot: Some(SnapshotSettings(lease_ms: Some(0))))"),
+        (bucket_kind, "store.snapshot.lease_ms",
+            b"store.Settings(snapshot: Some(SnapshotSettings(lease_ms: Some(18446744073710))))"),
+        (bucket_kind, "store.snapshot.lease_generations",
+            b"store.Settings(snapshot: Some(SnapshotSettings(lease_generations: Some(0))))"),
+        (directory_kind, "store.snapshot.lease_ms",
+            b"store.Settings(snapshot: Some(SnapshotSettings(lease_ms: Some(1))))"),
+        (directory_kind, "store.snapshot.lease_generations",
+            b"store.Settings(snapshot: Some(SnapshotSettings(lease_generations: Some(1))))"),
+        (memory_kind, "store.archive.binding",
+            b"store.Settings(archive: Some(ArchiveSettings(binding: Some(1), op_ms: Some(1))))"),
+        (directory_kind, "store.archive.binding",
+            b"store.Settings(archive: Some(ArchiveSettings(hold_bytes: Some(1))))"),
+        (directory_kind, "store.archive.binding",
+            b"store.Settings(archive: Some(ArchiveSettings(binding: Some(0))))"),
+        (directory_kind, "store.archive.op_ms",
+            b"store.Settings(archive: Some(ArchiveSettings(binding: Some(1))))"),
+        (directory_kind, "store.archive.op_ms",
+            b"store.Settings(archive: Some(ArchiveSettings(binding: Some(1), op_ms: Some(0))))"),
+        (directory_kind, "store.archive.op_ms",
+            b"store.Settings(archive: Some(ArchiveSettings(binding: Some(1), op_ms: Some(18446744073710))))"),
+        (directory_kind, "store.archive.tick_ms",
+            b"store.Settings(archive: Some(ArchiveSettings(binding: Some(1), op_ms: Some(1), tick_ms: Some(0))))"),
+        (directory_kind, "store.archive.tick_ms",
+            b"store.Settings(archive: Some(ArchiveSettings(binding: Some(1), op_ms: Some(1), tick_ms: Some(18446744073710))))"),
+        (directory_kind, "store.archive.task_bytes",
+            b"store.Settings(archive: Some(ArchiveSettings(binding: Some(1), op_ms: Some(1), task_bytes: Some(0))))"),
+        (directory_kind, "store.archive.task_bytes",
+            b"store.Settings(archive: Some(ArchiveSettings(binding: Some(1), op_ms: Some(1), task_bytes: Some(18446744073709551615))))"),
+    ] {
+        let settings = result.unwrap(read_settings(source, budget))
+        if invalid_store_setting(kind, settings) != Some(clone(field)) {
+            fail("archive or lease validation lost the field")
+        }
+    }
+    for (source, key) in[
+        (b"store.Settings(archive: Some(ArchiveSettings(binding: Some(1))))",
+            "store.archive.binding"),
+        (b"store.Settings(archive: Some(ArchiveSettings(op_ms: Some(1))))", "store.archive.op_ms"),
+    ] {
+        let template = result.unwrap(read_settings(source, budget))
+        match overlay_settings(default_settings(), template) {
+            Error(field) if field == key => (),
+            _ => fail("template supplied an owner-only archive field"),
+        }
+    }
+    let instance = result.unwrap(read_settings(
+        b"store.Settings(archive: Some(ArchiveSettings(binding: Some(3), op_ms: Some(4), tick_ms: Some(5))), snapshot: Some(SnapshotSettings(lease_generations: Some(6))))",
+        budget))
+    let template = result.unwrap(read_settings(
+        b"store.Settings(archive: Some(ArchiveSettings(tick_ms: Some(7), hold_bytes: Some(8))), snapshot: Some(SnapshotSettings(lease_ms: Some(9))))",
+        budget))
+    let overlaid = result.unwrap(overlay_settings(instance, template))
+    let resolved = option.unwrap(result.unwrap(granted_archive(overlaid.archive, Some(3))))
+    let lifetime = snapshot_fields(overlaid.snapshot)
+    if resolved.tick_ms != 5 || resolved.op_ms != 4 || resolved.hold_bytes != Some(8u64) ||
+        lifetime.lease_generations != Some(6u64) || lifetime.lease_ms != Some(9u64) {
+        fail("Store archive or snapshot field precedence changed")
+    }
+    match granted_archive(overlaid.archive, Some(2)) {
+        Error(Missing(key)) if key == "store.archive.binding" => (),
+        _ => fail("archive binding accepted another sink's grant"),
+    }
     let cases: Inline[(Kind, Bytes), 22] =[
         (directory_kind, b"store.Settings(resident_limit: Some(1048575))"),
         (directory_kind, b"store.Settings(journal_limit: Some(1))"),

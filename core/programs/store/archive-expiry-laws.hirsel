@@ -11,11 +11,11 @@ fn expiry_law_run(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Result[(),
     let work = disk_test_directory(d)
     let sink = arch_law_sink_client(sim, tasks, 907, "expiry-run/")?
     let mut inspect = arch_law_sink_client(sim, tasks, 908, "expiry-run/")?
-    let mut a_opts = archive_options(1, DF_OP_MS)
-    a_opts.archive_ms = 60000
-    let auth = archived(log_authority(src), take sink, a_opts)?
-    let mut db = match open_authority_funded(tasks, take auth, sim.time, r, archive_hold_options(
-        true)) {
+    let a_opts = ArchiveSettings(binding: Some(1u64), op_ms: Some(DF_OP_MS), tick_ms: Some(
+        60000u64), hold_bytes: Some(65536u64), task_bytes: None)
+    let auth = archived(log_authority(src), take sink, 1)?
+    let mut db = match open_authority_funded(tasks, take auth, sim.time, r, archive_law_plan(
+        archive_hold_options(true), a_opts)) {
         Ok(take result_db) => take result_db,
         Error(Refusal(error: take e, ..)) => return Error(take e),
     }
@@ -39,7 +39,8 @@ fn expiry_law_run(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Result[(),
         fail("archive head")
     }
     let wanted = option.unwrap(head2.through).gen
-    let plan = archive_expire(mut inspect, id, KeepFromBase(wanted), None, None, work, DF_OP_MS)?
+    let plan = archive_expire(mut inspect, id, ArchiveExpirySettings(keep_from: KeepFromBase(
+        wanted)), None, None, work, DF_OP_MS)?
     if plan.plan.floor.boundary.base_ordinal <= plan.plan.previous.boundary.base_ordinal {
         fail("floor did not advance")
     }
@@ -74,8 +75,8 @@ fn expiry_law_run(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Result[(),
     let future = format.archive_log_pack_rel(floor.frontier.next_pack, 0x1234)
     let key = format.archive_key(store_key_to_rep(id), head2.incarnation, future)
     arch_law_put_garbage(mut inspect, key, 3, 16, DF_OP_MS)?
-    let raised = archive_expire(mut inspect, id, KeepFromBase(wanted), None, Some(plan.plan), work,
-        DF_OP_MS)?
+    let raised = archive_expire(mut inspect, id, ArchiveExpirySettings(keep_from: KeepFromBase(
+        wanted)), None, Some(plan.plan), work, DF_OP_MS)?
     if raised.deleted == 0 || raised.plan.floor != plan.plan.floor {
         fail("expiry skipped old base")
     }
@@ -95,23 +96,23 @@ fn expiry_law_run(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Result[(),
     durable(mut db, cut3)?
     let _ = archive_drain(mut db, 16)?
     // A decision prepared at head2 no longer authorizes a floor CAS at head3.
-    match archive_expire(mut inspect, id, KeepFromBase(wanted), None, Some(plan.plan), work,
-        DF_OP_MS) {
+    match archive_expire(mut inspect, id, ArchiveExpirySettings(keep_from: KeepFromBase(wanted)),
+        None, Some(plan.plan), work, DF_OP_MS) {
         Error(Conflict(_)) => (),
         _ => fail("stale expiry decision changed the archive")
     }
-    let latest = archive_expire(mut inspect, id, KeepFromBase(18446744073709551615), None, None,
-        work, DF_OP_MS)?
-    let _ = archive_expire(mut inspect, id, KeepFromBase(18446744073709551615), None, Some(
-        latest.plan), work, DF_OP_MS)?
+    let latest = archive_expire(mut inspect, id, ArchiveExpirySettings(keep_from: KeepFromBase(
+        18446744073709551615)), None, None, work, DF_OP_MS)?
+    let _ = archive_expire(mut inspect, id, ArchiveExpirySettings(keep_from: KeepFromBase(
+        18446744073709551615)), None, Some(latest.plan), work, DF_OP_MS)?
     let prefix = expiry_push_namespace(mut inspect, store_key_to_rep(id), head2.incarnation)
     let _ = expiry_erase(mut inspect, head2.source_kind, floor, held, due)?
     let _ = std.object.set_prefix(mut inspect, take prefix)
     let RestorePresent(point) = plan_archive_restore(mut inspect, id, Latest, DF_OP_MS)? else {
         fail("late deleter damaged the latest interval")
     }
-    let _ = archive_expire(mut inspect, id, KeepFromBase(point.token.boundary.base_ordinal), None,
-        None, work, DF_OP_MS)?
+    let _ = archive_expire(mut inspect, id, ArchiveExpirySettings(keep_from: KeepFromBase(
+        point.token.boundary.base_ordinal)), None, None, work, DF_OP_MS)?
     let last_key = format.archive_key(store_key_to_rep(id), head2.incarnation,
         format.archive_log_manifest_rel(point.token.boundary.base_ordinal,
         point.token.boundary.base_digest))
@@ -137,11 +138,11 @@ fn preview_floor_law(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Result[
     let work = disk_test_directory(d)
     let sink = arch_law_sink_client(sim, tasks, 907, "preview-holds/")?
     let mut inspect = arch_law_sink_client(sim, tasks, 908, "preview-holds/")?
-    let mut a_opts = archive_options(1, DF_OP_MS)
-    a_opts.archive_ms = 60000
-    let auth = archived(log_authority(src), take sink, a_opts)?
-    let mut db = match open_authority_funded(tasks, take auth, sim.time, r, archive_hold_options(
-        true)) {
+    let a_opts = ArchiveSettings(binding: Some(1u64), op_ms: Some(DF_OP_MS), tick_ms: Some(
+        60000u64), hold_bytes: Some(65536u64), task_bytes: None)
+    let auth = archived(log_authority(src), take sink, 1)?
+    let mut db = match open_authority_funded(tasks, take auth, sim.time, r, archive_law_plan(
+        archive_hold_options(true), a_opts)) {
         Ok(take result_db) => take result_db,
         Error(Refusal(error: take e, ..)) => return Error(take e),
     }
@@ -160,15 +161,16 @@ fn preview_floor_law(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Result[
     let first = StoreId(hi: 41, lo: 1)
     let second = StoreId(hi: 41, lo: 2)
     let maximum = 18446744073709551615u64
-    let older = result.unwrap(preview_admit(mut inspect, first, initial.token, maximum - 10,
-        DF_OP_MS))
+    let older = result.unwrap(preview_admit(mut inspect, first, initial.token, PreviewSettings(
+        until_ms: maximum - 10), DF_OP_MS))
     let opener = std.object.opener(inspect)
     let due = std.object.deadline_after_ms(inspect, DF_OP_MS)
     let (take before_extend, tag_before_extend) = preview_head(mut inspect, id, due)?
     let mut stale_retirement = take before_extend
     stale_retirement.rev += 1
     list.clear(mut stale_retirement.holds)
-    result.unwrap(preview_extend(mut inspect, older, maximum - 5, DF_OP_MS))
+    result.unwrap(preview_extend(mut inspect, older, PreviewSettings(until_ms: maximum - 5),
+        DF_OP_MS))
     let ArchiveCasConflict(_, _) = failure_result_from_rep(history.archive_head_cas(mut inspect,
         store_key_to_rep(id), Match(tag_before_extend), stale_retirement, due))? else {
         fail("a delayed retirement removed an extended hold")
@@ -181,10 +183,12 @@ fn preview_floor_law(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Result[
     let RestorePresent(later) = plan_archive_restore(mut inspect, id, Latest, DF_OP_MS)? else {
         fail("Preview has no second boundary")
     }
-    let newer = result.unwrap(preview_admit(mut inspect, second, later.token, maximum, DF_OP_MS))
-    result.unwrap(preview_extend(mut inspect, older, maximum, DF_OP_MS))
+    let newer = result.unwrap(preview_admit(mut inspect, second, later.token, PreviewSettings(
+        until_ms: maximum), DF_OP_MS))
+    result.unwrap(preview_extend(mut inspect, older, PreviewSettings(until_ms: maximum), DF_OP_MS))
     let cutoff = KeepFromBase(later.token.boundary.base_ordinal)
-    let plan = archive_expire(mut inspect, id, cutoff, None, None, work, DF_OP_MS)?
+    let plan = archive_expire(mut inspect, id, ArchiveExpirySettings(keep_from: cutoff), None, None,
+        work, DF_OP_MS)?
     if plan.plan.floor.boundary.base_ordinal != initial.token.boundary.base_ordinal || list.len(
         plan.limiting_holds) != 1 || plan.limiting_holds[0].child != store_key_to_rep(first) ||
         plan.limiting_holds[0].until_ms != maximum {
@@ -195,11 +199,12 @@ fn preview_floor_law(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Result[
         Error(PreviewExpired) => (),
         _ => fail("released Preview remained readable"),
     }
-    let renewed = result.unwrap(preview_admit(mut inspect, first, later.token, 0, DF_OP_MS))
+    let renewed = result.unwrap(preview_admit(mut inspect, first, later.token, PreviewSettings(
+        until_ms: 0), DF_OP_MS))
     if renewed.record.stamp == older.record.stamp {
         fail("readmission reused the old Preview stamp")
     }
-    match preview_extend(mut inspect, older, maximum, DF_OP_MS) {
+    match preview_extend(mut inspect, older, PreviewSettings(until_ms: maximum), DF_OP_MS) {
         Error(PreviewExpired) => (),
         _ => fail("old Preview extended the new hold"),
     }
@@ -210,13 +215,15 @@ fn preview_floor_law(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Result[
     if std.object.client_wall_ms(inspect) < format.PREVIEW_GRACE_MS {
         std.clock.sleep_ns(sim.time, format.PREVIEW_GRACE_MS * 1000000)
     }
-    let expiry = archive_expire(mut inspect, id, cutoff, None, None, work, DF_OP_MS)?
+    let expiry = archive_expire(mut inspect, id, ArchiveExpirySettings(keep_from: cutoff), None,
+        None, work, DF_OP_MS)?
     let (take before_retire, stale_tag) = preview_head(mut inspect, id, due)?
     let mut stale_extension = take before_retire
     let slot = preview_position(stale_extension, store_key_to_rep(first))
     stale_extension.holds[slot].until_ms = maximum
     stale_extension.rev += 1
-    let _ = archive_expire(mut inspect, id, cutoff, None, Some(expiry.plan), work, DF_OP_MS)?
+    let _ = archive_expire(mut inspect, id, ArchiveExpirySettings(keep_from: cutoff), None, Some(
+        expiry.plan), work, DF_OP_MS)?
     let ArchiveCasConflict(_, _) = failure_result_from_rep(history.archive_head_cas(mut inspect,
         store_key_to_rep(id), Match(stale_tag), stale_extension, due))? else {
         fail("a delayed extension restored a retired hold")
@@ -257,8 +264,8 @@ fn preview_recreation_law(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Re
     }
     let child = StoreId(hi: 711, lo: 42)
     let (take first_head, first_tag) = preview_head(mut sink, id, due)?
-    let old = result.unwrap(preview_admit(mut sink, child, at.token, 18446744073709551615u64,
-        DF_OP_MS))
+    let old = result.unwrap(preview_admit(mut sink, child, at.token, PreviewSettings(
+        until_ms: 18446744073709551615u64), DF_OP_MS))
     let archive_reader = std.object.opener(sink)
     result.unwrap(preview_check(archive_reader, old, DF_OP_MS))
     result.unwrap(preview_release(mut sink, old, DF_OP_MS))
@@ -292,12 +299,12 @@ fn preview_recreation_law(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Re
     if again.token != at.token {
         fail("archive recreation changed boundary identity")
     }
-    let new_hold = result.unwrap(preview_admit(mut sink, child, again.token,
-        18446744073709551615u64, DF_OP_MS))
+    let new_hold = result.unwrap(preview_admit(mut sink, child, again.token, PreviewSettings(
+        until_ms: 18446744073709551615u64), DF_OP_MS))
     if old.record.stamp != new_hold.record.stamp || old.incarnation == new_hold.incarnation {
         fail("recreation must repeat the revision under a fresh incarnation")
     }
-    match preview_extend(mut sink, old, 1, DF_OP_MS) {
+    match preview_extend(mut sink, old, PreviewSettings(until_ms: 1), DF_OP_MS) {
         Error(PreviewExpired) => (),
         _ => fail("old Preview extended its replacement"),
     }
@@ -325,11 +332,11 @@ fn preview_eraser_law(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Result
     let work = disk_test_directory(d)
     let sink = arch_law_sink_client(sim, tasks, 907, "preview-holds/")?
     let mut inspect = arch_law_sink_client(sim, tasks, 908, "preview-holds/")?
-    let mut a_opts = archive_options(1, DF_OP_MS)
-    a_opts.archive_ms = 60000
-    let auth = archived(log_authority(src), take sink, a_opts)?
-    let mut db = match open_authority_funded(tasks, take auth, sim.time, r, archive_hold_options(
-        true)) {
+    let a_opts = ArchiveSettings(binding: Some(1u64), op_ms: Some(DF_OP_MS), tick_ms: Some(
+        60000u64), hold_bytes: Some(65536u64), task_bytes: None)
+    let auth = archived(log_authority(src), take sink, 1)?
+    let mut db = match open_authority_funded(tasks, take auth, sim.time, r, archive_law_plan(
+        archive_hold_options(true), a_opts)) {
         Ok(take result_db) => take result_db,
         Error(Refusal(error: take e, ..)) => return Error(take e),
     }
@@ -382,7 +389,7 @@ fn preview_eraser_law(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Result
         fail("no recreated base")
     }
     let hold = result.unwrap(preview_admit(mut inspect, StoreId(hi: 500, lo: 4), recreated.token,
-        18446744073709551615u64, DF_OP_MS))
+        PreviewSettings(until_ms: 18446744073709551615u64), DF_OP_MS))
     let opener = std.object.opener(inspect)
     result.unwrap(preview_check(opener, hold, DF_OP_MS))
     let (take new_head, _) = preview_head(mut inspect, id, due)?

@@ -1,0 +1,86 @@
+fn snapshot_fields(input: Option[SnapshotSettings]) -> SnapshotSettings {
+    match input {
+        Some(s) => s,
+        None => SnapshotSettings(lease_ms: None, lease_generations: None),
+    }
+}
+
+fn overlay_snapshot(instance: Option[SnapshotSettings], template: Option[SnapshotSettings]) ->
+    Option[SnapshotSettings] {
+    if let (None, None) = (instance, template) {
+        return None
+    }
+    let own = snapshot_fields(instance)
+    let base = snapshot_fields(template)
+    Some(SnapshotSettings(lease_ms: overlay_field(own.lease_ms, base.lease_ms),
+        lease_generations: overlay_field(own.lease_generations, base.lease_generations)))
+}
+
+fn archive_fields(input: Option[ArchiveSettings]) -> ArchiveSettings {
+    match input {
+        Some(s) => s,
+        None => ArchiveSettings(binding: None, op_ms: None, tick_ms: None, hold_bytes: None,
+            task_bytes: None),
+    }
+}
+
+fn overlay_archive(instance: Option[ArchiveSettings], template: Option[ArchiveSettings]) -> Result[
+    Option[ArchiveSettings], String] {
+    if let None = template {
+        return Ok(instance)
+    }
+    let base = archive_fields(template)
+    if base.binding != None {
+        return Error("store.archive.binding")
+    }
+    if base.op_ms != None {
+        return Error("store.archive.op_ms")
+    }
+    let own = archive_fields(instance)
+    Ok(Some(ArchiveSettings(binding: own.binding, op_ms: own.op_ms, tick_ms: overlay_field(
+        own.tick_ms, base.tick_ms), hold_bytes: overlay_field(own.hold_bytes, base.hold_bytes),
+        task_bytes: overlay_field(own.task_bytes, base.task_bytes))))
+}
+
+type ArchivePolicy: send {
+    binding_id: u64,
+    op_ms: u64,
+    tick_ms: u64,
+    hold_bytes: Option[u64],
+    task_bytes: u64
+}
+
+fn archive_policy(settings: ArchiveSettings) -> Result[ArchivePolicy, String] {
+    let binding_id = history.size_or(settings.binding, 0)
+    if binding_id == 0 {
+        return Error("store.archive.binding")
+    }
+    let op_ms = history.size_or(settings.op_ms, 0)
+    if op_ms == 0 || int.checked_mul(op_ms, 1000000u64) == None {
+        return Error("store.archive.op_ms")
+    }
+    let tick_ms = history.size_or(settings.tick_ms, DEFAULT_ARCHIVE_TICK_MS)
+    if tick_ms == 0 || int.checked_mul(tick_ms, 1000000u64) == None {
+        return Error("store.archive.tick_ms")
+    }
+    let task_bytes = history.size_or(settings.task_bytes, DEFAULT_ARCHIVE_TASK_BYTES)
+    if task_bytes == 0 || charge.task(bytes[()], task_bytes) == None {
+        return Error("store.archive.task_bytes")
+    }
+    Ok(ArchivePolicy(binding_id, op_ms, tick_ms, hold_bytes: settings.hold_bytes, task_bytes))
+}
+
+fn granted_archive(settings: Option[ArchiveSettings], granted: Option[u64]) -> Result[Option[
+    ArchivePolicy], Error] {
+    if let Some(s) = settings {
+        let policy = archive_policy(s) ?=> Missing
+        if granted != Some(policy.binding_id) {
+            return Error(Missing("store.archive.binding"))
+        }
+        return Ok(Some(policy))
+    }
+    if granted != None {
+        return Error(Missing("store.archive.binding"))
+    }
+    Ok(None)
+}

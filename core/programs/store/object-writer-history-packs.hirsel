@@ -215,7 +215,11 @@ pub fn history_open_checkpoint(mut source: history.ObjectPackRead, head: history
     if let Some(local) = cache {
         pack_cache_trim(local)
     }
-    if source.archiving {
+    if source.writer_claim && page_record.binding_id != 0 && source.archive_binding != Some(
+        page_record.binding_id) {
+        return Error(Conflict("archive binding"))
+    }
+    if let Some(_) = source.archive_binding {
         manifest.independent_source(page_record.origin)?
     }
     let preview = match view source.preview {

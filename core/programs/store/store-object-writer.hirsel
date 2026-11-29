@@ -75,15 +75,20 @@ pub fn open_authority(tasks: Tasks, take authority: Authority, c: Clock, r: Rand
         LogAuthority(d, None) => Ok(open(tasks, d, c, r, input) ?=> |problem| Refusal(
             error: take problem, authority: log_authority(d))),
         LogAuthority(d, Some(take arch)) => {
-            let ArchiveAttachConfig(sink: take sink, options: arch_opts) = take arch
-            let mut db = match open_directory_bound(tasks, d, c, r, input, arch_opts.binding_id,
-                arch_opts.hold_bytes) {
+            let (arch_opts, take grant) = match prepare_granted_archive(tasks,
+                input.settings.archive, arch.binding) {
+                Ok(take prepared) => take prepared,
+                Error(take problem) => return Error(Refusal(error: take problem,
+                    authority: LogAuthority(d, Some(take arch)))),
+            }
+            let db = match open_directory_settings(tasks, d, c, r, input, ServingBound(
+                arch_opts.binding_id, arch_opts.hold_bytes)) {
                 Ok(take opened) => take opened,
                 Error(take problem) => return Error(Refusal(error: take problem,
-                    authority: LogAuthority(d, Some(ArchiveAttachConfig(sink: take sink,
-                    options: arch_opts))))),
+                    authority: LogAuthority(d, Some(take arch)))),
             }
-            start_bound_archive(take db, d, take sink, arch_opts)
+            let ArchiveAttachConfig(sink: take sink, ..) = take arch
+            start_bound_archive(take db, d, take sink, arch_opts, take grant)
         },
         ObjectAuthority(take config) => open_bucket_request(tasks, take config, c, r, input, 1,
             None),
@@ -97,15 +102,20 @@ fn open_authority_funded(tasks: Tasks, take authority: Authority, c: Clock, r: R
         LogAuthority(d, None) => Ok(open_funded(tasks, d, c, r, options) ?=> |problem| Refusal(
             error: take problem, authority: log_authority(d))),
         LogAuthority(d, Some(take arch)) => {
-            let ArchiveAttachConfig(sink: take sink, options: arch_opts) = take arch
-            let mut db = match open_directory_bound_funded(tasks, d, c, r, options,
+            let (arch_opts, take grant) = match prepare_granted_archive(tasks, options.archive,
+                arch.binding) {
+                Ok(take prepared) => take prepared,
+                Error(take problem) => return Error(Refusal(error: take problem,
+                    authority: LogAuthority(d, Some(take arch)))),
+            }
+            let db = match open_directory_bound_funded(tasks, d, c, r, options,
                 arch_opts.binding_id, arch_opts.hold_bytes) {
                 Ok(take opened) => take opened,
                 Error(take problem) => return Error(Refusal(error: take problem,
-                    authority: LogAuthority(d, Some(ArchiveAttachConfig(sink: take sink,
-                    options: arch_opts))))),
+                    authority: LogAuthority(d, Some(take arch)))),
             }
-            start_bound_archive(take db, d, take sink, arch_opts)
+            let ArchiveAttachConfig(sink: take sink, ..) = take arch
+            start_bound_archive(take db, d, take sink, arch_opts, take grant)
         },
         ObjectAuthority(take config) => open_object_writer(tasks, take config, c, r, options, 1,
             None),
@@ -113,21 +123,25 @@ fn open_authority_funded(tasks: Tasks, take authority: Authority, c: Clock, r: R
     }
 }
 
+fn prepare_granted_archive(tasks: Tasks, settings: Option[ArchiveSettings], granted_id: u64) ->
+    Result[(ArchivePolicy, ArchiveWorkerGrant), Error] {
+    let policy = option.unwrap(granted_archive(settings, Some(granted_id))?)
+    let grant = reserve_archive_worker(tasks, policy, false)?
+    Ok((policy, take grant))
+}
+
 fn start_bound_archive(take opened: Db, d: Dir, take sink: std.object.Client,
-    arch_opts: ArchiveOptions) -> Result[Db, Refusal] waits {
+    arch_opts: ArchivePolicy, take grant: ArchiveWorkerGrant) -> Result[Db, Refusal] waits {
     let mut db = take opened
     if archive_binding_id(db) == 0 {
         if let Error(take problem) = bind_archive_hold(mut db, arch_opts.binding_id,
             arch_opts.hold_bytes) {
             let _ = close(take db)
             return Error(Refusal(error: take problem, authority: LogAuthority(d, Some(
-                ArchiveAttachConfig(sink: take sink, options: arch_opts)))))
+                ArchiveAttachConfig(sink: take sink, binding: arch_opts.binding_id)))))
         }
     }
-    if let Error(take problem) = start_archive_lane(mut db, take sink, arch_opts, false) {
-        let _ = close(take db)
-        return Error(Refusal(error: take problem, authority: log_authority(d)))
-    }
+    start_archive_lane(mut db, take sink, arch_opts, take grant, false)
     Ok(take db)
 }
 
@@ -365,8 +379,8 @@ fn open_bucket_request(tasks: Tasks, take config: ObjectAuthorityConfig, c: Cloc
         Error(take e) => return Error(Refusal(error: take e, authority: wrap_object_authority(
             take config, authority_kind))),
     }
-    open_bucket_writer(tasks, take config, c, r, choice, authority_kind, take preview, scoped fn(
-        limits: types.LimitsRep) -> Result[OpenPlan, Error] {
+    open_bucket_writer(tasks, take config, c, r, choice, input.settings.archive, authority_kind,
+        take preview, scoped fn(limits: types.LimitsRep) -> Result[OpenPlan, Error] {
         bind_selected_writer(input, limits)
     })
 }
@@ -374,15 +388,17 @@ fn open_bucket_request(tasks: Tasks, take config: ObjectAuthorityConfig, c: Cloc
 fn open_object_writer(tasks: Tasks, take config: ObjectAuthorityConfig, c: Clock, r: Random,
     options: OpenPlan, authority_kind: u8, take preview: Option[pager.PreviewRead]) -> Result[Db,
     Refusal] waits {
-    open_bucket_writer(tasks, take config, c, r, funded_bucket_choice(options), authority_kind,
-        take preview, scoped fn(_limits: types.LimitsRep) -> Result[OpenPlan, Error] {
+    open_bucket_writer(tasks, take config, c, r, funded_bucket_choice(options), options.archive,
+        authority_kind, take preview, scoped fn(_limits: types.LimitsRep) -> Result[OpenPlan,
+        Error] {
         Ok(clone(options))
     })
 }
 
 fn open_bucket_writer(tasks: Tasks, take config: ObjectAuthorityConfig, c: Clock, r: Random,
-    options: BucketChoice, authority_kind: u8, take preview: Option[pager.PreviewRead],
-    fund: scoped fn(types.LimitsRep) -> Result[OpenPlan, Error]) -> Result[Db, Refusal] waits {
+    options: BucketChoice, archive_settings: Option[ArchiveSettings], authority_kind: u8,
+    take preview: Option[pager.PreviewRead], fund: scoped fn(types.LimitsRep) -> Result[OpenPlan,
+    Error]) -> Result[Db, Refusal] waits {
     if let Error(take problem) = failure_result_from_rep(object_writer.object_open_checks(
         options.group_commits, options.group_bytes, optional_limits_to_rep(options.limits),
         options.head_poll_ms, options.checkpoint_entries, options.retain)) {
@@ -393,15 +409,30 @@ fn open_bucket_writer(tasks: Tasks, take config: ObjectAuthorityConfig, c: Clock
         return Error(Refusal(error: Unsupported(0), authority: wrap_object_authority(take config,
             authority_kind)))
     }
+    let granted_id = match view config.archive {
+        Some(a) => Some(a.binding),
+        None => None,
+    }
+    let policy = match granted_archive(archive_settings, granted_id) {
+        Ok(resolved) => resolved,
+        Error(take problem) => return Error(Refusal(error: take problem,
+            authority: wrap_object_authority(take config, authority_kind))),
+    }
+    let grant = if let Some(resolved) = policy {
+        match reserve_archive_worker(tasks, resolved, true) {
+            Ok(take reserved) => Some(take reserved),
+            Error(take problem) => return Error(Refusal(error: take problem,
+                authority: wrap_object_authority(take config, authority_kind))),
+        }
+    } else {
+        None
+    }
     let ObjectAuthorityConfig(client: take client, level_name: take level_name, op_ms,
         sim: take sim, stream: take stream, stream_root: take stream_root, cache,
         archive: take archive) = take config
     let mut initial_source = history.history_reader(take client, 0)
     initial_source.writer_claim = true
-    initial_source.archiving = match archive {
-        Some(_) => true,
-        None => false
-    }
+    initial_source.archive_binding = granted_id
     initial_source.preview = take preview
     initial_source.cache = cache
     let mut opening = Some(take initial_source)
@@ -441,20 +472,10 @@ fn open_bucket_writer(tasks: Tasks, take config: ObjectAuthorityConfig, c: Clock
         manifest.install_claim_packs(mut pages, take accepted)
     }
     let (take requests, take workers) = std.object.split(take owned_client)
-    let activation = object_writer.activate_worker(take journal_worker, take requests, take workers,
-        take src_bucket, take register, take metadata, take workspace, op_ms, sweep, generation,
-        uncovered, manifest.pack_allocation_next(pages), take names_in_order, take locator, cache,
-        take link)
-    let (take object, force_open_cut) = match take activation {
-        Ok(take active) => take active,
-        Error((take returned, take returned_workers)) => {
-            let restored = std.object.attach(take returned, take returned_workers)
-            return Error(Refusal(error: Io(Closed), authority: wrap_object_authority(
-                ObjectAuthorityConfig(client: take restored, level_name: take level_name, op_ms,
-                sim: take sim, stream: take stream, stream_root: take stream_root, cache,
-                archive: take archive), authority_kind)))
-        },
-    }
+    let (take object, force_open_cut, take start, take initial) = object_writer.stage_worker(
+        take journal_worker, take requests, take workers, take src_bucket, take register,
+        take metadata, take workspace, op_ms, sweep, generation, uncovered,
+        manifest.pack_allocation_next(pages), take names_in_order, take locator, cache, take link)
     db.accounting.checkpointed = generation
     catalog.restore_fence(mut db.schema, fence)
     db.accounting.page_resident = manifest.resident_location_charge(manifest.pack_locations(pages))
@@ -462,9 +483,39 @@ fn open_bucket_writer(tasks: Tasks, take config: ObjectAuthorityConfig, c: Clock
         op_ms)), preview: take source_preview, random: r, open: head.pair.epoch,
         options: take held_options, transfer: transfer.new_state(),
         retention: journal.record_retention(head.checkpoint.seq), packs: take pages,
-        archive_hold: manifest.recovered_archive_hold(binding_id, None, head.checkpoint.seq,
-        list.new()), pending_binding: None, archiver: None, backend: ObjectBackend(take object),
-        tasks, tiered: take tiered))
+        archive_hold: manifest.recovered_archive_hold(binding_id, archive_fields(
+        archive_settings).hold_bytes, head.checkpoint.seq, list.new()), pending_binding: None,
+        archiver: None, backend: ObjectBackend(take object), tasks, tiered: take tiered))
+    let prepared_start = if binding_id == 0 {
+        if let Some(configured) = policy {
+            bind_initial_archive(mut db, take initial, configured)
+        } else {
+            Ok(take initial)
+        }
+    } else {
+        Ok(take initial)
+    }
+    let activation: Result[(), (Error, object_writer.ObjectJournalStart)] =
+        match take prepared_start {
+        Ok(take ready) => match channel.send(start, take ready) {
+            Ok(()) => Ok(()),
+            Error(Closed(take unsent)) => Error((Io(Closed), take unsent)),
+        },
+        Error(take refused) => Error(take refused),
+    }
+    if let Error((take problem, take returned)) = take activation {
+        let restored = write_disk(mut db.disk, take returned, fn(mut state: DiskState,
+            take pending: object_writer.ObjectJournalStart) -> std.object.Client {
+            if let ObjectBackend(mut writer) = state.backend {
+                return object_writer.refused_open_client(mut writer, take pending)
+            }
+            fail("Bucket writer required")
+        })
+        return Error(Refusal(error: take problem, authority: wrap_object_authority(
+            ObjectAuthorityConfig(client: take restored, level_name: take level_name, op_ms,
+            sim: take sim, stream: take stream, stream_root: take stream_root, cache,
+            archive: take archive), authority_kind)))
+    }
     // Forced open-time cut (§12.11.5 step 7, AP16): a refused cut does not fail open.
     if force_open_cut {
         if let Ok(cut_ticket) = checkpoint(mut db) {
@@ -472,32 +523,9 @@ fn open_bucket_writer(tasks: Tasks, take config: ObjectAuthorityConfig, c: Clock
         }
     }
     if let Some(take arch) = take archive {
-        let ArchiveAttachConfig(sink: take sink, options: arch_opts) = take arch
-        if binding_id != 0 && binding_id != arch_opts.binding_id {
-            let _ = close(take db)
-            return Error(Refusal(error: Conflict("archive binding"),
-                authority: wrap_object_authority(ObjectAuthorityConfig(client: take sink,
-                level_name: take level_name, op_ms, sim: take sim, stream: take stream,
-                stream_root: take stream_root, cache, archive: None), authority_kind)))
-        }
-        if binding_id == 0 {
-            if let Error(take problem) = bind_archive_hold(mut db, arch_opts.binding_id,
-                arch_opts.hold_bytes) {
-                let _ = close(take db)
-                return Error(Refusal(error: take problem, authority: wrap_object_authority(
-                    ObjectAuthorityConfig(client: take sink, level_name: take level_name, op_ms,
-                    sim: take sim, stream: take stream, stream_root: take stream_root, cache,
-                    archive: None), authority_kind)))
-            }
-        }
-        if let Error((take problem, take back_sink)) = start_archive_lane_returning(mut db,
-            take sink, arch_opts, false) {
-            let _ = close(take db)
-            return Error(Refusal(error: take problem, authority: wrap_object_authority(
-                ObjectAuthorityConfig(client: take back_sink, level_name: take level_name, op_ms,
-                sim: take sim, stream: take stream, stream_root: take stream_root, cache,
-                archive: None), authority_kind)))
-        }
+        let ArchiveAttachConfig(sink: take sink, ..) = take arch
+        let arch_opts = option.unwrap(policy)
+        start_archive_lane(mut db, take sink, arch_opts, option.unwrap(take grant), false)
     }
     Ok(take db)
 }
@@ -603,6 +631,55 @@ fn object_cut_state(mut db: Db, take delta: HolderDelta, write_seal: scoped fn(m
         0, 0))
     durable(mut db, latest_receipt)?
     let (take paused, take resume) = take_object_journal_with(mut db, true)?
+    let mut observed: Option[host_stream.DeferredSlotReport] = None
+    let mut completion: Option[host_stream.DeferredSlotReport] = None
+    let (take lane, take outcome) = cut_object_session(mut db, take paused, take delta, write_seal,
+        target, pack_bytes, limit, mut observed, mut completion)
+    failure_result_from_rep(object_writer.return_object_journal(take lane, resume))?
+    deliver_cut_reports(take observed, take completion)
+    take outcome
+}
+
+fn deliver_cut_reports(take observed: Option[host_stream.DeferredSlotReport],
+    take completion: Option[host_stream.DeferredSlotReport]) {
+    if let Some(take head_report) = take observed {
+        host_stream.deliver_slot_report(take head_report)
+    }
+    if let Some(take completion_report) = take completion {
+        host_stream.deliver_slot_report(take completion_report)
+    }
+}
+
+// Keep the source request endpoint until the binding cut succeeds. On refusal the opener
+// can return both the source and the sink to the caller.
+fn bind_initial_archive(mut db: Db, take initial: object_writer.ObjectJournalStart,
+    config: ArchivePolicy) -> Result[object_writer.ObjectJournalStart, (Error,
+    object_writer.ObjectJournalStart)] waits {
+    edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
+        state.pending_binding = Some(config.binding_id)
+    })
+    let pack = disk_state(db).options.pack_bytes
+    let limit = cut_output_bytes(pack, db.limits)
+    let delta = orphan_owner3_delta(db)
+    let mut observed: Option[host_stream.DeferredSlotReport] = None
+    let mut completion: Option[host_stream.DeferredSlotReport] = None
+    let (take lane, take outcome) = cut_object_session(mut db, object_writer.object_journal_begin(
+        take initial), take delta, seal_page_manifest_file, None, pack, limit, mut observed,
+        mut completion)
+    let ready = object_writer.object_journal_pause(take lane)
+    deliver_cut_reports(take observed, take completion)
+    match take outcome {
+        Ok(_) => Ok(take ready),
+        Error(take problem) => Error((take problem, take ready)),
+    }
+}
+
+fn cut_object_session(mut db: Db, take paused: object_writer.ObjectJournalSession,
+    take delta: HolderDelta, write_seal: scoped fn(mut Bytes, format.DiskContext, u32) -> Result[(),
+    Error] waits, target: Option[manifest.TargetLimits], pack_bytes: u64, limit: u64,
+    mut observed: Option[host_stream.DeferredSlotReport], mut completion: Option[
+    host_stream.DeferredSlotReport]) -> (object_writer.ObjectJournalSession, Result[Ticket,
+    Error]) waits {
     let mut lane = take paused
     // §12.11.11 M6 (settle-then-archive): when bound and attached, settle sealed
     // tails in claim order then the eligible live prefix into Place GROUP entries
@@ -617,12 +694,9 @@ fn object_cut_state(mut db: Db, take delta: HolderDelta, write_seal: scoped fn(m
             db).options.group_commits), Some(db.clock))
         lane = take settled_lane
         if let Error(take problem) = take settle_res {
-            failure_result_from_rep(object_writer.return_object_journal(take lane, resume))?
-            return Error(failure_from_rep(take problem))
+            return (take lane, Error(failure_from_rep(take problem)))
         }
     }
-    let mut observed: Option[host_stream.DeferredSlotReport] = None
-    let mut completion: Option[host_stream.DeferredSlotReport] = None
     let outcome = object_cut_work(mut db, mut lane, take delta, write_seal, target, pack_bytes,
         limit, mut observed, mut completion)
     let allocated = object_writer.cut_next_pack(lane)
@@ -640,14 +714,7 @@ fn object_cut_state(mut db: Db, take delta: HolderDelta, write_seal: scoped fn(m
             })
         }
     }
-    failure_result_from_rep(object_writer.return_object_journal(take lane, resume))?
-    if let Some(take head_report) = take observed {
-        host_stream.deliver_slot_report(take head_report)
-    }
-    if let Some(take completion_report) = take completion {
-        host_stream.deliver_slot_report(take completion_report)
-    }
-    take outcome
+    (take lane, take outcome)
 }
 
 fn object_cut_work(mut db: Db, mut lane: object_writer.ObjectJournalSession,
@@ -754,8 +821,8 @@ fn object_cut_work(mut db: Db, mut lane: object_writer.ObjectJournalSession,
             locator, read_packs, cut_binding != 0, now))?
         let retained = failure_result_from_rep(object_writer.archive_retain_for_cut_with_live(
             mut lane, previous, old.checkpoint, seq, disk_state(db).options.retain, cut_binding,
-            disk_state(db).archive_hold.hold_bytes, disk_state(db).archive_hold.hold_bytes_explicit,
-            archive_witnessed_through(db), ordinary_keys, now))?
+            disk_state(db).archive_hold.hold_bytes, archive_witnessed_through(db), ordinary_keys,
+            now))?
         let published = failure_result_from_rep(object_writer.publish_cut(mut lane, installed,
             retained, locate_root, activation, take locator, object_writer.drops_attach(
             object_state(db)), mut workspace, now, mut observed, mut completion))?

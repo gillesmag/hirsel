@@ -141,7 +141,7 @@ pub type ObjectPackRead {
     direct_floor: core.Cell[u64],
     writer_claim: bool,
     preview: Option[pager.PreviewRead],
-    archiving: bool,
+    archive_binding: Option[u64],
     authority_kind: u8,
     client: std.object.Client,
     locator: HistoryLocator,
@@ -153,7 +153,7 @@ pub type ObjectPackRead {
 
 pub fn history_reader(take client: std.object.Client, deadline: u64) -> ObjectPackRead {
     ObjectPackRead(following: false, last_domain: 0, replay_domain: 0, observed: None,
-        direct_floor: cell.new(0u64), writer_claim: false, preview: None, archiving: false,
+        direct_floor: cell.new(0u64), writer_claim: false, preview: None, archive_binding: None,
         authority_kind: 1, client: take client, locator: empty_history_locator(), deadline,
         admitted_base: None, stream_root: None, cache: None)
 }

@@ -45,16 +45,48 @@ pub type Settings: cross {
     checkpoint_entries: Option[u64],
     /// Bucket writers. Defaults to DEFAULT_BUCKET_RETAIN checkpoints. Accepts 1 through 255. Leases and pins still protect their roots.
     retained_checkpoints: Option[u8],
-    /// Bucket writers. A capture's generation lease expires after this many milliseconds. Defaults to 300000. Zero expires it immediately.
-    lease_ms: Option[u64],
-    /// Bucket writers. The maximum number of distinct generations protected by live captures. Defaults to 8. Zero disables protection.
-    lease_generations: Option[u64],
+    snapshot: Option[SnapshotSettings],
+    archive: Option[ArchiveSettings],
     /// All writers. Defaults to 60 days in milliseconds. The writer ages eligible stream rows against its clock and preserves busy rows and recorded floors.
     stream_retention_ms: Option[u64],
     /// All writers. Defaults to DEFAULT_STREAMS_PER_CALLER streams. Limits new streams per caller. Existing streams retain their rows.
     streams_per_caller_max: Option[u64],
     /// Genesis, all Stores. Defaults to one stream per 4096 resident bytes. A recorded quota takes precedence at reopen and refuses an explicit mismatch. Zero disables new streams.
     streams_max: Option[u64],
+}
+
+pub type SnapshotSettings: cross {
+    /// Bucket and sim holders. Defaults to DEFAULT_LEASE_MS milliseconds. Requires a positive duration representable in nanoseconds. Each capture retains its own deadline.
+    lease_ms: Option[u64],
+    /// Bucket and sim holders. Defaults to DEFAULT_LEASE_GENERATIONS generations. Requires a positive count. Capturing another generation first expires the oldest if necessary.
+    lease_generations: Option[u64],
+}
+
+pub type ArchiveSettings: cross {
+    /// Directory and Bucket. Required for archiving. The nonzero binding must match the explicitly granted sink and the installed binding on reopen.
+    binding: Option[u64],
+    /// Required for an archive sink. Each operation gets a positive time budget in milliseconds representable in nanoseconds.
+    op_ms: Option[u64],
+    /// Archive polling interval. Defaults to DEFAULT_ARCHIVE_TICK_MS milliseconds. Requires a positive duration representable in nanoseconds.
+    tick_ms: Option[u64],
+    /// Additional source bytes retained exclusively for the archive. Defaults to None. Retain a complete dependency set at equality and release the oldest sets above the limit. Primary writes continue.
+    hold_bytes: Option[u64],
+    /// Defaults to DEFAULT_ARCHIVE_TASK_BYTES bytes. The opener must fund the positive worker grant before starting archive work.
+    task_bytes: Option[u64],
+}
+
+const DEFAULT_ARCHIVE_TICK_MS: u64 = 1000
+
+const DEFAULT_ARCHIVE_TASK_BYTES: u64 = 33554432
+
+pub type PreviewSettings: cross {
+    /// Required absolute wall time in milliseconds. Admission binds the deadline to the child, incarnation and stamp. An extension may only raise it. A listed hold protects its complete closure until its removal by CAS.
+    until_ms: u64,
+}
+
+pub type ArchiveExpirySettings: cross {
+    /// Required retained base ordinal or wall time in milliseconds. Round down to a verified base within the PITR window and protect each surviving hold. Erasure requires approval of the current plan and a published floor.
+    keep_from: ExpiryCutoff,
 }
 
 pub type ScrubSettings: cross {
@@ -102,8 +134,8 @@ pub fn default_settings() -> Settings {
         pager_task_bytes: None, readers: None, limits: None, create: None,
         head_directory_bytes: None, free_budget: None, probe_budget: None, compact_permille: None,
         claim_ms: None, head_poll_ms: None, checkpoint_entries: None, retained_checkpoints: None,
-        lease_ms: None, lease_generations: None, stream_retention_ms: None,
-        streams_per_caller_max: None, streams_max: None)
+        snapshot: None, archive: None, stream_retention_ms: None, streams_per_caller_max: None,
+        streams_max: None)
 }
 
 // The floor-sized Place funds one head with one slot per KiB of resident allowance.
@@ -182,6 +214,15 @@ fn invalid_scrub_setting(kind: Kind, s: ScrubSettings) -> Option[String] {
 }
 
 fn invalid_store_setting(kind: Kind, o: Settings) -> Option[String] {
+    if let Some(s) = o.archive {
+        if let Memory = kind {
+            return Some("store.archive.binding")
+        }
+        if let Error(take key) = archive_policy(s) {
+            return Some(take key)
+        }
+    }
+    let lifetime = snapshot_fields(o.snapshot)
     if let Some(key) = invalid_scrub_setting(kind, scrub_fields(o.scrub)) {
         return Some(key)
     }
@@ -292,9 +333,12 @@ fn invalid_store_setting(kind: Kind, o: Settings) -> Option[String] {
         if o.retained_checkpoints == Some(0u8) {
             return Some("store.retained_checkpoints")
         }
-        if let Some(ms) = o.lease_ms {
-            if int.checked_mul(ms, 1000000u64) == None {
-                return Some("store.lease_ms")
+        if lifetime.lease_generations == Some(0u64) {
+            return Some("store.snapshot.lease_generations")
+        }
+        if let Some(ms) = lifetime.lease_ms {
+            if ms == 0 || int.checked_mul(ms, 1000000u64) == None {
+                return Some("store.snapshot.lease_ms")
             }
         }
         if let Some(ms) = o.claim_ms {
@@ -308,11 +352,11 @@ fn invalid_store_setting(kind: Kind, o: Settings) -> Option[String] {
             }
         }
     } else {
-        if o.lease_ms != None {
-            return Some("store.lease_ms")
+        if lifetime.lease_ms != None {
+            return Some("store.snapshot.lease_ms")
         }
-        if o.lease_generations != None {
-            return Some("store.lease_generations")
+        if lifetime.lease_generations != None {
+            return Some("store.snapshot.lease_generations")
         }
         if o.claim_ms != None {
             return Some("store.claim_ms")
@@ -395,8 +439,8 @@ pub fn overlay_settings(instance: Settings, template: Settings) -> Result[Settin
         checkpoint_entries: overlay_field(instance.checkpoint_entries, template.checkpoint_entries),
         retained_checkpoints: overlay_field(instance.retained_checkpoints,
             template.retained_checkpoints),
-        lease_ms: overlay_field(instance.lease_ms, template.lease_ms),
-        lease_generations: overlay_field(instance.lease_generations, template.lease_generations),
+        snapshot: overlay_snapshot(instance.snapshot, template.snapshot),
+        archive: overlay_archive(instance.archive, template.archive)?,
         stream_retention_ms: overlay_field(instance.stream_retention_ms,
             template.stream_retention_ms),
         streams_per_caller_max: overlay_field(instance.streams_per_caller_max,
