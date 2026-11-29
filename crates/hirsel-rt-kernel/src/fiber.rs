@@ -456,6 +456,7 @@ impl Stack {
 
     /// Return a stack that grew to its first `COMMIT` bytes. A stack that never
     /// left them costs one load and compare, inlined into recycling.
+    #[inline]
     pub fn try_trim(&self) -> Result<(), Stop> {
         if self.is_retired() {
             return Ok(());

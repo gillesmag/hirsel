@@ -10,7 +10,7 @@ use hirsel_rt_kernel::{
     block::{self, Block},
     cause::{self, Cause},
     causes::{self, Causes, Cell},
-    fiber::{Stack, stock::Stock},
+    fiber::Stack,
     limit::Capacity,
     stack,
 };
@@ -302,7 +302,7 @@ struct Scheduler {
     prof_id: u64,
     share_heap: bool,
     runnable: ReadyQueues<Task>,
-    stacks: Stock,
+    stacks: crate::units::Stock,
     spare_task: Option<Storage>,
     idle: *mut u8,
     timers: TimerHeap<Task>,
@@ -2682,7 +2682,7 @@ unsafe fn run_root_scheduler(
         prof_id: prof::run_id(),
         share_heap: true,
         runnable: ReadyQueues::new(),
-        stacks: Stock::default(),
+        stacks: Default::default(),
         spare_task: None,
         idle: ptr::null_mut(),
 
@@ -2741,7 +2741,7 @@ unsafe fn run_root_scheduler(
     };
     let input_storage = Storage::try_new(input_bytes, 16).map_err(EndReason::RunStop)?;
     let result_storage = Storage::try_new(result_bytes, 16).map_err(EndReason::RunStop)?;
-    let root_stack = match hirsel_rt_kernel::fiber::stock::take_root() {
+    let root_stack = match crate::units::take_root_stack() {
         Some(stack) => stack,
         None => run.stacks.try_take().map_err(EndReason::RunStop)?,
     };

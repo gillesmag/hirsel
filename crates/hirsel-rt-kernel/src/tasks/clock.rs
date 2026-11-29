@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 /// Scheduler timestamps use the maximal deadline when the host clock refuses a sample.
+#[inline(never)]
 pub fn monotonic_ns() -> u64 {
     crate::host::clock::monotonic_ns().unwrap_or(u64::MAX)
 }

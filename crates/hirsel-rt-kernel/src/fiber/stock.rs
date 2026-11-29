@@ -12,28 +12,16 @@ pub trait StackStock {
     fn put_task_stack(&self, stack: Stack);
 }
 
-pub struct PoolStacks {
-    pub memory: fn() -> Option<&'static dyn StackStock>,
-    pub take_root: fn() -> Option<Stack>,
-    pub return_root: fn(Stack) -> Result<(), Stack>,
-}
-
-static POOL: std::sync::OnceLock<PoolStacks> = std::sync::OnceLock::new();
-
-pub fn install_pool(ops: PoolStacks) {
-    let _ = POOL.set(ops);
-}
-
-fn pool() -> Option<&'static PoolStacks> {
-    crate::unit::untied().then(|| POOL.get().unwrap())
-}
-
-pub fn take_root() -> Option<Stack> {
-    pool().and_then(|ops| (ops.take_root)())
+/// The unit pool that shares stacks with a dispatcher's stock, named
+/// statically by the scheduler that owns the stock.
+pub trait PoolStacks {
+    fn memory() -> Option<&'static dyn StackStock>;
+    fn return_root(stack: Stack) -> Result<(), Stack>;
 }
 
 /// Idle stacks a worker's or run's spawns reuse.
-pub struct Stock {
+pub struct Stock<P> {
+    pool: std::marker::PhantomData<fn() -> P>,
     budget: &'static Budget,
     kept: Vec<(Stack, Retained<'static>)>,
     // The prefix whose stack pages have already been returned during idle.
@@ -41,7 +29,7 @@ pub struct Stock {
     surplus: Vec<Stack>,
 }
 
-impl Default for Stock {
+impl<P: PoolStacks> Default for Stock<P> {
     fn default() -> Self {
         Self::with_budget(&RETENTION)
     }
@@ -55,9 +43,10 @@ pub fn surplus() -> bool {
     SURPLUS.load(Relaxed) != 0
 }
 
-impl Stock {
+impl<P: PoolStacks> Stock<P> {
     pub fn with_budget(budget: &'static Budget) -> Self {
         Self {
+            pool: std::marker::PhantomData,
             budget,
             kept: Vec::new(),
             cooled: 0,
@@ -70,8 +59,9 @@ impl Stock {
         (self.kept.len(), self.surplus.len())
     }
 
+    #[inline]
     pub fn try_take(&mut self) -> Result<Stack, Stop> {
-        if let Some(memory) = pool().and_then(|ops| (ops.memory)()) {
+        if let Some(memory) = P::memory() {
             return Ok(memory.take_task_stack());
         }
         if let Some(stack) = self.surplus.pop() {
@@ -105,6 +95,7 @@ impl Stock {
 
     /// Recycle a finished task's stack. A root task returns its trimmed stack
     /// to its owning unit so the unit can recycle the guarded pair together.
+    #[inline]
     pub fn recycle_ended(&mut self, is_root: bool, stack: Stack) {
         if stack.is_retired() || crate::run_stop::is_ended() {
             drop(stack);
@@ -114,8 +105,8 @@ impl Stock {
             drop(stack);
             crate::run_stop::raise(stop);
         }
-        let stack = if is_root && let Some(ops) = pool() {
-            match (ops.return_root)(stack) {
+        let stack = if is_root {
+            match P::return_root(stack) {
                 Ok(()) => return,
                 Err(stack) => stack,
             }
@@ -126,7 +117,7 @@ impl Stock {
     }
 
     fn recycle_trimmed(&mut self, stack: Stack) {
-        if let Some(memory) = pool().and_then(|ops| (ops.memory)()) {
+        if let Some(memory) = P::memory() {
             memory.put_task_stack(stack);
             return;
         }
@@ -141,8 +132,11 @@ impl Stock {
             }
         }
     }
+}
 
+impl<P> Stock<P> {
     /// Unmap the surplus; kept stacks stay for the next spawns.
+    #[inline]
     pub fn release(&mut self) {
         SURPLUS.fetch_sub(self.surplus.len(), Relaxed);
         self.surplus.clear();
@@ -161,6 +155,7 @@ impl Stock {
 
     /// Keep each reservation and its low-water word. The ended task owns no
     /// frames, so the rest of its writable pages can return to the host.
+    #[inline]
     pub fn cool_kept(&mut self) {
         for (stack, _) in self.kept.iter().skip(self.cooled) {
             let page = stack.guard_bytes();
@@ -172,7 +167,7 @@ impl Stock {
     }
 }
 
-impl Drop for Stock {
+impl<P> Drop for Stock<P> {
     fn drop(&mut self) {
         self.release();
     }

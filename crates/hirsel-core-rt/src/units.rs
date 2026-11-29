@@ -47,6 +47,7 @@ pub(crate) use launch::launch;
 #[path = "units_plan.rs"]
 mod plan;
 use hirsel_rt_kernel::unit::untied;
+pub(crate) use hooks::{Stock, take_root_stack};
 use hooks::{install_pool, pool_hooks};
 use plan::UntiedPlan;
 #[path = "units_reply.rs"]

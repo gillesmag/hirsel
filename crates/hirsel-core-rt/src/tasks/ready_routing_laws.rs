@@ -63,7 +63,7 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
             prof_id: prof::run_id(),
             share_heap: false,
             runnable: ReadyQueues::new(),
-            stacks: Stock::default(),
+            stacks: Default::default(),
             spare_task: None,
             idle: ptr::null_mut(),
 

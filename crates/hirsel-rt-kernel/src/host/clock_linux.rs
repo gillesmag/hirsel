@@ -2,8 +2,6 @@
 //! stops while the machine sleeps; the boot clock is `CLOCK_BOOTTIME`, which
 //! does not; the wall clock is `CLOCK_REALTIME`. All are vDSO reads that never
 //! enter the kernel.
-use std::io;
-
 fn read(clock: libc::clockid_t) -> Option<libc::timespec> {
     let mut now = libc::timespec {
         tv_sec: 0,
@@ -13,26 +11,24 @@ fn read(clock: libc::clockid_t) -> Option<libc::timespec> {
     (unsafe { libc::clock_gettime(clock, &mut now) } == 0).then_some(now)
 }
 
-fn nanos(now: libc::timespec) -> io::Result<u64> {
-    let overflow = || io::Error::from_raw_os_error(libc::EOVERFLOW);
-    let seconds = u64::try_from(now.tv_sec).map_err(|_| overflow())?;
-    let nanos = u64::try_from(now.tv_nsec).map_err(|_| overflow())?;
+fn nanos(now: libc::timespec) -> Option<u64> {
+    let seconds = u64::try_from(now.tv_sec).ok()?;
+    let nanos = u64::try_from(now.tv_nsec).ok()?;
     seconds
         .checked_mul(1_000_000_000)
         .and_then(|value| value.checked_add(nanos))
-        .ok_or_else(overflow)
 }
 
 /// Nanoseconds on the monotonic clock.
 #[inline(always)]
-pub fn monotonic_ns() -> io::Result<u64> {
-    nanos(read(libc::CLOCK_MONOTONIC).ok_or_else(io::Error::last_os_error)?)
+pub fn monotonic_ns() -> Option<u64> {
+    nanos(read(libc::CLOCK_MONOTONIC)?)
 }
 
 /// Nanoseconds on the suspend-inclusive boot clock.
 #[inline(always)]
-pub fn boot_ns() -> io::Result<u64> {
-    nanos(read(libc::CLOCK_BOOTTIME).ok_or_else(io::Error::last_os_error)?)
+pub fn boot_ns() -> Option<u64> {
+    nanos(read(libc::CLOCK_BOOTTIME)?)
 }
 
 /// Milliseconds since the Unix epoch on the wall clock.

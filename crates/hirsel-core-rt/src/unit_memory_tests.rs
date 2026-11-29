@@ -69,7 +69,7 @@ fn shared_retention_cross_stock_eviction_and_idle_purge() {
             stack.call(|| grow(128));
         }
         assert!(stack.committed_bytes() >= 2 * MIB);
-        let mut fibers = hirsel_rt_kernel::fiber::stock::Stock::default();
+        let mut fibers = crate::units::Stock::default();
         fibers.recycle(stack);
         assert_eq!(
             memory.retention.lock().unwrap().used,

@@ -254,6 +254,7 @@ impl Alternate {
 }
 
 impl Drop for Alternate {
+    #[inline]
     fn drop(&mut self) {
         HAS_ALTERNATE.set(false);
         // SAFETY: worker exit runs with no task or signal handler active.

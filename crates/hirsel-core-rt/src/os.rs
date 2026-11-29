@@ -521,14 +521,10 @@ unsafe fn read_clock(state: *mut u8, operation: u8) -> Option<Outcome> {
         hirsel_rt_kernel::host::clock::wall_ms()?
     } else if operation == MONO_NS {
         // SAFETY: forwarded.
-        hirsel_rt_kernel::host::clock::monotonic_ns()
-            .ok()?
-            .saturating_sub(unsafe { epoch(state) })
+        hirsel_rt_kernel::host::clock::monotonic_ns()?.saturating_sub(unsafe { epoch(state) })
     } else {
         // SAFETY: forwarded.
-        hirsel_rt_kernel::host::clock::boot_ns()
-            .ok()?
-            .saturating_sub(unsafe { epoch(state) })
+        hirsel_rt_kernel::host::clock::boot_ns()?.saturating_sub(unsafe { epoch(state) })
     };
     Some(Outcome {
         value,
