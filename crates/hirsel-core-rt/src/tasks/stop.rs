@@ -114,15 +114,20 @@ pub(crate) unsafe fn run_root_with_unit_contained(
     ended
 }
 
+type Worker = std::thread::JoinHandle<()>;
+
+struct Children {
+    workers: crate::installed::Installed<Vec<Worker>>,
+    join: fn(&mut Vec<Worker>),
+}
+
 thread_local! {
-    static UNIT_THREADS: std::cell::RefCell<Vec<std::thread::JoinHandle<()>>> = const {
-        std::cell::RefCell::new(Vec::new())
-    };
+    static UNIT_THREADS: std::cell::RefCell<Option<Children>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Dedicated Unit workers inherit their parent's execution. A scheduler joins
 /// its own children before returning the configuration and foreign-call state.
-pub(super) struct UnitThreads(Vec<std::thread::JoinHandle<()>>);
+pub(super) struct UnitThreads(Option<Children>);
 
 impl UnitThreads {
     pub(super) fn enter() -> Self {
@@ -133,10 +138,8 @@ impl UnitThreads {
 impl Drop for UnitThreads {
     fn drop(&mut self) {
         let children = UNIT_THREADS.replace(std::mem::take(&mut self.0));
-        for child in children {
-            if child.join().is_err() {
-                crate::run_stop::record(Stop::from_static(b"WorkerPanic"));
-            }
+        if let Some(mut children) = children {
+            (children.join)(&mut children.workers);
         }
     }
 }
@@ -152,13 +155,21 @@ pub(crate) fn spawn_unit_thread(job: crate::units::Job) {
         })
         .unwrap_or_else(|_| crate::run_stop::raise(Stop::from_static(b"HostThreads")));
     UNIT_THREADS.with_borrow_mut(|threads| {
-        for done in threads.extract_if(.., |child| child.is_finished()) {
-            if done.join().is_err() {
-                crate::run_stop::record(Stop::from_static(b"WorkerPanic"));
-            }
-        }
-        threads.push(handle);
+        let children = threads.get_or_insert_with(|| Children {
+            workers: crate::installed::Installed::new(Vec::new()),
+            join: |workers| join_workers(workers.drain(..)),
+        });
+        join_workers(children.workers.extract_if(.., |child| child.is_finished()));
+        children.workers.push(handle);
     });
+}
+
+fn join_workers(workers: impl Iterator<Item = Worker>) {
+    for worker in workers {
+        if worker.join().is_err() {
+            crate::run_stop::record(Stop::from_static(b"WorkerPanic"));
+        }
+    }
 }
 
 /// Run non-suspending OS code off the language fiber.

@@ -21,9 +21,20 @@ const CHUNK: usize = 64 * 1024;
 pub(crate) struct Stream {
     // Retain startup errors, including a closed fd 0, for the first read.
     input: Result<Arc<OwnedFd>, u32>,
-    helper: Mutex<Option<Arc<Helper>>>,
+    helper: Mutex<Option<crate::installed::Installed<Reader>>>,
     // Taken at the run's first secret read, given back at the run's end.
     secret_terminal: Mutex<Option<SecretTerminal>>,
+}
+
+/// The first read starts this worker. Its owner closes the queue on run
+/// teardown, after any pending secret read has restored the terminal.
+struct Reader(Arc<Helper>);
+
+impl Drop for Reader {
+    fn drop(&mut self) {
+        self.0.state.lock().unwrap().closed = true;
+        self.0.changed();
+    }
 }
 
 struct Helper {
@@ -74,11 +85,13 @@ impl Stream {
     fn helper(&self) -> Result<Arc<Helper>, u32> {
         let mut helper = self.helper.lock().unwrap();
         if let Some(helper) = &*helper {
-            return Ok(Arc::clone(helper));
+            return Ok(Arc::clone(&helper.0));
         }
         let input = self.input.as_ref().map_err(|&code| code)?;
         let started = Helper::start(Arc::clone(input)).map_err(errno)?;
-        *helper = Some(Arc::clone(&started));
+        *helper = Some(crate::installed::Installed::new(Reader(Arc::clone(
+            &started,
+        ))));
         Ok(started)
     }
 
@@ -212,10 +225,7 @@ impl Drop for Stream {
         if let Some(terminal) = self.secret_terminal.get_mut().unwrap() {
             (terminal.restore)(terminal.fd);
         }
-        if let Some(helper) = self.helper.get_mut().unwrap().take() {
-            helper.state.lock().unwrap().closed = true;
-            helper.changed();
-        }
+        self.helper.get_mut().unwrap().take();
     }
 }
 
