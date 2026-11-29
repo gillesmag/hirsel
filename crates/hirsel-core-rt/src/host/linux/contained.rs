@@ -1,6 +1,5 @@
 //! FFI-12 to FFI-14 on Linux: the contained engine, its null imports and
 //! the calling task's instances.
-use crate::abi_layout as abi;
 use crate::foreign::contained::{Call, Module, Operations, TaskInstances};
 use crate::foreign::handles::{Argument, Operands};
 use crate::limit::Payer;
@@ -9,6 +8,7 @@ use hirsel_core_contained::load::{ImageEngine, is_host_memory};
 use hirsel_core_contained::wasmtime::{
     Caller, Error, Extern, Instance, InstancePre, Linker, Memory, ResourceLimiter, Store, Trap, Val,
 };
+use hirsel_core_layout::abi_layout as abi;
 use std::any::Any;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};

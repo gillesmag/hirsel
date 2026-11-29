@@ -2,6 +2,7 @@
 //! rebuilt where it arrives.
 use super::*;
 use crate::units::ledger::conn::ConnCore;
+use hirsel_core_layout::abi_layout;
 use hirsel_core_layout::cross::{self, ELEMENT, PADDING};
 use std::{borrow::Cow, ops::Range};
 
@@ -386,7 +387,7 @@ pub(super) unsafe fn unpack_owners(
                 seq_charge(len, o[3]),
                 n,
                 o[2].clamp(1, 16) as usize,
-                crate::abi_layout::NATIVE_PLAIN,
+                abi_layout::NATIVE_PLAIN,
             );
             ptr::copy_nonoverlapping(content.add(at), p.as_ptr(), n);
             at += n;

@@ -1,7 +1,7 @@
 //! The C main owns argv views, calls the named OS boundary, then frees views.
 use super::*;
 use cranelift_codegen::ir::{InstBuilder, Value, condcodes::IntCC};
-use hirsel_cranelift::core::memory_layout as abi;
+use hirsel_core_layout::abi_layout as abi;
 
 pub(super) fn emit(
     object: &mut ObjectModule,

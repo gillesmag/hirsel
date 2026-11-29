@@ -2,7 +2,7 @@
 //! indexed so a request finds its page without scanning the whole cache.
 
 use super::{Class, DEDICATED_REUSE_MARGIN, DEDICATED_REUSE_WASTE, Page, PagePointer, page_bytes};
-use crate::abi_layout::own_prefix;
+use crate::block::own_prefix;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 

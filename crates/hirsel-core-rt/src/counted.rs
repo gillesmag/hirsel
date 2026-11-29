@@ -4,8 +4,8 @@
 //! orders Arc operations for recording and replay (CONC-10).
 
 use crate::Context;
-use crate::abi_layout::{FIXED_POINT_DONE, FIXED_POINT_NO_INDEX, fixed_point};
 use crate::block::{self, Descriptor, Point};
+use hirsel_core_layout::abi_layout::{self, FIXED_POINT_DONE, FIXED_POINT_NO_INDEX, fixed_point};
 use std::ptr::NonNull;
 
 /// Generated resumable mechanical glue. Cursor starts at zero in native node
@@ -58,15 +58,15 @@ pub struct Worklist {
     /// PACK-9.7: data owner for `site`, restored before every inherited step.
     site_owner: *const crate::causes::CauseData,
 }
-const _: () = assert!(std::mem::offset_of!(Worklist, head) == crate::abi_layout::WORKLIST_HEAD);
-const _: () = assert!(std::mem::offset_of!(Worklist, node) == crate::abi_layout::WORKLIST_NODE);
+const _: () = assert!(std::mem::offset_of!(Worklist, head) == abi_layout::WORKLIST_HEAD);
+const _: () = assert!(std::mem::offset_of!(Worklist, node) == abi_layout::WORKLIST_NODE);
 const _: () =
-    assert!(std::mem::offset_of!(Worklist, descriptor) == crate::abi_layout::WORKLIST_DESCRIPTOR);
-const _: () = assert!(std::mem::offset_of!(Worklist, point) == crate::abi_layout::WORKLIST_POINT);
-const _: () = assert!(std::mem::offset_of!(Worklist, site) == crate::abi_layout::WORKLIST_SITE);
-const _: () = assert!(std::mem::offset_of!(Worklist, failed) == crate::abi_layout::WORKLIST_FAILED);
+    assert!(std::mem::offset_of!(Worklist, descriptor) == abi_layout::WORKLIST_DESCRIPTOR);
+const _: () = assert!(std::mem::offset_of!(Worklist, point) == abi_layout::WORKLIST_POINT);
+const _: () = assert!(std::mem::offset_of!(Worklist, site) == abi_layout::WORKLIST_SITE);
+const _: () = assert!(std::mem::offset_of!(Worklist, failed) == abi_layout::WORKLIST_FAILED);
 const _: () =
-    assert!(std::mem::offset_of!(Worklist, site_owner) == crate::abi_layout::WORKLIST_SITE_OWNER);
+    assert!(std::mem::offset_of!(Worklist, site_owner) == abi_layout::WORKLIST_SITE_OWNER);
 
 type Fixed = (NonNull<u8>, *const Descriptor, u64);
 

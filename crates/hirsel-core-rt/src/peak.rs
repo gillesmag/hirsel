@@ -1,6 +1,7 @@
 //! Optional MEM-19 balances and native backing observations. Shipping builds
 //! omit the module and all hooks. An active observer follows its running unit across workers.
 use crate::{Context, limit::Funding};
+use hirsel_core_layout::abi_layout;
 use std::{
     cell::{Cell, RefCell},
     collections::BTreeMap,
@@ -445,7 +446,7 @@ mod tests {
             descriptor: block::Descriptor {
                 recipe: path,
                 charge: 40,
-                payload_offset: crate::abi_layout::NODE_PAYLOAD as u64,
+                payload_offset: abi_layout::NODE_PAYLOAD as u64,
             },
             points: [
                 at(1, 1, 0, 32),

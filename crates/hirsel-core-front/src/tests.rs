@@ -842,18 +842,14 @@ fn send_records_keep_reverse_field_cleanup() {
     assert_eq!(order("/Node"), [0, 1]);
 }
 
-mod run_time_abi {
-    include!("../../hirsel-core-rt/src/abi_layout.rs");
-}
-
 /// The run time and both engines write and read `Cause` cells by the frozen constants
 /// in `abi_layout.rs` (FORM #55, #75); core reads them through its own recipe. A layout
 /// rule that moves `CauseKind`'s tag or a field (a new niche, a reordering) must fail
 /// here rather than in a delivered chain.
 #[test]
 fn core_cause_layout_is_the_run_time_abi() {
+    use hirsel_core_layout::abi_layout as abi;
     use hirsel_core_layout::{Body as ShapeBody, FieldTy, Layout, case_word, compute};
-    use run_time_abi as abi;
     let (index, inputs) =
         program_inputs("fn f(cs: Causes) -> u64 { let mut s: u64 = 0; for c in cs { s += 1 }; s }");
     let p = Program::declare(&index, &inputs);

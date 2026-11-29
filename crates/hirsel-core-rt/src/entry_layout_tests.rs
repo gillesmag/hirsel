@@ -1,5 +1,5 @@
 use super::*;
-use crate::abi_layout::*;
+use hirsel_core_layout::abi_layout::*;
 use std::mem::{offset_of, size_of};
 
 #[test]

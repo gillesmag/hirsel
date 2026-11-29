@@ -1,6 +1,7 @@
 //! One native growth boundary shared by all emitted sequence sites. Physical
 //! reuse changes neither full-new admission nor install-before-original-refund.
 use crate::{Capacity, Context, block, limit::Payer, task_heap};
+use hirsel_core_layout::abi_layout;
 use std::ptr::NonNull;
 
 /// # Safety
@@ -26,8 +27,7 @@ pub(crate) unsafe fn grow_cold(
 ) -> Result<NonNull<u8>, Capacity> {
     // SAFETY: this is the capacity word of the caller's live carrier.
     let old_capacity = unsafe { carrier.add(16).cast::<u64>().read() };
-    let reuse =
-        old_capacity.saturating_mul(stride) >= crate::abi_layout::GROW_CALL_MIN_PAYLOAD_BYTES;
+    let reuse = old_capacity.saturating_mul(stride) >= abi_layout::GROW_CALL_MIN_PAYLOAD_BYTES;
     // SAFETY: forwarded from the caller.
     unsafe {
         replace(
@@ -62,7 +62,7 @@ pub(crate) unsafe fn replace(
     // Memcheck tracks requested extents and lacks per-slot resize metadata.
     #[cfg(not(feature = "memcheck"))]
     if kind == block::PLAIN
-        && bytes <= crate::abi_layout::GROW_SLAB_MAX_PAYLOAD_BYTES as usize
+        && bytes <= abi_layout::GROW_SLAB_MAX_PAYLOAD_BYTES as usize
         && !framed
         && let Some(original) =
             unsafe { task_heap::try_reassign_plain_slab(old, payer, bytes, align) }

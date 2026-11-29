@@ -6,8 +6,9 @@ use crate::foreign_header::{Abi, Argument, Return};
 use cranelift_codegen::ir::{AbiParam, InstBuilder, MemFlagsData, Value};
 use hirsel_core_ir::release_recipe::ForeignLeaf;
 use hirsel_core_ir::{Loan, Param, PlaceTy, Signature, TypeId};
+use hirsel_core_layout::abi_layout as abi;
 use hirsel_core_layout::{Body, CAbi, Carried, Case, Field, FieldTy, Repr, Scalar, Shape, Ty};
-use hirsel_cranelift::core::{NativeSignature, c_param, memory_layout as abi};
+use hirsel_cranelift::core::{NativeSignature, c_param};
 use std::collections::BTreeMap;
 
 #[derive(Serialize)]

@@ -1,5 +1,4 @@
-// Frozen memory ABI for both supported 64-bit targets. This file is standalone:
-// native emitters include these constants without linking runtime semantics.
+//! Frozen memory ABI shared by the runtime and native emitters.
 pub const CONTEXT_CURRENT_LIMIT: usize = 0;
 // The process C ABI is identical on the two supported 64-bit targets.
 pub const OS_CONFIG_BYTES: u32 = 256;
@@ -174,16 +173,6 @@ pub const WORKLIST_SITE_OWNER: usize = 48;
 /// Byte offset of point `k` (1-based) from its descriptor.
 pub const fn fixed_point(k: u64) -> usize {
     FIXED_DESCRIPTOR_BYTES + FIXED_POINT_BYTES * (k as usize - 1)
-}
-#[inline(always)]
-pub const fn own_prefix(kind: u8) -> usize {
-    match kind {
-        NATIVE_PLAIN => 0,
-        NATIVE_GRAPH => GRAPH_PREFIX_BYTES,
-        NATIVE_RESOURCE => RESOURCE_PREFIX_BYTES,
-        NATIVE_SPLIT_BYTES => SPLIT_BYTES_PREFIX,
-        _ => panic!("native block kind"),
-    }
 }
 // Fixed blocks are PLAIN like terminal ones: the kind is a physical layout,
 // never a cleanup decision; emitters pick fixed glue from cleanup_class. Each

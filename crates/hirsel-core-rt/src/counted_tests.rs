@@ -1,9 +1,11 @@
 use crate::{
     Context,
     abi::hirsel_core_release_buffer_enqueue,
-    abi_layout::{FIXED_POINT_NO_INDEX, NODE_PAYLOAD, fixed_point},
     block::{self, Block, Descriptor, Point},
     counted::{self, Worklist},
+};
+use hirsel_core_layout::abi_layout::{
+    FIXED_POINT_DONE, FIXED_POINT_NO_INDEX, NODE_PAYLOAD, fixed_point,
 };
 use std::ptr::{self, NonNull};
 
@@ -440,7 +442,7 @@ static LAST: Fixed<1> = Fixed {
         charge: 16,
         payload_offset: NODE_PAYLOAD as u64,
     },
-    points: [at(1, crate::abi_layout::FIXED_POINT_DONE, 0, 8)],
+    points: [at(1, FIXED_POINT_DONE, 0, 8)],
 };
 unsafe extern "C" fn last(
     _: *mut Context,

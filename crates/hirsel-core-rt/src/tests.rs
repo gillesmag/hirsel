@@ -4,7 +4,7 @@ use crate::{
     block::{Block, PLAIN},
     limit::Funding,
 };
-use hirsel_core_layout::charge;
+use hirsel_core_layout::{abi_layout::*, charge};
 
 #[test]
 fn limits_reserve_then_handover_survivors_and_reclaim_records() {
@@ -228,10 +228,7 @@ fn frozen_prefixes_match_the_emitter_contract() {
     assert_eq!(std::mem::offset_of!(Region, entry), REGION_ENTRY);
     assert_eq!(std::mem::offset_of!(Region, payer), REGION_PAYER);
     assert_eq!(std::mem::offset_of!(Region, charge), REGION_CHARGE);
-    assert_eq!(
-        crate::block::GRAPH_PREFIX_BYTES,
-        crate::abi_layout::GRAPH_PREFIX_BYTES
-    );
+    assert_eq!(crate::block::GRAPH_PREFIX_BYTES, GRAPH_PREFIX_BYTES);
     use crate::causes::{Cause, Cell, StringMessage};
     assert_eq!(size_of::<Cause>(), CAUSE_BYTES);
     assert_eq!(CAUSE_KIND, CAUSE_MESSAGE_CAPACITY);

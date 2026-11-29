@@ -12,10 +12,7 @@ use cranelift_object::{ObjectBuilder, ObjectModule};
 use hirsel_core_ir::{self as c, *};
 use hirsel_core_layout::{CAbi, Target};
 
-/// Frozen native memory layout, shared with hirsel-core-rt.
-pub mod memory_layout {
-    include!("../../hirsel-core-rt/src/abi_layout.rs");
-}
+use hirsel_core_layout::abi_layout as memory_layout;
 
 mod abi;
 pub use abi::{Signature as NativeSignature, c_param};

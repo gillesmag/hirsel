@@ -12,7 +12,7 @@ hirsel_guard::install!();
 
 pub mod abi;
 pub mod abi_host;
-pub mod abi_layout;
+use hirsel_core_layout::abi_layout;
 pub mod abi_tasks;
 #[cfg(feature = "allocation-count")]
 mod allocation_count;

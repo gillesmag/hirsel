@@ -1,6 +1,5 @@
 //! Each serial custodian owns fixed-slot slabs shared by its payers.
-//! Live small slots store their own payer ahead of the ABI ownership prefix.
-//! Dedicated mappings keep their payer in the descriptor.
+//! Small slots store their payer before the ABI prefix. Dedicated mappings store it in the descriptor.
 //!
 //! Only the custodian changes open free lists. Foreign workers publish
 //! returned slots, and an outstanding slot pins its page until collection.
@@ -12,8 +11,9 @@ pub(crate) mod custody;
 mod returns;
 pub(crate) mod slabs;
 
-use crate::{abi_layout::own_prefix, limit::Payer};
+use crate::{block::own_prefix, limit::Payer};
 use dedicated::DedicatedCache;
+use hirsel_core_layout::abi_layout;
 use std::cell::{Cell, UnsafeCell};
 use std::collections::HashMap;
 use std::mem::MaybeUninit;
@@ -30,7 +30,7 @@ pub(crate) fn before_foreign_return(pause: impl FnOnce() + 'static) {
 pub(crate) const SLAB: usize = 64 * 1024;
 const MIN_PAGE_BYTES: usize = 4096;
 const PAYER_BYTES: usize = size_of::<Payer>();
-const NATIVE_KINDS: usize = crate::abi_layout::NATIVE_SPLIT_BYTES as usize + 1;
+const NATIVE_KINDS: usize = abi_layout::NATIVE_SPLIT_BYTES as usize + 1;
 const _: () = assert!(
     own_prefix(crate::block::GRAPH) + PAYER_BYTES <= i8::MAX as usize
         && own_prefix(crate::block::RESOURCE) + PAYER_BYTES <= i8::MAX as usize

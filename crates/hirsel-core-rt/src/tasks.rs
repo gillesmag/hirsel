@@ -9,6 +9,7 @@ use crate::{
     causes::{self, Cause, Causes, Cell},
     fiber::{Stack, Stock},
 };
+use hirsel_core_layout::abi_layout;
 use hirsel_core_layout::charge;
 #[cfg(test)]
 use std::cell::Cell as Local;
@@ -449,9 +450,8 @@ struct Scheduler {
     lang: *mut crate::units_lang::LangUnit,
     lang_owned: bool,
 }
-const _: () =
-    assert!(std::mem::offset_of!(Task, arc_runtime) == crate::abi_layout::TASK_ARC_REPLAY);
-const _: () = assert!(std::mem::offset_of!(Task, arc_hooks) == crate::abi_layout::TASK_ARC_HOOKS);
+const _: () = assert!(std::mem::offset_of!(Task, arc_runtime) == abi_layout::TASK_ARC_REPLAY);
+const _: () = assert!(std::mem::offset_of!(Task, arc_hooks) == abi_layout::TASK_ARC_HOOKS);
 
 #[cfg(test)]
 pub(crate) unsafe fn task_stack(task: *const Task) -> Option<usize> {

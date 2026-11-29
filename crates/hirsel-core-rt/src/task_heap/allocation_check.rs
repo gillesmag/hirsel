@@ -1,5 +1,5 @@
 use super::NonNull;
-use crate::abi_layout::own_prefix;
+use crate::block::own_prefix;
 use hirsel_stack::valgrind_request;
 
 fn start(pointer: NonNull<u8>, kind: u8) -> usize {

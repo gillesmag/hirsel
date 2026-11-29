@@ -3,7 +3,10 @@ use super::*;
 
 #[test]
 fn foreign_host_call_canonicalizes_nan_and_restores_floats() {
-    use crate::foreign::{RESULT_F32, RESULT_F64, hirsel_core_foreign_stack, invoke};
+    use crate::foreign::{hirsel_core_foreign_stack, invoke};
+    use hirsel_core_layout::abi_layout::{
+        FOREIGN_RESULT_F32 as RESULT_F32, FOREIGN_RESULT_F64 as RESULT_F64,
+    };
 
     unsafe extern "C" fn poison(args: *mut u64) -> u64 {
         let here = 0u8;

@@ -101,7 +101,7 @@ fn matched_allocation<
     sum
 }
 
-// Access fields only through the offsets an emitter includes from abi_layout.
+// Access fields only through the offsets an emitter reads from abi_layout.
 #[inline(always)]
 unsafe fn field<T>(base: *mut u8, offset: usize) -> *mut T {
     // SAFETY: caller selects an aligned frozen field of a live task-owned object.
@@ -109,7 +109,7 @@ unsafe fn field<T>(base: *mut u8, offset: usize) -> *mut T {
 }
 #[inline(never)]
 fn emitted_region() -> u64 {
-    use hirsel_core_rt::abi_layout::*;
+    use hirsel_core_layout::abi_layout::*;
     let ctx = Context::new(u64::MAX);
     let mut region = Region::open(&ctx);
     let mut sum = 0;

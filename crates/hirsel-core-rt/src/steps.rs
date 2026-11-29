@@ -21,6 +21,7 @@
 //! accumulates for settlement at close, but cannot fund another step.
 use crate::{Context, causes};
 use hirsel_core_ids::work_steps::Work;
+use hirsel_core_layout::abi_layout;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -33,7 +34,7 @@ pub const UNBOUNDED: i64 = 1 << 62;
 /// initialize their countdown to 65,536 so pure loops observe generation end
 /// without emitting any scheduling event or ending a slice.
 pub const EMBED_QUANTUM: i64 = 65_536;
-pub const SLICE: u64 = crate::abi_layout::STEP_SLICE as u64;
+pub const SLICE: u64 = abi_layout::STEP_SLICE as u64;
 /// The first id no task has taken. Ids are nonzero and never reused in a
 /// process: a caught `OutOfTime` names its account by id (`is_active`).
 static NEXT: AtomicU64 = AtomicU64::new(1);

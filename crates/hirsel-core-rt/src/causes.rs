@@ -3,6 +3,7 @@
 //! Loaded-release literal and source metadata are carried through an aligned
 //! counted owner word at offset 40 (PACK-9.7, L2).
 
+use hirsel_core_layout::abi_layout;
 #[path = "causes_owner.rs"]
 mod owner;
 pub use crate::abi_sites::format_cell;
@@ -36,7 +37,7 @@ pub const STACK: u8 = 8;
 
 /// Core's 32-byte Cause: `Fail`'s String at 0, then the site at 24. `CauseKind` is
 /// that String's niche (FORM #75): every other kind is a capacity at or above 2^63
-/// ([`crate::abi_layout::cause_kind_word`]), so the chain owns a message buffer
+/// ([`hirsel_core_layout::abi_layout::cause_kind_word`]), so the chain owns a message buffer
 /// exactly when the capacity is nonzero and below 2^63.
 #[derive(Default)]
 #[repr(C)]
@@ -53,7 +54,7 @@ impl Cause {
         );
         Self {
             message: StringMessage {
-                capacity: crate::abi_layout::cause_kind_word(kind),
+                capacity: abi_layout::cause_kind_word(kind),
                 ..Default::default()
             },
             site,
@@ -68,13 +69,13 @@ impl Cause {
             message: StringMessage {
                 data: capacity.requested as *mut u8,
                 len: capacity.available,
-                capacity: crate::abi_layout::cause_kind_word(CAPACITY),
+                capacity: abi_layout::cause_kind_word(CAPACITY),
             },
             site,
         }
     }
     pub fn kind(&self) -> u8 {
-        crate::abi_layout::cause_kind(self.message.capacity)
+        abi_layout::cause_kind(self.message.capacity)
     }
     /// `Fail`'s message.
     pub fn message(&self) -> Option<&StringMessage> {
@@ -94,7 +95,7 @@ pub struct StringMessage {
 unsafe fn drop_string(message: &StringMessage) {
     // FORM #48: capacity alone says whether the moved carrier owns a block; one at
     // or above 2^63 is another cause kind (FORM #75).
-    if message.capacity != 0 && message.capacity < crate::abi_layout::CAUSE_KIND_START {
+    if message.capacity != 0 && message.capacity < abi_layout::CAUSE_KIND_START {
         // SAFETY: positive capacity guarantees the transferred live owned buffer.
         unsafe {
             block::free(
@@ -136,9 +137,9 @@ pub struct Cell {
 }
 
 const _: () = {
-    assert!(std::mem::offset_of!(Cell, cause) == crate::abi_layout::CAUSE_CELL_VALUE);
-    assert!(std::mem::offset_of!(Cell, next) == crate::abi_layout::CAUSE_CELL_NEXT);
-    assert!(std::mem::offset_of!(Cell, owner) == crate::abi_layout::CAUSE_CELL_OWNER);
+    assert!(std::mem::offset_of!(Cell, cause) == abi_layout::CAUSE_CELL_VALUE);
+    assert!(std::mem::offset_of!(Cell, next) == abi_layout::CAUSE_CELL_NEXT);
+    assert!(std::mem::offset_of!(Cell, owner) == abi_layout::CAUSE_CELL_OWNER);
     assert!(std::mem::offset_of!(Cell, funding) == 48);
     assert!(std::mem::align_of::<CauseData>() >= 8);
     assert!(std::mem::align_of::<OwnerPair>() >= 8);

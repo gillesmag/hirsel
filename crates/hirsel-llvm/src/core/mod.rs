@@ -1,9 +1,6 @@
 //! Direct emission of CoreIR functions, failure edges and storage recipes.
 
-/// Frozen native memory layout, shared with hirsel-core-rt.
-pub mod memory_layout {
-    include!("../../../hirsel-core-rt/src/abi_layout.rs");
-}
+use hirsel_core_layout::abi_layout as memory_layout;
 
 mod abi;
 mod alias;

@@ -1,10 +1,10 @@
 //! Task-local limit table. Bytes retain payer slots; only scope handles
 //! and union edges use structural pins. The free list retains each unused slot's
 //! pin for its next scope. Remote events never touch local fields.
-//! Native balance updates wrap because admission/refund invariants already prove
-//! their range; they do not add guards against incorrect generated bookkeeping.
+//! Admission and refund invariants bound the wrapping native balance updates.
 //! User-visible size arithmetic, Capacity and count-increment overflow stay checked.
 use crate::Capacity;
+use hirsel_core_layout::abi_layout;
 #[path = "limit_admit.rs"]
 mod admit;
 #[cfg(any(test, feature = "testing"))]
@@ -80,9 +80,9 @@ pub(crate) struct Slot {
     #[cfg(test)]
     id: usize,
 }
-const _: () = assert!(std::mem::offset_of!(Slot, local) == crate::abi_layout::LIMIT_AVAILABLE);
-const _: () = assert!(std::mem::offset_of!(Slot, domain) == crate::abi_layout::SLOT_DOMAIN);
-const _: () = assert!(std::mem::offset_of!(Domain, pending) == crate::abi_layout::DOMAIN_PENDING);
+const _: () = assert!(std::mem::offset_of!(Slot, local) == abi_layout::LIMIT_AVAILABLE);
+const _: () = assert!(std::mem::offset_of!(Slot, domain) == abi_layout::SLOT_DOMAIN);
+const _: () = assert!(std::mem::offset_of!(Domain, pending) == abi_layout::DOMAIN_PENDING);
 
 impl Slot {
     fn vacant(domain: NonNull<Domain>, _id: usize) -> Self {

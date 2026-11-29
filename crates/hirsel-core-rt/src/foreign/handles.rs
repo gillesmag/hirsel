@@ -6,6 +6,7 @@ use crate::{
     provider::{self, Outcome, Provider, Request, Step, Wait},
     tasks::{self, Outside},
 };
+use hirsel_core_layout::abi_layout;
 use std::{
     collections::{HashMap, HashSet},
     ptr,
@@ -41,8 +42,8 @@ pub struct Parameter {
 }
 
 const _: () = {
-    assert!(std::mem::size_of::<Parameter>() == crate::abi_layout::FOREIGN_PARAMETER_BYTES);
-    assert!(std::mem::offset_of!(Parameter, dir) == crate::abi_layout::FOREIGN_PARAMETER_DIR);
+    assert!(std::mem::size_of::<Parameter>() == abi_layout::FOREIGN_PARAMETER_BYTES);
+    assert!(std::mem::offset_of!(Parameter, dir) == abi_layout::FOREIGN_PARAMETER_DIR);
 };
 
 /// A thunk takes a pair of words per argument. Scalars use the first,

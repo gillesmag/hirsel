@@ -1,12 +1,25 @@
 //! Own blocks keep funding in their allocation page. Graph nodes reserve a
 //! resumable drop frame. Physical layout is separate from logical charge.
 use crate::{Capacity, Context, limit::Payer, task_heap};
+use hirsel_core_layout::abi_layout;
 use std::ptr::NonNull;
 
-pub const PLAIN: u8 = crate::abi_layout::NATIVE_PLAIN;
-pub const GRAPH: u8 = crate::abi_layout::NATIVE_GRAPH;
-pub const RESOURCE: u8 = crate::abi_layout::NATIVE_RESOURCE;
-pub(crate) const SPLIT_BYTES: u8 = crate::abi_layout::NATIVE_SPLIT_BYTES;
+pub const PLAIN: u8 = abi_layout::NATIVE_PLAIN;
+pub const GRAPH: u8 = abi_layout::NATIVE_GRAPH;
+pub const RESOURCE: u8 = abi_layout::NATIVE_RESOURCE;
+pub(crate) const SPLIT_BYTES: u8 = abi_layout::NATIVE_SPLIT_BYTES;
+
+#[inline(always)]
+pub(crate) const fn own_prefix(kind: u8) -> usize {
+    match kind {
+        PLAIN => 0,
+        GRAPH => abi_layout::GRAPH_PREFIX_BYTES,
+        RESOURCE => abi_layout::RESOURCE_PREFIX_BYTES,
+        SPLIT_BYTES => abi_layout::SPLIT_BYTES_PREFIX,
+        _ => panic!("native block kind"),
+    }
+}
+
 /// Immutable generated metadata for one concrete fixed owning shape, followed
 /// inline by its suspension [`Point`]s (abi_layout::fixed_point).
 #[repr(C)]
@@ -25,10 +38,10 @@ pub struct Point {
     pub b: u64,
     pub index: u64,
 }
-const _: () = assert!(size_of::<Descriptor>() == crate::abi_layout::FIXED_DESCRIPTOR_BYTES);
-const _: () = assert!(size_of::<Point>() == crate::abi_layout::FIXED_POINT_BYTES);
-const _: () = assert!(std::mem::offset_of!(Point, a) == crate::abi_layout::FIXED_POINT_A);
-const _: () = assert!(std::mem::offset_of!(Point, index) == crate::abi_layout::FIXED_POINT_INDEX);
+const _: () = assert!(size_of::<Descriptor>() == abi_layout::FIXED_DESCRIPTOR_BYTES);
+const _: () = assert!(size_of::<Point>() == abi_layout::FIXED_POINT_BYTES);
+const _: () = assert!(std::mem::offset_of!(Point, a) == abi_layout::FIXED_POINT_A);
+const _: () = assert!(std::mem::offset_of!(Point, index) == abi_layout::FIXED_POINT_INDEX);
 pub const GRAPH_PREFIX_BYTES: usize = size_of::<Frame>();
 #[repr(C)]
 struct Frame {

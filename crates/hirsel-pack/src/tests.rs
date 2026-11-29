@@ -350,7 +350,7 @@ fn cause_module(seed: u64, literal: &[u8], sites: Vec<u8>) -> Vec<u8> {
     data.extend_from_slice(&(literal.len() as u64).to_le_bytes());
     data.extend_from_slice(literal);
 
-    let site_owner_off = hirsel_core_rt::abi_layout::CONTEXT_SITE_OWNER as u32;
+    let site_owner_off = hirsel_core_layout::abi_layout::CONTEXT_SITE_OWNER as u32;
     let (text, text_fixups) = if x86() {
         // SysV x86-64: rdi=ctx, rsi=site, rdx=foreign_ptr, rcx=foreign_len
         // Call hirsel_core_raise_string(rdi=ctx, rsi=site, rdx=ptr, rcx=len, r8=0)

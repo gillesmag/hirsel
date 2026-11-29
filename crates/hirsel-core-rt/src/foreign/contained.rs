@@ -1,7 +1,8 @@
 //! FFI-12 to FFI-14: a contained foreign function runs in the calling task's
 //! own instance of its module, loaded in place from the image.
 use super::handles::{Kind, Parameter};
-use crate::{Context, abi_layout as abi};
+use crate::Context;
+use hirsel_core_layout::abi_layout as abi;
 use std::any::Any;
 
 pub struct Operations {

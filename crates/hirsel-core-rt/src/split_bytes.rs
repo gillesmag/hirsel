@@ -1,5 +1,6 @@
 //! Two independently charged byte ranges in one short task-heap slot.
 use crate::{Capacity, Context, block, limit::Payer, task_heap};
+use hirsel_core_layout::abi_layout;
 use std::{
     cell::UnsafeCell,
     mem::MaybeUninit,
@@ -21,7 +22,7 @@ struct Header {
     back: usize,
 }
 
-const _: () = assert!(size_of::<Header>() == crate::abi_layout::SPLIT_BYTES_PREFIX);
+const _: () = assert!(size_of::<Header>() == abi_layout::SPLIT_BYTES_PREFIX);
 const _: () =
     assert!(std::mem::offset_of!(Header, back) + size_of::<usize>() == size_of::<Header>());
 

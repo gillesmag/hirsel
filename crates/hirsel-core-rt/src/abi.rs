@@ -96,8 +96,6 @@
 //! None has failure status, admission, refund delivery or an event. All are
 //! absent from shipping archives; observed emission must link the observed archive.
 //!
-// Offset and header constants are shared verbatim with both native emitters.
-pub use crate::abi_layout::*;
 
 #[cfg(feature = "charge-observation")]
 pub use crate::peak::{
