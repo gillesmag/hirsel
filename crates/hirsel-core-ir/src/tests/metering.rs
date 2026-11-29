@@ -580,3 +580,110 @@ b7:
         );
     }
 }
+
+#[test]
+fn prepaid_phases_share_one_nonwrapping_cursor() {
+    let source = r#"core v1
+sig g0 = (u64, ptr) -> ()
+sig g1 = (u64, u64, u64) -> ()
+inst n0 = sample@1/count/phases [] []
+fn f0 = n0 g0 {
+  slot s0 = u64
+  addr a0 = s0 : u64
+  addr a1 = v14 : u64
+b0(v0: u64, v14: ptr):
+  v1: u64 = const 0
+  v2: u64 = const 3
+  v3: u64 = const 2
+  v4: u64 = const 48
+  v5: u64 = const 47
+  call rt.work_steps g1 (v0, v2, v1)
+  live s0
+  address a0
+  store a0, v1
+  v6: u64 = saturating_sub v0, v5
+  v7: u64 = saturating_sub v0, v3
+  jump b1
+b1:
+  v8: u64 = read a0
+  v9: bool = lt v8, v6
+  branch v9, b2, b3
+b2:
+  v10: u64 = wrapping_add v8, v4
+  store a0, v10
+  jump b1
+b3:
+  jump b4
+b4:
+  v11: u64 = read a0
+  v12: bool = lt v11, v7
+  branch v12, b5, b6
+b5:
+  v13: u64 = wrapping_add v11, v2
+  store a0, v13
+  jump b4
+b6:
+  return
+}
+"#;
+    let strict = |source: &str| {
+        let module = load("prepaid phases", source);
+        wf::specialized_module(&module).unwrap();
+        wf::metering_strict_with_budget(&module, &decode::Debit::unlimited())
+    };
+    strict(source).unwrap();
+    for (why, bad) in [
+        ("forged bound", source.replace("lt v8, v6", "lt v8, v0")),
+        ("wrap", source.replace("const 47", "const 46")),
+        (
+            "zero payment",
+            source.replace("(v0, v2, v1)", "(v1, v2, v1)"),
+        ),
+        (
+            "no payment",
+            source.replace("  call rt.work_steps g1 (v0, v2, v1)\n", ""),
+        ),
+        (
+            "late payment",
+            source
+                .replace("  call rt.work_steps g1 (v0, v2, v1)\n", "")
+                .replace("b3:\n", "b3:\n  call rt.work_steps g1 (v0, v2, v1)\n"),
+        ),
+        (
+            "unproved back edge",
+            source.replace("wrapping_add v11, v2", "wrapping_add v11, v1"),
+        ),
+        (
+            "second phase resets the cursor",
+            source.replace("b3:\n", "b3:\n  store a0, v1\n"),
+        ),
+        (
+            "alias resets the cursor",
+            source
+                .replace("b0(v0:", "  addr a2 = s0 : u64\nb0(v0:")
+                .replace("b3:\n", "b3:\n  address a2\n  store a2, v1\n"),
+        ),
+        (
+            "work before the payment",
+            source.replace(
+                "  call rt.work_steps",
+                "  address a1\n  store a1, v1\n  call rt.work_steps",
+            ),
+        ),
+        (
+            "failure skips the payment",
+            source
+                .replace("  call rt.work_steps g1 (v0, v2, v1)\n", "")
+                .replace(
+                    "  jump b1\nb1:",
+                    "  call rt.work_steps g1 (v0, v2, v1) fail b3\n  jump b1\nb1:",
+                )
+                .replace("b6:\n  return", "b6:\n  propagate"),
+        ),
+    ] {
+        assert!(
+            matches!(strict(&bad), Err(wf::Error::Invalid(ref message)) if message.contains("cycle")),
+            "{why}"
+        );
+    }
+}

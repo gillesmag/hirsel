@@ -456,7 +456,9 @@ is core's plain record `{ steps: u64 }`.
 
   Empty input takes only the weight. A core function whose body performs operations of the
   table takes their work steps as well as its own row's: `string.encode_base64` takes the
-  base64 row over its input and the copy row over the bytes it appends. `string.from_utf8`
+  base64 row over its input and the copy row over the bytes it appends. The encoder charges
+  the input before changing the destination. Its scalar and vector passes share one
+  advancing cursor through that input. `string.from_utf8`
   takes the prefix row over the pure ASCII bytes it starts with and the UTF-8 row over every
   byte after them. A call on a fixed-size `Inline` (`sha1.block`,
   `sha256.block`, `sha512.block`, `check.xxh3_stripe`, `check.xxh3_short_inline`) and

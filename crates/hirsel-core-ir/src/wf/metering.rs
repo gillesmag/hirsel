@@ -191,6 +191,8 @@ fn check(module: &Module, budget: &Debit<'_>, checks: Checks) -> Result<(), Erro
                             | RtOp::StepEnter
                             | RtOp::StepLeave
                             | RtOp::StepCatch
+                            | RtOp::ByteCapacity { .. }
+                            | RtOp::ReleaseStaticBytes
                             | RtOp::ZeroBytes
                             | RtOp::CompareBytes
                             | RtOp::Crc32c

@@ -398,7 +398,102 @@ fn base64_steps() -> bool {
         string.encode_base64(b)
     }
     match (done, short) {
-        (Ok(_), Error(OutOfTime(steps: 7315))) => true,
+        (Ok(_), Error(OutOfTime(steps: 7315))) => base64_phase_steps() &&
+            base64_refusal_keeps_output(),
+        _ => false,
+    }
+}
+
+// The first 24- and 48-byte SIMD passes need four lookahead bytes after
+// two leading triples. Check the scalar/vector transitions and both pads.
+fn base64_phase_steps() -> bool {
+    let source = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+    let cases =[
+        (0u64, b"prefix:"),
+        (24u64, b"prefix:MDEyMzQ1Njc4OUFCQ0RFRkdISUpLTE1O"),
+        (33u64, b"prefix:MDEyMzQ1Njc4OUFCQ0RFRkdISUpLTE1OT1BRUlNUVVZX"),
+        (34u64, b"prefix:MDEyMzQ1Njc4OUFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWA=="),
+        (35u64, b"prefix:MDEyMzQ1Njc4OUFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFk="),
+        (48u64, b"prefix:MDEyMzQ1Njc4OUFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaYWJjZGVmZ2hpamts"),
+        (57u64,
+            b"prefix:MDEyMzQ1Njc4OUFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaYWJjZGVmZ2hpamtsbW5vcHFyc3R1"),
+        (58u64,
+            b"prefix:MDEyMzQ1Njc4OUFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaYWJjZGVmZ2hpamtsbW5vcHFyc3R1dg=="),
+        (59u64,
+            b"prefix:MDEyMzQ1Njc4OUFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnc="),
+    ]
+    for (n, expected) in cases {
+        let raw = list.slice(source, 0, n)
+        // The appended output fits in one COPY quantum when nonempty.
+        let steps = 1 + (n + 7) / 8 + if n == 0 {
+            0
+        } else {
+            1
+        }
+        let done = bound steps steps {
+            let mut out = b"prefix:"
+            string.append_base64_bytes(raw, mut out)
+            take out
+        }
+        match done {
+            Ok(out) => if out != expected {
+                return false
+            },
+            _ => return false,
+        }
+    }
+    true
+}
+
+resource type Base64AppendAudit {
+    out: Bytes
+} drop(audit) {
+    if list.len(audit.out) != 7 {
+        fail("base64 changed the destination length before admission")
+    }
+    let prefix: Inline[u8, 7] =[b'p', b'r', b'e', b'f', b'i', b'x', b':']
+    for i in 0u64 .. 7u64 {
+        if audit.out[i] != prefix[i] {
+            fail("base64 changed the destination bytes before admission")
+        }
+    }
+}
+
+fn base64_refusal_keeps_output() -> bool {
+    let raw = input(58)
+    let attempt = result.unwrap(isolate(fn() -> Result[(), Capacity] {
+        let mut audit = result.unwrap(Base64AppendAudit(out: b"prefix:"))
+        bound bytes 0 {
+            string.append_base64_bytes(raw, mut audit.out)
+        }
+    }))
+    let Error(take causes) = take attempt else {
+        return false
+    }
+    let mut count: u64 = 0
+    for cause in causes {
+        match cause.kind {
+            Capacity(c) => if c.available == 0 {
+                count += 1
+            } else {
+                return false
+            },
+            _ => return false,
+        }
+    }
+    if count != 1 {
+        return false
+    }
+    // An attempted grow before the encoding debit would raise Capacity here.
+    let out = b"prefix:"
+    let denied = bound bytes 0 {
+        bound steps 1 {
+            let mut dst = take out
+            string.append_base64_bytes(raw, mut dst)
+        }
+    }
+    match denied {
+        Ok(Error(OutOfTime(steps: 1))) => true,
         _ => false,
     }
 }

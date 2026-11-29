@@ -3,6 +3,7 @@
 //! a zero-unit payment never excuses a cycle through the exit.
 use super::*;
 mod drain;
+mod phases;
 use hirsel_core_ids::work_steps::table;
 
 fn rows(body: &Body, block: usize) -> &[Inst] {
@@ -228,11 +229,6 @@ impl Cursor {
         }
         // Either use the comparison's index or capture it on the true edge
         // before any instruction can write. Later reads cannot prove progress.
-        let compared = |v| {
-            v == self.index
-                || matches!(rows(b, self.yes).first(),
-            Some(Inst::Read {result, address, mode: ReadMode::Bits}) if *result == v && *address == self.address)
-        };
         let mut next = *value;
         let mut advanced = false;
         for row in before.iter().rev() {
@@ -258,7 +254,7 @@ impl Cursor {
                     ..
                 } if result == next => {
                     // The head bounds the compared value, not an intermediate sum.
-                    return Ok(compared(left)
+                    return Ok(self.compared(b, left)
                         && f.constant(right).is_some_and(|k| {
                             k > 0
                                 && (k == 1
@@ -269,24 +265,26 @@ impl Cursor {
                 _ => {}
             }
         }
-        Ok(advanced && compared(next))
+        Ok(advanced && self.compared(b, next))
     }
 
-    fn prove(
+    fn compared(&self, b: &Body, value: ValueId) -> bool {
+        value == self.index
+            || matches!(rows(b, self.yes).first(),
+                Some(Inst::Read {result, address, mode: ReadMode::Bits})
+                    if *result == value && *address == self.address)
+    }
+
+    fn latches(
         &self,
         b: &Body,
         f: &bulk::Facts<'_>,
-        pre: usize,
-        paid: &mut [bool],
+        pre: Option<usize>,
         budget: &Debit<'_>,
-    ) -> Result<(), Error> {
-        if f.incoming(self.yes) != 1
-            || self.yes == self.no
-            || self.head == self.no
-            || !self.precharged(b, f, pre, budget)?
-            || !self.private(b, budget)?
-        {
-            return Ok(());
+        advance: impl Fn(&[Inst]) -> Result<bool, Error>,
+    ) -> Result<Option<Vec<usize>>, Error> {
+        if f.incoming(self.yes) != 1 || self.yes == self.no || self.head == self.no {
+            return Ok(None);
         }
         let mut work = Vec::new();
         let mut incoming = Vec::new();
@@ -300,8 +298,8 @@ impl Cursor {
             if block == self.no {
                 continue;
             }
-            if block == self.head || block == pre || block == 0 {
-                return Ok(());
+            if block == self.head || Some(block) == pre || block == 0 {
+                return Ok(None);
             }
             let rows = rows(b, block);
             incoming[block] += 1;
@@ -325,11 +323,11 @@ impl Cursor {
                 | Terminator::Propagate
                 | Terminator::Return(_)
                 | Terminator::Unreachable => continue,
-                _ => return Ok(()),
+                _ => return Ok(None),
             }
             if back {
-                if !self.advance(b, f, rows, budget)? {
-                    return Ok(());
+                if !advance(rows)? {
+                    return Ok(None);
                 }
                 budget.reserve(&mut latches, 1)?;
                 latches.push(block);
@@ -340,21 +338,39 @@ impl Cursor {
                     || matches!(*inst, Inst::StorageLive {slot} | Inst::StorageDead {slot} if slot == self.slot)
                     || matches!(*inst, Inst::Read {address, mode: ReadMode::Take, ..} if address == self.address)
                 {
-                    return Ok(());
+                    return Ok(None);
                 }
             }
         }
         if f.incoming(self.head) != latches.len() + 1 {
-            return Ok(());
+            return Ok(None);
         }
         for (block, count) in incoming.into_iter().enumerate() {
             budget.check()?;
             if count != 0 && f.incoming(block) != count {
-                return Ok(());
+                return Ok(None);
             }
         }
-        for block in latches {
-            paid[block] = true;
+        Ok(Some(latches))
+    }
+
+    fn prove(
+        &self,
+        b: &Body,
+        f: &bulk::Facts<'_>,
+        pre: usize,
+        paid: &mut [bool],
+        budget: &Debit<'_>,
+    ) -> Result<(), Error> {
+        if self.precharged(b, f, pre, budget)?
+            && self.private(b, budget)?
+            && let Some(latches) = self.latches(b, f, Some(pre), budget, |insts| {
+                self.advance(b, f, insts, budget)
+            })?
+        {
+            for block in latches {
+                paid[block] = true;
+            }
         }
         Ok(())
     }
@@ -368,6 +384,7 @@ pub(super) fn paid_latches(
     paid: &mut [bool],
     budget: &Debit<'_>,
 ) -> Result<(), Error> {
+    phases::paid(b, facts, paid, &budget.scratch())?;
     for (pre, term) in b.terminators.iter().enumerate() {
         budget.check()?;
         if let Terminator::Jump(e) = term
