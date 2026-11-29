@@ -126,5 +126,13 @@ def crash_part(args, root, work, engine, name, inputs_path, stop_cases, part):
         'l61-crash': ('runner@1/runner/staged_crash_main', (), ('l61-before-release', 'l61-before-flush')),
     }
     entry, scenarios, count_only = cases[part]
-    return run_crashes(root, args.compiler, args.runtime, args.bridge, args.cc, inputs_path, build, engine,
-                       entry=entry, adapter='runner_crash.c', scenarios=scenarios, count_only=count_only)
+    rows = run_crashes(root, args.compiler, args.runtime, args.bridge, args.cc, inputs_path, build, engine,
+                      entry=entry, adapter='runner_crash.c', scenarios=scenarios, count_only=count_only)
+    if part == 'l61-crash':
+        event_build = build / 'events'
+        event_build.mkdir()
+        rows.extend(run_crashes(root, args.compiler, args.runtime, args.bridge, args.cc, inputs_path,
+                                event_build, engine, entry='runner@1/runner/event_crash_main',
+                                adapter='runner_crash.c', scenarios=(),
+                                count_only=('event-before-ack', 'event-after-ack')))
+    return rows

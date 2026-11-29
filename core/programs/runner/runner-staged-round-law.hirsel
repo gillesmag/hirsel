@@ -185,6 +185,12 @@ type StagedOwner {
 
 fn staged_subscribe(to: Sender[PubIn], tasks: Tasks, clock: Clock, random: Random) -> Option[
     StagedOwner] waits {
+    staged_subscribe_to(to, tasks, clock, random, failed_read_sub(), None)
+}
+
+fn staged_subscribe_to(to: Sender[PubIn], tasks: Tasks, clock: Clock, random: Random,
+    take input: SubscriptionInput, take identity: Option[Latest[OwnerNumber]]) -> Option[
+    StagedOwner] waits {
     let (head, unused_head): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
     let service: Service[WireSession[()]] = wire_service_seed(random, no_wire(), head, clock, tasks,
         wire_defaults(1048576u64), string.new())
@@ -199,8 +205,8 @@ fn staged_subscribe(to: Sender[PubIn], tasks: Tasks, clock: Clock, random: Rando
     let (closing, closed): (Sender[()], Receiver[()]) = channel.new(1u64)
     let fence = latest.new(arc.new(std.http.ReleaseFence(prior: 0u64, latest: 0u64)))
     let join = Join(to: take events, told: take told, mark: None, closed: Some(take closed),
-        identity: None, fence: Some(latest.handle(fence)), progress: None, taken: None, first: None,
-        http_credit: None)
+        identity: take identity, fence: Some(latest.handle(fence)), progress: None, taken: None,
+        first: None, http_credit: None)
     if let Error(_) = channel.send(to, PubIn(e: Joined(take join))) {
         return None
     }
@@ -212,7 +218,7 @@ fn staged_subscribe(to: Sender[PubIn], tasks: Tasks, clock: Clock, random: Rando
     }
     owner.joined = Some(who)
     owner.publisher = Some(channel.sender(to))
-    wire_subscribed(mut owner, mut work, 1u32, failed_read_sub())
+    wire_subscribed(mut owner, mut work, 1u32, take input)
     Some(StagedOwner(owner: take owner, work: take work, to: take reply_to, inbox: take inbox,
         closing: take closing, unused_head: take unused_head, round: take register,
         fence: take fence))

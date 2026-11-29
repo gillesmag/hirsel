@@ -76,6 +76,7 @@ fn binding_mode(kind: Kind, mode: Mode, method: Method) -> bool {
         Transact => (mode == Stream || mode == Keyed) && method != Get,
         Granted => false,
         Room => false,
+        Event => false,
     }
 }
 

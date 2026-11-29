@@ -1,0 +1,80 @@
+type HandoffObservation: send {
+    inbox: Receiver[PubIn],
+    head: Latest[store.Snapshot],
+    rows: store.Reader,
+    data: store.Table[u64, u64],
+    base: u64,
+}
+
+// Let every other task reach a wait. The only task that can run another
+// emitting body is the head, which is blocked on the full publisher inbox.
+fn observe_event_handoff(take test: HandoffObservation) -> Result[(), String] waits {
+    let (_, take control) = provide.clock(0u64, 0u64)
+    let mut ticks = take control
+    let _ = clock.idle(mut ticks)
+    let first = latest.read(test.head)
+    if store.version(first) != test.base + PUBLISHER_INBOX + 1u64 || result.unwrap(store.get(
+        test.rows, first, test.data, 1u64)) != Some(PUBLISHER_INBOX + 1u64) {
+        return Error(
+            "head executed beyond the pending boundary or stopped before filling its inbox")
+    }
+    for n in 1u64 .. PUBLISHER_INBOX + 3u64 {
+        let Ok(PubIn(e: EventReleased(take boxed))) = channel.receive(test.inbox) else {
+            return Error("missing event boundary")
+        }
+        let EventBoundary(image: take image, tail: take tail, answers: take answers) = box.unbox(
+            take boxed)
+        if store.version(image) != test.base + n || list.len(answers) != 1u64 || result.unwrap(
+            store.get(test.rows, image, test.data, 1u64)) != Some(n) || tail.payload != b"A" ||
+            none(tail.prior) {
+            return Error("handoff changed the exact commit")
+        }
+        if n == 1u64 {
+            let _ = clock.idle(mut ticks)
+            if store.version(latest.read(test.head)) != test.base + PUBLISHER_INBOX + 2u64 {
+                return Error("one free slot failed to release the next body")
+            }
+        }
+    }
+    Ok(())
+}
+
+@test
+fn event_full_handoff(clock: Clock, random: Random, tasks: Tasks) -> Result[(), String] waits {
+    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory, 67108864u64,
+        store.default_settings())))
+    let handles = result.unwrap(install_subs_data(mut db))
+    let branch = store.main_branch(db)
+    let followed = result.unwrap(store.follow(mut db, branch))
+    let mut reg = result.unwrap(placed(code.describe(board_place), 1048576u64))
+    prepare_event_writers(mut reg)
+    let snapshot = store.snapshot_backing_bytes()
+    let retained = 8192u64 + snapshot + option.unwrap(charge.boxed(bytes[EventBoundary]))
+    if fold_rooms(reg).head_entry < 131072u64 + (PUBLISHER_INBOX + 2u64) * retained +
+        bytes[store.Snapshot] + snapshot {
+        return Error("head reserve omits a live boundary")
+    }
+    let key: Bytes = clone(reg.t.rows[1u64].key)
+    let Mailbox(to: take out, from: take inbox, ..) = result.unwrap(mailbox(PUBLISHER_INBOX))
+    let observer = task.spawn(tasks, bytes 2097152u64, HandoffObservation(inbox: take inbox,
+        head: take followed, rows: result.unwrap(store.reader(db, 0u64)), data: clone(handles.t),
+        base: store.main_commit_version(db)), observe_event_handoff)
+    let mut hd = Head(db: take db, publish_images: true, anonymous: anonymous_streams(),
+        r: take reg, h: arc.new(take handles), out: take out, busy: map.new(), waiting: list.new(),
+        group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64, cut: false,
+        trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
+        true))
+    let identity = latest.new(arc.new(OwnerNumber(number: 1u64)))
+    let (client, _owner): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
+    for n in 1u64 .. PUBLISHER_INBOX + 3u64 {
+        let req = LocalRequest(id: n, clock: clock, deadline: 18446744073709551615u64, credit: None,
+            caller: law_caller(1u64), key: clone(key), arg: encoded_u64(n), owner: channel.sender(
+            client), lease: latest.new(arc.new(HeadLife(active: true))), identity: latest.handle(
+            identity), seed: None)
+        result.unwrap(execute_local(mut hd, take req, false))
+    }
+    result.unwrap(task.join(take observer))?
+    let Head(db: take finished, ..) = take hd
+    result.unwrap(store.close(take finished))
+    Ok(())
+}

@@ -1,3 +1,45 @@
+fn hold_in_owner_quota(take previous: OwnerQuota, config: WireConfig, take caller: Caller,
+    take key: Bytes, take arg: Bytes) -> (OwnerQuota, Result[SubscriptionInput, ()]) {
+    let mut quota: Option[SubscriptionRoom] = match take previous {
+        NoQuota => None,
+        PlainQuota(take present) => Some(take present),
+        EventQuota(take previous_account) => {
+            let mut accounting = take previous_account
+            let held = owner_subscription_hold(mut accounting.room, config, take caller, take key,
+                take arg)
+            return (EventQuota(take accounting), take held)
+        },
+    }
+    let held = owner_subscription_hold(mut quota, config, take caller, take key, take arg)
+    let after = match take quota {
+        Some(take present) => PlainQuota(take present),
+        None => NoQuota
+    }
+    (take after, take held)
+}
+
+fn owner_subscription_hold(mut held_quota: Option[SubscriptionRoom], config: WireConfig,
+    take caller: Caller, take key: Bytes, take arg: Bytes) -> Result[SubscriptionInput, ()] {
+    if let None = held_quota {
+        let limit = int.saturating_sub(WIRE_SESSION_CEILING, wire_fixed_pool_bytes(config) +
+            config.n_granted)
+        match subscription_room(limit, config.max_subs, config.budget, int.saturating_sub(
+            config.socket.max_frame, DONE_FRAME_RESERVE)) {
+            Ok(take quota) => {
+                held_quota = Some(take quota)
+            },
+            Error(_) => return Error(()),
+        }
+    }
+    let mut quota = option.unwrap(replace(mut held_quota, None))
+    let held = subscription_hold(mut quota, take caller, take key, take arg)
+    held_quota = Some(take quota)
+    match take held {
+        Ok(take input) => Ok(take input),
+        Error(_) => Error(())
+    }
+}
+
 // An Ended the owner makes itself passes unchecked; a publisher-made one is content (§3).
 fn wire_end[G: send](mut s: WireSession[G], mut output: List[WireOutput], sub: u32,
     take outcome: Outcome) {
@@ -100,26 +142,17 @@ fn wire_plan_subscribe[G: send, H: shareable + inert + send](mut s: WireSession[
     if let Some(take why) = take refused {
         return Ok(SubscriptionRefusal(sub, Refused(take why)))
     }
-    if let None = s.subscription_room {
-        let limit = int.saturating_sub(WIRE_SESSION_CEILING, wire_fixed_pool_bytes(s.config) +
-            s.config.n_granted)
-        match subscription_room(limit, s.config.max_subs, s.config.budget, int.saturating_sub(
-            s.config.socket.max_frame, DONE_FRAME_RESERVE)) {
-            Ok(take quota) => {
-                s.subscription_room = Some(take quota)
-            },
-            Error(_) => return Ok(SubscriptionRefusal(sub, Refused(Overloaded))),
-        }
-    }
     let caller: Caller = clone(subject)
     let room_req = match entry.ephemeral {
         Some(registered) => Some(RoomRequest(key: RoomKey(entry: registered.index, arg: clone(arg)),
             codec: (registered.codecs)(), bounds: registered.bounds)),
         None => None,
     }
-    let mut quota = option.unwrap(replace(mut s.subscription_room, None))
-    let held = subscription_hold(mut quota, take caller, take key, take arg)
-    s.subscription_room = Some(take quota)
+    let config = s.config
+    let previous = replace(mut s.subscription_room, NoQuota)
+    let (take room_after, take held) = hold_in_owner_quota(take previous, config, take caller,
+        take key, take arg)
+    s.subscription_room = take room_after
     match take held {
         Ok(take input) => match take room_req {
             Some(take plan) => Ok(PlannedRoomSubscribe(sub, take plan, take input)),

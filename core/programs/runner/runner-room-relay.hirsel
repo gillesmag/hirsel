@@ -116,8 +116,8 @@ fn notify_room_owner(mut desk: RoomDesk) {
     }
 }
 
-fn room_out(mut desk: RoomDesk, take event: RoomOut) {
-    if let Ok(()) = channel.try_send(desk.out, take event) {
+fn room_out(mut desk: RoomDesk, take message: RoomOut) {
+    if let Ok(()) = channel.try_send(desk.out, take message) {
         desk.posted = true
         notify_room_owner(mut desk)
     }
@@ -620,8 +620,8 @@ fn room_drop_desk(mut relay: RoomRelay, id: RoomSession) {
     }
 }
 
-fn room_relay_event(mut relay: RoomRelay, rounds: Latest[RoundAt], take event: RoomRelayIn) {
-    match take event {
+fn room_relay_event(mut relay: RoomRelay, rounds: Latest[RoundAt], take message: RoomRelayIn) {
+    match take message {
         Desk(take desk) => {
             let id = desk.session
             list.push(mut relay.owners, id)

@@ -1,0 +1,275 @@
+fn board_admit(tx: store.Tx, h: Qh, caller: Caller, take topic: u8) -> Result[Access[()],
+    Capacity] {
+    if caller != law_caller(1u64) || topic != 7u8 {
+        return Ok(Deny)
+    }
+    let permission = result.unwrap(store.fetch(tx, h.t, 0u64))
+    if permission != Some(1u64) {
+        return Ok(Deny)
+    }
+    Ok(Allow(table_answer("data", h.t, Included(1u64), Included(1u64))?))
+}
+
+fn board_feed() -> Feed[Qh, u8, (), u8] {
+    feed(code.describe(board_admit), std.codec.of_u8())
+}
+
+fn board_toggle(mut tx: EventTx, h: Qh, _author: Caller, take value: u64) -> Result[u64, ()] {
+    with_rows(mut tx, scoped fn(mut rows: store.Tx) {
+        result.unwrap(store.put(mut rows, h.t, 1u64, value))
+    })
+    if value != 0u64 {
+        result.unwrap(emit(mut tx, board_feed(), 7u8, 65u8))
+        result.unwrap(emit(mut tx, board_feed(), 7u8, 65u8))
+    } else {
+        result.unwrap(emit(mut tx, board_feed(), 8u8, 88u8))
+        result.unwrap(emit(mut tx, board_feed(), 7u8, 66u8))
+    }
+    Ok(value)
+}
+
+fn board_place(mut r: Registry[(), Qh]) -> Result[(), RegisterError] {
+    event(mut r, board_feed(), law_query_slots()?, 131072u64, 2000000u64)?
+    transact_emitting_unrecovered(mut r, code.describe(board_toggle), EventLimits(count: 4u32,
+        byte_count: 8192u64), 131072u64, 2000000u64)
+}
+
+fn board_local(mut hd: Head[(), Qh], mut peer: StagedOwner, clock: Clock, identity: Latest[
+    OwnerNumber], key: Bytes, id: u64, value: u64) -> Result[(), String] waits {
+    let req = LocalRequest(id, clock, deadline: 18446744073709551615u64, credit: None,
+        caller: law_caller(1u64), key: clone(key), arg: encoded_u64(value), owner: channel.sender(
+        peer.to), lease: latest.new(arc.new(HeadLife(active: true))), identity: latest.handle(
+        identity), seed: None)
+    map.insert(mut peer.owner.local_inflight, id, None)
+    execute_local(mut hd, take req, false) ?=> |_| "head failed emitting call"
+    Ok(())
+}
+
+fn board_packet(packet: Bytes, version: u64, id: u64, value: u64, expected: Bytes) -> Result[(),
+    String] {
+    let mut decoder = std.websocket.decoder(Client, 65536u64)
+    let mut index = 0u64
+    let Message(take body) = std.websocket.next(mut decoder, packet, mut index) else {
+        return Error("socket frame was incomplete")
+    }
+    let codec: std.codec.Codec[Frame] = std.codec.of()
+    let Batch(at, complete, groups, done, local) = result.unwrap(std.codec.decode(codec,
+        body)) else {
+        return Error("expected a batch")
+    }
+    if index != list.len(packet) || at != version || list.len(complete) != 0u64 || list.len(
+        groups) != 1u64 || list.len(done) != 0u64 || list.len(local) != 1u64 {
+        return Error("batch boundaries or outcomes changed")
+    }
+    let g = view groups[0u64]
+    if g.sub != 1u32 || g.value != expected || list.len(g.rows) != 1u64 || g.rows[0u64].value !=
+        Some(encoded_u64(value)) {
+        return Error("intermediate row or event bytes changed")
+    }
+    let LocalDone(id: got, outcome: Returned(reply)) = view local[0u64] else {
+        return Error("call failed")
+    }
+    let result_codec: std.codec.Codec[Result[u64, ()]] = std.codec.of()
+    if got != id || result.unwrap(std.codec.decode(result_codec, reply)) != Ok(value) {
+        return Error("wrong local call reply")
+    }
+    Ok(())
+}
+
+type BoardObservation: send {
+    writes: Receiver[StagedSocket],
+    pending: Receiver[PubIn],
+    latch: Receiver[u32],
+    release: Sender[()],
+}
+
+fn board_observe(take observing: BoardObservation) -> (Receiver[StagedSocket], Receiver[
+    PubIn]) waits {
+    let BoardObservation(writes: take writes, pending: take pending, latch: take latch,
+        release: take release) = take observing
+    if result.unwrap(channel.receive(latch)) != 2u32 {
+        fail("predecessor and v did not share a physical group")
+    }
+    if let Error(Empty) = channel.try_receive(pending) {} else {
+        fail("head released before sync")
+    }
+    if let Error(Empty) = channel.try_receive(writes) {} else {
+        fail("socket wrote before sync")
+    }
+    result.unwrap(channel.send(release, ()))
+    (take writes, take pending)
+}
+
+@test
+fn event_publication_socket(d: Dir, clock: Clock, random: Random, tasks: Tasks) -> Result[(),
+    String] waits {
+    board_socket_trial(d, clock, random, tasks, false)
+}
+
+@test
+fn event_poison_before_ack(d: Dir, clock: Clock, random: Random, tasks: Tasks) -> Result[(),
+    String] waits {
+    board_socket_trial(d, clock, random, tasks, true)
+}
+
+fn board_socket_trial(d: Dir, clock: Clock, random: Random, tasks: Tasks, poison: bool) -> Result[
+    (), String] waits {
+    let mut path = string.with_capacity(64u64)
+    let dir = result.unwrap(std.dir.create_temp(d, mut path))
+    let mut disk_settings = store.default_settings()
+    disk_settings.diagnostic = Some(store.DiagnosticSettings(journal_timing: Some(true)))
+    let mut db = result.unwrap(store.open(tasks, dir, clock, random, store.writer_opening(Directory,
+        134217728u64, disk_settings)))
+    let handles = result.unwrap(install_subs_data(mut db))
+    let Committed(base_commit) = result.unwrap(store.run(mut db, None, handles.t, fn(mut tx,
+        data) -> Result[(), store.Error] {
+        store.put(mut tx, data, 0u64, 1u64)?
+        store.put(mut tx, data, 1u64, 0u64)
+    })) else {
+        return Error("base commit")
+    }
+    result.unwrap(store.durable(mut db, base_commit.ticket))
+    let _ = store.manage_journal_groups(mut db)
+    let a = store.main_commit_version(db)
+    let mut reg = result.unwrap(placed(code.describe(board_place), 1048576u64))
+    prepare_event_writers(mut reg)
+    let (take feed_key, take writer_key): (Bytes, Bytes) = (clone(reg.t.rows[0u64].key), clone(
+        reg.t.rows[1u64].key))
+    let Mailbox(to: take publisher_in, from: take inbox, rounds: take rounds) = result.unwrap(
+        mailbox(8u64))
+    let (ready, started): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
+        channel.new(1u64)
+    let publishing = task.spawn(tasks, bytes 8388608u64, Publish(placing: placing_at(code.describe(
+        board_place), 1048576u64), n_place: 1048576u64, staging: 1048576u64, h: arc.new(
+        store.copy_env(handles)), read_handle: result.unwrap(store.reader(db, 0u64)), base: RowsAt(
+        store.snapshot(db)), from: take inbox, rounds: take rounds, ready: take ready), publish)
+    if let Ok(None) = channel.receive(started) {} else {
+        return Error("publisher startup")
+    }
+    let (network, port) = provide.net(bytes 4096u64)
+    let (write_to, writes): (Sender[StagedSocket], Receiver[StagedSocket]) = channel.new(4u64)
+    let (commands, recording): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let recorder = task.spawn(tasks, bytes 65536u64, StagedRecorder(port: take port,
+        next: take recording, clock, writes: take write_to), staged_record)
+    let mut socket = staged_open_socket(network, commands)
+    let identity = latest.new(arc.new(OwnerNumber(number: 9u64)))
+    let sub = SubscriptionInput(grants: None, room: None, key: take feed_key, arg: b"\x07",
+        caller: law_caller(1u64))
+    let mut peer = option.unwrap(staged_subscribe_to(publisher_in, tasks, clock, random, take sub,
+        Some(latest.handle(identity))))
+    if staged_receive(mut peer, mut socket, commands) != a {
+        return Error("wrong initial base")
+    }
+    let _ = result.unwrap(channel.receive(writes))
+    let (hold, pending): (Sender[PubIn], Receiver[PubIn]) = channel.new(3u64)
+    let mut hd = Head(db: take db, publish_images: true, anonymous: anonymous_streams(),
+        r: take reg, h: arc.new(take handles), out: take hold, busy: map.new(), waiting: list.new(),
+        group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64, cut: false,
+        trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
+        true))
+    if poison {
+        let handles_at_commit = Qh(t: clone(hd.h.t))
+        let decided = result.unwrap(store.run(mut hd.db, None, handles_at_commit, crash_event_body))
+        let Committed(store.Done(value: (_, Some(take tail)), ticket: ticket, ..)) =
+            take decided else {
+            return Error("missing event before failed durability")
+        }
+        hd.last = Some(ticket)
+        store.fixture_broken_handoff(mut hd.db)
+        if let Error(Poisoned(Closed)) = release_events(mut hd, take tail) {} else {
+            return Error("event release did not propagate the broken journal handoff")
+        }
+        if let Error(Empty) = channel.try_receive(pending) {} else {
+            return Error("poisoned head released a boundary")
+        }
+        if let Ok(WireEvent(e: FromRunner(take leaked))) = channel.try_receive(peer.inbox) {
+            let _ = staged_send(mut peer, mut socket, commands, take leaked)
+            return Error("poisoned event reached the owner")
+        }
+        if let Error(Empty) = channel.try_receive(writes) {} else {
+            return Error("poisoned event wrote socket bytes")
+        }
+        result.unwrap(channel.send(publisher_in, PubIn(e: Halt)))
+        result.unwrap(task.join(take publishing))
+        let _ = take commands
+        result.unwrap(task.join(take recorder))
+        store.allow_unverified_teardown(mut hd.db)
+        let Head(db: take failed, ..) = take hd
+        if let Error(Poisoned(Closed)) = store.close(take failed) {} else {
+            return Error("poisoned close")
+        }
+        result.unwrap(std.dir.remove_all(d, path))
+        return Ok(())
+    }
+    let before = option.unwrap(result.unwrap(store.journal_stats(hd.db)))
+    let store.FixtureSyncLatch(submitted: take submitted, release: take release,
+        forwarder: take forwarding) = store.fixture_hold_group(mut hd.db, tasks)
+    let observing = task.spawn(tasks, bytes 65536u64, BoardObservation(writes: take writes,
+        pending: take pending, latch: take submitted, release: take release), board_observe)
+    let Committed(predecessor) = result.unwrap(store.run(mut hd.db, None, (), fn(mut tx, _unit) ->
+        Result[(), ()] {
+        let _ = store.info(mut tx);
+        Ok(())
+    })) else {
+        return Error("ordinary predecessor")
+    }
+    hd.last = Some(predecessor.ticket)
+    board_local(mut hd, mut peer, clock, identity, writer_key, 21u64, 1u64)?
+    board_local(mut hd, mut peer, clock, identity, writer_key, 22u64, 0u64)?
+    let (take recorded, take released) = result.unwrap(task.join(take observing))
+    let after = option.unwrap(result.unwrap(store.journal_stats(hd.db)))
+    if after.frames_per_group[1u64] != before.frames_per_group[1u64] + 1u64 ||
+        after.frames_per_group[0u64] != before.frames_per_group[0u64] + 1u64 || after.frames !=
+        before.frames + 3u64 {
+        return Error("Directory worker did not sync two frames followed by one")
+    }
+    if let Ok(_) = channel.try_receive(recorded) {
+        return Error("socket wrote while publisher held")
+    }
+    for _ in 0u64 .. 3u64 {
+        result.unwrap(channel.send(publisher_in, result.unwrap(channel.try_receive(released))))
+    }
+    // Stage both updates at the owner before allowing its writer to take the first frame.
+    for _ in 0u64 .. 2u64 {
+        let Ok(WireEvent(e: FromRunner(take notice))) = channel.receive(peer.inbox) else {
+            return Error("missing event update")
+        }
+        let _ = result.unwrap(wire_step(mut peer.owner, mut peer.work, WRunner(take notice)))
+    }
+    if let Ok(_) = channel.try_receive(recorded) {
+        return Error("socket wrote while writer held")
+    }
+    for i in 0u64 .. 2u64 {
+        let frame = option.unwrap(result.unwrap(wire_take_output(peer.owner, mut peer.work)))
+        let outbound = result.unwrap(std.wsock.outbound(Server, wire_defaults(0u64).socket, None))
+        let bytes_out = result.unwrap(encode_published_frame(outbound, frame,
+            peer.work.state.packing))
+        result.unwrap(channel.send(commands, ()))
+        if result.unwrap(host.send_pair(mut socket, bytes_out, b"", Never)) != list.len(bytes_out) {
+            return Error("partial socket write")
+        }
+        wire_sent(mut peer.owner, mut peer.work)
+        let write = result.unwrap(channel.receive(recorded))
+        let expected = if i == 0u64 {
+            b"\0\0\0\0\x02\0\0\0\0\0\0\0A\x01\0\0\0A"
+        } else {
+            b"\0\0\0\0\x01\0\0\0\0\0\0\0B"
+        }
+        board_packet(write.packet, a + i + 2u64, 21u64 + i, 1u64 - i, expected)?
+    }
+    result.unwrap(channel.send(publisher_in, PubIn(e: Halt)))
+    result.unwrap(task.join(take publishing))
+    let _ = take commands
+    result.unwrap(task.join(take recorder))
+    let Head(db: take finished, ..) = take hd
+    result.unwrap(store.close(take finished))
+    result.unwrap(task.join(take forwarding))
+    result.unwrap(std.dir.remove_all(d, path))
+    Ok(())
+}
+
+fn encoded_u64(value: u64) -> Bytes {
+    let mut raw: Bytes = list.new()
+    std.codec.put_u64(value, mut raw)
+    take raw
+}

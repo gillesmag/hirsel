@@ -76,12 +76,11 @@ fn encode_query_value[R](codec: std.codec.Codec[R], value: R, steps: u64) -> Res
     }
 }
 
-fn query_projection[H: inert + send, Outer: send, A, R](access: PublisherReads,
-    read_handle: store.Reader, attempt: QueryAttempt[H, A, R], declared: Slots[Outer],
-    bindings: List[BoundSlot], newest: store.Snapshot, prior: store.Snapshot, rows: Log[Row],
-    old: Option[View[List[Cover]]]) -> Queried waits {
-    let steps = attempt.steps
-    match store.look(read_handle, newest, Some(steps), attempt, query_attempt) {
+fn query_projection[Outer: send](access: PublisherReads, read_handle: store.Reader,
+    take looked: Result[store.Looked[Result[Answer[Bytes], Outcome]], store.Error], steps: u64,
+    declared: Slots[Outer], bindings: List[BoundSlot], newest: store.Snapshot,
+    prior: store.Snapshot, rows: Log[Row], old: Option[View[List[Cover]]]) -> Queried waits {
+    match take looked {
         Ok(Seen(take answer)) => {
             let store.Seen(value: take output, reads: take reads, ..) = take answer
             let accepted = match take output {
@@ -141,8 +140,11 @@ fn adapt_query[H: inert + send, Outer: send, A, R](body: QueryBody[H, A, R], ca:
                 caller: store.copy_env(caller), arguments: store.copy_env(arg), steps: steps)
         })
         match take prepared {
-            Ok(Ok(take attempt)) => query_projection(access, read_handle, attempt, declared,
-                bindings, newest, prior, rows, old),
+            Ok(Ok(take attempt)) => {
+                let looked = store.look(read_handle, newest, Some(steps), attempt, query_attempt)
+                query_projection(access, read_handle, take looked, steps, declared, bindings,
+                    newest, prior, rows, old)
+            },
             Ok(Error(cs)) => Stopped(projection_cause(cs)),
             Error(problem) => Stopped(Failed(OutOfBytes(capacity_room(problem)))),
         }

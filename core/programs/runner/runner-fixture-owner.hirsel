@@ -1,5 +1,5 @@
-fn fixture_content(owner: FixtureOwner, take event: WireEvent) -> () waits {
-    let Notice(e: take e) = publisher_notice(take event)
+fn fixture_content(owner: FixtureOwner, take message: WireEvent) -> () waits {
+    let Notice(e: take e) = publisher_notice(take message)
     let mut dropped: List[u32] = list.new()
     if let Updated(Update(version: _, content: Some(take o), outcomes: take outcomes)) = take e {
         let mut rows: List[KeyedDone] = list.new()
@@ -28,8 +28,8 @@ pub fn fixture_close(take owner: FixtureOwner) -> () waits {
     let _ = channel.send(owner.post, PubIn(e: Left(owner.who)))
 }
 
-fn publisher_notice(take event: WireEvent) -> Notice {
-    let WireEvent(e: take input) = take event
+fn publisher_notice(take message: WireEvent) -> Notice {
+    let WireEvent(e: take input) = take message
     match take input {
         FromRunner(take notice) => take notice,
         _ => fail("publisher fixture: non-publisher event")

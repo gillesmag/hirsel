@@ -312,9 +312,9 @@ fn test_unique_conflict_wire(clock: Clock, random: Random) -> Result[(), String]
         t: store.keyed_time(head.db), n: 1u64), 0u64, take key, clone(b"\x07\x00\x00\x00"), take to)
     result.unwrap(head_arrival(mut head, take request, false, false))
     result.unwrap(gate(mut head))
-    let PubIn(e: take event) = result.unwrap(channel.receive(releases))
+    let PubIn(e: take message) = result.unwrap(channel.receive(releases))
     let Released(Release(version: Some(version), snapshot: Some(take snapshot),
-        answers: take answers)) = take event else {
+        answers: take answers)) = take message else {
         return Error("missing reply-only release")
     }
     if store.version(snapshot) != version || list.len(answers) != 1u64 {

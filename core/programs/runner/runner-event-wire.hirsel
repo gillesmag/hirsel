@@ -1,0 +1,154 @@
+type EventSessionBudget: send {
+    room: Option[SubscriptionRoom],
+    held: u64,
+}
+
+type OwnerQuota: send = NoQuota | PlainQuota(SubscriptionRoom) | EventQuota(Box[EventSessionBudget])
+
+fn has_event_entries[G: send, H: shareable + inert + send](reg: Registry[G, H]) -> bool {
+    for row in reg.t.exported {
+        if row.described.kind == Event {
+            return true
+        }
+    }
+    false
+}
+
+fn enable_event_wire[G: send](mut service: Service[WireSession[G]]) {
+    service.context.subscription_room = EventQuota(box.new(EventSessionBudget(room: None,
+        held: 0u64)))
+    service.step = wire_event_step
+}
+
+fn owner_output_budget[G: send](s: WireSession[G]) -> u64 {
+    match s.subscription_room {
+        NoQuota => s.config.budget,
+        PlainQuota(_) => s.config.budget,
+        EventQuota(accounting) => int.saturating_sub(s.config.budget, accounting.held),
+    }
+}
+
+fn charge_held_frame(mut accounting: Box[EventSessionBudget], size: u64) {
+    accounting.held = size
+}
+
+fn wire_event_step[G: send](mut s: WireSession[G], mut work: WireWork, take input: ServiceInput) ->
+    Result[Option[Frame], u16] {
+    if let WPoll(true) = input {
+        if has_retired_event(work.state.output, s.subs) {
+            let version = s.last
+            wire_reset_rows(mut s, mut work.state.output, version, list.new(), list.new(),
+                list.new())?
+        }
+    }
+    let released = match input {
+        WSent => true,
+        WDropped => true,
+        _ => false
+    }
+    if released {
+        if let EventQuota(mut accounting) = s.subscription_room {
+            charge_held_frame(mut accounting, 0u64)
+        }
+    }
+    let budget = s.config.budget
+    s.config.budget = owner_output_budget(s)
+    let stepped = wire_step(mut s, mut work, take input)
+    s.config.budget = budget
+    let selected = (take stepped)?
+    if let Some(frame) = view selected {
+        let size = wire_output_size(frame) + cached_groups_size(work.state.packing) +
+            encoded_done_bytes(work.state.encoded)
+        // Server try_encode_parts reserves payload + 14 before it writes either header.
+        let held = option.unwrap(charge.seq(bytes[u8], size + 14u64))
+        if let EventQuota(mut accounting) = s.subscription_room {
+            charge_held_frame(mut accounting, held)
+        }
+        list.push(mut work.state.sending, WireMark(kind: EventStorage(held), credit: None))
+    }
+    Ok(take selected)
+}
+
+fn held_external_bytes(marks: List[WireMark]) -> u64 {
+    if list.len(marks) != 0u64 {
+        if let EventStorage(n) = marks[list.len(marks) - 1u64].kind {
+            return n
+        }
+    }
+    0u64
+}
+
+fn event_write_instances(mut marks: List[WireMark]) -> Option[List[(u32, u64)]] {
+    let end = list.len(marks)
+    let held = held_external_bytes(marks)
+    let left = if held == 0u64 {
+        end
+    } else {
+        end - 1u64
+    }
+    if left == 0u64 {
+        return None
+    }
+    let stamped = match marks[left - 1u64].kind {
+        EventInstances(_) => true,
+        _ => false
+    }
+    if stamped {
+        let WireMark(kind: EventInstances(take stamps), ..) = list.remove(mut marks, left -
+            1u64) else {
+            fail("runner: missing event instances")
+        }
+        return Some(take stamps)
+    }
+    None
+}
+
+fn allocate_event_wire[G: send, H: shareable + inert + send](take installed: Registry[G, H],
+    place_room: u64) -> own[send] fn(mut WireSession[G], take ServiceAllocation) -> Result[
+    ServicePlan, u16] {
+    fn(mut s: WireSession[G], take request: ServiceAllocation) -> Result[ServicePlan, u16] {
+        if let AcceptHello(_) = view request {
+            s.n_place = place_room
+        }
+        let budget = s.config.budget
+        if let DeliverUpdate(_) = view request {
+            s.config.budget = owner_output_budget(s)
+        }
+        let plan = wire_service_allocate(mut s, installed, take request)
+        s.config.budget = budget
+        take plan
+    }
+}
+
+// Both Batch and Reset start with the same FIN/binary octet. A blocked send owns
+// only that public octet. Once accepted, the owner chooses which frame to finish.
+fn finish_event_prefix[C: send](mut st: WireLoop[C], mut service: Box[Service[C]], pool: Sender[
+    WireAllocation[C]], take held: Box[WireWrite]) -> Result[(), std.wsock.Error] waits {
+    let mut job = box.unbox(take held)
+    let (take original, take selected) = decide_event_suffix(mut job, mut service, mut st.work)?
+    let packet = match take selected {
+        None => take original,
+        Some(take reset) => {
+            let groups = replace(mut st.work.state.packing, list.new())
+            let rows = replace(mut st.work.state.encoded, list.new())
+            wire_pack(pool, st.encoded_to, st.encoded_from, take reset, take groups, take rows)?
+        },
+    }
+    job.source = EventSuffix(box.new(take packet))
+    start_owner_write(mut st, take job)
+    Ok(())
+}
+
+fn decide_event_suffix[C: send](mut job: WireWrite, mut service: Box[Service[C]],
+    mut work: WireWork) -> Result[(Bytes, Option[Frame]), std.wsock.Error] {
+    let EventPrefix(take starting) = replace(mut job.source, StagedFrame) else {
+        fail("runner: misplaced event prefix")
+    }
+    let EventFrame(packet: take original, instances: take stamps, check: take check) = box.unbox(
+        take starting)
+    let permitted = release_load(check.round, check.fence, check.version)
+    let advance_wire = service.step
+    let selected = advance_wire(mut service.context, mut work, WEventPrefix(permitted,
+        take stamps)) ?=> Protocol
+    Ok((take original, take selected))
+}

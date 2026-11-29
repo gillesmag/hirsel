@@ -18,10 +18,34 @@ type OweContent: send {
 }
 
 type OweReset: send {
-    read_failed: bool
+    reasons: u8,
 }
 
-type OweBody: send = Content(OweContent) | Reset(OweReset)
+const GAP_RESET: u8 = 1u8
+
+const READ_RESET: u8 = 2u8
+
+fn reset_reasons(gap: bool, failed: bool) -> OweReset {
+    OweReset(reasons: (if gap {
+        GAP_RESET
+    } else {
+        0u8
+    }) | (if failed {
+        READ_RESET
+    } else {
+        0u8
+    }))
+}
+
+fn reset_gap(reason: OweReset) -> bool {
+    reason.reasons & GAP_RESET != 0u8
+}
+
+fn reset_failed(reason: OweReset) -> bool {
+    reason.reasons & READ_RESET != 0u8
+}
+
+type OweBody: send = Content(OweContent) | Reset(OweReset) | Exact(OweContent)
 
 type Owe: send {
     session: u64,
@@ -39,12 +63,12 @@ fn empty_owe(session: u64, version: u64) -> Owe {
 }
 
 fn reset_owe(session: u64, version: u64, failed: bool) -> Owe {
-    Owe(session: session, version: version, body: Reset(OweReset(read_failed: failed)))
+    Owe(session: session, version: version, body: Reset(reset_reasons(false, failed)))
 }
 
 fn owe_read_failed(o: Owe) -> bool {
     match o.body {
-        Reset(reset) => reset.read_failed,
+        Reset(reset) => reset_failed(reset),
         _ => false,
     }
 }
@@ -65,21 +89,23 @@ fn joiner_is_reset(j: Joiner) -> bool {
 
 fn joiner_read_failed(j: Joiner) -> bool {
     match j.reset {
-        Some(reset) => reset.read_failed,
+        Some(reset) => reset_failed(reset),
         None => false,
     }
 }
 
 fn merge_owe(mut into: Owe, take from: Owe) {
     let Owe(session: _, version: v, body: take incoming) = take from
-    let prior = replace(mut into.body, Reset(OweReset(read_failed: false)))
+    let prior = replace(mut into.body, Reset(OweReset(reasons: 0u8)))
     into.body = match take prior {
+        Exact(_) => fail("runner: offered round returned to repair"),
         Reset(reset) => match take incoming {
-            Reset(add) => Reset(OweReset(read_failed: reset.read_failed || add.read_failed)),
-            Content(_) => Reset(take reset),
+            Reset(add) => Reset(OweReset(reasons: reset.reasons | add.reasons)),
+            _ => Reset(take reset),
         },
         Content(content0) => match take incoming {
             Reset(take reset) => Reset(take reset),
+            Exact(_) => fail("runner: offered round returned to repair"),
             Content(take add0) => {
                 let mut content = content0
                 let OweContent(generations: take add_generations, complete: take add_complete,
@@ -114,5 +140,42 @@ fn merge_owe(mut into: Owe, take from: Owe) {
                 Content(take content)
             },
         },
+    }
+}
+
+fn exact_body(content: OweBody) -> bool {
+    if let Exact(_) = content {
+        return true
+    }
+    false
+}
+
+fn marking_exact(take content: OweBody, exact: bool) -> OweBody {
+    match take content {
+        Reset(take reset) => Reset(take reset),
+        Exact(take body) => if exact {
+            Exact(take body)
+        } else {
+            Content(take body)
+        },
+        Content(take body) => if exact {
+            Exact(take body)
+        } else {
+            Content(take body)
+        },
+    }
+}
+
+fn gap_owe(o: Owe) -> bool {
+    match o.body {
+        Reset(reset) => reset_gap(reset),
+        _ => false
+    }
+}
+
+fn gap_waiting(j: Joiner) -> bool {
+    match j.reset {
+        Some(reset) => reset_gap(reset),
+        _ => false
     }
 }

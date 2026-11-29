@@ -171,11 +171,16 @@ fn no_rooms() -> RoomPlan {
 // The room sizes a registry's entries fold to; `close_rooms` finishes them for a WireConfig.
 fn fold_rooms[G: send, H: shareable + inert + send](r: Registry[G, H]) -> RoomPlan {
     let mut plan = no_rooms()
+    let mut event_max = 0u64
     for row in r.slots {
         let entry = view row.adapter
         match entry {
             Transact(n, _, _, _) => {
                 plan.head_entry = order.max(plan.head_entry, n)
+            },
+            Emitting(n, _, writer) => {
+                plan.head_entry = order.max(plan.head_entry, n)
+                event_max = order.max(event_max, writer.limits.byte_count)
             },
             Fenced(n, _, _) => {
                 plan.head_entry = order.max(plan.head_entry, n)
@@ -192,6 +197,14 @@ fn fold_rooms[G: send, H: shareable + inert + send](r: Registry[G, H]) -> RoomPl
                 plan.hooks = Some(registered.hooks)
             }
         }
+    }
+    if event_max != 0u64 {
+        let snapshot = store.snapshot_backing_bytes()
+        let transfer = option.unwrap(charge.boxed(bytes[EventBoundary])) + snapshot + event_max
+        // The allocating head owns the inbox transfers, a blocked send and the
+        // publisher's current item. A potentially emitting body also holds its predecessor.
+        plan.head_entry = int.saturating_add(plan.head_entry, (PUBLISHER_INBOX + 2u64) * transfer +
+            bytes[store.Snapshot] + snapshot)
     }
     plan
 }

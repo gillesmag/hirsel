@@ -233,9 +233,9 @@ fn relay_owner(take initial: RelayStart) waits {
         return
     }
     let mut state = take ready
-    while let Ok(take event) = channel.receive(from) {
-        relay_refund(event, credits, end_credits)
-        relay_step(mut state, take event)
+    while let Ok(take message) = channel.receive(from) {
+        relay_refund(message, credits, end_credits)
+        relay_step(mut state, take message)
     }
 }
 
@@ -262,8 +262,8 @@ fn relay_boot(take initial: RelayStart) -> Option[(RelayState, Receiver[RelayEve
     Some((take state, take from, take credits, take end_credits))
 }
 
-fn relay_refund(event: RelayEvent, ask: Receiver[()], ends: Receiver[()]) {
-    match event {
+fn relay_refund(message: RelayEvent, ask: Receiver[()], ends: Receiver[()]) {
+    match message {
         RelayAsk(..) => {
             let _ = channel.try_receive(ask)
         },
@@ -274,8 +274,8 @@ fn relay_refund(event: RelayEvent, ask: Receiver[()], ends: Receiver[()]) {
     }
 }
 
-fn relay_step(mut state: RelayState, take event: RelayEvent) waits {
-    match take event {
+fn relay_step(mut state: RelayState, take message: RelayEvent) waits {
+    match take message {
         RelayAsk(take send, take reply) => relay_ask(mut state, take send, take reply),
         RelayEnd(_, ack) => {
             let _ = channel.try_send(ack, ())

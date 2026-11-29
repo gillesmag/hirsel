@@ -38,8 +38,8 @@ fn terminal_age_case(tasks: Tasks, clock: Clock, random: Random, replaced: bool)
     owe_law_push_complete(mut fresh[fresh_index], 3u32)
     owe_law_push_group(mut fresh[fresh_index], fixture_owed_group(3u32, list.new()))
     settle(mut active, mut joined, mut waiting, take fresh, 9u64)
-    let event = result.unwrap(channel.try_receive(inbox))
-    let Notice(e: Updated(take pending)) = publisher_notice(take event) else {
+    let message = result.unwrap(channel.try_receive(inbox))
+    let Notice(e: Updated(take pending)) = publisher_notice(take message) else {
         return Error("missing owner update")
     }
     let (head, _requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)

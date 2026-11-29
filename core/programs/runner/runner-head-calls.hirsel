@@ -48,12 +48,18 @@ fn rerun_parked[G: send, H: shareable + inert + send](mut hd: Head[G, H], drain:
             continue
         }
         let ParkedCall(req: take q, served: take parked_call) = list.remove(mut hd.parked, i)
-        let ran = match registered_adapter(hd.r, q.key) {
-            Some(Transact(_, _, _, go)) => (go.resume)(mut hd.db, take parked_call, hd.h, q.caller,
-                q.arg),
+        let decision: Effect = match registered_adapter(hd.r, q.key) {
+            Some(Emitting(_, _, go)) => {
+                let before = store.snapshot(hd.db)
+                let result = (go.resume)(mut hd.db, take parked_call, writer_directory(go), hd.h,
+                    q.caller, q.arg)
+                EventDecision(take before, take result)
+            },
+            Some(Transact(_, _, _, go)) => OrdinaryDecision((go.resume)(mut hd.db, take parked_call,
+                hd.h, q.caller, q.arg)),
             _ => fail("runner: a parked call's entry is registered"),
         }
-        settle_served(mut hd, take q, take ran)?
+        finish_effect(mut hd, take q, take decision)?
         resumed = true
     }
     Ok(resumed)
@@ -62,9 +68,29 @@ fn rerun_parked[G: send, H: shareable + inert + send](mut hd: Head[G, H], drain:
 fn execute[G: send, H: shareable + inert + send](mut hd: Head[G, H], take incoming: Request,
     take complete: store.Completion) -> Result[(), store.Error] waits {
     let mut q = take incoming
-    let tried = run_effect(mut hd.db, hd.r, hd.h, mut q, take complete)
+    let tried: Effect = match registered_adapter(hd.r, q.key) {
+        Some(Transact(n, s, _, go)) => {
+            let plan = store.Plan(n_e: n, s_e: s, reply_max: MAX_RETURNED_BYTES + 8u64)
+            OrdinaryDecision((go.serve)(mut hd.db, take complete, plan, hd.h, q.caller, mut q.arg))
+        },
+        Some(Emitting(n, s, go)) if go.recovery == Recovered => {
+            let before = store.snapshot(hd.db)
+            let plan = store.Plan(n_e: n, s_e: s, reply_max: MAX_RETURNED_BYTES + 8u64)
+            let ran = (go.serve)(mut hd.db, take complete, plan, writer_directory(go), hd.h,
+                q.caller, mut q.arg)
+            EventDecision(take before, take ran)
+        },
+        _ => Unregistered(store.untried(take complete)),
+    }
+    finish_effect(mut hd, take q, take tried)
+}
+
+fn finish_effect[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request,
+    take tried: Effect) -> Result[(), store.Error] waits {
     let ran = match take tried {
-        Served(take result) => take result,
+        EventDecision(take before, take result) => return settle_event_call(mut hd, take q,
+            take before, take result),
+        OrdinaryDecision(take result) => take result,
         Unregistered(take pending_run) => return reply_only(mut hd, take q, take pending_run,
             Failed(Gone)),
     }
@@ -192,6 +218,7 @@ fn execute_local[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
     let LocalRequest(id: id, clock: clock, deadline: deadline, credit: take credit,
         caller: take caller, key: take key, arg: take arg, owner: take to, identity: identity, ..) =
         take request
+    let mut emitted: Option[(store.Snapshot, Arc[Emission])] = None
     let (take outcome, ticket): (Outcome, Option[store.Ticket]) = if closed {
         (Refused(Overloaded), None)
     } else if host.mono_ns(clock) >= deadline {
@@ -212,6 +239,20 @@ fn execute_local[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
                 let stamp = std.clock.boot_ns(store.claim_clock(hd.db))
                 (run.go)(mut hd.db, hd.h, caller, stamp, session, take arg)?
             },
+            Emitting(_, _, go) => {
+                let before = store.snapshot(hd.db)
+                let ran = if go.recovery == Participating {
+                    let Some(session) = view hd.session else {
+                        return Error(Missing("takeover session"))
+                    }
+                    let stamp = std.clock.boot_ns(store.claim_clock(hd.db))
+                    (go.local)(mut hd.db, writer_directory(go), hd.h, caller, stamp, session,
+                        take arg)?
+                } else {
+                    (go.local)(mut hd.db, writer_directory(go), hd.h, caller, 0u64, b"", take arg)?
+                }
+                unpack_event_local(take ran, take before, mut emitted)
+            },
             _ => return Error(Missing("unrecovered transaction")),
         }
         match take ran {
@@ -227,6 +268,13 @@ fn execute_local[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
     } else {
         (Failed(Gone), None)
     }
+    let tail = match take emitted {
+        Some((take before, take surviving)) => {
+            seal_before_events(mut hd, take before)
+            Some(take surviving)
+        },
+        None => None,
+    }
     if let Some(written) = ticket {
         hd.last = Some(written)
     }
@@ -234,6 +282,9 @@ fn execute_local[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
         LocalDelivery(id, Immediate(take outcome), take credit))
     if let Some(_) = hd.last {
         list.push(mut hd.group, LocalReply(take answer))
+        if let Some(take surviving) = take tail {
+            release_events(mut hd, take surviving)?
+        }
     } else {
         let mut answers: List[CallAnswer] = list.new()
         list.push(mut answers, take answer)

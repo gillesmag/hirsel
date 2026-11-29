@@ -10,7 +10,7 @@ pub type Bad: codec + send {
     at: u64
 }
 
-pub type Kind: codec + key + send = Compute | Transact | Query | Granted | Room
+pub type Kind: codec + key + send = Compute | Transact | Query | Granted | Room | Event
 
 pub type Refusal: codec + send = NoEntry | Malformed(Bad) | Overloaded | Deadline | Budget(Room)
     | NotAllowed | RequestMismatch | HistoryUnavailable | StreamFuture(u64)
@@ -545,11 +545,11 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launc
             }
         }
         let next = match channel.try_receive(inbox) {
-            Ok(take event) => Some(take event),
+            Ok(take received_event) => Some(take received_event),
             _ => None
         }
-        let event = match take next {
-            Some(take event) => take event,
+        let received_event = match take next {
+            Some(take received_event) => take received_event,
             None => {
                 if let Some((take listener, take pub_to)) = replace(mut ready, None) {
                     let (take addresses, take session_wire, take serve_grants, take from_serve) =
@@ -576,7 +576,7 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launc
                 }
             },
         }
-        let (life_input, hold_head) = match take event {
+        let (life_input, hold_head) = match take received_event {
             HeadIdleChecked(Some(take held)) if !place_stopping(phase) && !place_retiring(
                 finishing) && head_idle && serve_idle && idle_pending(idle_state) => (StopRequested,
                 Some(take held)),
@@ -1272,7 +1272,7 @@ pub opaque type PubIn: send {
 type ToPub: send = Released(Release) | RelayJoined(List[Option[RelayTell]]) | Staged(store.Snapshot)
     | Joined(Join) | Subscribed(u64, u32, Caller, Bytes, Bytes) | WireSubscribed(u64, u32, u64,
     SubscriptionInput) | Unsubscribed(u64, u32) | Left(u64) | Halt | Drained | RoomRounds(Sender[
-    Latest[RoundAt]])
+    Latest[RoundAt]]) | EventReleased(Box[EventBoundary])
 
 // A session's join, on its first Subscribe: where its content goes, and where the
 // publisher answers with the id it mints for the session.
@@ -2299,19 +2299,8 @@ fn encode_entry_reply(mut tx: store.Tx, take result: Ran) -> Result[Bytes, Bytes
     }
 }
 
-type Effect = Served(Result[store.Served, store.ServeError]) | Unregistered(store.Pending)
-
-fn run_effect[G: send, H: shareable + inert + send](mut db: store.Db, locations: Registry[G, H],
-    handles: H, mut q: Request, take complete: store.Completion) -> Effect waits {
-    match registered_adapter(locations, q.key) {
-        Some(Transact(n, s, _, go)) => {
-            // The stored Outcome adds a four-byte tag and a four-byte length.
-            let plan = store.Plan(n_e: n, s_e: s, reply_max: MAX_RETURNED_BYTES + 8u64)
-            Served((go.serve)(mut db, take complete, plan, handles, q.caller, mut q.arg))
-        },
-        _ => Unregistered(store.untried(take complete)),
-    }
-}
+type Effect = OrdinaryDecision(Result[store.Served, store.ServeError]) | Unregistered(store.Pending)
+    | EventDecision(store.Snapshot, EventServe)
 
 fn reply_only[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request,
     take pending_run: store.Pending, take outcome: Outcome) -> Result[(), store.Error] waits {
@@ -2376,38 +2365,9 @@ fn release_held[G: send, H: shareable + inert + send](mut hd: Head[G, H], wait: 
         match list.remove(mut hd.held, 0u64) {
             Loose(take release) => publish_release(mut hd, take release),
             Sealed(_, take at, take group) => {
-                let mut answers: List[CallAnswer] = list.new()
-                for take answer in group {
-                    let stream = match take answer {
-                        StreamReply(take stream) => take stream,
-                        LocalReply(take row) => {
-                            list.push(mut answers, take row)
-                            continue
-                        },
-                    }
-                    let w = match map.remove(mut hd.busy, stream) {
-                        Some(take x) => take x,
-                        None => continue,
-                    }
-                    let Worker(p: p, outcome: take outcome, first: take first,
-                        waiters: take waiters, ..) = take w
-                    let mut last = take first
-                    for take next in waiters {
-                        let recipient = replace(mut last, take next)
-                        list.push(mut answers, call_answer(take recipient, stream, p, clone(
-                            outcome), false))
-                    }
-                    list.push(mut answers, call_answer(take last, stream, p, take outcome, false))
-                }
+                let answers = group_answers(mut hd.busy, take group)
                 publish_release(mut hd, durable_release(take at, take answers))
-                match sweep_head_streams(mut hd.db, hd.busy, hd.waiting) {
-                    Ok(()) => (),
-                    Error(Full(_)) => (),
-                    Error(take problem) => return Error(take problem),
-                }
-                refresh_waiting(mut hd, true)
-                hd.anonymous.blocked = false
-                let _ = advance_stream_retirement(mut hd)?
+                after_release(mut hd)?
             },
         }
     }
@@ -2506,7 +2466,7 @@ fn retire_read_failure(mut j: Joiner) {
 
 fn reset_waiting(joined: List[Joiner], owner: u64) -> bool {
     for j in joined {
-        if joiner_read_failed(j) {
+        if joiner_read_failed(j) || gap_waiting(j) {
             if let Some(identity) = j.identity {
                 if latest.read(identity).number == owner {
                     return true
@@ -2574,6 +2534,20 @@ fn unend(mut ended: List[TerminalUpdate], sub: u32) {
 // Fold the ledger and this round into the same attempt as the owner's pending outcomes.
 fn settle(mut subs: Subscriptions, mut joined: List[Joiner], mut waiting: List[Replies],
     take owes: List[Owe], at: u64) {
+    settle_selected(mut subs, mut joined, mut waiting, take owes, at, scoped fn(_who: u64) -> bool {
+        false
+    })
+}
+
+fn settle_selected(mut subs: Subscriptions, mut joined: List[Joiner], mut waiting: List[Replies],
+    take owes: List[Owe], at: u64, exact: scoped fn(u64) -> bool) {
+    settle_retiring(mut subs, mut joined, mut waiting, take owes, at, exact, scoped fn(
+        _all: Subscriptions, _who: u64) {})
+}
+
+fn settle_retiring(mut subs: Subscriptions, mut joined: List[Joiner], mut waiting: List[Replies],
+    take owes: List[Owe], at: u64, exact: scoped fn(u64) -> bool, leaving: scoped fn(Subscriptions,
+    u64)) {
     let mut contents = take owes
     // There is one entry per owner. The joined list walks increasing owner numbers.
     list.sort(mut contents, scoped fn(a: Owe, b: Owe) -> Order {
@@ -2592,6 +2566,7 @@ fn settle(mut subs: Subscriptions, mut joined: List[Joiner], mut waiting: List[R
             _ => false
         }
         if closed {
+            leaving(subs, who)
             forget(mut subs, mut joined, who)
             continue
         }
@@ -2614,7 +2589,8 @@ fn settle(mut subs: Subscriptions, mut joined: List[Joiner], mut waiting: List[R
         let old = replace(mut joined[i].ended, list.new())
         if joiner_is_reset(joined[i]) || owe_is_reset(next) || !owe_frame_fits(next) {
             let failed = owe_read_failed(next) || joiner_read_failed(joined[i])
-            next.body = Reset(OweReset(read_failed: failed))
+            let gap = gap_owe(next) || gap_waiting(joined[i])
+            next.body = Reset(reset_reasons(gap, failed))
             end_session(mut subs, who)
             joined[i].due = false
         } else if list.len(old) > 0u64 {
@@ -2635,6 +2611,7 @@ fn settle(mut subs: Subscriptions, mut joined: List[Joiner], mut waiting: List[R
         }
         let (has_content, handing) = match next.body {
             Reset(_) => (true, 0u64),
+            Exact(_) => fail("runner: round already offered"),
             Content(content) => (list.len(content.complete) > 0u64 || list.len(content.rows) >
                 0u64 || list.len(content.groups) > 0u64 || list.len(content.ended) > 0u64, list.len(
                 content.complete)),
@@ -2644,6 +2621,10 @@ fn settle(mut subs: Subscriptions, mut joined: List[Joiner], mut waiting: List[R
             continue
         }
         let content = if has_content {
+            if exact(who) {
+                let ordinary = replace(mut next.body, Reset(OweReset(reasons: 0u8)))
+                next.body = marking_exact(take ordinary, true)
+            }
             Some(take next)
         } else {
             None
@@ -2661,6 +2642,7 @@ fn settle(mut subs: Subscriptions, mut joined: List[Joiner], mut waiting: List[R
                     None => false
                 }
                 if !marked {
+                    leaving(subs, who)
                     forget(mut subs, mut joined, who)
                     continue
                 }
@@ -2699,9 +2681,15 @@ fn overloaded(mut subs: Subscriptions, mut j: Joiner, take o: Owe) {
     // A token taken before this bounce never counts after it (§3 "Repair").
     j.progressed = false
     match take body {
+        Exact(_) => {
+            end_session(mut subs, who)
+            j.due = false
+            j.ended = list.new()
+            j.reset = Some(OweReset(reasons: GAP_RESET))
+        },
         Reset(reset) => {
-            let failed = reset.read_failed || joiner_read_failed(j)
-            j.reset = Some(OweReset(read_failed: failed))
+            let failed = reset_failed(reset) || joiner_read_failed(j)
+            j.reset = Some(reset_reasons(reset_gap(reset) || gap_waiting(j), failed))
             j.ended = list.new()
         },
         Content(take content) => {
@@ -2754,7 +2742,7 @@ fn repair[G: send, H: shareable + inert + send](mut b: Board[G, H], mut joined: 
                     retire_read_failure(mut joined[i])
                     reset_session(mut b.subs, mut owes, who, at)
                     if let Reset(mut reset) = owes[k].body {
-                        reset.read_failed = true
+                        reset.reasons = reset.reasons | READ_RESET
                     }
                     break
                 }
@@ -2789,6 +2777,11 @@ fn joiner(joined: List[Joiner], who: u64) -> Option[u64] {
 // Closed has ended, and is retired: its subscriptions, its ledger and mark (in its Joiner)
 // go. The retry pass that follows drops its waiting replies, whose inbox is closed (Shut).
 fn sweep(mut subs: Subscriptions, mut joined: List[Joiner]) {
+    sweep_retiring(mut subs, mut joined, scoped fn(_all: Subscriptions, _who: u64) {})
+}
+
+fn sweep_retiring(mut subs: Subscriptions, mut joined: List[Joiner], leaving: scoped fn(
+    Subscriptions, u64)) {
     let mut i = 0u64
     while i < list.len(joined) {
         let ended = match joined[i].mark {
@@ -2800,6 +2793,7 @@ fn sweep(mut subs: Subscriptions, mut joined: List[Joiner]) {
         }
         if ended {
             let who = joined[i].who
+            leaving(subs, who)
             forget(mut subs, mut joined, who)
         } else {
             i += 1u64
@@ -2850,8 +2844,8 @@ pub fn head_request(take author: Caller, stream_id: StreamId, p: u64, take key: 
         identity: take identity, seed: Some(take seed))))
 }
 
-pub fn head_outcome(take event: WireEvent) -> Option[KeyedDone] {
-    let WireEvent(e: take input) = take event
+pub fn head_outcome(take received_event: WireEvent) -> Option[KeyedDone] {
+    let WireEvent(e: take input) = take received_event
     let FromRunner(Notice(e: take notice)) = take input else {
         return None
     }
@@ -2963,7 +2957,8 @@ fn slot_key(stream: Bytes, p: u64) -> Bytes {
 fn hand(to: Sender[Down], take o: Owe, mut dropped: List[u32], take outcomes: List[KeyedDone]) ->
     () waits {
     let Owe(session: _, version: v, body: take body) = take o
-    match take body {
+    match marking_exact(take body, false) {
+        Exact(_) => fail("runner: event content classification"),
         Reset(_) => {
             list.clear(mut dropped)
             let _ = channel.send(to, KeyedReset(v, take outcomes))
@@ -3092,7 +3087,8 @@ fn apply(mut c: Client, take o: Owe) -> bool {
         list.push(mut c.last, (o.session, o.version))
     }
     let Owe(session: who, body: take body, ..) = take o
-    match take body {
+    match marking_exact(take body, false) {
+        Exact(_) => fail("runner: event content classification"),
         Reset(_) => {
             while let Some(j) = first_of(c, who) {
                 let _ = list.remove(mut c.caches, j)

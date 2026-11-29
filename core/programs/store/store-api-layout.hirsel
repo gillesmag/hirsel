@@ -13,3 +13,58 @@ pub fn fixture_broken_handoff(mut db: Db) {
         }
     })
 }
+
+// Runner's durable publication law parks a submitted Directory group immediately
+// before the real journal worker can sync it. The ordinary worker produces its ack.
+pub type FixtureSyncLatch {
+    submitted: Receiver[u32],
+    release: Sender[()],
+    forwarder: Task[()],
+}
+
+type FixtureJournalForward: send {
+    to: Sender[journal.DirJournalMsg],
+    from: Receiver[journal.DirJournalMsg],
+    submitted: Sender[u32],
+    release: Receiver[()],
+}
+
+fn forward_latched_journal(take inputs: FixtureJournalForward) waits {
+    let mut saw_group = false
+    while let Ok(take message) = channel.receive(inputs.from) {
+        if !saw_group {
+            if let Group(_, _, _, frames, _, _) = message {
+                result.unwrap(channel.send(inputs.submitted, frames))
+                let _ = channel.receive(inputs.release)
+                saw_group = true
+            }
+        }
+        if let Error(_) = channel.send(inputs.to, take message) {
+            return
+        }
+    }
+}
+
+pub fn fixture_hold_group(mut db: Db, tasks: Tasks) -> FixtureSyncLatch {
+    let (to, from): (Sender[journal.DirJournalMsg], Receiver[journal.DirJournalMsg]) = channel.new(
+        1u64)
+    let mut new_sender = Some(take to)
+    let mut old_sender: Option[Sender[journal.DirJournalMsg]] = None
+    edit_disk(mut db.disk, scoped fn(mut disk: DiskState) {
+        if let DirBackend(mut directory) = disk.backend {
+            old_sender = Some(journal.replace_sender(mut directory, option.unwrap(replace(
+                mut new_sender, None))))
+        }
+    })
+    let (submitted, held): (Sender[u32], Receiver[u32]) = channel.new(1u64)
+    let (release, gate): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let input = FixtureJournalForward(to: option.unwrap(take old_sender), from: take from,
+        submitted: take submitted, release: take gate)
+    let forwarder = task.spawn(tasks, bytes 65536u64, take input, forward_latched_journal)
+    FixtureSyncLatch(submitted: take held, release: take release, forwarder: take forwarder)
+}
+
+// snapshot() shares page nodes. A keyed snapshot also owns one list of root handles.
+pub fn snapshot_backing_bytes() -> u64 {
+    option.unwrap(charge.seq(bytes[pages.PageTree], pages.KEYED_TREE_COUNT))
+}

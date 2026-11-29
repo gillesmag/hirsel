@@ -216,6 +216,12 @@ fn run_trigger_transaction[G: send, H: shareable + inert + send](mut hd: Head[G,
     store.Error] waits {
     let completed = invoke_trigger_transaction(mut hd.db, hd.r, hd.h, drive, p, key)?
     let final = match take completed {
+        TriggerPublished(ticket, take before, take tail) => {
+            seal_before_events(mut hd, take before)
+            hd.last = Some(ticket)
+            release_events(mut hd, take tail)?
+            return Ok(true)
+        },
         TriggerApplied(ticket) => {
             publish_trigger(mut hd, ticket)?;
             return Ok(true)
@@ -237,7 +243,8 @@ fn run_trigger_transaction[G: send, H: shareable + inert + send](mut hd: Head[G,
     Ok(true)
 }
 
-type TriggerDraft = TriggerApplied(store.Ticket) | TriggerSettled(triggers.Terminal) | TriggerNotDue
+type TriggerDraft = TriggerPublished(store.Ticket, store.Snapshot, Arc[Emission]) | TriggerApplied(
+    store.Ticket) | TriggerSettled(triggers.Terminal) | TriggerNotDue
 
 fn invoke_trigger_transaction[G: send, H: shareable + inert + send](mut db: store.Db, r: Registry[G,
     H], h: H, drive: Box[TriggerDrive[G]], p: triggers.Pending, key: Option[Bytes]) -> Result[
@@ -246,26 +253,36 @@ fn invoke_trigger_transaction[G: send, H: shareable + inert + send](mut db: stor
         Some(wanted) => registered_adapter(r, wanted),
         None => None
     }
-    let terminal: triggers.Terminal = if let Some(Transact(_, _, _, go)) = wire_slot {
-        let ran = (go.trigger)(mut db, h, drive.author, drive.tables, p)
-        match take ran {
-            Ok(Committed(committed)) => return Ok(TriggerApplied(committed.ticket)),
-            Ok(Aborted(store.Undone(value: Terminal(take terminal), ..))) => take terminal,
-            Ok(Aborted(store.Undone(value: NotDue, ..))) => return Ok(TriggerNotDue),
-            Ok(Aborted(store.Undone(value: Store(take problem), ..))) => return Error(
-                trigger_store_error(take problem)),
-            Ok(Failed(Raised(causes))) => Raised(raised(causes)),
-            Ok(Failed(Conflict(take name))) => return Error(Conflict(take name)),
-            Ok(Failed(Drift(take name))) => return Error(Drift(take name)),
-            Ok(Stopped(limit)) => OutOfTime(limit.steps),
-            Ok(Refused(cause)) => {
-                let cap = store_capacity(cause)
-                OutOfBytes(cap.requested, cap.available)
-            },
-            Error(take problem) => return Error(take problem),
-        }
-    } else {
-        Gone
+    let mut emitted: Option[(store.Snapshot, Arc[Emission])] = None
+    let ran: Result[store.Outcome[(), TriggerBodyError], store.Error] = match wire_slot {
+        Some(Transact(_, _, _, go)) => (go.trigger)(mut db, h, drive.author, drive.tables, p),
+        Some(Emitting(_, _, go)) if go.recovery != Participating => {
+            let before = store.snapshot(db)
+            let result = (go.trigger)(mut db, writer_directory(go), h, drive.author, drive.tables,
+                p)?
+            Ok(unpack_event_local(take result, take before, mut emitted))
+        },
+        _ => return Ok(TriggerSettled(Gone)),
+    }
+    let terminal: triggers.Terminal = match take ran {
+        Ok(Committed(committed)) => return match take emitted {
+            Some((take before, take tail)) => Ok(TriggerPublished(committed.ticket, take before,
+                take tail)),
+            None => Ok(TriggerApplied(committed.ticket)),
+        },
+        Ok(Aborted(store.Undone(value: Terminal(take terminal), ..))) => take terminal,
+        Ok(Aborted(store.Undone(value: NotDue, ..))) => return Ok(TriggerNotDue),
+        Ok(Aborted(store.Undone(value: Store(take problem), ..))) => return Error(
+            trigger_store_error(take problem)),
+        Ok(Failed(Raised(causes))) => Raised(raised(causes)),
+        Ok(Failed(Conflict(take name))) => return Error(Conflict(take name)),
+        Ok(Failed(Drift(take name))) => return Error(Drift(take name)),
+        Ok(Stopped(limit)) => OutOfTime(limit.steps),
+        Ok(Refused(cause)) => {
+            let cap = store_capacity(cause)
+            OutOfBytes(cap.requested, cap.available)
+        },
+        Error(take problem) => return Error(take problem),
     }
     Ok(TriggerSettled(take terminal))
 }
@@ -570,10 +587,26 @@ fn mark_trigger_hold[G: send, H: shareable + inert + send](mut hd: Head[G, H], d
 fn trigger_effect[G: send, H: shareable + inert + send](mut hd: Head[G, H],
     trigger_tables: triggers.Tables, author: Caller, a: triggers.Attempt, key: Bytes, arg: Bytes) ->
     Result[Result[Outcome, TriggerCallError], store.Error] waits {
-    let invoked = apply_attempt(mut hd.db, hd.r, hd.h, trigger_tables, author, a, key, arg)
+    let mut emitted: Option[(store.Snapshot, Arc[Emission])] = None
+    let invoked: Result[store.Outcome[Outcome, FencedRefusal], store.Error] =
+        match registered_adapter(hd.r, key) {
+        Some(Emitting(_, _, go)) if go.recovery != Participating => {
+            let before = store.snapshot(hd.db)
+            let ran = (go.attempt)(mut hd.db, writer_directory(go), hd.h, author, trigger_tables, a,
+                arg)?
+            Ok(unpack_event_local(take ran, take before, mut emitted))
+        },
+        _ => apply_attempt(mut hd.db, hd.r, hd.h, trigger_tables, author, a, key, arg),
+    }
     match take invoked {
         Ok(Committed(store.Done(value: take value, ticket: ticket, ..))) => {
-            publish_trigger(mut hd, ticket)?
+            if let Some((take before, take tail)) = take emitted {
+                seal_before_events(mut hd, take before)
+                hd.last = Some(ticket)
+                release_events(mut hd, take tail)?
+            } else {
+                publish_trigger(mut hd, ticket)?
+            }
             Ok(Ok(take value))
         },
         Ok(Aborted(store.Undone(value: BodyOutcome(take outcome), ..))) => Ok(Ok(take outcome)),

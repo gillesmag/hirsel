@@ -107,10 +107,10 @@ type TakeoverEntry[H, S, E]: send {
 
 fn run_takeover[H: shareable + inert + send, S, E](mut tx: store.Tx, env: (TakeoverEntry[H, S, E],
     H, u64)) -> Result[Bytes, ()] {
-    match (code.callable(env.0.hook))(mut tx, env.1, env.2) {
+    match (code.callable(env.0 .hook))(mut tx, env.1, env.2) {
         Ok(session) => {
             let mut out: Bytes = list.new()
-            match std.codec.encode(env.0.session, session, mut out) {
+            match std.codec.encode(env.0 .session, session, mut out) {
                 Ok(()) => Ok(take out),
                 Error(_) => Error(()),
             }
@@ -141,10 +141,15 @@ pub fn takeover[G: send, H: shareable + inert + send, S: codec, E](mut r: Regist
 
 // H7: runs before the publisher starts, so no session sees a Welcome or Credit first.
 // The session is installed only once its commit is durable.
-fn open_takeover[G: send, H: shareable + inert + send](mut db: store.Db, r: Registry[G, H],
-    h: H) -> Result[Option[Bytes], OpenError] waits {
+fn open_takeover[G: send, H: shareable + inert + send](mut db: store.Db, r: Registry[G, H], h: H) ->
+    Result[Option[Bytes], OpenError] waits {
     let Some(hook) = view r.takeover else {
         for row in r.slots {
+            if let Emitting(_, _, writer) = row.adapter {
+                if writer.recovery == Participating {
+                    return Error(Store(Missing("takeover hook")))
+                }
+            }
             if let Participating(..) = row.adapter {
                 return Error(Store(Missing("takeover hook")))
             }

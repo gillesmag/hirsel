@@ -138,6 +138,10 @@ static void stop(Child *child) {
     } else if(ended!=child->pid) abort();
     child->finished=1;if(child->fd>=0) close(child->fd);child->fd=-1;
 }
+static int publication_cut(const char *scenario) {
+    return !strcmp(scenario,"l61-before-release") || !strcmp(scenario,"l61-before-flush")
+        || !strcmp(scenario,"event-before-ack") || !strcmp(scenario,"event-after-ack");
+}
 static void service(void *state,Child *child,int server,int phase,int stop_case,int l61_case,int peer_out) {
     Request q;ssize_t first=read(child->fd,&q,sizeof q);
     if(first<0 && errno==EINTR) return;
@@ -148,7 +152,7 @@ static void service(void *state,Child *child,int server,int phase,int stop_case,
     uint8_t *path=malloc(q.path_len?q.path_len:1),*data=calloc(capacity?capacity:1,1);
     if(!path || !data) abort();
     transfer(child->fd,path,q.path_len,0);transfer(child->fd,data,q.len,0);
-    if(l61_case && server && phase==1 && q.op==12 && q.len==7 && !memcmp(data,"CUT L61",7)) {
+    if(l61_case && server && phase==1 && q.op==12 && ((q.len==7 && !memcmp(data,"CUT L61",7)) || (q.len==9 && !memcmp(data,"CUT EVENT",9)))) {
         signal_child(child,SIGKILL);
         close(child->fd);child->fd=-1;
         free(path);free(data);
@@ -194,7 +198,7 @@ static int phase(void *state,const HirselCoreOsConfig *input,const HirselCoreSou
     int twice=!strcmp(scenario,"runner-stop-twice");
     int deadline_case=!strcmp(scenario,"runner-deadline");
     int stop_case=deadline_case || twice || !strcmp(scenario,"runner-stop-early");
-    int l61_case=!strcmp(scenario,"l61-before-release") || !strcmp(scenario,"l61-before-flush");
+    int l61_case=publication_cut(scenario);
     int peers[2];
     if(socketpair(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0,peers)) abort();
     Child server=launch(input,sources,entry,server_args,stop_case?5:4,-1,peers[0],peers[1]);
@@ -272,7 +276,7 @@ uint8_t __wrap_hirsel_core_os_run_with_sources(const HirselCoreOsConfig *input,c
     void *state=store_crash_new(cut);store_crash_sync_failure(state,poison?7:0);
     uint8_t status=0;
     int early=!strcmp(scenario,"runner-stop-early"),twice=!strcmp(scenario,"runner-stop-twice");
-    int l61=!strcmp(scenario,"l61-before-release") || !strcmp(scenario,"l61-before-flush");
+    int l61=publication_cut(scenario);
     for(int n=early?1:0;n<(early || twice?2:3);n++) {
         store_crash_phase(state,(uint64_t)n);
         if(phase(state,input,sources,entry,scenario,n)) {status=120;break;}

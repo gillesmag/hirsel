@@ -618,12 +618,12 @@ fn wire_room_pass[C: send](mut st: WireLoop[C], mut service: Box[Service[C]]) ->
         return None
     }
     match channel.try_receive(st.inbox) {
-        Ok(take event) => {
+        Ok(take received_event) => {
             st.room_pass = Some(left - 1u64)
             if wire_taken(mut st.run, WIRE_OWNER_INBOX) {
                 let _ = (st.apply_input)(mut service.context, mut st.work, WDrained)
             }
-            Some(take event)
+            Some(take received_event)
         },
         _ => {
             st.room_pass = Some(0u64);
@@ -659,7 +659,7 @@ fn wire_room_offer[C: send](mut st: WireLoop[C]) -> bool waits {
     let writer = option.unwrap(replace(mut st.writer, None))
     st.busy = true
     let end = int.saturating_add(host.mono_ns(st.clock), std.wsock.MESSAGE_NS)
-    let job = WireWrite(live: Some(take framed), cursor: 0u64, writer: take writer,
+    let job = WireWrite(source: LiveBuffer(take framed), cursor: 0u64, writer: take writer,
         to: channel.sender(st.to), out: st.out, clock: st.clock, config: st.c.socket, end,
         can_close: true, guard: std.stream_watch.copy_guard(st.auth_guard), auth_end: st.auth_end,
         close: false, report: None)
@@ -668,8 +668,8 @@ fn wire_room_offer[C: send](mut st: WireLoop[C]) -> bool waits {
             st.wh = Some(take child);
             false
         },
-        Error(take event) => {
-            st.done = Some(wire_event(take event));
+        Error(take received_event) => {
+            st.done = Some(wire_event(take received_event));
             true
         },
     }
@@ -677,8 +677,13 @@ fn wire_room_offer[C: send](mut st: WireLoop[C]) -> bool waits {
 
 fn wire_flush_frame(mut writing: WireWrite, at: u64) -> Result[bool, std.wsock.Error] waits {
     let deadline = At(writing.clock, at)
-    if let Some(buffer) = writing.live {
-        return std.wsock.flush_bytes(mut writing.writer, buffer.data, mut writing.cursor, deadline)
+    match writing.source {
+        StagedFrame => std.wsock.flush(mut writing.writer, mut writing.out, deadline),
+        LiveBuffer(buffer) => std.wsock.flush_bytes(mut writing.writer, buffer.data,
+            mut writing.cursor, deadline),
+        EventPrefix(_) => std.wsock.flush_bytes(mut writing.writer, b"\x82", mut writing.cursor,
+            deadline),
+        EventSuffix(packet) => std.wsock.flush_bytes(mut writing.writer, packet, mut writing.cursor,
+            deadline),
     }
-    std.wsock.flush(mut writing.writer, mut writing.out, deadline)
 }

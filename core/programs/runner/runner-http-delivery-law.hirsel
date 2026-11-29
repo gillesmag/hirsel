@@ -535,16 +535,16 @@ fn l15_relay(take input: L15Relay) waits {
     let (take ready, take from, take credits, take end_credits) = option.unwrap(relay_boot(
         take setup))
     let mut state = take ready
-    while let Ok(take event) = channel.receive(from) {
-        relay_refund(event, credits, end_credits)
-        let existing = if let RelayAsk(request, _) = event {
+    while let Ok(take received_event) = channel.receive(from) {
+        relay_refund(received_event, credits, end_credits)
+        let existing = if let RelayAsk(request, _) = received_event {
             list.len(state.positions) == 1u64 && state.positions[0u64].stream == request.stream &&
                 state.positions[0u64].position == request.p
         } else {
             false
         }
         let before = state.generation
-        relay_step(mut state, take event)
+        relay_step(mut state, take received_event)
         if existing && state.generation != before {
             let _ = channel.try_send(joined, ())
         }

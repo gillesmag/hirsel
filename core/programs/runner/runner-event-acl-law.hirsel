@@ -1,0 +1,106 @@
+fn commit_event_acl(mut tx: store.Tx, input: (Qh, u64, u8, EventDirectory)) -> Result[Arc[Emission],
+    ()] {
+    let (_, take tail) = event_attempt(mut tx, input.3, EventLimits(count: 1u32,
+        byte_count: 4096u64), scoped fn(mut attempt: EventTx) -> Result[(), ()] {
+        with_rows(mut attempt, scoped fn(mut rows: store.Tx) {
+            result.unwrap(store.put(mut rows, input.0 .t, 0u64, input.1))
+        })
+        result.unwrap(emit(mut attempt, board_feed(), 7u8, input.2))
+        Ok(())
+    }) ?=> |_| ()
+    Ok(option.unwrap(take tail))
+}
+
+@test
+fn event_revoke_and_regrant(clock: Clock, random: Random) -> Result[(), String] waits {
+    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory, 67108864u64,
+        store.default_settings())))
+    let h = result.unwrap(install_subs_data(mut db))
+    set(mut db, h.t, 0u64, 1u64)
+    let mut reg = result.unwrap(placed(code.describe(board_place), 1048576u64))
+    result.unwrap(bind_query_slots(mut reg, h))
+    let key: Bytes = clone(reg.t.rows[0u64].key)
+    let declared = event_directory(reg)
+    let mut topics = publication_topics(reg, 1048576u64)
+    let mut board = Board(r: take reg, h: arc.new(store.copy_env(h)), read_handle: result.unwrap(
+        store.reader(db, 0u64)), reads: publisher_reads(), base: RowsAt(store.snapshot(db)),
+        newest: None, subs: subscriptions())
+    let Mailbox(rounds: take initial, ..) = result.unwrap(mailbox(8u64))
+    let mut rounds = take initial
+    let mut joined: List[Joiner] = list.new()
+    let owner = failed_read_owner(mut joined, mut rounds, 1u64)
+    let mut waiting: List[Replies] = list.new()
+    let first = event_law_at_base(mut topics, mut board, 1u64, 3u32, 1u64, gap_law_input(key, 1u64,
+        7u8))
+    if list.len(owe_content_view(first).complete) != 1u64 {
+        return Error("initial grant")
+    }
+    let base = store.main_commit_version(db)
+    for i in 0u64 .. 3u64 {
+        let letter: u8 = int.narrow(65u64 + i)
+        let permission = if i == 0u64 {
+            0u64
+        } else {
+            1u64
+        }
+        let committed = result.unwrap(store.run(mut db, None, (store.copy_env(h), permission,
+            letter, arc.share(declared)), commit_event_acl))
+        let Committed(store.Done(value: take tail, ticket: ticket, ..)) = take committed else {
+            return Error("ACL commit")
+        }
+        result.unwrap(store.durable(mut db, ticket))
+        let at = store.main_commit_version(db)
+        board.newest = Some(store.snapshot(db))
+        let mut fenced = Fenced(sessions: map.new())
+        let mut owes = round(mut board, mut fenced)
+        event_projections(topics, mut board.subs, mut owes)
+        let exact = apply_event_audience(topics, mut board.subs, mut owes, joined, take tail, at,
+            1048576u64)
+        fence_round(mut joined, take fenced, at, mut rounds)
+        settle_selected(mut board.subs, mut joined, mut waiting, take owes, at, scoped fn(
+            who: u64) -> bool {
+            map.contains(exact, who)
+        })
+        if i == 0u64 {
+            let ended = gap_law_receive(owner.from)
+            let Some(outcome) = view ended.content else {
+                return Error("missing refusal")
+            }
+            let content = owe_content_view(outcome)
+            if list.len(content.groups) != 0u64 || list.len(content.ended) != 1u64 || release_load(
+                rounds.round, owner.fence, base) {
+                return Error("revocation exposed the old event")
+            }
+            if let Refused(NotAllowed) = content.ended[0u64].outcome {} else {
+                return Error("wrong refusal")
+            }
+        } else if i == 1u64 {
+            if let Error(Empty) = channel.try_receive(owner.from) {} else {
+                return Error("regrant revived old instance")
+            }
+            let fresh = event_law_at_base(mut topics, mut board, 1u64, 4u32, 2u64, gap_law_input(
+                key, 1u64, 7u8))
+            let Some(image) = group_payload(fresh) else {
+                return Error("fresh authorization denied")
+            }
+            if image.value != b"\x01\0\0\0\0\0\0\0" {
+                return Error("regrant replayed events")
+            }
+        } else {
+            let delivered = gap_law_receive(owner.from)
+            let Some(outcome) = view delivered.content else {
+                return Error("missing delivery")
+            }
+            let content = owe_content_view(outcome)
+            if list.len(content.groups) != 1u64 || content.groups[0u64].sub != 4u32 {
+                return Error("wrong recipient")
+            }
+            let group = unpack_group(content.groups[0u64])
+            if group.value != b"\0\0\0\0\x01\0\0\0\0\0\0\0C" {
+                return Error("wrong authorized occurrence")
+            }
+        }
+    }
+    result.unwrap(store.close(take db))
+    Ok(())
+}

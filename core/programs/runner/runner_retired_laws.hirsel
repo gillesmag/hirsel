@@ -403,11 +403,11 @@ fn retired_owner(take seed: RetiredOwner) -> Result[(), ()] waits {
     let mut work = wire_work()
     loop {
         wire_join_send(mut work, pub_to)
-        let event = match channel.receive(from) {
+        let message = match channel.receive(from) {
             Ok(take x) => take x,
             _ => break
         }
-        let WireEvent(e: take input_event) = take event
+        let WireEvent(e: take input_event) = take message
         let input = match take input_event {
             // As the real owner does, a Subscribe is planned against the Registry and stepped prepared.
             Input(Subscribe(sub, wire_slot, take arg, take resume), _, _, _) => WPrepared(box.new(

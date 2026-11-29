@@ -141,6 +141,7 @@ pub fn bind_keyed[G: send, H: shareable + inert + send](mut reg: Registry[G, H],
         binding.op, NoEntry)
     let (n_e, s_e) = match registered_adapter(reg, binding.entry) {
         Some(Transact(n, steps, _, _)) => (n, steps),
+        Some(Emitting(n, steps, writer)) if writer.recovery == Recovered => (n, steps),
         _ => return Error(keyed_registration_error(binding.op, Mode)),
     }
     let entry_args: Bytes = clone(reg.t.exported[index].described.args)

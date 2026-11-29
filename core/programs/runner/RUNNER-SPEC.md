@@ -576,7 +576,11 @@ and retained call replies. It has no event history.
 At v, reevaluate affected admission reads against the exact snapshot before choosing the
 matching live instances. Apply §4 fences to event-only content, including failed and
 ended reads. Install all fences before advancing the round register. The writer checks
-the oldest content and instances before starting a frame. Each synchronized owner gets
+the oldest content and instances before starting a frame. A WebSocket event writer can wait
+with only the public FIN/binary octet offered to the transport. After that octet is accepted,
+the owner checks the effective fence and instance generations again. It completes the frame
+as the authorized Batch or as an uncounted Reset carrying the owed outcomes. Both frames
+use the same first octet. Each synchronized owner gets
 one indivisible Batch containing its due outcomes, query deltas and visible events.
 Give each distinct visible emission its zero-based order for that session. Two subscriptions
 receiving the same emission share that number.

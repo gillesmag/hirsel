@@ -1,0 +1,146 @@
+// A plain publisher has unit state. Event publishers retain their topic index
+// for the lifetime of the subscription that paid for each membership.
+fn plain_join[G: send, H: shareable + inert + send](mut _mode: (), mut b: Board[G, H],
+    mut joined: List[Joiner], mut owes: List[Owe], who: u64, sub: u32, generation: u64,
+    take input: SubscriptionInput) waits {
+    publish_wire_subscription(mut b, mut joined, mut owes, who, sub, generation, take input)
+}
+
+fn plain_leave(mut _mode: (), _all: Subscriptions, _who: u64, _sub: u32) {}
+
+fn plain_forget(mut _mode: (), _all: Subscriptions, _who: u64) {}
+
+fn plain_projections(_mode: (), mut _all: Subscriptions, mut _owes: List[Owe]) {}
+
+fn no_event_release(_mode: (), mut _all: Subscriptions, mut _owes: List[Owe], _joined: List[Joiner],
+    take _tail: Arc[Emission], _version: u64, _staging: u64) -> Map[u64, ()] {
+    fail("runner: event on an ordinary publisher")
+}
+
+fn event_leave(mut topics: EventTopics, all: Subscriptions, who: u64, sub: u32) {
+    if let Some(entry) = sub_at(all, who, sub) {
+        remove_feed_member(mut topics, entry)
+    }
+}
+
+fn event_forget(mut topics: EventTopics, all: Subscriptions, who: u64) {
+    if let Some(members) = map.get(all.by_session, who) {
+        for (_, entry) in members {
+            remove_feed_member(mut topics, entry)
+        }
+    }
+}
+
+fn index_admitted(mut topics: EventTopics, all: Subscriptions, who: u64, sub: u32) -> Result[(),
+    Capacity] {
+    if let Some(entry) = sub_at(all, who, sub) {
+        if entry.live {
+            return add_feed_member(mut topics, entry.input, SubId(who: who, sub: sub,
+                serial: entry.serial))
+        }
+    }
+    Ok(())
+}
+
+fn event_join[G: send, H: shareable + inert + send](mut topics: EventTopics, mut b: Board[G, H],
+    mut joined: List[Joiner], mut owes: List[Owe], who: u64, sub: u32, generation: u64,
+    take input: SubscriptionInput) waits {
+    event_leave(mut topics, b.subs, who, sub)
+    publish_wire_subscription(mut b, mut joined, mut owes, who, sub, generation, take input)
+    if let Error(problem) = index_admitted(mut topics, b.subs, who, sub) {
+        let _ = remove_sub(mut b.subs, who, sub)
+        let index = list.len(owes) - 1u64
+        let _ = list.set(mut owes, index, empty_owe(who, published_version(b.base)))
+        append_terminal(mut owes[index], sub, generation, Refused(Budget(capacity_room(problem))))
+    }
+}
+
+// The cached body is the canonical R followed by ordinary slot rows. Splice the
+// Option tag and empty occurrence count around R without decoding the rows.
+fn pack_feed_projection(body: Bytes, complete: bool) -> Result[Arc[Bytes], Capacity] {
+    let mut at = 0u64
+    let value = result.unwrap(std.codec.take_bytes_view(body, mut at))
+    let mut packed: Bytes = list.new()
+    list.try_reserve(mut packed, list.len(body) + 8u64)?
+    std.codec.put_u32(int.narrow(list.len(value) + 8u64), mut packed)
+    std.codec.put_u32(if complete || list.len(value) != 0u64 {
+        1u32
+    } else {
+        0u32
+    }, mut packed)
+    list.append(mut packed, value)
+    std.codec.put_u32(0u32, mut packed)
+    list.append(mut packed, list.slice(body, at, list.len(body)))
+    Ok(arc.new(take packed))
+}
+
+fn project_feed_groups(topics: EventTopics, mut all: Subscriptions, who: u64, version: u64,
+    mut out: OweContent) -> bool {
+    let mut i = 0u64
+    while i < list.len(out.groups) {
+        let sub = out.groups[i].sub
+        let (generation, limit) = {
+            let Some(entry) = sub_at(all, who, sub) else {
+                i += 1u64;
+                continue
+            }
+            if !map.contains(topics.numbers, entry.input.key) {
+                i += 1u64;
+                continue
+            }
+            (entry.generation, subscription_frame_limit(entry.input))
+        }
+        let complete = list.contains(out.complete, sub)
+        let size = list.len(out.groups[i].payload)
+        let available = int.saturating_sub(limit, 40u64)
+        let packed = if complete && size > available {
+            let refused: Result[Arc[Bytes], Capacity] = Error(Capacity(requested: size,
+                available: available))
+            take refused
+        } else {
+            pack_feed_projection(out.groups[i].payload, complete)
+        }
+        match take packed {
+            Ok(take envelope) => {
+                out.group_bytes += 8u64
+                let _ = list.set(mut out.groups, i, OwedGroup(sub: sub, payload: take envelope))
+                i += 1u64
+            },
+            Error(problem) if complete => {
+                let mut removed: List[(u32, u64)] = list.new()
+                list.push(mut removed, (sub, generation))
+                let _ = list.remove(mut out.groups, i)
+                out.group_bytes -= 4u64 + size
+                filter_content(mut out.complete, removed, false, fn(n: u32) -> u32 {
+                    n
+                })
+                filter_content(mut out.generations, removed, false, fn(g: (u32, u64)) -> u32 {
+                    g.0
+                })
+                filter_content(mut out.rows, removed, false, fn(row: SubRow) -> u32 {
+                    row.sub
+                })
+                end_entry(mut all, who, sub)
+                list.push(mut out.ended, TerminalUpdate(sub: sub, generation: generation,
+                    version: version, outcome: Refused(Budget(capacity_room(problem)))))
+            },
+            Error(_) => return false,
+        }
+    }
+    true
+}
+
+fn event_projections(topics: EventTopics, mut all: Subscriptions, mut owes: List[Owe]) {
+    for i in 0u64 .. list.len(owes) {
+        let who = owes[i].session
+        let version = owes[i].version
+        let ok = if let Content(mut out) = owes[i].body {
+            project_feed_groups(topics, mut all, who, version, mut out)
+        } else {
+            true
+        }
+        if !ok {
+            reset_session(mut all, mut owes, who, version)
+        }
+    }
+}

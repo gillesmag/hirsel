@@ -75,6 +75,7 @@ fn offer_content(owner: Joiner, take notice: Notice) -> Offered {
         Updated(current) => match current.content {
             Some(content) => match content.body {
                 Content(body) => list.len(body.groups) != 0u64,
+                Exact(_) => true,
                 _ => false,
             },
             None => false
@@ -164,7 +165,8 @@ fn http_frame(take notice: Notice) -> Option[HttpFrame] {
     if let Notice(e: Updated(Update(version: version, content: Some(take update_body),
         ..))) = take notice {
         let Owe(body: take update_kind, ..) = take update_body
-        match take update_kind {
+        match marking_exact(take update_kind, false) {
+            Exact(_) => fail("runner: event content classification"),
             Reset(_) => return Some(HttpReset(version)),
             Content(take content) => {
                 let OweContent(complete: complete, groups: take groups, ended: take ended, ..) =
@@ -374,8 +376,8 @@ pub fn http_serve[G: send, H: shareable + inert + send](take listeners: List[Lis
         256u64, make, http_stream_drive, retire, take stop) ?=> Transport)
 }
 
-fn http_stream_notice(take event: std.stream.Delivery) -> WireEvent {
-    wire_event(HttpStream(take event))
+fn http_stream_notice(take message: std.stream.Delivery) -> WireEvent {
+    wire_event(HttpStream(take message))
 }
 
 fn http_stream_drive(take work: std.stream.Work, take site: HttpStreamSite) waits {
@@ -425,12 +427,12 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
     let mut awaiting_admit = false
     let mut lease: Option[u64] = None
     let mut ending: Option[(u64, HttpStreamEnd)] = None
-    while let Ok(WireEvent(e: take event)) = channel.receive(owner.from) {
+    while let Ok(WireEvent(e: take message)) = channel.receive(owner.from) {
         let now = host.mono_ns(clock)
         let end_at = std.clock.deadline_after_ms(now, write_ms)
         let mut heartbeat = false
         let mut expired = std.stream.auth_lapsed(clock, expires_at_ms)
-        if let HttpStream(delivery) = event {
+        if let HttpStream(delivery) = message {
             expired = expired || std.stream.expiry_wake(delivery)
         }
         if expired && http_stream_open(ending) {
@@ -457,7 +459,7 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
                 http_stream_progress(owner)
             }
         }
-        match take event {
+        match take message {
             HttpStream(Committed(at)) => {
                 lease = Some(std.clock.deadline_after_ms(at, lease_ms))
             },

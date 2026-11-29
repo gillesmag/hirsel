@@ -608,7 +608,7 @@ fn at_base_generation[G: send, H: shareable + inert + send](mut b: Board[G, H], 
                             }
                         },
                         Error(_) => {
-                            o.body = Reset(OweReset(read_failed: false))
+                            o.body = Reset(OweReset(reasons: 0u8))
                         },
                     }
                 },
@@ -627,7 +627,7 @@ fn at_base_generation[G: send, H: shareable + inert + send](mut b: Board[G, H], 
                 let _ = add_subscription(mut b.subs, who, sub, generation, take input, None,
                     assigned, take dependencies)
             }
-            o.body = Reset(OweReset(read_failed: read_failed(problem)))
+            o.body = Reset(reset_reasons(false, read_failed(problem)))
         },
         Error(Covered(_)) => fail("runner: query image was not staged"),
     }
@@ -646,7 +646,7 @@ fn retain_initial_failure(mut subs: Subscriptions, mut out: Owe, sub: u32, gener
             return
         }
     }
-    out.body = Reset(OweReset(read_failed: false))
+    out.body = Reset(OweReset(reasons: 0u8))
 }
 
 fn append_terminal(mut out: Owe, sub: u32, generation: u64, take why: Outcome) {
@@ -838,6 +838,7 @@ fn owe_frame_fits(out: Owe) -> bool {
             let envelope = 24u64 + 4u64 * list.len(content.complete)
             int.saturating_add(envelope, content.group_bytes) <= content.frame_limit
         },
+        Exact(_) => true,
         Reset(_) => true,
     }
 }
@@ -858,7 +859,8 @@ fn project_group(take output: Log[Row], value: Bytes, changed: bool) -> Option[G
     let packed = if changed {
         pack_group(value, rows)
     } else {
-        pack_group(list.new(), rows)
+        let elision: Bytes = list.new()
+        pack_group(elision, rows)
     }
     Some(GroupProjection(rows: take rows, packed: take packed))
 }
@@ -910,7 +912,7 @@ fn round[G: send, H: shareable + inert + send](mut b: Board[G, H], mut fenced: F
             while i < list.len(owes) {
                 map.insert(mut fenced.sessions, owes[i].session, ())
                 if let Reset(mut reset) = owes[i].body {
-                    reset.read_failed = failed
+                    reset = reset_reasons(reset_gap(reset), failed)
                 }
                 i += 1u64
             }
@@ -1030,7 +1032,7 @@ fn apply_view_round(mut subs: Subscriptions, mut owes: List[Owe], mut fenced: Fe
                 let k = owe(mut owes, id.who, version)
                 reset_session(mut subs, mut owes, id.who, version)
                 if let Reset(mut reset) = owes[k].body {
-                    reset.read_failed = failed
+                    reset = reset_reasons(reset_gap(reset), failed)
                 }
             }
         },

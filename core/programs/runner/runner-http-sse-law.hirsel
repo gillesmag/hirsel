@@ -611,7 +611,7 @@ fn sse_law_partial_reset(random: Random, tasks: Tasks, empty: String) waits {
         fail("L16 slow client missed initial Batch")
     }
     let terminal = owe(mut frames, 1u64, 2u64)
-    frames[terminal].body = Reset(OweReset(read_failed: false))
+    frames[terminal].body = Reset(OweReset(reasons: 0u8))
     result.unwrap(channel.send(events, wire_event(FromRunner(update(2u64, Some(list.remove(
         mut frames, terminal)), list.new())))))
     let until = std.clock.deadline_after_ms(host.mono_ns(c), 1001u64)

@@ -116,6 +116,14 @@ fn wire_encoded_answer[G: send](mut s: WireSession[G], mut completed: List[u64],
     Ok(())
 }
 
+fn encoded_done_bytes(rows: List[EncodedDone]) -> u64 {
+    let mut size = 0u64
+    for row in rows {
+        size += DONE_POSITION_BYTES + list.len(row.raw)
+    }
+    size
+}
+
 fn encode_delivery_frame(out: std.wsock.Outbound, frame: Frame, groups: List[OwedGroup], rows: List[
     EncodedDone]) -> Result[Bytes, std.wsock.Error] {
     if list.len(rows) == 0u64 {
@@ -124,10 +132,7 @@ fn encode_delivery_frame(out: std.wsock.Outbound, frame: Frame, groups: List[Owe
     let Batch(version, _, _, _, local) = view frame else {
         fail("runner: packed outcomes outside Batch")
     }
-    let mut size = BATCH_HEADER_BYTES + wire_local_done_bytes(local)
-    for row in rows {
-        size += DONE_POSITION_BYTES + list.len(row.raw)
-    }
+    let size = BATCH_HEADER_BYTES + wire_local_done_bytes(local) + encoded_done_bytes(rows)
     std.wsock.try_encode_parts(out, size, scoped fn(mut dst: Bytes) -> Result[(), u16] {
         std.codec.put_u32(6u32, mut dst)
         std.codec.put_u64(version, mut dst)

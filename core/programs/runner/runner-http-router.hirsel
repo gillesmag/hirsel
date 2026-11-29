@@ -520,6 +520,7 @@ fn http_generated_handler[G: send, H: shareable + inert + send](req: std.http.Re
         },
         Granted => Ok(Reply(http_refusal(NoEntry, retry_s)?)),
         Room => Ok(Reply(http_refusal(NoEntry, retry_s)?)),
+        Event => Ok(Reply(http_refusal(NoEntry, retry_s)?)),
     }
 }
 

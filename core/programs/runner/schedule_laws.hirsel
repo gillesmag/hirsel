@@ -342,8 +342,8 @@ fn head_sweeps_expired_rows(random: Random, tasks: Tasks) -> Result[(), store.Er
     let db = take kept
     // One release per sweep commit, in order, each serving the rows left.
     let mut served: List[u64] = list.new()
-    while let Ok(PubIn(e: take event)) = channel.try_receive(published) {
-        if let Released(Release(snapshot: Some(take at), ..)) = take event {
+    while let Ok(PubIn(e: take message)) = channel.try_receive(published) {
+        if let Released(Release(snapshot: Some(take at), ..)) = take message {
             list.push(mut served, expiry_law_keys(db, at, h.rows)?)
         }
     }

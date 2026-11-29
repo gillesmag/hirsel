@@ -1,0 +1,72 @@
+fn event_law_at_base[G: send, H: shareable + inert + send](mut topics: EventTopics,
+    mut board: Board[G, H], who: u64, sub: u32, generation: u64, take input: SubscriptionInput) ->
+    Owe waits {
+    event_leave(mut topics, board.subs, who, sub)
+    let initial = at_base_generation(mut board, who, sub, generation, take input)
+    result.unwrap(index_admitted(mut topics, board.subs, who, sub))
+    let mut owes: List[Owe] = list.new()
+    list.push(mut owes, take initial)
+    event_projections(topics, mut board.subs, mut owes)
+    option.unwrap(list.pop(mut owes))
+}
+
+@test
+fn event_feed_admission(clock: Clock, random: Random) -> Result[(), String] waits {
+    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory, 67108864u64,
+        store.default_settings())))
+    let mut registered: Registry[(), ()] = registry()
+    result.unwrap(event(mut registered, event_law_feed(), slots(), 65536u64, 1000000u64))
+    if let Error(AlreadyRegistered(_)) = event(mut registered, event_law_feed(), slots(), 65536u64,
+        1000000u64) {} else {
+        return Error("duplicate feed registered")
+    }
+    result.unwrap(bind_query_slots(mut registered, ()))
+    let key = {
+        let row = view registered.t.exported[0u64]
+        if row.described.kind != Event {
+            return Error("event kind")
+        }
+        let wrong = entry_key(row.described.identity, row.args_fp, row.result_fp ^ 1u64, None)
+        if let Gone = answer_want(registered, wrong, 3u32) {} else {
+            return Error("wrong result placed")
+        }
+        entry_key(row.described.identity, row.args_fp, row.result_fp, None)
+    }
+    let mut topics = publication_topics(registered, 1048576u64)
+    let mut b = Board(r: take registered, h: arc.new(()), read_handle: result.unwrap(store.reader(
+        db, 0u64)), reads: publisher_reads(), base: RowsAt(store.snapshot(db)), newest: None,
+        subs: subscriptions())
+    for who in 0u64 .. 3u64 {
+        let subject = if who == 1u64 {
+            b"denied"
+        } else {
+            b"allowed"
+        }
+        let topic = if who == 2u64 {
+            b"\x08"
+        } else {
+            b"\x07"
+        }
+        let projected = event_law_at_base(mut topics, mut b, who + 1u64, 7u32, 1u64,
+            SubscriptionInput(grants: None, room: None, key: clone(key), arg: take topic,
+            caller: store.Caller(issuer: 2u8, subject: take subject)))
+        let content = owe_content_view(projected)
+        if who == 0u64 {
+            let Some(group) = group_payload(projected) else {
+                return Error("missing initial image")
+            }
+            if list.len(content.complete) != 1u64 || group.value != b"\x01\0\0\0\0\0\0\0" {
+                return Error("fresh join carried the wrong event group")
+            }
+        } else {
+            if list.len(content.groups) != 0u64 || list.len(content.ended) != 1u64 {
+                return Error("denied instance saw content")
+            }
+            if let Refused(NotAllowed) = content.ended[0u64].outcome {} else {
+                return Error("wrong admission refusal")
+            }
+        }
+    }
+    result.unwrap(store.close(take db))
+    Ok(())
+}

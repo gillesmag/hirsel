@@ -287,7 +287,7 @@ fn repair_entry[G: send, H: shareable + inert + send](mut b: Board[G, H], who: u
         Error(Lost(problem, _)) => {
             reset_session(mut b.subs, mut owes, who, at)
             if let Reset(mut reset) = owes[0u64].body {
-                reset.read_failed = read_failed(problem)
+                reset = reset_reasons(reset_gap(reset), read_failed(problem))
             }
         },
         Error(_) => reset_session(mut b.subs, mut owes, who, at),

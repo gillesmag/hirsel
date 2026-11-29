@@ -95,7 +95,8 @@ type WireHeld: send {
     owed: List[WireOwed]
 }
 
-type WireMarkKind: send = Unit(Bytes) | V1 | WriteUnit(Bytes) | LocalUnit(u64)
+type WireMarkKind: send = Unit(Bytes) | V1 | WriteUnit(Bytes) | LocalUnit(u64) | EventInstances(
+    List[(u32, u64)]) | EventStorage(u64)
 
 type WireMark: send {
     kind: WireMarkKind,
@@ -119,13 +120,15 @@ fn wire_owner_credit(mut work: WireWork) -> Option[CreditPart] {
 // external item has no outcome units or subscription generations to retire.
 // `check` is a content unit's version, the oldest of its content components' (§3 "The release
 // check"); None for a unit that carries no content and passes unchecked.
+type OutputSource: key + send = Managed | External | EventRound
+
 type WireOutput: send {
     frame: Frame,
     encoded: List[EncodedDone],
     tapes: List[OwedGroup],
     marks: List[WireMark],
     generations: List[(u32, u64)],
-    external: bool,
+    external: OutputSource,
     check: Option[u64]
 }
 
@@ -239,7 +242,7 @@ pub opaque type WireSession[G: send]: send {
     marked: bool,
     mark: Option[Sender[()]],
     subscription: Option[(u32, u64)],
-    subscription_room: Option[SubscriptionRoom],
+    subscription_room: OwnerQuota,
     sub_generation: u64,
     subs: List[(u32, u64)],
     pub_subs: List[u32],
@@ -274,6 +277,7 @@ fn wire_plan_local[G: send, H: shareable + inert + send](s: WireSession[G], r: R
     let unrecovered = match registered_adapter(r, key) {
         Some(Transact(_, _, _, adapters)) => !none(adapters.local),
         Some(Participating(..)) => true,
+        Some(Emitting(_, _, writer)) => writer.recovery != Recovered,
         _ => false,
     }
     if !unrecovered {
@@ -339,7 +343,7 @@ fn wire_service_with_head[G: send](random: Random, take session_wire: Option[Bin
         handshake: AwaitHello, launches: list.new(), pending: list.new(), held: map.new(),
         local_inflight: map.new(), refusals: 0u64, last: 0u64, generation: 0u64, joined: None,
         joining: None, join_lease: None, marked: false, mark: None, subscription: None,
-        subscription_room: None, sub_generation: 0u64, subs: list.new(), pub_subs: list.new(),
+        subscription_room: NoQuota, sub_generation: 0u64, subs: list.new(), pub_subs: list.new(),
         reset_seen: false, holding: false, leaving: list.new(), deferred_subs: list.new(),
         next_sub: 0u64, progress: None, taken: None, completes: 0u64, told_taken: 0u64)
     Service(context: take context, step: wire_step, ready: wire_can_read, finish: wire_finish,
@@ -457,6 +461,9 @@ fn wire_plan_call[G: send, H: shareable + inert + send](mut s: WireSession[G], r
                 } else {
                     return Ok(PlanRefusal(stream, p, Malformed(Bad(kind: 6u32, at: 0u64))))
                 },
+                Some(Emitting(_, _, writer)) if writer.recovery == Recovered => Durable,
+                Some(Emitting(..)) => return Ok(PlanRefusal(stream, p, Malformed(Bad(kind: 6u32,
+                    at: 0u64)))),
                 Some(Participating(..)) => return Ok(PlanRefusal(stream, p, Malformed(Bad(
                     kind: 6u32, at: 0u64)))),
                 None => Durable,
@@ -1030,6 +1037,18 @@ fn wire_step_input[G: send](mut s: WireSession[G], mut work: WireWork, take inpu
             wire_sent(mut s, mut work);
             return Ok(None)
         },
+        WEventPrefix(authorized, take instances) => {
+            let mut stamps = take instances
+            if authorized && !wire_drop_stale(mut stamps, s.subs) {
+                return Ok(None)
+            }
+            wire_dropped(mut s, mut work)?
+            // This Reset replaces the frame already at the socket. Other queued
+            // output follows it, including external units kept by wire_reset_rows.
+            let reset = option.unwrap(list.pop(mut work.state.output))
+            list.insert(mut work.state.output, 0u64, take reset)
+            return wire_take_output(s, mut work)
+        },
         WDropped => {
             wire_dropped(mut s, mut work)?;
             return Ok(None)
@@ -1122,6 +1141,9 @@ pub fn wire_place_allocator[G: send, H: shareable + inert + send](place: StaticF
 
 fn wire_allocator[G: send, H: shareable + inert + send](take r: Registry[G, H], n_place: u64) ->
     own[send] fn(mut WireSession[G], take ServiceAllocation) -> Result[ServicePlan, u16] {
+    if has_event_entries(r) {
+        return allocate_event_wire(take r, n_place)
+    }
     fn(mut s: WireSession[G], take allocation: ServiceAllocation) -> Result[ServicePlan, u16] {
         if let AcceptHello(_) = view allocation {
             s.n_place = n_place

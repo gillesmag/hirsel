@@ -524,8 +524,8 @@ fn room_law_seed_desk(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSes
     grants.latest[0u64] = Some(RoomGrant(sub: 0u32, instance: 1u64, grant, member_epoch: 0u32,
         publish_epoch: 0u32))
     latest.publish(owner.grants, arc.new(take grants))
-    while let Ok(take event) = channel.try_receive(relay_in) {
-        room_relay_event(mut relay, rounds, take event)
+    while let Ok(take received_event) = channel.try_receive(relay_in) {
+        room_relay_event(mut relay, rounds, take received_event)
     }
     take owner
 }
@@ -603,8 +603,8 @@ fn room_admits_300_funded_peers(random: Random, tasks: Tasks) -> Result[(), u64]
 fn room_law_disconnect(mut relay: RoomRelay, rounds: Latest[RoundAt], inbox: Receiver[RoomRelayIn],
     mut owner: RoomOwner) {
     room_owner_time_to_leave(mut owner)
-    while let Ok(take event) = channel.try_receive(inbox) {
-        room_relay_event(mut relay, rounds, take event)
+    while let Ok(take received_event) = channel.try_receive(inbox) {
+        room_relay_event(mut relay, rounds, take received_event)
     }
     room_owner_drain(mut owner)
 }
@@ -766,10 +766,10 @@ fn room_law_watch() -> Result[(), u64] {
         return Error(6u64)
     }
     room_owner_send(mut member, 0u32, None, payload) ?=> |_| 7u64
-    let Ok(take event) = channel.try_receive(relay_in) else {
+    let Ok(take received_event) = channel.try_receive(relay_in) else {
         return Error(8u64)
     }
-    room_relay_event(mut relay, rounds, take event)
+    room_relay_event(mut relay, rounds, take received_event)
     let Some(delivered) = room_law_part(mut relay, rounds, mut watcher, None) else {
         return Error(9u64)
     }
@@ -1021,8 +1021,8 @@ fn room_session_charge_covers_maximum_session() -> Result[(), u64] {
         return Error(2u64)
     }
     let mut seats = 0u64
-    while let Ok(event) = channel.try_receive(relay_in) {
-        if let Enter(..) = event {
+    while let Ok(received_event) = channel.try_receive(relay_in) {
+        if let Enter(..) = received_event {
             seats += 1u64
         }
     }

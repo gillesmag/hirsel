@@ -445,8 +445,8 @@ fn w3c_send(mut rig: W3cRig, stream: u32, p: u64, wire_slot: u32, take arg: Byte
     let version = store.version(store.snapshot(rig.head.db))
     keep_answers(mut waiting, take answers)
     settle(mut subs, mut joined, mut waiting, list.new(), version)
-    let WireEvent(e: take event) = result.unwrap(channel.try_receive(rig.inbox))
-    let delivered = match take event {
+    let WireEvent(e: take received_event) = result.unwrap(channel.try_receive(rig.inbox))
+    let delivered = match take received_event {
         FromRunner(take message) => take message,
         _ => fail("W3c: expected runner event")
     }
@@ -686,8 +686,8 @@ fn test_durable_wire_admission(tasks: Tasks, clock: Clock, random: Random) -> Re
 
 fn wire_deliver_content(mut owner: WireSession[()], mut work: WireWork, inbox: Receiver[
     WireEvent]) -> () waits {
-    let WireEvent(e: take event) = result.unwrap(channel.receive(inbox))
-    match take event {
+    let WireEvent(e: take received_event) = result.unwrap(channel.receive(inbox))
+    match take received_event {
         FromRunner(take incoming) => {
             result.unwrap(wire_step(mut owner, mut work, WRunner(take incoming)));
         },

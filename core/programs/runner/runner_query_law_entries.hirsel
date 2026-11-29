@@ -1,5 +1,6 @@
 fn owe_content_view(o: Owe) -> OweContent {
     match o.body {
+        Exact(body) => clone(body),
         Content(content) => OweContent(generations: clone(content.generations), complete: clone(
             content.complete), rows: clone(content.rows), groups: clone(content.groups),
             ended: clone(content.ended), group_bytes: content.group_bytes,

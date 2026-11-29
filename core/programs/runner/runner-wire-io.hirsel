@@ -65,7 +65,7 @@ const MAX_RETURNED_BYTES: u64 = DONE_MAX - DONE_POSITION_BYTES - RETURNED_OUTCOM
 // Each owner holds the one publisher sender. Another transport calls the same dispatch.
 pub type ServiceInput: send = WAttach(Ip, Sender[WireEvent], Sender[PubIn]) | WClient(Frame, u64)
     | WRunner(Notice) | WGrantedDone(Tick, Outcome) | WPrepared(Box[ServicePlan]) | WDrained | WSent
-    | WDropped | WPoll(bool) | WClose(u64) | WForce
+    | WDropped | WEventPrefix(bool, List[(u32, u64)]) | WPoll(bool) | WClose(u64) | WForce
 
 pub type Service[C: send]: send {
     context: C,
@@ -95,13 +95,13 @@ fn wire_event(take e: WireInput) -> WireEvent {
 }
 
 type WireInput: send = CreditWake | CreditExpired(u64) | RegrantRoom | BellRoom(RoomBell)
-    | RoomPassDone | SentRoom(Box[std.wsock.Writer], Box[RoomLiveBuffer]) | Input(Frame, u64, Deque[
-    CreditParts], Option[WireScratch]) | FromRunner(Notice) | HelloBound(Result[LiveBinding,
-    BindRefusal], Option[StreamTime]) | GrantedDone(Tick, Outcome) | JoinReady | HelloExpired
-    | AuthExpired | Published(Frame) | Control(u8, Box[std.websocket.Control]) | Sent(Box[
-    std.wsock.Writer]) | Dropped | WriteTimedOut(u64) | ReadClosed(Box[std.websocket.Control], Box[
-    std.wsock.Reader]) | WriteClosed(Box[std.wsock.Writer]) | Ended(u16) | DrainWake | RetireWire
-    | HttpStream(std.stream.Delivery)
+    | RoomPassDone | EventPrefixAccepted(Box[WireWrite]) | SentRoom(Box[std.wsock.Writer], Box[
+    RoomLiveBuffer]) | Input(Frame, u64, Deque[CreditParts], Option[WireScratch]) | FromRunner(
+    Notice) | HelloBound(Result[LiveBinding, BindRefusal], Option[StreamTime]) | GrantedDone(Tick,
+    Outcome) | JoinReady | HelloExpired | AuthExpired | Published(Frame) | Control(u8, Box[
+    std.websocket.Control]) | Sent(Box[std.wsock.Writer]) | Dropped | WriteTimedOut(u64)
+    | ReadClosed(Box[std.websocket.Control], Box[std.wsock.Reader]) | WriteClosed(Box[
+    std.wsock.Writer]) | Ended(u16) | DrainWake | RetireWire | HttpStream(std.stream.Delivery)
 
 type WirePacket: send = Fragment | Decoded(Frame, u64, Deque[CreditParts], Option[WireScratch])
     | Pinged(Box[std.websocket.Control]) | Ponged | PeerClosed(Box[std.websocket.Control])
@@ -651,8 +651,17 @@ type WireRead[C: send]: send {
 }
 
 // A staged frame: its deadline, whether a Close may still follow, its first-write notice.
+type WriteSource: send = StagedFrame | LiveBuffer(Box[RoomLiveBuffer]) | EventPrefix(Box[
+    EventFrame]) | EventSuffix(Box[Bytes])
+
+type EventFrame: send {
+    packet: Bytes,
+    instances: List[(u32, u64)],
+    check: WireCheck,
+}
+
 type WireWrite: send {
-    live: Option[Box[RoomLiveBuffer]],
+    source: WriteSource,
     cursor: u64,
     writer: Box[std.wsock.Writer],
     to: Sender[WireEvent],
@@ -864,16 +873,19 @@ fn wire_push_frame(mut x: WireWrite, wait: bool) -> Result[bool, u16] waits {
             Error(_) => return Error(1001u16),
         }
     }
-    if let Some(take report) = replace(mut x.report, None) {
-        let _ = channel.try_send(report, host.mono_ns(x.clock))
-    }
     Ok(true)
 }
 
 fn wire_written(take x: WireWrite) -> WireInput {
-    let WireWrite(live: take room_buffer, writer: take writer, to: _, report: _, close: close, ..) =
-        take x
-    if let Some(take live) = take room_buffer {
+    if let EventPrefix(_) = x.source {
+        return EventPrefixAccepted(box.new(take x))
+    }
+    let WireWrite(source: take source, writer: take writer, report: take notify, clock: clock,
+        close: close, ..) = take x
+    if let Some(take report) = take notify {
+        let _ = channel.try_send(report, host.mono_ns(clock))
+    }
+    if let LiveBuffer(take live) = take source {
         return SentRoom(take writer, take live)
     }
     if close {

@@ -261,6 +261,7 @@ fn supervise_serve[G: send, H: shareable + inert + send](take seed: ServePlace[G
         Error(take problem) => return Error(Open(Place(take problem)))
     }
     let relay = start_room_relay(rooms, config, limit, pub_to, tasks, random)?
+    let events_enabled = has_event_entries(registered)
     let make: scoped[view] fn() -> Service[WireSession[G]] = fn() -> Service[WireSession[G]] {
         let grants = match session_grants {
             Some(grant) => Some(copy_call_grant(grant)),
@@ -268,6 +269,9 @@ fn supervise_serve[G: send, H: shareable + inert + send](take seed: ServePlace[G
         }
         let mut service = wire_service_with_head(random, copy_bind_grant(session_wire), take grants,
             LifecycleHead(channel.sender(head_to)), clock, tasks, config, clone(target))
+        if events_enabled {
+            enable_event_wire(mut service)
+        }
         if let Some((ports, _)) = relay {
             service.context.room_link = Some(copy_room_link(ports))
         }
@@ -383,11 +387,11 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
                 }
             }
         }
-        let event = match channel.receive(inbox) {
-            Ok(take event) => take event,
+        let message = match channel.receive(inbox) {
+            Ok(take message) => take message,
             Error(_) => return Ok(abandoned)
         }
-        match take event {
+        match take message {
             ServeStart => (),
             CheckServeIdle => if let Some(control) = lifecycle {
                 if idle && none(drain_window(latest.read(control.window))) {

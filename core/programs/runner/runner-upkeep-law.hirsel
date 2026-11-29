@@ -75,8 +75,8 @@ fn test_head_builds_demoted_index(random: Random, tasks: Tasks) -> Result[(), st
     let mut built = take kept
     // The head released the built index; a reader of that release is served.
     let mut served: Option[u64] = None
-    while let Ok(PubIn(e: take event)) = channel.try_receive(published) {
-        if let Released(Release(snapshot: Some(take at), ..)) = take event {
+    while let Ok(PubIn(e: take message)) = channel.try_receive(published) {
+        if let Released(Release(snapshot: Some(take at), ..)) = take message {
             served = upkeep_law_count(built, at, ix)?
         }
     }
@@ -126,8 +126,8 @@ fn test_head_sweeps_log_retention(random: Random, tasks: Tasks) -> Result[(), st
     let swept = take kept
     let r = store.reader(swept, 0u64)?
     let mut released: Option[store.LogBounds] = None
-    while let Ok(PubIn(e: take event)) = channel.try_receive(published) {
-        if let Released(Release(snapshot: Some(take at), ..)) = take event {
+    while let Ok(PubIn(e: take message)) = channel.try_receive(published) {
+        if let Released(Release(snapshot: Some(take at), ..)) = take message {
             released = Some(store.log_bounds(r, at, events)?)
         }
     }
@@ -277,8 +277,8 @@ fn upkeep_law_serve(take db: store.Db, take clock_handle: ClockHand, tasks: Task
     let _ = task.join(take driving)
     let Head(db: take kept, ..) = take hd
     let mut last: Option[store.Snapshot] = None
-    while let Ok(PubIn(e: take event)) = channel.try_receive(published) {
-        if let Released(Release(snapshot: Some(take at), ..)) = take event {
+    while let Ok(PubIn(e: take message)) = channel.try_receive(published) {
+        if let Released(Release(snapshot: Some(take at), ..)) = take message {
             last = Some(take at)
         }
     }
@@ -433,8 +433,8 @@ fn head_interleaves_projector_under_load(random: Random) -> Result[(), store.Err
     let r = store.reader(kept, 0)?
     let mut rebound = false
     let mut published_image = false
-    while let Ok(PubIn(e: take event)) = channel.try_receive(published) {
-        if let Released(Release(snapshot: Some(take at), ..)) = take event {
+    while let Ok(PubIn(e: take message)) = channel.try_receive(published) {
+        if let Released(Release(snapshot: Some(take at), ..)) = take message {
             let Seen(store.Seen(value: take read, ..)) = store.look(r, at, None, store.copy_env(
                 decl), store.projection_row)? else {
                 fail("projector release could not be read")

@@ -1,0 +1,284 @@
+type FeedLink {
+    id: SubId,
+    previous: u64,
+    next: u64,
+}
+
+type EventTopics {
+    capacity: u64,
+    links: Map[u64, FeedLink],
+    numbers: Map[Bytes, u32],
+    members: Map[(u32, Bytes), u64],
+}
+
+fn event_sequence_room[G: send, H: shareable + inert + send](reg: Registry[G, H]) -> u64 {
+    let mut arena = 0u64
+    let mut count = 0u64
+    for entry in reg.slots {
+        if let Emitting(_, _, writer) = entry.adapter {
+            arena = order.max(arena, writer.limits.byte_count)
+            count = order.max(count, int.widen(writer.limits.count))
+        }
+    }
+    arena + option.unwrap(charge.seq(bytes[Arc[Emission]], order.max(4u64, count * 2u64))) +
+        option.unwrap(charge.seq(bytes[IndexedEmission], count)) + count * option.unwrap(
+        charge.shared(bytes[Bytes])) + event_bytes_charge(EVENT_TOPIC_MAX)
+}
+
+fn publication_topics[G: send, H: shareable + inert + send](reg: Registry[G, H], allowance: u64) ->
+    EventTopics {
+    let mut topics = EventTopics(capacity: int.saturating_sub(allowance, event_sequence_room(reg)) /
+        feed_instance_bytes(), links: map.new(), numbers: map.new(), members: map.new())
+    for row in reg.t.exported {
+        if row.described.kind == Event {
+            let key = entry_key(row.described.identity, row.args_fp, row.result_fp, None)
+            let ordinal: u32 = int.narrow(option.unwrap(registered_ordinal(reg, key)))
+            map.insert(mut topics.numbers, take key, ordinal)
+        }
+    }
+    take topics
+}
+
+fn feed_number(numbers: Map[Bytes, u32], key: Bytes) -> Option[u32] {
+    let number = map.get(numbers, key)?
+    Some(number)
+}
+
+// The two persistent maps share one global population ceiling. Their backing
+// capacity can stay at its high-water mark after any mix of joins and leaves.
+// Price a singleton map for each entry to include minimum capacity, growth
+// and the transient per-round masks even when each sub has a different owner.
+fn feed_instance_bytes() -> u64 {
+    let index = option.unwrap(charge.map(bytes[(u32, Bytes)], bytes[u64], 4u64)) + option.unwrap(
+        charge.map(bytes[u64], bytes[FeedLink], 4u64))
+    let audience = option.unwrap(charge.map(bytes[u64], bytes[EventAudience], 4u64)) +
+        option.unwrap(charge.map(bytes[u32], bytes[u64], 4u64)) + option.unwrap(charge.map(
+        bytes[u64], bytes[()], 4u64))
+    2u64 * (index + audience + event_bytes_charge(EVENT_TOPIC_MAX)) + bytes[OweReset]
+}
+
+fn add_feed_member(mut index: EventTopics, entry: SubscriptionInput, id: SubId) -> Result[(),
+    Capacity] {
+    let Some(number) = feed_number(index.numbers, entry.key) else {
+        return Ok(())
+    }
+    if map.len(index.links) >= index.capacity {
+        return Error(Capacity(requested: feed_instance_bytes(), available: 0u64))
+    }
+    let key: (u32, Bytes) = (number, clone(entry.arg))
+    let next: u64 = match map.get(index.members, key) {
+        Some(serial) => serial,
+        None => 0u64
+    }
+    map.try_reserve(mut index.links, 1u64)?
+    if next == 0u64 {
+        map.try_reserve(mut index.members, 1u64)?
+    } else {
+        let _ = map.update(mut index.links, next, scoped fn(mut link: FeedLink) {
+            link.previous = id.serial
+        })
+    }
+    map.insert(mut index.links, id.serial, FeedLink(id: id, previous: 0u64, next: next))
+    map.insert(mut index.members, take key, id.serial)
+    Ok(())
+}
+
+fn remove_feed_member(mut index: EventTopics, entry: Sub) {
+    let Some(link) = map.remove(mut index.links, entry.serial) else {
+        return
+    }
+    if link.previous == 0u64 {
+        let number = option.unwrap(feed_number(index.numbers, entry.input.key))
+        let key: (u32, Bytes) = (number, clone(entry.input.arg))
+        if link.next == 0u64 {
+            let _ = map.remove(mut index.members, key)
+        } else {
+            map.insert(mut index.members, take key, link.next)
+        }
+    } else {
+        let _ = map.update(mut index.links, link.previous, scoped fn(mut previous: FeedLink) {
+            previous.next = link.next
+        })
+    }
+    if link.next != 0u64 {
+        let _ = map.update(mut index.links, link.next, scoped fn(mut next: FeedLink) {
+            next.previous = link.previous
+        })
+    }
+}
+
+type EventAudience {
+    visible: u64,
+    groups: Map[u32, u64],
+}
+
+type IndexedEmission {
+    feed_id: u32,
+    topic: Bytes,
+    payload: Arc[Bytes],
+}
+
+fn event_sequence(take tail: Arc[Emission]) -> List[IndexedEmission] {
+    let mut reverse: List[Arc[Emission]] = list.new()
+    let mut next = Some(take tail)
+    while let Some(take record) = replace(mut next, None) {
+        next = clone(record.prior)
+        list.push(mut reverse, take record)
+    }
+    let mut ordered: List[IndexedEmission] = list.with_capacity(list.len(reverse))
+    while let Some(take record) = list.pop(mut reverse) {
+        list.push(mut ordered, IndexedEmission(feed_id: record.feed_id, topic: clone(record.topic),
+            payload: arc.new(clone(record.payload))))
+    }
+    take ordered
+}
+
+fn match_events(index: EventTopics, subs: Subscriptions, ordered: List[IndexedEmission]) -> Map[u64,
+    EventAudience] {
+    let mut audience: Map[u64, EventAudience] = map.new()
+    for position in 0u64 .. list.len(ordered) {
+        let record = view ordered[position]
+        let key: (u32, Bytes) = (record.feed_id, clone(record.topic))
+        let Some(first) = map.get(index.members, key) else {
+            continue
+        }
+        let bit = 1u64 << position
+        let mut serial: u64 = first
+        while serial != 0u64 {
+            let link = option.unwrap(map.get(index.links, serial))
+            serial = link.next
+            let id = link.id
+            if none(live_instance(subs, id)) {
+                continue
+            }
+            let _ = map.update_or_insert(mut audience, id.who, EventAudience(visible: 0u64,
+                groups: map.new()), scoped fn(mut session: EventAudience) {
+                session.visible = session.visible | bit
+                let _ = map.update_or_insert(mut session.groups, id.sub, 0u64, scoped fn(
+                    mut matching: u64) {
+                    matching = matching | bit
+                })
+            })
+        }
+    }
+    take audience
+}
+
+fn selected_occurrences(ordered: List[IndexedEmission], mask: u64, visible: u64) -> List[
+    OrderedEvent] {
+    let mut result: List[OrderedEvent] = list.with_capacity(int.widen(int.count_ones(mask)))
+    let mut remaining = mask
+    while remaining != 0u64 {
+        let position: u64 = int.widen(int.trailing_zeros(remaining))
+        let bit = 1u64 << position
+        let ordinal = int.count_ones(visible & (bit - 1u64))
+        list.push(mut result, OrderedEvent(order: ordinal, payload: arc.share(
+            ordered[position].payload)))
+        remaining = remaining & (remaining - 1u64)
+    }
+    take result
+}
+
+fn event_delta_bytes(previous: Bytes, records: List[OrderedEvent]) -> Result[Bytes, Capacity] {
+    if list.len(previous) == 0u64 || previous[0u64] == 0u8 {
+        return event_group_value(None, records)
+    }
+    // A changed projection was encoded as Some(R) followed by an empty occurrence list.
+    event_group_value(Some(list.slice(previous, 4u64, list.len(previous) - 4u64)), records)
+}
+
+fn add_event_group(mut owed: OweContent, sub: u32, generation: u64, limit: u64, records: List[
+    OrderedEvent]) -> bool {
+    let mut index = 0u64
+    while index < list.len(owed.groups) && owed.groups[index].sub != sub {
+        index += 1u64
+    }
+    let old = if index == list.len(owed.groups) {
+        Group(sub: sub, value: list.new(), rows: list.new())
+    } else {
+        owed.group_bytes -= 4u64 + list.len(owed.groups[index].payload)
+        unpack_group(owed.groups[index])
+    }
+    let mut extra = if list.len(old.value) == 0u64 {
+        8u64
+    } else {
+        list.len(old.value)
+    }
+    for occurrence in records {
+        extra = int.saturating_add(extra, 4u64 + list.len(occurrence.payload))
+    }
+    let required = int.saturating_add(owed.group_bytes, 36u64 + 4u64 * list.len(owed.complete) +
+        slot_payload_size(extra, old.rows))
+    if limit < owed.frame_limit {
+        owed.frame_limit = limit
+    }
+    if required > owed.frame_limit {
+        return false
+    }
+    let Ok(take encoded_value) = event_delta_bytes(old.value, records) else {
+        return false
+    }
+    let Ok(take packed) = pack_group(encoded_value, old.rows) else {
+        return false
+    }
+    owed.group_bytes += 4u64 + list.len(packed)
+    let group = OwedGroup(sub: sub, payload: take packed)
+    if index == list.len(owed.groups) {
+        list.push(mut owed.groups, take group)
+        stamp_rows(mut owed.generations, sub, generation)
+    } else {
+        let _ = list.set(mut owed.groups, index, take group)
+    }
+    true
+}
+
+fn apply_event_audience(index: EventTopics, mut subs: Subscriptions, mut owes: List[Owe],
+    joined: List[Joiner], take tail: Arc[Emission], version: u64, staging: u64) -> Map[u64, ()] {
+    let mut exact: Map[u64, ()] = map.new()
+    if map.len(index.links) == 0u64 {
+        return take exact
+    }
+    let ordered = event_sequence(take tail)
+    let audience = match_events(index, subs, ordered)
+    for (who, session) in audience {
+        let k = owe(mut owes, who, version)
+        let Some(owner) = joiner(joined, who) else {
+            continue
+        }
+        if joined[owner].due {
+            reset_session(mut subs, mut owes, who, version)
+            if let Reset(mut reset) = owes[k].body {
+                reset.reasons = reset.reasons | GAP_RESET
+            }
+            continue
+        }
+        map.insert(mut exact, who, ())
+        for (sub, mask) in session.groups {
+            let Some((generation, limit)) = event_instance_bounds(subs, who, sub) else {
+                continue
+            }
+            let ok = if let Content(mut content) = owes[k].body {
+                let built = bound bytes staging {
+                    let records = selected_occurrences(ordered, mask, session.visible)
+                    add_event_group(mut content, sub, generation, limit, records)
+                }
+                match built {
+                    Ok(completed) => completed,
+                    Error(_) => false
+                }
+            } else {
+                break
+            }
+            if !ok {
+                reset_session(mut subs, mut owes, who, version)
+                break
+            }
+        }
+    }
+    take exact
+}
+
+fn event_instance_bounds(subs: Subscriptions, who: u64, sub: u32) -> Option[(u64, u64)] {
+    let instance = sub_at(subs, who, sub)?
+    Some((instance.generation, subscription_frame_limit(instance.input)))
+}

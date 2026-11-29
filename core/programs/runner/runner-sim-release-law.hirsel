@@ -290,19 +290,19 @@ fn test_sim_release_uses_strongest(real: Clock, rnd: Random, tasks: Tasks, seed_
     let mut weak = false
     let mut checked_at: Option[u64] = None
     let mut received_at: Option[u64] = None
-    for event in events {
-        match event.kind {
-            Synced(8) if event.epoch == 1 && event.level == "volatile" => {
+    for message in events {
+        match message.kind {
+            Synced(8) if message.epoch == 1 && message.level == "volatile" => {
                 weak = true
             },
             Mark(1) => {
                 if !weak {
                     fail("L56: the first client check did not observe the weak frontier ahead")
                 }
-                checked_at = Some(event.at_ns)
+                checked_at = Some(message.at_ns)
             },
             Mark(2) => {
-                received_at = Some(event.at_ns)
+                received_at = Some(message.at_ns)
             },
             _ => (),
         }

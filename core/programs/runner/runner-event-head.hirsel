@@ -1,0 +1,166 @@
+type EventBoundary: send {
+    image: store.Snapshot,
+    tail: Arc[Emission],
+    answers: List[CallAnswer],
+}
+
+// The ordinary release and the event boundary consume the same worker ledger.
+fn group_answers(mut busy: Map[Bytes, Worker], take group: List[GroupReply]) -> List[CallAnswer] {
+    let mut answers: List[CallAnswer] = list.new()
+    for take answer in group {
+        let stream = match take answer {
+            StreamReply(take stream) => take stream,
+            LocalReply(take row) => {
+                list.push(mut answers, take row)
+                continue
+            },
+        }
+        let w = match map.remove(mut busy, stream) {
+            Some(take x) => take x,
+            None => continue,
+        }
+        let Worker(p: p, outcome: take outcome, first: take first, waiters: take waiters, ..) =
+            take w
+        let mut last = take first
+        for take next in waiters {
+            let recipient = replace(mut last, take next)
+            list.push(mut answers, call_answer(take recipient, stream, p, clone(outcome), false))
+        }
+        list.push(mut answers, call_answer(take last, stream, p, take outcome, false))
+    }
+    take answers
+}
+
+fn after_release[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Result[(),
+    store.Error] waits {
+    match sweep_head_streams(mut hd.db, hd.busy, hd.waiting) {
+        Ok(()) => (),
+        Error(Full(_)) => (),
+        Error(take problem) => return Error(take problem),
+    }
+    refresh_waiting(mut hd, true)
+    hd.anonymous.blocked = false
+    let _ = advance_stream_retirement(mut hd)?
+    Ok(())
+}
+
+fn seal_before_events[G: send, H: shareable + inert + send](mut hd: Head[G, H],
+    take before: store.Snapshot) {
+    if let Some(ticket) = replace(mut hd.last, None) {
+        list.push(mut hd.held, Sealed(ticket, RowsAt(take before), replace(mut hd.group,
+            list.new())))
+    }
+}
+
+// Capture v before releasing any held workers: stream retirement can write to the head.
+fn release_events[G: send, H: shareable + inert + send](mut hd: Head[G, H], take tail: Arc[
+    Emission]) -> Result[(), store.Error] waits {
+    let image = store.snapshot(hd.db)
+    let ticket = option.unwrap(replace(mut hd.last, None))
+    let group = replace(mut hd.group, list.new())
+    store.durable(mut hd.db, ticket)?
+    release_held(mut hd, true)?
+    if hd.cut {
+        return Ok(())
+    }
+    let answers = group_answers(mut hd.busy, take group)
+    let boundary = EventBoundary(image: take image, tail: take tail, answers: take answers)
+    if let Error(_) = channel.send(hd.out, PubIn(e: EventReleased(box.new(take boundary)))) {
+        hd.cut = true
+        return Ok(())
+    }
+    after_release(mut hd)
+}
+
+fn settle_event_call[G: send, H: shareable + inert + send](mut hd: Head[G, H], take req: Request,
+    take before: store.Snapshot, take decision: EventServe) -> Result[(), store.Error] waits {
+    match take decision {
+        Ok(CommittedOutput(take receipt, Some(take tail))) => {
+            seal_before_events(mut hd, take before)
+            answered(mut hd, take req, take receipt)?
+            release_events(mut hd, take tail)
+        },
+        Ok(CommittedOutput(take receipt, None)) => answered(mut hd, take req, take receipt),
+        Ok(WithoutOutput(take served)) => settle_served(mut hd, take req, Ok(take served)),
+        Error(take problem) => settle_served(mut hd, take req, Error(take problem)),
+    }
+}
+
+fn prepare_event_writers[G: send, H: shareable + inert + send](mut reg: Registry[G, H]) {
+    let mut active = false
+    for installed in reg.slots {
+        if let Emitting(..) = installed.adapter {
+            active = true;
+            break
+        }
+    }
+    if !active {
+        return
+    }
+    let declared = event_directory(reg)
+    for i in 0u64 .. list.len(reg.slots) {
+        if let Emitting(_, _, mut writer) = reg.slots[i].adapter {
+            bind_writer_directory(mut writer, declared)
+        }
+    }
+}
+
+fn writer_directory[H: shareable + inert + send](writer: EmittingWriter[H]) -> EventDirectory {
+    let Some(declared) = view writer.directory else {
+        fail("runner: unbound emitting writer")
+    }
+    arc.share(declared)
+}
+
+fn unpack_event_local[R, E](take result: store.Outcome[(R, EventTail), E],
+    take before: store.Snapshot, mut emitted: Option[(store.Snapshot, Arc[Emission])]) ->
+    store.Outcome[R, E] {
+    match take result {
+        Committed(store.Done(value: (take value, take tail), ticket: t, info: take ci,
+            reads: take reads)) => {
+            if let Some(take surviving) = take tail {
+                emitted = Some((take before, take surviving))
+            }
+            Committed(store.Done(value: take value, ticket: t, info: take ci, reads: take reads))
+        },
+        Aborted(take undone) => Aborted(take undone),
+        Failed(take problem) => Failed(take problem),
+        Refused(take why) => Refused(take why),
+        Stopped(limit) => Stopped(limit),
+    }
+}
+
+fn settle_event_claim[G: send, H: shareable + inert + send](mut hd: Head[G, H],
+    mut state: RecoverClaims, take run: ClaimRun, take before: store.Snapshot,
+    take decided: EventServe) -> Result[(), store.Error] waits {
+    let served: Result[store.Served, store.ServeError] = match take decided {
+        Ok(CommittedOutput(take receipt, Some(take tail))) => {
+            recovery_replied(mut state.queue, run.claim)
+            seal_before_events(mut hd, take before)
+            hd.last = Some(receipt.ticket)
+            if list.len(run.waiters) != 0u64 {
+                let codec: std.codec.Codec[Outcome] = std.codec.of()
+                let outcome = std.codec.decode(codec, receipt.reply) ?=> |take why| Decode(take why)
+                let expires = store.claim_reply_expiry(hd.db, run.claim)?
+                let ClaimRun(waiters: take waiters, ..) = take run
+                for take req in waiters {
+                    let owner = latest.read(req.identity).number
+                    let Request(stream: take stream, p: p, reply_to: take target, ..) = take req
+                    let answer = call_answer_with_expiry(CallWaiter(owner: owner,
+                        target: take target), stream, p, Immediate(clone(outcome)), false, expires)
+                    list.push(mut hd.group, LocalReply(take answer))
+                }
+            }
+            return release_events(mut hd, take tail)
+        },
+        Ok(CommittedOutput(take receipt, None)) => Ok(Committed(take receipt)),
+        Ok(WithoutOutput(take result)) => Ok(take result),
+        Error(take problem) => Error(take problem),
+    }
+    recovery_settlement(mut hd, mut state, take run, take served)
+}
+
+fn bind_writer_directory[H: shareable + inert + send](mut writer: Box[EmittingWriter[H]],
+    declared: EventDirectory) {
+    writer.directory = Some(arc.share(declared))
+}

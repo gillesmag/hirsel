@@ -114,8 +114,8 @@ fn pool_call_owner(take owner: PoolCallOwner) -> () waits {
         clock: clock, config: config, window: take state, releases: take releases, pool: take pool)
     let mut reader = task.spawn(tasks, bytes reader_bytes(), take reading, wire_read)
     // Park the reader's handoff at the head of the owner's deferred queue.
-    let WireEvent(e: take event) = result.unwrap(channel.receive(inbox))
-    let Input(take f, at, take parts, _) = take event else {
+    let WireEvent(e: take message) = result.unwrap(channel.receive(inbox))
+    let Input(take f, at, take parts, _) = take message else {
         fail("expected a decoded Call")
     }
     let mut deferred: List[(Frame, u64, Deque[CreditParts])] = list.new()
@@ -211,8 +211,8 @@ fn pool_retry(mut head: Head[(), store.Table[u64, u32]], inbox: Receiver[PubIn],
     if list.len(head.group) != 0u64 {
         result.unwrap(gate(mut head))
     }
-    let PubIn(e: take event) = result.unwrap(channel.receive(inbox))
-    let Released(Release(version: _, snapshot: _, answers: take rows)) = take event else {
+    let PubIn(e: take message) = result.unwrap(channel.receive(inbox))
+    let Released(Release(version: _, snapshot: _, answers: take rows)) = take message else {
         return false
     }
     if list.len(rows) != 1u64 {
@@ -917,10 +917,10 @@ fn write_stage(mut w: Box[std.wsock.Writer], config: std.wsock.Config, size: u64
 fn write_staged(tasks: Tasks, take w: Box[std.wsock.Writer], to: Sender[WireEvent], clock: Clock,
     config: std.wsock.Config) -> Result[Task[()], WireInput] waits {
     let out = result.unwrap(std.wsock.outbound(Server, config, None))
-    wire_start(tasks, WireWrite(live: None, cursor: 0u64, writer: take w, to: channel.sender(to),
-        out: out, clock: clock, config: config, end: int.saturating_add(host.mono_ns(clock),
-        std.wsock.MESSAGE_NS), can_close: true, guard: None, auth_end: None, close: false,
-        report: None))
+    wire_start(tasks, WireWrite(source: StagedFrame, cursor: 0u64, writer: take w,
+        to: channel.sender(to), out: out, clock: clock, config: config, end: int.saturating_add(
+        host.mono_ns(clock), std.wsock.MESSAGE_NS), can_close: true, guard: None, auth_end: None,
+        close: false, report: None))
 }
 
 // Bug caught: a writer that blocks the owner, or a spawned writer that never hands the Writer

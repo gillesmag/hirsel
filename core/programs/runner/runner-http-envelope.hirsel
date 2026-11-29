@@ -229,23 +229,23 @@ fn http_sse_batch(operation: HttpQueryPlan, tables: Arc[Map[u32, String]], versi
 }
 
 fn http_sse_reset(version: u64) -> std.stream.MeasuredEvent {
-    let mut event = string.from("event: reset\ndata: {\"version\":\"")
-    string.push_u64(mut event, version)
-    string.push(mut event, "\",\"outcomes\":[]}\n\n")
-    let length = string.byte_len(event)
+    let mut message = string.from("event: reset\ndata: {\"version\":\"")
+    string.push_u64(mut message, version)
+    string.push(mut message, "\",\"outcomes\":[]}\n\n")
+    let length = string.byte_len(message)
     let body: std.http.BodyWriter = fn(mut _out: Bytes, flush: scoped fn(Bytes) -> bool waits) ->
         bool waits {
-        flush(string.as_bytes(event))
+        flush(string.as_bytes(message))
     }
     std.stream.MeasuredEvent(length: length, body: take body, gate: None)
 }
 
 fn http_sse_expired() -> std.stream.MeasuredEvent {
-    let event = "event: expired\ndata: {\"reason\":\"auth_expired\"}\n\n"
-    let length = string.byte_len(event)
+    let message = "event: expired\ndata: {\"reason\":\"auth_expired\"}\n\n"
+    let length = string.byte_len(message)
     let body: std.http.BodyWriter = fn(mut _out: Bytes, flush: scoped fn(Bytes) -> bool waits) ->
         bool waits {
-        flush(string.as_bytes(event))
+        flush(string.as_bytes(message))
     }
     std.stream.MeasuredEvent(length: length, body: take body, gate: None)
 }
