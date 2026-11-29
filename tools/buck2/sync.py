@@ -953,6 +953,8 @@ def native_toolchain_pins() -> str:
     link_kit = pins.pop("link_kit")
     return (HEADER + "BOOTSTRAP_LLVM = " + json.dumps(llvm_asset("bootstrap_llvm"), indent=4)
             + "\nSTATIC_LLD = " + json.dumps(llvm_asset("static_lld"), indent=4)
+            + "\nWASM_LLD = " + json.dumps(llvm_asset("wasm_lld") if "wasm_lld" in scalars else {}, indent=4)
+            + "\nLLVM_SOURCE = " + json.dumps({"url": scalars["source_url"], "sha256": scalars["source_sha256"]}, indent=4)
             + "\nVALGRIND_DEBS = " + json.dumps(valgrind_runtime, indent=4)
             + "\nLINK_KIT = " + json.dumps(link_kit, indent=4)
             + "\nNATIVE = " + json.dumps({k: v for k, v in pins.items() if k != "schema"}, indent=4) + "\n")

@@ -91,6 +91,23 @@ fn output_kind_is_refused_before_installation_lookup() {
 }
 
 #[test]
+fn wasm32_target_routes_build_and_sdk_to_compute() {
+    let dir = tempfile::tempdir().unwrap();
+    for command in [&["build"][..], &["sdk", "ts"]] {
+        for target in ["wasm32", "wasm32-unknown-unknown"] {
+            let mut args = command.to_vec();
+            args.extend(["--target", target, "--backend", "cranelift"]);
+            let output = run_in(dir.path(), &args);
+            assert_eq!(output.status.code(), Some(2));
+            assert_eq!(
+                stderr(&output),
+                "hirsel: unsupported compute build option Backend(\"cranelift\")\n"
+            );
+        }
+    }
+}
+
+#[test]
 fn hirsel_new_dot_in_existing_git_dir_creates_agents_gitignore_and_refuses_reinit() {
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path();

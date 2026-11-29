@@ -6,6 +6,7 @@ pub type Package {
     sources: Map[String, String],
     dependencies: Map[String, Dependency],
     program: Option[Program],
+    compute_exports: Option[List[String]],
     build: Option[Build],
     place: Option[Place],
     tests: Option[Tests],

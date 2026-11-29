@@ -1,4 +1,4 @@
-//! Parse the freestanding product before opening source, output or toolchain inputs.
+//! Select and build the freestanding product for both the CLI and SDK.
 use super::*;
 use hirsel_core_driver::compute::{ComputeKit, ComputeProfile};
 use hirsel_core_ids::DefPath;
@@ -10,8 +10,11 @@ use hirsel_pkg::package_workspace::Workspace;
 use sha2::{Digest, Sha256};
 use std::fs;
 
-pub(super) const TARGET: &str = "wasm32-unknown-unknown";
 type Error = Box<dyn std::error::Error>;
+
+pub(super) fn is_target(target: &str) -> bool {
+    matches!(target, "wasm32" | "wasm32-unknown-unknown")
+}
 
 pub(super) fn sdk(request: Request<hirsel_cli_args::SdkOption>) -> Result<(), Error> {
     use hirsel_cli_args::SdkOption as S;
@@ -43,7 +46,7 @@ pub(super) fn build(directory: Option<String>, options: Vec<Opt>, sdk: bool) -> 
     let mut source = false;
     for opt in options {
         match opt {
-            Opt::Target(v) if v == TARGET => {}
+            Opt::Target(v) if is_target(&v) => {}
             Opt::Emit(v) if !sdk && v == "wasm" => {}
             Opt::Backend(v) if v == "llvm" => {}
             Opt::Release => {}
@@ -58,16 +61,10 @@ pub(super) fn build(directory: Option<String>, options: Vec<Opt>, sdk: bool) -> 
             Opt::Entry(v) => {
                 let root = DefPath::from_full(&v)
                     .ok_or("compute --entry requires a full definition path")?;
-                if roots.contains(&root) {
-                    return Err(format!("duplicate compute entry {root}").into());
-                }
                 roots.push(root);
             }
             other => return Err(format!("unsupported compute build option {other:?}").into()),
         }
-    }
-    if roots.is_empty() {
-        return Err("compute requires at least one --entry".into());
     }
     let output = match output {
         Some(path) => path,
@@ -75,7 +72,22 @@ pub(super) fn build(directory: Option<String>, options: Vec<Opt>, sdk: bool) -> 
         None => "program.wasm".into(),
     };
     let dir = Path::new(directory.as_deref().unwrap_or("."));
-    let mut app = if let Some(workspace) = Workspace::discover(dir)? {
+    let workspace = Workspace::discover(dir)?;
+    if roots.is_empty()
+        && let Some(workspace) = &workspace
+    {
+        roots.clone_from(
+            &workspace.members[workspace.selected()?]
+                .package
+                .compute_exports,
+        );
+    }
+    if roots.is_empty() {
+        return Err(
+            "compute requires at least one --entry or manifest compute_exports entry".into(),
+        );
+    }
+    let mut app = if let Some(workspace) = workspace {
         let member = workspace.selected()?.clone();
         let resolution = Resolution::resolve(
             workspace,

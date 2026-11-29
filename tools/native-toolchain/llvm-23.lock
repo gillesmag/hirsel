@@ -6,6 +6,8 @@
 #   bolt_tools <sha256> <size> <asset>     llvm-bolt, merge-fdata and BOLT instrumentation runtime
 #   static_lld <sha256> <size> <asset>   the image's bin/ld.lld, built from source_url
 #                                        by build-static-lld (README.md)
+#   wasm_lld <sha256> <size> <asset>     the Linux compute kit's wasm-ld, built from source_url
+#                                        by build-compute-kit (README.md)
 #   engine_llvm <sha256> <size> <asset>  the compiler's libLLVM.so.23.1 (the tree's engine/),
 #                                        built from source_url by build-libllvm (README.md)
 #   darwin_llvm <sha256> <size> <asset>  a Mac host's tree: libLLVM.23.1.dylib, the ld.lld that

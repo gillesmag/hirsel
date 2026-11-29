@@ -34,6 +34,28 @@ def archive_slots(reads):
             if "buck_suffix" in slot}
 
 
+def compute_kit_gate(out, call, Raw, reads):
+    lock = reads.text(reads.root / "tools/native-toolchain/llvm-23.lock")
+    if not any(line.startswith("wasm_lld ") for line in lock.splitlines()):
+        return None
+    kit = "//:wasm32-compute-kit"
+    out.append("\n" + call("genrule", name="wasm32-compute-kit", out="compute",
+                            srcs=Raw('glob(["tools/native-toolchain/wasm32/**"], exclude = ["**/__pycache__/**"]) + ["tools/native-toolchain/build-compute-kit", "tools/native-toolchain/llvm-23.lock"]'),
+                            cmd='python3 "$SRCDIR/tools/native-toolchain/build-compute-kit" x86_64-unknown-linux-gnu '
+                                '$(location toolchains//:clang) "$OUT/.." "$BUCK_SCRATCH_PATH/wasm-kit" '
+                                '--source-archive $(location //tools/buck2/native-toolchain:llvm-source) '
+                                '--wasm-ld $(location //tools/buck2/native-toolchain:wasm-lld)'))
+    out.append("\n" + call("hirsel_script_test", name="test-wasm32-compute-dx",
+                            script="//tools/toolchain-dist:compute_smoke.py",
+                            data=["//tools/toolchain-dist:compute_smoke.py"],
+                            files_env={"HIRSEL_COMPUTE_COMPILER": "//:hirsel-cli-bin-hirsel",
+                                       "HIRSEL_COMPUTE_KIT": kit,
+                                       "HIRSEL_NODE": "//tools/buck2:sdk-node[bin/node]",
+                                       "HIRSEL_TYPESCRIPT": "//tools/buck2:sdk-typescript"},
+                            extra_env={"HIRSEL_JOBS": "1"}))
+    return kit
+
+
 def apple_registry(buck, lock, call):
     archives = {ast.literal_eval(fields['name']) for _, invocation, fields in calls(buck)
                 if invocation.func.id == 'third_party_http_archive'}
@@ -182,6 +204,7 @@ def distribution_gates(out, call, Raw, reads, slots):
                                 "foreign-lto.cmake", "prepare-inputs.py", "zig-headers.lock.json",
                             )]))
     out.append("\n" + call("hirsel_std_release", name="std-release", hirsel="//:hirsel-cli-bin-hirsel"))
+    compute_kit = compute_kit_gate(out, call, Raw, reads)
     out.append("\n" + call("hirsel_toolchain_base", name="hirsel-toolchain-base", hirsel="//:hirsel-cli-bin-hirsel",
                             runtimes=runtimes,
                             embed_runtime="//:hirsel-core-rt-ios-embed-archives",
@@ -192,6 +215,7 @@ def distribution_gates(out, call, Raw, reads, slots):
                             runtimes={flag: archive + "-host" for flag, archive in runtimes.items()},
                             exec_helpers="//:hirsel-exec-helpers-host",
                             host_only=True,
+                            compute_kit=compute_kit,
                             std_release="//:std-release"))
     out.append("\n" + call("hirsel_toolchain_helpers", name="toolchain-helpers", base="//:hirsel-toolchain-host-base",
                             toolchain_packages="//:toolchain-packages",

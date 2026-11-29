@@ -204,6 +204,11 @@ to every key. The listed files are the package's sources in every build. In a pu
 library they are its whole inventory. A package manifest without `sources`, or with an empty
 one, is refused: the directory walk below is only for a directory with no manifest.
 
+**`compute_exports`.** The optional list names the public functions selected by
+Wasm32 `build` and `sdk ts` when invoked without `--entry`. Each string is a
+dotted module and function path within the package. The order has no effect on
+the artifact. The list is outside the package's canonical content identity.
+
 **`dependencies`.** Each key is the alias its package uses in source. Each explicit
 variant names the package and major. The toolchain alias must equal the bare name.
 

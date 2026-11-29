@@ -138,6 +138,7 @@ pub struct Package {
     pub test_sources: BTreeMap<String, Vec<String>>,
     pub dependencies: BTreeMap<String, Dependency>,
     pub entry: DefPath,
+    pub compute_exports: Vec<DefPath>,
     pub exports: BTreeMap<String, hirsel_core_resolve::ProgramExport>,
     pub tests: Option<cfg::Tests>,
     /// `[program]`'s run configuration, when it declares any of its keys.
@@ -310,6 +311,17 @@ impl Manifest {
             ));
         }
         let entry = DefPath::from_full(&format!("{id}/{}/{function}", modules.join("/"))).unwrap();
+        let compute_exports = package
+            .compute_exports
+            .unwrap_or_default()
+            .into_iter()
+            .map(|entry| {
+                let parts = module_path(&entry).filter(|parts| parts.len() >= 2).ok_or_else(|| {
+                    format!("compute_exports: {entry:?} must name a package-local module and function")
+                })?;
+                Ok(DefPath::from_full(&format!("{id}/{}", parts.join("/"))).unwrap())
+            })
+            .collect::<Result<_, String>>()?;
         let exports = program
             .iter()
             .flat_map(|program| program.exports.iter().flatten())
@@ -449,6 +461,7 @@ impl Manifest {
             test_sources,
             dependencies,
             entry,
+            compute_exports,
             tests,
             program: program.filter(|p| p.grants.is_some()),
             launch,

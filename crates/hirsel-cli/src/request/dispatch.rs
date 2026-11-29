@@ -189,7 +189,7 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
                 && request
                     .options
                     .iter()
-                    .any(|opt| matches!(opt,SdkOption::Target(t) if t == compute::TARGET))
+                    .any(|opt| matches!(opt,SdkOption::Target(t) if compute::is_target(t)))
             {
                 compute::sdk(request)?;
                 return conclude(Outcome::Exit(0));
@@ -484,7 +484,7 @@ fn run_compiler(
         && invocation
             .options
             .iter()
-            .any(|opt| matches!(opt,Opt::Target(t) if t == compute::TARGET))
+            .any(|opt| matches!(opt,Opt::Target(t) if compute::is_target(t)))
     {
         compute::build(invocation.positional, invocation.options, false)?;
         return conclude(Outcome::Exit(0));

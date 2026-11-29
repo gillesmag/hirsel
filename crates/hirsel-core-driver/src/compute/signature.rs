@@ -57,6 +57,11 @@ pub(super) fn export(
             .cloned()
             .collect(),
         modes: function.params.iter().map(|p| p.mode).collect(),
+        parameter_names: function
+            .params
+            .iter()
+            .map(|p| program.index.symbols.text(p.name).to_owned())
+            .collect(),
         parameters,
         result,
         codecs,

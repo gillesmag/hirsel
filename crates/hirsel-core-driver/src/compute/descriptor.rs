@@ -69,7 +69,8 @@ pub(super) fn section(
     let entries: Vec<_> = admission.exports.iter().zip(pairs).enumerate().map(|(id,(export, pair))| {
         let revision = revisions[&Identity::plain(export.definition.clone())];
         json!({"id":id, "definition":export.definition.to_string(), "path":export.stub_path,
-            "revision":revision.to_string(), "parameters":export.parameters, "result":export.result,
+            "revision":revision.to_string(), "parameters":export.parameters,
+            "parameterNames":export.parameter_names, "result":export.result,
             "argumentsFingerprint":identity(&pair[..40]), "resultFingerprint":identity(&pair[40..])})
     }).collect();
     let mut definitions = Vec::new();

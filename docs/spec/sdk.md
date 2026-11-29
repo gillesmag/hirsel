@@ -592,11 +592,15 @@ messageOffset:u32, messageBytes:u32` in that order. Unused words are zero.
 
 `hirsel sdk ts DIR --target wasm32-unknown-unknown --entry DEFINITION --output OUT`
 writes an ESM package and `compute.wasm`. The build and SDK commands use the same
-checked exports, codecs, fixed memory profile and linker inputs. The generator
+checked exports, including the package's `compute_exports` when no `--entry`
+options are given, codecs, fixed memory profile and linker inputs. The generator
 publishes the directory after all files have been produced.
 The directory contains `compute.wasm`, `index.js`, `codec.js`,
 `index.d.ts` and `package.json`. The compiler generates the entry-specific
 companion from the module descriptor and uses the shared SEM-10 JavaScript codec.
+TypeScript signatures label arguments with their source names in call order.
+Names reserved by TypeScript or the generated `limits` argument gain a `$`
+prefix. Unnamed arguments use `$arg` followed by their zero-based position.
 
 `load(source)` accepts a byte array, array buffer or successful Response and
 returns a promise for one binding. It verifies the complete module's SHA-256

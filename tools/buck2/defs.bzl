@@ -860,13 +860,14 @@ def _toolchain_base_impl(ctx):
     runtime_targets = [HOST_TRIPLE] if ctx.attrs.host_only else RUNTIME_TARGETS.keys()
     embed_targets = [] if ctx.attrs.host_only else EMBED_RUNTIME_TARGETS.keys()
     foreign_kit = ctx.attrs.foreign_kit[DefaultInfo].default_outputs if ctx.attrs.foreign_kit else []
+    compute_kit = ctx.attrs.compute_kit[DefaultInfo].default_outputs if ctx.attrs.compute_kit else []
     script = ctx.actions.write("install.sh", [
         "set -eu",
         SCRATCH_SH,
         'compiler="$1"; base="$2"; kit="$3"; shift 3',
         'root="$scratch/root"; export TMPDIR="$scratch/tmp"; mkdir -p "$root" "$TMPDIR"',
         '"$compiler" core-product --install "$root" > /dev/null',
-    ] + ([
+    ] + (['cp -R "$1" "$root/compute"; shift'] if compute_kit else []) + ([
         'foreign="$1"; shift',
         'mkdir -p "$root/libexec/hirsel"',
         'cp -R "$foreign" "$root/libexec/hirsel/darwin-foreign"',
@@ -899,7 +900,7 @@ def _toolchain_base_impl(ctx):
     std_release = [ctx.attrs.std_release[DefaultInfo].sub_targets[triple][DefaultInfo].default_outputs[0] for triple in runtime_targets]
     ctx.actions.run(
         cmd_args("/bin/sh", script, _dist_compiler(ctx), base.as_output(),
-                 ctx.attrs._link_kit[DefaultInfo].default_outputs[0], foreign_kit, std_release, runtimes,
+                 ctx.attrs._link_kit[DefaultInfo].default_outputs[0], compute_kit, foreign_kit, std_release, runtimes,
                  hidden = ctx.attrs._llvm_libraries[DefaultInfo].default_outputs),
         env = {"HIRSEL_MEMORY_LIMIT": PRODUCT_MEMORY_LIMIT, "HIRSEL_JOBS": "1"},
         category = "toolchain_base",
@@ -917,6 +918,7 @@ hirsel_toolchain_base = rule(
         "foreign_kit": attrs.option(attrs.dep(), default = None),
         "std_release": attrs.dep(),
         "_link_kit": attrs.dep(default = "root//tools/buck2/native-toolchain:kit"),
+        "compute_kit": attrs.option(attrs.dep(), default = None),
         "_llvm_libraries": attrs.dep(default = "toolchains//:llvm-libraries"),
     } | DIST_COMPILER_ATTRS,
 )

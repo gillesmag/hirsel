@@ -75,10 +75,13 @@ impl Builder<'_, '_> {
             }
             TyKind::Adt(id, args) => {
                 let decl = &p.decls[id.index()];
-                if decl.path.is_core("core.List")
-                    && matches!(args.as_slice(), [t] if self.types.kind(*t) == &TyKind::Scalar(Scalar::U8))
-                {
-                    ("bytes", json!([14, [3]]))
+                if decl.path.is_core("core.List") {
+                    let [element] = args.as_slice() else {
+                        return Err("invalid List specialization");
+                    };
+                    let row = self.ty(*element)?;
+                    self.function(DefPath::from_full("std@1/codec/of_list").unwrap(), &args)?;
+                    return Ok(json!([14, row]));
                 } else if decl.path.is_core("core.String") {
                     ("string", json!([13]))
                 } else if decl.path.is_core("core.Result") {

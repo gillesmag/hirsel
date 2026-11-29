@@ -1,7 +1,7 @@
 //! Generate the typed companion from the compute descriptor embedded in the artifact.
 use super::{Error, RUNTIME, Schema, StubTypes, path_collision};
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 #[derive(Deserialize)]
@@ -20,7 +20,79 @@ struct Entry {
     id: usize,
     path: Vec<String>,
     parameters: Vec<Schema>,
+    #[serde(rename = "parameterNames")]
+    parameter_names: Vec<String>,
     result: Schema,
+}
+
+fn parameter_label(source: &str, position: usize, used: &mut BTreeSet<String>) -> String {
+    let mut chars = source.bytes();
+    let identifier = chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == b'_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == b'_');
+    let strict_keywords = [
+        "arguments",
+        "await",
+        "break",
+        "case",
+        "catch",
+        "class",
+        "const",
+        "continue",
+        "debugger",
+        "default",
+        "delete",
+        "do",
+        "else",
+        "enum",
+        "eval",
+        "export",
+        "extends",
+        "false",
+        "finally",
+        "for",
+        "function",
+        "if",
+        "implements",
+        "import",
+        "in",
+        "instanceof",
+        "interface",
+        "let",
+        "new",
+        "null",
+        "package",
+        "private",
+        "protected",
+        "public",
+        "return",
+        "static",
+        "super",
+        "switch",
+        "this",
+        "throw",
+        "true",
+        "try",
+        "typeof",
+        "var",
+        "void",
+        "while",
+        "with",
+        "yield",
+    ];
+    if identifier && source != "_" {
+        let label = if source == "limits" || strict_keywords.contains(&source) {
+            format!("${source}")
+        } else {
+            source.to_owned()
+        };
+        if used.insert(label.clone()) {
+            return label;
+        }
+    }
+    // Source identifiers never contain `$`, so positional labels have their own namespace.
+    format!("$arg{position}")
 }
 
 pub fn files(section: &[u8], artifact_hash: &str) -> Result<BTreeMap<&'static str, String>, Error> {
@@ -45,10 +117,13 @@ pub fn files(section: &[u8], artifact_hash: &str) -> Result<BTreeMap<&'static st
     let mut raw = StubTypes::default();
     for e in descriptor.entries {
         let mut params = Vec::new();
+        let mut used = BTreeSet::new();
         for (i, schema) in e.parameters.iter().enumerate() {
             let name = format!("Arg{}_{i}", e.id);
             ts.push_str(&schema.type_declarations(&name));
-            params.push(format!("arg{i}: {name}"));
+            let label = e.parameter_names.get(i).map_or("", String::as_str);
+            let label = parameter_label(label, i, &mut used);
+            params.push(format!("{label}: {name}"));
         }
         let name = format!("Value{}", e.id);
         ts.push_str(&e.result.type_declarations(&name));

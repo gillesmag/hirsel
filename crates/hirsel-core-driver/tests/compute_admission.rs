@@ -20,6 +20,8 @@ pub fn selected(x: u64) -> u64 {
     } else { ambient() }
 }
 pub fn identity(x: u64) -> u64 { x }
+pub type Ledger: codec { postings: List[(u32, u64)] }
+pub fn ledger(take records: Ledger) -> Ledger { take records }
 pkg fn internal(x: u64) -> u64 { x }
 pub opaque type Token: codec via u64(to: token_wire, from: token_read) { n: u64 }
 fn token_wire(x: Token) -> View[u64] in x { view x.n }
@@ -107,7 +109,7 @@ fn only_selected_closed_compute_roots_are_admitted() {
             &mut meter,
         )
     };
-    let names = ["selected", "identity", "known_callback", "token"];
+    let names = ["selected", "identity", "known_callback", "token", "ledger"];
     let good = check(&request, &names, None).unwrap();
     assert_eq!(good.exports.len(), names.len());
     let invoke = Identity::plain(path("invoke")).digest();

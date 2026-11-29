@@ -30,7 +30,10 @@ https://github.com/SamGalanakis/hirsel-lang/releases/tag/toolchain-llvm-23.1.5.
 ## Freestanding compute compiler tools
 
 The distribution build installs Clang, wasm-ld, headers and runtime bitcode
-under `PREFIX/compute`. The linker includes the LLVM WebAssembly backend.
+under `PREFIX/compute`. A `wasm_lld` record in `llvm-23.lock` also supplies the
+Linux host bundle. Buck2 builds the runtime from the locked LLVM source and
+checks the installed kit with `test-wasm32-compute-dx`. The linker includes the
+LLVM WebAssembly backend.
 To stage the same kit for the raw Wasm laws, run
 `tools/native-toolchain/build-compute-kit HOST LLVM_PREFIX PREFIX WORK`.
 Choose `x86_64-unknown-linux-gnu` or `aarch64-apple-darwin` for HOST. The

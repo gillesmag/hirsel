@@ -107,8 +107,13 @@ def install(args):
     work.mkdir(parents=True, exist_ok=True)
     lock = dict(line.split(" ", 1) for line in (HERE / "llvm-23.lock").read_text().splitlines()
                 if line and not line.startswith("#"))
-    archive = work / "llvm.tar.xz"
-    fetch(archive, lock["source_url"], lock["source_sha256"])
+    archive = args.source_archive or work / "llvm.tar.xz"
+    if args.source_archive is None:
+        fetch(archive, lock["source_url"], lock["source_sha256"])
+    else:
+        verify(archive, lock["source_sha256"])
+    if args.wasm_ld is not None:
+        verify(args.wasm_ld, lock["wasm_lld"].split()[0])
     with tempfile.TemporaryDirectory(dir=work) as extracted, tempfile.TemporaryDirectory(dir=destination.parent) as staging:
         with tarfile.open(archive) as tar:
             tar.extractall(extracted, filter="tar")
@@ -132,13 +137,17 @@ def install(args):
             subprocess.run(["install_name_tool", "-delete_rpath", "@loader_path/../lib", clang], check=True)
             subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", clang], check=True)
         build_guest_runtime(tree, llvm / "bin", kit / "compute-rt.a")
-        src = linker(tree, args.host, work, args.local, args.jobs)
-        try:
-            shutil.copy2(src, kit / "bin/wasm-ld")
-        finally:
-            bazel = next(work.glob("bazel-8.7.0-*"))
-            subprocess.run([bazel, "--output_user_root=" + str(work / "bazel-cache"), "shutdown"],
-                           cwd=tree / "utils/bazel", check=True)
+        if args.wasm_ld is not None:
+            shutil.copyfile(args.wasm_ld, kit / "bin/wasm-ld")
+            (kit / "bin/wasm-ld").chmod(0o755)
+        else:
+            src = linker(tree, args.host, work, args.local, args.jobs)
+            try:
+                shutil.copy2(src, kit / "bin/wasm-ld")
+            finally:
+                bazel = next(work.glob("bazel-8.7.0-*"))
+                subprocess.run([bazel, "--output_user_root=" + str(work / "bazel-cache"), "shutdown"],
+                               cwd=tree / "utils/bazel", check=True)
         shutil.copyfile(tree / "llvm/LICENSE.TXT", kit / "LICENSE-LLVM.txt")
         shutil.copyfile(tree / "lld/LICENSE.TXT", kit / "LICENSE-LLD.txt")
         shutil.copyfile(tree / "libc/LICENSE.TXT", kit / "LICENSE-libc.txt")
@@ -154,7 +163,12 @@ def main():
     parser.add_argument("work", type=Path)
     parser.add_argument("--local", action="store_true")
     parser.add_argument("--jobs", type=int)
-    install(parser.parse_args())
+    parser.add_argument("--source-archive", type=Path)
+    parser.add_argument("--wasm-ld", type=Path)
+    args = parser.parse_args()
+    if args.wasm_ld is not None and args.host != "x86_64-unknown-linux-gnu":
+        parser.error("the pinned wasm-ld is a Linux x86-64 executable")
+    install(args)
 
 
 if __name__ == "__main__":

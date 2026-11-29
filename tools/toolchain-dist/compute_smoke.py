@@ -1,6 +1,12 @@
-"""Check installed compute products against their uncompressed release ceilings."""
+#!/usr/bin/env python3
+"""Check installed compute products and their uncompressed release ceilings."""
 from pathlib import Path
+import json
+import os
+import re
+import shutil
 import subprocess
+import tarfile
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -13,6 +19,158 @@ FIXTURES = (
     ('numbers', 'core/programs/wasm_numbers/numbers.hirsel', 'parse_decimal', (STD,), 128),
     ('docs', 'crates/hirsel-core-driver/examples/wasm_compute/docs.hirsel', 'apply_patch', (DOC, STD), 726),
 )
+
+LEDGER = '''
+pub type LedgerPosting: codec = Debit(u32, u64) | Credit(u32, u64)
+pub opaque type Token: codec via u64(to: token_wire, from: token_read) { value: u64 }
+fn token_wire(token: Token) -> View[u64] in token { view token.value }
+fn token_read(take value: u64) -> Result[Token, ()] { Ok(Token(value: value)) }
+pub type Ledger: codec {
+    postings: List[LedgerPosting], empty: List[List[u32]], payload: Bytes, token: Token,
+    scalars: ((), bool, char, u8, u16, u32, u64, i8, i16, i32, i64, f32, f64, String),
+    status: Result[u32, String],
+}
+pub fn echo(take ledger: Ledger) -> Ledger { take ledger }
+pub fn expected() -> Bytes {
+    let mut postings: List[LedgerPosting] = list.new()
+    list.push(mut postings, Debit(0x01020304u32, 9u64))
+    list.push(mut postings, Credit(2u32, 10u64))
+    let ledger = Ledger(postings: take postings, empty: list.new(), payload: string.into_bytes("x"), token: Token(value: 17u64),
+        scalars: ((), true, 'é', 1u8, 2u16, 3u32, 4u64, -5i8, -6i16, -7i32, -8i64, -0.5f32, 1.25f64, "é"),
+        status: Error("closed"))
+    let c: std.codec.Codec[Ledger] = std.codec.of()
+    let mut out: Bytes = list.new()
+    result.unwrap(std.codec.encode(c, ledger, mut out))
+    take out
+}
+pub fn unselected() -> u32 { 5 }
+pkg fn hidden() -> u32 { 7 }
+pub fn generic[T](take x: T) -> T { take x }
+'''
+
+CONSUMER = '''
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {load} from './sdk/index.js';
+import {makeCodec} from './sdk/codec.js';
+import {load as renamed} from './renamed/index.js';
+const bytes = await readFile(new URL('./sdk/compute.wasm', import.meta.url));
+const changed = await readFile(new URL('./renamed/compute.wasm', import.meta.url));
+const binding = await load(bytes), other = await renamed(changed);
+const descriptor = bytes => JSON.parse(new TextDecoder().decode(
+    WebAssembly.Module.customSections(new WebAssembly.Module(bytes), 'hirsel.compute.v1')[0])).descriptor;
+const limits = {bytes: 1_000_000n, steps: 10_000_000n};
+const value = {
+    postings: [{tag: 'Debit', values: [0x01020304, 9n]}, {tag: 'Credit', values: [2, 10n]}],
+    empty: [], payload: Uint8Array.of(120), token: 17n,
+    scalars: [undefined, true, 'é', 1, 2, 3, 4n, -5, -6, -7, -8n, -0.5, 1.25, 'é'],
+    status: {tag: 'Error', value: 'closed'},
+};
+const expected = binding.call.ledger.expected(limits);
+assert.equal(expected.tag, 'Returned');
+const echo = descriptor(bytes).entries.find(({path}) => path.join('.') === 'ledger.echo');
+const {root, definitions} = echo.parameters[0];
+assert.deepEqual(makeCodec(root, definitions).encode(value), expected.value);
+assert.deepEqual(binding.raw.ledger.echo(expected.value, limits), expected);
+assert.deepEqual(binding.call.ledger.echo(value, limits), {tag: 'Returned', value});
+assert.equal(binding.call.ledger.unselected, undefined);
+const words = Uint8Array.of(3, 0, 0, 0, 5, 0, 0, 0, 7, 0, 0, 0, 11, 0, 0, 0, 13, 0, 0, 0);
+const labels = [3, 5, 7, 11, 13, limits];
+const expectedLabel = {tag: 'Returned', value: Uint8Array.of(180, 0, 0, 0)};
+for (const sdk of [binding, other]) {
+    assert.deepEqual(sdk.call.labels.apply(...labels), {tag: 'Returned', value: 180});
+    assert.deepEqual(sdk.raw.labels.apply(words, limits), expectedLabel);
+}
+const signatures = bytes => descriptor(bytes).entries.map(({id, path, argumentsFingerprint, resultFingerprint}) =>
+    ({id, path, argumentsFingerprint, resultFingerprint}));
+assert.deepEqual(signatures(bytes), signatures(changed));
+'''
+
+
+def check_dx(compiler, scratch, node, tsc):
+    package = scratch / 'app'
+    package.mkdir()
+    env = {'PATH': '', 'HOME': str(scratch), 'TMPDIR': str(scratch), 'HIRSEL_JOBS': '1'}
+    identity = 'app.example/compute_dx@1'
+
+    def manifest(entries):
+        (package / 'hirsel.hcfg').write_text(
+            'pkg_v1.Package(name: "app.example/compute_dx", version: "1.0.0", charge: ChargeV1, '
+            'sources: [("ledger.hirsel", "ledger"), ("labels.hirsel", "labels"), '
+            '("overlap.hirsel", "labels.apply")], '
+            f'dependencies: [{STD}], compute_exports: Some({json.dumps(entries)}))\n')
+
+    (package / 'ledger.hirsel').write_text(LEDGER)
+    (package / 'overlap.hirsel').write_text('pub fn leaf() -> u32 { 0 }\n')
+    labels = package / 'labels.hirsel'
+    source = '''pub fn apply(shard: u32, debit: u32, credit: u32, limits: u32, class: u32) -> u32 {
+        shard + debit * 2u32 + credit * 3u32 + limits * 5u32 + class * 7u32
+    }\n'''
+    labels.write_text(source)
+    selected = ['ledger.echo', 'ledger.expected', 'labels.apply']
+    manifest(selected)
+
+    def run(command, output, entries=(), target='wasm32'):
+        return subprocess.run([compiler, *command, package, '--target', target,
+                               '--store', scratch / 'store', '-o', output, *entries],
+                              cwd=scratch, env=env, capture_output=True)
+
+    def explicit(entries):
+        return [part for entry in entries for part in ('--entry', f'{identity}/{entry.replace(".", "/")}')]
+
+    build, sdk = ['build'], ['sdk', 'ts']
+    for command, output, entries, target in (
+        (build, 'declared.wasm', [], 'wasm32'),
+        (build, 'explicit.wasm', explicit(selected[::-1]), 'wasm32-unknown-unknown'),
+        (sdk, 'sdk', [], 'wasm32'),
+        (sdk, 'explicit', explicit(selected[::-1]), 'wasm32-unknown-unknown'),
+    ):
+        result = run(command, output, entries, target)
+        if result.returncode:
+            subprocess.run([compiler, 'check', package, '--store', scratch / 'store'],
+                           cwd=scratch, env=env)
+        assert result.returncode == 0, result.stderr.decode()
+    wasm = (scratch / 'declared.wasm').read_bytes()
+    assert wasm == (scratch / 'explicit.wasm').read_bytes() == (scratch / 'sdk/compute.wasm').read_bytes()
+    for file in (scratch / 'sdk').iterdir():
+        assert file.read_bytes() == (scratch / 'explicit' / file.name).read_bytes(), file.name
+    decl = (scratch / 'sdk/index.d.ts').read_text()
+    assert re.search(r'\(shard: Arg\d+_0, debit: Arg\d+_1, credit: Arg\d+_2, '
+                     r'\$limits: Arg\d+_3, \$class: Arg\d+_4, limits: Limits\)', decl), decl
+    subprocess.run([node, tsc, '--strict', '--noEmit', '--target', 'es2022', scratch / 'sdk/index.d.ts'], check=True)
+    labels.write_text(source.replace('shard', 'lane_'))
+    manifest(selected[::-1])
+    result = run(sdk, 'renamed')
+    assert result.returncode == 0, result.stderr.decode()
+    assert 'lane_: Arg' in (scratch / 'renamed/index.d.ts').read_text()
+    (scratch / 'consumer.mjs').write_text(CONSUMER)
+    subprocess.run([node, scratch / 'consumer.mjs'], check=True)
+    for entries, diagnostic in (
+        (['ledger.missing'], 'compute requires a public function'),
+        (['ledger.hidden'], 'compute requires a public function'),
+        (['ledger.generic'], 'compute requires a closed synchronous function'),
+        (['ledger.echo', 'ledger.echo'], 'duplicate compute export'),
+        (['labels.apply', 'labels.apply.leaf'], 'colliding compute stub paths'),
+    ):
+        manifest(entries)
+        for command in (build, sdk):
+            declared = run(command, 'refused')
+            flags = run(command, 'refused', explicit(entries))
+            assert declared.returncode == flags.returncode == 2, (entries, declared, flags)
+            assert declared.stderr == flags.stderr and diagnostic in declared.stderr.decode(), (entries, declared, flags)
+
+
+if __name__ == '__main__':
+    with tempfile.TemporaryDirectory(prefix='compute-dx-') as temporary:
+        scratch = Path(temporary)
+        root = scratch / 'toolchain'
+        compiler = Path(os.environ['HIRSEL_COMPUTE_COMPILER']).resolve()
+        subprocess.run([compiler, 'core-product', '--install', root], check=True)
+        shutil.copytree(os.environ['HIRSEL_COMPUTE_KIT'], root / 'compute')
+        with tarfile.open(os.environ['HIRSEL_TYPESCRIPT']) as archive:
+            archive.extractall(scratch, filter='data')
+        check_dx(root / 'hirsel', scratch, Path(os.environ['HIRSEL_NODE']).resolve(),
+                 scratch / 'package/lib/tsc.js')
 
 
 def check(compiler, work):

@@ -24,6 +24,7 @@ pub struct ComputeExport {
     pub definition: DefPath,
     pub stub_path: Vec<String>,
     pub parameters: Vec<Schema>,
+    pub parameter_names: Vec<String>,
     pub modes: Vec<hirsel_core_front::Mode>,
     pub result: Schema,
     pub codecs: BTreeSet<Identity>,
@@ -68,13 +69,14 @@ impl Driver {
     /// Prove the selected product against current checked bodies, including on a cache hit.
     pub fn check_compute(
         &mut self,
-        request: CheckRequest,
+        mut request: CheckRequest,
         package: &PackageId,
         roots: &[DefPath],
         grants: &[GrantBinding],
         cached: Option<&ComputeDescriptor>,
         meter: &mut Meter,
     ) -> io::Result<ComputeDescriptor> {
+        let adapters = self.compute_frames(&mut request, package, roots, grants, meter)?;
         self.compute_selection(
             request,
             package,
@@ -83,8 +85,30 @@ impl Driver {
             cached,
             meter,
             None,
-            Some(&BTreeMap::new()),
+            Some(&adapters),
         )
+    }
+
+    fn compute_frames(
+        &mut self,
+        request: &mut CheckRequest,
+        package: &PackageId,
+        roots: &[DefPath],
+        grants: &[GrantBinding],
+        meter: &mut Meter,
+    ) -> io::Result<BTreeMap<DefPath, Identity>> {
+        request.capture_sources()?;
+        let source = self.compute_selection(
+            request.clone(),
+            package,
+            roots,
+            grants,
+            None,
+            meter,
+            None,
+            None,
+        )?;
+        Ok(frame::install(request, package, &source.exports))
     }
 
     /// Internal raw-word entry for in-process qualification of a freestanding product.
@@ -146,18 +170,7 @@ impl Driver {
         let mut request = request;
         let store = request.store.clone();
         let adapters = if matches!(boundary, raw::Boundary::Frame { .. }) {
-            request.capture_sources()?;
-            let source = self.compute_selection(
-                request.clone(),
-                package,
-                roots,
-                &[],
-                None,
-                meter,
-                None,
-                None,
-            )?;
-            frame::install(&mut request, package, &source.exports)
+            self.compute_frames(&mut request, package, roots, &[], meter)?
         } else {
             BTreeMap::new()
         };

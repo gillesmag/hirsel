@@ -206,9 +206,12 @@ native command that runs what it builds (`run`, `test`, `sdk ts`, `sdk json`) ta
 `sdk swift` <!-- doc-ref: planned --> builds static libraries itself and refuses `--emit` <!-- doc-ref: planned -->.
 Any other pair is refused at request validation, before installation lookup or work.
 
-For `wasm32-unknown-unknown`, `build` emits a freestanding module by default.
-It accepts `--emit wasm` and uses LLVM. Select at least one public definition
-with `--entry`. Each additional `--entry` adds an export to the same module.
+For `wasm32` (the `wasm32-unknown-unknown` target), `build` emits a freestanding
+module by default. It accepts `--emit wasm` and uses LLVM. Select at least one
+public definition with the package manifest field `compute_exports`, for
+example `compute_exports: Some(["ledger.read", "ledger.write"])`. Each name is
+the dotted module and function path within the package. Repeated `--entry`
+options with full definition paths select a different set for that invocation.
 Repeated definitions and colliding JavaScript paths fail validation. Native
 output kinds, Cranelift, native runtime and linker overrides, recording and
 launch grants are refused. With the same target and entries, `sdk ts` writes
