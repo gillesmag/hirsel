@@ -63,7 +63,7 @@ impl RootRun {
             },
             provider,
             #[cfg(any(test, feature = "testing"))]
-            script: crate::schedule_script::installed(),
+            script: hirsel_rt_kernel::schedule_script::installed(),
             readies: Readies::in_run(
                 crate::units::current(),
                 view.or_else(|| root_member.as_ref().map(Member::view))

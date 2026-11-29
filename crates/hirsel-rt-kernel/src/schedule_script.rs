@@ -139,7 +139,7 @@ impl ScheduleScript {
         self
     }
 
-    pub(crate) fn has_pause_hook(&self) -> bool {
+    pub fn has_pause_hook(&self) -> bool {
         self.pause.is_some()
     }
 
@@ -150,7 +150,7 @@ impl ScheduleScript {
         }
     }
 
-    pub(crate) fn choose_task(&self, domain: u64, live: usize, runnable: &[usize]) -> usize {
+    pub fn choose_task(&self, domain: u64, live: usize, runnable: &[usize]) -> usize {
         if runnable.len() == 1 {
             return runnable[0];
         }
@@ -224,6 +224,6 @@ thread_local! {
     static INSTALLED: RefCell<Option<Arc<ScheduleScript>>> = const { RefCell::new(None) };
 }
 
-pub(crate) fn installed() -> Option<Arc<ScheduleScript>> {
+pub fn installed() -> Option<Arc<ScheduleScript>> {
     INSTALLED.with(|installed| installed.borrow().clone())
 }

@@ -380,7 +380,7 @@ pub unsafe extern "C" fn hirsel_core_test_flow_run(
     state: *mut u8,
     body: FlowCases,
 ) {
-    use crate::schedule_script::{FlowMode, ScheduleScript};
+    use hirsel_rt_kernel::schedule_script::{FlowMode, ScheduleScript};
     let mode = if lazy {
         FlowMode::Lazy
     } else {

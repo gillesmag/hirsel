@@ -55,7 +55,7 @@ fn words() -> StageCharge {
 }
 
 fn both_modes(mut law: impl FnMut()) {
-    use crate::schedule_script::{FlowMode, ScheduleScript};
+    use hirsel_rt_kernel::schedule_script::{FlowMode, ScheduleScript};
     for mode in [FlowMode::Eager, FlowMode::Lazy] {
         std::sync::Arc::new(ScheduleScript::new(0).with_flow_mode(mode)).install(&mut law);
     }
@@ -116,7 +116,7 @@ fn reference_closure_preserves_failure_key_and_credit() {
 
 #[test]
 fn coalescing_marks_preserves_the_failure_key_in_every_order() {
-    use crate::schedule_script::{
+    use hirsel_rt_kernel::schedule_script::{
         FlowMode, FlowStep, PausePoint, ScheduleScript, StepBoundary, UNTAPED,
     };
     use std::sync::{Arc, Mutex};
@@ -201,7 +201,7 @@ fn coalescing_marks_preserves_the_failure_key_in_every_order() {
 
 #[test]
 fn four_items_through_three_stages_agree_in_every_order() {
-    use crate::schedule_script::{FlowMode, ScheduleScript, UNTAPED};
+    use hirsel_rt_kernel::schedule_script::{FlowMode, ScheduleScript, UNTAPED};
     use std::sync::Arc;
 
     for mode in [FlowMode::Eager, FlowMode::Lazy] {
@@ -253,7 +253,7 @@ fn four_items_through_three_stages_agree_in_every_order() {
 
 #[test]
 fn finish_reports_the_same_failure_before_or_after_advance_has_run_the_item() {
-    use crate::schedule_script::{FlowMode, ScheduleScript};
+    use hirsel_rt_kernel::schedule_script::{FlowMode, ScheduleScript};
     use std::sync::{Arc, atomic::AtomicUsize};
 
     for (mode, before_finish) in [(FlowMode::Eager, 1), (FlowMode::Lazy, 0)] {

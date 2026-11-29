@@ -5,17 +5,17 @@ use std::sync::LazyLock;
 const MEAN_BYTES: f64 = (512 * 1024) as f64;
 static LOG_MISS: LazyLock<f64> = LazyLock::new(|| (-1.0 / MEAN_BYTES).ln_1p());
 
-pub(crate) struct Sampler {
+pub struct Sampler {
     state: u64,
     until_hit: u64,
 }
 
-pub(crate) fn near_miss(peak: u64, limit: u64, threshold: u64) -> bool {
+pub fn near_miss(peak: u64, limit: u64, threshold: u64) -> bool {
     limit != 0 && u128::from(peak) * 100 >= u128::from(limit) * u128::from(threshold)
 }
 
 impl Sampler {
-    pub(crate) fn new(seed: u64) -> Self {
+    pub fn new(seed: u64) -> Self {
         let mut sampler = Self {
             state: seed,
             until_hit: 0,
@@ -37,7 +37,7 @@ impl Sampler {
 
     /// The probability that at least one of this allocation's bytes hits.
     /// A later allocation starts with independent trials even after a hit.
-    pub(crate) fn include(&mut self, bytes: u64) -> Option<f64> {
+    pub fn include(&mut self, bytes: u64) -> Option<f64> {
         if bytes < self.until_hit {
             self.until_hit -= bytes;
             return None;

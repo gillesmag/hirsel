@@ -3,9 +3,8 @@
 //! and how many scheduler events have been emitted. The oracle is section 3's
 //! state table: wait, resume and abort run at the wake outside any task; issue
 //! and deliver run in the task; deliver runs once per operation.
-use crate::{
-    context, host_file, provider::hirsel_core_host, schedule_script::ScheduleScript, tasks::*,
-};
+use crate::{context, host_file, provider::hirsel_core_host, tasks::*};
+use hirsel_rt_kernel::schedule_script::ScheduleScript;
 use hirsel_rt_kernel::{
     Context, cause, causes,
     provider::{
@@ -608,7 +607,7 @@ fn s0_resume_pending_again_stays_in_i() {
 /// Pending while the first is paused. Only the new arm can produce DONE.
 #[test]
 fn an_old_readiness_cannot_resume_a_rearmed_operation() {
-    use crate::schedule_script::PausePoint;
+    use hirsel_rt_kernel::schedule_script::PausePoint;
     use std::sync::{Barrier, Mutex};
 
     const TOKEN: u64 = 47;

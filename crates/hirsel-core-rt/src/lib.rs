@@ -54,8 +54,6 @@ pub mod limit;
 mod media;
 #[cfg(feature = "prof")]
 mod mem_prof;
-#[cfg(any(test, feature = "prof"))]
-mod mem_sampler;
 pub mod net;
 pub mod os;
 mod os_net;
@@ -73,8 +71,6 @@ pub mod provider;
 mod resolve;
 pub mod run_stop;
 pub use units::HostPool;
-#[cfg(any(test, feature = "testing"))]
-pub mod schedule_script;
 mod scram;
 pub mod secret;
 mod sha1;

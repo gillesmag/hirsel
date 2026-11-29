@@ -36,6 +36,8 @@ pub mod installed;
 pub mod isolate;
 pub mod limit;
 mod mailbox;
+#[cfg(any(test, feature = "prof"))]
+pub mod mem_sampler;
 pub mod object_abi;
 pub mod process;
 pub mod provider;
@@ -46,6 +48,8 @@ pub mod region;
 pub mod retention;
 mod returns;
 pub mod run_stop;
+#[cfg(any(test, feature = "testing", feature = "unit-check"))]
+pub mod schedule_script;
 pub mod shards;
 mod size_class;
 pub mod split_bytes;

@@ -6,14 +6,12 @@ mod fifo;
 mod ports;
 mod precedence;
 mod timeline_laws;
-use crate::{channel::*, context, host_file, schedule_script::ScheduleScript, tasks::*};
+use crate::{channel::*, context, host_file, tasks::*};
 use channel_deadline::{layout, value};
-use hirsel_rt_kernel::{Context, block::Block, cause, causes, object_abi};
-use hirsel_rt_kernel::{
-    readiness::hirsel_core_ready,
-    recording::group::Turn,
-    tasks::{Event, SchedulerProvider},
-};
+use hirsel_rt_kernel::readiness::hirsel_core_ready;
+use hirsel_rt_kernel::schedule_script::ScheduleScript;
+use hirsel_rt_kernel::tasks::{Event, SchedulerProvider};
+use hirsel_rt_kernel::{Context, block::Block, cause, causes, object_abi, recording::group::Turn};
 use std::{collections::BTreeSet, ptr::NonNull, sync::Arc};
 use timeline_laws::{arc_switch, clean_arc, closed_sites, latest_pair, positioned_wait};
 

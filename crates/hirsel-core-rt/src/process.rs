@@ -220,7 +220,7 @@ pub unsafe extern "C" fn hirsel_core_test_run_scripted(
     entry: Entry,
     seed: u64,
 ) -> u8 {
-    use crate::schedule_script::ScheduleScript;
+    use hirsel_rt_kernel::schedule_script::ScheduleScript;
     let script = std::sync::Arc::new(ScheduleScript::new(seed));
     // SAFETY: the native fixture pins the configuration and entry for this call.
     script.install(|| unsafe { hirsel_core_run(config, entry) })
@@ -233,7 +233,7 @@ pub unsafe extern "C" fn hirsel_core_test_run_scripted(
 #[cfg(feature = "testing")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_test_run_last(config: *const Config, entry: Entry) -> u8 {
-    let script = std::sync::Arc::new(crate::schedule_script::ScheduleScript::last());
+    let script = std::sync::Arc::new(hirsel_rt_kernel::schedule_script::ScheduleScript::last());
     // SAFETY: the native fixture pins the configuration and entry for this call.
     script.install(|| unsafe { hirsel_core_run(config, entry) })
 }

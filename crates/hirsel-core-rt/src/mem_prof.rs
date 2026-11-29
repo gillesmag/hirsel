@@ -1,9 +1,7 @@
 //! Bounded observations of the serial replay runtime, and per-worker sampled
 //! backing lifetimes for a live run.
-use crate::{
-    mem_sampler::Sampler,
-    prof::{self, Kind},
-};
+use crate::prof::{self, Kind};
+use hirsel_rt_kernel::mem_sampler::Sampler;
 use hirsel_rt_kernel::region;
 use std::{
     cell::RefCell,
@@ -76,7 +74,7 @@ struct Scope {
 
 impl Scope {
     fn near_miss(self, threshold: u64) -> bool {
-        crate::mem_sampler::near_miss(self.peak.bytes, self.limit, threshold)
+        hirsel_rt_kernel::mem_sampler::near_miss(self.peak.bytes, self.limit, threshold)
     }
 
     fn words(self) -> [u64; 10] {

@@ -57,7 +57,7 @@ impl Scheduler {
     #[cfg(any(test, feature = "testing"))]
     unsafe fn scripted_task(
         &mut self,
-        script: &crate::schedule_script::ScheduleScript,
+        script: &hirsel_rt_kernel::schedule_script::ScheduleScript,
     ) -> *mut Task {
         // SAFETY: pop holds the dispatcher and head is ready.
         unsafe {
@@ -90,8 +90,11 @@ impl Scheduler {
                 task = (*task).ready;
             }
             let indices: Vec<_> = (0..runnable.len()).collect();
-            let selected =
-                script.choose_task(crate::schedule_script::UNTAPED, runnable.len(), &indices);
+            let selected = script.choose_task(
+                hirsel_rt_kernel::schedule_script::UNTAPED,
+                runnable.len(),
+                &indices,
+            );
             runnable[selected]
         }
     }

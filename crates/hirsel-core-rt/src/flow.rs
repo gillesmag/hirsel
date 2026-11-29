@@ -676,7 +676,7 @@ impl<T, Q: Fifo<T>> Reference<T, Q> {
     fn step_one(&mut self) -> bool {
         #[cfg(any(test, feature = "testing"))]
         if let Some((script, domain)) = crate::tasks::flow_script() {
-            use crate::schedule_script::{FlowStep, PausePoint, StepBoundary};
+            use hirsel_rt_kernel::schedule_script::{FlowStep, PausePoint, StepBoundary};
             let enabled: Vec<_> = (0..self.stages.len())
                 .filter_map(|stage| self.enabled(stage, false).map(|head| (stage, head)))
                 .collect();
@@ -727,7 +727,7 @@ impl<T, Q: Fifo<T>> Reference<T, Q> {
     fn lazy(&self) -> bool {
         #[cfg(any(test, feature = "testing"))]
         if let Some((script, _)) = crate::tasks::flow_script() {
-            return script.flow_mode() == crate::schedule_script::FlowMode::Lazy;
+            return script.flow_mode() == hirsel_rt_kernel::schedule_script::FlowMode::Lazy;
         }
         self.beside()
     }

@@ -46,8 +46,7 @@ use hirsel_rt_kernel::readiness::{
     Readies, Registered,
     quiescence::{Member, RunView},
 };
-pub(crate) use quiet::current_run_view;
-pub(crate) use quiet::{current_member, run_tag};
+pub(crate) use quiet::{current_member, current_run_view, run_tag};
 pub(crate) use storage::Storage;
 use storage::{ChildTask, MAX_SPARE_TASK_BYTES};
 pub use transfer::hirsel_core_transfer;
@@ -316,7 +315,7 @@ struct Scheduler {
     test_chooser: Option<TestChooser>,
     provider: SchedulerProvider,
     #[cfg(any(test, feature = "testing"))]
-    script: Option<Arc<crate::schedule_script::ScheduleScript>>,
+    script: Option<Arc<hirsel_rt_kernel::schedule_script::ScheduleScript>>,
     readies: Arc<Readies>,
     /// Cancellation requests for tasks parked in a provider operation, in
     /// request order, taken at the next scheduler turn.
@@ -2059,8 +2058,9 @@ mod net_hooks;
 pub(crate) use net_hooks::*;
 
 #[cfg(any(test, feature = "testing"))]
-pub(crate) fn flow_script() -> Option<(Arc<crate::schedule_script::ScheduleScript>, u64)> {
-    use crate::schedule_script::{UNTAPED, installed};
+pub(crate) fn flow_script() -> Option<(Arc<hirsel_rt_kernel::schedule_script::ScheduleScript>, u64)>
+{
+    use hirsel_rt_kernel::schedule_script::{UNTAPED, installed};
     let task = crate::tasks::current_task();
     // SAFETY: CURRENT pins the running owner. The test control is read at an
     // owner's operation boundary, outside the dispatcher.

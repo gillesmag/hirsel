@@ -58,9 +58,11 @@ impl Scheduler {
                 for ready in captured.drain(..) {
                     #[cfg(any(test, feature = "testing"))]
                     if let Some(script) = &self.script {
-                        script.pause(crate::schedule_script::PausePoint::ReadinessTaken {
-                            token: ready.token(),
-                        });
+                        script.pause(
+                            hirsel_rt_kernel::schedule_script::PausePoint::ReadinessTaken {
+                                token: ready.token(),
+                            },
+                        );
                     }
                     self.apply_ready(ready);
                 }

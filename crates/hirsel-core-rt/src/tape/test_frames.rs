@@ -58,7 +58,8 @@ pub(in crate::tape) fn in_task(record: bool, body: &mut dyn FnMut(*mut hirsel_rt
         )
     };
     let status = if record {
-        std::sync::Arc::new(crate::schedule_script::ScheduleScript::last()).install(execute)
+        std::sync::Arc::new(hirsel_rt_kernel::schedule_script::ScheduleScript::last())
+            .install(execute)
     } else {
         execute()
     };

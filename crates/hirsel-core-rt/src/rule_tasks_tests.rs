@@ -1,9 +1,7 @@
 //! CONC-8/10/11 and FAIL-3 at the scheduler/custody boundary.
 use super::*;
-use crate::{
-    context,
-    schedule_script::{ScheduleScript, UNTAPED},
-};
+use crate::context;
+use hirsel_rt_kernel::schedule_script::{ScheduleScript, UNTAPED};
 use std::sync::Arc;
 #[derive(Default)]
 struct Trace {

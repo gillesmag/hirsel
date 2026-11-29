@@ -1,9 +1,9 @@
 use super::*;
 use crate::{
     context,
-    schedule_script::{FlowStep, PausePoint, ScheduleScript, StepBoundary},
     tasks::{self, hirsel_core_check_cancel, run_root},
 };
+use hirsel_rt_kernel::schedule_script::{FlowStep, PausePoint, ScheduleScript, StepBoundary};
 use hirsel_rt_kernel::{cause, tasks::SchedulerProvider};
 use std::{
     ptr,
