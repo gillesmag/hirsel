@@ -8,6 +8,10 @@
 // expect: run by_local(true) = 207
 // expect: run by_arm(true) = 5
 // expect: run by_wildcard(true) = 1
+// expect: run by_error_match(1) = 10
+// expect: run by_error_match(7) = 7
+// expect: run by_plain_match(1) = 10
+// expect: run by_plain_match(7) = 7
 type Low = Code(u64) | Gone
 
 type High = Lifted(Low) | Plain(u64) | Invalid
@@ -99,4 +103,47 @@ fn by_arm(bad: bool) -> u64 {
 
 fn by_wildcard(bad: bool) -> u64 {
     read(wildcard(bad))
+}
+
+type Failure: send = Size(limit: u64) | Rejected(Bytes)
+
+fn fallible(n: u64) -> Result[Bytes, Failure] {
+    if n > 2 {
+        Error(Size(limit: 2))
+    } else {
+        Error(Rejected(b"unexpected"))
+    }
+}
+
+fn build(maximum: u64) -> Result[Bytes, Failure] {
+    let value = fallible(maximum) ?=> |e| match e {
+        Size(limit: _) => Size(limit: maximum),
+        _ => e,
+    }
+    Ok(take value)
+}
+
+fn observed(result: Result[Bytes, Failure]) -> u64 {
+    match result {
+        Error(Rejected(body)) if body == b"unexpected" => 10,
+        Error(Size(limit)) => limit,
+        _ => 0,
+    }
+}
+
+fn by_error_match(maximum: u64) -> u64 {
+    observed(build(maximum))
+}
+
+fn by_plain_match(maximum: u64) -> u64 {
+    let mapped = {
+        let Error(take e) = fallible(maximum) else {
+            return 0
+        }
+        match e {
+            Size(limit: _) => Size(limit: maximum),
+            _ => e,
+        }
+    }
+    observed(Error(take mapped))
 }

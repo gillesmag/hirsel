@@ -515,6 +515,16 @@ def Prog.own (P : Prog) (a : Nat) : List Pl :=
   | some r => if !r.cut && P.tracked.contains r then [r] else []
   | none => []
 
+/-- Every pairing must allow the join to be bound to the dropped place on this path. -/
+def mayBind (P : Prog) (s : AState) (q t : Pl) : Bool :=
+  (List.range P.cells.length).all fun i =>
+    match P.cells[i]? with
+    | some (.bind q' t' _ _) => !(q' == q && t' == t) || (s.bits i).anyD
+    | _ => true
+
+def dropBoundShadow (P : Prog) (s : AState) (q t : Pl) : AState :=
+  if mayBind P s q t then dropPlace P s t false else s
+
 /-- `own.rs` `Act::Drop`, for one name `r` of the address. -/
 def dropName (P : Prog) (own : List Pl) (routed strong : Bool) (s : AState) (r : Pl) :
     AState :=
@@ -525,7 +535,7 @@ def dropName (P : Prog) (own : List Pl) (routed strong : Bool) (s : AState) (r :
       | .pair .. => false
     let s := if bound then dropBound P s r own else dropPlace P s r strong
     ((P.shadow r).filter fun t => !own.any fun o => overlap o t).foldl (fun s t =>
-      if bound then dropShadow P s r t own else dropPlace P s t false) s
+      if bound then dropShadow P s r t own else dropBoundShadow P s r t) s
   else s
 
 /-- `own.rs` `Act::Drop`. -/

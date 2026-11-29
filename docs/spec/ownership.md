@@ -611,7 +611,10 @@ fn name_of(take p: Person) -> String { take p.name }      // refused: OWN-14
 guard sees only views. An arm whose pattern binds with `take` (`Some(take x)`) moves `p`
 when that arm is chosen, and only then: every part the arm binds becomes an owner of the
 arm, and the rest is dropped as in a whole destructure (OWN-14). Other arms bind views for
-the arm. `let p = e` with an owning `e` is a whole destructure; with a view, its bindings
+the arm. A wildcard arm may move the whole scrutinee into the match result. On that path
+the result owns the value, and scope cleanup skips the moved scrutinee (OWN-18).
+
+`let p = e` with an owning `e` is a whole destructure; with a view, its bindings
 are views, and `take` under a view is refused. An arm that reads through a holder (OWN-8)
 binds views of the payload, plain or own, and `take` in it is refused here, at the `take`:
 `box.unbox(take b)` moves a payload out.

@@ -375,7 +375,7 @@ impl Own<'_> {
                         for &t in self.shadow[q].iter().filter(|t| !held(t)) {
                             if bound {
                                 self.drop_shadow(now, q, t, &own);
-                            } else {
+                            } else if self.may_bind(now, q, t) {
                                 self.drop(now, t, false, seen);
                             }
                         }

@@ -45,6 +45,34 @@ theorem dropShadow_sub (P : Prog) (s : AState) (q t : Pl) (own : List Pl) :
   · exact Bits.or_mono _ _ b
   · exact ⟨id, id⟩
 
+theorem dropBoundShadow_sub (P : Prog) (s : AState) (q t : Pl) :
+    Sub P s (dropBoundShadow P s q t) := by
+  unfold dropBoundShadow
+  split
+  · exact dropPlace_sub ..
+  · exact Sub.refl ..
+
+/-- The current binding of the join overlaps the place being dropped. -/
+def BoundTo (P : Prog) (σ : Store) (t q : Pl) : Prop :=
+  ∃ v y, P.paramOf t = some v ∧ σ.bind v = some y ∧ overlap (y.app t.path) q = true
+
+theorem mayBind_of_bound {P : Prog} {σ : Store} {s : AState} {q t : Pl}
+    (h : Abs P σ s) (ht : BoundTo P σ t q) : mayBind P s q t = true := by
+  obtain ⟨v, y, hpar, hb, hov⟩ := ht
+  apply List.all_eq_true.mpr
+  intro i _
+  cases hc : P.cells[i]? with
+  | none => rfl
+  | some c =>
+    cases c with
+    | pair => rfl
+    | bind q' t' p g =>
+      by_cases he : q' = q ∧ t' = t
+      · obtain ⟨rfl, rfl⟩ := he
+        obtain ⟨b, hcur⟩ := cur_exists P σ i
+        simp [Bits.anyD_of_d (h.bound i q' t' p g v y hc hpar hb hov b hcur)]
+      · by_cases hq : q' = q <;> simp_all
+
 /-- `Act::Drop`'s `bound`: the drop goes through a join that has a bind state for `r`. -/
 def isBound (P : Prog) (own : List Pl) (routed : Bool) (r : Pl) : Bool :=
   routed && P.cells.any fun c =>
@@ -57,7 +85,7 @@ theorem dropName_eq (P : Prog) (own : List Pl) (routed strong : Bool) (s : AStat
     dropName P own routed strong s r =
       ((P.shadow r).filter fun t => !own.any fun o => overlap o t).foldl
         (fun s t =>
-          if isBound P own routed r then dropShadow P s r t own else dropPlace P s t false)
+          if isBound P own routed r then dropShadow P s r t own else dropBoundShadow P s r t)
         (if isBound P own routed r then dropBound P s r own else dropPlace P s r strong) := by
   have hc : (!r.cut && P.tracked.contains r) = true := by
     simp [h, ht]
@@ -76,7 +104,7 @@ theorem dropName_sub (P : Prog) (own : List Pl) (routed strong : Bool) (s : ASta
       · exact dropPlace_sub ..
     · split
       · exact dropShadow_sub ..
-      · exact dropPlace_sub ..
+      · exact dropBoundShadow_sub ..
   · unfold dropName
     rw [ifNeg hc]
     exact Sub.refl P s
@@ -196,15 +224,15 @@ structure Dropped (P : Prog) (σ : Store) (own : List Pl) (y : Pl) (s : AState) 
   self : DCur P σ s y
   hung : ∀ d, Hangs P σ.loan (P.lent y) d →
     DCur P σ s d ∧ ∀ t, t ∈ P.shadow d → DCur P σ s t
-  shadow : ∀ t, t ∈ P.shadow y →
+  shadow : ∀ t, t ∈ P.shadow y → BoundTo P σ t y →
     DCur P σ s t ∨ ∃ o, o ∈ own ∧ overlap o t = true ∧ DCur P σ s o
 
 theorem Dropped.mono {P : Prog} {σ : Store} {own : List Pl} {y : Pl} {s s' : AState}
     (hs : Sub P s s') (h : Dropped P σ own y s) : Dropped P σ own y s' where
   self := h.self.mono hs
   hung := fun d hd => ⟨(h.hung d hd).1.mono hs, fun t ht => ((h.hung d hd).2 t ht).mono hs⟩
-  shadow := fun t ht => by
-    rcases h.shadow t ht with hd | ⟨o, ho, hot, hd⟩
+  shadow := fun t ht hb => by
+    rcases h.shadow t ht hb with hd | ⟨o, ho, hot, hd⟩
     · exact Or.inl (hd.mono hs)
     · exact Or.inr ⟨o, ho, hot, hd.mono hs⟩
 
@@ -221,11 +249,11 @@ theorem dropName_spec {P : Prog} {σ : Store} {s : AState} {own : List Pl}
   cases hbd : isBound P own routed y with
   | false =>
     simp only [Bool.false_eq_true, ite_false]
-    have hf : ∀ s t, Sub P s (dropPlace P s t false) := fun s t => dropPlace_sub P s t false
+    have hf : ∀ s t, Sub P s (dropBoundShadow P s y t) := fun s t => dropBoundShadow_sub ..
     have hA : Abs P σ (mark P s [y] Bits.drops strong) := h.grow (mark_sub ..)
     have hsub := foldl_sub hf ((P.shadow y).filter fun t => !own.any fun o => overlap o t)
       (dropPlace P s y strong)
-    refine ⟨(dropPlace_dcur h y strong).mono hsub, fun d hd => ?_, fun t ht => ?_⟩
+    refine ⟨(dropPlace_dcur h y strong).mono hsub, fun d hd => ?_, fun t ht hb => ?_⟩
     · obtain ⟨h1, h2⟩ := invalidate_dcur hwf hA (fun _ hb => hb) hd
       exact ⟨h1.mono hsub, fun t ht => (h2 t ht).mono hsub⟩
     · by_cases hov : (own.any fun o => overlap o t) = true
@@ -234,7 +262,9 @@ theorem dropName_spec {P : Prog} {σ : Store} {s : AState} {own : List Pl}
       · refine Or.inl (foldl_mem (Q := fun s => DCur P σ s t) hf
           (fun _ _ hs hq => hq.mono hs) _ _
           (List.mem_filter.mpr ⟨ht, by simpa using hov⟩) fun s0 hs0 => ?_)
-        exact dropPlace_dcur (h.grow ((dropPlace_sub ..).trans hs0)) t false
+        have h0 := h.grow ((dropPlace_sub ..).trans hs0)
+        simp only [dropBoundShadow, mayBind_of_bound h0 hb, ite_true]
+        exact dropPlace_dcur h0 t false
   | true =>
     simp only [ite_true]
     obtain ⟨hrt, t0, p0, g0, hcell, _⟩ := isBound_true hbd
@@ -256,7 +286,7 @@ theorem dropName_spec {P : Prog} {σ : Store} {s : AState} {own : List Pl}
     have hsb : Sub P s (invalidate P (boundSt P s y own) (P.lent y)) :=
       (boundSt_sub ..).trans (invalidate_sub ..)
     refine ⟨((boundSt_dcur hwf h hy hrj).mono (invalidate_sub ..)).mono hsub,
-      fun d hd => ?_, fun t ht => ?_⟩
+      fun d hd => ?_, fun t ht _ => ?_⟩
     · obtain ⟨h1, h2⟩ := invalidate_dcur hwf hB (fun _ hb => hb) hd
       exact ⟨h1.mono hsub, fun t ht => (h2 t ht).mono hsub⟩
     · by_cases hov : (own.any fun o => overlap o t) = true
@@ -326,7 +356,7 @@ theorem drop_sound {P : Prog} {σ σ' : Store} {s : AState} {a : Nat} {y : Pl}
   · have hsh : t ∈ P.shadow y :=
       mem_shadow.mpr ⟨ht, x.app t.path,
         mem_expand.mpr ⟨v, hpar, x, (h.binds v x hbv).1, rfl⟩, overlap_of_inside hin hp⟩
-    rcases hQ.shadow t hsh with hdc | ⟨o, ho, hot, hdc⟩
+    rcases hQ.shadow t hsh ⟨v, x, hpar, hbv, overlap_of_inside hin hp⟩ with hdc | ⟨o, ho, hot, hdc⟩
     · exact ⟨t, ht, rfl, hin, hdc⟩
     · cases hj : P.jname a with
       | none =>

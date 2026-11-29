@@ -175,16 +175,12 @@ fn f4 = n1 g1 extern
     assert!(err.contains("s1 is used where it may be dropped"), "{err}");
 }
 
-/// A pointer joined from two slots is bound to one of them on each path, and a drop
-/// through it drops only that one. This is `store@1/store/admit_claim`'s
-/// `match take stored { Some(take fixed) => take fixed, None => take offered }`:
-/// `offered` (s1) has drop flag s2, the `None` edge clears it and binds the join to
-/// s1, and the `Some` edge binds it to `fixed` (s0) with s2 still set. Dropping the
-/// join and then, under s2, `offered` drops each slot once. If the `None` edge leaves
-/// s2 set, that second drop is a double drop.
+/// In `store/admit_claim`, the edge that moves s1 into the join clears its flag.
+/// Dropping the join before cleaning s1 is safe, as is reading the join after
+/// cleaning s1 (the error mapper). Keeping the flag set makes both orders invalid.
 #[test]
 fn ownership_drops_a_joined_place_only_where_the_join_is_bound() {
-    let module = |clear: &str| {
+    let module = |clear: &str, before: &str, after: &str| {
         format!(
             r#"core v1
 type t0 = resource "p@0/m/R" drop f1 {{ id: u64 }}
@@ -226,8 +222,7 @@ b2:
 {clear}  jump b3(v5)
 b3(v4: ptr):
   address a3
-  drop a3 t0
-  address a4
+{before}  address a4
   v10: bool = read a4
   branch v10, b4, b5
 b4:
@@ -235,20 +230,23 @@ b4:
   drop a2 t0
   jump b5
 b5:
-  return v0
+{after}  return v0
 }}
 fn f1 = n1 g1 extern
 "#
         )
     };
     let cleared = "  v9: bool = const false\n  address a4\n  store a4, v9\n";
-    wf::module(&load("cleared", &module(cleared))).expect("each slot is dropped once");
     let kept = "  v9: bool = const false\n";
-    let err = wf::module(&load("kept", &module(kept))).unwrap_err();
-    assert!(
-        err.contains("drops s1 where it may be dropped already"),
-        "{err}"
-    );
+    let check = |before, after, refusal: &str| {
+        wf::module(&load("cleared", &module(cleared, before, after))).unwrap();
+        let err = wf::module(&load("kept", &module(kept, before, after))).unwrap_err();
+        assert!(err.contains(refusal), "{err}");
+    };
+    let double_drop = "drops s1 where it may be dropped already";
+    let dangling_read = "*v4 is used where it may be dropped";
+    check("  drop a3 t0\n", "", double_drop);
+    check("", "  copy a1, a3, v7\n", dangling_read);
 }
 
 /// Soundness regressions surfaced by the Lean 4 formalization of `wf::own` (lane 3390):

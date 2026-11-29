@@ -266,6 +266,15 @@ impl Own<'_> {
         }
         Ok(())
     }
+    /// A direct drop of `q` reaches join place `t` only if every flag pairing
+    /// allows that binding on the current path. Moving `q` into the join
+    /// clears its drop flag, so its guarded cleanup cannot drop that result.
+    pub(super) fn may_bind(&self, now: &[u8], q: usize, t: usize) -> bool {
+        self.binds[q]
+            .iter()
+            .filter(|&&(join, _, _)| join == t)
+            .all(|&(_, _, binding)| now[binding] & D != 0)
+    }
     /// Drop place `q` through the joins `via`: in each of its pairings, only in the
     /// halves where one of them may be bound to it.
     pub(super) fn drop_bound(
