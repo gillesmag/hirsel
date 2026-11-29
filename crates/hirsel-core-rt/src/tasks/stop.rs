@@ -236,7 +236,7 @@ pub(crate) unsafe fn on_host_stack<T>(
     }
 }
 
-/// Wake every registered scheduler/alone waiter so peer workers observe
+/// Wake this execution’s registered waiters so its workers observe
 /// generation end immediately without waiting for timers or network I/O.
 /// Drop every stack held by tasks and stock in an ended scheduler without
 /// trimming or recycling any stack (every mapping is unmapped whole via
@@ -245,8 +245,9 @@ pub(crate) unsafe fn on_host_stack<T>(
 /// # Safety
 /// The dispatcher has exited and no task of `run` is running.
 pub(super) unsafe fn teardown_ended(run: &mut Scheduler, root: *mut Task) -> EndReason {
-    hirsel_rt_kernel::readiness::wake_all_waiters();
-    hirsel_rt_kernel::unit::wake_all_for_stop();
+    if let Some(execution) = crate::run_stop::current_execution() {
+        execution.generation.end.notify();
+    }
     // SAFETY: exclusive ownership after dispatch_serial exited.
     unsafe {
         let mut task = run.all;

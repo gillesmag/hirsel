@@ -57,8 +57,9 @@ fn host_pool_bounded_and_system_lane_progress() {
 #[ignore = "invoked by the host-pool law in a fresh process"]
 fn run_host_pool_case() {
     let case = std::env::var(CHILD).unwrap();
+    let places = matches!(case.as_str(), "sibling-stop" | "reused-stop");
     let mut plan = UntiedPlan::derive(
-        1,
+        if places { 2 } else { 1 },
         1,
         64 << 20,
         HostEnvelope::UNLIMITED,
@@ -69,6 +70,10 @@ fn run_host_pool_case() {
     plan.reserved_system_threads = 2;
     plan.host_thread_capacity = 16;
     let pollers = hirsel_core_net::slot_readiness_pollers(1, here).unwrap();
+    if places {
+        exercise_place_stop(plan, pollers, case == "reused-stop");
+        return;
+    }
     let action = || {
         #[cfg(feature = "record")]
         if case == "verdicts" {
@@ -173,4 +178,100 @@ fn replay_verdicts() -> ! {
     assert!(verdicts::conclude(2, None));
     assert_eq!(pool().helpers.report().0, 0);
     std::process::exit(1)
+}
+
+// Each fresh process runs both roots on one slot. Once a helper returns,
+// retirement finishes on that same slot before another root can spawn.
+fn exercise_place_stop(plan: UntiedPlan, pollers: Vec<Arc<hirsel_core_net::Poller>>, reuse: bool) {
+    use crate::run_stop::{Execution, current_execution};
+    use hirsel_rt_kernel::run_stop::EndReason;
+    use std::sync::OnceLock;
+    static FIRST: OnceLock<&Execution> = OnceLock::new();
+    static SECOND: OnceLock<&Execution> = OnceLock::new();
+    static OLD_ID: OnceLock<u32> = OnceLock::new();
+    static LIVE_ID: OnceLock<u32> = OnceLock::new();
+    static FIRST_ENDED: AtomicUsize = AtomicUsize::new(0);
+    static SECOND_ENDED: AtomicUsize = AtomicUsize::new(0);
+    let first = move || {
+        let owner = current_execution().unwrap();
+        assert!(std::ptr::eq(owner, *FIRST.get().unwrap()));
+        if reuse {
+            spawn(|| {
+                assert!(std::ptr::eq(
+                    current_execution().unwrap(),
+                    *FIRST.get().unwrap()
+                ));
+                OLD_ID.set(running().unwrap().id).unwrap();
+            });
+        }
+        while !owner.is_ended() {
+            park(None);
+        }
+        assert_eq!(owner.end_reason(), Some(EndReason::HostStop));
+        FIRST_ENDED.store(1, Ordering::Release);
+        0
+    };
+    let second = move || {
+        let owner = current_execution().unwrap();
+        assert!(std::ptr::eq(owner, *SECOND.get().unwrap()));
+        if reuse {
+            until(|| OLD_ID.get().is_some());
+        }
+        spawn(move || {
+            let id = running().unwrap().id;
+            if reuse {
+                assert_eq!(Some(&id), OLD_ID.get());
+            }
+            assert!(std::ptr::eq(current_execution().unwrap(), owner));
+            LIVE_ID.set(id).unwrap();
+            park(None);
+            assert_eq!(owner.end_reason(), Some(EndReason::HostStop));
+            SECOND_ENDED.store(1, Ordering::Release);
+        });
+        until(|| LIVE_ID.get().is_some());
+        assert!(FIRST.get().unwrap().request_host_stop());
+        let helper = pool().units.get(*LIVE_ID.get().unwrap()).unwrap();
+        assert_eq!(helper.state.load(Ordering::Acquire), crate::units::PARKED);
+        until(|| FIRST_ENDED.load(Ordering::Acquire) == 1);
+        assert!(
+            !pool().stop.load(Ordering::Acquire),
+            "stopping a Place stopped its sibling's Unit pool"
+        );
+        assert_eq!(owner.end_reason(), None);
+        assert!(owner.request_host_stop());
+        0
+    };
+
+    let first = Box::leak(Box::new(Execution::for_units(Box::leak(Box::new(first)))));
+    let second = Box::leak(Box::new(Execution::for_units(Box::leak(Box::new(second)))));
+    assert!(FIRST.set(first).is_ok() && SECOND.set(second).is_ok());
+    crate::units::launch::launch_executions(plan, pollers, &[first, second], 0).unwrap();
+    assert_eq!(SECOND_ENDED.load(Ordering::Acquire), 1);
+}
+
+fn check_place_stop(case: &str) {
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "units::host_calls::tests::run_host_pool_case",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env(CHILD, case)
+        .output()
+        .unwrap();
+    assert!(
+        child.status.success() && String::from_utf8_lossy(&child.stdout).contains("1 passed"),
+        "{child:?}"
+    );
+}
+
+#[test]
+fn stop_one_place_preserves_sibling_units() {
+    check_place_stop("sibling-stop");
+}
+
+#[test]
+fn stop_one_place_preserves_reused_sibling_unit() {
+    check_place_stop("reused-stop");
 }

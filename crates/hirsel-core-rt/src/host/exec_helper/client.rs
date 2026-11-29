@@ -271,8 +271,7 @@ fn read(shared: &Shared, mut inbox: Inbox, closing: &AtomicBool, generation: &Ex
     if !closing.load(Ordering::SeqCst) {
         // This reader runs no part of the generation, so it wakes its workers.
         generation.record_stop(Stop::from_static(b"ExecSupervisor"));
-        hirsel_rt_kernel::readiness::wake_all_waiters();
-        hirsel_rt_kernel::unit::wake_all_for_stop();
+        generation.generation.end.notify();
     }
 }
 

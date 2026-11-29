@@ -248,9 +248,9 @@ pub(super) fn stop_pool(p: &'static Pool) {
     }
 }
 
-pub(super) fn stop_installed_pool() {
+pub(super) fn wake_execution(end: &hirsel_rt_kernel::run_stop::RunEnd) {
     if let Some(p) = POOL.get() {
-        stop_pool(p);
+        p.units.wake_execution(end);
     }
 }
 

@@ -89,7 +89,12 @@ impl Readies {
 /// Every live waiter: each run's scheduler, and a scheduler-less operation
 /// while it waits. A token is unique in the process, so a ready reaches every
 /// waiter and only the one holding that operation acts on it.
-static WAITERS: Mutex<Vec<Arc<Readies>>> = Mutex::new(Vec::new());
+struct Registration {
+    // Used only as an identity while the waiter is registered.
+    execution: Option<usize>,
+    waiter: Arc<Readies>,
+}
+static WAITERS: Mutex<Vec<Registration>> = Mutex::new(Vec::new());
 pub struct Registered(Arc<Readies>);
 impl Registered {
     pub fn new(waiter: Arc<Readies>) -> Self {
@@ -106,13 +111,16 @@ pub fn register(waiter: &Arc<Readies>) {
     WAITERS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .push(waiter.clone());
+        .push(Registration {
+            execution: crate::run_stop::current_end().map(|end| std::ptr::from_ref(end).addr()),
+            waiter: waiter.clone(),
+        });
 }
 pub fn unregister(waiter: &Arc<Readies>) {
     WAITERS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .retain(|r| !Arc::ptr_eq(r, waiter));
+        .retain(|r| !Arc::ptr_eq(&r.waiter, waiter));
 }
 impl Readies {
     /// A scheduler's waiter in `view`, whose activity its `Member` counts:
@@ -132,10 +140,11 @@ impl Readies {
     }
 }
 
-pub fn wake_all_waiters() {
-    let waiters: Vec<_> = WAITERS.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    for waiter in waiters {
-        waiter.notify();
+pub(crate) fn wake_execution(end: &crate::run_stop::RunEnd) {
+    let key = Some(std::ptr::from_ref(end).addr());
+    let waiters = WAITERS.lock().unwrap_or_else(|e| e.into_inner());
+    for registration in waiters.iter().filter(|r| r.execution == key) {
+        registration.waiter.notify();
     }
 }
 
@@ -150,6 +159,6 @@ pub fn wake_all_waiters() {
 #[unsafe(no_mangle)]
 pub extern "C" fn hirsel_core_ready(token: u64) {
     for waiter in WAITERS.lock().unwrap_or_else(|e| e.into_inner()).iter() {
-        waiter.push(token);
+        waiter.waiter.push(token);
     }
 }

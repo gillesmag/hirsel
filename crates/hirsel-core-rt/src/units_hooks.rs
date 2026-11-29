@@ -46,7 +46,7 @@ pub(super) fn install_pool(pool: Pool) {
             super::spin_connection(unsafe { peer.cast::<super::Unit>().as_ref() }, ready)
         },
         park_receiver: || park_unit(None),
-        stop: super::host_calls::stop_installed_pool,
+        stop: super::host_calls::wake_execution,
     });
     // Publish the stop callback before the pool can be observed by another thread.
     let _ = POOL.set(pool);

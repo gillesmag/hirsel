@@ -121,9 +121,14 @@ impl RunEnd {
             .compare_exchange(0, 3, Ordering::AcqRel, Ordering::Acquire)
             .is_ok();
         self.ended.store(true, Ordering::Release);
-        crate::readiness::wake_all_waiters();
-        crate::unit::wake_all_for_stop();
+        self.notify();
         won
+    }
+
+    /// Wake the workers that must observe this execution's published stop.
+    pub fn notify(&self) {
+        crate::readiness::wake_execution(self);
+        crate::unit::wake_execution(self);
     }
 
     /// Read the winning end reason once `is_ended()` is true. Never called from
@@ -155,7 +160,7 @@ impl RunEnd {
 }
 
 #[inline(always)]
-fn current_end() -> Option<&'static RunEnd> {
+pub(crate) fn current_end() -> Option<&'static RunEnd> {
     // SAFETY: the worker binding pins the generation until control leaves this operation.
     unsafe { current_slot()?.generation().as_ref() }
 }
@@ -174,8 +179,7 @@ pub fn is_ended() -> bool {
 pub fn record(stop: Stop) {
     if let Some(generation) = current_end() {
         generation.record_stop(stop);
-        crate::readiness::wake_all_waiters();
-        crate::unit::wake_all_for_stop();
+        generation.notify();
     } else {
         crate::process::uncontained_stop(stop);
     }
@@ -201,8 +205,9 @@ pub fn raise(stop: Stop) -> ! {
             // Clear guard before leaving the fiber stack.
             // SAFETY: the current worker is abandoning its own stack.
             unsafe { slot.clear_guard() };
-            crate::readiness::wake_all_waiters();
-            crate::unit::wake_all_for_stop();
+            if let Some(end) = unsafe { generation.as_ref() } {
+                end.notify();
+            }
             // SAFETY: `idle_ptr` points to the worker's saved host stack slot
             // written by `hirsel_stack::switch` when entering this fiber.
             unsafe {

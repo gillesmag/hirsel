@@ -63,7 +63,7 @@ pub fn identity() -> usize {
 /// Wake operations installed once, before the first pool becomes visible.
 pub struct Wake {
     pub unit: fn(u32),
-    pub stop: fn(),
+    pub stop: fn(&crate::run_stop::RunEnd),
     pub receiver: fn(u32) -> Option<std::ptr::NonNull<()>>,
     pub spin_peer: unsafe fn(std::ptr::NonNull<()>, &mut dyn FnMut() -> bool) -> bool,
     pub park_receiver: fn(),
@@ -76,9 +76,9 @@ pub fn install_wake(ops: Wake) {
 pub fn wake_id(id: u32) {
     (WAKE.get().unwrap().unit)(id);
 }
-pub fn wake_all_for_stop() {
+pub fn wake_execution(end: &crate::run_stop::RunEnd) {
     if let Some(wake) = WAKE.get() {
-        (wake.stop)();
+        (wake.stop)(end);
     }
 }
 

@@ -50,10 +50,26 @@ pub(super) fn launch_planned(
     run: &(dyn Fn() -> u8 + Sync),
     spin_ns: u64,
 ) -> Result<u8, String> {
-    let (k, w) = (plan.initial_units, plan.workers);
-    install_pool(new_pool(plan, pollers, spin_ns));
-    // SAFETY: the launch joins every worker before `run` goes out of scope.
+    // SAFETY: launch_executions joins the workers before these roots go out of scope.
     let run: &'static (dyn Fn() -> u8 + Sync) = unsafe { std::mem::transmute(run) };
+    let execution = crate::run_stop::Execution::for_units(run);
+    let roots = vec![&execution; plan.initial_units];
+    launch_executions(plan, pollers, &roots, spin_ns)?;
+    if let Some(stop) = execution.stop() {
+        hirsel_rt_kernel::process::uncontained_stop(stop);
+    }
+    Ok(execution.worst.load(Ordering::Relaxed))
+}
+
+pub(super) fn launch_executions(
+    plan: UntiedPlan,
+    pollers: Vec<Arc<hirsel_core_net::Poller>>,
+    roots: &[&crate::run_stop::Execution],
+    spin_ns: u64,
+) -> Result<(), String> {
+    let (k, w) = (plan.initial_units, plan.workers);
+    assert_eq!(roots.len(), k);
+    install_pool(new_pool(plan, pollers, spin_ns));
     LIVE.store(k, Ordering::SeqCst);
     // SAFETY: the pool has been installed before workers can enter it.
     unsafe { hirsel_rt_kernel::unit::enable_pool() };
@@ -62,10 +78,6 @@ pub(super) fn launch_planned(
         .memory
         .start(p.plan.memory_stack_bytes)
         .map_err(|error| format!("untied memory thread: {error}"))?;
-    // The run's one generation: every worker enters it on its own thread, so
-    // a stop recorded by a unit on any worker ends the whole pool.
-    let generation = crate::run_stop::Execution::for_units(run);
-    let generation = &generation;
     let start = (std::sync::Mutex::new(None), std::sync::Condvar::new());
     std::thread::scope(|scope| {
         let (ready, changed) = &start;
@@ -79,8 +91,6 @@ pub(super) fn launch_planned(
                         .unwrap()
                         .unwrap();
                     if go {
-                        // SAFETY: the scope joins this worker before `generation` drops.
-                        let _scope = unsafe { crate::run_stop::ExecutionScope::enter(generation) };
                         worker_main(p, ix);
                     }
                 })
@@ -89,8 +99,8 @@ pub(super) fn launch_planned(
         // Start no program work until every worker exists; admit each initial
         // unit's guarded stack pair before workers dispatch it.
         if result.is_ok() {
-            for i in 0..k {
-                create_initial_unit(i as u32, generation);
+            for (i, execution) in roots.iter().enumerate() {
+                create_initial_unit(i as u32, execution);
             }
         }
         *ready.lock().unwrap() = Some(result.is_ok());
@@ -99,17 +109,13 @@ pub(super) fn launch_planned(
     })
     .map_err(|error| format!("untied workers ({w} requested): {error}"))?;
     drop(memory_thread);
-    // A stop recorded after the root unit returned still ends the run.
-    if let Some(stop) = generation.stop() {
-        hirsel_rt_kernel::process::uncontained_stop(stop);
-    }
     // Every recording block is in its file before the run reports.
     #[cfg(feature = "record")]
     hirsel_rt_kernel::recording::flush();
     if xstats_enabled() {
         report::print(p);
     }
-    Ok(generation.worst.load(Ordering::Relaxed))
+    Ok(())
 }
 
 pub(super) fn new_pool(

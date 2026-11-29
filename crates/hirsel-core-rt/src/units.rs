@@ -195,10 +195,17 @@ pub(crate) struct Unit {
     pub(crate) observations: crate::peak::Stack,
     /// The execution this unit runs for: its entry, its base configuration
     /// and the record a stop of it is written to (PACK-13).
-    execution: &'static crate::run_stop::Execution,
+    execution: AtomicPtr<crate::run_stop::Execution>,
     /// A helper unit's body (CONC-15), run in place of main.
     job: Cell<Option<Job>>,
     pub(super) sanitizer: hirsel_stack::sanitizer::FiberState,
+}
+impl Unit {
+    // Only the worker running this Unit borrows its owner. A pool launch joins
+    // its workers before dropping its executions, and retirement clears the slot.
+    fn execution(&self) -> &crate::run_stop::Execution {
+        unsafe { &*self.execution.load(Ordering::Acquire) }
+    }
 }
 /// A helper unit's body.
 pub(crate) type Job = Box<dyn FnOnce() + Send>;
@@ -345,7 +352,7 @@ pub(super) unsafe extern "C" fn unit_entry(a: *mut u8, _b: *mut u8) -> ! {
                 job();
                 0
             }
-            None => (u.execution.launch.as_ref().unwrap().run)(),
+            None => (u.execution().launch.as_ref().unwrap().run)(),
         };
         // The program and all its local tasks have returned. A page with
         // outstanding slots still owns its Arc, even across record reuse.
@@ -628,6 +635,9 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UnitPointer<Unit>, host: &mu
     // SAFETY: the dequeued record is live; this worker alone dequeued it.
     unsafe {
         let u = &*up.0;
+        // A parked Unit can resume on another worker. Bind its stop domain on
+        // this host stack for the turn, including any dispatch-time failure.
+        let _execution = crate::run_stop::ExecutionScope::enter(u.execution());
         #[cfg(feature = "testing")]
         let entry_ns = if observe::enabled() { now() } else { 0 };
         if (*u.sp.get()).is_null() && !start_stack(p, ix, u) {
@@ -662,10 +672,14 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UnitPointer<Unit>, host: &mu
         hirsel_rt_kernel::unit::bind(std::ptr::null_mut());
         let after = u.after.replace(After::Run);
         u.inside.store(false, Ordering::Release);
+        let after = match after {
+            After::Run if u.execution().is_ended() => After::Done,
+            other => other,
+        };
         match after {
             After::Done => {
                 u.sanitizer.clear();
-                u.execution
+                u.execution()
                     .worst
                     .fetch_max(u.status.load(Ordering::Relaxed), Ordering::Relaxed);
                 u.state.store(DONE, Ordering::SeqCst);
@@ -701,7 +715,7 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UnitPointer<Unit>, host: &mu
                     notify_worker(p, 0);
                 }
             }
-            After::Run if hirsel_rt_kernel::run_stop::is_ended() => return,
+
             After::Run => hirsel_rt_kernel::run_stop::stop_static(b"UnitLeftWithoutReason"),
         }
         // Between units the slot's own thread takes its readiness and fires

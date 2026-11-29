@@ -647,7 +647,9 @@ its execution has ended leaves without running further. An embedded execution's 
 reported to its embedder and the process goes on. A process's own run exits with status
 102, as FAIL-15 says.
 
-A pack host's workers bind the execution of the Place they serve.
+A pack host's workers bind the Unit's execution for each turn. A recycled Unit ID
+belongs to the execution that next claims it. A stop wakes that execution's Units
+and waiters. The pool continues dispatching Units for other Places.
 Loaded code called through `Code[F]` (PACK-6) therefore runs in its caller's execution,
 and a run stop raised while it runs ends its caller too. `isolate` does not contain a run
 stop ([FAIL-16](failure.md)).

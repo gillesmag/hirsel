@@ -756,7 +756,6 @@ impl LaunchedPlace {
                 hirsel_rt_kernel::readiness::hirsel_core_ready(token);
             }
         }
-        hirsel_rt_kernel::readiness::wake_all_waiters();
         if let Some(join) = self.worker.lock().unwrap().take() {
             let _ = join.join();
         }

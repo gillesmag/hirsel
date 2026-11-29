@@ -117,10 +117,31 @@ impl UnitDirectory {
         Ok(claim)
     }
 
+    pub(super) fn wake_execution(&self, end: &hirsel_rt_kernel::run_stop::RunEnd) {
+        // Retirement and reuse cannot change the owner between this match and
+        // the wake. A concurrently admitted Unit is already on its way to run.
+        let claims = self.claims.lock().unwrap();
+        // Both Generation and its RunEnd are offset-zero prefixes of Execution.
+        let owner = std::ptr::from_ref(end)
+            .cast::<crate::run_stop::Execution>()
+            .cast_mut();
+        for id in 0..claims.next {
+            if let Some(unit) = self.get(id)
+                && unit.execution.load(Ordering::Acquire) == owner
+            {
+                wake(unit);
+            }
+        }
+    }
+
     /// Publish a finished helper's free record and release its live count.
     /// True when there is no further work and admission is closed.
     pub(super) fn retire(&self, up: UnitPointer<Unit>) -> bool {
         let mut claims = self.claims.lock().unwrap();
+        // SAFETY: retirement owns this live record until it publishes the spare.
+        unsafe { &*up.0 }
+            .execution
+            .store(ptr::null_mut(), Ordering::Release);
         claims.spare.push(up);
         LIVE.fetch_sub(1, Ordering::SeqCst) == 1
     }
@@ -142,11 +163,15 @@ pub(crate) fn spawn_job(job: Job) -> Result<(), SpawnErr> {
         return Err(SpawnErr::NotPooled(job));
     }
     let p = pool();
+    // SAFETY: the caller is the running Unit until it yields.
+    let execution = unsafe { &*cur() }.execution();
     match p.units.claim() {
         Ok(Claim::Reuse(up)) => {
             // SAFETY: this ended record was removed from the free list.
             // A late wake of its old run is a spurious turn of the new one.
             let u = unsafe { &*up.0 };
+            u.execution
+                .store(ptr::from_ref(execution).cast_mut(), Ordering::Release);
             u.after.set(After::Run);
             u.status.store(0, Ordering::Relaxed);
             u.stop_fd.set(2);
@@ -161,13 +186,6 @@ pub(crate) fn spawn_job(job: Job) -> Result<(), SpawnErr> {
             enqueue(p, u);
         }
         Ok(Claim::Fresh(id)) => {
-            // A helper belongs to the execution that spawns it: the spawning
-            // unit's, or the calling thread's when no unit runs here.
-            // SAFETY: a non-null current unit is this thread's running unit.
-            let execution = match unsafe { cur().as_ref() } {
-                Some(unit) => unit.execution,
-                None => crate::run_stop::current_execution().unwrap(),
-            };
             let unit = new_unit(id, execution);
             unit.job.set(Some(job));
             publish_unit(unit);
@@ -236,9 +254,6 @@ pub(super) fn create_initial_unit(id: u32, execution: &crate::run_stop::Executio
 // out of the shared constructor also keeps its vtable out of the root path.
 fn new_unit(id: u32, execution: &crate::run_stop::Execution) -> Box<Unit> {
     let t0 = if xstats_enabled() { now() } else { 0 };
-    // SAFETY: the launch joins every worker, and so drops every unit's last
-    // use, before its execution record goes out of scope.
-    let execution: &'static crate::run_stop::Execution = unsafe { &*std::ptr::from_ref(execution) };
     Box::new(Unit {
         id,
         #[cfg(feature = "testing")]
@@ -267,7 +282,7 @@ fn new_unit(id: u32, execution: &crate::run_stop::Execution) -> Box<Unit> {
         alone_depth: Cell::new(0),
         #[cfg(any(test, feature = "charge-observation"))]
         observations: Default::default(),
-        execution,
+        execution: AtomicPtr::new(ptr::from_ref(execution).cast_mut()),
         job: Cell::new(None),
         sanitizer: hirsel_stack::sanitizer::FiberState::new(),
     })
