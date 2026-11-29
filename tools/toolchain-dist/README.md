@@ -205,7 +205,7 @@ for any unpacked bundle. Each Mach-O's load commands must match its file class:
 
 | File | Linked libraries | LC_RPATH | Other |
 |---|---|---|---|
-| `hirsel` | libSystem, CoreFoundation, Security, libiconv | none | |
+| `hirsel` | libSystem, CoreFoundation, Security | none | |
 | `libexec/hirsel/store_retain` | a subset of the compiler's libraries | none | a host tool, linked like the compiler |
 | `bin/ld.lld` | libSystem, libc++, libz, `@rpath/libLLVM.23.1.dylib` | `@loader_path/../lib` | same bytes as the pinned tree |
 | `bin/llvm-ar`, `bin/llvm-objcopy` | libSystem, libc++, `@rpath/libLLVM.23.1.dylib` | `@loader_path/../lib` | same bytes as the pinned tree |

@@ -149,8 +149,7 @@ def file_class(relative):
         return dict(filetype=MH_DSYM, dylibs=set(), rpaths=[], init=None, signed=False,
                     uuid_of=match['program'])
     if relative == 'hirsel':
-        # Rust's std links libiconv on Apple targets; the compiler uses no name from it.
-        return dict(filetype=MH_EXECUTE, dylibs={LIBSYSTEM, SYSTEM['CoreFoundation'], SYSTEM['Security'], LIBICONV},
+        return dict(filetype=MH_EXECUTE, dylibs={LIBSYSTEM, SYSTEM['CoreFoundation'], SYSTEM['Security']},
                     rpaths=[], init=None)
     if relative == 'libexec/hirsel/store_retain':
         # A host tool like the compiler: the system linker links its Rust main
@@ -476,6 +475,9 @@ def build(output, work, release_tag, archives):
     run([sys.executable, ROOT / 'tools/buck2/bootstrap_llvm.py', '--output', llvm], cwd=ROOT)
     env = dict(cargo_env(work, llvm), HIRSEL_RELEASE_VERSION=release_tag)
     driver = ['--locked', '--profile', 'dist', '-p', 'hirsel-cli', '--bin', 'hirsel']
+    # The libc crate asks for libiconv on Apple targets and the compiler uses no
+    # name from it; the linker drops each library the image does not use.
+    unused_dylibs = ['-C', 'link-arg=-Wl,-dead_strip_dylibs']
     relink_dir = (work / 'relink').resolve()
     rustc_tmp = (work / 'rustc-tmp').resolve()
     for path in (relink_dir, rustc_tmp):
@@ -487,7 +489,7 @@ def build(output, work, release_tag, archives):
     wrapper.chmod(0o755)
     driver_env = dict(env, TMPDIR=str(rustc_tmp), HIRSEL_RELINK_DIR=str(relink_dir),
                       HIRSEL_RUSTC_TMP=str(rustc_tmp))
-    run(['cargo', 'rustc', *driver, '--', '-C', f'linker={wrapper}'], cwd=ROOT, env=driver_env)
+    run(['cargo', 'rustc', *driver, '--', *unused_dylibs, '-C', f'linker={wrapper}'], cwd=ROOT, env=driver_env)
     helper = 'hirsel-exec-helper'
     run(['cargo', 'build', '--locked', '--profile', 'dist', '--target', TARGET,
          '--jobs', '8', '-p', helper, '--bin', helper], cwd=ROOT, env=env)
@@ -533,7 +535,7 @@ def build(output, work, release_tag, archives):
         _relink_with_host(relink_dir, host, relinked, env)
         shutil.copy2(relinked, output / 'hirsel')
     else:
-        run(['cargo', 'rustc', *driver, '--', '-C', 'link-arg=-Wl,-sectcreate,__TEXT,__hirsel_host',
+        run(['cargo', 'rustc', *driver, '--', *unused_dylibs, '-C', 'link-arg=-Wl,-sectcreate,__TEXT,__hirsel_host',
              '-C', 'link-arg=-Xlinker', '-C', f'link-arg={host}'], cwd=ROOT, env=env)
         shutil.copy2(compiler, output / 'hirsel')
     shutil.rmtree(relink_dir, ignore_errors=True)
