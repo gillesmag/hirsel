@@ -596,7 +596,7 @@ pub(super) fn emit_release_image(
                         record.sites = sites.sites;
                         record.debug_sites = sites.debug_sites;
                         if let Some(key) = key {
-                            store.put_keyed(key, &encode(&record)?)?;
+                            store.put_keyed_value(key, &record)?;
                         }
                         Ok::<_, NativeStop>((record, held))
                     })();
@@ -615,7 +615,7 @@ pub(super) fn emit_release_image(
             lowered.map_err(emit)?;
             let (mut record, held) = joined.finish();
             record.remarks.sort_unstable();
-            store.put_keyed(unit, &encode(&record)?)?;
+            store.put_keyed_value(unit, &record)?;
             (record, held)
         }
     };

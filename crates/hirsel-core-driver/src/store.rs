@@ -34,6 +34,8 @@ mod blob;
 mod check_records;
 #[path = "collect.rs"]
 pub mod collect;
+#[path = "store_keyed.rs"]
+mod keyed;
 #[path = "layer.rs"]
 mod layer;
 #[path = "remote.rs"]
@@ -607,27 +609,6 @@ impl Store {
         bytes.extend_from_slice(&check.to_le_bytes());
         bytes.extend_from_slice(&hash.0);
         (hash, bytes)
-    }
-    /// Publish `payload` framed under `key`, an address its caller derives
-    /// from the payload's inputs, never from its bytes: the frame's checksum
-    /// guards the bytes on every read and no digest of them is computed. A
-    /// key's payload is a function of its inputs, so a rewrite replaces the
-    /// file by a rename and a reader sees one whole frame or none. The
-    /// frame is written around the borrowed payload without copying it.
-    pub fn put_keyed(&self, key: ContentHash, payload: &[u8]) -> io::Result<()> {
-        let header = header(self.origin);
-        let mut trailer = [0; TRAILER];
-        trailer[..8].copy_from_slice(&(payload.len() as u64).to_le_bytes());
-        {
-            hirsel_core_front::cost_scope!("non-check", "archive write and digest");
-            let mut check = XxHash3_64::new();
-            check.write(&header);
-            check.write(payload);
-            check.write(&trailer[..8]);
-            trailer[8..16].copy_from_slice(&check.finish().to_le_bytes());
-        }
-        trailer[16..].copy_from_slice(&key.0);
-        self.publish(&self.path(key), "record", [&header, payload, &trailer])
     }
     /// This store with its frames carrying `origin` (`signed`).
     pub(crate) fn origin(mut self, origin: ContentHash) -> Self {

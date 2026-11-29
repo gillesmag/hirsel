@@ -353,8 +353,24 @@ fn referenced(input: &[u8]) -> std::io::Result<Referenced> {
 
 /// Site relocations in a GC link with `--emit-relocs`. Absolute symbols
 /// themselves survive GC even when the last reference to one was discarded.
-pub(crate) fn live_site_words(bytes: &[u8]) -> Result<BTreeSet<u64>> {
-    let file = object::File::parse(bytes).map_err(error)?;
+pub(crate) fn live_site_words(path: &std::path::Path) -> Result<BTreeSet<u64>> {
+    use object::read::elf::{ElfFile64, Sym as _};
+
+    let cache = object::read::ReadCache::new(std::fs::File::open(path).map_err(error)?);
+    let file = ElfFile64::<object::Endianness, _>::parse(&cache).map_err(error)?;
+    let symbols = file.elf_symbol_table();
+    let strings = if symbols.is_empty() {
+        object::StringTable::default()
+    } else {
+        // Read names from the ELF string table as slices. Looking up each
+        // name through ReadCache would allocate a separate copy and impose
+        // its 4096-byte limit on otherwise valid symbol names.
+        let section = file
+            .section_by_index(symbols.string_section())
+            .map_err(error)?;
+        let data = section.data().map_err(error)?;
+        object::StringTable::new(data, 0, data.len() as u64)
+    };
     let mut live = BTreeSet::new();
     for section in file.sections().filter(allocatable) {
         for (_, relocation) in section.relocations() {
@@ -362,7 +378,10 @@ pub(crate) fn live_site_words(bytes: &[u8]) -> Result<BTreeSet<u64>> {
                 continue;
             };
             let symbol = file.symbol_by_index(index).map_err(error)?;
-            let name = symbol.name_bytes().map_err(error)?;
+            let name = symbol
+                .elf_symbol()
+                .name(file.endian(), strings)
+                .map_err(error)?;
             if site_item_symbol(name).is_none() {
                 continue;
             }

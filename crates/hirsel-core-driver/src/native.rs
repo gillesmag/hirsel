@@ -1286,7 +1286,7 @@ fn link_objects(
         })
         .transpose()?
         .map(Arc::new);
-    use crate::native_debug::detached::NativeImage;
+    use crate::{native_debug::detached::NativeImage, native_entry::live_site_words};
     let (binary, linked) = if let Some(binary) = NativeImage::load(&store, link_key)? {
         (binary, false)
     } else {
@@ -1468,7 +1468,7 @@ fn link_objects(
         let patched = std::cell::Cell::new(false);
         let link = |recipe: &crate::tool_inputs::LinkRecipe| {
             let run = |live_sites: Option<&BTreeSet<u64>>, emit_relocations| {
-                let entry_bytes = write_entry(live_sites)?;
+                let entry_bytes = incremental.then_some(write_entry(live_sites)?);
                 let mut inputs = inputs.clone();
                 link_archives.append_link_inputs(
                     &mut inputs,
@@ -1477,9 +1477,10 @@ fn link_objects(
                     recipe,
                 )?;
                 inputs.push(options.runtime.clone());
-                let incremental = incremental
-                    .then(|| {
-                        let objects = crate::resident_link::slots(&entry_bytes, &keys, &members);
+                let incremental = entry_bytes
+                    .as_deref()
+                    .map(|entry_bytes| {
+                        let objects = crate::resident_link::slots(entry_bytes, &keys, &members);
                         key(
                             "hirsel.incremental-link-frame.v3",
                             &(
@@ -1501,7 +1502,7 @@ fn link_objects(
                         crate::resident_link::patch(*frame, objects, &inputs[1..], recipe, format)?
                     {
                         patched.set(true);
-                        return Ok(image);
+                        return Ok(Some(image));
                     }
                 }
                 let _phase = crate::meter::trace::span("full link");
@@ -1516,23 +1517,20 @@ fn link_objects(
                     options.debug_lines,
                     emit_relocations,
                 )?;
-                let image = Arc::new(std::fs::read(&output)?);
-                if let Some((frame, objects)) = incremental {
-                    crate::resident_link::remember(frame, &objects, &image)?;
-                }
-                Ok::<_, NativeStop>(image)
+                incremental
+                    .map(|(frame, objects)| {
+                        let image = Arc::new(std::fs::read(&output)?);
+                        crate::resident_link::remember(frame, &objects, &image)?;
+                        Ok::<_, NativeStop>(image)
+                    })
+                    .transpose()
             };
             // ld64 keeps no relocations to probe the live sites with.
-            let probes = match format {
-                hirsel_core_layout::ObjectFormat::Elf => options.optimize,
-                hirsel_core_layout::ObjectFormat::MachO => false,
-            };
-            if probes && !runtime_sources.items.is_empty() {
+            if elf && options.optimize && !runtime_sources.items.is_empty() {
                 // The probe defines the same symbols and references. Only the
                 // source payload changes between the two links.
-                let probe = run(Some(&BTreeSet::new()), true)?;
-                let live =
-                    crate::native_entry::live_site_words(&probe).map_err(NativeStop::Link)?;
+                run(Some(&BTreeSet::new()), true)?;
+                let live = live_site_words(&output).map_err(NativeStop::Link)?;
                 run(Some(&live), false)
             } else {
                 run(None, false)
@@ -1541,11 +1539,9 @@ fn link_objects(
         let bytes = match link(&recipe) {
             Ok(image) => image,
             Err(first) => {
-                if matches!(first, NativeStop::Archive(_)) {
-                    return Err(first);
-                }
-                let missing = crate::tool_inputs::missing_recipe_inputs(&recipe);
-                if missing.is_empty() {
+                if matches!(first, NativeStop::Archive(_))
+                    || crate::tool_inputs::missing_recipe_inputs(&recipe).is_empty()
+                {
                     return Err(first);
                 }
                 link(&recapture()?)?
@@ -1553,6 +1549,10 @@ fn link_objects(
         };
         counters.link_patched = u64::from(patched.get());
         drop(members);
+        let bytes = match bytes {
+            Some(patched) => patched,
+            None => Arc::new(std::fs::read(output)?),
+        };
         crate::native_entry::check_linked_sites(&bytes).map_err(NativeStop::Link)?;
         let debug = {
             let _phase = crate::meter::trace::span("detached DWARF");
