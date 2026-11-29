@@ -920,10 +920,113 @@ fn l70_bucket_cycle(sim: BucketSim, tasks: Tasks, r: Random, mode: u64, mut worl
         }
     }
     residency_check_rows(again, snapshot(again), rows, 145)?
+    l70_sequence_cycle(mut again)?
     if mode == 0 {
         l70_bucket_collections(mut again)?
+        let plain = l70_plain_bucket_commit(sim, tasks, r, "ordinary-control/", false)?
+        let paired = l70_plain_bucket_commit(sim, tasks, r, "ordinary-sequence/", true)?
+        if plain != paired || plain.0 != 77 {
+            fail("sequence opt-in changed ordinary Bucket COMMIT or journal bytes")
+        }
     }
     close(take again)
+}
+
+fn l70_sequence_cycle(mut db: Db) -> Result[(), Error] waits {
+    let fixture = seq_residency_fixture(mut db, Migrate, "sequence-events")?
+    let sequence: SeqTable[u64] = clone(fixture.events)
+    let main = main_branch(db)
+    let mut model = seq_model()
+    let seeded = seq_model_commit(mut db, main, sequence, mut model,[SeqInsert(10), SeqInsert(11),
+        SeqInsert(12), SeqRemove(2)])?
+    durable(mut db, seeded)?
+    let before = snapshot(db)
+    let (sibling, born) = fork(mut db, "sequence-before-promotion", before)?
+    durable(mut db, born)?
+    let mut sibling_model: SeqModel = clone(model)
+    let feed = follow(mut db, main)?
+    set_residency(mut db, sequence.rows.id, Tiered)?
+    let promoted = latest.read(feed)
+    let r = reader(db, READER_PIN_MIN)?
+    if version(promoted) != version(before) + 1 || fence_level(db) != 2 {
+        fail("sequence promotion did not publish one fenced schema cut")
+    }
+    seq_check_residency(r, promoted, sequence, ResidentTiered, 3)?
+    seq_model_fixture(r, promoted, fixture, model)?
+    let cold_write = seq_model_one(mut db, main, sequence, mut model, 13)?
+    durable(mut db, cold_write)?
+    let sibling_write = seq_model_one(mut db, sibling, sequence, mut sibling_model, 23)?
+    durable(mut db, sibling_write)?
+    if let Error(Diverged(_)) = adopt(mut db, sibling) {} else {
+        fail("pre-promotion fork adopted over an advanced sequence main")
+    }
+    let cold = snapshot(db)
+    set_residency(mut db, sequence.rows.id, Memory)?
+    let demoted = latest.read(feed)
+    if version(demoted) != version(cold) + 1 || fence_level(db) != 2 {
+        fail("sequence demotion did not publish one fenced schema cut")
+    }
+    seq_check_residency(r, demoted, sequence, ResidentMemory, 4)?
+    seq_model_fixture(r, demoted, fixture, model)?
+    let hot_write = seq_model_one(mut db, main, sequence, mut model, 14)?
+    durable(mut db, hot_write)?
+    seq_model_fixture(r, snapshot(db), fixture, model)?
+    let forked = snapshot_of(db, sibling)?
+    seq_check_residency(r, forked, sequence, ResidentMemory, 4)?
+    seq_model_fixture(r, forked, fixture, sibling_model)?
+    seq_check_residency(r, before, sequence, ResidentMemory, 3)?;
+    seq_check_residency(r, promoted, sequence, ResidentTiered, 3)
+}
+
+fn l70_plain_bucket_commit(sim: BucketSim, tasks: Tasks, r: Random, prefix: String,
+    sequence: bool) -> Result[(u64, Bytes), Error] waits {
+    let client = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 75, prefix, 2)?
+    let opts = exit_open_opts(true, 1)
+    let mut db = open_authority_funded(tasks, object_authority(take client, "bucket", DF_OP_MS),
+        sim.time, r, opts) ?=> |Refusal(error: take e, ..)| take e
+    let mut schema = declare(db, Migrate)?
+    let plain_builder = declare_table(mut schema, "plain", std.codec.key_u64(), std.codec.of_u64())?
+    let plain = finish(mut schema, take plain_builder)?
+    let converted = if sequence {
+        let sequence_table = law_bind_seq(mut schema, "converted")?
+        sequence_table.rows.id
+    } else {
+        let built = declare_table(mut schema, "converted", std.codec.key_u64(), std.codec.of_u64())?
+        finish(mut schema, take built)?.id
+    }
+    let _ = seal(mut db, take schema)?
+    set_residency(mut db, converted, Tiered)?
+    set_residency(mut db, converted, Memory)?
+    let offset = file_end(db)
+    let outcome = run(mut db, Some(CSIM_TX_STEPS), copy_env(plain), fn(mut tx: Tx, handle: Table[
+        u64, u64]) -> Result[(), Error] {
+        put(mut tx, handle, 7u64, 42u64)
+    })?
+    durable(mut db, trim_law_receipt(take outcome)?)?
+    let journal_bytes = file_end(db) - offset
+    let mut inspect = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 76, prefix, 1)?
+    let due = std.object.deadline_after_ms(inspect, DF_OP_MS)
+    let mut head: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let _ = history.history_fetch_head(mut inspect, mut head, due) ?=> Remote
+    let capture = failure_result_from_rep(history.history_decode_head(head))?
+    let key = history.history_key("e-", capture.head.entry)
+    let group = failure_result_from_rep(history.history_read_object(mut inspect, key,
+        capture.head.entry, due))?
+    let at = 112u64
+    let end = list.len(group)
+    if end != at + journal_bytes {
+        fail("ordinary Bucket GROUP contains more than its one COMMIT")
+    }
+    let commit = journal_decode_commit(key, list.slice(group, at + 16, end))?
+    if list.len(commit.data) != 1 || list.len(commit.streams) != 0 || list.len(commit.keyed) != 0 {
+        fail("ordinary Bucket put emitted an extra journal operation")
+    }
+    // The checksum binds the store identity and frame location. Each commit has its own time.
+    let mut frame = failure_result_from_rep(types.copied(list.slice(group, at, at + 8)))?
+    list.append(mut frame, list.slice(group, at + 16, at + 28))
+    list.append(mut frame, list.slice(group, at + 36, end))
+    close(take db)?
+    Ok((journal_bytes, take frame))
 }
 
 fn l70_sparse_keys(k: u64, v: u64) -> Result[List[u64], Capacity] {
@@ -938,6 +1041,7 @@ fn l70_bucket_collections(mut db: Db) -> Result[(), Error] waits {
     let mut schema = declare(db, Migrate)?
     let unchanged = declare_table(mut schema, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let _ = finish(mut schema, take unchanged)?
+    let _ = seq_bind_named_fixture(mut schema, "sequence-events")?
     let mut building = declare_table(mut schema, "indexed", std.codec.key_u64(),
         std.codec.of_u64())?
     let sparse = index(mut schema, mut building, "sparse", Many, code.describe(l70_sparse_keys),

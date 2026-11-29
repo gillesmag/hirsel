@@ -890,6 +890,38 @@ fn collection_descriptor_invalid_residency() -> Result[(), Error] {
 
 const SEQ_EXHAUSTED: u64 = 18446744073709551615
 
+fn seq_check_counter[V](r: Reader, s: Snapshot, seq: SeqTable[V], next_id: u64) -> Result[(),
+    Error] waits {
+    let expected: Option[u64] = if next_id == 0 {
+        None
+    } else {
+        Some(next_id)
+    }
+    if cell_get(r, s, seq.counter)? != expected {
+        fail("sequence Snapshot has the wrong high-water Cell")
+    }
+    Ok(())
+}
+
+fn seq_check_residency[V](r: Reader, s: Snapshot, seq: SeqTable[V],
+    mode: std.page_descriptor.Residency, next_id: u64) -> Result[(), Error] waits {
+    let Some(rows) = pages.collection_by_key(s.roots.collections, failure_result_from_rep(
+        catalog.prefix(seq.rows.id))?) else {
+        fail("sequence Snapshot lost its row descriptor")
+    }
+    if rows.residency != mode {
+        fail("sequence Snapshot has the wrong row residency")
+    }
+    let Some(counter) = pages.collection_by_id(s.roots.collections.root,
+        seq.counter.binding.id) else {
+        fail("sequence Snapshot lost its Cell descriptor")
+    }
+    if counter.kind != CellCollection || counter.residency != ResidentMemory {
+        fail("sequence Snapshot changed the Cell descriptor during the row cut")
+    }
+    seq_check_counter(r, s, seq, next_id)
+}
+
 fn seq_tx_charge(tx: Tx) -> (u64, u64, Option[u64]) {
     (txn.tx_rows(tx.inner), txn.tx_resident(tx.inner), txn.tx_frame_bytes(tx.inner))
 }

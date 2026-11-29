@@ -134,6 +134,7 @@ fn la8_run(d: Dir, sim: BucketSim, tasks: Tasks, c: Clock, r: Random) -> Result[
     if hot_version != cold_version + 1 {
         fail("bound demotion did not advance main once")
     }
+    let boundaries = archive_sequence_cycle(mut pA3)?
     result.unwrap(std.sim.s3_node.restore(sim.network, link))
     let cut_t = checkpoint(mut pA3)?
     durable(mut pA3, cut_t)?
@@ -187,8 +188,52 @@ fn la8_run(d: Dir, sim: BucketSim, tasks: Tasks, c: Clock, r: Random) -> Result[
         }
         close(take child)?
     }
-    let _ = d
+    for i in 0u64 .. 4 {
+        let mut prefix = string.from("la8-sequence-child-")
+        string.push_u64(mut prefix, i)
+        string.push_char(mut prefix, '/')
+        let child = arch_law_sink_client(sim, tasks, 812 + i, prefix)?
+        let source = arch_law_sink_client(sim, tasks, 816 + i, "la8-arch/")?
+        archive_restore_sequence(d, sim.time, r, tasks, id_a, take source, take child,
+            boundaries[i], int.narrow(i)) ?=> |problem| archive_sequence_error(take problem)
+    }
+    let source = arch_law_sink_client(sim, tasks, 820, "la8-arch/")?
+    let child = arch_law_sink_client(sim, tasks, 821, "la8-sequence-preview/")?
+    archive_preview_sequence(d, sim.time, r, tasks, id_a, take source, take child,
+        boundaries[1]) ?=> |problem| archive_sequence_error(take problem)
     Ok(())
+}
+
+fn archive_sequence_error(take problem: DeployError) -> Error {
+    match take problem {
+        Store(take error) => take error,
+        Scratch(take error) => take error,
+        _ => fail("archived sequence child could not be opened"),
+    }
+}
+
+fn archive_sequence_cycle(mut db: Db) -> Result[Inline[SeqArchiveBoundary, 4], Error] waits {
+    let fixture = seq_residency_fixture(mut db, Migrate, "events")?
+    let seq: SeqTable[u64] = clone(fixture.events)
+    let main = main_branch(db)
+    let mut model = seq_model()
+    let seeded = seq_model_commit(mut db, main, seq, mut model,[SeqInsert(10), SeqInsert(11),
+        SeqInsert(12), SeqRemove(2)])?
+    durable(mut db, seeded)?
+    let before = seq_archive_boundary(db, ResidentMemory, model)
+    set_residency(mut db, seq.rows.id, Tiered)?
+    let promoted = seq_archive_boundary(db, ResidentTiered, model)
+    let retired = seq_model_commit(mut db, main, seq, mut model,[SeqInsert(13), SeqRemove(0),
+        SeqRemove(1), SeqRemove(3)])?
+    durable(mut db, retired)?
+    let cold_empty = seq_archive_boundary(db, ResidentTiered, model)
+    set_residency(mut db, seq.rows.id, Memory)?
+    let hot_empty = seq_archive_boundary(db, ResidentMemory, model)
+    if fence_level(db) != 2 || promoted.version != before.version + 1 || cold_empty.version !=
+        promoted.version + 1 || hot_empty.version != cold_empty.version + 1 {
+        fail("archived sequence cuts or the intervening commit moved main incorrectly")
+    }
+    Ok([take before, take promoted, take cold_empty, take hot_empty])
 }
 
 // The fixture creates exactly one journal-only class-4 pack between two marks.

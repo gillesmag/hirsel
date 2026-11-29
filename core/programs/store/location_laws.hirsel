@@ -372,11 +372,32 @@ fn law_same_pack(a: pages.PagePack, b: pages.PagePack) -> bool {
         b.payload_bytes && a.index == b.index
 }
 
-fn law_parse_locations(d: Dir) -> Result[LawLocationGraph, Error] waits {
+fn law_parse_locations(d: Dir, expected_fence: Option[u32]) -> Result[LawLocationGraph,
+    Error] waits {
     let raw = failure_result_from_rep(manifest.disk_read_paged_file(d, "MANIFEST", 16384))?
     let manifest_kind: u16 = list.word_le(raw, 72)
-    if manifest_kind != 0x0031 || format.read_le(raw, 76, 4) + 88 != list.len(raw) {
+    let payload_end = format.read_le(raw, 76, 4) + 88
+    if manifest_kind != 0x0031 || payload_end > list.len(raw) {
         fail("location law: MANIFEST frame")
+    }
+    let found_fence = if payload_end == list.len(raw) {
+        0u32
+    } else {
+        if list.len(raw) != payload_end + 20 || format.read_le(raw, payload_end, 2) != 0x0070 ||
+            format.read_le(raw, payload_end + 2, 2) != 1 || format.read_le(raw, payload_end + 4,
+            4) != 4 {
+            fail("location law: FENCE frame")
+        }
+        let fence_word: u32 = list.word_le(raw, payload_end + 16)
+        if fence_word != 1 && fence_word != 2 {
+            fail("location law: unsupported FENCE level")
+        }
+        fence_word
+    }
+    if let Some(wanted) = expected_fence {
+        if found_fence != wanted {
+            fail("location law: wrong FENCE level")
+        }
     }
     let mut graph = LawLocationGraph(next_pack: list.word_le(raw, 128), next_stamp: list.word_le(
         raw, 112), physical: map.new(), packs: map.new(), listed: map.new(), frames: map.new(),
@@ -430,7 +451,7 @@ fn law_parse_locations(d: Dir) -> Result[LawLocationGraph, Error] waits {
         at = roots + 116
     }
     at += 8 // streams_max
-    while at + 256 <= list.len(raw) {
+    while at + 256 <= payload_end {
         let slot = format.read_le(raw, at, 4)
         if slot >= branches + pins {
             fail("location law: unknown keyed holder")
@@ -441,7 +462,7 @@ fn law_parse_locations(d: Dir) -> Result[LawLocationGraph, Error] waits {
         }
         at += 256
     }
-    if at != list.len(raw) {
+    if at != payload_end {
         fail("location law: trailing MANIFEST bytes")
     }
     let listed: Map[u64, pages.PagePack] = clone(graph.listed)
@@ -467,7 +488,7 @@ fn law_parse_locations(d: Dir) -> Result[LawLocationGraph, Error] waits {
 
 fn law_compare_locations(db: Db) -> Result[LawLocationGraph, Error] waits {
     let disk = disk_state(db)
-    let oracle = law_parse_locations(log_directory(db)?)?
+    let oracle = law_parse_locations(log_directory(db)?, Some(0u32))?
     let known = manifest.pack_locations(disk.packs)
     if manifest.disk_index_len(known.frames) != map.len(oracle.frames) || manifest.disk_index_len(
         known.packs) != map.len(oracle.packs) {

@@ -381,7 +381,11 @@ type SeqFixture {
 }
 
 fn seq_bind_fixture(mut d: Declare) -> Result[SeqFixture, Error] {
-    let mut builder = declare_seq_table(mut d, "events", std.codec.of_u64())?
+    seq_bind_named_fixture(mut d, "events")
+}
+
+fn seq_bind_named_fixture(mut d: Declare, name: String) -> Result[SeqFixture, Error] {
+    let mut builder = declare_seq_table(mut d, name, std.codec.of_u64())?
     let by_value = index(mut d, mut builder, "by_value", Unique, code.describe(seq_value_index),
         std.codec.key_u64())?
     expire_rows(mut d, mut builder, code.describe(seq_expiry))?
@@ -394,6 +398,15 @@ fn seq_fixture(mut db: Db, mode: Mode) -> Result[SeqFixture, Error] waits {
     let mut d = declare(db, mode)?
     let fixture = seq_bind_fixture(mut d)?
     let _ = seal(mut db, take d)?
+    Ok(take fixture)
+}
+
+fn seq_residency_fixture(mut db: Db, mode: Mode, name: String) -> Result[SeqFixture, Error] waits {
+    let mut schema = declare(db, mode)?
+    let plain = declare_table(mut schema, "rows", std.codec.key_u64(), std.codec.of_bytes())?
+    let _ = finish(mut schema, take plain)?
+    let fixture = seq_bind_named_fixture(mut schema, name)?
+    let _ = seal(mut db, take schema)?
     Ok(take fixture)
 }
 
@@ -429,6 +442,7 @@ fn seq_model_index(r: Reader, s: Snapshot, ix: Index[u64, u64, u64, ()], model: 
 
 fn seq_model_fixture(r: Reader, s: Snapshot, fixture: SeqFixture, model: SeqModel) -> Result[(),
     Error] waits {
+    seq_check_counter(r, s, fixture.events, model.next)?
     seq_model_rows(r, s, fixture.events, model)?
     seq_model_index(r, s, fixture.by_value, model)
 }

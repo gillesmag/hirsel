@@ -24,6 +24,11 @@ fn restore_bucket_law(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Result
     let original = deploy_result(finish_seq(mut schema, take seq_builder))?
     let _ = deploy_result(seal(mut db, take schema))?
     let _ = deploy_result(archive_hold_put(mut db, rows, 1, 0x71, 31))?
+    let mut model = seq_model()
+    let main = main_branch(db)
+    let retired = deploy_result(seq_model_commit(mut db, main, original, mut model,[SeqInsert(10),
+        SeqInsert(11), SeqRemove(0), SeqRemove(1)]))?
+    deploy_result(durable(mut db, retired))?
     let fork_source = snapshot(db)
     let (other, born) = deploy_result(fork(mut db, "selected", fork_source))?
     deploy_result(durable(mut db, born))?
@@ -77,7 +82,14 @@ fn restore_bucket_law(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Result
         original.rows.id) {
         fail("restored sequence binding lost its identity or FENCE")
     }
-    let old = deploy_result(get(deploy_result(reader(child, 0))?, snapshot(child), own_rows, 1u64))?
+    let child_reader = deploy_result(reader(child, 0))?
+    let child_start = snapshot(child)
+    deploy_result(seq_model_rows(child_reader, child_start, own_seq, model))?
+    deploy_result(seq_check_residency(child_reader, child_start, own_seq, ResidentMemory, 2))?
+    let child_main = main_branch(child)
+    let next_ticket = deploy_result(seq_model_one(mut child, child_main, own_seq, mut model, 12))?
+    deploy_result(durable(mut child, next_ticket))?
+    let old = deploy_result(get(child_reader, snapshot(child), own_rows, 1u64))?
     let Some(payload) = old else {
         fail("Bucket lost restored row")
     }
@@ -93,6 +105,13 @@ fn restore_bucket_law(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Result
         DF_OP_MS), sim.time, r, open_opts) {
         Ok(take child_db) => take child_db,
         Error(Refusal(error: take e, ..)) => return Error(Store(take e)),
+    }
+    let captured_again = snapshot(reopened)
+    let reopened_reader = deploy_result(reader(reopened, 0))?
+    deploy_result(seq_model_rows(reopened_reader, captured_again, own_seq, model))?
+    deploy_result(seq_check_residency(reopened_reader, captured_again, own_seq, ResidentMemory, 3))?
+    if fence_level(reopened) != 2 {
+        fail("restored Bucket checkpoint lost the sequence FENCE")
     }
     let second = disk_test_directory(d)
     let after = exit_attempt(3)
@@ -132,6 +151,92 @@ fn restore_bucket_law(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Result
     }
     deploy_result(close(take attached))?
     deploy_result(close_journal_service(take svc))
+}
+
+type SeqArchiveBoundary {
+    version: u64,
+    residency: std.page_descriptor.Residency,
+    model: SeqModel,
+}
+
+fn seq_archive_boundary(db: Db, residency: std.page_descriptor.Residency, model: SeqModel) ->
+    SeqArchiveBoundary {
+    if fence_level(db) != 2 {
+        fail("archive source lost sequence FENCE at a residency boundary")
+    }
+    SeqArchiveBoundary(version: version(snapshot(db)), residency, model: clone(model))
+}
+
+fn archive_restore_sequence(d: Dir, c: Clock, r: Random, tasks: Tasks, parent: StoreId,
+    take source: std.object.Client, take dest: std.object.Client, boundary: SeqArchiveBoundary,
+    tag: u8) -> Result[(), DeployError] waits {
+    let mut dst = take dest
+    let names = RestoreNamespaces(source_place: None, host_stream: None)
+    let opts = exit_open_opts(false, 1)
+    let restored = restore_to_bucket_funded(tasks, ArchivedStore(take source, parent, DF_OP_MS),
+        mut dst, "bucket", names, disk_test_directory(d), c, r, opts, Version(0, boundary.version),
+        [tag; 16], DF_OP_MS, plain_restore_release)?
+    if restored.point.main_version != boundary.version || restored.child == parent {
+        fail("archive restored the wrong sequence boundary or reused the parent identity")
+    }
+    let mut child = open_authority_funded(tasks, object_authority(take dst, "bucket", DF_OP_MS), c,
+        r, opts) ?=> |Refusal(error: take problem, ..)| Store(take problem)
+    let fixture = deploy_result(seq_residency_fixture(mut child, Open, "events"))?
+    let rd = deploy_result(reader(child, READER_PIN_MIN))?
+    let captured = snapshot(child)
+    deploy_result(seq_check_residency(rd, captured, fixture.events, boundary.residency,
+        boundary.model.next))?
+    deploy_result(seq_model_fixture(rd, captured, fixture, boundary.model))?
+    if fence_level(child) != 2 {
+        fail("archive-restored Bucket lost sequence FENCE")
+    }
+    let mut model: SeqModel = clone(boundary.model)
+    let main = main_branch(child)
+    let issued = deploy_result(seq_model_one(mut child, main, fixture.events, mut model, 80))?
+    deploy_result(durable(mut child, issued))?
+    deploy_result(seq_model_fixture(rd, snapshot(child), fixture, model))?
+    deploy_result(close(take child))
+}
+
+fn archive_preview_sequence(d: Dir, c: Clock, r: Random, tasks: Tasks, parent: StoreId,
+    take source: std.object.Client, take dest: std.object.Client, boundary: SeqArchiveBoundary) ->
+    Result[(), DeployError] waits {
+    let mut sink = take source
+    let mut dst = take dest
+    let RestorePresent(point) = deploy_result(plan_archive_restore(mut sink, parent, Version(0,
+        boundary.version), DF_OP_MS))? else {
+        fail("missing archived sequence Preview boundary")
+    }
+    let hold = result.unwrap(preview_admit(mut sink, StoreId(hi: 3779, lo: 1), point.token,
+        PreviewSettings(until_ms: 18446744073709551615u64), DF_OP_MS))
+    let opener = std.object.opener(sink)
+    let names = RestoreNamespaces(source_place: None, host_stream: None)
+    let opts = exit_open_opts(false, 1)
+    let _ = mount_preview_bucket_funded(tasks, preview_archive(sink), hold, point, mut dst,
+        "bucket", names, disk_test_directory(d),[42; 16], c, r, opts, DF_OP_MS)?
+    let mut child = deploy_result(open_preview_bucket_funded(tasks, take dst, "bucket", opener, c,
+        r, opts, DF_OP_MS))?
+    let fixture = deploy_result(seq_residency_fixture(mut child, Open, "events"))?
+    let rd = deploy_result(reader(child, READER_PIN_MIN))?
+    let captured = snapshot(child)
+    deploy_result(seq_check_residency(rd, captured, fixture.events, ResidentTiered,
+        boundary.model.next))?
+    deploy_result(seq_model_fixture(rd, captured, fixture, boundary.model))?
+    deploy_result(set_residency(mut child, fixture.events.rows.id, Memory))?
+    let main = main_branch(child)
+    let mut model: SeqModel = clone(boundary.model)
+    let next_ticket = deploy_result(seq_model_one(mut child, main, fixture.events, mut model, 81))?
+    deploy_result(durable(mut child, next_ticket))?
+    deploy_result(seq_check_residency(rd, snapshot(child), fixture.events, ResidentMemory,
+        model.next))?
+    deploy_result(seq_model_fixture(rd, snapshot(child), fixture, model))?
+    deploy_result(seq_model_fixture(rd, captured, fixture, boundary.model))?
+    if fence_level(child) != 2 {
+        fail("Preview conversion lost sequence FENCE")
+    }
+    deploy_result(close(take child))?;
+    result.unwrap(preview_release(mut sink, hold, DF_OP_MS))
+    Ok(())
 }
 
 @test
