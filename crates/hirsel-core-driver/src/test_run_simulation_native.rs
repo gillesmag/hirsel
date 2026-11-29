@@ -153,7 +153,7 @@ fn prop_seeds(e: Env, tasks: Tasks) -> Result[(), ()] waits {
     // seed 0 and even for sim seed 1. Only the former shrinks to 3.
     let (status, stdout, stderr) = law.run(&["test", "app", "--sim", "--seeds", "2"]);
     assert_eq!(status, Some(1), "{stdout}\n{stderr}");
-    assert_eq!(stdout.lines().count(), 2, "{stdout}");
+    assert_eq!(stdout.lines().count(), 4, "{stdout}");
     let failure = stdout
         .lines()
         .find(|line| line.starts_with("fail executed local/app@1/main/prop_seeds (seed 0): "))

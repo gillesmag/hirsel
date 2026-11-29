@@ -418,6 +418,14 @@ keep their configured dispatcher.
 `hirsel/core-packages/test-results` under the user's cache directory.
 `--rerun` executes the selected tests. `--test-timeout` bounds child execution.
 
+The terminal report ends with one summary of the test run rows. Each row counts
+once as passed, failed, timed out, or cached. A stopped run counts as failed,
+and a reused pass counts as cached. Each unsuccessful run has a copyable
+`--exact DEFINITION` argument in the summary, with `--seed S` appended for a
+seeded run. Use those arguments with the original package and run settings.
+`--json` includes the same counts under `summary`, with keys `passed`,
+`failed`, `timed_out`, and `cached`.
+
 ## Registry publication and routing
 
 Phase 1 routes each scoped package by longest whole-component prefix in the invoking user's

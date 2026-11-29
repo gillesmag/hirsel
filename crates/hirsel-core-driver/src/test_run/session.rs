@@ -409,7 +409,6 @@ pub struct TestSession {
     ended: BTreeMap<usize, TestResult>,
     reported: usize,
     rows: Vec<serde_json::Value>,
-    failed: bool,
     observations: BTreeMap<String, LawReport>,
     coverage: Option<(super::Session, super::Flags)>,
     no_tests: bool,
@@ -518,7 +517,6 @@ impl TestSession {
             ended: BTreeMap::new(),
             reported: 0,
             rows: Vec::new(),
-            failed: false,
             observations: BTreeMap::new(),
             coverage,
             no_tests,
@@ -614,14 +612,16 @@ impl TestSession {
             .as_ref()
             .map(|baseline| baseline.compare(&self.observations));
         let law_red = regressions.as_ref().is_some_and(|rows| !rows.is_empty());
-        self.failed |= law_red;
-        let passed = !self.no_tests && !self.failed;
         let coverage = self.coverage.take().and_then(|(session, flags)| {
             let scope = self.options.coverage.as_ref().unwrap();
             session.finish(&self.product, scope, &mut self.rows, &flags)
         });
+        let summary = Summary::from_rows(&self.rows);
+        let failed = law_red || summary.failed != 0 || summary.timed_out != 0;
+        let passed = !self.no_tests && !failed;
         if self.json {
-            let mut report = serde_json::json!({"passed":passed,"tests":self.rows});
+            let mut report =
+                serde_json::json!({"passed": passed, "tests": self.rows, "summary": summary});
             if let Some(coverage) = &coverage {
                 report["coverage"] = coverage.document.clone();
             }
@@ -637,9 +637,9 @@ impl TestSession {
             if let Some(coverage) = &coverage {
                 print!("{}", coverage.text);
             }
-        }
-        if self.no_tests && !self.json {
-            eprintln!("no tests found");
+            summary
+                .write_terminal(&mut io::stdout().lock(), &self.rows)
+                .map_err(|error| format!("write test summary: {error}"))?;
         }
         self.meter.finish("test execution/output");
         if let Some(path) = &self.metrics {
@@ -648,7 +648,7 @@ impl TestSession {
         Ok(if self.no_tests && !law_red {
             2
         } else {
-            i32::from(self.failed)
+            i32::from(failed)
         })
     }
 
@@ -663,7 +663,6 @@ impl TestSession {
                 let wall_ms =
                     (source == Source::Executed).then(|| outcome.wall_time.as_secs_f64() * 1000.0);
                 let source = source.as_str();
-                self.failed |= !passed;
                 let corpus_note = outcome
                     .corpus
                     .map_or_else(String::new, |state| format!(" [property corpus {state}]"));
@@ -713,7 +712,6 @@ impl TestSession {
                 row
             }
             Err(error) => {
-                self.failed = true;
                 if let Some((session, _)) = &mut self.coverage {
                     session.run(
                         self.rows.len(),
@@ -749,6 +747,49 @@ impl TestSession {
             row["seed"] = seed.into();
         }
         self.rows.push(row);
+    }
+}
+
+#[derive(Default, serde::Serialize)]
+struct Summary {
+    passed: usize,
+    failed: usize,
+    timed_out: usize,
+    cached: usize,
+}
+
+impl Summary {
+    fn from_rows(rows: &[serde_json::Value]) -> Self {
+        let mut summary = Self::default();
+        for row in rows {
+            if row["timed_out"] == true {
+                summary.timed_out += 1;
+            } else if row["passed"] == false {
+                summary.failed += 1;
+            } else if row["source"] == Source::Cached.as_str() {
+                summary.cached += 1;
+            } else {
+                summary.passed += 1;
+            }
+        }
+        summary
+    }
+
+    fn write_terminal(&self, out: &mut impl Write, rows: &[serde_json::Value]) -> io::Result<()> {
+        writeln!(
+            out,
+            "test result: {} passed, {} failed, {} timed out, {} cached",
+            self.passed, self.failed, self.timed_out, self.cached
+        )?;
+        for row in rows.iter().filter(|row| row["passed"] == false) {
+            let definition = row["definition"].as_str().unwrap();
+            write!(out, "  --exact {definition}")?;
+            if let Some(seed) = row["seed"].as_u64() {
+                write!(out, " --seed {seed}")?;
+            }
+            writeln!(out)?;
+        }
+        Ok(())
     }
 }
 

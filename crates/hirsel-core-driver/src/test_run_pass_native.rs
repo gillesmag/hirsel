@@ -97,7 +97,7 @@ fn seeded(e: Env) -> Result[(), ()] {
         ),
         "{stdout}"
     );
-    assert_eq!(stdout.lines().count(), 1, "{stdout}");
+    assert_eq!(stdout.lines().count(), 3, "{stdout}");
 }
 
 #[test]
@@ -218,8 +218,18 @@ fn rejected() -> Result[(), ()] { Error(()) }
             .collect::<String>()
     };
 
-    let executed = "pass executed local/app@1/main/good\nfail executed local/app@1/main/rejected: returned an error, exit status 1: error: ()\n";
-    let cached = "pass cached local/app@1/main/good\nfail executed local/app@1/main/rejected: returned an error, exit status 1: error: ()\n";
+    let executed = concat!(
+        "pass executed local/app@1/main/good\n",
+        "fail executed local/app@1/main/rejected: returned an error, exit status 1: error: ()\n",
+        "test result: 1 passed, 1 failed, 0 timed out, 0 cached\n",
+        "  --exact local/app@1/main/rejected\n",
+    );
+    let cached = concat!(
+        "pass cached local/app@1/main/good\n",
+        "fail executed local/app@1/main/rejected: returned an error, exit status 1: error: ()\n",
+        "test result: 0 passed, 1 failed, 0 timed out, 1 cached\n",
+        "  --exact local/app@1/main/rejected\n",
+    );
     assert_eq!(run(&["-j", "1"], 1), executed);
     assert_eq!(run(&["-j", "2"], 1), cached);
     assert_eq!(run(&["--rerun"], 1), executed);
@@ -234,6 +244,7 @@ fn rejected() -> Result[(), ()] { Error(()) }
         rows,
         serde_json::json!({
             "passed": false,
+            "summary": {"passed": 0, "failed": 1, "timed_out": 0, "cached": 1},
             "tests": [
                 {"definition":"local/app@1/main/good","passed":true,"source":"cached","status":0,"stdout":"","stderr":"","timed_out":false,"wall_ms":null},
                 {"definition":"local/app@1/main/rejected","passed":false,"source":"executed","status":1,"stdout":"","stderr":"error: ()\n","timed_out":false}
@@ -242,21 +253,120 @@ fn rejected() -> Result[(), ()] { Error(()) }
     );
 
     let good = ["--filter", "/good"];
-    assert_eq!(run(&good, 0), "pass cached local/app@1/main/good\n");
-    assert_eq!(run(&["--filter", "/absent"], 2), "");
+    let cached_good = concat!(
+        "pass cached local/app@1/main/good\n",
+        "test result: 0 passed, 0 failed, 0 timed out, 1 cached\n",
+    );
+    assert_eq!(run(&good, 0), cached_good);
+    assert_eq!(
+        run(&["--filter", "/absent"], 2),
+        "test result: 0 passed, 0 failed, 0 timed out, 0 cached\n"
+    );
     let with_grant = ["--filter", "/good", "--grant", "Stdout"];
-    assert_eq!(run(&with_grant, 0), "pass cached local/app@1/main/good\n");
+    assert_eq!(run(&with_grant, 0), cached_good);
     let missing = dir.path().join("absent-dir");
     let with_dir = ["--filter", "/good", "--dir", missing.to_str().unwrap()];
-    assert_eq!(run(&with_dir, 0), "pass cached local/app@1/main/good\n");
+    assert_eq!(run(&with_dir, 0), cached_good);
     let mut rerun_with_dir = with_dir.to_vec();
     rerun_with_dir.push("--rerun");
     assert_eq!(
         run(&rerun_with_dir, 0),
-        "pass executed local/app@1/main/good\n"
+        concat!(
+            "pass executed local/app@1/main/good\n",
+            "test result: 1 passed, 0 failed, 0 timed out, 0 cached\n",
+        )
     );
-    assert_eq!(run(&with_dir, 0), "pass cached local/app@1/main/good\n");
+    assert_eq!(run(&with_dir, 0), cached_good);
     assert!(!missing.exists());
+}
+
+#[test]
+fn test_cli_final_summary_counts_run_rows() {
+    let law = PackageLaw::new();
+    law.manifest(
+        "app",
+        "local/app",
+        "1.0.0",
+        r#"sources: [("main.hirsel", "main")], dependencies: [],
+tests: Some(Tests(sources: [], root_limit: Some(1048576), grants: [Clock], runs: [])),"#,
+    );
+    law.write(
+        "app/main.hirsel",
+        r#"
+@test
+fn good() -> Result[(), ()] { Ok(()) }
+@test
+fn rejected() -> Result[(), ()] { Error(()) }
+@test
+fn slow(c: Clock) -> Result[(), ()] waits {
+    host.sleep_until(c, host.mono_ns(c) + 60000000000u64)
+    Ok(())
+}
+"#,
+    );
+    let run = |cache: &str, options: &[&str], expected| {
+        let cache = law.path(cache);
+        let mut args = vec![
+            "test",
+            "app",
+            "-j",
+            "2",
+            "--test-cache",
+            cache.to_str().unwrap(),
+            "--test-timeout",
+            "1",
+        ];
+        args.extend(options);
+        let (status, stdout, stderr) = law.run_with_closed_loader(&args);
+        assert_eq!(status, Some(expected), "{stdout}\n{stderr}");
+        stdout
+    };
+
+    // Only good at seed 8 is warm. The sweep executes good at seed 9,
+    // and both seeds reject and time out once each.
+    let sweep = |cache, format: &[&str]| {
+        run(
+            cache,
+            &["--seed", "8", "--exact", "local/app@1/main/good"],
+            0,
+        );
+        let mut args = vec!["--sim", "--seeds", "2", "--seed-base", "8"];
+        args.extend(format);
+        run(cache, &args, 1)
+    };
+    let stdout = sweep("terminal-passes", &[]);
+    assert_eq!(
+        stdout.split_once("test result: ").map(|(_, tail)| tail),
+        Some(concat!(
+            "1 passed, 2 failed, 2 timed out, 1 cached\n",
+            "  --exact local/app@1/main/rejected --seed 8\n",
+            "  --exact local/app@1/main/slow --seed 8\n",
+            "  --exact local/app@1/main/rejected --seed 9\n",
+            "  --exact local/app@1/main/slow --seed 9\n",
+        )),
+        "{stdout}"
+    );
+
+    let stdout = sweep("json-passes", &["--json"]);
+    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(
+        report["summary"],
+        serde_json::json!({"passed": 1, "failed": 2, "timed_out": 2, "cached": 1})
+    );
+
+    let stdout = run(
+        "terminal-passes",
+        &["--exact", "local/app@1/main/rejected"],
+        1,
+    );
+    assert_eq!(
+        stdout.split_once("test result: ").map(|(_, tail)| tail),
+        Some(concat!(
+            "0 passed, 1 failed, 0 timed out, 0 cached\n",
+            "  --exact local/app@1/main/rejected\n",
+        )),
+        "{stdout}"
+    );
 }
 
 #[test]
