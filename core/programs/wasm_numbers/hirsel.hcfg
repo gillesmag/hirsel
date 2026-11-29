@@ -1,0 +1,7 @@
+pkg_v1.Package(
+    name: "hirsel.ai/wasm_numbers",
+    version: "1.0.0",
+    charge: ChargeV1,
+    sources: [("numbers.hirsel", "numbers")],
+    dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
+)

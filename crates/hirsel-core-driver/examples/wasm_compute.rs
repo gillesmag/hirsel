@@ -3,6 +3,8 @@
 mod digests;
 #[path = "wasm_compute/instance.rs"]
 mod instance;
+#[path = "wasm_compute/matrix.rs"]
+mod matrix;
 #[path = "wasm_compute/numeric.rs"]
 mod numeric;
 use hirsel_core_driver::{
@@ -38,11 +40,22 @@ fn main() -> Result<(), Box<dyn Error>> {
     {
         return abi(&checkout, &kit, Path::new(native));
     }
-    if !selector.is_empty() {
-        return Err("expected abi NATIVE_FINGERPRINT_EXECUTABLE".into());
+    if let [mode, artifact, fixtures] = selector
+        && mode == "matrix"
+    {
+        return matrix::check(&checkout, Path::new(artifact), Path::new(fixtures));
     }
     if selector == ["digests"] {
         return digests::check(&checkout, &kit);
+    }
+    if selector == ["matrix-eval"] {
+        return matrix::eval(&checkout);
+    }
+    if !selector.is_empty() {
+        return Err(
+            "expected abi NATIVE_FINGERPRINT_EXECUTABLE, digests, matrix-eval, or matrix ARTIFACT FIXTURES"
+                .into(),
+        );
     }
     let groups: &[(&str, &[&str])] = &[
         ("numeric and layout", ROOTS),

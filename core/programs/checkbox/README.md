@@ -14,6 +14,13 @@ generates the bindings with `hirsel sdk ts`, and bundles the shared browser
 client under `--work/web`. The browser loads the HTML and ES modules directly.
 Pass `--web DIR` to serve an existing copy of those files.
 
+The `main.toggle` argument is `hirsel.ai/checkbox_rules@1/rules/Bit`. Its wire
+value is still a u32. The Place decodes it through the same constructor used
+by `rules.validate_bit` in the local compute SDK. Describe advertises the
+shared type's codec identity, so regenerate the Place bindings against the
+revised executable. The Place also exposes `main.parse_decimal`, which delegates
+to the same unsigned decimal parser as the local compute SDK.
+
 The runner limits are on by default. Application flags follow `--`, for
 example `-- --ingress 127.0.0.1/32` for a local proxy that supplies the source IP
 in its sanitized `X-Forwarded-For` header. Use the launcher's `--listen` to

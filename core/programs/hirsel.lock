@@ -41,7 +41,13 @@ edges = ["auth@1", "runner@1", "std@1", "store@1"]
 id = "hirsel.ai/checkbox@1"
 version = "1.0.0"
 source = "member:checkbox"
-edges = ["runner@1", "std@1", "store@1"]
+edges = ["hirsel.ai/checkbox_rules@1", "hirsel.ai/wasm_numbers@1", "runner@1", "std@1", "store@1"]
+
+[[package]]
+id = "hirsel.ai/checkbox_rules@1"
+version = "1.0.0"
+source = "member:checkbox_rules"
+edges = []
 
 [[package]]
 id = "hirsel.ai/compute@1"
@@ -143,6 +149,12 @@ edges = ["std@1", "store@1"]
 id = "hirsel.ai/wasm_laws@1"
 version = "1.0.0"
 source = "member:wasm_laws"
+edges = ["hirsel.ai/checkbox_rules@1", "hirsel.ai/wasm_numbers@1", "std@1"]
+
+[[package]]
+id = "hirsel.ai/wasm_numbers@1"
+version = "1.0.0"
+source = "member:wasm_numbers"
 edges = ["std@1"]
 
 [[package]]

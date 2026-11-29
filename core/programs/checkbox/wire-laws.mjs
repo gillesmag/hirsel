@@ -95,11 +95,26 @@ async function toggle_smoke() {
     client = await runtime.Client.open({url: url.href, frame: Frame, wants: want, kinds: kind, identity, credential: async () => credential,
       storage: new runtime.NodeStorage(state)});
     await client.whenReady();
-    const {toggle} = bind(client).call.main;
-    assert.deepEqual(await toggle(3), {tag: 'Returned', value: {tag: 'Ok', value: true}});
-    assert.deepEqual(await toggle(1000000), {
-      tag: 'Refused', value: {tag: 'Malformed', value: {kind: 6, at: 0n}},
-    });
+    const valid = {tag: 'Returned', value: {tag: 'Ok', value: true}};
+    const invalid = {tag: 'Refused', value: {tag: 'Malformed', value: {kind: 6, at: 0n}}};
+    for (const [index, expected] of [[0, valid], [999999, valid], [1000000, invalid], [0xffffffff, invalid]]) {
+      const {toggle} = bind({call(entry, encoded, decode, options) {
+        const rawInput = values.u32.encode(index);
+        assert.deepEqual(encoded, rawInput);
+        return client.call(entry, rawInput, decode, options);
+      }}).call.main;
+      assert.deepEqual(await toggle(index), expected);
+    }
+    const {parse_decimal} = bind(client).call.main;
+    for (const [input, value] of [
+      ['18446744073709551615', {tag: 'Ok', value: 18446744073709551615n}],
+      ['18446744073709551616', {tag: 'Error', value: {tag: 'OutOfRange'}}],
+      ['', {tag: 'Error', value: {tag: 'Empty'}}],
+      ['12x', {tag: 'Error', value: {tag: 'Invalid', value: 2n}}],
+    ]) {
+      assert.deepEqual(await parse_decimal(input), {tag: 'Returned', value});
+    }
+    console.log('8 Place invocations: 4 raw toggle arguments and 4 decimal strings');
   } finally {
     await client?.close();
     await runtime.dispose();

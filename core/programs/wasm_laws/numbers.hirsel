@@ -1,0 +1,3 @@
+pub fn parse_decimal(input: String) -> Result[u64, wasm_numbers.numbers.DecimalIssue] {
+    wasm_numbers.numbers.parse_decimal(input)
+}

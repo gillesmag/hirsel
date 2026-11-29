@@ -1,0 +1,25 @@
+pub opaque type Bit: codec via u32(to: bit_wire, from: bit) {
+    index: u32
+}
+
+pub fn bit_wire(i: Bit) -> View[u32] in i {
+    view i.index
+}
+
+pub fn bit(take i: u32) -> Result[Bit, ()] {
+    if i < 1000000 {
+        Ok(Bit(index: i))
+    } else {
+        Error(())
+    }
+}
+
+pub type BitIssue: codec = OutOfRange()
+
+pub type BitInput: codec {
+    index: u32
+}
+
+pub fn validate_bit(input: BitInput) -> Result[Bit, BitIssue] {
+    Ok(bit(input.index) ?=> |_e| OutOfRange)
+}

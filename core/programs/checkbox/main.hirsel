@@ -1,21 +1,5 @@
 const N_PLACE: u64 = 1048576
 
-type Bit: codec via u32(to: bit_wire, from: bit) {
-    index: u32,
-}
-
-fn bit_wire(i: Bit) -> View[u32] in i {
-    view i.index
-}
-
-fn bit(take i: u32) -> Result[Bit, ()] {
-    if i < 1000000 {
-        Ok(Bit(index: i))
-    } else {
-        Error(())
-    }
-}
-
 type Handles: shareable + send {
     chunks: store.Table[u32, Bytes]
 }
@@ -29,8 +13,8 @@ fn schema(mut d: store.Declare) -> Result[Handles, store.Error] {
     Ok(Handles(chunks: chunks))
 }
 
-fn chunk(i: Bit) -> u32 {
-    i.index >> 9
+fn chunk(i: rules.rules.Bit) -> u32 {
+    rules.rules.bit_wire(i) >> 9
 }
 
 fn zero_chunk() -> Bytes {
@@ -41,14 +25,16 @@ fn zero_chunk() -> Bytes {
     data
 }
 
-fn flip(mut data: Bytes, i: Bit) -> bool {
-    let index: u64 = int.widen((i.index >> 3) & 63u32)
-    let mask: u8 = 1u8 << int.narrow(i.index & 7u32)
+fn flip(mut data: Bytes, i: rules.rules.Bit) -> bool {
+    let bit = rules.rules.bit_wire(i)
+    let index: u64 = int.widen((bit >> 3) & 63u32)
+    let mask: u8 = 1u8 << int.narrow(bit & 7u32)
     data[index] ^= mask
     data[index] & mask != 0u8
 }
 
-fn toggle(mut tx: store.Tx, h: Handles, author: runner.Caller, take i: Bit) -> Result[bool, Never] {
+fn toggle(mut tx: store.Tx, h: Handles, author: runner.Caller, take i: rules.rules.Bit) -> Result[
+    bool, Never] {
     let key = chunk(i)
     let old = result.unwrap(store.fetch(tx, h.chunks, key))
     let mut data = match take old {
@@ -72,10 +58,16 @@ fn board(tx: store.Tx, h: Handles, take _arg: ()) -> Result[runner.Answer[()], C
     runner.table_answer("chunks", h.chunks, Unbounded, Unbounded)
 }
 
+fn parse_decimal(take input: String) -> Result[Result[u64, numbers.numbers.DecimalIssue],
+    Capacity] {
+    Ok(numbers.numbers.parse_decimal(input))
+}
+
 fn place(mut registry: Registry) -> Result[(), runner.RegisterError] {
     runner.transact_recovered(mut registry, code.describe(toggle), 65536u64, runner.DEFAULT_STEPS)?
     runner.query(mut registry, code.describe(board), query_slots()?, 1048576u64,
-        runner.DEFAULT_STEPS)
+        runner.DEFAULT_STEPS)?
+    runner.compute(mut registry, code.describe(parse_decimal), 8192u64, 20000u64)
 }
 
 pub fn replay() -> runner.ReplayEntry[(), Handles] {
@@ -223,7 +215,7 @@ pub fn shipping_benchmark(n: Net, directory: Dir, web: Dir, c: Clock, random: Ra
 }
 
 fn at_bit(raw: u32, expected_chunk: u32, expected_byte: u64, expected_mask: u8) -> bool {
-    let i = result.unwrap(bit(raw))
+    let i = result.unwrap(rules.rules.bit(raw))
     let mut data = zero_chunk()
     if chunk(i) != expected_chunk || !flip(mut data, i) {
         return false

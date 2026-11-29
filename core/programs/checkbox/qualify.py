@@ -21,8 +21,8 @@ WIRE = {
 }
 SDK_MUTANTS = {"resend_new_p", "skip_resubscribe_after_reset", "clear_on_first_batch"}
 SERVER_EDITS = {
-    "bit_order_msb": ("main", "1u8 << int.narrow(i.index & 7u32)", "128u8 >> int.narrow(i.index & 7u32)"),
-    "unchecked_u32_arg": ("main", "if i < 1000000 {", "if true {"),
+    "bit_order_msb": ("main", "1u8 << int.narrow(bit & 7u32)", "128u8 >> int.narrow(bit & 7u32)"),
+    "unchecked_u32_arg": ("rules", "if i < 1000000 {", "if true {"),
     "range_in_board": ("main", '    runner.table_answer("chunks", h.chunks, Unbounded, Unbounded)',
                       "    let mut rows = result.unwrap(store.range(tx, h.chunks, Unbounded, Unbounded))\n"
                       "    while let Some(_) = result.unwrap(store.next_in(tx, mut rows)) {}\n"
@@ -62,6 +62,7 @@ def scratch_libraries(work, case, mutant):
     """The checkout's core, or a scratch library root carrying the case's and mutant's edits."""
     paths = {
         "main": "checkbox/main.hirsel",
+        "rules": "checkbox_rules/rules.hirsel",
         "runner": "runner/runner.hirsel",
         "runner_subscriptions": "runner/runner-subscriptions.hirsel",
     }
@@ -81,7 +82,7 @@ def scratch_libraries(work, case, mutant):
         changed[module] = replace(changed.get(module, (PROGRAMS / paths[module]).read_text()), before, after)
     if not changed:
         return ROOT / "core"
-    return library_root(work / "libraries", ("store", "runner", "checkbox"),
+    return library_root(work / "libraries", ("store", "runner", "checkbox", "checkbox_rules", "wasm_numbers"),
                         {paths[module]: text for module, text in changed.items()})
 
 

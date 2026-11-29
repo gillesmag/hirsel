@@ -81,6 +81,12 @@ impl Builder<'_, '_> {
                     ("bytes", json!([14, [3]]))
                 } else if decl.path.is_core("core.String") {
                     ("string", json!([13]))
+                } else if decl.path.is_core("core.Result") {
+                    let [ok, error] = args.as_slice() else {
+                        return Err("invalid Result specialization");
+                    };
+                    self.function(DefPath::from_full("std@1/codec/of_result").unwrap(), &args)?;
+                    return Ok(json!([17, self.ty(*ok)?, self.ty(*error)?]));
                 } else if decl.repr != Repr::Own {
                     return Err("resource or borrowed boundary type");
                 } else if let DeclBody::Alias(inner) = decl.body {

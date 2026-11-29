@@ -1,0 +1,4 @@
+pub fn validate_bit(input: checkbox_rules.rules.BitInput) -> Result[checkbox_rules.rules.Bit,
+    checkbox_rules.rules.BitIssue] {
+    checkbox_rules.rules.validate_bit(input)
+}
