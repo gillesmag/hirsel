@@ -142,9 +142,33 @@ fn next_id(next: &mut u64) -> Result<u64, crate::run_stop::Stop> {
     Ok(*next)
 }
 
+/// Cells hold weak references to these registries. The first published
+/// designation owns the table and its destructor through run teardown.
+#[derive(Default)]
+struct SharedTable<T>(OnceLock<Installed<Arc<Mutex<T>>>>);
+
+impl<T: Default> SharedTable<T> {
+    fn publish(&self) -> std::sync::MutexGuard<'_, T> {
+        self.0
+            .get_or_init(|| Installed::new(Arc::default()))
+            .lock()
+            .unwrap()
+    }
+
+    fn existing(&self) -> Option<std::sync::MutexGuard<'_, T>> {
+        Some(self.0.get()?.lock().unwrap())
+    }
+
+    fn weak(&self) -> Weak<Mutex<T>> {
+        self.0
+            .get()
+            .map_or_else(Weak::new, |table| Arc::downgrade(table))
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Registry {
-    owned: Arc<Mutex<Entries>>,
+    owned: SharedTable<Entries>,
     run: Arc<RunGrants>,
     /// A recorded helper's own designation of each capability its entry
     /// holds: the word, then its cell's provider and handle there, so its
@@ -213,7 +237,7 @@ impl<T> Narrowed<T> {
 /// their last holder (TLS-5); the rest live through the run.
 #[derive(Default)]
 pub(crate) struct RunGrants {
-    designations: Arc<Mutex<Designations>>,
+    designations: SharedTable<Designations>,
     pub(crate) net_grants: Narrowed<crate::net::Grant>,
     /// The UDP rules cache, host allowance and waiters, built by the run's first UDP
     /// socket, so a run without UDP carries none of their code.
@@ -337,7 +361,7 @@ impl Registry {
         if let Err(stop) = crate::fiber::room(crate::fiber::RUNTIME_ROOM) {
             crate::run_stop::raise(stop);
         }
-        let mut registry = self.run.designations.lock().unwrap();
+        let mut registry = self.run.designations.publish();
         let id = match next_id(&mut registry.next) {
             Ok(id) => DYNAMIC_GRANT | id,
             Err(stop) => {
@@ -356,7 +380,7 @@ impl Registry {
     }
     #[cfg(feature = "record")]
     fn views(&self, key: u64) -> &[Buffer] {
-        let views = &raw const self.run.designations.lock().unwrap().vectors[&key].views[..];
+        let views = &raw const self.run.designations.existing().unwrap().vectors[&key].views[..];
         // SAFETY: the slice points into a pinned Vec allocation never mutated
         // or removed while Files is shared.
         unsafe { &*views }
@@ -365,7 +389,7 @@ impl Registry {
         if let Err(stop) = crate::fiber::room(crate::fiber::RUNTIME_ROOM) {
             crate::run_stop::raise(stop);
         }
-        let mut registry = self.owned.lock().unwrap();
+        let mut registry = self.owned.publish();
         let id = match next_id(&mut registry.next) {
             Ok(id) => id,
             Err(stop) => {
@@ -381,7 +405,9 @@ impl Registry {
         id
     }
     fn file(&self, key: u64) -> File {
-        let owned = self.owned.lock().unwrap();
+        let Some(owned) = self.owned.existing() else {
+            return RETIRED_FILE;
+        };
         owned
             .live
             .as_ref()
@@ -389,7 +415,9 @@ impl Registry {
             .unwrap_or(RETIRED_FILE)
     }
     fn take_file(&self, key: u64) -> File {
-        let mut owned = self.owned.lock().unwrap();
+        let Some(mut owned) = self.owned.existing() else {
+            return RETIRED_FILE;
+        };
         owned
             .live
             .as_mut()
@@ -398,8 +426,8 @@ impl Registry {
     }
     pub(crate) fn cell_words(&self, grant: u64, held: u64) -> CellWords {
         CellWords {
-            grants: Arc::downgrade(&self.run.designations),
-            owned: Arc::downgrade(&self.owned),
+            grants: self.run.designations.weak(),
+            owned: self.owned.weak(),
             grant,
             held,
         }
@@ -426,7 +454,7 @@ impl Registry {
         if let Err(stop) = crate::fiber::room(crate::fiber::RUNTIME_ROOM) {
             crate::run_stop::raise(stop);
         }
-        let mut registry = self.run.designations.lock().unwrap();
+        let mut registry = self.run.designations.publish();
         let id = match next_id(&mut registry.next) {
             Ok(id) => DYNAMIC_GRANT | id,
             Err(stop) => {
@@ -445,7 +473,7 @@ impl Registry {
         id
     }
     pub(crate) fn grant_terminal(&self, handle: u64) -> Option<Terminal> {
-        let d = self.run.designations.lock().unwrap();
+        let d = self.run.designations.existing()?;
         d.grants.get(&handle).map(|g| g.terminal)
     }
     pub(crate) fn grant_provider(&self, handle: u64) -> *const Provider {
@@ -453,8 +481,8 @@ impl Registry {
         if let Some(&(provider, _)) = self.unit_grants.get(&handle) {
             return provider as *const Provider;
         }
-        let d = self.run.designations.lock().unwrap();
-        let Some(grant) = d.grants.get(&handle) else {
+        let d = self.run.designations.existing();
+        let Some(grant) = d.as_ref().and_then(|d| d.grants.get(&handle)) else {
             return &RETIRED.0;
         };
         // A cell's grant resolves to its slot's provider, so a withdrawal can
@@ -467,10 +495,11 @@ impl Registry {
         if let Some(&(_, unit)) = self.unit_grants.get(&handle) {
             return unit;
         }
-        let d = self.run.designations.lock().unwrap();
-        d.grants
-            .get(&handle)
-            .map_or(crate::provide::PORT_ROOT, |g| g.handle)
+        self.run
+            .designations
+            .existing()
+            .and_then(|d| d.grants.get(&handle).map(|g| g.handle))
+            .unwrap_or(crate::provide::PORT_ROOT)
     }
     /// A virtual provider's live resource: a ClockHand or StopTrigger
     /// (CLOSE_CELL, which closes nothing but itself), a `Served` end
@@ -535,7 +564,11 @@ impl Files {
         self.datagrams.clear();
         self.unix_served.clear();
         self.exec_pipes.clear();
-        let files = self.registry.owned.lock().unwrap().live.take();
+        let files = self
+            .registry
+            .owned
+            .existing()
+            .and_then(|mut owned| owned.live.take());
         if let Some(mut files) = files {
             // SAFETY: the run's Context and providers remain pinned.
             unsafe { files.close(context) };
