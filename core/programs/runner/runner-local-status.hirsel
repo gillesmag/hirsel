@@ -114,7 +114,7 @@ type OpenImage: shareable + cross = Store(store.Error) | Place(RegisterError) | 
     Bytes) | Unsettled(Bytes) | Operator(OperatorRefusal)
 
 type StartImage: shareable + cross = Open(OpenImage) | Listen(NetError) | Missing(String)
-    | DuplicateSetting(String) | InapplicableSetting(String) | Exceeds(Bound) | Full(Capacity)
+    | DuplicateSetting(String) | InapplicableSetting(String) | Exceeds(Bound) | Full(StartCapacity)
 
 pub opaque type EndImage: shareable + cross {
     result: Result[Ended, StartImage]

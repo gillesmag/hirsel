@@ -881,7 +881,7 @@ pub fn local_http_front(take listener: Listener, tasks: Tasks, clock: Clock,
         config: clone(config), limits: GroupLimits(frame: funding.frame_limit,
         reader_bytes: funding.reader_bytes, writer_bytes: funding.writer_bytes))
     let group = task.try_spawn(tasks, bytes funding.group_bytes, take seed,
-        run_local_http_front) ?=> |(cap, _)| Full(cap)
+        run_local_http_front) ?=> |(cap, _)| hosting_shortage(cap)
     let PlaceFront(http: take http, ..) = take place
     Ok((take http, LocalHttpFront(group: take group, sessions: take sessions)))
 }

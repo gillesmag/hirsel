@@ -310,7 +310,17 @@ fn open_directory_settings(tasks: Tasks, d: Dir, c: Clock, r: Random, input: Ope
     let lock = selected_directory_lock(d, c, history.size_or(supplied.lock_wait_ms, 0), lock_poll(
         supplied.journal))?
     let selected = read_page_manifest_file(d)
-    let limits = match selected {
+    let limits = selected_directory_limits(supplied, expected, selected)?
+    let options = bind_selected_writer(input, limits)?
+    let startup = disk_start_selected(d, c, r, options, mode, take selected)?
+    let session = journal.DiskSession(lock: take lock, startup: take startup)
+    open_archive_session(tasks, d, c, r, options, journal.directory_cadence(options.bulk_bytes,
+        options.small_groups), mode, take session)
+}
+
+fn selected_directory_limits(supplied: Settings, expected: Option[StoreId], selected: Result[(
+    StoreId, manifest.PageManifest), Error]) -> Result[types.LimitsRep, Error] {
+    Ok(match selected {
         Ok((id, record)) => {
             failure_result_from_rep(manifest.check_expected_store(optional_store_key_to_rep(
                 expected), store_key_to_rep(id)))?
@@ -325,12 +335,7 @@ fn open_directory_settings(tasks: Tasks, d: Dir, c: Clock, r: Random, input: Ope
             types.named_limits(optional_limits_to_rep(supplied.limits))
         },
         Error(problem) => return Error(clone(problem)),
-    }
-    let options = bind_selected_writer(input, limits)?
-    let startup = disk_start_selected(d, c, r, options, mode, take selected)?
-    let session = journal.DiskSession(lock: take lock, startup: take startup)
-    open_archive_session(tasks, d, c, r, options, journal.directory_cadence(options.bulk_bytes,
-        options.small_groups), mode, take session)
+    })
 }
 
 fn disk_session_with_mode(d: Dir, clock: Clock, r: Random, options: OpenPlan,

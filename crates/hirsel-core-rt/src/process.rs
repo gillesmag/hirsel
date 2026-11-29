@@ -130,6 +130,18 @@ pub unsafe extern "C" fn hirsel_core_launch_word(
     field: u64,
     index: u64,
 ) -> u64 {
+    // SAFETY: the calling task owns its pinned context throughout this call.
+    let current = unsafe { &*context };
+    if field == hirsel_core_ids::launch::CURRENT_GRANT_KIND {
+        return if current.bound_depth != 0 || current.finalizing != 0 {
+            2
+        } else {
+            u64::from(!current.executable_entry)
+        };
+    }
+    if field == hirsel_core_ids::launch::CURRENT_GRANT_LIMIT {
+        return current.current.capacity();
+    }
     if let Some(word) = hirsel_core_ids::launch::describe_version_word(field, index) {
         return word;
     }
@@ -536,6 +548,7 @@ unsafe fn run_prepared_config(
         }
         #[cfg(feature = "prof")]
         crate::mem_prof::root(context.limit_record().addr(), context.available());
+        context.executable_entry = true;
         context.run = config;
         #[cfg(feature = "charge-observation")]
         let _observation = crate::peak::Run::start(&context);

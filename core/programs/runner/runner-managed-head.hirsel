@@ -25,17 +25,17 @@ type OpenWith[B] = fn(take B, store.Opening, Tasks, Clock, Random) -> OpenStore 
 
 pub opaque type Backing: send = Memory(fn(Clock, Random, store.Opening) -> Result[store.Db,
     store.Error]) | Disk(Dir, fn(Tasks, Dir, Clock, Random, store.Opening) -> Result[store.Db,
-    store.Error] waits) | Temp(Dir, fn(Dir, mut String, store.Opening, Tasks, Clock, Random) ->
-    OpenStore waits) | Bucket(BucketBacking, OpenWith[BucketBacking]) | StreamedBucket(
-    BucketBacking, store.JournalSlot, OpenWith[(BucketBacking, store.JournalSlot)]) | Sim(
-    SimBacking, OpenWith[SimBacking])
+    store.Error] waits, fn(Dir, Clock, store.Settings) -> Result[u64, store.Error] waits) | Temp(
+    Dir, fn(Dir, mut String, store.Opening, Tasks, Clock, Random) -> OpenStore waits) | Bucket(
+    BucketBacking, OpenWith[BucketBacking]) | StreamedBucket(BucketBacking, store.JournalSlot,
+    OpenWith[(BucketBacking, store.JournalSlot)]) | Sim(SimBacking, OpenWith[SimBacking])
 
 pub fn memory_backing() -> Backing {
     Memory(store.memory)
 }
 
 pub fn disk_backing(dir: Dir) -> Backing {
-    Disk(dir, store.open)
+    Disk(dir, store.open, store.directory_place_need)
 }
 
 pub fn temp_backing(parent: Dir) -> Backing {
@@ -139,6 +139,8 @@ type BackingOpenError = Start(StartError) | BucketOpen(store.Refusal, u64)
 
 fn backing_start_error(take failure: BackingOpenError) -> StartError {
     match take failure {
+        Start(Open(Store(Full(Allocation(cap))))) => hosting_shortage(cap),
+        BucketOpen(store.Refusal(error: Full(Allocation(cap)), ..), _) => hosting_shortage(cap),
         Start(take problem) => take problem,
         BucketOpen(store.Refusal(error: take problem, ..), _) => Open(Store(take problem)),
     }
@@ -148,12 +150,12 @@ fn open_selected(take backing: Backing, options: store.Opening, tasks: Tasks, cl
     random: Random) -> OpenedBacking waits {
     let db = match take backing {
         Memory(open) => open(clock, random, options) ?=> backing_store_error,
-        Disk(dir, open) => open(tasks, dir, clock, random, options) ?=> backing_store_error,
+        Disk(dir, open, _) => open(tasks, dir, clock, random, options) ?=> backing_store_error,
         Temp(parent, open) => {
             let mut cleanup = match TemporaryBacking(dir: parent, name: string.with_capacity(
                 32u64)) {
                 Ok(take guard) => take guard,
-                Error((cap, _)) => return Error(Start(Full(cap)))
+                Error((cap, _)) => return Error(Start(hosting_shortage(cap)))
             }
             let db = open(parent, mut cleanup.name, options, tasks, clock, random)?
             return Ok((take db, Some(take cleanup)))
@@ -252,7 +254,7 @@ type ServingHead[G: send, H: shareable + inert + send] {
 
 fn managed_head_error(take problem: OpenError) -> StartError {
     match take problem {
-        Store(Full(cap)) => Full(store_capacity(cap)),
+        Store(Full(Allocation(cap))) => hosting_shortage(cap),
         take other => Open(take other),
     }
 }
@@ -388,7 +390,7 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send](take job: Ma
         Error(cap) => {
             stop_grants(take running_grants);
             let _ = close_store(take db);
-            return Error(Full(cap))
+            return Error(hosting_shortage(cap))
         },
     }
     let closing = Some(HeadDrain(finish: take finish_from, events: take to, window: take drain,

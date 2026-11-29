@@ -242,6 +242,12 @@ fn granted_bucket_cut(take input: GrantedBucketOpen) -> Result[(), Error] waits 
     close(take db)
 }
 
+// The provision box and reply slot are the peak in STORE-SPEC §12.5.
+fn capture_provision_floor() -> u64 {
+    let request = ((bytes[FollowerPlan] + bytes[Sender[Result[FollowerSlot, Error]]] + 7) / 8) * 8
+    return 80 + 288 + request + 64 + 8 + bytes[FollowerSlot]
+}
+
 fn bucket_law_writer_floor(kind: Kind, settings: Settings) -> u64 {
     let mut at_floor: Settings = clone(settings)
     at_floor.resident_limit = Some(history.MIB)
@@ -257,7 +263,7 @@ fn bucket_place_plan_at_floor(c: Clock, r: Random, tasks: Tasks) -> Result[(), E
     let mut o = group_override(65536)
     o.pack_bytes = Some(65536)
     let writer_need = bucket_law_writer_floor(kind, o)
-    let need = writer_need + follower_service_bytes() + follower_starter_bytes()
+    let need = writer_need + capture_provision_floor()
     let place = result.unwrap(planned(kind, need, o))
     if planned_bytes(place) != need || opening_plan(place).resident_limit != history.MIB {
         fail("§1.1: the Bucket place plan at its exact share")
@@ -318,7 +324,7 @@ fn small_bucket_place_plan_at_floor(c: Clock, r: Random, tasks: Tasks) -> Result
     o.pack_bytes = Some(65536)
     o.limits = Some(small_place_limits())
     let writer_need = bucket_law_writer_floor(kind, o)
-    let need = writer_need + follower_service_bytes() + follower_starter_bytes()
+    let need = writer_need + capture_provision_floor()
     let place = result.unwrap(planned(kind, need, o))
     if planned_bytes(place) != need || opening_plan(place).resident_limit != history.MIB {
         fail("§11.1 AP4a: the small Bucket place plan at its exact share")
@@ -787,6 +793,75 @@ fn structural_insert_bank_work(c: Clock) -> Result[(), Error] waits {
     pages.retire_bank(mut inspected.holders, 0)
     if writer_law_room() - before != charged - pages.directory_allocated(inspected.holders) {
         return Error(Missing("directory releases differ from physical allocations"))
+    }
+    Ok(())
+}
+
+/// bug: separately spawned writers can be granted less than the workers and buffers they start.
+/// oracle: STORE-SPEC §1.1 lifetime terms plus the largest phase, at the one-MiB resident floor.
+@test
+fn place_worker_grants_match_settings() -> Result[(), ()] {
+    let mib: u64 = 1048576u64
+    let banks: u64 = 2 * (64 + 232 + 44 * 1024u64) + 8192
+    let ram_kind: Kind = Memory
+    if result.unwrap(place_need(ram_kind, default_settings())) != 2 * mib + banks {
+        fail("Memory host must fund its keep, resident and directory")
+    }
+    for group in[65536u64, 65537u64, 131072u64] {
+        let mut o = group_override(group)
+        o.pack_bytes = Some(65536)
+        o.resident_limit = Some(mib)
+        let local_buffers: u64 = 2 * (((group / 2 + 4095) / 4096) * 4096 + 4096) + 80
+        let worker: u64 = 32768 + 288 + bytes[Result[(), types.Failure]]
+        let cut: u64 = 16777736 + 65536 + 2 * ((mib + 10) / 11) + 4096 + 16711680
+        let dir_floor: u64 = local_buffers + worker + 4096 + 640 + 1768 + banks + mib + cut
+        if result.unwrap(place_need(Directory, o)) != dir_floor {
+            fail("Directory journal task, paired buffers and cut must fit the host")
+        }
+        let dir_kind: Kind = Directory
+        let remote_kind: Kind = Bucket(bucket_law_lanes(1))
+        for kind in[dir_kind, remote_kind] {
+            let mut with_worker: Settings = clone(o)
+            with_worker.resident_limit = Some(512 * mib)
+            with_worker.pager_task_bytes = Some(group)
+            let base = result.unwrap(place_need(kind, with_worker))
+            let sizes = result.unwrap(writer_sizes(writer_opening(kind, base, with_worker)))
+            if sizes.pager_task_bytes != group {
+                fail("pager lost its configured grant")
+            }
+            with_worker.archive = Some(ArchiveSettings(probe_deadline_ns: None, binding: Some(7),
+                op_ms: Some(1), tick_ms: None, hold_bytes: None, task_bytes: Some(group)))
+            let control = option.unwrap(charge.channel(bytes[ArchiveWorkerInput], 1)) +
+                option.unwrap(charge.channel(bytes[ArchiveWakeTimerInput], 1)) + option.unwrap(
+                charge.channel(bytes[history.ArchiveLaneMsg], 16)) + option.unwrap(
+                charge.latest()) + option.unwrap(charge.counted(bytes[ArchiveStatusSnapshot])) +
+                option.unwrap(charge.task(bytes[()], 4096))
+            let source = if let Bucket(_) = kind {
+                option.unwrap(charge.channel(bytes[history.ArchiveFetchReq], 8)) + option.unwrap(
+                    charge.channel(bytes[ArchiveSourceBridgeInput], 1)) + option.unwrap(charge.task(
+                    bytes[()], 4096))
+            } else {
+                0u64
+            }
+            if result.unwrap(place_need(kind, with_worker)) != base + control + source +
+                option.unwrap(charge.task(bytes[()], group)) {
+                fail("archive worker, wake timer, and source bridge grants")
+            }
+        }
+        let remote_worker: u64 = 4 * group + 524288 + 1000 * (1032 + 8 + 72) + 288 + bytes[Result[
+            (), types.Failure]]
+        let entry: u64 = ((group + 112 + 33 + 7) / 8) * 8
+        let workspace: u64 = 2 * entry + 2 * 65776 + 64
+        let timer: u64 = 4096 + 288 + 64
+        let provision = capture_provision_floor()
+        let bucket_floor: u64 = mib + workspace + remote_worker + timer + 28762 + 1768 + banks +
+            mib + 68493788 + provision
+        let plan = result.unwrap(planned(remote_kind, bucket_floor, o))
+        let capture = option.unwrap(planned_capture(plan))
+        if result.unwrap(place_need(remote_kind, o)) != bucket_floor || plan_bytes(capture) !=
+            bucket_floor - provision - mib - banks {
+            fail("Bucket journal, timer, transport and follower grants must fit the host")
+        }
     }
     Ok(())
 }

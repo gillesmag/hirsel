@@ -38,6 +38,7 @@ fn full_refusal(cause: store.StoreCapacity) -> String {
         Slots(c) => push_capacity_case(mut line, "Slots", c),
         Pins(c) => push_capacity_case(mut line, "Pins", c),
         Register(c) => push_capacity_case(mut line, "Register", c),
+        OpeningShare(c) => push_capacity_case(mut line, "OpeningShare", c),
     }
     string.push(mut line, ")")
     take line

@@ -24,6 +24,7 @@ pub type Fault: shareable + cross {
 
 pub type StoreCapacity: shareable + cross = Journal(Capacity) | Resident(Capacity) | Allocation(
     Capacity) | Cache(Capacity) | Slots(Capacity) | Pins(Capacity) | Register(Capacity)
+    | OpeningShare(Capacity)
 
 pub type Error: shareable + cross = Held | NotFound | Corrupt(Fault) | Unsupported(u64) | Io(
     IoError) | Poisoned(IoError) | Full(StoreCapacity) | Limit(Limit) | Schema(u64) | Stale(u32)

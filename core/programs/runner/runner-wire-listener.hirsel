@@ -317,7 +317,7 @@ fn supervise_serve[G: send, H: shareable + inert + send](take seed: ServePlace[G
     }
     match take served {
         Ok(count) => Ok(count),
-        Error(Allocation(cap)) => Error(Full(cap)),
+        Error(Allocation(cap)) => Error(hosting_shortage(cap)),
         Error(Network(problem)) => Error(Listen(problem)),
         _ => Error(Missing("socket")),
     }

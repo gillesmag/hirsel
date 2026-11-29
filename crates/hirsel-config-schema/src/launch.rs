@@ -614,7 +614,7 @@ pub fn reference() -> String {
         .unwrap();
         if let Some(value) = setting.default {
             match setting.key {
-                "build.root_limit" => write!(out, " Development builds default to {value} bytes. The local dev profile uses {DEV_PLACE_ROOT} bytes when it supplies the grants."),
+                "build.root_limit" => write!(out, " Development Place builds and the local dev Place profile default to {DEV_PLACE_ROOT} bytes. Other development builds default to {value} bytes."),
                 "tests.root_limit" => write!(out, " A manifest test suite defaults to {value} bytes."),
                 _ => write!(out, " Defaults to {value} {}.", setting.unit),
             }.unwrap();

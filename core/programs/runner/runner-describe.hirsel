@@ -245,17 +245,19 @@ fn describe_response[G: send, H: shareable + inert + send](launch: LaunchEnv, pl
         }
     })
     match take ran {
+        Ok(Ok(Ok(Error(Full(c))))) => Error(GrantFull(grant_shortage(PlaceRegistration,
+            launch.n_place, c))),
         Ok(Ok(Ok(take answer))) => take answer,
-        Ok(Ok(Error(c))) => Error(Full(c)),
+        Ok(Ok(Error(c))) => Error(GrantFull(hosting_grant(c))),
         Ok(Error(causes)) => {
             for cause in causes {
                 if let Capacity(c) = cause.kind {
-                    return Error(Full(c))
+                    return Error(GrantFull(grant_shortage(PlaceRegistration, launch.n_place, c)))
                 }
                 break
             }
             fail("runner: describe failed")
         },
-        Error(c) => Error(Full(c)),
+        Error(c) => Error(GrantFull(hosting_grant(c))),
     }
 }

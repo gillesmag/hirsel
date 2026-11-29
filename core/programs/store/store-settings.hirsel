@@ -582,8 +582,17 @@ fn resolve_opening(input: Opening, settings: Settings) -> Result[OpenPlan, Error
         return Error(Missing(take key))
     }
     disk_allocation(scoped fn() -> Result[OpenPlan, Error] {
-        let mut resolved = bind_settings(input.kind, input.share, settings) ?=> |short| Full(
-            Allocation(Capacity(requested: short.need, available: short.have)))
+        let mut resolved = bind_settings(input.kind, input.share, settings) ?=> |short| {
+            match place_need(input.kind, settings) {
+                Ok(total) => Full(OpeningShare(Capacity(requested: if let Bucket(_) = input.kind {
+                    total - option.unwrap(service_bytes(list.new())) - follower_starter_bytes()
+                } else {
+                    total
+                }, available: input.share))),
+                Error(_) => Full(Allocation(Capacity(requested: short.need,
+                    available: short.have))),
+            }
+        }
         resolved.expect = input.expect
         resolved.activation = input.activation
         resolved.binding = clone(input.binding)

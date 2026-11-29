@@ -49,6 +49,9 @@ pub struct NativeOptions {
     /// Optional explicit list of closed function exports for `OutputKind::Module` (PACK-14/15).
     pub module_exports: Vec<crate::ExportSelection>,
     pub root_limit: u64,
+    /// When the development launcher supplied the root default, the entry's
+    /// reach selects the Place profile. Explicit and recorded roots are fixed.
+    pub default_place_root: Option<u64>,
     /// `build.stack.reserve_bytes`: the bytes each task stack maps above its guard.
     pub stack_reserve: u64,
     pub place_allowance: Option<u64>,
@@ -88,6 +91,7 @@ impl NativeOptions {
         let (limit, grants) = runs.for_test(test);
         let mut options = self.clone();
         options.root_limit = limit;
+        options.default_place_root = None;
         options.apply_grants(grants);
         options
     }
@@ -103,6 +107,14 @@ impl NativeOptions {
         self.loader_pools.clone_from(&grants.loader_pools);
         self.exec_grants.clone_from(&grants.exec);
         self.env_patterns.clone_from(&grants.env);
+    }
+
+    pub fn launch_root(&self, place: bool) -> u64 {
+        if place {
+            self.default_place_root.unwrap_or(self.root_limit)
+        } else {
+            self.root_limit
+        }
     }
 
     pub fn compiler_worker(&self) -> Option<PathBuf> {
@@ -145,6 +157,7 @@ impl NativeOptions {
             output_kind: OutputKind::Executable,
             module_exports: vec![],
             root_limit: hirsel_config_schema::launch::DEVELOPMENT_ROOT,
+            default_place_root: None,
             stack_reserve: hirsel_core_layout::stack::RESERVATION,
             place_allowance: None,
             instance_limit: DEFAULT_INSTANCE_LIMIT,

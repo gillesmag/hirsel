@@ -740,10 +740,7 @@ impl CheckProduct {
             false,
             options,
         )?
-        .with_place(crate::native_entry::reaches_place(
-            instances.iter().map(|i| &i.definition),
-            |package| self.index.supplied_by_toolchain(package),
-        ))
+        .with_place(self.reaches_runner(instances), options)?
         .with_store_teardown(options.store_teardown, instances.iter())
         .with_foreign(foreign_modules.values(), Some(&link_archives));
         let module_exports: Vec<&crate::PackExportDecl> =

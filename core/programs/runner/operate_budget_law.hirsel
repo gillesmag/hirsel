@@ -526,3 +526,121 @@ fn managed_directory_binds_recorded_frame(d: Dir, c: Clock, r: Random, tasks: Ta
         Error(())
     }
 }
+
+fn serve_default_disk(take config: PlaceConfig[(), (), ()]) -> Result[(), String] waits {
+    open_sized_place(take config, 0)
+}
+
+/// bug: the host had to guess the child grant for a Directory with the default wire pool.
+/// oracle: the host pays the derived child allowance, and both the serving and Store tasks reach Ready.
+@test
+fn default_disk_open(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
+    String] waits {
+    let mut leaf = string.with_capacity(32)
+    let directory = result.unwrap(host.mkdtemp(d, mut leaf))
+    let mut cfg = budget_config(disk_backing(directory), c, r, tasks, n)
+    cfg.session = wire_defaults(65536)
+    let allowance = operate_task_bytes(cfg) ?=> |e| start_text(e)
+    let running = task.spawn(tasks, bytes allowance, take cfg, serve_default_disk)
+    let served = result.unwrap(task.join(take running))
+    result.unwrap(host.remove_tree(d, leaf))
+    served
+}
+
+fn exhaust_registration(mut reg: Registry[(), ()]) -> Result[(), RegisterError] {
+    let allocation: Bytes = list.with_capacity(1048576)
+    if list.capacity(allocation) == 0 {
+        fail("registration allocation disappeared")
+    }
+    Ok(())
+}
+
+fn insufficient_operate(take cfg: PlaceConfig[(), (), ()]) -> StartError waits {
+    let (keep, stop): (Sender[()], Receiver[()]) = channel.new(1)
+    let ended = operate(take cfg, take stop, result.unwrap(status_root()), None)
+    let _ = channel.try_send(keep, ())
+    match take ended {
+        Error(take problem) => take problem,
+        Ok(_) => fail("underfunded Place started"),
+    }
+}
+
+fn fleet_http_refusal(take input: ()) -> StartError {
+    // Fleet's startup had 64 KiB live in a 16 MiB host. Price an HTTP admission
+    // of the same size (including the publisher and server task records).
+    let held: Bytes = list.with_capacity(65536)
+    let records = option.unwrap(charge.task(bytes[()], 0)) + option.unwrap(charge.task(bytes[Result[
+        (), HttpPlaceError]], 0))
+    let Error(cap) = check_http_place_grant(19276368 - records, 0, 0, 0, 0, 0, 0) else {
+        fail("Fleet's 16 MiB child accepted a larger reservation")
+    }
+    if list.capacity(held) != 65536 {
+        fail("missing live reservation")
+    }
+    hosting_shortage(cap)
+}
+
+/// bug: a refusal returned from a child told the parent to rebuild the executable.
+/// oracle: the refusing grant travels through join. The wire reservation grows by the pool
+/// delta. The Memory writer needs its 1 MiB resident, 1 MiB keep, two directory banks and walk.
+@test
+fn startup_binding_grant(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), String] waits {
+    let legacy = task.spawn(tasks, bytes 16777216, (), fleet_http_refusal)
+    let fleet = result.unwrap(task.join(take legacy))
+    let Full(f) = view fleet else {
+        return Error(start_text(fleet))
+    }
+    if f.grant != HostingTask || f.requested != 19276368 || f.available != 16711680 || f.minimum !=
+        19276368 + 65536 {
+        return Error(start_text(fleet))
+    }
+    let mut child_cfg = budget_config(memory_backing(), c, r, tasks, n)
+    child_cfg.session.n_pool = 33554432
+    let child = task.spawn(tasks, bytes 16777216, take child_cfg, insufficient_operate)
+    let problem = result.unwrap(task.join(take child))
+    let need = keyed_budget_runner_bytes() + 33554432 - 4194304 + 2 * 1048576 + 2 * 45352 + 8192
+    let Full(short) = view problem else {
+        return Error(start_text(problem))
+    }
+    if short.grant != HostingTask || short.requested != need || short.available != 16777216 ||
+        short.minimum != need || none(string.find(start_text(problem), 0,
+        "bytes argument of task.spawn")) {
+        return Error(start_text(problem))
+    }
+    let mut root_cfg = budget_config(memory_backing(), c, r, tasks, n)
+    root_cfg.session = wire_defaults(65536)
+    let root_failure = insufficient_operate(take root_cfg)
+    let Full(root) = view root_failure else {
+        return Error(start_text(root_failure))
+    }
+    let root_need = need + WIRE_POOL_BYTES - 33554432
+    if root.grant != ExecutableRoot || root.requested != root_need || root.available !=
+        runtime.root_limit() || root.minimum != root_need || none(string.find(start_text(
+        root_failure), 0, "build.root_limit")) {
+        return Error(start_text(root_failure))
+    }
+    let scoped_cfg = budget_config(memory_backing(), c, r, tasks, n)
+    let lexical = result.unwrap(bound bytes 3145728 {
+        insufficient_operate(take scoped_cfg)
+    })
+    let Full(bounded) = view lexical else {
+        return Error(start_text(lexical))
+    }
+    if bounded.grant != ByteBound || bounded.available != 3145728 || none(string.find(start_text(
+        lexical), 0, "bound bytes argument")) {
+        return Error(start_text(lexical))
+    }
+    let mut tiny = budget_config(memory_backing(), c, r, tasks, n)
+    tiny.place = code.describe(exhaust_registration)
+    tiny.n_place = 65536
+    let error = insufficient_operate(take tiny)
+    let Open(Place(GrantFull(place))) = view error else {
+        return Error(start_text(error))
+    }
+    if place.grant != PlaceRegistration || place.requested != 1048576 || place.available > 65536 ||
+        place.minimum != 65536 - place.available + place.requested || none(string.find(start_text(
+        error), 0, "place.n_place")) {
+        return Error(start_text(error))
+    }
+    Ok(())
+}

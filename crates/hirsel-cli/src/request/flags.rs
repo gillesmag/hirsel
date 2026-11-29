@@ -481,3 +481,24 @@ pub(super) fn runner(
         _ => return Err("--emulator and --sysroot must be supplied together".into()),
     })
 }
+
+pub(super) fn place_root(
+    command: &str,
+    release: bool,
+    root_limit: Option<u64>,
+    n_place: Option<u64>,
+) -> Result<Option<u64>, String> {
+    use crate::launch_settings as settings;
+    let default_place_root =
+        (!release && root_limit.is_none() && matches!(command, "run" | "build"))
+            .then_some(settings::DEV_PLACE_ROOT);
+    if let Some(bytes) = n_place {
+        settings::check_place_budget(
+            bytes,
+            root_limit
+                .or(default_place_root)
+                .unwrap_or(settings::DEVELOPMENT_ROOT),
+        )?;
+    }
+    Ok(default_place_root)
+}

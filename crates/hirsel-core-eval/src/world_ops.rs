@@ -260,6 +260,16 @@ impl Machine<'_> {
                     .copied()
                     .unwrap_or(0),
             ],
+            RtOp::LaunchWord if a[0] == hirsel_core_ids::launch::CURRENT_GRANT_KIND => {
+                vec![if t.limits.len() > 1 {
+                    2
+                } else {
+                    u64::from(t.k != 0)
+                }]
+            }
+            RtOp::LaunchWord if a[0] == hirsel_core_ids::launch::CURRENT_GRANT_LIMIT => {
+                vec![cur.0.cap]
+            }
             RtOp::LaunchWord => vec![
                 hirsel_core_ids::launch::describe_version_word(a[0], a[1])
                     .unwrap_or_else(|| self.host.world.launch.as_ref().unwrap().word(a[0], a[1])),

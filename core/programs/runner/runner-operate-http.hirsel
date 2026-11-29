@@ -178,7 +178,7 @@ fn supervise_http_sessions[G: send, H: shareable + inert + send, S: send](
             let header = option.unwrap(charge.task(bytes[Result[(), HttpPlaceError]], 0u64))
             let allowance = int.saturating_sub(cap.available, header)
             task.try_spawn(tasks, bytes allowance, take again, run) ?=> |(failure, _)| PlaceStart(
-                Full(failure))
+                hosting_shortage(failure))
         },
     }
     let finished = match channel.receive(inbox) {
@@ -272,15 +272,15 @@ fn operate_http_registered[G: send, H: shareable + inert + send, S: send](
     }
     let read_slots = order.min(http.reads_max, order.min(http.http_max, http.sockets_max))
     let Some(frame_slots) = publisher_frame_slots(read_slots, stream_slots, stream_queue) else {
-        return Error(PlaceStart(Full(Capacity(requested: 0xffffffffffffffffu64,
-            available: n_publisher))))
+        return Error(PlaceStart(Full(grant_shortage(PlacePublisher, n_publisher, Capacity(
+            requested: 0xffffffffffffffffu64, available: n_publisher)))))
     }
     if frame_slots > 0 && frame_bytes > n_publisher / frame_slots {
         return Error(PlaceStart(Exceeds(Bound(name: "place.frame_bytes", value: frame_bytes,
             limit: n_publisher / frame_slots))))
     }
-    let mail = mailbox(PUBLISHER_INBOX, publication_mode(activation)) ?=> |cap| PlaceStart(Full(
-        cap))
+    let mail = mailbox(PUBLISHER_INBOX, publication_mode(activation)) ?=> |cap| PlaceStart(
+        hosting_shortage(cap))
     let (take drive_config, take attempt) = match take triggering {
         Some(HttpTriggers(drive: take cfg, attempt: take mint)) => (Some(take cfg), Some(
             take mint)),
@@ -294,17 +294,17 @@ fn operate_http_registered[G: send, H: shareable + inert + send, S: send](
     let policy: Grants[G, H, S] = Grants(attempt: take attempt, call: None, claim: take claim,
         bind: take bind_mint)
     let Some(declared) = keyed_template_count(activation.t) else {
-        return Error(PlaceStart(Full(Capacity(requested: 0xffffffffffffffffu64,
-            available: n_place))))
+        return Error(PlaceStart(Full(grant_shortage(PlaceRegistration, n_place, Capacity(
+            requested: 0xffffffffffffffffu64, available: n_place)))))
     }
     let Some(claims) = claim_recovery_bytes(declared) else {
-        return Error(PlaceStart(Full(Capacity(requested: 0xffffffffffffffffu64,
-            available: n_place))))
+        return Error(PlaceStart(Full(grant_shortage(PlaceRegistration, n_place, Capacity(
+            requested: 0xffffffffffffffffu64, available: n_place)))))
     }
     let attempting = !none(policy.attempt)
-    let own = head_own_bytes(fold_rooms(activation).head_entry, attempting) ?=> |c| PlaceStart(Full(
-        c))
-    let grant = registered_grant_bytes(policy) ?=> |c| PlaceStart(Full(c))
+    let own = head_own_bytes(fold_rooms(activation).head_entry, attempting) ?=> |c| PlaceStart(
+        hosting_shortage(c))
+    let grant = registered_grant_bytes(policy) ?=> |c| PlaceStart(hosting_shortage(c))
     let persistent = persistent_backing(backing)
     let current_key = relay_key_max(activation.t, list.len(activation.slots))
     let with_claims = map.len(activation.t.keyed) != 0
@@ -347,19 +347,21 @@ fn operate_http_registered[G: send, H: shareable + inert + send, S: send](
     } else {
         http_session_bytes(session_slots)
     }
-    let mut server_need = add_place_bytes(transport, sessions) ?=> |cap| PlaceStart(Full(cap))
+    let mut server_need = add_place_bytes(transport, sessions) ?=> |cap| PlaceStart(
+        hosting_shortage(cap))
     if let StopRequest(_) = stop {
         server_need = add_place_bytes(server_need, charged_task(512u64) + option.unwrap(
-            charge.channel(bytes[u64], 1u64))) ?=> |cap| PlaceStart(Full(cap))
+            charge.channel(bytes[u64], 1u64))) ?=> |cap| PlaceStart(hosting_shortage(cap))
     }
-    server_need = add_place_bytes(server_need, relay_grant) ?=> |cap| PlaceStart(Full(cap))
+    server_need = add_place_bytes(server_need, relay_grant) ?=> |cap| PlaceStart(hosting_shortage(
+        cap))
     if server_need > n_server {
         return Error(PlaceStart(Exceeds(Bound(name: "place.server_bytes", value: server_need,
             limit: n_server))))
     }
     let outcome = http_outcome_plan()
     check_http_place_grant(options.share, n_place, n_publisher, n_server, claims, own,
-        grant) ?=> |c| PlaceStart(Full(c))
+        grant) ?=> |c| PlaceStart(hosting_shortage(c))
     let (take db, take temporary) = open_selected(take backing, options, tasks, clock,
         random) ?=> |take problem| PlaceStart(backing_start_error(take problem))
     let mut owned = take db
@@ -448,7 +450,7 @@ fn serve_http_head[G: send, H: shareable + inert + send](take head: Head[G, H],
         Error((cap, _)) => {
             finish_head(take head, take publishing, Ok(false), None) ?=> |take problem| PlaceStart(
                 Open(take problem))
-            return Error(PlaceStart(Full(cap)))
+            return Error(PlaceStart(hosting_shortage(cap)))
         },
     }
     if let Error(take problem) = serve_started_head(take head, take publishing, take inbox, tasks,

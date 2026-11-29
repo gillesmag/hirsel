@@ -20,6 +20,7 @@ pub type WhyRep: shareable + cross = Checksum | Truncated | Flags | Kind(u64) | 
 
 pub type CapacityRep: shareable + cross = Journal(Capacity) | Resident(Capacity) | Allocation(
     Capacity) | Cache(Capacity) | Slots(Capacity) | Pins(Capacity) | Register(Capacity)
+    | OpeningShare(Capacity)
 
 pub type Failure: shareable + cross = Held | NotFound | Corrupt(FaultRep) | Unsupported(u64) | Io(
     IoError) | Poisoned(IoError) | Full(CapacityRep) | Limit(LimitRep) | Schema(u64) | Stale(u32)

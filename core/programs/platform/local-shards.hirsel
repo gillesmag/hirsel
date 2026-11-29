@@ -333,7 +333,7 @@ fn run_operate[G: send, H: shareable + inert + send, S: send](take request: Oper
     let ended = match runner.status_root() {
         Ok(take root) => runner.operate_sharded(take placing, take config, take halt, root,
             take observer),
-        Error(capacity) => Error(Full(capacity)),
+        Error(capacity) => Error(runner.hosting_shortage(capacity)),
     }
     runner.end_image(take ended)
 }

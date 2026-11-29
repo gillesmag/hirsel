@@ -41,7 +41,7 @@ fn directory_start(take backing: runner.Backing, clock: Clock, random: Random, t
     let (handoff, hand): (Sender[Receiver[runner.Phase]], Receiver[Receiver[runner.Phase]]) =
         channel.new(1)
     let status = result.unwrap(runner.status_root())
-    let allowance = result.unwrap(runner.operate_bytes(cfg)) + 134217728u64
+    let allowance = result.unwrap(runner.operate_task_bytes(cfg))
     let job = DirectoryServer(config: take cfg, stop: take stopped, status: latest.handle(status),
         handoff: take handoff)
     let running = task.spawn(tasks, bytes allowance, take job, directory_serve)

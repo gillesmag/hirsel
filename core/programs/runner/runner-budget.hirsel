@@ -195,8 +195,9 @@ pub fn placed_bytes[G: send, H: shareable + inert + send, S: send](placing: Plac
     let n_publisher = wire_publisher_allowance(placing.settings, p.publisher_bytes)?
     let mut wire_config: WireConfig = clone(p.session)
     wire_config.room_policy = operator.room_at_open(placing.settings, wire_config.room_policy)?
-    let (claims, rooms) = place_reservations(placing, n_place, wire_config) ?=> Full
-    Ok(operate_reservation(p, n_place, claims, rooms, wire_config, n_publisher) ?=> Full)
+    let (claims, rooms) = place_reservations(placing, n_place, wire_config) ?=> hosting_shortage
+    Ok(operate_reservation(p, n_place, claims, rooms, wire_config,
+        n_publisher) ?=> hosting_shortage)
 }
 
 fn place_reservations[G: send, H: shareable + inert + send](placing: Placing[G, H], n_place: u64,
@@ -261,6 +262,54 @@ fn template_keep(n_place: u64, registered: bool) -> Result[u64, Capacity] {
     }
 }
 
+fn backing_reservation(backing: Backing) -> (store.Kind, u64) {
+    let weak_room = match backing {
+        Sim(b, _) => store.sim_level_reservation(b.declaration),
+        _ => 0u64
+    }
+    (backing_kind(backing), weak_room)
+}
+
+fn minimum_store_share(backing: Backing, clock: Clock, kind: store.Kind, sizes: store.Settings) ->
+    Result[u64, StartError] waits {
+    if let Disk(d, _, quote) = backing {
+        return Ok(quote(d, clock, sizes) ?=> |take problem| Open(Store(take problem)))
+    }
+    Ok(store.place_need(kind, sizes) ?=> |short| hosting_shortage(Capacity(requested: short.need,
+        available: short.have)))
+}
+
+fn minimum_head_store(backing: Backing, floor: u64, weak: u64) -> u64 {
+    if let Sim(b, _) = backing {
+        let lanes = std.object.request_lanes(b.requests)
+        let transport = option.unwrap(std.object.lane_reservation(lanes))
+        return int.saturating_add(int.saturating_sub(floor, transport), weak)
+    }
+    floor
+}
+
+fn minimum_host_grant[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S],
+    kind: store.Kind, weak: u64, reserved: u64, overhead: u64, used: u64) -> Result[u64,
+    StartError] waits {
+    let floor = minimum_store_share(p.backing, p.clock, kind, p.sizes)?
+    let nominal = add_place_bytes(reserved, floor) ?=> hosting_shortage
+    let head = add_place_bytes(overhead, minimum_head_store(p.backing, floor,
+        weak)) ?=> hosting_shortage
+    Ok(order.max(nominal, add_place_bytes(used, head) ?=> hosting_shortage))
+}
+
+/// The hosting task's grant for operate, including its registration and the Store's minimum
+/// writer share. The spawner pays the task record separately under MEM-19.
+pub fn operate_task_bytes[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S]) ->
+    Result[u64, StartError] waits {
+    let keep = template_keep(launch_n_place(p), true) ?=> hosting_shortage
+    let reserved = add_place_bytes(operate_bytes(p)?, keep) ?=> hosting_shortage
+    let (kind, weak) = backing_reservation(p.backing)
+    let base = add_place_bytes(reserved, weak) ?=> hosting_shortage
+    Ok(add_place_bytes(base, minimum_store_share(p.backing, p.clock, kind,
+        p.sizes)?) ?=> hosting_shortage)
+}
+
 fn place_store[G: send, H: shareable + inert + send, S: send](placing: Placing[G, H],
     p: PlaceConfig[G, H, S], report: Option[Stderr], registered: bool) -> Result[(store.Opening,
     u64, u64, Option[store.FollowerPlan], (u64, RoomPlan)), StartError] waits {
@@ -274,45 +323,53 @@ fn reserve_place_store[G: send, H: shareable + inert + send, S: send](placing: P
     let mut wire_config: WireConfig = clone(p.session)
     wire_config.room_policy = operator.room_at_open(placing.settings, wire_config.room_policy)?
     let n_place = launch_n_place(p)
-    let (claims, rooms) = place_reservations(placing, n_place, wire_config) ?=> Full
+    let (claims, rooms) = place_reservations(placing, n_place, wire_config) ?=> hosting_shortage
     if let Some(make) = rooms.hooks {
         let hooks = make()
         if let Some(short) = (hooks.shortage)(rooms, wire_config, p.max_sessions) {
             return Error(Exceeds(short))
         }
     }
-    let overhead = operate_reservation(p, n_place, claims, rooms, wire_config, n_publisher) ?=> Full
-    let reserved = add_place_bytes(overhead, template_keep(n_place, registered) ?=> Full) ?=> Full
-    let limit = runtime.root_limit()
-    let kind = backing_kind(p.backing)
-    let weak_room = match p.backing {
-        Sim(b, _) => store.sim_level_reservation(b.declaration),
-        _ => 0u64
+    let overhead = operate_reservation(p, n_place, claims, rooms, wire_config,
+        n_publisher) ?=> hosting_shortage
+    let reserved = add_place_bytes(overhead, template_keep(n_place,
+        registered) ?=> hosting_shortage) ?=> hosting_shortage
+    let limit = launch_word(30, 0)
+    let (kind, weak_room) = backing_reservation(p.backing)
+    let required = add_place_bytes(reserved, weak_room) ?=> hosting_shortage
+    let free = match (bound bytes limit {}) {
+        Ok(()) => limit,
+        Error(cap) => cap.available,
     }
-    let required = add_place_bytes(reserved, weak_room) ?=> Full
-    let Some(share) = int.checked_sub(limit, required) else {
-        return Error(Full(Capacity(requested: required, available: limit)))
+    let Some(nominal_share) = int.checked_sub(limit, required) else {
+        let need = minimum_host_grant(p, kind, weak_room, required, overhead, limit - free)?
+        return Error(hosting_shortage(Capacity(requested: need, available: limit)))
     }
-    if opening && persistent_backing(p.backing) {
-        if let None = p.sizes.limits {
-            let sim = if let Sim(..) = p.backing {
-                Some(weak_room)
-            } else {
-                None
-            }
-            // A live sibling's grant is still included in root_limit(). After keeping
-            // the Runner reservation, only the current limit's remainder can fund the head.
-            let free = match (bound bytes limit {}) {
-                Ok(()) => limit,
-                Error(cap) => cap.available,
-            }
-            let Some(head_room) = int.checked_sub(free, overhead) else {
-                return Error(Full(Capacity(requested: overhead, available: free)))
-            }
-            let (take request, store_share, total) = store.unbound_place_grant(kind, share,
-                head_room, p.sizes, sim) ?=> Full
+    let mut share = nominal_share
+    if opening {
+        let Some(head_room) = int.checked_sub(free, overhead) else {
+            let need = minimum_host_grant(p, kind, weak_room, required, overhead, limit - free)?
+            return Error(hosting_shortage(Capacity(requested: need, available: limit)))
+        }
+        let sim = if let Sim(..) = p.backing {
+            Some(weak_room)
+        } else {
+            None
+        }
+        let (take request, store_share, total) = match store.unbound_place_grant(kind, share,
+            head_room, p.sizes, sim) {
+            Ok(take sized) => take sized,
+            Error(cap) => {
+                let need = minimum_host_grant(p, kind, weak_room, required, overhead, limit - free)?
+                let mut failure = hosting_grant(cap)
+                failure.minimum = need
+                return Error(Full(failure))
+            },
+        }
+        if persistent_backing(p.backing) && none(p.sizes.limits) {
             return Ok((take request, store_share, total, None, (claims, rooms)))
         }
+        share = store_share
     }
     let plan = match store.planned(kind, share, p.sizes) {
         Ok(take store_plan) => take store_plan,
@@ -323,11 +380,14 @@ fn reserve_place_store[G: send, H: shareable + inert + send, S: send](placing: P
                 Capacity(requested: short.need, available: short.have)
             }
             report_store_shortage(report, short, cap)
-            return Error(Full(cap))
+            let mut refusal = hosting_grant(cap)
+            refusal.minimum = minimum_host_grant(p, kind, weak_room, required, overhead, limit -
+                free)?
+            return Error(Full(refusal))
         },
     }
     let head_store = if let Sim(..) = p.backing {
-        store.planned_sim_bytes(plan, weak_room) ?=> Full
+        store.planned_sim_bytes(plan, weak_room) ?=> hosting_shortage
     } else {
         store.planned_bytes(plan)
     }

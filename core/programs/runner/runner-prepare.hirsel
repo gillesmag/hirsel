@@ -26,7 +26,7 @@ fn prepare_placed[G: send, H: shareable + inert + send, S: send](take p: PlaceCo
     take fates: fate.Fates) -> Result[Ended, StartError] waits {
     let PlaceConfig(backing: take backing, place: place, on_migrate: on_migrate, schema: schema,
         clock: clock, tasks: tasks, triggers: take config, ..) = take p
-    let Disk(scratch, _) = backing else {
+    let Disk(scratch, ..) = backing else {
         return Error(Missing("scratch"))
     }
     let entries = match take config {

@@ -1,5 +1,5 @@
 hirsel.laws 1
-hirsel.ai/blob@1/laws/blob_http_aborts_and_checks_authority src=6fced7f6260ff951 sig=df6fcdcf37aa6cc2 run=e13a00cc3f8c84c9 bug=- oracle=- rows=pending
-hirsel.ai/blob@1/laws/blob_http_expiry_cuts_off_open_body src=189a58e5024c047f sig=37c843b410d86e4e run=db4e4334fc7b99e2 bug=- oracle=- rows=pending
-hirsel.ai/blob@1/laws/blob_http_round_trip src=d801d1bb747a3a54 sig=36a8a17fee99a5d6 run=e13a00cc3f8c84c9 bug=- oracle=- rows=pending
+hirsel.ai/blob@1/laws/blob_http_aborts_and_checks_authority src=6fced7f6260ff951 sig=09d608c7e495052e run=e13a00cc3f8c84c9 bug=- oracle=- rows=pending
+hirsel.ai/blob@1/laws/blob_http_expiry_cuts_off_open_body src=189a58e5024c047f sig=111fa7b3c1dab69c run=db4e4334fc7b99e2 bug=- oracle=- rows=pending
+hirsel.ai/blob@1/laws/blob_http_round_trip src=d801d1bb747a3a54 sig=61ed426f51eca69a run=e13a00cc3f8c84c9 bug=- oracle=- rows=pending
 hirsel.ai/blob@1/laws/content_disposition_sanitizes_filename src=29d1dd0aaaa98561 sig=2df79b3bd856ade4 run=5ffc56bae06a36d7 bug=- oracle=- rows=pending

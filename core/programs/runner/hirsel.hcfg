@@ -231,6 +231,7 @@ pkg_v1.Package(
             ("runner@1/runner_calls/test_grants_without_triggers", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner_calls/test_trigger_no_grant_refuses", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner/test_j2_binding", TestRun(root_limit: Some(1342177280))),
+            ("runner@1/runner/default_disk_open", TestRun(root_limit: Some(1610612736))),
             ("runner@1/runner/default_disk_share_funds_executor", TestRun(root_limit: Some(134217728))),
             ("runner@1/runner/operate_derived_budgets", TestRun(
                 root_limit: Some(134217728),

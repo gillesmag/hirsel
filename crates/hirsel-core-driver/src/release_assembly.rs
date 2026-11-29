@@ -27,6 +27,7 @@ pub(super) fn launch_options(
         wire::Backend::Llvm => Backend::Llvm,
     };
     options.root_limit = recipe.launch.root_limit;
+    options.default_place_root = None;
     options.directories.clear();
     options.loader_pools.clear();
     options.grant_mask = 0;
@@ -777,7 +778,7 @@ impl Publication {
             launch_digest_unused,
             &options,
         )?
-        .with_place(is_place)
+        .with_place(is_place, &options)?
         .with_store_teardown(options.store_teardown, self.addresses.keys())
         .with_release_sites(&release_sites, &release_debug_sites, &remarks)
         .with_foreign(&self.recipe.foreign_modules, Some(&self.link_archives))

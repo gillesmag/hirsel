@@ -36,6 +36,8 @@ fn push_store_error(mut line: String, problem: store.Error) {
             string.push(mut line, "the store's resident bound is full: ");
             push_capacity(mut line, cap)
         },
+        Full(OpeningShare(cap)) => push_start_shortage(mut line, grant_shortage(StoreShare,
+            cap.available, cap)),
         Full(Allocation(cap)) => {
             string.push(mut line, "out of memory opening the store: ");
             push_capacity(mut line, cap)
@@ -159,6 +161,57 @@ fn push_capacity(mut line: String, cap: Capacity) {
     string.push(mut line, " available")
 }
 
+pub type StartGrant: key + shareable + cross = ExecutableRoot | HostingTask | ByteBound
+    | PlaceRegistration | PlacePublisher | StoreShare
+
+pub type StartCapacity: shareable + cross {
+    grant: StartGrant,
+    requested: u64,
+    available: u64,
+    minimum: u64,
+}
+
+fn grant_shortage(grant: StartGrant, limit: u64, cap: Capacity) -> StartCapacity {
+    StartCapacity(grant, requested: cap.requested, available: cap.available,
+        minimum: int.saturating_add(int.saturating_sub(limit, cap.available), cap.requested))
+}
+
+fn hosting_grant(cap: Capacity) -> StartCapacity {
+    let grant: StartGrant = match launch_word(31, 0) {
+        0 => ExecutableRoot,
+        1 => HostingTask,
+        _ => ByteBound,
+    }
+    grant_shortage(grant, launch_word(30, 0), cap)
+}
+
+pub fn hosting_shortage(take cap: Capacity) -> StartError {
+    Full(hosting_grant(cap))
+}
+
+fn start_room(short: StartCapacity) -> Capacity {
+    Capacity(requested: short.requested, available: short.available)
+}
+
+fn push_start_shortage(mut line: String, short: StartCapacity) {
+    let (name, setting) = match short.grant {
+        ExecutableRoot => ("executable root grant", "build.root_limit"),
+        HostingTask => ("hosting task grant", "the bytes argument of task.spawn or task.try_spawn"),
+        ByteBound => ("enclosing byte bound", "the bound bytes argument"),
+        PlaceRegistration => ("Place registration grant", "place.n_place or PlaceConfig.n_place"),
+        PlacePublisher => ("Place publisher grant", "place.publisher_bytes"),
+        StoreShare => ("Place Store grant", "the Store opening share"),
+    }
+    string.push(mut line, name)
+    string.push(mut line, ": ")
+    push_capacity(mut line, start_room(short))
+    string.push(mut line, "; raise ")
+    string.push(mut line, setting)
+    string.push(mut line, " to at least ")
+    string.push_u64(mut line, short.minimum)
+    string.push(mut line, " bytes")
+}
+
 // One line naming why a place did not start and what to change (RUNNER-SPEC §12.1).
 pub fn start_text(problem: StartError) -> String {
     let mut line = string.from("place: ")
@@ -182,12 +235,7 @@ pub fn start_text(problem: StartError) -> String {
             string.push(mut line, ", above the most this place accepts, ")
             string.push_u64(mut line, over.limit)
         },
-        Full(cap) => {
-            string.push(mut line, "the executable's root limit cannot hold this place: ")
-            push_capacity(mut line, cap)
-            string.push(mut line,
-                "; rebuild with a larger build.root_limit (runner.operate_bytes(config) is what operate spends)")
-        },
+        Full(short) => push_start_shortage(mut line, short),
         Listen(_) => string.push(mut line, "could not listen"),
         Open(SessionCleanup(id, cause, failure)) => {
             string.push(mut line, "session cleanup failed at ")
@@ -209,6 +257,12 @@ pub fn start_text(problem: StartError) -> String {
         Open(Store(e)) => {
             string.push(mut line, "store: ");
             push_store_error(mut line, e)
+        },
+        Open(Place(GrantFull(short))) => push_start_shortage(mut line, short),
+        Open(Place(Full(cap))) => {
+            string.push(mut line, "Place registration grant: ")
+            push_capacity(mut line, cap)
+            string.push(mut line, "; raise place.n_place or PlaceConfig.n_place")
         },
         Open(Place(_)) => string.push(mut line, "place registration failed"),
         Open(Migrate(e)) => {
@@ -282,6 +336,7 @@ fn store_capacity(cause: store.StoreCapacity) -> Capacity {
         Slots(c) => c,
         Pins(c) => c,
         Register(c) => c,
+        OpeningShare(c) => c,
     }
 }
 
@@ -294,4 +349,4 @@ pub type Bound: shareable + cross {
 }
 
 pub type StartError: send = Open(OpenError) | Listen(NetError) | Missing(String) | DuplicateSetting(
-    String) | InapplicableSetting(String) | Exceeds(Bound) | Full(Capacity)
+    String) | InapplicableSetting(String) | Exceeds(Bound) | Full(StartCapacity)

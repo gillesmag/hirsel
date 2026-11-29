@@ -64,6 +64,17 @@ pub(crate) fn reaches_place<'d>(
     })
 }
 
+impl crate::CheckProduct {
+    pub(crate) fn reaches_runner<'i>(
+        &self,
+        instances: impl IntoIterator<Item = &'i hirsel_core_ir::Identity>,
+    ) -> bool {
+        reaches_place(instances.into_iter().map(|i| &i.definition), |package| {
+            self.index.supplied_by_toolchain(package)
+        })
+    }
+}
+
 /// A cheap link-key input. Machine code is emitted only after a link-cache miss.
 #[derive(Serialize)]
 pub(crate) struct Plan<'a> {
@@ -149,7 +160,7 @@ pub(crate) fn policy(
     Option<&[u8]>,
     bool,
     Option<&crate::native::ReplayPlan>,
-    Option<u64>,
+    (Option<u64>, Option<u64>),
 ) {
     (
         options.root_limit,
@@ -166,7 +177,7 @@ pub(crate) fn policy(
             .map(|p| p.as_os_str().as_bytes()),
         options.recording,
         options.replay.as_ref(),
-        options.place_allowance,
+        (options.place_allowance, options.default_place_root),
     )
 }
 fn default_stack_reserve(bytes: &u64) -> bool {
@@ -337,9 +348,18 @@ impl<'a> Plan<'a> {
     }
 
     /// Marks a program that reaches the toolchain's `runner` package.
-    pub(crate) fn with_place(mut self, place: bool) -> Self {
+    pub(crate) fn with_place(
+        mut self,
+        place: bool,
+        options: &NativeOptions,
+    ) -> std::result::Result<Self, NativeStop> {
         self.place = place;
-        self
+        self.root_limit = options.launch_root(place);
+        if let Some(bytes) = options.place_allowance {
+            hirsel_config_schema::launch::check_place_budget(bytes, self.root_limit)
+                .map_err(NativeStop::Entry)?;
+        }
+        Ok(self)
     }
 
     /// Registers `store@1/store/verify_teardown` in `@test` builds when present.

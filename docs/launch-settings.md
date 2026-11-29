@@ -22,7 +22,7 @@ The source lowerer refuses a traversal beyond this depth before constructing the
 
 ## `build.root_limit`
 
-Accepts a `u64` in bytes from 288 through 18446744073709551615. Development builds default to 67108864 bytes. The local dev profile uses 1610612736 bytes when it supplies the grants. Required for release builds.
+Accepts a `u64` in bytes from 288 through 18446744073709551615. Development Place builds and the local dev Place profile default to 1610612736 bytes. Other development builds default to 67108864 bytes. Required for release builds.
 
 Sets the executable's root allowance. The limit contributes to its identity.
 

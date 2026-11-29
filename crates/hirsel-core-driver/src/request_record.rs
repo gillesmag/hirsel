@@ -111,6 +111,7 @@ fn native_tuple(options: &NativeOptions) -> io::Result<Vec<u8>> {
         // store is does not change the executable; the store holds the record.
         cas: _,
         root_limit,
+        default_place_root,
         stack_reserve,
         place_allowance,
         instance_limit,
@@ -139,7 +140,7 @@ fn native_tuple(options: &NativeOptions) -> io::Result<Vec<u8>> {
         optimize,
         debug_lines,
         (compiler.0, target, output_kind, module_exports),
-        root_limit,
+        (root_limit, default_place_root),
         instance_limit,
         directories,
         grant_mask,

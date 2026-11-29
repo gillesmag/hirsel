@@ -616,8 +616,8 @@ fn follower_starter_admission(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     if follower_request_bytes() != request {
         fail("L85: the request price differs from the box and reply charge")
     }
-    // The starter pays 256 + 32 + max(128, 1,499, 664) = 1,787. The provision
-    // box (704) and its reply channel (795) each carry the resolved writer settings.
+    // The starter pays 256 + 32 + max(128, 1,611, 664) = 1,899. The provision
+    // box (760) and its reply channel (851) each carry the resolved writer settings.
     if follower_starter_bytes() != object_writer.follower_task_bytes(0) + provision {
         fail("L85: the starter peak differs from the task and provision charges")
     }

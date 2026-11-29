@@ -315,9 +315,7 @@ fn run_compiler_request(
             settings::merge(settings::RECORDING, recording_build, app.launch.recording)?;
     }
     flags::refuse_for_recipes(emit_recipe, output_kind, recording_build, stack_reserve)?;
-    if let Some(bytes) = n_place {
-        settings::check_place_budget(bytes, root_limit.unwrap_or(settings::DEVELOPMENT_ROOT))?;
-    }
+    let default_place_root = flags::place_root(command, release, root_limit, n_place)?;
     let replay_plan = replay_command
         .then(|| flags::replay_plan(replay_tape, diagnose, &grants, &run_args))
         .transpose()?;
@@ -791,6 +789,7 @@ fn run_compiler_request(
             options.debug_lines = debug_lines.unwrap_or(options.debug_lines);
             options.root_limit =
                 settings::root_limit(root_limit, settings::RootLimit::Development)?;
+            options.default_place_root = default_place_root.filter(|_| replay_plan.is_none());
             options.place_allowance = n_place;
             options.stack_reserve = stack_reserve.unwrap_or(options.stack_reserve);
             options.apply_grants(&grants);

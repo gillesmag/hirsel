@@ -321,6 +321,46 @@ pub fn directory_writer_need(o: Settings) -> u64 {
     }
 }
 
+/// The least share admitted by the Place plan for these settings, including the
+/// follower service and starter for Bucket. Each shortage prices a lower bound
+/// on every successful share. A non-increasing shortage is an invalid setting.
+pub fn place_need(kind: Kind, o: Settings) -> Result[u64, Shortage] {
+    if let Directory = kind {
+        let need = directory_writer_need(o)
+        if need != 18446744073709551615u64 {
+            return Ok(need)
+        }
+    }
+    let mut share = 0u64
+    loop {
+        match planned(kind, share, o) {
+            Ok(_) => return Ok(share),
+            Error(take short) => {
+                if short.need <= share {
+                    return Error(take short)
+                }
+                share = short.need
+            },
+        }
+    }
+}
+
+/// Price a separately spawned Directory host against the current MANIFEST.
+/// The serving opener selects and validates the MANIFEST again under its lock.
+pub fn directory_place_need(d: Dir, clock: Clock, o: Settings) -> Result[u64, Error] waits {
+    if let Some(key) = invalid_store_setting(Directory, o) {
+        return Error(Missing(take key))
+    }
+    let lock = selected_directory_lock(d, clock, history.size_or(o.lock_wait_ms, 0), lock_poll(
+        o.journal))?
+    let limits = selected_directory_limits(o, None, read_page_manifest_file(d))?
+    failure_result_from_rep(manifest.disk_io(host.close(take lock)))?
+    let mut settings: Settings = clone(o)
+    settings.limits = Some(limits_from_rep(limits))
+    Ok(place_need(Directory, settings) ?=> |short| Full(Allocation(Capacity(requested: short.need,
+        available: short.have))))
+}
+
 pub opaque type PlacePlan: send {
     opening: Opening,
     options: OpenPlan,

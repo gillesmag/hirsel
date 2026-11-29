@@ -163,6 +163,7 @@ fn module_options(
         output: PathBuf::new(),
         module_exports: Vec::new(),
         root_limit: 0,
+        default_place_root: None,
         stack_reserve: hirsel_core_layout::stack::RESERVATION,
         place_allowance: None,
         instance_limit: 0,

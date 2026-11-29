@@ -72,6 +72,9 @@ pub struct Context {
     /// The task's contained instances (FFI-13), dropped at its end.
     pub contained: Option<crate::foreign::contained::TaskInstances>,
     pub root_limit: u64,
+    /// Set only by the executable's entry. A spawned unit also owns a
+    /// scheduler root, but its grant came from the spawning task.
+    pub executable_entry: bool,
     /// The cause in `causes` that the root limit refused, if any (PROG-3).
     pub root_refusal: *const crate::cause::Cause,
     /// FAIL-17's fallible glue worklist.
@@ -247,6 +250,7 @@ impl Context {
             foreign: std::ptr::null(),
             contained: None,
             root_limit,
+            executable_entry: false,
             root_refusal: std::ptr::null(),
             glue: Vec::new(),
             make_heap,

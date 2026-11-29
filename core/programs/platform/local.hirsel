@@ -140,17 +140,18 @@ fn place_sizing(backing: PlaceBacking, input: store.Opening) -> PlaceSizing {
         sizes.limits = Some(store.small_place_limits())
     }
     sizes.group_commits = Some(options.group_commits)
-    let need = match backing {
-        DiskBacking => store.directory_writer_need(sizes),
+    let kind: store.Kind = match backing {
+        DiskBacking => Directory,
         BucketBacking(b) => {
             if sizes.checkpoint_bytes == None {
                 sizes.checkpoint_bytes = Some(options.checkpoint_bytes)
             }
-            match store.planned(Bucket(bucket_lane_config(b)), 18446744073709551615u64, sizes) {
-                Ok(plan) => store.planned_bytes(plan),
-                Error(_) => 18446744073709551615u64,
-            }
+            Bucket(bucket_lane_config(b))
         },
+    }
+    let need = match store.place_need(kind, sizes) {
+        Ok(total) => total,
+        Error(_) => 18446744073709551615u64,
     }
     PlaceSizing(sizes, need: need)
 }

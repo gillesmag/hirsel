@@ -381,19 +381,27 @@ fn emit_embed_capacity(cap: Capacity) {
 }
 
 fn emit_embed_start_error(problem: StartError) {
-    match problem {
-        Full(cap) => emit_embed_capacity(cap),
-        Open(Place(Full(cap))) => emit_embed_capacity(cap),
-        Open(Store(Full(cause))) => emit_embed_capacity(store_capacity(cause)),
-        _ => {
-            let text = start_text(problem)
-            let bytes_text = string.as_bytes(text)
-            let mut out: Bytes = list.with_capacity(1u64 + list.len(bytes_text))
-            list.push(mut out, 3u8)
-            list.append(mut out, bytes_text)
-            let _ = launch_emit(out)
-        },
+    let shortage: Option[Capacity] = match problem {
+        Full(short) => Some(start_room(short)),
+        Open(Place(GrantFull(short))) => Some(start_room(short)),
+        Open(Place(Full(cap))) => Some(cap),
+        Open(Store(Full(cause))) => Some(store_capacity(cause)),
+        _ => None,
     }
+    let mut text = string.from("")
+    if let Some(cap) = shortage {
+        string.push(mut text, "PlaceCapacity(Room { requested: ")
+        string.push_u64(mut text, cap.requested)
+        string.push(mut text, ", available: ")
+        string.push_u64(mut text, cap.available)
+        string.push(mut text, " }): ")
+    }
+    string.push(mut text, start_text(problem))
+    let msg = string.as_bytes(text)
+    let mut out: Bytes = list.with_capacity(1u64 + list.len(msg))
+    list.push(mut out, 3u8)
+    list.append(mut out, msg)
+    let _ = launch_emit(out)
 }
 
 fn embed_dials() -> Result[Listen, StartError] {
@@ -402,7 +410,7 @@ fn embed_dials() -> Result[Listen, StartError] {
         Ok((_, take dials)) => Ok(InProcess(take dials)),
         Error(cap) => {
             emit_embed_capacity(cap)
-            Error(Full(cap))
+            Error(hosting_shortage(cap))
         },
     }
 }
@@ -434,7 +442,11 @@ fn operate_with_report[G: send, H: shareable + inert + send, S: send](take made:
     }
     let result = operate_with_report_body(launch, take made, take cfg, take stop, status,
         take watching, take observer, report, registered)
-    embed_on_result(launch, take result)
+    let funded: Result[Ended, StartError] = match take result {
+        Error(Open(Store(Full(OpeningShare(cap))))) => Error(hosting_shortage(cap)),
+        take other => take other,
+    }
+    embed_on_result(launch, take funded)
 }
 
 pub type HttpBindError: send = RejectedCredential | BindingUnavailable | BindingDeadline

@@ -240,7 +240,13 @@ fn a_user_package_named_runner_is_not_a_place() {
     )
     .unwrap();
     let source = r#"pub fn main(output: Stderr) -> Result[(), Exit] waits {
+        if runtime.root_limit() != 67108864 && runtime.root_limit() != 1610612736 {
+            return Error(Exit(status: 2))
+        }
         result.unwrap(stderr.write(output, runner.note()))
+        if runtime.root_limit() == 1610612736 {
+            return Error(Exit(status: 42))
+        }
         Ok(())
     }"#;
     let entry = DefPath::from_full("app@1/main/main").unwrap();
@@ -271,6 +277,8 @@ fn a_user_package_named_runner_is_not_a_place() {
             .unwrap();
         assert!(product.accepted(), "{:?}", product.diagnostics);
         let mut options = native_options(Backend::Cranelift, dir.path());
+        options.root_limit = hirsel_config_schema::launch::DEVELOPMENT_ROOT;
+        options.default_place_root = Some(hirsel_config_schema::launch::DEV_PLACE_ROOT);
         options.grant_mask = 1 << grant_kind("Stderr").unwrap();
         // The native link, from the check.
         options.output = dir.path().join(format!("native-{toolchain}"));
@@ -297,6 +305,12 @@ fn a_user_package_named_runner_is_not_a_place() {
         .unwrap()
         .executable;
         for executable in [native, recipe] {
+            let output = std::process::Command::new(&executable).output().unwrap();
+            assert_eq!(
+                output.status.code(),
+                Some(if toolchain { 42 } else { 0 }),
+                "{output:?}"
+            );
             let file = std::fs::File::open(&executable).unwrap();
             assert_eq!(
                 crate::native_entry::launch_config::is_place(&file),

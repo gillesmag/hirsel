@@ -230,18 +230,14 @@ fn started[G: send, H: shareable + inert + send, S: send](take p: runner.PlaceCo
         Ok(take k) => take k,
         Error(e) => return Error(Start(e))
     }
-    let overhead = match runner.operate_bytes(p) {
-        Ok(total) => total,
-        Error(Full(cap)) => return Error(Full(cap)),
-        Error(take problem) => return Error(Start(take problem))
-    }
-    let store_share = match runner.backing_kind(p.backing) {
-        Memory => 1074790400u64,
+    let minimum = runner.operate_task_bytes(p) ?=> |take problem| Start(take problem)
+    let working = match runner.backing_kind(p.backing) {
+        Memory => 1073741824u64,
         _ => 67108864u64
     }
-    let configured = int.checked_add(overhead, store_share + 1048576u64)
-    let Some(need) = configured else {
-        return Error(Full(Capacity(requested: store_share, available: 0)))
+    let Some(need) = int.checked_add(minimum, working) else {
+        return Error(Full(Capacity(requested: working, available: 18446744073709551615u64 -
+            minimum)))
     }
     let root = match runner.status_root() {
         Ok(take made) => take made,

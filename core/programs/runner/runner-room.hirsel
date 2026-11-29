@@ -348,7 +348,7 @@ fn spawn_room_relay(plan: RoomPlan, c: WireConfig, limit: u64, pub_to: Publisher
         room_bytes: plan.relay_bytes - relay_fixed, max_sessions: limit)
     let task_bytes = plan.relay_bytes - room_relay_charge(limit, c.room_policy)
     let spawned = task.try_spawn(tasks, bytes task_bytes, take seed, room_relay_run) ?=> |(cap,
-        _)| Full(cap)
+        _)| hosting_shortage(cap)
     Ok(Some((take link, take spawned)))
 }
 

@@ -1,3 +1,6 @@
+pub type RegisterError: shareable + cross = Full(Capacity) | GrantFull(StartCapacity)
+    | AlreadyRegistered(Bytes) | Bounds | RoomBounds | InvalidBinding(BindError) | Diverged(u64)
+
 // A place's registration (RUNNER-SPEC §3 "One Registry"): the shared Template it derives
 // once, the per-task Registry that replays against it, and the Placing that carries both.
 // One erased adapter per kind, holding the entry's byte bound n from registration
@@ -127,6 +130,7 @@ fn bind_row[G: send, H: shareable + inert + send, C: inert + send](mut r: Regist
 fn refusal_code(e: RegisterError) -> u64 {
     match e {
         Full(_) => 1u64,
+        GrantFull(_) => 1u64,
         AlreadyRegistered(_) => 2u64,
         Bounds => 3u64,
         RoomBounds => 4u64,
@@ -154,8 +158,10 @@ fn bound_place[G: send, H: shareable + inert + send](place: StaticFn[fn(mut Regi
         }
     })
     let made: Result[List[BoundRow], RegisterError] = match take ran {
+        Ok(Ok(Ok(Error(Full(c))))) => Error(GrantFull(grant_shortage(PlaceRegistration, n_place,
+            c))),
         Ok(Ok(Ok(take x))) => take x,
-        Ok(Ok(Error(c))) => Error(Full(c)),
+        Ok(Ok(Error(c))) => Error(GrantFull(hosting_grant(c))),
         Ok(Error(causes)) => {
             let mut full: Option[Capacity] = None
             for cause in causes {
@@ -165,11 +171,11 @@ fn bound_place[G: send, H: shareable + inert + send](place: StaticFn[fn(mut Regi
                 break
             }
             match full {
-                Some(c) => Error(Full(c)),
+                Some(c) => Error(GrantFull(grant_shortage(PlaceRegistration, n_place, c))),
                 None => fail("runner: place registration failed"),
             }
         },
-        Error(c) => Error(Full(c)),
+        Error(c) => Error(GrantFull(hosting_grant(c))),
     }
     let fact: StaticFn[fn(BoundTable, u64, u64) -> u64] = bound_adapter(bound_fact)
     let key: StaticFn[fn(BoundTable, u64, u64) -> u64] = bound_adapter(bound_key)
@@ -365,18 +371,20 @@ fn placed[G: send, H: shareable + inert + send](place: StaticFn[fn(mut Registry[
         }
     })
     match take ran {
+        Ok(Ok(Ok(Error(Full(c))))) => Error(GrantFull(grant_shortage(PlaceRegistration, n_place,
+            c))),
         Ok(Ok(Ok(take x))) => take x,
-        Ok(Ok(Error(c))) => Error(Full(c)),
+        Ok(Ok(Error(c))) => Error(GrantFull(hosting_grant(c))),
         Ok(Error(causes)) => {
             for cause in causes {
                 if let Capacity(c) = cause.kind {
-                    return Error(Full(c))
+                    return Error(GrantFull(grant_shortage(PlaceRegistration, n_place, c)))
                 }
                 break
             }
             fail("runner: place registration failed")
         },
-        Error(c) => Error(Full(c)),
+        Error(c) => Error(GrantFull(hosting_grant(c))),
     }
 }
 
@@ -463,8 +471,9 @@ fn instantiate[G: send, H: shareable + inert + send](p: Placing[G, H]) -> Result
         }
     }
     match take built {
+        Ok(Error(Full(c))) => Error(GrantFull(grant_shortage(PlaceRegistration, p.n_place, c))),
         Ok(take x) => take x,
-        Error(c) => Error(Full(c)),
+        Error(c) => Error(GrantFull(hosting_grant(c))),
     }
 }
 

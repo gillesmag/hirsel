@@ -147,7 +147,7 @@ fn run(a: Args, n: Net, web: Dir, clock: Clock, random: Random, tasks: Tasks, ou
     }
     // The room place.
     let room_config = place_config(n, web, clock, random, tasks, c.listen, c.owners, c.relay_bytes)
-    let Ok(overhead) = runner.operate_bytes(room_config) else {
+    let Ok(need) = runner.operate_task_bytes(room_config) else {
         say(out, "the signaling room plan does not fit")
         return Error(Exit(status: 3u8))
     }
@@ -156,8 +156,9 @@ fn run(a: Args, n: Net, web: Dir, clock: Clock, random: Random, tasks: Tasks, ou
     }
     let (halt, stop): (Sender[()], Receiver[()]) = channel.new(1u64)
     let place = Operated(config: take room_config, stop: take stop, status: latest.handle(root))
-    let need = overhead + 1074790400u64 + 1048576u64
-    let Ok(running) = task.try_spawn(tasks, bytes need + 16777216u64, take place, run_place) else {
+    // Keep the service's 1 GiB for room data and its 16 MiB of operating headroom.
+    let Ok(running) = task.try_spawn(tasks, bytes need + 1073741824u64 + 16777216u64, take place,
+        run_place) else {
         say(out, "the room place does not fit")
         return Error(Exit(status: 3u8))
     }

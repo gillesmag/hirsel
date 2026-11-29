@@ -238,14 +238,13 @@ impl CheckProduct {
             defer_modules,
             options.coverage.as_ref(),
         )?;
-        if crate::native_entry::reaches_place(
-            addresses.keys().map(|identity| &identity.definition),
-            |package| self.index.supplied_by_toolchain(package),
-        ) {
+        let place = self.reaches_runner(addresses.keys());
+        let root_limit = options.launch_root(place);
+        if place {
             hirsel_config_schema::launch::PLACE_BYTES
                 .check(n_place)
                 .map_err(NativeStop::Entry)?;
-            hirsel_config_schema::launch::check_place_budget(n_place, options.root_limit)
+            hirsel_config_schema::launch::check_place_budget(n_place, root_limit)
                 .map_err(NativeStop::Entry)?;
         }
         let mut bodies: BTreeMap<_, _> = units
@@ -350,7 +349,7 @@ impl CheckProduct {
                 Backend::Llvm => wire::Backend::Llvm,
             },
             target: options.target.clone(),
-            root_limit: options.root_limit,
+            root_limit,
             n_place,
             exit_status: decl.exit,
             grants: foreign.grants,
