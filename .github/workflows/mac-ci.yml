@@ -317,13 +317,25 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      # A Linux bundle links against the build host's glibc, so it builds in the
+      # release's manylinux_2_28 image (tools/toolchain-dist/build refuses elsewhere).
       - name: Build the Linux toolchain
         env:
           RELEASE_TAG: v0.0.0-nightly
         run: |
-          rustup toolchain install --no-self-update
-          cargo fetch --locked
-          tools/toolchain-dist/build --local --num-threads 4 --output "$RUNNER_TEMP/prefix"
+          mkdir "$RUNNER_TEMP/out"
+          docker run --rm --cpus 4 --memory 14g --memory-swap 14g \
+            --cap-add SYS_ADMIN --security-opt seccomp=unconfined \
+            --security-opt apparmor=unconfined --security-opt systempaths=unconfined \
+            -w /src -v "$GITHUB_WORKSPACE:/src" -v "$RUNNER_TEMP/out:/out" \
+            -e RELEASE_TAG -e "HOST_UID=$(id -u)" -e "HOST_GID=$(id -g)" \
+            quay.io/pypa/manylinux_2_28_x86_64@sha256:55a36963bc0504cdf004011001c1072306402f0b8b83be5a5eba7068f93eec53 \
+            bash -euxo pipefail -c '
+              trap '"'"'.buck2/bin/buck2 kill >/dev/null 2>&1 || true; chown -R "$HOST_UID:$HOST_GID" /out /src'"'"' EXIT
+              . tools/toolchain-dist/linux-release-setup.sh
+              tools/toolchain-dist/build --local --num-threads 4 --output /out/prefix --work /out/prefix-work
+            '
+          mv "$RUNNER_TEMP/out/prefix" "$RUNNER_TEMP/prefix"
       - name: Build the Linux-to-Darwin corpus
         run: tools/ci/side.sh "$RUNNER_TEMP/prefix/hirsel" "$RUNNER_TEMP/linux-corpus"
       - name: Export the Darwin runtime archives

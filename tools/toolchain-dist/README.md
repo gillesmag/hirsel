@@ -41,6 +41,14 @@ The PGO pipeline retains the existing tsrs training structure: instrument, run o
 Set `RELEASE_TAG` for bundle builds and profile training. Use an explicit
 unpublished tag, such as `v0.0.0-local`, for local builds.
 
+The x86_64 C toolchain has no glibc sysroot, so the compiler links against the
+glibc of the machine that runs its link. A Linux bundle build or training
+therefore runs only with `--local` on a host whose glibc is the installer's
+2.28 floor, which is the pinned manylinux_2_28 image the release workflow uses
+(source `linux-release-setup.sh` inside it). Anywhere else, including through
+Buck2's remote pool, `build` refuses before it starts instead of producing an
+archive that fails `--check-fresh` afterwards.
+
 `tools/toolchain-dist/build --pgo DIR/<sha256>.profdata --bolt DIR/<sha256>.fdata`
 rewrites the PGO-use compiler with the same BOLT options and release workloads
 as the engine library, from a pinned BOLT profile. BOLT's training counts

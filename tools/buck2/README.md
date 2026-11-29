@@ -194,7 +194,7 @@ The allowlist and flags live in `profile.bzl`; generated programs keep the
 native compiler's speed optimization. Compiler dev/release/dist profiles and
 host build scripts are independent of this archive profile.
 
-`RELEASE_TAG=v0.0.0-local tools/toolchain-dist/build --pgo PROFILE --output /tmp/hirsel-dist` builds the shipped
+Inside the manylinux_2_28 release image, `RELEASE_TAG=v0.0.0-local tools/toolchain-dist/build --local --pgo PROFILE --output /tmp/hirsel-dist` builds the shipped
 compiler from a pinned profile (`build --train-profile DIR` writes one) with `//tools/buck2:dist`: fat LTO, one codegen unit and PGO trained on
 compiler-bench's examples and syn3k. The existing mimalloc dependency already
 builds v3. The distribution builder packages this profile.

@@ -12,9 +12,13 @@ Training counts differ from run to run, so a release never trains: it takes a
 PGO profile and a BOLT profile, each trained once and named by its SHA-256, and
 refuses one whose bytes do not match its name. `--train-profile` writes both;
 the BOLT profile is trained on the PGO-use compiler built from the PGO profile
-beside it, the only binary it is valid for. Uses Buck2's remote pool, except
-`--host aarch64-apple-darwin`, which builds on an Apple Silicon Mac with Cargo
-and packages runtime archives from a Linux bundle (`product.py export-runtimes`). Training
+beside it, the only binary it is valid for. A Linux bundle build or training
+links the compiler against the glibc of the machine that runs the link, so it
+runs only with `--local` on a host whose glibc is the installer's floor: the
+manylinux_2_28 release image (.github/workflows/release.yml). Elsewhere it is
+refused before it starts. `--host aarch64-apple-darwin` builds on an Apple
+Silicon Mac with Cargo and packages runtime archives from a Linux bundle
+(`product.py export-runtimes`). Training
 uses one tools/capped command at a time. Keep output and work outside the
 repository; profiles are never committed.
 """
@@ -48,9 +52,30 @@ PRODUCT = load()
 LINUX_LLVM = PRODUCT['hosts']['x86_64-unknown-linux-gnu']['llvm_library']
 
 
-def check_glibc(prefix):
+def glibc_floor():
     installer = (ROOT / 'tools/toolchain-dist/install.sh.in').read_text()
     (floor,) = re.findall(r'^glibc_floor=(\d+\.\d+)$', installer, re.M)
+    return floor
+
+
+def floor_link_host(local):
+    """Why this invocation cannot link a floor bundle, or None when it can.
+
+    The x86_64 C toolchain carries no glibc sysroot, so the compiler binds the
+    versions of the glibc where its link runs: a remote worker's, or this host's."""
+    floor = glibc_floor()
+    image = 'run it inside the manylinux_2_28 release image as .github/workflows/release.yml does'
+    if not local:
+        return (f'a Linux bundle links against the glibc of whichever remote worker runs the link, '
+                f'not glibc {floor}; pass --local and {image}')
+    host = os.confstr('CS_GNU_LIBC_VERSION') or 'no glibc'
+    if host != f'glibc {floor}':
+        return f'this host has {host}, not the glibc {floor} floor the bundle must link against; {image}'
+    return None
+
+
+def check_glibc(prefix):
+    floor = glibc_floor()
     ceiling = (*map(int, floor.split('.')), 0)
     required = {'hirsel', LINUX_LLVM, 'bin/ld.lld'}
     seen = set()
@@ -465,6 +490,8 @@ def main():
         release_tag = os.environ.get('RELEASE_TAG', '').strip()
         if not release_tag.removeprefix('v').strip():
             parser.error('set RELEASE_TAG to the release tag or an explicit unpublished tag such as v0.0.0-local')
+        if args.host is None and (refusal := floor_link_host(args.local)):
+            parser.error(refusal)
     if args.host is not None:
         if args.pgo or args.bolt or args.local or args.num_threads or args.train_profile or args.check_glibc:
             parser.error('--host takes --output with --runtime-archives, or --check-fresh, and optionally --work')

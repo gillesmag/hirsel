@@ -391,24 +391,30 @@ class DistributionBuild(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'runtime target/flavour mismatch'):
                 build.accept_fresh(passed, prefix, {target})
 
-    def test_requires_a_release_tag_before_preparing_buck(self):
-        env = os.environ.copy()
-        env.pop('RELEASE_TAG', None)
-        with tempfile.TemporaryDirectory() as raw:
-            root = Path(raw)
-            prepare = root / 'python3'
-            prepare.write_text('#!/bin/sh\ntouch "$DIST_PREPARE_MARKER"\nexit 1\n')
-            prepare.chmod(0o755)
-            marker = root / 'prepared'
-            env.update(PATH=f'{root}{os.pathsep}{os.environ.get("PATH", os.defpath)}',
-                       DIST_PREPARE_MARKER=str(marker))
-            run = subprocess.run(
-                [sys.executable, ROOT / 'tools/toolchain-dist/build', '--output', root / 'dist'],
-                env=env, capture_output=True, text=True,
-            )
-            self.assertNotEqual(run.returncode, 0)
-            self.assertFalse(marker.exists(), run.stderr)
-            self.assertIn('RELEASE_TAG', run.stderr)
+    def test_refuses_before_preparing_buck(self):
+        # A Linux bundle off the floor host (lane 3789: Kiln RE workers at glibc 2.39)
+        # used to build for an hour and only fail --check-fresh.
+        cases = [(None, 'RELEASE_TAG'), ('v0.0.0-local', 'remote worker')]
+        for tag, message in cases:
+            with self.subTest(message), tempfile.TemporaryDirectory() as raw:
+                env = os.environ.copy()
+                env.pop('RELEASE_TAG', None)
+                if tag:
+                    env['RELEASE_TAG'] = tag
+                root = Path(raw)
+                prepare = root / 'python3'
+                prepare.write_text('#!/bin/sh\ntouch "$DIST_PREPARE_MARKER"\nexit 1\n')
+                prepare.chmod(0o755)
+                marker = root / 'prepared'
+                env.update(PATH=f'{root}{os.pathsep}{os.environ.get("PATH", os.defpath)}',
+                           DIST_PREPARE_MARKER=str(marker))
+                run = subprocess.run(
+                    [sys.executable, ROOT / 'tools/toolchain-dist/build', '--output', root / 'dist'],
+                    env=env, capture_output=True, text=True,
+                )
+                self.assertNotEqual(run.returncode, 0)
+                self.assertFalse(marker.exists(), run.stderr)
+                self.assertIn(message, run.stderr)
 
 
 class GlibcBaseline(unittest.TestCase):
