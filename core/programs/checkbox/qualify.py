@@ -98,7 +98,7 @@ await writeFile(process.argv[2], Frame.encode({tag: 'Hello', values: [{tag: 'Non
 
 def command(executable, listen, args):
     """Start this in the build's work directory."""
-    return [executable, "--listen", listen, *args]
+    return [executable, "--listen", listen, "--origin", f"http://{listen}", *args]
 
 
 def wait_for_listener(server, listen):

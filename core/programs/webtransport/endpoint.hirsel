@@ -7,13 +7,11 @@ pub type SessionHandle: key = SessionHandle(conn: quic.ConnectionHandle, id: qui
 pub type Admission {
     /// No default. Only exact matches reach the application. Other authorities receive 404.
     authorities: List[String],
-    /// No default. A supplied Origin must match exactly or the server replies 403.
-    origins: List[String],
-    /// No default. True refuses a request without Origin with 403.
-    require_origin: bool,
 }
 
 pub type Limits {
+    /// No default. A refused Origin receives 403 before the application is asked.
+    origin: std.http_origin.OriginPolicy,
     /// No default. Zero disables sessions. A request over the endpoint limit receives 429.
     /// Opening refuses with Budget if the endpoint grant cannot cover all session slots.
     sessions: u16,
@@ -92,9 +90,15 @@ pub fn read_admission(input: Bytes, envelope: std.data.Limits) -> Result[Admissi
     Ok(std.data.decode(witness, input, envelope) ?=> settings_read_error)
 }
 
-pub fn read_limits(input: Bytes, envelope: std.data.Limits) -> Result[Limits, ReadError] {
-    let witness: std.data.Witness[Limits] = std.data.witness("webtransport")
-    Ok(std.data.decode(witness, input, envelope) ?=> settings_read_error)
+pub fn read_limits(input: Bytes, envelope: std.data.Limits,
+    take origin: std.http_origin.OriginPolicy) -> Result[Limits, ReadError] {
+    let witness: std.data.Witness[limit_settings.Limits] = std.data.witness("webtransport")
+    let settings = std.data.decode(witness, input, envelope) ?=> settings_read_error
+    Ok(Limits(origin: take origin, sessions: settings.sessions,
+        sessions_per_connection: settings.sessions_per_connection,
+        pending_connects: settings.pending_connects, streams_bidi: settings.streams_bidi,
+        streams_uni: settings.streams_uni, data: settings.data, buffered: settings.buffered,
+        buffered_datagrams: settings.buffered_datagrams, header_bytes: settings.header_bytes))
 }
 
 pub type Request {
@@ -251,7 +255,7 @@ pub opaque type Endpoint {
 /// The largest SETTINGS payload read; a larger one is H3_EXCESSIVE_LOAD.
 const SETTINGS_MAX: u64 = 4096
 
-pub fn endpoint(take admission: Admission, limits: Limits, settings: Settings,
+pub fn endpoint(take admission: Admission, take limits: Limits, settings: Settings,
     grant: TransportGrant) -> Result[Endpoint, SettingsError] {
     let expiry = match settings.early_expiry {
         Some(value) => value,
@@ -274,7 +278,7 @@ pub fn endpoint(take admission: Admission, limits: Limits, settings: Settings,
     if needed > grant.memory_bytes {
         return Error(Budget(Capacity(requested: needed, available: grant.memory_bytes)))
     }
-    Ok(Endpoint(admission: take admission, limits: limits, shape: shape,
+    Ok(Endpoint(admission: take admission, limits: take limits, shape: shape,
         connection_limit: connections, early_expiry: int.widen(expiry),
         cert_rotate: settings.cert_rotate, conns: list.new(), live: 0, now: 0, backlog: list.new(),
         dropped: 0, certificates: None))

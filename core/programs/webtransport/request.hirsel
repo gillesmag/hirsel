@@ -200,7 +200,7 @@ fn request(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, take fields: L
         return
     }
     let draft = w.conns[i].draft
-    let parsed = match parse_request(fields, w.admission, draft) {
+    let parsed = match parse_request(fields, w.admission, w.limits.origin, draft) {
         Ok(take p) => take p,
         Error(()) => {
             refuse_stream(mut e, c, id, h3_wire.H3_MESSAGE_ERROR)
@@ -577,14 +577,15 @@ fn present(x: Option[Bytes]) -> bool {
 }
 
 /// Check a request's fields; Error(()) is malformed (H3_MESSAGE_ERROR, RFC 9114 §4.1.2).
-fn parse_request(fields: List[qpack.Field], admission: Admission, draft: Option[Draft]) -> Result[
-    Parsed, ()] {
+fn parse_request(fields: List[qpack.Field], admission: Admission,
+    policy: std.http_origin.OriginPolicy, draft: Option[Draft]) -> Result[Parsed, ()] {
     let mut method: Option[Bytes] = None
     let mut scheme: Option[Bytes] = None
     let mut authority: Option[Bytes] = None
     let mut path: Option[Bytes] = None
     let mut protocol: Option[Bytes] = None
     let mut origin: Option[String] = None
+    let mut invalid_origin = false
     let mut offered: Option[Bytes] = None
     let mut headers: List[(String, String)] = list.new()
     let mut regular = false
@@ -625,13 +626,15 @@ fn parse_request(fields: List[qpack.Field], admission: Admission, draft: Option[
                 if is_offer {
                     continue
                 }
+                if f.name == b"origin" {
+                    invalid_origin = true
+                    continue
+                }
                 return Error(())
             },
         }
         if f.name == b"origin" {
-            if let Some(_) = origin {
-                return Error(())
-            }
+            invalid_origin = invalid_origin || origin != None
             origin = Some(clone(value))
         }
         list.push(mut headers, (take name, take value))
@@ -687,17 +690,12 @@ fn parse_request(fields: List[qpack.Field], admission: Admission, draft: Option[
     if !member(admission.authorities, authority_text) {
         return Ok(Answer(404))
     }
-    match origin {
-        Some(o) => {
-            if !member(admission.origins, o) {
-                return Ok(Answer(403))
-            }
-        },
-        None => {
-            if admission.require_origin {
-                return Ok(Answer(403))
-            }
-        },
+    let allowed = match origin {
+        Some(o) => std.http_origin.origin_allowed(policy, Some(string.as_bytes(o))),
+        None => std.http_origin.origin_allowed(policy, None),
+    }
+    if invalid_origin || !allowed {
+        return Ok(Answer(403))
     }
     let protocols = match offered {
         Some(raw) => available_protocols(raw),

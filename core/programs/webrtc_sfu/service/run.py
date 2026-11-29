@@ -166,7 +166,8 @@ def prepare_web(compiler, executable, web):
 
 
 def command(executable, listen, args):
-    return [executable, f"--hirsel-n-place={N_PLACE}", "--listen", listen, "--relay-allocations", "16", *args]
+    return [executable, f"--hirsel-n-place={N_PLACE}", "--listen", listen,
+            "--origin", f"http://{listen}", "--relay-allocations", "16", *args]
 
 
 def wait_for_listener(server, listen, seconds=60):

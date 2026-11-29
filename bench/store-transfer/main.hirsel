@@ -152,12 +152,12 @@ fn config(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks,
     take selection: runner.Selection, listen: Addr) -> runner.PlaceConfig[(), Handles, ()] {
     runner.PlaceConfig(backing: runner.disk_backing(directory), sizes: store.default_settings(),
         selection: take selection, place: code.describe(place), n_place: N_PLACE, on_migrate: None,
-        schema: code.describe(schema), session: runner.wire_defaults(65536u64),
-        max_sessions: runner.WIRE_OWNER_LIMIT, proxies: list.new(), publisher_bytes: Some(
-        67108864u64), listen: Tcp(listen), net: n, tasks: tasks, clock: c, random: random,
-        stop: runner.Stop(lag_ms: 0u64, grace_ms: STOP_GRACE_MS), wire: Some(
-        runner.ingress.binding()), grants: Some(runner.ingress.bind_grants()), triggers: None,
-        idle: None)
+        schema: code.describe(schema), session: runner.wire_defaults(65536u64,
+        std.http_origin.native_origin()), max_sessions: runner.WIRE_OWNER_LIMIT,
+        proxies: list.new(), publisher_bytes: Some(67108864u64), listen: Tcp(listen), net: n,
+        tasks: tasks, clock: c, random: random, stop: runner.Stop(lag_ms: 0u64,
+        grace_ms: STOP_GRACE_MS), wire: Some(runner.ingress.binding()), grants: Some(
+        runner.ingress.bind_grants()), triggers: None, idle: None)
 }
 
 fn start(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks, a: Args, errors: Stderr,

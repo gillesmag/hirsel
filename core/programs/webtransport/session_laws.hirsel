@@ -77,18 +77,18 @@ fn limits(header_bytes: u32, pending_connects: u16, require_origin: bool) -> Pro
     list.push(mut authorities, "server")
     let mut origins: List[String] = list.new()
     list.push(mut origins, "https://good.example")
-    Profile(admission: webtransport.Admission(authorities: take authorities, origins: take origins,
-        require_origin: require_origin), limits: webtransport.Limits(sessions: 8,
-        sessions_per_connection: 4, pending_connects: pending_connects, streams_bidi: 4,
-        streams_uni: 4, data: 65536, buffered: 4, buffered_datagrams: 4,
-        header_bytes: header_bytes))
+    let origin = result.unwrap(std.http_origin.origin_policy(take origins, require_origin))
+    Profile(admission: webtransport.Admission(authorities: take authorities),
+        limits: webtransport.Limits(origin: take origin, sessions: 8, sessions_per_connection: 4,
+        pending_connects: pending_connects, streams_bidi: 4, streams_uni: 4, data: 65536,
+        buffered: 4, buffered_datagrams: 4, header_bytes: header_bytes))
 }
 
 fn test_endpoint(take p: Profile, settings: webtransport.Settings) -> Result[webtransport.Endpoint,
     webtransport.SettingsError] {
-    let Profile(admission: take admission, limits: profile_limits) = take p
-    webtransport.endpoint(take admission, profile_limits, settings, webtransport.TransportGrant(
-        connections: 4, memory_bytes: 33554432))
+    let Profile(admission: take admission, limits: take profile_limits) = take p
+    webtransport.endpoint(take admission, take profile_limits, settings,
+        webtransport.TransportGrant(connections: 4, memory_bytes: 33554432))
 }
 
 fn server_side(take l: Profile, driven: bool) -> Side {
@@ -326,10 +326,10 @@ fn explicit_endpoint_settings(control: Bytes) {
     let envelope = std.data.Limits(input_bytes: 4096, depth: 16, nodes: 128, collection: 16,
         decoded_bytes: 4096, comparison_bytes: 4096, diagnostics: 1)
     let mut admission_fields: List[String] = list.new()
-    for setting_field in["authorities: [\"server\"]", "origins: [\"https://good.example\"]",
-        "require_origin: true"] {
-        list.push(mut admission_fields, clone(setting_field))
-    }
+    list.push(mut admission_fields, "authorities: [\"server\"]")
+    let mut origins: List[String] = list.new()
+    list.push(mut origins, "https://good.example")
+    let origin = result.unwrap(std.http_origin.origin_policy(take origins, true))
     let mut resource_fields: List[String] = list.new()
     for setting_field in["sessions: 1", "sessions_per_connection: 1", "pending_connects: 1",
         "streams_bidi: 4", "streams_uni: 4", "data: 4096", "buffered: 1", "buffered_datagrams: 1",
@@ -351,7 +351,8 @@ fn explicit_endpoint_settings(control: Bytes) {
                     fail("missing endpoint admission setting must refuse")
                 }
             } else {
-                if let Error(Missing(take name)) = webtransport.read_limits(input, envelope) {
+                if let Error(Missing(take name)) = webtransport.read_limits(input, envelope, clone(
+                    origin)) {
                     take name
                 } else {
                     fail("missing endpoint limit must refuse")
@@ -367,49 +368,50 @@ fn explicit_endpoint_settings(control: Bytes) {
     }
     let admission = result.unwrap(webtransport.read_admission(settings_document(true,
         admission_fields, None), envelope))
-    let profile_limits = result.unwrap(webtransport.read_limits(settings_document(false,
-        resource_fields, None), envelope))
+    let profile_limits: webtransport.Limits = result.unwrap(webtransport.read_limits(
+        settings_document(false, resource_fields, None), envelope, clone(origin)))
     list.push(mut resource_fields, "origins: [\"anything\"]")
     if let Error(Data(std.data.DataError(reason: Invalid(_), ..))) = webtransport.read_limits(
-        settings_document(false, resource_fields, None), envelope) {} else {
+        settings_document(false, resource_fields, None), envelope, take origin) {} else {
         fail("a resource document cannot set any origin policy")
     }
     let settings = webtransport.default_settings()
     let grant = webtransport.TransportGrant(connections: 1, memory_bytes: 1048576)
-    let mut invalid = profile_limits
-    invalid.streams_bidi = 1u64 << 60
-    if let Error(StreamsBidi) = webtransport.endpoint(clone(admission), invalid, settings,
-        grant) {} else {
+    let mut too_many_bidi: webtransport.Limits = clone(profile_limits)
+    too_many_bidi.streams_bidi = 1u64 << 60
+    if let Error(StreamsBidi) = webtransport.endpoint(clone(admission), take too_many_bidi,
+        settings, grant) {} else {
         fail("CONNECT and session stream allowances must fit QUIC's bidi stream count")
     }
-    invalid = profile_limits
-    invalid.streams_uni = 1u64 << 60
-    if let Error(StreamsUni) = webtransport.endpoint(clone(admission), invalid, settings,
+    let mut too_many_uni: webtransport.Limits = clone(profile_limits)
+    too_many_uni.streams_uni = 1u64 << 60
+    if let Error(StreamsUni) = webtransport.endpoint(clone(admission), take too_many_uni, settings,
         grant) {} else {
         fail("the critical streams must also fit QUIC's uni stream count")
     }
-    invalid = profile_limits
-    invalid.data = 1u64 << 62
-    if let Error(DataWindow) = webtransport.endpoint(clone(admission), invalid, settings,
+    let mut large_window: webtransport.Limits = clone(profile_limits)
+    large_window.data = 1u64 << 62
+    if let Error(DataWindow) = webtransport.endpoint(clone(admission), take large_window, settings,
         grant) {} else {
         fail("the advertised window must fit a QUIC varint")
     }
-    invalid.data = 1u64 << 42
-    if let Error(DataWindow) = webtransport.endpoint(clone(admission), invalid, settings,
+    let mut large_index: webtransport.Limits = clone(profile_limits)
+    large_index.data = 1u64 << 42
+    if let Error(DataWindow) = webtransport.endpoint(clone(admission), take large_index, settings,
         grant) {} else {
         fail("the derived window must fit QUIC's u32 page index")
     }
     for datagrams in[true, false] {
-        invalid = profile_limits
+        let mut over_budget: webtransport.Limits = clone(profile_limits)
         if datagrams {
             // Sixteen full datagrams consume 1 MiB before any other storage.
-            invalid.buffered_datagrams = 16
+            over_budget.buffered_datagrams = 16
         } else {
             // Sixteen slots with 64 KiB of stream receive credit each already use 1 MiB.
-            invalid.sessions = 16
+            over_budget.sessions = 16
         }
-        if let Error(Budget(short)) = webtransport.endpoint(clone(admission), invalid, settings,
-            grant) {
+        if let Error(Budget(short)) = webtransport.endpoint(clone(admission), take over_budget,
+            settings, grant) {
             if short.available != 1048576 || short.requested <= 1048576 {
                 fail("capacity refusal must report the requested price and supplied grant")
             }
@@ -417,7 +419,8 @@ fn explicit_endpoint_settings(control: Bytes) {
             fail("the endpoint opened with unfunded sessions or parked datagrams")
         }
     }
-    let wt = result.unwrap(webtransport.endpoint(take admission, profile_limits, settings, grant))
+    let wt = result.unwrap(webtransport.endpoint(take admission, take profile_limits, settings,
+        grant))
     let transport = webtransport.transport(wt)
     let mut server = server_with_transport(take wt, true, take transport)
     let mut client = client_side(limits(1024, 4, false), false)
@@ -632,10 +635,10 @@ fn refusals() -> Result[(), ()] {
         refused_row(limits(1024, 4, false), control, fields, 0, 0x10e,
             "a WebTransport request with an http scheme")
     }
-    // WT-3 step 3: an :authority outside Limits.authorities is 404.
+    // WT-3 step 3: an :authority outside Admission.authorities is 404.
     refused_row(limits(1024, 4, false), control, connect_fields(b"webtransport-h3", Some(
         b"elsewhere"), None), 404, 0, "an unknown :authority")
-    // draft-17 §3.2: an Origin outside Limits.origins is 403 and no session.
+    // Draft-17 §3.2: an Origin outside the policy is 403 and no session.
     refused_row(limits(1024, 4, false), control, connect_fields(b"webtransport-h3", Some(b"server"),
         Some(b"https://evil.example")), 403, 0, "an unknown Origin")
     // WT-3 step 3: require_origin refuses a request without Origin.

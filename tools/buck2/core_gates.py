@@ -73,6 +73,12 @@ def core_gates(out, call, Raw, fixture_deps):
                                        "HIRSEL_TOOLCHAIN_QEMU": "//tools/buck2/native-toolchain:qemu"},
                             data=Raw('glob(["core/core/**", "core/std/**", "docs/spec/**"]) + ["core/tools/case_progress.py", "docs/PRIMER.md"]')))
     for engine in ("cranelift", "llvm"):
+        name = "core-upgrade-origin-" + engine
+        out.append("\n" + call("hirsel_script_test", name=name, script="core/tools/upgrade_origin_laws.py",
+                                args=["buck-out/tmp/cargo-bin-exe/" + name + "/hirsel", engine],
+                                bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel"},
+                                files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic"},
+                                data=Raw('glob(["core/core/**", "core/std/**", "core/programs/webtransport/**", "core/programs/quic/**"]) + ["core/tools/std_native.py", "core/tools/std_native_owners.json", "core/tools/std_contracts.py", "core/tools/contract_exec.py", "core/tools/case_progress.py", "tools/loopback_peer.py"]')))
         # host: the files program's cases open a Dir, which needs the host's openat2.
         out.append("\n" + call("hirsel_script_test", name="core-m1-" + engine, script="core/tools/m1.py", host=True,
                                 args=["--backend", engine, "--compiler", "buck-out/tmp/cargo-bin-exe/core-m1-" + engine + "/hirsel"],

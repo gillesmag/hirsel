@@ -557,7 +557,7 @@ fn jwt_hmac_bind(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
     let given: runner.Grants[MacGrant, (), JwtSeed] = runner.Grants(attempt: None, call: None,
         claim: None, bind: Some(runner.Mint(seed: jwt_seed(grant(two), report), mint: mac_bind_mint,
         mint_bytes: 4096u64, mint_steps: runner.DEFAULT_STEPS)))
-    let mut session = runner.wire_defaults(65536u64)
+    let mut session = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     session.n_pool = 4194304u64
     let settings: runner.PlaceConfig[MacGrant, (), JwtSeed] = runner.PlaceConfig(
         backing: runner.memory_backing(), sizes: store.default_settings(), selection: Current(0u64),
@@ -811,7 +811,7 @@ fn jwt_default_place(clock: Clock, r: Random, tasks: Tasks, n: Net) -> Result[()
         Error(_) => return Error(()),
     }
     // wire_defaults but for the pool, which the test's limit cannot hold; n_granted stays 0.
-    let mut session = runner.wire_defaults(65536u64)
+    let mut session = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     session.n_pool = 4194304u64
     let (report, reports): (Sender[u64], Receiver[u64]) = channel.new(4u64)
     let given: runner.Grants[DefaultGrant, (), JwtSeed] = runner.Grants(attempt: None, call: None,

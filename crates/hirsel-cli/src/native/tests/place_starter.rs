@@ -95,7 +95,15 @@ fn generated_place_serves_authenticated_rows() {
     let starting = Instant::now();
     let mut dev = Dev {
         child: command("dev")
-            .args(["--listen", "127.0.0.1:0", "--link", "127.0.0.1:0"])
+            .args([
+                "--listen",
+                "127.0.0.1:0",
+                "--link",
+                "127.0.0.1:0",
+                "--",
+                "--origin",
+                "http://127.0.0.1",
+            ])
             .stdout(File::create(&output).unwrap())
             .stderr(File::create(&error).unwrap())
             .spawn()

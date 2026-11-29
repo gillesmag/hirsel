@@ -243,7 +243,8 @@ fn started[G: send, H: shareable + inert + send, S: send](take p: runner.PlaceCo
         Ok(take made) => take made,
         Error(cap) => return Error(Full(cap))
     }
-    let (net, tasks, clock, random, socket) = (p.net, p.tasks, p.clock, p.random, p.session.socket)
+    let (net, tasks, clock, random) = (p.net, p.tasks, p.clock, p.random)
+    let socket: std.wsock.Config = clone(p.session.socket)
     let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), within_ms)
     let (stop_to, stop_from): (Sender[()], Receiver[()]) = channel.new(1u64)
     let (me, events): (Sender[PlaceEvent], Receiver[PlaceEvent]) = channel.new(16u64)
@@ -736,7 +737,7 @@ type RelayJob: send {
 
 fn relay_run(take job: RelayJob) waits {
     let mut j = take job
-    let config = std.wsock.defaults()
+    let config = std.wsock.defaults(std.http_origin.native_origin())
     let pool = result.unwrap(std.wsock.pending(config))
     let pending = option.unwrap(result.unwrap(std.wsock.acquire(pool)))
     let (take near, addr) = result.unwrap(host.accept(mut j.listener, Never))

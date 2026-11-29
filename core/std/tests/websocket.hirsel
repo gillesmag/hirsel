@@ -455,7 +455,7 @@ fn mask_word_tail() -> bool {
 // Mutant: close_waits_forever.
 // expect: run close_deadline(clock) = true
 fn close_deadline(c: Clock) -> bool waits {
-    let mut config = wsock.defaults()
+    let mut config = wsock.defaults(http_origin.native_origin())
     config.close_ms = 2
     let now = host.mono_ns(c)
     let mut local = wsock.timers(config, now)
@@ -480,7 +480,7 @@ fn close_deadline(c: Clock) -> bool waits {
 // Mutant: leak_pending_on_timeout.
 // expect: run pending_released(clock) = true
 fn pending_released(c: Clock) -> bool waits {
-    let mut config = wsock.defaults()
+    let mut config = wsock.defaults(http_origin.native_origin())
     config.pending_max = 1
     let pool = result.unwrap(wsock.pending(config))
     let slot = match result.unwrap(wsock.acquire(pool)) {
@@ -511,7 +511,7 @@ fn timed_pending(take slot: wsock.Pending, c: Clock) waits {
 // Pong reception renews idle through a fresh activity timestamp.
 // expect: run connection_timers(clock) = true
 fn connection_timers(c: Clock) -> bool {
-    let config = wsock.defaults()
+    let config = wsock.defaults(http_origin.native_origin())
     let mut t = wsock.timers(config, 0)
     let hello = match wsock.until(t, c, Never) {
         At(_, end) => end == 10000000000,
@@ -541,7 +541,7 @@ fn connection_timers(c: Clock) -> bool {
 // Mutant: drop_pong_when_busy.
 // expect: run blocked_pong_drains() = true
 fn blocked_pong_drains() -> bool {
-    let config = wsock.defaults()
+    let config = wsock.defaults(http_origin.native_origin())
     let mut encoder = result.unwrap(wsock.outbound(Server, config, None))
     let frame = result.unwrap(wsock.encode(mut encoder, true, 2, b"abc"))
     let mut pending = wsock.write_buffer()
@@ -569,7 +569,7 @@ fn blocked_pong_drains() -> bool {
 // duration by silently saturating its unrepresentable absolute timestamp.
 // expect: run connection_time_overflow() = fail Overflow
 fn connection_time_overflow() -> bool {
-    let _ = wsock.timers(wsock.defaults(), 0xffffffffffffffff)
+    let _ = wsock.timers(wsock.defaults(http_origin.native_origin()), 0xffffffffffffffff)
     true
 }
 

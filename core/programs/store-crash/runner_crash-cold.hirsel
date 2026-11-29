@@ -69,7 +69,7 @@ pub fn cold_wake_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: 
     process: Process, errors: Stderr) -> Result[(), Exit] waits {
     let serve = scoped fn(take stopping: Receiver[()]) -> Result[runner.Ended,
         runner.MainError] waits {
-        let mut wire = runner.wire_defaults(131072u64)
+        let mut wire = runner.wire_defaults(131072u64, std.http_origin.native_origin())
         wire.n_pool = 4194304u64
         wire.socket.max_frame = 131072u64
         let mut disk = options()

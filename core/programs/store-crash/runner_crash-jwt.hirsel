@@ -38,7 +38,7 @@ fn jwt_client(take d: JwtClient) -> String waits {
         wire: take session_wire, token: take token) = take d
     let mut keys: List[Bytes] = list.new()
     list.push(mut keys, body_key(0u64))
-    let mut config = runner.wire_defaults(524288u64)
+    let mut config = runner.wire_defaults(524288u64, std.http_origin.native_origin())
     config.budget = 65536u64
     config.socket.max_frame = runner.wire_socket_frame_floor()
     let no_grants: Option[runner.CallGrant[JwtGrant]] = None

@@ -6,6 +6,7 @@ pub const ROOM_ARG_BYTES: u64 = 4u64
 
 pub type Config {
     listen: Addr,
+    origin: std.http_origin.OriginPolicy,
     media_ip: u32,
     media_lo: u16,
     media_hi: u16,
@@ -22,8 +23,8 @@ pub type Config {
 
 pub type ConfigError = UnknownFlag(String) | MissingValue(String) | InvalidAddress(String)
     | InvalidInteger(String, ParseError) | RequiredPositive(String) | UnitCount | OwnerLimit
-    | MediaPorts | MediaAddress | RepairWindow | DtlsTransport | RelaySockets | MediaBudget(
-    unit: u16, need: u64, available: u64)
+    | OriginRequired | InvalidOrigin | MediaPorts | MediaAddress | RepairWindow | DtlsTransport
+    | RelaySockets | MediaBudget(unit: u16, need: u64, available: u64)
 
 type Settings {
     listen: Addr,
@@ -60,8 +61,8 @@ fn parsed[T](name: String, take r: Result[T, ParseError]) -> Result[T, ConfigErr
     }
 }
 
-/// Reads the deployment's flag/value pairs in order. The last value of a repeated
-/// flag wins. All values must parse and the resulting room, media and relay plans must fit.
+/// Reads the deployment's flag/value pairs in order. Repeated `--origin` values
+/// form the allowlist. Other flags use the last value.
 pub fn parse(a: Args) -> Result[Config, ConfigError] {
     let dtls_defaults = webrtc_sfu.peer.DTLS_DEFAULT
     let mut s = Settings(listen: Addr(ip: V4(0x7f000001u32), port: 7800u16), media: Addr(ip: V4(
@@ -70,6 +71,7 @@ pub fn parse(a: Args) -> Result[Config, ConfigError] {
         dtls_mtu: dtls_defaults.mtu, dtls_message_bytes: dtls_defaults.max_message,
         repair_pps: webrtc_sfu.peer.DEFAULT_REPAIR.packets_per_second, relay_allocations: 0u16,
         audio_forward: 0u8, seconds: 0u64)
+    let mut origins: List[String] = list.new()
     let mut i = 0u64
     while i < args.len(a) {
         let name = option.unwrap(args.get(a, i))
@@ -78,6 +80,8 @@ pub fn parse(a: Args) -> Result[Config, ConfigError] {
         }
         if name == "--listen" {
             s.listen = address(name, value)?
+        } else if name == "--origin" {
+            list.push(mut origins, string.from(value))
         } else if name == "--media" {
             s.media = address(name, value)?
         } else if name == "--turn" {
@@ -127,17 +131,22 @@ pub fn parse(a: Args) -> Result[Config, ConfigError] {
     if s.relay_allocations == 0 {
         return Error(RequiredPositive("--relay-allocations"))
     }
-    plan(s)
+    if list.len(origins) == 0 {
+        return Error(OriginRequired)
+    }
+    let origin = std.http_origin.origin_policy(take origins, false) ?=> |_error| InvalidOrigin
+    plan(s, take origin)
 }
 
-fn plan(s: Settings) -> Result[Config, ConfigError] {
+fn plan(s: Settings, take origin: std.http_origin.OriginPolicy) -> Result[Config, ConfigError] {
     // Each room has one SFU connection. Leave a second transport slot per browser
     // for the page or a connection that is still closing.
     let rooms: u64 = int.widen(s.rooms)
     let participants: u64 = int.widen(s.participants)
     let owners = rooms * (2u64 * participants + 1u64)
-    let Some(relay_bytes) = runner.room_relay_bytes(runner.wire_defaults(0u64).room_policy, owners,
-        int.widen(s.rooms), WIRE_PEERS, ROOM_ARG_BYTES) else {
+    let Some(relay_bytes) = runner.room_relay_bytes(runner.wire_defaults(0u64,
+        std.http_origin.native_origin()).room_policy, owners, int.widen(s.rooms), WIRE_PEERS,
+        ROOM_ARG_BYTES) else {
         return Error(OwnerLimit)
     }
     let Some(last) = int.checked_add(s.media.port, s.units - 1u16) else {
@@ -161,9 +170,9 @@ fn plan(s: Settings) -> Result[Config, ConfigError] {
         return Error(RelaySockets)
     }
     check_media_budget(s, limits, session, pool_limits, queues)?
-    Ok(Config(listen: s.listen, media_ip, media_lo: s.media.port, media_hi: last, turn: s.turn,
-        seconds: s.seconds, owners, relay_bytes, limits, session, pool: pool_limits, queues,
-        relay_sockets))
+    Ok(Config(listen: s.listen, origin: take origin, media_ip, media_lo: s.media.port,
+        media_hi: last, turn: s.turn, seconds: s.seconds, owners, relay_bytes, limits, session,
+        pool: pool_limits, queues, relay_sockets))
 }
 
 fn media_plan(s: Settings, repair: webrtc_sfu.peer.RepairProfile, repair_slots: u32) -> (
@@ -223,7 +232,7 @@ fn check_media_budget(s: Settings, limits: webrtc_sfu.router.RoomLimits,
 }
 
 const USAGE: String =
-    "usage: service --rooms N --participants N --unit-bytes N --down-tracks N --relay-allocations N [--listen IP:PORT] [--media IP:PORT] [--units N] [--turn IP:PORT] [--dtls-mtu N] [--dtls-message-bytes N] [--repair-pps N] [--audio-forward N] [--seconds N]"
+    "usage: service --origin ORIGIN --rooms N --participants N --unit-bytes N --down-tracks N --relay-allocations N [--listen IP:PORT] [--media IP:PORT] [--units N] [--turn IP:PORT] [--dtls-mtu N] [--dtls-message-bytes N] [--repair-pps N] [--audio-forward N] [--seconds N]"
 
 /// Preserves the command's startup diagnostics for each typed refusal.
 pub fn message(e: ConfigError) -> String {
@@ -233,6 +242,8 @@ pub fn message(e: ConfigError) -> String {
         InvalidAddress(_) => string.from(USAGE),
         InvalidInteger(_, _) => string.from(USAGE),
         RequiredPositive(_) => string.from(USAGE),
+        OriginRequired => string.from("--origin is required"),
+        InvalidOrigin => string.from("invalid serialized --origin"),
         UnitCount => string.from(USAGE),
         OwnerLimit => {
             let mut line = string.from("room plan exceeds the signaling owner limit ")

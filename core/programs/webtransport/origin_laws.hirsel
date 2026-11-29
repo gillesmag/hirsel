@@ -1,0 +1,216 @@
+type OriginSocket: send {
+    socket: Socket,
+    peer: Ip,
+    clock: Clock,
+    config: std.wsock.Config,
+}
+
+fn origin_socket(take job: OriginSocket) -> u16 waits {
+    let OriginSocket(socket: take socket, peer, clock, config: take config) = take job
+    let pool = result.unwrap(std.wsock.pending(config))
+    let slot = option.unwrap(result.unwrap(std.wsock.acquire(pool)))
+    match std.wsock.server(take socket, take slot, peer, list.new(), config, clock, host.mono_ns(
+        clock)) {
+        Ok(_) => 101u16,
+        Error(Http(code)) => code,
+        Error(_) => 0u16,
+    }
+}
+
+fn origin_session(take handover: std.upgrade.Taken) waits {
+    let mut session: std.upgrade.Started[()] = result.unwrap(std.upgrade.start(take handover))
+    if !std.upgrade.established(mut session.socket) {
+        fail("origin law could not establish its session")
+    }
+    let frame = b"\x82\x01x"
+    let mut sent = 0u64
+    while sent < list.len(frame) {
+        let count = result.unwrap(std.upgrade.write(mut session.socket, list.slice(frame, sent,
+            list.len(frame)), Never))
+        if count == 0 {
+            fail("origin law could not write its session frame")
+        }
+        sent += count
+    }
+}
+
+fn origin_route(req: std.http.Request, _scratch: Region, mut _out: std.http.Responder,
+    policy: std.http_origin.OriginPolicy) -> Result[std.http.Outcome, std.http.HandlerError] {
+    std.http.websocket_upgrade(req, policy, Some("hirsel.7"), 4096, Encoded(list.new(),
+        origin_session))
+}
+
+type OriginListener: send {
+    listener: Listener,
+    clock: Clock,
+    tasks: Tasks,
+    policy: std.http_origin.OriginPolicy,
+}
+
+fn origin_listener(take job: OriginListener) waits {
+    let OriginListener(listener: take listener, clock, tasks, policy: take policy) = take job
+    let mut listeners: List[Listener] = list.with_capacity(1)
+    list.push(mut listeners, take listener)
+    let mut routes: std.router.Builder[std.http_origin.OriginPolicy] = std.router.builder()
+    result.unwrap(std.router.add(mut routes, "GET", "/hirsel", std.router.Route(
+        handler: origin_route, body_max: None, upgrade_bytes: Some(4096), stream_bytes: None,
+        steps: None)))
+    let mut cfg = std.http.defaults()
+    cfg.sockets_max = 2
+    cfg.http_max = 2
+    cfg.conns_max = 2
+    cfg.upgrades_max = 1
+    cfg.refuse_max = 0
+    cfg.state_max = 64
+    result.unwrap(std.http.serve(take listeners, clock, tasks, take cfg, result.unwrap(
+        std.router.build(take routes)), take policy))
+}
+
+fn origin_request(origin: Option[String], repeated: bool) -> Bytes {
+    let mut request: Bytes = list.with_capacity(512)
+    list.append(mut request,
+        b"GET /hirsel HTTP/1.1\r\nHost: server\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: hirsel.7\r\n")
+    if let Some(value) = origin {
+        list.append(mut request, b"Origin: ")
+        list.append(mut request, string.as_bytes(value))
+        list.append(mut request, b"\r\n")
+        if repeated {
+            list.append(mut request, b"origin: https://game.example\r\n")
+        }
+    }
+    list.append(mut request, b"\r\n")
+    take request
+}
+
+fn origin_response(take socket: Socket, request: Bytes, deadline: Until) -> Bytes waits {
+    let (take r, take w) = net.split(take socket)
+    let mut input = take r
+    let mut output = take w
+    let mut sent = 0u64
+    while sent < list.len(request) {
+        let count = result.unwrap(host.send_pair(mut output, list.slice(request, sent, list.len(
+            request)), b"", deadline))
+        if count == 0 {
+            fail("origin law request stopped writing")
+        }
+        sent += count
+    }
+    let mut response: Bytes = list.with_capacity(1024)
+    loop {
+        if list.len(response) == 1024 {
+            fail("origin law response exceeds buffer")
+        }
+        if result.unwrap(host.recv_bounded(mut input, mut response, 1024, deadline)) == 0 {
+            return take response
+        }
+    }
+}
+
+fn wsock_origin(n: Net, c: Clock, tasks: Tasks, take policy: std.http_origin.OriginPolicy,
+    request: Bytes, allowed: bool) waits {
+    let loopback = Addr(ip: V4(0x7f000001u32), port: 0u16)
+    let deadline = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 5000))
+    let (take listener, address) = result.unwrap(host.listen(n, loopback, 1u16))
+    let mut accepting = take listener
+    let client = result.unwrap(host.connect(n, address, deadline))
+    let (take socket, peer) = result.unwrap(host.accept(mut accepting, deadline))
+    let job = OriginSocket(socket: take socket, peer: peer.ip, clock: c, config: std.wsock.defaults(
+        take policy))
+    let child = task.spawn(tasks, bytes 131072, take job, origin_socket)
+    let response = origin_response(take client, request, deadline)
+    let status = result.unwrap(task.join(take child))
+    if allowed {
+        if status != 101 || response !=
+            b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nSec-WebSocket-Protocol: hirsel.7\r\n\r\n" {
+            fail("wsock did not establish an admitted session")
+        }
+    } else if status != 403 || response !=
+        b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n" {
+        fail("wsock did not refuse before the upgrade")
+    }
+}
+
+fn managed_origin(n: Net, c: Clock, tasks: Tasks, take policy: std.http_origin.OriginPolicy,
+    request: Bytes, allowed: bool) waits {
+    let loopback = Addr(ip: V4(0x7f000001u32), port: 0u16)
+    let deadline = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 5000))
+    let (take listener, address) = result.unwrap(host.listen(n, loopback, 1u16))
+    let job = OriginListener(listener: take listener, clock: c, tasks, policy: take policy)
+    let server = task.spawn(tasks, bytes 2097152, take job, origin_listener)
+    let client = result.unwrap(host.connect(n, address, deadline))
+    let response = origin_response(take client, request, deadline)
+    let _ = std.task.cancel_join(take server)
+    let mut head = std.http1.head()
+    if std.http1.response(response, mut head) != Complete {
+        fail("managed WebSocket did not answer a complete head")
+    }
+    let tail = list.slice(response, head.end, list.len(response))
+    if allowed {
+        if head.status != 101 || tail != b"\x82\x01x" {
+            fail("managed WebSocket did not run the admitted session")
+        }
+    } else if head.status != 403 || list.len(tail) != 0 {
+        fail("managed WebSocket did not refuse before running the session")
+    }
+}
+
+fn origin_values() -> List[String] {
+    let mut origins: List[String] = list.new()
+    list.push(mut origins, "HTTPS://game.example")
+    list.push(mut origins, "https://[2001:db8::1]:8443")
+    take origins
+}
+
+/// RFC 6454 §6.2 and RFC 6455 §10.2. Each row crosses both WebSocket
+/// handshakes and the WebTransport CONNECT, through their normal server entry points.
+@test
+fn upgrade_origin_parity(n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+    for bad in["null", "https://*.example", "https://game.example/", "https://user@game.example",
+        "https:///game.example", "https://game.example:65536", "https://game.example:",
+        "https://game.example?x", "https://game.example#x", "https://game.example:0443"] {
+        let mut origins = origin_values()
+        list.push(mut origins, clone(bad))
+        if let Error(InvalidOrigin(2)) = std.http_origin.origin_policy(take origins,
+            false) {} else {
+            fail("origin policy accepted a malformed allowlist entry")
+        }
+    }
+    let control = hex_text(CLIENT_CONTROL)
+    let cases: Inline[(bool, Option[String], bool, bool), 10] =[
+        (true, Some("https://evil.example"), false, false),
+        (true, Some("https://GAME.example"), false, true),
+        (true, None, false, false),
+        (false, None, false, true),
+        (false, Some("null"), false, false),
+        (false, Some("https://game.example.evil.example"), false, false),
+        (true, Some("https://game.example:443"), false, false),
+        (true, Some("https://[2001:DB8::1]:8443"), false, true),
+        (true, Some("https://game.example"), true, false),
+        (true, Some("https://game.example https://evil.example"), false, false),
+    ]
+    for (required, origin, repeated, allowed) in cases {
+        let policy = result.unwrap(std.http_origin.origin_policy(origin_values(), required))
+        let request = origin_request(origin, repeated)
+        wsock_origin(n, c, tasks, clone(policy), request, allowed)
+        managed_origin(n, c, tasks, clone(policy), request, allowed)
+        let mut profile = limits(1024, 4, required)
+        profile.limits.origin = take policy
+        let value = match origin {
+            Some(text) => Some(std.http.copy_bytes(string.as_bytes(text))),
+            None => None,
+        }
+        let mut fields = connect_fields(b"webtransport-h3", Some(b"server"), value)
+        if repeated {
+            list.push(mut fields, field(b"origin", b"https://game.example"))
+        }
+        let (status, disposition) = raw_row(take profile, control, fields)
+        if allowed {
+            expect(status, 0, "WebTransport waits for the application verdict")
+            expect(disposition, 0x100000000, "WebTransport delivers exactly one Requested")
+        } else {
+            expect(status, 403, "WebTransport refused before the handshake")
+            expect(disposition, 0, "WebTransport delivered no request or reset")
+        }
+    }
+    Ok(())
+}

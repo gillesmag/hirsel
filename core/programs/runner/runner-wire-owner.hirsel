@@ -187,7 +187,7 @@ fn wire_owner_setup[C: send](take x: WireOwner[C], pool: Sender[WireAllocation[C
     }
     let window = new_credit_update()
     let reading = WireRead(reader: box.new(take reader), to: channel.sender(to),
-        credits: take credits, clock: clock, config: c.socket, window: latest.handle(window),
+        credits: take credits, clock: clock, config: clone(c.socket), window: latest.handle(window),
         releases: channel.sender(returns), pool: channel.sender(pool))
     let read_task: fn(take WireRead[C]) -> () waits = wire_read
     let mut rh = task.spawn(tasks, bytes reader_bytes(), take reading, read_task)
@@ -1254,8 +1254,8 @@ fn wire_owner_write[C: send](mut st: WireLoop[C], take u: WireUnit) waits {
         st.auth_end
     }
     let x = WireWrite(source: take source, cursor: 0u64, writer: take writer, to: channel.sender(
-        st.to), out: st.out, clock: st.clock, config: st.c.socket, end: end, can_close: !close,
-        guard: take release_guard, auth_end, close: close, report: take report)
+        st.to), out: st.out, clock: st.clock, config: clone(st.c.socket), end: end,
+        can_close: !close, guard: take release_guard, auth_end, close: close, report: take report)
     start_owner_write(mut st, take x)
 }
 

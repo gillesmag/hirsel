@@ -48,7 +48,7 @@ fn terminal_age_case(tasks: Tasks, clock: Clock, random: Random, replaced: bool)
     }
     let (head, _requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
     let service: Service[WireSession[()]] = wire_service_seed(random, no_wire(), head, clock, tasks,
-        wire_defaults(1048576u64), string.new())
+        wire_defaults(1048576u64, std.http_origin.native_origin()), string.new())
     let Service(context: take initial, ..) = take service
     let mut owner = take initial
     let mut work = wire_work()
@@ -132,7 +132,7 @@ fn test_repair_complete_follows_delta(tasks: Tasks, clock: Clock, random: Random
     }
     let (head, _requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
     let service: Service[WireSession[()]] = wire_service_seed(random, no_wire(), head, clock, tasks,
-        wire_defaults(1048576u64), string.new())
+        wire_defaults(1048576u64, std.http_origin.native_origin()), string.new())
     let Service(context: take initial, ..) = take service
     let mut owner = take initial
     let mut work = wire_work()

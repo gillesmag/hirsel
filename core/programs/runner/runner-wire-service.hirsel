@@ -339,7 +339,7 @@ fn wire_service_with_head[G: send](random: Random, take session_wire: Option[Bin
     let retirement = wire_retirement(head, anonymous)
     let context: WireSession[G] = WireSession(room_link: None, anonymous: take anonymous,
         wire: take session_wire, grants: take grants, head: take head, clock: clock, tasks: tasks,
-        config: config, target: take target, n_place: 0u64, me: None, publisher: None,
+        config: clone(config), target: take target, n_place: 0u64, me: None, publisher: None,
         handshake: AwaitHello, launches: list.new(), pending: list.new(), held: map.new(),
         local_inflight: map.new(), refusals: 0u64, last: 0u64, generation: 0u64, joined: None,
         joining: None, join_lease: None, marked: false, mark: None, subscription: None,

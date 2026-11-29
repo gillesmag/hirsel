@@ -40,9 +40,9 @@ fn service() -> runner.Service[()] {
         () {})
 }
 
-fn run(n: Net, tasks: Tasks, clock: Clock, out: Stdout, config: runner.WireConfig) -> Result[(),
-    Exit] waits {
-    let mut c = config
+fn run(n: Net, tasks: Tasks, clock: Clock, out: Stdout, take config: runner.WireConfig) -> Result[
+    (), Exit] waits {
+    let mut c = take config
     c.n_pool = 16777216u64
     let listener = match host.listen(n, Addr(ip: V4(0x7f000001u32), port: 0u16), 128u16) {
         Ok((take l, address)) => {
@@ -68,12 +68,12 @@ fn run(n: Net, tasks: Tasks, clock: Clock, out: Stdout, config: runner.WireConfi
 }
 
 pub fn main(n: Net, tasks: Tasks, clock: Clock, out: Stdout) -> Result[(), Exit] waits {
-    run(n, tasks, clock, out, runner.wire_defaults(65536u64))
+    run(n, tasks, clock, out, runner.wire_defaults(65536u64, std.http_origin.native_origin()))
 }
 
 pub fn idle(n: Net, tasks: Tasks, clock: Clock, out: Stdout) -> Result[(), Exit] waits {
-    let mut config = runner.wire_defaults(65536u64)
+    let mut config = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     config.socket.idle_ms = 100u64
     config.socket.close_ms = 500u64
-    run(n, tasks, clock, out, config)
+    run(n, tasks, clock, out, take config)
 }

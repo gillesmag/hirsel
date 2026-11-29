@@ -18,7 +18,7 @@ pub fn main(store_dir: Dir, args: Args, process: Process, errors: Stderr, clock:
     let declare = code.describe(counter.schema)
     runner.main(args, process, errors, tasks, clock, register, declare, scoped fn(
         take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
-        let mut session = runner.wire_defaults(65536u64)
+        let mut session = runner.wire_defaults(65536u64, std.http_origin.native_origin())
         session.n_pool = 4194304u64
         session.n_relay = 262144u64
         let config: runner.PlaceConfig[(), store.Table[u64, u64], ()] = runner.PlaceConfig(

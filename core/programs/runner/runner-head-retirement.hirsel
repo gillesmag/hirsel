@@ -154,7 +154,7 @@ pub fn serve_connection[C: send](tasks: Tasks, take upgraded: std.wsock.Upgraded
     let boxed = box.new(take opening_service)
     let window = operator.call_window(operator.defaults())
     let x = WireOwner(upgraded: take upgraded, service: take boxed, publisher: share_post(
-        to_publisher), config: c, reclaim_ns: window.reclaim_ns, clock: clock, tasks: tasks,
+        to_publisher), config: clone(c), reclaim_ns: window.reclaim_ns, clock: clock, tasks: tasks,
         managed: None, allocate: Some(take allocate))
     let run: fn(take WireOwner[C]) -> Result[(), std.wsock.Error] waits = wire_connection_owner
     let allowance = if wire_configuration(c) {
@@ -175,7 +175,7 @@ fn wire_connection_owner[C: send](take x: WireOwner[C]) -> Result[(), std.wsock.
     if !wire_configuration(x.config) {
         return Error(Configuration)
     }
-    let c = x.config
+    let c: WireConfig = clone(x.config)
     let mut owner = take x
     let allocate = match replace(mut owner.allocate, None) {
         Some(take a) => take a,

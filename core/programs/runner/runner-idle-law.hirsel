@@ -131,7 +131,7 @@ fn idle_trigger_case(parent: Dir, wall_clock: Clock, random: Random, tasks: Task
         runner.Mint(seed: IdleSeed(clock: virtual_time, starts: take starts), mint: idle_grant,
         mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS)), call: None, claim: None,
         bind: None)
-    let mut wire = runner.wire_defaults(65536u64)
+    let mut wire = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     wire.n_pool = 4194304u64
     let settings: runner.PlaceConfig[IdleGrant, Hd, IdleSeed] = runner.PlaceConfig(
         backing: runner.disk_backing(dir), sizes: {

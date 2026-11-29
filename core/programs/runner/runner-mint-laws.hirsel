@@ -182,7 +182,7 @@ fn called_list() -> triggers.Entries {
 fn mn_settings(clock: Clock, random: Random, tasks: Tasks, net: Net, take backing: runner.Backing,
     take grants: Option[runner.Grants[Mn, Hd, MnSeed]], wired: bool, triggered: bool) ->
     runner.PlaceConfig[Mn, Hd, MnSeed] {
-    let mut session = runner.wire_defaults(65536u64)
+    let mut session = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     session.n_pool = 4194304u64
     session.n_granted = 131072u64
     let binding: Option[runner.Wire[Mn]] = if wired {
@@ -280,8 +280,8 @@ type CallJob: send {
 fn mn_call_job(take j: CallJob) -> () waits {
     let CallJob(net: net, clock: clock, random: random, keys: take mn_keys, address: address,
         out: take out) = take j
-    let got_code = match runner.client.client_at(net, clock, random, mn_keys, runner.wire_defaults(
-        65536u64).socket, address, b"127.0.0.1", Some(b"\x03"), None, 5000u64) {
+    let got_code = match runner.client.client_at(net, clock, random, mn_keys, std.wsock.defaults(
+        std.http_origin.native_origin()), address, b"127.0.0.1", Some(b"\x03"), None, 5000u64) {
         Ok(take c) => {
             let mut held = take c
             let got = match runner.client.call(mut held, runner.client.granted_entry(code.describe(
@@ -481,7 +481,8 @@ pub fn law_bind_mint_refused(mut log: MintLog, clock: Clock, random: Random, tas
     for mode in[3u64, 1u64, 2u64] {
         send_mode(mut log, modes.binds, 3u64, mode)
         let closed = match wire_client.connect_for(tasks, net, address, clock, random, clone(
-            mn_keys), Some(b"\x02"), runner.wire_defaults(65536u64).socket, 5000u64, 5000u64) {
+            mn_keys), Some(b"\x02"), std.wsock.defaults(std.http_origin.native_origin()), 5000u64,
+            5000u64) {
             Error(Protocol(1013u16)) => {
                 let record = next_report(clock, reports)
                 list.push(mut log, MintStart(record))

@@ -109,7 +109,7 @@ fn drive_expiry_late(take job: Expiring) -> () waits {
     let mut requested: List[Bytes] = list.new()
     list.push(mut requested, key_of(code.identity(code.describe(expiry_held)), std.codec.of_u64(),
         std.codec.of_u64(), Some(Recovered)))
-    let mut config = runner.wire_defaults(524288u64)
+    let mut config = runner.wire_defaults(524288u64, std.http_origin.native_origin())
     config.budget = 65536u64
     config.socket.max_frame = runner.wire_socket_frame_floor()
     config.n_granted = 131072u64

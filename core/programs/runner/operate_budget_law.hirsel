@@ -8,7 +8,7 @@ fn empty_schema(mut d: store.Declare) -> Result[(), store.Error] {
 
 fn budget_config(take disk: Backing, c: Clock, r: Random, tasks: Tasks, n: Net) -> PlaceConfig[(),
     (), ()] {
-    let mut session_sizes = wire_defaults(65536u64)
+    let mut session_sizes = wire_defaults(65536u64, std.http_origin.native_origin())
     session_sizes.n_pool = 4194304u64
     PlaceConfig(backing: take disk, sizes: store.default_settings(), selection: Reopen,
         place: code.describe(empty_place), n_place: 262144u64, on_migrate: None,
@@ -539,7 +539,7 @@ fn default_disk_open(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Resul
     let mut leaf = string.with_capacity(32)
     let directory = result.unwrap(host.mkdtemp(d, mut leaf))
     let mut cfg = budget_config(disk_backing(directory), c, r, tasks, n)
-    cfg.session = wire_defaults(65536)
+    cfg.session = wire_defaults(65536, std.http_origin.native_origin())
     let allowance = operate_task_bytes(cfg) ?=> |e| start_text(e)
     let running = task.spawn(tasks, bytes allowance, take cfg, serve_default_disk)
     let served = result.unwrap(task.join(take running))
@@ -608,7 +608,7 @@ fn startup_binding_grant(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[()
         return Error(start_text(problem))
     }
     let mut root_cfg = budget_config(memory_backing(), c, r, tasks, n)
-    root_cfg.session = wire_defaults(65536)
+    root_cfg.session = wire_defaults(65536, std.http_origin.native_origin())
     let root_failure = insufficient_operate(take root_cfg)
     let Full(root) = view root_failure else {
         return Error(start_text(root_failure))

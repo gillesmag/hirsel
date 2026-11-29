@@ -38,7 +38,7 @@ pub fn main(
             n_place: 16777216u64,
             on_migrate: None,
             schema: shape,
-            session: runner.wire_defaults(131072u64),
+            session: runner.wire_defaults(131072u64, std.http_origin.native_origin()),
             max_sessions: 4u64,
             proxies: list.new(),
             publisher_bytes: Some(8388608u64),

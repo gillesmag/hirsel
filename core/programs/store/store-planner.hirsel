@@ -67,7 +67,7 @@ pub const ROW_KEY_LIMIT: u64 = txn.KEY_LIMIT - 4
 // A small Place holds a default WebSocket message as a value, with the
 // format's frame allowance and 64 KiB of MANIFEST metadata (§11.1 AP4a).
 pub fn small_place_limits() -> StoreLimits {
-    let value = std.wsock.defaults().max_frame
+    let value = std.wsock.defaults(std.http_origin.native_origin()).max_frame
     StoreLimits(frame: value + types.LIMIT_FRAME_ROOM, value, meta: 65536)
 }
 

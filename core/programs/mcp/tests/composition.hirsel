@@ -57,7 +57,8 @@ fn accept_socket(take socket: std.upgrade.Taken) waits {
 
 fn game_socket(req: std.http.Request, scratch: Region, mut resp: std.http.Responder,
     game: GameConnection) -> Result[std.http.Outcome, std.http.HandlerError] {
-    std.http.websocket_upgrade(req, None, 4096, Encoded(list.new(), accept_socket))
+    std.http.websocket_upgrade(req, std.http_origin.native_origin(), None, 4096, Encoded(list.new(),
+        accept_socket))
 }
 
 fn game_tools() -> List[server.Tool[Visibility]] {

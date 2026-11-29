@@ -84,7 +84,7 @@ fn protocol_stream_time(mut requests: Receiver[HeadInput], clock: Clock) -> () w
 
 fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network: Net, routed: bool,
     offered: Bytes, current: bool, bad_call: bool) -> bool waits {
-    let mut config = wire_defaults(0u64)
+    let mut config = wire_defaults(0u64, std.http_origin.native_origin())
     if routed {
         config.site = Some(std.wsock.Site(dir: d, find: protocol_asset, sdk: false))
     }
@@ -118,7 +118,7 @@ fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network
     let completion = result.unwrap(OwnerCompletion(to: take to, id: 1u64, abandoned: 0u64))
     let job = WireAccept(arrival: Socket(take socket, peer.ip), accepted: host.mono_ns(clock),
         wire_slot: take pending_slot, proxies: list.new(), service: box.new(take service),
-        publisher: take pub_input, c: config, reclaim_ns: window.reclaim_ns, clock: clock,
+        publisher: take pub_input, c: clone(config), reclaim_ns: window.reclaim_ns, clock: clock,
         tasks: tasks, control: None, completion: take completion, allocation: take pool,
         credit_returns: take releases, report: None)
     let allowance = WIRE_OWNER_FLOOR + pool_bytes

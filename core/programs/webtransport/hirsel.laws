@@ -1,15 +1,16 @@
 hirsel.laws 1
-webtransport@1/laws/buffered_streams_bounded src=987a9b0363d43e4c sig=18010a9d6416263b run=c2c0c6612d4cbb79 bug=96282590340bd27c oracle=76b05a6f342fa887 rows=pending
-webtransport@1/laws/capsule_totality_property src=8ebf9beefaf8981f sig=e916eb62024dbe47 run=c2c0c6612d4cbb79 bug=2efebd89b12e2f7a oracle=90bbe932424ad9d9 rows=pending
-webtransport@1/laws/certificate_rotation_accepts_either src=a5fa9d488abb1a76 sig=32734fbe0bfb16cd run=c2c0c6612d4cbb79 bug=06b83303e3d1f78e oracle=81b554894f74dcb1 rows=pending
-webtransport@1/laws/codepoints_match_draft src=8f4781c12c544557 sig=baece2f9e82c07dc run=c2c0c6612d4cbb79 bug=dbd33b71b61e4ef7 oracle=d6234ba3970c4caa rows=pending
-webtransport@1/laws/early_stream_settings_deadline src=aa63678bb76c37df sig=74c16a53d606078b run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
+webtransport@1/laws/buffered_streams_bounded src=a29c5e55195273bc sig=1bf48297c312f812 run=c2c0c6612d4cbb79 bug=96282590340bd27c oracle=76b05a6f342fa887 rows=pending
+webtransport@1/laws/capsule_totality_property src=9b04fa4f522d308a sig=3814b93ae5861e94 run=c2c0c6612d4cbb79 bug=2efebd89b12e2f7a oracle=90bbe932424ad9d9 rows=pending
+webtransport@1/laws/certificate_rotation_accepts_either src=0605c2d5f733e5b3 sig=cdc7fae22a349f6c run=c2c0c6612d4cbb79 bug=06b83303e3d1f78e oracle=81b554894f74dcb1 rows=pending
+webtransport@1/laws/codepoints_match_draft src=5fd274fcc1457a99 sig=1674185108c4607d run=c2c0c6612d4cbb79 bug=dbd33b71b61e4ef7 oracle=d6234ba3970c4caa rows=pending
+webtransport@1/laws/early_stream_settings_deadline src=d115196f20c909af sig=39abeb1e30550e78 run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
 webtransport@1/laws/huffman_round_trip_and_vectors src=5b43024d001ac83a sig=131565243a9bcf51 run=c2c0c6612d4cbb79 bug=2099c4d65433dd9e oracle=e3196c115b992313 rows=pending
-webtransport@1/laws/pooled_datagrams_stay_with_their_session src=d7b76d9190f4c2f5 sig=225928cf39f0b000 run=c2c0c6612d4cbb79 bug=7d57224474afafae oracle=1ea01027744cb8dd rows=pending
-webtransport@1/laws/pooled_streams_stay_with_their_session src=8bb6138b636dd6d3 sig=bcb06712ea0d21d6 run=c2c0c6612d4cbb79 bug=1fc152d586aca469 oracle=de323e17fc736f13 rows=pending
+webtransport@1/laws/pooled_datagrams_stay_with_their_session src=4fd90674aae4fd85 sig=c070ffa8479fc41e run=c2c0c6612d4cbb79 bug=7d57224474afafae oracle=1ea01027744cb8dd rows=pending
+webtransport@1/laws/pooled_streams_stay_with_their_session src=f923a7db27bbc467 sig=fc50aaf2f8ad46fb run=c2c0c6612d4cbb79 bug=1fc152d586aca469 oracle=de323e17fc736f13 rows=pending
 webtransport@1/laws/qpack_static_vectors src=99b53e57f0d3c36e sig=ae1bcfe24d4714b2 run=c2c0c6612d4cbb79 bug=8eafda5ca2419c78 oracle=d56e927592378f38 rows=pending
-webtransport@1/laws/refusals src=9c474f49353cdd7b sig=ec9a4cadf7350ba1 run=c2c0c6612d4cbb79 bug=eeaf2246e227b49d oracle=9d77d4929a698335 rows=pending
+webtransport@1/laws/refusals src=29a42cc24ae4931f sig=242405665196db78 run=c2c0c6612d4cbb79 bug=eeaf2246e227b49d oracle=9d77d4929a698335 rows=pending
 webtransport@1/laws/reviewed_qpack src=9551b354c886e0f3 sig=6611c8ef430f5453 run=c2c0c6612d4cbb79 bug=fb00c8e4e6e36a99 oracle=a1297070d3a584be rows=pending
-webtransport@1/laws/session_close_resets_its_streams_only src=bc846f07ab072b21 sig=9abf9fe0b64f2cca run=c2c0c6612d4cbb79 bug=fe337fcdfb7ae9ac oracle=ffb94aca18273b67 rows=pending
-webtransport@1/laws/session_flow_control src=1eaa459c36803e88 sig=dc9d143f0e2112a9 run=c2c0c6612d4cbb79 bug=35069726e1940d44 oracle=15147efb11c72879 rows=pending
+webtransport@1/laws/session_close_resets_its_streams_only src=9b8a9b2e71302437 sig=42a3b2b82c30cea8 run=c2c0c6612d4cbb79 bug=fe337fcdfb7ae9ac oracle=ffb94aca18273b67 rows=pending
+webtransport@1/laws/session_flow_control src=8cebd4b99d858812 sig=54d1533e230ee06b run=c2c0c6612d4cbb79 bug=35069726e1940d44 oracle=15147efb11c72879 rows=pending
+webtransport@1/laws/upgrade_origin_parity src=37c03f738dea5678 sig=ac843dec9f1ec6ec run=b220d99b184bf6ff bug=- oracle=- rows=pending
 webtransport@1/laws/wire_decode_totality_property src=dc5868bf430ee780 sig=97c5e53cbfb32416 run=c2c0c6612d4cbb79 bug=6cc23aa4581dbc0e oracle=5c7ae2d076d5dec4 rows=pending

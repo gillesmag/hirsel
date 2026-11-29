@@ -2,7 +2,8 @@
 
 Source admission (`Prefix`, `source`, `trusted`) is [ingress_policy](ingress_policy.md).
 
-`defaults` supplies max_frame 262144, pending_max 1024 and upgrade/Hello/
+`defaults(take origin)` requires a [WebSocket origin policy](../../../docs/spec/http.md#websocket-origin-policy).
+It supplies max_frame 262144, pending_max 1024 and upgrade/Hello/
 close/idle durations 5000/10000/5000/30000 milliseconds. `pending` allocates
 one bounded token channel. `acquire` returns a Pending resource or None for
 HTTP 503. The resource returns its token on timeout, refusal, allocation
@@ -20,6 +21,10 @@ the runner owner. `refuse_socket` sends a bounded HTTP refusal while keeping
 its socket halves inside wsock. `client` uses sixteen
 bytes from host.random for its challenge, requires hirsel.7, rejects extensions,
 and keeps response read-ahead the same way. It returns `Connected` and a client encoder.
+
+`Config.origin` applies to socket upgrades, including `server_with_site`.
+An origin refusal sends 403 before 101 and returns `Http(403)` without an
+`Upgraded` socket. Native-only listeners can pass `http_origin.native_origin()`.
 
 `server_with_site` serves GET and HEAD on the listener before upgrading.
 It passes the path without query or fragment to the site selector and uses the

@@ -68,7 +68,8 @@ fn echo(take upgraded: std.wsock.Upgraded, clock: Clock, tasks: Tasks, config: s
     let mut writer = take initial_writer
     let mut output = std.wsock.outbound(Server, config, None)?
     let (tx, rx): (Sender[Notice], Receiver[Notice]) = channel.new(1)
-    let reading = Reading(reader: take input, tx: channel.sender(tx), clock: clock, config: config)
+    let reading = Reading(reader: take input, tx: channel.sender(tx), clock: clock, config: clone(
+        config))
     let mut child = task.spawn(tasks, bytes 100663296, take reading, reader)
     let mut alarm: Option[Task[()]] = None
     let mut closing = false
@@ -301,14 +302,14 @@ fn serve(n: Net, clock: Clock, tasks: Tasks, out: Stdout, config: std.wsock.Conf
 }
 
 pub fn main(n: Net, clock: Clock, tasks: Tasks, out: Stdout) -> Result[(), std.wsock.Error] waits {
-    let mut config = std.wsock.defaults()
+    let mut config = std.wsock.defaults(std.http_origin.native_origin())
     config.max_frame = 16777216
     serve(n, clock, tasks, out, config)
 }
 
 pub fn idle_probe(n: Net, clock: Clock, tasks: Tasks, out: Stdout) -> Result[(),
     std.wsock.Error] waits {
-    let mut config = std.wsock.defaults()
+    let mut config = std.wsock.defaults(std.http_origin.native_origin())
     config.max_frame = 16777216
     config.idle_ms = 250
     serve(n, clock, tasks, out, config)
@@ -330,8 +331,8 @@ pub fn client_probe(n: Net, clock: Clock, random: Random, a: Args) -> Result[(),
     }
     let mut authority = string.from("localhost:")
     string.push(mut authority, arg)
-    let connected = std.wsock.client(take socket, string.as_bytes(authority), std.wsock.defaults(),
-        clock, random)?
+    let connected = std.wsock.client(take socket, string.as_bytes(authority), std.wsock.defaults(
+        std.http_origin.native_origin()), clock, random)?
     let std.wsock.Connected(reader: input, writer: output, outgoing: encoding, timers: time) =
         take connected
     let mut receiving = take input

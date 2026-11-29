@@ -18,7 +18,7 @@ fn managed_address(status: runner.Status) -> Addr {
 
 fn managed_settings(dir: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net, listen: Addr,
     stop: runner.Stop) -> runner.PlaceConfig[(), Hd, ()] {
-    let mut wire = runner.wire_defaults(65536u64)
+    let mut wire = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     wire.n_pool = 4194304u64
     runner.PlaceConfig(backing: runner.disk_backing(dir), sizes: {
         let mut supplied_store = store.default_settings()

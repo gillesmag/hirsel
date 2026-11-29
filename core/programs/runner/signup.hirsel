@@ -334,14 +334,14 @@ fn exercise(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) -
     let trigger_config_grants: runner.Grants[Grants, Tables, Services] = runner.Grants(
         attempt: Some(runner.Mint(seed: take services, mint: make_grants, mint_bytes: 65536u64,
         mint_steps: runner.DEFAULT_STEPS)), call: None, claim: None, bind: None)
-    let mut wire = runner.wire_defaults(65536u64)
+    let mut wire = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     wire.n_pool = 4194304u64
     let options = triggers.law_options()
     let settings: runner.PlaceConfig[Grants, Tables, Services] = runner.PlaceConfig(
         backing: runner.disk_backing(dir), sizes: {
         clone(options.settings)
     }, selection: Current(0u64), place: code.describe(place), n_place: PLACE_BYTES,
-        on_migrate: None, schema: code.describe(schema), session: wire, max_sessions: 1u64,
+        on_migrate: None, schema: code.describe(schema), session: clone(wire), max_sessions: 1u64,
         proxies: list.new(), publisher_bytes: Some(PLACE_BYTES), listen: Tcp(Addr(ip: V4(
         0x7f000001u32), port: 0u16)), net: net, tasks: tasks, clock: clock, random: random,
         stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: None, grants: Some(

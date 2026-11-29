@@ -124,7 +124,7 @@ pub fn host_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net, 
     errors: Stderr) -> Result[(), Exit] waits {
     let serve = scoped fn(take stopping: Receiver[()]) -> Result[runner.Ended,
         runner.MainError] waits {
-        let mut wire = runner.wire_defaults(131072u64)
+        let mut wire = runner.wire_defaults(131072u64, std.http_origin.native_origin())
         wire.n_pool = 4194304u64
         wire.socket.max_frame = 131072u64
         let mut disk = options()
@@ -157,7 +157,7 @@ pub fn identity_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: N
     let serve = scoped fn(take stopping: Receiver[()]) -> Result[runner.Ended,
         runner.MainError] waits {
         let n_place = 524288u64
-        let mut wire = runner.wire_defaults(65536u64)
+        let mut wire = runner.wire_defaults(65536u64, std.http_origin.native_origin())
         wire.n_pool = 4194304u64
         let mut disk = options()
         disk.settings.lock_wait_ms = Some(10000u64)
@@ -536,7 +536,7 @@ fn accept(take seed: Accept) -> () waits {
     let Accept(listener: take listener, input: input, tasks: tasks, clock: c, random: random,
         head: take head, post: take post, sessions: sessions) = take seed
     let mut l = take listener
-    let mut config = runner.wire_defaults(65536u64)
+    let mut config = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     // The replay sends up to three calls per owner. Reserve those outcomes
     // within the fixture's frame limit.
     config.socket.max_frame = runner.wire_socket_frame_floor()
@@ -635,7 +635,8 @@ fn drive(c: Clock, r: Random, tasks: Tasks, n: Net, out: Stdout, port: u16, sess
         string.push_u64(mut message, int.widen(source.port))
         result.unwrap(stdout.write(out, message))
         let cn = result.unwrap(runner.wire_client.connect_socket(tasks, take socket, c, r, keys,
-            Some(clone(credential)), std.wsock.defaults(), until, 5000u64))
+            Some(clone(credential)), std.wsock.defaults(std.http_origin.native_origin()), until,
+            5000u64))
         remember(out, credential)
         list.push(mut connections, take cn)
     }
@@ -793,7 +794,7 @@ fn activation_pairs(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, out: Stdo
     let (stop, stopping): (Sender[()], Receiver[()]) = channel.new(1u64)
     let (watch, watcher): (Sender[Receiver[runner.Phase]], Receiver[Receiver[runner.Phase]]) =
         channel.new(1u64)
-    let mut wire = runner.wire_defaults(131072u64)
+    let mut wire = runner.wire_defaults(131072u64, std.http_origin.native_origin())
     wire.n_pool = 4194304u64
     let placing = if phase == "init" {
         code.describe(prior_place)
@@ -912,9 +913,10 @@ fn freeze_until_stop(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, n: 
     let (watch, watcher): (Sender[Receiver[runner.Phase]], Receiver[Receiver[runner.Phase]]) =
         channel.new(1u64)
     let status = result.unwrap(runner.status_root())
-    let mut wire = runner.wire_defaults(131072u64)
+    let mut wire = runner.wire_defaults(131072u64, std.http_origin.native_origin())
     wire.n_pool = 4194304u64
     wire.socket.max_frame = 65536u64
+    let client_config: std.wsock.Config = clone(wire.socket)
     let config: runner.PlaceConfig[(), Hd, ()] = runner.PlaceConfig(backing: runner.disk_backing(d),
         sizes: {
         let mut supplied_store = store.default_settings()
@@ -946,7 +948,7 @@ fn freeze_until_stop(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, n: 
     list.push(mut keys, body_key(0u64))
     let credential = runner.ingress.credential(r)
     let connection = result.unwrap(runner.wire_client.connect(tasks, n, status_address(latest.read(
-        status)), c, r, keys, Some(clone(credential)), wire.socket))
+        status)), c, r, keys, Some(clone(credential)), client_config))
     remember(out, credential)
     result.unwrap(stdout.write(out, "FREEZE"))
     runner.wire_client.send_call(connection, store.StreamId(t: 0u64, n: 0u64), 0u64, 0u32, 10000u32,

@@ -112,13 +112,34 @@ pub fn replay() -> runner.ReplayEntry[jwtbind.Grant, Tables] {
     runner.replay_entry(code.describe(register), code.describe(schema), PLACE_BYTES)
 }
 
+fn websocket_origin(a: Args) -> Result[std.http_origin.OriginPolicy, Exit] {
+    let invalid = Exit(status: 2u8)
+    let mut origins: List[String] = list.new()
+    let mut i = 0u64
+    while i < args.len(a) {
+        if option.unwrap(args.get(a, i)) == "--origin" {
+            i += 1
+            let Some(origin) = args.get(a, i) else {
+                return Error(invalid)
+            }
+            list.push(mut origins, string.from(origin))
+        }
+        i += 1
+    }
+    if list.len(origins) == 0 {
+        return Error(invalid)
+    }
+    Ok(std.http_origin.origin_policy(take origins, false) ?=> |_error| invalid)
+}
+
 pub fn main(directory: Dir, web: Dir, net: Net, clock: Clock, random: Random, tasks: Tasks,
     args: Args, process: Process, errors: Stderr) -> Result[(), Exit] waits {
     runner.main(args, process, errors, tasks, clock, code.describe(register), code.describe(schema),
         scoped fn(take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
         let selected = runner.launch_selection(args) ?=> Usage
+        let origin = websocket_origin(args) ?=> Usage
         let verifier = auth.local_verifier(net, clock, random, tasks)
-        let mut session = runner.wire_defaults(65536u64)
+        let mut session = runner.wire_defaults(65536u64, take origin)
         session.site = Some(std.wsock.Site(dir: web, find: asset, sdk: true))
         let config = runner.PlaceConfig(backing: runner.disk_backing(directory),
             sizes: store.default_settings(), selection: take selected, place: code.describe(

@@ -106,7 +106,7 @@ pub fn main(store_dir: Dir, args: Args, process: Process, errors: Stderr, clock:
         let grants: runner.Grants[Net, Handles, Net] = runner.Grants(attempt: None, call: Some(
             take calls), claim: None, bind: Some(runner.Mint(seed: net, mint: mint_network,
             mint_bytes: 4096u64, mint_steps: runner.DEFAULT_STEPS)))
-        let mut session = runner.wire_defaults(131072u64)
+        let mut session = runner.wire_defaults(131072u64, std.http_origin.native_origin())
         session.n_relay = 262144u64
         session.n_granted = 2097152u64
         let config: runner.PlaceConfig[Net, Handles, Net] = runner.PlaceConfig(

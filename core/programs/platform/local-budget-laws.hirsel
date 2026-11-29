@@ -88,7 +88,7 @@ pub fn law_local_small_place_budget(parent: Dir, clock: Clock, random: Random, t
         Error(_) => fail("2890: route refused"),
     }
     let wanted = small_keys()
-    let mut socket = local_wire().socket
+    let mut socket = std.wsock.defaults(std.http_origin.native_origin())
     socket.max_frame = runner.wire_socket_frame_floor()
     let dialer = option.unwrap(local.dialer(held))
     let client = match runner.wire_client.connect_dial(tasks, take dialer, clock, random, wanted,

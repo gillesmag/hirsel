@@ -712,17 +712,11 @@ WebTransport binds this `u32` at endpoint creation. Default 13 days or one secon
 
 The WebTransport endpoint owner binds this `List[String]` at endpoint creation. No default. Only exact matches reach the application. Other authorities receive 404. Omission refuses with `Missing("place.webtransport.authorities")`.
 
-<a id="place-webtransport-origins"></a>
+<a id="place-webtransport-origin"></a>
 
-## `place.webtransport.origins`
+## `place.webtransport.origin`
 
-The WebTransport endpoint owner binds this `List[String]` at endpoint creation. No default. A supplied Origin must match exactly or the server replies 403. Omission refuses with `Missing("place.webtransport.origins")`.
-
-<a id="place-webtransport-require-origin"></a>
-
-## `place.webtransport.require_origin`
-
-The WebTransport endpoint owner binds this `bool` at endpoint creation. No default. True refuses a request without Origin with 403. Omission refuses with `Missing("place.webtransport.require_origin")`.
+The WebTransport endpoint owner supplies a `std.http_origin.OriginPolicy` at endpoint creation. There is no default. Build the policy with an explicit origin allowlist and `require_origin` flag. Invalid entries refuse configuration. See the [shared upgrade rules](spec/http.md#websocket-origin-policy).
 
 <a id="place-webtransport-sessions"></a>
 

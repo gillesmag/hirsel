@@ -1,0 +1,90 @@
+/// The browser admission policy for WebSocket and WebTransport upgrades.
+pub opaque type OriginPolicy: shareable + send {
+    origins: Option[Arc[List[String]]],
+    require_origin: bool,
+}
+
+pub type OriginError: key = InvalidOrigin(u64)
+
+/// Validates each allowlist entry as a serialized scheme://host[:port] origin.
+pub fn origin_policy(take origins: List[String], require_origin: bool) -> Result[OriginPolicy,
+    OriginError] {
+    for i in 0u64 .. list.len(origins) {
+        let text = origins[i]
+        let Ok(parsed) = uri.parse(text) else {
+            return Error(InvalidOrigin(i))
+        }
+        let Some(host) = parsed.host else {
+            return Error(InvalidOrigin(i))
+        }
+        if parsed.scheme == None || parsed.userinfo != None || parsed.path.start !=
+            parsed.path.end || parsed.query != None || parsed.fragment != None {
+            return Error(InvalidOrigin(i))
+        }
+        let raw = string.as_bytes(text)
+        if let Name(name) = host {
+            if name.start == name.end {
+                return Error(InvalidOrigin(i))
+            }
+            for at in name.start .. name.end {
+                let b = raw[at]
+                if !(int.is_ascii_alpha(b) || int.is_ascii_digit(b) || b == b'.' || b == b'-' ||
+                    b == b'_') {
+                    return Error(InvalidOrigin(i))
+                }
+            }
+        }
+        if let Some(port) = parsed.port {
+            if port.start == port.end || port.end - port.start > 1 && raw[port.start] == b'0' {
+                return Error(InvalidOrigin(i))
+            }
+        }
+    }
+    let allowed: Option[Arc[List[String]]] = if list.len(origins) == 0 {
+        None
+    } else {
+        Some(arc.new(take origins))
+    }
+    Ok(OriginPolicy(origins: take allowed, require_origin))
+}
+
+/// An empty allowlist that admits clients that omit Origin.
+pub fn native_origin() -> OriginPolicy {
+    OriginPolicy(origins: None, require_origin: false)
+}
+
+/// Checks the value of a single Origin field. Valid entries contain ASCII letters
+/// only in the scheme and host, so folding the comparison leaves the port exact.
+pub fn origin_allowed(policy: OriginPolicy, origin: Option[View[Bytes]]) -> bool {
+    let Some(value) = origin else {
+        return !policy.require_origin
+    }
+    let Some(allowed) = view policy.origins else {
+        return false
+    }
+    for i in 0u64 .. list.len(allowed) {
+        if http1.equal_ascii(string.as_bytes(allowed[i]), value) {
+            return true
+        }
+    }
+    false
+}
+
+/// Extracts a single Origin from a parsed HTTP/1 head. Repeated fields refuse.
+pkg fn upgrade_origin_allowed(policy: OriginPolicy, input: Bytes, head: View[http1.Head]) -> bool {
+    let mut origin: Option[http1.Span] = None
+    for i in 0u64 .. head.count {
+        let field = head.fields[i]
+        if http1.equal_ascii(list.slice(input, field.name.start, field.name.end), b"origin") {
+            if origin != None {
+                return false
+            }
+            origin = Some(field.value)
+        }
+    }
+    if let Some(span) = origin {
+        origin_allowed(policy, Some(list.slice(input, span.start, span.end)))
+    } else {
+        origin_allowed(policy, None)
+    }
+}

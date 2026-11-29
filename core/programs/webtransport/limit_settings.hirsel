@@ -1,0 +1,12 @@
+// The resource document accepts quotas. The endpoint owner supplies origin separately.
+pkg type Limits {
+    sessions: u16,
+    sessions_per_connection: u16,
+    pending_connects: u16,
+    streams_bidi: u64,
+    streams_uni: u64,
+    data: u64,
+    buffered: u16,
+    buffered_datagrams: u16,
+    header_bytes: u32,
+}

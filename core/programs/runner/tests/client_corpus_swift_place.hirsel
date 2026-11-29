@@ -76,7 +76,7 @@ pub fn swift_corpus_main(root: Dir, net: Net, clock: Clock, random: Random, task
     argv: Args, input: Stdin, out: Stdout) -> Result[(), Exit] waits {
     launch_server(argv, clock, code.describe(swift_place), code.describe(swift_schema),
         scoped fn() -> Result[(), Exit] waits {
-        let mut session = wire_defaults(65536u64)
+        let mut session = wire_defaults(65536u64, std.http_origin.native_origin())
         session.n_pool = 4194304u64
         session.socket.max_frame = 65536u64
         let settings: PlaceConfig[(), SwiftTables, ()] = PlaceConfig(backing: temp_backing(root),

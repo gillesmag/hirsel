@@ -2,7 +2,7 @@
 // creates one session, `A`, over a disk store, so a second live child of it cannot open the
 // store: it is refused `Held`.
 fn local_wire() -> runner.WireConfig {
-    let mut wire = runner.wire_defaults(65536u64)
+    let mut wire = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     wire.n_pool = 4194304u64
     wire
 }

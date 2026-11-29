@@ -21,7 +21,7 @@ type ServingDirectory {
 
 fn directory_start(take backing: runner.Backing, clock: Clock, random: Random, tasks: Tasks,
     net: Net) -> ServingDirectory waits {
-    let mut wire = runner.wire_defaults(65536u64)
+    let mut wire = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     wire.n_pool = 4194304
     let mut sizes = store.default_settings()
     sizes.resident_limit = Some(1048576)
@@ -73,8 +73,9 @@ fn directory_connect(address: Addr, clock: Clock, random: Random, net: Net) ->
     runner.client.Client waits {
     let keys = result.unwrap(runner.client.entry_keys(code.describe(
         directory.register_u64_directory_place)))
-    result.unwrap(runner.client.client_at(net, clock, random, keys, std.wsock.defaults(), address,
-        string.as_bytes("127.0.0.1"), Some(runner.ingress.credential(random)), None, 5000u64))
+    result.unwrap(runner.client.client_at(net, clock, random, keys, std.wsock.defaults(
+        std.http_origin.native_origin()), address, string.as_bytes("127.0.0.1"), Some(
+        runner.ingress.credential(random)), None, 5000u64))
 }
 
 fn directory_claim_request(key: u64, node: u64, term: u64, clock: Clock) ->

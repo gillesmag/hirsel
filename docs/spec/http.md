@@ -360,6 +360,23 @@ the halves and tail. An incomplete 101 closes the socket. The runner's `GET /hir
 raw upgrade route. The session's `hello_ms` starts at the 101. HTTP-1 governs both socket
 slots.
 
+#### WebSocket origin policy
+
+Under SPEC-RULE-1128, `std.wsock.Config.origin` and the `origin` argument to
+`std.http.websocket_upgrade` require a `std.http_origin.OriginPolicy`. Build it with
+an explicit allowlist of serialized origins (`scheme://host[:port]`, RFC 6454
+§6.2) and an explicit `require_origin` flag. A malformed allowlist entry
+refuses configuration with its index. `std.http_origin.native_origin()` specifies an
+empty allowlist and permits clients that omit Origin.
+
+The server compares a supplied Origin to each full entry with ASCII case
+folding on the scheme and host. The port spelling and presence are part of
+the match. Wildcards, suffixes, `null`, origin lists and repeated Origin
+fields grant no admission. A missing Origin is admitted only when
+`require_origin` is false. A refused Origin gets 403 before 101 and the
+protocol session does not start. Ordinary HTTP requests remain subject to
+their route's own rules.
+
 ### HTTP-11: Router and raw handlers
 
 A raw handler receives the scoped request, `scratch: Region`, a mutable `Responder` and

@@ -11,7 +11,7 @@ fn event_client_send(mut writer: std.wsock.Writer, mut output: std.wsock.Outboun
 }
 
 fn event_client_peer(take seed: EventClientPeer) waits {
-    let config = std.wsock.defaults()
+    let config = std.wsock.defaults(std.http_origin.native_origin())
     let pool = result.unwrap(std.wsock.pending(config))
     let pending = option.unwrap(result.unwrap(std.wsock.acquire(pool)))
     let dial = result.unwrap(conn.receive(seed.inbox))
@@ -173,8 +173,8 @@ fn event_client_held_call(clock: Clock, random: Random, tasks: Tasks) -> Result[
     list.push(mut keys, event_entry_key(second))
     list.push(mut keys, entry_key(request))
     list.push(mut keys, entry_key(query))
-    let mut connected = result.unwrap(client_dial(dialer, clock, random, keys, std.wsock.defaults(),
-        None, None))
+    let mut connected = result.unwrap(client_dial(dialer, clock, random, keys, std.wsock.defaults(
+        std.http_origin.native_origin()), None, None))
     let a = result.unwrap(subscribe_event(mut connected, first, (), 2000u64))
     let b = result.unwrap(subscribe_event(mut connected, second, (), 2000u64))
     if option.unwrap(result.unwrap(current(connected, a, 1u64))).value != () || option.unwrap(

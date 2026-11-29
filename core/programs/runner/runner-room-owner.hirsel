@@ -662,7 +662,7 @@ fn wire_room_offer[C: send](mut st: WireLoop[C]) -> bool waits {
     st.busy = true
     let end = int.saturating_add(host.mono_ns(st.clock), std.wsock.MESSAGE_NS)
     let job = WireWrite(source: LiveBuffer(take framed), cursor: 0u64, writer: take writer,
-        to: channel.sender(st.to), out: st.out, clock: st.clock, config: st.c.socket, end,
+        to: channel.sender(st.to), out: st.out, clock: st.clock, config: clone(st.c.socket), end,
         can_close: true, guard: std.stream_watch.copy_guard(st.auth_guard), auth_end: st.auth_end,
         close: false, report: None)
     match wire_start(st.tasks, take job) {

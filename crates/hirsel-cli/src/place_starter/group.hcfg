@@ -9,7 +9,7 @@ host_v1.Group(
     // Source deployment takes the program's grants from hirsel.hcfg.
     grants: [],
     package_roots: [],
-    args: [],
+    args: ["--origin", "http://127.0.0.1:7800"],
     front: None,
     recording: None,
 )

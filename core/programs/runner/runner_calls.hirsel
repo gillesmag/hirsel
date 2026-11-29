@@ -870,7 +870,7 @@ fn drive_granted_copies(take d: Drive) -> () waits {
     let mut requested: List[Bytes] = list.new()
     list.push(mut requested, key_of(code.identity(code.describe(stamp_wire)), std.codec.of_u64(),
         std.codec.of_u64(), None))
-    let mut config = runner.wire_defaults(524288u64)
+    let mut config = runner.wire_defaults(524288u64, std.http_origin.native_origin())
     config.budget = 65536u64
     config.socket.max_frame = runner.wire_socket_frame_floor()
     config.n_granted = 131072u64
@@ -931,7 +931,7 @@ fn drive_granted_budget_refused(take d: Drive) -> () waits {
     list.push(mut requested, clone(stamp_key))
     let write_slot = wire_client.slot(requested, k_write())
     let stamp_slot = wire_client.slot(requested, take stamp_key)
-    let mut config = runner.wire_defaults(524288u64)
+    let mut config = runner.wire_defaults(524288u64, std.http_origin.native_origin())
     config.budget = 65536u64
     config.socket.max_frame = runner.wire_socket_frame_floor()
     let given: runner.Grants[WireStamp, (), WireStamp] = runner.Grants(attempt: None, call: Some(

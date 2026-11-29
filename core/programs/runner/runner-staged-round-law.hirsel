@@ -194,7 +194,7 @@ fn staged_subscribe_to(to: PublisherPost, tasks: Tasks, clock: Clock, random: Ra
     StagedOwner] waits {
     let (head, unused_head): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
     let service: Service[WireSession[()]] = wire_service_seed(random, no_wire(), head, clock, tasks,
-        wire_defaults(1048576u64), string.new())
+        wire_defaults(1048576u64, std.http_origin.native_origin()), string.new())
     let Service(context: take fresh, ..) = take service
     let mut owner = take fresh
     owner.handshake = Open(caller: law_caller(1u64), entries: list.new())
@@ -232,7 +232,8 @@ fn staged_packet(mut peer: StagedOwner, take notice: Notice) -> (u64, Bytes) {
         Batch(at, _, _, _) => at,
         _ => fail("L61 expected a subscription Batch"),
     }
-    let out = result.unwrap(std.wsock.outbound(Server, wire_defaults(0u64).socket, None))
+    let out = result.unwrap(std.wsock.outbound(Server, std.wsock.defaults(
+        std.http_origin.native_origin()), None))
     let packed = result.unwrap(encode_published_frame(out, frame, peer.work.state.packing))
     (version, take packed)
 }
@@ -769,7 +770,8 @@ fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: T
         return Error(
             "L91 F5: unchanged-version Release emitted a subscription frame or wrong reply count")
     }
-    let out_ws = result.unwrap(std.wsock.outbound(Server, wire_defaults(0u64).socket, None))
+    let out_ws = result.unwrap(std.wsock.outbound(Server, std.wsock.defaults(
+        std.http_origin.native_origin()), None))
     let actual_bytes = result.unwrap(encode_published_frame(out_ws, out_frame,
         peer.work.state.packing))
     result.unwrap(channel.send(rec_cmds, ()))
@@ -781,7 +783,8 @@ fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: T
     let StagedSocket(packet: take recorded_bytes, ..) = result.unwrap(channel.receive(writes))
     let mut expected_rows: List[Done] = list.with_capacity(1u64)
     list.push(mut expected_rows, Done(stream: sid, p: 0u64, outcome: Returned(take reply_payload)))
-    let expected_ws = result.unwrap(std.wsock.outbound(Server, wire_defaults(0u64).socket, None))
+    let expected_ws = result.unwrap(std.wsock.outbound(Server, std.wsock.defaults(
+        std.http_origin.native_origin()), None))
     let expected_bytes = result.unwrap(encode_published_frame(expected_ws, Batch(v, list.new(),
         take expected_rows, list.new()), peer.work.state.packing))
     if recorded_bytes != expected_bytes {

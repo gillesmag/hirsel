@@ -180,7 +180,7 @@ fn server(take seed: Server) -> () waits {
         },
         Error(_) => return
     }
-    let mut config = runner.wire_defaults(1048576u64)
+    let mut config = runner.wire_defaults(1048576u64, std.http_origin.native_origin())
     config.socket.close_ms = 200u64
     if let Some(mode) = args.get(a, 0u64) {
         if mode == "welcome_with_small_budget" {
@@ -236,7 +236,7 @@ fn fault_listener(n: Net, c: Clock, tasks: Tasks, out: Stdout, reject: bool) -> 
         Error(_) => return Error(Exit(status: 1u8)),
     }
     let mail = result.unwrap(runner.mailbox(1u64, RowsOnly))
-    let mut config = runner.wire_defaults(0u64)
+    let mut config = runner.wire_defaults(0u64, std.http_origin.native_origin())
     if reject {
         config.budget = 100u64
     }

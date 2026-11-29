@@ -167,7 +167,7 @@ pub fn main(
             bind: Some(runner.Mint(seed: PlaceSeed(data: data_dir, cache: cache_dir),
                 mint: mint_bind, mint_bytes: 4096u64, mint_steps: runner.DEFAULT_STEPS)),
         )
-        let mut sess = runner.wire_defaults(131072u64)
+        let mut sess = runner.wire_defaults(131072u64, std.http_origin.native_origin())
         sess.n_relay = 262144u64
         let cfg: runner.PlaceConfig[PlaceGrant, PlaceTables, PlaceSeed] = runner.PlaceConfig(
             backing: runner.disk_backing(store_dir),

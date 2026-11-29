@@ -539,17 +539,17 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launc
                     let (take addresses, take session_wire, take serve_grants, take from_serve) =
                         option.unwrap(replace(mut unused_listener_inputs, None))
                     let target = string.from(current.target)
-                    let serving_config = ServePlace(listener: take listener, config: wire_config,
-                        window: credit_window, tasks: tasks, clock: clock, random: random,
+                    let serving_config = ServePlace(listener: take listener, config: clone(
+                        wire_config), window: credit_window, tasks, clock, random,
                         wire: take session_wire, grants: take serve_grants, max_sessions: limit,
                         proxies: take addresses, target: take target, publisher: take pub_to,
-                        placing: share_placing(made), n_place: n_place, rooms, head: channel.sender(
-                        head_to), inbox: take from_serve, to: channel.sender(serve_to),
+                        placing: share_placing(made), n_place, rooms, head: channel.sender(head_to),
+                        inbox: take from_serve, to: channel.sender(serve_to),
                         events: channel.sender(to), drain: latest.handle(drain),
-                        status: latest.handle(status), idle: idle, first_write: match hosting {
+                        status: latest.handle(status), idle, first_write: match hosting {
                         Some(host) => Some(channel.sender(host.ack)),
                         None => None
-                    }, report: report)
+                    }, report)
                     let run: fn(take ServePlace[G, H]) -> () waits = run_serve_place
                     serving = Some(task.spawn(tasks, bytes serving_reserve, take serving_config,
                         run))

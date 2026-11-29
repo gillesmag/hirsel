@@ -55,13 +55,14 @@ fn wt_endpoint() -> webtransport.Endpoint {
     list.push(mut auths, "server")
     let mut origins: List[String] = list.new()
     list.push(mut origins, "https://good.example")
-    let admission = webtransport.Admission(authorities: take auths, origins: take origins,
-        require_origin: false)
-    let limits = webtransport.Limits(sessions: 8, sessions_per_connection: 4, pending_connects: 4,
-        streams_bidi: 16, streams_uni: 32, data: 131072, buffered: 8, buffered_datagrams: 8,
-        header_bytes: 4096)
-    result.unwrap(webtransport.endpoint(take admission, limits, webtransport.default_settings(),
-        webtransport.TransportGrant(connections: 16, memory_bytes: 33554432)))
+    let admission = webtransport.Admission(authorities: take auths)
+    let origin = result.unwrap(std.http_origin.origin_policy(take origins, false))
+    let limits = webtransport.Limits(origin: take origin, sessions: 8, sessions_per_connection: 4,
+        pending_connects: 4, streams_bidi: 16, streams_uni: 32, data: 131072, buffered: 8,
+        buffered_datagrams: 8, header_bytes: 4096)
+    result.unwrap(webtransport.endpoint(take admission, take limits,
+        webtransport.default_settings(), webtransport.TransportGrant(connections: 16,
+        memory_bytes: 33554432)))
 }
 
 type Peer {

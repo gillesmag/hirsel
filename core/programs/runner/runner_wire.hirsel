@@ -109,7 +109,8 @@ fn wire(out: std.wsock.Outbound, x: runner.Frame, expected: Bytes) -> bool {
 }
 
 pub fn law_frame_vectors() -> bool {
-    let out = result.unwrap(std.wsock.outbound(Server, runner.wire_defaults(0u64).socket, None))
+    let out = result.unwrap(std.wsock.outbound(Server, std.wsock.defaults(
+        std.http_origin.native_origin()), None))
     // want: identity blob, two u64 fingerprints and the recovery option
     let c_want: std.codec.Codec[runner.Want] = std.codec.of()
     if !vector(c_want, runner.Want(identity: b("aabb"), args_fp: 0x0102030405060708u64,

@@ -24,9 +24,9 @@ fn block_event_packet(clock: Clock, tasks: Tasks, config: WireConfig, take check
     let original = result.unwrap(encode_published_frame(out, private_frame, list.new()))
     let job = WireWrite(source: EventPrefix(box.new(EventFrame(packet: take original,
         instances: take generations, check: take check))), cursor: 0u64, writer: box.new(
-        take writable), to: channel.sender(to), out: out, clock: clock, config: config.socket,
-        end: int.saturating_add(host.mono_ns(clock), std.wsock.MESSAGE_NS), can_close: true,
-        guard: None, auth_end: None, close: false, report: None)
+        take writable), to: channel.sender(to), out: out, clock: clock, config: clone(
+        config.socket), end: int.saturating_add(host.mono_ns(clock), std.wsock.MESSAGE_NS),
+        can_close: true, guard: None, auth_end: None, close: false, report: None)
     let Ok(take child) = wire_start(tasks, take job) else {
         return Error("writer did not block")
     }
@@ -79,7 +79,7 @@ fn finish_blocked_packet(tasks: Tasks, take stalled: BlockedEvent, mut service: 
 // and the owner generation can change while the writer is out.
 @test
 fn event_blocked_writer(clock: Clock, random: Random, tasks: Tasks) -> Result[(), String] waits {
-    let config = wire_defaults(1048576u64)
+    let config = wire_defaults(1048576u64, std.http_origin.native_origin())
     for arm in 0u64 .. 3u64 {
         let (head, _requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
         let mut service: Box[Service[WireSession[()]]] = box.new(wire_service_seed(random,
@@ -148,7 +148,7 @@ fn event_budget_update(sub: u32, generation: u64, at: u64, saved_call: Option[u6
 fn event_writer_budget(clock: Clock, random: Random, tasks: Tasks) -> Result[(), String] {
     let (head, _requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
     let mut service: Service[WireSession[()]] = wire_service_seed(random, no_wire(), head, clock,
-        tasks, wire_defaults(1048576u64), string.new())
+        tasks, wire_defaults(1048576u64, std.http_origin.native_origin()), string.new())
     enable_event_wire(mut service)
     let mut work = wire_work()
     work.state.splice = true

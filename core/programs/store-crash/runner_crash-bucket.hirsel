@@ -53,7 +53,7 @@ fn bucket_config(argv: Args, key: Secret, c: Clock, r: Random, tasks: Tasks, n: 
     let backing = runner.BucketBacking(net: n, place: take spot, credentials: take credentials,
         lanes: std.object.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64),
         level: "bucket", op_ms: 30000u64, cache: None, claim_auth: Some(operator_adopt(r)))
-    let mut wire = runner.wire_defaults(65536u64)
+    let mut wire = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     wire.n_pool = 4194304u64
     let selection = runner.launch_selection(argv)?
     let groups = if has_flag(argv, "--release-check") {
@@ -212,7 +212,8 @@ fn bucket_hold(argv: Args, key: Secret, c: Clock, r: Random, tasks: Tasks, n: Ne
         list.push(mut keys, runner.client.entry_key(counter))
     }
     let cn = result.unwrap(runner.wire_client.connect(tasks, n, option.unwrap(seen.addr), c, r,
-        keys, Some(runner.ingress.credential(r)), std.wsock.defaults()))
+        keys, Some(runner.ingress.credential(r)), std.wsock.defaults(
+        std.http_origin.native_origin())))
     let observed = if release_check {
         Some((out, live_counter(cn, out) + 1u64))
     } else {
@@ -339,7 +340,7 @@ pub fn stop_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Std
         host.stopped(process)
         let start = scoped fn(take stopping: Receiver[()]) -> Result[runner.Ended,
             runner.MainError] waits {
-            let mut wire = runner.wire_defaults(131072u64)
+            let mut wire = runner.wire_defaults(131072u64, std.http_origin.native_origin())
             wire.n_pool = 4194304u64
             let config: runner.PlaceConfig[(), Hd, ()] = runner.PlaceConfig(
                 backing: runner.disk_backing(d), sizes: {

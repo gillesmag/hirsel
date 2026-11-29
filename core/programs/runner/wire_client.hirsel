@@ -538,7 +538,7 @@ pub fn pair[G: send, H: shareable + inert + send](tasks: Tasks, n: Net, c: Clock
     post: runner.PublisherPost, place: StaticFn[fn(mut runner.Registry[G, H]) -> Result[(),
     runner.RegisterError]], keys: List[Bytes], take token: Option[Bytes], q: u64, n_session: u64) ->
     Result[(Conn, Task[Result[(), std.wsock.Error]]), std.wsock.Error] waits {
-    let mut config = runner.wire_defaults(524288u64)
+    let mut config = runner.wire_defaults(524288u64, std.http_origin.native_origin())
     config.budget = 65536u64
     config.socket.max_frame = runner.wire_socket_frame_floor()
     let no_grants: Option[runner.CallGrant[G]] = None
@@ -583,7 +583,7 @@ pub fn pair_config[G: send, H: shareable + inert + send](tasks: Tasks, n: Net, c
     }
     let seed = Server(listener: take l, peer: peer, tasks: tasks, clock: c, random: random,
         wire: take session_wire, grants: take grants, head: channel.sender(head),
-        post: runner.share_post(post), config: config, place: place)
+        post: runner.share_post(post), config: clone(config), place: place)
     let run: fn(take Server[G, H]) -> Result[(), std.wsock.Error] waits = server
     let mut h = task.spawn(tasks, bytes n_session, take seed, run)
     match connect_socket(tasks, take client, c, random, keys, take token, config.socket, until,

@@ -267,7 +267,8 @@ fn board_socket_trial(d: Dir, clock: Clock, random: Random, tasks: Tasks, poison
     let mut transcript: List[Bytes] = list.new()
     for i in 0u64 .. 2u64 {
         let frame = option.unwrap(result.unwrap(wire_take_output(peer.owner, mut peer.work)))
-        let outbound = result.unwrap(std.wsock.outbound(Server, wire_defaults(0u64).socket, None))
+        let outbound = result.unwrap(std.wsock.outbound(Server, std.wsock.defaults(
+            std.http_origin.native_origin()), None))
         let bytes_out = result.unwrap(encode_published_frame(outbound, frame,
             peer.work.state.packing))
         result.unwrap(channel.send(commands, ()))
@@ -504,7 +505,8 @@ fn witness_trial(tasks: Tasks, out: Stdout) -> WitnessRows waits {
         Reset(at, _, _) => at,
         _ => fail("witness writer missed reset")
     }
-    let outbound = result.unwrap(std.wsock.outbound(Server, wire_defaults(0u64).socket, None))
+    let outbound = result.unwrap(std.wsock.outbound(Server, std.wsock.defaults(
+        std.http_origin.native_origin()), None))
     let packet = result.unwrap(encode_published_frame(outbound, frame, peer.work.state.packing))
     result.unwrap(channel.send(commands, ()))
     if result.unwrap(host.send_pair(mut socket, packet, b"", Never)) != list.len(packet) {

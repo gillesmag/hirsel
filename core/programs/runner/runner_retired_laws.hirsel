@@ -449,7 +449,7 @@ fn retired_session(c: Clock, r: Random, tasks: Tasks, end: u64) -> bool waits {
     let (inbox, events): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(16u64)
     let reg = result.unwrap(placed(code.describe(subs_place), 1048576u64))
     let mut service: Service[WireSession[()]] = wire_service_seed(r, no_wire(), head, c, tasks,
-        wire_defaults(1048576u64), "fixture")
+        wire_defaults(1048576u64, std.http_origin.native_origin()), "fixture")
     service.context.marked = true
     // Past hello every session holds a Caller; a Subscribe without one ends it (1008).
     wire_law_open(mut service.context, law_caller(7u64))

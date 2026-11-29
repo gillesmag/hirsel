@@ -134,16 +134,16 @@ fn bind(take l: BridgeLink, n: Net, clock: Clock, r: Random, q: units.MediaQueue
             list.push(mut origins, take origin)
             let mut authorities: List[String] = list.with_capacity(1)
             list.push(mut authorities, clone(authority))
-            let admission = webtransport.Admission(authorities: take authorities,
-                origins: take origins, require_origin: true)
-            let web_limits = webtransport.Limits(sessions: links, sessions_per_connection: links,
-                pending_connects: links, streams_bidi: int.widen(limits.requests),
-                streams_uni: int.widen(limits.requests), data: limits.max_buffered,
-                buffered: limits.max_early_streams, buffered_datagrams: limits.max_early_streams,
-                header_bytes: limits.control_bytes)
+            let admission = webtransport.Admission(authorities: take authorities)
+            let policy = std.http_origin.origin_policy(take origins, true) ?=> |_error| Config
+            let web_limits = webtransport.Limits(origin: take policy, sessions: links,
+                sessions_per_connection: links, pending_connects: links, streams_bidi: int.widen(
+                limits.requests), streams_uni: int.widen(limits.requests),
+                data: limits.max_buffered, buffered: limits.max_early_streams,
+                buffered_datagrams: limits.max_early_streams, header_bytes: limits.control_bytes)
             let grant = webtransport.TransportGrant(connections: ep.limits.connections,
                 memory_bytes: transport_bytes)
-            let wt = webtransport.endpoint(take admission, web_limits,
+            let wt = webtransport.endpoint(take admission, take web_limits,
                 webtransport.default_settings(), grant) ?=> |e| WebTransport(e)
             let mut t = webtransport.transport(wt)
             list.push(mut t.alpn, moq.ALPN)

@@ -6,7 +6,7 @@ server from this directory:
 ```sh
 cd core/programs/checkbox
 hirsel sdk ts . --output web/sdk/board
-hirsel run .
+hirsel run . -- --origin http://127.0.0.1:7700
 ```
 
 Open `http://127.0.0.1:7700/`. Click a box, or move with the arrow keys and press
@@ -42,7 +42,8 @@ budgets are unsigned bigints. The decimal parser is
 The runner limits are on by default. Application flags follow `--`, for
 example `-- --ingress 127.0.0.1/32` for a local proxy that supplies the source IP
 in its sanitized `X-Forwarded-For` header. `--listen` takes any 127.0.0.1 port
-the package's Net grant allows.
+the package's Net grant allows. Supply the browser page's origin with `--origin`.
+Repeat the flag to allow more than one origin.
 
 ## Acceptance
 

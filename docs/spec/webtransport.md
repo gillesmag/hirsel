@@ -42,10 +42,9 @@ pub opaque type Endpoint
 pub type SessionHandle: key = SessionHandle(conn: quic.ConnectionHandle, id: quic.StreamId)
 pub type Admission {
     authorities: List[String],
-    origins: List[String],
-    require_origin: bool,
 }
 pub type Limits {
+    origin: std.http_origin.OriginPolicy,
     sessions: u16,
     sessions_per_connection: u16,
     pending_connects: u16,
@@ -81,8 +80,8 @@ pub type WtError = UnknownSession | State | Url | Blocked | Quic(quic.QuicError)
 pub fn default_settings() -> Settings
 pub fn read_settings(input: Bytes, limits: std.data.Limits) -> Result[Settings, std.data.DataError]
 pub fn read_admission(input: Bytes, envelope: std.data.Limits) -> Result[Admission, ReadError]
-pub fn read_limits(input: Bytes, envelope: std.data.Limits) -> Result[Limits, ReadError]
-pub fn endpoint(take admission: Admission, limits: Limits, settings: Settings, grant: TransportGrant) -> Result[Endpoint, SettingsError]
+pub fn read_limits(input: Bytes, envelope: std.data.Limits, take origin: std.http_origin.OriginPolicy) -> Result[Limits, ReadError]
+pub fn endpoint(take admission: Admission, take limits: Limits, settings: Settings, grant: TransportGrant) -> Result[Endpoint, SettingsError]
 pub fn transport(w: Endpoint) -> quic.TransportConfig
 pub fn receive(mut w: Endpoint, mut e: quic.Endpoint, now: u64, events: List[quic.Event], mut out: List[Event])
 pub fn poll(mut w: Endpoint, mut e: quic.Endpoint, now: u64, mut out: List[Event]) -> Option[u64]
@@ -164,12 +163,10 @@ input under WT-4 and returns the next deadline for the QUIC driver's wait.
    It may open streams and send datagrams after sending CONNECT while awaiting the response.
 3. At admission, the server answers an authority outside
    [`place.webtransport.authorities`](../operator-settings.md#place-webtransport-authorities)
-   with `404`. An Origin outside
-   [`place.webtransport.origins`](../operator-settings.md#place-webtransport-origins)
-   receives `403`. If
-   [`place.webtransport.require_origin`](../operator-settings.md#place-webtransport-require-origin)
-   is set, a missing Origin also receives `403`, covering non-browser clients as well.
-   Only an admitted request reaches the application as `Requested`.
+   with `404`. It applies the shared [upgrade origin policy](http.md#websocket-origin-policy)
+   to [`place.webtransport.origin`](../operator-settings.md#place-webtransport-origin)
+   under SPEC-RULE-1128. A refusal sends `403` before `200` and delivers no
+   `Requested` event.
 4. The application calls `answer` once. `Accept` sends `200` with any selected protocol from
    the client's offer, using draft 17 §3.3. The server emits `Ready` with that selection before
    delivering buffered streams or datagrams. Until acceptance it reads nothing beyond the
@@ -284,7 +281,8 @@ A new connection pinned only to the retired certificate receives `Refused(Pin)`.
 
 ## Settings
 
-Callers supply all fields of `Limits` (WT-2). Use `read_settings` to decode a typed
+Callers supply all fields of `Limits` (WT-2). `read_limits` takes the validated
+origin policy separately from the resource document. Use `read_settings` to decode a typed
 `webtransport.Settings` document or pass `default_settings()` to use declared defaults.
 The endpoint validates its settings at creation.
 

@@ -361,13 +361,13 @@ fn m12_ep_cfg() -> quic.EndpointConfig {
 fn m12_web_endpoint() -> webtransport.Endpoint {
     let mut hosts: List[String] = list.new()
     list.push(mut hosts, "sfu.bridge")
-    let admission = webtransport.Admission(authorities: take hosts, origins: list.new(),
-        require_origin: false)
-    let limits = webtransport.Limits(sessions: 4, sessions_per_connection: 4, pending_connects: 4,
-        streams_bidi: 32, streams_uni: 32, data: 262144, buffered: 16, buffered_datagrams: 16,
-        header_bytes: 4096)
-    result.unwrap(webtransport.endpoint(take admission, limits, webtransport.default_settings(),
-        webtransport.TransportGrant(connections: 8, memory_bytes: 33554432)))
+    let admission = webtransport.Admission(authorities: take hosts)
+    let limits = webtransport.Limits(origin: std.http_origin.native_origin(), sessions: 4,
+        sessions_per_connection: 4, pending_connects: 4, streams_bidi: 32, streams_uni: 32,
+        data: 262144, buffered: 16, buffered_datagrams: 16, header_bytes: 4096)
+    result.unwrap(webtransport.endpoint(take admission, take limits,
+        webtransport.default_settings(), webtransport.TransportGrant(connections: 8,
+        memory_bytes: 33554432)))
 }
 
 fn m12_moq_limits() -> moq.Limits {

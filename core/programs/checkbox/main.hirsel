@@ -107,12 +107,14 @@ fn asset(path: Bytes) -> Option[std.wsock.Asset] {
 type Settings {
     listen: Addr,
     proxies: List[std.net.Prefix],
+    origin: std.http_origin.OriginPolicy,
 }
 
 fn settings(a: Args) -> Result[Settings, Exit] {
     let invalid = Exit(status: 2u8)
     let mut listen = Addr(ip: V4(0x7f000001u32), port: 7700u16)
     let mut proxies: List[std.net.Prefix] = list.new()
+    let mut origins: List[String] = list.new()
     let mut i = 0u64
     while i < args.len(a) {
         let name = option.unwrap(args.get(a, i))
@@ -139,12 +141,18 @@ fn settings(a: Args) -> Result[Settings, Exit] {
                 return Error(invalid)
             }
             list.push(mut proxies, prefix)
+        } else if name == "--origin" {
+            list.push(mut origins, string.from(value))
         } else {
             return Error(invalid)
         }
         i += 2u64
     }
-    Ok(Settings(listen: listen, proxies: take proxies))
+    if list.len(origins) == 0 {
+        return Error(invalid)
+    }
+    let origin = std.http_origin.origin_policy(take origins, false) ?=> |_error| invalid
+    Ok(Settings(listen: listen, proxies: take proxies, origin: take origin))
 }
 
 // A stop admits for no extra time, then gives admitted work and open sessions this long.
@@ -153,9 +161,9 @@ const STOP_GRACE_MS: u64 = 5000u64
 // runner.operate owns the place from store open to store close; a SIGINT or SIGTERM closes
 // `stop` (runner.main), which drains and closes the store.
 fn config(n: Net, directory: Dir, web: Dir, c: Clock, random: Random, tasks: Tasks,
-    take selection: runner.Selection, listen: Addr, take proxies: List[std.net.Prefix]) ->
-    runner.PlaceConfig[(), Handles, ()] {
-    let mut session = runner.wire_defaults(65536u64)
+    take selection: runner.Selection, listen: Addr, take proxies: List[std.net.Prefix],
+    take origin: std.http_origin.OriginPolicy) -> runner.PlaceConfig[(), Handles, ()] {
+    let mut session = runner.wire_defaults(65536u64, take origin)
     session.site = Some(std.wsock.Site(dir: web, find: asset, sdk: true))
     runner.PlaceConfig(backing: runner.disk_backing(directory), sizes: store.default_settings(),
         selection: take selection, place: code.describe(place), n_place: N_PLACE, on_migrate: None,
@@ -169,9 +177,9 @@ fn config(n: Net, directory: Dir, web: Dir, c: Clock, random: Random, tasks: Tas
 fn start(n: Net, directory: Dir, web: Dir, c: Clock, random: Random, tasks: Tasks, a: Args,
     errors: Stderr, take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
     let selected = runner.launch_selection(a) ?=> Usage
-    let Settings(listen: listen, proxies: take proxies) = settings(a) ?=> Usage
+    let Settings(listen: listen, proxies: take proxies, origin: take origin) = settings(a) ?=> Usage
     let configured = config(n, directory, web, c, random, tasks, take selected, listen,
-        take proxies)
+        take proxies, take origin)
     let ended = runner.operate_report(take configured, take stop, result.unwrap(
         runner.status_root()), None, errors) ?=> Start
     Ok(ended)
@@ -185,7 +193,7 @@ pub fn main(n: Net, directory: Dir, web: Dir, c: Clock, random: Random, tasks: T
             let runner.PrepareArgs(attempt: take attempt, digest: take digest, fates: take fates) =
                 take candidate
             let configured = config(n, directory, web, c, random, tasks, Reopen, Addr(ip: V4(
-                0x7f000001u32), port: 0u16), list.new())
+                0x7f000001u32), port: 0u16), list.new(), std.http_origin.native_origin())
             return Ok(runner.prepare_place(take configured, take attempt, take digest, take fates,
                 errors) ?=> Start)
         }

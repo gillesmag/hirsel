@@ -37,7 +37,7 @@ fn serve_site(take job: SiteRequest) -> Result[(), std.wsock.Error] waits {
 
 fn request_site(d: Dir, tasks: Tasks, clock: Clock, network: Net, request: String,
     response_room: u64) -> Bytes waits {
-    let config = std.wsock.defaults()
+    let config = std.wsock.defaults(std.http_origin.native_origin())
     let pool = result.unwrap(std.wsock.pending(config))
     let pending = option.unwrap(result.unwrap(std.wsock.acquire(pool)))
     let listened = host.listen(network, Addr(ip: V4(0x7f000001u32), port: 0u16), 1u16)

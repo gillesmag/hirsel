@@ -1982,7 +1982,8 @@ fn ws_echo(take handover: upgrade.Taken) waits {
 
 fn single_listener_ws_route(req: http.Request, scratch: Region, mut out: http.Responder,
     state: assets.Manifest) -> Result[http.Outcome, http.HandlerError] {
-    http.websocket_upgrade(req, Some("hirsel.7"), 4096, Encoded(list.new(), ws_echo))
+    http.websocket_upgrade(req, http_origin.native_origin(), Some("hirsel.7"), 4096, Encoded(
+        list.new(), ws_echo))
 }
 
 fn single_listener_mcp(req: http.Request, scratch: Region, mut body: http.Body,
@@ -2011,9 +2012,8 @@ fn single_listener_mcp(req: http.Request, scratch: Region, mut body: http.Body,
     Ok(Reply(take reply))
 }
 
-// HTTP-10 and RFC 6455 section 4.2. One std.http listener answers a static
-// GET, upgrades /hirsel and echoes one binary frame, and answers an MCP
-// initialize POST through a fixture handler. The accept value is RFC 6455 section 1.3's worked example.
+// HTTP-10 and RFC 6455. One listener serves a static GET, echoes a WebSocket
+// frame and answers an MCP initialize POST. The accept value comes from §1.3.
 // expect: run http_single_listener_websocket_mcp(network) = true
 fn http_single_listener_websocket_mcp(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let mut cfg = test_config()

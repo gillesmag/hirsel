@@ -19,7 +19,7 @@ fn sfu_schema(mut d: store.Declare) -> Result[(), store.Error] {
 }
 
 fn sfu_place(c: Clock, random: Random, tasks: Tasks, net: Net) -> runner.PlaceConfig[(), (), ()] {
-    let mut config = runner.wire_defaults(262144u64)
+    let mut config = runner.wire_defaults(262144u64, std.http_origin.native_origin())
     config.n_pool = 33554432u64
     config.n_relay = 4194304u64
     runner.PlaceConfig(backing: runner.memory_backing(), sizes: store.default_settings(),
@@ -34,7 +34,7 @@ fn sfu_dial(tasks: Tasks, net: Net, c: Clock, random: Random, address: Addr) ->
     runner.room_client.Dial {
     let keys = result.unwrap(runner.fixture.entry_keys(code.describe(sfu_room)))
     runner.room_client.Dial(tasks, net, address, clock: c, random, keys, token: None,
-        socket: runner.wire_defaults(262144u64).socket, entry: 0u32, arg: list.new(),
+        socket: std.wsock.defaults(std.http_origin.native_origin()), entry: 0u32, arg: list.new(),
         within_ms: 5000u64, idle_ms: 3000u64)
 }
 

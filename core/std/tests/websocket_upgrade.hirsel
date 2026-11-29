@@ -271,7 +271,7 @@ type ServedReader: send {
 
 fn served_upgraded(take a: ServedReader) -> wsock.Upgraded waits {
     let ServedReader(n: take n, c: c) = take a
-    let config = wsock.defaults()
+    let config = wsock.defaults(http_origin.native_origin())
     let pool = result.unwrap(wsock.pending(config))
     let slot = option.unwrap(result.unwrap(wsock.acquire(pool)))
     let socket = result.unwrap(host.connect(n, Addr(ip: V4(2130706433), port: 80), Never))
@@ -308,6 +308,10 @@ fn served_upgrade(mut s: Served[NetOp]) -> bool waits {
 }
 
 fn served_upgrade_of(mut s: Served[NetOp], head: Bytes) -> bool waits {
+    served_upgrade_reply(mut s, head, selected_response_bytes())
+}
+
+fn served_upgrade_reply(mut s: Served[NetOp], head: Bytes, expected: Bytes) -> bool waits {
     let Some(take connect) = provide.next(mut s) else {
         return false
     }
@@ -334,7 +338,8 @@ fn served_upgrade_of(mut s: Served[NetOp], head: Bytes) -> bool waits {
     provide.payload(response, 1, mut p)
     provide.payload(response, 2, mut p)
     let k = list.len(p)
-    p == selected_response_bytes() && answered(mut s, take response, Count(k))
+    let sent = answered(mut s, take response, Count(k))
+    p == expected && sent
 }
 
 // Takes the next call: true when it is Ready(8), answered with r.
@@ -381,6 +386,57 @@ fn served_drain(mut s: Served[NetOp]) -> bool waits {
             return false
         }
     }
+}
+
+fn served_origin(take job: (Net, Clock, bool)) -> u16 waits {
+    let (take n, c, required) = take job
+    let mut origins: List[String] = list.new()
+    list.push(mut origins, "https://game.example")
+    let config = wsock.defaults(result.unwrap(http_origin.origin_policy(take origins, required)))
+    let pool = result.unwrap(wsock.pending(config))
+    let slot = option.unwrap(result.unwrap(wsock.acquire(pool)))
+    let socket = result.unwrap(host.connect(n, Addr(ip: V4(2130706433), port: 80), Never))
+    match wsock.server(take socket, take slot, V4(2130706433), list.new(), config, c, host.mono_ns(
+        c)) {
+        Ok(_) => 101,
+        Error(Http(code)) => code,
+        Error(_) => 0,
+    }
+}
+
+// RFC 6455 §10.2. A refused Origin sends 403 and yields no Upgraded socket.
+// expect: run socket_origin_admission(tasks) = true
+fn socket_origin_admission(tasks: Tasks) -> bool waits {
+    for (required, header, allowed) in[(true, "Origin: https://evil.example\r\n", false), (true,
+        "Origin: https://GAME.example\r\n", true), (true, "", false), (false, "", true)] {
+        let (c, hand) = provide.clock(0, 0)
+        let (n, served) = provide.net(bytes 256)
+        let mut s = take served
+        let child = task.spawn(tasks, bytes 65536, (n, c, required), served_origin)
+        let base =
+            b"GET /hirsel HTTP/1.1\r\nHost: a\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: hirsel.7\r\n"
+        let mut head: Bytes = list.with_capacity(256)
+        list.append(mut head, base)
+        list.append(mut head, string.as_bytes(header))
+        list.append(mut head, b"\r\n")
+        let expected = if allowed {
+            selected_response_bytes()
+        } else {
+            b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+        }
+        let replied = served_upgrade_reply(mut s, head, expected)
+        let drained = served_drain(mut s)
+        let result_code = result.unwrap(task.join(take child))
+        let _ = take hand
+        if !replied || !drained || result_code != (if allowed {
+            101u16
+        } else {
+            403u16
+        }) {
+            return false
+        }
+    }
+    true
 }
 
 // NET-1 readiness lending: the masked binary frame "hi" with a zero mask
@@ -533,7 +589,7 @@ fn world_session(take handover: upgrade.Taken, take world: Sender[Sender[Bytes]]
 
 fn world_route(req: http.Request, scratch: Region, mut out: http.Responder, _state: ()) -> Result[
     http.Outcome, http.HandlerError] {
-    http.websocket_upgrade(req, Some("hirsel.7"), 4096, Context(7u64))
+    http.websocket_upgrade(req, http_origin.native_origin(), Some("hirsel.7"), 4096, Context(7u64))
 }
 
 fn world_context(key: u64, connection: Option[Sender[Sender[Bytes]]]) -> Option[upgrade.Session[
@@ -580,7 +636,7 @@ pub fn websocket_world_reply(n: Net, c: Clock, tasks: Tasks) -> Result[(), Exit]
         world_listener)
     let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 5000))
     let socket = result.unwrap(host.connect(n, addr, until))
-    let mut cfg = wsock.defaults()
+    let mut cfg = wsock.defaults(http_origin.native_origin())
     cfg.max_frame = 64
     let mut client = result.unwrap(wsock.client(take socket, b"localhost", cfg, c, provide.random(
         1)))

@@ -147,7 +147,7 @@ fn wire_plan_subscribe[G: send, H: shareable + inert + send](mut s: WireSession[
             codec: (registered.codecs)(), bounds: registered.bounds)),
         None => None,
     }
-    let config = s.config
+    let config: WireConfig = clone(s.config)
     let previous = replace(mut s.subscription_room, NoQuota)
     let (take room_after, take held) = hold_in_owner_quota(take previous, config, take caller,
         take key, take arg)

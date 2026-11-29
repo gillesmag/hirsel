@@ -31,11 +31,11 @@ pub type WireConfig: send {
     site: Option[std.wsock.Site]
 }
 
-pub fn wire_defaults(n_service: u64) -> WireConfig {
+pub fn wire_defaults(n_service: u64, take origin: std.http_origin.OriginPolicy) -> WireConfig {
     WireConfig(n_pool: WIRE_POOL_BYTES, n_granted: 0u64, max_subs: 128u64,
-        socket: std.wsock.defaults(), budget: 1048576, n_service: n_service, n_relay: 0u64,
-        room_policy: result.unwrap(room_policy(RoomRelaySettings(room_msg_blocks: None))),
-        site: None)
+        socket: std.wsock.defaults(take origin), budget: 1048576, n_service: n_service,
+        n_relay: 0u64, room_policy: result.unwrap(room_policy(RoomRelaySettings(
+        room_msg_blocks: None))), site: None)
 }
 
 fn wire_owner_task_bytes() -> u64 {
@@ -615,7 +615,7 @@ fn start_wire_pool[C: send](tasks: Tasks, c: WireConfig, clock: Clock, n: u64, s
     let session_backing = int.saturating_sub(WIRE_SESSION_CEILING, wire_fixed_pool_bytes(c) +
         c.n_granted)
     let pool = WirePool(inbox: take inbox, returns: take returned, sessions,
-        commands: channel.sender(to), tasks: tasks, config: c.socket, clock: clock,
+        commands: channel.sender(to), tasks: tasks, config: clone(c.socket), clock: clock,
         service_bytes: wire_service_job_bytes(c), backing: backing,
         session_backing: session_backing, window, allocate: take allocate)
     let run: fn(take WirePool[C]) -> () waits = wire_pool

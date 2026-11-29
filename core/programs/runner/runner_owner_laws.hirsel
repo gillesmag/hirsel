@@ -89,7 +89,7 @@ fn leaving_sub_does_not_block_successor(clock: Clock, random: Random, tasks: Tas
     let (head_to, _head_from): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
     let (pub_to, pub_from): (PublisherPost, PublisherInbox) = publisher_channel(1u64, RowsOnly)
     result.unwrap(try_input(pub_to, Drained))
-    let mut config = wire_defaults(1048576u64)
+    let mut config = wire_defaults(1048576u64, std.http_origin.native_origin())
     config.max_subs = 1u64
     let service: Service[WireSession[()]] = wire_service_seed(random, no_wire(), head_to, clock,
         tasks, config, string.new())
@@ -217,7 +217,7 @@ fn room_law_settings(c: Clock, random: Random, tasks: Tasks, net: Net, large_roo
     } else {
         code.describe(room_law_entries)
     }
-    let mut config = wire_defaults(262144u64)
+    let mut config = wire_defaults(262144u64, std.http_origin.native_origin())
     config.n_pool = 33554432u64
     config.n_relay = 4194304u64
     PlaceConfig(backing: memory_backing(), sizes: store.default_settings(), selection: Current(
@@ -237,7 +237,7 @@ fn room_law_socket(tasks: Tasks, net: Net, c: Clock, random: Random, running: fi
     }
     let keys = result.unwrap(fixture.entry_keys(entries))
     let address = option.unwrap(fixture.status(running).addr)
-    let session = wire_defaults(262144u64)
+    let session = wire_defaults(262144u64, std.http_origin.native_origin())
     let peer = result.unwrap(wire_client.connect_for(tasks, net, address, c, random, keys, None,
         session.socket, 5000u64, 3000u64))
     wire_client.send_frame(peer, Subscribe(0u32, 0u32, list.new(), None))
@@ -508,8 +508,9 @@ fn room_law_seed_desk(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSes
     relay_to: Sender[RoomRelayIn], relay_in: Receiver[RoomRelayIn], to_owner: Sender[WireEvent],
     settings: (u32, u64, Grant)) -> RoomOwner {
     let (peers, live_limit, grant) = settings
-    let link = RoomLink(policy: wire_defaults(0u64).room_policy, relay: channel.sender(relay_to),
-        round_read: latest.handle(rounds), max_message: 32768u64, live_limit, hooks: room_hooks)
+    let link = RoomLink(policy: wire_defaults(0u64, std.http_origin.native_origin()).room_policy,
+        relay: channel.sender(relay_to), round_read: latest.handle(rounds), max_message: 32768u64,
+        live_limit, hooks: room_hooks)
     let mut owner = result.unwrap(room_owner(take link, id, to_owner))
     let check = fn(raw: Bytes) -> RoomCodecCheck {
         ValidRoomValue
@@ -562,7 +563,7 @@ fn room_admits_300_funded_peers(random: Random, tasks: Tasks) -> Result[(), u64]
     let mut reg: Registry[(), ()] = registry()
     room(mut reg, code.describe(room_law_admit), slots(), std.codec.of_bytes(),
         std.codec.of_bytes(), bounds, 4096u64, ROOM_ARGS_MAX, DEFAULT_STEPS) ?=> |_| 1u64
-    let mut config = wire_defaults(262144u64)
+    let mut config = wire_defaults(262144u64, std.http_origin.native_origin())
     config.n_relay = 1u64
     let short = plan_rooms(reg, config)
     let exact = room_relay_fixed_bytes(sessions, config.room_policy) + short.roster
@@ -589,7 +590,7 @@ fn room_admits_300_funded_peers(random: Random, tasks: Tasks) -> Result[(), u64]
     let mut relay = room_relay_state(random, short.roster, sessions)
     let rounds = latest.new(arc.new(std.http.ReleaseRound(at: 0u64)))
     let (relay_to, relay_in): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(
-        wire_defaults(0u64).room_policy.relay_tokens)
+        wire_defaults(0u64, std.http_origin.native_origin()).room_policy.relay_tokens)
     let (to_owner, _inbox): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(sessions)
     let mut members: List[RoomOwner] = list.with_capacity(sessions)
     for i in 1u64 .. sessions + 1u64 {
@@ -748,7 +749,7 @@ fn room_law_watch() -> Result[(), u64] {
     let mut relay = room_relay_state(provide.random(0u64), 1048576u64, 2u64)
     let rounds = latest.new(arc.new(std.http.ReleaseRound(at: 0u64)))
     let (relay_to, relay_in): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(2u64 *
-        wire_defaults(0u64).room_policy.relay_tokens)
+        wire_defaults(0u64, std.http_origin.native_origin()).room_policy.relay_tokens)
     let (to_owner, _inbox): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(2u64)
     let watched = RoomSession(low: 1u64, high: 0u64)
     let watching = RoomSession(low: 2u64, high: 0u64)
@@ -792,7 +793,7 @@ fn room_law_watch() -> Result[(), u64] {
 fn independent_room_sender_progress() -> Result[(), u64] {
     let mut relay = room_relay_state(provide.random(0u64), 1048576u64, 4u64)
     let rounds = latest.new(arc.new(std.http.ReleaseRound(at: 0u64)))
-    let policy = wire_defaults(0u64).room_policy
+    let policy = wire_defaults(0u64, std.http_origin.native_origin()).room_policy
     let (to, inbox): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(4u64 *
         policy.relay_tokens)
     let (owner, _bells): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(4u64)
@@ -1400,15 +1401,15 @@ fn front_group_routes_pipelined_http_and_upgrade(n: Net, c: Clock, tasks: Tasks)
 
 @test
 fn local_front_dial_streams_after_place_admission(c: Clock, tasks: Tasks) -> Result[(), u64] waits {
-    let cfg = std.wsock.defaults()
+    let cfg = std.wsock.defaults(std.http_origin.native_origin())
     let (take dialer, take dials) = result.unwrap(std.wsock.dials(2u64))
     let (take host_link, take place_link) = local_front_link()
     let group = task.spawn(tasks, bytes 4194304u64, (take dials, take host_link, tasks, c), fn(
         take job) waits {
         let (take arrivals, take link, workers, clock) = take job
-        let _ = run_front_group(LocalDials(take arrivals, std.wsock.defaults()), take link, workers,
-            clock, std.http.defaults(), GroupLimits(frame: 4096u64, reader_bytes: 262144u64,
-            writer_bytes: 131072u64))
+        let _ = run_front_group(LocalDials(take arrivals, std.wsock.defaults(
+            std.http_origin.native_origin())), take link, workers, clock, std.http.defaults(),
+            GroupLimits(frame: 4096u64, reader_bytes: 262144u64, writer_bytes: 131072u64))
     })
     let (take places, take handles) = result.unwrap(start_front_sessions(take place_link, tasks,
         2u64, 4096u64, 262144u64, 131072u64, 262144u64))

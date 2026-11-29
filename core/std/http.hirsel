@@ -630,13 +630,9 @@ pub fn handover_limits(r: Request) -> (u64, u64) {
     (r.out_cap, r.state_max)
 }
 
-/// Adapts RFC 6455 onto the generic upgrade handover. The connection's already
-/// parsed head is checked once; the returned outcome is either the upgrade spec
-/// or the RFC refusal (426 carries `Sec-WebSocket-Version: 13`). The protocol
-/// task starts with `upgrade.start`, which writes the 101 and preserves
-/// the exact tail as initial frame input. A selected subprotocol must be offered.
-pub fn websocket_upgrade(req: Request, subprotocol: Option[String], reserve: u64,
-    take session: upgrade.Target) -> Result[Outcome, HandlerError] {
+/// Adapts RFC 6455 onto the handover after checking the request and Origin.
+pub fn websocket_upgrade(req: Request, origin: http_origin.OriginPolicy, subprotocol: Option[
+    String], reserve: u64, take session: upgrade.Target) -> Result[Outcome, HandlerError] {
     let key = match websocket.accept_head(req.input, req.head, subprotocol) {
         Ok(x) => x,
         Error(status) => {
@@ -646,6 +642,9 @@ pub fn websocket_upgrade(req: Request, subprotocol: Option[String], reserve: u64
             }
             return Ok(Reply(take reply))
         },
+    }
+    if !http_origin.upgrade_origin_allowed(origin, req.input, req.head) {
+        return Ok(Reply(response(403, list.new(), true)?))
     }
     let mut spec = upgrade.spec(req, "websocket", reserve, take session)?
     let challenge = websocket.accept(part(req.input, key))

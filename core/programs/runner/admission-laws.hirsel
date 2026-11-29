@@ -44,7 +44,7 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
     let key = w3c_key(code.identity(code.describe(w3c_bytes)), std.codec.of_u32(), codec, None)
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(5u64)
     let service: Service[WireSession[()]] = wire_service_seed(random, no_wire(), head, clock, tasks,
-        wire_defaults(1048576u64), string.new())
+        wire_defaults(1048576u64, std.http_origin.native_origin()), string.new())
     let Service(context: take initial, ..) = take service
     let mut s = take initial
     let mut work = wire_work()
@@ -243,7 +243,7 @@ pub fn law_hello_and_slots(tasks: Tasks, clock: Clock, random: Random) -> bool {
     result.unwrap(transact_recovered(mut reg, code.describe(w3c_tx), 65536u64, DEFAULT_STEPS))
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
     let service: Service[WireSession[()]] = wire_service_seed(random, no_wire(), head, clock, tasks,
-        wire_defaults(1048576u64), string.new())
+        wire_defaults(1048576u64, std.http_origin.native_origin()), string.new())
     let Service(context: take initial, ..) = take service
     let mut s = take initial
     let mut work = wire_work()
@@ -436,7 +436,7 @@ fn w3c_rig_with_data(take backing: store.Db, take data: store.Table[u64, u32], t
     let (to_pub, releases): (PublisherPost, PublisherInbox) = publisher_channel(5u64, RowsOnly)
     let (to_owner, inbox): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(5u64)
     let service: Service[WireSession[()]] = wire_service_seed(random, no_wire(), to_head, clock,
-        tasks, wire_defaults(1048576u64), string.new())
+        tasks, wire_defaults(1048576u64, std.http_origin.native_origin()), string.new())
     let Service(context: take initial, ..) = take service
     let mut owner = take initial
     wire_law_open(mut owner, take caller)
@@ -716,7 +716,7 @@ fn reply_at_done_max_survives_claim_reopen(d: Dir, tasks: Tasks, clock: Clock, r
     let outcome = std.codec.decode(outcomes, saved) ?=> |_| 9u64
     let mut rows: List[Done] = list.with_capacity(1u64)
     list.push(mut rows, Done(stream, p: 0u64, outcome: take outcome))
-    let socket = std.wsock.defaults()
+    let socket = std.wsock.defaults(std.http_origin.native_origin())
     let outbound = std.wsock.outbound(Server, socket, None) ?=> |_| 10u64
     let encoded_frame = wire_encode(outbound, Batch(version, list.new(), take rows,
         list.new())) ?=> |_| 11u64
@@ -789,7 +789,7 @@ pub fn law_wire_replacement_generation(tasks: Tasks, c: Clock, r: Random) -> boo
     }
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
     let reg = result.unwrap(placed(code.describe(subs_place), 1048576u64))
-    let config = wire_defaults(1048576u64)
+    let config = wire_defaults(1048576u64, std.http_origin.native_origin())
     let service: Service[WireSession[()]] = wire_service_seed(r, no_wire(), head, c, tasks, config,
         string.new())
     let Service(context: take initial, ..) = take service
@@ -952,7 +952,7 @@ pub fn law_dropped_keeps_outcomes(tasks: Tasks, c: Clock, r: Random) -> bool {
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
     let reg = result.unwrap(placed(code.describe(subs_place), 1048576u64))
     let service: Service[WireSession[()]] = wire_service_seed(r, no_wire(), head, c, tasks,
-        wire_defaults(1048576u64), string.new())
+        wire_defaults(1048576u64, std.http_origin.native_origin()), string.new())
     let Service(context: take initial, ..) = take service
     let mut owner = take initial
     let mut work = wire_work()
@@ -1080,10 +1080,10 @@ fn storm_wire(take job: (StormFront, Intake, Sender[ServeInput], Receiver[ServeI
         wire_service_seed(front.random, http_law_bind(binds), front.head, front.clock, front.tasks,
             config, string.new())
     }
-    let transport = ServeTransport(listener: take intake, config, window: operator.call_window(
-        operator.defaults()), tasks: front.tasks, clock: front.clock, limit: 3u64,
-        room_owner_bytes: 0u64, bind_owner_bytes: term, proxies: list.new(), publisher: share_post(
-        front.publisher), inbox: take inbox, to: take to)
+    let transport = ServeTransport(listener: take intake, config: clone(config),
+        window: operator.call_window(operator.defaults()), tasks: front.tasks, clock: front.clock,
+        limit: 3u64, room_owner_bytes: 0u64, bind_owner_bytes: term, proxies: list.new(),
+        publisher: share_post(front.publisher), inbox: take inbox, to: take to)
     let state = new_session_owners(front.head, front.limits, front.tasks)
     result.unwrap(serve_sockets(take transport, None, make, wire_allocator(take reg,
         HTTP_LAW_PLACE_BYTES), Some(take state)))
@@ -1091,7 +1091,7 @@ fn storm_wire(take job: (StormFront, Intake, Sender[ServeInput], Receiver[ServeI
 }
 
 fn storm_wire_config() -> WireConfig {
-    let mut config = wire_defaults(1048576u64)
+    let mut config = wire_defaults(1048576u64, std.http_origin.native_origin())
     config.n_pool = 33554432u64
     take config
 }

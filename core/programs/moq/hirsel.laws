@@ -11,7 +11,7 @@ moq@1/laws/dedup_and_switchover src=5fa54bb023a63dce sig=9dcc4db5245bf729 run=c2
 moq@1/laws/delivery_timeouts_start_and_stop_apart src=cc42d860ab443d34 sig=5e9b077ea16e07b6 run=c2c0c6612d4cbb79 bug=794668d87f32bfd5 oracle=b9aed96b9dc5e124 rows=pending
 moq@1/laws/duplicate_evidence_settings src=059c7f8a8471ed42 sig=2d772c9be8c7e545 run=c2c0c6612d4cbb79 bug=a2d671cf1a7e2f65 oracle=1a35f1148938f601 rows=pending
 moq@1/laws/funded_session src=a80e61c4fc5ef462 sig=9bc8a81ea91928e1 run=c2c0c6612d4cbb79 bug=c6317476fb71d09b oracle=c5bfaeb972b77d51 rows=pending
-moq@1/laws/mixed_relay_routes_pooled_sessions_and_fences_track src=621cccafaf0a94a8 sig=cf4afad2ae2ffb0f run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
+moq@1/laws/mixed_relay_routes_pooled_sessions_and_fences_track src=0d8c3aa828ab1615 sig=a94f8f20c018d011 run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
 moq@1/laws/object_bytes_and_no_preread_reserve src=e7207b49a704e6de sig=b6309a547af8d6ad run=c2c0c6612d4cbb79 bug=eeace234acba2054 oracle=527f2251e28c1027 rows=pending
 moq@1/laws/one_upstream_per_track src=a2d7b125b4ce1f05 sig=83bb2faf6171ac23 run=c2c0c6612d4cbb79 bug=2b6f0ea71843f863 oracle=724e14e11e99dd0c rows=pending
 moq@1/laws/priority_order src=845219c32e18ddc3 sig=7abe917b03eb50b1 run=c2c0c6612d4cbb79 bug=075d69650f947f6f oracle=6749c8065d032e08 rows=pending
@@ -23,7 +23,7 @@ moq@1/laws/relay_preserves_stream_order src=50df9a4572d06391 sig=0bbc2a905820f71
 moq@1/laws/relay_request_decisions src=4a2d9cdddfc1eba5 sig=05244330218db228 run=c2c0c6612d4cbb79 bug=6a37c08296a3adf0 oracle=c20a81186f5aac77 rows=pending
 moq@1/laws/relay_subscribe_without_publisher src=86061193c6ee47ee sig=00d9e37e666ce07d run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
 moq@1/laws/reviewed_moq_wire src=d1e861b970945ddd sig=1c9a21d658dfe17f run=c2c0c6612d4cbb79 bug=360a1eabd8ac55d6 oracle=469f9aa14d923d10 rows=pending
-moq@1/laws/session_native_webtransport_and_refusals src=aa32f16e8943db42 sig=cd3b566cc69967f3 run=c2c0c6612d4cbb79 bug=c1e7ce9d9d177de4 oracle=201cc178352a46c6 rows=pending
+moq@1/laws/session_native_webtransport_and_refusals src=04b1f4405fa7cf2c sig=b31de4258ab78c56 run=c2c0c6612d4cbb79 bug=c1e7ce9d9d177de4 oracle=201cc178352a46c6 rows=pending
 moq@1/laws/session_object_limits_and_fetch_extremes src=a26b0a25b63b53c4 sig=a094b8185c650169 run=c2c0c6612d4cbb79 bug=4f95e3e379f83877 oracle=f260fbcabbf21205 rows=pending
 moq@1/laws/session_track_record_lifetimes src=2b6f2906f6a4c00d sig=267a582f832f0653 run=c2c0c6612d4cbb79 bug=dca1ff37857fd66c oracle=034a3756e1cb77c8 rows=pending
 moq@1/laws/slow_subscriber_costs_only_itself src=054066dfd55b49c2 sig=fc2344efed202bc9 run=c2c0c6612d4cbb79 bug=929f78b21e03ec6f oracle=78e8c0181ce2eff1 rows=pending

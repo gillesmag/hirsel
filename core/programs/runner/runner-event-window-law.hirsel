@@ -385,7 +385,7 @@ fn window_trial(d: Dir, c: Clock, r: Random, tasks: Tasks, mode: WindowCase) -> 
     }
     let reader = result.unwrap(store.reader(hd.db, 0u64))
     let (head_in, _unused): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
-    let config = wire_defaults(1048576u64)
+    let config = wire_defaults(1048576u64, std.http_origin.native_origin())
     let mut service = box.new(wire_service_seed(r, no_wire(), head_in, c, tasks, config,
         string.new()))
     let mut work = wire_work()

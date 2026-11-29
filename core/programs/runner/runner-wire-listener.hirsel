@@ -295,8 +295,8 @@ fn supervise_serve[G: send, H: shareable + inert + send](take seed: ServePlace[G
     }
     let owner_term = int.saturating_add(bind_owner_bytes(session_wire), intake_owner_bytes(
         listener))
-    let transport = ServeTransport(listener: take listener, config: config, window, tasks: tasks,
-        clock: clock, limit: limit, room_owner_bytes: rooms.owner_bytes,
+    let transport = ServeTransport(listener: take listener, config: clone(config), window,
+        tasks: tasks, clock: clock, limit: limit, room_owner_bytes: rooms.owner_bytes,
         bind_owner_bytes: owner_term, proxies: take proxies, publisher: take pub_to,
         inbox: take inbox, to: take to)
     let (take sessions, take limiter): (Option[SessionOwners], Option[Task[()]]) = if none(
@@ -601,7 +601,7 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
                 }
                 let job = WireAccept(arrival: take arrival, accepted: at, wire_slot: take wire_slot,
                     proxies: take prefixes, service: take boxed, publisher: share_post(pub_to),
-                    c: config, reclaim_ns: window.reclaim_ns, clock: time, tasks: tasks,
+                    c: clone(config), reclaim_ns: window.reclaim_ns, clock: time, tasks: tasks,
                     control: take control, completion: take completion, allocation: channel.sender(
                     allocation), credit_returns: channel.sender(returns), report: match lifecycle {
                     Some(life) => life.report,
@@ -668,7 +668,7 @@ pub fn serve_wire[C: send](take listener: Listener, tasks: Tasks, clock: Clock,
     let served: Result[Result[(), std.wsock.Error], Capacity] = bound bytes required {
         let (to, inbox): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(
             serve_inbox_capacity(max_sessions))
-        let transport = ServeTransport(listener: Sockets(take listener), config: c, window,
+        let transport = ServeTransport(listener: Sockets(take listener), config: clone(c), window,
             tasks: tasks, clock: clock, limit: max_sessions, room_owner_bytes: 0u64,
             bind_owner_bytes: bind_term, proxies: take proxies, publisher: share_post(to_publisher),
             inbox: take inbox, to: take to)

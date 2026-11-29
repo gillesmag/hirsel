@@ -175,7 +175,7 @@ fn settings_for(dir: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, take seed: 
     let trigger_config_grants: runner.Grants[Grants, LawHandles, Control] = runner.Grants(
         attempt: Some(runner.Mint(seed: take seed, mint: make_grants, mint_bytes: 65536u64,
         mint_steps: runner.DEFAULT_STEPS)), call: None, claim: None, bind: None)
-    let mut wire = runner.wire_defaults(65536u64)
+    let mut wire = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     wire.n_pool = 4194304u64
     let options = triggers.law_options()
     runner.PlaceConfig(backing: runner.disk_backing(dir), sizes: {

@@ -306,7 +306,7 @@ fn projection_transcript(db: store.Db, h: ImageLawHandles, images: List[store.Sn
             topic))
         let (head, _requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
         let mut service: Service[WireSession[()]] = wire_service_seed(r, no_wire(), head, c, tasks,
-            wire_defaults(1048576u64), string.new())
+            wire_defaults(1048576u64, std.http_origin.native_origin()), string.new())
         enable_event_wire(mut service)
         let Service(context: take fresh, ..) = take service
         let mut connection = take fresh
@@ -317,7 +317,8 @@ fn projection_transcript(db: store.Db, h: ImageLawHandles, images: List[store.Sn
         list.push(mut peers, ProjectionPeer(who, notices: take notices, wire: take connection,
             work: take work))
     }
-    let outbound = result.unwrap(std.wsock.outbound(Server, wire_defaults(0u64).socket, None))
+    let outbound = result.unwrap(std.wsock.outbound(Server, std.wsock.defaults(
+        std.http_origin.native_origin()), None))
     let mut packets: Map[(u64, u64), List[Bytes]] = map.new()
     for turn in 1u64 .. list.len(images) {
         let boundary = EventBoundary(image: clone(images[turn]), tail: gap_law_tail(int.narrow(

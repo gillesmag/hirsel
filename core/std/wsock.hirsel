@@ -5,13 +5,14 @@ pub type Config: send {
     hello_ms: u64,
     pending_max: u64,
     close_ms: u64,
-    idle_ms: u64
+    idle_ms: u64,
+    origin: http_origin.OriginPolicy,
 }
 
 /// WIRE 2.3 defaults. Limits are validated before any connection allocation.
-pub fn defaults() -> Config {
+pub fn defaults(take origin: http_origin.OriginPolicy) -> Config {
     Config(max_frame: 262144, upgrade_ms: 5000, hello_ms: 10000, pending_max: 1024, close_ms: 5000,
-        idle_ms: 30000)
+        idle_ms: 30000, origin: take origin)
 }
 
 pub type Error: send = Allocation(Capacity) | Network(NetError) | Http(u16) | Protocol(u16) | Eof
@@ -72,7 +73,8 @@ pub fn acquire(pool: PendingPool) -> Result[Option[Pending], Error] {
 pub fn hello_accepted(take slot: Pending) {}
 
 pub opaque type Timers: send {
-    config: Config,
+    idle_ms: u64,
+    close_ms: u64,
     hello: Option[u64],
     idle: u64,
     probing: bool,
@@ -85,8 +87,9 @@ pub type Due: key + send = Wait | SendPing | SendClose | Expired
 
 /// Absolute Hello and idle deadlines begin at completion of the 101 response.
 pub fn timers(config: Config, now: u64) -> Timers {
-    Timers(config, hello: Some(after(now, config.hello_ms)), idle: after(now, config.idle_ms),
-        probing: false, close: None, peer_closed: false, close_sent: false)
+    Timers(idle_ms: config.idle_ms, close_ms: config.close_ms, hello: Some(after(now,
+        config.hello_ms)), idle: after(now, config.idle_ms), probing: false, close: None,
+        peer_closed: false, close_sent: false)
 }
 
 /// Called only after Hello is accepted; unrelated frames never extend Hello.
@@ -96,7 +99,7 @@ pub fn welcomed(mut t: Timers) {
 
 /// Every received frame, including Pong, restarts idle observation.
 pub fn activity(mut t: Timers, now: u64) {
-    t.idle = after(now, t.config.idle_ms)
+    t.idle = after(now, t.idle_ms)
     t.probing = false
 }
 
@@ -104,7 +107,7 @@ pub fn activity(mut t: Timers, now: u64) {
 /// never extend it. The owner passes this same state to both child operations.
 pub fn closing(mut t: Timers, now: u64, peer: bool) {
     if t.close == None {
-        t.close = Some(after(now, t.config.close_ms))
+        t.close = Some(after(now, t.close_ms))
     }
     t.peer_closed = t.peer_closed || peer
 }
@@ -135,7 +138,7 @@ pub fn due(mut t: Timers, now: u64) -> Due {
             return SendClose
         }
         t.probing = true
-        t.idle = after(now, t.config.idle_ms)
+        t.idle = after(now, t.idle_ms)
         return SendPing
     }
     Wait
@@ -584,6 +587,8 @@ pub fn refuse(mut w: WriteHalf, code: u16, deadline: Until) -> Result[(), Error]
             "HTTP/1.1 426 Upgrade Required\r\nSec-WebSocket-Version: 13\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
     } else if code == 404 {
         string.as_bytes("HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+    } else if code == 403 {
+        string.as_bytes("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
     } else if code == 500 {
         string.as_bytes(
             "HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
@@ -759,6 +764,10 @@ fn upgrade_request(take request: Request, take slot: Pending, peer: Ip, ingress:
     let upgraded = websocket.server_head(input, head)
     match take upgraded {
         Upgraded(end, take response) => {
+            if !http_origin.upgrade_origin_allowed(config.origin, input, view head) {
+                let _ = refuse(mut writer, 403, deadline)
+                return Error(Http(403))
+            }
             let ip = match ingress_policy.source_for_head(input, head, peer, ingress) {
                 Ok(ip) => ip,
                 Error(code) => {

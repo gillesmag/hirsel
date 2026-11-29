@@ -7,6 +7,7 @@ pkg_v1.Package(
         ("qpack_tables.hirsel", "qpack"),
         ("qpack.hirsel", "qpack"),
         ("endpoint.hirsel", "webtransport"),
+        ("limit_settings.hirsel", "limit_settings"),
         ("control.hirsel", "webtransport"),
         ("request.hirsel", "webtransport"),
         ("streams.hirsel", "webtransport"),
@@ -23,13 +24,14 @@ pkg_v1.Package(
         sources: [
             ("laws.hirsel", "laws"),
             ("session_laws.hirsel", "laws"),
+            ("origin_laws.hirsel", "laws"),
             ("session_vectors.hirsel", "laws"),
             ("stream_laws.hirsel", "laws"),
             ("flow_laws.hirsel", "laws"),
             ("certificate_laws.hirsel", "laws"),
         ],
         root_limit: Some(67108864),
-        grants: [Tasks],
+        grants: [Clock, Tasks, Net(Listen(cidr: "127.0.0.1/32", first_port: 0, last_port: 65535)), Net(Connect(cidr: "127.0.0.1/32", first_port: 0, last_port: 65535))],
         runs: [],
     )),
 )

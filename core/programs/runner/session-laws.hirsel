@@ -1,6 +1,6 @@
 // The pool can hold two Reset wire blocks until their writer returns room.
 pub fn law_pool_holds_writer_bytes(tasks: Tasks, clock: Clock) -> bool waits {
-    let config = wire_defaults(0u64)
+    let config = wire_defaults(0u64, std.http_origin.native_origin())
     let allocated: Result[(Sender[WireAllocation[()]], Sender[CreditRelease], Task[()]), Capacity] =
         start_wire_pool(tasks, config, clock, 80u64 + wire_return_fixed(2u64), 2u64,
         operator.call_window(operator.defaults()), fn(mut context: (),
@@ -154,15 +154,15 @@ fn pool_call_queued(tasks: Tasks, clock: Clock, random: Random, network: Net, co
     let deadline: Until = At(clock, int.saturating_add(host.mono_ns(clock), 5000000000u64))
     let stream = result.unwrap(host.connect(network, address, deadline))
     let addr = result.unwrap(net.local_addr(stream))
-    let peer = PoolCallPeer(stream: take stream, clock: clock, random: random,
-        socket: config.socket, payload: take payload)
+    let peer = PoolCallPeer(stream: take stream, clock: clock, random: random, socket: clone(
+        config.socket), payload: take payload)
     let sending = task.spawn(tasks, bytes 65536u64, take peer, pool_call_peer)
     let socket = result.unwrap(std.net.accept_from(mut listener, addr, deadline))
     let upgraded = result.unwrap(std.wsock.server(take socket, take wire_slot, addr.ip, list.new(),
         config.socket, clock, host.mono_ns(clock)))
     let (ready, heard): (Sender[bool], Receiver[bool]) = channel.new(1u64)
     let (go, proceed): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let state = PoolCallOwner(tasks: tasks, clock: clock, config: config.socket,
+    let state = PoolCallOwner(tasks: tasks, clock: clock, config: clone(config.socket),
         pool: channel.sender(pool), releases: channel.sender(releases), upgraded: take upgraded,
         ready: take ready, proceed: take proceed)
     let mut owner = task.spawn(tasks, bytes 65536u64, take state, pool_call_owner)
@@ -241,7 +241,7 @@ fn pool_retry(mut head: Head[(), store.Table[u64, u32]], inbox: PublisherInbox,
 
 pub fn law_pool_releases_cancelled_reader(tasks: Tasks, clock: Clock, random: Random, net: Net) ->
     bool waits {
-    let mut config = wire_defaults(0u64)
+    let mut config = wire_defaults(0u64, std.http_origin.native_origin())
     config.socket.pending_max = 2u64
     let pending = result.unwrap(std.wsock.pending(config.socket))
     // A second live lease leaves room for a duplicate refund to add a token.
@@ -324,7 +324,7 @@ fn test_pool_releases_cancelled_reader(tasks: Tasks, clock: Clock, random: Rando
 }
 
 pub fn law_serving_budget() -> bool {
-    let config = wire_defaults(65536u64)
+    let config = wire_defaults(65536u64, std.http_origin.native_origin())
     let total = match serving_bytes(config, 10000u64, 1048576u64) {
         Ok(n) => n,
         Error(_) => return false
@@ -459,7 +459,7 @@ fn call_window_reclaim_deadline() -> Result[(), String] {
 
 @test
 fn call_window_funding_floor() -> Result[(), String] {
-    let config = wire_defaults(0u64)
+    let config = wire_defaults(0u64, std.http_origin.native_origin())
     let settings = result.unwrap(window_settings(
         b"operator.Settings(place_template: Some(Place(call_window: Some(CallWindow(calls: Some(1), item_bytes: Some(40))))))",
         0u64))
@@ -699,7 +699,7 @@ fn credit_head_demands() -> bool {
 }
 
 fn fragmented_credit_at_floor() -> bool {
-    let max = std.wsock.defaults().max_frame
+    let max = std.wsock.defaults(std.http_origin.native_origin()).max_frame
     let item_bytes = max - CALL_FRAME_HEADER_BYTES
     let arg_len = item_bytes - CALL_ITEM_HEADER_BYTES
     let mut payload: Bytes = list.with_capacity(max)
@@ -894,7 +894,7 @@ fn write_rig(tasks: Tasks, clock: Clock, random: Random, network: Net, config: s
     let deadline: Until = At(clock, int.saturating_add(host.mono_ns(clock), 5000000000u64))
     let stream = result.unwrap(host.connect(network, address, deadline))
     let addr = result.unwrap(net.local_addr(stream))
-    let peer = WritePeer(stream: take stream, clock: clock, random: random, socket: config,
+    let peer = WritePeer(stream: take stream, clock: clock, random: random, socket: clone(config),
         go: take go_from, heard: take heard_to)
     let running = task.spawn(tasks, bytes 2097152u64, take peer, write_peer)
     let socket = result.unwrap(std.net.accept_from(mut listener, addr, deadline))
@@ -919,9 +919,9 @@ fn write_staged(tasks: Tasks, take w: Box[std.wsock.Writer], to: Sender[WireEven
     config: std.wsock.Config) -> Result[Task[()], WireInput] waits {
     let out = result.unwrap(std.wsock.outbound(Server, config, None))
     wire_start(tasks, WireWrite(source: StagedFrame, cursor: 0u64, writer: take w,
-        to: channel.sender(to), out: out, clock: clock, config: config, end: int.saturating_add(
-        host.mono_ns(clock), std.wsock.MESSAGE_NS), can_close: true, guard: None, auth_end: None,
-        close: false, report: None))
+        to: channel.sender(to), out: out, clock: clock, config: clone(config),
+        end: int.saturating_add(host.mono_ns(clock), std.wsock.MESSAGE_NS), can_close: true,
+        guard: None, auth_end: None, close: false, report: None))
 }
 
 // Bug caught: a writer that blocks the owner, or a spawned writer that never hands the Writer
@@ -930,7 +930,7 @@ fn write_staged(tasks: Tasks, take w: Box[std.wsock.Writer], to: Sender[WireEven
 // drains that frame, returns the Writer with Sent and exits, and the next frame is inline again.
 pub fn law_write_spawned_on_block(tasks: Tasks, clock: Clock, random: Random, net: Net) ->
     bool waits {
-    let config = std.wsock.defaults()
+    let config = std.wsock.defaults(std.http_origin.native_origin())
     let WriteRig(writer: take initial, reader: take reader, peer: take peer, go: take go,
         heard: take heard) = write_rig(tasks, clock, random, net, config)
     let (to, events): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(2u64)
@@ -990,7 +990,7 @@ pub fn law_write_spawned_on_block(tasks: Tasks, clock: Clock, random: Random, ne
 // so the inline writes fit and the spawn at the first blocked send is refused: the session
 // ends with 1001 (§3 Session, v2.44).
 pub fn law_write_capacity_ends(tasks: Tasks, clock: Clock, random: Random, net: Net) -> bool waits {
-    let config = std.wsock.defaults()
+    let config = std.wsock.defaults(std.http_origin.native_origin())
     let WriteRig(writer: take initial, reader: take reader, peer: take running, go: take go,
         heard: _) = write_rig(tasks, clock, random, net, config)
     let (to, _events): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(2u64)
@@ -1122,7 +1122,7 @@ fn reclaim_law_connect(law: ReclaimLaw, source: Ip, seed: u64, keys: List[Bytes]
     let job = WireAccept(arrival: Socket(take socket, remote.ip), accepted: host.mono_ns(law.clock),
         wire_slot: option.unwrap(result.unwrap(std.wsock.acquire(law.pending))),
         proxies: list.new(), service: box.new(take service), publisher: share_post(law.publisher),
-        c: law.config, reclaim_ns: RECLAIM_LAW_DELAY, clock: law.clock, tasks: law.tasks,
+        c: clone(law.config), reclaim_ns: RECLAIM_LAW_DELAY, clock: law.clock, tasks: law.tasks,
         control: None, completion: take completion, allocation: channel.sender(law.pool),
         credit_returns: channel.sender(law.returns), report: None)
     let owner = task.spawn(law.tasks, bytes 1048576u64, take job, wire_accepted)
@@ -1235,7 +1235,7 @@ fn reclaim_law_drive(take job: ReclaimLawDrive) -> () waits {
     let ReclaimLawDrive(tasks, clock: time, hand: take clock_hand, head: take head,
         publisher: take pub_to, expires) = take job
     let mut timer = take clock_hand
-    let mut config = wire_defaults(65536u64)
+    let mut config = wire_defaults(65536u64, std.http_origin.native_origin())
     config.socket.max_frame = 65536u64
     config.socket.idle_ms = 60000u64
     let window = operator.Window(calls: 1u64, byte_count: RECLAIM_LAW_ITEM,
@@ -1247,9 +1247,9 @@ fn reclaim_law_drive(take job: ReclaimLawDrive) -> () waits {
     let allocate = result.unwrap(wire_place_allocator(placement, 1048576u64))
     let (take pool, take returns, take pooling) = result.unwrap(start_wire_pool(tasks, config, time,
         4194304u64, 4u64, window, take allocate))
-    let law = ReclaimLaw(tasks, clock: time, config, pool: take pool, returns: take returns,
-        pending: result.unwrap(std.wsock.pending(config.socket)), head: take head,
-        publisher: take pub_to)
+    let law = ReclaimLaw(tasks, clock: time, config: clone(config), pool: take pool,
+        returns: take returns, pending: result.unwrap(std.wsock.pending(config.socket)),
+        head: take head, publisher: take pub_to)
     let mut a = reclaim_law_connect(law, V4(0x7f000002u32), 1u64, list.new())
     if a.epoch != 1u64 || !reclaim_law_grant(a.grant, 1u64) {
         fail("A must hold the entire place window")

@@ -26,21 +26,18 @@ fn endpoint_config(r: Random) -> quic.EndpointConfig {
         unvalidated: 4, datagram_bytes: 65536))
 }
 
-fn admission(port: u16, origin: String) -> webtransport.Admission {
+fn admission(port: u16) -> webtransport.Admission {
     let mut authority = string.from("127.0.0.1:")
     string.push_u64(mut authority, int.widen(port))
     let mut authorities: List[String] = list.with_capacity(1)
-    let mut origins: List[String] = list.with_capacity(1)
     list.push(mut authorities, take authority)
-    list.push(mut origins, string.from(origin))
-    webtransport.Admission(authorities: take authorities, origins: take origins,
-        require_origin: true)
+    webtransport.Admission(authorities: take authorities)
 }
 
-fn limits() -> webtransport.Limits {
-    webtransport.Limits(sessions: 4, sessions_per_connection: 2, pending_connects: 4,
-        streams_bidi: 8, streams_uni: 8, data: 262144, buffered: 8, buffered_datagrams: 16,
-        header_bytes: 4096)
+fn limits(take origin: std.http_origin.OriginPolicy) -> webtransport.Limits {
+    webtransport.Limits(origin: take origin, sessions: 4, sessions_per_connection: 2,
+        pending_connects: 4, streams_bidi: 8, streams_uni: 8, data: 262144, buffered: 8,
+        buffered_datagrams: 16, header_bytes: 4096)
 }
 
 fn hash_text(digest: Inline[u8, 32]) -> String {
@@ -136,7 +133,10 @@ pub fn main(a: Args, net: Net, clock: Clock, random: Random, out: Stdout) -> Res
     let config = endpoint_config(random)
     let transport = webtransport.TransportGrant(connections: config.limits.connections,
         memory_bytes: 16777216)
-    let mut wt = result.unwrap(webtransport.endpoint(admission(addr.port, origin), limits(),
+    let mut origins: List[String] = list.with_capacity(1)
+    list.push(mut origins, string.from(origin))
+    let policy = result.unwrap(std.http_origin.origin_policy(take origins, true))
+    let mut wt = result.unwrap(webtransport.endpoint(admission(addr.port), limits(take policy),
         webtransport.default_settings(), transport))
     let current = result.unwrap(webtransport.browser_identity(wt, random, 1, "127.0.0.1",
         not_before, not_after))

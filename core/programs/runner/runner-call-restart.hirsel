@@ -141,7 +141,7 @@ fn fixture_settings(clock: Clock, random: Random, tasks: Tasks, net: Net, wired:
     } else {
         (None, None)
     }
-    let mut session = runner.wire_defaults(65536u64)
+    let mut session = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     session.n_pool = 4194304u64
     session.n_granted = 131072u64
     runner.PlaceConfig(backing: runner.memory_backing(), sizes: store.default_settings(),
@@ -220,8 +220,9 @@ pub fn law_client_live_stream(clock: Clock, random: Random, tasks: Tasks, net: N
         fail("client_live_stream: the place has no address")
     }
     let live_keys = result.unwrap(client.entry_keys(code.describe(fixture_place)))
-    let mut c = result.unwrap(client.client_at(net, clock, random, live_keys, runner.wire_defaults(
-        65536u64).socket, address, b"127.0.0.1", Some(ingress.credential(random)), None, 5000u64))
+    let mut c = result.unwrap(client.client_at(net, clock, random, live_keys, std.wsock.defaults(
+        std.http_origin.native_origin()), address, b"127.0.0.1", Some(ingress.credential(random)),
+        None, 5000u64))
     let first = match result.unwrap(client.call(mut c, put_entry, 5u64, 2000u32)).answer {
         Returned(Ok(at)) => at >= 1u64,
         Refused(HistoryUnavailable) => fail(
@@ -303,9 +304,9 @@ pub fn law_client_positions_stored(clock: Clock, random: Random, tasks: Tasks, n
         fail("positions_stored: the place has no address")
     }
     let placed_keys = result.unwrap(client.entry_keys(code.describe(fixture_place)))
-    let mut d = result.unwrap(client.client_at(net, clock, random, placed_keys,
-        runner.wire_defaults(65536u64).socket, address, b"127.0.0.1", Some(ingress.credential(
-        random)), None, 5000u64))
+    let mut d = result.unwrap(client.client_at(net, clock, random, placed_keys, std.wsock.defaults(
+        std.http_origin.native_origin()), address, b"127.0.0.1", Some(ingress.credential(random)),
+        None, 5000u64))
     let stored = client.transact_entry(code.describe(write))
     let third = committed_client(result.unwrap(client.call(mut d, stored, 15u64, 2000u32)).answer)
     let computed_again = match result.unwrap(client.call(mut d, client.compute_entry(code.describe(
@@ -576,7 +577,7 @@ fn test_lag_window(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net:
     let bounds = runner.Stop(lag_ms: 500u64, grace_ms: 2000u64)
     let ephemeral = Addr(ip: V4(0x7f000001u32), port: 0u16)
     let settings = managed_settings(dir, clock, random, tasks, net, ephemeral, bounds)
-    let socket = settings.session.socket
+    let socket: std.wsock.Config = clone(settings.session.socket)
     let (running, stop_to, phases, status) = start_managed(tasks, take settings, false)
     loop {
         match channel.receive(phases) {
@@ -756,7 +757,7 @@ pub fn law_stop_after_trigger_run(parent: Dir, clock: Clock, random: Random, tas
     settings.grants = Some(runner.Grants(attempt: Some(runner.Mint(seed: (), mint: unit_grant,
         mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS)), call: None, claim: None,
         bind: Some(ingress.bind_mint())))
-    let socket = settings.session.socket
+    let socket: std.wsock.Config = clone(settings.session.socket)
     let (running, stop_to, phases, status) = start_managed(tasks, take settings, false)
     loop {
         match channel.receive(phases) {
