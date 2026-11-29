@@ -3,6 +3,7 @@
 import awfy_measure
 import board_host
 import board_size
+import board_structures
 from board_counters import EXPECTED as COUNTER_ROWS
 
 
@@ -85,6 +86,7 @@ def render(report, expected, density_goal):
         lines += [comparison["status"], "", *comparison["details"]]
     else:
         lines.append(f"Comparison: not run ({report.get('comparison_not_run', 'board did not finish')})")
+    lines += board_structures.markdown(report)
     for gate in ("size", "checkbox"):
         if comparison := report.get(f"{gate}_comparison"):
             lines += ["", f"## Nightly {gate} comparison", "", *comparison]

@@ -193,6 +193,14 @@ if (( toolchain_status == 0 )); then
     printf 'S4 count collection failed. See %s/run.log.\n' "$run" >>"$run/run.log"
 fi
 
+# Structures (bench/structures): built on 8-11, measured on CPU 16 under the board's timing hold.
+# board.py ingests its rows like S4's; a failed stage leaves them missing, so the board is incomplete.
+step="Structures"
+record
+run_stage "Structures" 2000 taskset -c 8-11,16-19 python3 bench/awfy/board_structures.py run "$run/structures" \
+  --build-cpus 8-11 --measure-cpu 16 >>"$run/run.log" 2>&1 ||
+  printf 'Structures stage failed. See %s/run.log.\n' "$run" >>"$run/run.log"
+
 step=board
 record
 if (( status == 0 )); then
@@ -201,7 +209,8 @@ if (( status == 0 )); then
   run_stage board "$board_budget" taskset -c 8-11,16-19 python3 bench/awfy/board.py "$run/board" "$run/s4/counts.json" \
     --build-cpus 8-11 --measure-cpus 16-19 --awfy "$base/peers/awfy" \
     --resid "$base/peers/resid" --goose "$base/peers/goose" --langarena "$base/peers/langarena" \
-    --history "$base/history.sqlite" "${baseline[@]}" "${toolchain[@]}" >>"$run/run.log" 2>&1 || status=$?
+    --structures "$run/structures/structures.json" --history "$base/history.sqlite" "${baseline[@]}" "${toolchain[@]}" \
+    >>"$run/run.log" 2>&1 || status=$?
 fi
 if (( status == 0 )); then
   step="promote baseline"

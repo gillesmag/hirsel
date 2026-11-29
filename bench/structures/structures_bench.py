@@ -45,15 +45,11 @@ def run(argv, **kw):
     return result
 
 
-def prepare(out, artifacts):
+def build_hirsel(compiler, runtime, cc, out, output):
+    """Build the Hirsel arm with `compiler` and `runtime` into `output`; `out` holds its inputs and store."""
     sys.path.insert(0, str(ROOT / 'core/tools'))
     from std_native import library_sources
     out.mkdir(parents=True, exist_ok=True)
-    if artifacts is None:
-        artifacts = json.loads(run([sys.executable, ROOT / 'core/tools/measurement_artifacts.py'],
-                                   cwd=ROOT, capture_output=True, text=True).stdout)
-    else:
-        artifacts = json.loads(artifacts.read_text())
     core, std, app = [dict(name=n, version='1') for n in ('core', 'std', 'structures')]
 
     def library(package, signatures):
@@ -66,12 +62,22 @@ def prepare(out, artifacts):
         library(core, True), library(std, False),
         dict(package=app, dependencies=[core, std], sources=sources)])))
     # --dir . grants the launch directory: the gate FIFO and the fill file live there.
-    run([artifacts['compiler'], 'build', '--inputs', manifest, '--entry', 'structures@1/main/main',
-         '--backend', 'llvm', '--release', '--runtime', artifacts['runtime'],
-         '--cc', ROOT / 'tools/buck2/toolchains/llvm-files/bin/hirsel-clang',
+    run([compiler, 'build', '--inputs', manifest, '--entry', 'structures@1/main/main',
+         '--backend', 'llvm', '--release', '--runtime', runtime, '--cc', cc,
          '--grant', 'Stdout', '--grant', 'Clock', '--dir', '.',
          '--set', f'build.root_limit={2 << 30}', '--store', out / 'store', '--json',
-         '-o', out / ARMS['hirsel']], cwd=ROOT, capture_output=True, text=True)
+         '-o', output], cwd=ROOT, capture_output=True, text=True)
+
+
+def prepare(out, artifacts):
+    out.mkdir(parents=True, exist_ok=True)
+    if artifacts is None:
+        artifacts = json.loads(run([sys.executable, ROOT / 'core/tools/measurement_artifacts.py'],
+                                   cwd=ROOT, capture_output=True, text=True).stdout)
+    else:
+        artifacts = json.loads(artifacts.read_text())
+    build_hirsel(artifacts['compiler'], artifacts['runtime'],
+                 ROOT / 'tools/buck2/toolchains/llvm-files/bin/hirsel-clang', out, out / ARMS['hirsel'])
     run(['rustc', '--edition=2021', '-Copt-level=3', '-Coverflow-checks=yes', '-Ccodegen-units=1',
          HERE / 'rust/structures.rs', '-o', out / ARMS['rust']], capture_output=True, text=True)
     (out / FILL).write_bytes(bytes(4096))
@@ -152,8 +158,10 @@ def gated(out, argv, perf, work):
     stdout = ''.join(lines)
     row = dict(result=last(stdout, 'RESULT'), regions=regions, op_ns=ns)
     if perf:
-        counts = [line.split(',') for line in csv.read_text().splitlines() if line[:1].isdigit()]
-        row['instructions'] = int(counts[0][0])
+        # value,unit,event,running ns,active percent: the board requires a fully active counter.
+        value, _, _, running, active = [line.split(',') for line in csv.read_text().splitlines()
+                                        if line[:1].isdigit()][0][:5]
+        row.update(instructions=int(value), counter_runtime_ns=int(running), counter_active_percent=float(active))
     return row
 
 
@@ -194,6 +202,8 @@ def measure(out, perf, samples, cpu, only, wall=True):
             rows.append(dict(row=f'structures/{structure}/{case}/100k', metric='instructions:u',
                              hirsel=arms['hirsel']['instructions'], rust=arms['rust']['instructions'],
                              ratio=ratio(arms['hirsel']['instructions'], arms['rust']['instructions']),
+                             counters={arm: {key: arms[arm][key] for key in ('counter_runtime_ns', 'counter_active_percent')}
+                                       for arm in ARMS},
                              checksum_equal=same, gated=True))
             print(json.dumps(rows[-1]), flush=True)
             if not wall:

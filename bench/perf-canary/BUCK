@@ -222,6 +222,29 @@ genrule(
     remote = True,
 )
 
+genrule(
+    name = "structures-image",
+    srcs = {"checkout": "//:fast-perf-canary-structures-sources"},
+    cmd = """
+        set -eu
+        work="$PWD/$OUT.work"
+        mkdir "$work"
+        trap 'rm -rf "$work"' EXIT
+        export XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G
+        PYTHONPATH="$SRCDIR/checkout/bench/structures" python3 -c '
+import sys
+from pathlib import Path
+from structures_bench import build_hirsel
+compiler, runtime, cc, work, output = map(lambda path: Path(path).resolve(), sys.argv[1:])
+build_hirsel(compiler, runtime, cc, work, output)
+' "$(location :native-tools)/hirsel" \
+          "$(location //:fast-perf-canary-native-sources)/runtime.a" \
+          "$(location toolchains//:clang)/bin/hirsel-clang" "$work" "$OUT"
+    """,
+    out = "structures-bench",
+    remote = True,
+)
+
 BUNDLE_SOURCES = {
         "arena": ":arena-images",
         "awfy": ":awfy-images",
@@ -238,6 +261,7 @@ BUNDLE_SOURCES = {
         "rows.json": "rows.json",
         "runner-inputs": ":runner-inputs",
         "store-journal": ":journal-image",
+        "structures-bench": ":structures-image",
         "vector-bench": ":vector-image",
         "wait-rss.so": ":wait-rss",
 }
@@ -272,6 +296,7 @@ filegroup(
         ("runner", ["runner-inputs", "node"]),
         ("place-density", ["place-recipe", "place-toolchain"]),
         ("place-churn", ["place-recipe", "place-toolchain"]),
+        ("structures", ["structures-bench"]),
         ("vector", ["vector-bench"]),
     ]
 ]

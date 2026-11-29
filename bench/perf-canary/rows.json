@@ -1065,6 +1065,108 @@
           "rule": "scaling"
         }
       ]
+    },
+    {
+      "id": "structures/hashmap/get_hit/100k",
+      "probe": "structures",
+      "core": "A",
+      "deadline_s": 8,
+      "group_deadline_s": 14,
+      "engine": "llvm",
+      "profile": "release",
+      "scope": "READY/DONE op loops (bench/structures)",
+      "unit": "structure operation",
+      "argv": [
+        "hashmap",
+        "get_hit",
+        "100000",
+        "gate"
+      ],
+      "operations": 800000,
+      "oracle": {
+        "ops": 800000,
+        "checksum": 3672575203011706640,
+        "verify": 12331268712310378760
+      },
+      "group": "structures",
+      "selector": "structures/hashmap/get_hit/100k",
+      "build_target": "//bench/perf-canary:inputs-structures",
+      "work": 800000,
+      "metrics": [
+        {
+          "name": "instructions",
+          "units": "instructions per completed unit",
+          "rule": "instructions-3"
+        }
+      ]
+    },
+    {
+      "id": "structures/heap/merge/100k",
+      "probe": "structures",
+      "core": "A",
+      "deadline_s": 8,
+      "group_deadline_s": 14,
+      "engine": "llvm",
+      "profile": "release",
+      "scope": "READY/DONE op loops (bench/structures)",
+      "unit": "structure operation",
+      "argv": [
+        "heap",
+        "merge",
+        "100000",
+        "gate"
+      ],
+      "operations": 397312,
+      "oracle": {
+        "ops": 397312,
+        "checksum": 6952704683446035803,
+        "verify": 6461923060533795575
+      },
+      "group": "structures",
+      "selector": "structures/heap/merge/100k",
+      "build_target": "//bench/perf-canary:inputs-structures",
+      "work": 397312,
+      "metrics": [
+        {
+          "name": "instructions",
+          "units": "instructions per completed unit",
+          "rule": "instructions-3"
+        }
+      ]
+    },
+    {
+      "id": "structures/unionfind/kruskal_small/100k",
+      "probe": "structures",
+      "core": "A",
+      "deadline_s": 8,
+      "group_deadline_s": 14,
+      "engine": "llvm",
+      "profile": "release",
+      "scope": "READY/DONE op loops (bench/structures)",
+      "unit": "structure operation",
+      "argv": [
+        "unionfind",
+        "kruskal_small",
+        "100000",
+        "gate"
+      ],
+      "operations": 1966080,
+      "oracle": {
+        "ops": 1966080,
+        "checksum": 240598400,
+        "verify": 13519992328451797147
+      },
+      "group": "structures",
+      "selector": "structures/unionfind/kruskal_small/100k",
+      "build_target": "//bench/perf-canary:inputs-structures",
+      "work": 1966080,
+      "metrics": [
+        {
+          "name": "instructions",
+          "units": "instructions per completed unit",
+          "rule": "instructions-3"
+        }
+      ]
     }
   ]
 }

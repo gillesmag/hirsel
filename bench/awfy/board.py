@@ -26,6 +26,7 @@ import board_host
 import board_markdown
 import board_rows
 import board_size
+import board_structures
 import build
 import comparison
 import comparison_units
@@ -80,7 +81,7 @@ NOTES = (
     "Throughput is reported as a trend. Each memory row reads the server's smaps_rollup RSS "
     "after startup before any session opens and again while 64 sessions are live, and reports "
     "the increase per live session. The board flags that RSS rising by more than 10%. "
-    "Goose has no compile or checkbox peer here.", board_host.NOTE, board_counters.NOTE,
+    "Goose has no compile or checkbox peer here.", board_host.NOTE, board_counters.NOTE, board_structures.NOTE,
 )
 
 
@@ -92,8 +93,8 @@ def load(name, path):
 
 
 place_density = load("place_density", ROOT / "bench/place-density/run.py")
-EXPECTED = {**awfy_measure.EXPECTED, "Startup": tuple(label for _, label in STARTUP.values()),
-            place_density.GOAL: (place_density.ROW,), **board_counters.EXPECTED, "S4": tuple(board_rows.S4_COUNTS)}
+EXPECTED = {**awfy_measure.EXPECTED, "Startup": tuple(label for _, label in STARTUP.values()), place_density.GOAL: (place_density.ROW,),
+            **board_counters.EXPECTED, "S4": tuple(board_rows.S4_COUNTS), board_structures.GOAL: board_structures.ROWS}
 AWFY_GOALS = ("AWFY original", "AWFY pool/index", "Size")
 COUNTER_GOALS = tuple(board_counters.EXPECTED)
 # Wall-clock budget of the whole board in seconds: the counter tier, then about 2.5 h of builds and matched rows.
@@ -182,7 +183,7 @@ class Board:
         if self.counters_only:
             self.report["comparison_not_run"] = "counter tier only"
         else:  # Exit codes rank by severity: FAIL (3) > REFUSED (2) > incomplete (1) > ok.
-            status = max(status, self.finish_nightly(baseline))
+            status = max(status, self.finish_nightly(baseline), board_structures.finish(self.report, baseline, history))
         if status == 0 and not self.report["complete"]:
             status = 1
         self.report["exit_status"] = status
@@ -317,7 +318,7 @@ class Board:
             raise ValueError(f"unexpected or repeated row {label}")
         counter = goal in board_counters.EXPECTED
         sides = ("hirsel",) if counter else {place_density.GOAL: ("hirsel",), "Compile": ("hirsel", "rust"),
-                 "Checkbox": ("hirsel", "rust")}.get(goal, awfy_measure.SIDES)
+                 "Checkbox": ("hirsel", "rust"), board_structures.GOAL: ("hirsel", "rust")}.get(goal, awfy_measure.SIDES)
         complete = True
         for side in sides:
             sample = samples.get(side, {})
@@ -1265,9 +1266,9 @@ def rebaseline(run, base=None, expected_baseline=None, expected_inode=None):
     path = path.resolve()
     report = receipt.read(path)
     if report.get("counter_refusal") or any(
-        gate["status"] == "fail" for gate in report.get("counter_comparison", ())
+        gate["status"] == "fail" for gate in (*report.get("counter_comparison", ()), *report.get("structures_comparison", ()))
     ):
-        raise ValueError(f"{path}: rebaseline requires clean counter gates")
+        raise ValueError(f"{path}: rebaseline requires clean counter and Structures gates")
     exit_status = report["exit_status"]
     changed = set()
     if exit_status == receipt.REFUSED and report["complete"]:
@@ -1322,19 +1323,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
     parser.add_argument("s4_evidence", type=Path, nargs="?", help="S4 counts from law_board.py")
-    parser.add_argument("--baseline", type=lambda path: Path(path).resolve(),
-                        help="prior complete board.json for nightly gates")
+    parser.add_argument("--structures", type=Path, help="structures.json from the nightly Structures stage")
+    parser.add_argument("--baseline", type=lambda path: Path(path).resolve(), help="prior complete board.json for nightly gates")
     parser.add_argument("--history", type=Path, help="history.sqlite: counter reference when no baseline has the row")
     parser.add_argument("--counter-tier-only", action="store_true", help="run the unshielded counter rows")
     parser.add_argument("--toolchain", type=Path, help="the //:hirsel-toolchain bundle, if it built")
     for name in PINS:
-        parser.add_argument(f"--{name}", type=lambda path: Path(path).resolve(),
-                            help=f"clean checkout at {PINS[name]}")
+        parser.add_argument(f"--{name}", type=lambda path: Path(path).resolve(), help=f"clean checkout at {PINS[name]}")
     parser.add_argument("--comparison", action="store_true", help="run the extended comparison board")
     parser.add_argument("--comparison-family", action="append", choices=comparison.FAMILIES,
                         help="measure a selected family; repeat to select several")
-    parser.add_argument("--units-receipt", type=lambda path: Path(path).resolve(),
-                        help="use a qualified same-revision fair.json")
+    parser.add_argument("--units-receipt", type=lambda path: Path(path).resolve(), help="use a qualified same-revision fair.json")
     parser.add_argument("--weekly-units", action="store_true", help="require the weekly units inventory")
     parser.add_argument("--units-deadline-seconds", type=int, help="owner producer measurement budget")
     add_cpu_sets(parser, required=False)
@@ -1389,9 +1388,10 @@ def main():
         return board.finish(args.baseline, args.history)
     board = Board(out, git(ROOT, "rev-parse", "HEAD"))
     board.attempt("S4 evidence", board.ingest_s4, args.s4_evidence, budget=60, goals=("S4",))
+    board.attempt("Structures", board_structures.ingest, board, args.structures, budget=60, goals=(board_structures.GOAL,))
     board.save()
     board.attempt("Board", run_board, board, args, budget=BUDGET,
-                  goals=tuple(goal for goal in EXPECTED if goal != "S4"))
+                  goals=tuple(goal for goal in EXPECTED if goal not in ("S4", board_structures.GOAL)))
     return board.finish(args.baseline, args.history)
 
 

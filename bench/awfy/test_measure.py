@@ -18,7 +18,8 @@ from pathlib import Path
 
 import awfy_measure
 import board_baseline
-from board import EXPECTED, Board, board_counters, board_rows, measurement_slot, place_density, rebaseline, receipt
+from board import (EXPECTED, Board, board_counters, board_rows, board_structures, measurement_slot, place_density,
+                   rebaseline, receipt)
 from checkbox_gate import checkbox_value, session_rss_sample
 import bench_cpus
 import build
@@ -302,6 +303,9 @@ class BoardCompletion(unittest.TestCase):
         evidence.write_text(json.dumps({name: {"status": "ok", "counts": counts}
                                         for name, counts in board_rows.S4_COUNTS.items() if name != missing_s4}))
         board.ingest_s4(evidence)
+        structures = out / "structures.json"
+        structures.write_text(json.dumps(self.structures_evidence()))
+        board_structures.ingest(board, structures)
         board.report["counter_identity"] = {"cpu_model": "fixture"}
         board.report["size_measurement"] = {
             "strip_version": "GNU strip 2.42", "strip_flags": ["--strip-all"],
@@ -310,7 +314,7 @@ class BoardCompletion(unittest.TestCase):
         }
         suites = {goal: suite for suite, goal in awfy_measure.SUITES.items()}
         for goal, names in EXPECTED.items():
-            if goal == "S4":
+            if goal in ("S4", board_structures.GOAL):
                 continue
             for name in names:
                 if name == "LangArena edit" and omit_edit:
@@ -345,6 +349,50 @@ class BoardCompletion(unittest.TestCase):
                     })
                 board.row(goal, name, samples, fields)
         return board
+
+    @staticmethod
+    def structures_evidence(changes=None):
+        """bench/structures measure output with every row present: Hirsel 1,000 per gated value."""
+        rows = []
+        for name in board_structures.ROWS:
+            hirsel, rust = (changes or {}).get(name, 1000), 900
+            row = {"row": f"structures/{name}", "hirsel": hirsel, "rust": rust, "checksum_equal": True}
+            if name.endswith("/100k"):
+                row |= {"metric": "instructions:u", "counters": {
+                    arm: {"counter_runtime_ns": 5000, "counter_active_percent": 100.0} for arm in ("hirsel", "rust")}}
+            elif name.endswith("/full"):
+                row |= {"metric": "op_wall_ns", "n": 2_000_000, "samples": {"hirsel": [hirsel], "rust": [rust]}}
+            else:
+                row |= {"metric": "bytes_per_entry", "n": 2_000_000, "detail": {
+                    arm: {"bytes": 1, "entries": 1} for arm in ("hirsel", "rust")}}
+            rows.append(row)
+        return {"environment": {"cpu": "fixture"}, "rows": rows}
+
+    def test_structures_gate_instructions_and_layout_but_never_full_wall_rows(self):
+        with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
+            root = Path(directory)
+            (root / "base").mkdir()
+            base = self.board_fixture(root / "base")
+            base.report["complete"] = True
+            (root / "base/board.json").write_text(json.dumps(base.report))
+            for changes, failed in (
+                # The full wall rows doubling is a trend for the history detector, never a gate.
+                ({"hashmap/get_hit/full": 2000, "heap/merge/full": 2000}, set()),
+                ({"hashmap/get_hit/100k": 1020, "btree/layout": 1000}, set()),
+                ({"hashmap/get_hit/100k": 1021, "btree/layout": 1000.5, "unionfind/kruskal_small/full": 9000},
+                 {("hashmap/get_hit/100k", "instructions"), ("btree/layout", "bytes_per_entry")}),
+            ):
+                with self.subTest(changes=changes):
+                    out = root / str(len(list(root.iterdir())))
+                    out.mkdir()
+                    board = self.board_fixture(out)
+                    board.report["rows"] = [row for row in board.report["rows"] if row["goal"] != board_structures.GOAL]
+                    (out / "changed.json").write_text(json.dumps(self.structures_evidence(changes)))
+                    board_structures.ingest(board, out / "changed.json")
+                    self.assertEqual(board_structures.finish(board.report, root / "base/board.json", None), 3 if failed else 0)
+                    gates = board.report["structures_comparison"]
+                    self.assertEqual({(gate["row"], gate["metric"]) for gate in gates if gate["status"] == "fail"}, failed)
+                    self.assertFalse(any(gate["row"].endswith("/full") for gate in gates))
 
     @staticmethod
     def sample(goal, name):

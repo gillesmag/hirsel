@@ -122,6 +122,58 @@ def gated(row, bundle, raw, env, deadline_at, expired, event):
     }
 
 
+def structures(row, bundle, raw, env, deadline_at, expired, event):
+    """bench/structures at 100k: counters only between the gate byte after each READY and the one after
+    its DONE, so setup, population and verify stay out. The RESULT line (ops, checksum, verify) is the oracle."""
+    with tempfile.TemporaryDirectory(prefix="hirsel-canary-structures-",
+                                     dir=env.get("HIRSEL_CANARY_TMPFS", "/dev/shm")) as scratch:
+        work = Path(scratch)
+        fifos = [work / name for name in ("gate", "control", "ack")]
+        for path in fifos:
+            os.mkfifo(path)
+        gate = os.open(fifos[0], os.O_RDWR)
+        controls = [os.open(path, os.O_RDWR | os.O_NONBLOCK) for path in fifos[1:]]
+        perf = raw / "perf.csv"
+        # The image grants its launch directory, where the gate FIFO lives.
+        argv = list(map(str, ["perf", "stat", "--no-big-num", "--no-scale", "-x,", "-e", event, "-D", "-1",
+                              f"--control=fifo:{fifos[1]},{fifos[2]}", "-o", perf, "--",
+                              bundle / "structures-bench", *row["argv"]]))
+        (raw / "argv.json").write_text(json.dumps(argv) + "\n")
+        lines, regions = [], 0
+        with (raw / "stderr").open("w") as stderr:
+            process = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=stderr, env=env, cwd=work,
+                                       start_new_session=True)
+            reader = OutputReader(process.stdout)
+            try:
+                while line := reader.readline(deadline_at, expired):
+                    lines.append(line)
+                    if line == "READY\n":
+                        counter_command(controls, "enable", deadline_at, expired)
+                        os.write(gate, b"s")
+                    elif line.startswith("DONE "):
+                        counter_command(controls, "disable", deadline_at, expired)
+                        regions += 1
+                        os.write(gate, b"f")
+                code = wait_process(process, deadline_at, expired)
+            except BaseException:
+                kill_process_group(process)
+                raise
+            finally:
+                os.close(gate)
+                for fd in controls:
+                    os.close(fd)
+    (raw / "stdout").write_text("".join(lines))
+    if code:
+        raise RuntimeError(f"structures-bench exited {code}: {(raw / 'stderr').read_text()[-1000:]}")
+    results = [line.split()[1:] for line in lines if line.startswith("RESULT ")]
+    if len(results) != 1 or regions == 0 or not all(value.isdecimal() for value in results[0][:3]):
+        raise OracleMismatch({"regions": regions, "result": results})
+    ops, checksum, verify = map(int, results[0][:3])
+    observed = validate_oracle(row, {"ops": ops, "checksum": checksum, "verify": verify})
+    return instructions(perf, event) | {"completed_operations": row["operations"], "regions": regions,
+                                        "observed_oracle": observed}
+
+
 def board_runtime(row, bundle, raw, env, deadline_at, expired, event):
     sys.path.insert(0, str(ROOT / "bench/awfy"))
     import awfy_measure
@@ -435,7 +487,7 @@ def dev_latency(rows, bundle, out, env, cpu, *, group_end=None, emit=None):
 
 PROBES = {"arena": board_runtime, "awfy": awfy, "compile": langarena_compile,
           "doc": gated, "journal": journal, "omap": gated, "places": places, "runner": runner,
-          "sdk": packed_sdk, "vector": vector}
+          "sdk": packed_sdk, "structures": structures, "vector": vector}
 
 
 def measurement_scope(cpu, event):
