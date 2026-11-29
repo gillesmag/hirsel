@@ -429,14 +429,23 @@ pub(crate) fn tape_export(req: Request<cli::TapeOption>) -> i32 {
         let [out] = outputs.as_slice() else {
             return Err(Failure::input("out", "supply exactly one --out FILE"));
         };
-        if !req.options.contains(&O::IncludeCredentials) {
+        let inspect = req.command.name == "tape inspect";
+        if inspect && !req.options.contains(&O::IncludeCredentials) {
             return Err(Failure::input(
                 "include-credentials",
-                "tape export requires --include-credentials",
+                "tape inspect requires --include-credentials",
             ));
         }
-        crate::tape_cli::export(source.as_ref(), out.as_ref())
-            .map_err(|error| Failure::authority(Class::Invalid, error.to_string()))?;
+        if inspect {
+            crate::tape_cli::inspect_to(source.as_ref(), out.as_ref())
+                .map_err(|error| Failure::authority(Class::Invalid, error.to_string()))?;
+        } else {
+            let state = req.options.iter().find_map(|option| match option {
+                O::HostState(path) => Some(std::path::PathBuf::from(path)),
+                _ => None,
+            });
+            super::desk::export(source.as_ref(), out.as_ref(), state)?;
+        }
         env.result = json!({"file":out});
         env.outcome = json!({"kind":"Exported","effect":"committed"});
         Ok(())

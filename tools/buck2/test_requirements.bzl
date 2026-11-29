@@ -221,6 +221,7 @@ OPENAT2_TEST_CASES = {
         "native::tests::served_scram_replays_with_the_same_send_calls",
         "native::tests::host_ready_wait_replays_exactly",
         "native::tests::recording_cli_replays",
+        "native::tests::desk_replays_retained_http_release",
         "native::tests::recording_schedule_replays_across_engines",
         "native::tests::parallel_test_cli_preserves_rows_and_isolates_shared_directory",
         "native::tests::sqlite_directory_recovery_locking_and_sync",

@@ -876,9 +876,7 @@ recorded outcome and verdict from a `Scram` with no bytes behind it
 ([recording](../recording.md#credentials)).
 
 Received plaintext includes the server's verifier. Together with the public
-transcript it permits offline password guesses. The tape is credential-bearing,
-owner-readable, created at a fresh path and exported only with `--include-credentials`.
-[Credential recordings](../recording.md#credentials).
+transcript it permits offline password guesses. The [credential recording rules](../recording.md#credentials) govern storage and export.
 
 ### TLS-7: Credential grants
 

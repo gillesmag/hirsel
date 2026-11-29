@@ -240,7 +240,7 @@ fn slice3_rejects_retired_commands_and_declares_their_replacements() {
         ],
         &[
             "tape",
-            "export",
+            "inspect",
             "run.htape",
             "--include-credentials",
             "--out",

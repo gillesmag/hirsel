@@ -246,19 +246,12 @@ pub(super) fn finish(
             let path = std::fs::canonicalize(&native.executable)?;
             let mut guest = runner.command(&path);
             guest.args(run_args).stdout(std::process::Stdio::null());
-            let status = crate::tape_cli::outputs::execute(
+            crate::tape_cli::verdict::execute(
                 &mut guest,
                 replay_outputs.map(std::path::Path::new),
+                false,
+                &mut env,
             )?;
-            env.result["guest"] = json!({"exit":status.code(),"signal":status.signal()});
-            if status.success() {
-                env.outcome = json!({"kind":"Sealed","effect":"none"});
-            } else {
-                env.fail(Failure::negative(
-                    "ReplayRefused",
-                    "the guest did not seal the replay",
-                ));
-            }
         } else {
             env.fail(Failure::negative(
                 "BuildRefused",

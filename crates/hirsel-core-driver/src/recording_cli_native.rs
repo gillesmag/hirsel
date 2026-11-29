@@ -1,3 +1,5 @@
+include!("recording_desk_native.rs");
+
 /// S6's JSON/Args/Tasks run replays after its input grant is removed; diagnose
 /// names the first divergent request's rebound source, and show is standalone.
 #[test]
@@ -74,7 +76,7 @@ fn recording_cli_replays() {
 
     let export_file = dir.path().join("export.txt");
     let shown = vec![
-        "tape".to_owned(), "export".into(), tape.display().to_string(),
+        "tape".to_owned(), "inspect".into(), tape.display().to_string(),
         "--include-credentials".into(), "--out".into(), export_file.display().to_string(),
     ];
     let (code, _, err) = process::tape_request(&shown, dir.path());
@@ -249,7 +251,7 @@ pub fn main(e: Exec) -> Result[(), Exit] waits {
     assert!(!tape_bytes.windows(expected.len()).any(|w| w == expected));
     let export_file = work.join("raw-export.txt");
     let mut arguments = vec![
-        "tape".into(), "export".into(), tape.display().to_string(),
+        "tape".into(), "inspect".into(), tape.display().to_string(),
         "--out".into(), export_file.display().to_string(),
     ];
     let (code, out, err) = process::tape_request(&arguments, work);

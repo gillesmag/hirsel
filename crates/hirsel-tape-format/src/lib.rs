@@ -18,6 +18,7 @@ mod frames;
 #[cfg(test)]
 mod generator_tests;
 mod index;
+pub mod launch;
 pub mod media;
 mod payload;
 mod units;

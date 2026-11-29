@@ -299,6 +299,27 @@ another code revision and still refuses the other differences. It writes
 `replay: revision differs` first, and reports the first divergent issue at its source
 position. It always replays and never continues with live effects.
 
+### Desk replay
+
+`hirsel tape replay FILE` opens a raw or sealed run tape and selects the recording image
+by its recorded executable digest. `--state DIR` or `HIRSEL_REPLAY_STATE` names a local
+release store containing the retained assembly, recipe and image. The assembly must
+mark the image as a recording build and bind the verified recipe
+and executable bytes. A missing release gives `RevisionUnknown`. A mismatched binding
+gives `ReleaseMismatch`. A platform run uses its recording pin. Export resolves that
+pin on the source host and authenticates its assembly key in the sealed file.
+The desk needs the corresponding release objects. A raw platform tape needs access to
+the pin. A standalone tape without a pin needs a unique retained assembly for its image.
+An optional `--entry NAME` must match the recorded entry.
+
+`--candidate DIR` builds a replay of the candidate package from the recorded entry or
+the full definition named by `--entry NAME`. Candidate comparison uses across-revision
+admission. Recorded-release replay requires the recorded code revision and build digest. A matching replay gives
+`Sealed`. Each diverging stream gives `Different` with the mismatch kind and first
+diverging record in that stream. The result lists affected streams in verdict order.
+`Refused` carries the admission reason. The remaining stream and file verdicts are
+defined below.
+
 ### Replay verdicts
 
 A replay ends with one verdict:
@@ -376,11 +397,26 @@ tokens, `Authorization` headers, `Random` bytes or environment values holds cred
 treated as **credential-bearing**:
 
 - its file is created readable only by its owner, at a path that does not exist yet;
-- `hirsel tape export PATH --include-credentials --out FILE` writes the header and
+- `hirsel tape export PATH --out FILE` creates an authenticated, encrypted copy of the entire tape.
+  Export and replay read a shared, uniformly random 32-byte key from the file named by
+  `HIRSEL_TAPE_KEY_FILE`. Transfer the key separately. Export publishes only a complete
+  file and refuses an existing destination. For a platform capture, select the source
+  host with `--state DIR` or `HIRSEL_REPLAY_STATE`. An explicit `--state` requires the
+  source host to resolve the recording pin.
+- `hirsel tape inspect PATH --include-credentials --out FILE` writes the header and
   stored frames to a new owner-only file. Frame positions start at one in each stream.
   A `REPEAT` occupies the positions of its expanded choices. A `TRUNCATED` record marks
   an incomplete stream. In JSON mode the result document names the destination file.
 - it is never redacted in place, since a replay needs its bytes exactly.
+
+The sealed file starts with the eight bytes `HTSEAL1\0` and a fresh 32-byte salt.
+A binding follows the salt: byte 0 for no pin, or byte 1 and the 32-byte assembly key.
+HKDF-SHA256 extracts with the salt and expands with the magic and binding as info
+to produce a ChaCha20-Poly1305 key. Each 65,536-byte plaintext chunk has a 16-byte
+tag. A final shorter chunk, empty at an exact boundary, authenticates the end.
+The nonce is the zero-based chunk index in 96-bit big-endian form. Associated data
+is one byte, 1 for the final chunk and 0 otherwise. Replay authenticates the
+complete file before opening its tape.
 
 Where cleartext can be in a recording:
 
@@ -1250,7 +1286,7 @@ its one file line and exits 1, whatever the stream verdicts. A `TRUNCATED` block
 empty payload, ends its own stream `Truncated` and no other. Each stream is decoded with its
 own state: its previous task, its outstanding issues and its open carrier.
 
-`tape export` prints the header, then each stream under its unit name, ordered by
+`tape inspect` prints the header, then each stream under its unit name, ordered by
 spawn-index path, compared numerically.
 
 **Wire example.** At its initial scheduler pump the root stream has a refund of
@@ -1378,7 +1414,7 @@ prefix through the launch arguments to find and verify the pin.
 - An `Env` grant record holds the pattern list and the sorted name and value pairs. Values
   retain their OS bytes, including when they are not UTF-8.
 - REPEAT stores periodic CHOOSE frames, and a replay expands them to their original
-  positions. `tape export` prints REPEAT once, at the position of the first CHOOSE it
+  positions. `tape inspect` prints REPEAT once, at the position of the first CHOOSE it
   represents.
 
 ## Testing with recordings

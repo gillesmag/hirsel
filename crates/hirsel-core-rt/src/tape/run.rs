@@ -1,10 +1,11 @@
 //! Run tapes are owned by process startup. Main receives only substitutes;
 //! Replay constructs its grants from the entry signature, with no host provider.
 pub(crate) mod identities;
-mod launch;
 mod start;
-use launch::{read_launch, write_launch};
+use hirsel_tape_format::launch::{read_launch, write_launch};
 use start::{on_pool, pinned_replay};
+
+const PINNED_REPLAY: u64 = 3;
 
 use super::*;
 use crate::{
@@ -136,6 +137,7 @@ fn refused(run: &mut Run, error: OpenError) -> u8 {
     }
     let reason = match error {
         OpenError::Refused(Refusal::Code) => "code".to_owned(),
+        OpenError::Refused(Refusal::Build) => "build".to_owned(),
         OpenError::Refused(Refusal::Revision) => "revision".to_owned(),
         OpenError::Refused(Refusal::Arg) => "arg".to_owned(),
         OpenError::Refused(Refusal::Limit) => "limit".to_owned(),

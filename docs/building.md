@@ -209,7 +209,7 @@ not exist yet.
 # When app's main takes Dir and Stdout parameters:
 hirsel run app --record session.tape --dir inputs --grant Stdout -- input.json
 hirsel tape replay app --tape session.tape
-hirsel tape export session.tape --include-credentials --out session.txt
+HIRSEL_TAPE_KEY_FILE=/private/tape.key hirsel tape export session.tape --out session.sealed
 hirsel tape replay app --tape session.tape --diagnose
 hirsel build app --recording -o app-rec
 hirsel test app --replay

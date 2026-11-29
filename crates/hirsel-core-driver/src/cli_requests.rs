@@ -255,6 +255,7 @@ pub enum SdkOption {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TapeOption {
+    HostState(String),
     TapeOut(String),
     IncludeCredentials,
     Json,
@@ -357,6 +358,7 @@ pub enum CompilerOption {
     Release,
     ReleaseManifest(String),
     Replay,
+    Candidate(String),
     ReplayOutputs(String),
     ReplayUnit(String),
     Rerun,

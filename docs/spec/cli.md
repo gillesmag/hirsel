@@ -316,6 +316,14 @@ text, guest bytes and tape frames are excluded.
 retained release in this incarnation and submits it through the deploy path against
 the current predecessor and store.
 
+## Tape commands
+
+| Command | Result |
+|---|---|
+| `hirsel tape export TAPE --out FILE [--state DIR]` | Creates a [sealed tape](../recording.md#credentials). |
+| `hirsel tape inspect TAPE --include-credentials --out FILE` | Writes credential-bearing frame details to a private file. |
+| `hirsel tape replay FILE [--candidate DIR] [--entry NAME] [--json]` | Returns the [desk replay verdict](../recording.md#desk-replay). |
+
 ## Store commands
 
 Directory Store commands grant the installed `store_tool` the source and destination directories. Archive commands grant the installed `archive_tool` a work directory and credentials for the requested operation. [STORE-SPEC §15](../../core/programs/store/STORE-SPEC.md) has the full contract.

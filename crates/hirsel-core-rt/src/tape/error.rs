@@ -65,6 +65,7 @@ impl From<Corrupt> for Fault {
 /// Section 5.3: open refuses before anything runs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Refusal {
+    Build,
     Code,
     Revision,
     Arg,

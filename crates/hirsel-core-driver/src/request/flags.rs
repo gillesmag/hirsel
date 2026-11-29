@@ -130,6 +130,7 @@ impl CompilerFlags {
                         .insert(Flavour::OBSERVED_RECORDING, PathBuf::from(value));
                 }
                 Opt::Record(value) => flags.record_path = Some(value),
+                Opt::Candidate(_) => return Err("--candidate requires tape replay FILE".into()),
                 Opt::ReplayOutputs(value) => flags.replay_outputs = Some(value),
                 Opt::Tape(value) => flags.replay_tape = Some(value),
                 Opt::ReplayUnit(_) => {

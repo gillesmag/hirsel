@@ -1498,7 +1498,7 @@ fn cli_tls_replay(with_secret: bool) {
         }
     }
     let destination = dir.path().join("raw-export.txt");
-    let mut arguments = vec!["tape".into(), "export".into(), tape_path.into(),
+    let mut arguments = vec!["tape".into(), "inspect".into(), tape_path.into(),
         "--out".into(), destination.display().to_string()];
     let (code, _, error) = process::tape_request(&arguments, dir.path());
     assert_eq!(code, Some(2));

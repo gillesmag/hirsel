@@ -117,6 +117,15 @@ pub(crate) unsafe fn prepare_root(
         let mut launch_revision = run.revision;
         let mut helpers = None;
         let opened = if let Some(mut replay) = run.replay.take() {
+            if run.mode == PINNED_REPLAY {
+                match read_launch(&replay.stored.arg, replay.stored.revision) {
+                    Ok((_, _, build)) if build != run.build => {
+                        return Err(refused(run, OpenError::Refused(Refusal::Build)));
+                    }
+                    Err(_) => return Err(refused(run, OpenError::Unreadable(Fault::Corrupt))),
+                    _ => (),
+                }
+            }
             launch_revision = replay.stored.revision;
             crate::tape::units::replay::set_across(replay.stored.revision != run.revision);
             let streams = match replay.helper_streams() {

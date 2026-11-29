@@ -69,7 +69,7 @@ impl Records {
         })
     }
 
-    pub(super) fn for_image(&self, digest: ContentHash) -> io::Result<AssemblyRecord> {
+    pub(crate) fn for_image(&self, digest: ContentHash) -> io::Result<AssemblyRecord> {
         let mut found = None;
         for entry in fs::read_dir(self.root.join("assemblies"))? {
             let name = entry?.file_name();

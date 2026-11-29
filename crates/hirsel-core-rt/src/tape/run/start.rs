@@ -15,7 +15,7 @@ pub(super) fn pinned_replay(input: &OsConfig) -> Option<(Vec<u8>, u64, Option<Ve
         return None;
     }
     let mode = match unsafe { crate::tls::view_bytes(&args[1]) } {
-        b"same" => 1,
+        b"same" => PINNED_REPLAY,
         b"diagnose" => 2,
         _ => return None,
     };

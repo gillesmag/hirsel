@@ -1,0 +1,295 @@
+//! Desk replay uses the installed recording image or a checked candidate
+//! package. The operator tape supplies every guest input on either route.
+use super::finite::{Envelope, Failure};
+use super::{Pin, check_pin_digest, pinned_image, resolve_pin};
+use crate::cli::{CompilerOption as O, Request};
+use crate::launcher::objects::Records;
+use crate::tape_cli;
+use hirsel_core_ids::ContentHash;
+use hirsel_tape_format::{Header, ReadError, Stop};
+use serde_json::{Value, json};
+use std::io::{self, Read};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+pub(crate) fn replay(req: Request<O>) -> i32 {
+    let machine = req.options.contains(&O::Json);
+    let mut env = Envelope::read("tape replay");
+    env.contract = "execute";
+    if let Err(error) = run(req, &mut env) {
+        env.fail(error);
+    }
+    env.render(machine)
+}
+
+fn run(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
+    let file = req
+        .positional
+        .ok_or_else(|| Failure::input("file", "select a tape file"))?;
+    if !req.arguments.is_empty() {
+        return Err(Failure::input(
+            "arguments",
+            "replay takes its arguments from the tape",
+        ));
+    }
+    let mut candidate = None;
+    let mut state = None;
+    let mut entry = None;
+    let mut build = Vec::new();
+    for option in req.options {
+        match option {
+            O::Candidate(path) => candidate = Some(path),
+            O::HostState(path) => state = Some(PathBuf::from(path)),
+            O::Entry(name) => entry = Some(name),
+            O::Json => (),
+            O::Libraries(v) => build.extend(["--libraries".into(), v]),
+            O::Store(v) => build.extend(["--store".into(), v]),
+            O::Runtime(v) => build.extend(["--runtime".into(), v]),
+            O::Cc(v) => build.extend(["--cc".into(), v]),
+            O::Backend(v) => build.extend(["--backend".into(), v]),
+            O::SourceCore => build.push("--source-core".into()),
+            O::SourceStd => build.push("--source-std".into()),
+            O::Release => build.push("--release".into()),
+            _ => {
+                return Err(Failure::input(
+                    "arguments",
+                    "unexpected option for desk replay",
+                ));
+            }
+        }
+    }
+    if candidate.is_some() && state.is_some() || candidate.is_none() && !build.is_empty() {
+        return Err(Failure::input(
+            "arguments",
+            "select the recorded release or a candidate build",
+        ));
+    }
+    let private = tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .map_err(Failure::io)?;
+    let (tape, pin) = tape_cli::portable::open(Path::new(&file), private.path())
+        .map_err(|e| Failure::negative("TapeUnreadable", &e.to_string()))?;
+    let header = match tape_cli::checked_header(&tape) {
+        Ok(header) if header.kind == hirsel_tape_format::KIND_RUN => header,
+        Ok(_) => {
+            return Err(Failure::negative(
+                "TapeKind",
+                "desk replay requires a run tape",
+            ));
+        }
+        Err(ReadError::Source(error)) => return Err(Failure::io(error)),
+        Err(ReadError::Format(stop)) => {
+            let verdict = match stop {
+                Stop::Damaged(block) => json!({"kind":"Damaged","block":block.to_string()}),
+                Stop::Truncated | Stop::Missing => {
+                    json!({"kind":"Truncated","unit":"root","record":"0"})
+                }
+                Stop::Corrupt => json!({"kind":"Corrupt","unit":"root","record":"0"}),
+                Stop::UnsupportedFormat(version) => {
+                    json!({"kind":"Refused","reason":"format","version":version})
+                }
+            };
+            env.exit = if matches!(stop, Stop::UnsupportedFormat(_)) {
+                2
+            } else {
+                1
+            };
+            env.outcome = json!({"kind":verdict["kind"], "effect":"none"});
+            env.result = json!({"verdict":verdict});
+            return Ok(());
+        }
+    };
+    if let Some(candidate) = candidate {
+        let name = String::from_utf8(header.identity)
+            .map_err(|_| Failure::input("entry", "invalid recorded entry"))?;
+        return compare(
+            &candidate,
+            entry.as_deref().unwrap_or(&name),
+            &tape,
+            private.path(),
+            build,
+            env,
+        );
+    }
+    recorded(state, entry, &tape, &header, pin, env)
+}
+
+fn compare(
+    candidate: &str,
+    entry: &str,
+    tape: &Path,
+    work: &Path,
+    build: Vec<String>,
+    env: &mut Envelope<'_>,
+) -> Result<(), Failure> {
+    let candidate = std::fs::canonicalize(candidate).map_err(Failure::io)?;
+    let mut command =
+        Command::new(crate::installation::compiler_executable().map_err(Failure::io)?);
+    command
+        .args(["tape", "replay"])
+        .arg(candidate)
+        .arg("--tape")
+        .arg(tape)
+        .arg("--entry")
+        .arg(entry)
+        .args(["--diagnose", "--json", "-o"])
+        .arg(work.join("program"))
+        .args(build);
+    // The compiler has no use for the transport key.
+    let output = command
+        .env_remove("HIRSEL_TAPE_KEY_FILE")
+        .output()
+        .map_err(Failure::io)?;
+    io::Write::write_all(&mut io::stderr().lock(), &output.stderr).map_err(Failure::io)?;
+    let result: Value = serde_json::from_slice(&output.stdout).map_err(|_| {
+        Failure::negative(
+            "BuildRefused",
+            "the candidate compiler did not return a replay result",
+        )
+    })?;
+    if let Some(error) = result.get("error").filter(|error| !error.is_null()) {
+        return Err(Failure::negative("BuildRefused", &error.to_string()));
+    }
+    let verdict = &result["result"]["verdict"];
+    if verdict.is_null() {
+        return Err(Failure::negative(
+            "BuildRefused",
+            "the candidate did not build for replay",
+        ));
+    }
+    env.exit = output
+        .status
+        .code()
+        .ok_or_else(|| Failure::negative("ExecutionFailed", "candidate compiler terminated"))?;
+    env.outcome = result["outcome"].clone();
+    env.result = json!({"verdict":verdict});
+    if let Some(units) = result["result"].get("units") {
+        env.result["units"] = units.clone();
+    }
+    Ok(())
+}
+
+fn store(state: Option<PathBuf>) -> Result<PathBuf, Failure> {
+    state
+        .or_else(|| std::env::var_os("HIRSEL_REPLAY_STATE").map(PathBuf::from))
+        .ok_or_else(|| {
+            Failure::negative(
+                "RevisionUnknown",
+                "select the retained release store with --state or HIRSEL_REPLAY_STATE",
+            )
+        })
+}
+
+fn host_pin(state: &Path, id: [u8; 16]) -> Result<ContentHash, Failure> {
+    match resolve_pin(state, id).map_err(|e| Failure::blocked("PinUnavailable", &e.to_string()))? {
+        Pin::Found(key) => Ok(key),
+        Pin::Gone => Err(Failure::negative(
+            "ImageGone",
+            "the recording pin has expired",
+        )),
+        Pin::Unavailable(why) => Err(Failure::blocked("PinUnavailable", &why)),
+    }
+}
+
+fn release_route(header: &Header) -> Result<(Option<ContentHash>, bool), Failure> {
+    let (launch, managed, _) =
+        hirsel_tape_format::launch::read_launch(&header.arg, header.revision)
+            .map_err(|_| Failure::negative("TapeUnreadable", "corrupt run launch snapshot"))?;
+    Ok((launch.digest().try_into().ok().map(ContentHash), managed))
+}
+
+pub(super) fn export(
+    source: &Path,
+    destination: &Path,
+    state: Option<PathBuf>,
+) -> Result<(), Failure> {
+    let mut source = std::fs::File::open(source).map_err(Failure::io)?;
+    let mut prefix = Vec::new();
+    let (_, header) = hirsel_tape_format::Blocks::open(|buf| {
+        let n = tape_cli::read(&mut source, buf)?;
+        prefix.extend_from_slice(&buf[..n]);
+        Ok(n)
+    })
+    .map_err(|e| Failure::input("tape", tape_cli::block_error(e)))?;
+    let route = (header.kind == hirsel_tape_format::KIND_RUN)
+        .then(|| release_route(&header))
+        .transpose()?;
+    let pin = if state.is_some() || route.is_some_and(|(_, managed)| managed) {
+        let (digest, _) =
+            route.ok_or_else(|| Failure::input("state", "only a run recording has a host pin"))?;
+        let state = store(state)?;
+        let pin = host_pin(&state, header.tape_id)?;
+        let objects = Records::read_only(&state.join("objects")).map_err(Failure::io)?;
+        let assembly = objects.assembly(pin).map_err(Failure::io)?;
+        if !assembly.recording {
+            return Err(Failure::negative(
+                "ReleaseMismatch",
+                "the selected assembly refuses recording replay",
+            ));
+        }
+        check_pin_digest(digest, assembly.digest)
+            .map_err(|e| Failure::negative("ReleaseMismatch", &e.to_string()))?;
+        Some(pin)
+    } else {
+        None
+    };
+    tape_cli::portable::seal(prefix.as_slice().chain(source), destination, pin)
+        .map_err(|e| Failure::input("export", e))
+}
+
+fn recorded(
+    state: Option<PathBuf>,
+    entry: Option<String>,
+    tape: &Path,
+    header: &Header,
+    pin: Option<ContentHash>,
+    env: &mut Envelope<'_>,
+) -> Result<(), Failure> {
+    if let Some(name) = entry
+        && name.as_bytes() != header.identity
+    {
+        return Err(Failure::negative(
+            "EntryMismatch",
+            "entry differs from the recorded release",
+        ));
+    }
+    let state = store(state)?;
+    crate::operator::check_state(&state).map_err(Failure::io)?;
+    let unavailable = |e: io::Error| {
+        if e.kind() == io::ErrorKind::NotFound {
+            Failure::negative("RevisionUnknown", "the recorded release is unavailable")
+        } else {
+            Failure::negative("ReleaseMismatch", &e.to_string())
+        }
+    };
+    let (digest, managed) = release_route(header)?;
+    let objects = Records::read_only(&state.join("objects")).map_err(unavailable)?;
+    let assembly = match pin {
+        Some(key) => key,
+        None if managed => host_pin(&state, header.tape_id)?,
+        None => {
+            let digest = digest.ok_or_else(|| {
+                Failure::negative("RevisionUnknown", "the tape has no recorded image digest")
+            })?;
+            objects.for_image(digest).map_err(unavailable)?.identity
+        }
+    };
+    let image = pinned_image(&state, &objects, assembly, &header.arg)
+        .map_err(unavailable)?
+        .ok_or_else(|| {
+            Failure::negative(
+                "ReleaseMismatch",
+                "the selected assembly refuses recording replay",
+            )
+        })?;
+    let mut command = Command::new(crate::host::fd_path(&image).map_err(Failure::io)?);
+    command
+        .args(["--hirsel-replay-recording", "same"])
+        .arg(tape)
+        .env_remove("HIRSEL_TAPE_KEY_FILE")
+        .stdout(Stdio::null());
+    env.result = json!({"assembly":assembly.to_string()});
+    tape_cli::verdict::execute(&mut command, None, true, env).map_err(Failure::io)
+}

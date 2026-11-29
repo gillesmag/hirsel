@@ -10,7 +10,7 @@ use std::{
 fn damaged(error: impl std::fmt::Debug) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, format!("tape: {error:?}"))
 }
-fn block_error(error: ReadError<io::Error>) -> io::Error {
+pub(crate) fn block_error(error: ReadError<io::Error>) -> io::Error {
     match error {
         ReadError::Source(e) => e,
         ReadError::Format(stop) => damaged(stop),
@@ -37,7 +37,7 @@ fn replay_header_error(error: ReadError<io::Error>) -> io::Error {
     }
 }
 
-fn read(file: &mut File, buf: &mut [u8]) -> io::Result<usize> {
+pub(crate) fn read(file: &mut File, buf: &mut [u8]) -> io::Result<usize> {
     loop {
         match file.read(buf) {
             Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
@@ -47,11 +47,14 @@ fn read(file: &mut File, buf: &mut [u8]) -> io::Result<usize> {
 }
 
 pub(crate) fn header(path: &Path) -> io::Result<Header> {
-    let mut file = File::open(path)?;
-    Blocks::open(|buf| read(&mut file, buf))
-        .map(|(_, h)| h)
-        .map_err(replay_header_error)
+    checked_header(path).map_err(replay_header_error)
 }
+
+pub(crate) fn checked_header(path: &Path) -> Result<Header, ReadError<io::Error>> {
+    let mut file = File::open(path).map_err(ReadError::Source)?;
+    Blocks::open(|buf| read(&mut file, buf)).map(|(_, header)| header)
+}
+
 pub(crate) fn run_route(path: &Path) -> io::Result<([u8; 16], Vec<u8>)> {
     let mut file = File::open(path)?;
     format::run_route(|buf| read(&mut file, buf)).map_err(replay_header_error)
@@ -64,10 +67,16 @@ enum Record<'a> {
     Truncated,
 }
 
+#[path = "tape_guest_verdict.rs"]
+pub(crate) mod verdict;
+
 #[path = "replay_outputs.rs"]
 pub(crate) mod outputs;
 
-pub(crate) fn export(path: &Path, destination: &Path) -> io::Result<()> {
+#[path = "tape_portable.rs"]
+pub(crate) mod portable;
+
+pub(crate) fn inspect_to(path: &Path, destination: &Path) -> io::Result<()> {
     let parent = destination.parent().filter(|p| !p.as_os_str().is_empty());
     let mut export = tempfile::NamedTempFile::new_in(parent.unwrap_or(Path::new(".")))?;
     {

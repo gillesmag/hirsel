@@ -1,6 +1,8 @@
-use super::*;
+//! Launch snapshot shared by the recording runtime and operator release binding.
+use crate::{Corrupt, Cursor, put_varint};
+use hirsel_core_ids::launch::Metadata;
 
-pub(super) fn write_launch(out: &mut Vec<u8>, launch: &Metadata, managed: bool, build: &[u8; 32]) {
+pub fn write_launch(out: &mut Vec<u8>, launch: &Metadata, managed: bool, build: &[u8; 32]) {
     for bytes in [launch.digest(), launch.target().as_bytes()] {
         put_varint(out, bytes.len() as u64);
         out.extend_from_slice(bytes);
@@ -24,10 +26,7 @@ pub(super) fn write_launch(out: &mut Vec<u8>, launch: &Metadata, managed: bool, 
 
 /// The recorded launch metadata, whether the run was managed, and the
 /// recording build's digest.
-pub(super) fn read_launch(
-    arg: &[u8],
-    revision: [u8; 32],
-) -> Result<(Metadata, bool, [u8; 32]), Corrupt> {
+pub fn read_launch(arg: &[u8], revision: [u8; 32]) -> Result<(Metadata, bool, [u8; 32]), Corrupt> {
     let mut c = Cursor::new(arg);
     for _ in 0..c.varint()? {
         c.bytes()?;

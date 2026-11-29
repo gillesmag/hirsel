@@ -402,6 +402,11 @@ fn check_registry_member(
 }
 
 fn run_compiler(mut invocation: Request<Opt>) -> Result<Outcome, Box<dyn std::error::Error>> {
+    if invocation.command.name == "tape replay"
+        && !invocation.options.iter().any(|o| matches!(o, Opt::Tape(_)))
+    {
+        return conclude(Outcome::Exit(operator_cli::desk::replay(invocation)));
+    }
     let structured = matches!(invocation.command.name, "run" | "prof run")
         && invocation.options.contains(&Opt::Json);
     let streams = if structured {

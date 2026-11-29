@@ -24,6 +24,8 @@ mod bucket;
 mod config;
 mod context;
 mod decision;
+#[path = "tape_desk.rs"]
+pub(crate) mod desk;
 pub(crate) mod pitr;
 pub(crate) mod pitr_decision;
 pub(crate) mod preview_mount;
@@ -507,6 +509,9 @@ fn pinned_image(
     launch: &[u8],
 ) -> io::Result<Option<std::fs::File>> {
     let assembly = objects.assembly(pinned)?;
+    if !assembly.recording {
+        return Ok(None);
+    }
     let recipe =
         crate::launcher::read_recipe(&CodeStore::new(state.join("code")), assembly.recipe, None)?;
     if let Some(reason) = crate::reachability::foreign_recording_refusal(&recipe) {

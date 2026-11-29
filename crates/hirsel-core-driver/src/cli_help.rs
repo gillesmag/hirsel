@@ -197,8 +197,13 @@ pub(crate) fn describe(command: &CommandSpec) -> serde_json::Value {
             spec["result"]["--ready"] = json!({"contract":"wait","completion":"fresh serving proof, known unready or indeterminate"});
         }
         if matches!(contract, ReadContract::TapeExport) {
-            spec["result"]["credential_bearing"] = json!(true);
-            spec["result"]["required"] = json!(["TAPE", "--include-credentials", "--out"]);
+            let inspect = command.name == "tape inspect";
+            spec["result"]["credential_bearing"] = json!(inspect);
+            spec["result"]["required"] = if inspect {
+                json!(["TAPE", "--include-credentials", "--out"])
+            } else {
+                json!(["TAPE", "--out"])
+            };
         }
         if matches!(contract, ReadContract::Deploy | ReadContract::Restore) {
             spec["result"]["--plan"] =
