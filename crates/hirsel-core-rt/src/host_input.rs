@@ -9,3 +9,6 @@ mod provider;
 pub(crate) use provider::ProviderPort;
 mod unit;
 pub(crate) use unit::{UnitArrival, pump_unit, unit_pending};
+mod refunds;
+#[cfg(feature = "record")]
+pub(crate) use refunds::{receive_credit, replaying_refund_owner};

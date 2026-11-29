@@ -837,6 +837,10 @@ Unit takes cross the boundary when the receiving unit applies them. The active
 receiver's single-item path and an owner's last-release drain record at their
 in-operation positions. The scheduler pump records at its pump position.
 
+The payer receives foreign refund credits at its mailbox drain. At a task
+bind the credit belongs to the pump. Inside an operation it belongs to the
+take point reached by that operation.
+
 For a provider transition supplied in full, the first pre-issue park uses `WAIT`,
 an immediate result uses `OP`, and a pending issue uses `ISSUE` and its later `DONE`.
 An outside refusal returned before queueing is an immediate result. A failure after

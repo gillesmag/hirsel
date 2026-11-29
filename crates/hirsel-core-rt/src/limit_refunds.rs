@@ -764,57 +764,12 @@ impl Payer {
 }
 
 impl Funding {
-    /// Apply only the running owner's ordered refunds. No admission.
-    #[inline(always)]
-    pub fn drain(&self) {
-        if self.pending() {
-            self.drain_notified();
-        } else {
-            #[cfg(feature = "record")]
-            self.replay_drains();
-        }
-    }
-    /// The drain of a task's bind before it resumes: a scheduler pump.
-    pub(crate) fn drain_at_bind(&self) {
-        #[cfg(feature = "record")]
-        crate::tape::units::at_bind(|| self.drain());
-        #[cfg(not(feature = "record"))]
-        self.drain();
-    }
-    /// A mailbox drain inside an operation: a take-point position.
-    pub(crate) fn drain_in_operation(&self) {
-        #[cfg(feature = "record")]
-        crate::tape::units::reach(crate::tasks::current_group());
-        self.drain();
-    }
-    /// Owner-event delivery only. Routing and folding share the domain mutex.
-    /// A union may move the current representative.
-    #[cold]
-    pub(crate) fn drain_notified(&self) {
-        self.drain_pending();
-        #[cfg(feature = "record")]
-        self.replay_drains();
-        self.normalize();
-    }
     #[cfg(feature = "record")]
-    fn replay_drains(&self) {
-        self.replay_refunds();
-        self.replay_retirements();
-    }
-    #[cfg(feature = "record")]
-    fn replay_refunds(&self) {
-        let Some(group) = crate::tasks::current_group().filter(|g| g.replaying()) else {
-            return;
-        };
-        while let Some((limit, amount, frame)) = crate::tape::units::replay::refund_due(group) {
-            if let Err(why) = self.apply_replayed_refund(limit, amount) {
-                crate::tape::units::replay::refund_mismatch(group, &frame, why);
-                return;
-            }
-        }
-    }
-    #[cfg(feature = "record")]
-    fn apply_replayed_refund(&self, limit: u64, amount: u64) -> Result<(), &'static str> {
+    pub(crate) fn apply_replayed_refund(
+        &self,
+        credit: hirsel_tape_format::Credit,
+    ) -> Result<(), &'static str> {
+        let hirsel_tape_format::Credit { limit, amount } = credit;
         let domain = self.payer.get().domain();
         let f = self.payer.get().forest();
         let payer = f
@@ -854,15 +809,8 @@ impl Funding {
         self.normalize();
         Ok(())
     }
-    #[cfg(feature = "record")]
-    fn replay_retirements(&self) {
-        if let Some(group) = crate::tasks::current_group() {
-            group.replay_retirements(self.payer.get());
-        }
-    }
-
     #[cold]
-    pub(super) fn drain_pending(&self) {
+    pub(crate) fn drain_pending(&self) {
         let domain = self.payer.get().domain();
         let mut reserved = Vec::new();
         {
@@ -871,9 +819,7 @@ impl Funding {
             let batch = domain.mail.swap(std::ptr::null_mut(), Ordering::Acquire);
             debug_assert!(batch != closed(), "a drain after retirement");
             #[cfg(feature = "record")]
-            let hold_foreign = crate::tasks::current_group()
-                .filter(|g| g.replaying())
-                .and_then(|_| crate::tape::units::poster());
+            let hold_foreign = crate::host_input::replaying_refund_owner();
             Domain::fold(
                 remote,
                 batch,
@@ -902,7 +848,7 @@ impl Funding {
             if !retired {
                 // SAFETY: the unapplied post pins its slot; the owner reads it.
                 let ordinal = unsafe { (*payer.links()).ordinal };
-                crate::tape::units::refund(from, ordinal, bytes);
+                crate::host_input::receive_credit(from, ordinal, bytes);
             }
         }
         remote.route_unassigned();
