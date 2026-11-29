@@ -306,9 +306,18 @@ fn reserve_place_store[G: send, H: shareable + inert + send, S: send](placing: P
             } else {
                 None
             }
-            let (take request, total) = store.unbound_place_grant(kind, share, p.sizes,
-                sim) ?=> Full
-            return Ok((take request, share, total, None, (claims, rooms)))
+            // A live sibling's grant is still included in root_limit(). After keeping
+            // the Runner reservation, only the current limit's remainder can fund the head.
+            let free = match (bound bytes limit {}) {
+                Ok(()) => limit,
+                Error(cap) => cap.available,
+            }
+            let Some(head_room) = int.checked_sub(free, overhead) else {
+                return Error(Full(Capacity(requested: overhead, available: free)))
+            }
+            let (take request, store_share, total) = store.unbound_place_grant(kind, share,
+                head_room, p.sizes, sim) ?=> Full
+            return Ok((take request, store_share, total, None, (claims, rooms)))
         }
     }
     let plan = match store.planned(kind, share, p.sizes) {

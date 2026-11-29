@@ -329,33 +329,36 @@ pub opaque type PlacePlan: send {
     capture_extra: u64
 }
 
-// A persistent Place can receive its writer grant before its task can read the
-// MANIFEST. Reserve the available share until the opener prices the selected
-// Store. An attached simulator's transport already belongs to its caller.
-pub fn unbound_place_grant(kind: Kind, share: u64, settings: Settings, sim: Option[u64]) -> Result[(
-    Opening, u64), Capacity] {
+// Until the opener reads the MANIFEST, fund the largest share that fits both the
+// Place plan and the head's remaining room. Return the opening, the Store share
+// (including Bucket capture), and the bytes the head supplies.
+pub fn unbound_place_grant(kind: Kind, share: u64, head_room: u64, settings: Settings, sim: Option[
+    u64]) -> Result[(Opening, u64, u64), Capacity] {
+    let available = order.min(share, head_room)
     if let Bucket(lanes) = kind {
-        let provision = option.unwrap(service_bytes(list.new())) + follower_starter_bytes()
-        let Some(writer_share) = int.checked_sub(share, provision) else {
-            return Error(Capacity(requested: provision, available: share))
-        }
-        let head_room = if let Some(weak) = sim {
+        let (store_share, head_bytes) = if let Some(weak) = sim {
             let Some(transport) = std.object.lane_reservation(lanes) else {
                 return Error(Capacity(requested: 18446744073709551615u64, available: share))
             }
-            let Some(room) = int.checked_sub(share, transport) else {
+            let Some(writer_room) = int.checked_sub(share, transport) else {
                 return Error(Capacity(requested: transport, available: share))
             }
-            let Some(total) = int.checked_add(room, weak) else {
-                return Error(Capacity(requested: weak, available: 18446744073709551615u64 - room))
+            let Some(head_writer) = int.checked_sub(head_room, weak) else {
+                return Error(Capacity(requested: weak, available: head_room))
             }
-            total
+            // The caller supplies the transport. The head supplies the weak publishers.
+            let common = order.min(writer_room, head_writer)
+            (common + transport, common + weak)
         } else {
-            share
+            (available, available)
         }
-        return Ok((writer_opening(kind, writer_share, settings), head_room))
+        let provision = option.unwrap(service_bytes(list.new())) + follower_starter_bytes()
+        let Some(writer_share) = int.checked_sub(store_share, provision) else {
+            return Error(Capacity(requested: provision, available: store_share))
+        }
+        return Ok((writer_opening(kind, writer_share, settings), store_share, head_bytes))
     }
-    Ok((writer_opening(kind, share, settings), share))
+    Ok((writer_opening(kind, available, settings), available, available))
 }
 
 pub fn planned(kind: Kind, share: u64, o: Settings) -> Result[PlacePlan, Shortage] {

@@ -33,16 +33,18 @@ fn refused_budget(take input: (PlaceConfig[(), (), ()], u64)) -> Result[Ended, S
 
 type StopAtReady: send {
     phases: Receiver[Receiver[Phase]],
-    stop: Sender[()]
+    stop: Sender[()],
+    work_bytes: u64
 }
 
 fn stop_at_ready(take ready: StopAtReady) -> bool waits {
-    let StopAtReady(phases: take handoff, stop: take stop) = take ready
+    let StopAtReady(phases: take handoff, stop: take stop, work_bytes) = take ready
     if let Ok(take phases) = channel.receive(handoff) {
         while let Ok(phase) = channel.receive(phases) {
             if let Ready = phase {
-                return match channel.send(stop, ()) {
-                    Ok(()) => true,
+                let work = bound bytes work_bytes {}
+                return match (channel.send(stop, ()), work) {
+                    (Ok(()), Ok(())) => true,
                     _ => false
                 }
             }
@@ -51,12 +53,13 @@ fn stop_at_ready(take ready: StopAtReady) -> bool waits {
     false
 }
 
-fn open_sized_place(take config: PlaceConfig[(), (), ()]) -> Result[(), String] waits {
+fn open_sized_place(take config: PlaceConfig[(), (), ()], work_bytes: u64) -> Result[(),
+    String] waits {
     let tasks = config.tasks
     let (stopping, stop): (Sender[()], Receiver[()]) = channel.new(1u64)
     let (watching, phases): (Sender[Receiver[Phase]], Receiver[Receiver[Phase]]) = channel.new(1u64)
-    let stopper = task.spawn(tasks, bytes 4096u64, StopAtReady(phases: take phases,
-        stop: take stopping), stop_at_ready)
+    let stopper = task.spawn(tasks, bytes (4096u64 + work_bytes), StopAtReady(phases: take phases,
+        stop: take stopping, work_bytes), stop_at_ready)
     let ended = operate(take config, take stop, result.unwrap(status_root()), Some(take watching))
     match take ended {
         Ok(Stopped(_)) => (),
@@ -266,7 +269,7 @@ fn exercise_local_budgets(take grants: (Dir, Clock, Random, Tasks, Net)) -> Resu
     if share != expected_share || memory_total != expected_share {
         return Error("L60: Memory share")
     }
-    open_sized_place(take memory)?
+    open_sized_place(take memory, 0u64)?
     let disk = budget_config(Temp(d), c, r, tasks, n)
     let (disk_sizes, disk_share, disk_total, _, _) = place_store(placing_of(disk), disk, None,
         true) ?=> |problem| start_text(problem)
@@ -278,7 +281,39 @@ fn exercise_local_budgets(take grants: (Dir, Clock, Random, Tasks, Net)) -> Resu
         planned.checkpoint_bytes || resolved.resident_limit != planned.resident_limit {
         return Error("L60: Directory share")
     }
-    open_sized_place(take disk)
+    open_sized_place(take disk, 0u64)
+}
+
+fn default_disk_share_with_room(config: PlaceConfig[(), (), ()], available: u64) -> u64 waits {
+    let made = placing_of(config)
+    result.unwrap(bound bytes available {
+        let (take opening, _, _, _, _) = result.unwrap(reserve_place_store(made, config, None, true,
+            true))
+        opening.share
+    })
+}
+
+/// bug: A persistent writer sized from the original task limit consumes a live executor's grant.
+/// oracle: RUNNER-SPEC §12.1. Each extra byte available beyond the Runner reservation funds one byte of the Directory grant, and the executor can spend its own allowance at Ready.
+@test
+fn default_disk_share_funds_executor(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[
+    (), String] waits {
+    let mut leaf = string.with_capacity(32)
+    let directory = result.unwrap(host.mkdtemp(d, mut leaf))
+    // The executor reserves its work before operate. It spends that allowance at Ready,
+    // while the Directory writer and the serving task are both live.
+    let config = budget_config(Disk(directory), c, r, tasks, n)
+    let work = 16777216u64
+    let available = 67108864u64
+    let smaller = default_disk_share_with_room(config, available)
+    let larger = default_disk_share_with_room(config, available + work)
+    let served = open_sized_place(take config, work)
+    result.unwrap(host.remove_tree(d, leaf))
+    served?
+    if larger != smaller + work {
+        return Error("Directory grant did not grow by the available executor bytes")
+    }
+    Ok(())
 }
 
 @test
