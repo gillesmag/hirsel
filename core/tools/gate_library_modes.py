@@ -240,6 +240,12 @@ def main():
                     '    Ok(())\n'
                     '}\n')
                 (work / 'data' / 'input.txt').write_text('granted\n')
+
+                def check_directory_grants(*flags):
+                    invoke('run', str(app), *flags, '--dir', str(work / 'data'))
+                    missing = invoke('run', str(app), *flags, '--dir', str(work / 'empty'), expected=1)
+                    self.assertIn('hirsel: main returned an error, exit status 3', missing.stderr.splitlines())
+
                 limit = ['--set', 'build.root_limit=67108864']
                 invoke('fmt', '--check', str(app))
                 self.assertTrue(json.loads(invoke('check', str(app), '--json').stdout)['accepted'])
@@ -248,9 +254,7 @@ def main():
                         flags = ['--backend', engine, *profile, *limit]
                         program = work / ('program-' + engine + ''.join(profile))
                         self.assertTrue(json.loads(invoke('build', str(app), *flags, '-o', str(program), '--json').stdout)['native']['linked'])
-                        invoke('run', str(app), *flags, '--dir', str(work / 'data'))
-                        # The granted directory is the one the program reads.
-                        invoke('run', str(app), *flags, '--dir', str(work / 'empty'), expected=3)
+                        check_directory_grants(*flags)
                         invoke('test', str(app), '--backend', engine, *profile, '--set', 'tests.root_limit=67108864')
                 # An LLVM build in a fresh store loads the prefix's engine libLLVM, and
                 # with it none of the deb library's z3, ICU, libxml2, libedit, libffi,
@@ -308,8 +312,7 @@ def main():
                     self.assertEqual(elf[18:20], (183).to_bytes(2, 'little'))  # EM_AARCH64
                     self.assertIn(b'/lib/ld-linux-aarch64.so.1\0', elf)
                     emulated = [*aarch64, '--emulator', str(qemu), '--sysroot', str(arm / 'aarch64-none-linux-gnu/libc')]
-                    invoke('run', str(app), *emulated, '--dir', str(work / 'data'))
-                    invoke('run', str(app), *emulated, '--dir', str(work / 'empty'), expected=3)
+                    check_directory_grants(*emulated)
                 self.assertFalse(found.exists(), found.read_text() if found.exists() else '')
                 linker = root / 'bin' / 'ld.lld'
                 linker.unlink()
@@ -604,7 +607,9 @@ def main():
                            '--runtime', str(runtime), '--cc', str(arm / 'bin/aarch64-none-linux-gnu-gcc'),
                            '--emulator', str(emulator), '--sysroot', str(selected_root), '--json', '-o', str(work / 'program')]
                 def run():
-                    return self.progress.run(command, cwd=ROOT, capture_output=True, text=True)
+                    return self.progress.run(
+                        ['/bin/sh', '-c', 'exec "$@" 3>/dev/null 4>&2', 'hirsel', *command],
+                        cwd=ROOT, capture_output=True, text=True)
                 first = run()
                 self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
                 self.assertEqual((work / 'program').read_bytes()[18:20], (183).to_bytes(2, 'little'))
@@ -612,22 +617,24 @@ def main():
                 replaced = run()
                 self.assertEqual(replaced.returncode, 0, replaced.stdout + replaced.stderr)
                 self.assertIn('replacement-emulator', replaced.stderr)
-                self.assertEqual(json.loads(replaced.stdout)['native']['compiled'], 0)
-                self.assertFalse(json.loads(replaced.stdout)['native']['linked'], f'first: {first.stdout}\nreplaced: {replaced.stdout}\n{replaced.stderr}')
+                native = json.loads(replaced.stdout)['result']['build']['native']
+                self.assertEqual(native['compiled'], 0)
+                self.assertFalse(native['linked'], f'first: {first.stdout}\nreplaced: {replaced.stdout}\n{replaced.stderr}')
                 selected_root.unlink()
                 empty = work / 'empty-root'
                 empty.mkdir()
                 selected_root.symlink_to(empty, target_is_directory=True)
                 refused = run()
-                self.assertEqual(refused.returncode, 2)
-                self.assertIn('runtime sysroot', refused.stderr)
-                self.assertIn('ld-linux-aarch64.so.1', refused.stderr)
+                self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
+                detail = json.loads(refused.stdout)['error']['detail']
+                self.assertIn('runtime sysroot', detail)
+                self.assertIn('ld-linux-aarch64.so.1', detail)
                 selected_root.unlink()
                 selected_root.symlink_to(sysroot, target_is_directory=True)
                 emulator.chmod(0o644)
                 refused = run()
-                self.assertEqual(refused.returncode, 2)
-                self.assertIn('execution emulator', refused.stderr)
+                self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
+                self.assertIn('execution emulator', json.loads(refused.stdout)['error']['detail'])
 
         def test_user_check_in_every_cli_library_mode(self):
             with tempfile.TemporaryDirectory(prefix='hirsel-library-modes-') as temporary:
