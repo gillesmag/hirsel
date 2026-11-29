@@ -68,12 +68,18 @@ generation increases by one and releases keep their original spelling.
 
 **Intent.** The bytes to authorize are
 `["hirsel-intent-v1",origin,action,scope,generation,root,body]`. For a release, action is
-`publish`, root is P, and body is `[identity,version,description,source_commit,enrollment]`;
-enrollment is the initial subject set for first use, otherwise null. For `scope-rebind`,
+`publish`, root is P, and the body is
+`["publish-v2",identity,version,description,source_commit,enrollment,ceilings]`. Enrollment is the initial subject set for first use, otherwise null. For `scope-rebind`,
 root is null and body is the new subject set. For each status action, root is the affected P
 and body is `[previous_event,payload]` as in §3. The generation is zero for enrollment, one
 for the initial committed bind, and increases by one at each committed rebind. Metadata is
 covered even when a retry uses another token.
+For each checked non-toolchain binding, the publisher includes one
+`[alias,[kind,...]]` row in `ceilings`. Sort aliases and grant kinds in byte order.
+An omitted manifest allowance yields an empty kind list. Admission rejects unknown kinds,
+duplicate or missing aliases, duplicate kinds and grants on toolchain bindings. These are
+the publisher's declared allowances for the consumer. Build-time authority checks still apply.
+
 An Ed25519 publisher signs these exact bytes. A workload requests a token with a single
 audience equal to `origin + "/intent/" + action + "/" + (root or "-") + "/" + hex(SHA256(intent))`.
 Use the actual compact JWS ASCII bytes for `token_sha256`.
@@ -142,7 +148,10 @@ path, extends_core and items with definition, name, kind, signature and optional
 to `{takes,returns}`, `reached` maps export to `{kinds,provided,contained,unresolved}`, and
 `verdict` is pure, conditional, unknown or the reached-kind list. Compute this from the
 checked program. Later instantiations and consumer ceilings still get checked on every build.
-Publish the RFC 8785 encoding of the success object as a sidecar. The log binds its digest
+Publish the RFC 8785 encoding of the success object as a sidecar. Discovery checks the digest of the intent at `e/<intent-digest>`, its canonical envelope,
+registry origin, action, release fields and checked alias coverage before exposing declarations.
+A verified historical five-field publish body yields `unrecorded` on registry bindings.
+Missing or corrupt evidence refuses replay. The log binds the sidecar digest
 and the compiler build identity. The service never implements a second Hirsel decoder for C.
 
 Ingress checks each compressed length against [`host.registry.upload.frame_bytes`](../operator-settings.md#host-registry-upload-frame-bytes) and the sum against
@@ -291,7 +300,7 @@ are insufficient to acknowledge it.
 | Bucket key | Contents and writer |
 |---|---|
 | `s/<scope>` | Immutable reservation containing the exact initial scope-bind entry bytes. A rebind appends to the release log; lookup folds from this initial set. |
-| `l/<identity>/<version>` | Immutable reservation, ASCII hex P without newline. A committed release leaf must match it. |
+| `l/<identity>/<version>` | Immutable reservation, lowercase hex P followed by the lowercase hex SHA-256 of the intent, without a separator or newline. A committed release leaf must match it. |
 | `c/<P>.zst` | One package frame, indexed by its uncompressed library root. Fresh retrieval of taken-down content is disabled. |
 | `e/<digest>` | Immutable public evidence or compiler facts. Expired tokens here are raw compact JWS, other evidence has the canonical encoding in §§1–3. |
 | `log/pending/<N>`, `status/pending/<N>` | Private, immutable winning proposal at parent size N (ungrouped decimal). |
@@ -322,8 +331,8 @@ registry. These paths carry no protocol meaning, and clients must not depend on 
    conditionally create the scope reservation *before* the label. This lets another writer
    finish the reserved bind even if its creator never uploads a frame.
    A losing enrollment re-reads the reservation and refuses a different set. For publication
-   `store_no_clobber(l/<identity>/<version>,P)`; on `Exists` fetch and compare. Different P
-   is a permanent label conflict. Same P permits authenticated retry; if already committed,
+   `store_no_clobber(l/<identity>/<version>,P || intent_digest)`; on `Exists` fetch and compare. A difference in either field
+   is a permanent label conflict. Identical fields permit authenticated retry. If already committed,
    return its original inclusion receipt. An existing reservation alone never reports
    success. To return
    an original receipt on an idempotent retry, look up and verify inclusion before any blob

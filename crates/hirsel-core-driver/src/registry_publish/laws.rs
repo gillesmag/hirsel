@@ -400,8 +400,10 @@ impl Fixture {
         ] {
             let member = root.join("workspace").join(name);
             fs::create_dir(&member).unwrap();
-            let deps: Vec<_> = deps.iter().map(|dep| format!(
-                r#"("{dep}", Path(package: "fixture.test/{dep}", major: 1, path: "../{dep}", authority: []))"#)).collect();
+            let deps: Vec<_> = deps.iter().map(|dep| {
+                let kinds = if *dep == "left" { "[Net, Clock]" } else { "[]" };
+                format!(r#"("{dep}", Path(package: "fixture.test/{dep}", major: 1, path: "../{dep}", authority: {kinds}))"#)
+            }).collect();
             let manifest = format!(
                 r#"pkg_v1.Package(name: "fixture.test/{name}", version: "1.2.3", charge: ChargeV1,
                 sources: [("lib.hirsel", "lib")], dependencies: [{}])"#,
@@ -606,7 +608,8 @@ impl State {
                 .unwrap(),
             );
         }
-        let member = intent[6][0]
+        assert_eq!(intent[6][0], "publish-v2");
+        let member = intent[6][1]
             .as_str()
             .unwrap()
             .strip_prefix("fixture.test/")
@@ -644,11 +647,18 @@ impl State {
                 generation.to_string(),
                 digest,
                 [
+                    "publish-v2",
                     format!("fixture.test/{member}@1"),
                     "1.2.3",
                     DESCRIPTION,
                     SOURCE,
-                    null
+                    null,
+                    match member {
+                        "base" => json!([]),
+                        "left" | "right" => json!([["base", []]]),
+                        "root" => json!([["left", ["Clock", "Net"]], ["right", []]]),
+                        _ => panic!("unexpected member {member}"),
+                    }
                 ],
             ])
         );

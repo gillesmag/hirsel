@@ -407,6 +407,7 @@ fn call_tool[Ctx: send](req: std.http.Request, state: Server[Ctx], id: rpc.Id, p
             let room = stream_bounds(state)
             let mut spec = std.stream.spec_contextual(req, 200, room)?
             std.stream.header(mut spec, b"Content-Type", b"text/event-stream")?
+            std.stream.header(mut spec, b"Cache-Control", b"no-store")?
             let call = Call(arguments: take arguments, scratch: list.new())
             let invocation = Invocation(call: take call, handler: tool.call, id: option.unwrap(
                 rpc.id_value(id_json(id))), token: progress_token(params), info: server_info(state))

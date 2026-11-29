@@ -13,6 +13,7 @@ pub(super) struct Job {
     pub(super) id: Id,
     pub(super) version: Version,
     pub(super) root: Root,
+    pub(super) ceilings: Vec<(String, Vec<&'static str>)>,
     /// The head followed by the unlogged exact closure in digest order.
     pub(super) frames: Vec<Root>,
     /// Each of these needs a verified locator before this job may be sent.
@@ -126,6 +127,19 @@ pub(super) fn prepare(
                 .bindings
                 .insert(alias.clone(), (child.clone(), binding));
         }
+        let ceilings = content
+            .bindings
+            .iter()
+            .filter_map(|(alias, (_, binding))| {
+                if matches!(binding, Binding::Toolchain) {
+                    return None;
+                }
+                let mask = member.ceilings.get(alias).copied().unwrap_or_default();
+                let mut kinds = crate::reachability::authority::names(mask.into());
+                kinds.sort_unstable();
+                Some((alias.clone(), kinds))
+            })
+            .collect();
         let (root, bytes) = content.inventory()?.encode()?;
         let version = content.version.clone();
         members.insert(id.clone(), root);
@@ -138,6 +152,7 @@ pub(super) fn prepare(
         );
         if all || selected == Some(&id) {
             let mut job = Job {
+                ceilings,
                 id,
                 version,
                 root,

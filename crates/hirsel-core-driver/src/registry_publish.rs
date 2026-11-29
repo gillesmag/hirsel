@@ -179,11 +179,13 @@ pub(crate) fn run(
                     generation,
                     root: Some(&root),
                     body: json!([
+                        "publish-v2",
                         job.id.to_string(),
                         job.version.to_string(),
                         options.description,
                         options.source_commit,
-                        initial
+                        initial,
+                        job.ceilings
                     ]),
                 },
                 job.frames.iter().map(|root| hex(&root.0)).collect(),
