@@ -587,6 +587,7 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
             if none(cause) {
                 cause = Some(TimedOut)
             }
+            ending = Some((end_at, EndNormally))
             std.stream.managed_deadline(writer)
             busy = true
             continue

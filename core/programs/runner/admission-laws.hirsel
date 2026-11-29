@@ -1227,5 +1227,23 @@ fn lifecycle_stream_cancellation(c: Clock, r: Random, tasks: Tasks, n: Net) -> R
     result.unwrap(channel.send(stop, ()))
     result.unwrap(result.unwrap(task.join(take server)))
     std.http_client.close(take observer)
+    let (take next_listener, next_addr) = result.unwrap(host.listen(n, Addr(ip: V4(0x7f000001u32),
+        port: 0u16), 8u16))
+    let mut next = operate_http_law_config(c, r, tasks, operate_http_law_http(), take next_listener)
+    next.place = code.describe(stream_close_place)
+    next.http.drain_ms = 0u64
+    let (force, forced): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let again = task.spawn(tasks, bytes 50331648u64, HttpOperateLaw(config: take next,
+        stop: take forced), operate_http_law_run)
+    let mut live = sse_law_dial(n, c, next_addr, "/events", false)
+    result.unwrap(std.http_client.finish_request(mut live, 65536u64))
+    if sse_law_event(mut live) != sse_law_vector(B9_EMPTY, 2u64) {
+        return Error("forced stream never entered its admitted session")
+    }
+    result.unwrap(channel.send(force, ()))
+    if let Ok(Error(Forced)) = task.join(take again) {} else {
+        return Error("open HTTP stream reported a clean stop at its expired deadline")
+    }
+    std.http_client.close(take live)
     Ok(())
 }

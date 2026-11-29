@@ -288,7 +288,9 @@ protocol violation is `Protocol`, and a close initiated by drain is
 request. A call timeout alone leaves the session open. The head runs
 disconnect after that work and acknowledges it after durability. On graceful
 stop the head and supervisor wait for every accepted ID through the drain
-deadline. A forced stop leaves any surviving obligations for the next open.
+deadline. When managed HTTP reaches that deadline with the writer still running,
+`operate_http` returns `Error(Forced)`. A forced stop leaves any surviving
+obligations for the next open.
 
 ### Frames
 

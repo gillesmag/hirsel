@@ -39,7 +39,9 @@ pub type HttpPlaceConfig[G: send, H: shareable + inert + send, S: send]: send {
 }
 
 pub type HttpPlaceError: send = PlaceStart(StartError) | Route(BindError) | RelayFailure(Refusal)
-    | Server(HttpServeError) | ServerTask
+    | Server(HttpServeError) | ServerTask | Forced
+
+type HttpStopInput: send = StopRequest(Receiver[()]) | StopDeadline(Receiver[u64])
 
 type HttpPlaceFront[G: send, H: shareable + inert + send]: send {
     listener: Listener,
@@ -59,7 +61,7 @@ type HttpPlaceFront[G: send, H: shareable + inert + send]: send {
     state_bytes: u64,
     request_bytes: u64,
     stream_queue: u64,
-    stop: Receiver[()],
+    stop: HttpStopInput,
 }
 
 /// Opens a Place and serves its generated HTTP routes, subscriptions and raw
@@ -73,12 +75,91 @@ pub fn operate_http[G: send, H: shareable + inert + send, S: send](take config: 
 pub fn operate_http_with_settings[G: send, H: shareable + inert + send, S: send](
     take config: HttpPlaceConfig[G, H, S], take stop: Receiver[()],
     settings: operator.BoundPlace) -> Result[(), HttpPlaceError] waits {
+    let activation = placed(config.place, config.n_place) ?=> |take problem| PlaceStart(Open(Place(
+        take problem)))
+    if !none(activation.lifecycle) {
+        return supervise_http_sessions(take config, take stop, settings, take activation)
+    }
+    operate_http_registered(take config, StopRequest(take stop), settings, take activation)
+}
+
+type HttpDrainNotice: send = Until(u64) | Finished
+
+resource type HttpWriterCompletion: send {
+    to: Sender[HttpDrainNotice]
+} drop(completion) {
+    let _ = channel.try_send(completion.to, Finished)
+}
+
+type HttpWriterJob[G: send, H: shareable + inert + send, S: send]: send {
+    config: HttpPlaceConfig[G, H, S],
+    stop: Receiver[u64],
+    settings: operator.BoundPlace,
+    activation: Registry[G, H],
+    completion: HttpWriterCompletion
+}
+
+fn run_http_writer[G: send, H: shareable + inert + send, S: send](take job: HttpWriterJob[G, H,
+    S]) -> Result[(), HttpPlaceError] waits {
+    let HttpWriterJob(config: take config, stop: take stop, settings, activation: take reg,
+        completion: take completion) = take job
+    let result = operate_http_registered(take config, StopDeadline(take stop), settings, take reg)
+    drop(take completion)
+    take result
+}
+
+// The writer owns the Store and its descendants. Keep the deadline outside
+// that task so a held cleanup ticket cannot prevent a forced stop.
+fn supervise_http_sessions[G: send, H: shareable + inert + send, S: send](
+    take config: HttpPlaceConfig[G, H, S], take stop: Receiver[()], settings: operator.BoundPlace,
+    take activation: Registry[G, H]) -> Result[(), HttpPlaceError] waits {
+    let clock = config.clock
+    let tasks = config.tasks
+    let (notices, inbox): (Sender[HttpDrainNotice], Receiver[HttpDrainNotice]) = channel.new(2u64)
+    let (forward, stopping): (Sender[u64], Receiver[u64]) = channel.new(1u64)
+    let timer = task.spawn(tasks, bytes 512u64, HttpPlaceStop(incoming: take stop,
+        outgoing: take forward, notices: Some(channel.sender(notices)), clock,
+        drain_ms: config.http.drain_ms), signal_http_place_stop)
+    let completion = result.unwrap(HttpWriterCompletion(to: take notices))
+    let job = HttpWriterJob(config: take config, stop: take stopping, settings: clone(settings),
+        activation: take activation, completion: take completion)
+    let run: fn(take HttpWriterJob[G, H, S]) -> Result[(), HttpPlaceError] waits = run_http_writer
+    // Give the writer the caller's remaining budget after the supervisor and
+    // the task result slot. The Store and server keep their configured shares.
+    let total = runtime.root_limit()
+    let writer = match task.try_spawn(tasks, bytes total, take job, run) {
+        Ok(take handle) => take handle,
+        Error((cap, take again)) => {
+            let header = option.unwrap(charge.task(bytes[Result[(), HttpPlaceError]], 0u64))
+            let allowance = int.saturating_sub(cap.available, header)
+            task.try_spawn(tasks, bytes allowance, take again, run) ?=> |(failure, _)| PlaceStart(
+                Full(failure))
+        },
+    }
+    let finished = match channel.receive(inbox) {
+        Ok(Until(at)) if host.mono_ns(clock) >= at => false,
+        Ok(Until(at)) => match channel.receive_until(inbox, At(clock, at)) {
+            Ok(Finished) => true,
+            _ => false,
+        },
+        _ => true,
+    }
+    let _ = task.cancel_join(take timer)
+    if !finished {
+        let _ = task.cancel_join(take writer)
+        return Error(Forced)
+    }
+    task.join(take writer) ?=> |_| ServerTask
+}
+
+fn operate_http_registered[G: send, H: shareable + inert + send, S: send](
+    take config: HttpPlaceConfig[G, H, S], take stop: HttpStopInput, settings: operator.BoundPlace,
+    take activation: Registry[G, H]) -> Result[(), HttpPlaceError] waits {
     let HttpPlaceConfig(backing: take backing, options: take options, selection: take selection,
         place, schema, on_migrate, listener: take listener, raw: take raw, managed: take managed,
         http: take http, relay, grants: take grants, triggers: take triggering, clock, tasks,
         random, n_place, n_publisher, n_server, state_bytes, request_bytes, frame_bytes,
         stream_queue) = take config
-    let activation = placed(place, n_place) ?=> |take problem| PlaceStart(Open(Place(take problem)))
     let mut has_subscriptions = false
     for route in activation.t.bindings {
         if route.binding.mode == Subscribe {
@@ -214,6 +295,7 @@ fn prepare_http_place[G: send, H: shareable + inert + send](mut db: store.Db, se
 type HttpPlaceStop: send {
     incoming: Receiver[()],
     outgoing: Sender[u64],
+    notices: Option[Sender[HttpDrainNotice]],
     clock: Clock,
     drain_ms: u64,
 }
@@ -221,6 +303,9 @@ type HttpPlaceStop: send {
 fn signal_http_place_stop(take job: HttpPlaceStop) waits {
     let _ = channel.receive(job.incoming)
     let deadline = std.clock.deadline_after_ms(host.mono_ns(job.clock), job.drain_ms)
+    if let Some(to) = job.notices {
+        let _ = channel.try_send(to, Until(deadline))
+    }
     let _ = channel.send(job.outgoing, deadline)
 }
 
@@ -270,15 +355,23 @@ fn serve_http_place_front[G: send, H: shareable + inert + send](take job: HttpPl
         }
         take client
     }
-    let (to, from): (Sender[u64], Receiver[u64]) = channel.new(1u64)
-    let stop_job = HttpPlaceStop(incoming: take stop, outgoing: take to, clock,
-        drain_ms: http.drain_ms)
-    let watcher = task.spawn(tasks, bytes 512u64, take stop_job, signal_http_place_stop)
+    let (take from, take watcher) = match take stop {
+        StopDeadline(take deadline) => (take deadline, (None : Option[Task[()]])),
+        StopRequest(take incoming) => {
+            let (to, from): (Sender[u64], Receiver[u64]) = channel.new(1u64)
+            let stop_job = HttpPlaceStop(incoming: take incoming, outgoing: take to, notices: None,
+                clock, drain_ms: http.drain_ms)
+            (take from, Some(task.spawn(tasks, bytes 512u64, take stop_job,
+                signal_http_place_stop)))
+        },
+    }
     let mut listeners: List[Listener] = list.with_capacity(1u64)
     list.push(mut listeners, take listener)
     let served = http_serve(take listeners, clock, tasks, take http, take routes, plans, reads,
         state_bytes, make, stream_queue, Some(take from))
-    let _ = task.cancel_join(take watcher)
+    if let Some(take handle) = take watcher {
+        let _ = task.cancel_join(take handle)
+    }
     if let Some((take to_sessions, take owner, take limiter)) = take sessions {
         let _ = channel.send(to_sessions, ServeRetire)
         result.unwrap(task.join(take owner))
