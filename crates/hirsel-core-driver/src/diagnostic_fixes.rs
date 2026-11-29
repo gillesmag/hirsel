@@ -598,8 +598,9 @@ fn ds_learnings_refusals_name_their_fix_and_the_fix_compiles() {
         "fn f(i: u32) -> u64 { let j = 8u64 + int.widen(i); j }\n"
     );
     assert!(
-        nested_rendered
-            .contains("a type parameter of the callee is still open; suffix the literal: `8u64`"),
+        nested_rendered.contains(
+            "cannot infer type parameter `U` of `int.widen`. Suffix the left operand's literal"
+        ),
         "got:\n{nested_rendered}"
     );
     assert!(
@@ -617,10 +618,74 @@ fn ds_learnings_refusals_name_their_fix_and_the_fix_compiles() {
         "fn f(i: u32) -> u64 { let j: u64 = int.widen(i); j }\n"
     );
     assert!(
-        whole_rendered
-            .contains("give the result a type: `let j: u64 = …`, or suffix the literal: `8u64`"),
+        whole_rendered.contains(
+            "cannot infer type parameter `U` of `int.widen`. Give the call a result type"
+        ),
         "got:\n{whole_rendered}"
     );
+
+    let (fixed, _) = assert_fix_compiles(
+        "fn f(i: i32) -> i64 { let j = 8 + int.widen(i); j }\n",
+        "LANG-12",
+        "maybe",
+    );
+    assert!(fixed.contains("8i64 + int.widen(i)"), "{fixed}");
+
+    let (product, rows) =
+        check_single_source("fn f(i: i32) -> i64 { let j = int.widen(i) + 8; j }");
+    assert!(!product.accepted());
+    let row = rows.iter().find(|row| row["rule"] == "LANG-12").unwrap();
+    assert!(!row["message"].as_str().unwrap().contains("Suffix"));
+    assert!(row["fixes"].as_array().unwrap().is_empty());
+    let (annotated, rows) =
+        check_single_source("fn f(i: i32) -> i64 { let j = (int.widen(i) : i64) + 8; j }");
+    assert!(annotated.accepted(), "{rows:?}");
+    for (source, call, parameter, shape, typed) in [
+        (
+            "fn f() { let _ = channel.new(1) }",
+            "channel.new(1)",
+            "T",
+            &["Sender[_]", "Receiver[_]"][..],
+            "(channel.new(1) : (Sender[()], Receiver[()]))",
+        ),
+        (
+            "type Codec[T] { seed: Option[T] }\nfn codec[T]() -> Codec[T] { Codec(seed: None) }\nfn f() { let _ = codec() }",
+            "codec()",
+            "T",
+            &["Codec[_]"],
+            "(codec() : Codec[bool])",
+        ),
+        (
+            "fn f[T](xs: List[T]) { let _ = list.new() }",
+            "list.new()",
+            "T",
+            &["List[_]"],
+            "(list.new() : List[T])",
+        ),
+    ] {
+        let (_, rows) = check_single_source(source);
+        let row = rows.iter().find(|row| row["rule"] == "LANG-12").unwrap();
+        let start = row["primary"]["span"]["start"].as_u64().unwrap() as usize;
+        let end = row["primary"]["span"]["end"].as_u64().unwrap() as usize;
+        assert_eq!(&source[start..end], call);
+        let message = row["message"].as_str().unwrap();
+        assert!(
+            message.contains(&format!("type parameter `{parameter}`")),
+            "{message}"
+        );
+        assert!(
+            shape.iter().all(|part| message.contains(part)) && !message.contains("u64"),
+            "{message}"
+        );
+        assert!(row["fixes"].as_array().unwrap().is_empty());
+        let fixed = format!("{}{typed}{}", &source[..start], &source[end..]);
+        let (product, rows) = check_single_source(&fixed);
+        assert!(
+            product.accepted(),
+            "{fixed}: {rows:?}, {:?}",
+            product.incomplete
+        );
+    }
 
     // LANG-21: a shift count has the shifted value's type.
     let (fixed, rendered) = assert_fix_compiles(
@@ -667,6 +732,168 @@ fn ds_learnings_refusals_name_their_fix_and_the_fix_compiles() {
         rendered
             .contains("wrap the subject in parentheses, or compare tuples: `(k1, v1) < (k2, v2)`"),
         "got:\n{rendered}"
+    );
+}
+
+#[test]
+fn missing_entry_keeps_selected_source_location() {
+    let (product, rows) = check_single_source("fn helper() -> u64 { 1 }");
+    assert!(product.accepted(), "{rows:?}");
+    let missing = DefPath::from_full("app@1/main/missing").unwrap();
+    let reached = product.reachable(&missing, 64).unwrap();
+    let error = reached.require().unwrap_err().to_string();
+    assert!(error.contains("app@1/main:1:1"), "{error}");
+    assert!(error.contains("no declaration named `missing`"), "{error}");
+}
+
+#[test]
+fn dependency_syntax_refusal_keeps_its_span_across_targets() {
+    use hirsel_core_layout::BuildTarget;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = DefPath::from_full("app@1/main/root").unwrap();
+    let dep = package("dep");
+    let dep_file = dir.path().join("leaf.hirsel");
+    let mut request = request("pub fn root() -> u64 { dep.leaf.value() }\n", dir.path());
+    request.inputs.packages[0].dependencies.push(dep.clone());
+    request.inputs.packages.push(PackageManifest {
+        namespace: None,
+        package: dep,
+        sources: vec![hirsel_core_resolve::ModuleSource {
+            foreign: None,
+            captured: None,
+            file: dep_file.clone(),
+            modules: vec!["leaf".into()],
+            signatures: false,
+        }],
+        dependencies: vec![],
+        toolchain: false,
+    });
+    let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
+    let mut meter = Meter::new(false);
+    for source in [
+        &b"pub fn value() -> u64 { match true { true => n = 1u64, false => 2u64 } }\n"[..],
+        b"pub fn value() -> u64 { let = }\n",
+        b"pub fn value() -> u64 { 1u64 }\n\"unterminated\n",
+        b"\xff",
+    ] {
+        std::fs::write(&dep_file, source).unwrap();
+        let checked = driver.check(request.clone(), &mut meter).unwrap();
+        let refusal = checked
+            .diagnostics
+            .iter()
+            .find(|r| r.primary.item == u32::MAX)
+            .expect("dependency parse refusal");
+        let site = checked.source_site(&refusal.primary).unwrap();
+        assert_eq!(site.module, "dep@1/leaf");
+        let expected = checked.render_refusal(refusal).unwrap();
+        let mut with_policy = request.clone();
+        with_policy.inputs.packages[1].namespace = Some(hirsel_core_resolve::PackageNamespace {
+            version: None,
+            authority: vec![(package("app"), "app -> dep".into(), 0)],
+            root: None,
+            foreign: ContentHash([0; 32]),
+            published_bindings: Default::default(),
+            aliases: Default::default(),
+            foreign_inputs: Default::default(),
+            program_exports: Default::default(),
+        });
+        if let Err(error) = driver.check(with_policy.clone(), &mut meter) {
+            assert!(error.to_string().contains(&expected), "{error}");
+        }
+        for target in BuildTarget::ALL {
+            let rendered = match target {
+                BuildTarget::Wasm32 => driver
+                    .check_compute(
+                        with_policy.clone(),
+                        &package("app"),
+                        std::slice::from_ref(&root),
+                        &[],
+                        None,
+                        &mut meter,
+                    )
+                    .unwrap_err()
+                    .to_string(),
+                BuildTarget::Native(target) => {
+                    let reached = checked
+                        .reachable_recipe_record(&root, 64, false, &mut None, Some(target), false)
+                        .unwrap();
+                    let actual = reached
+                        .diagnostics
+                        .iter()
+                        .find(|r| r.primary == refusal.primary)
+                        .unwrap_or_else(|| {
+                            panic!("{target:?}: missing syntax refusal for {source:?}")
+                        });
+                    checked.render_refusal(actual).unwrap()
+                }
+            };
+            assert!(
+                rendered.contains(&expected),
+                "{target:?}: {rendered}\nexpected {expected}"
+            );
+        }
+    }
+}
+
+#[test]
+fn viewed_list_iteration_destructures_pairs_through_fields() {
+    use hirsel_core_ir::Identity;
+
+    let source = r#"
+type State { rows: List[(u64, u64)] }
+scoped type Seen[in a] { rows: View[List[(u64, u64)]] in a }
+fn seen(s: State) -> Seen[in s] { Seen(rows: view s.rows) }
+fn via_record(s: State) -> u64 {
+    let mut total: u64 = 0
+    for (a, b) in s.rows { total = total * 10 + a + b }
+    total
+}
+
+fn via_view(xs: View[List[(u64, u64)]]) -> u64 {
+    let mut total: u64 = 0
+    for (a, b) in xs { total = total * 10 + a + b }
+    total
+}
+fn via_field(s: State) -> u64 {
+    let state = seen(s)
+    let mut total: u64 = 0
+    for (a, b) in state.rows { total = total * 10 + a + b }
+    total
+}
+fn run() -> u64 {
+    let mut rows: List[(u64, u64)] = list.new()
+    list.push(mut rows, (1u64, 2u64))
+    list.push(mut rows, (2u64, 3u64))
+    let s = State(rows: take rows)
+    via_record(s) * 10000 + via_view(view s.rows) * 100 + via_field(s)
+}
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let mut request = request(source, dir.path());
+    request.inputs.packages[0]
+        .dependencies
+        .push(package("core"));
+    request
+        .inputs
+        .packages
+        .push(PackageProduct::bundled_manifest(Path::new("core/core")));
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
+        .check(request, &mut Meter::new(false))
+        .unwrap();
+    assert!(
+        product.accepted(),
+        "{:?}\n{:?}",
+        product.diagnostics,
+        product.incomplete
+    );
+    let entry = Identity::plain(DefPath::from_full("app@1/main/run").unwrap());
+    let units = product.units([entry.clone()], 64).unwrap();
+    let (module, function) =
+        hirsel_core_materialize::join(&units.modules().unwrap(), &entry).unwrap();
+    assert_eq!(
+        hirsel_core_eval::run(&module, function, &[], 1_000_000).outcome,
+        hirsel_core_eval::Outcome::Returned(vec![353535]),
     );
 }
 

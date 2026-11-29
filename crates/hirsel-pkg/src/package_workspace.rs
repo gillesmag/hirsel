@@ -5,6 +5,7 @@ use crate::package_content::{
 use crate::package_dir::MANIFEST;
 use crate::package_files::{Captured, FileId, WalkError, open_directory, walk};
 use crate::package_manifest::{Dependency, Manifest, Package, SourceLocation};
+use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io;
@@ -36,9 +37,56 @@ pub struct Workspace {
     pub member: Option<Id>,
     pub members: BTreeMap<Id, Member>,
     pub selections: crate::package_manifest::Selections,
+    root_refusal: Option<WorkspaceRootRefusal>,
     inputs: BTreeSet<FileId>,
     manifests: Manifests,
 }
+
+#[derive(Clone, Debug, Serialize)]
+pub struct WorkspaceRootRefusal {
+    manifest: PathBuf,
+    members: Vec<String>,
+    omitted: usize,
+}
+
+impl WorkspaceRootRefusal {
+    fn new(manifest: PathBuf, members: &[String]) -> Self {
+        const SHOWN: usize = 12;
+        let mut ordered: Vec<_> = members.iter().collect();
+        ordered.sort_unstable();
+        Self {
+            manifest,
+            members: ordered.into_iter().take(SHOWN).cloned().collect(),
+            omitted: members.len().saturating_sub(SHOWN),
+        }
+    }
+}
+
+impl std::fmt::Display for WorkspaceRootRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} is a workspace root, not a package; name a member directory",
+            self.manifest.display()
+        )?;
+        if self.members.is_empty() {
+            return write!(f, ". The manifest declares no members");
+        }
+        write!(f, ". Declared members: ")?;
+        for (i, member) in self.members.iter().enumerate() {
+            if i != 0 {
+                write!(f, ", ")?;
+            }
+            write!(f, "{member:?}")?;
+        }
+        if self.omitted != 0 {
+            write!(f, ", and {} more (see the manifest)", self.omitted)?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for WorkspaceRootRefusal {}
 
 struct Discovered {
     dir: File,
@@ -323,12 +371,13 @@ impl Workspace {
                 refuse_local(&package.id, &selected_manifest)?;
             }
         }
-        if needs_package && root_id == selected_id && root_config.package.is_none() {
-            return Err(format!(
-                "{} is a workspace root, not a package; name a member directory",
-                root_manifest.display()
-            )
-            .into());
+        let root_refusal = root_config
+            .workspace
+            .as_ref()
+            .filter(|_| root_id == selected_id && root_config.package.is_none())
+            .map(|config| WorkspaceRootRefusal::new(root_manifest.clone(), &config.members));
+        if needs_package && let Some(refusal) = root_refusal {
+            return Err(refusal.into());
         }
         let mut inputs = BTreeSet::new();
         let mut opened = BTreeMap::new();
@@ -683,6 +732,7 @@ impl Workspace {
             member,
             members,
             selections,
+            root_refusal,
             inputs,
             manifests,
         }))
@@ -712,12 +762,12 @@ impl Workspace {
         self.inputs.insert(identity);
     }
 
-    pub fn selected(&self) -> Result<&Id, String> {
+    pub fn selected(&self) -> Result<&Id, WorkspaceRootRefusal> {
         self.member.as_ref().ok_or_else(|| {
-            format!(
-                "{} is a workspace root, not a package; name a member directory",
-                self.directory.join(MANIFEST).display()
-            )
+            self.root_refusal
+                .as_ref()
+                .expect("discovery requires a package or a workspace root")
+                .clone()
         })
     }
 }

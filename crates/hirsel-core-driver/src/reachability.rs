@@ -764,12 +764,7 @@ impl CheckProduct {
                     }
                 }
             }
-            diagnostics = self
-                .diagnostics
-                .iter()
-                .chain(library_diagnostics)
-                .filter(|d| needed(&d.primary))
-                .collect();
+            diagnostics = self.reached_diagnostics(library_diagnostics, needed);
             incomplete = self
                 .incomplete
                 .iter()
@@ -821,7 +816,10 @@ impl CheckProduct {
                 first_stops.entry(path.to_string()).or_insert(GapStop {
                     definition: path.to_string(),
                     rule: "instances".into(),
-                    construct: "native body is unavailable".into(),
+                    construct: format!(
+                        "native body is unavailable. {}",
+                        self.missing_body_reason(&path)
+                    ),
                     primary: self.source_site(&h.site)?,
                 });
             }

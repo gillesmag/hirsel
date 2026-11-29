@@ -676,12 +676,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         // An undetermined type argument is refused once; the call's type is then the
         // refused type, so nothing built from it is refused again. Unfixed region
         // generics are legal PROG-9 headers and are erased by instance formation.
-        let undetermined = found
-            .iter()
-            .enumerate()
-            .any(|(i, t)| t.is_none() && !g.generics[i].region);
+        let open = || super::types::open_type_parameters(g, found);
+        let undetermined = open().next().is_some();
         if undetermined && !self.broken {
-            self.refuse("LANG-12", n, self.open_type_parameter_message(n));
+            self.refuse_open_type_parameters(n, g, found, &open().collect::<Vec<_>>());
         }
         // The call completes: its arguments' holds end, except an argument the scoped
         // result is anchored to. A view argument stays frozen, and a `mut` argument's

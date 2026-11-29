@@ -359,3 +359,36 @@ fn test_reports_check_diagnostic_for_unparseable_test_source() {
     assert_eq!(tested.2, check.2);
     assert!(!tested.2.contains("no tests found"), "{tested:?}");
 }
+
+#[test]
+fn bare_driver_names_link_recovery_options() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("main.hirsel"),
+        "pub fn main() -> Result[(), ()] { Ok(()) }",
+    )
+    .unwrap();
+    let driver = Path::new("../..").join(std::env::var_os("HIRSEL_DEV_TEST_DRIVER").unwrap());
+    for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
+        let out = std::process::Command::new(&driver)
+            .arg("build")
+            .arg(dir.path())
+            .args(["--libraries", "../../core", "--target", target])
+            .env_remove("LLVM_SYS_231_PREFIX")
+            .output()
+            .unwrap();
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(out.status.code(), Some(2), "{err}");
+        assert!(
+            err.contains(&format!(
+                "{}: no link driver for {target}",
+                dir.path().display()
+            )),
+            "{err}"
+        );
+        assert!(
+            err.contains("--cc /path/to/clang") && err.contains("LLVM 23.1"),
+            "{err}"
+        );
+    }
+}

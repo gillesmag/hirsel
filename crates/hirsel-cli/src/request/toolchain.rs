@@ -8,6 +8,7 @@ pub(super) fn link(
     cc: Option<PathBuf>,
     installed: Option<&Installed>,
     target: &str,
+    directory: &Path,
 ) -> Result<Link, Box<dyn std::error::Error>> {
     let pinned =
         || std::env::var_os("LLVM_SYS_231_PREFIX").map(|p| PathBuf::from(p).join("bin/clang"));
@@ -16,9 +17,10 @@ pub(super) fn link(
         (None, Some(installed)) => Ok(Link::Installed(installed.link(target).ok_or_else(
             || format!("this installation has no {target} runtime; install one with std-product --install --runtime --target {target} --link-kit, or pass --cc"),
         )?)),
-        (None, None) => Ok(Link::Driver(hirsel_core_driver::link_driver(&pinned().ok_or(
-            "no link driver: this compiler is not installed and LLVM_SYS_231_PREFIX is unset; pass --cc",
-        )?)?)),
+        (None, None) => Ok(Link::Driver(hirsel_core_driver::link_driver(&pinned().ok_or_else(|| format!(
+            "{}: no link driver for {target}. Install the Hirsel toolchain for this target, pass --cc /path/to/clang, or set LLVM_SYS_231_PREFIX to an LLVM 23.1 installation with bin/clang",
+            directory.display()
+        ))?)?)),
     }
 }
 

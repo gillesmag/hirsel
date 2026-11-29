@@ -206,6 +206,37 @@ impl CheckProduct {
             .find_map(|(id, bytes)| (*id == file.file).then_some(bytes.as_ref()))
             .unwrap_or(file.syntax.source.as_bytes())
     }
+    pub(crate) fn reached_diagnostics<'a>(
+        &'a self,
+        library: Vec<&'a Refusal>,
+        needed: impl Fn(&Site) -> bool,
+    ) -> Vec<&'a Refusal> {
+        use hirsel_core_resolve::NameScope;
+        use std::collections::BTreeSet;
+
+        let missing_modules: BTreeSet<_> = self
+            .diagnostics
+            .iter()
+            .filter_map(|refusal| {
+                let NameScope::ModuleMember { module, .. } = &refusal.unresolved.as_ref()?.scope
+                else {
+                    return None;
+                };
+                needed(&refusal.primary)
+                    .then(|| self.index.module_at(&module.package, &module.modules))
+                    .flatten()
+            })
+            .collect();
+        self.diagnostics
+            .iter()
+            .chain(library)
+            .filter(|refusal| {
+                needed(&refusal.primary)
+                    || refusal.primary.item == u32::MAX
+                        && missing_modules.contains(&refusal.primary.module)
+            })
+            .collect()
+    }
     pub fn machine_diagnostics(&self) -> io::Result<Vec<Diagnostic<'_>>> {
         self.diagnostics_for(self.diagnostics.iter())
     }

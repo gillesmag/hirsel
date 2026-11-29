@@ -344,7 +344,7 @@ impl Walk<'_> {
                     let root = body
                         .check
                         .function
-                        .ok_or("definition has no checked body")?;
+                        .ok_or_else(|| self.missing_body(&id.definition))?;
                     let module = body.transient_ir().map_err(|e| e.to_string())?;
                     if let Some(template) = &body.check.template {
                         let (module, root) =
@@ -367,6 +367,13 @@ impl Walk<'_> {
                 .map(|(id, node)| (id.clone(), node.clone())),
         );
         Ok(())
+    }
+    fn missing_body(&self, definition: &DefPath) -> String {
+        match self.product.body_source_stop(definition) {
+            Ok(Some(refusal)) => refusal,
+            Ok(None) => self.product.missing_body_reason(definition).to_owned(),
+            Err(error) => error.to_string(),
+        }
     }
 }
 
@@ -513,10 +520,11 @@ pub(crate) fn collect(
                 walk.pending.insert(id);
             }
         } else if def.kind == hirsel_core_resolve::DefinitionKind::Function {
+            let reason = walk.missing_body(&id.definition);
             walk.graph.insert(
                 id,
                 Node {
-                    unresolved: Some("definition has no checked body".into()),
+                    unresolved: Some(reason),
                     ..Node::default()
                 },
             );

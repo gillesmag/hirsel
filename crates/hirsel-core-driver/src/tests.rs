@@ -952,15 +952,11 @@ fn reachable_census_retains_a_named_function_without_a_native_body() {
             .first_stops
             .iter()
             .any(|s| s.definition == "core@1/core/external"
-                && s.construct == "native body is unavailable")
+                && s.construct.contains("only a declaration is available"))
     );
-    assert!(
-        reachable
-            .require()
-            .unwrap_err()
-            .to_string()
-            .contains("external")
-    );
+    let error = reachable.require().unwrap_err().to_string();
+    assert!(error.contains("core@1/core:1:"), "{error}");
+    assert!(error.contains("only a declaration is available"), "{error}");
 }
 
 #[test]

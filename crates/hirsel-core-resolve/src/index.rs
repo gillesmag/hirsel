@@ -1,8 +1,9 @@
 use hirsel_core_ids::published::{Map, Publisher, Table};
 use hirsel_core_ids::{DefPath, ItemPath, PackageId};
-use hirsel_core_syntax::{Diagnostic, Item, NodeId, NodeKind, Span, Symbol, Symbols};
+use hirsel_core_syntax::{Item, NodeId, NodeKind, Span, Symbol, Symbols};
 use std::sync::Arc;
 mod packages;
+mod refusal;
 mod visibility;
 pub use visibility::Visibility;
 macro_rules! ids { ($($name:ident),*) => {$(
@@ -123,6 +124,10 @@ pub enum RefusalDetail {
         call: Span,
         arity: usize,
     },
+    OpenNumericResult {
+        types: Vec<String>,
+        suffix_at: Option<u32>,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -166,72 +171,6 @@ pub enum NameScope {
     },
 }
 
-impl Refusal {
-    pub fn with_unresolved(
-        mut self,
-        written: impl Into<String>,
-        span: Span,
-        scope: NameScope,
-    ) -> Self {
-        self.unresolved = Some(Box::new(UnresolvedName {
-            written: written.into(),
-            span,
-            scope,
-        }));
-        self
-    }
-    /// The declared/written fact and the fact required by the cited rule.
-    pub fn with_comparison(
-        mut self,
-        declared: impl Into<String>,
-        required: impl Into<String>,
-    ) -> Self {
-        self.declared = Some(declared.into());
-        self.required = Some(required.into());
-        self
-    }
-    pub(crate) fn new(rule: &str, primary: Site, message: impl Into<String>) -> Self {
-        Self {
-            rule: rule.into(),
-            primary,
-            causal: vec![],
-            declared: None,
-            required: None,
-            message: message.into(),
-            unresolved: None,
-            detail: None,
-        }
-    }
-    pub fn syntax(module: ModuleId, source: SourceId, diagnostic: &Diagnostic) -> Self {
-        Self {
-            rule: diagnostic.rule.clone(),
-            primary: Site {
-                module,
-                source: Some(source),
-                item: u32::MAX,
-                span: diagnostic.primary,
-            },
-            causal: diagnostic
-                .causal
-                .iter()
-                .map(|&span| Cause {
-                    site: Site {
-                        module,
-                        source: Some(source),
-                        item: u32::MAX,
-                        span,
-                    },
-                    role: CausalRole::OpenedHere,
-                })
-                .collect(),
-            declared: diagnostic.declared.clone(),
-            required: diagnostic.required.clone(),
-            message: diagnostic.message.clone(),
-            unresolved: None,
-            detail: None,
-        }
-    }
-}
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum DefinitionKind {
     Function,

@@ -275,10 +275,7 @@ impl Driver {
             .product()
         })?;
         if let Some(d) = product.diagnostics.first() {
-            return Err(io::Error::other(format!(
-                "{first}: {}: {}",
-                d.rule, d.message
-            )));
+            return Err(io::Error::other(product.render_refusal(d)?));
         }
         if let Some(r) = product.resources.first() {
             return Err(io::Error::other(format!("{first}: {}", r.message)));
@@ -309,14 +306,15 @@ impl Selection<'_> {
         inputs: &CorpusManifest,
         tests: impl Iterator<Item = hirsel_core_resolve::SourceId> + Clone,
     ) -> io::Result<CheckProduct> {
-        let product = crate::checked::finish_authority(product, inputs, false, tests.clone())?;
-        if product.accepted() {
-            let mut tests: BTreeSet<_> = tests.collect();
-            if let Some(image) = &product.image {
-                tests.extend(&image.directory()?.test_sources);
-            }
-            self.check(program, &product, inputs, &tests)?;
+        if !product.accepted() {
+            return Ok(product);
         }
+        let product = crate::checked::finish_authority(product, inputs, false, tests.clone())?;
+        let mut tests: BTreeSet<_> = tests.collect();
+        if let Some(image) = &product.image {
+            tests.extend(&image.directory()?.test_sources);
+        }
+        self.check(program, &product, inputs, &tests)?;
         Ok(product)
     }
 

@@ -447,7 +447,7 @@ fn run_compiler_request(
         .or_else(|| install_root.as_ref().map(|root| root.join("core-packages")))
         .unwrap_or_else(|| hirsel_core_driver::store::default_path(directory));
     let code_store = CodeStore::for_request(command, emit_recipe, code_store, &store)?;
-    let select_link = |cc| toolchain::link(cc, installed.as_ref(), &target);
+    let select_link = |cc| toolchain::link(cc, installed.as_ref(), &target, directory);
     let select_runtime = || {
         toolchain::runtime(
             runtime.as_deref(),

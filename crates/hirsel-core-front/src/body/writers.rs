@@ -875,7 +875,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         let Some(ty) = found[0].filter(|&t| t != ERROR) else {
             if !self.broken {
-                self.refuse("LANG-12", n, self.open_type_parameter_message(n));
+                self.refuse_open_type_parameters(n, g, &found, &[0]);
             }
             return (ERROR, None);
         };
@@ -1568,7 +1568,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let Some(t) = found[0].filter(|&t| t != ERROR) else {
             let _ = self.expr(args[1], None);
             if !self.broken {
-                self.refuse("LANG-12", n, self.open_type_parameter_message(n));
+                self.refuse_open_type_parameters(n, g, &found, &[0]);
             }
             return (ERROR, None);
         };

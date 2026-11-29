@@ -96,7 +96,10 @@ impl std::fmt::Display for InstanceStop {
                 next.definition,
                 crate::instance_walk::RECURSIVE_INSTANTIATIONS
             ),
-            Self::OutsideReached(definition) => write!(f, "{definition}: body is unavailable"),
+            Self::OutsideReached(definition) => write!(
+                f,
+                "{definition}: body is unavailable. No selected source or library defines it. Check the entry path and package selection"
+            ),
             Self::Input {
                 definition,
                 message,
@@ -604,7 +607,7 @@ impl CheckProduct {
     /// A body stopped before emission can have only a request-level refusal.
     /// Use the current sites, since a conflicting name can move in another item
     /// without changing this body's record.
-    fn body_source_stop(&self, definition: &DefPath) -> io::Result<Option<String>> {
+    pub(crate) fn body_source_stop(&self, definition: &DefPath) -> io::Result<Option<String>> {
         let Some(header) = self.headers.get(definition) else {
             return Ok(None);
         };
@@ -619,7 +622,10 @@ impl CheckProduct {
             site.source == Some(source)
                 && (site.item == item
                     || site.item == u32::MAX
-                        && syntax.is_some_and(|range| range.owned.contains(&site.span.start)))
+                        && syntax.is_some_and(|range| {
+                            range.owned.contains(&site.span.start)
+                                || site.span.start == range.end && site.span.is_empty()
+                        }))
         };
         if let Some(refusal) = self.diagnostics.iter().find(|r| owns(&r.primary)) {
             return self.render_refusal(refusal).map(Some);
@@ -632,6 +638,14 @@ impl CheckProduct {
             )));
         }
         Ok(None)
+    }
+
+    pub(crate) fn missing_body_reason(&self, definition: &DefPath) -> &'static str {
+        if self.headers.get(definition).is_some_and(|h| !h.has_body) {
+            "only a declaration is available. Supply its implementation or use an installed package that provides it"
+        } else {
+            "no checked implementation is available in the selected sources or library product"
+        }
     }
     /// Materialize every unit reached from `roots`, without native object records.
     /// A program entry is one root; source corpora can select several definitions.
@@ -770,6 +784,46 @@ impl CheckProduct {
                     .map_err(|e| input(e.to_string()))?
                     .unwrap_or(false);
                 if !self.definitions.contains_key(&key.definition) && !installed {
+                    if let Some(message) = self
+                        .body_source_stop(&key.definition)
+                        .map_err(|e| input(e.to_string()))?
+                    {
+                        return Err(input(message));
+                    }
+                    if let Some(header) = self.headers.get(&key.definition) {
+                        let site = self
+                            .render_site(&header.site)
+                            .map_err(|e| input(e.to_string()))?;
+                        let reason = self.missing_body_reason(&key.definition);
+                        return Err(input(format!("{site}: body is unavailable. {reason}")));
+                    }
+                    let path = &key.definition.0;
+                    if let Some(module) = self.index.module_at(&path.package, &path.modules) {
+                        if let Some(refusal) = self
+                            .diagnostics
+                            .iter()
+                            .find(|r| r.primary.module == module && r.primary.item == u32::MAX)
+                        {
+                            let message = self
+                                .render_refusal(refusal)
+                                .map_err(|e| input(e.to_string()))?;
+                            return Err(input(message));
+                        }
+                        if let Some(file) = self.files.iter().find(|file| file.module == module) {
+                            let site = self
+                                .render_site(&Site {
+                                    module,
+                                    source: Some(file.file),
+                                    item: u32::MAX,
+                                    span: Default::default(),
+                                })
+                                .map_err(|e| input(e.to_string()))?;
+                            return Err(input(format!(
+                                "{site}: body is unavailable. This module has no declaration named `{}`. Check the entry path",
+                                path.name
+                            )));
+                        }
+                    }
                     return Err(InstanceStop::OutsideReached(key.definition.clone()));
                 }
                 let product = self

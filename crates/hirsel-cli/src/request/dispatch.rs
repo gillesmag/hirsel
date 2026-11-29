@@ -615,19 +615,33 @@ fn run_compiler(
     let remote =
         hirsel_core_driver::store::remote::for_request(&transport, cache, remote_settings)?;
     let store = hirsel_pkg::package_store::PackageStore::with_transport(package_store, transport);
-    if matches!(command, "lock" | "fetch" | "pack" | "vendor") {
-        return packages::run(invocation, store, package_mode, package_out, remote);
+    let json = invocation.options.contains(&Opt::Json);
+    let result = if matches!(command, "lock" | "fetch" | "pack" | "vendor") {
+        packages::run(invocation, store, package_mode, package_out, remote)
+    } else {
+        run_compiler_request(
+            invocation,
+            command,
+            output_kind,
+            emit_recipe,
+            profile,
+            streams,
+            PackageInput::Discover(package_mode, store),
+            remote,
+            None,
+            dev,
+        )
+    };
+    if json
+        && let Err(error) = &result
+        && let Some(refusal) =
+            error.downcast_ref::<hirsel_pkg::package_workspace::WorkspaceRootRefusal>()
+    {
+        use operator_cli::finite::{Envelope, Failure};
+        let mut env = Envelope::read(command);
+        env.result = serde_json::to_value(refusal)?;
+        env.fail(Failure::input("package", refusal.to_string()));
+        return conclude(Outcome::Exit(env.render(true)));
     }
-    run_compiler_request(
-        invocation,
-        command,
-        output_kind,
-        emit_recipe,
-        profile,
-        streams,
-        PackageInput::Discover(package_mode, store),
-        remote,
-        None,
-        dev,
-    )
+    result
 }

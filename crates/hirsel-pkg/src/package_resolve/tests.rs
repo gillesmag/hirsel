@@ -41,3 +41,68 @@ fn package_member_root_enforces_content_file_limit() {
     wire.push(0);
     assert_eq!(resolution.member_root(&id).unwrap(), Root::of(&wire));
 }
+
+#[test]
+fn workspace_selection_refusal_names_declared_members() {
+    use crate::package_workspace::{Workspace, WorkspaceRootRefusal};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let manifest = root.join("hirsel.hcfg");
+    let app_manifest = |name: &str| {
+        format!(
+            "Package(name: \"fixture.test/{name}\", version: \"1.0.0\", charge: ChargeV1, sources: [(\"main.hirsel\", \"main\")], dependencies: [])"
+        )
+    };
+    for members in [
+        vec!["tools/replay".to_owned(), "apps/web".to_owned()],
+        (0..16).rev().map(|i| format!("apps/p{i:02}")).collect(),
+    ] {
+        for (i, member) in members.iter().enumerate() {
+            let path = root.join(member);
+            std::fs::create_dir_all(&path).unwrap();
+            std::fs::write(
+                path.join("hirsel.hcfg"),
+                format!("pkg_v1.{}", app_manifest(&format!("m{i}"))),
+            )
+            .unwrap();
+            std::fs::write(path.join("main.hirsel"), "pub fn answer() -> u64 { 1 }").unwrap();
+        }
+        std::fs::write(&manifest, format!("pkg_v1.Workspace(members: {members:?})")).unwrap();
+        let mut expected = members.clone();
+        expected.sort();
+        let shown = expected.len().min(12);
+        for discover in [Workspace::discover, Workspace::discover_pack] {
+            let error = discover(root)
+                .err()
+                .expect("workspace root requires selection");
+            let refusal = error.downcast_ref::<WorkspaceRootRefusal>().unwrap();
+            let human = refusal.to_string();
+            assert!(human.contains("name a member directory"), "{human}");
+            for (i, member) in expected.iter().enumerate() {
+                assert_eq!(human.contains(&format!("{member:?}")), i < shown, "{human}");
+            }
+            let machine = serde_json::to_value(refusal).unwrap();
+            assert_eq!(machine["members"], serde_json::json!(&expected[..shown]));
+            assert_eq!(machine["omitted"], members.len() - shown);
+            for (i, member) in members.iter().enumerate() {
+                let selected = discover(&root.join(member)).unwrap().unwrap();
+                assert_eq!(
+                    selected.selected().unwrap().name,
+                    format!("fixture.test/m{i}")
+                );
+            }
+        }
+        std::fs::write(root.join("main.hirsel"), "pub fn answer() -> u64 { 1 }").unwrap();
+        std::fs::write(
+            &manifest,
+            format!(
+                "pkg_v1.Workspace(members: {members:?}, root_package: Some({}))",
+                app_manifest("root")
+            ),
+        )
+        .unwrap();
+        let selected = Workspace::discover(root).unwrap().unwrap();
+        assert_eq!(selected.selected().unwrap().name, "fixture.test/root");
+    }
+}
