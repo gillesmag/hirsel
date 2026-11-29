@@ -175,7 +175,7 @@ Three failures stay distinct: a validation error (`Corrupt`, `Dangling` or `Unsu
 | data, table rows | table id u32 BE ‖ `Key[K]` bytes | schema number u16 LE ‖ the `Codec[V]` bytes under that schema (D1) |
 | data, index entries | index id u32 BE ‖ `Key[J]` bytes ‖ `Key[K]` bytes | empty. A `put` whose old and new index keys are byte-equal writes no entry (J1). |
 | streams | stream name | terminal stream value (§2.4, AH3) |
-| catalog | 1 ‖ ordinary collection name, 2 ‖ table id u32 BE ‖ index name, or 3 ‖ sequence table name | kind u8, id u32, owner u32, schema epoch u64, key schema bytes, value schemas (u16 count; each: number u16, fingerprint u64, schema bytes; ascending, retired numbers absent, next number u16), by-identity bytes, revision bytes (empty = absent) |
+| catalog | 1 ‖ ordinary collection name, 2 ‖ table id u32 BE ‖ index name, or 3 ‖ sequence table name | kind u8, id u32, owner u32, schema epoch u64, key schema bytes, value schemas (u16 count; each: number u16, fingerprint u64, schema bytes; ascending, retired numbers absent, next number u16), by-identity bytes, revision bytes (empty = absent). Kind 6 appends the counter collection ID (u32 LE). |
 
 <a id="prepared-fields"></a>
 

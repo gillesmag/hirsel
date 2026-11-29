@@ -96,9 +96,9 @@ fn format12_manifest() -> Bytes {
 fn current_manifest_vector() -> Bytes {
     let words: Inline[u64, 77] =[
         0x0000003800010001,
-        0xf1d4548022e0063c,
+        0xdbd13ec5f69f2171,
         0x45524f5453524948,
-        0x0000000100000013,
+        0x0000000100000014,
         0x0000000000000001,
         0x0000000000000002,
         0x0000000000000000,
@@ -474,6 +474,12 @@ fn current_manifest_vector_law() -> Result[(), Error] {
         Error(Unsupported(18)) => (),
         _ => return Error(Foreign),
     }
+    list.set_word_le(mut retired, 24, 19u32)
+    list.set_word_le(mut retired, 8, 0xf1d4548022e0063cu64)
+    match disk_read_page_manifest(path, retired) {
+        Error(Unsupported(19)) => (),
+        _ => return Error(Foreign),
+    }
     let mut m = manifest.page_manifest_empty(limits_to_rep(default_limits()), 7)
     m.next_stamp = 100
     m.next_pack = 50
@@ -660,10 +666,10 @@ fn disk_test_format14() -> Result[(), Error] {
     format14_index_law()
 }
 
-// Format 19 references resolve through corpus_directory_files, the same bytes
-// used by test_frozen_format_corpus. Regenerate with fixtures.py rows store-format19 --write.
-const REVIEWED_STORE_FORMAT19: String =
-    "accepted-blob-index accepted 4 010000000000000000000000480000000000000011000000220b0000001100000000000000000015000000000b0200000000000000050000000000000001 05000000000000003e00000000000000000000000000000048000000000000004800000011220000000b00000000000000110000000b0200000000000000050000000000000001 -\naccepted-direct-blob-op4 accepted 2 000000000000000000000000000000000000000001000100000004150000000000000b020000000000000005000000000000000100000000110000000000000009000000000000001300000000000000060000000000000048000000000000000000000000000000b7000000000000001600000000000000 0300000000000000780000000000000000000000000000000000000000000000110000000000000009000000000000001300000000000000060000000000000048000000000000000000000000000000b700000000000000160000000b0200000000000000050000000000000001 -\naccepted-foreign-pack-row accepted 1 04010000001100000000000000b700000000000000690000000000000001030000000000000004000000000000000102030405060708090a0b0c0d0e0f100700000000000000b7000000000000001600000000000000 020400000001000000000000001100000000000000b70000000000000069000000000000000300000000000000040102030405060708090a0b0c0d0e0f10000000000000000700000000000000b70000000000000016 -\naccepted-local-pack-row accepted 1 04010000001100000000000000b700000000000000690000000000000000 010400000001000000000000001100000000000000b70000000000000069 -\naccepted-manifest-identity accepted 0 @directory/MANIFEST 00000000000000001300000000000002faf937a8fb74a36026b350b46979c13a2e0000000000000005000000000000023a000000000000000b0000000000000005 -\naccepted-page-index accepted 3 @directory/p-8 040000000000000164000000000000000000000000000000480000000000000048000000bf210000000200000000000002380000000200000000000000000000000000000000 -\nrefused-invalid-pack-tag malformed 1 04010000001100000000000000b700000000000000690000000000000002 0000000000000000 -\nrefused-short-direct-descriptor truncated 2 000000000000000000000000000000000000000001000100000004150000000000000b020000000000000005000000000000000100000000110000000000000009000000000000001300000000000000060000000000000048000000000000000000000000000000b70000000000000016000000000000 0000000000000038 -\nrefused-short-manifest truncated 0 0100 0000000000000000 -\n"
+// Format 20 references resolve through corpus_directory_files, the same bytes
+// used by test_frozen_format_corpus. Regenerate with fixtures.py rows store-format20 --write.
+const REVIEWED_STORE_FORMAT20: String =
+    "accepted-blob-index accepted 4 010000000000000000000000480000000000000011000000220b0000001100000000000000000015000000000b0200000000000000050000000000000001 05000000000000003e00000000000000000000000000000048000000000000004800000011220000000b00000000000000110000000b0200000000000000050000000000000001 -\naccepted-direct-blob-op4 accepted 2 000000000000000000000000000000000000000001000100000004150000000000000b020000000000000005000000000000000100000000110000000000000009000000000000001300000000000000060000000000000048000000000000000000000000000000b7000000000000001600000000000000 0300000000000000780000000000000000000000000000000000000000000000110000000000000009000000000000001300000000000000060000000000000048000000000000000000000000000000b700000000000000160000000b0200000000000000050000000000000001 -\naccepted-foreign-pack-row accepted 1 04010000001100000000000000b700000000000000690000000000000001030000000000000004000000000000000102030405060708090a0b0c0d0e0f100700000000000000b7000000000000001600000000000000 020400000001000000000000001100000000000000b70000000000000069000000000000000300000000000000040102030405060708090a0b0c0d0e0f10000000000000000700000000000000b70000000000000016 -\naccepted-local-pack-row accepted 1 04010000001100000000000000b700000000000000690000000000000000 010400000001000000000000001100000000000000b70000000000000069 -\naccepted-manifest-identity accepted 0 @directory/MANIFEST 00000000000000001400000000000002fab2d780769c4a8eed40bff0694eaafa310000000000000005000000000000023a000000000000000b0000000000000005 -\naccepted-page-index accepted 3 @directory/p-8 040000000000000164000000000000000000000000000000480000000000000048000000bf210000000200000000000002380000000200000000000000000000000000000000 -\nrefused-invalid-pack-tag malformed 1 04010000001100000000000000b700000000000000690000000000000002 0000000000000000 -\nrefused-short-direct-descriptor truncated 2 000000000000000000000000000000000000000001000100000004150000000000000b020000000000000005000000000000000100000000110000000000000009000000000000001300000000000000060000000000000048000000000000000000000000000000b70000000000000016000000000000 0000000000000038 -\nrefused-short-manifest truncated 0 0100 0000000000000000 -\n"
 
 fn reviewed_store_input(field: String) -> Bytes {
     if string.starts_with(field, "@directory/") {
@@ -673,7 +679,7 @@ fn reviewed_store_input(field: String) -> Bytes {
                 return clone(raw)
             }
         }
-        fail("unknown reviewed Format 19 reference")
+        fail("unknown reviewed Format 20 reference")
     }
     option.unwrap(std.hex.decode(string.as_bytes(field)))
 }
@@ -702,7 +708,7 @@ fn reviewed_store_pack(raw: Bytes) -> Result[Bytes, types.Failure] {
         list.put_word_be(mut shown, parent.digest)
     }
     if manifest.encode_pack_row(p) != raw {
-        fail("reviewed Format 19 pack row did not re-encode")
+        fail("reviewed Format 20 pack row did not re-encode")
     }
     Ok(take shown)
 }
@@ -712,10 +718,10 @@ fn reviewed_store_direct(raw: Bytes) -> Result[Bytes, types.Failure] {
     let mut ops = format.capture_data_ops(path, raw)?
     let Some(CaptureDirect(key_at, key_len, prior, d)) = format.capture_next_op(path, raw, 1024,
         mut ops)? else {
-        fail("reviewed Format 19 COMMIT lacked op 4")
+        fail("reviewed Format 20 COMMIT lacked op 4")
     }
     if ops.at != list.len(raw) || ops.left != 0 {
-        fail("reviewed Format 19 op 4 consumed a different span")
+        fail("reviewed Format 20 op 4 consumed a different span")
     }
     let mut shown: Bytes = list.new()
     list.push(mut shown, 3u8)
@@ -736,7 +742,7 @@ fn reviewed_store_index(raw: Bytes, page_pack: bool) -> Result[Bytes, types.Fail
         at = 279
         let frame = manifest.disk_read_frame("p-8", header.context, raw, at)?
         if frame.kind != 0x23 || frame.end != list.len(raw) {
-            fail("reviewed Format 19 PAGE pack index frame")
+            fail("reviewed Format 20 PAGE pack index frame")
         }
         list.slice(raw, frame.payload, frame.end)
     } else {
@@ -745,7 +751,7 @@ fn reviewed_store_index(raw: Bytes, page_pack: bool) -> Result[Bytes, types.Fail
     let mut last_row = 0u64
     let decoded_index = manifest.decode_pack_index("PACK_INDEX", at, payload, mut last_row)?
     if list.len(decoded_index.rows) != 1 {
-        fail("reviewed Format 19 pack index row count")
+        fail("reviewed Format 20 pack index row count")
     }
     let row = decoded_index.rows[0]
     let mut shown: Bytes = list.new()
@@ -782,7 +788,7 @@ fn reviewed_store_decode(surface: u8, raw: Bytes) -> Result[Bytes, types.Failure
         2 => reviewed_store_direct(raw),
         3 => reviewed_store_index(raw, true),
         4 => reviewed_store_index(raw, false),
-        _ => fail("unknown reviewed Format 19 decoder"),
+        _ => fail("unknown reviewed Format 20 decoder"),
     }
 }
 
@@ -793,13 +799,13 @@ fn reviewed_store_case(surface: String, raw: Bytes) -> (String, Bytes) {
             let class = match fault.why {
                 Truncated => "truncated",
                 Malformed => "malformed",
-                _ => fail("unexpected reviewed Format 19 corruption"),
+                _ => fail("unexpected reviewed Format 20 corruption"),
             }
             let mut shown: Bytes = list.new()
             list.put_word_be(mut shown, fault.offset)
             (class, take shown)
         },
-        Error(_) => fail("unexpected reviewed Format 19 refusal"),
+        Error(_) => fail("unexpected reviewed Format 20 refusal"),
     }
 }
 
@@ -818,8 +824,8 @@ fn reviewed_store_matches(actual: String, observed_bytes: Bytes, expected: Strin
 /// bug: Report the same disposition for a different decoded family, field, cursor or refusal.
 /// oracle: STORE-SPEC §§3.5 and 13.5 and the frozen Directory manifest and PAGE pack. The reviewed bundle supplies each expected observed_bytes.
 @test
-fn reviewed_store_format19() -> Result[(), ()] {
-    let data = REVIEWED_STORE_FORMAT19
+fn reviewed_store_format20() -> Result[(), ()] {
+    let data = REVIEWED_STORE_FORMAT20
     let mut at = 0u64
     let mut completed = 0u64
     let mut accepted = 0u64

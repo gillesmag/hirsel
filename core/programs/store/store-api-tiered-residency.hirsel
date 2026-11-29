@@ -193,20 +193,13 @@ fn publish_tiered_residency(mut db: Db, id: u32, take key: Bytes) -> Result[(), 
         HotPage(take sealed_chunks), mut draw)))?
     changed.collections = take tree
     let head = pages.holder_heads(db.holders)[0u64].head + 1
-    let replacement = ProposedMain(roots: take changed, head: head, at: pages.holder_heads(
-        db.holders)[0u64].at, tables: catalog.next_table_id(db.schema), activation: None,
-        drop_pin: None, superseded: list.new(), chunk_freed: None, step_rows: list.new(),
-        step_drift: true)
+    let replacement = ProposedMain(residency: ToTiered(id), roots: take changed, head: head,
+        at: pages.holder_heads(db.holders)[0u64].at, tables: catalog.next_table_id(db.schema),
+        activation: None, drop_pin: None, superseded: list.new(), chunk_freed: None,
+        step_rows: list.new(), step_drift: true)
     let publication = directory_residency_event(db, head, draw - 1)?
     pages.set_next_node(mut db.holders, draw - 1)
-    edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
-        pager.set_restamp(mut state.tiered, Some(id))
-    })
-    let installed = cut_install(mut db, ReplaceMain(take replacement, None))
-    edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
-        pager.set_restamp(mut state.tiered, None)
-    })
-    let _ = installed?
+    let _ = cut_install(mut db, ReplaceMain(take replacement, None))?
     publish(take publication)
     Ok(())
 }
@@ -227,20 +220,13 @@ fn residency_to_memory(mut db: Db, id: u32, take key: Bytes) -> Result[(), Error
     let SchemaPlan(schema: catalog.SchemaPlan(roots: take roots, next_node: ids, ..), ..) =
         schema_plan(db)
     let head = pages.holder_heads(db.holders)[0u64].head + 1
-    let replacement = ProposedMain(roots: take roots, head: head, at: pages.holder_heads(
-        db.holders)[0u64].at, tables: catalog.next_table_id(db.schema), activation: None,
-        drop_pin: None, superseded: list.new(), chunk_freed: None, step_rows: list.new(),
-        step_drift: true)
+    let replacement = ProposedMain(residency: ToMemory(id), roots: take roots, head: head,
+        at: pages.holder_heads(db.holders)[0u64].at, tables: catalog.next_table_id(db.schema),
+        activation: None, drop_pin: None, superseded: list.new(), chunk_freed: None,
+        step_rows: list.new(), step_drift: true)
     let publication = directory_residency_event(db, head, ids)?
     pages.set_next_node(mut db.holders, ids)
-    edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
-        pager.set_unload(mut state.tiered, Some(id))
-    })
-    let installed = cut_install(mut db, ReplaceMain(take replacement, None))
-    edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
-        pager.set_unload(mut state.tiered, None)
-    })
-    let _ = installed?
+    let _ = cut_install(mut db, ReplaceMain(take replacement, None))?
     publish(take publication)
     Ok(())
 }

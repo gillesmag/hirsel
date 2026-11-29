@@ -32,12 +32,13 @@ pub fn snapshot_identity(s: Snapshot) -> StoreId {
 pub fn catalog_entries(s: Snapshot) -> Result[List[CatalogEntry], Error] {
     let mut out: List[CatalogEntry] = list.new()
     let mut names: Map[u32, String] = map.new()
-    for tag in[1u8, 3u8, 2u8] {
+    let prefixes: Inline[catalog.CatalogPrefix, 3] =[NamedPrefix, SequencePrefix, IndexPrefix]
+    for tag in prefixes {
         let previous_count = list.len(out)
         let mut records = failure_result_from_rep(catalog.named_catalog(s.roots.catalog, tag))?
         while let Some((take key, raw)) = failure_result_from_rep(catalog.next_bytes(
             mut records))? {
-            let record = decode_catalog(raw)?
+            let record = failure_result_from_rep(indexes.decode_catalog_row(key, raw))?
             let (name, owner_name, form, state) = if let CatalogIndex(
                 index_meta) = view record.record {
                 let index_name = failure_result_from_rep(catalog.declaration_index_name(key))?
@@ -51,14 +52,10 @@ pub fn catalog_entries(s: Snapshot) -> Result[List[CatalogEntry], Error] {
                 }
                 (take index_name, take table_name, form, public_index_state(index_meta.state)?)
             } else {
-                let own = failure_result_from_rep(catalog.catalog_collection_name(key,
-                    pages.descriptor_kind_byte(indexes.catalog_kind(record.record))))?
-                if tag == 1 && std.string.starts_with(own, "hirsel.seq.") {
-                    continue
-                }
+                let own = failure_result_from_rep(catalog.catalog_collection_name(key))?
                 map.insert(mut names, record.id, string.from(own))
                 let form: EntryForm = match record.record {
-                    CatalogSeqTable => SeqTableForm,
+                    CatalogSeqTable(_) => SeqTableForm,
                     CatalogCell => CellForm,
                     CatalogLog => LogForm,
                     CatalogBlobs => BlobsForm,
@@ -79,7 +76,7 @@ pub fn catalog_entries(s: Snapshot) -> Result[List[CatalogEntry], Error] {
                 form: form, state: take state, revision: failure_result_from_rep(types.copied(
                 record.revision))?, rows: rows, charge: charge, tiered: tiered))
         }
-        if tag == 3 && previous_count != 0 && list.len(out) != previous_count {
+        if tag == SequencePrefix && previous_count != 0 && list.len(out) != previous_count {
             list.sort(mut out, fn(a: CatalogEntry, b: CatalogEntry) -> Order {
                 order.compare(a.name, b.name)
             })

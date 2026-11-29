@@ -231,21 +231,21 @@ def distribution_gates(out, call, Raw, reads, slots):
     fixture_gate(out, call, Raw, reads)
     # The installed Store helpers open Directory grants with openat2.
     out.append("\n" + call("hirsel_script_test", name="store-restore-directory", script="tools/tests/store_restore.py", host=True,
-                            data=Raw('glob(["core/programs/store/corpus/format-19/directory/*"])'),
+                            data=Raw('glob(["core/programs/store/corpus/format-20/directory/*"])'),
                             files_env={"HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain-host"}))
     out.append("\n" + call("hirsel_script_test", name="store-archive-recovery", script="tools/tests/store_archive.py", host=True,
                             data=Raw('glob(["core/programs/store/**/*.hirsel"]) + ' + repr([
                                 "core/programs/store/hirsel.hcfg",
                                 "tools/tests/store_archive_server.py", "tools/tests/store_gap_recovery.py",
-                                "tools/tests/fixtures/store-archive-gap-format19.json", "tools/tests/store_index_recovery.py",
-                                "tools/tests/fixtures/store-archive-format19.json",
+                                "tools/tests/fixtures/store-archive-gap-format20.json", "tools/tests/store_index_recovery.py",
+                                "tools/tests/fixtures/store-archive-format20.json",
                                 "tools/tests/fixtures/store-recovery-release/damage-index.hirsel",
                                 "tools/tests/fixtures/store-recovery-release/main.hirsel",
                                 "tools/tests/fixtures/store-recovery-release/hirsel.hcfg",
                             ])),
                             files_env={"HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain-host"}))
     out.append("\n" + call("hirsel_script_test", name="store-preview", script="tools/tests/store_preview.py", host=True,
-                            data=["tools/tests/store_archive_server.py", "tools/tests/fixtures/store-archive-format19.json",
+                            data=["tools/tests/store_archive_server.py", "tools/tests/fixtures/store-archive-format20.json",
                                   "tools/tests/fixtures/store-preview-child/main.hirsel",
                                   "tools/tests/fixtures/store-preview-child/hirsel.hcfg"],
                             files_env={"HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain-host"}))

@@ -16,6 +16,7 @@ pub type MigrateSource: codec + send {
 // one writer call attempt in the consuming `waits` call (`write_prepared`,
 // `install_activation`).
 pub type QueuedRewrite: send {
+    catalog_key: Bytes,
     id: u32,
     schema: u16,
     key: Bytes,
@@ -59,8 +60,10 @@ pub fn export_source_map(delta: List[CatalogChange], base_next_table: u32, sourc
     for change in delta {
         if let Some(raw) = view change.after {
             let record = indexes.decode_catalog(raw)?
-            if change.key[0] == 1 && indexes.catalog_kind(record.record) == TableCollection &&
-                record.id >= base_next_table {
+            let CatalogTable = view record.record else {
+                continue
+            }
+            if record.id >= base_next_table {
                 map.insert(mut new_tables, record.id, ())
             }
         }
@@ -208,11 +211,20 @@ pub fn validate_source_map(source_map: List[MigrateSource], delta: List[CatalogC
         return Ok(())
     }
     let mut new_tables: Map[u32, ()] = map.new()
+    let mut base_tables: Map[u32, ()] = map.new()
     for change in delta {
+        if let Some(raw) = view change.before {
+            if deploy_result(catalog.checked_kind(change.key, raw))? == TableKind {
+                let original = deploy_result(indexes.decode_catalog(raw))?
+                map.insert(mut base_tables, original.id, ())
+            }
+        }
         if let Some(raw) = view change.after {
             let record = deploy_result(indexes.decode_catalog(raw))?
-            if change.key[0] == 1 && indexes.catalog_kind(record.record) == TableCollection &&
-                record.id >= base_next_table {
+            let CatalogTable = view record.record else {
+                continue
+            }
+            if record.id >= base_next_table {
                 map.insert(mut new_tables, record.id, ())
             }
         }
@@ -225,7 +237,8 @@ pub fn validate_source_map(source_map: List[MigrateSource], delta: List[CatalogC
         if item.target < base_next_table || !map.contains(new_tables, item.target) {
             return Error(ImportMalformed)
         }
-        if item.source == 0 || item.source >= base_next_table {
+        if item.source == 0 || item.source >= base_next_table || !map.contains(base_tables,
+            item.source) {
             return Error(ImportMalformed)
         }
     }
@@ -260,7 +273,7 @@ pub fn derive_range_residencies(base: Map[u32, (std.page_descriptor.CollectionKi
             continue
         }
         let record = deploy_result(indexes.decode_catalog(raw))?
-        let kind = indexes.catalog_kind(record.record)
+        let kind = range_kind(change.id, record)
         if kind == IndexCollection {
             continue
         }

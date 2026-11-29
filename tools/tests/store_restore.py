@@ -10,7 +10,7 @@ import sys
 import tempfile
 
 
-CORPUS = Path("core/programs/store/corpus/format-19/directory").resolve()
+CORPUS = Path("core/programs/store/corpus/format-20/directory").resolve()
 
 
 def contents(directory):
@@ -94,8 +94,8 @@ def drill(hirsel, work):
 
     run("store", "restore", export, dest, code=2)
     assert plan("latest")["result"]["point"]["version"] == "4"
-    # The format-19 MANIFEST records branch 1 at this time before j-5.
-    assert plan("at:1,1795922555227")["result"]["point"]["version"] == "3"
+    # The format-20 MANIFEST records branch 1 at this time before j-5.
+    assert plan("at:1,1795986683282")["result"]["point"]["version"] == "3"
     review = plan("version:1,3")
     cut = review["result"]["point"]
     assert (cut["parent"], cut["branch"], cut["version"]) == (stamp[1], "1", "3")

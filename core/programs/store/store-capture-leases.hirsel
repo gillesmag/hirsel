@@ -166,15 +166,14 @@ fn prepare_cut_publication(db: Db, delta: HolderDelta, staged: pager.TieredCutSt
     bases: pages.TailBases, generation: u64, selected: pages.HistoryRef, watermark: u64) -> Result[
     Option[CutPublication], Error] {
     let disk = disk_state(db)
-    if pager.restamp_collection(disk.tiered) == None && pager.unload_collection(disk.tiered) ==
-        None {
+    let ReplaceMain(main, _) = view delta else {
+        return Ok(None)
+    }
+    if let Stay = main.residency {
         return Ok(None)
     }
     let Some(slot) = branch_follower_slot(db.followers, 0) else {
         return Ok(None)
-    }
-    let ReplaceMain(main, _) = view delta else {
-        fail("residency replaces main")
     }
     let Some(registry) = view disk.leases else {
         fail("Bucket writer owns capture leases")

@@ -86,10 +86,14 @@ fn stage_tiered_cut(db: Db, delta: HolderDelta, take participants: List[pages.Ro
                 mut queued, mut replaced)?
         }
     }
+    let (restamp, unload): (Option[u32], Option[u32]) = match cut_residency(delta) {
+        ToTiered(id) => (Some(id), None),
+        ToMemory(id) => (None, Some(id)),
+        Stay => (None, None),
+    }
     // A Tiered -> Memory change installs its loaded tree like a fold does.
     let loaded = failure_result_from_rep(pager.load_memory_residency(pager_link, mut roots,
-        branches, pager.unload_collection(disk_state(db).tiered), mut next_stamp, mut queued,
-        mut replaced))? || overlays
+        branches, unload, mut next_stamp, mut queued, mut replaced))? || overlays
     // A promotion that emits nothing still installs its re-pointed
     // collection map. It runs after the queue's added rows have formed, so
     // its materialization adds none (§13.6a mandatory candidate step 4).
@@ -118,8 +122,8 @@ fn stage_tiered_cut(db: Db, delta: HolderDelta, take participants: List[pages.Ro
     queue.retiring = take retiring
     // The moved queue rows' copies follow the roots', so a stamp a root
     // also moved keeps the one location the roots take.
-    let mut pending = failure_result_from_rep(pager.tiered_cut_frames_restamped(roots,
-        pager.restamp_collection(disk_state(db).tiered), mut next_stamp))?
+    let mut pending = failure_result_from_rep(pager.tiered_cut_frames_restamped(roots, restamp,
+        mut next_stamp))?
     failure_result_from_rep(pager.tiered_emit_queue(mut pending, moving))?
     let mut promoted_direct: Map[u64, ()] = map.new()
     let direct = failure_result_from_rep(pager.direct_cut_stamps(disk_state(db).packs, pending,

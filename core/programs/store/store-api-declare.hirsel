@@ -21,13 +21,13 @@ pub opaque type Declare {
 pub opaque type TableDecl[K, V] {
     base: catalog.DeclarationBase,
     handle: Table[K, V],
-    counter: Option[Cell[u64]]
+    counter: Option[SeqCounter]
 }
 
 /// The handle `finish` returns for `t`, so a package that declares records
 /// on an open table can also bind them to it, as a projector's source.
 pub fn declared_table[K, V](t: TableDecl[K, V]) -> Result[Table[K, V], Error] {
-    if t.handle.catalog_key[0] != 1 {
+    if failure_result_from_rep(catalog.catalog_prefix(t.handle.catalog_key))? != NamedPrefix {
         return Error(Schema(0))
     }
     Ok(clone(t.handle))
@@ -130,11 +130,12 @@ pub fn bind_declaration[H](mut db: Db, mode: Mode, schema: fn(mut Declare) -> Re
 pub fn has_table(snap: Snapshot, name: String) -> Result[bool, Error] {
     let key = failure_result_from_rep(catalog.table_key(name))?
     Ok(match pages.get_page_row(snap.roots.catalog, key) {
-        Some(raw) => raw[0] == 1u8,
+        Some(raw) => failure_result_from_rep(catalog.checked_kind(key, raw))? == TableKind,
         None => {
-            let seq = failure_result_from_rep(catalog.named_key(3, name))?
+            let seq = failure_result_from_rep(catalog.named_key(SequencePrefix, name))?
             match pages.get_page_row(snap.roots.catalog, seq) {
-                Some(raw) => raw[0] == 3,
+                Some(raw) => failure_result_from_rep(catalog.checked_kind(seq, raw))? ==
+                    SequenceKind,
                 None => false
             }
         },
@@ -284,20 +285,25 @@ pub fn declare_activation_table(mut d: Declare) -> Result[Table[u8, Bytes], Erro
 
 fn declare_table_inner[K, V](mut d: Declare, name: String, take key: std.codec.Key[K],
     take value: std.codec.Codec[V]) -> Result[TableDecl[K, V], Error] {
-    declare_named_table(mut d, name, take key, take value, 1)
+    declare_named_table(mut d, name, take key, take value, NamedPrefix)
 }
 
 fn declare_named_table[K, V](mut d: Declare, name: String, take key: std.codec.Key[K],
-    take value: std.codec.Codec[V], tag: u8) -> Result[TableDecl[K, V], Error] {
+    take value: std.codec.Codec[V], tag: catalog.CatalogPrefix) -> Result[TableDecl[K, V], Error] {
     if d.failed {
         return Error(MigrationFault)
     }
     d.failed = true
     check_declaration_kind(d, name, tag)?
     let lookup_key = failure_result_from_rep(catalog.named_key(tag, name))?
+    let wanted: catalog.CatalogKind = if tag == SequencePrefix {
+        SequenceKind
+    } else {
+        TableKind
+    }
     let exists = match pages.get_page_row(d.plan.schema.roots.catalog, lookup_key) {
         Some(record) => {
-            if record[0] != tag {
+            if failure_result_from_rep(catalog.checked_kind(lookup_key, record))? != wanted {
                 if let Migrate = d.mode {
                     return Error(Exists(failure_result_from_rep(catalog.named(name))?))
                 }
@@ -326,12 +332,20 @@ fn declare_named_table[K, V](mut d: Declare, name: String, take key: std.codec.K
         },
     }
     map.insert(mut d.tables, handle.id, false)
-    d.failed = false
-    let counter = if tag == 3 {
-        Some(bind_seq_counter(mut d, handle.id, !exists)?)
+    let counter = if tag == SequencePrefix {
+        let record = catalog_entry_in(d.plan.schema.roots.catalog, lookup_key)?
+        let CatalogSeqTable(id) = view record.record else {
+            return Error(seq_malformed())
+        }
+        let counter_key = failure_result_from_rep(catalog.prefix(id))?
+        if let Some(raw) = seq_counter_value(d.plan.schema.roots, counter_key)? {
+            let _ = decode_seq_counter(raw)?
+        }
+        Some(SeqCounter(id, key: arc.new(take counter_key)))
     } else {
         None
     }
+    d.failed = false
     Ok(TableDecl(base: catalog.declaration_base_of(d.inner), handle: take handle,
         counter: take counter))
 }
@@ -612,7 +626,7 @@ fn index_payload_readers[P](codec: std.codec.Codec[P], key_schema: Bytes, payloa
 }
 
 pub fn finish[K, V](mut d: Declare, take t: TableDecl[K, V]) -> Result[Table[K, V], Error] {
-    if t.handle.catalog_key[0] != 1 {
+    if failure_result_from_rep(catalog.catalog_prefix(t.handle.catalog_key))? != NamedPrefix {
         d.failed = true
         return Error(Schema(0))
     }
@@ -652,13 +666,13 @@ fn complete_declaration(d: Declare) -> Result[(), Error] {
     if d.failed {
         return Error(MigrationFault)
     }
-    let _ = seq_catalog_level(d.plan.schema.roots)?
-    for tag in[1u8, 3u8] {
+    let prefixes: Inline[catalog.CatalogPrefix, 2] =[NamedPrefix, SequencePrefix]
+    for tag in prefixes {
         let mut cursor = failure_result_from_rep(catalog.named_catalog(d.plan.schema.roots.catalog,
             tag))?
         while let Some((take key, take raw)) = failure_result_from_rep(catalog.next_bytes(
             mut cursor))? {
-            let name = failure_result_from_rep(catalog.catalog_collection_name(key, 1))?
+            let name = failure_result_from_rep(catalog.catalog_collection_name(key))?
             if !std.string.starts_with(name, "hirsel.") {
                 let id: u32 = int.truncate(format.read_le(raw, 1, 4))
                 if option.copied(map.get(d.tables, id)) != Some(true) {
@@ -724,8 +738,8 @@ pub fn migrate_table[K, V, K2, V2](mut m: Migration, from: String, take from_key
     Result[(), Error] {
     failure_result_from_rep(catalog.declaration_name(from))?
     failure_result_from_rep(catalog.declaration_name(to))?
-    check_other_table_name(m.plan.schema.roots.catalog, from, 1)?
-    check_other_table_name(m.plan.schema.roots.catalog, to, 1)?
+    check_other_table_name(m.plan.schema.roots.catalog, from, NamedPrefix)?
+    check_other_table_name(m.plan.schema.roots.catalog, to, NamedPrefix)?
     let prior = catalog_handle(m.plan.store, m.plan.schema.roots.catalog, failure_result_from_rep(
         catalog.named(from))?, from_key, from_value)?
     stage_migrate(mut m.plan, take prior, to, to_key, to_value, convert)
@@ -734,22 +748,18 @@ pub fn migrate_table[K, V, K2, V2](mut m: Migration, from: String, take from_key
 pub fn drop_named_table(mut m: Migration, name: String) -> Result[(), Error] {
     failure_result_from_rep(catalog.declaration_name(name))?
     let key = existing_named_key(m.plan.schema.roots.catalog, name)?
-    let table_id = catalog_entry_in(m.plan.schema.roots.catalog, key)?.id
-    if key[0] == 3 {
-        let counter = validate_seq_counter(m.plan.schema.roots, table_id)?
-        let cell_key = failure_result_from_rep(catalog.table_key(catalog.seq_counter_name(
-            table_id)))?
-        stage_drop_table_key(mut m.plan, cell_key, counter)?
-    }
-    stage_drop_table_key(mut m.plan, key, table_id)
+    let record = catalog_entry_in(m.plan.schema.roots.catalog, key)?
+    stage_drop_table_key(mut m.plan, key, record.id)
 }
 
 pub fn rename_table(mut m: Migration, from: String, to: String) -> Result[(), Error] {
     failure_result_from_rep(catalog.declaration_name(from))?
     failure_result_from_rep(catalog.declaration_name(to))?
     let old_key = existing_named_key(m.plan.schema.roots.catalog, from)?
-    check_other_table_name(m.plan.schema.roots.catalog, to, old_key[0])?
-    let new_key = failure_result_from_rep(catalog.named_key(old_key[0], to))?
+    check_other_table_name(m.plan.schema.roots.catalog, to, failure_result_from_rep(
+        catalog.catalog_prefix(old_key))?)?
+    let new_key = failure_result_from_rep(catalog.named_key(failure_result_from_rep(
+        catalog.catalog_prefix(old_key))?, to))?
     let mut live_bytes = m.plan.schema.live
     let value = {
         let Some(raw) = pages.get_page_row(m.plan.schema.roots.catalog, old_key) else {

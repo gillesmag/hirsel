@@ -304,16 +304,12 @@ pub fn copied_record(record: indexes.Catalog) -> Result[indexes.Catalog, types.F
 // this release does not bind waits for the release that declares it.
 pub fn building_index(catalog_tree: pages.PageTree, owner: indexes.IndexOwner) -> Result[Option[(
     Bytes, indexes.Catalog)], types.Failure] {
-    let mut first_key: Bytes = list.new()
-    list.push(mut first_key, 2u8)
-    let mut end_key: Bytes = list.new()
-    list.push(mut end_key, 3u8)
-    let mut records = read.byte_cursor(catalog_tree, Included(take first_key), end_key)?
+    let mut records = catalog.named_catalog(catalog_tree, IndexPrefix)?
     while let Some((take key, raw)) = catalog.next_bytes(mut records)? {
         if catalog.record_public(raw) {
             continue
         }
-        let record = indexes.decode_catalog(raw)?
+        let record = indexes.decode_catalog_row(key, raw)?
         let building = if let Backfilling(_) = indexes.catalog_index(record)?.state {
             true
         } else {
@@ -330,11 +326,7 @@ pub fn building_index(catalog_tree: pages.PageTree, owner: indexes.IndexOwner) -
 
 // The name of the first index in `catalog` whose record is not Public.
 pub fn unready_index(catalog_tree: pages.PageTree) -> Result[Option[String], types.Failure] {
-    let mut first_key: Bytes = list.new()
-    list.push(mut first_key, 2u8)
-    let mut end_key: Bytes = list.new()
-    list.push(mut end_key, 3u8)
-    let mut records = read.byte_cursor(catalog_tree, Included(take first_key), end_key)?
+    let mut records = catalog.named_catalog(catalog_tree, IndexPrefix)?
     while let Some((key, raw)) = catalog.next_bytes(mut records)? {
         if !catalog.record_public(raw) {
             return Ok(Some(catalog.declaration_index_name(key)?))

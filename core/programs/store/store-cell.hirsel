@@ -38,13 +38,13 @@ fn declare_value_named[V](mut d: Declare, name: String, take form: indexes.Catal
         return Error(MigrationFault)
     }
     d.failed = true
-    check_declaration_kind(d, name, 1)?
+    check_declaration_kind(d, name, NamedPrefix)?
     let key = failure_result_from_rep(catalog.table_key(name))?
     let schema = std.codec.schema(value) ?=> |_| Schema(0)
     let fp = std.codec.fingerprint_of(schema)
     let (take selected, created) = match pages.get_page_row(d.plan.schema.roots.catalog, key) {
         Some(raw) => {
-            let existing = decode_catalog(raw)?
+            let existing = failure_result_from_rep(indexes.decode_catalog_row(key, raw))?
             if indexes.catalog_kind(existing.record) != indexes.catalog_kind(form) {
                 if let Migrate = d.mode {
                     return Error(Exists(failure_result_from_rep(catalog.named(name))?))

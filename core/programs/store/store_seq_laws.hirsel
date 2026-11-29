@@ -149,11 +149,6 @@ fn test_seq_declaration_migration(c: Clock, tasks: Tasks) -> Result[(), Error] w
     if let Error(Changed(_)) = declare_cell(mut wrong, "events", std.codec.of_u64()) {} else {
         fail("cell bound a sequence")
     }
-    let mut private_decl = declare(db, Migrate)?
-    if let Error(Missing(_)) = declare_cell(mut private_decl, "hirsel.seq.1",
-        std.codec.of_u64()) {} else {
-        fail("private counter bound")
-    }
     if let Ok(_) = system_table(db, "events", std.codec.key_u64(), std.codec.of_u64()) {
         fail("ordinary system handle bound sequence rows")
     }
@@ -170,8 +165,7 @@ fn test_seq_declaration_migration(c: Clock, tasks: Tasks) -> Result[(), Error] w
     let mut renamed_decl = declare(db, Open)?
     let renamed = law_bind_seq(mut renamed_decl, "renamed")?
     let _ = seal(mut db, take renamed_decl)?
-    if renamed.rows.id != original.rows.id || renamed.counter.binding.id !=
-        original.counter.binding.id {
+    if renamed.rows.id != original.rows.id || renamed.counter.id != original.counter.id {
         fail("rename changed sequence identities")
     }
     if let Error(Stale(_)) = seq_get(reader(db, 0)?, snapshot(db), original, 0) {} else {
@@ -187,7 +181,7 @@ fn test_seq_declaration_migration(c: Clock, tasks: Tasks) -> Result[(), Error] w
     let mut new_domain = declare(db, Migrate)?
     let recreated = law_bind_seq(mut new_domain, "renamed")?
     let _ = seal(mut db, take new_domain)?
-    if recreated.rows.id <= renamed.counter.binding.id {
+    if recreated.rows.id <= renamed.counter.id {
         fail("recreation reused an identity")
     }
     Ok(())
@@ -207,8 +201,8 @@ fn test_seq_prepared_install(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
         description))?
     deploy_result(install_activation(mut db, take staging))?
     let Committed(_) = deploy_result(run(mut db, None, copy_env(original.counter), fn(mut tx: Tx,
-        counter: Cell[u64]) -> Result[(), Error] {
-        cell_set(mut tx, counter, 17)
+        counter: SeqCounter) -> Result[(), Error] {
+        set_seq_counter(mut tx, counter, 17)
     }))? else {
         fail("counter fixture did not commit")
     }
@@ -236,9 +230,9 @@ fn test_seq_prepared_install(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
     let _ = deploy_result(seal(mut reopened, take reopened_schema))?
     let snap = snapshot(reopened)
     let read = deploy_result(reader(reopened, 0))?
-    if kept.rows.id != original.rows.id || deploy_result(cell_get(read, snap, kept.counter))? !=
-        Some(17u64) || new_domain.rows.id == kept.rows.id || deploy_result(cell_get(read, snap,
-        new_domain.counter))? != None || fence_level(reopened) != 2 {
+    if kept.rows.id != original.rows.id || deploy_result(law_counter_value(read, snap,
+        kept.counter))? != Some(17u64) || new_domain.rows.id == kept.rows.id || deploy_result(
+        law_counter_value(read, snap, new_domain.counter))? != None || fence_level(reopened) != 2 {
         fail("PREPARED install lost sequence state")
     }
     deploy_result(close(take reopened))

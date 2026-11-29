@@ -54,15 +54,11 @@ pub type IndexCoverage: send {
 /// the walk checks it: an index that is not Public or one
 /// this release binds no extractor to is passed by.
 pub fn walk_coverage(db: Db) -> Result[List[IndexCoverage], Error] {
-    let mut low: Bytes = list.new()
-    list.push(mut low, 2u8)
-    let mut end_key: Bytes = list.new()
-    list.push(mut end_key, 3u8)
     let mut out: List[IndexCoverage] = list.new()
-    let mut records = byte_cursor(pages.holder_heads(db.holders)[0].roots.catalog, Included(
-        take low), end_key)?
+    let mut records = failure_result_from_rep(catalog.named_catalog(pages.holder_heads(
+        db.holders)[0].roots.catalog, IndexPrefix))?
     while let Some((take key, raw)) = failure_result_from_rep(catalog.next_bytes(mut records))? {
-        let record = decode_catalog(raw)?
+        let record = failure_result_from_rep(indexes.decode_catalog_row(key, raw))?
         let coverage = if !catalog.record_public(raw) {
             NotPublic
         } else if let None = indexes.walk_extractor(db.indexes, record, true) {

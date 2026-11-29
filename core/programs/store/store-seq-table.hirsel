@@ -1,12 +1,17 @@
+type SeqCounter: shareable + send {
+    id: u32,
+    key: Arc[Bytes]
+}
+
 pub opaque type SeqTable[V]: shareable + send {
     rows: Table[u64, V],
-    counter: Cell[u64]
+    counter: SeqCounter
 }
 
 pub fn declare_seq_table[V](mut d: Declare, name: String, take value: std.codec.Codec[V]) -> Result[
     TableDecl[u64, V], Error] {
     failure_result_from_rep(catalog.declaration_name(name))?
-    declare_named_table(mut d, name, std.codec.key_u64(), take value, 3)
+    declare_named_table(mut d, name, std.codec.key_u64(), take value, SequencePrefix)
 }
 
 pub fn finish_seq[V](mut d: Declare, take t: TableDecl[u64, V]) -> Result[SeqTable[V], Error] {
@@ -23,19 +28,12 @@ pub fn seq_table_identity[V](t: SeqTable[V]) -> (StoreId, u32) {
     table_identity(t.rows)
 }
 
-fn table_record_matches(form: indexes.CatalogRecord, tag: u8) -> bool {
-    match form {
-        CatalogTable => tag == 1,
-        CatalogSeqTable => tag == 3,
-        _ => false,
-    }
-}
-
-fn check_other_table_name(tree: pages.PageTree, name: String, tag: u8) -> Result[(), Error] {
-    let other = if tag == 3 {
-        1u8
+fn check_other_table_name(tree: pages.PageTree, name: String, tag: catalog.CatalogPrefix) -> Result[
+    (), Error] {
+    let other: catalog.CatalogPrefix = if tag == SequencePrefix {
+        NamedPrefix
     } else {
-        3u8
+        SequencePrefix
     }
     let key = failure_result_from_rep(catalog.named_key(other, name))?
     if let Some(_) = pages.get_page_row(tree, key) {
@@ -48,126 +46,12 @@ fn seq_malformed() -> Error {
     failure_from_rep(pages.malformed(0))
 }
 
-fn validate_seq_counter(roots: pages.Roots, id: u32) -> Result[u32, Error] {
-    let name = catalog.seq_counter_name(id)
-    let key = failure_result_from_rep(catalog.table_key(name))?
-    let Some(raw) = pages.get_page_row(roots.catalog, key) else {
-        return Error(seq_malformed())
-    }
-    let rec = decode_catalog(raw)?
-    let CatalogCell = view rec.record else {
-        return Error(seq_malformed())
-    }
-    let codec = std.codec.of_u64()
-    let schema = std.codec.schema(codec) ?=> |_| seq_malformed()
-    if Some(rec.id) != int.checked_add(id, 1u32) || rec.owner != 0 || rec.epoch != 1 || list.len(
-        rec.by) != 0 || list.len(rec.revision) != 0 || rec.next != 1 || list.len(rec.schemas) !=
-        1 || rec.schemas[0].number != 0 || rec.schemas[0].schema != schema ||
-        rec.schemas[0].fingerprint != std.codec.fingerprint_of(schema) {
-        return Error(seq_malformed())
-    }
-    let cell_key = failure_result_from_rep(catalog.prefix(rec.id))?
-    let Some(desc) = std.page.lookup(roots.collections.root, cell_key) else {
-        return Error(seq_malformed())
-    }
-    std.page_descriptor.validate(desc, 0, list.len(desc)) ?=> |_| seq_malformed()
-    let fields = std.page_descriptor.collection_descriptor(desc) ?=> |_| seq_malformed()
-    if fields.kind != CellCollection || fields.residency != ResidentMemory {
-        return Error(seq_malformed())
-    }
-    if fields.rows != 0 {
-        let Some(value) = pages.inline_cell(desc) else {
-            return Error(seq_malformed())
-        }
-        if fields.rows != 1 {
-            return Error(seq_malformed())
-        }
-        let _ = decode_seq_counter(codec, value)?
-    }
-    let row_key = failure_result_from_rep(catalog.prefix(id))?
-    let Some(row_desc) = std.page.lookup(roots.collections.root, row_key) else {
-        return Error(seq_malformed())
-    }
-    std.page_descriptor.validate(row_desc, 0, list.len(row_desc)) ?=> |_| seq_malformed()
-    let row = std.page_descriptor.collection_descriptor(row_desc) ?=> |_| seq_malformed()
-    if row.kind != TableCollection {
-        return Error(seq_malformed())
-    }
-    Ok(rec.id)
-}
-
-fn bind_seq_counter(mut d: Declare, id: u32, create: bool) -> Result[Cell[u64], Error] {
-    d.failed = true
-    let name = catalog.seq_counter_name(id)
-    if create {
-        let key = failure_result_from_rep(catalog.table_key(name))?
-        if let Some(_) = pages.get_page_row(d.plan.schema.roots.catalog, key) {
-            return Error(seq_malformed())
-        }
-    } else {
-        let _ = validate_seq_counter(d.plan.schema.roots, id)?
-    }
-    d.failed = false
-    let cell_binding = declare_value_named(mut d, name, CatalogCell, list.new(),
-        std.codec.of_u64())?
-    let key = arc.new(failure_result_from_rep(catalog.prefix(cell_binding.id))?)
-    Ok(Cell(binding: take cell_binding, key: take key))
-}
-
-// Match each canonical counter name to one row table and reject aliases of either ID.
-fn seq_catalog_level(roots: pages.Roots) -> Result[u32, Error] {
-    let mut rows = failure_result_from_rep(catalog.named_catalog(roots.catalog, 3))?
-    let mut members: Map[u32, Bytes] = map.new()
-    while let Some((take key, raw)) = failure_result_from_rep(catalog.next_bytes(mut rows))? {
-        let record = decode_catalog(raw)?
-        let CatalogSeqTable = view record.record else {
-            return Error(seq_malformed())
-        }
-        let name = failure_result_from_rep(catalog.catalog_collection_name(key, 3))?
-        failure_result_from_rep(catalog.declaration_name(name))?
-        check_other_table_name(roots.catalog, name, 3) ?=> |_| seq_malformed()
-        if record.owner != 0 || record.next == 0 || list.len(record.schemas) == 0 {
-            return Error(seq_malformed())
-        }
-        let counter = validate_seq_counter(roots, record.id)?
-        if map.contains(members, record.id) || map.contains(members, counter) {
-            return Error(seq_malformed())
-        }
-        failure_result_from_rep(types.capacity(map.try_reserve(mut members, 2)))?
-        map.insert(mut members, record.id, take key)
-        map.insert(mut members, counter, failure_result_from_rep(catalog.table_key(
-            catalog.seq_counter_name(record.id)))?)
-    }
-    let low = failure_result_from_rep(catalog.table_key("hirsel.seq."))?
-    let high = failure_result_from_rep(catalog.prefix_after(low))?
-    if map.len(members) == 0 {
-        let mut counters = byte_cursor(roots.catalog, Included(take low), high)?
-        if let Some(_) = failure_result_from_rep(catalog.next_bytes(mut counters))? {
-            return Error(seq_malformed())
-        }
-        return Ok(0)
-    }
-    let mut records = failure_result_from_rep(pages.open_page_range(roots.catalog, None, true,
-        false, None))?
-    while let Some((key, raw)) = failure_result_from_rep(catalog.next_bytes(mut records))? {
-        let rec = decode_catalog(raw)?
-        if let Some(expected) = map.get(members, rec.id) {
-            if expected != key {
-                return Error(seq_malformed())
-            }
-        } else if key >= low && key < high {
-            return Error(seq_malformed())
-        }
-    }
-    Ok(2)
-}
-
 fn existing_named_key(tree: pages.PageTree, name: String) -> Result[Bytes, Error] {
     let ordinary = failure_result_from_rep(catalog.table_key(name))?
     if let Some(_) = pages.get_page_row(tree, ordinary) {
         return Ok(take ordinary)
     }
-    let seq = failure_result_from_rep(catalog.named_key(3, name))?
+    let seq = failure_result_from_rep(catalog.named_key(SequencePrefix, name))?
     if let Some(_) = pages.get_page_row(tree, seq) {
         return Ok(take seq)
     }
@@ -185,34 +69,52 @@ pub fn put_next[V](mut tx: Tx, t: SeqTable[V], v: V) -> Result[u64, Error] {
     }
     rollback_writes_on_error(mut tx, scoped fn(mut draft: Tx) -> Result[u64, Error] {
         stage_seq_row(mut draft, t.rows, id, v, indexes)?
-        cell_set(mut draft, t.counter, advanced)?
+        set_seq_counter(mut draft, t.counter, advanced)?
         Ok(id)
     })
 }
 
-fn seq_next(tx: Tx, c: Cell[u64]) -> Result[u64, Error] {
-    let roots = txn.tx_roots(tx.inner)
-    readable_value(tx.info.id.store, roots, c.binding)?
-    let Some(desc) = std.page.lookup(roots.collections.root, c.key) else {
+fn seq_counter_value(roots: pages.Roots, key: Bytes) -> Result[Option[View[Bytes]],
+    Error] in roots {
+    let Some(desc) = std.page.lookup(roots.collections.root, key) else {
         return Error(seq_malformed())
     }
     let fields = std.page_descriptor.collection_descriptor(desc) ?=> |_| seq_malformed()
-    if fields.kind != CellCollection || fields.residency != ResidentMemory || (fields.rows != 0 &&
-        pages.inline_cell(desc) == None) {
+    if fields.kind != CellCollection || fields.residency != ResidentMemory {
         return Error(seq_malformed())
     }
+    let value = pages.inline_cell(desc)
+    match (fields.rows, value) {
+        (0, None) => Ok(None),
+        (1, Some(raw)) => Ok(Some(view raw)),
+        _ => Error(seq_malformed()),
+    }
+}
+
+fn seq_next(tx: Tx, c: SeqCounter) -> Result[u64, Error] {
+    let _ = seq_counter_value(txn.tx_roots(tx.inner), c.key)?
     let key = failure_result_from_rep(types.copied(c.key))?
-    match txn.fetch_cell(tx.inner, c.binding.id, take key, point_event) {
-        Some(raw) => decode_seq_counter(c.binding.readers.codec, raw),
+    match txn.fetch_cell(tx.inner, c.id, take key, point_event) {
+        Some(raw) => decode_seq_counter(raw),
         None => Ok(0),
     }
 }
 
-fn decode_seq_counter(codec: std.codec.Codec[u64], raw: Bytes) -> Result[u64, Error] {
+fn set_seq_counter(mut tx: Tx, counter: SeqCounter, next_id: u64) -> Result[(), Error] {
+    let mut raw: Bytes = list.new()
+    list.put_word_le(mut raw, 0u16)
+    std.codec.encode(std.codec.of_u64(), next_id, mut raw) ?=> |_| Limit(Value)
+    if list.len(raw) > txn.tx_limits(tx.inner).value {
+        return Error(Limit(Value))
+    }
+    failure_result_from_rep(txn.stage_cell(mut tx.inner, counter.id, Some(take raw)))
+}
+
+fn decode_seq_counter(raw: Bytes) -> Result[u64, Error] {
     if list.len(raw) < 2 || format.read_le(raw, 0, 2) != 0 {
         return Error(seq_malformed())
     }
-    Ok(std.codec.decode_at(codec, raw, 2) ?=> |_| seq_malformed())
+    Ok(std.codec.decode_at(std.codec.of_u64(), raw, 2) ?=> |_| seq_malformed())
 }
 
 fn stage_seq_row[V](mut tx: Tx, row: Table[u64, V], id: u64, v: V, registered: List[(u64,
@@ -264,7 +166,8 @@ pub fn published_seq_value[V](t: SeqTable[V], c: Change) -> Result[Option[Bytes]
     published_value(t.rows, c)
 }
 
-fn check_declaration_kind(d: Declare, name: String, tag: u8) -> Result[(), Error] {
+fn check_declaration_kind(d: Declare, name: String, tag: catalog.CatalogPrefix) -> Result[(),
+    Error] {
     match check_other_table_name(d.plan.schema.roots.catalog, name, tag) {
         Error(Exists(take other)) => if let Migrate = d.mode {
             Error(Exists(take other))
@@ -275,38 +178,8 @@ fn check_declaration_kind(d: Declare, name: String, tag: u8) -> Result[(), Error
     }
 }
 
-fn seq_row_id(tree: pages.PageTree, id: u32) -> Result[bool, Error] {
-    let key = failure_result_from_rep(catalog.table_key(catalog.seq_counter_name(id)))?
-    Ok(match pages.get_page_row(tree, key) {
-        Some(_) => true,
-        None => false
-    })
-}
-
-fn check_fresh_seq_ranges(roots: pages.Roots, delta: List[transfer.CatalogChange], initial: u32) ->
-    Result[(), DeployError] {
-    for edit in delta {
-        if edit.key[0] != 3 {
-            continue
-        }
-        let Some(raw) = view edit.after else {
-            continue
-        }
-        let record = deploy_result(decode_catalog(raw))?
-        if record.id >= initial {
-            let counter = deploy_result(validate_seq_counter(roots, record.id))?
-            let tree = view roots.collections
-            if maintenance.collection_rows(tree, record.id) != 0 || maintenance.collection_rows(
-                tree, counter) != 0 {
-                return Error(ImportMalformed)
-            }
-        }
-    }
-    Ok(())
-}
-
 fn stage_create_named[K, V](mut plan: SchemaPlan, name: String, key: std.codec.Key[K],
-    value: std.codec.Codec[V], tag: u8) -> Result[(), Error] {
+    value: std.codec.Codec[V], tag: catalog.CatalogPrefix) -> Result[(), Error] {
     check_other_table_name(plan.schema.roots.catalog, name, tag)?
     let k = failure_result_from_rep(catalog.named_key(tag, name))?
     if let Some(_) = pages.get_page_row(plan.schema.roots.catalog, k) {
@@ -320,8 +193,14 @@ fn stage_create_named[K, V](mut plan: SchemaPlan, name: String, key: std.codec.K
     if id == 4294967295 {
         return Error(Limit(Ids))
     }
-    let form: indexes.CatalogRecord = if tag == 3 {
-        CatalogSeqTable
+    let mut next_id = id + 1
+    let form: indexes.CatalogRecord = if tag == SequencePrefix {
+        let counter = next_id
+        let Some(after) = int.checked_add(counter, 1u32) else {
+            return Error(Limit(Ids))
+        }
+        next_id = after
+        CatalogSeqTable(counter)
     } else {
         CatalogTable
     }
@@ -336,6 +215,12 @@ fn stage_create_named[K, V](mut plan: SchemaPlan, name: String, key: std.codec.K
         k, raw))?
     failure_result_from_rep(catalog.define_store_collection(mut roots.collections, id, 1,
         mut plan.schema.next_node))?
+    let mut charged = int.saturating_add(live_bytes, 126)
+    if let CatalogSeqTable(counter) = c.record {
+        failure_result_from_rep(catalog.define_store_collection(mut roots.collections, counter,
+            pages.descriptor_kind_byte(CellCollection), mut plan.schema.next_node))?
+        charged = int.saturating_add(charged, 126)
+    }
     plan.step_drift = true
-    keep_schema(mut plan, take roots, int.saturating_add(live_bytes, 126), id + 1)
+    keep_schema(mut plan, take roots, charged, next_id)
 }

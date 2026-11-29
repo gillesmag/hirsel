@@ -158,15 +158,11 @@ pub fn attention_mark(db: Db) -> (u64, u64, bool) {
 }
 
 fn index_reports(db: Db) -> Result[List[IndexReport], Error] {
-    let mut first_key: Bytes = list.new()
-    list.push(mut first_key, 2u8)
-    let mut end_key: Bytes = list.new()
-    list.push(mut end_key, 3u8)
     let mut out: List[IndexReport] = list.new()
-    let mut records = byte_cursor(pages.holder_heads(db.holders)[0].roots.catalog, Included(
-        take first_key), end_key)?
+    let mut records = failure_result_from_rep(catalog.named_catalog(pages.holder_heads(
+        db.holders)[0].roots.catalog, IndexPrefix))?
     while let Some((take key, raw)) = failure_result_from_rep(catalog.next_bytes(mut records))? {
-        let record = decode_catalog(raw)?
+        let record = failure_result_from_rep(indexes.decode_catalog_row(key, raw))?
         let state = public_index_state(catalog_index(record)?.state)?
         failure_result_from_rep(types.capacity(list.try_reserve(mut out, 1)))?
         list.push(mut out, IndexReport(table: record.owner, id: record.id,

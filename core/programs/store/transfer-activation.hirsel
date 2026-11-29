@@ -1,4 +1,5 @@
 pub type ActivationRewrite: codec + send {
+    catalog_key: Bytes,
     id: u32,
     key: Bytes,
     value: Bytes
@@ -30,7 +31,7 @@ pub fn check_rewrite_indexes(tree: pages.PageTree, bindings: indexes.IndexBindin
     Ok(())
 }
 
-pub fn encode_rewrite_frame(rewrites: Map[(u32, Bytes), ()], collections: pages.PageTree,
+pub fn encode_rewrite_frame(rewrites: Map[(u32, Bytes), Bytes], collections: pages.PageTree,
     take extra: List[ActivationRewrite]) -> Result[Option[Bytes], DeployFailure] {
     if map.len(rewrites) == 0 && list.len(extra) == 0 {
         return Ok(None)
@@ -38,20 +39,22 @@ pub fn encode_rewrite_frame(rewrites: Map[(u32, Bytes), ()], collections: pages.
     let mut rows: List[ActivationRewrite] = list.new()
     let mut size = 4u64
     let limit = option.unwrap(manifest.disk_kind_limit(0x0085))
-    for ((id, key), _) in rewrites {
+    for ((id, key), catalog_key) in rewrites {
         let logical = deploy_result(catalog.logical_key(id, key))?
         let Some(raw) = pages.get_page_row(collections, logical) else {
             return Error(Store(Missing("row")))
         }
-        size = int.saturating_add(size, 12 + list.len(key) + list.len(raw))
+        size = int.saturating_add(size, 16 + list.len(catalog_key) + list.len(key) + list.len(raw))
         if size > limit {
             return Error(Scratch(Limit(Triggers)))
         }
-        list.push(mut rows, ActivationRewrite(id, key: deploy_result(types.copied(key))?,
-            value: deploy_result(types.copied(raw))?))
+        list.push(mut rows, ActivationRewrite(catalog_key: deploy_result(types.copied(
+            catalog_key))?, id: id, key: deploy_result(types.copied(key))?, value: deploy_result(
+            types.copied(raw))?))
     }
     for take row in take extra {
-        size = int.saturating_add(size, 12 + list.len(row.key) + list.len(row.value))
+        size = int.saturating_add(size, 16 + list.len(row.catalog_key) + list.len(row.key) +
+            list.len(row.value))
         if size > limit {
             return Error(Scratch(Limit(Triggers)))
         }

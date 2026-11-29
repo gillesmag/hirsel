@@ -507,10 +507,11 @@ pub fn adopt(mut db: Db, b: Branch) -> Result[Ticket, Error] waits {
         db.holders)[0].head != pages.holder_heads(db.holders)[i].forked_at {
         return Error(Diverged(b.id))
     }
-    let merged = ProposedMain(roots: pages.share_roots(pages.holder_heads(db.holders)[i].roots),
-        head: pages.holder_heads(db.holders)[i].head, at: pages.holder_heads(db.holders)[i].at,
-        tables: catalog.next_table_id(db.schema), activation: None, drop_pin: None,
-        superseded: list.new(), chunk_freed: None, step_rows: list.new(), step_drift: true)
+    let merged = ProposedMain(residency: Stay, roots: pages.share_roots(pages.holder_heads(
+        db.holders)[i].roots), head: pages.holder_heads(db.holders)[i].head, at: pages.holder_heads(
+        db.holders)[i].at, tables: catalog.next_table_id(db.schema), activation: None,
+        drop_pin: None, superseded: list.new(), chunk_freed: None, step_rows: list.new(),
+        step_drift: true)
     let publication = failure_result_from_rep(types.capacity(prepare_publication(db, 0, merged.head,
         merged.roots, pages.holder_next_node(db.holders))))?
     let commit_ticket = cut_install(mut db, ReplaceMain(take merged, Some(i)))?
@@ -1117,7 +1118,7 @@ pub fn system_table[K, V](db: Db, name: String, take key: std.codec.Key[K],
 
 fn stage_create_table[K, V](mut plan: SchemaPlan, name: String, key: std.codec.Key[K],
     value: std.codec.Codec[V]) -> Result[(), Error] {
-    stage_create_named(mut plan, name, key, value, 1)
+    stage_create_named(mut plan, name, key, value, NamedPrefix)
 }
 
 fn readers[V](value: std.codec.Codec[V], c: indexes.Catalog, current: u16, schema: Bytes) -> Result[
@@ -1155,17 +1156,19 @@ pub fn table[K, V](mut db: Db, name: String, take key: std.codec.Key[K],
 
 fn stage_table[K, V](mut plan: SchemaPlan, name: String, take key: std.codec.Key[K],
     take value: std.codec.Codec[V]) -> Result[Table[K, V], Error] {
-    stage_named_table(mut plan, name, take key, take value, 1)
+    stage_named_table(mut plan, name, take key, take value, NamedPrefix)
 }
 
 fn stage_named_table[K, V](mut plan: SchemaPlan, name: String, take key: std.codec.Key[K],
-    take value: std.codec.Codec[V], tag: u8) -> Result[Table[K, V], Error] {
+    take value: std.codec.Codec[V], tag: catalog.CatalogPrefix) -> Result[Table[K, V], Error] {
     let k = failure_result_from_rep(catalog.named_key(tag, name))?
     let mut c = match pages.get_page_row(plan.schema.roots.catalog, k) {
-        Some(raw) => decode_catalog(raw)?,
+        Some(raw) => {
+            failure_result_from_rep(indexes.decode_catalog_row(k, raw))?
+        },
         None => return Error(Missing(failure_result_from_rep(catalog.named(name))?))
     }
-    if !table_record_matches(c.record, tag) {
+    if indexes.catalog_kind(c.record) != TableCollection {
         return Error(Missing(failure_result_from_rep(catalog.named(name))?))
     }
     let key_schema = std.codec.key_schema(key) ?=> |_| Schema(0)
@@ -1205,18 +1208,20 @@ fn stage_named_table[K, V](mut plan: SchemaPlan, name: String, take key: std.cod
 
 fn catalog_handle[K, V](store_id: StoreId, catalog_tree: pages.PageTree, take name: String,
     take key: std.codec.Key[K], take value: std.codec.Codec[V]) -> Result[Table[K, V], Error] {
-    named_table_handle(store_id, catalog_tree, take name, take key, take value, 1)
+    named_table_handle(store_id, catalog_tree, take name, take key, take value, NamedPrefix)
 }
 
 fn named_table_handle[K, V](store_id: StoreId, catalog_tree: pages.PageTree, take name: String,
-    take key: std.codec.Key[K], take value: std.codec.Codec[V], tag: u8) -> Result[Table[K, V],
-    Error] {
+    take key: std.codec.Key[K], take value: std.codec.Codec[V], tag: catalog.CatalogPrefix) ->
+    Result[Table[K, V], Error] {
     let k = failure_result_from_rep(catalog.named_key(tag, name))?
     let c = match pages.get_page_row(catalog_tree, k) {
-        Some(raw) => decode_catalog(raw)?,
+        Some(raw) => {
+            failure_result_from_rep(indexes.decode_catalog_row(k, raw))?
+        },
         None => return Error(Missing(take name))
     }
-    if !table_record_matches(c.record, tag) {
+    if indexes.catalog_kind(c.record) != TableCollection {
         return Error(Missing(take name))
     }
     let key_schema = std.codec.key_schema(key) ?=> |_| Schema(0)
@@ -1250,51 +1255,6 @@ fn catalog_index_handle[J, K, V, P](catalog_tree: pages.PageTree, t: Table[K, V]
         catalog.catalog_page(catalog_tree))?, table: t.id, key: key, primary: t.key,
         readers: arc.share(t.readers), kind: entry_kind(catalog_index(c)?.shape)?,
         payload: take payload, payload_codec: payload_codec, public: public, lendable: lendable))
-}
-
-fn stage_drop_table_key(mut plan: SchemaPlan, catalog_key: Bytes, table_id: u32) -> Result[(),
-    Error] {
-    let indexes = index_catalog_in(plan.schema.roots.catalog, table_id)?
-    let mut ids: List[u32] = list.new()
-    list.push(mut ids, table_id)
-    for ix in indexes {
-        list.push(mut ids, ix.id)
-    }
-    let mut roots = pages.share_roots(plan.schema.roots)
-    let mut live_bytes = plan.schema.live
-    failure_result_from_rep(types.capacity(list.try_reserve(mut plan.schema.superseded, list.len(
-        ids))))?
-    for id in ids {
-        let charge = failure_result_from_rep(catalog.remove_store_collection(mut roots.collections,
-            id, mut plan.schema.next_node))?
-        // 3150 F2: a dropped table and its indexes supersede their ids.
-        failure_result_from_rep(transfer.discard_replayed_collection(mut roots.collections, id))?
-        list.push(mut plan.schema.superseded, id)
-        if !plan.schema.retained {
-            live_bytes = int.saturating_sub(live_bytes, charge)
-        }
-    }
-    let low = failure_result_from_rep(catalog.index_prefix(table_id))?
-    let high = failure_result_from_rep(catalog.index_prefix(table_id + 1))?
-    let mut cursor = byte_cursor(roots.catalog, Included(take low), high)?
-    while let Some((k, v)) = failure_result_from_rep(catalog.next_bytes(mut cursor))? {
-        if !plan.schema.retained {
-            live_bytes = int.saturating_sub(live_bytes, txn.entry(k, v))
-        }
-        failure_result_from_rep(catalog.remove_store_row(mut roots.catalog, k,
-            mut plan.schema.next_node))?
-    }
-    if let Some(raw) = pages.get_page_row(plan.schema.roots.catalog, catalog_key) {
-        if !plan.schema.retained {
-            live_bytes = int.saturating_sub(live_bytes, txn.entry(catalog_key, raw))
-        }
-    }
-    failure_result_from_rep(catalog.remove_store_row(mut roots.catalog, catalog_key,
-        mut plan.schema.next_node))?
-    drop_migrate_source(mut plan, table_id)
-    plan.step_drift = true
-    let next_id = plan.schema.next_table
-    keep_schema(mut plan, take roots, live_bytes, next_id)
 }
 
 // AP13. Collect and admit the encoded workspace, sort the destination
@@ -1731,7 +1691,7 @@ fn disk_cut_with_limit_emitted(mut db: Db, take requested: HolderDelta, write_se
         install_dir_archive_plan(mut state, take installed_archive)
     })
     db.accounting.checkpointed = generation
-    db.accounting.tiered_reserve = cut_pager_reserve(db)
+    db.accounting.tiered_reserve = cut_pager_reserve(db, delta)
     db.accounting.resident = base.account
     db.accounting.tiered = settled_tiered
     db.accounting.page_resident = resident_pages

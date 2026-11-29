@@ -102,8 +102,8 @@ pub type Catalog {
     revision: Bytes
 }
 
-pub type CatalogRecord = CatalogTable | CatalogSeqTable | CatalogCell | CatalogLog | CatalogBlobs
-    | CatalogIndex(IndexRecord)
+pub type CatalogRecord = CatalogTable | CatalogSeqTable(u32) | CatalogCell | CatalogLog
+    | CatalogBlobs | CatalogIndex(IndexRecord)
 
 pub type IndexRecord {
     shape: IndexShape,
@@ -115,7 +115,7 @@ pub type IndexRecord {
 pub fn catalog_kind(record: CatalogRecord) -> std.page_descriptor.CollectionKind {
     match record {
         CatalogTable => TableCollection,
-        CatalogSeqTable => TableCollection,
+        CatalogSeqTable(_) => TableCollection,
         CatalogIndex(_) => IndexCollection,
         CatalogCell => CellCollection,
         CatalogLog => LogCollection,
@@ -208,18 +208,28 @@ fn take_blob(raw: Bytes, mut at: u64) -> Result[Bytes, types.Failure] {
     Ok(take out)
 }
 
+// No catalog record is longer: the encoder refuses one.
+pub const CATALOG_RECORD_LIMIT: u64 = 1048576
+
+pub fn decode_catalog_row(key: Bytes, raw: Bytes) -> Result[Catalog, types.Failure] {
+    let _ = catalog.checked_kind(key, raw)?
+    decode_catalog(raw)
+}
+
 pub fn decode_catalog(raw: Bytes) -> Result[Catalog, types.Failure] {
     let mut at: u64 = 0
-    let kind: u8 = int.truncate(take_le(raw, mut at, 1)?)
+    let kind = catalog.decode_kind(int.truncate(take_le(raw, mut at, 1)?))?
     let id: u32 = int.truncate(take_le(raw, mut at, 4)?)
     let owner: u32 = int.truncate(take_le(raw, mut at, 4)?)
     let epoch = take_le(raw, mut at, 8)?
-    if kind < 1 || kind > 5 || id == 0 || epoch == 0 || (kind == 2 && owner == 0) {
+    if id == 0 || epoch == 0 || (kind == IndexKind && owner == 0) {
         return Error(pages.malformed(0))
     }
     let key = take_blob(raw, mut at)?
-    let seq = kind == 3 && list.len(key) != 0
-    if kind == 4 || seq {
+    if kind == CellKind && list.len(key) != 0 {
+        return Error(pages.malformed(17))
+    }
+    if kind == LogKind || kind == SequenceKind {
         let expected = std.codec.key_schema(std.codec.key_u64()) ?=> |_| pages.malformed(17)
         if key != expected {
             return Error(pages.malformed(17))
@@ -238,13 +248,18 @@ pub fn decode_catalog(raw: Bytes) -> Result[Catalog, types.Failure] {
     let by = take_blob(raw, mut at)?
     let revision = take_blob(raw, mut at)?
     let record: CatalogRecord = match kind {
-        1 => CatalogTable,
-        2 => CatalogIndex(decode_index_record(raw, mut at)?),
-        3 if seq => CatalogSeqTable,
-        3 => CatalogCell,
-        4 => CatalogLog,
-        5 => CatalogBlobs,
-        _ => return Error(pages.malformed(0)),
+        TableKind => CatalogTable,
+        IndexKind => CatalogIndex(decode_index_record(raw, mut at)?),
+        SequenceKind => {
+            let counter: u32 = int.truncate(take_le(raw, mut at, 4)?)
+            if counter == 0 || counter == id {
+                return Error(pages.malformed(at - 4))
+            }
+            CatalogSeqTable(counter)
+        },
+        CellKind => CatalogCell,
+        LogKind => CatalogLog,
+        BlobsKind => CatalogBlobs,
     }
     if at != list.len(raw) {
         return Error(pages.malformed(at))
@@ -312,11 +327,15 @@ fn decode_index_record(raw: Bytes, mut at: u64) -> Result[IndexRecord, types.Fai
 
 pub fn encode_catalog(c: Catalog) -> Result[Bytes, types.Failure] {
     let mut raw: Bytes = list.new()
-    let kind = match c.record {
-        CatalogSeqTable => 3u8,
-        _ => pages.descriptor_kind_byte(catalog_kind(c.record)),
+    let kind: catalog.CatalogKind = match c.record {
+        CatalogSeqTable(_) => SequenceKind,
+        CatalogTable => TableKind,
+        CatalogIndex(_) => IndexKind,
+        CatalogCell => CellKind,
+        CatalogLog => LogKind,
+        CatalogBlobs => BlobsKind,
     }
-    types.capacity(format.le(mut raw, int.widen(kind), 1))?
+    types.capacity(format.le(mut raw, int.widen(catalog.kind_byte(kind)), 1))?
     types.capacity(format.le(mut raw, int.widen(c.id), 4))?
     types.capacity(format.le(mut raw, int.widen(c.owner), 4))?
     types.capacity(format.le(mut raw, c.epoch, 8))?
@@ -330,6 +349,9 @@ pub fn encode_catalog(c: Catalog) -> Result[Bytes, types.Failure] {
     types.capacity(format.le(mut raw, int.widen(c.next), 2))?
     types.capacity(format.blob(mut raw, c.by))?
     types.capacity(format.blob(mut raw, c.revision))?
+    if let CatalogSeqTable(counter) = c.record {
+        types.capacity(format.le(mut raw, int.widen(counter), 4))?
+    }
     if let CatalogIndex(index_meta) = view c.record {
         types.capacity(format.le(mut raw, shape_byte(index_meta.shape), 1))?
         types.capacity(format.le(mut raw, list.len(index_meta.payload_schemas), 2))?
@@ -357,7 +379,7 @@ pub fn encode_catalog(c: Catalog) -> Result[Bytes, types.Failure] {
             },
         }
     }
-    if list.len(raw) > 1048576 {
+    if list.len(raw) > CATALOG_RECORD_LIMIT {
         return Error(Limit(Value))
     }
     Ok(take raw)
@@ -409,8 +431,8 @@ pub fn index_catalog_in(catalog_tree: pages.PageTree, id: u32) -> Result[List[Ca
     let mut cursor = pages.open_page_range(catalog_tree, Some(take low), true, false, Some(
         types.copied(high)?))?
     let mut out: List[Catalog] = list.new()
-    while let Some((_, raw)) = catalog.next_bytes(mut cursor)? {
-        list.push(mut out, decode_catalog(raw)?)
+    while let Some((key, raw)) = catalog.next_bytes(mut cursor)? {
+        list.push(mut out, decode_catalog_row(key, raw)?)
     }
     Ok(take out)
 }
@@ -497,7 +519,7 @@ pub type DataRefund {
 
 pub fn catalog_entry_in(catalog_tree: pages.PageTree, k: Bytes) -> Result[Catalog, types.Failure] {
     match pages.get_page_row(catalog_tree, k) {
-        Some(raw) => decode_catalog(raw),
+        Some(raw) => decode_catalog_row(k, raw),
         None => Error(Stale(0))
     }
 }

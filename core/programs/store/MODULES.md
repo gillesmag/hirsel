@@ -491,8 +491,6 @@ L2 adds the root-owned follower list described in §3.5. Replacing or deleting a
 | 7 | `scrubs` | `List[Arc[ScrubLease]]` | `manifest.PackDiskState` | Active scrub leases pinning referenced packs against AP21 reclamation. |
 | 8 | `pager_task` | `Option[Task[()]]` | `pager.DiskPagerState` | Owned Tiered pager worker task; cancelled and joined on `close`. |
 | 9 | `tiered_dirty` | `TieredDirty` | `pager.DiskPagerState` | Dirty Tiered collections/overlays awaiting cut emission; reset atomically on cut publish. |
-| 10 | `restamp` | `Option[u32]` | `pager.DiskPagerState` | Collection id queued for `Memory -> Tiered` re-stamping on schema cut. |
-| 11 | `unload` | `Option[u32]` | `pager.DiskPagerState` | Collection id queued for `Tiered -> Memory` unload on schema cut (mutually exclusive with `restamp`). |
 | 12 | `lease` | `Option[Arc[ExportLease]]` | `transfer.TransferState` | Active online-export lease pinning segments/packs against removal. |
 | 13 | `steps` | `List[LeaseStep]` | `transfer.TransferState` | Ordered schema commits on `main` since `lease` last advanced (`STEPS`). |
 | 14 | `imported` | `Option[KeptImport]` | `transfer.TransferState` as `Option[transfer.KeptImportRep]` | Active kept-import pin and delta-round cursor; cleared by `forget_import` along with `AccountingState.ceiling` restore. Public `KeptImport` stays at the root and is built from the rep. |
@@ -895,7 +893,7 @@ Lanes land in order on top of each other. Each lane:
 - **Data passed down.** `tiered_manifest_restore` returns the neutral replay inputs from the selected manifest. `journal_replay_manifest` uses them to build the `JournalReplay` that v3.1 places in `pager`.
 - **State.**
   - `pager: pager.PagerState` (`pager`, `pager_writer`, `park_notices`, `parked`, `writer_pin_bytes`);
-  - `tiered: pager.DiskPagerState` holds the pager task, dirty rows, restamp and unload requests, and compaction state. The root installs the compaction candidate after publication succeeds.
+  - `tiered: pager.DiskPagerState` holds the pager task, dirty rows and compaction state. The root installs the compaction candidate after publication succeeds.
   - Taking `park_notices` clears the receiver while the pager stays live (§4.3 row 9).
 - **v3.1.** The `ObjectsCache` type comes down into `pager`; the pager worker loop (`start_tiered_pager`, `run_tiered_pager`), which calls the cache's directory and trim operations, lands with `object_writer` at L9 beside `pack_cache_trim` (§3.5), so L5 never reaches L7. 3082's hash-verify and refetch move unchanged. `JournalReplay` and `journal_replay` also land here.
 - **Laws.** The tiered laws listed in v2; O1; O4 with `PagerState` and `DiskPagerState` refusal controls.

@@ -233,8 +233,8 @@ pub fn apply_queued_rewrites(take backend: pager.TieredPageBackend, writer_pin_b
                 pages.canonical_tree(mut collections)?
                 next_node = draw - 1
             }
-            list.push(mut frame_rows, ActivationRewrite(id: qr.id, key: types.copied(qr.key)?,
-                value: types.copied(qr.raw)?))
+            list.push(mut frame_rows, ActivationRewrite(catalog_key: types.copied(qr.catalog_key)?,
+                id: qr.id, key: types.copied(qr.key)?, value: types.copied(qr.raw)?))
         }
     }
     Ok(take frame_rows)

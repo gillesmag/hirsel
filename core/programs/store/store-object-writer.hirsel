@@ -855,7 +855,7 @@ fn object_cut_work(mut db: Db, mut lane: object_writer.ObjectJournalSession,
     })
     db.accounting.tiered = settled
     db.accounting.checkpointed = generation
-    db.accounting.tiered_reserve = cut_pager_reserve(db)
+    db.accounting.tiered_reserve = cut_pager_reserve(db, delta)
     db.accounting.resident = base.account
     db.accounting.page_resident = resident_pages
     db.accounting.settled = db.accounting.changes

@@ -25,35 +25,44 @@ pub type DescribeLine: key + shareable + send = DescribeHead(StoreId, u64) | Des
 fn describe_collection(mut packs: capture.CapturePacks, names: List[capture.DescribeName],
     root: std.page.PagePtr, deltas: List[capture.DescribeDelta], path: String, at: u64, key: Bytes,
     value: std.page.Cell) -> Result[DescribeEntry, Error] waits {
-    let cat = failure_result_from_rep(capture.capture_catalog_cell(mut packs, path, at, value))?
+    let cat = failure_result_from_rep(capture.capture_catalog_cell(mut packs, path, at, key,
+        value))?
     let name = failure_result_from_rep(capture.capture_catalog_name(path, at, key))?
-    let owner_name = if cat.kind == 2 {
-        failure_result_from_rep(capture.describe_owner(names, cat.owner))?
+    let (owner_name, form, state): (String, EntryForm, u8) = if let CatalogIndex(
+        entry) = view cat.record {
+        let form: EntryForm = match entry.shape {
+            Entries(ManyEntry) => IndexForm(Many),
+            Entries(UniqueEntry) => IndexForm(Unique),
+            Groups(_) => AggregateForm,
+        }
+        let state = match entry.state {
+            Public => 0u8,
+            Backfilling(None) => 1u8,
+            Backfilling(Some(_)) => 2u8,
+            Failed(_, _) => 3u8,
+        }
+        (failure_result_from_rep(capture.describe_owner(names, cat.owner))?, form, state)
     } else {
-        string.from(name)
+        let form: EntryForm = match cat.record {
+            CatalogSeqTable(_) => SeqTableForm,
+            CatalogCell => CellForm,
+            CatalogLog => LogForm,
+            CatalogBlobs => BlobsForm,
+            _ => TableForm,
+        }
+        (string.from(name), form, 0u8)
     }
-    let form = match cat.kind {
-        2 => match cat.shape {
-            0 => IndexForm(Many),
-            1 => IndexForm(Unique),
-            _ => AggregateForm,
-        },
-        3 if key[0] == 3 => SeqTableForm,
-        3 => CellForm,
-        4 => LogForm,
-        5 => BlobsForm,
-        _ => TableForm,
-    }
+    let is_log = indexes.catalog_kind(cat.record) == LogCollection
     let desc = failure_result_from_rep(capture.describe_descriptor(mut packs, root, cat.id))?
     let (rows, charge, log_first, log_next) = if let Some(record) = view desc {
         let descriptor = std.page_descriptor.collection_descriptor(record) ?=> |_| failure_from_rep(
             format.disk_fault(path, at, Malformed))
-        if cat.kind == 4 && descriptor.kind != LogCollection {
+        if is_log && descriptor.kind != LogCollection {
             return Error(failure_from_rep(format.disk_fault(path, at, Malformed)))
         }
         let rows: u64 = descriptor.rows
         let charge: u64 = descriptor.row_bytes
-        let limits = if cat.kind == 4 {
+        let limits = if is_log {
             pager.descriptor_bounds(record)
         } else {
             pages.LogBoundsRep(first: 0, next: 0)
@@ -64,7 +73,7 @@ fn describe_collection(mut packs: capture.CapturePacks, names: List[capture.Desc
     }
     let slot: u64 = int.widen(cat.id)
     let delta = deltas[slot]
-    let final_rows = if cat.kind == 4 {
+    let final_rows = if is_log {
         let first = order.max(log_first, delta.floor)
         let next_seq = order.max(order.max(log_next, delta.floor), delta.next)
         next_seq - first
@@ -73,7 +82,7 @@ fn describe_collection(mut packs: capture.CapturePacks, names: List[capture.Desc
     }
     let final_charge = failure_result_from_rep(capture.describe_adjust(path, at, charge,
         delta.charge))?
-    let capture.CaptureCatalog(id: id, state: state, revision: take revision, ..) = take cat
+    let indexes.Catalog(id: id, revision: take revision, ..) = take cat
     Ok(DescribeEntry(id: id, name: take name, table: take owner_name, form: form, state: state,
         revision: take revision, rows: final_rows, charge: final_charge))
 }
@@ -146,9 +155,6 @@ fn describe_lines(p: PreparedCapture, mut packs: capture.CapturePacks, names: Li
         types.Failure] waits {
         let row = failure_result_to_rep(describe_collection(mut source, names, roots.collections,
             deltas, path, at, key, value))?
-        if key[0] == 1 && std.string.starts_with(row.name, "hirsel.seq.") {
-            return Ok(())
-        }
         failure_result_to_rep(line(DescribeCollection(take row)))
     }))?
     line(DescribeAccount(capture.prepared_manifest(p.state).generation, manifest.manifest_account(

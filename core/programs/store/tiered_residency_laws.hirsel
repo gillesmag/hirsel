@@ -189,6 +189,17 @@ fn test_set_residency_moves_a_table_back_to_memory(d: Dir, c: Clock, r: Random, 
     let tiered_walk = compact_walk(d, db, rows.id)?
     let before = snapshot(db)
     let _ = pin(mut db, "tiered", before)?
+    let saved_generation = db.accounting.checkpointed
+    db.accounting.checkpointed = 18446744073709551615u64
+    let refused = set_residency(mut db, rows.id, Memory)
+    db.accounting.checkpointed = saved_generation
+    let Error(Limit(Ids)) = refused else {
+        fail("load cut accepted an exhausted generation")
+    }
+    let _ = cut_install(mut db, NoHolderChange)?
+    if residency_mode(db, rows.id)? != (TableCollection, ResidentTiered) {
+        fail("ordinary cut applied a refused load")
+    }
     set_residency(mut db, rows.id, Memory)?
     if residency_mode(db, rows.id)? != (TableCollection, ResidentMemory) {
         fail("residency: main's descriptor names the table Memory")

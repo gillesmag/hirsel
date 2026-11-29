@@ -62,7 +62,21 @@ fn install_prepared[V](mut db: Db, request: Cutover, current_activation: u64, ol
     let ranges = transfer_result(transfer.kept_ranges(tree, kept))?
     schema_change.step_drift = true
     transfer_result(transfer.planned_ranges(mut schema_change.schema, ranges))?
-    check_fresh_seq_ranges(schema_change.schema.roots, delta, base.next_table)?
+    for edit in delta {
+        let Some(raw) = view edit.after else {
+            continue
+        }
+        let record = deploy_result(decode_catalog(raw))?
+        if let CatalogSeqTable(counter) = view record.record {
+            if record.id >= base.next_table {
+                let roots = view schema_change.schema.roots
+                if maintenance.collection_rows(roots.collections, record.id) != 0 ||
+                    maintenance.collection_rows(roots.collections, counter) != 0 {
+                    return Error(ImportMalformed)
+                }
+            }
+        }
+    }
     let has_tiered = pages.tiered_collections(schema_change.schema.roots.collections.root) ||
         store_has_tiered(db)
     let started_pager = if has_tiered {

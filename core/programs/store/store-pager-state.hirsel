@@ -231,14 +231,12 @@ pub fn poll_parked(mut state: PagerState, root: TieredPinRoot) -> Result[List[u6
 pub opaque type DiskPagerState {
     worker: Option[Task[()]],
     dirty: TieredDirty,
-    compaction: TieredCompaction,
-    restamp: Option[u32],
-    unload: Option[u32]
+    compaction: TieredCompaction
 }
 
 pub fn disk_pager_state(take worker: Option[Task[()]]) -> DiskPagerState {
     DiskPagerState(worker: take worker, dirty: clean_tiered_cut(),
-        compaction: no_tiered_compaction(), restamp: None, unload: None)
+        compaction: no_tiered_compaction())
 }
 
 pub fn set_worker(mut state: DiskPagerState, take worker: Task[()]) {
@@ -284,22 +282,6 @@ pub fn prune_leases(mut state: DiskPagerState) {
 
 pub fn reset_compaction(mut state: DiskPagerState) {
     state.compaction = no_tiered_compaction()
-}
-
-pub fn restamp_collection(state: DiskPagerState) -> Option[u32] {
-    state.restamp
-}
-
-pub fn unload_collection(state: DiskPagerState) -> Option[u32] {
-    state.unload
-}
-
-pub fn set_restamp(mut state: DiskPagerState, id: Option[u32]) {
-    state.restamp = id
-}
-
-pub fn set_unload(mut state: DiskPagerState, id: Option[u32]) {
-    state.unload = id
 }
 
 pub fn has_requests(state: PagerState) -> bool {

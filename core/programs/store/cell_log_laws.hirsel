@@ -890,6 +890,15 @@ fn collection_descriptor_invalid_residency() -> Result[(), Error] {
 
 const SEQ_EXHAUSTED: u64 = 18446744073709551615
 
+fn law_counter_value(r: Reader, s: Snapshot, counter: SeqCounter) -> Result[Option[u64],
+    Error] waits {
+    read_access(r, s)?
+    match txn.cell_page_row(s.roots.collections, counter.key) {
+        Some(raw) => Ok(Some(decode_seq_counter(raw)?)),
+        None => Ok(None),
+    }
+}
+
 fn seq_check_counter[V](r: Reader, s: Snapshot, seq: SeqTable[V], next_id: u64) -> Result[(),
     Error] waits {
     let expected: Option[u64] = if next_id == 0 {
@@ -897,7 +906,7 @@ fn seq_check_counter[V](r: Reader, s: Snapshot, seq: SeqTable[V], next_id: u64) 
     } else {
         Some(next_id)
     }
-    if cell_get(r, s, seq.counter)? != expected {
+    if law_counter_value(r, s, seq.counter)? != expected {
         fail("sequence Snapshot has the wrong high-water Cell")
     }
     Ok(())
@@ -912,8 +921,7 @@ fn seq_check_residency[V](r: Reader, s: Snapshot, seq: SeqTable[V],
     if rows.residency != mode {
         fail("sequence Snapshot has the wrong row residency")
     }
-    let Some(counter) = pages.collection_by_id(s.roots.collections.root,
-        seq.counter.binding.id) else {
+    let Some(counter) = pages.collection_by_id(s.roots.collections.root, seq.counter.id) else {
         fail("sequence Snapshot lost its Cell descriptor")
     }
     if counter.kind != CellCollection || counter.residency != ResidentMemory {
@@ -941,9 +949,9 @@ fn seq_refuses_exhaustion(mut tx: Tx, seq: SeqTable[u64]) -> Result[(), Error] {
 }
 
 fn seq_overflow_case(mut db: Db, seq: SeqTable[u64]) -> Result[(), Error] waits {
-    let seeded = run(mut db, None, copy_env(seq.counter), fn(mut tx: Tx, c: Cell[u64]) -> Result[(),
-        Error] {
-        cell_set(mut tx, c, SEQ_EXHAUSTED - 1)
+    let seeded = run(mut db, None, copy_env(seq.counter), fn(mut tx: Tx, c: SeqCounter) -> Result[
+        (), Error] {
+        set_seq_counter(mut tx, c, SEQ_EXHAUSTED - 1)
     })?
     durable(mut db, trim_law_receipt(take seeded)?)?
     let before = snapshot(db)
@@ -964,8 +972,8 @@ fn seq_overflow_case(mut db: Db, seq: SeqTable[u64]) -> Result[(), Error] waits 
     })?
     durable(mut db, trim_law_receipt(take last_id)?)?
     let r = reader(db, 0)?
-    if cell_get(r, snapshot(db), seq.counter)? != Some(SEQ_EXHAUSTED) || seq_get(r, snapshot(db),
-        seq, SEQ_EXHAUSTED - 1)? != None {
+    if law_counter_value(r, snapshot(db), seq.counter)? != Some(SEQ_EXHAUSTED) || seq_get(r,
+        snapshot(db), seq, SEQ_EXHAUSTED - 1)? != None {
         fail("the last allocation did not persist exhaustion independently of its row")
     }
     let (old, _) = fork(mut db, "last-id-before-exhaustion", before)?
@@ -990,7 +998,7 @@ fn seq_bad_counter_cases(mut db: Db, seq: SeqTable[u64]) -> Result[(), Error] wa
         let malformed = rollback_writes_on_error(mut tx, scoped fn(mut draft: Tx) -> Result[(),
             Error] {
             let bad = failure_result_from_rep(types.copied(b"\x00\x00\x01"))?
-            failure_result_from_rep(txn.stage_cell(mut draft.inner, handle.counter.binding.id, Some(
+            failure_result_from_rep(txn.stage_cell(mut draft.inner, handle.counter.id, Some(
                 take bad)))?
             if let Error(Corrupt(Fault(why: Malformed, ..))) = put_next(mut draft, handle,
                 50) {} else {

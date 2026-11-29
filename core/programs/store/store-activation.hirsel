@@ -7,7 +7,7 @@ pub opaque type StagedMigration {
     projectors: List[DeclaredProjector],
     first_table: u32,
     base_rows: pages.PageTree,
-    rewrites: Map[(u32, Bytes), ()],
+    rewrites: Map[(u32, Bytes), Bytes],
     // Queued Cold rewrites checked in the consuming `waits` call (§3.5).
     queued_rewrites: List[transfer.QueuedRewrite]
 }
@@ -35,7 +35,10 @@ pub fn stage_rewrite[K, V](mut staged: StagedMigration, t: Table[K, V], k: K, v:
             return Error(Foreign)
         }
         let record = catalog_entry_in(plan.schema.roots.catalog, t.catalog_key)?
-        if !table_record_matches(record.record, 1) || record.id != t.id {
+        if record.id != t.id {
+            return Error(Stale(t.id))
+        }
+        let CatalogTable = view record.record else {
             return Error(Stale(t.id))
         }
         let current = record.schemas[list.len(record.schemas) - 1]
@@ -70,7 +73,8 @@ pub fn stage_rewrite[K, V](mut staged: StagedMigration, t: Table[K, V], k: K, v:
             }
         }
         failure_result_from_rep(types.capacity(list.try_reserve(mut staged.queued_rewrites, 1)))?
-        list.push(mut staged.queued_rewrites, transfer.QueuedRewrite(id: t.id,
+        list.push(mut staged.queued_rewrites, transfer.QueuedRewrite(
+            catalog_key: failure_result_from_rep(types.copied(t.catalog_key))?, id: t.id,
             schema: schema_number, key: take key, logical: take logical, raw: take raw,
             staged_range: staged_range))
         return Ok(())
@@ -107,7 +111,8 @@ pub fn stage_rewrite[K, V](mut staged: StagedMigration, t: Table[K, V], k: K, v:
     // The staged range carries the edit, so the frame gets no row for it.
     if !staged_range {
         failure_result_from_rep(types.capacity(map.try_reserve(mut staged.rewrites, 1)))?
-        map.insert(mut staged.rewrites, take address, ())
+        map.insert(mut staged.rewrites, take address, failure_result_from_rep(types.copied(
+            t.catalog_key))?)
     }
     staged.plan.schema.roots = take roots
     staged.plan.schema.next_node = ids
@@ -267,11 +272,18 @@ fn publish_schema_plan_binding(mut db: Db, take staged: SchemaPlan, activation: 
     failure_result_from_rep(catalog.over_ceiling(live_bytes, txn.available_resident(db.accounting,
         db.call_streams.keyed_credit)))?
     // Schema commits are main's (section 1.2). Installed only after the cut.
-    let replacement = ProposedMain(roots: take roots, head: pages.holder_heads(
+    let replacement = ProposedMain(residency: Stay, roots: take roots, head: pages.holder_heads(
         db.holders)[0u64].head + 1, at: pages.holder_heads(db.holders)[0u64].at, tables: tables,
         activation, drop_pin: dropped, superseded: take superseded, chunk_freed: take chunk_freed,
         step_rows: take step_rows, step_drift: step_drift)
-    let required_fence = order.max(minimum_fence, seq_catalog_level(replacement.roots)?)
+    let low = failure_result_from_rep(catalog.named_key(SequencePrefix, ""))?
+    let high = failure_result_from_rep(catalog.prefix_after(low))?
+    let required_fence = if std.page.rank(replacement.roots.catalog.root, low, false) !=
+        std.page.rank(replacement.roots.catalog.root, high, false) {
+        order.max(minimum_fence, 2u32)
+    } else {
+        minimum_fence
+    }
     let publication = failure_result_from_rep(types.capacity(prepare_publication(db, 0,
         replacement.head, replacement.roots, ids)))?
     // Stamps stay consumed on refusal. Table ids publish with the roots.
@@ -290,6 +302,15 @@ fn publish_schema_plan_binding(mut db: Db, take staged: SchemaPlan, activation: 
     Ok(commit_ticket)
 }
 
+fn rewrite_table(tree: pages.PageTree, row: transfer.ActivationRewrite) -> Result[bool,
+    DeployError] {
+    let Some(raw) = pages.get_page_row(tree, row.catalog_key) else {
+        return Ok(false)
+    }
+    let kind = deploy_result(failure_result_from_rep(catalog.checked_kind(row.catalog_key, raw)))?
+    Ok(kind == TableKind && deploy_result(decode_catalog(raw))?.id == row.id)
+}
+
 fn validate_rewrite_base(db: Db, imported: ValidatedImport) -> Result[(), DeployError] {
     if list.len(imported.rewrites) == 0 {
         return Ok(())
@@ -299,8 +320,8 @@ fn validate_rewrite_base(db: Db, imported: ValidatedImport) -> Result[(), Deploy
     }
     let tree = view lease.collections
     for row in imported.rewrites {
-        if row.id == 0 || row.id >= imported.meta.base.next_table || deploy_result(seq_row_id(
-            pages.holder_heads(db.holders)[0].roots.catalog, row.id))? {
+        if row.id == 0 || row.id >= imported.meta.base.next_table || !rewrite_table(
+            pages.holder_heads(db.holders)[0].roots.catalog, row)? {
             return Error(ImportMalformed)
         }
         if let Ok(_) = list.binary_search_by(imported.ranges, scoped fn(

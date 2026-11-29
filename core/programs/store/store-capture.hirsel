@@ -45,6 +45,7 @@ pub fn capture_need(p: PreparedCapture) -> Need {
     capture_need_part(mut n, "catalog", capture.capture_add(capture.capture_mul(capture.NAME_SLOT,
         capture.prepared_names(p.state)), capture.prepared_name_bytes(p.state)))
     capture_need_part(mut n, "chunk", format.REPLAY_CHUNK_CHARGE)
+    capture_need_part(mut n, "catalog record", capture.CATALOG_RECORD)
     capture_need_part(mut n, "scratch", capture.CAPTURE_SCRATCH)
     take n
 }

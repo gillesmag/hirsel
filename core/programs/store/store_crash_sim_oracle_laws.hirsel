@@ -375,7 +375,7 @@ fn seq_directory_prefix(tasks: Tasks, c: Clock, r: Random) -> Result[(), Error] 
     let read_handle = follower_reader(replica, 0)?
     let capture = snapshot_follower(replica, follower_main(replica))?
     seq_model_fixture(read_handle, capture, replica_tables, model)?
-    if cell_get(read_handle, capture, replica_tables.events.counter)? != Some(model.next) {
+    if law_counter_value(read_handle, capture, replica_tables.events.counter)? != Some(model.next) {
         fail("Directory Follower mixed the sequence counter with another prefix")
     }
     drop(take replica)

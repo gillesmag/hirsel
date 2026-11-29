@@ -261,8 +261,8 @@ fn stage_index_build[K, V](mut plan: SchemaPlan, t: Table[K, V], key: Bytes, nam
     if owner_tiered || target_tiered {
         let preview_slot: Option[u64] = if let Some(mut backfills) = plan.preview {
             let slot = list.len(backfills)
-            let table_name = failure_result_from_rep(catalog.catalog_collection_name(t.catalog_key,
-                1u8))?
+            let table_name = failure_result_from_rep(catalog.catalog_collection_name(
+                t.catalog_key))?
             list.push(mut backfills, MigrationBackfill(table: take table_name, index: Some(clone(
                 name)), cause: Some(take cause), read: 0, written: 0, outcome: Deferred(
                 maintenance.collection_rows(plan.schema.roots.collections, t.id))))
@@ -297,8 +297,7 @@ fn stage_index_build[K, V](mut plan: SchemaPlan, t: Table[K, V], key: Bytes, nam
         None => Filled,
     }
     if let Some(mut backfills) = plan.preview {
-        let table_name = failure_result_from_rep(catalog.catalog_collection_name(t.catalog_key,
-            1u8))?
+        let table_name = failure_result_from_rep(catalog.catalog_collection_name(t.catalog_key))?
         list.push(mut backfills, MigrationBackfill(table: take table_name, index: Some(clone(name)),
             cause: Some(take cause), read: read, written: written, outcome: take outcome))
     }

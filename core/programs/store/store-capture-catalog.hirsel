@@ -1,14 +1,10 @@
 // Captures still admit the 416-byte pre-v2.172 index revision until the next format word.
 pub const CATALOG_REVISION_MAX: u64 = 32 + 4 * 96
 
-pub type CaptureCatalog {
-    kind: u8,
-    id: u32,
-    owner: u32,
-    shape: u8,
-    state: u8,
-    revision: Bytes
-}
+// One catalog record held whole for `indexes.decode_catalog_row`: its bytes
+// at the record limit, the decoded fields they are copied into, and the
+// value-schema and payload-schema tables at their u16 counts while they grow.
+pub const CATALOG_RECORD: u64 = 8 * indexes.CATALOG_RECORD_LIMIT
 
 type CaptureCatalogCount {
     records: u64,
@@ -20,20 +16,16 @@ pub fn capture_catalog_name(path: String, at: u64, key: Bytes) -> Result[String,
     if list.len(key) == 0 {
         return Error(format.disk_fault(path, at, Malformed))
     }
-    let name_at = match key[0] {
-        1 => 1u64,
-        3 => 1u64,
-        2 => 5u64,
-        _ => return Error(format.disk_fault(path, at, Malformed)),
+    let prefix = catalog.catalog_prefix(key) ?=> |_| format.disk_fault(path, at, Malformed)
+    let name_at = if prefix == IndexPrefix {
+        5u64
+    } else {
+        1u64
     }
     if list.len(key) < name_at || list.len(key) - name_at > 255 {
         return Error(format.disk_fault(path, at, Malformed))
     }
-    catalog.catalog_collection_name(key, if name_at == 5 {
-        2u8
-    } else {
-        1u8
-    })
+    catalog.catalog_collection_name(key)
 }
 
 fn capture_count_catalog(mut packs: CapturePacks, root: std.page.PagePtr) -> Result[(u64, u64),
@@ -55,41 +47,44 @@ fn capture_count_catalog(mut packs: CapturePacks, root: std.page.PagePtr) -> Res
     Ok((counted.records, counted.name_bytes))
 }
 
-pub fn capture_catalog_cell(mut packs: CapturePacks, path: String, at: u64, value: std.page.Cell) ->
-    Result[CaptureCatalog, types.Failure] waits {
+pub fn capture_catalog_cell(mut packs: CapturePacks, path: String, at: u64, key: Bytes,
+    value: std.page.Cell) -> Result[indexes.Catalog, types.Failure] waits {
     match value {
-        InlineValue(raw) => {
-            let mut ignored = ()
-            let mut inline_source = ()
-            capture_catalog_fields(mut ignored, mut inline_source, path, at, list.len(raw),
-                scoped fn(mut _target: (), mut _read: (), offset: u64, width: u64) -> Result[u64,
-                types.Failure] {
-                Ok(format.read_le(raw, offset, width))
-            }, scoped fn(mut _target: (), mut _read: (), offset: u64, width: u64) -> Result[Bytes,
-                types.Failure] {
-                types.copied(list.slice(raw, offset, offset + width))
-            })
-        },
-        BlobValue(reference) => capture_catalog_blob(mut packs, reference),
+        InlineValue(raw) => capture_catalog_record(path, at, key, raw),
+        BlobValue(reference) => capture_catalog_blob(mut packs, key, reference),
         Child(_) => Error(format.disk_fault(path, at, Malformed)),
     }
 }
 
-fn capture_catalog_blob(mut packs: CapturePacks, reference: std.page.BlobRef) -> Result[
-    CaptureCatalog, types.Failure] waits {
+// The Store's one catalog decoder, with its fault placed in the capture file.
+fn capture_catalog_record(path: String, at: u64, key: Bytes, raw: Bytes) -> Result[indexes.Catalog,
+    types.Failure] {
+    let record = match indexes.decode_catalog_row(key, raw) {
+        Ok(take decoded) => take decoded,
+        Error(Corrupt(_)) => return Error(format.disk_fault(path, at, Malformed)),
+        Error(take other) => return Error(take other),
+    }
+    if list.len(record.revision) > CATALOG_REVISION_MAX {
+        return Error(format.disk_fault(path, at, Malformed))
+    }
+    Ok(take record)
+}
+
+fn capture_catalog_blob(mut packs: CapturePacks, key: Bytes, reference: std.page.BlobRef) -> Result[
+    indexes.Catalog, types.Failure] waits {
     let path = manifest.paged_pack_path(reference.pack)?
     let id = packs.id
-    // The file is lent from the held table throughout both the checksum and
-    // projection. Read field lengths by offset and skip their schema bytes.
     capture_with_pack(mut packs, path, reference.pack, reference.stamp, reference.offset, 1,
-        scoped fn(mut file: HostFile) -> Result[CaptureCatalog, types.Failure] waits {
+        scoped fn(mut file: HostFile) -> Result[indexes.Catalog, types.Failure] waits {
         let size = manifest.disk_io(host.stat_file(mut file))?.size
         if reference.offset > size || 24 + reference.len > size - reference.offset {
             return Error(format.disk_fault(path, reference.offset, Truncated))
         }
+        if reference.len > indexes.CATALOG_RECORD_LIMIT {
+            return Error(format.disk_fault(path, reference.offset, Malformed))
+        }
         let start = reference.offset + 24
-        let end = start + reference.len
-        let mut source = new_capture_chunk(end)
+        let mut source = new_capture_chunk(start + reference.len)
         let head = capture_prefix(mut file, path, mut source, reference.offset, 16)?
         let frame = manifest.disk_read_frame_head(path, head, reference.offset)?
         let ctx = format.DiskContext(store: id, role: 3, seq: reference.pack)
@@ -100,129 +95,14 @@ fn capture_catalog_blob(mut packs: CapturePacks, reference: std.page.BlobRef) ->
             reference.stamp {
             return Error(format.disk_fault(path, reference.offset, Checksum))
         }
+        let raw = capture_prefix(mut file, path, mut source, start, reference.len)?
         let mut envelope = types.capacity(format.disk_check_start(ctx, reference.offset, head))?
-        let mut check = std.check.start()
         std.check.add(mut envelope, stamp, 0, 8)
-        let mut offset = start
-        while offset < end {
-            let lo = capture_chunk_at(mut file, path, mut source, offset)?
-            let width = order.min(end - offset, list.len(source.raw) - lo)
-            std.check.add(mut envelope, source.raw, lo, lo + width)
-            std.check.add(mut check, source.raw, lo, lo + width)
-            offset += width
-        }
-        if std.check.finish(envelope) != frame.checksum || std.check.finish(check) !=
+        std.check.add(mut envelope, raw, 0, list.len(raw))
+        if std.check.finish(envelope) != frame.checksum || std.check.xxh3(raw, 0, list.len(raw)) !=
             reference.checksum {
             return Error(format.disk_fault(path, reference.offset, Checksum))
         }
-        capture_catalog_blob_fields(mut file, path, start, reference.len, mut source)
+        capture_catalog_record(path, start, key, raw)
     })
-}
-
-fn capture_catalog_blob_fields(mut file: HostFile, path: String, start: u64, width: u64,
-    mut source: CaptureChunk) -> Result[CaptureCatalog, types.Failure] waits {
-    capture_catalog_fields(mut file, mut source, path, start, width, scoped fn(mut handle: HostFile,
-        mut chunk: CaptureChunk, offset: u64, n: u64) -> Result[u64, types.Failure] waits {
-        let raw = capture_prefix(mut handle, path, mut chunk, start + offset, n)?
-        Ok(format.read_le(raw, 0, n))
-    }, scoped fn(mut handle: HostFile, mut chunk: CaptureChunk, offset: u64, n: u64) -> Result[
-        Bytes, types.Failure] waits {
-        capture_prefix(mut handle, path, mut chunk, start + offset, n)
-    })
-}
-
-type CaptureCatalogCursor {
-    at: u64,
-    len: u64
-}
-
-fn capture_catalog_advance(path: String, offset: u64, mut cursor: CaptureCatalogCursor,
-    width: u64) -> Result[u64, types.Failure] {
-    if width > cursor.len - cursor.at {
-        return Error(format.disk_fault(path, offset + cursor.at, Malformed))
-    }
-    let from = cursor.at
-    cursor.at += width
-    Ok(from)
-}
-
-fn capture_catalog_fields[T, S](mut target: T, mut source: S, path: String, offset: u64, width: u64,
-    number: scoped fn(mut T, mut S, u64, u64) -> Result[u64, types.Failure] waits,
-    copy_field: scoped fn(mut T, mut S, u64, u64) -> Result[Bytes, types.Failure] waits) -> Result[
-    CaptureCatalog, types.Failure] waits {
-    let mut pos = CaptureCatalogCursor(at: 0, len: width)
-    let kind: u8 = int.truncate(number(mut target, mut source, capture_catalog_advance(path, offset,
-        mut pos, 1)?, 1)?)
-    let id: u32 = int.truncate(number(mut target, mut source, capture_catalog_advance(path, offset,
-        mut pos, 4)?, 4)?)
-    let owner: u32 = int.truncate(number(mut target, mut source, capture_catalog_advance(path,
-        offset, mut pos, 4)?, 4)?)
-    let epoch = number(mut target, mut source, capture_catalog_advance(path, offset, mut pos, 8)?,
-        8)?
-    if kind < 1 || kind > 5 || id == 0 || epoch == 0 || (kind == 2 && owner == 0) {
-        return Error(format.disk_fault(path, offset, Malformed))
-    }
-    let key_width = number(mut target, mut source, capture_catalog_advance(path, offset, mut pos,
-        4)?, 4)?
-    let _ = capture_catalog_advance(path, offset, mut pos, key_width)?
-    let schemas = number(mut target, mut source, capture_catalog_advance(path, offset, mut pos, 2)?,
-        2)?
-    for _ in 0u64 .. schemas {
-        let _ = capture_catalog_advance(path, offset, mut pos, 10)?
-        let n = number(mut target, mut source, capture_catalog_advance(path, offset, mut pos, 4)?,
-            4)?
-        let _ = capture_catalog_advance(path, offset, mut pos, n)?
-    }
-    let _ = capture_catalog_advance(path, offset, mut pos, 2)?
-    let by_width = number(mut target, mut source, capture_catalog_advance(path, offset, mut pos,
-        4)?, 4)?
-    let _ = capture_catalog_advance(path, offset, mut pos, by_width)?
-    let rev_width = number(mut target, mut source, capture_catalog_advance(path, offset, mut pos,
-        4)?, 4)?
-    let rev_at = capture_catalog_advance(path, offset, mut pos, rev_width)?
-    if rev_width > CATALOG_REVISION_MAX {
-        return Error(format.disk_fault(path, offset + rev_at, Malformed))
-    }
-    let revision = copy_field(mut target, mut source, rev_at, rev_width)?
-    let mut shape = 0u8
-    let mut state = 0u8
-    if kind == 2 {
-        shape = int.truncate(number(mut target, mut source, capture_catalog_advance(path, offset,
-            mut pos, 1)?, 1)?)
-        if shape > 4 {
-            return Error(format.disk_fault(path, offset + pos.at - 1, Malformed))
-        }
-        let payloads = number(mut target, mut source, capture_catalog_advance(path, offset, mut pos,
-            2)?, 2)?
-        for _ in 0u64 .. payloads + 2 {
-            let n = number(mut target, mut source, capture_catalog_advance(path, offset, mut pos,
-                4)?, 4)?
-            let _ = capture_catalog_advance(path, offset, mut pos, n)?
-        }
-        if pos.at == width {
-            return Error(format.disk_fault(path, offset + pos.at, Malformed))
-        }
-        state = int.truncate(number(mut target, mut source, width - 1, 1)?)
-        if state > 3 {
-            return Error(format.disk_fault(path, offset + width - 1, Malformed))
-        }
-        let state_fields = if state == 2 {
-            1u64
-        } else if state == 3 {
-            2u64
-        } else {
-            0u64
-        }
-        for _ in 0u64 .. state_fields {
-            let n = number(mut target, mut source, capture_catalog_advance(path, offset, mut pos,
-                4)?, 4)?
-            let _ = capture_catalog_advance(path, offset, mut pos, n)?
-        }
-        let _ = capture_catalog_advance(path, offset, mut pos, 1)?
-    }
-    if pos.at != width {
-        return Error(format.disk_fault(path, offset + pos.at, Malformed))
-    }
-    Ok(CaptureCatalog(kind: kind, id: id, owner: owner, shape: shape, state: state,
-        revision: take revision))
 }

@@ -83,19 +83,17 @@ pub fn finish_rows(mut walk: IndexWalk, done: bool, rows: u64) {
 // binds, from its first row.
 pub fn walk_index(tree: pages.PageTree, owner: indexes.IndexOwner, mut walk: IndexWalk) -> Result[
     Option[(Bytes, indexes.Catalog)], types.Failure] {
-    let mut low: Bytes = list.new()
-    list.push(mut low, 2u8)
+    let mut low = catalog.named_key(IndexPrefix, "")?
     if let Some((key, _)) = view walk.at {
         low = types.copied(key)?
     }
-    let mut end_key: Bytes = list.new()
-    list.push(mut end_key, 3u8)
+    let end_key = catalog.prefix_after(catalog.named_key(IndexPrefix, "")?)?
     let mut records = read.byte_cursor(tree, Included(take low), end_key)?
     while let Some((take key, raw)) = catalog.next_bytes(mut records)? {
         if !catalog.record_public(raw) {
             continue
         }
-        let record = indexes.decode_catalog(raw)?
+        let record = indexes.decode_catalog_row(key, raw)?
         if let None = indexes.walk_extractor(owner, record, !walk.repair) {
             continue
         }

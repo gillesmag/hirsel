@@ -1,15 +1,19 @@
-pub fn named_catalog(catalog: pages.PageTree, tag: u8) -> Result[pages.PageRange, types.Failure] {
+pub fn named_catalog(catalog: pages.PageTree, tag: CatalogPrefix) -> Result[pages.PageRange,
+    types.Failure] {
     let mut upper: Bytes = list.new()
-    list.push(mut upper, tag + 1u8)
+    list.push(mut upper, prefix_byte(tag) + 1u8)
     pages.open_page_range(catalog, Some(named_key(tag, "")?), true, false, Some(types.copied(
         upper)?))
 }
 
-pub fn catalog_collection_name(key: Bytes, kind: u8) -> Result[String, types.Failure] {
-    let start = if kind == 2u8 {
+pub fn catalog_collection_name(key: Bytes) -> Result[String, types.Failure] {
+    let start = if catalog_prefix(key)? == IndexPrefix {
         5u64
     } else {
         1u64
+    }
+    if list.len(key) < start || list.len(key) - start > 255 {
+        return Error(pages.malformed(0))
     }
     Ok(string.from_utf8(types.copied(list.slice(key, start, list.len(
         key)))?) ?=> |_| pages.malformed(0u64))

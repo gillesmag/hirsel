@@ -282,12 +282,6 @@ pub fn reserve_import(mut db: Db, take validated: ValidatedImport) -> Result[Imp
     // Authoritative residency derivation from OLD's leased base + 0x008B (§13.10a).
     let needed = deploy_result(failure_result_from_rep(transfer.changed_ranges(payload.delta,
         payload.meta.base.next_table, payload.meta.next_table)))?
-    for item in payload.source_map {
-        if deploy_result(seq_row_id(pages.holder_heads(db.holders)[0].roots.catalog,
-            item.source))? {
-            return Error(ImportMalformed)
-        }
-    }
     let base_descs = deploy_result(failure_result_from_rep(transfer.base_descriptors_from_tree(
         lease.collections)))?
     let residencies = transfer_result(transfer.derive_range_residencies(base_descs, needed,

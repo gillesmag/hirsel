@@ -92,8 +92,8 @@ pub fn shipped_ranges(collections: pages.PageTree, ranges: List[RangeChange]) ->
     for shipped_range in ranges {
         let (kind, residency) = match shipped_range.catalog {
             Some(raw) => {
-                let k = pages.descriptor_kind_byte(indexes.catalog_kind(indexes.decode_catalog(
-                    raw)?.record))
+                let k = pages.descriptor_kind_byte(range_kind(shipped_range.id,
+                    indexes.decode_catalog(raw)?))
                 let res = match std.page.lookup(collections.root, catalog.prefix(
                     shipped_range.id)?) {
                     Some(desc) => pages.collection_descriptor(desc).residency,

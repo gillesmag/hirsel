@@ -1042,7 +1042,7 @@ AP1a sizes the data and streams sections of a one-key commit.
 [Catalog and stream keys (§2.4)](STORE-FORMAT.md#tree-keys)
 
 **Catalog identifiers.**
-- Prefix 1 holds tables (value kind 1), Cells (3), Logs (4) and Blobs (5). Prefix 2 holds indexes (2). Prefix 3 holds sequence tables (3) with the built-in u64 key schema. Names under prefixes 1 and 3 share one application namespace.
+- Prefix 1 holds tables (value kind 1), Cells (3), Logs (4) and Blobs (5). Prefix 2 holds indexes (2). Prefix 3 holds sequence tables (6) with the built-in u64 key schema. A prefix that disagrees with the value kind is corrupt. Names under prefixes 1 and 3 share one application namespace.
 - Table and index ids come from the one `next_table` counter; the first id issued is 1, and 0 is never issued.
 - A table's first value schema has number 0, and its next number starts at 1.
 - A new table's schema epoch is 1; 0 is never a valid epoch.
@@ -1598,7 +1598,7 @@ Build off-root and keep the latest import for that attempt under the import pin
 import's digest, and its release row records it as `prepared` (§12.7),
 so a reader of the activation can tell this attempt's install from any other.
 
-**Activation rewrites (RUNNER-SPEC  §14.6 "The activation fate").** An activation cut may also carry **rewrites**. A rewrite replaces the value of one row that exists at the cut's base, in a table the import does not drop. On a table whose range the import replaces, the rewrite edits the staged replacement range and is no frame row. It is encoded under the table's current schema number, and it leaves every index entry of that row unchanged. On the prepared path they are PREPARED's optional kind 0x0085 frame, a value-codec `List[(u32 table id, Bytes key, Bytes value)]` sorted by (id, key) with no duplicates. The frame has the 0x0084 rows limit, and it is absent when there are no rewrites. The 0x0085 frame is the file's last, after the final 0x0084 row, in role 6. A rewrite list that does not fit the frame fails prepare `Limit(triggers)` (RUNNER §14.6). The prepare child stages each rewrite with `stage_rewrite` on its `StagedMigration` (`stage_export_migration`), which makes all four checks against the staged catalog:
+**Activation rewrites (RUNNER-SPEC  §14.6 "The activation fate").** An activation cut may also carry **rewrites**. Each 0x0085 rewrite carries its table catalog key. Installation looks up that key and checks the table kind and ID before changing the row. A rewrite replaces the value of one row that exists at the cut's base, in a table the import does not drop. On a table whose range the import replaces, the rewrite edits the staged replacement range and is no frame row. It is encoded under the table's current schema number, and it leaves every index entry of that row unchanged. On the prepared path they are PREPARED's optional kind 0x0085 frame, a value-codec `List[(Bytes catalog key, u32 table id, Bytes key, Bytes value)]` sorted by (id, key) with no duplicates. The frame has the 0x0084 rows limit, and it is absent when there are no rewrites. The 0x0085 frame is the file's last, after the final 0x0084 row, in role 6. A rewrite list that does not fit the frame fails prepare `Limit(triggers)` (RUNNER §14.6). The prepare child stages each rewrite with `stage_rewrite` on its `StagedMigration` (`stage_export_migration`), which makes all four checks against the staged catalog:
 - the table exists in the staged catalog and is not dropped; on a replaced table the rewrite edits the staged range;
 - the key exists at the exported head;
 - the value decodes under the table's current schema number in the staged catalog and is within `VALUE_LIMIT`;
@@ -1797,7 +1797,7 @@ Every expected value comes from M, from hand-derived arithmetic, or from a publi
 
 ### 11.1 Format word, kinds and limits
 
-**AP1. The format word is 19 (§2.4 AH3, AP1a).** Open returns `Unsupported(format)` at the first HEADER with any other word (§13.1). On Directory this precedes LOCK, cleanup, rotation and worker startup. On Bucket it precedes claim. This also refuses a Store containing pending admissions in an older format, before it reads a row or changes any bytes. To deploy on the new format, the operator provisions a fresh Store, which starts with an empty stream inventory. Open itself leaves the refused Store intact.
+**AP1. The format word is 20 (§2.4 AH3, AP1a).** Open returns `Unsupported(format)` at the first HEADER with any other word (§13.1). On Directory this precedes LOCK, cleanup, rotation and worker startup. On Bucket it precedes claim. This also refuses a Store containing pending admissions in an older format, before it reads a row or changes any bytes. To deploy on the new format, the operator provisions a fresh Store, which starts with an empty stream inventory. Open itself leaves the refused Store intact.
 
 Section 2.7 lists frame kinds, roles, required flags and decode limits.
 
@@ -4925,9 +4925,9 @@ AP3's map-leaf decode rule ("vtag 0 and vlen 56") becomes "vtag 0, and vlen as t
 
 ### 14.2 Declaring
 
-A sequence table stores its row catalog record under `3 ‖ application name` with value kind 3. Its physical rows use a Table descriptor. A plain handle looks up its prefix-1 catalog key and gets `Stale` even if a discarded plan gave it the same numeric ID. Declare, rename and migrate check name uniqueness across both prefixes in the same plan. Rename preserves prefix 3.
+A sequence table stores its row catalog record under `3 ‖ application name` with value kind 6. Its physical rows use a Table descriptor. A plain handle looks up its prefix-1 catalog key and gets `Stale` even if a discarded plan gave it the same numeric ID. Declare, rename and migrate check name uniqueness across both prefixes in the same plan. Rename preserves prefix 3.
 
-The companion of sequence row table `r` is an ordinary private `Cell[u64]` named `hirsel.seq.<r>`, with `r` in unsigned decimal without leading zeros. A new declaration checks both collection ID draws. Either draw exhausting the u32 collection-ID domain returns `Limit(Ids)` with neither collection published. Application lookups in the reserved namespace return `Missing(name)`. Binding and installation validate the row and Cell against the same catalog and collection map. A malformed pair, a missing descriptor or an invalid counter is corruption.
+The last four bytes of the sequence record hold its private counter collection ID in little-endian order. The counter has a Memory Cell descriptor and no catalog name. Its value uses schema 0 of the built-in u64 codec. A new declaration checks both collection ID draws. Either draw exhausting the u32 collection-ID domain returns `Limit(Ids)` with neither collection published. A prepared creation derives both empty ranges from this record. Rename and schema edits preserve its counter ID. A prepared catalog that names a different counter for an existing sequence table is refused with `ImportMalformed` before installation, so a bound handle never observes a second counter. A malformed pair, a missing descriptor or an invalid counter is corruption.
 
 ```hirsel
 pub opaque type Cell[V]: shareable + send   // StoreId, id, catalog key, Arc[Readers[V]]; reads and writes
@@ -5439,7 +5439,8 @@ figure. There is no row, stamp or suffix byte term.
 | catalog | 32 per catalog record plus the sum of rounded name lengths | |
 | bitmaps | | 2 × ⌈next_stamp/8⌉ |
 | branches | | 24 × (⌊meta/143⌋ + 1) |
-| chunk | One rounded input chunk for the journal or catalog BLOB reader | Two rounded chunks for a journal reader and the direct pack its current frame names |
+| chunk | One rounded input chunk for the journal reader | Two rounded chunks for a journal reader and the direct pack its current frame names |
+| catalog record | 8 × 1,048,576 for one whole catalog record, read from its cell or its BLOB and decoded by the one catalog decoder (§2.4 "Catalog identifiers", §14.2) | |
 | scratch | 32,768 for the projected revision and one output line | 32,768 plus a second page path for a collection reached through the collection map |
 | repeats | | 16 per distinct repeated stamp, reserved after the first walk |
 

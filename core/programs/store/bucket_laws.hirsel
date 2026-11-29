@@ -1354,7 +1354,7 @@ fn seq_bucket_capture(tasks: Tasks, r: Random, sim: BucketSim) -> Result[(), Err
     let read_handle = follower_reader(replica, 0)?
     let before = snapshot_follower(replica, follower_main(replica))?
     seq_model_fixture(read_handle, before, followed, model)?
-    if cell_get(read_handle, before, followed.events.counter)? != Some(model.next) {
+    if law_counter_value(read_handle, before, followed.events.counter)? != Some(model.next) {
         fail("Bucket Follower mixed the sequence counter with another prefix")
     }
     close(take writer)?
@@ -1370,8 +1370,8 @@ fn seq_bucket_capture(tasks: Tasks, r: Random, sim: BucketSim) -> Result[(), Err
     let current = fresh(mut replica, clock.deadline_after_ms(host.mono_ns(sim.time),
         BUCKET_LAW_OP_MS))?
     seq_model_fixture(read_handle, current, followed, model)?
-    if cell_get(read_handle, current, followed.events.counter)? != Some(model.next) || cell_get(
-        read_handle, before, followed.events.counter)? != Some(acked_model.next) {
+    if law_counter_value(read_handle, current, followed.events.counter)? != Some(model.next) ||
+        law_counter_value(read_handle, before, followed.events.counter)? != Some(acked_model.next) {
         fail("Bucket Follower refresh changed the captured sequence prefix")
     }
     seq_model_fixture(read_handle, before, followed, acked_model)?
@@ -1415,7 +1415,7 @@ fn seq_attached_case(tasks: Tasks, r: Random, sim: BucketSim) -> Result[(), Erro
     let read_handle = follower_reader(replica, 0)?
     let capture = snapshot_follower(replica, follower_main(replica))?
     seq_model_fixture(read_handle, capture, followed, model)?
-    if cell_get(read_handle, capture, followed.events.counter)? != Some(1u64) {
+    if law_counter_value(read_handle, capture, followed.events.counter)? != Some(1u64) {
         fail("attached acknowledgement missed its sequence counter")
     }
     drop(take replica)

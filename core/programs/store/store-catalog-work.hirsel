@@ -173,23 +173,90 @@ pub fn prefix_after(raw: Bytes) -> Result[Bytes, types.Failure] {
     Ok(take out)
 }
 
-pub fn table_key(name: String) -> Result[Bytes, types.Failure] {
-    named_key(1, name)
+pub type CatalogPrefix: key + shareable + send = NamedPrefix | IndexPrefix | SequencePrefix
+
+pub type CatalogKind: key + shareable + send = TableKind | IndexKind | CellKind | LogKind
+    | BlobsKind | SequenceKind
+
+pub fn prefix_byte(tag: CatalogPrefix) -> u8 {
+    match tag {
+        NamedPrefix => 1,
+        IndexPrefix => 2,
+        SequencePrefix => 3,
+    }
 }
 
-pub fn named_key(tag: u8, name: String) -> Result[Bytes, types.Failure] {
+pub fn catalog_prefix(key: Bytes) -> Result[CatalogPrefix, types.Failure] {
+    if list.len(key) == 0 {
+        return Error(pages.malformed(0))
+    }
+    match key[0] {
+        1 => Ok(NamedPrefix),
+        2 => Ok(IndexPrefix),
+        3 => Ok(SequencePrefix),
+        _ => Error(pages.malformed(0)),
+    }
+}
+
+pub fn kind_byte(kind: CatalogKind) -> u8 {
+    match kind {
+        TableKind => 1,
+        IndexKind => 2,
+        CellKind => 3,
+        LogKind => 4,
+        BlobsKind => 5,
+        SequenceKind => 6,
+    }
+}
+
+pub fn decode_kind(byte: u8) -> Result[CatalogKind, types.Failure] {
+    match byte {
+        1 => Ok(TableKind),
+        2 => Ok(IndexKind),
+        3 => Ok(CellKind),
+        4 => Ok(LogKind),
+        5 => Ok(BlobsKind),
+        6 => Ok(SequenceKind),
+        _ => Error(pages.malformed(0)),
+    }
+}
+
+pub fn kind_prefix(kind: CatalogKind) -> CatalogPrefix {
+    match kind {
+        IndexKind => IndexPrefix,
+        SequenceKind => SequencePrefix,
+        _ => NamedPrefix,
+    }
+}
+
+pub fn checked_kind(key: Bytes, raw: Bytes) -> Result[CatalogKind, types.Failure] {
+    if list.len(raw) < 17 {
+        return Error(pages.malformed(0))
+    }
+    let kind = decode_kind(raw[0])?
+    if catalog_prefix(key)? != kind_prefix(kind) {
+        return Error(pages.malformed(0))
+    }
+    Ok(kind)
+}
+
+pub fn table_key(name: String) -> Result[Bytes, types.Failure] {
+    named_key(NamedPrefix, name)
+}
+
+pub fn named_key(tag: CatalogPrefix, name: String) -> Result[Bytes, types.Failure] {
     if string.byte_len(name) > 255 {
         return Error(Limit(Name))
     }
     let mut k: Bytes = list.new()
-    list.push(mut k, tag)
+    list.push(mut k, prefix_byte(tag))
     list.append(mut k, string.as_bytes(name))
     Ok(take k)
 }
 
 pub fn index_prefix(id: u32) -> Result[Bytes, types.Failure] {
     let mut k: Bytes = list.new()
-    list.push(mut k, 2u8)
+    list.push(mut k, prefix_byte(IndexPrefix))
     list.append(mut k, prefix(id)?)
     Ok(take k)
 }
@@ -324,10 +391,4 @@ pub type LogRetention: shareable + send {
     catalog_page: Arc[Bytes],
     // None: the declaration says Forever.
     keep: Option[u64]
-}
-
-pub fn seq_counter_name(id: u32) -> String {
-    let mut name = string.from("hirsel.seq.")
-    string.push_u64(mut name, int.widen(id))
-    take name
 }

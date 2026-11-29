@@ -763,6 +763,12 @@ pub fn law_catalog_invalid(c: Clock) -> bool waits {
     if meta.id != 1 || meta.epoch != 1 || meta.next != 1 || meta.schemas[0].number != 0 {
         return false
     }
+    let seq_key = result.unwrap(catalog.named_key(SequencePrefix, "rows"))
+    let ordinary = result.unwrap(encode_catalog(meta))
+    match indexes.decode_catalog_row(seq_key, ordinary) {
+        Error(Corrupt(types.FaultRep(why: Malformed, ..))) => (),
+        _ => return false,
+    }
     meta.id = 0
     let raw = result.unwrap(encode_catalog(meta))
     match decode_catalog(raw) {
@@ -777,6 +783,26 @@ pub fn law_catalog_invalid(c: Clock) -> bool waits {
         _ => return false
     }
     meta.epoch = 9
+    meta.record = CatalogSeqTable(901)
+    let seq = result.unwrap(encode_catalog(meta))
+    let round_trip = result.unwrap(indexes.decode_catalog_row(seq_key, seq))
+    let CatalogSeqTable(901) = view round_trip.record else {
+        return false
+    }
+    // A prepared catalog keeps the counter a sequence table was created with.
+    meta.record = CatalogSeqTable(902)
+    let rebound = result.unwrap(encode_catalog(meta))
+    match transfer.validate_delta(transfer.CatalogChange(key: clone(seq_key), before: Some(clone(
+        seq)), after: Some(clone(seq))), 1000) {
+        Ok(()) => (),
+        _ => return false,
+    }
+    match transfer.validate_delta(transfer.CatalogChange(key: clone(seq_key), before: Some(
+        take seq), after: Some(take rebound)), 1000) {
+        Error(ImportMalformed) => (),
+        _ => return false,
+    }
+    meta.record = CatalogTable
     meta.id = 17
     let another = result.unwrap(encode_catalog(meta))
     match decode_catalog(another) {

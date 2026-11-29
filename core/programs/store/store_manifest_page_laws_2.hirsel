@@ -164,7 +164,7 @@ fn refuse_stream_format() -> Result[(), Error] {
 fn disk_test_format_cutover(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let id = StoreId(hi: 1, lo: 2)
     // Retired formats and the next format word all refuse before modifying files.
-    for word in[9u32, 11u32, 12u32, 13u32, 14u32, 16u32] {
+    for word in[9u32, 11u32, 12u32, 13u32, 14u32, 16u32, 19u32, 21u32] {
         refuse_directory_format(d, c, r, tasks, id, word)?
     }
     refuse_frozen_bucket(id)?

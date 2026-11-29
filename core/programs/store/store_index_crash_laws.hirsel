@@ -339,10 +339,10 @@ fn d7_demote_seal(mut db: Db, schema: IndexBuildSchema) -> Result[Bytes, Error] 
     let SchemaPlan(schema: catalog.SchemaPlan(roots: take roots, next_node: ids, next_table: tables,
         superseded: take superseded, ..), ..) = take plan
     pages.set_next_node(mut db.holders, ids)
-    let replacement = ProposedMain(roots: take roots, head: pages.holder_heads(db.holders)[0].head +
-        1, at: pages.holder_heads(db.holders)[0].at, tables: tables, activation: None,
-        drop_pin: None, superseded: take superseded, chunk_freed: None, step_rows: list.new(),
-        step_drift: false)
+    let replacement = ProposedMain(residency: Stay, roots: take roots, head: pages.holder_heads(
+        db.holders)[0].head + 1, at: pages.holder_heads(db.holders)[0].at, tables: tables,
+        activation: None, drop_pin: None, superseded: take superseded, chunk_freed: None,
+        step_rows: list.new(), step_drift: false)
     refused_cut_bytes(mut db, ReplaceMain(take replacement, None))
 }
 

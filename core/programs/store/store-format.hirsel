@@ -121,7 +121,7 @@ pub fn read_le(raw: Bytes, at: u64, width: u64) -> u64 {
 // Store disk format. STORE-SPEC §2.3 and §11.10.
 pub const STREAM_REPLY_HEADER: u64 = 40u64
 
-pub const DISK_FORMAT: u64 = 19
+pub const DISK_FORMAT: u64 = 20
 
 pub type DiskContext {
     store: types.StoreKey,

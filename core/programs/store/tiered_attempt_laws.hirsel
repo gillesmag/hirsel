@@ -444,7 +444,7 @@ fn seq_tiered_case(tasks: Tasks, dir: Dir, c: Clock, r: Random) -> Result[(), Er
     let mut reopened = open_funded(tasks, dir, c, r, options)?
     let (tiered, sums, other) = seq_tiered_schema(mut reopened, Open)?
     if residency_mode(reopened, id)? != (TableCollection, ResidentTiered) || residency_mode(
-        reopened, tiered.counter.binding.id)? != (CellCollection, ResidentMemory) {
+        reopened, tiered.counter.id)? != (CellCollection, ResidentMemory) {
         fail("sequence pair has the wrong residency after reopen")
     }
     {

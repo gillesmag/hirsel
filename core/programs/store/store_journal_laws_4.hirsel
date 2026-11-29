@@ -1119,7 +1119,7 @@ fn seq_prefix_cuts(tasks: Tasks, c: Clock, r: Random, options: OpenPlan, take ro
     if acked_end - start != 139 || second_end - acked_end != 104 || last_end <= second_end {
         fail("row and counter did not share one ordinary COMMIT frame")
     }
-    let counter = failure_result_from_rep(catalog.prefix(fixture.other.counter.binding.id))?
+    let counter = failure_result_from_rep(catalog.prefix(fixture.other.counter.id))?
     let first_frame = journal_decode_commit(path, list.slice(wire, start + 16, acked_end))?
     let second_frame = journal_decode_commit(path, list.slice(wire, acked_end + 16, second_end))?
     let last_frame = journal_decode_commit(path, list.slice(wire, second_end + 16, last_end))?

@@ -155,14 +155,17 @@ fn describe_collect(mut packs: CapturePacks, p: PreparedState) -> Result[Describ
     capture_walk_pages(mut packs, m.branches[0].roots.catalog, 0, None, mut walk, mut pages,
         scoped fn(mut source: CapturePacks, mut found: DescribeCatalogWalk, path: String, at: u64,
         key: Bytes, value: std.page.Cell) -> Result[(), types.Failure] waits {
-        let cat = capture_catalog_cell(mut source, path, at, value)?
-        if cat.id >= m.next_table || ((cat.kind == 2) != (key[0] == 2)) {
+        let cat = capture_catalog_cell(mut source, path, at, key, value)?
+        if cat.id >= m.next_table {
             return Error(format.disk_fault(path, at, Malformed))
         }
         let _ = describe_descriptor(mut source, collection_root, cat.id)?
-        if cat.kind != 2 {
-            let name = capture_catalog_name(path, at, key)?
-            list.push(mut found.names, DescribeName(id: cat.id, name: take name))
+        match cat.record {
+            CatalogIndex(_) => {},
+            _ => {
+                let name = capture_catalog_name(path, at, key)?
+                list.push(mut found.names, DescribeName(id: cat.id, name: take name))
+            },
         }
         Ok(())
     })?

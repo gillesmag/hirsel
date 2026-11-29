@@ -20,16 +20,12 @@ pub fn due_rows(roots: pages.Roots, owner: indexes.IndexOwner, now: u64, rows: u
     byte_limit: u64) -> Result[List[DueRow], types.Failure] {
     let mut out: List[DueRow] = list.new()
     let mut taken = 0u64
-    let mut low: Bytes = list.new()
-    list.push(mut low, 2u8)
-    let mut end_key: Bytes = list.new()
-    list.push(mut end_key, 3u8)
-    let mut records = read.byte_cursor(roots.catalog, Included(take low), end_key)?
+    let mut records = catalog.named_catalog(roots.catalog, IndexPrefix)?
     while let Some((take key, raw)) = catalog.next_bytes(mut records)? {
         if !catalog.record_public(raw) || catalog.declaration_index_name(key)? != EXPIRY_INDEX {
             continue
         }
-        let record = indexes.decode_catalog(raw)?
+        let record = indexes.decode_catalog_row(key, raw)?
         let Some(extractor) = indexes.bound_extractor(owner, record) else {
             continue
         }

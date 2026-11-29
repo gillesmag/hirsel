@@ -8,7 +8,7 @@ FRAME_HEADER = 16
 PAGE = 0x0021
 TARGET = 4096
 COMMITS = 64
-DISK_FORMAT = 19
+DISK_FORMAT = 20
 # STORE-FORMAT.md, MANIFEST fields (AP14), as payload offsets: the fixed fields
 # from generation through `packs` end at the branch count, and each PagePtr is
 # 36 bytes (AP20).
