@@ -117,57 +117,76 @@ fn drive_served(mut db: Db, take complete: Completion, plan: Plan, grant: CallRe
         let Some(state) = pager.call_attempt_finish(take attempt) else {
             return decide_served(mut db, take complete, take metered)
         }
-        let refused = match state.stopped {
-            None => return decide_served(mut db, take complete, take metered),
-            Some(AttemptPinLimit(problem)) => Cache(problem),
-            Some(AttemptAllocation(problem)) => Allocation(problem),
-            // The fold cut runs before the rerun and does not count as an attempt.
-            Some(AttemptFold(_)) => match cut_install(mut db, NoHolderChange) {
-                Ok(_) => {
-                    call.attempts -= 1
-                    continue
-                },
-                Error(Full(problem)) => problem,
-                Error(take problem) => return Error(Before(take problem, None)),
+        if let None = state.stopped {
+            return decide_served(mut db, take complete, take metered)
+        }
+        match retry_served_attempt(mut db, take state, take call, mut revoked)? {
+            RetryNow(take retry) => {
+                call = take retry
             },
-            Some(AttemptMiss(_)) => {
-                let source = serve_before(call_page_source(db, state.miss_source))?
-                let root = call_pin_root(db, 0)
-                let room = pager.reserve_parked(mut db.pager)
-                if call.attempts >= 3 || call.crowded || !room {
-                    if !revoked {
-                        revoke_parked(mut db)
-                        call.pins.partition = pager.pin_partition(db.pager)
-                        revoked = true
-                    }
-                    let SeekKey(sought) = view state.seek else {
-                        fail("store: a call's miss has no seek key")
-                    }
-                    serve_before(failure_result_from_rep(object_writer.serve_tiered_miss(source,
-                        root, state, sought, TieredPoint, None, mut call.pins, mut call.pending)))?
-                    continue
-                }
-                let demand = {
-                    let SeekKey(sought) = view state.seek else {
-                        fail("store: a call's miss has no seek key")
-                    }
-                    serve_before(failure_result_from_rep(pager.tiered_miss_demand(source, state,
-                        sought, TieredPoint, None, mut call.pending)))?
-                }
-                let pager.TieredTouchSet(stamps: take stamps, ..) = take state
-                let txn.CallRun(id: kept, attempts: attempts, pins: take pins,
-                    pending: take pending, crowded: crowded) = take call
-                let id = pager.enqueue_parked(mut db.pager, kept, attempts, take pins, take stamps,
-                    take demand, take pending, crowded)
-                send_parked_demand(mut db)
-                return Ok(Parked(Parked(id: id, completion: take complete, plan: plan, grant: grant,
-                    at: ci.at)))
+            ParkAt(id) => return Ok(Parked(Parked(id: id, completion: take complete, plan: plan,
+                grant: grant, at: ci.at))),
+            RefusedAttempt(problem) => {
+                let unchanged = pages.holder_next_node(db.holders)
+                return decide_served(mut db, take complete, Ok(DraftedCall(stage: Over(Refused(
+                    problem)), next_id: unchanged)))
             },
         }
-        let unchanged = pages.holder_next_node(db.holders)
-        return decide_served(mut db, take complete, Ok(DraftedCall(stage: Over(Refused(refused)),
-            next_id: unchanged)))
     }
+}
+
+type AttemptProgress = RetryNow(txn.CallRun) | ParkAt(u64) | RefusedAttempt(StoreCapacity)
+
+fn retry_served_attempt(mut db: Db, take state: pager.TieredTouchSet, take carry: txn.CallRun,
+    mut revoked: bool) -> Result[AttemptProgress, ServeError] waits {
+    let mut call = take carry
+    let refused = match state.stopped {
+        None => fail("store: retry needs a stopped attempt"),
+        Some(AttemptPinLimit(problem)) => Cache(problem),
+        Some(AttemptAllocation(problem)) => Allocation(problem),
+        // The fold cut runs before the rerun and does not count as an attempt.
+        Some(AttemptFold(_)) => match cut_install(mut db, NoHolderChange) {
+            Ok(_) => {
+                call.attempts -= 1
+                return Ok(RetryNow(take call))
+            },
+            Error(Full(problem)) => problem,
+            Error(take problem) => return Error(Before(take problem, None)),
+        },
+        Some(AttemptMiss(_)) => {
+            let source = serve_before(call_page_source(db, state.miss_source))?
+            let root = call_pin_root(db, 0)
+            let room = pager.reserve_parked(mut db.pager)
+            if call.attempts >= 3 || call.crowded || !room {
+                if !revoked {
+                    revoke_parked(mut db)
+                    call.pins.partition = pager.pin_partition(db.pager)
+                    revoked = true
+                }
+                let SeekKey(sought) = view state.seek else {
+                    fail("store: a call's miss has no seek key")
+                }
+                serve_before(failure_result_from_rep(object_writer.serve_tiered_miss(source, root,
+                    state, sought, TieredPoint, None, mut call.pins, mut call.pending)))?
+                return Ok(RetryNow(take call))
+            }
+            let demand = {
+                let SeekKey(sought) = view state.seek else {
+                    fail("store: a call's miss has no seek key")
+                }
+                serve_before(failure_result_from_rep(pager.tiered_miss_demand(source, state, sought,
+                    TieredPoint, None, mut call.pending)))?
+            }
+            let pager.TieredTouchSet(stamps: take stamps, ..) = take state
+            let txn.CallRun(id: kept, attempts: attempts, pins: take pins, pending: take pending,
+                crowded: crowded) = take call
+            let id = pager.enqueue_parked(mut db.pager, kept, attempts, take pins, take stamps,
+                take demand, take pending, crowded)
+            send_parked_demand(mut db)
+            return Ok(ParkAt(id))
+        },
+    }
+    Ok(RefusedAttempt(refused))
 }
 
 // The deciding attempt's draft, settled as `serve` settles it.

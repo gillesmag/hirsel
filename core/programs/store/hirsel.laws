@@ -135,6 +135,7 @@ store@1/store/claim_sweep_bounds_a_full_op_of_many_keys src=220447043fc33566 sig
 store@1/store/claim_terminal_after_over_limit_open src=17d0d09c3e95c11d sig=80e01ff75114d3b8 run=ea720f3846592392 bug=- oracle=- rows=pending
 store@1/store/claim_terminal_credit_survives_reopen src=d0c847bcb4888abc sig=aa022ea548122488 run=ea720f3846592392 bug=- oracle=- rows=pending
 store@1/store/claim_terminal_reserve_is_per_claim src=f3ad1a24f8d5faf9 sig=7b71362d40a3fde8 run=aff7b6b8625190d8 bug=- oracle=- rows=pending
+store@1/store/cold_parked_output src=1d20e4fe9c177810 sig=c6f7a57806fff7ef run=a6b003f729117be3 bug=- oracle=- rows=pending
 store@1/store/collection_descriptor_invalid_residency src=dece168063a0a44e sig=92b3a292c7313f8a run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
 store@1/store/describe_suffix_free src=108fb04927f64f52 sig=fa3fb9abec1fc8d5 run=aa75ab2775f5e821 bug=- oracle=- rows=pending
 store@1/store/diff_leaves_oracle src=a68652441df847d8 sig=f1013823238d712a run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending

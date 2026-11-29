@@ -568,6 +568,12 @@ backup or archive through this mechanism. Runner waits for the commit's durabili
 before it releases the associated snapshot and output. A crash can lose that output
 even after the commit becomes durable.
 
+For a recovered call, `serve_with_output` and `resume_with_output` return
+`OutputServed[O]` for inert O. A successful commit returns
+`CommittedOutput(Receipt, O)`. Every other decision returns `WithoutOutput(Served)`
+or the same serving error as the ordinary call. A parked handle retains only the
+completion authority and paging state needed to try again.
+
 ### 1.4 No key scopes
 
 The store does no authorization. A Tx may read and write every key of its store, and a program decides access itself from the Caller the runner gives it. A `transact` or `granted` body receives the calling session's Caller. A query receives one only when it is registered as caller-dependent (`runner.query_as`, body `fn(Tx, H, Caller, take A)`, RUNNER-SPEC rule 2). The runner then gives the body the subscribing session's bound Caller at its first run, at every rerun and at every repair. A caller-independent query (`runner.query`, body `fn(Tx, H, take A)`) receives no Caller. In both kinds each subscription keeps its own Cover and read set, so no query result passes between subscriptions. Nothing in the store changes: the Tx, `look` and the read set are the same for both kinds. A handle from another store is still `Foreign` (§1.12).

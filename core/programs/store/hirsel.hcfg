@@ -170,6 +170,7 @@ pkg_v1.Package(
         ("store-direct-writer.hirsel", "store"),
         ("store-commit-wire.hirsel", "format"),
         ("store-mux.hirsel", "store"),
+        ("store-serve-output.hirsel", "store"),
         ("sizes.hirsel", "store"),
         ("capture-sizes.hirsel", "capture"),
         ("history-sizes.hirsel", "history"),

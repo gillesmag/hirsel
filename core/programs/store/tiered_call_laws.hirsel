@@ -983,3 +983,74 @@ fn test_l63_change_pages_between_large_cold_snapshots(d: Dir, c: Clock, r: Rando
         "L63 (j): the large backward diff resumed one change at a time")?
     close(take db)
 }
+
+fn cold_output_body(mut tx: Tx, tables: (Table[u64, u32], Table[u64, u32])) -> Result[(Bytes, u64),
+    Bytes] {
+    let written = l63_parking_body(mut tx, tables)?
+    let mark = result.unwrap(fetch(tx, tables.1, 7u64))
+    Ok((take written, match mark {
+        Some(value) => int.widen(value),
+        None => 0u64
+    }))
+}
+
+fn cold_output_case(mut db: Db, tables: (Table[u64, u32], Table[u64, u32])) -> Result[(),
+    Error] waits {
+    let stream = law_stream_bytes(types.key_word(39), keyed_time(db))
+    let request = request_digest(stream, stream)
+    let Admitted(take token) = admit_law_stream(mut db, stream, 0u64, request)? else {
+        fail("output law: admission")
+    }
+    let plan = Plan(n_e: 1048576u64, s_e: 1048576u64, reply_max: 16u64)
+    let Ok(WithoutOutput(Parked(take first))) = serve_with_output(mut db, take token, plan, tables,
+        cold_output_body) else {
+        fail("first Cold miss must park without output")
+    }
+    let Committed(_) = run(mut db, Some(100000u64), tables.1, fn(mut tx, marks) -> Result[(),
+        Error] {
+        put(mut tx, marks, 7u64, 91u32)
+    })? else {
+        fail("could not move head while parked")
+    }
+    let moved = main_commit_version(db)
+    let mut pending = take first
+    loop {
+        let ready = poll_parked(mut db)?
+        let mut found = false
+        for id in ready {
+            if id == park_id(pending) {
+                found = true
+            }
+        }
+        if !found {
+            let Some(notices) = pager.park_notices(db.pager) else {
+                fail("pager notices")
+            }
+            result.unwrap(channel.receive(notices))
+            continue
+        }
+        match resume_with_output(mut db, take pending, tables, cold_output_body) {
+            Ok(WithoutOutput(Parked(take later))) => {
+                pending = take later
+            },
+            Ok(CommittedOutput(receipt, value)) => {
+                if value != 91u64 || receipt.reply != types.key_word((moved + 1u64) * 1000u64 +
+                    91u64) {
+                    fail(
+                        "committed private output and saved reply must both come from the resumed attempt")
+                }
+                durable(mut db, receipt.ticket)?
+                if main_commit_version(db) != moved + 1u64 {
+                    fail("extra version on Cold retry")
+                }
+                return Ok(())
+            },
+            _ => fail("resumed output decision"),
+        }
+    }
+}
+
+@test
+fn cold_parked_output(d: Dir, c: Clock, tasks: Tasks) -> Result[(), Error] waits {
+    l63_call_fixture(d, c, tasks, cold_output_case)
+}
