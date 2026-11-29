@@ -38,9 +38,7 @@ unsafe impl Sync for Cells {}
 
 impl Drop for Cells {
     fn drop(&mut self) {
-        if let Some(hooks) = SCHEDULER_HOOKS.get() {
-            (hooks.drop_cells)(self);
-        }
+        hooks::drop_cells(self);
     }
 }
 
@@ -113,7 +111,7 @@ impl Cells {
                 ..Outcome::default()
             });
         }
-        install_hooks();
+        hooks::install_hooks();
         let cell = make();
         let kind = kind(&cell);
         let mut table = lock(&self.0);

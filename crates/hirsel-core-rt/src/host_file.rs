@@ -123,6 +123,12 @@ impl<T> LazyMap<T> {
     pub(crate) fn get_mut(&mut self, key: &u64) -> Option<&mut T> {
         self.0.as_mut()?.values.get_mut(key)
     }
+    #[cfg(test)]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0
+            .as_ref()
+            .is_none_or(|resources| resources.values.is_empty())
+    }
     pub(crate) fn contains_key(&self, key: &u64) -> bool {
         self.get(key).is_some()
     }
@@ -260,14 +266,14 @@ unsafe impl Send for RunGrants {}
 // every unit has stopped using its designations.
 unsafe impl Sync for RunGrants {}
 
-pub(crate) type TlsSessions = BTreeMap<u64, Box<dyn crate::net::SecureStream>>;
+pub(crate) type TlsSessions = LazyMap<Box<dyn crate::net::SecureStream>>;
 
 pub(crate) struct Files {
     pub(crate) sockets: hirsel_core_net::Sockets,
     pub(crate) udp_sockets: LazyMap<crate::udp_net::Resource>,
-    pub(crate) datagrams: BTreeMap<u64, crate::unix_net::Datagram>,
-    pub(crate) exec_pipes: BTreeMap<u64, crate::exec_runtime::HandleCharge>,
-    pub(crate) unix_served: BTreeMap<u64, Provider>,
+    pub(crate) datagrams: LazyMap<crate::unix_net::Datagram>,
+    pub(crate) exec_pipes: LazyMap<crate::exec_runtime::HandleCharge>,
+    pub(crate) unix_served: LazyMap<Provider>,
     pub(crate) tcp_routes: LazyMap<crate::net::TcpRoute>,
     pub(crate) tls_sessions: TlsSessions,
     pub(crate) tls_cache: crate::os_tls::LazyCache,
@@ -277,9 +283,9 @@ pub(crate) struct Files {
     pub(crate) secret_mac_tape: Option<crate::host_input::MacTape>,
     #[cfg(feature = "record")]
     pub(crate) managed_control: (u64, u64),
-    pub(crate) tls_writes: BTreeMap<u64, crate::secret::TlsWrite>,
+    pub(crate) tls_writes: LazyMap<crate::secret::TlsWrite>,
     /// TLS-9: each live `Hello`, keyed by its socket's key.
-    pub(crate) tls_hellos: BTreeMap<u64, Box<crate::tls_server::Hello>>,
+    pub(crate) tls_hellos: LazyMap<Box<crate::tls_server::Hello>>,
     pub(crate) registry: Registry,
 }
 impl Registry {
@@ -485,9 +491,9 @@ impl Files {
         Self {
             sockets: Default::default(),
             udp_sockets: LazyMap::default(),
-            datagrams: BTreeMap::new(),
-            exec_pipes: BTreeMap::new(),
-            unix_served: BTreeMap::new(),
+            datagrams: LazyMap::default(),
+            exec_pipes: LazyMap::default(),
+            unix_served: LazyMap::default(),
             tcp_routes: Default::default(),
             tls_sessions: Default::default(),
             tls_cache: Default::default(),

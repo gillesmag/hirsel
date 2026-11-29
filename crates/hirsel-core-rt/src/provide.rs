@@ -11,10 +11,12 @@
 //! construction (MEM-24) and is withdrawn when that limit ends (`cells`).
 mod cells;
 mod clock;
+mod hooks;
+pub(crate) use hooks::{forget, owns, quiesce, withdraw_limit};
 mod net;
 mod payload;
 mod quiet;
-pub(crate) use cells::{Cells, RETIRED, pinned, withdraw_limit};
+pub(crate) use cells::{Cells, RETIRED, pinned};
 use cells::{WITHDRAWN, cell, live};
 pub(crate) use quiet::Scope;
 use quiet::{IDLE, SERVERS, register};
@@ -612,26 +614,6 @@ const PROVIDER: Provider = Provider {
     deliver,
 };
 
-struct SchedulerHooks {
-    wait: unsafe extern "C" fn(*mut u8, *mut Request, u64) -> Wait,
-    quiesce: fn(Scope) -> bool,
-    forget: fn(&mut Cells),
-    drop_cells: fn(&mut Cells),
-}
-
-// A ordinary provider run has no cell callbacks. The first cell installs the
-// hooks before publishing its provider, so a native program that constructs no
-// cell does not link their wait, quiescence or cleanup paths through startup.
-static SCHEDULER_HOOKS: OnceLock<SchedulerHooks> = OnceLock::new();
-
-/// Whether `provider` is a cell's. Its waits are the program's to ready, so the
-/// scheduler does not count them as host work still to come (FAIL-15).
-pub(crate) fn owns(provider: &Provider) -> bool {
-    SCHEDULER_HOOKS
-        .get()
-        .is_some_and(|hooks| std::ptr::fn_addr_eq(provider.wait, hooks.wait))
-}
-
 fn park() -> Wait {
     Wait {
         kind: WAIT_PARK,
@@ -1112,15 +1094,6 @@ unsafe extern "C" fn deliver(_: *mut u8, request: *mut Request, outcome: Outcome
         }
     }
     outcome
-}
-
-fn install_hooks() {
-    SCHEDULER_HOOKS.get_or_init(|| SchedulerHooks {
-        wait: PROVIDER.wait,
-        quiesce: quiet::wake_quiescent,
-        forget: cells::forget_cells,
-        drop_cells: cells::drop_cells,
-    });
 }
 
 unsafe fn files<'a>(context: *mut Context) -> &'a crate::host_file::Files {
@@ -1793,22 +1766,6 @@ pub unsafe extern "C" fn hirsel_core_port_reply(
     drop(p);
     ready_all(token.into_iter().collect());
     Outcome::default()
-}
-
-/// The scheduler finds `scope` quiescent (FAIL-15): wake its `clock.idle`
-/// waits. Returns whether it readied one; if not, the run stops with Deadlock.
-pub(crate) fn quiesce(scope: Scope) -> bool {
-    SCHEDULER_HOOKS
-        .get()
-        .is_some_and(|hooks| (hooks.quiesce)(scope))
-}
-
-/// Run teardown: forget the run's idle waits, free its cells and refund
-/// their charges.
-pub(crate) fn forget(cells: &mut Cells) {
-    if let Some(hooks) = SCHEDULER_HOOKS.get() {
-        (hooks.forget)(cells);
-    }
 }
 
 #[cfg(test)]

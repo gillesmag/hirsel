@@ -145,7 +145,7 @@ unsafe fn call(
         let (rules, provider, key, state_ok) = match target {
             Some(UnixField::Listener) => (0, net::socket_provider(context, handle), handle, true),
             Some(UnixField::Datagram) => {
-                let state = (&(*files).datagrams)[&handle];
+                let state = (*files).datagrams.get(&handle).unwrap();
                 let state_ok = (operation != DATAGRAM_RECV || state.bound)
                     && (operation != DATAGRAM_SEND || state.connected);
                 (state.rules, state.provider, handle, state_ok)
