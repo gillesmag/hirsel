@@ -33,6 +33,26 @@ fn caught_twice() -> u64 {
     }
 }
 
+fn task_input_carry(tasks: Tasks, n: u64, take owner: OnRefusal) -> u64 waits {
+    let mut input: Inline[u64, 256] = [0u64; 256]
+    input[n % 256u64] = n
+    if n == 0u64 {
+        let h = task.spawn(tasks, bytes 65536, input, fn(take x: Inline[u64, 256]) -> u64 { x[0u64] })
+        match task.join(take h) { Ok(x) => x, Error(_) => 1u64 }
+    } else {
+        task_input_carry(tasks, n - 1u64, take owner) + input[n % 256u64] - n + 1u64
+    }
+}
+
+@test
+fn task_input_owned(tasks: Tasks) -> Result[(), Exit] waits {
+    if task_input_carry(tasks, 0u64, result.unwrap(OnRefusal(depth: 0u64))) != 0u64 {
+        return Error(Exit(status: 2))
+    }
+    let _ = task_input_carry(tasks, 1000000u64, result.unwrap(OnRefusal(depth: 1000000u64)))
+    Ok(())
+}
+
 @test
 fn owned_uncaught() -> Result[(), ()] { let _ = owned_failure(); Ok(()) }
 @test
@@ -80,7 +100,77 @@ fn main_laws() -> Result[(), Exit] {
 }
 "#;
 
+// FAIL-17's frame ceiling is half the 7.5 MiB allowance, 3,932,160 bytes, and
+// covers the machine frame. The front counts the spawn argument's 2,304 KiB slot,
+// which is under the ceiling. The engine adds the task's entry buffer of the same
+// size plus its code word, which no body slot counts: a frame that keeps both is
+// refused. An optimiser may drop the argument copy; that frame fits, and it runs.
+fn task_input_frame_ceiling(backend: Backend) {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"
+fn send_input(tasks: Tasks, input: Inline[u8, WIDTH]) -> u8 waits {
+    let h = task.spawn(tasks, bytes 65536, input, fn(take x: Inline[u8, WIDTH]) -> u8 { x[0u64] })
+    match task.join(take h) { Ok(x) => x, Error(_) => 1u8 }
+}
+@test
+fn sends(tasks: Tasks) -> Result[(), Exit] waits {
+    let input: Inline[u8, WIDTH] = [0u8; WIDTH]
+    if send_input(tasks, input) == 0u8 { Ok(()) } else { Error(Exit(status: 1)) }
+}
+"#
+    .replace("WIDTH", &(2304 * 1024).to_string());
+    let product = Driver::default()
+        .check(prog4_request(&source, dir.path()), &mut Meter::new(false))
+        .unwrap();
+    assert!(
+        product.accepted(),
+        "{:?} {:?}",
+        product.diagnostics,
+        product.incomplete
+    );
+    let mut options = native_options(backend, dir.path());
+    options.grant_mask = 1 << grant_kind("Tasks").unwrap();
+    options.root_limit = 1 << 24;
+    let entry = DefPath::from_full("app@1/main/sends").unwrap();
+    for optimize in [false, true] {
+        options.optimize = optimize;
+        options.output = dir.path().join(format!("sends-{optimize}"));
+        match product.run_test(&entry, &options) {
+            Err(error) => {
+                let error = error.to_string();
+                assert!(
+                    error.contains("FAIL-17")
+                        && error.contains("native frame")
+                        && error.contains("past the 3932160-byte ceiling"),
+                    "{error}"
+                );
+            }
+            // Unoptimised code keeps the argument slot and the entry buffer.
+            Ok(outcome) => {
+                assert!(optimize, "an unoptimised frame holds both copies");
+                assert_eq!(
+                    outcome.output.status.code(),
+                    Some(0),
+                    "{}",
+                    String::from_utf8_lossy(&outcome.output.stderr)
+                );
+            }
+        }
+    }
+}
+
 fn fail17_stack_laws(backend: Backend) {
+    // FAIL-17's native layout: the allowance, the cleanup margin, two frames at the
+    // ceiling and 512 KiB of engine calls. One page less is not a task stack.
+    const FLOOR: u64 = (7680 + 256 + 2 * 3840 + 512) * 1024;
+    for page in [4096, 16384] {
+        assert!(hirsel_core_layout::stack::admits_reservation(FLOOR, page));
+        assert!(!hirsel_core_layout::stack::admits_reservation(
+            FLOOR - page,
+            page
+        ));
+    }
+    task_input_frame_ceiling(backend);
     let dir = tempfile::tempdir().unwrap();
     let laws = include_str!("../../../core/front/cases/rules/FAIL-17-stack.hirsel");
     // The corpus's refused frame is the build-time law; these runs exclude it.
@@ -97,6 +187,10 @@ fn fail17_stack_laws(backend: Backend) {
     );
     let test = |name: &str| DefPath::from_full(&format!("app@1/main/{name}")).unwrap();
     let mut options = native_options(backend, dir.path());
+    let default_runtime = options.runtime.clone();
+    let floor_runtime = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(std::env::var_os("HIRSEL_CORE_RT_SCRIPTED_ARCHIVE").unwrap());
     options.grant_mask = 1 << grant_kind("Tasks").unwrap();
     for optimize in [false, true] {
         options.optimize = optimize;
@@ -108,7 +202,13 @@ fn fail17_stack_laws(backend: Backend) {
             ("fiber_uncaught", 0, 1 << 20),
             ("main_uncaught", 101, 1 << 20),
             ("owned_uncaught", 101, 1 << 20),
+            ("task_input_owned", 101, 1 << 20),
         ] {
+            options.runtime.clone_from(if name == "task_input_owned" {
+                &floor_runtime
+            } else {
+                &default_runtime
+            });
             options.root_limit = limit;
             options.output = dir.path().join(format!("{name}-{optimize}"));
             let outcome = product.run_test(&test(name), &options).unwrap();
@@ -118,11 +218,16 @@ fn fail17_stack_laws(backend: Backend) {
                 Some(code),
                 "{name} optimize {optimize}: {stderr}"
             );
-            if name == "owned_uncaught" {
+            if matches!(name, "owned_uncaught" | "task_input_owned") {
                 // The primary refusal belongs to the callee holding the only
                 // resource. Its drop recurses past the released cleanup margin.
                 let mut sites = stderr.lines();
-                for function in ["fn carry(", "fn deep("] {
+                let refused = if name == "task_input_owned" {
+                    "fn task_input_carry("
+                } else {
+                    "fn carry("
+                };
+                for function in [refused, "fn deep("] {
                     let line = source
                         .lines()
                         .position(|s| s.starts_with(function))

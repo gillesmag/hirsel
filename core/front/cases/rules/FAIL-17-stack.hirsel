@@ -647,7 +647,7 @@ fn kids_clones(n: u64) -> u64 { answer(isolate(fn() -> u64 { holds(kids_copy(n))
 
 fn grid_clones(n: u64) -> u64 { answer(isolate(fn() -> u64 { holds(grid_copy(n)) })) }
 
-// An 8 MiB frame is past the single-frame ceiling (the allowance).
+// An 8 MiB frame is past the single-frame ceiling (half the allowance).
 fn oversized(n: u64) -> u64 {
     let mut pad: Inline[u64, 1048576] = [0u64; 1048576]
     pad[n % 1048576u64] = n

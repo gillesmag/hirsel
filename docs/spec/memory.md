@@ -7,6 +7,18 @@
 [MEM-24](budgets.md#mem-24-logical-charges) and
 [MEM-28](budgets.md#mem-28-charges-are-an-upper-bound) define allocation charges.
 
+## Task stack allowance
+
+A task's stack is not region data and is charged to no limit ([MEM-19](budgets.md#mem-19-limits)).
+[FAIL-17](failure.md#fail-17-stack-exhaustion) defines the stack allowance, the cleanup
+margin and the engine reserve. One frame is at most half the allowance, and a native
+build holds every machine frame it emits to that ceiling, task-input buffers included.
+A refused activation drops its owned arguments while its frame is still made, and a
+finalizer entered by that cleanup is the only user code beneath it, so the engine reserve
+holds two frames at the ceiling. A native task stack reserves 16 MiB of virtual address
+space above one guard page, and the whole reservation counts against `RLIMIT_AS` even
+though only touched pages use memory.
+
 ## Regions and region data
 
 ### MEM-1: Regions

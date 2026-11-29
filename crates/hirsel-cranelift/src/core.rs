@@ -139,6 +139,26 @@ impl Tables<'_> {
         context: &mut cranelift_codegen::Context,
     ) -> Result<()> {
         observer.define(object, function, context).map_err(error)?;
+        // Both supported C ABIs use at most two linkage words above FP
+        // (saved FP and return address). Cranelift includes outgoing arguments,
+        // saves, explicit slots and register spills in its final SP-to-FP span.
+        let layout = context
+            .compiled_code()
+            .expect("defined function")
+            .buffer
+            .frame_layout()
+            .expect("Cranelift emits frame layout");
+        let frame = u64::from(layout.frame_to_fp_offset) + 16;
+        let ceiling = hirsel_core_layout::stack::FRAME_CEILING;
+        if frame > ceiling {
+            let name = object
+                .declarations()
+                .get_function_decl(function)
+                .linkage_name(function);
+            return Err(error(format!(
+                "FAIL-17: {name} needs a native frame of {frame} bytes, past the {ceiling}-byte ceiling"
+            )));
+        }
         self.unwind
             .borrow_mut()
             .record(object.isa(), function, context)

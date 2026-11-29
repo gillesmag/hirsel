@@ -33,7 +33,17 @@ pub use fault::{
     Alternate, ArmError, arm_embedded, growth_faults, guard_hits, reset_fault_counters,
 };
 
-const RESERVE: usize = hirsel_core_layout::stack::RESERVATION as usize;
+// The scripted runtime exercises the minimum admitted task mapping.
+pub(crate) const RESERVE: usize = {
+    use hirsel_core_layout::stack;
+    let bytes = if cfg!(feature = "testing") {
+        stack::RESERVATION_FLOOR
+    } else {
+        stack::RESERVATION
+    };
+    assert!(stack::admits_reservation(bytes, 4096) && stack::admits_reservation(bytes, 16384));
+    bytes as usize
+};
 pub(crate) const COMMIT: usize = 64 << 10;
 pub(crate) fn commit_for_page(page: usize) -> usize {
     COMMIT.max(4 * page)

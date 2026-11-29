@@ -411,7 +411,10 @@ functions.
   - The callee's commit point (FAIL-3) is its entry, so it already holds its `take`
     arguments. The refused activation's own cleanup drops them (FAIL-8), as for any failure
     at the first operation of a body; the caller's temporaries are cleaned as for a failing
-    call.
+    call. Those drops can enter a finalizer while the refused activation's frame is still
+    made. A finalizer borrows its receiver, so a finalizer refused at its own entry holds
+    nothing to drop and enters no further user code. At most two frames of user code
+    therefore lie past the allowance at once, and the engine reserve holds both.
   - A refused finalizer is a finalizer failure (FAIL-12). Its resource's fields are still
     cleaned mechanically, the cause goes into the resource's cell (FAIL-10), and cleanup
     continues.
@@ -435,9 +438,14 @@ functions.
   (FAIL-13) runs in the engine reserve and always fits. A finalizer whose activation does
   not fit in the margin is refused as above. So cleanup always ends, and each finalizer that
   could not run adds one `Stack` cause to the chain.
-- **The frame ceiling.** A function of user code whose own frame, the locals it holds, is
-  larger than the allowance could never be entered. It is refused when it is built, naming
-  FAIL-17 at the function, with the frame's size and the ceiling in the message.
+- **The frame ceiling.** The ceiling on one frame is half the allowance, so that the two
+  frames of a refusal's cleanup fit in the engine reserve. A function of user code whose
+  own frame, the locals it holds, is larger than the ceiling is refused when it is built,
+  naming FAIL-17 at the function, with the frame's size and the ceiling in the message.
+  A native build applies the same ceiling to every machine frame it emits, measured after
+  register allocation: locals, task-input buffers, spills, saved registers, alignment and
+  outgoing call arguments. It refuses the build, naming FAIL-17 and the function, when a
+  frame passes the ceiling or has no fixed size.
 - **Generated glue uses constant stack.** Code an engine generates for a type uses an
   amount of stack set by the type alone, never by the value it visits. That covers drop,
   `clone`, `clone_in`, equality, ordering and hashing. So glue never raises `Stack`, and
@@ -477,12 +485,16 @@ functions.
   written in one would mean something different on each build.
 
 **The native layout.** Not observable, and listed so the engines and the runtime agree.
-A native task stack reserves 16 MiB of address space above one guard page; pages become
-writable when first touched, so an unused reservation costs neither memory nor the data
-limit. From the top: the allowance, 7.5 MiB; the cleanup margin, 256 KiB, room for 64
-activations of a 4 KiB frame (HotSpot's reserved zone plays the same part); and the engine
-reserve, the rest, which holds a frame as large as the ceiling plus 512 KiB for the
-runtime, so a frame made just past the limit never reaches the guard page. The limit is
+A native task stack reserves 16 MiB of virtual address space above one guard page.
+The whole reservation counts against `RLIMIT_AS` from the moment it is mapped, although
+pages become writable only when first touched, so an unused reservation costs neither
+memory nor the data limit. From the top: the allowance, 7.5 MiB; the cleanup margin,
+256 KiB, room for 64 activations of a 4 KiB frame (HotSpot's reserved zone plays the same
+part); and the engine reserve, the rest. The engine reserve holds two frames at the
+3.75 MiB ceiling, the refused activation and one finalizer beneath it, plus 512 KiB for
+the runtime and generated glue, so no frame of user code reaches the guard page. A
+reservation is a whole number of target pages and at least the sum of those four terms,
+16,515,072 bytes. The limit is
 one word of the task's context, at byte 24 of its first cache line, committed before the
 task first runs. An `isolate` saves the word at entry and restores it when it returns or
 catches. The evaluator applies its build's allowance and margin to the bytes of its

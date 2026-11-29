@@ -19,6 +19,7 @@ type Compile = unsafe extern "C" fn(
     *const u8,
     usize,
     u8,
+    u64,
     *const libc::c_char,
     *const libc::c_char,
     *const libc::c_char,
@@ -90,6 +91,7 @@ type Program = unsafe extern "C" fn(
     *const *const libc::c_char,
     usize,
     u8,
+    u64,
     *const libc::c_char,
     *const libc::c_char,
     *const libc::c_char,
@@ -254,9 +256,9 @@ fn load() -> Result<Backend, String> {
     let (handle, image) = crate::host::open_component(COMPONENT, open)?;
     // SAFETY: these two exports and C layouts are defined by the embedded
     // engine.c built in this same artifact. No foreign component is selected.
-    let compile = unsafe { libc::dlsym(handle, c"hirsel_llvm_compile_v2".as_ptr()) };
+    let compile = unsafe { libc::dlsym(handle, c"hirsel_llvm_compile_v3".as_ptr()) };
     let free = unsafe { libc::dlsym(handle, c"hirsel_llvm_output_free_v1".as_ptr()) };
-    let program = unsafe { libc::dlsym(handle, c"hirsel_llvm_program_v12".as_ptr()) };
+    let program = unsafe { libc::dlsym(handle, c"hirsel_llvm_program_v13".as_ptr()) };
     let generate = unsafe { libc::dlsym(handle, c"hirsel_llvm_generate_v1".as_ptr()) };
     let join_lent = unsafe { libc::dlsym(handle, c"hirsel_llvm_join_lent_v1".as_ptr()) };
     let std_object_codec =
@@ -341,6 +343,7 @@ pub(crate) fn compile(
             ir.as_ptr(),
             ir.len(),
             u8::from(speed),
+            hirsel_core_layout::stack::FRAME_CEILING,
             triple.as_ptr(),
             cpu.as_ptr(),
             features.as_ptr(),
@@ -693,6 +696,7 @@ fn emit(
             pointers.as_ptr(),
             pointers.len(),
             u8::from(speed),
+            hirsel_core_layout::stack::FRAME_CEILING,
             triple.as_ptr(),
             cpu.as_ptr(),
             features.as_ptr(),

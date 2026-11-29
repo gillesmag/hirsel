@@ -37,6 +37,7 @@ cxx_library(
     headers = {
         "builder.h": "builder.h",
         "key.h": "key.h",
+        "frame_bound.h": "//crates/hirsel-llvm/bridge:frame_bound.h",
         "pass_cost.h": "//crates/hirsel-llvm/bridge:pass_cost.h",
     },
     header_namespace = "",
@@ -51,6 +52,7 @@ cxx_binary(
     srcs = ["tail_context_test.cpp", "key.cpp"],
     headers = {
         "key.h": "key.h",
+        "frame_bound.h": "//crates/hirsel-llvm/bridge:frame_bound.h",
         "parts.cpp": "parts.cpp",
         "pass_cost.h": "//crates/hirsel-llvm/bridge:pass_cost.h",
     },

@@ -33,7 +33,7 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
         if bytes > ceiling {
             let message = format!(
                 "this function's frame holds {bytes} bytes of locals, past the {ceiling}-byte \
-                 single-frame ceiling of the stack allowance"
+                 single-frame ceiling (half the stack allowance)"
             );
             self.refuse("FAIL-17", self.header, message);
         }

@@ -9,6 +9,7 @@
 
 #include "counted_exit.h"
 #include "counter_range.h"
+#include "frame_bound.h"
 #include "guarded_check.h"
 #include "implied_check.h"
 #include "pass_cost.h"
@@ -674,7 +675,7 @@ void registerReleasePasses(PassBuilder &builder, CounterRangeReport report, hirs
 
 } // namespace
 
-extern "C" void hirsel_llvm_configure_codegen(LLVMModuleRef module, LLVMBool frame_pointers) {
+extern "C" void hirsel_llvm_configure_codegen(LLVMModuleRef module, LLVMBool frame_pointers, uint64_t frame_limit) {
     Module &m = *unwrap(module);
     const bool x86 = m.getTargetTriple().getArch() == Triple::x86_64;
     // Probe a page at a time: the fiber guard is one page of the target,
@@ -693,6 +694,7 @@ extern "C" void hirsel_llvm_configure_codegen(LLVMModuleRef module, LLVMBool fra
         f.setUWTableKind(UWTableKind::Async);
         f.setDoesNotThrow();
         if (frame_pointers) f.addFnAttr("frame-pointer", "all");
+        f.addFnAttr("hirsel-native-frame-limit", std::to_string(frame_limit));
         f.addFnAttr("probe-stack", "inline-asm");
         f.addFnAttr("stack-probe-size", probe);
     }
@@ -973,5 +975,21 @@ extern "C" LLVMBool hirsel_llvm_emit_object(LLVMTargetMachineRef machine, LLVMMo
                                           char **message, LLVMMemoryBufferRef *buffer) {
     // LLVM's legacy codegen pass manager exposes no before/after callbacks.
     hirsel_llvm::PassCost cost("object-emission", *unwrap(module));
-    return LLVMTargetMachineEmitToMemoryBuffer(machine, module, LLVMObjectFile, message, buffer);
+    auto &tm = *reinterpret_cast<TargetMachine *>(machine);
+    auto &m = *unwrap(module);
+    m.setDataLayout(tm.createDataLayout());
+    SmallVector<char, 0> bytes;
+    raw_svector_ostream stream(bytes);
+    hirsel_llvm::FramePassManager passes;
+    if (tm.addPassesToEmitFile(passes, stream, nullptr, CodeGenFileType::ObjectFile) || !passes.hasFrameBound()) {
+        *message = LLVMCreateMessage("the target cannot emit an object with bounded machine frames");
+        return 1;
+    }
+    passes.run(m);
+    if (!passes.frameError.empty()) {
+        *message = LLVMCreateMessage(passes.frameError.c_str());
+        return 1;
+    }
+    *buffer = LLVMCreateMemoryBufferWithMemoryRangeCopy(bytes.data(), bytes.size(), "hirsel-core");
+    return 0;
 }

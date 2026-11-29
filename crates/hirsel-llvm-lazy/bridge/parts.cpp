@@ -22,6 +22,7 @@
 #endif
 #endif
 #include "key.h"
+#include "frame_bound.h"
 #include "pass_cost.h"
 
 #include <llvm-c/Core.h>
@@ -742,7 +743,7 @@ void absolute_constants_read_only(Module &part, const Triple &target) {
 class ObjectEmitter {
     SmallVector<char, 0> bytes;
     raw_svector_ostream stream{bytes};
-    std::optional<legacy::PassManager> passes;
+    std::optional<hirsel_llvm::FramePassManager> passes;
 
 public:
     // A part held in the composing context is generated as is: its bitcode
@@ -777,13 +778,14 @@ private:
         hirsel_llvm::PassCost cost("object-emission", part);
         if (!passes) {
             passes.emplace();
-            if (tm.addPassesToEmitFile(*passes, stream, nullptr, CodeGenFileType::ObjectFile)) {
+            if (tm.addPassesToEmitFile(*passes, stream, nullptr, CodeGenFileType::ObjectFile) || !passes->hasFrameBound()) {
                 passes.reset();
-                miss.error = "the target machine cannot emit an object";
+                miss.error = "the target cannot emit an object with bounded machine frames";
                 return;
             }
         }
         passes->run(part);
+        if (!passes->frameError.empty()) miss.error.swap(passes->frameError);
         miss.object = std::move(bytes);
         bytes.clear();
     }

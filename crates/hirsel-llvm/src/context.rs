@@ -350,7 +350,11 @@ impl<'context> Module<'context> {
     pub(crate) fn emit_object(&self, machine: &TargetMachine) -> Result<Vec<u8>, String> {
         unsafe extern "C" {
             fn hirsel_llvm_promote_development_slots(module: LLVMModuleRef);
-            fn hirsel_llvm_configure_codegen(module: LLVMModuleRef, frame_pointers: LLVMBool);
+            fn hirsel_llvm_configure_codegen(
+                module: LLVMModuleRef,
+                frame_pointers: LLVMBool,
+                frame_limit: u64,
+            );
             fn hirsel_llvm_emit_object(
                 machine: LLVMTargetMachineRef,
                 module: LLVMModuleRef,
@@ -363,7 +367,7 @@ impl<'context> Module<'context> {
             if !machine.optimize {
                 hirsel_llvm_promote_development_slots(self.raw);
             }
-            hirsel_llvm_configure_codegen(self.raw, 0);
+            hirsel_llvm_configure_codegen(self.raw, 0, hirsel_core_layout::stack::FRAME_CEILING);
         }
         let mut message = ptr::null_mut();
         let mut buffer: LLVMMemoryBufferRef = ptr::null_mut();

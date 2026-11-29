@@ -23,7 +23,7 @@ extern void hirsel_llvm_inline_snapshot_calls(void *module);
 extern void hirsel_llvm_share_cold_sites(void *module);
 extern void hirsel_llvm_if_convert_guarded_checks(LLVMModuleRef module);
 extern void hirsel_llvm_guard_copy_loops(void *module, void *machine);
-extern void hirsel_llvm_configure_codegen(LLVMModuleRef module, LLVMBool frame_pointers);
+extern void hirsel_llvm_configure_codegen(LLVMModuleRef module, LLVMBool frame_pointers, uint64_t frame_limit);
 extern LLVMBool hirsel_llvm_emit_object(LLVMTargetMachineRef machine, LLVMModuleRef module,
                                        char **message, LLVMMemoryBufferRef *buffer);
 extern void hirsel_llvm_align_release_functions(LLVMModuleRef module);
@@ -502,7 +502,7 @@ static LLVMTargetMachineRef target_machine(const char *triple, const char *cpu, 
 
 static void emit_program(const HirselLlvmUnit *units, size_t count,
                           const char *const *exports, size_t export_count,
-                          uint8_t speed, const char *triple, const char *cpu,
+                          uint8_t speed, uint64_t frame_limit, const char *triple, const char *cpu,
                           const char *features, unsigned jobs,
                           HirselLlvmFindTail find, HirselLlvmKeepTail keep,
                           HirselLlvmReuse reuse, HirselLlvmDeliver deliver,
@@ -635,9 +635,9 @@ static void emit_program(const HirselLlvmUnit *units, size_t count,
     if (speed) hirsel_llvm_align_release_functions(module);
     if (!speed) hirsel_llvm_promote_development_slots(module);
 #ifdef HIRSEL_PROFILE_FRAME_POINTERS
-    hirsel_llvm_configure_codegen(module, 1);
+    hirsel_llvm_configure_codegen(module, 1, frame_limit);
 #else
-    hirsel_llvm_configure_codegen(module, 0);
+    hirsel_llvm_configure_codegen(module, 0, frame_limit);
 #endif
     buffer = NULL; message = NULL;
     // A program is keyed in parts, one per definition, and what no caller
@@ -676,16 +676,16 @@ done:
 // defines the name strong, and its bitcode, which `hirsel_llvm_generate_v1`
 // generates.
 __attribute__((visibility("default")))
-void hirsel_llvm_program_v12(const HirselLlvmUnit *units, size_t count,
+void hirsel_llvm_program_v13(const HirselLlvmUnit *units, size_t count,
                           const char *const *exports, size_t export_count,
-                          uint8_t speed, const char *triple, const char *cpu,
+                          uint8_t speed, uint64_t frame_limit, const char *triple, const char *cpu,
                           const char *features, unsigned jobs,
                           HirselLlvmFindTail find, HirselLlvmKeepTail keep,
                           HirselLlvmReuse reuse, HirselLlvmDeliver deliver,
                           HirselLlvmCounterRangeReport report, HirselLlvmSourceRemark source, void *receiver,
                           const uint8_t *lent, size_t lent_len, size_t lend_limit, const char *own,
                           HirselLlvmDeliver lend, HirselLlvmCode code, HirselLlvmOutput *out) {
-    emit_program(units, count, exports, export_count, speed, triple, cpu, features, jobs, find, keep,
+    emit_program(units, count, exports, export_count, speed, frame_limit, triple, cpu, features, jobs, find, keep,
                  reuse, deliver, report, source, receiver, lent, lent_len, lend_limit, own, lend, code, out);
 }
 
@@ -713,10 +713,10 @@ done:
     LLVMDisposeTargetMachine(machine);
 }
 __attribute__((visibility("default")))
-void hirsel_llvm_compile_v2(const uint8_t *ir, size_t len, uint8_t speed, const char *triple,
+void hirsel_llvm_compile_v3(const uint8_t *ir, size_t len, uint8_t speed, uint64_t frame_limit, const char *triple,
                            const char *cpu, const char *features, HirselLlvmOutput *out) {
     HirselLlvmUnit unit = { ir, len, NULL };
-    emit_program(&unit, 1, NULL, 0, speed, triple, cpu, features, 0, NULL, NULL, NULL, NULL, NULL, NULL,
+    emit_program(&unit, 1, NULL, 0, speed, frame_limit, triple, cpu, features, 0, NULL, NULL, NULL, NULL, NULL, NULL,
                  NULL, NULL, 0, 0, NULL, NULL, NULL, out);
 }
 
