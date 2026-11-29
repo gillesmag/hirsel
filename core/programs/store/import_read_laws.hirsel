@@ -296,8 +296,18 @@ pub fn disk_law_import_read_boundaries(d: Dir, c: Clock, tasks: Tasks) -> bool w
         _ => return false,
     }
     let ctx = format.DiskContext(store: store_key_to_rep(StoreId(hi: 1, lo: 2)), role: 6, seq: 3)
+    let short_batch = result.unwrap(bound bytes 23 {
+        transfer.open_frames(d, "short-batch", ctx, 17)
+    })
+    match take short_batch {
+        Error(Full(Allocation(cause))) if cause.requested == 24 && cause.available == 23 => (),
+        _ => fail("the transfer child must admit its rounded batch before opening the file"),
+    }
+    if let Error(NotFound) = host.open(d, "short-batch", Read) {} else {
+        fail("an unfunded transfer batch created its scratch file")
+    }
     let mut prepared_file = result.unwrap(failure_result_from_rep(transfer.open_frames(d,
-        "PREPARED", ctx)))
+        "PREPARED", ctx, 17)))
     let meta = transfer.PreparedMeta(base: transfer.ExportStampRep(attempt: install_fixture_bytes(
         16, 7), store_hi: 1, store_lo: 2, opened: 3, branch: 0, head: 0, next_table: 1,
         activation: 0, binding: export_binding_bytes([0; 32]), terminal: 3, end: 72),

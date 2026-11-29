@@ -78,10 +78,19 @@ def pack(compiler, sources, output, work, names):
             shutil.copyfile(archive, prefix / 'core-packages' / archive.name)
 
 
+def store_tool_root(product):
+    root = int(product['build']['store_tool']['root_bytes'])
+    if root < 288:
+        raise ValueError(f'build.store_tool.root_bytes: {root} bytes supplied, root startup needs 288 bytes')
+    return root
+
+
 def store_retain(compiler, product, libraries, archive, kit, llvm_ar, work, output):
     from link_exec_helper import main as link_host
 
-    helpers = hcfg.product(product, compiler)['helpers']
+    product = hcfg.product(product, compiler)
+    store_root = store_tool_root(product)
+    helpers = product['helpers']
     target = {'x86_64': 'x86_64-unknown-linux-gnu', 'arm64': 'aarch64-apple-darwin'}[platform.machine()]
     work.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=work, prefix='store-retain-') as directory:
@@ -99,7 +108,7 @@ def store_retain(compiler, product, libraries, archive, kit, llvm_ar, work, outp
         subprocess.run([compiler, '--emit-store-retain-objects', programs / 'platform',
                         '--entry', f"platform@1/{helpers['store_tool']['entry']}", '--emit', 'module',
                         '--source-core', '--source-std', '--libraries', staged,
-                        '--set', 'build.root_limit=1073741824', '--store', directory / 'cas',
+                        '--set', f'build.root_limit={store_root}', '--store', directory / 'cas',
                         '-o', objects], stdout=subprocess.DEVNULL, check=True)
         native = directory / 'store.a'
         # Relative, fixed member names keep the link independent of the scratch path.
@@ -113,6 +122,7 @@ def store_retain(compiler, product, libraries, archive, kit, llvm_ar, work, outp
 def helpers(product, root, source, work, host_image, retain_image):
     cwd, fd = ('.', '/dev/fd') if platform.system() == 'Darwin' else ('/proc/self/cwd', '/proc/self/fd')
     product = hcfg.product(product, root / 'hirsel')
+    store_root = store_tool_root(product)
     values = dict(product['sockets'], cwd=cwd, fd=fd)
     staged_packages = {}
     directory = root / 'libexec/hirsel'
@@ -129,8 +139,9 @@ def helpers(product, root, source, work, host_image, retain_image):
         staged, identity = staged_packages[package_name]
         grants = helper_args(helper['grants'], values)
         image = host_image if helper.get('embedded') else directory / name
+        limit = store_root if name in ('store_tool', 'archive_tool', 'bucket_tool') else 1 << 30
         subprocess.run([root / 'hirsel', 'build', staged, '--entry', f"{identity}/{helper['entry']}",
-                        *grants, '--set', 'build.root_limit=1073741824', '-o', image],
+                        *grants, '--set', f'build.root_limit={limit}', '-o', image],
                        stdout=subprocess.DEVNULL, check=True)
 
 

@@ -6,16 +6,15 @@ pub type PreparedInput {
     peek: Option[u8]
 }
 
-// A scratch frame file (PREPARED, ROUND) written in batches of about 1 MiB
+// A scratch frame file (PREPARED, ROUND) written in batches
 // rather than a write per frame; the bytes are the same.
 pub type FrameFile {
+    batch: u64,
     file: HostFile,
     pending: Bytes,
     ctx: format.DiskContext,
     offset: u64
 }
-
-const FRAME_BATCH: u64 = 1048576
 
 fn prepared_read_input(mut input: PreparedInput, n: u64) -> Result[Bytes, types.Failure] waits {
     if n == 0 {
@@ -53,11 +52,21 @@ pub fn prepared_read(mut file: HostFile, n: u64) -> Result[Bytes, types.Failure]
     Ok(take out)
 }
 
-pub fn open_frames(d: Dir, name: String, ctx: format.DiskContext) -> Result[FrameFile,
+pub fn open_frames(d: Dir, name: String, ctx: format.DiskContext, batch: u64) -> Result[FrameFile,
     types.Failure] waits {
-    let file = manifest.disk_io(host.open(d, name, Write))?
+    // Preparation and tail copying can run in their own tasks. Admit the actual
+    // buffer there before creating the scratch file, with no subsequent growth.
+    let mut pending = manifest.disk_read_buffer(batch)?
     let header = types.capacity(format.disk_header_bytes(ctx, 0u64, 0))?
-    Ok(FrameFile(file: take file, pending: take header, ctx: ctx, offset: 72u64))
+    let mut file = manifest.disk_io(host.open(d, name, Write))?
+    if list.len(header) >= batch {
+        if let Error(e) = host.write(mut file, header) {
+            return Error(Io(e.error))
+        }
+    } else {
+        list.append(mut pending, header)
+    }
+    Ok(FrameFile(batch, file: take file, pending: take pending, ctx: ctx, offset: 72u64))
 }
 
 pub fn write_prepared_frame[T](mut out: FrameFile, kind: u16, codec: std.codec.Codec[T],
@@ -69,11 +78,25 @@ pub fn write_prepared_frame[T](mut out: FrameFile, kind: u16, codec: std.codec.C
 
 pub fn write_prepared_payload(mut out: FrameFile, kind: u16, encoded: Bytes) -> Result[(),
     types.Failure] waits {
+    if list.len(encoded) > option.unwrap(manifest.disk_kind_limit(kind)) {
+        return Error(Limit(Value))
+    }
     let raw = types.capacity(format.disk_seal(out.ctx, out.offset, kind, 1, encoded))?
-    out.offset += list.len(raw)
-    types.capacity(list.try_reserve(mut out.pending, list.len(raw)))?
+    let Some(end) = int.checked_add(out.offset, list.len(raw)) else {
+        return Error(Limit(Value))
+    }
+    out.offset = end
+    if list.len(raw) > int.saturating_sub(out.batch, list.len(out.pending)) {
+        flush_frames(mut out)?
+    }
+    if list.len(raw) >= out.batch {
+        if let Error(e) = host.write(mut out.file, raw) {
+            return Error(Io(e.error))
+        }
+        return Ok(())
+    }
     list.append(mut out.pending, raw)
-    if list.len(out.pending) >= FRAME_BATCH {
+    if list.len(out.pending) >= out.batch {
         flush_frames(mut out)?
     }
     Ok(())

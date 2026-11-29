@@ -260,12 +260,14 @@ fn journal_test_bootstrap(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
     }
 }
 
-const JOURNAL_IMMEDIATE_CADENCE: journal.JournalCadence = journal.JournalCadence(end_groups: 64,
+const JOURNAL_IMMEDIATE_CADENCE: journal.JournalCadence = journal.JournalCadence(
+    bulk_bytes: DEFAULT_BULK_BYTES, small_groups: DEFAULT_SMALL_GROUPS, end_groups: 64,
     end_interval_ms: 0)
 
 // Live-capture laws need a named END for each durable group. The barrier
 // acknowledges only after the worker has finished the previous group.
-const JOURNAL_LAW_NAMED_END_CADENCE: journal.JournalCadence = journal.JournalCadence(end_groups: 1,
+const JOURNAL_LAW_NAMED_END_CADENCE: journal.JournalCadence = journal.JournalCadence(
+    bulk_bytes: DEFAULT_BULK_BYTES, small_groups: DEFAULT_SMALL_GROUPS, end_groups: 1,
     end_interval_ms: 10)
 
 fn journal_law_await_end(db: Db) -> Result[(), Error] waits {
@@ -286,7 +288,8 @@ fn journal_worker_case(d: Dir, c: Clock, tasks: Tasks, mode: u64) -> bool waits 
     let id = StoreId(hi: 1, lo: 2)
     let mut creation = result.unwrap(failure_result_from_rep(journal.disk_creation_block()))
     let (take segment, take end_file, take header) = result.unwrap(failure_result_from_rep(
-        journal.disk_new_segment(d, c, store_key_to_rep(id), 7, 0, mut creation)))
+        journal.disk_new_segment(d, c, store_key_to_rep(id), 7, 0, DEFAULT_LOCK_POLL_NS,
+        mut creation)))
     let (send, receive): (Sender[journal.DirJournalMsg], Receiver[journal.DirJournalMsg]) =
         channel.new(128)
     let (acks, received): (Sender[journal.DirAck], Receiver[journal.DirAck]) = channel.new(128)
@@ -327,7 +330,7 @@ fn journal_worker_case(d: Dir, c: Clock, tasks: Tasks, mode: u64) -> bool waits 
     if mode == 3 {
         let (take rotated, take rotated_end, take rotated_header) = result.unwrap(
             failure_result_from_rep(journal.disk_new_segment(d, c, store_key_to_rep(id), 8, 114,
-            mut creation)))
+            DEFAULT_LOCK_POLL_NS, mut creation)))
         result.unwrap(journal.seal_group(group, send, true, Boundary))
         journal.reset_header(group, take rotated_header)
         result.unwrap(channel.send(send, Rotate(take rotated, take rotated_end)))

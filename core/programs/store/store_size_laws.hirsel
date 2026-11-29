@@ -71,6 +71,9 @@ fn group_override(group: u64) -> Settings {
 fn directory_writer_need_is_sizing_boundary() -> Result[(), ()] {
     let mut o = default_settings()
     check_directory_sizing_boundary(o)
+    o.transfer = Some(TransferSettings(frame_batch: Some(128 * history.MIB + 1)))
+    check_directory_sizing_boundary(o)
+    o.transfer = None
     o.resident_limit = Some(64 * history.MIB)
     check_directory_sizing_boundary(o)
     o.resident_limit = Some(512 * history.MIB)
@@ -161,7 +164,7 @@ fn directory_grant_covers_journal_worker(d: Dir, c: Clock, r: Random, tasks: Tas
 //   resident: 1,048,576
 //   write peak: 2 × 327,760 = 655,520, above the cut phase
 //     max(65,536, round8(72 + 16 + 244 + 65,536 + 20 + 166)) + 65,536 + 2 × 95,326
-//     + (4,096 + 262,144) = 588,484 and recovery 65,536 + 327,760 = 393,296
+//     + (4,096 + 262,144) = 588,484 and recovery 2 × 65,536 + 327,760 = 458,832
 //   total: 1,916,424 <= 2,097,152
 // The same sizes with the ceilings need 35,010,604 (the cut phase,
 // 33,749,700, wins there; directory_grant_covers_journal_worker keeps the
@@ -294,8 +297,8 @@ fn bucket_place_plan_at_floor(c: Clock, r: Random, tasks: Tasks) -> Result[(), E
     if writer_bytes(writer) != writer_need {
         fail("§1.1: the Bucket writer plan at its exact grant")
     }
-    let archive = ArchiveSettings(binding: Some(7u64), op_ms: Some(1u64), tick_ms: None,
-        hold_bytes: None, task_bytes: None)
+    let archive = ArchiveSettings(probe_deadline_ns: None, binding: Some(7u64), op_ms: Some(1u64),
+        tick_ms: None, hold_bytes: None, task_bytes: None)
     let arch_plan = result.unwrap(writer_plan_funded(kind, archive_law_plan(opening_plan(place),
         archive)))
     let before = writer_law_room()
@@ -445,6 +448,7 @@ fn store_settings_removed_keys_refuse() -> Result[(), ()] {
         decoded_bytes: 32768, comparison_bytes: 8192, diagnostics: 4)
     for source in[b"store.Options()", b"store.Overrides()", b"store.Settings(lease_ms: Some(1))",
         b"store.Settings(lease_ms: Some(1), snapshot: Some(SnapshotSettings(lease_ms: Some(1))))",
+        b"store.Settings(tiered_scan_window: Some(8))",
         b"store.Settings(lease_generations: Some(1))",
         b"store.Settings(lease_generations: Some(1), snapshot: Some(SnapshotSettings(lease_generations: Some(1))))",
         b"store.Settings(archive: Some(ArchiveSettings(archive_ms: Some(1))))",
@@ -498,6 +502,31 @@ fn store_setting_refusals() -> Result[(), ()] {
     let memory_kind: Kind = Memory
     let bucket_kind: Kind = Bucket(lanes)
     for (kind, field, source) in[
+        (directory_kind, "store.tiered_pager_queue",
+            b"store.Settings(tiered_pager_queue: Some(0))"),
+        (memory_kind, "store.tiered_pager_queue", b"store.Settings(tiered_pager_queue: Some(1))"),
+        (directory_kind, "store.tiered_pager_queue",
+            b"store.Settings(tiered_pager_queue: Some(18446744073709551615))"),
+        (directory_kind, "store.transfer.frame_batch",
+            b"store.Settings(transfer: Some(TransferSettings(frame_batch: Some(0))))"),
+        (memory_kind, "store.transfer.frame_batch",
+            b"store.Settings(transfer: Some(TransferSettings(frame_batch: Some(1))))"),
+        (directory_kind, "store.journal.bulk_bytes",
+            b"store.Settings(journal: Some(JournalSettings(bulk_bytes: Some(0))))"),
+        (bucket_kind, "store.journal.bulk_bytes",
+            b"store.Settings(journal: Some(JournalSettings(bulk_bytes: Some(1))))"),
+        (directory_kind, "store.journal.small_groups",
+            b"store.Settings(journal: Some(JournalSettings(small_groups: Some(0))))"),
+        (bucket_kind, "store.journal.small_groups",
+            b"store.Settings(journal: Some(JournalSettings(small_groups: Some(1))))"),
+        (directory_kind, "store.journal.lock_poll_ns",
+            b"store.Settings(journal: Some(JournalSettings(lock_poll_ns: Some(0))))"),
+        (bucket_kind, "store.journal.lock_poll_ns",
+            b"store.Settings(journal: Some(JournalSettings(lock_poll_ns: Some(1))))"),
+        (bucket_kind, "store.archive.probe_deadline_ns",
+            b"store.Settings(archive: Some(ArchiveSettings(binding: Some(1), op_ms: Some(1), probe_deadline_ns: Some(0))))"),
+        (directory_kind, "store.archive.probe_deadline_ns",
+            b"store.Settings(archive: Some(ArchiveSettings(binding: Some(1), op_ms: Some(1), probe_deadline_ns: Some(1))))"),
         (bucket_kind, "store.snapshot.lease_ms",
             b"store.Settings(snapshot: Some(SnapshotSettings(lease_ms: Some(0))))"),
         (bucket_kind, "store.snapshot.lease_ms",
@@ -531,7 +560,7 @@ fn store_setting_refusals() -> Result[(), ()] {
     ] {
         let settings = result.unwrap(read_settings(source, budget))
         if invalid_store_setting(kind, settings) != Some(clone(field)) {
-            fail("archive or lease validation lost the field")
+            fail("Store validation lost the refused field")
         }
     }
     for (source, key) in[
@@ -562,7 +591,10 @@ fn store_setting_refusals() -> Result[(), ()] {
         Error(Missing(key)) if key == "store.archive.binding" => (),
         _ => fail("archive binding accepted another sink's grant"),
     }
-    let cases: Inline[(Kind, Bytes), 22] =[
+    let cases: Inline[(Kind, Bytes), 24] =[
+        (directory_kind,
+            b"store.Settings(transfer: Some(TransferSettings(frame_batch: Some(536870913))))"),
+        (directory_kind, b"store.Settings(tiered_pager_queue: Some(536870912))"),
         (directory_kind, b"store.Settings(resident_limit: Some(1048575))"),
         (directory_kind, b"store.Settings(journal_limit: Some(1))"),
         (directory_kind, b"store.Settings(checkpoint_bytes: Some(18446744073709551615))"),

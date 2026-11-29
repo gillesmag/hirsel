@@ -92,7 +92,7 @@ fn follower_deadline_serve(take fixture: FollowerDeadlinePort) waits {
                     } else {
                         issued += 1
                         // The second refill is inside the large COMMIT.
-                        if on_read && at == journal.JOURNAL_CHUNK_BYTES {
+                        if on_read && at == format.REPLAY_CHUNK_BYTES {
                             clock.advance_to(mut time_hand, FOLLOWER_REPLAY_DUE)
                         }
                     }
@@ -182,7 +182,8 @@ fn follower_deadline_apply(take fixture: FollowerDeadlineApply) -> bool waits {
     let FollowerDeadlineApply(commands: take commands, bound_reply: take bound_reply, directory,
         observed, time) = take fixture
     let mut progress = object_writer.LogCaptureProgress(next_id: 1, last: None)
-    let mut source: object_writer.FollowerSource = DirectorySource(directory, time)
+    let mut source: object_writer.FollowerSource = DirectorySource(directory, time,
+        DEFAULT_LOCK_POLL_NS)
     let previous = option.unwrap(result.unwrap(initial_follow_capture(mut source, mut progress,
         None, 1048576)))
     result.unwrap(channel.send(bound_reply, arc.share(previous)))
@@ -192,7 +193,7 @@ fn follower_deadline_apply(take fixture: FollowerDeadlineApply) -> bool waits {
         }
         clone(prior.key)
     }
-    source = DirectorySource(observed, time)
+    source = DirectorySource(observed, time, DEFAULT_LOCK_POLL_NS)
     let FollowerCommand(request: take first, reply: take expired) = result.unwrap(channel.receive(
         commands))
     let outcome = follower_step(mut source, mut progress, 1048576, box.unbox(take first))
@@ -266,7 +267,7 @@ fn follower_deadline_trial(r: Random, tasks: Tasks, on_read: bool) -> Result[(),
     let mut replica = Follower(open: history.HISTORY_OPEN_LIMIT | 1, pager: None, slot: take slot,
         workers: None, on_log: true, op_ms: 0, clock: time, capture: arc.share(previous),
         stopped: None, directory: None)
-    let width = 5 * journal.JOURNAL_CHUNK_BYTES
+    let width = 5 * format.REPLAY_CHUNK_BYTES
     let expected = follower_deadline_value(width, 9)
     follower_deadline_put(mut writer, rows, 2u64, clone(expected))?
     let wanted = version(snapshot(writer))
@@ -325,8 +326,8 @@ fn follower_deadline_trial(r: Random, tasks: Tasks, on_read: bool) -> Result[(),
     }
     // Compare the retry to an uninterrupted capture and to the written values.
     let mut clean_progress = object_writer.LogCaptureProgress(next_id: 1, last: None)
-    let clean = option.unwrap(log_follow_capture(directory, time, 1000, mut clean_progress, Some(
-        id), 1048576, None)?)
+    let clean = option.unwrap(log_follow_capture(directory, time, DEFAULT_LOCK_POLL_NS, 1000,
+        mut clean_progress, Some(id), 1048576, None)?)
     let retried = snapshot_follower(replica, trunk)?
     let uninterrupted = follower_snapshot(clean, clean.state.tips[0u64], replica.open)
     if retry.version != wanted || replica.capture.log_id != previous.log_id + 1 || version(

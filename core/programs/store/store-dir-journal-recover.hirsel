@@ -6,7 +6,7 @@ pub fn journal_input(take file: HostFile, flush: bool) -> Result[format.JournalI
 pub fn journal_input_with_deadline(take file: HostFile, flush: bool, deadline: Option[(Clock,
     u64)]) -> Result[format.JournalInput, types.Failure] waits {
     format.open_journal_input(take file, flush, deadline, fn() -> Result[Bytes, types.Failure] {
-        manifest.disk_read_buffer(JOURNAL_CHUNK_BYTES)
+        manifest.disk_read_buffer(format.REPLAY_CHUNK_BYTES)
     })
 }
 
@@ -173,8 +173,8 @@ pub fn capture_lock_free(d: Dir) -> Result[bool, types.Failure] waits {
     Ok(free)
 }
 
-pub fn capture_fence(d: Dir, c: Clock, deadline: u64, mut walk: CaptureWalk) -> Result[(),
-    types.Failure] waits {
+pub fn capture_fence(d: Dir, c: Clock, deadline: u64, poll_ns: u64, mut walk: CaptureWalk) ->
+    Result[(), types.Failure] waits {
     let segment_count = list.len(walk.segments)
     if segment_count == 0 {
         return Ok(())
@@ -191,7 +191,7 @@ pub fn capture_fence(d: Dir, c: Clock, deadline: u64, mut walk: CaptureWalk) -> 
         if now >= deadline {
             return Error(Remote(Retriable(Deadline)))
         }
-        host.sleep_until(c, order.min(deadline, int.saturating_add(now, 1000000)))
+        host.sleep_until(c, order.min(deadline, int.saturating_add(now, poll_ns)))
     }
 }
 

@@ -4,7 +4,7 @@ pub opaque type CaptureLock: send {
 }
 
 pub fn check_lock(d: Dir, c: Clock) -> Result[CaptureLock, types.Failure] waits {
-    let lock = journal.disk_lock(d, c, 0)?
+    let lock = journal.disk_lock(d, c, 0, 0)?
     Ok(CaptureLock(dir: d, file: take lock))
 }
 
@@ -29,7 +29,7 @@ pub fn copy_backup_journal(mut p: PreparedState, target: Dir) -> Result[(), type
         let path = manifest.journal_path(p.segments[i].seq, "")?
         let end = p.segments[i].end
         copy_export_prefix(mut p.segments[i].file, target, path, Some(end),
-            journal.JOURNAL_CHUNK_BYTES)?
+            format.REPLAY_CHUNK_BYTES)?
     }
     Ok(())
 }

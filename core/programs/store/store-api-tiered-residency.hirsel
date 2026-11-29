@@ -84,14 +84,15 @@ fn tiered_plan_reserve(o: OpenPlan) -> u64 {
 }
 
 fn writer_pager_funding(o: OpenPlan) -> pager.TieredPagerFunding {
-    pager.TieredPagerFunding(cache_bytes: o.cache_bytes, writer_pin_bytes: o.writer_pin_bytes,
-        pager_task_bytes: o.pager_task_bytes, cut_pins: true)
+    pager.TieredPagerFunding(queue_slots: o.pager_queue, cache_bytes: o.cache_bytes,
+        writer_pin_bytes: o.writer_pin_bytes, pager_task_bytes: o.pager_task_bytes, cut_pins: true)
 }
 
 fn writer_pager_reserve(plan: Option[pager.TieredPagerFunding], dirty: u64) -> u64 {
     match plan {
-        Some(funding) => int.saturating_add(history.size_or(pager.pager_task_grant(funding),
-            18446744073709551615u64), dirty),
+        Some(funding) => int.saturating_add(int.saturating_add(history.size_or(
+            pager.pager_task_grant(funding), 18446744073709551615u64), dirty), history.size_or(
+            pager.queue_charge(funding.queue_slots), 18446744073709551615u64)),
         None => 0u64,
     }
 }
@@ -119,7 +120,7 @@ fn start_residency_pager(mut db: Db) -> Result[(), Error] {
         }
         let funding = writer_pager_funding(o)
         failure_result_from_rep(object_writer.start_tiered_pager_link(state.tasks, store_key_to_rep(
-            db.store), state.open, take source, funding, pager.TIERED_PAGER_QUEUE))?
+            db.store), state.open, take source, funding))?
     }
     let worker = attach_tiered_pager(mut db, take link)
     write_disk(mut db.disk, take worker, scoped fn(mut state: DiskState, take running: Task[()]) {

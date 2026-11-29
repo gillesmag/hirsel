@@ -91,10 +91,10 @@ fn test_l62_tiered_count_uses_overlay_and_interior(d: Dir, c: Clock, tasks: Task
     let rows_handle = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u32())?
     let table_id = rows_handle.id
     l62_prepare_count_snapshot(mut db, fixtures, table_id)?
-    let funding = pager.TieredPagerFunding(cache_bytes: 32 * 1048576, writer_pin_bytes: 0,
-        pager_task_bytes: 1048576, cut_pins: false)
+    let funding = pager.TieredPagerFunding(queue_slots: DEFAULT_PAGER_QUEUE, cache_bytes: 32 *
+        1048576, writer_pin_bytes: 0, pager_task_bytes: 1048576, cut_pins: false)
     let (take requests, take worker) = failure_result_from_rep(object_writer.start_tiered_pager(
-        tasks, store_key_to_rep(db.store), open_number(db), PagerDirectory(fixtures), funding, 4))?
+        tasks, store_key_to_rep(db.store), open_number(db), PagerDirectory(fixtures), funding))?
     let _ = pager.replace_requests(mut db.pager, Some(take requests))
     let answer = l62_snapshot_counts(db, rows_handle)
     let _ = pager.replace_requests(mut db.pager, None)

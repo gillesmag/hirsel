@@ -8,7 +8,7 @@ type DirectoryJournalPrefix {
 
 // LOCK excludes new writers. Each segment fence drains writes left by the old
 // writer before we freeze that segment's boundary and collect its introductions.
-fn select_directory_prefix(d: Dir, id: StoreId, first: u64, c: Clock) -> Result[
+fn select_directory_prefix(d: Dir, id: StoreId, first: u64, c: Clock, poll_ns: u64) -> Result[
     DirectoryJournalPrefix, Error] waits {
     let mut seq = first
     let mut prefix = DirectoryJournalPrefix(first: first, ends: list.new(), introduced: list.new(),
@@ -20,10 +20,10 @@ fn select_directory_prefix(d: Dir, id: StoreId, first: u64, c: Clock) -> Result[
             Error(NotFound) => return Error(failure_from_rep(format.disk_fault(path, 0, Header))),
             Error(e) => return Error(Io(e))
         }
-        failure_result_from_rep(manifest.journal_wait_shared(mut file, c))?
+        failure_result_from_rep(manifest.journal_wait_shared(mut file, c, poll_ns))?
         let mut source = failure_result_from_rep(journal.journal_input(take file, true))?
         let following = failure_result_from_rep(journal.journal_following(d, store_key_to_rep(id),
-            seq, Some(c)))?
+            seq, Some((c, poll_ns))))?
         let boundary = match following {
             Some(h) => Some(h.prev_end),
             None => failure_result_from_rep(journal.disk_end(d, store_key_to_rep(id), seq))?
@@ -86,7 +86,7 @@ fn select_directory_prefix(d: Dir, id: StoreId, first: u64, c: Clock) -> Result[
 
 fn journal_recover(d: Dir, id: StoreId, first: u64, c: Clock, take initial: pager.JournalReplay) ->
     Result[journal.JournalRecovered, Error] waits {
-    let prefix = select_directory_prefix(d, id, first, c)?
+    let prefix = select_directory_prefix(d, id, first, c, DEFAULT_LOCK_POLL_NS)?
     recover_directory_prefix(d, id, take prefix, take initial, None)
 }
 

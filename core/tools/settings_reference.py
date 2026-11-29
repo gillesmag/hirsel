@@ -93,6 +93,18 @@ def store_reference():
     return "".join(sections).encode()
 
 
+def store_tool_reference():
+    schema = (ROOT / "crates/hirsel-config-schema/schemas/product_v1.hirsel").read_text()
+    record = schema.split("pub type StoreTool: codec {", 1)[1].split("}", 1)[0]
+    description, field, kind, default = re.fullmatch(
+        r"\s*/// ([^\n]+)\n\s*(\w+): (\w+) = (\d+),\s*", record).groups()
+    key = f"build.store_tool.{field}"
+    anchor = key.replace(".", "-").replace("_", "-")
+    return (f'\n<a id="{anchor}"></a>\n\n## `{key}`\n\n'
+            f'The distribution binds this `{kind}` at build time. Default {int(default):,} bytes. '
+            f'{description}\n').encode()
+
+
 def local_reference():
     source = (ROOT / "core/programs/platform/local.hirsel").read_text()
     record = source.split("pub type Settings: send {", 1)[1].split("}", 1)[0]
@@ -292,7 +304,7 @@ def main():
     runtime = args.runtime.resolve() if args.runtime else None
     documents = (
         (ROOT / "docs/operator-settings.md",
-         generate(compiler, runtime) + store_reference() + local_reference() +
+         generate(compiler, runtime) + store_reference() + store_tool_reference() + local_reference() +
          place_references() + dtls_reference() + replay_reference() + client_host_reference()
          + network_reference() + transport_references()),
         (ROOT / "docs/launch-settings.md",

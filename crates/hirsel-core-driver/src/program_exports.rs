@@ -255,6 +255,7 @@ impl CheckProduct {
 
 pub(crate) fn store_retain_layout(
     export: &PackExportDecl,
+    root_limit: u64,
 ) -> Option<crate::store_retain::layout::Layout> {
     use hirsel_core_ir::{Loan, Param, PlaceTy, Scalar, Ty};
     use hirsel_core_layout::{Cleanup, Encoding, FieldTy, Fixed, Layout, RecipeRow, TypeRef};
@@ -405,6 +406,7 @@ pub(crate) fn store_retain_layout(
         return None;
     }
     Some(crate::store_retain::layout::Layout {
+        root_limit,
         argument_size: argument_layout.size,
         argument_align: argument_layout.align,
         argument_charge: hirsel_core_layout::charge::round8(

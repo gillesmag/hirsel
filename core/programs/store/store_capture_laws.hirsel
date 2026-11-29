@@ -105,7 +105,7 @@ fn capture_test_catalog(mut m: manifest.PageManifest, id: StoreId, d: Dir) -> Re
         key: list.new(), schemas: take schemas, next: 33, by: list.new(),
         revision: capture_test_fill(capture.CATALOG_REVISION_MAX, 19))
     let large_value = encode_catalog(index_record)?
-    if list.len(large_value) <= journal.JOURNAL_CHUNK_BYTES {
+    if list.len(large_value) <= format.REPLAY_CHUNK_BYTES {
         fail("catalog BLOB fixture did not cross a chunk boundary")
     }
     let payload = failure_result_from_rep(pages.page_result(std.page.encode_blob(1, large_value)))?
@@ -262,6 +262,19 @@ fn need_covers(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] w
         manifest.journal_path(1, ""))?, raw))?
     let _ = take raw
     let _ = take page_record
+    let file = failure_result_from_rep(manifest.disk_io(host.open(d, "j-1", Read)))?
+    let before = writer_law_room()
+    let input = failure_result_from_rep(journal.journal_input(take file, false))?
+    let charged = before - writer_law_room()
+    let width = format.REPLAY_CHUNK_BYTES
+    let expected = option.unwrap(charge.seq(bytes[u8], width))
+    let fixed = 2 * manifest.PAGE_MANIFEST_FILE_LIMIT + 2 * types.META_LIMIT + 4096 + 1048672 +
+        types.FRAME_LIMIT + capture.CAPTURE_PATH + capture.CAPTURE_SCRATCH
+    if list.capacity(format.journal_input_chunk(input)) != width || charged != expected ||
+        BOOTSTRAP != fixed + charged {
+        fail("selected replay width must fund the journal buffer and capture bootstrap")
+    }
+    failure_result_from_rep(manifest.disk_io(host.close(format.take_journal_file(take input))))?
     capture_test_cover(d, c)?
     capture_test_check_cover(d, c, 16)?;
     let mut name = string.with_capacity(64)

@@ -17,8 +17,9 @@ fn restore_law_archived(d: Dir, sim: BucketSim, tasks: Tasks, r: Random) -> Resu
     Error] waits {
     let dir1 = disk_test_directory(d)
     let mut settings = archive_hold_settings(true)
-    settings.archive = Some(ArchiveSettings(binding: Some(1u64), op_ms: Some(DF_OP_MS),
-        tick_ms: Some(60000u64), hold_bytes: Some(65536u64), task_bytes: Some(16777216u64)))
+    settings.archive = Some(ArchiveSettings(probe_deadline_ns: None, binding: Some(1u64),
+        op_ms: Some(DF_OP_MS), tick_ms: Some(60000u64), hold_bytes: Some(65536u64),
+        task_bytes: Some(16777216u64)))
     let unarchived = directory_writer_need(archive_hold_settings(true))
     let need = directory_writer_need(settings)
     if need < unarchived + option.unwrap(charge.task(bytes[()], 16777216)) {

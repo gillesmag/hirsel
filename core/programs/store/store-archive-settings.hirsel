@@ -19,8 +19,8 @@ fn overlay_snapshot(instance: Option[SnapshotSettings], template: Option[Snapsho
 fn archive_fields(input: Option[ArchiveSettings]) -> ArchiveSettings {
     match input {
         Some(s) => s,
-        None => ArchiveSettings(binding: None, op_ms: None, tick_ms: None, hold_bytes: None,
-            task_bytes: None),
+        None => ArchiveSettings(probe_deadline_ns: None, binding: None, op_ms: None, tick_ms: None,
+            hold_bytes: None, task_bytes: None),
     }
 }
 
@@ -37,12 +37,14 @@ fn overlay_archive(instance: Option[ArchiveSettings], template: Option[ArchiveSe
         return Error("store.archive.op_ms")
     }
     let own = archive_fields(instance)
-    Ok(Some(ArchiveSettings(binding: own.binding, op_ms: own.op_ms, tick_ms: overlay_field(
+    Ok(Some(ArchiveSettings(probe_deadline_ns: overlay_field(own.probe_deadline_ns,
+        base.probe_deadline_ns), binding: own.binding, op_ms: own.op_ms, tick_ms: overlay_field(
         own.tick_ms, base.tick_ms), hold_bytes: overlay_field(own.hold_bytes, base.hold_bytes),
         task_bytes: overlay_field(own.task_bytes, base.task_bytes))))
 }
 
 type ArchivePolicy: send {
+    probe_deadline_ns: u64,
     binding_id: u64,
     op_ms: u64,
     tick_ms: u64,
@@ -67,7 +69,12 @@ fn archive_policy(settings: ArchiveSettings) -> Result[ArchivePolicy, String] {
     if task_bytes == 0 || charge.task(bytes[()], task_bytes) == None {
         return Error("store.archive.task_bytes")
     }
-    Ok(ArchivePolicy(binding_id, op_ms, tick_ms, hold_bytes: settings.hold_bytes, task_bytes))
+    let probe_deadline_ns = history.size_or(settings.probe_deadline_ns, DEFAULT_ARCHIVE_PROBE_NS)
+    if probe_deadline_ns == 0 {
+        return Error("store.archive.probe_deadline_ns")
+    }
+    Ok(ArchivePolicy(probe_deadline_ns, binding_id, op_ms, tick_ms, hold_bytes: settings.hold_bytes,
+        task_bytes))
 }
 
 fn granted_archive(settings: Option[ArchiveSettings], granted: Option[u64]) -> Result[Option[

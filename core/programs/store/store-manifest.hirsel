@@ -882,16 +882,16 @@ pub fn journal_path(seq: u64, suffix: String) -> Result[String, types.Failure] {
 
 // The lookahead needs only the next HEADER's prev_end. Read that prefix, not
 // a second whole segment, while the current segment's buffer is retained.
-pub fn journal_header(d: Dir, id: types.StoreKey, seq: u64, flush: Option[Clock]) -> Result[Option[
-    format.DiskHeader], types.Failure] waits {
+pub fn journal_header(d: Dir, id: types.StoreKey, seq: u64, flush: Option[(Clock, u64)]) -> Result[
+    Option[format.DiskHeader], types.Failure] waits {
     let path = journal_path(seq, "")?
     let mut file = match host.open(d, path, Read) {
         Ok(take file) => take file,
         Error(NotFound) => return Ok(None),
         Error(e) => return Error(Io(e))
     }
-    if let Some(c) = flush {
-        journal_wait_shared(mut file, c)?
+    if let Some((c, poll_ns)) = flush {
+        journal_wait_shared(mut file, c, poll_ns)?
         disk_io(host.sync(mut file))?
     }
     let mut raw = disk_read_buffer(72)?

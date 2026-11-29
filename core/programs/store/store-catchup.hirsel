@@ -90,9 +90,10 @@ pub fn catch_up_export(d: Dir, mut source: Preparation, mut staged: StagedMigrat
     let round_totals = deploy_result(failure_result_from_rep(transfer.range_totals(
         staged.plan.schema.roots.collections, round_ranges)))?
     let round = last_round + 1
-    transfer_result(transfer.write_round(d, store_key_to_rep(id), transfer.RoundMeta(round: round,
-        from: export_stamp_to_rep(clone(source.stamp)), to: export_stamp_to_rep(clone(stamp)),
-        ops: list.len(ops), totals: take round_totals), ops))?
+    transfer_result(transfer.write_round(d, source.frame_batch, store_key_to_rep(id),
+        transfer.RoundMeta(round: round, from: export_stamp_to_rep(clone(source.stamp)),
+        to: export_stamp_to_rep(clone(stamp)), ops: list.len(ops), totals: take round_totals),
+        ops))?
     let live_bytes = deploy_result(failure_result_from_rep(journal.journal_account(replayed)))?
     let pager.JournalReplay(state: take advanced, tiered: tiered_account,
         deferred_frees: take freed_rows, ..) = take replayed

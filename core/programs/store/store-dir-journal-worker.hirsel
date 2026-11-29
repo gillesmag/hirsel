@@ -1,12 +1,15 @@
 pub type WriteNotice: send = Written | WriteFailed(IoError)
 
 pub type JournalCadence: cross {
+    bulk_bytes: u64,
+    small_groups: u64,
     end_groups: u32,
     end_interval_ms: u64
 }
 
-pub const DIRECTORY_JOURNAL_CADENCE: JournalCadence = JournalCadence(end_groups: 64,
-    end_interval_ms: 10)
+pub fn directory_cadence(bulk_bytes: u64, small_groups: u64) -> JournalCadence {
+    JournalCadence(bulk_bytes, small_groups, end_groups: 64, end_interval_ms: 10)
+}
 
 pub type JournalWorker: send {
     store: types.StoreKey,
@@ -240,10 +243,10 @@ fn journal_run[S](id: types.StoreKey, initial_seq: u64, take segment: HostFile,
     } else {
         0u64
     }
-    // Groups since the last one of JOURNAL_BULK_GROUP bytes or more. A
+    // Groups since the last one of the bulk threshold in bytes or more. A
     // group that large amortizes its own extension, so zero steps wait until
-    // 64 smaller groups in a row (§3.3a Bulk).
-    let mut small_groups = 64u64
+    // the configured count of smaller groups in a row (§3.3a Bulk).
+    let mut small_groups = cadence_spec.small_groups
     let mut observation = take initial
     loop {
         let mut next_message: Option[DirJournalMsg] = None
@@ -287,7 +290,7 @@ fn journal_run[S](id: types.StoreKey, initial_seq: u64, take segment: HostFile,
             }
         }
         if let None = next_message {
-            let target = if end == end_named && small_groups >= 64 {
+            let target = if end == end_named && small_groups >= cadence_spec.small_groups {
                 journal_window_target(end, window_limit)
             } else {
                 0u64
@@ -386,10 +389,10 @@ fn journal_run[S](id: types.StoreKey, initial_seq: u64, take segment: HostFile,
             // After the ack, so a writer woken by this notice finds it.
             let _ = channel.try_send(synced, ())
             groups += 1
-            small_groups = if group_bytes >= JOURNAL_BULK_GROUP {
+            small_groups = if group_bytes >= cadence_spec.bulk_bytes {
                 0u64
             } else {
-                order.min(64u64, small_groups + 1)
+                order.min(cadence_spec.small_groups, int.saturating_add(small_groups, 1))
             }
         }
         let rotate_now = match rotating {
@@ -419,7 +422,7 @@ fn journal_run[S](id: types.StoreKey, initial_seq: u64, take segment: HostFile,
             groups = 0
             end_due = None
             let target = journal_window_target(end, window_limit)
-            if load_end && small_groups >= 64 && window - end < target / 2 {
+            if load_end && small_groups >= cadence_spec.small_groups && window - end < target / 2 {
                 let width = order.min(JOURNAL_WINDOW_STEP, journal_align_up(end + target) - window)
                 journal_window_step(mut segment_file, window, width)?
                 if bytes[S] != 0 {
@@ -491,7 +494,7 @@ pub fn disk_creation_block() -> Result[Bytes, types.Failure] {
     })
 }
 
-pub fn disk_new_segment(d: Dir, c: Clock, id: types.StoreKey, seq: u64, prev_end: u64,
+pub fn disk_new_segment(d: Dir, c: Clock, id: types.StoreKey, seq: u64, prev_end: u64, poll_ns: u64,
     mut creation: Bytes) -> Result[(HostFile, HostFile, Bytes), types.Failure] waits {
     let (take path, take end_path, take journal, take end_bytes) = manifest.disk_allocation(
         scoped fn() -> Result[(String, String, Bytes, Bytes), types.Failure] {
@@ -509,7 +512,7 @@ pub fn disk_new_segment(d: Dir, c: Clock, id: types.StoreKey, seq: u64, prev_end
     })?
     let mut file = manifest.disk_io(host.open(d, path, Direct))?
     while !manifest.disk_io(host.try_lock(mut file))? {
-        std.clock.sleep_ns(c, 1000000)
+        std.clock.sleep_ns(c, poll_ns)
     }
     list.copy_from_slice(mut creation, 0, journal)
     match host.write_at(mut file, 0, creation) {

@@ -79,8 +79,8 @@ pub fn write_prepared(mut source: Preparation, staged: StagedMigration, d: Dir,
     }
     let rewrites = transfer_result(transfer.encode_rewrite_frame(staged.rewrites,
         staged.plan.schema.roots.collections, take extra_rewrites))?
-    let mut file = scratch_result(failure_result_from_rep(transfer.open_frames(d, "PREPARED",
-        ctx)))?
+    let mut file = scratch_result(failure_result_from_rep(transfer.open_frames(d, "PREPARED", ctx,
+        source.frame_batch)))?
     let delta_codec: std.codec.Codec[transfer.CatalogChange] = std.codec.of()
     let inventory_codec: std.codec.Codec[transfer.Inventory] = std.codec.of()
     let row_codec: std.codec.Codec[transfer.PreparedRow] = std.codec.of()

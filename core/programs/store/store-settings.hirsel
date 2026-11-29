@@ -1,4 +1,8 @@
 pub type Settings: cross {
+    /// Tiered disk Stores. Defaults to DEFAULT_PAGER_QUEUE requests. Fund the positive channel capacity before starting the pager. A full inbox makes the sender wait.
+    tiered_pager_queue: Option[u64],
+    transfer: Option[TransferSettings],
+    journal: Option[JournalSettings],
     scrub: Option[ScrubSettings],
     diagnostic: Option[DiagnosticSettings],
     /// All writers. The planner assigns the largest funded resident allowance, with a 1 MiB floor. An explicit limit must fit the share. Reopen checks the credits of admitted keyed claims against the funded Memory-row allowance (AP15).
@@ -55,6 +59,30 @@ pub type Settings: cross {
     streams_max: Option[u64],
 }
 
+pub type TransferSettings: cross {
+    /// Disk transfer writers. Defaults to DEFAULT_FRAME_BATCH bytes. Requires a positive work buffer within the opening share. PREPARED, ROUND and STEPS retain their format and per-frame limits.
+    frame_batch: Option[u64],
+}
+
+pub type JournalSettings: cross {
+    /// Directory writers. Defaults to DEFAULT_BULK_BYTES bytes. A positive threshold classifies the group for pre-extension after its durable barrier.
+    bulk_bytes: Option[u64],
+    /// Directory writers. Defaults to DEFAULT_SMALL_GROUPS consecutive groups. A positive count enables pre-extension after that many groups below bulk_bytes.
+    small_groups: Option[u64],
+    /// Directory. Defaults to DEFAULT_LOCK_POLL_NS nanoseconds. Each positive polling interval ends by the operation deadline.
+    lock_poll_ns: Option[u64],
+}
+
+const DEFAULT_PAGER_QUEUE: u64 = 4
+
+const DEFAULT_FRAME_BATCH: u64 = 1048576
+
+const DEFAULT_BULK_BYTES: u64 = 65536
+
+const DEFAULT_SMALL_GROUPS: u64 = 64
+
+const DEFAULT_LOCK_POLL_NS: u64 = 1000000
+
 pub type SnapshotSettings: cross {
     /// Bucket and sim holders. Defaults to DEFAULT_LEASE_MS milliseconds. Requires a positive duration representable in nanoseconds. Each capture retains its own deadline.
     lease_ms: Option[u64],
@@ -63,6 +91,8 @@ pub type SnapshotSettings: cross {
 }
 
 pub type ArchiveSettings: cross {
+    /// Bucket reclaim probes. Defaults to DEFAULT_ARCHIVE_PROBE_NS nanoseconds. Requires a positive interval. Each attempt ends by the caller's deadline and the archive operation deadline.
+    probe_deadline_ns: Option[u64],
     /// Directory and Bucket. Required for archiving. The nonzero binding must match the explicitly granted sink and the installed binding on reopen.
     binding: Option[u64],
     /// Required for an archive sink. Each operation gets a positive time budget in milliseconds representable in nanoseconds.
@@ -74,6 +104,8 @@ pub type ArchiveSettings: cross {
     /// Defaults to DEFAULT_ARCHIVE_TASK_BYTES bytes. The opener must fund the positive worker grant before starting archive work.
     task_bytes: Option[u64],
 }
+
+const DEFAULT_ARCHIVE_PROBE_NS: u64 = 100000000
 
 const DEFAULT_ARCHIVE_TICK_MS: u64 = 1000
 
@@ -128,14 +160,14 @@ const DEFAULT_STREAMS_PER_CALLER: u64 = 256
 const DEFAULT_STREAM_RESIDENT_BYTES: u64 = 4096
 
 pub fn default_settings() -> Settings {
-    Settings(scrub: None, diagnostic: None, resident_limit: None, journal_limit: None,
-        checkpoint_bytes: None, pack_bytes: None, group_bytes: None, group_commits: None,
-        lock_wait_ms: None, cache_bytes: None, writer_pin_bytes: None, dirty_bytes: None,
-        pager_task_bytes: None, readers: None, limits: None, create: None,
-        head_directory_bytes: None, free_budget: None, probe_budget: None, compact_permille: None,
-        claim_ms: None, head_poll_ms: None, checkpoint_entries: None, retained_checkpoints: None,
-        snapshot: None, archive: None, stream_retention_ms: None, streams_per_caller_max: None,
-        streams_max: None)
+    Settings(tiered_pager_queue: None, transfer: None, journal: None, scrub: None, diagnostic: None,
+        resident_limit: None, journal_limit: None, checkpoint_bytes: None, pack_bytes: None,
+        group_bytes: None, group_commits: None, lock_wait_ms: None, cache_bytes: None,
+        writer_pin_bytes: None, dirty_bytes: None, pager_task_bytes: None, readers: None,
+        limits: None, create: None, head_directory_bytes: None, free_budget: None,
+        probe_budget: None, compact_permille: None, claim_ms: None, head_poll_ms: None,
+        checkpoint_entries: None, retained_checkpoints: None, snapshot: None, archive: None,
+        stream_retention_ms: None, streams_per_caller_max: None, streams_max: None)
 }
 
 // The floor-sized Place funds one head with one slot per KiB of resident allowance.
@@ -159,9 +191,27 @@ pub fn read_settings(input: Bytes, limits: std.data.Limits) -> Result[Settings,
     std.data.decode(witness, input, limits)
 }
 
+fn frame_batch_setting(o: Settings) -> Option[u64] {
+    match o.transfer {
+        Some(t) => t.frame_batch,
+        None => None,
+    }
+}
+
+fn lock_poll(input: Option[JournalSettings]) -> u64 {
+    history.size_or(journal_fields(input).lock_poll_ns, DEFAULT_LOCK_POLL_NS)
+}
+
+fn journal_fields(o: Option[JournalSettings]) -> JournalSettings {
+    match o {
+        Some(s) => s,
+        None => JournalSettings(bulk_bytes: None, small_groups: None, lock_poll_ns: None),
+    }
+}
+
 fn supplied_tiered(o: Settings) -> bool {
-    o.cache_bytes != None || o.writer_pin_bytes != None || o.readers != None || o.dirty_bytes !=
-        None || o.pager_task_bytes != None
+    o.tiered_pager_queue != None || o.cache_bytes != None || o.writer_pin_bytes != None ||
+        o.readers != None || o.dirty_bytes != None || o.pager_task_bytes != None
 }
 
 fn scrub_fields(input: Option[ScrubSettings]) -> ScrubSettings {
@@ -214,9 +264,50 @@ fn invalid_scrub_setting(kind: Kind, s: ScrubSettings) -> Option[String] {
 }
 
 fn invalid_store_setting(kind: Kind, o: Settings) -> Option[String] {
+    let local = match kind {
+        Directory => true,
+        _ => false,
+    }
+    if let Some(n) = o.tiered_pager_queue {
+        if let Memory = kind {
+            return Some("store.tiered_pager_queue")
+        }
+        if n == 0 || pager.queue_charge(n) == None {
+            return Some("store.tiered_pager_queue")
+        }
+    }
+    let j = journal_fields(o.journal)
+    if let Some(n) = j.bulk_bytes {
+        if !local || n == 0 {
+            return Some("store.journal.bulk_bytes")
+        }
+    }
+    if let Some(n) = j.small_groups {
+        if !local || n == 0 {
+            return Some("store.journal.small_groups")
+        }
+    }
+    if let Some(n) = j.lock_poll_ns {
+        if !local || n == 0 {
+            return Some("store.journal.lock_poll_ns")
+        }
+    }
+    if let Some(n) = frame_batch_setting(o) {
+        if let Memory = kind {
+            return Some("store.transfer.frame_batch")
+        }
+        if n == 0 || charge.seq(bytes[u8], n) == None {
+            return Some("store.transfer.frame_batch")
+        }
+    }
     if let Some(s) = o.archive {
         if let Memory = kind {
             return Some("store.archive.binding")
+        }
+        if let Directory = kind {
+            if s.probe_deadline_ns != None {
+                return Some("store.archive.probe_deadline_ns")
+            }
         }
         if let Error(take key) = archive_policy(s) {
             return Some(take key)
@@ -406,7 +497,21 @@ pub fn overlay_settings(instance: Settings, template: Settings) -> Result[Settin
         Some(on) => Some(DiagnosticSettings(journal_timing: Some(on))),
         None => None,
     }
+    let j = journal_fields(instance.journal)
+    let base_j = journal_fields(template.journal)
     Ok(Settings(
+        tiered_pager_queue: overlay_field(instance.tiered_pager_queue, template.tiered_pager_queue),
+        transfer: match overlay_field(frame_batch_setting(instance), frame_batch_setting(
+            template)) {
+            Some(n) => Some(TransferSettings(frame_batch: Some(n))),
+            None => None,
+        },
+        journal: match (instance.journal, template.journal) {
+            (None, None) => None,
+            _ => Some(JournalSettings(bulk_bytes: overlay_field(j.bulk_bytes, base_j.bulk_bytes),
+                small_groups: overlay_field(j.small_groups, base_j.small_groups),
+                lock_poll_ns: overlay_field(j.lock_poll_ns, base_j.lock_poll_ns))),
+        },
         scrub: match (instance.scrub, template.scrub) {
             (None, None) => None,
             _ => Some(scrub),

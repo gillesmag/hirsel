@@ -130,6 +130,36 @@ Schedules one enabled projector turn between calls after this many commits. Refu
 
 Runner binds this ordered list of jobs at Place activation. The default order is Build, Sweep, Retention, Project, Scrub, Verify. Only listed jobs run. An empty list disables all upkeep. Unknown or duplicate jobs refuse. Manual Store operations remain available.
 
+<a id="store-tiered-pager-queue"></a>
+
+## `store.tiered_pager_queue`
+
+Store binds this `u64` at open. Tiered disk Stores. Defaults to 4 requests. Fund the positive channel capacity before starting the pager. A full inbox makes the sender wait.
+
+<a id="store-transfer-frame-batch"></a>
+
+## `store.transfer.frame_batch`
+
+Store binds this `u64` at open. Disk transfer writers. Defaults to 1048576 bytes. Requires a positive work buffer within the opening share. PREPARED, ROUND and STEPS retain their format and per-frame limits.
+
+<a id="store-journal-bulk-bytes"></a>
+
+## `store.journal.bulk_bytes`
+
+Store binds this `u64` at open. Directory writers. Defaults to 65536 bytes. A positive threshold classifies the group for pre-extension after its durable barrier.
+
+<a id="store-journal-small-groups"></a>
+
+## `store.journal.small_groups`
+
+Store binds this `u64` at open. Directory writers. Defaults to 64 consecutive groups. A positive count enables pre-extension after that many groups below bulk_bytes.
+
+<a id="store-journal-lock-poll-ns"></a>
+
+## `store.journal.lock_poll_ns`
+
+Store binds this `u64` at open. Directory. Defaults to 1000000 nanoseconds. Each positive polling interval ends by the operation deadline.
+
 <a id="store-scrub-target-ms"></a>
 
 ## `store.scrub.target_ms`
@@ -309,6 +339,12 @@ Store binds this `u64` at open. Bucket and sim holders. Defaults to 300000 milli
 ## `store.snapshot.lease_generations`
 
 Store binds this `u64` at open. Bucket and sim holders. Defaults to 8 generations. Requires a positive count. Capturing another generation first expires the oldest if necessary.
+
+<a id="store-archive-probe-deadline-ns"></a>
+
+## `store.archive.probe_deadline_ns`
+
+Store binds this `u64` at open. Bucket reclaim probes. Defaults to 100000000 nanoseconds. Requires a positive interval. Each attempt ends by the caller's deadline and the archive operation deadline.
 
 <a id="store-archive-binding"></a>
 
@@ -537,6 +573,12 @@ The host binds this `u64` when designating a compiler. Positive concurrent worke
 ## `host.compiler.queue`
 
 The host binds this `u64` when designating a compiler. Waiting requests. The queue admits only funded input bytes. Defaults to 64.
+
+<a id="build-store-tool-root-bytes"></a>
+
+## `build.store_tool.root_bytes`
+
+The distribution binds this `u64` at build time. Default 1,073,741,824 bytes. Root allowance in bytes for the distribution's Store tools. At least 288 bytes funds root startup. A capture must reserve its measured need before producing output.
 
 <a id="host-backing"></a>
 

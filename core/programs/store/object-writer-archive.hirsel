@@ -5,7 +5,7 @@ pub type ObjectArchiveReclaimConfig: send {
     hold_bytes: u64,
     sink_control: Sender[history.ArchiveLaneMsg],
     clock: Clock,
-    op_ms: u64
+    probe_ns: u64
 }
 
 pub type ArchiveObservedState: send {
@@ -193,7 +193,7 @@ pub fn archive_reclaim_protect(mut lane: ObjectJournalSession, mut pass: Reclaim
     }
     let head = history.register_head(lane.register)
     let acked_through = match history.archive_head_fetch_channel(channel.sender(cfg.sink_control),
-        head.store, cfg.clock, cfg.op_ms) {
+        head.store, cfg.clock, deadline, cfg.probe_ns) {
         Ok(Some((sink_head, _))) if sink_head.binding_id == cfg.binding_id && !sink_head.open_gap =>
             match sink_head.through {
             Some(c) => c.ordinal,
@@ -229,7 +229,6 @@ pub fn archive_reclaim_protect(mut lane: ObjectJournalSession, mut pass: Reclaim
             map.insert(mut pass.leased, take key, ())
         }
     }
-    let _ = deadline
     Ok(())
 }
 

@@ -18,7 +18,7 @@ fn capture_chunk_at(mut file: HostFile, path: String, mut source: CaptureChunk, 
     }
     source.raw = list.new()
     source.base = at
-    let width = order.min(journal.JOURNAL_CHUNK_BYTES, source.end - at)
+    let width = order.min(format.REPLAY_CHUNK_BYTES, source.end - at)
     source.raw = manifest.disk_read_buffer(width)?
     while list.len(source.raw) < width {
         format.check_journal_deadline(source.deadline)?

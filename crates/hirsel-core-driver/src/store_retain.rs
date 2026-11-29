@@ -80,7 +80,7 @@ pub unsafe fn run(args: &[&str], adapter: Adapter, layout: &'static Layout) -> i
         // grants and their tables start empty.
         std::mem::zeroed()
     };
-    config.root_limit = 1 << 30;
+    config.root_limit = layout.root_limit;
     config.directories = directories.as_ptr();
     config.directories_len = directories.len();
     config.grant_mask = (1 << CLOCK) | (1 << RANDOM) | (1 << TASKS);

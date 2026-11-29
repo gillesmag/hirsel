@@ -3,6 +3,7 @@
 #[derive(Clone, Copy)]
 #[repr(C)]
 pub struct Layout {
+    pub root_limit: u64,
     pub argument_size: u64,
     pub argument_align: u64,
     pub argument_charge: u64,
@@ -27,8 +28,9 @@ pub struct Layout {
 }
 
 impl Layout {
-    pub(crate) fn words(self) -> [u64; 21] {
+    pub(crate) fn words(self) -> [u64; 22] {
         let Self {
+            root_limit,
             argument_size,
             argument_align,
             argument_charge,
@@ -52,6 +54,7 @@ impl Layout {
             result_version,
         } = self;
         [
+            root_limit,
             argument_size,
             argument_align,
             argument_charge,

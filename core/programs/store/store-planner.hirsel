@@ -1,6 +1,11 @@
 pub type Kind: send = Memory | Directory | Bucket(std.object.LaneConfig)
 
 type OpenPlan: send {
+    pager_queue: u64,
+    frame_batch: u64,
+    bulk_bytes: u64,
+    small_groups: u64,
+    lock_poll_ns: u64,
     archive: Option[ArchiveSettings],
     scrub_pace: Option[ScrubConfig],
     round_history: u64,
@@ -165,7 +170,8 @@ fn add_directory_terms(mut parts: WriterParts, resident: u64, supplied: Option[u
     writer_add(mut parts, "head_directory_walk", head_directory.walk_bytes())
 }
 
-fn largest_resident(room: u64, fixed_phase: u64, cut: Option[u64], bank: Option[u64]) -> u64 {
+fn largest_resident(room: u64, fixed_phase: u64, cut: Option[u64], bank: Option[u64],
+    tiered_queue: Option[(u64, u64)]) -> u64 {
     let mut low = 0u64
     let mut high = room
     while low < high {
@@ -177,7 +183,8 @@ fn largest_resident(room: u64, fixed_phase: u64, cut: Option[u64], bank: Option[
             None => fixed_phase,
         }
         let needed = match directory_envelope(r, bank) {
-            Some(envelope) => int.checked_add(r, envelope),
+            Some(envelope) => int.checked_add(r, int.saturating_add(envelope, pager_queue_for(r,
+                tiered_queue))),
             None => None,
         }
         if let Some(amount) = needed {
@@ -223,6 +230,16 @@ fn tiered_fixed(dirty: u64, task_bytes: u64) -> Option[u64] {
 fn tiered_minimum(o: Settings) -> Option[u64] {
     let (sizes, _) = tiered_sizes_at(MIN_WRITER_PINS, 18446744073709551615u64, o)?
     int.checked_add(sizes.cache, tiered_fixed(sizes.dirty, sizes.pager)?)
+}
+
+// The opener owns the request channel whenever this resident shape starts a pager.
+fn pager_queue_for(resident: u64, queue: Option[(u64, u64)]) -> u64 {
+    if let Some((floor, amount)) = queue {
+        if resident >= floor {
+            return amount
+        }
+    }
+    0
 }
 
 // The open's Tiered floor (§13.8): the writer partition is at least Wmin and
@@ -405,11 +422,14 @@ fn writer_settings(kind: Kind, o: OpenPlan) -> Settings {
     if let Memory = kind {
         // Memory uses the group settings without a disk reservation.
     } else {
+        configured.transfer = Some(TransferSettings(frame_batch: Some(o.frame_batch)))
         configured.journal_limit = Some(o.journal_limit)
         configured.checkpoint_bytes = Some(o.checkpoint_bytes)
         configured.pack_bytes = Some(o.pack_bytes)
         configured.create = Some(o.create)
         if let Directory = kind {
+            configured.journal = Some(JournalSettings(bulk_bytes: Some(o.bulk_bytes),
+                small_groups: Some(o.small_groups), lock_poll_ns: Some(o.lock_poll_ns)))
             configured.lock_wait_ms = Some(o.lock_wait_ms)
         }
         configured.free_budget = Some(o.free_budget)
@@ -417,6 +437,7 @@ fn writer_settings(kind: Kind, o: OpenPlan) -> Settings {
         configured.compact_permille = Some(o.compact_permille)
         if o.writer_pin_bytes != 0 || o.cache_bytes != 0 || o.dirty_bytes != 0 ||
             o.pager_task_bytes != 0 {
+            configured.tiered_pager_queue = Some(o.pager_queue)
             configured.writer_pin_bytes = Some(o.writer_pin_bytes)
             configured.cache_bytes = Some(o.cache_bytes)
             configured.dirty_bytes = Some(o.dirty_bytes)
@@ -459,7 +480,8 @@ fn writer_reservation(kind: Kind, share: u64, o: Settings) -> Result[(OpenPlan, 
     if let Memory = kind {
         let mut parts = writer_parts()
         let resident = history.size_or(o.resident_limit, order.max(largest_resident(
-            int.saturating_sub(share, history.MIB), 0, None, o.head_directory_bytes), history.MIB))
+            int.saturating_sub(share, history.MIB), 0, None, o.head_directory_bytes, None),
+            history.MIB))
         writer_add(mut parts, "memory_keep", history.MIB)
         add_directory_terms(mut parts, resident, o.head_directory_bytes)
         writer_add(mut parts, "resident_limit", order.max(resident, history.MIB))
@@ -500,8 +522,14 @@ fn make_sized_options(kind: Kind, o: Settings, commits: u32, group: u64, checkpo
         wait_ticket_groups
     }
     let lifetime = snapshot_fields(o.snapshot)
-    OpenPlan(archive: o.archive, scrub_pace: pace, round_history: history.size_or(
-        scrub.round_history, MAX_SCRUB_ROUNDS), journal_timing: timing, wait_for_ticket: wait,
+    let policy = journal_fields(o.journal)
+    OpenPlan(pager_queue: history.size_or(o.tiered_pager_queue, DEFAULT_PAGER_QUEUE),
+        frame_batch: history.size_or(frame_batch_setting(o), DEFAULT_FRAME_BATCH),
+        bulk_bytes: history.size_or(policy.bulk_bytes, DEFAULT_BULK_BYTES),
+        small_groups: history.size_or(policy.small_groups, DEFAULT_SMALL_GROUPS),
+        lock_poll_ns: history.size_or(policy.lock_poll_ns, DEFAULT_LOCK_POLL_NS),
+        archive: o.archive, scrub_pace: pace, round_history: history.size_or(scrub.round_history,
+        MAX_SCRUB_ROUNDS), journal_timing: timing, wait_for_ticket: wait,
         head_directory_bytes: o.head_directory_bytes, create: match o.create {
         Some(value) => value,
         None => true
@@ -603,6 +631,13 @@ fn bucket_cut_parts(pack: u64, l: StoreLimits) -> WriterParts {
 fn disk_reservation(kind: Kind, share: u64, o: Settings) -> Result[(OpenPlan, WriterPlan),
     WriterParts] {
     let unbounded = 18446744073709551615u64
+    let batch = history.size_or(frame_batch_setting(o), DEFAULT_FRAME_BATCH)
+    let batch_charge = history.size_or(charge.seq(bytes[u8], batch), unbounded)
+    if batch_charge > share {
+        let mut short = writer_parts()
+        writer_add(mut short, "store.transfer.frame_batch", batch_charge)
+        return Error(take short)
+    }
     let pack = history.size_or(o.pack_bytes, default_pack_bytes(share))
     let checkpoint_budget = history.size_or(o.checkpoint_bytes, pack)
     let l = limits_from_rep(types.named_limits(optional_limits_to_rep(o.limits)))
@@ -628,7 +663,7 @@ fn disk_reservation(kind: Kind, share: u64, o: Settings) -> Result[(OpenPlan, Wr
         }
     }
     let mut cut_parts = writer_parts()
-    let mut recovery = journal.JOURNAL_CHUNK_BYTES + frame
+    let mut recovery = 2 * format.REPLAY_CHUNK_CHARGE + frame
     if let Bucket(config) = kind {
         let lanes = std.object.lane_reservation(config)
         valid = valid && lanes != None
@@ -676,16 +711,22 @@ fn disk_reservation(kind: Kind, share: u64, o: Settings) -> Result[(OpenPlan, Wr
     writer_add(mut cut_parts, "checkpoint_task_fixed", CUT_FIXED_BYTES)
     writer_add(mut cut_parts, "cut_step", cut_step_bytes(l))
     let cut_fixed = history.size_or(writer_total(cut_parts), unbounded)
+    let tiered_floor = tiered_minimum(o)
+    let tiered_queue = match tiered_floor {
+        Some(minimum) => Some((minimum, option.unwrap(pager.queue_charge(history.size_or(
+            o.tiered_pager_queue, DEFAULT_PAGER_QUEUE))))),
+        None => None,
+    }
     let derived = match writer_total(parts) {
         Some(lifetime) => {
             let steady = int.saturating_sub(share, lifetime)
             largest_resident(steady, order.max(write, recovery), Some(cut_fixed),
-                o.head_directory_bytes)
+                o.head_directory_bytes, tiered_queue)
         },
         None => 0u64,
     }
     let floor_resident = if supplied_tiered(o) {
-        history.size_or(tiered_minimum(o), unbounded)
+        history.size_or(tiered_floor, unbounded)
     } else {
         history.MIB
     }
@@ -693,6 +734,10 @@ fn disk_reservation(kind: Kind, share: u64, o: Settings) -> Result[(OpenPlan, Wr
     let minimum = order.max(resident, floor_resident)
     if resident < minimum {
         valid = false
+    }
+    let queue = pager_queue_for(minimum, tiered_queue)
+    if queue != 0 {
+        writer_add(mut parts, "store.tiered_pager_queue", queue)
     }
     writer_add(mut parts, "resident_limit", minimum)
     add_directory_terms(mut parts, minimum, o.head_directory_bytes)
@@ -709,7 +754,8 @@ fn disk_reservation(kind: Kind, share: u64, o: Settings) -> Result[(OpenPlan, Wr
         writer_add(mut parts, "frames_in_flight", frame)
     } else {
         if let Directory = kind {
-            writer_add(mut parts, "journal_chunk", journal.JOURNAL_CHUNK_BYTES)
+            writer_add(mut parts, "journal_chunk", format.REPLAY_CHUNK_CHARGE)
+            writer_add(mut parts, "direct_pack_chunk", format.REPLAY_CHUNK_CHARGE)
             writer_add(mut parts, "recovered_frame", frame)
         } else {
             writer_add(mut parts, "recovery", recovery)

@@ -533,7 +533,8 @@ fn journal_coalesce_and_end_cadence(tasks: Tasks) -> Result[(), Error] waits {
     let ctx = format.DiskContext(store: store_key_to_rep(id), role: 2, seq: 7)
     let mut creation = failure_result_from_rep(journal.disk_creation_block())?
     let (take segment, take end_file, take header) = failure_result_from_rep(
-        journal.disk_new_segment(d, c, store_key_to_rep(id), 7, 0, mut creation))?
+        journal.disk_new_segment(d, c, store_key_to_rep(id), 7, 0, DEFAULT_LOCK_POLL_NS,
+        mut creation))?
     let journal.DirJournalChannels(frames: take send, queued: take receive, acks: take acks,
         received: take received, ready: take ready, waiting: take waiting,
         written_send: take notices, written_receive: take written, synced_send: take synced_send,
@@ -543,7 +544,8 @@ fn journal_coalesce_and_end_cadence(tasks: Tasks) -> Result[(), Error] waits {
     cadence_frame(group, send, ctx, 1)
     cadence_frame(group, send, ctx, 2)
     result.unwrap(journal.seal_group(group, send, true, EarlySync))
-    let cadence_spec = journal.JournalCadence(end_groups: 3, end_interval_ms: 10)
+    let cadence_spec = journal.JournalCadence(bulk_bytes: DEFAULT_BULK_BYTES,
+        small_groups: DEFAULT_SMALL_GROUPS, end_groups: 3, end_interval_ms: 10)
     let input = journal.JournalWorker(store: store_key_to_rep(id), seq: 7, segment: take segment,
         end_file: take end_file, returned: take returned, group_bytes: 65536, clock: c,
         timing: true, cadence: cadence_spec, zero_extension: true, receive: take receive,
@@ -620,12 +622,14 @@ fn cadence_failed_write(tasks: Tasks, c: Clock, fail_end: bool) -> Result[(), Er
     let id = StoreId(hi: 1, lo: 2)
     let mut creation = failure_result_from_rep(journal.disk_creation_block())?
     let (take segment, take end_file, take header) = failure_result_from_rep(
-        journal.disk_new_segment(d, c, store_key_to_rep(id), 7, 0, mut creation))?
+        journal.disk_new_segment(d, c, store_key_to_rep(id), 7, 0, DEFAULT_LOCK_POLL_NS,
+        mut creation))?
     let journal.DirJournalChannels(frames: take send, queued: take receive, acks: take acks,
         received: take received, ready: take ready, waiting: take waiting,
         written_send: take notices, written_receive: take written, synced_send: take synced_send,
         synced_receive: take synced) = journal.dir_journal_channels()
-    let cadence_spec = journal.JournalCadence(end_groups: 1, end_interval_ms: 10)
+    let cadence_spec = journal.JournalCadence(bulk_bytes: DEFAULT_BULK_BYTES,
+        small_groups: DEFAULT_SMALL_GROUPS, end_groups: 1, end_interval_ms: 10)
     let (returned, recycled): (Sender[Bytes], Receiver[Bytes]) = channel.new(1)
     let group = journal.group_head(1, 65536, header, c, true, take recycled)
     let input = journal.JournalWorker(store: store_key_to_rep(id), seq: 7, segment: take segment,
@@ -686,9 +690,9 @@ fn cadence_failed_write(tasks: Tasks, c: Clock, fail_end: bool) -> Result[(), Er
 
 fn journal_crash_cadence(scenario: View[String]) -> (String, journal.JournalCadence) {
     if scenario == "journal-group-cadence" {
-        ("journal-group", journal.DIRECTORY_JOURNAL_CADENCE)
+        ("journal-group", journal.directory_cadence(DEFAULT_BULK_BYTES, DEFAULT_SMALL_GROUPS))
     } else if scenario == "journal-rotate-cadence" {
-        ("journal-rotate", journal.DIRECTORY_JOURNAL_CADENCE)
+        ("journal-rotate", journal.directory_cadence(DEFAULT_BULK_BYTES, DEFAULT_SMALL_GROUPS))
     } else {
         (clone(scenario), JOURNAL_IMMEDIATE_CADENCE)
     }

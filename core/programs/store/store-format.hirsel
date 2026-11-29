@@ -443,6 +443,21 @@ pub fn word_be(raw: Bytes, offset: u64) -> u64 {
     value
 }
 
+// Buffered journal and direct-pack verification use the same replay window.
+pub const REPLAY_CHUNK_BYTES: u64 = 65536
+
+pub const REPLAY_CHUNK_CHARGE: u64 = replay_chunk_charge(REPLAY_CHUNK_BYTES)
+
+fn replay_chunk_charge(width: u64) -> u64 {
+    if width == 0 {
+        core.fail("store.journal.replay_chunk_bytes must be positive")
+    }
+    let Some(amount) = charge.seq(bytes[u8], width) else {
+        core.fail("store.journal.replay_chunk_bytes overflows its buffer charge")
+    }
+    amount
+}
+
 pub fn round8(n: u64) -> u64 {
     ((n + 7) / 8) * 8
 }

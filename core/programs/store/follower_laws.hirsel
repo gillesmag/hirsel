@@ -2,6 +2,12 @@
 // while reserving only the pack and resident room these histories need.
 fn follower_law_plan(kind: Kind, o: OpenPlan) -> FollowerPlan {
     let mut effective: OpenPlan = clone(o)
+    // This resident-only fixture shrinks the writer shape to one MiB.
+    // The original writer's Tiered partitions belonged to its larger share.
+    effective.cache_bytes = 0
+    effective.writer_pin_bytes = 0
+    effective.dirty_bytes = 0
+    effective.pager_task_bytes = 0
     effective.resident_limit = 1048576
     effective.pack_bytes = 65536
     effective.checkpoint_bytes = 65536

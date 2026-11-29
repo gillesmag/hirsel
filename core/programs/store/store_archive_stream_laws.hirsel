@@ -37,8 +37,8 @@ fn la8_run(d: Dir, sim: BucketSim, tasks: Tasks, c: Clock, r: Random) -> Result[
         "la8-a/"), 2)?
     let sink_ov = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 803, string.from(
         "streams/sub/"), 2)?
-    let a_opts = ArchiveSettings(binding: Some(1u64), op_ms: Some(DF_OP_MS), tick_ms: Some(
-        60000u64), hold_bytes: Some(65536u64), task_bytes: None)
+    let a_opts = ArchiveSettings(probe_deadline_ns: None, binding: Some(1u64), op_ms: Some(
+        DF_OP_MS), tick_ms: Some(60000u64), hold_bytes: Some(65536u64), task_bytes: None)
     let st_ov = streamed(object_authority(take cl_ov, "bucket", DF_OP_MS), take slot_ov)?
     match archived(take st_ov, take sink_ov, 1) {
         Error(Stream(Overlap)) => (),
@@ -339,8 +339,8 @@ fn residency_hold_case(d: Dir, c: Clock, tasks: Tasks, budget: u64, short: bool,
     let r = provide.random(seed)
     let source = arch_law_sink_client(sim, tasks, 41, "hold-place/")?
     let sink = df_client_host(sim.endpoint, sim.time, tasks, "s3.test", 42, "hold-sink/", 2)?
-    let policy = ArchiveSettings(binding: Some(1u64), op_ms: Some(DF_OP_MS), tick_ms: Some(
-        600000u64), hold_bytes: Some(budget), task_bytes: None)
+    let policy = ArchiveSettings(probe_deadline_ns: None, binding: Some(1u64), op_ms: Some(
+        DF_OP_MS), tick_ms: Some(600000u64), hold_bytes: Some(budget), task_bytes: None)
     let mut options = exit_open_opts(true, 1)
     options.retain = 2
     let authority = archived(object_authority(take source, "bucket", DF_OP_MS), take sink, 1)?

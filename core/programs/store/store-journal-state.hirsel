@@ -65,6 +65,7 @@ pub fn first_live(retention: RecordRetention) -> u64 {
 }
 
 pub opaque type DirJournalState {
+    poll_ns: u64,
     lock: HostFile,
     d: Dir,
     creation: Bytes,
@@ -124,7 +125,7 @@ pub type DirJournalStart {
 }
 
 pub fn start_directory(tasks: Tasks, d: Dir, c: Clock, id: types.StoreKey, group_commits: u32,
-    group_bytes: u32, cadence: JournalCadence, zero_extension: bool, timing: bool,
+    group_bytes: u32, cadence: JournalCadence, zero_extension: bool, timing: bool, poll_ns: u64,
     take start: DirJournalStart) -> Result[DirJournalState, types.Failure] waits {
     let DirJournalStart(lock: take lock, seq, uncovered, creation: take creation,
         segment: take segment, end_file: take end_file, header: take header) = take start
@@ -152,11 +153,11 @@ pub fn start_directory(tasks: Tasks, d: Dir, c: Clock, id: types.StoreKey, group
         Error((problem, _)) => return Error(Full(Allocation(problem))),
     }
     types.capacity(result.unwrap(channel.receive(waiting)))?
-    Ok(DirJournalState(lock: take lock, d: d, creation: take creation, file_seq: seq, file_end: 72,
-        group: take group, head_managed: false, creations: 1, ticket_waits: 0, ticket_wait_ns: 0,
-        journal: take frames, acks: take journal_received, accounting: queue_accounting(uncovered),
-        written: take written_receive, written_send: take written_send, synced: Some(
-        take synced_receive), writer: take writer))
+    Ok(DirJournalState(poll_ns, lock: take lock, d: d, creation: take creation, file_seq: seq,
+        file_end: 72, group: take group, head_managed: false, creations: 1, ticket_waits: 0,
+        ticket_wait_ns: 0, journal: take frames, acks: take journal_received,
+        accounting: queue_accounting(uncovered), written: take written_receive,
+        written_send: take written_send, synced: Some(take synced_receive), writer: take writer))
 }
 
 pub fn directory(state: DirJournalState) -> Dir {
@@ -273,7 +274,7 @@ pub fn dir_sync_notices(mut state: DirJournalState) -> Option[Receiver[()]] {
 pub fn rotate(mut state: DirJournalState, c: Clock, id: types.StoreKey, seq: u64, previous: u64) ->
     Result[bool, types.Failure] waits {
     let (take segment, take end_file, take header) = disk_new_segment(state.d, c, id, seq, previous,
-        mut state.creation)?
+        state.poll_ns, mut state.creation)?
     state.creations += 1u64
     submit_group(state, true, Boundary)?
     reset_header(state.group, take header)

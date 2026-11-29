@@ -363,9 +363,9 @@ For offline replay of served calls, see
 [Recording a serving Place](../recording.md#recording-a-serving-place).
 
 `inspect` and `stats` do not open the store. They reserve the prepared capture's computed need
-inside `store_tool`'s fixed 1 GiB root, and print `hirsel store <verb> needs N bytes` on stderr
+inside the tool's [build-time root allowance](../operator-settings.md#build-store-tool-root-bytes), and print `hirsel store <verb> needs N bytes` on stderr
 when they succeed. A `Full` refusal prints the need's parts; its remedy line names the need and
-the fixed root, then says that no `store_tool` route reads a catalog this large.
+the build setting for a larger tool image.
 
 A backup opens the store as its writer, so a store another process holds exits 75 and is not
 changed. A store a place serves is backed up through its host, which is not built yet. A

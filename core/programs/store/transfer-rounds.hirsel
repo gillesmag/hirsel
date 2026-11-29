@@ -254,8 +254,8 @@ pub fn same_stamp(a: ExportStampRep, b: ExportStampRep) -> bool {
 }
 
 // Writes ROUND: the meta frame, then one frame per op in key order.
-pub fn write_round(d: Dir, id: types.StoreKey, take meta: RoundMeta, ops: List[RoundOp]) -> Result[
-    (), DeployFailure] waits {
+pub fn write_round(d: Dir, frame_batch: u64, id: types.StoreKey, take meta: RoundMeta, ops: List[
+    RoundOp]) -> Result[(), DeployFailure] waits {
     let ctx = format.DiskContext(store: id, role: ROUND_ROLE, seq: meta.round)
     let meta_codec: std.codec.Codec[RoundMeta] = std.codec.of()
     let mut encoded: Bytes = list.new()
@@ -263,7 +263,7 @@ pub fn write_round(d: Dir, id: types.StoreKey, take meta: RoundMeta, ops: List[R
     if list.len(encoded) > option.unwrap(manifest.disk_kind_limit(0x0086)) {
         return Error(Scratch(Limit(Value)))
     }
-    let mut file = scratch_result(open_frames(d, "ROUND", ctx))?
+    let mut file = scratch_result(open_frames(d, "ROUND", ctx, frame_batch))?
     scratch_result(write_prepared_payload(mut file, 0x0086, encoded))?
     let op_codec: std.codec.Codec[RoundOp] = std.codec.of()
     for op in ops {

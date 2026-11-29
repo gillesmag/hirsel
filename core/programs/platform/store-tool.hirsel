@@ -312,7 +312,7 @@ fn capture_shortage(err: Stderr, verb: String, c: Capacity, parts: List[store.Pa
         let mut remedy = string.from("hirsel store: the need is ")
         string.push_u64(mut remedy, c.requested)
         string.push(mut remedy,
-            " bytes in the fixed 1 GiB store_tool root; no store_tool route reads a catalog this large\n")
+            " bytes; rebuild the tool with a larger build.store_tool.root_bytes\n")
         let _ = stderr.write(err, remedy)
     }
     Error(Exit(status: 1u8))

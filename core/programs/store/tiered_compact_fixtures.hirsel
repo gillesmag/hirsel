@@ -102,10 +102,10 @@ fn with_cohort_packs(d: Dir, tasks: Tasks, counts: Inline[u64, 4], trace: scoped
             inventory: pack, object: None))
         packs = take revised
     }
-    let funding = pager.TieredPagerFunding(cache_bytes: 4096, writer_pin_bytes: 4096,
-        pager_task_bytes: 1048576, cut_pins: true)
+    let funding = pager.TieredPagerFunding(queue_slots: DEFAULT_PAGER_QUEUE, cache_bytes: 4096,
+        writer_pin_bytes: 4096, pager_task_bytes: 1048576, cut_pins: true)
     let (take requests, take worker) = failure_result_from_rep(object_writer.start_tiered_pager(
-        tasks, store_key_to_rep(owner), 0, PagerDirectory(fixtures), funding, 4))?
+        tasks, store_key_to_rep(owner), 0, PagerDirectory(fixtures), funding))?
     let source = pager.TieredPageSource(pager: Some(take requests), packs: take packs,
         next_stamp: 100, deadline: 0)
     let checked = trace(source, mut state)

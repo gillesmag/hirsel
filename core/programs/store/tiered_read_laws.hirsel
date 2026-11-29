@@ -134,7 +134,8 @@ fn test_l62_pager_point_batch(d: Dir, tasks: Tasks) -> Result[(), Error] waits {
     let root = l68_write_page_pack(fixtures, owner, 9, 50, std.page.payload(branch_image))?
     let (requests, take worker) = failure_result_from_rep(object_writer.start_tiered_pager(tasks,
         store_key_to_rep(owner), 0, PagerDirectory(fixtures), pager.TieredPagerFunding(
-        cache_bytes: 4096, writer_pin_bytes: 0, pager_task_bytes: 1048576, cut_pins: false), 4))?
+        queue_slots: DEFAULT_PAGER_QUEUE, cache_bytes: 4096, writer_pin_bytes: 0,
+        pager_task_bytes: 1048576, cut_pins: false)))?
     let delivered = l62_deliver_branch(requests, root, leaf)
     let _ = take requests
     let _ = result.unwrap(task.join(take worker))
@@ -236,8 +237,8 @@ fn test_l62_reader_reservation(d: Dir, c: Clock, tasks: Tasks) -> Result[(), Err
     l62_grant_cache_frames(db.store, true)?
     let (take requests, take worker) = failure_result_from_rep(object_writer.start_tiered_pager(
         tasks, store_key_to_rep(db.store), open_number(db), PagerDirectory(d),
-        pager.TieredPagerFunding(cache_bytes: 32 * 1048576, writer_pin_bytes: 0,
-        pager_task_bytes: 1048576, cut_pins: false), 4))?
+        pager.TieredPagerFunding(queue_slots: DEFAULT_PAGER_QUEUE, cache_bytes: 32 * 1048576,
+        writer_pin_bytes: 0, pager_task_bytes: 1048576, cut_pins: false)))?
     let _ = pager.replace_requests(mut db.pager, Some(take requests))
     let admitted = l62_reader_grants(db)
     let _ = take db
@@ -390,8 +391,8 @@ fn test_l62_pager_reads_replayed_points(d: Dir, tasks: Tasks) -> Result[(), Erro
         inventory: inventory, object: None))
     let (take pager_link, take worker) = failure_result_from_rep(object_writer.start_tiered_pager(
         tasks, store_key_to_rep(owner), 0, PagerDirectory(fixtures), pager.TieredPagerFunding(
-        cache_bytes: 32 * 1048576, writer_pin_bytes: 0, pager_task_bytes: 1048576, cut_pins: false),
-        4))?
+        queue_slots: DEFAULT_PAGER_QUEUE, cache_bytes: 32 * 1048576, writer_pin_bytes: 0,
+        pager_task_bytes: 1048576, cut_pins: false)))?
     let source = pager.TieredPageSource(pager: Some(take pager_link), packs: take packs,
         next_stamp: 41, deadline: 0)
     let checked = l62_read_replayed_point(source, base)
@@ -447,7 +448,8 @@ fn test_l62_batch_error_follows_touch(d: Dir, tasks: Tasks) -> Result[(), Error]
         inventory: inventory, object: None))
     let (take pager_link, take worker) = failure_result_from_rep(object_writer.start_tiered_pager(
         tasks, store_key_to_rep(owner), 1, PagerDirectory(fixtures), pager.TieredPagerFunding(
-        cache_bytes: 4096, writer_pin_bytes: 0, pager_task_bytes: 1048576, cut_pins: false), 4))?
+        queue_slots: DEFAULT_PAGER_QUEUE, cache_bytes: 4096, writer_pin_bytes: 0,
+        pager_task_bytes: 1048576, cut_pins: false)))?
     let source = pager.TieredPageSource(pager: Some(take pager_link), packs: take packs,
         next_stamp: 51, deadline: 0)
     let checked = l62_check_batch_error_order(source, owner, base)
@@ -944,11 +946,11 @@ fn test_l62_replayed_log_masks_cold_rows() -> Result[(), Error] waits {
 @test
 fn test_l70_pager_admits_cache_backing(d: Dir, tasks: Tasks) -> Result[(), Error] waits {
     let owner = StoreId(hi: 3, lo: 4)
-    let funding = pager.TieredPagerFunding(cache_bytes: 12 * 1048576, writer_pin_bytes: 4 * 1048576,
-        pager_task_bytes: 65536, cut_pins: false)
+    let funding = pager.TieredPagerFunding(queue_slots: 1, cache_bytes: 12 * 1048576,
+        writer_pin_bytes: 4 * 1048576, pager_task_bytes: 65536, cut_pins: false)
     let short = failure_result_from_rep(types.capacity(bound bytes 1048576 {
         failure_result_from_rep(object_writer.start_tiered_pager(tasks, store_key_to_rep(owner), 1,
-            PagerDirectory(d), funding, 1))
+            PagerDirectory(d), funding))
     }))?
     let Error(Full(Allocation(problem))) = take short else {
         fail("L70: the pager started without backing its cache")
@@ -960,7 +962,7 @@ fn test_l70_pager_admits_cache_backing(d: Dir, tasks: Tasks) -> Result[(), Error
     }
     let funded = failure_result_from_rep(types.capacity(bound bytes 12652544 {
         failure_result_from_rep(object_writer.start_tiered_pager(tasks, store_key_to_rep(owner), 1,
-            PagerDirectory(d), funding, 1))
+            PagerDirectory(d), funding))
     }))?
     let (take requests, take worker) = funded?
     let _ = take requests

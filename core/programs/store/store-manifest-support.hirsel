@@ -801,9 +801,10 @@ fn journal_chunk(mut input: format.JournalInput, path: String, offset: u64) -> R
     format.refill_journal_chunk(mut input, path, offset)
 }
 
-pub fn journal_wait_shared(mut file: HostFile, c: Clock) -> Result[(), types.Failure] waits {
+pub fn journal_wait_shared(mut file: HostFile, c: Clock, poll_ns: u64) -> Result[(),
+    types.Failure] waits {
     while !disk_io(host.try_lock_shared(mut file))? {
-        std.clock.sleep_ns(c, 1000000)
+        std.clock.sleep_ns(c, poll_ns)
     }
     Ok(())
 }

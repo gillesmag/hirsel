@@ -440,8 +440,8 @@ fn table_follower_witness(d: Dir, c: Clock, r: Random, tasks: Tasks, cell: Table
     let mut progress = object_writer.LogCaptureProgress(next_id: 1, last: None)
     let previous: Option[Arc[object_writer.FollowCapture]] = if cell.previous == TABLE_ADVANCING {
         table_write_published(dir, id, first, cell)
-        let published = match log_follow_capture(dir, time, TABLE_NO_DEADLINE, mut progress, Some(
-            id), TABLE_CEILING, None) {
+        let published = match log_follow_capture(dir, time, DEFAULT_LOCK_POLL_NS, TABLE_NO_DEADLINE,
+            mut progress, Some(id), TABLE_CEILING, None) {
             Ok(Some(take captured)) => take captured,
             _ => fail("recovery table: the fixture's published capture failed"),
         }
@@ -484,7 +484,8 @@ fn table_follower_witness(d: Dir, c: Clock, r: Random, tasks: Tasks, cell: Table
         None
     }
     let outcome: Result[Option[Arc[object_writer.FollowCapture]], Error] = {
-        let mut source: object_writer.FollowerSource = DirectorySource(proxy, time)
+        let mut source: object_writer.FollowerSource = DirectorySource(proxy, time,
+            DEFAULT_LOCK_POLL_NS)
         match take previous {
             Some(take published) => {
                 let deadline = if cell.fence == TABLE_DEADLINE {

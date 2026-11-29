@@ -31,9 +31,9 @@ pub fn capture_need(p: PreparedCapture) -> Need {
         capture_need_part(mut n, "bitmaps", 2 * capture.capture_bitmap_bytes(p.state))
         capture_need_part(mut n, "branches", capture.CAPTURE_BRANCH * capture.capture_branch_slots(
             capture.prepared_manifest(p.state).limits))
-        capture_need_part(mut n, "chunk", journal.JOURNAL_CHUNK_BYTES)
+        capture_need_part(mut n, "journal and direct pack chunks", 2 * format.REPLAY_CHUNK_CHARGE)
         if p.purpose == Copy {
-            capture_need_part(mut n, "copy chunk", journal.JOURNAL_CHUNK_BYTES)
+            capture_need_part(mut n, "copy chunk", format.REPLAY_CHUNK_CHARGE)
         }
         capture_need_part(mut n, "scratch", capture.CAPTURE_PATH + capture.CAPTURE_SCRATCH)
         return take n
@@ -44,7 +44,7 @@ pub fn capture_need(p: PreparedCapture) -> Need {
         p.state).next_table)))
     capture_need_part(mut n, "catalog", capture.capture_add(capture.capture_mul(capture.NAME_SLOT,
         capture.prepared_names(p.state)), capture.prepared_name_bytes(p.state)))
-    capture_need_part(mut n, "chunk", journal.JOURNAL_CHUNK_BYTES)
+    capture_need_part(mut n, "chunk", format.REPLAY_CHUNK_CHARGE)
     capture_need_part(mut n, "scratch", capture.CAPTURE_SCRATCH)
     take n
 }
@@ -56,8 +56,8 @@ pub fn prepare(d: Dir, c: Clock, purpose: Purpose) -> Result[PreparedCapture, Er
         Copy => Some(failure_result_from_rep(capture.backup_lock(d))?),
     }
     let prepared = match take lock {
-        Some(take held) => capture.prepare_locked(c, take held),
-        None => capture.prepare_live(d, c),
+        Some(take held) => capture.prepare_locked(c, DEFAULT_LOCK_POLL_NS, take held),
+        None => capture.prepare_live(d, c, DEFAULT_LOCK_POLL_NS),
     }
     let state = failure_result_from_rep(take prepared)?
     Ok(PreparedCapture(purpose, state: take state))

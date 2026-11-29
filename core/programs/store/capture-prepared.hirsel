@@ -32,8 +32,21 @@ pub const NAME_SLOT: u64 = 32
 
 pub const CAPTURE_SCRATCH: u64 = 32768
 
-pub const BOOTSTRAP: u64 = 2 * manifest.PAGE_MANIFEST_FILE_LIMIT + MANIFEST_DECODED + END_IMAGE +
-    journal.JOURNAL_CHUNK_BYTES + types.FRAME_LIMIT + CAPTURE_PATH + CAPTURE_SCRATCH
+const BOOTSTRAP_FIXED: u64 = 2 * manifest.PAGE_MANIFEST_FILE_LIMIT + MANIFEST_DECODED + END_IMAGE +
+    types.FRAME_LIMIT + CAPTURE_PATH + CAPTURE_SCRATCH
+
+pub const BOOTSTRAP: u64 = BOOTSTRAP_FIXED + format.REPLAY_CHUNK_CHARGE
+
+// Copy may need the journal, direct pack and output buffers together. Prove
+// that the fixed part of its largest scratch scope is representable at build.
+const _: () = require_capture_chunks(format.REPLAY_CHUNK_CHARGE)
+
+fn require_capture_chunks(chunk: u64) {
+    let fixed = BOOTSTRAP_FIXED + CAPTURE_PATH + CAPTURE_BRANCH * (types.META_LIMIT / 143 + 1)
+    if chunk > (18446744073709551615u64 - fixed) / 3 {
+        core.fail("store.journal.replay_chunk_bytes overflows capture scratch")
+    }
+}
 
 pub type PreparedSegment: send {
     seq: u64,
@@ -78,7 +91,7 @@ pub fn capture_branch_slots(limits: types.LimitsRep) -> u64 {
 pub fn capture_check_scratch(p: PreparedState) -> u64 {
     // A collections-map path can lead into a second page tree.
     capture_bootstrap(p) + CAPTURE_PATH + CAPTURE_BRANCH * capture_branch_slots(p.manifest.limits) +
-        journal.JOURNAL_CHUNK_BYTES + CAPTURE_SCRATCH
+        2 * format.REPLAY_CHUNK_CHARGE + CAPTURE_SCRATCH
 }
 
 pub fn capture_check_need(p: PreparedState, copying: bool) -> u64 {
@@ -87,7 +100,7 @@ pub fn capture_check_need(p: PreparedState, copying: bool) -> u64 {
     let total = capture_add(capture_add(capture_check_scratch(p), tables), capture_mul(SEG,
         list.len(p.segments)))
     if copying {
-        return capture_add(total, journal.JOURNAL_CHUNK_BYTES)
+        return capture_add(total, format.REPLAY_CHUNK_CHARGE)
     }
     total
 }
@@ -123,7 +136,8 @@ fn capture_measure_pages(mut packs: CapturePacks, page_record: manifest.PageMani
     Ok((lists, names, amount))
 }
 
-fn capture_measure(d: Dir, locked: Option[Clock]) -> Result[CaptureSelection, types.Failure] waits {
+fn capture_measure(d: Dir, locked: Option[(Clock, u64)]) -> Result[CaptureSelection,
+    types.Failure] waits {
     let (take raw, id, take page_record) = read_only_manifest(d)?
     let mut packs = capture_packs(d, id, page_record, false, 0)
     let measured: Result[(CaptureListCount, u64, u64), types.Failure] = if let Some(_) = locked {
@@ -162,8 +176,8 @@ fn capture_measure(d: Dir, locked: Option[Clock]) -> Result[CaptureSelection, ty
 
 // In the measurement pass no handle survives an iteration. In the second
 // pass a successor supplies the preceding handle's exact end.
-fn capture_segment_walk(d: Dir, id: types.StoreKey, first: u64, hold: bool, locked: Option[Clock],
-    mut segment_count: u64, mut segments: List[PreparedSegment]) -> Result[bool,
+fn capture_segment_walk(d: Dir, id: types.StoreKey, first: u64, hold: bool, locked: Option[(Clock,
+    u64)], mut segment_count: u64, mut segments: List[PreparedSegment]) -> Result[bool,
     types.Failure] waits {
     let mut seq = first
     loop {
@@ -174,8 +188,8 @@ fn capture_segment_walk(d: Dir, id: types.StoreKey, first: u64, hold: bool, lock
             Error(NotFound) => return Error(format.disk_fault(path, 0, Header)),
             Error(problem) => return Error(Io(problem)),
         }
-        if let Some(c) = locked {
-            manifest.journal_wait_shared(mut file, c)?
+        if let Some((c, poll_ns)) = locked {
+            manifest.journal_wait_shared(mut file, c, poll_ns)?
             if hold {
                 manifest.disk_io(host.sync(mut file))?
             }
@@ -219,8 +233,8 @@ fn capture_segment_walk(d: Dir, id: types.StoreKey, first: u64, hold: bool, lock
     }
 }
 
-fn capture_segment_bounds(s: CaptureSelection, c: Clock, mut segments: List[PreparedSegment]) ->
-    Result[bool, types.Failure] waits {
+fn capture_segment_bounds(s: CaptureSelection, c: Clock, poll_ns: u64, mut segments: List[
+    PreparedSegment]) -> Result[bool, types.Failure] waits {
     let d = s.dir
     let mut segment_count = s.segments
     if !capture_segment_walk(d, s.id, s.manifest.first_live, true, None, mut segment_count,
@@ -248,7 +262,7 @@ fn capture_segment_bounds(s: CaptureSelection, c: Clock, mut segments: List[Prep
         if !journal.capture_lock_free(d)? {
             break
         }
-        std.clock.sleep_ns(c, 1000000)
+        std.clock.sleep_ns(c, poll_ns)
     }
     manifest.disk_io(host.sync_dir(d))?
     if !capture_same_manifest(d, s.raw)? {
@@ -272,22 +286,22 @@ fn capture_segment_bounds(s: CaptureSelection, c: Clock, mut segments: List[Prep
     Ok(true)
 }
 
-pub fn prepare_live(d: Dir, c: Clock) -> Result[PreparedState, types.Failure] waits {
-    prepare_capture(d, c, true, None)
+pub fn prepare_live(d: Dir, c: Clock, poll_ns: u64) -> Result[PreparedState, types.Failure] waits {
+    prepare_capture(d, c, poll_ns, true, None)
 }
 
-pub fn prepare_locked(c: Clock, take held: CaptureLock) -> Result[PreparedState,
+pub fn prepare_locked(c: Clock, poll_ns: u64, take held: CaptureLock) -> Result[PreparedState,
     types.Failure] waits {
     let CaptureLock(dir, file: take locked) = take held
-    prepare_capture(dir, c, false, Some(take locked))
+    prepare_capture(dir, c, poll_ns, false, Some(take locked))
 }
 
-fn prepare_capture(d: Dir, c: Clock, live: bool, take lock: Option[HostFile]) -> Result[
-    PreparedState, types.Failure] waits {
-    let locked: Option[Clock] = if live {
+fn prepare_capture(d: Dir, c: Clock, poll_ns: u64, live: bool, take lock: Option[HostFile]) ->
+    Result[PreparedState, types.Failure] waits {
+    let locked: Option[(Clock, u64)] = if live {
         None
     } else {
-        Some(c)
+        Some((c, poll_ns))
     }
     loop {
         let selection = types.capacity(bound bytes BOOTSTRAP {
@@ -304,9 +318,9 @@ fn prepare_capture(d: Dir, c: Clock, live: bool, take lock: Option[HostFile]) ->
         })?
         let selected = types.capacity(bound bytes BOOTSTRAP {
             if live {
-                capture_segment_bounds(s, c, mut segments)
+                capture_segment_bounds(s, c, poll_ns, mut segments)
             } else {
-                capture_locked_bounds(s, c, mut segments)
+                capture_locked_bounds(s, c, poll_ns, mut segments)
             }
         })?
         let stable = match take selected {
@@ -331,11 +345,11 @@ fn prepare_capture(d: Dir, c: Clock, live: bool, take lock: Option[HostFile]) ->
 
 // The caller owns LOCK. Every selected segment was fenced and synced before
 // its HEADER supplied a predecessor bound or its own tail was examined.
-fn capture_locked_bounds(s: CaptureSelection, c: Clock, mut segments: List[PreparedSegment]) ->
-    Result[bool, types.Failure] waits {
+fn capture_locked_bounds(s: CaptureSelection, c: Clock, poll_ns: u64, mut segments: List[
+    PreparedSegment]) -> Result[bool, types.Failure] waits {
     let mut segment_count = s.segments
-    if !capture_segment_walk(s.dir, s.id, s.manifest.first_live, true, Some(c), mut segment_count,
-        mut segments)? {
+    if !capture_segment_walk(s.dir, s.id, s.manifest.first_live, true, Some((c, poll_ns)),
+        mut segment_count, mut segments)? {
         return Error(format.disk_fault("MANIFEST", 72, Malformed))
     }
     manifest.disk_io(host.sync_dir(s.dir))?

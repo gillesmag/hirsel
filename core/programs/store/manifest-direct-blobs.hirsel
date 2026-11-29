@@ -88,7 +88,7 @@ pub fn retained_segment_packs(dir: Dir, id: types.StoreKey, first: u64, end: u64
         let file = disk_io(host.open(dir, path, Read))?
         let mut input = format.open_journal_input(take file, false, None, fn() -> Result[Bytes,
             types.Failure] {
-            disk_read_buffer(65536)
+            disk_read_buffer(format.REPLAY_CHUNK_BYTES)
         })?
         let header = disk_read_header(path, journal_prefix(mut input, path, 0, 72)?, 2, Some(seq),
             Some(id))?
@@ -134,7 +134,7 @@ pub fn read_directory_direct(dir: Dir, id: types.StoreKey, d: format.DirectBlob,
     }
     let mut input = format.open_journal_input(take source_file, false, deadline, fn() -> Result[
         Bytes, types.Failure] {
-        disk_read_buffer(65536)
+        disk_read_buffer(format.REPLAY_CHUNK_BYTES)
     })?
     if format.journal_input_size(input) != d.pack_len {
         return Error(format.disk_fault(path, 0, Checksum))

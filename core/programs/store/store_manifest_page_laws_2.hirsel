@@ -104,7 +104,7 @@ fn refuse_directory_format(d: Dir, c: Clock, r: Random, tasks: Tasks, id: StoreI
     let scratch = string.as_bytes("unselected")
     failure_result_from_rep(manifest.disk_write_synced(directory, "MANIFEST", page_record))?
     failure_result_from_rep(manifest.disk_write_synced(directory, "MANIFEST.tmp", scratch))?
-    let lock = failure_result_from_rep(journal.disk_lock(directory, c, 0))?
+    let lock = failure_result_from_rep(journal.disk_lock(directory, c, 0, DEFAULT_LOCK_POLL_NS))?
     let observed: u64 = int.widen(word)
     match open_funded(tasks, directory, c, r, journal_crash_options()) {
         Error(Unsupported(found)) if found == observed => (),

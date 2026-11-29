@@ -71,7 +71,7 @@ fn request_follower(slot: FollowerSlot, mut offered: Option[FollowerPager],
     }
 }
 
-fn log_follow_capture(d: Dir, c: Clock, deadline: u64,
+fn log_follow_capture(d: Dir, c: Clock, poll_ns: u64, deadline: u64,
     mut progress: object_writer.LogCaptureProgress, expected: Option[StoreId], ceiling: u64,
     previous: Option[Arc[object_writer.FollowCapture]]) -> Result[Option[Arc[
     object_writer.FollowCapture]], Error] waits {
@@ -92,7 +92,7 @@ fn log_follow_capture(d: Dir, c: Clock, deadline: u64,
             continue
         }
         let mut walk = take selected
-        failure_result_from_rep(journal.capture_fence(d, c, deadline, mut walk))?
+        failure_result_from_rep(journal.capture_fence(d, c, deadline, poll_ns, mut walk))?
         let replay_deadline = Some((c, deadline))
         failure_result_from_rep(format.check_journal_deadline(replay_deadline))?
         let image = replace(mut walk.end_image, None)
@@ -165,8 +165,8 @@ fn initial_follow_capture(mut source: object_writer.FollowerSource,
     mut progress: object_writer.LogCaptureProgress, expect: Option[StoreId], ceiling: u64) ->
     Result[Option[Arc[object_writer.FollowCapture]], Error] waits {
     match source {
-        DirectorySource(directory, c) => log_follow_capture(directory, c, 18446744073709551615u64,
-            mut progress, expect, ceiling, None),
+        DirectorySource(directory, c, poll_ns) => log_follow_capture(directory, c, poll_ns,
+            18446744073709551615u64, mut progress, expect, ceiling, None),
         ObjectSource(mut remote) => {
             failure_result_from_rep(object_writer.history_check_follower_path(remote.client))?;
             let initial = object_follow_capture(mut remote, None, expect, ceiling, false)
@@ -182,8 +182,8 @@ fn advancing_follow_capture(mut source: object_writer.FollowerSource,
     object_writer.FollowCapture]], Error] waits {
     let expected = Some(store_key_from_rep(previous.store))
     match source {
-        DirectorySource(directory, c) => log_follow_capture(directory, c, deadline, mut progress,
-            expected, ceiling, Some(take previous)),
+        DirectorySource(directory, c, poll_ns) => log_follow_capture(directory, c, poll_ns,
+            deadline, mut progress, expected, ceiling, Some(take previous)),
         ObjectSource(mut remote) => {
             remote.deadline = deadline
             let applied_state = object_follow_capture(mut remote, Some(arc.share(previous)),
@@ -206,7 +206,7 @@ fn floor_follow_capture(mut source: object_writer.FollowerSource,
     opened: u64) -> Result[Option[Snapshot], Error] waits {
     let room = ceiling - previous.resident
     let result = match source {
-        DirectorySource(directory, _) => log_floor(directory, store_key_from_rep(previous.store),
+        DirectorySource(directory, _, _) => log_floor(directory, store_key_from_rep(previous.store),
             room, at_most),
         ObjectSource(mut remote) => {
             remote.deadline = deadline
@@ -248,7 +248,7 @@ fn follower_step(mut source: object_writer.FollowerSource,
     }
 }
 
-fn follower_apply(commands: Receiver[FollowerCommand], ceiling: u64, tasks: Tasks,
+fn follower_apply(commands: Receiver[FollowerCommand], ceiling: u64, poll_ns: u64, tasks: Tasks,
     funding: pager.TieredPagerFunding) waits {
     let Ok(take first) = channel.receive(commands) else {
         return
@@ -262,7 +262,7 @@ fn follower_apply(commands: Receiver[FollowerCommand], ceiling: u64, tasks: Task
         DirectoryFollow(..) => 0u64,
     }
     let mut source: object_writer.FollowerSource = match take transport {
-        DirectoryFollow(directory, c) => DirectorySource(directory, c),
+        DirectoryFollow(directory, c) => DirectorySource(directory, c, poll_ns),
         ObjectFollow(take requests, kind, take stream_root, cache, _) => {
             let mut remote = history.history_reader(std.object.attach(take requests, None), due)
             remote.following = true

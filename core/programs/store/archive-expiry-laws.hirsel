@@ -11,8 +11,8 @@ fn expiry_law_run(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Result[(),
     let work = disk_test_directory(d)
     let sink = arch_law_sink_client(sim, tasks, 907, "expiry-run/")?
     let mut inspect = arch_law_sink_client(sim, tasks, 908, "expiry-run/")?
-    let a_opts = ArchiveSettings(binding: Some(1u64), op_ms: Some(DF_OP_MS), tick_ms: Some(
-        60000u64), hold_bytes: Some(65536u64), task_bytes: None)
+    let a_opts = ArchiveSettings(probe_deadline_ns: None, binding: Some(1u64), op_ms: Some(
+        DF_OP_MS), tick_ms: Some(60000u64), hold_bytes: Some(65536u64), task_bytes: None)
     let auth = archived(log_authority(src), take sink, 1)?
     let mut db = match open_authority_funded(tasks, take auth, sim.time, r, archive_law_plan(
         archive_hold_options(true), a_opts)) {
@@ -138,8 +138,8 @@ fn preview_floor_law(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Result[
     let work = disk_test_directory(d)
     let sink = arch_law_sink_client(sim, tasks, 907, "preview-holds/")?
     let mut inspect = arch_law_sink_client(sim, tasks, 908, "preview-holds/")?
-    let a_opts = ArchiveSettings(binding: Some(1u64), op_ms: Some(DF_OP_MS), tick_ms: Some(
-        60000u64), hold_bytes: Some(65536u64), task_bytes: None)
+    let a_opts = ArchiveSettings(probe_deadline_ns: None, binding: Some(1u64), op_ms: Some(
+        DF_OP_MS), tick_ms: Some(60000u64), hold_bytes: Some(65536u64), task_bytes: None)
     let auth = archived(log_authority(src), take sink, 1)?
     let mut db = match open_authority_funded(tasks, take auth, sim.time, r, archive_law_plan(
         archive_hold_options(true), a_opts)) {
@@ -332,8 +332,8 @@ fn preview_eraser_law(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Result
     let work = disk_test_directory(d)
     let sink = arch_law_sink_client(sim, tasks, 907, "preview-holds/")?
     let mut inspect = arch_law_sink_client(sim, tasks, 908, "preview-holds/")?
-    let a_opts = ArchiveSettings(binding: Some(1u64), op_ms: Some(DF_OP_MS), tick_ms: Some(
-        60000u64), hold_bytes: Some(65536u64), task_bytes: None)
+    let a_opts = ArchiveSettings(probe_deadline_ns: None, binding: Some(1u64), op_ms: Some(
+        DF_OP_MS), tick_ms: Some(60000u64), hold_bytes: Some(65536u64), task_bytes: None)
     let auth = archived(log_authority(src), take sink, 1)?
     let mut db = match open_authority_funded(tasks, take auth, sim.time, r, archive_law_plan(
         archive_hold_options(true), a_opts)) {

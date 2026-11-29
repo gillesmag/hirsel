@@ -76,16 +76,18 @@ pub fn archive_head_fetch(mut sink: std.object.Client, store: types.StoreKey, de
 // sink client with a bounded wait so Bucket reclaim never deadlocks with an
 // in-flight archiver step (falling back conservatively on busy/timeout).
 pub fn archive_head_fetch_channel(sink_control: Sender[ArchiveLaneMsg], store: types.StoreKey,
-    c: Clock, op_ms: u64) -> Result[Option[(format.ArchiveHeadRep, std.object.ETag)],
-    types.Failure] waits {
+    c: Clock, deadline: u64, probe_ns: u64) -> Result[Option[(format.ArchiveHeadRep,
+    std.object.ETag)], types.Failure] waits {
     let now = host.mono_ns(c)
-    let deadline = std.clock.deadline_after_ms(now, op_ms)
-    let probe_until = order.min(deadline, int.saturating_add(now, 100000000u64))
+    if now >= deadline {
+        return Ok(None)
+    }
+    let probe_until = order.min(deadline, int.saturating_add(now, probe_ns))
     let (reply_tx, reply_rx): (Sender[Result[Option[(format.ArchiveHeadRep, std.object.ETag)],
         types.Failure]], Receiver[Result[Option[(format.ArchiveHeadRep, std.object.ETag)],
         types.Failure]]) = channel.new(1)
     if let Error(_) = channel.try_send(sink_control, ArchiveSinkHeadProbe(ArchiveHeadProbeReq(store,
-        deadline, reply: take reply_tx))) {
+        deadline: probe_until, reply: take reply_tx))) {
         return Ok(None)
     }
     match channel.receive_until(reply_rx, At(c, probe_until)) {

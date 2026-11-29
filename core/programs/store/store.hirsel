@@ -1540,7 +1540,8 @@ fn healthy(db: Db) -> Result[(), Error] {
 /// Opens a Directory store. An object store opens with `open_authority`.
 fn open_funded(tasks: Tasks, d: Dir, c: Clock, r: Random, options: OpenPlan) -> Result[Db,
     Error] waits {
-    open_directory(tasks, d, c, r, options, journal.DIRECTORY_JOURNAL_CADENCE)
+    open_directory(tasks, d, c, r, options, journal.directory_cadence(options.bulk_bytes,
+        options.small_groups))
 }
 
 fn cut_io_error(mut db: Db, take problem: Error) -> Error {

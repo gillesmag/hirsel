@@ -407,6 +407,7 @@ fn restore_from_archive_selected(tasks: Tasks, take sink: std.object.Client, par
 fn restore_directory(tasks: Tasks, mut input: RestoreSource, to: Dir, c: Clock, r: Random,
     options: RestoreFunding, selected: RestorePoint, attempt: Inline[u8, 16], exact_retry: bool) ->
     Result[Restored, DeployError] waits {
+    let (_, poll_ns) = restore_lock_settings(options)?
     let fenced = deploy_result(failure_result_from_rep(journal.disk_exists(to, "EXPORT")))?
     let published = deploy_result(failure_result_from_rep(journal.disk_exists(to, "MANIFEST")))?
     let saved = if fenced || published {
@@ -450,7 +451,7 @@ fn restore_directory(tasks: Tasks, mut input: RestoreSource, to: Dir, c: Clock, 
             scratch_result(failure_result_from_rep(manifest.disk_io(host.sync_dir(to))))?
         }
     }
-    let lock = deploy_result(failure_result_from_rep(journal.disk_lock(to, c, 0)))?
+    let lock = deploy_result(failure_result_from_rep(journal.disk_lock(to, c, 0, poll_ns)))?
     let answer = restore_directory_locked(tasks, mut input, to, c, r, options, point, attempt, work)
     scratch_result(failure_result_from_rep(manifest.disk_io(host.close(take lock))))?
     take answer

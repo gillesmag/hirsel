@@ -458,8 +458,8 @@ fn journal_late_owner(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, ge
 fn journal_late_follow(d: Dir, c: Clock, out: Stdout) -> Result[(), Error] waits {
     let mut progress = object_writer.LogCaptureProgress(next_id: 1, last: None)
     let forever = 18446744073709551615u64
-    let Some(captured) = log_follow_capture(d, c, forever, mut progress, None, forever,
-        None)? else {
+    let Some(captured) = log_follow_capture(d, c, DEFAULT_LOCK_POLL_NS, forever, mut progress, None,
+        forever, None)? else {
         fail("G1: the follower captured nothing")
     }
     journal_note(out, captured.state.tips[0u64].head)

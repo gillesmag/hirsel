@@ -255,10 +255,10 @@ fn test_l79_fold_checks_cold_evidence(d: Dir, tasks: Tasks) -> Result[(), Error]
     let (queued_blob, blob_pack) = l87_probe_blob(fixtures, owner)?
     let (take all_packs, _) = std.omap.insert(mut ids, packs, 7u64, pages.TieredPagerPack(
         inventory: blob_pack, object: None))
-    let funding = pager.TieredPagerFunding(cache_bytes: 89, writer_pin_bytes: 89,
-        pager_task_bytes: 1048576, cut_pins: true)
+    let funding = pager.TieredPagerFunding(queue_slots: DEFAULT_PAGER_QUEUE, cache_bytes: 89,
+        writer_pin_bytes: 89, pager_task_bytes: 1048576, cut_pins: true)
     let (take requests, take worker) = failure_result_from_rep(object_writer.start_tiered_pager(
-        tasks, store_key_to_rep(owner), 0, PagerDirectory(fixtures), funding, 4))?
+        tasks, store_key_to_rep(owner), 0, PagerDirectory(fixtures), funding))?
     let source = pager.TieredPageSource(pager: Some(take requests), packs: take all_packs,
         next_stamp: 43, deadline: 0)
     let checked = l79_fold_and_emit(source, base, parent, right, queued_blob, owner)
@@ -301,12 +301,23 @@ fn test_l70_tiered_sizes_include_cut_quota(d: Dir, tasks: Tasks) -> Result[(), E
         52232192u64, 34471936u64, 34471936u64, 8617984u64) {
         fail("L70: the Tiered plan must fit at the exact resident floor")
     }
+    overrides.pack_bytes = Some(16 * history.MIB)
+    overrides.tiered_pager_queue = Some(1)
+    let one = directory_writer_need(overrides)
+    overrides.tiered_pager_queue = Some(4)
+    let four = directory_writer_need(overrides)
+    if four - one != option.unwrap(pager.queue_charge(4)) - option.unwrap(pager.queue_charge(1)) {
+        fail("L70: the opener pays every additional pager request slot")
+    }
+    check_directory_sizing_boundary(overrides)
+    overrides.tiered_pager_queue = None
+    overrides.pack_bytes = None
     let owner = StoreId(hi: 3, lo: 4)
-    let funding = pager.TieredPagerFunding(cache_bytes: exact.cache_bytes,
+    let funding = pager.TieredPagerFunding(queue_slots: 1, cache_bytes: exact.cache_bytes,
         writer_pin_bytes: exact.writer_pin_bytes, pager_task_bytes: exact.pager_task_bytes,
         cut_pins: true)
     let (take requests, take worker) = failure_result_from_rep(object_writer.start_tiered_pager(
-        tasks, store_key_to_rep(owner), 0, PagerDirectory(d), funding, 1))?
+        tasks, store_key_to_rep(owner), 0, PagerDirectory(d), funding))?
     let _ = failure_result_from_rep(pager.pager_reader_grant(requests, VALUE_LIMIT + history.MIB))?
     let _ = take requests
     let _ = result.unwrap(task.join(take worker))
@@ -337,11 +348,8 @@ fn test_l70_tiered_sizes_include_cut_quota(d: Dir, tasks: Tasks) -> Result[(), E
     }
     // The cache at the floor is already exactly W + U.
     overrides.cache_bytes = Some(52232192 - 1)
-    let short_cache = bind_settings(Directory, 2147483648, overrides) ?=> |_| Missing(
-        "tiered test sizing")
-    if (short_cache.cache_bytes, short_cache.writer_pin_bytes, short_cache.dirty_bytes,
-        short_cache.pager_task_bytes) != (0u64, 0u64, 0u64, 0u64) {
-        fail("L70: the cache override must cover the writer and Reader partitions")
+    if let Ok(_) = bind_settings(Directory, 2147483648, overrides) {
+        fail("L70: an explicitly unfunded cache must refuse the open")
     }
     Ok(())
 }

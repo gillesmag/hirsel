@@ -240,7 +240,7 @@ fn prepare_object_writer(tasks: Tasks, mut opening: Option[history.ObjectPackRea
                 Ok(bucket_pager(std.object.opener(client), op_ms, cache, preview))
             })?
             let connected = failure_result_from_rep(object_writer.start_tiered_pager_link(tasks,
-                store_key_to_rep(id), epoch, take authority, funding, pager.TIERED_PAGER_QUEUE))?
+                store_key_to_rep(id), epoch, take authority, funding))?
             Some(attach_tiered_pager(mut prepared, take connected))
         } else {
             None

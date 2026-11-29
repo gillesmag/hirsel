@@ -242,9 +242,10 @@ impl CheckProduct {
             .pack_exports
             .get(&crate::ExportSelection::plain(entry.clone()))
             .ok_or_else(|| build_error("missing Store retain adapter"))?;
-        let layout = crate::program_exports::store_retain_layout(export).ok_or_else(|| {
-            build_error("Store retain adapter has a different signature or layout")
-        })?;
+        let layout = crate::program_exports::store_retain_layout(export, options.root_limit)
+            .ok_or_else(|| {
+                build_error("Store retain adapter has a different signature or layout")
+            })?;
         let target = Target::from_triple(&options.target)
             .ok_or_else(|| build_error("unknown Store retain target"))?;
         let reached = self.reachable_objects(entry, &options)?;

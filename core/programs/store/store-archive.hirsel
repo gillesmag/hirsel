@@ -383,7 +383,7 @@ fn start_archive_lane(mut db: Db, take sink: std.object.Client, config: ArchiveP
     let hold_limit = history.size_or(config.hold_bytes, 0)
     let reclaim_cfg = object_writer.ObjectArchiveReclaimConfig(binding_id: config.binding_id,
         hold_bytes: hold_limit, sink_control: channel.sender(control_tx), clock: db.clock,
-        op_ms: config.op_ms)
+        probe_ns: order.min(config.probe_deadline_ns, config.op_ms * 1000000))
     let lane = ArchiveLane(control: take control_tx, status: take status, worker: take worker,
         wake_timer: Some(take wake_timer), source_tx: take source_tx_opt,
         source_bridge: take source_bridge, sink_workers: take sink_workers)

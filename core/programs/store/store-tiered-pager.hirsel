@@ -89,6 +89,7 @@ pub type TieredPagerLink {
 }
 
 pub type TieredPagerFunding: send {
+    queue_slots: u64,
     cache_bytes: u64,
     writer_pin_bytes: u64,
     pager_task_bytes: u64,
@@ -104,8 +105,9 @@ pub fn pager_task_grant(funding: TieredPagerFunding) -> Option[u64] {
     int.checked_add(int.checked_add(funding.cache_bytes, funding.pager_task_bytes)?, pins)
 }
 
-// Demands a store's open pager queues before a sender waits (§13.2).
-pub const TIERED_PAGER_QUEUE: u64 = 4
+pub fn queue_charge(slots: u64) -> Option[u64] {
+    charge.channel(bytes[TieredPagerMessage], slots)
+}
 
 pub fn pager_reader_grant(requests: Sender[TieredPagerMessage], pin_bytes: u64) -> Result[Arc[
     TieredReaderGrant], types.Failure] waits {

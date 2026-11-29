@@ -26,6 +26,7 @@ type FollowerServiceStart: send {
 }
 
 type FollowerApplyStart: send {
+    poll_ns: u64,
     commands: Receiver[FollowerCommand],
     service: Sender[FollowerServiceMessage],
     ceiling: u64,
@@ -145,10 +146,11 @@ fn provision_follower(tasks: Tasks, wake: Sender[FollowerServiceMessage], plan: 
     let (take slot, take commands, take reserved) = failure_result_from_rep(types.capacity(
         take admitted))?
     let mut node = take reserved
-    let funding = pager.TieredPagerFunding(cache_bytes: plan.options.cache_bytes,
-        writer_pin_bytes: 0, pager_task_bytes: plan.options.pager_task_bytes, cut_pins: false)
-    let job = FollowerApplyStart(commands: take commands, service: channel.sender(wake),
-        ceiling: plan.options.resident_limit, tasks, funding)
+    let funding = pager.TieredPagerFunding(queue_slots: plan.options.pager_queue,
+        cache_bytes: plan.options.cache_bytes, writer_pin_bytes: 0,
+        pager_task_bytes: plan.options.pager_task_bytes, cut_pins: false)
+    let job = FollowerApplyStart(poll_ns: plan.options.lock_poll_ns, commands: take commands,
+        service: channel.sender(wake), ceiling: plan.options.resident_limit, tasks, funding)
     match task.try_spawn(tasks, bytes plan.root, take job, follower_apply_task) {
         Ok(take running) => {
             node.entry.worker = Some(take running)
@@ -161,7 +163,8 @@ fn provision_follower(tasks: Tasks, wake: Sender[FollowerServiceMessage], plan: 
 }
 
 fn follower_apply_task(take initial: FollowerApplyStart) waits {
-    follower_apply(initial.commands, initial.ceiling, initial.tasks, initial.funding)
+    follower_apply(initial.commands, initial.ceiling, initial.poll_ns, initial.tasks,
+        initial.funding)
     let _ = channel.try_send(initial.service, Sweep)
 }
 
@@ -213,7 +216,7 @@ fn follower_reply(source: object_writer.FollowerSource, tasks: Tasks,
                 let authority = disk_allocation(scoped fn() -> Result[pager.TieredPagerSource,
                     Error] {
                     match source {
-                        DirectorySource(d, _) => Ok(PagerDirectory(d)),
+                        DirectorySource(d, _, _) => Ok(PagerDirectory(d)),
                         ObjectSource(remote) => match view remote.preview {
                             Some(preview) => Ok(PreviewBucket(std.object.opener(remote.client),
                                 op_ms, remote.cache, pager.share_preview(preview))),
@@ -224,7 +227,7 @@ fn follower_reply(source: object_writer.FollowerSource, tasks: Tasks,
                 })
                 match take authority {
                     Ok(take prepared) => failure_result_from_rep(object_writer.start_tiered_pager(
-                        tasks, id, opened, take prepared, funding, pager.TIERED_PAGER_QUEUE)),
+                        tasks, id, opened, take prepared, funding)),
                     Error(take problem) => Error(take problem),
                 }
             }

@@ -11,7 +11,8 @@ pub fn prepare_backup(from: Dir, target: Dir, c: Clock) -> Result[(PreparedBacku
     let (_, take image) = deploy_result(read_page_manifest_file(from))?
     deploy_result(failure_result_from_rep(manifest.independent_source(image.origin)))?
     transfer_result(transfer.require_empty(target, "backup target"))?
-    let state = deploy_result(failure_result_from_rep(capture.prepare_locked(c, take lock)))?
+    let state = deploy_result(failure_result_from_rep(capture.prepare_locked(c,
+        DEFAULT_LOCK_POLL_NS, take lock)))?
     let selected = PreparedCapture(purpose: Copy, state: take state)
     let budget = capture_need(selected)
     Ok((PreparedBackup(capture: take selected, target: target), take budget))
@@ -37,7 +38,7 @@ pub fn backup_offline(take p: PreparedBackup, take attempt: Bytes) -> Result[Opt
         Result[(), Error] {
         Error(Corrupt(clone(found)))
     }) ?=> BackupCheck
-    let written = bound bytes journal.JOURNAL_CHUNK_BYTES + capture.CAPTURE_SCRATCH {
+    let written = bound bytes format.REPLAY_CHUNK_CHARGE + capture.CAPTURE_SCRATCH {
         scratch_result(failure_result_from_rep(capture.copy_backup_journal(mut selected.state,
             target)))
     } ?=> |cause| BackupCheck(CheckBudget(cause))

@@ -49,6 +49,39 @@ fn arch_law_text_contains(hay: String, needle: String) -> bool {
     false
 }
 
+fn arch_law_probe_sink(take inbox: Receiver[history.ArchiveLaneMsg]) -> List[u64] waits {
+    let mut observed: List[u64] = list.new()
+    while let Ok(take message) = channel.receive(inbox) {
+        let ArchiveSinkHeadProbe(take req) = take message else {
+            fail("unexpected archive request")
+        }
+        list.push(mut observed, req.deadline)
+        let _ = channel.send(req.reply, Ok(None))
+    }
+    take observed
+}
+
+@test
+fn archive_probe_retry_deadline(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
+    let (sender, take inbox): (Sender[history.ArchiveLaneMsg], Receiver[history.ArchiveLaneMsg]) =
+        channel.new(1)
+    let sink = task.spawn(tasks, bytes 65536, take inbox, arch_law_probe_sink)
+    let store = types.StoreKey(hi: 1, lo: 2)
+    let deadline = host.mono_ns(c) + 10000000000u64
+    for _ in 0u64 .. 2 {
+        let _ = failure_result_from_rep(history.archive_head_fetch_channel(sender, store, c,
+            deadline, 18446744073709551615u64))?
+    }
+    let _ = failure_result_from_rep(history.archive_head_fetch_channel(sender, store, c, 0,
+        18446744073709551615u64))?
+    let _ = take sender
+    let observed = result.unwrap(task.join(take sink))
+    if list.len(observed) != 2 || observed[0] != deadline || observed[1] != deadline {
+        fail("the sink received a fresh deadline on retry or an expired request")
+    }
+    Ok(())
+}
+
 fn arch_law_count_sink_lists(report: std.sim.s3.Report) -> u64 {
     let mut n = 0u64
     for entry in report.requests {
@@ -89,8 +122,8 @@ fn la1_run(d: Dir, sim: BucketSim, place_endpoint: std.sim.s3.Endpoint, tasks: T
     let dir1 = disk_test_directory(d)
     let opts = archive_hold_options(true)
     let sink_dir = arch_law_sink_client(sim, tasks, 101, string.from("arch-dir/"))?
-    let a_opts = ArchiveSettings(binding: Some(1u64), op_ms: Some(DF_OP_MS), tick_ms: Some(
-        60000u64), hold_bytes: Some(65536u64), task_bytes: None)
+    let a_opts = ArchiveSettings(probe_deadline_ns: None, binding: Some(1u64), op_ms: Some(
+        DF_OP_MS), tick_ms: Some(60000u64), hold_bytes: Some(65536u64), task_bytes: None)
     // Verify zero binding_id is refused before opening.
     let bad_sink = arch_law_sink_client(sim, tasks, 102, string.from("arch-bad/"))?
     match archived(log_authority(dir1), take bad_sink, 0) {
@@ -319,8 +352,8 @@ fn la3_run(d: Dir, sim: BucketSim, tasks: Tasks, c: Clock, r: Random) -> Result[
     let dir1 = disk_test_directory(d)
     let opts = archive_hold_options(true)
     let sink1 = arch_law_sink_client(sim, tasks, 301, string.from("la3-dir/"))?
-    let a_opts = ArchiveSettings(binding: Some(1u64), op_ms: Some(DF_OP_MS), tick_ms: Some(
-        60000u64), hold_bytes: Some(65536u64), task_bytes: None)
+    let a_opts = ArchiveSettings(probe_deadline_ns: None, binding: Some(1u64), op_ms: Some(
+        DF_OP_MS), tick_ms: Some(60000u64), hold_bytes: Some(65536u64), task_bytes: None)
     let auth1 = archived(log_authority(dir1), take sink1, 1)?
     let mut db = match open_authority_funded(tasks, take auth1, sim.time, r, archive_law_plan(opts,
         a_opts)) {
@@ -445,8 +478,8 @@ fn la3_run(d: Dir, sim: BucketSim, tasks: Tasks, c: Clock, r: Random) -> Result[
     // --- Sub-check: Bucket (`objects@1`) source-side reclaim hold (exact-GET archive-head + hold_bytes) ---
     let obj_p = arch_law_sink_client(sim, tasks, 305, string.from("la3-obj-place/"))?
     let obj_s = arch_law_sink_client(sim, tasks, 306, string.from("la3-obj-sink/"))?
-    let obj_aopts = ArchiveSettings(binding: Some(1u64), op_ms: Some(DF_OP_MS), tick_ms: Some(
-        60000u64), hold_bytes: Some(65536u64), task_bytes: None)
+    let obj_aopts = ArchiveSettings(probe_deadline_ns: None, binding: Some(1u64), op_ms: Some(
+        DF_OP_MS), tick_ms: Some(60000u64), hold_bytes: Some(65536u64), task_bytes: None)
     let mut obj_db = match open_authority_funded(tasks, archived(object_authority(take obj_p,
         "bucket", DF_OP_MS), take obj_s, 1)?, sim.time, r, archive_law_plan(exit_open_opts(true, 1),
         obj_aopts)) {
@@ -498,8 +531,8 @@ fn la6_run(d: Dir, sim: BucketSim, tasks: Tasks, c: Clock, r: Random) -> Result[
     let dir1 = disk_test_directory(d)
     let opts = archive_hold_options(true)
     let sink1 = arch_law_sink_client(sim, tasks, 601, string.from("la6-dir/"))?
-    let a_opts1 = ArchiveSettings(binding: Some(1u64), op_ms: Some(DF_OP_MS), tick_ms: Some(
-        60000u64), hold_bytes: Some(65536u64), task_bytes: None)
+    let a_opts1 = ArchiveSettings(probe_deadline_ns: None, binding: Some(1u64), op_ms: Some(
+        DF_OP_MS), tick_ms: Some(60000u64), hold_bytes: Some(65536u64), task_bytes: None)
     let mut db = match open_authority_funded(tasks, archived(log_authority(dir1), take sink1, 1)?,
         sim.time, r, archive_law_plan(opts, a_opts1)) {
         Ok(take opened) => take opened,
@@ -518,8 +551,8 @@ fn la6_run(d: Dir, sim: BucketSim, tasks: Tasks, c: Clock, r: Random) -> Result[
     let d_tick = detach_archive(mut db)?
     durable(mut db, d_tick)?
     let sink2 = arch_law_sink_client(sim, tasks, 602, string.from("la6-dir/"))?
-    let a_opts2 = ArchiveSettings(binding: Some(2u64), op_ms: Some(DF_OP_MS), tick_ms: Some(
-        60000u64), hold_bytes: Some(65536u64), task_bytes: None)
+    let a_opts2 = ArchiveSettings(probe_deadline_ns: None, binding: Some(2u64), op_ms: Some(
+        DF_OP_MS), tick_ms: Some(60000u64), hold_bytes: Some(65536u64), task_bytes: None)
     let b2_tick = bind_archive(mut db, take sink2, 2, a_opts2)?
     durable(mut db, b2_tick)?
     let _ = archive_hold_put(mut db, t, 2, 0x22, 200)?
@@ -638,8 +671,8 @@ fn archive_trace_run(d: Dir, sim: BucketSim, tasks: Tasks, c: Clock, r: Random, 
     let dir1 = disk_test_directory(d)
     let opts = archive_hold_options(true)
     let sink1 = arch_law_sink_client(sim, tasks, 901, string.from("trace-sink/"))?
-    let a_opts = ArchiveSettings(binding: Some(1u64), op_ms: Some(DF_OP_MS), tick_ms: Some(
-        60000u64), hold_bytes: Some(65536u64), task_bytes: None)
+    let a_opts = ArchiveSettings(probe_deadline_ns: None, binding: Some(1u64), op_ms: Some(
+        DF_OP_MS), tick_ms: Some(60000u64), hold_bytes: Some(65536u64), task_bytes: None)
     let mut db = match open_authority_funded(tasks, archived(log_authority(dir1), take sink1, 1)?,
         sim.time, r, archive_law_plan(opts, a_opts)) {
         Ok(take opened) => take opened,

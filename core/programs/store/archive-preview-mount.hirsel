@@ -163,8 +163,8 @@ fn preview_stage(tasks: Tasks, archive: std.object.Opener, source: pager.Preview
     preview_journal(scratch, foundation, store_key_to_rep(parent), child, base.first_unit, terminal,
         end)?
     failure_result_from_rep(manifest.disk_publish_manifest(foundation, child, m))?
-    let mut db = open_directory_with_mode(tasks, foundation, c, r, plan,
-        journal.DIRECTORY_JOURNAL_CADENCE, ServingPreview(pager.share_preview(source)))?
+    let mut db = open_directory_with_mode(tasks, foundation, c, r, plan, journal.directory_cadence(
+        plan.bulk_bytes, plan.small_groups), ServingPreview(pager.share_preview(source)))?
     {
         let heads = pages.holder_heads(db.holders)
         let main = heads[0u64]
@@ -233,10 +233,8 @@ fn mount_preview_directory_selected(tasks: Tasks, archive: std.object.Opener, ho
     let origin = deploy_result(preview_origin(hold, point, attempt))?
     let source = deploy_result(preview_source(archive, hold.record.child, origin, op_ms))?
     let work = restore_work_name(origin)?
-    let lock = deploy_result(failure_result_from_rep(journal.disk_lock(to, c, match options {
-        SelectedOpening(req) => history.size_or(req.settings.lock_wait_ms, 0),
-        FundedRestore(plan) => plan.lock_wait_ms
-    })))?
+    let (wait_ms, poll_ns) = restore_lock_settings(options)?
+    let lock = deploy_result(failure_result_from_rep(journal.disk_lock(to, c, wait_ms, poll_ns)))?
     let fenced = deploy_result(failure_result_from_rep(journal.disk_exists(to, "EXPORT")))?
     let installed = deploy_result(failure_result_from_rep(journal.disk_exists(to, "MANIFEST")))?
     if !fenced && !installed {

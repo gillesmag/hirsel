@@ -81,8 +81,8 @@ fn replay_law_capture(db: Db, d: Dir, c: Clock, floor: u64, wanted: u64) -> Resu
     journal_law_await_end(db)?;
     let mut progress = object_writer.LogCaptureProgress(next_id: 1, last: None)
     let due = clock.deadline_after_ms(host.mono_ns(c), 1000)
-    let Some(take replayed) = log_follow_capture(d, c, due, mut progress, Some(db.store),
-        db.accounting.ceiling, None)? else {
+    let Some(take replayed) = log_follow_capture(d, c, DEFAULT_LOCK_POLL_NS, due, mut progress,
+        Some(db.store), db.accounting.ceiling, None)? else {
         replay_law_mismatch(tip, "journal capture")
     }
     replay_law_compare(tip, replayed.state.tips[0])

@@ -167,7 +167,8 @@ pub type DiskSession {
     startup: DiskStartup
 }
 
-pub fn disk_lock(d: Dir, c: Clock, wait_ms: u64) -> Result[HostFile, types.Failure] waits {
+pub fn disk_lock(d: Dir, c: Clock, wait_ms: u64, poll_ns: u64) -> Result[HostFile,
+    types.Failure] waits {
     let mut lock = manifest.disk_io(host.open(d, "LOCK", Write))?
     if manifest.disk_io(host.try_lock(mut lock))? {
         return Ok(take lock)
@@ -181,7 +182,7 @@ pub fn disk_lock(d: Dir, c: Clock, wait_ms: u64) -> Result[HostFile, types.Failu
         if now >= deadline {
             return Error(Held)
         }
-        let poll = int.saturating_add(now, 1000000)
+        let poll = int.saturating_add(now, poll_ns)
         host.sleep_until(c, if poll < deadline {
             poll
         } else {
@@ -199,8 +200,8 @@ pub fn journal_account(replay: pager.JournalReplay) -> Result[u64, types.Failure
     })
 }
 
-pub fn journal_following(d: Dir, id: types.StoreKey, seq: u64, flush: Option[Clock]) -> Result[
-    Option[format.DiskHeader], types.Failure] waits {
+pub fn journal_following(d: Dir, id: types.StoreKey, seq: u64, flush: Option[(Clock, u64)]) ->
+    Result[Option[format.DiskHeader], types.Failure] waits {
     let Some(next_seq) = int.checked_add(seq, 1) else {
         return Ok(None)
     }
@@ -224,11 +225,6 @@ pub fn journal_following(d: Dir, id: types.StoreKey, seq: u64, flush: Option[Clo
 }
 
 const JOURNAL_WINDOW_STEP: u64 = 1048576
-
-const JOURNAL_BULK_GROUP: u64 = 65536
-
-// Recovery reads the journal through one input chunk of this many bytes.
-pub const JOURNAL_CHUNK_BYTES: u64 = 65536
 
 // The service's answers: the grant (inc, next_seq), the last ticket sequence
 // decided acked with its batch seq, a stall head-poll ask, an unhold settle

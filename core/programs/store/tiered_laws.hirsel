@@ -477,7 +477,8 @@ fn test_l65_pager_directory(d: Dir, tasks: Tasks) -> Result[(), Error] waits {
         inventory: inventory, object: None, next_stamp: 42, deadline: 0)
     let (requests, take worker) = failure_result_from_rep(object_writer.start_tiered_pager(tasks,
         store_key_to_rep(owner), 0, PagerDirectory(fixtures), pager.TieredPagerFunding(
-        cache_bytes: 4096, writer_pin_bytes: 0, pager_task_bytes: 1048576, cut_pins: false), 4))?
+        queue_slots: DEFAULT_PAGER_QUEUE, cache_bytes: 4096, writer_pin_bytes: 0,
+        pager_task_bytes: 1048576, cut_pins: false)))?
     let verified = l65_pager_exchange(requests, demand)
     let _ = take requests
     let _ = result.unwrap(task.join(take worker))

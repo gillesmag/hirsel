@@ -207,10 +207,10 @@ pub fn apply_steps(file: String, mut replay: pager.JournalReplay, steps: List[Re
 }
 
 // Writes STEPS: the meta frame, then one frame per step.
-pub fn write_steps(to: Dir, id: types.StoreKey, head: u64, terminal: u64, end: u64, steps: List[
-    ExportStep]) -> Result[(), types.Failure] waits {
+pub fn write_steps(to: Dir, frame_batch: u64, id: types.StoreKey, head: u64, terminal: u64,
+    end: u64, steps: List[ExportStep]) -> Result[(), types.Failure] waits {
     let ctx = format.DiskContext(store: id, role: STEPS_ROLE, seq: head)
-    let mut file = open_frames(to, "STEPS", ctx)?
+    let mut file = open_frames(to, "STEPS", ctx, frame_batch)?
     let meta_codec: std.codec.Codec[StepsMeta] = std.codec.of()
     write_prepared_frame(mut file, 0x0088, meta_codec, StepsMeta(head: head, terminal: terminal,
         end: end, steps: list.len(steps)))?

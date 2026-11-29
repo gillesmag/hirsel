@@ -198,7 +198,7 @@ fn scrub_next(mut tour: Scrub, mut spent: u64) -> Result[(), Error] waits {
                 failure_result_from_rep(format.open_device_input(take opened, fn() -> Result[Bytes,
                     types.Failure] {
                     manifest.disk_allocation(fn() -> Result[Bytes, types.Failure] {
-                        Ok(list.with_capacity_aligned(journal.JOURNAL_CHUNK_BYTES, 65536))
+                        Ok(list.with_capacity_aligned(65536, 65536))
                     })
                 }))?
             } else {

@@ -99,10 +99,10 @@ fn capture_object_event(mut client: std.object.Client, prefix: String, id: types
 /// Captures an existing Directory store. The clock drives the terminal
 /// segment fence wait if a dead writer still has a write in flight.
 pub fn open_read_only(d: Dir, c: Clock, input: Opening) -> Result[ReadOnly, Error] waits {
-    capture_read_only(d, c, scoped fn(id: StoreId, limits: types.LimitsRep, quota: u64) -> Result[
-        u64, Error] {
+    capture_read_only(d, c, scoped fn(id: StoreId, limits: types.LimitsRep, quota: u64) -> Result[(
+        u64, u64), Error] {
         let plan = bind_recorded_directory(input, id, limits, quota)?
-        Ok(plan.resident_limit)
+        Ok((plan.resident_limit, plan.lock_poll_ns))
     })
 }
 
@@ -112,23 +112,23 @@ fn open_read_only_funded(d: Dir, c: Clock, options: OpenPlan) -> Result[ReadOnly
     }
     failure_result_from_rep(object_writer.open_checks(options.group_commits, options.group_bytes,
         optional_limits_to_rep(options.limits)))?
-    capture_read_only(d, c, scoped fn(id: StoreId, limits: types.LimitsRep, quota: u64) -> Result[
-        u64, Error] {
+    capture_read_only(d, c, scoped fn(id: StoreId, limits: types.LimitsRep, quota: u64) -> Result[(
+        u64, u64), Error] {
         failure_result_from_rep(manifest.check_expected_store(optional_store_key_to_rep(
             options.expect), store_key_to_rep(id)))?
         check_recorded_open_limits(options, limits, quota)?
-        Ok(options.resident_limit)
+        Ok((options.resident_limit, options.lock_poll_ns))
     })
 }
 
-fn capture_read_only(d: Dir, c: Clock, fund: scoped fn(StoreId, types.LimitsRep, u64) -> Result[u64,
-    Error]) -> Result[ReadOnly, Error] waits {
+fn capture_read_only(d: Dir, c: Clock, fund: scoped fn(StoreId, types.LimitsRep, u64) -> Result[(
+    u64, u64), Error]) -> Result[ReadOnly, Error] waits {
     let mut restarted = false
     loop {
         let (take raw, store, take page_record) = failure_result_from_rep(
             capture.read_only_manifest(d))?
         let id = store_key_from_rep(store)
-        let allowance = fund(id, page_record.limits, page_record.streams_max)?
+        let (allowance, poll_ns) = fund(id, page_record.limits, page_record.streams_max)?
         let candidate = failure_result_from_rep(journal.capture_walk(d, store_key_to_rep(id),
             page_record.first_live, restarted))?
         let Some(take selected) = take candidate else {
@@ -136,7 +136,8 @@ fn capture_read_only(d: Dir, c: Clock, fund: scoped fn(StoreId, types.LimitsRep,
             continue
         }
         let mut walk = take selected
-        failure_result_from_rep(journal.capture_fence(d, c, 18446744073709551615u64, mut walk))?
+        failure_result_from_rep(journal.capture_fence(d, c, 18446744073709551615u64, poll_ns,
+            mut walk))?
         failure_result_from_rep(manifest.disk_io(host.sync_dir(d)))?
         if failure_result_from_rep(manifest.read_page_manifest_bytes(d))? != raw {
             restarted = false

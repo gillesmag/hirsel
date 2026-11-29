@@ -83,6 +83,23 @@ fn launch_settings_law() {
     ] {
         assert!(read(removed).is_err(), "{removed}");
     }
+    for (field, bytes) in [
+        ("", 1 << 30),
+        ("root_bytes: 8192", 8192),
+        ("root_bytes: 288", 288),
+        ("root_bytes: 287", 287),
+    ] {
+        let product = format!(
+            r#"product_v1.Product(build: Build(store_tool: StoreTool({field})), hosts: [], runtime_targets: [], runtime_slots: [], sockets: Sockets(launcher: "", operator: ""), helpers: [])"#
+        );
+        let root = product_v1::Product::read(product.as_bytes(), Limits::default())
+            .unwrap()
+            .build
+            .store_tool
+            .root_bytes;
+        assert_eq!(root, bytes);
+        assert_eq!(launch::BUILD_ROOT.check(root).is_ok(), bytes >= 288);
+    }
     let group = std::str::from_utf8(GROUP).unwrap();
     let retired = "recording: Some(Recording(dir: \"/srv/orders/recordings\", retention_days: 30))";
     let current = group

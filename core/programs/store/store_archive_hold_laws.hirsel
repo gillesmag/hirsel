@@ -25,8 +25,8 @@ fn archive_budget_writer(tasks: Tasks, directory: Dir, c: Clock, r: Random, sim:
     limit: u64, seed: u64) -> Result[Db, Error] waits {
     let sink = arch_law_sink_client(sim, tasks, seed, "la2-budget/")?
     let mut settings = archive_hold_settings(false)
-    settings.archive = Some(ArchiveSettings(binding: Some(42u64), op_ms: Some(DF_OP_MS),
-        tick_ms: Some(60000u64), hold_bytes: Some(limit), task_bytes: None))
+    settings.archive = Some(ArchiveSettings(probe_deadline_ns: None, binding: Some(42u64),
+        op_ms: Some(DF_OP_MS), tick_ms: Some(60000u64), hold_bytes: Some(limit), task_bytes: None))
     let request = writer_opening(Directory, directory_writer_need(settings), settings)
     Ok(open_authority(tasks, archived(log_authority(directory), take sink, 42)?, c, r,
         request) ?=> |refusal| clone(refusal.error))
@@ -293,8 +293,8 @@ fn test_la2_directory_durable_hold_and_budget(d: Dir, c: Clock, r: Random, tasks
     // Let the background worker archive this cut before a foreground step polls it.
     let sim = df_complete_expired_sim(tasks, c, 3740)
     let sink = arch_law_sink_client(sim, tasks, 1, string.from("la2-reclaim/"))?
-    let config = ArchiveSettings(binding: Some(42u64), op_ms: Some(DF_OP_MS), tick_ms: Some(
-        60000u64), hold_bytes: Some(need_both), task_bytes: None)
+    let config = ArchiveSettings(probe_deadline_ns: None, binding: Some(42u64), op_ms: Some(
+        DF_OP_MS), tick_ms: Some(60000u64), hold_bytes: Some(need_both), task_bytes: None)
     let (policy, take grant) = prepare_granted_archive(tasks, Some(config), 42)?
     start_archive_lane(mut probe_db, take sink, policy, take grant, false)
     let control = archive_control_sender(probe_db)?

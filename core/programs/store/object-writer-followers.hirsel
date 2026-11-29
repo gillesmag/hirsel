@@ -14,7 +14,7 @@ pub type FollowerRequest: send = Bind(FollowerTransport, Option[types.StoreKey],
     Arc[FollowCapture], u64) | Floor(Arc[FollowCapture], u64, u64, u64) | Fresh(Arc[FollowCapture],
     u64, u64) | Await(Arc[FollowCapture], types.PositionRep, u64, Option[u64])
 
-pub type FollowerSource = DirectorySource(Dir, Clock) | ObjectSource(history.ObjectPackRead)
+pub type FollowerSource = DirectorySource(Dir, Clock, u64) | ObjectSource(history.ObjectPackRead)
 
 pub fn follow_capture(id: types.StoreKey, take state: pages.State, resident: u64,
     take remote: Option[host_stream.ObjectFollowHead], log_id: u64, watermark: u64) -> Result[Arc[

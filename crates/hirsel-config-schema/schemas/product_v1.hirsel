@@ -1,9 +1,19 @@
 pub type Product {
+    build: Build,
     hosts: Map[String, Host],
     runtime_targets: Map[String, Target],
     runtime_slots: Map[String, Slot],
     sockets: Sockets,
     helpers: Map[String, Helper],
+}
+
+pub type Build {
+    store_tool: StoreTool,
+}
+
+pub type StoreTool: codec {
+    /// Root allowance in bytes for the distribution's Store tools. At least 288 bytes funds root startup. A capture must reserve its measured need before producing output.
+    root_bytes: u64 = 1073741824,
 }
 
 pub type Host {

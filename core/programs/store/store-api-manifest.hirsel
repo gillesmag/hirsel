@@ -152,13 +152,14 @@ fn validate_store_manifest(d: Dir, id: StoreId, take page_record: manifest.PageM
 }
 
 fn select_page_manifest_holds(d: Dir, id: StoreId, take page_record: manifest.PageManifest,
-    c: Clock, preview: Option[View[pager.PreviewRead]]) -> Result[(manifest.ValidatedPageManifest,
-    DirectoryJournalPrefix, manifest.CollectedArchiveHolds), Error] waits {
+    c: Clock, poll_ns: u64, preview: Option[View[pager.PreviewRead]]) -> Result[(
+    manifest.ValidatedPageManifest, DirectoryJournalPrefix, manifest.CollectedArchiveHolds),
+    Error] waits {
     failure_result_from_rep(manifest.disk_io(host.sync_dir(d)))?
     let none = manifest.new_page_locations()
     let validated = walk_directory_preview(d, id, take page_record, true, false,
         manifest.SettledPacks(below: 0, locations: view none), preview)?
-    let prefix = select_directory_prefix(d, id, validated.manifest.first_live, c)?
+    let prefix = select_directory_prefix(d, id, validated.manifest.first_live, c, poll_ns)?
     let _ = failure_result_from_rep(catalog.stamp_after(prefix.high_stamp))?
     let holds = if let Some(source) = preview {
         let mut local: List[Arc[format.DirectBlob]] = list.new()

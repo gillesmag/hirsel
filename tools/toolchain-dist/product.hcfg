@@ -4,6 +4,7 @@
 // `observation` and the presence of the `record` feature.
 // Helper entry paths relative to the selected package's name and major.
 product_v1.Product(
+    build: Build(store_tool: StoreTool()),
     hosts: [
         ("x86_64-unknown-linux-gnu", Host(
             platform: "Linux-x86_64",

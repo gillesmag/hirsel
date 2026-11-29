@@ -698,7 +698,7 @@ fn test_round_export_mismatch_releases_import(d: Dir, c: Clock, r: Random, tasks
         exported))?)
     let mut stale = take header
     stale.to = clone(stale.from)
-    transfer_result(transfer.write_round(exported, store_key_to_rep(identity(db)), take stale,
+    transfer_result(transfer.write_round(exported, 1, store_key_to_rep(identity(db)), take stale,
         ops))?
     let checked = validate_round(exported)?
     match apply_round(mut db, take checked) {
