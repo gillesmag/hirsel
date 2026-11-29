@@ -13,10 +13,11 @@ pub fn symbol(digest: ContentHash) -> String {
 }
 
 /// The link name of the revision carrier of the root whose identity digest is
-/// `digest` ([`Module::revision_root`]): a `Bytes` carrier `{bytes, 32, 0}` of
-/// its code revision. Each unit that describes an item's function defines it
-/// weak as `{0, 0, 0}` (no revision), and a link that knows the program's
-/// reach defines it; an intrinsic's carrier holds [`intrinsic_revision`].
+/// `digest` ([`Module::revision_root`]): the length word 32, then the 32 bytes
+/// of its code revision. Each unit that describes an item's function defines
+/// it weak as 40 zero bytes (length 0: no revision), and a link that knows the
+/// program's reach defines it; an intrinsic's carrier holds
+/// [`intrinsic_revision`]. It holds no address, so a load relocates none.
 pub fn revision_symbol(digest: ContentHash) -> String {
     symbol(digest) + "$revision"
 }

@@ -7,6 +7,7 @@ mod argon2;
 mod binding;
 mod cell;
 mod charge;
+mod code;
 mod conn;
 #[cfg(test)]
 mod declarations;
@@ -1322,60 +1323,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         };
         self.temp(result, Some(value));
         Some(value)
-    }
-
-    /// `code.revision(s)`: the descriptor's third word addresses the
-    /// function's revision carrier `{bytes, 32, 0}`, which the link defines
-    /// from the program's reach; a unit linked without it keeps its own
-    /// `{0, 0, 0}`, and the result is None.
-    fn runtime_code_revision(
-        &mut self,
-        value: ValueId,
-        result: TyId,
-        n: NodeId,
-    ) -> Option<ValueId> {
-        let (descriptor, _) = self.code_descriptor(value, n)?;
-        let carrier = self.descriptor_word(descriptor, 16, Ty::Ptr, n)?;
-        let bytes = self.descriptor_word(carrier, 0, Ty::Ptr, n)?;
-        let TyKind::Adt(_, arguments) = self.t.kind(result).clone() else {
-            self.gap(
-                n,
-                "a code revision that is not a declared type is not built",
-            );
-            return None;
-        };
-        let payload = arguments[0];
-        let id = self.runtime_type(result, n)?;
-        let to = self.new_slot(PlaceTy::Declared(id), n);
-        let none = self.runtime_compare(Ty::Ptr, bytes, 0, n)?;
-        let yes = self.new_block(&[]);
-        let no = self.new_block(&[]);
-        let join = self.new_block(&[]);
-        self.runtime_branch(none, no, yes, n);
-        self.start(yes);
-        self.inst(
-            Inst::SetCase {
-                address: to,
-                case: 1,
-            },
-            n,
-        );
-        let at = self.runtime_field(to, &[Step::CaseField { case: 1, field: 0 }], payload, n)?;
-        // The carrier is static and has capacity 0: the payload is its 24-byte
-        // non-owning value.
-        self.install_view(at, self.bare(payload), carrier, n)?;
-        self.jump(join, &[], n);
-        self.start(no);
-        self.inst(
-            Inst::SetCase {
-                address: to,
-                case: 0,
-            },
-            n,
-        );
-        self.jump(join, &[], n);
-        self.start(join);
-        Some(self.pointer(to, n))
     }
 
     /// A `Bytes` view `{bytes, length, 0}` of static identity bytes.

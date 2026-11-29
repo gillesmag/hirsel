@@ -4,7 +4,8 @@
 //! come through any parameter, so the recording entry hands the runtime an
 //! index of every descriptor the link defines: a `u64` count, then each
 //! descriptor's address. A descriptor is `{code, length, revision}` then
-//! its identity bytes (PROG-9).
+//! its identity bytes (PROG-9); `code` is the distance from the descriptor
+//! to the function.
 //!
 //! Beside it the entry hands the link's spawn table: a `u64` count, then per
 //! spawnable function its descriptor's address and the address of the static
@@ -85,7 +86,7 @@ pub(crate) fn identity_of(code: u64) -> Option<&'static [u8]> {
         let count = index.read() as usize;
         let rows = std::slice::from_raw_parts(index.add(1).cast::<*const u64>(), count);
         rows.iter()
-            .find(|&&d| d.read() == code)
+            .find(|&&d| code_word(d) == code)
             .map(|&d| identity(d))
     }
 }
@@ -104,8 +105,17 @@ pub(crate) fn code_of(identity_bytes: &[u8]) -> Option<u64> {
         let rows = std::slice::from_raw_parts(index.add(1).cast::<*const u64>(), count);
         rows.iter()
             .find(|&&d| identity(d) == identity_bytes)
-            .map(|&d| d.read())
+            .map(|&d| code_word(d))
     }
+}
+
+/// The code word a descriptor names.
+///
+/// # Safety
+/// `d` is a static descriptor as above.
+unsafe fn code_word(d: *const u64) -> u64 {
+    // SAFETY: the caller's contract.
+    (d as u64).wrapping_add(unsafe { d.read() })
 }
 
 #[cfg(test)]

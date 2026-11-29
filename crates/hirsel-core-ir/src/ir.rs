@@ -230,11 +230,11 @@ pub enum Inst {
     },
     /// The address of `function`'s static descriptor (PROG-9): read-only words
     /// `{code, length, revision}` then the `length` bytes of `identity`, where
-    /// `code` is `function`'s code pointer, `identity` is its identity bytes and
-    /// `revision` addresses its revision carrier ([`revision_symbol`]). A program
-    /// has one descriptor per function: every unit that refers to it defines it
-    /// weak beside the function's code identity, and the linker keeps one, so
-    /// two descriptors' addresses are equal exactly when their functions are.
+    /// `code` and `revision` are the distances from the descriptor to `function`'s
+    /// code and to its revision carrier ([`revision_symbol`]), so a load relocates
+    /// no descriptor. A program has one descriptor per function: every unit that
+    /// refers to it defines it weak beside the function's code identity, and the
+    /// linker keeps one, so two addresses are equal exactly when their functions are.
     DescriptorRef {
         result: ValueId,
         function: FuncId,

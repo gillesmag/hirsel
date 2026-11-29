@@ -38,6 +38,14 @@ pub fn recurse(n: u64) -> u64 {
     count(n)
 }
 
+// A described function's revision is read through its descriptor's carrier distance.
+pub fn revision_length(n: u64) -> u64 {
+    match code.revision(code.describe(count)) {
+        Some(revision) => list.len(revision) + n,
+        None => 0,
+    }
+}
+
 type Mixed {
     marker: u8,
     number: u64,

@@ -33,6 +33,7 @@ fn in_text(arch: Arch, text: &mut [u8], t: u64, d: u64, data: usize, fixup: Fixu
             }
             Kind::Abs64Text
             | Kind::Abs64Data
+            | Kind::Rel64Text
             | Kind::PageData
             | Kind::Low12AddData
             | Kind::Low12LoadData => return None,
@@ -76,7 +77,9 @@ fn in_text(arch: Arch, text: &mut [u8], t: u64, d: u64, data: usize, fixup: Fixu
                     }
                     old & !(0xfff << 10) | (low >> scale) << 10
                 }
-                Kind::Abs64Text | Kind::Abs64Data | Kind::Rel32Data => return None,
+                Kind::Abs64Text | Kind::Abs64Data | Kind::Rel64Text | Kind::Rel32Data => {
+                    return None;
+                }
             };
             *field = new.to_le_bytes();
         }
@@ -88,6 +91,10 @@ fn in_data(data: &mut [u8], t: u64, d: u64, text: usize, fixup: Fixup) -> Option
     let value = match fixup.kind {
         Kind::Abs64Text => inside(t, text, fixup.addend)?,
         Kind::Abs64Data => inside(d, data.len(), fixup.addend)?,
+        // The distance from the field to the text target, either sign.
+        Kind::Rel64Text => {
+            inside(t, text, fixup.addend)?.wrapping_sub(d.wrapping_add(u64::from(fixup.site)))
+        }
         Kind::Rel32Data | Kind::PageData | Kind::Low12AddData | Kind::Low12LoadData => return None,
     };
     if fixup.bias != 0 {

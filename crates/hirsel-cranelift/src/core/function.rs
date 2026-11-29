@@ -745,7 +745,9 @@ impl Function<'_, '_, '_> {
                 }
             }
             Inst::Read {
-                result, address, ..
+                result,
+                address,
+                mode,
             } => {
                 let a = self.addr_parts(address);
                 let result_ty = self.body.values[result.index()];
@@ -753,10 +755,14 @@ impl Function<'_, '_, '_> {
                     self.load_vector(result, a);
                     return Ok(());
                 }
-                let v = self
+                let mut v = self
                     .b
                     .ins()
                     .load(ty(result_ty), MemFlags::new(), a.base, a.offset);
+                if mode == c::ReadMode::DescriptorCode {
+                    let at = self.b.ins().iadd_imm(a.base, i64::from(a.offset));
+                    v = self.b.ins().iadd(at, v);
+                }
                 self.set(result, v);
             }
             Inst::Store { address, value } => {

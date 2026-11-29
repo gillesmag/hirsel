@@ -165,6 +165,7 @@ const ROOTS: &[&str] = &[
     "quotient",
     "remainder",
     "recurse",
+    "revision_length",
     "mixed",
     "max32",
     "min32",
@@ -243,6 +244,7 @@ fn exercise(
             run("recurse", &[100000], 3, (1, 7))?;
             run("recurse", &[100000], u64::MAX, (1, 8))?;
             run("recurse", &[5], 100, (0, 5))?;
+            run("revision_length", &[1], 100, (0, 33))?;
             run("mixed", &[1000, 0], 100, (0, 1538))?;
             run("mixed", &[1000, 1], 100, (0, 1528))?;
             for (min, max, qnan, snan, canonical, minus_zero, inf) in [

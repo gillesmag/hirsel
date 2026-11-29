@@ -512,11 +512,14 @@ fn emit_prepared(
     // Each function a body of this unit describes, its descriptor `{code,
     // length, revision}` then the identity bytes, defined weak beside the
     // described instance: every unit that describes it defines it, and
-    // the linker keeps one per program, as it keeps one body. `revision`
-    // addresses its revision root's carrier (`Module::revision_root`): an
-    // item's is defined here plain weak as `{0, 0, 0}` so that a link that
-    // knows the reach defines over it (a library that lends its bodies
-    // declares it); an intrinsic's holds its revision, weak_odr.
+    // the linker keeps one per program, as it keeps one body. `code` and
+    // `revision` are the distances from the descriptor to the function and
+    // to its revision root's carrier (`Module::revision_root`), which the
+    // link resolves, so a load relocates no word of a descriptor. A carrier
+    // is a length word then 32 revision bytes: an item's is defined here
+    // plain weak as zeros so that a link that knows the reach defines over
+    // it (a library that lends its bodies declares it); an intrinsic's holds
+    // its revision, weak_odr.
     let mut described = BTreeSet::new();
     let mut revisions = BTreeSet::new();
     for (function, identity, _) in analyses.descriptors.refs(members) {
@@ -530,41 +533,28 @@ fn emit_prepared(
         if revisions.insert(revision.clone()) {
             let (linkage, init) = match &root {
                 hirsel_core_ir::RevisionRoot::Item(_) => (Linkage::Weak, Value::Zero),
-                hirsel_core_ir::RevisionRoot::Intrinsic(identity) => {
-                    let bytes = format!("{revision}.bytes");
-                    sink.global(&Global {
-                        name: bytes.clone().into(),
-                        linkage: Linkage::Private,
-                        constant: true,
-                        externally_initialized: false,
-                        ty: Type::bytes(32),
-                        init: Some(Value::Bytes(
-                            hirsel_core_ir::intrinsic_revision(identity).0.to_vec(),
-                        )),
-                        align: 1,
-                        absolute_symbol: false,
-                        section: None,
-                    });
-                    let fields = vec![
-                        (Type::Ptr, Value::global(bytes)),
-                        (Type::I64, Value::Int(32)),
-                        (Type::I64, Value::Int(0)),
-                    ];
-                    (
-                        Linkage::WeakOdr,
-                        Value::Struct {
-                            packed: false,
-                            fields,
-                        },
-                    )
-                }
+                hirsel_core_ir::RevisionRoot::Intrinsic(identity) => (
+                    Linkage::WeakOdr,
+                    Value::Struct {
+                        packed: false,
+                        fields: vec![
+                            (Type::I64, Value::Int(32)),
+                            (
+                                Type::bytes(32),
+                                Value::Bytes(
+                                    hirsel_core_ir::intrinsic_revision(identity).0.to_vec(),
+                                ),
+                            ),
+                        ],
+                    },
+                ),
             };
             sink.global(&Global {
                 name: revision.clone().into(),
                 linkage,
                 constant: true,
                 externally_initialized: false,
-                ty: Type::structure([Type::Ptr, Type::I64, Type::I64]),
+                ty: Type::structure([Type::I64, Type::bytes(32)]),
                 init: Some(init),
                 align: 8,
                 absolute_symbol: false,
@@ -573,18 +563,19 @@ fn emit_prepared(
         }
         let bytes = module.statics[identity.index()].literal_bytes().unwrap();
         let identity = Type::bytes(bytes.len() as u64);
+        let distance = |to: String| Value::Difference(to.into(), name.clone().into());
         sink.global(&Global {
-            name: name.into(),
+            name: name.clone().into(),
             linkage: Linkage::WeakOdr,
             constant: true,
             externally_initialized: false,
-            ty: Type::structure([Type::Ptr, Type::I64, Type::Ptr, identity.clone()]),
+            ty: Type::structure([Type::I64, Type::I64, Type::I64, identity.clone()]),
             init: Some(Value::Struct {
                 packed: false,
                 fields: vec![
-                    (Type::Ptr, Value::global(function_symbol.to_owned())),
+                    (Type::I64, distance(function_symbol.to_owned())),
                     (Type::I64, Value::Int(bytes.len() as i128)),
-                    (Type::Ptr, Value::global(revision)),
+                    (Type::I64, distance(revision)),
                     (identity, Value::Bytes(bytes.to_vec())),
                 ],
             }),
@@ -2144,7 +2135,9 @@ impl FunctionEmitter<'_> {
             }
             Inst::Address { address, fail } => self.project(address, fail)?,
             Inst::Read {
-                result, address, ..
+                result,
+                address,
+                mode,
             } => {
                 let p = self.address(address);
                 let memory = Memory {
@@ -2160,7 +2153,14 @@ impl FunctionEmitter<'_> {
                         .flatten(),
                     ..Memory::default()
                 };
-                let x = self.load_with(&ty(self.vty(result)), &p, &memory);
+                let x = if mode == ReadMode::DescriptorCode {
+                    let distance = self.load(&Type::I64, &p, 8);
+                    let at = self.cast(Cast::PtrToInt, &Type::Ptr, &p, &Type::I64);
+                    let code = self.bin(Binary::Add, &Type::I64, &at, &distance);
+                    self.cast(Cast::IntToPtr, &Type::I64, &code, &Type::Ptr)
+                } else {
+                    self.load_with(&ty(self.vty(result)), &p, &memory)
+                };
                 self.put(result, &x);
             }
             Inst::Store { address, value } => {

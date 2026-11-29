@@ -147,7 +147,11 @@ count in replay order and returns whether the caller owns the final release.
 ABI revision 7 classifies `hirsel_core_root_limit` as `metered`. It reads the
 original byte limit of the task in the current execution. ABI revision 8 carries PROG-9
 version 2 descriptor identities. ABI revision 9 requires the PACK-15 output custody
-check. ABI revision 10 assigns a role to each native entry. Installation requires the matching ABI digest.
+check. ABI revision 10 assigns a role to each native entry. ABI revision 11 binds the checked
+Store schema in a packed serving image. ABI revision 12 carries the plain bit of the
+native capture recipe on each binding candidate. ABI revision 13 makes the
+code and revision words of a PROG-9 descriptor distances from the descriptor, and a
+revision carrier a length word followed by its bytes. Installation requires the matching ABI digest.
 
 ### Fixups
 
@@ -166,6 +170,7 @@ and `P` the address of the site.
 | 4 `PageData` | text | aarch64 | `adrp` immediate: page of `D + addend` minus page of `P` |
 | 5 `Low12AddData` | text | aarch64 | `add` immediate: low 12 bits of `D + addend` |
 | 6 `Low12LoadData` | text | aarch64 | scaled load or store immediate: low 12 bits of `D + addend`, divided by the access size the instruction encodes |
+| 7 `Rel64Text` | data | any | 64-bit `T + addend - P` |
 
 That is the whole set. Calls and branches inside the module are resolved by the `Compiler`
 and need no fixup. A reference the code makes through a global-offset entry reads a

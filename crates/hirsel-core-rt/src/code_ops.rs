@@ -52,8 +52,10 @@ pub unsafe extern "C" fn hirsel_core_code_bind(descriptor: *const u8) -> *mut u8
     if descriptor.is_null() {
         return ptr::null_mut();
     }
-    // SAFETY: every PROG-9 descriptor has a code address at word zero.
-    let entry = unsafe { descriptor.cast::<usize>().read() };
+    // SAFETY: word zero of every PROG-9 descriptor is the distance to its code.
+    let entry = descriptor
+        .addr()
+        .wrapping_add(unsafe { descriptor.cast::<usize>().read() });
     let Some(band) = hirsel_rt_kernel::code::text(entry) else {
         for (_, band) in hirsel_rt_kernel::code::pools() {
             if (band.data_low..band.data_high).contains(&descriptor.addr()) {
@@ -305,16 +307,17 @@ pub unsafe extern "C" fn hirsel_core_code_revision(code: *mut u8, out_bytes: *mu
         if desc.is_null() {
             return 0;
         }
-        let rev_ptr = desc.cast::<*const u64>().add(2).read();
-        if rev_ptr.is_null() {
-            return 0;
-        }
-        let data = rev_ptr.read();
-        let len = rev_ptr.add(1).read();
+        // Word two is the distance to the carrier: a length, then the bytes.
+        let carrier = desc
+            .wrapping_offset(desc.cast::<isize>().add(2).read())
+            .cast::<u64>();
+        let len = carrier.read();
         if len == 0 {
             return 0;
         }
-        out_bytes.cast::<[u64; 3]>().write([data, len, 0]);
+        out_bytes
+            .cast::<[u64; 3]>()
+            .write([carrier.add(1).addr() as u64, len, 0]);
         1
     }
 }

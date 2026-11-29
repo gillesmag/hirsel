@@ -99,6 +99,9 @@ enum Use {
     Data(Kind),
     /// A 64-bit address word.
     Word,
+    /// A 64-bit distance from a data field to its target (a PROG-9
+    /// descriptor's code and revision words).
+    Distance,
 }
 
 const R_X86_64_PLT32: u32 = elf::R_X86_64_PLT32.0;
@@ -119,6 +122,7 @@ fn use_of(arch: Arch, r_type: u32) -> Result<Use, String> {
             R_X86_64_PLT32 | R_X86_64_PC32 => Use::Branch,
             R_X86_64_GOTPCREL | R_X86_64_GOTPCRELX | R_X86_64_REX_GOTPCRELX => Use::Pointer,
             R_X86_64_64 => Use::Word,
+            r if r == elf::R_X86_64_PC64.0 => Use::Distance,
             other => return refuse(format_args!("x86-64 relocation type {other}")),
         },
         Arch::Aarch64 => match r_type {
@@ -140,6 +144,7 @@ fn use_of(arch: Arch, r_type: u32) -> Result<Use, String> {
                 Use::Data(Kind::Low12LoadData)
             }
             R_AARCH64_ABS64 => Use::Word,
+            r if r == elf::R_AARCH64_PREL64.0 => Use::Distance,
             other => return refuse(format_args!("aarch64 relocation type {other}")),
         },
     })
@@ -432,13 +437,14 @@ pub fn link(
             let addend = relocation.addend();
             // Only an address word's addend is part of its target; a branch's and a
             // pointer load's also measure from the instruction.
-            let word = matches!(kind, Use::Word);
+            let word = matches!(kind, Use::Word | Use::Distance);
             let target = link.resolve(part.0, symbol, if word { addend } else { 0 })?;
             if let Target::Place(to, _) = target {
                 pending.push(to);
             }
             match (kind, band, target) {
                 (Use::Word, Band::Data, Target::Place(..) | Target::Absolute(_)) => {}
+                (Use::Distance, Band::Data, Target::Place(..)) => {}
                 (Use::Data(_) | Use::Branch, Band::Text, Target::Place(..)) => {}
                 (Use::Branch, Band::Text, Target::Row(row)) => {
                     link.rows.insert(row, 0);
@@ -605,6 +611,19 @@ pub fn link(
                     let (to, offset) = link.place(target)?;
                     data_fixups.push(abs64(to, offset)?);
                 }
+            },
+            // `S + A - P`: the link knows a distance inside the data band, and
+            // the load knows the one to text.
+            Use::Distance => match link.place(target)? {
+                (Band::Data, offset) => {
+                    data[field..field + 8].copy_from_slice(&offset.wrapping_sub(at).to_le_bytes())
+                }
+                (Band::Text, offset) => data_fixups.push(Fixup {
+                    site: offset32(at, "data")?,
+                    kind: Kind::Rel64Text,
+                    bias: 0,
+                    addend: offset as i64,
+                }),
             },
             Use::Data(kind) => {
                 let (to, offset) = link.place(target)?;
@@ -785,7 +804,7 @@ pub fn link(
             image
                 .data_fixups
                 .iter()
-                .find(|fixup| fixup.site == descriptor && fixup.kind == Kind::Abs64Text)
+                .find(|fixup| fixup.site == descriptor && fixup.kind == Kind::Rel64Text)
                 .and_then(|fixup| u32::try_from(fixup.addend).ok())
                 .ok_or("activation descriptor lacks its registration text")?
         } else {
@@ -841,7 +860,7 @@ fn local_callables(link: &Link<'_>, image: &mut Image) -> Result<(), String> {
     let text_targets: BTreeMap<u32, i64> = image
         .data_fixups
         .iter()
-        .filter(|fixup| fixup.kind == Kind::Abs64Text)
+        .filter(|fixup| fixup.kind == Kind::Rel64Text)
         .map(|fixup| (fixup.site, fixup.addend))
         .collect();
     for (&name, &(object, symbol)) in &link.globals {

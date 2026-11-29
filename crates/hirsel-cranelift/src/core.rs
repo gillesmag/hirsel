@@ -335,23 +335,35 @@ pub fn emit_object_for_admission_test(
     )
 }
 
+/// A descriptor this unit defines: its symbol, the function and revision
+/// carrier it names, and its bytes with both distance words zero.
+struct Descriptor {
+    id: cranelift_module::DataId,
+    code: cranelift_module::FuncId,
+    carrier: cranelift_module::DataId,
+    image: Vec<u8>,
+}
+
 /// Each function a body of this unit describes (`Inst::DescriptorRef`), its
 /// descriptor `{code, length, revision}` then the identity bytes, defined weak
 /// beside the described instance: every unit that describes it defines
-/// it, and the linker keeps one per program, as it keeps one body. `revision`
-/// addresses its revision root's carrier (`c::Module::revision_root`): an
-/// item's this unit defines weak as `{0, 0, 0}` and a link that knows the
-/// reach defines over it; an intrinsic's holds its revision.
+/// it, and the linker keeps one per program, as it keeps one body. `code` and
+/// `revision` are the distances from the descriptor to the function and to its
+/// revision root's carrier (`c::Module::revision_root`), which the link
+/// resolves ([`write_descriptors`]). A carrier is a length word then 32
+/// revision bytes: an item's this unit defines weak as zeros and a link that
+/// knows the reach defines over it; an intrinsic's holds its revision.
 fn descriptors(
     object: &mut ObjectModule,
     input: &c::Module,
     symbols: &[String],
     functions: &[cranelift_module::FuncId],
-) -> Result<Vec<Option<cranelift_module::DataId>>> {
+) -> Result<(Vec<Option<cranelift_module::DataId>>, Vec<Descriptor>)> {
     let mut descriptors = vec![None; input.functions.len()];
     let mut defined = std::collections::HashSet::new();
     let mut revisions = std::collections::HashSet::new();
     let mut spawnable = std::collections::HashSet::new();
+    let mut images = Vec::new();
     for body in input.functions.iter().filter_map(|f| f.body.as_ref()) {
         for inst in &body.insts {
             let c::Inst::DescriptorRef {
@@ -402,22 +414,11 @@ fn descriptors(
                 let mut carrier = DataDescription::new();
                 carrier.set_align(8);
                 match &root {
-                    c::RevisionRoot::Item(_) => carrier.define_zeroinit(24),
+                    c::RevisionRoot::Item(_) => carrier.define_zeroinit(40),
                     c::RevisionRoot::Intrinsic(identity) => {
-                        let bytes = object.declare_anonymous_data(false, false).map_err(error)?;
-                        let mut data = DataDescription::new();
-                        data.define(
-                            c::intrinsic_revision(identity)
-                                .0
-                                .to_vec()
-                                .into_boxed_slice(),
-                        );
-                        object.define_data(bytes, &data).map_err(error)?;
-                        let mut row = vec![0; 24];
-                        row[8..16].copy_from_slice(&32u64.to_le_bytes());
+                        let mut row = 32u64.to_le_bytes().to_vec();
+                        row.extend_from_slice(&c::intrinsic_revision(identity).0);
                         carrier.define(row.into_boxed_slice());
-                        let bytes = object.declare_data_in_data(bytes, &mut carrier);
-                        carrier.write_data_addr(0, bytes, 0);
                     }
                 }
                 object.define_data(revision, &carrier).map_err(error)?;
@@ -428,17 +429,77 @@ fn descriptors(
             image.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
             image.extend_from_slice(&[0; 8]);
             image.extend_from_slice(bytes);
-            let mut data = DataDescription::new();
-            data.define(image.into_boxed_slice());
-            data.set_align(8);
-            let code = object.declare_func_in_data(functions[function.index()], &mut data);
-            data.write_function_addr(0, code);
-            let carrier = object.declare_data_in_data(revision, &mut data);
-            data.write_data_addr(16, carrier, 0);
-            object.define_data(id, &data).map_err(error)?;
+            images.push(Descriptor {
+                id,
+                code: functions[function.index()],
+                carrier: revision,
+                image,
+            });
         }
     }
-    Ok(descriptors)
+    Ok((descriptors, images))
+}
+
+/// Defines each descriptor in read-only data with its two distance words: the
+/// link resolves `target - descriptor`, so a load relocates no descriptor.
+/// The module's own data relocations are all absolute addresses, so these are
+/// written to the finished object.
+fn write_descriptors(
+    product: &mut cranelift_object::ObjectProduct,
+    descriptors: &[Descriptor],
+    format: hirsel_core_layout::ObjectFormat,
+) -> Result<()> {
+    use cranelift_object::object;
+    use object::write::{Relocation, StandardSection};
+    let section = product.object.section_id(StandardSection::ReadOnlyData);
+    let absolute = object::RelocationFlags::Generic {
+        kind: object::RelocationKind::Absolute,
+        encoding: object::RelocationEncoding::Generic,
+        size: 64,
+    };
+    // ELF applies S + A - P, with P the address of the word.
+    let relative = match product.object.architecture() {
+        object::Architecture::X86_64 => object::elf::R_X86_64_PC64,
+        object::Architecture::Aarch64 => object::elf::R_AARCH64_PREL64,
+        other => return Err(error(format!("no descriptor relocation for {other:?}"))),
+    };
+    for descriptor in descriptors {
+        let symbol = product.data_symbol(descriptor.id);
+        let base = product
+            .object
+            .add_symbol_data(symbol, section, &descriptor.image, 8);
+        let targets = [
+            (0, product.function_symbol(descriptor.code)),
+            (16, product.data_symbol(descriptor.carrier)),
+        ];
+        for (word, target) in targets {
+            match format {
+                hirsel_core_layout::ObjectFormat::Elf => product.object.add_relocation(
+                    section,
+                    Relocation {
+                        offset: base + word,
+                        symbol: target,
+                        addend: word as i64,
+                        flags: object::RelocationFlags::Elf { r_type: relative },
+                    },
+                ),
+                hirsel_core_layout::ObjectFormat::MachO => {
+                    product.object.add_relocation_with_subtractor(
+                        section,
+                        Relocation {
+                            offset: base + word,
+                            symbol: target,
+                            addend: 0,
+                            flags: absolute,
+                        },
+                        Some(symbol),
+                    )
+                }
+            }
+            .map_err(error)?;
+        }
+    }
+    Ok(())
 }
 
 fn emit(
@@ -555,7 +616,7 @@ fn emit(
         object.define_data(id, &desc).map_err(error)?;
         statics.push(id);
     }
-    let descriptors = descriptors(&mut object, input, symbols, &functions)?;
+    let (descriptors, descriptor_images) = descriptors(&mut object, input, symbols, &functions)?;
     drop(static_setup);
     let glues = {
         let _span = observer.enter("glue_declarations");
@@ -635,6 +696,7 @@ fn emit(
             .borrow()
             .measure(&mut product, origin)?;
     }
+    write_descriptors(&mut product, &descriptor_images, format)?;
     tables.unwind.into_inner().write(&mut product, format)?;
     let debug = options
         .debug_lines

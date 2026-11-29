@@ -142,11 +142,11 @@ impl<'a> Module<'a> {
                 let (site, bias) = (u64::from(u32_at(record, 0)), record[5]);
                 let addend = i64::from_le_bytes(record[8..16].try_into().unwrap());
                 let limit = match kind {
-                    Kind::Abs64Text => text,
+                    Kind::Abs64Text | Kind::Rel64Text => text,
                     _ => data,
                 };
                 let placed = match kind {
-                    Kind::Abs64Text | Kind::Abs64Data => !in_text && bias == 0,
+                    Kind::Abs64Text | Kind::Abs64Data | Kind::Rel64Text => !in_text && bias == 0,
                     Kind::Rel32Data => in_text && kind.text(arch) && (4..=8).contains(&bias),
                     _ => in_text && kind.text(arch) && bias == 0 && site % 4 == 0,
                 };

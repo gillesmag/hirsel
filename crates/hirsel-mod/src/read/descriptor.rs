@@ -1,6 +1,6 @@
 //! Read PROG-9 metadata before relocation, while all offsets still name file bytes.
 use super::{Malformed, Module};
-use crate::{DESCRIPTOR, Entry, Kind, NO_DESCRIPTOR};
+use crate::{DESCRIPTOR, Entry, NO_DESCRIPTOR};
 
 /// The source identity and optional release revision of a native export.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -40,30 +40,22 @@ impl<'a> Module<'a> {
         if identity.first() != Some(&hirsel_core_ids::CODE_IDENTITY_VERSION) {
             return Err(Malformed::Entries);
         }
-        let pointer = |offset: usize| -> Result<Option<usize>, Malformed> {
-            let Some(reloc) = self.data_fixup_at(offset) else {
-                return if word(offset)? == 0 {
-                    Ok(None)
-                } else {
-                    Err(Malformed::Entries)
-                };
-            };
-            let target = usize::try_from(reloc.addend).map_err(|_| Malformed::Entries)?;
-            if reloc.kind != Kind::Abs64Data || !self.literals().contains(&target) {
-                return Err(Malformed::Entries);
+        // The revision word is the distance from the descriptor to its carrier:
+        // a length word, 0 or 32, then that many revision bytes.
+        let distance = self.fixed_data(at + 16, 8)?.first_chunk().unwrap();
+        let carrier = (at as i64)
+            .checked_add(i64::from_le_bytes(*distance))
+            .and_then(|carrier| usize::try_from(carrier).ok())
+            .filter(|carrier| self.literals().contains(carrier))
+            .ok_or(Malformed::Entries)?;
+        let length = self.fixed_data(carrier, 8)?.first_chunk().unwrap();
+        let revision = match u64::from_le_bytes(*length) {
+            0 => None,
+            32 => {
+                let bytes = carrier.checked_add(8).ok_or(Malformed::Entries)?;
+                Some(self.fixed_data(bytes, 32)?.first_chunk().unwrap())
             }
-            Ok(Some(target))
-        };
-        let revision = match pointer(at + 16)? {
-            None => None,
-            Some(carrier) => match word(carrier.checked_add(8).ok_or(Malformed::Entries)?)? {
-                0 => None,
-                32 => {
-                    let data = pointer(carrier)?.ok_or(Malformed::Entries)?;
-                    Some(self.fixed_data(data, 32)?.first_chunk().unwrap())
-                }
-                _ => return Err(Malformed::Entries),
-            },
+            _ => return Err(Malformed::Entries),
         };
         Ok(Some(Descriptor { identity, revision }))
     }
@@ -85,13 +77,5 @@ impl<'a> Module<'a> {
             }
         }
         Ok(data)
-    }
-
-    fn data_fixup_at(&self, at: usize) -> Option<crate::Fixup> {
-        let table = self.sections[4].as_chunks::<{ crate::FIXUP }>().0;
-        let i = table
-            .binary_search_by_key(&u32::try_from(at).ok()?, |r| super::u32_at(r, 0))
-            .ok()?;
-        Some(super::fixup(&table[i]))
     }
 }

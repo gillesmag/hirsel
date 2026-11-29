@@ -378,7 +378,7 @@ impl<'a> Plan<'a> {
     /// `hirsel_code_revision`, the entry's code revision, which a Run tape's
     /// header carries (REPLAY-SPEC v2.3 R10): a rebuild or another engine keeps
     /// it, a changed reachable body changes it. And it defines each `revisions`
-    /// row's carrier, a Bytes `{bytes, 32, 0}` over the revision, under its
+    /// row's carrier, the length 32 then the revision's bytes, under its
     /// symbol: these override the empty carriers the units define (PROG-9).
     /// A recording or replay entry also holds `build`, the digest of the
     /// build without its launch policy: a Run tape records it and a replay

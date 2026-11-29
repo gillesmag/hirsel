@@ -404,7 +404,7 @@ void list_compile_units(Module &p) {
 
 // The code descriptors (`$static`, PROG-9) and spawnable markers
 // (`$spawnable$`) each defined function owns: a `weak_odr` descriptor whose
-// code word is the function, and each marker named after such a descriptor.
+// code word is the distance to the function, and each marker named after such a descriptor.
 // The whole-program optimizer folds a load of a descriptor's code word, so
 // no part's code need reach the descriptor any more; its function's part
 // defines it, and the markers that join it to a spawn entry, strong, so the
@@ -419,7 +419,10 @@ Owned owned_descriptors(Module &m) {
         if (!g.hasWeakODRLinkage() || !g.isConstant() || !g.getName().ends_with("$static")) continue;
         auto *init = dyn_cast_or_null<ConstantStruct>(g.hasInitializer() ? g.getInitializer() : nullptr);
         if (!init || init->getNumOperands() == 0) continue;
-        auto *f = dyn_cast<Function>(init->getOperand(0)->stripPointerCasts());
+        // The code word is `sub (ptrtoint f), (ptrtoint descriptor)`.
+        auto *distance = dyn_cast<ConstantExpr>(init->getOperand(0));
+        if (!distance || distance->getOpcode() != Instruction::Sub) continue;
+        auto *f = dyn_cast<Function>(distance->getOperand(0)->stripPointerCasts());
         if (!f || f->isDeclaration()) continue;
         owner[g.getName()] = f;
         owned[f].push_back(&g);
@@ -704,27 +707,45 @@ void diagnose(const DiagnosticInfo *d, void *miss) {
     d->print(printer);
 }
 
-// Whether `c` names globals, and only absolute symbols (`!absolute_symbol`:
-// site words), so the link resolves every word of it and a load relocates none.
-bool names_only_absolute(const Constant *c, SmallPtrSetImpl<const Constant *> &seen, bool &named) {
+// Whether `c` is `sub (ptrtoint a), (ptrtoint b)` over two globals: how far
+// one symbol lies from another (a code descriptor's code and revision words).
+bool symbol_distance(const Constant *c) {
+    auto *e = dyn_cast<ConstantExpr>(c);
+    if (!e || e->getOpcode() != Instruction::Sub) return false;
+    for (const Use &op : e->operands()) {
+        auto *p = dyn_cast<ConstantExpr>(op.get());
+        if (!p || p->getOpcode() != Instruction::PtrToInt || !isa<GlobalValue>(p->getOperand(0))) return false;
+    }
+    return true;
+}
+
+// Whether `c` names globals, and only as words the link resolves: absolute
+// symbols (`!absolute_symbol`: site words) and distances between two symbols.
+// A load relocates no word of such a constant.
+bool link_resolved(const Constant *c, SmallPtrSetImpl<const Constant *> &seen, bool &named) {
     if (!seen.insert(c).second) return true;
+    if (symbol_distance(c)) {
+        named = true;
+        return true;
+    }
     if (auto *g = dyn_cast<GlobalValue>(c)) {
         named = true;
         return g->getAbsoluteSymbolRange().has_value();
     }
     if (isa<BlockAddress>(c) || isa<DSOLocalEquivalent>(c) || isa<NoCFIValue>(c)) return false;
     for (const Use &op : c->operands())
-        if (!names_only_absolute(cast<Constant>(op.get()), seen, named)) return false;
+        if (!link_resolved(cast<Constant>(op.get()), seen, named)) return false;
     return true;
 }
 
 // LLVM files every constant that names a global under .data.rel.ro. A
-// constant that names only absolute symbols needs no relocation at load, yet
-// there it shares pages with the pointers the loader does relocate, and each
-// such page becomes a private copy in every process. Put it in .rodata, which
-// processes share. A reference that does need a load-time relocation refuses
-// to link from a read-only section, so a wrong call here fails the link.
-void absolute_constants_read_only(Module &part, const Triple &target) {
+// constant whose every such word the link resolves needs no relocation at
+// load, yet there it shares pages with the pointers the loader does relocate,
+// and each such page becomes a private copy in every process. Put it in
+// .rodata, which processes share. A reference that does need a load-time
+// relocation refuses to link from a read-only section, so a wrong call here
+// fails the link.
+void link_resolved_constants_read_only(Module &part, const Triple &target) {
     if (!target.isOSBinFormatELF()) return;
     for (GlobalVariable &g : part.globals()) {
         if (g.isDeclaration() || !g.hasName() || !g.isConstant() || g.isExternallyInitialized() ||
@@ -732,7 +753,7 @@ void absolute_constants_read_only(Module &part, const Triple &target) {
             continue;
         SmallPtrSet<const Constant *, 16> seen;
         bool named = false;
-        if (names_only_absolute(g.getInitializer(), seen, named) && named)
+        if (link_resolved(g.getInitializer(), seen, named) && named)
             g.setSection((".rodata." + g.getName()).str());
     }
 }
@@ -774,7 +795,7 @@ public:
 private:
     void run(TargetMachine &tm, Module &part, Miss &miss) {
         part.setDataLayout(tm.createDataLayout());
-        absolute_constants_read_only(part, tm.getTargetTriple());
+        link_resolved_constants_read_only(part, tm.getTargetTriple());
         hirsel_llvm::PassCost cost("object-emission", part);
         if (!passes) {
             passes.emplace();

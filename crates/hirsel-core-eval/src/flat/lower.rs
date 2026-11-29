@@ -156,6 +156,7 @@ pub(super) fn verify(l: &Lowered, b: &Body, consts: &[u32]) {
             Op::Read {
                 result, address, ..
             }
+            | Op::ReadCode { result, address }
             | Op::Pointer { result, address } => (value(result), place(address)).1,
             Op::Convert {
                 result,
@@ -221,6 +222,7 @@ pub(super) fn verify(l: &Lowered, b: &Body, consts: &[u32]) {
             | Op::Compare { result, .. }
             | Op::CompareBranch { result, .. }
             | Op::Read { result, .. }
+            | Op::ReadCode { result, .. }
             | Op::Pointer { result, .. } => define(result),
             Op::Convert { result, flag, .. } => {
                 define(result);
@@ -395,6 +397,14 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                             },
                         }
                     }
+                    Inst::Read {
+                        result,
+                        address,
+                        mode: ReadMode::DescriptorCode,
+                    } => Op::ReadCode {
+                        result: result.0,
+                        address: address.0,
+                    },
                     Inst::Read {
                         result, address, ..
                     } => Op::Read {

@@ -29,8 +29,9 @@ pub const RECORDING: u64 = 1;
 /// All policy bits in a v1 module header.
 pub const POLICY: u64 = RECORDING | 0b10;
 pub const NO_DESCRIPTOR: u32 = u32::MAX;
-/// The fixed words of a PROG-9 descriptor in a module's data: its code address, the
-/// length of its identity bytes and its revision. The identity bytes follow them.
+/// The fixed words of a PROG-9 descriptor in a module's data: the distance from the
+/// descriptor to its code, the length of its identity bytes and the distance from the
+/// descriptor to its revision carrier. The identity bytes follow them.
 pub const DESCRIPTOR: usize = 24;
 
 pub(crate) const IMPORT: usize = 40;
@@ -101,7 +102,10 @@ pub fn rows_digest() -> ContentHash {
 /// Revision 10 records callable and activation roles in the entry table.
 /// Revision 11 binds the checked Store schema in a packed serving image.
 /// Revision 12 carries the native capture recipe's plain bit on each binding candidate.
-pub const ABI: u32 = 12;
+/// Revision 13 makes PROG-9 descriptors self-relative: their code and revision
+/// words are distances from the descriptor, and a revision carrier holds its
+/// bytes inline.
+pub const ABI: u32 = 13;
 
 /// The runtime ABI digest of this build: [`ABI`] and the row table.
 pub fn abi() -> ContentHash {
@@ -167,6 +171,7 @@ pub enum Kind {
     PageData = 4,
     Low12AddData = 5,
     Low12LoadData = 6,
+    Rel64Text = 7,
 }
 
 impl Kind {
@@ -178,13 +183,14 @@ impl Kind {
             4 => Self::PageData,
             5 => Self::Low12AddData,
             6 => Self::Low12LoadData,
+            7 => Self::Rel64Text,
             _ => return None,
         })
     }
     /// The patched field's width in bytes.
     pub const fn width(self) -> u32 {
         match self {
-            Self::Abs64Text | Self::Abs64Data => 8,
+            Self::Abs64Text | Self::Abs64Data | Self::Rel64Text => 8,
             Self::Rel32Data | Self::PageData | Self::Low12AddData | Self::Low12LoadData => 4,
         }
     }

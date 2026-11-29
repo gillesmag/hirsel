@@ -27,6 +27,7 @@ use convert::convert;
 mod cleanup;
 mod crc;
 mod data_decode;
+mod descriptors;
 mod field_steps;
 mod metering;
 pub use metering::{
@@ -1747,79 +1748,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             self.mem[split(p).0].bytes.copy_from_slice(&bytes);
             self.mem[split(p).0].fixed = true;
         }
-    }
-
-    /// One descriptor per described instance, as the linker keeps one per program:
-    /// `{code, length, revision}` then the identity bytes, where `code` is a
-    /// function token and `revision` addresses its revision root's carrier
-    /// (`Module::revision_root`), `{bytes, 32, 0}` from `revisions` or an
-    /// intrinsic's revision, else `{0, 0, 0}`.
-    /// Then note every inline array field type.
-    fn install_descriptors(&mut self, revisions: Option<&Revisions>) {
-        let mut by_code = HashMap::new();
-        let mut carriers = HashMap::new();
-        for body in self.m.functions.iter().filter_map(|f| f.body.as_ref()) {
-            for inst in &body.insts {
-                let Inst::DescriptorRef {
-                    function, identity, ..
-                } = *inst
-                else {
-                    continue;
-                };
-                if self.descriptors[function.index()] != 0 {
-                    continue;
-                }
-                let code = self.m.descriptor_identity(function);
-                let at = if let Some(&at) = by_code.get(&code) {
-                    at
-                } else {
-                    let root = self.m.revision_root(function);
-                    let carrier = *carriers.entry(root.identity().digest()).or_insert_with(|| {
-                        let at = self.block(24, None, 0, None);
-                        let revision = match &root {
-                            RevisionRoot::Item(identity) => {
-                                revisions.and_then(|r| r.get(&identity.digest())).copied()
-                            }
-                            RevisionRoot::Intrinsic(identity) => Some(intrinsic_revision(identity)),
-                        };
-                        if let Some(revision) = revision {
-                            let bytes = self.block(32, None, 0, None);
-                            self.mem[split(bytes).0].bytes = revision.0.to_vec();
-                            self.mem[split(bytes).0].fixed = true;
-                            self.store(at, 8, bytes);
-                            self.store(at + 8, 8, 32);
-                        }
-                        self.mem[split(at).0].fixed = true;
-                        at
-                    });
-                    let bytes = self.m.statics[identity.index()].literal_bytes().unwrap();
-                    let mut block = Vec::with_capacity(24 + bytes.len());
-                    block.extend_from_slice(&(FN_BASE + u64::from(function.0)).to_le_bytes());
-                    block.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
-                    block.extend_from_slice(&[0; 8]);
-                    block.extend_from_slice(bytes);
-                    let at = self.block(block.len() as u64, None, 0, None);
-                    self.mem[split(at).0].bytes = block;
-                    self.store(at + 16, 8, carrier);
-                    self.mem[split(at).0].fixed = true;
-                    by_code.insert(code, at);
-                    at
-                };
-                self.descriptors[function.index()] = at;
-            }
-        }
-        for shape in &self.m.types {
-            let fields: Vec<&hirsel_core_layout::Field> = match &shape.body {
-                Shaped::Record(f) => f.iter().collect(),
-                Shaped::Variant(c) => c.iter().flat_map(|c| &c.fields).collect(),
-            };
-            for f in fields {
-                collect_arrays(&f.ty, &mut self.arrays);
-            }
-        }
-        self.array_steps = (self.arrays.iter())
-            .map(|(e, _)| (self.stride(e), self.at_field(e)))
-            .collect();
     }
 
     /// The root task, its primary obligation cell prepaid by `primary_charge`.
@@ -4940,14 +4868,23 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 }
             }
             Inst::Read {
-                result, address, ..
+                result,
+                address,
+                mode,
             } => {
                 let n = bytes_of(ty(result));
                 self.touch(address, places[address.index()].0, n, false);
                 if matches!(ty(result), Ty::Vector(_)) {
                     vectors.set(result, self.load_vector(places[address.index()].0, n));
                 } else {
-                    vals[result.index()] = self.read_scalar(places[address.index()].0, n);
+                    let p = places[address.index()].0;
+                    let word = self.read_scalar(p, n);
+                    // A descriptor's code word is the distance from it to the code.
+                    vals[result.index()] = if mode == ReadMode::DescriptorCode {
+                        p.wrapping_add(word)
+                    } else {
+                        word
+                    };
                 }
                 if let (p, At::Word(w, size)) = places[address.index()] {
                     self.check_carrier(p - w.offset(), size, None);

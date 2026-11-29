@@ -208,7 +208,7 @@ struct Input<'a> {
     symbols: Vec<InputSymbol<'a>>,
     functions: HashMap<&'a [u8], usize>,
     /// The strong data symbols a definition owns, by its text section: its
-    /// function's code descriptor (`…$static`, whose code word relocates to
+    /// function's code descriptor (`…$static`, whose code word relocates against
     /// the function) and the spawnable markers named after that descriptor
     /// (`…$spawnable$…`), in symbol order.
     owned: HashMap<usize, Vec<usize>>,

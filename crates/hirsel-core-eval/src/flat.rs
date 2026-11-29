@@ -245,6 +245,11 @@ enum Op {
         address: u32,
         n: u8,
     },
+    /// A `Read` of a descriptor's code word: the place's address plus the word.
+    ReadCode {
+        result: u32,
+        address: u32,
+    },
     Pointer {
         result: u32,
         address: u32,
@@ -364,7 +369,9 @@ pub(super) fn cache(m: &Module) -> Cache {
         .collect()
 }
 
+mod compare;
 mod lower;
+use compare::{arithmetic, compare};
 use lower::int_fast;
 
 /// An operation's stop or the activation's end.
@@ -814,6 +821,14 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                     pc += 1;
                     continue;
                 }
+                Op::ReadCode { result, address } => {
+                    self.settled(l, pc);
+                    let (p, _) = get(&places, address);
+                    self.touch(AddressId(address), p, 8, false);
+                    set(&mut vals, result, p.wrapping_add(self.read_scalar(p, 8)));
+                    pc += 1;
+                    continue;
+                }
                 Op::Pointer { result, address } => {
                     set(&mut vals, result, get(&places, address).0);
                     pc += 1;
@@ -965,33 +980,5 @@ impl Lowered {
     /// By slot, its size: what `place_size` gives for its type.
     pub(super) fn slot_sizes(&self) -> &[u64] {
         &self.sizes
-    }
-}
-
-/// A failed integer `Binary`'s cause.
-fn arithmetic(op: BinaryOp, right: u64) -> &'static str {
-    if matches!(op, BinaryOp::Div | BinaryOp::Rem) && right == 0 {
-        "Division"
-    } else {
-        "Overflow"
-    }
-}
-
-/// `Op::Compare`'s result.
-#[inline(always)]
-fn compare(op: CompareOp, signed: bool, shift: u8, a: u64, c: u64) -> bool {
-    let ord = if signed {
-        ((a << shift) as i64).cmp(&((c << shift) as i64))
-    } else {
-        a.cmp(&c)
-    };
-    use std::cmp::Ordering::*;
-    match op {
-        CompareOp::Eq => ord == Equal,
-        CompareOp::Ne => ord != Equal,
-        CompareOp::Lt => ord == Less,
-        CompareOp::Le => ord != Greater,
-        CompareOp::Gt => ord == Greater,
-        CompareOp::Ge => ord != Less,
     }
 }
