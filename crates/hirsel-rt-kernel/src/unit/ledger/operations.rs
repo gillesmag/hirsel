@@ -8,7 +8,7 @@ impl UnitCtx {
             #[cfg(feature = "unit-check")]
             books: Vec::new(),
             reached: VecDeque::new(),
-            connections: HashMap::new(),
+            connections: Default::default(),
             #[cfg(any(feature = "unit-check", feature = "testing", feature = "record"))]
             held: None,
             #[cfg(feature = "record")]

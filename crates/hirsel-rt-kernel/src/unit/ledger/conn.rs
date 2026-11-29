@@ -539,7 +539,7 @@ impl UnitCtx {
             #[cfg(feature = "unit-check")]
             label,
         });
-        self.connections.insert(Arc::as_ptr(&c).addr(), c.clone());
+        self.connections.insert(c.clone());
         (Inbox(c.clone()), Client(c))
     }
 
@@ -873,7 +873,7 @@ impl UnitCtx {
             s.retained = retained;
             s.clients == 0
         };
-        self.connections.remove(&Arc::as_ptr(&inbox.0).addr());
+        self.connections.remove(Arc::as_ptr(&inbox.0).addr());
         let took = if last {
             Self::last_release(&inbox.0, retained);
             self.own_release(&inbox.0)

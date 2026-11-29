@@ -86,7 +86,7 @@ pub(crate) unsafe fn take(u: &mut LangUnit, took: &Took, id: usize) {
     };
     let arrival = match took {
         Took::Item => {
-            let Some(&h) = u.inboxes.get(&id) else {
+            let Some(h) = u.inbox_handle(id) else {
                 return;
             };
             // SAFETY: a registered inbox is pinned while registered.

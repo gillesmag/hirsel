@@ -1126,6 +1126,21 @@ and their task registrations belong to the run. The first turn copies the helper
 arguments into root storage and releases the launch record. The Unit allocates
 tables for surviving charges and finalizer results when it first needs them.
 
+A spawn reserves the task charge from the spawner's current payer. Each helper
+keeps a separate spendable balance for its root limit. Each charge identifies its
+original limit record. A refund follows that record through hand-over. A refund
+from another Unit becomes spendable when the owning Unit takes it.
+The parent receives the unused reservation at join or cleanup and holds the
+survivors until their last release (CONC-15, MEM-20). The helper's cancellation,
+fault and poison state belong to that helper.
+
+In a Place, clients of one endpoint share its connection state. Each inbox made by
+`conn.new` has a distinct channel identity, room, capacity, waiting sends and
+seal state. Delivery looks up the channel in the receiving Unit's registrations
+and wakes its original waiter. Only the owning Unit can receive or seal. A
+client grants send authority on that channel alone. A channel's storage stays
+pinned while a queued arrival refers to it, including during inbox cleanup.
+
 The stock holds one spare stack per worker and the stacks the pool's retention
 allowance keeps. A stack's guard page is installed when the stack is mapped and
 never again, so a turn that starts on a stock stack makes no mapping call. The plan

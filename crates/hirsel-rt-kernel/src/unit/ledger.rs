@@ -47,10 +47,11 @@ mod value;
 use crate::funding::{Funding, Payer};
 use crate::unit::atomics::AtomicPtr;
 use crate::unit::atomics::AtomicU64;
+mod registrations;
 use conn::{ConnCore, Taken};
 use std::{
     cell::UnsafeCell,
-    collections::{HashMap, VecDeque},
+    collections::VecDeque,
     ptr::{self, NonNull},
     sync::{Arc, atomic::Ordering},
 };
@@ -857,7 +858,7 @@ pub struct UnitCtx {
     books: Vec<(String, Book)>,
     reached: VecDeque<ArrivalRef>,
     /// Pins connection slots until all their arrivals have been taken or dropped.
-    connections: HashMap<usize, Arc<ConnCore>>,
+    connections: registrations::Connections,
     /// Test hook: arrivals published to the unit wait here until the harness
     /// names the source whose oldest one reaches the unit next.
     #[cfg(any(feature = "unit-check", feature = "testing", feature = "record"))]

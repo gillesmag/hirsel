@@ -92,7 +92,6 @@ pub(crate) struct LangUnit {
     hooks: &'static SchedulerHooks,
     pub(crate) ctx: Box<UnitCtx>,
     pub(crate) socket_registry: *mut hirsel_core_net::Sockets,
-    inboxes: Map<usize, *mut InboxH>,
     sends: Map<u32, *mut SendWait>,
     helpers: Map<usize, *mut HelperH>,
     charges: Option<Box<UnitCharges>>,
@@ -122,6 +121,10 @@ pub(crate) struct LangUnit {
 }
 
 impl LangUnit {
+    fn inbox_handle(&self, key: usize) -> Option<*mut InboxH> {
+        Some(self.ctx.inbox_handle(key)?.cast::<InboxH>().as_ptr())
+    }
+
     pub(crate) fn run_view(&self) -> Option<Arc<hirsel_rt_kernel::readiness::quiescence::RunView>> {
         self.helper.as_ref().map(|h| h.0.view())
     }
@@ -152,7 +155,6 @@ impl LangUnit {
             hooks: &SCHEDULER_HOOKS,
             ctx,
             socket_registry: ptr::null_mut(),
-            inboxes: map(),
             sends: map(),
             helpers: map(),
             charges: None,
@@ -212,7 +214,7 @@ pub(crate) unsafe fn on_take(
     unsafe {
         match took {
             Took::Item | Took::Close | Took::SealAnswer => {
-                if let Some(&h) = u.inboxes.get(&id) {
+                if let Some(h) = u.inbox_handle(id) {
                     if took == Took::Item {
                         take_sockets(u, &*h);
                     }
@@ -349,7 +351,7 @@ pub unsafe extern "C" fn hirsel_core_conn_new(
             owners: inbox_owners(owners),
             charge: Some(held),
         }));
-        u.inboxes.insert(key, ih);
+        u.ctx.set_inbox_handle(key, ptr::NonNull::new(ih.cast()));
         let client = Box::into_raw(Box::new(ClientH { client }));
         #[cfg(feature = "record")]
         takes::conn_new(u, key, client, &*item, (cap, b, logical));

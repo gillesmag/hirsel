@@ -94,7 +94,7 @@ pub(crate) unsafe fn take_one(u: &mut LangUnit) -> bool {
             survivors,
         }) => (key, outcome, residual, survivors),
         Some(Due::Item { conn, mut flat }) => {
-            let Some(&ih) = u.inboxes.get(&conn) else {
+            let Some(ih) = u.inbox_handle(conn) else {
                 tape::refuse_take(Some(group), "an item for a dropped inbox");
                 return false;
             };

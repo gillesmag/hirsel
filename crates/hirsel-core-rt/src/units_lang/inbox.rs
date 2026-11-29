@@ -48,7 +48,7 @@ pub unsafe extern "C" fn hirsel_core_inbox_drop(context: *mut Context, inbox: *m
             );
         }
         let key = Arc::as_ptr(&h.inbox.0) as usize;
-        u.inboxes.remove(&key);
+        u.ctx.set_inbox_handle(key, None);
         let mut h = Box::from_raw(inbox);
         if let Some(held) = h.charge.take() {
             u.charges().retained.insert(key, held);
