@@ -809,13 +809,22 @@ pub fn managed_reservation(out_cap: u64) -> u64 {
     int.saturating_add(MANAGED_BYTES, (int.saturating_add(out_cap, 7u64) / 8u64) * 8u64)
 }
 
+const EXPIRY_BYTES: u64 = 288 + 4096
+
+/// Managed group with a guard, expiry alarm and the largest admitted encoded seed.
+pub fn managed_ceiling(out_cap: u64, state_max: u64) -> Option[u64] {
+    let base = int.checked_add(MANAGED_BYTES, charge.round(out_cap)?)?
+    int.checked_add(int.checked_add(base, charge.round(state_max)?)?, stream_watch.PROBE_BYTES +
+        EXPIRY_BYTES)
+}
+
 pub fn reservation(offer: Offer, out_cap: u64) -> u64 {
     // HTTP-15 rows 10–13b. The spawner pays the group's own task record.
     let owner: u64 = 256 + 104 + 64 + 96 + 8192
     let children: u64 = 296 + (296 + 64) + (288 + 4096) + 288
     let output = (int.saturating_add(out_cap, 7) / 8) * 8 + stream_watch.probe_bytes(offer.guard)
     let expiry = if stream_watch.guarded(offer.guard) || offer.expires_at_ms != None {
-        288u64 + 4096u64
+        EXPIRY_BYTES
     } else {
         0u64
     }

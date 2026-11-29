@@ -12,8 +12,8 @@ fn local_config(supplied: local.Supplied, place_fn: StaticFn[fn(mut Calls) -> Re
     stop: runner.Stop) -> runner.PlaceConfig[(), Hd, ()] {
     runner.PlaceConfig(backing: Memory, sizes: store.default_settings(), selection: Install(
         runner.fate.none()), place: place_fn, n_place: N_PLACE, on_migrate: None, schema: schema_fn,
-        session: local_wire(), max_sessions: 1u64, proxies: list.new(), n_publisher: 1048576u64,
-        listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)), net: supplied.net,
+        session: local_wire(), max_sessions: 1u64, proxies: list.new(), publisher_bytes: Some(
+        1048576u64), listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)), net: supplied.net,
         tasks: supplied.tasks, clock: supplied.clock, random: supplied.random, stop: stop,
         wire: Some(runner.ingress.binding()), grants: Some(runner.ingress.bind_grants()),
         triggers: None, idle: None)
@@ -80,9 +80,9 @@ fn start_local_with(dir: Dir, take dir_name: String, make: fn(take local.Supplie
     LocalRun waits {
     let (watch, changes): (Sender[local.Change], Receiver[local.Change]) = channel.new(16u64)
     let making: local.Factory[()] = local.factory(make)
-    let settings = local.Settings(backing: Some(DiskBacking), place_bytes: Some(place_bytes),
-        units: Some(1u64), sessions: Some(1u64), journal: Some(Standalone), host: platform.settings(
-        Some(1u64), Some(idle_ms)))
+    let settings = local.Settings(shards: None, backing: Some(DiskBacking), place_bytes: Some(
+        place_bytes), units: Some(1u64), sessions: Some(1u64), journal: Some(Standalone),
+        host: platform.settings(Some(1u64), Some(idle_ms)))
     let config = local.Config(root: dir, options: take options, factory: take making, seed: (),
         tasks: tasks, clock: clock, random: random, net: net, watch: Some(take watch))
     let made = match local.local(local.doorway(), take settings, take config) {
@@ -753,9 +753,9 @@ fn serve_budget_config(take backing: runner.Backing, c: Clock, r: Random, tasks:
     runner.PlaceConfig(backing: take backing, sizes: store.default_settings(), selection: Reopen,
         place: code.describe(budget_place), n_place: 262144u64, on_migrate: None,
         schema: code.describe(budget_schema), session: local_wire(), max_sessions: 1u64,
-        proxies: list.new(), n_publisher: 1048576u64, listen: Tcp(Addr(ip: V4(0x7f000001u32),
-        port: 0u16)), net: n, tasks: tasks, clock: c, random: r, stop: runner.Stop(lag_ms: 0u64,
-        grace_ms: 1000u64), wire: None, grants: None, triggers: None, idle: None)
+        proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(Addr(ip: V4(
+        0x7f000001u32), port: 0u16)), net: n, tasks: tasks, clock: c, random: r, stop: runner.Stop(
+        lag_ms: 0u64, grace_ms: 1000u64), wire: None, grants: None, triggers: None, idle: None)
 }
 
 type ServeReady: send {
@@ -859,9 +859,9 @@ pub fn law_local_creates_to_max_places(parent: Dir, clock: Clock, random: Random
     let mut dir_name = string.with_capacity(32u64)
     let dir = result.unwrap(host.mkdtemp(parent, mut dir_name))
     let making: local.Factory[()] = local.factory(quick_place)
-    let settings = local.Settings(backing: Some(DiskBacking), place_bytes: Some(1048576u64),
-        units: Some(1u64), sessions: Some(1u64), journal: Some(Standalone), host: platform.settings(
-        Some(CREATES), Some(60000u64)))
+    let settings = local.Settings(shards: None, backing: Some(DiskBacking), place_bytes: Some(
+        1048576u64), units: Some(1u64), sessions: Some(1u64), journal: Some(Standalone),
+        host: platform.settings(Some(CREATES), Some(60000u64)))
     let config = local.Config(root: dir, options: disk_options(), factory: take making, seed: (),
         tasks: tasks, clock: clock, random: random, net: net, watch: None)
     let made = match local.local(local.doorway(), take settings, take config) {
@@ -897,9 +897,9 @@ pub fn law_local_creates_to_max_places(parent: Dir, clock: Clock, random: Random
     }
     let listed = list.len(local.listing(door))
     let _ = local.stop(take made)
-    let smaller = local.Settings(backing: Some(DiskBacking), place_bytes: Some(1048576u64),
-        units: Some(1), sessions: Some(1), journal: Some(Standalone), host: platform.settings(Some(
-        CREATES - 1), None))
+    let smaller = local.Settings(shards: None, backing: Some(DiskBacking), place_bytes: Some(
+        1048576u64), units: Some(1), sessions: Some(1), journal: Some(Standalone),
+        host: platform.settings(Some(CREATES - 1), None))
     let reopen = local.Config(root: dir, options: disk_options(), factory: local.factory(
         quick_place), seed: (), tasks: tasks, clock: clock, random: random, net: net, watch: None)
     let capped = match local.local(local.doorway(), take smaller, take reopen) {
@@ -944,9 +944,9 @@ fn local_units_run_together(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: N
     let root = result.unwrap(host.mkdtemp(parent, mut path))
     let (events, reports): (Client[ProgressEvent], Inbox[ProgressEvent]) = result.unwrap(conn.new(
         4u64, bytes 128u64))
-    let settings = local.Settings(backing: Some(DiskBacking), place_bytes: Some(134217728u64),
-        units: Some(2u64), sessions: Some(1u64), journal: Some(Standalone), host: platform.settings(
-        Some(2u64), Some(60000u64)))
+    let settings = local.Settings(shards: None, backing: Some(DiskBacking), place_bytes: Some(
+        134217728u64), units: Some(2u64), sessions: Some(1u64), journal: Some(Standalone),
+        host: platform.settings(Some(2u64), Some(60000u64)))
     let cfg = local.Config(root: root, options: disk_options(), factory: local.seeded_factory(
         progress_settings, copy_progress), seed: Progress(events: conn.client(events)),
         tasks: tasks, clock: c, random: r, net: n, watch: None)
@@ -994,7 +994,7 @@ fn sized_shard_place(take s: local.Supplied) -> Result[runner.PlaceConfig[(), Hd
     let wide = s.name == local.name_of(0u64)
     let mut settings = quick_place(take s)?
     if wide {
-        settings.n_publisher = SHARD_SHARE
+        settings.publisher_bytes = Some(SHARD_SHARE)
     }
     Ok(take settings)
 }
@@ -1006,9 +1006,9 @@ fn local_shard_full(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> R
     String] waits {
     let mut path = string.with_capacity(32u64)
     let root = result.unwrap(host.mkdtemp(parent, mut path))
-    let settings = local.Settings(backing: Some(DiskBacking), place_bytes: Some(2u64 * SHARD_SHARE),
-        units: Some(2u64), sessions: Some(1u64), journal: Some(Standalone), host: platform.settings(
-        Some(2u64), Some(60000u64)))
+    let settings = local.Settings(shards: None, backing: Some(DiskBacking), place_bytes: Some(2u64 *
+        SHARD_SHARE), units: Some(2u64), sessions: Some(1u64), journal: Some(Standalone),
+        host: platform.settings(Some(2u64), Some(60000u64)))
     let cfg = local.Config(root: root, options: disk_options(), factory: local.factory(
         sized_shard_place), seed: (), tasks: tasks, clock: c, random: r, net: n, watch: None)
     let made = result.unwrap(local.local(local.doorway(), take settings, take cfg))
@@ -1035,9 +1035,9 @@ fn local_units_zero(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> R
     String] waits {
     for expected in["host.max_places", "host.place_bytes", "host.units", "host.sessions",
         "host.backing", "host.journal"] {
-        let mut missing = local.Settings(backing: Some(DiskBacking), place_bytes: Some(SHARD_SHARE),
-            units: Some(1u64), sessions: Some(1u64), journal: Some(Standalone),
-            host: platform.settings(Some(1u64), None))
+        let mut missing = local.Settings(shards: None, backing: Some(DiskBacking),
+            place_bytes: Some(SHARD_SHARE), units: Some(1u64), sessions: Some(1u64), journal: Some(
+            Standalone), host: platform.settings(Some(1u64), None))
         if expected == "host.max_places" {
             missing.host.max_places = None
         }
@@ -1064,14 +1064,28 @@ fn local_units_zero(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> R
             _ => return Error(string.from(expected)),
         }
     }
-    let settings = local.Settings(backing: Some(DiskBacking), place_bytes: Some(SHARD_SHARE),
-        units: Some(0u64), sessions: Some(1u64), journal: Some(Standalone), host: platform.settings(
-        Some(1u64), Some(60000u64)))
+    let settings = local.Settings(shards: None, backing: Some(DiskBacking), place_bytes: Some(
+        SHARD_SHARE), units: Some(0u64), sessions: Some(1u64), journal: Some(Standalone),
+        host: platform.settings(Some(1u64), Some(60000u64)))
     let cfg = local.Config(root: parent, options: disk_options(), factory: local.factory(
         quick_place), seed: (), tasks: tasks, clock: c, random: r, net: n, watch: None)
     match local.local(local.doorway(), take settings, take cfg) {
         Error(Failed(field)) if field == "host.units" => (),
         _ => return Error("local: zero units must name host.units"),
+    }
+    for (dials, extra, field) in[(0u64, 1u64, "host.shards.dials"), (18446744073709551615u64, 1u64,
+        "host.shards.dials"), (1u64, 0u64, "host.shards.place_task_bytes"), (1u64, SHARD_SHARE +
+        1u64, "host.shards.place_task_bytes")] {
+        let invalid = local.Settings(shards: Some(local.ShardSettings(dials: Some(dials),
+            place_task_bytes: Some(extra))), backing: Some(DiskBacking), place_bytes: Some(
+            SHARD_SHARE), units: Some(1), sessions: Some(1), journal: Some(Standalone),
+            host: platform.settings(Some(1), None))
+        let Error(Failed(named)) = local.host_bytes(disk_options(), take invalid) else {
+            return Error(string.from(field))
+        }
+        if named != field {
+            return Error(named)
+        }
     }
     let limits = store.StreamSettings(max_slots: Some(512), max_pins: Some(4096), hold_ms: Some(
         2000), idle_poll_ms: Some(1000), index_every: Some(512), pin_ttl_s: Some(86400),
@@ -1079,8 +1093,8 @@ fn local_units_zero(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> R
     let plan = store.StreamPlan(sid: store.HostStreamId(hi: 1, lo: 2), prefix: string.from(
         "streams"), batching: store.Batching(max_wait_ms: Some(0), max_batch_bytes: Some(16781312)),
         stream: take limits)
-    let streamed = local.Settings(backing: Some(DiskBacking), place_bytes: Some(SHARD_SHARE),
-        units: Some(1u64), sessions: Some(1u64), journal: Some(Streamed(take plan)),
+    let streamed = local.Settings(shards: None, backing: Some(DiskBacking), place_bytes: Some(
+        SHARD_SHARE), units: Some(1u64), sessions: Some(1u64), journal: Some(Streamed(take plan)),
         host: platform.settings(Some(1u64), Some(60000u64)))
     let cfg_stream = local.Config(root: parent, options: disk_options(), factory: local.factory(
         quick_place), seed: (), tasks: tasks, clock: c, random: r, net: n, watch: None)

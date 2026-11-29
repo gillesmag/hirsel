@@ -203,32 +203,6 @@ fn push_field(mut r: Response, take name: FrozenBytes, take value: FrozenBytes) 
     Ok(())
 }
 
-fn append_head(mut out: Bytes, b: Bytes) -> Result[(), ResponseError] {
-    if list.len(b) > list.capacity(out) - list.len(out) {
-        return Error(HeadTooLarge)
-    }
-    list.append(mut out, b)
-    Ok(())
-}
-
-fn head_text(mut out: Bytes, s: String) -> Result[(), ResponseError] {
-    append_head(mut out, string.as_bytes(s))
-}
-
-fn decimal(mut out: Bytes, n: u64, width: u64) -> Result[(), ResponseError] {
-    let mut digits: Inline[u8, 64] =[0; 64]
-    let mut start = int.radix_digits(n, 10, mut digits)
-    while 64 - start < width {
-        start -= 1
-        digits[start] = b'0'
-    }
-    if bytebuf.append_inline(mut out, digits, start, 64) {
-        Ok(())
-    } else {
-        Error(HeadTooLarge)
-    }
-}
-
 // IMF-fixdate uses UTC and a four-digit year. Refuse at the Date field before
 // appending it when the wall time is outside std.time's timestamp range.
 fn date_field(mut out: Bytes, wall_ms: u64) -> Result[(), ResponseError] {
@@ -238,9 +212,9 @@ fn date_field(mut out: Bytes, wall_ms: u64) -> Result[(), ResponseError] {
     if list.capacity(out) - list.len(out) < http_date.DATE_BYTES + 8 {
         return Error(HeadTooLarge)
     }
-    head_text(mut out, "Date: ")?
+    http_writer.head_text(mut out, "Date: ")?
     http_date.push(mut out, stamp)
-    head_text(mut out, "\r\n")
+    http_writer.head_text(mut out, "\r\n")
 }
 
 type DateCache {
@@ -272,51 +246,6 @@ fn append_date(mut out: Bytes, wall_ms: u64, mut cache: DateCache) -> Result[(),
     Ok(())
 }
 
-fn status_line(mut out: Bytes, version: u8, status: u16) -> Result[(), ResponseError] {
-    let line = match status {
-        200 => if version == 0 {
-            "HTTP/1.0 200 OK\r\n"
-        } else {
-            "HTTP/1.1 200 OK\r\n"
-        },
-        204 => if version == 0 {
-            "HTTP/1.0 204 No Content\r\n"
-        } else {
-            "HTTP/1.1 204 No Content\r\n"
-        },
-        304 => if version == 0 {
-            "HTTP/1.0 304 Not Modified\r\n"
-        } else {
-            "HTTP/1.1 304 Not Modified\r\n"
-        },
-        404 => if version == 0 {
-            "HTTP/1.0 404 Not Found\r\n"
-        } else {
-            "HTTP/1.1 404 Not Found\r\n"
-        },
-        405 => if version == 0 {
-            "HTTP/1.0 405 Method Not Allowed\r\n"
-        } else {
-            "HTTP/1.1 405 Method Not Allowed\r\n"
-        },
-        406 => if version == 0 {
-            "HTTP/1.0 406 Not Acceptable\r\n"
-        } else {
-            "HTTP/1.1 406 Not Acceptable\r\n"
-        },
-        _ => {
-            head_text(mut out, if version == 0 {
-                "HTTP/1.0 "
-            } else {
-                "HTTP/1.1 "
-            })?
-            decimal(mut out, int.widen(status), 3)?
-            return head_text(mut out, " \r\n")
-        },
-    }
-    head_text(mut out, line)
-}
-
 fn has_body(status: u16) -> bool {
     status != 204 && status != 304
 }
@@ -329,31 +258,29 @@ fn response_head(mut out: Bytes, r: Response, version: u8, close: bool, wall_ms:
         return Error(HeaderInvalid)
     }
     list.clear(mut out)
-    status_line(mut out, version, r.status)?
+    http_writer.status_line(mut out, version, r.status)?
     if r.committed {
-        head_text(mut out, "Idempotent-Outcome: committed\r\n")?
+        http_writer.head_text(mut out, "Idempotent-Outcome: committed\r\n")?
     }
     for f in r.fields {
         let name = bytebuf.as_bytes(f.name)
         if !http1.equal_ascii(name, string.as_bytes("date")) {
-            append_head(mut out, name)?
-            head_text(mut out, ": ")?
-            append_head(mut out, bytebuf.as_bytes(f.value))?
-            head_text(mut out, "\r\n")?
+            http_writer.append_head(mut out, name)?
+            http_writer.head_text(mut out, ": ")?
+            http_writer.append_head(mut out, bytebuf.as_bytes(f.value))?
+            http_writer.head_text(mut out, "\r\n")?
         }
     }
     if has_body(r.status) {
-        head_text(mut out, "Content-Length: ")?
-        decimal(mut out, response_length(r), 1)?
-        head_text(mut out, "\r\n")?
+        http_writer.content_length(mut out, response_length(r))?
     }
     if close {
-        head_text(mut out, "Connection: close\r\n")?
+        http_writer.head_text(mut out, "Connection: close\r\n")?
     } else if version == 0 {
-        head_text(mut out, "Connection: keep-alive\r\n")?
+        http_writer.head_text(mut out, "Connection: keep-alive\r\n")?
     }
     append_date(mut out, wall_ms, mut cache)?
-    head_text(mut out, "\r\n")
+    http_writer.head_text(mut out, "\r\n")
 }
 
 fn part(b: Bytes, span: http1.Span) -> View[Bytes] in b {
@@ -1290,9 +1217,10 @@ fn encode_upgrade(mut out: Bytes, req: Request, take spec: upgrade.Spec, max_byt
         return Error(InvalidUpgrade)
     }
     list.clear(mut out)
-    head_text(mut out, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: ")?
-    head_text(mut out, spec.protocol)?
-    head_text(mut out, "\r\n")?
+    http_writer.head_text(mut out,
+        "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: ")?
+    http_writer.head_text(mut out, spec.protocol)?
+    http_writer.head_text(mut out, "\r\n")?
     for (name, value) in spec.fields {
         if http_connection_fields.reserved_field(name) || http1.equal_ascii(name, string.as_bytes(
             "upgrade")) {
@@ -1301,13 +1229,13 @@ fn encode_upgrade(mut out: Bytes, req: Request, take spec: upgrade.Spec, max_byt
         if !http_connection_fields.valid_field(name, value) {
             return Error(HeaderInvalid)
         }
-        append_head(mut out, name)?
-        head_text(mut out, ": ")?
-        append_head(mut out, value)?
-        head_text(mut out, "\r\n")?
+        http_writer.append_head(mut out, name)?
+        http_writer.head_text(mut out, ": ")?
+        http_writer.append_head(mut out, value)?
+        http_writer.head_text(mut out, "\r\n")?
     }
     append_date(mut out, host.wall_ms(c), mut cache)?
-    head_text(mut out, "\r\n")?
+    http_writer.head_text(mut out, "\r\n")?
     let head = copy_bytes(out)
     let upgrade.Spec(protocol: _, fields: _, argument: take argument, reservation: reserve, run) =
         take spec
@@ -1319,30 +1247,28 @@ fn encode_stream(mut out: Bytes, take spec: stream.Spec, c: Clock, version: u8, 
     at: u64, pre_head: u64, mut cache: DateCache) -> Result[stream.Offer, HandlerError] {
     list.clear(mut out)
     let length = stream.content_length(spec)
-    status_line(mut out, version, stream.status(spec))?
+    http_writer.status_line(mut out, version, stream.status(spec))?
     let event_head = sse.head_defaults(stream.fields(spec))
     for (name, value) in stream.fields(spec) {
-        append_head(mut out, name)?
-        head_text(mut out, ": ")?
-        append_head(mut out, value)?
-        head_text(mut out, "\r\n")?
+        http_writer.append_head(mut out, name)?
+        http_writer.head_text(mut out, ": ")?
+        http_writer.append_head(mut out, value)?
+        http_writer.head_text(mut out, "\r\n")?
     }
     if event_head.cache_control_default {
-        head_text(mut out, "Cache-Control: no-store\r\n")?
+        http_writer.head_text(mut out, "Cache-Control: no-store\r\n")?
     }
     if event_head.accel_buffering_default {
-        head_text(mut out, "X-Accel-Buffering: no\r\n")?
+        http_writer.head_text(mut out, "X-Accel-Buffering: no\r\n")?
     }
     if let Some(n) = length {
-        head_text(mut out, "Content-Length: ")?
-        decimal(mut out, n, 1)?
-        head_text(mut out, "\r\n")?
+        http_writer.content_length(mut out, n)?
     } else if version == 1 {
-        head_text(mut out, "Transfer-Encoding: chunked\r\n")?
+        http_writer.head_text(mut out, "Transfer-Encoding: chunked\r\n")?
     }
-    head_text(mut out, "Connection: close\r\n")?
+    http_writer.head_text(mut out, "Connection: close\r\n")?
     append_date(mut out, host.wall_ms(c), mut cache)?
-    head_text(mut out, "\r\n")?
+    http_writer.head_text(mut out, "\r\n")?
     Ok(stream.prepare(take spec, out, length == None && version == 1, event_head.event_stream,
         suppress, at, pre_head))
 }
@@ -2162,6 +2088,58 @@ fn bytes_for_connection(cfg: Config) -> u64 {
     // Head, decoder and cursors are inline. Reserve J and the one-slot
     // hand-over reply alongside the handler's allowance.
     read_bytes + write_bytes + 8192 + 1024 + 248 + cfg.handler_bytes
+}
+
+/// HTTP-15 reservation for a supervisor with stop, connection and stream factories,
+/// and retirement slots. Router entries, ingress prefixes and listeners already belong
+/// to the caller when it transfers them. Kernel socket memory has its own account.
+pub fn supervisor_bytes(cfg: Config, router_size: u64, retirement_slot: u64, listeners: u64,
+    state_bytes: u64, stream_context: u64, upgrade: Option[u64], stream_group: Option[u64]) ->
+    Option[u64] {
+    if !valid_config(cfg) {
+        return None
+    }
+    let conns = order.min(cfg.http_max, cfg.sockets_max)
+    let streams = order.min(cfg.streams_max, cfg.sockets_max)
+    let upgrades = order.min(cfg.upgrades_max, cfg.sockets_max)
+    let promoted = int.checked_add(streams, upgrades)?
+    let complete = charge.block(bytes[(Sender[ChildSlot], Sender[ConnectionSignal], ChildSlot,
+        bool)], 0u64)?
+    let conn = int.checked_add(complete, int.checked_add(state_bytes, charge.task(bytes[()],
+        bytes_for_connection(cfg))?)?)?
+    let mut total = 0u64
+    for term in[charge.counted(router_size)?, charge.counted(bytes[Config])?, charge.channel(
+        bytes[ConnectionSignal], cfg.inbox_cap)?, charge.channel(bytes[ChildSlot], order.max(1u64,
+        int.checked_add(conns, promoted)?))?, charge.latest()?, charge.counted(bytes[Option[u64]])?,
+        charge.task(bytes[()], 64u64)?, charge.seq(bytes[Option[HttpSlot]], conns)?, charge.seq(
+        retirement_slot, conns)?, charge.seq(bytes[Option[PromotedSlot]], promoted)?, charge.seq(
+        bytes[RefusalSlot], cfg.refuse_max)?, charge.seq(bytes[Task[()]], listeners)?,
+        int.checked_mul(listeners, charge.task(bytes[()], 64u64)?)?, charge.block(bytes[(List[
+        Option[HttpSlot]], List[Option[PromotedSlot]], List[RefusalSlot], List[Task[()]])], 0u64)?,
+        int.checked_mul(cfg.refuse_max, int.checked_add(charge.task(bytes[()], 8256u64)?,
+        charge.channel(bytes[RefusalJob], 1u64)?)?)?, int.checked_mul(conns, conn)?] {
+        total = int.checked_add(total, term)?
+    }
+    if let Some(n) = stream_group {
+        if streams != 0 {
+            let group = int.checked_add(charge.task(bytes[()], n)?, complete)?
+            let survivors = int.checked_add(cfg.handler_bytes, stream_context)?
+            total = int.checked_add(total, int.checked_mul(streams, int.checked_add(group,
+                survivors)?)?)?
+        }
+    }
+    if let Some(n) = upgrade {
+        if upgrades != 0 {
+            let input = cfg.head_max + cfg.pipeline_max + cfg.body_inline
+            let mut upgraded_bytes = int.checked_add(charge.task(bytes[()], n)?, complete)?
+            for term in[charge.round(input)?, charge.round(cfg.out_cap)?, charge.round(
+                cfg.state_max)?] {
+                upgraded_bytes = int.checked_add(upgraded_bytes, term)?
+            }
+            total = int.checked_add(total, int.checked_mul(upgrades, upgraded_bytes)?)?
+        }
+    }
+    Some(total)
 }
 
 fn valid_config(cfg: Config) -> bool {

@@ -222,7 +222,7 @@ fn room_law_settings(c: Clock, random: Random, tasks: Tasks, net: Net, large_roo
     config.n_relay = 4194304u64
     PlaceConfig(backing: Memory, sizes: store.default_settings(), selection: Current(0u64),
         place: entries, n_place: 1048576u64, on_migrate: None, schema: code.describe(empty_schema),
-        session: config, max_sessions: 4u64, proxies: list.new(), n_publisher: 4194304u64,
+        session: config, max_sessions: 4u64, proxies: list.new(), publisher_bytes: Some(4194304u64),
         listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)), net, tasks, clock: c, random,
         stop: Stop(lag_ms: 1u64, grace_ms: 1000u64), wire: None, grants: None, triggers: None,
         idle: None)
@@ -509,8 +509,8 @@ fn room_law_seed_desk(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSes
     relay_to: Sender[RoomRelayIn], relay_in: Receiver[RoomRelayIn], to_owner: Sender[WireEvent],
     settings: (u32, u64, Grant)) -> RoomOwner {
     let (peers, live_limit, grant) = settings
-    let link = RoomLink(relay: channel.sender(relay_to), round_read: latest.handle(rounds),
-        max_message: 32768u64, live_limit, hooks: room_hooks)
+    let link = RoomLink(policy: wire_defaults(0u64).room_policy, relay: channel.sender(relay_to),
+        round_read: latest.handle(rounds), max_message: 32768u64, live_limit, hooks: room_hooks)
     let mut owner = result.unwrap(room_owner(take link, id, to_owner))
     let check = fn(raw: Bytes) -> RoomCodecCheck {
         ValidRoomValue
@@ -566,6 +566,16 @@ fn room_admits_300_funded_peers(random: Random, tasks: Tasks) -> Result[(), u64]
     let mut config = wire_defaults(262144u64)
     config.n_relay = 1u64
     let short = plan_rooms(reg, config)
+    let exact = room_relay_fixed_bytes(sessions, config.room_policy) + short.roster
+    config.n_relay = exact - 1u64
+    let one_short = plan_rooms(reg, config)
+    if let Error(cap) = room_serving_bytes(config, sessions, 0u64, one_short, 0u64, true) {
+        if cap.requested != exact || cap.available != exact - 1u64 {
+            return Error(5u64)
+        }
+    } else {
+        return Error(5u64)
+    }
     let (pub_to, pub_from): (Sender[PubIn], Receiver[PubIn]) = channel.new(1u64)
     let _ = take pub_from
     if let Error(Exceeds(Bound(name, ..))) = start_room_relay(short, config, sessions, pub_to,
@@ -580,7 +590,7 @@ fn room_admits_300_funded_peers(random: Random, tasks: Tasks) -> Result[(), u64]
     let mut relay = room_relay_state(random, short.roster, sessions)
     let rounds = latest.new(arc.new(std.http.ReleaseRound(at: 0u64)))
     let (relay_to, relay_in): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(
-        ROOM_RELAY_TOKENS)
+        wire_defaults(0u64).room_policy.relay_tokens)
     let (to_owner, _inbox): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(sessions)
     let mut members: List[RoomOwner] = list.with_capacity(sessions)
     for i in 1u64 .. sessions + 1u64 {
@@ -739,7 +749,7 @@ fn room_law_watch() -> Result[(), u64] {
     let mut relay = room_relay_state(provide.random(0u64), 1048576u64, 2u64)
     let rounds = latest.new(arc.new(std.http.ReleaseRound(at: 0u64)))
     let (relay_to, relay_in): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(2u64 *
-        ROOM_RELAY_TOKENS)
+        wire_defaults(0u64).room_policy.relay_tokens)
     let (to_owner, _inbox): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(2u64)
     let watched = RoomSession(low: 1u64, high: 0u64)
     let watching = RoomSession(low: 2u64, high: 0u64)
@@ -980,18 +990,28 @@ fn room_decode_capacity_reports_loss(c: Clock, random: Random, tasks: Tasks, net
 fn room_session_charge_covers_maximum_session() -> Result[(), u64] {
     let bounds = RoomBounds(peers: 300u32, state: STATE_MAX, message: MESSAGE_MAX)
     let membership_bytes = room_membership_charge(bounds, ROOM_ARGS_MAX)
+    for invalid in[0u64, 18446744073709551615u64] {
+        let Error(field) = room_policy(RoomRelaySettings(room_msg_blocks: Some(invalid))) else {
+            return Error(4u64)
+        }
+        if field != "place.room_msg_blocks" {
+            return Error(4u64)
+        }
+    }
+    let policy = result.unwrap(room_policy(RoomRelaySettings(room_msg_blocks: Some(5))))
     let reserve = room_session_charge(membership_bytes, int.widen(MESSAGE_MAX), int.widen(
-        MESSAGE_MAX), int.widen(LIVE_MAX))
+        MESSAGE_MAX), int.widen(LIVE_MAX), policy)
     let (relay_to, relay_in): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(
-        ROOM_RELAY_TOKENS)
+        policy.relay_tokens)
     let (to_owner, _events): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
     let rounds = latest.new(arc.new(std.http.ReleaseRound(at: 0u64)))
     let message_max: u64 = int.widen(MESSAGE_MAX)
     let input = room_law_bytes(message_max - 4u64, 0x43u8)
     let held = bound bytes (reserve + 32u64) {
         isolate(scoped fn() -> (RoomOwner, RoomCodecCheck) {
-            let link = RoomLink(relay: channel.sender(relay_to), round_read: latest.handle(rounds),
-                max_message: message_max, live_limit: int.widen(LIVE_MAX), hooks: room_hooks)
+            let link = RoomLink(policy, relay: channel.sender(relay_to), round_read: latest.handle(
+                rounds), max_message: message_max, live_limit: int.widen(LIVE_MAX),
+                hooks: room_hooks)
             let mut owner = result.unwrap(room_owner(take link, RoomSession(low: 0u64, high: 0u64),
                 to_owner))
             for sub in 0u32 .. 8u32 {
@@ -1025,6 +1045,9 @@ fn room_session_charge_covers_maximum_session() -> Result[(), u64] {
         if let Enter(..) = received_event {
             seats += 1u64
         }
+    }
+    if list.len(owner.messages) != 5 {
+        return Error(5u64)
     }
     let _ = take owner
     if seats != 8u64 {

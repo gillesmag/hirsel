@@ -95,10 +95,10 @@ fn place_config(n: Net, web: Dir, c: Clock, random: Random, tasks: Tasks, listen
     session.site = Some(std.wsock.Site(dir: web, find: asset))
     runner.PlaceConfig(backing: Memory, sizes: store.default_settings(), selection: Current(0u64),
         place: code.describe(room), n_place: 1048576u64, on_migrate: None, schema: code.describe(
-        schema), session: session, max_sessions: owners, proxies: list.new(),
-        n_publisher: 4194304u64, listen: Tcp(listen), net: n, tasks: tasks, clock: c,
-        random: random, stop: runner.Stop(lag_ms: 1u64, grace_ms: 1000u64), wire: None,
-        grants: None, triggers: None, idle: None)
+        schema), session: session, max_sessions: owners, proxies: list.new(), publisher_bytes: Some(
+        4194304u64), listen: Tcp(listen), net: n, tasks: tasks, clock: c, random: random,
+        stop: runner.Stop(lag_ms: 1u64, grace_ms: 1000u64), wire: None, grants: None,
+        triggers: None, idle: None)
 }
 
 // The relay-only plan (TURN-7): relay only to the media units' ports, from the TURN host.

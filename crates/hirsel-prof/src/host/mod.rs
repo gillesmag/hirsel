@@ -21,3 +21,9 @@ pub(crate) use provider::{
     CLOCK, KernelSymbols, TARGET, kernel_address, mapped_debug, mapped_file, monotonic_ns, vdso,
 };
 pub use provider::{attach, run};
+
+/// The host sampler can copy a configurable number of stack bytes per sample.
+pub const CONFIGURABLE_STACK_BYTES: bool = cfg!(target_os = "linux");
+
+/// The host sampler can periodically read the resident size of a live process.
+pub const LIVE_RSS_SAMPLING: bool = cfg!(target_os = "linux");

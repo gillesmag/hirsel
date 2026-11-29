@@ -26,7 +26,7 @@ fn small_dialed_place(take supplied: local.Supplied) -> Result[runner.PlaceConfi
     let mut config = local_config(supplied, code.describe(small_place), code.describe(schema),
         runner.Stop(lag_ms: 0u64, grace_ms: 2000u64))
     config.n_place = 131072u64
-    config.n_publisher = 131072u64
+    config.publisher_bytes = Some(131072u64)
     config.session.n_pool = 524288u64
     config.session.socket.max_frame = runner.wire_socket_frame_floor()
     config.session.budget = 65536u64
@@ -38,7 +38,7 @@ fn funded_small_place(take supplied: local.Supplied) -> Result[runner.PlaceConfi
     Capacity] {
     let mut config = small_dialed_place(take supplied)?
     config.n_place = 65536u64
-    config.n_publisher = 65536u64
+    config.publisher_bytes = Some(65536u64)
     config.session.n_pool = 1048576u64
     Ok(take config)
 }

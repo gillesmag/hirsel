@@ -150,6 +150,12 @@ fn room_serving_bytes(c: WireConfig, owners: u64, n_place: u64, rooms: RoomPlan,
     if bind_term > WIRE_SESSION_CEILING {
         return Error(Capacity(requested: bind_term, available: WIRE_SESSION_CEILING))
     }
+    if let Some(make) = rooms.hooks {
+        let hooks = make()
+        if let Some(short) = (hooks.shortage)(rooms, c, owners) {
+            return Error(Capacity(requested: short.value, available: short.limit))
+        }
+    }
     let floors = owners * (WIRE_OWNER_FLOOR + c.n_granted + bind_term + rooms.owner_bytes)
     let supervisor = serve_supervisor_bytes(c, owners, sockets)?
     let overhead = order.min(supervisor, WIRE_OVERHEAD)
@@ -177,17 +183,20 @@ fn room_serving_bytes(c: WireConfig, owners: u64, n_place: u64, rooms: RoomPlan,
 }
 
 pub fn operate_bytes[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S]) ->
-    Result[u64, Capacity] {
+    Result[u64, StartError] {
     placed_bytes(placing_of(p), p)
 }
 
 // operate_bytes for a place whose registration is already made: a host that launches one
 // Place many times computes the charge from the one shared Placing.
 pub fn placed_bytes[G: send, H: shareable + inert + send, S: send](placing: Placing[G, H],
-    p: PlaceConfig[G, H, S]) -> Result[u64, Capacity] {
+    p: PlaceConfig[G, H, S]) -> Result[u64, StartError] {
     let n_place = launch_n_place(p)
-    let (claims, rooms) = place_reservations(placing, n_place, p.session)?
-    operate_reservation(p, n_place, claims, rooms)
+    let n_publisher = wire_publisher_allowance(placing.settings, p.publisher_bytes)?
+    let mut wire_config: WireConfig = clone(p.session)
+    wire_config.room_policy = operator.room_at_open(placing.settings, wire_config.room_policy)?
+    let (claims, rooms) = place_reservations(placing, n_place, wire_config) ?=> Full
+    Ok(operate_reservation(p, n_place, claims, rooms, wire_config, n_publisher) ?=> Full)
 }
 
 fn place_reservations[G: send, H: shareable + inert + send](placing: Placing[G, H], n_place: u64,
@@ -206,12 +215,28 @@ fn place_reservations[G: send, H: shareable + inert + send](placing: Placing[G, 
     Ok((claims, rooms))
 }
 
+fn wire_publisher_allowance(settings: operator.BoundPlace, supplied: Option[u64]) -> Result[u64,
+    StartError] {
+    let funds = operator.place_allowances(settings, publisher_allowance(
+        supplied)) ?=> DuplicateSetting
+    for (value, field) in[(funds.server_bytes, "place.server_bytes"), (funds.state_bytes,
+        "place.state_bytes"), (funds.request_bytes, "place.request_bytes"), (funds.frame_bytes,
+        "place.frame_bytes"), (funds.stream_queue, "place.stream_queue")] {
+        if let Some(_) = value {
+            return Error(InapplicableSetting(string.from(field)))
+        }
+    }
+    place_allowance(funds.publisher_bytes, "place.publisher_bytes", 1u64)
+}
+
 fn operate_reservation[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S],
-    n_place: u64, claims: u64, rooms: RoomPlan) -> Result[u64, Capacity] {
-    let head = head_bytes(n_place, p.n_publisher, p.grants, rooms)?
+    n_place: u64, claims: u64, rooms: RoomPlan, wire_config: WireConfig, n_publisher: u64) ->
+    Result[u64, Capacity] {
+    let head = head_bytes(n_place, n_publisher, p.grants, rooms)?
     let funded_head = add_place_bytes(head, claims)?
-    let serving = room_serving_bytes(p.session, p.max_sessions, n_place, rooms, int.saturating_add(
-        wire_owner_bind_bytes(p.wire), listen_owner_bytes(p.listen)), listen_sockets(p.listen))?
+    let serving = room_serving_bytes(wire_config, p.max_sessions, n_place, rooms,
+        int.saturating_add(wire_owner_bind_bytes(p.wire), listen_owner_bytes(p.listen)),
+        listen_sockets(p.listen))?
     let tasks = add_place_bytes(funded_head, serving)?
     let hosted = add_place_bytes(tasks, host_control_bytes(n_place)?)?
     add_place_bytes(hosted, OPERATE_OWN_BYTES)
@@ -245,9 +270,18 @@ fn place_store[G: send, H: shareable + inert + send, S: send](placing: Placing[G
 fn reserve_place_store[G: send, H: shareable + inert + send, S: send](placing: Placing[G, H],
     p: PlaceConfig[G, H, S], report: Option[Stderr], registered: bool, opening: bool) -> Result[(
     store.Opening, u64, u64, Option[store.FollowerPlan], (u64, RoomPlan)), StartError] waits {
+    let n_publisher = wire_publisher_allowance(placing.settings, p.publisher_bytes)?
+    let mut wire_config: WireConfig = clone(p.session)
+    wire_config.room_policy = operator.room_at_open(placing.settings, wire_config.room_policy)?
     let n_place = launch_n_place(p)
-    let (claims, rooms) = place_reservations(placing, n_place, p.session) ?=> Full
-    let overhead = operate_reservation(p, n_place, claims, rooms) ?=> Full
+    let (claims, rooms) = place_reservations(placing, n_place, wire_config) ?=> Full
+    if let Some(make) = rooms.hooks {
+        let hooks = make()
+        if let Some(short) = (hooks.shortage)(rooms, wire_config, p.max_sessions) {
+            return Error(Exceeds(short))
+        }
+    }
+    let overhead = operate_reservation(p, n_place, claims, rooms, wire_config, n_publisher) ?=> Full
     let reserved = add_place_bytes(overhead, template_keep(n_place, registered) ?=> Full) ?=> Full
     let limit = runtime.root_limit()
     let kind: store.Kind = match p.backing {

@@ -532,24 +532,39 @@ export async function laws(codec, only, mutant, entries, http) {
     }
   };
   tests.deadline_and_cancel_end_one_call=async()=>{
-    const h=await setup();await ready(h);
+    const key='client.call.deadline_ms';
+    for (const value of [0, -1, 0.5, 2**32, NaN]) {
+      await assert.rejects(setup(undefined,{settings:{[key]:value}}),/client\.call\.deadline_ms/);
+    }
+    for (const settings of [{}, {[key]:1500}]) {
+      await assert.rejects(setup(undefined,{deadlineMs:1500, settings}),/deadlineMs/);
+    }
+    const h=await setup(undefined,{settings:{[key]:1500}});await ready(h);
     const a=h.client.call(want,bytes(7),x=>x),b=h.client.call(want,bytes(8),x=>x,{deadlineMs:1000});
     const stop=new AbortController(),c=h.client.call(want,bytes(9),x=>x,{signal:stop.signal});
     await settle();
     const [ia,ib,ic]=h.server.calls.map(({frame})=>frame.stream);
-    assert.deepEqual(h.server.calls.map(({frame})=>frame),[call(ia,0n,7),call(ib,0n,8,0,1000),call(ic,0n,9)]);
-    // The place refuses b's send at b's own deadline: b is refused, its position stays free,
-    // and nothing is resent for it.
+    assert.deepEqual(h.server.calls.map(({frame})=>frame),[call(ia,0n,7,0,1500),call(ib,0n,8,0,1000),call(ic,0n,9,0,1500)]);
+    // No reply has arrived. Execution is possible and the stored lane still owes an answer.
+    let local;
+    b.then(outcome=>{local=outcome;});
     await h.time.advance(1000);
-    h.server.answer(h.server.sockets[0],ib,0n,refused('Deadline'));await settle();
-    assert.deepEqual(await b,refused('Deadline'));
-    const stored=h.storage.raw.streams[streamKey(ib)];assert.equal(stored.pending,undefined);assert.equal(stored.next,0n);
+    assert.deepEqual(local,{tag:'LocallyUnknown'});
+    assert(h.storage.raw.streams[streamKey(ib)].pending);
+    h.server.answer(h.server.sockets[0],ib,0n,returned(8));await settle();
+    const stored=h.storage.raw.streams[streamKey(ib)];assert.equal(stored.pending,undefined);assert.equal(stored.next,1n);
     // Cancelling c ends c's caller only; its lane still learns the answer and reports it as recovered.
     stop.abort(new Error('cancelled'));
     await assert.rejects(c,/cancelled/);
     h.server.answer(h.server.sockets[0],ic,0n,returned(9));h.server.answer(h.server.sockets[0],ia,0n,returned(7));await settle();
-    assert.deepEqual(await a,returned(7));assert.deepEqual(h.events,[returned(9)]);
-    await h.time.advance(60000);assert.equal(h.server.calls.length,3);h.server.check();
+    assert.deepEqual(await a,returned(7));assert.deepEqual(h.events,[returned(8),returned(9)]);
+    const early=h.client.call(want,bytes(10),x=>x,{deadlineMs:1});await settle();
+    const sent=h.server.calls.at(-1).frame;
+    h.server.answer(h.server.sockets[0],sent.stream,sent.p,refused('Deadline'));await settle();
+    await h.time.advance(1);
+    assert.deepEqual(await early,refused('Deadline'));
+    assert.equal(h.storage.raw.streams[streamKey(sent.stream)].next,sent.p);
+    await h.time.advance(60000);assert.equal(h.server.calls.length,4);h.server.check();
   };
   tests.reconnect_replays_every_lane_once=async()=>{
     const h=await setup();await ready(h);

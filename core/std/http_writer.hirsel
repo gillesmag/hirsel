@@ -140,3 +140,80 @@ pub fn reply_reset_until(mut w: WriteHalf, suppressed: bool, retry_s: u64, c: Cl
     }
     write_until(mut w, string.as_bytes(head), body, c, deadline, signal)
 }
+
+pub fn append_head(mut out: Bytes, b: Bytes) -> Result[(), http.ResponseError] {
+    if list.len(b) > list.capacity(out) - list.len(out) {
+        return Error(HeadTooLarge)
+    }
+    list.append(mut out, b)
+    Ok(())
+}
+
+pub fn head_text(mut out: Bytes, s: String) -> Result[(), http.ResponseError] {
+    append_head(mut out, string.as_bytes(s))
+}
+
+fn decimal(mut out: Bytes, n: u64, width: u64) -> Result[(), http.ResponseError] {
+    let mut digits: Inline[u8, 64] =[0; 64]
+    let mut start = int.radix_digits(n, 10, mut digits)
+    while 64 - start < width {
+        start -= 1
+        digits[start] = b'0'
+    }
+    if bytebuf.append_inline(mut out, digits, start, 64) {
+        Ok(())
+    } else {
+        Error(HeadTooLarge)
+    }
+}
+
+pub fn status_line(mut out: Bytes, version: u8, status: u16) -> Result[(), http.ResponseError] {
+    let line = match status {
+        200 => if version == 0 {
+            "HTTP/1.0 200 OK\r\n"
+        } else {
+            "HTTP/1.1 200 OK\r\n"
+        },
+        204 => if version == 0 {
+            "HTTP/1.0 204 No Content\r\n"
+        } else {
+            "HTTP/1.1 204 No Content\r\n"
+        },
+        304 => if version == 0 {
+            "HTTP/1.0 304 Not Modified\r\n"
+        } else {
+            "HTTP/1.1 304 Not Modified\r\n"
+        },
+        404 => if version == 0 {
+            "HTTP/1.0 404 Not Found\r\n"
+        } else {
+            "HTTP/1.1 404 Not Found\r\n"
+        },
+        405 => if version == 0 {
+            "HTTP/1.0 405 Method Not Allowed\r\n"
+        } else {
+            "HTTP/1.1 405 Method Not Allowed\r\n"
+        },
+        406 => if version == 0 {
+            "HTTP/1.0 406 Not Acceptable\r\n"
+        } else {
+            "HTTP/1.1 406 Not Acceptable\r\n"
+        },
+        _ => {
+            head_text(mut out, if version == 0 {
+                "HTTP/1.0 "
+            } else {
+                "HTTP/1.1 "
+            })?
+            decimal(mut out, int.widen(status), 3)?
+            return head_text(mut out, " \r\n")
+        },
+    }
+    head_text(mut out, line)
+}
+
+pub fn content_length(mut out: Bytes, n: u64) -> Result[(), http.ResponseError] {
+    head_text(mut out, "Content-Length: ")?
+    decimal(mut out, n, 1)?
+    head_text(mut out, "\r\n")
+}

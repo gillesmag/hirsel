@@ -223,6 +223,20 @@ fn command_schemas_keep_documented_flag_ownership_and_defaults() {
         assert_eq!(error, expected);
     }
 
+    for (flag, setting) in [
+        ("--freq", "host.prof.cpu_hz=997"),
+        ("--stack-bytes", "host.prof.stack_bytes=32768"),
+    ] {
+        for command in ["run", "attach"] {
+            for arguments in [
+                vec!["prof", command, flag, "8"],
+                vec!["prof", command, "--set", setting, flag, "8"],
+            ] {
+                assert!(parse(&arguments).err().unwrap().contains(flag));
+            }
+        }
+    }
+
     let Action::Invoke(Invocation::Compiler(profile)) =
         parse(&["prof", "run", "--mem", "--", "sampled"]).unwrap()
     else {

@@ -2,13 +2,70 @@
 // All types are `codec` (K4) and carry declared collection bounds (K3).
 pub const MAX_OPEN_PERMITS: u64 = 2
 
-pub const MAX_OUTBOX: u64 = 8
+pub type Settings {
+    /// Defaults to 8 outstanding commands. At least two slots fund a primary claim and its recovery. The collection and the complete controller row must fit the Store value limit.
+    max_outbox: Option[u64],
+    /// Defaults to 16 settled attempt IDs. Zero retains no settled IDs. The complete controller row must fit the Store value limit.
+    max_history: Option[u64],
+    /// Defaults to 6000 milliseconds. A positive duration must convert to nanoseconds. A timeout requests a head read or clears its own probe barrier.
+    barrier_window_ms: Option[u64],
+}
 
-pub const MAX_HISTORY: u64 = 16
+pub opaque type Policy: shareable + send {
+    outbox: u64,
+    history: u64,
+    window: u64,
+}
 
-pub const MAX_KEYS: u64 = 8
+pub fn defaults() -> Policy {
+    Policy(outbox: 8, history: 16, window: 6000)
+}
 
-pub const BARRIER_WINDOW_MS: u64 = 6000
+/// The shell supplies the bytes available to the two variable collections after
+/// pricing the fixed fields, including both open permits, under the row codec.
+pub fn resolve(input: Settings, room: u64) -> Result[Policy, String] {
+    let mut policy = defaults()
+    if let Some(n) = input.max_outbox {
+        policy.outbox = n
+    }
+    if let Some(n) = input.max_history {
+        policy.history = n
+    }
+    if let Some(n) = input.barrier_window_ms {
+        policy.window = n
+    }
+    if policy.outbox < MAX_OPEN_PERMITS || policy.outbox > 4294967295u64 {
+        return Error("place.move.max_outbox")
+    }
+    if policy.history > 4294967295u64 {
+        return Error("place.move.max_history")
+    }
+    if policy.window == 0 || policy.window > 18446744073709551615u64 / 1000000u64 {
+        return Error("place.move.barrier_window_ms")
+    }
+    let id = id16_zero()
+    let pair = HeadPair(epoch: 0, holder: id)
+    let claim = ClaimAuth(expect: Some(pair), attempt: id, class: Permit)
+    let command = OutboxEntry(id: 0, cmd: IssueClaim(0, 0, 0, claim))
+    let item_codec: std.codec.Codec[OutboxEntry] = std.codec.of()
+    let id_codec: std.codec.Codec[Id16] = std.codec.of()
+    let commands = policy.outbox * result.unwrap(std.codec.encoded_len(item_codec, command))
+    if commands > room {
+        return Error("place.move.max_outbox")
+    }
+    if policy.history * result.unwrap(std.codec.encoded_len(id_codec, id)) > room - commands {
+        return Error("place.move.max_history")
+    }
+    Ok(policy)
+}
+
+pub fn outbox_limit(p: Policy) -> u64 {
+    p.outbox
+}
+
+pub fn history_limit(p: Policy) -> u64 {
+    p.history
+}
 
 pub const ORIGIN_WIRE_BYTES: u64 = 49
 

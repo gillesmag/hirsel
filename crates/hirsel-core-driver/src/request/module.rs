@@ -43,13 +43,14 @@ pub(super) fn exports() -> io::Result<Vec<ExportSelection>> {
 }
 
 pub(super) fn build(
+    driver: &mut Driver,
     request: CheckRequest,
     exports: &[ExportSelection],
     meter: &mut Meter,
     options: &NativeOptions,
     sources: &crate::SourceFiles,
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
-    let product = Driver::default().check_pack_exports(request, exports, meter)?;
+    let product = driver.check_pack_exports(request, exports, meter)?;
     let reply = if !product.accepted() {
         output::render_check_diagnostics(&product, sources)?;
         if product.resources.is_empty() && product.incomplete.is_empty() {

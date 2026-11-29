@@ -146,8 +146,7 @@ diagnostic in `fallback_reason`.
 ### Sampling and unwinding
 
 Sampling uses `CLOCK_MONOTONIC`, per-CPU mmap rings and a timestamp merge across CPUs. The
-capture records kernel-reported losses. `--freq` defaults to 997 Hz and
-`--stack-bytes` defaults to a 32 KiB user stack snapshot.
+capture records kernel-reported losses. The observer binds [CPU frequency](../operator-settings.md#host-prof-cpu-hz) and [Linux stack bytes](../operator-settings.md#host-prof-stack-bytes) at capture start.
 
 The default event is `cycles`. The profiler uses `cpu-clock` if the PMU lacks
 hardware cycles and records the reason in `fallback_reason`. Each `--pmu`
@@ -248,16 +247,14 @@ of those debits is at refill or scope granularity. An elided bound shares
 the Capacity raise with other operations. Such raises can appear as
 `capacity_unattributed`, with a raise stack and null parent and limit.
 
-Budget rows retain all observed refusals and the 20 highest near-misses
-at or above 80% of their limit. An unopened or still-open scope has a null
+Budget rows retain all observed refusals and the [selected number of highest near-misses](../operator-settings.md#host-prof-near-misses)
+at or above the [configured percentage](../operator-settings.md#host-prof-threshold) of their limit. An unopened or still-open scope has a null
 exit timestamp. A recorded parent may fall below the reporting threshold.
 
 Exact capture can generate a stack snapshot for each allocation. Set
 `HIRSEL_PROFILE_CHUNK_BYTES` to size the two per-worker chunks that all
 runtime streams share. The default is 65536 bytes per chunk. A full chunk
-can cause event loss, reported in `mem_records_lost`. Runtime state uses at
-most 65536 entries per collection by default. `HIRSEL_PROFILE_MEM_ENTRIES`
-can raise that limit up to 1048576. State loss is reported separately.
+can cause event loss, reported in `mem_records_lost`. The [observation entry budget](../operator-settings.md#host-prof-mem-entries) bounds each collection. State loss is reported separately.
 Dropping allocation or free events marks callsite aggregation inexact.
 The final runtime peak counters are independent of those transport losses.
 
@@ -269,11 +266,10 @@ concurrently, and forcing them to run serially would change scheduling.
 refuses and names replay. Each worker has its own sampler with the same
 512 KiB mean byte interval and records stack snapshots in its own chunks.
 A sampled allocation marks its address bucket so a free on any worker can
-skip the live sample lookup when that bucket is empty. More than
-`HIRSEL_PROFILE_MEM_ENTRIES` simultaneous samples or a free on a thread
+skip the live sample lookup when that bucket is empty. More simultaneous samples than the observation entry budget or a free on a thread
 without a runtime stream counts toward `mem_state_lost`.
 
-The drain thread reads process RSS from `/proc/self/statm` every 10 ms while
+The drain thread reads process RSS from `/proc/self/statm` at the [RSS interval](../operator-settings.md#host-prof-rss-ms) while
 the runtime is active. At each read it uses Linux `mincore` to count the
 bytes of each sampled allocation that overlap resident pages. It keeps the
 highest RSS read and the last read before exit, with their backing

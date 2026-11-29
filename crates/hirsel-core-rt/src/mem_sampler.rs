@@ -10,8 +10,8 @@ pub(crate) struct Sampler {
     until_hit: u64,
 }
 
-pub(crate) fn near_miss(peak: u64, limit: u64) -> bool {
-    limit != 0 && u128::from(peak) * 5 >= u128::from(limit) * 4
+pub(crate) fn near_miss(peak: u64, limit: u64, threshold: u64) -> bool {
+    limit != 0 && u128::from(peak) * 100 >= u128::from(limit) * u128::from(threshold)
 }
 
 impl Sampler {
@@ -53,10 +53,12 @@ mod tests {
 
     #[test]
     fn near_misses_include_eighty_five_percent_and_exclude_seventy_five() {
-        assert!(near_miss(85, 100));
-        assert!(near_miss(80, 100));
-        assert!(!near_miss(75, 100));
-        assert!(!near_miss(0, 0));
+        assert!(near_miss(85, 100, 80));
+        assert!(near_miss(80, 100, 80));
+        assert!(!near_miss(75, 100, 80));
+        assert!(!near_miss(0, 0, 80));
+        assert!(near_miss(u64::MAX, u64::MAX, 100));
+        assert!(!near_miss(80, 100, 81));
     }
 
     #[test]

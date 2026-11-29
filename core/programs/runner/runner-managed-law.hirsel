@@ -30,8 +30,8 @@ fn managed_settings(dir: Dir, clock: Clock, random: Random, tasks: Tasks, net: N
         take supplied_store
     }, selection: Current(0u64), place: code.describe(place), n_place: N_PLACE, on_migrate: None,
         schema: code.describe(schema), session: wire, max_sessions: 1u64, proxies: list.new(),
-        n_publisher: 1048576u64, listen: Tcp(listen), net: net, tasks: tasks, clock: clock,
-        random: random, stop: stop, wire: Some(ingress.binding()), grants: Some(
+        publisher_bytes: Some(1048576u64), listen: Tcp(listen), net: net, tasks: tasks,
+        clock: clock, random: random, stop: stop, wire: Some(ingress.binding()), grants: Some(
         ingress.bind_grants()), triggers: None, idle: None)
 }
 

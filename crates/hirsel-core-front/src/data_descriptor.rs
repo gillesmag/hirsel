@@ -35,8 +35,12 @@ impl Program<'_> {
             }
         };
         let item = |id: DeclId| owner(id).data_item(self.decls[id.index()].at);
-        Descriptor::lower_resolved(alias, root_id, item, |id, node| {
-            match owner(id).data_target(self.decls[id.index()].at, node)? {
+        Descriptor::lower_resolved(
+            alias,
+            root_id,
+            self.schema_limits,
+            item,
+            |id, node| match owner(id).data_target(self.decls[id.index()].at, node)? {
                 Target::Builtin(symbol) => {
                     Some(ResolvedType::Core(self.index.symbols.text(symbol)))
                 }
@@ -63,8 +67,8 @@ impl Program<'_> {
                     Some(ResolvedType::Nominal { module, item: d })
                 }
                 _ => None,
-            }
-        })
+            },
+        )
     }
 }
 

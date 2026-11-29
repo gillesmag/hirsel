@@ -56,6 +56,7 @@ pub type Refused: send = Unknown | Exists | Full | Busy | Retiring | Denied | Fa
 pub type JournalBinding: send = Standalone | Streamed(store.StreamPlan)
 
 pub type Settings: send {
+    shards: Option[ShardSettings],
     /// Required storage authority for session Places, DiskBacking or BucketBacking.
     backing: Option[PlaceBacking],
     /// Required bytes partitioned among the host's Place shards. Each Place and transport must fit one share.
@@ -70,6 +71,7 @@ pub type Settings: send {
 }
 
 type Partition: send {
+    shard: ShardPolicy,
     place_bytes: u64,
     units: u64,
     sessions: u64,
@@ -722,6 +724,8 @@ fn start_refused(e: runner.StartError) -> Refused {
     match e {
         Open(_) => Failed(runner.start_text(e)),
         Listen(_) => Failed(string.from("listen")),
+        DuplicateSetting(_) => Failed(runner.start_text(e)),
+        InapplicableSetting(_) => Failed(runner.start_text(e)),
         Missing(what) => Failed(string.from(what)),
         Exceeds(b) => Failed(string.from(b.name)),
         Full(_) => Full,
@@ -804,6 +808,7 @@ fn report_retired(mut a: Actor, name: String, mut events: List[launcher.Event]) 
 fn on_shard(mut a: Actor, take event: runner.PlaceEvent) waits {
     let job = match event {
         StartDecided(id, _) => id,
+        StartDeclined(id, _) => id,
         StatusChanged(id, _, _) => id,
         PlaceDown(id, _) => id,
     }
@@ -811,6 +816,8 @@ fn on_shard(mut a: Actor, take event: runner.PlaceEvent) waits {
         return
     }
     match take event {
+        StartDeclined(_, detail) => admit_place(mut a, i, None, Failed(string.from(
+            detail.message))),
         StartDecided(_, take admitted) => admit_place(mut a, i, take admitted, Full),
         StatusChanged(_, take image, take dial) => {
             latest.publish(a.kids[i].status, arc.new(runner.status_of_image(image)))
@@ -903,7 +910,8 @@ fn run_local[T: cross](take begin: Begin[T]) -> () waits {
     let Config(root: root, options: take options, factory: take making, seed: take seed,
         tasks: tasks, clock: clock, random: random, net: net, watch: take watch) = take config
     let Partition(backing: take backing, journal: take journal_plan, host: host_policy,
-        place_bytes: place_bytes, units: units, sessions: sessions) = take partition
+        shard: shard_settings, place_bytes: place_bytes, units: units, sessions: sessions) =
+        take partition
     let max_places = platform.max_places_of(host_policy)
     let (opened_host, listed_sessions, hello) = match open_host(tasks, root, clock, random, options,
         host_policy) {
@@ -931,7 +939,7 @@ fn run_local[T: cross](take begin: Begin[T]) -> () waits {
         (_, None) => None,
     }
     let (shards, forwarding_places) = match start_shards(making, seed, units, place_bytes,
-        max_places, tasks, clock, random, net, me) {
+        max_places, shard_settings, tasks, clock, random, net, me) {
         Ok(take made) => take made,
         Error(take why) => {
             if let Some(take svc) = take journal_service {

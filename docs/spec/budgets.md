@@ -210,6 +210,8 @@ constant, alignment or chunk size of an engine enters a charge. A later policy h
 name; a package states the policy it was written for
 ([PROG-1](programs.md#prog-1-packages)).
 
+Before constructing a data witness, the compiler bounds source traversal by [declaration work](../launch-settings.md#host-data-schema-nodes) and [depth](../launch-settings.md#host-data-schema-depth). Copies of generic type arguments count toward the work limit. Opening a published witness uses the encoded construction plan.
+
 A call to `std.data.decode` temporarily admits 16 bytes per byte of its compiler
 witness before opening it. If the input fits `input_bytes`, parsing admits 128
 bytes per input byte plus 128. Each record visited admits another 128 bytes per

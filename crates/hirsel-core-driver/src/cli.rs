@@ -125,7 +125,7 @@ commands! {
     "config vector-package", "config vector-package PACKAGE.hcfg VECTOR.hcfg ABSOLUTE_FIXTURE_DIR", "Compose a checked package manifest for a vector suite and write it to stdout.";
         ConfigVectorPackage(NoOption), Many: HELP;
     "check", "check [package-dir] [options]", "Check a package or an explicit input manifest.";
-        Compiler(CompilerOption), One:
+        Compiler(CompilerOption), One: Setting as Repeatable,
             PackageStore, Locked, Frozen, HELP, Json, SourceCore, SourceStd, CoreProduct, Entry, Libraries,
             Store, Inputs, Metrics, ProfileFront, Image;
     "lsp", "lsp", "Serve editor diagnostics over the Language Server Protocol on stdio.";
@@ -254,19 +254,19 @@ commands! {
         Serve(ServeOption), One: HELP, Setting as Repeatable, SettingsFile as Once, Stop;
     "prof", "prof <command>", "Capture or inspect a CPU profile.";
         Simple(NoOption), Namespace: HELP;
-    "prof run", "prof run [package-dir] [build-opts] [--tasks] [--mem[=sampled]] [--out FILE.hprof] [--freq 997] [--pmu LIST] [--kernel] [--stack-bytes 32768] [-- args...]", "Build and sample a native executable from exec until exit.";
+    "prof run", "prof run [package-dir] [build-opts] [--tasks] [--mem[=sampled]] [--out FILE.hprof] [--set KEY=VALUE] [--pmu LIST] [--kernel] [-- args...]", "Build and sample a native executable from exec until exit.";
         [Execute] Compiler(CompilerOption), Tail: Setting as Repeatable,
-            PackageStore, Locked, Frozen, Record, HELP, Resident, ProfTasks, ProfMem, ProfOut, ProfFrequency,
-            ProfPmu, ProfKernel, ProfStackBytes, Json, SourceCore, SourceStd, CoreProduct, Dir as Repeatable, Grant as Repeatable, Release,
+            PackageStore, Locked, Frozen, Record, HELP, Resident, ProfTasks, ProfMem, ProfOut,
+            ProfPmu, ProfKernel, Json, SourceCore, SourceStd, CoreProduct, Dir as Repeatable, Grant as Repeatable, Release,
             DebugLines, Backend, Runtime, LogicalChargeReport, Cc, Target, Emulator, Sysroot, Entry,
             Libraries, Store, Inputs, Metrics, ProfileFront, Image, Emit;
-    "prof replay", "prof replay [package-dir | --inputs MANIFEST] --tape TAPE [--entry DEFINITION] [--tasks] [--mem[=exact|sampled]] [--out FILE.hprof]", "Profile serial replay through the recording and profiling runtime.";
+    "prof replay", "prof replay [package-dir | --inputs MANIFEST] --tape TAPE [--entry DEFINITION] [--tasks] [--mem[=exact|sampled]] [--set KEY=VALUE] [--out FILE.hprof]", "Profile serial replay through the recording and profiling runtime.";
         Compiler(CompilerOption), One: Setting as Repeatable,
             PackageStore, Locked, Frozen, Tape, ReplayUnit, HELP, ProfTasks, ProfMem, ProfOut, SourceCore,
             SourceStd, CoreProduct, Dir as Repeatable, Grant as Repeatable, Release, DebugLines, Backend, Runtime, LogicalChargeReport,
             Cc, Target, Output, Entry, Libraries, Store, Inputs, Metrics, Image, Emit;
-    "prof attach", "prof attach <PID> [--duration SECS] [--freq 997] [--pmu LIST] [--kernel] [--debug PATH] [--out FILE.hprof]", "Snapshot mappings, then sample a running Linux process without stopping it.";
-        Attach(AttachOption), One: HELP, ProfOut, ProfFrequency, ProfPmu, ProfKernel, ProfDuration, ProfDebug, REFUSE_MEM;
+    "prof attach", "prof attach <PID> [--duration SECS] [--set KEY=VALUE] [--pmu LIST] [--kernel] [--debug PATH] [--out FILE.hprof]", "Snapshot mappings, then sample a running Linux process without stopping it.";
+        Attach(AttachOption), One: HELP, Setting as Repeatable, ProfOut, ProfPmu, ProfKernel, ProfDuration, ProfDebug, REFUSE_MEM;
     "prof tail", "prof tail <FILE.hprof> [--limit 20] [--json]", "Report completed and censored task latencies and the observed causal edges.";
         ProfileQuery(ProfileQueryOption), One: HELP, ProfRows, Json;
     "prof summary", "prof summary <FILE.hprof> [--json]", "Report capture quality and the five hottest functions per event.";

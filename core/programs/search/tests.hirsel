@@ -270,6 +270,24 @@ fn snapshot_bm25(clock: Clock, random: Random) -> Result[(), ()] waits {
     expect_hit(filtered, 0, 2, 0.6881642867354947)
     expect_hit(filtered, 1, 4, 0.4203381859519508)
     let custom = option.unwrap(search.bm25(0.0, 1.0))
+    let infinity = float.from_bits64(0x7ff0000000000000u64)
+    let nan = float.from_bits64(0x7ff8000000000000u64)
+    let invalid: Inline[(f64, f64), 6] =[(-1.0, 0.0), (infinity, 0.5), (nan, 0.5), (1.0, -0.1), (
+        1.0, 1.1), (1.0, nan)]
+    for (k1, b) in invalid {
+        if let Some(_) = search.bm25(k1, b) {
+            fail("invalid BM25 parameters accepted")
+        }
+    }
+    let mut texts: List[String] = list.new()
+    list.push(mut texts, "red")
+    list.push(mut texts, "red red red")
+    let flat = search.rank(texts, "red", custom)
+    let weighted = search.rank(texts, "red", params)
+    if list.len(flat) != 2 || flat[0].key != 0 || flat[1].key != 1 || !float.eq(flat[0].score,
+        flat[1].score) || weighted[0].key != 1 {
+        fail("list rank ignored BM25 parameters or lost the tie order")
+    }
     let saturated = expect_found(look_query(db, before, docs, text, query, 2, custom, Anyone), 2,
         "custom parameters and tie at the cutoff")
     expect_hit(saturated, 0, 1, 0.8836655045580785)

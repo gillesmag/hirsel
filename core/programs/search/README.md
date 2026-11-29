@@ -89,7 +89,7 @@ key codec bytes. One store state therefore gives one result.
 While the statistics build, a query answers `NotReady` with their name.
 Before the projector first publishes, a query scores every row.
 
-`search.rank(texts, text)` ranks a list of strings without a store. A hit's
+`search.rank(texts, text, params)` ranks a list of strings without a store. A hit's
 key is the string's position.
 
 ## Cost

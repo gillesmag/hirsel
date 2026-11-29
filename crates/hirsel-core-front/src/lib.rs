@@ -119,6 +119,7 @@ struct TupleCodecProtocol {
 
 /// The declarations of one program: summaries and signatures, published once.
 pub struct Program<'a> {
+    pub schema_limits: hirsel_data::SchemaLimits,
     pub index: &'a NameIndex,
     pub modules: &'a [ModuleInput],
     library_data: Option<&'a dyn DataDeclarations>,
@@ -660,6 +661,7 @@ impl<'a> Program<'a> {
             })
             .collect();
         Program {
+            schema_limits: Default::default(),
             index,
             modules,
             library_data,

@@ -48,7 +48,23 @@ pub type Prefix = Global | HostPrefix(String) | Tenant(host: String, tenant: Str
 
 pub type Quorum = Preview | Witnessed(first: String, second: String)
 
+pub type DataSettings {
+    schema_nodes: Option[u64],
+    schema_depth: Option[u64],
+}
+
+pub type ProfileSettings {
+    cpu_hz: Option[u64],
+    stack_bytes: Option[u64],
+    rss_ms: Option[u64],
+    near_misses: Option[u64],
+    threshold: Option[u64],
+    mem_entries: Option[u64],
+}
+
 pub type ClientHost {
+    prof: Option[ProfileSettings],
+    data: Option[DataSettings],
     registry: Option[RegistryClient],
 }
 

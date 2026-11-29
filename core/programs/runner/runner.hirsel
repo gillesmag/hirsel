@@ -133,7 +133,7 @@ pub type PlaceConfig[G: send, H: shareable + inert + send, S: send]: send {
     session: WireConfig,
     max_sessions: u64,
     proxies: List[std.net.Prefix],
-    n_publisher: u64,
+    publisher_bytes: Option[u64],
     listen: Listen,
     net: Net,
     tasks: Tasks,
@@ -151,17 +151,6 @@ pub type TriggerConfig: send {
     entries: triggers.Entries,
     author: Caller,
 }
-
-// `Exceeds` names a PlaceConfig or WireConfig setting, its value and the most this
-// place accepts for it (RUNNER-SPEC §12.1, runner.md "Sizing a place").
-pub type Bound: shareable + cross {
-    name: String,
-    value: u64,
-    limit: u64
-}
-
-pub type StartError: send = Open(OpenError) | Listen(NetError) | Missing(String) | Exceeds(Bound)
-    | Full(Capacity)
 
 pub type Ended: codec + shareable + cross = Stopped(Option[u64]) | Unstarted | Forced(u64)
     | Deposed(store.Claim)
@@ -395,11 +384,14 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launc
     if p.stop.grace_ms == 0u64 {
         return Error(Missing("grace_ms"))
     }
+    let n_publisher = wire_publisher_allowance(made.settings, p.publisher_bytes)?
     let PlaceConfig(backing: take backing, selection: selection, on_migrate: on_migrate,
-        schema: schema, n_publisher: n_publisher, session: wire_config, max_sessions: limit,
-        proxies: take proxies, listen: take listen, net: net, tasks: tasks, clock: clock,
-        random: random, stop: stop_config, wire: take supplied_wire, grants: take place_grants,
+        schema: schema, session: take supplied_config, max_sessions: limit, proxies: take proxies,
+        listen: take listen, net: net, tasks: tasks, clock: clock, random: random,
+        stop: stop_config, wire: take supplied_wire, grants: take place_grants,
         triggers: take trigger_config, idle: configured_idle, ..) = take p
+    let mut wire_config = take supplied_config
+    wire_config.room_policy = operator.room_at_open(made.settings, wire_config.room_policy)?
     let idle = match launch.idle {
         Some(ms) => Some(ms),
         None => configured_idle

@@ -162,8 +162,59 @@ fn move_kernel_closes_three_stale_races_and_lost_h() -> Result[(), ()] {
 fn barrier_freeze_codec_keys_and_k13_outcomes() -> Result[(), ()] {
     let reg = mock_register_genesis()
     let mut st = move_kernel.init_state(42, 1, 1, 1, reg.head)
+    let input = move_kernel.Settings(max_outbox: Some(2), max_history: Some(0),
+        barrier_window_ms: Some(31))
+    let policy = result.unwrap(move_kernel.resolve(input, 4096))
+    let mut bad = input
+    bad.max_outbox = Some(1)
+    if let Ok(_) = move_kernel.resolve(bad, 4096) {
+        fail("one slot removes recovery")
+    }
+    bad = input
+    bad.max_history = Some(4294967296)
+    if let Ok(_) = move_kernel.resolve(bad, 4096) {
+        fail("history exceeds codec count")
+    }
+    bad.max_history = Some(4096)
+    if let Ok(_) = move_kernel.resolve(bad, 4096) {
+        fail("history exceeds row")
+    }
+    if let Ok(_) = move_kernel.resolve(input, 1) {
+        fail("commands exceed row")
+    }
+    for period in[0u64, 18446744073709551615u64] {
+        bad = input
+        bad.barrier_window_ms = Some(period)
+        if let Ok(_) = move_kernel.resolve(bad, 4096) {
+            fail("invalid barrier period")
+        }
+    }
+    let (pending, acts) = move_kernel.step_with(policy, st, ControllerTakeover(2, 1, reg.head))
+    let mut armed = false
+    for action in acts {
+        if let ArmTimer(BarrierWindow(2), 31) = action {
+            armed = true
+        }
+    }
+    if !armed || pending.known_head != reg.head {
+        fail("barrier timer or head changed")
+    }
+    let mut sink = mock_register_genesis()
+    let (issued, emitted) = move_kernel.step_with(policy, st, RequestMove(2, 1, 1, 1))
+    let auth = option.unwrap(find_issued_claim(emitted))
+    let won = result.unwrap(mock_cas(mut sink, auth))
+    let (settled, _) = move_kernel.step_with(policy, issued, HeadRead(won))
+    if list.len(settled.open_permits) != 0 || list.len(settled.settled_attempts) != 0 ||
+        settled.incumbent_node != 2 {
+        fail("zero history retains the proven transfer only")
+    }
+    let (second, _) = move_kernel.step_with(policy, pending, ControllerTakeover(3, 1, reg.head))
+    let (third, _) = move_kernel.step_with(policy, second, ControllerTakeover(4, 1, reg.head))
+    if list.len(second.outbox) != 2 || third.outbox != second.outbox {
+        fail("a full outbox must preserve both outstanding probes")
+    }
     let ks = move_kernel.keys(42, RequestMove(2, 1, 1, 9))
-    if list.len(ks) != 3 || list.len(ks) > move_kernel.MAX_KEYS {
+    if list.len(ks) != 3 {
         fail("K12 keys(RequestMove) count wrong")
     }
     let c_state: std.codec.Codec[move_kernel.State] = std.codec.of()

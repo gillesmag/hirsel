@@ -387,11 +387,12 @@ fn due_key() -> std.codec.Key[DueKey] {
 pub fn open(take opened: store.Db, input: Settings) -> Result[(Host, List[launcher.Request]),
     Refused] waits {
     let first = resolve(input) ?=> Missing
+    let events = reserve_events(first)?
     let mut db = take opened
     let mut d = st(store.declare(db, Migrate))?
     let t = st(declare_tables(mut d))?
     let _ = st(store.seal(mut db, take d))?
-    open_declared(take db, take t, first)
+    open_reserved(take db, take t, first, take events)
 }
 
 // Ends a host turn: one sync covers every decision of the turn, since the journal is a
@@ -432,10 +433,8 @@ pub fn sync_failed(h: Host) -> bool {
     h.failed
 }
 
-// Opens the host on its store: creates the catalog on first use, and returns the host
-// with the `Hello` that starts its control session.
-pub fn open_declared(take opened: store.Db, take t: Tables, first: Policy) -> Result[(Host, List[
-    launcher.Request]), Refused] waits {
+fn open_reserved(take opened: store.Db, take t: Tables, first: Policy, take events: List[
+    operator.LifecycleEvent]) -> Result[(Host, List[launcher.Request]), Refused] waits {
     let mut db = take opened
     let limits = LiveLimits(max_places: first.max_places, idle_ms: first.idle_ms)
     let made = store.run(mut db, None, (store.copy_env(limits), store.copy_env(t)), fn(mut tx,
@@ -453,7 +452,7 @@ pub fn open_declared(take opened: store.Db, take t: Tables, first: Policy) -> Re
     })
     let mut h = Host(db: take db, policy: first, t: take t, vol: map.new(), queue: list.new(),
         probes: 0u64, due_wakes: 0u64, arrival_wakes: 0u64, binds_sent: false, clock_s: 0u64,
-        observed_ms: 0u64, observed_mono_ns: 0u64, event_sequence: 0u64, events: list.new(),
+        observed_ms: 0u64, observed_mono_ns: 0u64, event_sequence: 0u64, events: take events,
         collecting: Unfenced, owners: map.new(), shown: map.new(), outbox: list.new(),
         later: list.new(), unsynced: None, failed: false, next_backup: 1u64, node: NodeRow(
         enrolled: None, incarnation: 0u64))

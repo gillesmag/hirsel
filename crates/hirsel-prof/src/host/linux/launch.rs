@@ -68,13 +68,11 @@ impl SuspendedLaunchedProcess {
             env.push(CString::new(entry)?);
         }
         if let Some(observation) = observation {
-            for (key, value) in observation.environment() {
-                if let Some(value) = value {
-                    let mut entry = key.as_bytes().to_vec();
-                    entry.push(b'=');
-                    entry.extend_from_slice(value.as_bytes());
-                    env.push(CString::new(entry)?);
-                }
+            for (key, value) in observation.environment(false)? {
+                let mut entry = key.as_bytes().to_vec();
+                entry.push(b'=');
+                entry.extend_from_slice(value.as_bytes());
+                env.push(CString::new(entry)?);
             }
         }
         let envp: Vec<_> = env

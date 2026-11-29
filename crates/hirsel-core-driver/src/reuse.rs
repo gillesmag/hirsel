@@ -3,8 +3,7 @@ use super::*;
 use hirsel_core_resolve::{
     DefinitionId, DefinitionKind, LookupResult, LookupScope, Namespace, Target,
 };
-use hirsel_core_syntax::Symbol;
-use hirsel_core_syntax::{Item, NodeKind, TokenKind};
+use hirsel_core_syntax::{Item, NodeKind, Symbol, TokenKind};
 use std::ops::Range;
 
 /// A body record is reused exactly when its key is equal, so the key holds every
@@ -452,6 +451,7 @@ impl Siblings {
 pub(crate) fn environment(
     inputs: &CorpusManifest,
     compiler: ContentHash,
+    schema: hirsel_data::SchemaLimits,
 ) -> io::Result<ContentHash> {
     let mut namespaces: Vec<_> = inputs
         .packages
@@ -471,7 +471,7 @@ pub(crate) fn environment(
     namespaces.sort_by_key(|p| p.0);
     Ok(ContentHash::of_parts(
         "hirsel.core-environment.v1",
-        [&encode(&(compiler, &inputs.core, namespaces))?[..]],
+        [&encode(&(compiler, &inputs.core, namespaces, schema))?[..]],
     ))
 }
 

@@ -68,7 +68,9 @@ pub opaque type Text[K, V]: shareable + send {
 }
 
 pub opaque type Bm25 {
+    /// Finite, nonnegative term-frequency saturation.
     k1: f64,
+    /// Document-length normalization in the closed interval from zero to one.
     b: f64
 }
 
@@ -396,7 +398,7 @@ fn contribution(params: Bm25, norm: f64, weight: f64, tf: u64) -> f64 {
 }
 
 // Rank a small corpus without materializing an index. A hit's key is its input position.
-pub fn rank(texts: List[String], text: String) -> List[Hit[u64]] {
+pub fn rank(texts: List[String], text: String, params: Bm25) -> List[Hit[u64]] {
     let analyzer = tokenizer(list.new())
     let mut slots: Map[String, u64] = map.new()
     for take term in tokenize(analyzer, text) {
@@ -433,7 +435,6 @@ pub fn rank(texts: List[String], text: String) -> List[Hit[u64]] {
     if total == 0u64 {
         return take hits
     }
-    let params = defaults()
     let n: f64 = float.from_int(list.len(docs))
     let sum: f64 = float.from_int(total)
     let mean = sum / n

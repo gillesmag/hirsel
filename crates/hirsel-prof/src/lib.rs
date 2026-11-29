@@ -26,4 +26,4 @@ mod capture;
 pub use capture::{CaptureOptions, Launch, MemMode, ObservationOptions, SymbolSource, replay};
 
 mod host;
-pub use host::{attach, run};
+pub use host::{CONFIGURABLE_STACK_BYTES, LIVE_RSS_SAMPLING, attach, run};

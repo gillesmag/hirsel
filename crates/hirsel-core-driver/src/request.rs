@@ -79,8 +79,7 @@ fn run_compiler_request(
     let recipe_command = command == "build";
     let native_command = recipe_command || command == "run" || replay_command || test_command;
     let mut run_args = invocation.arguments;
-    // Link with --cc, the installed recipe, or the pinned LLVM clang.
-    // Never use a cc found on PATH.
+    // Link with --cc, the installed recipe, or pinned clang.
     let pinned =
         || std::env::var_os("LLVM_SYS_231_PREFIX").map(|p| PathBuf::from(p).join("bin/clang"));
     let flags = CompilerFlags::read(
@@ -111,6 +110,7 @@ fn run_compiler_request(
         release_manifest,
         mut n_place,
         place_timeout,
+        schema_limits,
         test_filter,
         test_exact,
         test_jobs,
@@ -357,14 +357,7 @@ fn run_compiler_request(
         None
     };
     let dir = app_directory;
-    if profile.is_some() && (emulator.is_some() || sysroot.is_some()) {
-        return Err("profiling requires a native executable and cannot use an emulator".into());
-    }
-    let runner = match (emulator, sysroot) {
-        (None, None) => crate::Runner::Native,
-        (Some(emulator), Some(sysroot)) => crate::Runner::qemu(&emulator, &sysroot, &target)?,
-        _ => return Err("--emulator and --sysroot must be supplied together".into()),
-    };
+    let runner = flags::runner(emulator, sysroot, &target, profile.is_some())?;
     if test_command && entry.is_some() {
         return Err("test selects marked functions with --filter or --exact, not --entry".into());
     }
@@ -869,7 +862,7 @@ fn run_compiler_request(
         _ => None,
     };
     let record = request_key.as_ref().filter(|_| recordable);
-    let mut driver = Driver::default();
+    let mut driver = Driver::with_schema_limits(schema_limits.unwrap_or_default());
     let (checked, image) = if command == "image" {
         let (product, image) = driver.produce_image(request, &mut meter)?;
         (crate::Checked::Product(product, None), image)
@@ -896,7 +889,14 @@ fn run_compiler_request(
         };
         if !exports.is_empty() {
             let options = prepared.expect("module worker has native options")?;
-            return module::build(request?, &exports, &mut meter, &options, &sources);
+            return module::build(
+                &mut driver,
+                request?,
+                &exports,
+                &mut meter,
+                &options,
+                &sources,
+            );
         }
         meter.trace_build = recipe_command && crate::meter::trace::enabled();
         let checked = request.and_then(|request| match dev {

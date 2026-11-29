@@ -5,4 +5,4 @@ search@1/tests/bm25_histories src=f8865b7444b5f9dd sig=f92225a136346701 run=b181
 search@1/tests/filtered_top_k src=d6de66ac5dbd8b23 sig=5799a0571a6cc6a8 run=b1818af2b24835d3 bug=- oracle=- rows=pending
 search@1/tests/read_only_search_form_b_law src=b568418771b34295 sig=59095703cc4ac53a run=ea720f3846592392 bug=7f2ff24c33aaa243 oracle=86f8a649ffeff023 rows=pending
 search@1/tests/search_merge_page src=7fda97aacf2c3b28 sig=d7d988eefc777328 run=b1818af2b24835d3 bug=- oracle=- rows=pending
-search@1/tests/snapshot_bm25 src=49b34aaddacda793 sig=2af1ac4e16c11ef8 run=b1818af2b24835d3 bug=- oracle=- rows=pending
+search@1/tests/snapshot_bm25 src=81a5b92801100e4c sig=e37ac9e95d62e124 run=b1818af2b24835d3 bug=- oracle=- rows=pending

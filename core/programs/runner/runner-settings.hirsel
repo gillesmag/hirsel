@@ -6,6 +6,13 @@ pub type Settings {
 }
 
 pub type Place {
+    publisher_bytes: Option[u64],
+    server_bytes: Option[u64],
+    state_bytes: Option[u64],
+    request_bytes: Option[u64],
+    frame_bytes: Option[u64],
+    stream_queue: Option[u64],
+    room_msg_blocks: Option[u64],
     upkeep: Option[Upkeep],
     http: Option[Http],
     keyed: Option[Keyed],
@@ -59,6 +66,9 @@ pub type Refusal = Data(document: String, place: String, detail: std.data.DataEr
     place: String, source: Source, key: String, job: UpkeepJob)
 
 pub opaque type BoundPlace: shareable + send {
+    template_funds: runner.HttpAllowances,
+    instance_funds: runner.HttpAllowances,
+    room: Option[(runner.RoomPolicy, Source)],
     upkeep: UpkeepPolicy,
     http: HttpPolicy,
     recovery_ns: u64,
@@ -191,9 +201,10 @@ pub fn http_policy(settings: BoundPlace) -> HttpPolicy {
 }
 
 pub fn defaults() -> BoundPlace {
-    BoundPlace(upkeep: upkeep_defaults(), http: http_defaults(),
-        recovery_ns: recover_ms().default_value * NS_PER_MS, max_refusals: int.narrow(
-        recover_max().default_value), first_tick: None, window: Window(
+    BoundPlace(template_funds: runner.publisher_allowance(None),
+        instance_funds: runner.publisher_allowance(None), room: None, upkeep: upkeep_defaults(),
+        http: http_defaults(), recovery_ns: recover_ms().default_value * NS_PER_MS,
+        max_refusals: int.narrow(recover_max().default_value), first_tick: None, window: Window(
         calls: window_calls().default_value, byte_count: window_bytes().default_value,
         reclaim_ns: reclaim_delay().default_value * NS_PER_MS), window_origin: None)
 }
@@ -264,7 +275,9 @@ fn range(setting: Setting, value: u64, source: Source, document: String, place: 
 
 pub fn resolve(settings: Settings, document: String, place: String, declared_places: List[String],
     now_ns: u64) -> Result[BoundPlace, Refusal] {
-    let empty = Place(upkeep: None, http: None, keyed: None, call_window: None)
+    let empty = Place(publisher_bytes: None, server_bytes: None, state_bytes: None,
+        request_bytes: None, frame_bytes: None, stream_queue: None, room_msg_blocks: None,
+        upkeep: None, http: None, keyed: None, call_window: None)
     let template: Place = match settings.place_template {
         Some(template) => clone(template),
         None => clone(empty),
@@ -317,8 +330,79 @@ pub fn resolve(settings: Settings, document: String, place: String, declared_pla
     let (window, take origin) = resolve_window(instance.call_window, template.call_window, document,
         place, now_ns)?
     let upkeep = resolve_upkeep(instance.upkeep, template.upkeep, document, place)?
-    Ok(BoundPlace(upkeep: take upkeep, http, recovery_ns: period_ns, max_refusals: count,
-        first_tick: Some(first_tick), window, window_origin: Some(take origin)))
+    let (blocks, source) = selected(instance.room_msg_blocks, template.room_msg_blocks, 0u64)
+    let room: Option[(runner.RoomPolicy, Source)] = if let Default = source {
+        None
+    } else {
+        Some((runner.room_policy(runner.RoomRelaySettings(room_msg_blocks: Some(
+            blocks))) ?=> |take key| Range(document: clone(document), place: clone(place), source,
+            key: take key, value: blocks, min: 1u64, max: runner.room_block_ceiling()), source))
+    }
+    Ok(BoundPlace(template_funds: funds_of(template), instance_funds: funds_of(instance), room,
+        upkeep: take upkeep, http, recovery_ns: period_ns, max_refusals: count, first_tick: Some(
+        first_tick), window, window_origin: Some(take origin)))
+}
+
+fn funds_of(place: Place) -> runner.HttpAllowances {
+    runner.HttpAllowances(publisher_bytes: place.publisher_bytes, server_bytes: place.server_bytes,
+        state_bytes: place.state_bytes, request_bytes: place.request_bytes,
+        frame_bytes: place.frame_bytes, stream_queue: place.stream_queue)
+}
+
+fn at_open(direct: Option[u64], instance: Option[u64], template: Option[u64], key: String) ->
+    Result[Option[u64], String] {
+    if let Some(n) = direct {
+        if let Some(_) = instance {
+            return Error(string.from(key))
+        }
+        return Ok(Some(n))
+    }
+    match instance {
+        Some(n) => Ok(Some(n)),
+        None => Ok(template)
+    }
+}
+
+pub fn place_allowances(settings: BoundPlace, supplied: runner.HttpAllowances) -> Result[
+    runner.HttpAllowances, String] {
+    let own = view settings.instance_funds
+    let base = view settings.template_funds
+    Ok(runner.HttpAllowances(
+        publisher_bytes: at_open(supplied.publisher_bytes, own.publisher_bytes,
+            base.publisher_bytes, "place.publisher_bytes")?,
+        server_bytes: at_open(supplied.server_bytes, own.server_bytes, base.server_bytes,
+            "place.server_bytes")?,
+        state_bytes: at_open(supplied.state_bytes, own.state_bytes, base.state_bytes,
+            "place.state_bytes")?,
+        request_bytes: at_open(supplied.request_bytes, own.request_bytes, base.request_bytes,
+            "place.request_bytes")?,
+        frame_bytes: at_open(supplied.frame_bytes, own.frame_bytes, base.frame_bytes,
+            "place.frame_bytes")?,
+        stream_queue: at_open(supplied.stream_queue, own.stream_queue, base.stream_queue,
+            "place.stream_queue")?,
+    ))
+}
+
+pub fn room_at_open(settings: BoundPlace, supplied: runner.RoomPolicy) -> Result[runner.RoomPolicy,
+    runner.StartError] {
+    if let Some((policy, source)) = settings.room {
+        if runner.room_assigned(supplied) {
+            if let PlaceInstance = source {
+                return Error(DuplicateSetting("place.room_msg_blocks"))
+            }
+            return Ok(supplied)
+        }
+        return Ok(policy)
+    }
+    Ok(supplied)
+}
+
+pub fn http_allowances(settings: BoundPlace, supplied: runner.HttpAllowances) -> Result[
+    runner.HttpAllowances, runner.StartError] {
+    if let Some(_) = settings.room {
+        return Error(InapplicableSetting("place.room_msg_blocks"))
+    }
+    Ok(place_allowances(settings, supplied) ?=> DuplicateSetting)
 }
 
 fn resolve_window(instance: Option[CallWindow], template: Option[CallWindow], document: String,

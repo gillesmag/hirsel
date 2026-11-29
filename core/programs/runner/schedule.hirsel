@@ -38,7 +38,8 @@ type Row: codec + send {
 
 pub opaque type Tables: shareable + send {
     rows: store.Table[String, Row],
-    triggers: triggers.Tables
+    triggers: triggers.Tables,
+    history: u64
 }
 
 pub opaque type Wiring {
@@ -46,13 +47,23 @@ pub opaque type Wiring {
     alarm: triggers.Entry[Alarm]
 }
 
-const HISTORY: u64 = 16u64
+pub type Settings {
+    /// Defaults to 16 recent events. Zero keeps only the alarm and last run. Counts above the u32 collection length refuse declaration. Each tick trims the oldest events under the bound for this open.
+    history: Option[u64],
+}
 
-pub fn declare_tables(mut d: store.Declare, take pending: triggers.Tables) -> Result[Tables,
-    store.Error] {
+pub fn declare_tables(mut d: store.Declare, take pending: triggers.Tables, settings: Settings) ->
+    Result[Tables, store.Error] {
+    let history = match settings.history {
+        Some(n) => n,
+        None => 16u64
+    }
+    if history > 4294967295u64 {
+        return Error(Missing("entry.schedule.history exceeds the codec collection length"))
+    }
     let value: std.codec.Codec[Row] = std.codec.of()
     let declared = store.declare_table(mut d, "runner.schedules", std.codec.key_string(), value)?
-    Ok(Tables(rows: store.finish(mut d, take declared)?, triggers: take pending))
+    Ok(Tables(rows: store.finish(mut d, take declared)?, triggers: take pending, history))
 }
 
 /// The place registers an ordinary transact entry for Alarm that calls tick.
@@ -198,10 +209,15 @@ pub fn tick(mut tx: store.Tx, t: Tables, w: Wiring, take alarm: Alarm) -> Result
             Error(take problem) => Failed(anchor, dispatch_failure(problem)),
         }
     }
-    if list.len(row.history) == HISTORY {
-        let _ = list.remove(mut row.history, 0u64)
+    if t.history == 0 {
+        list.clear(mut row.history)
+    } else {
+        let count = list.len(row.history)
+        if count >= t.history {
+            row.history = clone(list.slice(row.history, count - t.history + 1, count))
+        }
+        list.push(mut row.history, event)
     }
-    list.push(mut row.history, event)
     store.put(mut tx, t.rows, requested.name, row) ?=> |_| Storage
     Ok(())
 }

@@ -46,6 +46,7 @@ pub(super) struct CompilerFlags {
     pub(super) logical_charge_report: Option<PathBuf>,
     pub(super) output_path: Option<PathBuf>,
     pub(super) root_limit: Option<u64>,
+    pub(super) schema_limits: Option<hirsel_data::SchemaLimits>,
     pub(super) emulator: Option<PathBuf>,
     pub(super) sysroot: Option<PathBuf>,
     pub(super) target: String,
@@ -273,12 +274,10 @@ impl CompilerFlags {
                 | Opt::Interface
                 | Opt::Locked
                 | Opt::PackageStore(_)
-                | Opt::ProfFrequency(_)
                 | Opt::ProfKernel
                 | Opt::ProfMem(_)
                 | Opt::ProfOut(_)
                 | Opt::ProfPmu(_)
-                | Opt::ProfStackBytes(_)
                 | Opt::ProfTasks
                 | Opt::Transitive
                 | Opt::Unused => unreachable!("CLI early command option"),
@@ -306,6 +305,19 @@ impl CompilerFlags {
                     )
                     .into());
                 }
+            }
+        }
+        if matches!(command, "check" | "build" | "run") {
+            let nodes = settings.number(settings::SCHEMA_NODES)?;
+            let depth = settings.number(settings::SCHEMA_DEPTH)?;
+            if nodes.is_some() || depth.is_some() {
+                if flags.recipe_root.is_some() {
+                    return Err("host.data settings require source declarations".into());
+                }
+                flags.schema_limits = Some(hirsel_data::SchemaLimits::new(
+                    nodes.unwrap_or(hirsel_data::SchemaLimits::MAX_NODES),
+                    depth.unwrap_or(hirsel_data::SchemaLimits::MAX_DEPTH),
+                )?);
             }
         }
         flags.root_limit = settings.number(if command == "test" {
@@ -413,4 +425,20 @@ pub(super) fn run_grants(
         run_args.splice(..0, compiler_args);
     }
     Ok(())
+}
+
+pub(super) fn runner(
+    emulator: Option<PathBuf>,
+    sysroot: Option<PathBuf>,
+    target: &str,
+    profiling: bool,
+) -> Result<crate::Runner, Box<dyn std::error::Error>> {
+    if profiling && (emulator.is_some() || sysroot.is_some()) {
+        return Err("profiling requires a native executable and cannot use an emulator".into());
+    }
+    Ok(match (emulator, sysroot) {
+        (None, None) => crate::Runner::Native,
+        (Some(emulator), Some(sysroot)) => crate::Runner::qemu(&emulator, &sysroot, target)?,
+        _ => return Err("--emulator and --sysroot must be supplied together".into()),
+    })
 }

@@ -712,14 +712,23 @@ fn session_inbox_capacity(limit: u64, enabled: bool) -> u64 {
     }
 }
 
+fn http_hub_bytes(slot_limit: u64) -> u64 {
+    65536u64 + slot_limit * 512u64
+}
+
+fn http_session_bytes(slot_limit: u64) -> u64 {
+    charged_task(http_hub_bytes(slot_limit)) + charged_task(admission_task_bytes(slot_limit)) +
+        option.unwrap(charge.channel(bytes[AdmissionAsk], order.min(SESSION_BURST, slot_limit))) +
+        option.unwrap(charge.channel(bytes[ServeInput], session_inbox_capacity(slot_limit, true)))
+}
+
 fn start_http_sessions(tasks: Tasks, head: Sender[HeadInput], limits: Sender[AdmissionAsk],
     slot_limit: u64) -> (Sender[ServeInput], Task[()]) {
     let (to, inbox): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(
         session_inbox_capacity(slot_limit, true))
     let job = HttpSessionHub(head: channel.sender(head), limits: channel.sender(limits), tasks,
         to: channel.sender(to), inbox: take inbox)
-    let owner = task.spawn(tasks, bytes (65536u64 + slot_limit * 512u64), take job,
-        run_http_sessions)
+    let owner = task.spawn(tasks, bytes http_hub_bytes(slot_limit), take job, run_http_sessions)
     (take to, take owner)
 }
 

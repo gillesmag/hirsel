@@ -1,8 +1,34 @@
-const ROOM_MSG_BLOCKS: u64 = 4u64
+pub type RoomRelaySettings {
+    /// Defaults to four message blocks per owner. A positive count must fit the owner ceiling, including every message buffer, and the relay must fund the corresponding queue tokens before admission.
+    room_msg_blocks: Option[u64],
+}
 
-const ROOM_RELAY_TOKENS: u64 = 2u64 * ROOMS_PER_SESSION + ROOM_MSG_BLOCKS + 5u64
+pub opaque type RoomPolicy: shareable + send {
+    assigned: bool,
+    blocks: u64,
+    owner_tokens: u64,
+    relay_tokens: u64,
+}
 
-const ROOM_OWNER_TOKENS: u64 = 2u64 * ROOMS_PER_SESSION + ROOM_MSG_BLOCKS + 3u64
+pub fn room_assigned(policy: RoomPolicy) -> bool {
+    policy.assigned
+}
+
+pub fn room_block_ceiling() -> u64 {
+    WIRE_SESSION_CEILING / option.unwrap(charge.boxed(bytes[RoomMsgBlock]))
+}
+
+pub fn room_policy(settings: RoomRelaySettings) -> Result[RoomPolicy, String] {
+    let blocks = match settings.room_msg_blocks {
+        Some(n) => n,
+        None => 4u64
+    }
+    if blocks == 0 || blocks > room_block_ceiling() {
+        return Error("place.room_msg_blocks")
+    }
+    Ok(RoomPolicy(assigned: !none(settings.room_msg_blocks), blocks, owner_tokens: 2u64 *
+        ROOMS_PER_SESSION + blocks + 3u64, relay_tokens: 2u64 * ROOMS_PER_SESSION + blocks + 5u64))
+}
 
 type RoomKey: key + send {
     entry: u32,

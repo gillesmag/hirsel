@@ -72,7 +72,8 @@ fn move_cluster(network: Net, clock: Clock, random: Random) -> MoveCluster waits
         tick(mut c, clock)
         check_time(clock, start, "three pinned nodes did not converge")
     }
-    let control = result.unwrap(live.control_open(db, 0, take table))
+    let control = result.unwrap(live.control_open(db, 0, take table, move_kernel.Settings(
+        max_outbox: None, max_history: None, barrier_window_ms: None)))
     let mut db1 = result.unwrap(store.memory(clock, random, store.writer_opening(Memory,
         16777216u64, store.default_settings())))
     let w1 = result.unwrap(live.open_worker(mut db1, 0))
@@ -650,7 +651,8 @@ fn fleet_settlement_release_disposition(network: Net, clock: Clock, random: Rand
             check_time(clock, start, "source release did not settle")
         }
     }
-    let reopened = result.unwrap(live.control_open(cl.db, 0, clone(cl.control.table)))
+    let reopened = result.unwrap(live.control_open(cl.db, 0, clone(cl.control.table),
+        move_kernel.Settings(max_outbox: None, max_history: None, barrier_window_ms: None)))
     let Some(acked) = reopened.rows[0] else {
         fail("missing first place")
     }

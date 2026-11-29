@@ -14,6 +14,7 @@ pub opaque type HttpRoutes: shareable + send {
     queries: List[HttpQueryPlan],
     handlers: List[HttpHandlerRoute],
     policy: operator.HttpPolicy,
+    managed_stream_bytes: u64,
     openapi: Arc[Bytes],
     gone: List[Bytes],
 }
@@ -155,7 +156,7 @@ fn add_compiled_http_operation[G: send, H: shareable + inert + send](
         // The promoted owner's reservation is computed from the server's output
         // capacity and the bounded seed actually handed over by this request.
         if binding.mode == Subscribe {
-            route_desc.stream_bytes = Some(18446744073709551615u64)
+            route_desc.stream_bytes = Some(plan.managed_stream_bytes)
         }
         let failure = scoped fn(take _cause: std.router.AddError) -> BindError {
             BindError(op: string.from(binding.op), check: Route)
@@ -224,18 +225,19 @@ pub fn http_router_with_retirements[G: send, H: shareable + inert + send](regist
     HttpConnection[G, H]]) -> Result[(std.router.Router[HttpConnection[G, H]], Arc[HttpRoutes]),
     BindError] {
     http_router_with_policy(registered, previous, retired, take routes, list.new(),
-        operator.http_defaults())
+        operator.http_defaults(), 0xffffffffffffffffu64)
 }
 
 fn http_router_with_policy[G: send, H: shareable + inert + send](registered: Registry[G, H],
     previous: Option[Describe], retired: HttpRetirements, take routes: std.router.Builder[
-    HttpConnection[G, H]], take handlers: List[HttpHandlerRoute],
-    http_policy: operator.HttpPolicy) -> Result[(std.router.Router[HttpConnection[G, H]], Arc[
-    HttpRoutes]), BindError] {
+    HttpConnection[G, H]], take handlers: List[HttpHandlerRoute], http_policy: operator.HttpPolicy,
+    managed_stream_bytes: u64) -> Result[(std.router.Router[HttpConnection[G, H]], Arc[HttpRoutes]),
+    BindError] {
     let mut builder = take routes
     std.router.clear_tags(mut builder)
     let mut plan = HttpRoutes(operations: list.new(), queries: list.new(), handlers: list.new(),
-        policy: clone(http_policy), openapi: arc.new(list.new()), gone: list.new())
+        policy: clone(http_policy), managed_stream_bytes, openapi: arc.new(list.new()),
+        gone: list.new())
     for saved in registered.t.bindings {
         let index = find_binding_entry(registered.t.exported,
             saved.binding.entry) ?=> |_| BindError(op: string.from(saved.binding.op),

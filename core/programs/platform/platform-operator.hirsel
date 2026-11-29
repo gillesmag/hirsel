@@ -135,12 +135,6 @@ pub fn asked(mut h: Host, conn: u64, body: Bytes, now: Now) -> List[launcher.Req
     turned(mut h, take out)
 }
 
-const WORKLOAD_PAGE: u64 = 64u64
-
-const EVENT_RETENTION: u64 = 256u64
-
-const EVENT_PAGE: u64 = 64u64
-
 fn say(mut h: Host, conn: u64, take a: operator.Answer, is_last: bool) {
     list.push(mut h.outbox, Sent(conn: conn, answer: take a, close: is_last,
         observed_mono_ns: None))
@@ -258,7 +252,7 @@ fn workloads(h: Host, after: Option[String]) -> Result[operator.Answer, Refused]
     let mut rows = st(store.scan(reader, snap, h.t.groups, take lower, Unbounded))?
     let mut page: List[operator.Workload] = list.new()
     let mut last_name: Option[String] = None
-    for _ in 0u64 .. WORKLOAD_PAGE {
+    for _ in 0u64 .. h.policy.workload_page {
         let Some((name, g)) = st(store.next(reader, mut rows))? else {
             return Ok(WorkloadsAnswer(take page, None))
         }
@@ -306,10 +300,10 @@ fn record_event(mut h: Host, incarnation: u64, generation: Option[u64], activati
     let entry = operator.LifecycleEvent(sequence: sequence, incarnation: incarnation,
         observed_at: observed_at, generation: generation, activation: activation, request: request,
         kind: clone(kind))
-    list.push(mut h.events, take entry)
-    if list.len(h.events) > EVENT_RETENTION {
+    if list.len(h.events) == h.policy.event_retention {
         let _ = list.remove(mut h.events, 0u64)
     }
+    list.push(mut h.events, take entry)
 }
 
 fn lifecycle_page(h: Host, group: launcher.Group, after: Option[operator.EventPosition]) -> Result[
@@ -336,7 +330,7 @@ fn lifecycle_page(h: Host, group: launcher.Group, after: Option[operator.EventPo
                 through = entry.sequence
                 if entry.incarnation == group.incarnation {
                     list.push(mut events, clone(entry))
-                    if list.len(events) == EVENT_PAGE {
+                    if list.len(events) == h.policy.event_page {
                         break
                     }
                 }
@@ -466,4 +460,23 @@ pub fn outgoing(mut h: Host, mono_ns: u64) -> List[Sent] {
             observed_mono_ns: observed))
     }
     out
+}
+
+// Opens the host on its store: creates the catalog on first use, and returns the host
+// with the `Hello` that starts its control session.
+pub fn open_declared(take opened: store.Db, take t: Tables, first: Policy) -> Result[(Host, List[
+    launcher.Request]), Refused] waits {
+    let events = reserve_events(first)?
+    open_reserved(take opened, take t, first, take events)
+}
+
+pub fn event_reservation(first: Policy) -> Option[u64] {
+    charge.seq(bytes[operator.LifecycleEvent], first.event_retention)
+}
+
+fn reserve_events(first: Policy) -> Result[List[operator.LifecycleEvent], Refused] {
+    let mut events: List[operator.LifecycleEvent] = list.new()
+    list.try_reserve(mut events, first.event_retention) ?=> |_| Missing(
+        "host.operator.event_retention exceeds host memory")
+    Ok(take events)
 }

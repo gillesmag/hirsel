@@ -14,7 +14,9 @@ pub mod hex;
 pub mod host_op;
 pub mod launch;
 pub mod module_build;
+pub mod prof_settings;
 pub mod published;
+pub mod setting;
 pub mod work_steps;
 
 #[cfg(test)]

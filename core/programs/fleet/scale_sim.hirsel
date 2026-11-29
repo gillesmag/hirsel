@@ -238,10 +238,10 @@ fn place_violation(p: SimPlace) -> Option[String] {
     if list.len(p.state.open_permits) > move_kernel.MAX_OPEN_PERMITS {
         return Some("open_permits exceeded K3 cap")
     }
-    if list.len(p.state.outbox) > move_kernel.MAX_OUTBOX {
+    if list.len(p.state.outbox) > move_kernel.outbox_limit(move_kernel.defaults()) {
         return Some("outbox exceeded K3 cap")
     }
-    if list.len(p.state.settled_attempts) > move_kernel.MAX_HISTORY {
+    if list.len(p.state.settled_attempts) > move_kernel.history_limit(move_kernel.defaults()) {
         return Some("settled_attempts exceeded K3 cap")
     }
     if list.len(p.state.open_permits) == 2 && p.state.open_permits[0].expect !=
@@ -490,7 +490,7 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
         let target_c = pick_healthy_target(mut world, hosts, inc, target_b)
         // K12 keys check before stepping.
         let ks = move_kernel.keys(places[p_idx].place_id, RequestMove(target_b, 1u64, 1u64, 1u64))
-        if list.len(ks) == 0 || list.len(ks) > move_kernel.MAX_KEYS {
+        if list.len(ks) == 0 || list.len(ks) > 3 {
             fail("scale_sim: K12 keys out of bounds")
         }
         let mut hold_ev: String = "c_won_"

@@ -163,6 +163,14 @@ fn push_capacity(mut line: String, cap: Capacity) {
 pub fn start_text(problem: StartError) -> String {
     let mut line = string.from("place: ")
     match problem {
+        DuplicateSetting(name) => {
+            string.push(mut line, "duplicate Place assignment for ")
+            string.push(mut line, name)
+        },
+        InapplicableSetting(name) => {
+            string.push(mut line, "this Place transport cannot bind ")
+            string.push(mut line, name)
+        },
         Missing(name) => {
             string.push(mut line, "missing or invalid ");
             string.push(mut line, name)
@@ -274,3 +282,14 @@ fn store_capacity(cause: store.StoreCapacity) -> Capacity {
         Register(c) => c,
     }
 }
+
+// `Exceeds` names a PlaceConfig or WireConfig setting, its value and the most this
+// place accepts for it (RUNNER-SPEC §12.1, runner.md "Sizing a place").
+pub type Bound: shareable + cross {
+    name: String,
+    value: u64,
+    limit: u64
+}
+
+pub type StartError: send = Open(OpenError) | Listen(NetError) | Missing(String) | DuplicateSetting(
+    String) | InapplicableSetting(String) | Exceeds(Bound) | Full(Capacity)

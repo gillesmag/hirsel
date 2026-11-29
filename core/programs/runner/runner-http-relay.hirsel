@@ -164,31 +164,44 @@ pub fn start_relay[G: send, H: shareable + inert + send](r: Registry[G, H], head
 fn start_registered_relay[G: send](template: Template[G], registered: u64, head: Sender[HeadInput],
     pub_to: Sender[PubIn], clock: Clock, tasks: Tasks, c: RelayConfig, principal_max: u64) ->
     Result[(Relay, Task[()]), Refusal] waits {
+    start_http_relay(c, relay_key_max(template, registered), map.len(template.keyed) != 0, head,
+        pub_to, clock, tasks, principal_max)
+}
+
+fn sized_relay(c: RelayConfig, key_max: u64, with_claims: bool) -> Option[(u64, u64, u64)] {
     if c.http_max == 0u64 || c.positions_max == 0u64 || c.sends_max == 0u64 {
+        return None
+    }
+    let child = relay_child_bytes(c, key_max, with_claims)?
+    Some((child, relay_inbox_size(c)?, relay_start_bytes(c, child)?))
+}
+
+fn start_http_relay(c: RelayConfig, key_max: u64, with_claims: bool, head: Sender[HeadInput],
+    pub_to: Sender[PubIn], clock: Clock, tasks: Tasks, principal_max: u64) -> Result[(Relay, Task[
+    ()]), Refusal] waits {
+    let Some(sizing) = sized_relay(c, key_max, with_claims) else {
         return Error(Overloaded)
     }
-    let key_max = relay_key_max(template, registered)
-    let Some(child_bytes) = relay_child_bytes(c, key_max, map.len(template.keyed) != 0) else {
-        return Error(Overloaded)
-    }
-    let Some(inbox_size) = relay_inbox_size(c) else {
-        return Error(Overloaded)
-    }
-    let Some(total) = relay_start_bytes(c, child_bytes) else {
-        return Error(Overloaded)
-    }
-    let started: Result[Result[(Relay, Task[()]), Refusal], Capacity] = bound bytes total {
+    Ok(start_sized_relay(c, key_max, sizing, head, pub_to, clock, tasks,
+        principal_max) ?=> |_| Overloaded)
+}
+
+fn start_sized_relay(c: RelayConfig, key_max: u64, sizing: (u64, u64, u64), head: Sender[HeadInput],
+    pub_to: Sender[PubIn], clock: Clock, tasks: Tasks, principal_max: u64) -> Result[(Relay, Task[
+    ()]), HttpPlaceError] waits {
+    let (child_bytes, inbox_size, total) = sizing
+    let started: Result[(Relay, Task[()]), Capacity] = bound bytes total {
         let (to, from): (Sender[Relay], Receiver[Relay]) = channel.new(1u64)
         let setup = RelayStart(to: take to, head: channel.sender(head), clock: clock, tasks: tasks,
             config: c, principal_max, inbox_size: inbox_size, key_max: key_max)
-        let child = task.try_spawn(tasks, bytes child_bytes, take setup, relay_owner) ?=> |(_,
-            _)| Overloaded
-        let endpoint = channel.receive(from) ?=> |_| Overloaded
+        let child = task.try_spawn(tasks, bytes child_bytes, take setup, relay_owner) ?=> |(cap,
+            _)| RelayBudget(cap)
+        let endpoint = channel.receive(from) ?=> |_| RelayFailure(Overloaded)
         let pending: List[Option[RelayTell]] = list.with_capacity(c.positions_max)
-        channel.send(pub_to, PubIn(e: RelayJoined(take pending))) ?=> |_| Overloaded
-        Ok((take endpoint, take child))
+        channel.send(pub_to, PubIn(e: RelayJoined(take pending))) ?=> |_| RelayFailure(Overloaded)
+        (take endpoint, take child)
     }
-    started ?=> |_| Overloaded
+    Ok(started ?=> RelayBudget)
 }
 
 pub fn relay_endpoint(r: Relay) -> Relay {

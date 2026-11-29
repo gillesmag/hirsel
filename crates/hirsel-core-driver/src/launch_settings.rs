@@ -44,6 +44,9 @@ pub(crate) struct HostPolicy {
     pub manifest_bytes: u64,
     pub diagnostics_bytes: u64,
     pub reply_bytes: u64,
+    pub workload_page: u64,
+    pub event_retention: u64,
+    pub event_page: u64,
     pub backoff_first: u64,
     pub max: u64,
     pub healthy_reset: u64,
@@ -74,6 +77,9 @@ impl HostPolicy {
                 operator.and_then(|s| s.diagnostics_bytes),
             )?,
             reply_bytes: number(REPLY_BYTES, operator.and_then(|s| s.reply_bytes))?,
+            workload_page: number(WORKLOAD_PAGE, operator.and_then(|s| s.workload_page))?,
+            event_retention: number(EVENT_RETENTION, operator.and_then(|s| s.event_retention))?,
+            event_page: number(EVENT_PAGE, operator.and_then(|s| s.event_page))?,
             backoff_first: number(BACKOFF_FIRST, restart.and_then(|s| s.backoff_first))?,
             max: number(MAX, restart.and_then(|s| s.max))?,
             healthy_reset: number(HEALTHY_RESET, restart.and_then(|s| s.healthy_reset))?,
@@ -91,7 +97,7 @@ impl HostPolicy {
         Ok(policy)
     }
 
-    pub fn bootstrap_arguments(self) -> [u64; 11] {
+    pub fn bootstrap_arguments(self) -> [u64; 14] {
         [
             self.admission_ms,
             self.cutover_pause_ms,
@@ -104,6 +110,9 @@ impl HostPolicy {
             self.healthy_reset,
             self.interval,
             self.publication_grace,
+            self.workload_page,
+            self.event_retention,
+            self.event_page,
         ]
     }
 }

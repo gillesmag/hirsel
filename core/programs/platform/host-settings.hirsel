@@ -13,6 +13,9 @@ pub type OperatorSettings: cross {
     manifest_bytes: Option[u64],
     diagnostics_bytes: Option[u64],
     reply_bytes: Option[u64],
+    workload_page: Option[u64],
+    event_retention: Option[u64],
+    event_page: Option[u64],
 }
 
 pub type RestartSettings: cross {
@@ -49,3 +52,9 @@ pub const DEFAULT_HEALTHY_RESET: u64 = 300
 pub const DEFAULT_INTERVAL: u64 = 300
 
 pub const DEFAULT_PUBLICATION_GRACE: u64 = 86400
+
+pub const DEFAULT_WORKLOAD_PAGE: u64 = 64
+
+pub const DEFAULT_EVENT_RETENTION: u64 = 256
+
+pub const DEFAULT_EVENT_PAGE: u64 = 64

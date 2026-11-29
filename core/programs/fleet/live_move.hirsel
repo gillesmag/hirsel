@@ -12,7 +12,7 @@ pub const PLACES: u64 = 2
 const RESEND_NS: u64 = 2000000
 
 pub type MoveError: codec + key + send = Storage | UnknownPlace | TargetNotServing | TargetUnhealthy
-    | Busy
+    | Busy | MoveSetting(String)
 
 /// Row count, content digest and partition metadata of a sealed partition.
 pub type Seal: codec + key + send {

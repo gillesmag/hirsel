@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-pub use declaration::ResolvedType;
+pub use declaration::{ResolvedType, SchemaLimits};
 pub use edit::{Edit, PathPart, quote};
 pub use read::{decode, decode_with_root};
 

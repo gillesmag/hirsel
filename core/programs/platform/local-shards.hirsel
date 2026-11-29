@@ -1,6 +1,36 @@
-const DIALS: u64 = 16u64
+pub type ShardSettings {
+    /// Defaults to 16 dial slots per child. At least one slot is required. Every shard funds each child's complete dial connection before startup.
+    dials: Option[u64],
+    /// Defaults to 65536 bytes per child supervisor. A positive allowance must fit one shard share. Child admission also charges the operated Place.
+    place_task_bytes: Option[u64],
+}
 
-const PLACE_TASK_BYTES: u64 = 65536u64
+type ShardPolicy: cross {
+    dials: u64,
+    place_task_bytes: u64,
+}
+
+fn shard_policy(input: Option[ShardSettings], share: u64) -> Result[ShardPolicy, Refused] {
+    let settings = match input {
+        Some(s) => s,
+        None => ShardSettings(dials: None, place_task_bytes: None),
+    }
+    let dials = match settings.dials {
+        Some(n) => n,
+        None => 16u64
+    }
+    let place_task_bytes = match settings.place_task_bytes {
+        Some(n) => n,
+        None => 65536u64
+    }
+    if dials == 0 {
+        return Error(Failed("host.shards.dials"))
+    }
+    if place_task_bytes == 0 || place_task_bytes > share {
+        return Error(Failed("host.shards.place_task_bytes"))
+    }
+    Ok(ShardPolicy(dials, place_task_bytes))
+}
 
 type LaunchBacking: cross = LaunchDisk(Dir) | LaunchBucket(LocalBucket) | LaunchStreamedBucket(
     LocalBucket, store.JournalSlot)
@@ -21,6 +51,7 @@ type ShardCommand: cross = Start(Launch) | Finished(u64, Shared[runner.EndImage]
 type ShardLaunch[T: cross]: cross {
     seed: T,
     max_places: u64,
+    shard: ShardPolicy,
     tasks: Tasks,
     clock: Clock,
     random: Random,
@@ -99,10 +130,15 @@ fn shard_factory[T: cross, G: send, H: shareable + inert + send, S: send](make: 
 
 // Each helper has a separate control allowance for its root, connection and
 // registrations, plus room for the task headers and handles of its live places.
-fn shard_overhead(max_places: u64) -> Result[u64, Refused] {
+fn shard_overhead(max_places: u64, shard: ShardPolicy) -> Result[u64, Refused] {
     let header = option.unwrap(charge.task(bytes[()], 0u64))
-    let connections = 192u64 + DIALS * bytes[std.wsock.Dial]
-    let per_child = header + connections + bytes[(u64, Task[()])] + bytes[ShardCommand]
+    let Some(dial_bytes) = int.checked_mul(shard.dials, bytes[std.wsock.Dial]) else {
+        return Error(Failed("host.shards.dials"))
+    }
+    let Some(per_child) = int.checked_add(header + 192u64 + bytes[(u64, Task[()])] +
+        bytes[ShardCommand], dial_bytes) else {
+        return Error(Failed("host.shards.dials"))
+    }
     let Some(children) = int.checked_mul(max_places, per_child) else {
         return Error(Full)
     }
@@ -113,18 +149,18 @@ fn shard_overhead(max_places: u64) -> Result[u64, Refused] {
 }
 
 fn start_shards[T: cross](maker: Factory[T], seed: T, units: u64, place_bytes: u64, max_places: u64,
-    tasks: Tasks, clock: Clock, random: Random, net: Net, me: Sender[In]) -> Result[(List[Shard],
-    Task[()]), Refused] waits {
+    shard: ShardPolicy, tasks: Tasks, clock: Clock, random: Random, net: Net, me: Sender[In]) ->
+    Result[(List[Shard], Task[()]), Refused] waits {
     let share = place_bytes / units
     let helper_header = option.unwrap(charge.task(bytes[()], 0u64))
-    let allowance = share + shard_overhead(max_places)? - helper_header
+    let allowance = share + shard_overhead(max_places, shard)? - helper_header
     let (events, event_in): (Client[runner.PlaceEvent], Inbox[runner.PlaceEvent]) = conn.new(256u64,
         bytes 0u64) ?=> |_| Full
     let mut shards: List[Shard] = list.new()
     for _ in 0u64 .. units {
         let (ready, commands): (Client[Client[ShardCommand]], Inbox[Client[ShardCommand]]) =
             conn.new(1u64, bytes 0u64) ?=> |_| Full
-        let launch = ShardLaunch(seed: (maker.copy_seed)(seed), max_places: max_places,
+        let launch = ShardLaunch(seed: (maker.copy_seed)(seed), max_places: max_places, shard,
             tasks: tasks, clock: clock, random: random, net: net, events: conn.client(events),
             ready: take ready)
         let running = (maker.launch)(take launch, tasks, allowance)?
@@ -158,7 +194,7 @@ fn most_room(shards: List[Shard]) -> u64 {
 fn run_shard[T: cross, G: send, H: shareable + inert + send, S: send](take seed: ShardSeed[T, G, H,
     S]) -> () waits {
     let ShardSeed(launch: take entry, make: take make) = take seed
-    let ShardLaunch(seed: take services, max_places: max_places, tasks: tasks, clock: clock,
+    let ShardLaunch(seed: take services, max_places: max_places, shard, tasks: tasks, clock: clock,
         random: random, net: net, events: take events, ready: take ready) = take entry
     // At most one completion per live place and one undecided Start can
     // wait here. A Start carries its session name and, for Bucket hosts, its
@@ -185,7 +221,7 @@ fn run_shard[T: cross, G: send, H: shareable + inert + send, S: send](take seed:
                     Seeded(f) => f(take supplied, services),
                 }
                 let (start_to, start_from): (Sender[()], Receiver[()]) = channel.new(1u64)
-                let admission = match take config {
+                let admission: runner.PlaceEvent = match take config {
                     Ok(take settings) => {
                         let use_held = match held {
                             Some(h) => runner.placing_fits(h, settings),
@@ -201,17 +237,19 @@ fn run_shard[T: cross, G: send, H: shareable + inert + send, S: send](take seed:
                         let notice = PlaceNotice(events: conn.client(events), finished: conn.client(
                             to), admitted: take start_from, job: job)
                         match start_made(take launch, take placing, take settings, take notice,
-                            tasks, net, random) {
+                            tasks, net, random, shard) {
                             Ok((take stop_to, charge, take place)) => {
                                 list.push(mut running, (job, take place))
-                                Some((take stop_to, charge))
+                                StartDecided(job, Some((take stop_to, charge)))
                             },
-                            Error(_) => None,
+                            Error(Failed(take detail)) => StartDeclined(job, shared.new(
+                                runner.StartDetail(message: take detail))),
+                            Error(_) => StartDecided(job, None),
                         }
                     },
-                    Error(_) => None,
+                    Error(_) => StartDecided(job, None),
                 }
-                if let Error(_) = conn.send(events, StartDecided(job, take admission)) {
+                if let Error(_) = conn.send(events, take admission) {
                     return
                 }
                 let _ = channel.try_send(start_to, ())
@@ -235,8 +273,8 @@ fn run_shard[T: cross, G: send, H: shareable + inert + send, S: send](take seed:
 
 fn start_made[G: send, H: shareable + inert + send, S: send](take launch: Launch,
     take placing: runner.Placing[G, H], take made: runner.PlaceConfig[G, H, S],
-    take notice: PlaceNotice, tasks: Tasks, net: Net, random: Random) -> Result[(Client[()], u64,
-    Task[()]), Refused] {
+    take notice: PlaceNotice, tasks: Tasks, net: Net, random: Random, shard: ShardPolicy) -> Result[
+    (Client[()], u64, Task[()]), Refused] {
     let Launch(backing: take launch_backing, sizing: sizing, version: version, idle: idle,
         sessions: sessions, available: available, ..) = take launch
     let mut config = take made
@@ -250,11 +288,14 @@ fn start_made[G: send, H: shareable + inert + send, S: send](take launch: Launch
     config.selection = Current(version)
     config.idle = Some(idle)
     config.max_sessions = sessions
-    let (dialing, dials) = std.wsock.dials(DIALS) ?=> |_| Full
+    let (dialing, dials) = std.wsock.dials(shard.dials) ?=> |_| Full
     config.listen = InProcess(take dials)
-    let overhead = runner.placed_bytes(placing, config) ?=> |_| Full
+    let overhead = runner.placed_bytes(placing, config) ?=> |take problem| start_refused(
+        take problem)
     let need = int.saturating_add(overhead, int.saturating_add(sizing.need, runner.PLACE_KEEP))
-    let charge = int.saturating_add(need, PLACE_TASK_BYTES)
+    let Some(charge) = int.checked_add(need, shard.place_task_bytes) else {
+        return Error(Full)
+    }
     if charge > available {
         return Error(Full)
     }

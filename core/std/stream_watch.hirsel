@@ -92,10 +92,12 @@ pub fn guarded(check: Option[Guard]) -> bool {
     false
 }
 
+pub const PROBE_BYTES: u64 = 4096
+
 // A release probe owns one one-place reply channel while it waits.
 pub fn probe_bytes(check: Option[Guard]) -> u64 {
     if guarded(check) {
-        4096
+        PROBE_BYTES
     } else {
         0
     }

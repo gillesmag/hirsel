@@ -1,3 +1,4 @@
+import {resolveSettings, type BoundSettings} from './client-api.js';
 import {ClientError, WindowRefused, compareIdentity, type EntryKind, type EventTransport, type Options, type State} from './client-api.js';
 export {ClientError, WindowRefused} from './client-api.js';
 export type {CallTiming, EntryKind, EventTransport, Identity, Options, State, Transport} from './client-api.js';
@@ -10,7 +11,7 @@ export type {Clock, Socket} from './browser.js';
 export type {Caller, HttpRequest, Installation, Lease, Pending, Storage, StreamId, StreamRecord} from './persistence.js';
 import {applyBatchImages, stagePlainBatch, type CallOptions, type Change, type StagedBatch, type Overlay,
   type Subscription, type SubscriptionCodec} from './image.js';
-import {roomPacing, type RoomPacing, type LiveRoom, type RoomCodec, type RoomHandlers} from './room.js';
+import {type LiveRoom, type RoomCodec, type RoomHandlers} from './room.js';
 import {Subscriptions} from './subscriptions.js';
 import {EventDelivery, type DecodeEventGroup, type EventHandlers} from './event.js';
 export type {DecodeEventGroup, EventGap, EventHandlers, Occurrence} from './event.js';
@@ -63,7 +64,7 @@ export class Client implements EventTransport {
   private makeSubscriptions(events?: EventDelivery): Subscriptions {
     return new Subscriptions(this.wants, {
       ready: () => this.phase.tag === 'Ready' && this.socket !== undefined,
-      pacing: this.pacing,
+      pacing: this.settings,
       backlog: () => this.socket?.bufferedAmount ?? 0,
       write: frame => this.writeFrame(frame, this.phase.epoch),
       clock: {set: (fn, ms) => this.clock.set(fn, ms), clear: id => this.clock.clear(id)},
@@ -86,7 +87,7 @@ export class Client implements EventTransport {
   private readyReject!: (error: unknown) => void;
   private ready: Promise<void>;
   private constructor(private options: Options, state: Installation, private readonly wants: Want[],
-    private readonly kinds: readonly EntryKind[], leased: readonly Leased[], private readonly pacing: RoomPacing) {
+    private readonly kinds: readonly EntryKind[], leased: readonly Leased[], private readonly settings: BoundSettings) {
     this.generation = state.generation; this.installationId = state.installation;
     this.caller = state.streams[leased[0][0]].caller;
     for (const [stream, lease, binding] of leased) this.addLeased(stream, state.streams[stream], lease, binding);
@@ -114,14 +115,15 @@ export class Client implements EventTransport {
     if (options.kinds.length !== options.wants.length || options.wants.some((want, i) =>
       (options.kinds[i] === 'transact') !== (want.recovery?.tag === 'Some')))
       throw new ClientError('InvalidBindings');
-    const pacing = roomPacing(options.settings);
+    if (Object.hasOwn(options, 'deadlineMs')) throw new RangeError('Unknown client option deadlineMs');
+    const settings = resolveSettings(options.settings);
     const wants = options.wants.map(copyWant), kinds = options.kinds.slice();
     const lock = await options.storage.lock('install', true);
     if (!lock) throw new ClientError('StorageUnavailable');
     const leased: Array<[string, Lease]> = [];
     try {
       const {state, lanes} = await loadLanes(options, wants, kinds, leased);
-      const client = new Client(options, state, wants, kinds, lanes, pacing);
+      const client = new Client(options, state, wants, kinds, lanes, settings);
       await lock.release();
       await client.run({tag: 'Start'});
       client.removeBrowserWake = listenForBrowserWake(() => client.wakeBackoff());
@@ -527,8 +529,6 @@ export class Client implements EventTransport {
     const lane = [...this.lanes.values()].find(lane => lane.call === call);
     if (!lane) return;
     const owed = laneOwed(this.phase, lane.id);
-    // The place answers an owed send by the deadline it was sent with, which this call's bounds.
-    if (owed && !('error' in why)) return;
     const pending = lane.record.pending;
     if (!owed && pending && !pending.inflight && pending.untouched) {
       await this.edit(lane, record => { delete record.pending; }, state);
@@ -666,7 +666,7 @@ export class Client implements EventTransport {
     else await this.installation(prepare);
   }
   private async prepareLanes(state: Installation, lanes: readonly Lane[], local: readonly QueuedCall[], epoch: number): Promise<void> {
-    const now = this.keyedTime(), wire = this.options.deadlineMs ?? 30000, margin = futureSlackMs + BigInt(wire) + 1n;
+    const now = this.keyedTime(), wire = this.settings.deadlineMs, margin = futureSlackMs + BigInt(wire) + 1n;
     for (const lane of lanes) {
       let record = state.streams[lane.stream];
       if (!record.sent && record.minter === state.installation &&
@@ -698,7 +698,7 @@ export class Client implements EventTransport {
   private sendCallFrame(epoch: number, calls: CallItem[], waiting: readonly QueuedCall[]): void {
     if (!current(this.phase, {epoch}) || !this.window) return;
     const local: LocalItem[] = [];
-    const defaultDeadline = this.options.deadlineMs ?? 30000;
+    const defaultDeadline = this.settings.deadlineMs;
     for (const call of waiting) {
       if (!this.calls.delete(call)) continue;
       const remaining = call.deadlineAt === undefined ? defaultDeadline : Math.ceil(call.deadlineAt - this.clock.now());

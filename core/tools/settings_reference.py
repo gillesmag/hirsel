@@ -113,7 +113,7 @@ def local_reference():
     for line in map(str.strip, record.splitlines()):
         if line.startswith("/// "):
             description.append(line[4:])
-        elif line == "host: platform.Settings," or not line:
+        elif line in ("host: platform.Settings,", "shards: Option[ShardSettings],") or not line:
             continue
         else:
             field = re.fullmatch(r"(\w+): Option\[(\w+)\],", line)
@@ -131,7 +131,7 @@ def local_reference():
 
 def record_reference(path, record_name, prefix, owner, boundary="at open", qualified=None):
     source = (ROOT / path).read_text()
-    header = re.search(rf"^pub type {record_name}(?:: send)? \{{", source, re.M)
+    header = re.search(rf"^pub type {record_name}(?:: (?:shareable \+ )?send)? \{{", source, re.M)
     record = source[header.end():].split("}", 1)[0]
     sections = []
     description = []
@@ -156,9 +156,26 @@ def record_reference(path, record_name, prefix, owner, boundary="at open", quali
     return "".join(sections).encode()
 
 
+def search_reference():
+    source = (ROOT / "core/programs/search/search.hirsel").read_text()
+    record = source.split("pub opaque type Bm25 {", 1)[1].split("}", 1)[0]
+    defaults = source.split("pub fn defaults() -> Bm25 {", 1)[1].split("}", 1)[0]
+    values = dict(re.findall(r"(\w+): ([0-9.]+)", defaults))
+    rows = []
+    for description, name in re.findall(r"/// ([^\n]+)\n\s*(\w+): f64", record):
+        rows.append(f'\n<a id="entry-search-{name}"></a>\n\n## `entry.search.{name}`\n\n'
+                    f'Search binds `f64` at the entry. Default: {values[name]}. {description}\n')
+    return "".join(rows).encode()
+
+
 def place_references():
     rtp = "core/programs/rtp/profile.hirsel"
     return b"".join(record_reference(*declaration) for declaration in (
+        ("core/programs/runner/runner-operate-http.hirsel", "HttpAllowances", "place", "Runner", "at Place open"),
+        ("core/programs/fleet/types.hirsel", "Settings", "place.move", "Fleet", "at controller open"),
+        ("core/programs/runner/runner-room-relay.hirsel", "RoomRelaySettings", "place", "Runner", "at relay creation"),
+        ("core/programs/platform/local-shards.hirsel", "ShardSettings", "host.shards", "Platform", "at in-process host startup"),
+        ("core/programs/runner/schedule.hirsel", "Settings", "entry.schedule", "Runner", "at schedule table declaration"),
         ("core/programs/webtransport/endpoint.hirsel", "Settings", "place.webtransport",
          "WebTransport", "at endpoint creation"),
         ("core/programs/webtransport/endpoint.hirsel", "Admission", "place.webtransport",
@@ -220,7 +237,8 @@ def client_host_reference():
         rows.append(f'\n<a id="{anchor}"></a>\n\n## `{key}`\n\n'
                     f'{owner} binds this `{kind}` at startup. Default: {default}. {description}\n')
 
-    foreign = (ROOT / "crates/hirsel-core-ids/src/foreign_settings.rs").read_text()
+    foreign = "\n".join((ROOT / "crates/hirsel-core-ids/src" / path).read_text()
+                        for path in ("foreign_settings.rs", "prof_settings.rs"))
     for desc, key, default in re.findall(
             r'/// (.+)\npub const \w+: Field = Field \{\s*key: "([^"]+)",\s*default: (\d+),',
             foreign):
@@ -231,9 +249,9 @@ def client_host_reference():
             r'    /// (.+)\n    public var (\w+): (\w+) = ([0-9_]+)', embed):
         add(f"host.embed.{name}", kind, int(default.replace("_", "")), "The Swift runtime", desc)
 
-    sdk = (ROOT / "sdk/client/room.ts").read_text()
+    sdk = (ROOT / "sdk/client/client-api.ts").read_text()
     for desc, key, default, maximum in re.findall(
-            r"  // (.+)\n  '(host\.sdk\.[^']+)': \[(\d+), ([\w.]+)\]", sdk):
+            r"  // (.+)\n  '((?:host\.sdk|client\.call)\.[^']+)': \[(\d+), ([\w.]+)\]", sdk):
         add(key, "number", default, "The TypeScript client",
             f"Accepts integers from 1 through `{maximum}`. {desc}")
     return "".join(rows).encode()
@@ -307,7 +325,7 @@ def main():
     documents = (
         (ROOT / "docs/operator-settings.md",
          generate(compiler, runtime) + store_reference() + store_tool_reference() + local_reference() +
-         place_references() + dtls_reference() + replay_reference() + client_host_reference()
+         place_references() + search_reference() + dtls_reference() + replay_reference() + client_host_reference()
          + network_reference() + transport_references()),
         (ROOT / "docs/launch-settings.md",
          subprocess.check_output([compiler, "settings", "describe", "launch"])),

@@ -2,11 +2,51 @@ use super::*;
 use hirsel_core_syntax::{ParseMode, Symbols, parse};
 use std::collections::{BTreeMap, BTreeSet};
 
-const SCHEMA_NODES: usize = 65536;
-const SCHEMA_DEPTH: usize = 64;
+/// Work limits for lowering source declarations. Published witnesses have a separate reader.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct SchemaLimits {
+    nodes: usize,
+    depth: usize,
+}
+
+impl SchemaLimits {
+    pub const MAX_NODES: u64 = 65_536;
+    pub const MAX_DEPTH: u64 = 64;
+
+    pub fn new(nodes: u64, depth: u64) -> Result<Self, &'static str> {
+        if !(1..=Self::MAX_NODES).contains(&nodes) {
+            return Err("host.data.schema_nodes");
+        }
+        if !(1..=Self::MAX_DEPTH).contains(&depth) {
+            return Err("host.data.schema_depth");
+        }
+        Ok(Self {
+            nodes: nodes as usize,
+            depth: depth as usize,
+        })
+    }
+}
+
+impl Default for SchemaLimits {
+    fn default() -> Self {
+        Self {
+            nodes: Self::MAX_NODES as usize,
+            depth: Self::MAX_DEPTH as usize,
+        }
+    }
+}
 
 impl Descriptor {
     pub fn lower(module: &str, source: &str, root: &str) -> Result<Self, DataError> {
+        Self::lower_with_limits(module, source, root, SchemaLimits::default())
+    }
+
+    pub fn lower_with_limits(
+        module: &str,
+        source: &str,
+        root: &str,
+        limits: SchemaLimits,
+    ) -> Result<Self, DataError> {
         if source.len() > 1 << 20 {
             return Err(error(ErrorKind::Limit("schema bytes"), Span::default()));
         }
@@ -17,13 +57,14 @@ impl Descriptor {
         if let Some(d) = parsed.diagnostics.first() {
             return Err(error(ErrorKind::Invalid("schema syntax"), d.primary));
         }
-        Self::lower_items(module, parsed.syntax.items(), root)
+        Self::lower_items(module, parsed.syntax.items(), root, limits)
     }
     /// The caller supplies the declarations belonging to this resolved module.
     pub fn lower_items<'a>(
         module: &str,
         items: impl Iterator<Item = Item<'a>>,
         root: &str,
+        limits: SchemaLimits,
     ) -> Result<Self, DataError> {
         let mut declarations = BTreeMap::new();
         for item in items {
@@ -43,6 +84,7 @@ impl Descriptor {
         Self::lower_resolved(
             module,
             start.0,
+            limits,
             |item| item,
             |item, id| {
                 let head = Site(item, id);
@@ -67,6 +109,7 @@ impl Descriptor {
     pub fn lower_resolved<'a, D: Copy>(
         module: &str,
         root: D,
+        limits: SchemaLimits,
         item: impl Fn(D) -> Item<'a>,
         resolve: impl Fn(D, NodeId) -> Option<ResolvedType<'a, D>>,
     ) -> Result<Self, DataError> {
@@ -75,7 +118,8 @@ impl Descriptor {
             resolve: &resolve,
             instances: BTreeMap::new(),
             types: Vec::new(),
-            work: SCHEMA_NODES,
+            work: limits.nodes,
+            depth: limits.depth,
         };
         cx.nominal(root, module, vec![], 0)?;
         if !matches!(cx.types[0].body, Body::Record(_)) {
@@ -101,12 +145,16 @@ struct Lower<'a, 'm, D> {
     instances: BTreeMap<(String, String, Vec<Shape>), usize>,
     types: Vec<Nominal>,
     work: usize,
+    depth: usize,
 }
 type Params<'a> = BTreeMap<&'a str, Shape>;
 impl<'a, D: Copy> Lower<'a, '_, D> {
     fn charge(&mut self, at: Site, depth: usize) -> Result<(), DataError> {
-        if depth >= SCHEMA_DEPTH || self.work == 0 {
-            return Err(error(ErrorKind::Limit("schema complexity"), at.span()));
+        if depth >= self.depth {
+            return Err(error(ErrorKind::Limit("host.data.schema_depth"), at.span()));
+        }
+        if self.work == 0 {
+            return Err(error(ErrorKind::Limit("host.data.schema_nodes"), at.span()));
         }
         self.work -= 1;
         Ok(())
@@ -161,7 +209,7 @@ impl<'a, D: Copy> Lower<'a, '_, D> {
         self.work = self
             .work
             .checked_sub(args_size)
-            .ok_or_else(|| error(ErrorKind::Limit("schema complexity"), decl.span()))?;
+            .ok_or_else(|| error(ErrorKind::Limit("host.data.schema_nodes"), decl.span()))?;
         let params = formal
             .iter()
             .map(|f| f.token().unwrap())
@@ -282,7 +330,7 @@ impl<'a, D: Copy> Lower<'a, '_, D> {
             self.work = self
                 .work
                 .checked_sub(param.nodes())
-                .ok_or_else(|| error(ErrorKind::Limit("schema complexity"), at.span()))?;
+                .ok_or_else(|| error(ErrorKind::Limit("host.data.schema_nodes"), at.span()))?;
             return Ok(param.clone());
         }
         let name = match (self.resolve)(owner, head.1)

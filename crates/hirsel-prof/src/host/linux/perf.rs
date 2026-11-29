@@ -102,13 +102,13 @@ pub(crate) fn monotonic_ns() -> io::Result<u64> {
     Ok(ts.tv_sec as u64 * 1_000_000_000 + ts.tv_nsec as u64)
 }
 
-/// The user stack bytes each sample copies when `--stack-bytes` is absent.
-pub(crate) const STACK_BYTES: u32 = 32768;
+/// The user stack bytes each sample copies when `host.prof.stack_bytes` is absent.
+pub(crate) const STACK_BYTES: u32 = hirsel_core_ids::prof_settings::STACK_BYTES.default as u32;
 
 pub(crate) fn validate_settings(freq: u64, bytes: Option<u32>) -> Result<()> {
     let bytes = bytes.unwrap_or(STACK_BYTES);
     if freq == 0 {
-        return Err("--freq must be positive".into());
+        return Err("host.prof.cpu_hz must be positive".into());
     }
     let path = "/proc/sys/kernel/perf_event_max_sample_rate";
     if let Some(max) = std::fs::read_to_string(path)
@@ -116,10 +116,13 @@ pub(crate) fn validate_settings(freq: u64, bytes: Option<u32>) -> Result<()> {
         .and_then(|text| text.trim().parse::<u64>().ok())
         && freq > max
     {
-        return Err(format!("--freq {freq} exceeds {path} ({max}); lower --freq").into());
+        return Err(format!(
+            "host.prof.cpu_hz {freq} exceeds {path} ({max}); lower host.prof.cpu_hz"
+        )
+        .into());
     }
     if bytes == 0 || bytes > 65_408 || !bytes.is_multiple_of(8) {
-        return Err("--stack-bytes must be a multiple of 8 between 8 and 65408".into());
+        return Err("host.prof.stack_bytes must be a multiple of 8 between 8 and 65408".into());
     }
     Ok(())
 }

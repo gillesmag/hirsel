@@ -23,7 +23,7 @@ allowance and Describe deadline. The table gives the remaining bounds used below
 | Message, write and close deadlines | 30 s, 30 s, 5 s |
 | `STATE_MAX`, `MESSAGE_MAX`, `LIVE_MAX` | 8,192 B, 32,768 B, 65,536 B |
 | `ROOM_ARGS_MAX`, `ROOMS_PER_SESSION` | 1,024 B, 8 memberships |
-| `ROOM_MSG_BLOCKS`, `ROOM_RING_BYTES` | 4 blocks, 65,536 B |
+| `ROOM_RING_BYTES` | 65,536 B |
 | `n_granted`, `n_relay`, `n_service` | 0, 0, caller supplies `n_service` |
 | `typ`, `leeway_s`, `max_token`, `max_life_s` | None, 60 s, 8,192 B, 3,600 s |
 | `every_ms`, `stale_ms`, `fetch_ms` for remote keys | 300,000 ms, 7,200,000 ms, 10,000 ms |
@@ -61,6 +61,10 @@ allowance and Describe deadline. The table gives the remaining bounds used below
 ## 1. Entries
 
 ### 1.1 Declarations
+
+A named schedule requires a positive interval or a five-field cron expression and UTC offset.
+Runner validates the replacement before editing the durable alarm. A tick keeps the current alarm and last run
+when [`entry.schedule.history`](../../../docs/operator-settings.md#entry-schedule-history) trims its recent events.
 
 The public entry point is [the Runner module](runner.hirsel). Registration includes `compute`, the transact forms in §1.2, `granted`, `query`, `query_as` and `room`. A bound that overflows gives `Bounds`. Invalid room bounds give `RoomBounds`. An entry's argument and returned value must have codecs.
 
@@ -526,7 +530,7 @@ A read-set hit re-evaluates the view once regardless of its subscriber count. Co
 
   The receiver applies `joined`, `states`, `msgs` and `left` in that order. The `complete` Part of a membership starts a new roster image of every occupied place. When that image does not fit one Part, the rest follows in later Parts. A state diff carries the current value, not each `Set`, so states coalesce and the newest wins. Every peer's Caller is in `joined`, which is how a receiver knows who sent a message.
 - **Messages.**
-  - **Message blocks.** Each session owner holds `ROOM_MSG_BLOCKS` message blocks of the place's largest message bound. A `Send` takes one. With none free, the `Send` is dropped and its sender's `lost` gains 1. The relay returns a block once it has copied the message.
+  - **Message blocks.** Each session owner holds [`place.room_msg_blocks`](../../../docs/operator-settings.md#place-room-msg-blocks) message blocks of the place's largest message bound. A `Send` takes one. With none free, the `Send` is dropped and its sender's `lost` gains 1. The relay returns a block once it has copied the message.
   - **Targets.** The relay copies the message into each target's ring. A `Send` to the room reaches every other peer and every watcher. A `Send` to peer p reaches only the member whose id is p. Peer 0, and an id that is not a member, reach no one (law `direct_destination_survives_full_block`). The relay checks the sender's grant and each receiver's grant at the current round.
   - **The ring.** Each session has one receive ring of `ROOM_RING_BYTES` bytes, shared by all its rooms. Each message in the ring is tagged with the receiver's admission. A message that does not fit adds 1 to that receiver's `gap`. A message tagged with an earlier admission of the receiver is dropped silently.
   - **The sender's `joined` first.** A message is delivered only once the receiver has been told the sender's id, in an earlier Part or in the same one. A message whose sender left before that is dropped, and the receiver's `gap` gains 1.
@@ -557,7 +561,7 @@ A read-set hit re-evaluates the view once regardless of its subscriber count. Co
 - **Session charging (MEM-20, L15).**
   - **The owner.** A place with no room entries reserves zero owner or relay bytes for rooms. For a place that declares rooms, each owner task reserves:
     - the desk with two Live buffers at min(`LIVE_MAX`, `socket.max_frame`) and its ring;
-    - `ROOM_MSG_BLOCKS` blocks at the largest declared message size;
+    - [`place.room_msg_blocks`](../../../docs/operator-settings.md#place-room-msg-blocks) blocks at the largest declared message size;
     - one decode at the largest declared state or message size;
     - `ROOMS_PER_SESSION` times the largest membership charge of any declared room. Each charge uses that room's `arg_limit`, `state` and `peers`.
 
@@ -1242,6 +1246,7 @@ The host laws exercise the child reports, durable wake rows and reconnection pro
 `local` (store/local.hirsel) is the platform host with an in-process launcher. A program that hosts first-party places in its own process, such as the harness gateway, uses it.
 
 **Shape.** `local.local(doorway, settings, config)` opens the host's catalog store at `root/host` (with the session store's options and a `resident_limit` grown by `max_places` times the most one session adds to the catalog) and starts one actor that owns the `platform.Host` and every place task. The config supplies the factory, seed and capabilities. The settings declare the host's
+[`host.shards.dials`](../../../docs/operator-settings.md#host-shards-dials) and [`host.shards.place_task_bytes`](../../../docs/operator-settings.md#host-shards-place-task-bytes) price the child dial connection and supervisor.
 [`host.place_bytes`](../../../docs/operator-settings.md#host-place-bytes), [`host.sessions`](../../../docs/operator-settings.md#host-sessions),
 [`host.max_places`](../../../docs/launch-settings.md#host-max-places) and [`host.idle_ms`](../../../docs/launch-settings.md#host-idle-ms). The host refuses to reopen if its saved sessions exceed the catalog reservation for `max_places`. The actor answers the host's requests as a launcher would:
 - `Hello` gets an inventory of the live place tasks; `Bind` is answered `Bound` with no listener (an in-process place takes its connections through `route`).

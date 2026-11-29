@@ -47,8 +47,13 @@ fn status_watch(take watch: Option[Sender[Receiver[Phase]]]) -> Result[Option[Se
     }
 }
 
-pub type PlaceEvent: cross = StartDecided(u64, Option[(core.Client[()], u64)]) | StatusChanged(u64,
-    Shared[StatusImage], Option[std.wsock.Dialer]) | PlaceDown(u64, Shared[EndImage])
+pub type StartDetail: shareable + cross {
+    message: String,
+}
+
+pub type PlaceEvent: cross = StartDecided(u64, Option[(core.Client[()], u64)]) | StartDeclined(u64,
+    Shared[StartDetail]) | StatusChanged(u64, Shared[StatusImage], Option[std.wsock.Dialer])
+    | PlaceDown(u64, Shared[EndImage])
 
 pub type StatusObserver: send {
     job: u64,
@@ -108,8 +113,8 @@ type OpenImage: shareable + cross = Store(store.Error) | Place(RegisterError) | 
     | SessionCleanup(SessionId, CloseCause, store.Error) | CallNotGranted(Bytes) | Unsettled(Bytes)
     | Operator(OperatorRefusal)
 
-type StartImage: shareable + cross = Open(OpenImage) | Listen(NetError) | Missing(String) | Exceeds(
-    Bound) | Full(Capacity)
+type StartImage: shareable + cross = Open(OpenImage) | Listen(NetError) | Missing(String)
+    | DuplicateSetting(String) | InapplicableSetting(String) | Exceeds(Bound) | Full(Capacity)
 
 pub opaque type EndImage: shareable + cross {
     result: Result[Ended, StartImage]
@@ -179,6 +184,8 @@ pub fn end_image(take ended: Result[Ended, StartError]) -> Shared[EndImage] {
         Error(Open(take e)) => Error(Open(open_image(take e))),
         Error(Listen(e)) => Error(Listen(e)),
         Error(Missing(take what)) => Error(Missing(take what)),
+        Error(DuplicateSetting(take what)) => Error(DuplicateSetting(take what)),
+        Error(InapplicableSetting(take what)) => Error(InapplicableSetting(take what)),
         Error(Exceeds(take b)) => Error(Exceeds(take b)),
         Error(Full(c)) => Error(Full(c)),
     }
@@ -191,6 +198,8 @@ pub fn end_of_image(image: Shared[EndImage]) -> Result[Ended, StartError] {
         Error(Open(e)) => Error(Open(open_of_image(e))),
         Error(Listen(e)) => Error(Listen(e)),
         Error(Missing(what)) => Error(Missing(string.from(what))),
+        Error(DuplicateSetting(what)) => Error(DuplicateSetting(string.from(what))),
+        Error(InapplicableSetting(what)) => Error(InapplicableSetting(string.from(what))),
         Error(Exceeds(b)) => Error(Exceeds(clone(b))),
         Error(Full(c)) => Error(Full(c)),
     }

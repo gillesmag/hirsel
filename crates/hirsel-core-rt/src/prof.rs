@@ -16,7 +16,7 @@ use std::{
 
 const DEFAULT_CHUNK_BYTES: usize = RECORD_BYTES;
 const LIVE_MEMORY_CHUNK_BYTES: usize = 512 * 1024;
-const RSS_INTERVAL_NS: u64 = 10_000_000;
+
 const MAX_CHUNK_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Clone, Copy)]
@@ -353,7 +353,14 @@ impl Run {
     fn start_with(replay: bool) -> Option<Self> {
         let path = std::env::var_os("HIRSEL_PROFILE")?;
         let size = std::env::var_os("HIRSEL_PROFILE_CHUNK_BYTES");
-        let memory = crate::mem_prof::read_settings();
+        let memory = match crate::mem_prof::read_settings() {
+            Ok(settings) => settings,
+            Err(reason) => {
+                eprintln!("hirsel: {reason}");
+                return None;
+            }
+        };
+        let rss_ns = memory.as_ref().map_or(0, |m| m.policy.rss_ms * 1_000_000);
         if !replay && memory.as_ref().is_some_and(|settings| !settings.sampled) {
             eprintln!(
                 "hirsel: a live memory profile is sampled; record a tape and use 'hirsel prof replay --mem=exact'"
@@ -400,7 +407,7 @@ impl Run {
             );
             return None;
         };
-        match Self::open(path, size, tasks, live_memory) {
+        match Self::open(path, size, tasks, live_memory, rss_ns) {
             Ok(mut run) => {
                 if let Some(hz) = hz {
                     let stop = Arc::new(AtomicBool::new(false));
@@ -432,6 +439,7 @@ impl Run {
         chunk_bytes: usize,
         tasks: bool,
         live_memory: bool,
+        rss_ns: u64,
     ) -> io::Result<Self> {
         let mut output = BufWriter::new(File::options().write(true).truncate(true).open(path)?);
         output.write_all(&MAGIC)?;
@@ -458,7 +466,7 @@ impl Run {
         let reader = shared.clone();
         let drain = thread::Builder::new()
             .name("hirsel-profile".into())
-            .spawn(move || drain(&reader, output))?;
+            .spawn(move || drain(&reader, output, rss_ns))?;
         *RUN.lock().unwrap() = Some(shared.clone());
         Ok(Self {
             shared,
@@ -491,7 +499,7 @@ impl Drop for Run {
     }
 }
 
-fn drain(shared: &Shared, mut output: impl Write) -> io::Result<()> {
+fn drain(shared: &Shared, mut output: impl Write, rss_ns: u64) -> io::Result<()> {
     let mut threads: Vec<(Arc<Thread>, usize)> = Vec::new();
     let mut next_rss = 0;
     let mut peak = None::<Arc<crate::mem_prof::Residency>>;
@@ -539,7 +547,7 @@ fn drain(shared: &Shared, mut output: impl Write) -> io::Result<()> {
             if now >= next_rss
                 && let Some(read) = crate::mem_prof::residency()
             {
-                next_rss = now + RSS_INTERVAL_NS;
+                next_rss = now.saturating_add(rss_ns);
                 let read = Arc::new(read);
                 if peak.as_ref().is_none_or(|peak| read.rss > peak.rss) {
                     peak = Some(read.clone());

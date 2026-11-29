@@ -565,11 +565,30 @@ fn run_compiler(
             remote_settings.insert(&value)?;
         }
     }
-    let config = if transport.is_offline() && command != "run" {
+    let checks_source = matches!(command, "check" | "build" | "run");
+    let config = if transport.is_offline() && !checks_source {
         None
     } else {
         hirsel_pkg::user_config::load()?
     };
+    if checks_source
+        && let Some(data) = config
+            .as_ref()
+            .and_then(|c| c.host.as_ref())
+            .and_then(|h| h.data.as_ref())
+    {
+        use crate::cli::launch_settings::{SCHEMA_DEPTH, SCHEMA_NODES};
+        for (field, value) in [
+            (SCHEMA_NODES, data.schema_nodes),
+            (SCHEMA_DEPTH, data.schema_depth),
+        ] {
+            if let Some(n) = value {
+                invocation
+                    .options
+                    .push(Opt::Setting(format!("{}={n}", field.key)));
+            }
+        }
+    }
     if command == "run" {
         flags::foreign_arguments(
             &mut invocation,

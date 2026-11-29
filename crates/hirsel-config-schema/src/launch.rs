@@ -173,6 +173,33 @@ pub const REPLY_BYTES: Number = Number {
     omitted: "",
     effect: "Bounds one complete logical reply. The host accounts for its wire headers and the client funds ordered reassembly.",
 };
+pub const WORKLOAD_PAGE: Number = Number {
+    key: "host.operator.workload_page",
+    unit: "groups",
+    min: 1,
+    max: u32::MAX as u64,
+    default: Some(crate::host_v1::DEFAULT_WORKLOAD_PAGE),
+    omitted: "",
+    effect: "Limits the catalog rows scanned per workload page. The cursor resumes after the last scanned group.",
+};
+pub const EVENT_RETENTION: Number = Number {
+    key: "host.operator.event_retention",
+    unit: "events",
+    min: 1,
+    max: u32::MAX as u64,
+    default: Some(crate::host_v1::DEFAULT_EVENT_RETENTION),
+    omitted: "",
+    effect: "Reserves the volatile lifecycle history at host open. A cursor older than the first retained event reports a gap.",
+};
+pub const EVENT_PAGE: Number = Number {
+    key: "host.operator.event_page",
+    unit: "events",
+    min: 1,
+    max: u32::MAX as u64,
+    default: Some(crate::host_v1::DEFAULT_EVENT_PAGE),
+    omitted: "",
+    effect: "Limits matching lifecycle events per page. The cursor advances through the scanned events.",
+};
 pub const BACKOFF_FIRST: Number = Number {
     key: "host.restart.backoff_first",
     unit: "seconds",
@@ -444,7 +471,27 @@ pub const MODULE_RETIRED: Number = Number {
     omitted: "",
     effect: "Activation refuses before retiring more code than this budget. Live references keep their image callable.",
 };
+pub const SCHEMA_NODES: Number = Number {
+    key: "host.data.schema_nodes",
+    unit: "declaration work nodes",
+    min: 1,
+    max: hirsel_data::SchemaLimits::MAX_NODES,
+    default: Some(hirsel_data::SchemaLimits::MAX_NODES),
+    omitted: "",
+    effect: "The compiler charges declaration visits and copied generic arguments before constructing a data witness. Published witnesses keep their original representation.",
+};
+pub const SCHEMA_DEPTH: Number = Number {
+    key: "host.data.schema_depth",
+    unit: "declaration traversal levels",
+    min: 1,
+    max: hirsel_data::SchemaLimits::MAX_DEPTH,
+    default: Some(hirsel_data::SchemaLimits::MAX_DEPTH),
+    omitted: "",
+    effect: "The source lowerer refuses a traversal beyond this depth before constructing the witness.",
+};
 pub const NUMERIC: &[Number] = &[
+    SCHEMA_NODES,
+    SCHEMA_DEPTH,
     BUILD_ROOT,
     TEST_ROOT,
     TEST_RUN_ROOT,
@@ -459,6 +506,9 @@ pub const NUMERIC: &[Number] = &[
     MANIFEST_BYTES,
     DIAGNOSTICS_BYTES,
     REPLY_BYTES,
+    WORKLOAD_PAGE,
+    EVENT_RETENTION,
+    EVENT_PAGE,
     BACKOFF_FIRST,
     MAX,
     HEALTHY_RESET,

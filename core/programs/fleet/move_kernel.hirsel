@@ -102,15 +102,20 @@ pub fn keys(place_id: u64, ev: Event) -> List[Key] {
     take out
 }
 
-fn push_settled_bounded(mut hist: List[Id16], attempt: Id16) {
-    if list.len(hist) >= MAX_HISTORY {
+fn push_settled_bounded(policy: Policy, mut hist: List[Id16], attempt: Id16) {
+    if policy.history == 0 {
+        list.clear(mut hist);
+        return
+    }
+    while list.len(hist) >= policy.history {
         let _ = list.remove(mut hist, 0)
     }
     list.push(mut hist, attempt)
 }
 
-fn push_outbox_bounded(mut s: State, cmd: OutboxCmd, mut actions: List[Action]) -> bool {
-    if list.len(s.outbox) >= MAX_OUTBOX {
+fn push_outbox_bounded(policy: Policy, mut s: State, cmd: OutboxCmd, mut actions: List[Action]) ->
+    bool {
+    if list.len(s.outbox) >= policy.outbox {
         return false
     }
     let id = s.next_outbox_id
@@ -167,7 +172,7 @@ fn next_attempt_id(mut s: State) -> Id16 {
     Id16(lo: seq, hi: s.place_id)
 }
 
-fn apply_head_read(mut s: State, head: HeadView, mut actions: List[Action]) {
+fn apply_head_read(policy: Policy, mut s: State, head: HeadView, mut actions: List[Action]) {
     if !valid_head_view(head) {
         return
     }
@@ -203,7 +208,7 @@ fn apply_head_read(mut s: State, head: HeadView, mut actions: List[Action]) {
             s.incumbent_incarnation = winner.target_incarnation
             for i in 0u64 .. list.len(s.open_permits) {
                 let row = s.open_permits[i]
-                push_settled_bounded(mut s.settled_attempts, row.attempt)
+                push_settled_bounded(policy, mut s.settled_attempts, row.attempt)
                 if i == winner_i {
                     list.push(mut actions, Observe(ObsSettledWon(row.attempt, won_epoch,
                         head.pair)))
@@ -222,7 +227,7 @@ fn apply_head_read(mut s: State, head: HeadView, mut actions: List[Action]) {
                 }
             } else {
                 for row in s.open_permits {
-                    push_settled_bounded(mut s.settled_attempts, row.attempt)
+                    push_settled_bounded(policy, mut s.settled_attempts, row.attempt)
                     list.push(mut actions, Observe(ObsSettledDead(row.attempt, head.pair)))
                 }
                 list.clear(mut s.open_permits)
@@ -233,14 +238,14 @@ fn apply_head_read(mut s: State, head: HeadView, mut actions: List[Action]) {
     }
 }
 
-fn handle_request_move(mut s: State, target_node: u64, target_incarnation: u64, generation: u64,
-    mut actions: List[Action]) {
+fn handle_request_move(policy: Policy, mut s: State, target_node: u64, target_incarnation: u64,
+    generation: u64, mut actions: List[Action]) {
     let barrier_ok = match s.barrier {
         BarrierClear => true,
         BarrierPending(_, _) => false,
     }
     if !barrier_ok || s.frozen || list.len(s.open_permits) != 0 || list.len(s.outbox) >=
-        MAX_OUTBOX {
+        policy.outbox {
         list.push(mut actions, Observe(ObsMoveRefused(target_node)))
         return
     }
@@ -260,21 +265,21 @@ fn handle_request_move(mut s: State, target_node: u64, target_incarnation: u64, 
     )
     list.push(mut s.open_permits, row)
     let auth = ClaimAuth(expect: Some(expect), attempt: attempt, class: Permit)
-    let _ = push_outbox_bounded(mut s, IssueClaim(target_node, target_incarnation, generation,
-        auth), mut actions)
-    list.push(mut actions, ArmTimer(ClaimSettlement(attempt), BARRIER_WINDOW_MS))
+    let _ = push_outbox_bounded(policy, mut s, IssueClaim(target_node, target_incarnation,
+        generation, auth), mut actions)
+    list.push(mut actions, ArmTimer(ClaimSettlement(attempt), policy.window))
     list.push(mut actions, Observe(ObsMoveAuthorized(attempt, expect, target_node)))
     list.push(mut actions, PersistState)
 }
 
-fn handle_request_recovery(mut s: State, target_node: u64, target_incarnation: u64, generation: u64,
-    mut actions: List[Action]) {
+fn handle_request_recovery(policy: Policy, mut s: State, target_node: u64, target_incarnation: u64,
+    generation: u64, mut actions: List[Action]) {
     let barrier_ok = match s.barrier {
         BarrierClear => true,
         BarrierPending(_, _) => false,
     }
     if !barrier_ok || list.len(s.open_permits) != 1 || list.len(s.open_permits) >=
-        MAX_OPEN_PERMITS || list.len(s.outbox) >= MAX_OUTBOX {
+        MAX_OPEN_PERMITS || list.len(s.outbox) >= policy.outbox {
         list.push(mut actions, Observe(ObsMoveRefused(target_node)))
         return
     }
@@ -297,15 +302,15 @@ fn handle_request_recovery(mut s: State, target_node: u64, target_incarnation: u
     )
     list.push(mut s.open_permits, row)
     let auth = ClaimAuth(expect: Some(expect), attempt: attempt, class: Permit)
-    let _ = push_outbox_bounded(mut s, IssueClaim(target_node, target_incarnation, generation,
-        auth), mut actions)
-    list.push(mut actions, ArmTimer(ClaimSettlement(attempt), BARRIER_WINDOW_MS))
+    let _ = push_outbox_bounded(policy, mut s, IssueClaim(target_node, target_incarnation,
+        generation, auth), mut actions)
+    list.push(mut actions, ArmTimer(ClaimSettlement(attempt), policy.window))
     list.push(mut actions, Observe(ObsRecoveryAuthorized(attempt, expect, target_node)))
     list.push(mut actions, PersistState)
 }
 
-fn handle_claim_outcome(mut s: State, attempt: Id16, outcome: SinkOutcome, mut actions: List[
-    Action]) {
+fn handle_claim_outcome(policy: Policy, mut s: State, attempt: Id16, outcome: SinkOutcome,
+    mut actions: List[Action]) {
     let Some(idx) = has_open_attempt(s.open_permits, attempt) else {
         list.push(mut actions, Observe(ObsOutcomeIgnored(attempt)))
         return
@@ -314,34 +319,34 @@ fn handle_claim_outcome(mut s: State, attempt: Id16, outcome: SinkOutcome, mut a
     let place_id = s.place_id
     match outcome {
         ClaimWon(head) => {
-            apply_head_read(mut s, head, mut actions)
+            apply_head_read(policy, mut s, head, mut actions)
         },
         ClaimSuperseded(actual) => {
-            let _ = push_outbox_bounded(mut s, ReadHead(place_id), mut actions)
+            let _ = push_outbox_bounded(policy, mut s, ReadHead(place_id), mut actions)
             list.push(mut actions, Observe(ObsDeposed(target, actual)))
             list.push(mut actions, PersistState)
         },
         ClaimDeposed(actual) => {
-            let _ = push_outbox_bounded(mut s, ParkDeposed(target, actual), mut actions)
-            let _ = push_outbox_bounded(mut s, ReadHead(place_id), mut actions)
+            let _ = push_outbox_bounded(policy, mut s, ParkDeposed(target, actual), mut actions)
+            let _ = push_outbox_bounded(policy, mut s, ReadHead(place_id), mut actions)
             list.push(mut actions, Observe(ObsDeposed(target, actual)))
             list.push(mut actions, PersistState)
         },
         ClaimUndecided => {
             // Lost H reply before CLAIM: never cancel; settle via read-only HeadView GET.
-            let _ = push_outbox_bounded(mut s, ReadHead(place_id), mut actions)
+            let _ = push_outbox_bounded(policy, mut s, ReadHead(place_id), mut actions)
             list.push(mut actions, PersistState)
         },
         ClaimLost => {
-            let _ = push_outbox_bounded(mut s, ReadHead(place_id), mut actions)
+            let _ = push_outbox_bounded(policy, mut s, ReadHead(place_id), mut actions)
             list.push(mut actions, PersistState)
         },
         ClaimHeld => {
-            let _ = push_outbox_bounded(mut s, ReadHead(place_id), mut actions)
+            let _ = push_outbox_bounded(policy, mut s, ReadHead(place_id), mut actions)
             list.push(mut actions, PersistState)
         },
         ClaimRefused => {
-            let _ = push_outbox_bounded(mut s, ReadHead(place_id), mut actions)
+            let _ = push_outbox_bounded(policy, mut s, ReadHead(place_id), mut actions)
             list.push(mut actions, PersistState)
         },
     }
@@ -349,6 +354,10 @@ fn handle_claim_outcome(mut s: State, attempt: Id16, outcome: SinkOutcome, mut a
 
 /// Pure per-Place move-authorization reducer `step(State, Event) -> (State, List[Action])`.
 pub fn step(state: State, ev: Event) -> (State, List[Action]) {
+    step_with(defaults(), state, ev)
+}
+
+pub fn step_with(policy: Policy, state: State, ev: Event) -> (State, List[Action]) {
     let mut actions: List[Action] = list.new()
     if let BoundExhausted = ev {
         // K3/K13: exhaustion before commit releases no state change and no outbox actions.
@@ -369,10 +378,12 @@ pub fn step(state: State, ev: Event) -> (State, List[Action]) {
     }
     match ev {
         RequestMove(target_node, target_incarnation, generation, _) => {
-            handle_request_move(mut s, target_node, target_incarnation, generation, mut actions)
+            handle_request_move(policy, mut s, target_node, target_incarnation, generation,
+                mut actions)
         },
         RequestRecovery(target_node, target_incarnation, generation, _) => {
-            handle_request_recovery(mut s, target_node, target_incarnation, generation, mut actions)
+            handle_request_recovery(policy, mut s, target_node, target_incarnation, generation,
+                mut actions)
         },
         DesiredEdit(desired_node, desired_generation) => {
             if desired_generation > s.desired_generation {
@@ -386,10 +397,10 @@ pub fn step(state: State, ev: Event) -> (State, List[Action]) {
             if new_epoch > s.controller_epoch {
                 s.controller_epoch = new_epoch
                 s.barrier = BarrierPending(new_epoch, incumbent_node)
-                apply_head_read(mut s, observed_head, mut actions)
-                let _ = push_outbox_bounded(mut s, ProbeIncumbent(incumbent_node, new_epoch),
-                    mut actions)
-                list.push(mut actions, ArmTimer(BarrierWindow(new_epoch), BARRIER_WINDOW_MS))
+                apply_head_read(policy, mut s, observed_head, mut actions)
+                let _ = push_outbox_bounded(policy, mut s, ProbeIncumbent(incumbent_node,
+                    new_epoch), mut actions)
+                list.push(mut actions, ArmTimer(BarrierWindow(new_epoch), policy.window))
                 list.push(mut actions, Observe(ObsBarrierEntered(new_epoch, incumbent_node)))
                 list.push(mut actions, PersistState)
             }
@@ -403,7 +414,7 @@ pub fn step(state: State, ev: Event) -> (State, List[Action]) {
                         s.incumbent_node = node
                         s.incumbent_incarnation = incarnation
                         clear_probe_outbox(mut s.outbox, ctrl_epoch)
-                        apply_head_read(mut s, head, mut actions)
+                        apply_head_read(policy, mut s, head, mut actions)
                         list.push(mut actions, Observe(ObsBarrierCleared(ctrl_epoch)))
                         list.push(mut actions, PersistState)
                     },
@@ -419,16 +430,16 @@ pub fn step(state: State, ev: Event) -> (State, List[Action]) {
             }
         },
         HeadRead(head) => {
-            apply_head_read(mut s, head, mut actions)
+            apply_head_read(policy, mut s, head, mut actions)
         },
         ClaimOutcome(attempt, outcome) => {
-            handle_claim_outcome(mut s, attempt, outcome, mut actions)
+            handle_claim_outcome(policy, mut s, attempt, outcome, mut actions)
         },
         LocalRestartObserved(node, incarnation, head) => {
             if valid_head_view(head) && head.pair.epoch > s.known_head.pair.epoch && node ==
                 s.incumbent_node {
                 s.incumbent_incarnation = incarnation
-                apply_head_read(mut s, head, mut actions)
+                apply_head_read(policy, mut s, head, mut actions)
                 list.push(mut actions, Observe(ObsLocalRestart(node, head.pair)))
                 list.push(mut actions, PersistState)
             }
@@ -450,7 +461,7 @@ pub fn step(state: State, ev: Event) -> (State, List[Action]) {
                 ClaimSettlement(attempt) => {
                     if let Some(_) = has_open_attempt(s.open_permits, attempt) {
                         let place_id = s.place_id
-                        let _ = push_outbox_bounded(mut s, ReadHead(place_id), mut actions)
+                        let _ = push_outbox_bounded(policy, mut s, ReadHead(place_id), mut actions)
                         list.push(mut actions, PersistState)
                     }
                 },

@@ -596,6 +596,32 @@ fn slice3_observes_readiness_history_and_event_gaps(c: Clock, rnd: Random) -> Re
     }
     expect(pruned.gap && list.len(pruned.events) == 0u64 && pruned.oldest > recent.through,
         "a cursor across pruned events must report a gap")
-    unplug(mut r)
+    let mut custom = settings(Some(4), Some(1000))
+    custom.operator = Some(OperatorSettings(admission_ms: None, cutover_pause_ms: None,
+        source_bytes: None, manifest_bytes: None, diagnostics_bytes: None, reply_bytes: None,
+        workload_page: Some(1), event_retention: Some(3), event_page: Some(2)))
+    let mut reopened = restart_with(take r, custom)
+    add(mut reopened, "second", "t")
+    let WorkloadsAnswer(first, Some(cursor)) = observe_answer(mut reopened, WorkloadsAsk(
+        None)) else {
+        fail("workload page did not leave a cursor")
+    }
+    expect(list.len(first) == 1 && cursor == "g", "workload page did not stop at one group")
+    for _ in 0u64 .. 4u64 {
+        record_event(mut reopened.h, group.incarnation, None, None, None, StoppedLifecycle)
+    }
+    let EventsAnswer(page) = observe_answer(mut reopened, EventsAsk(clone(group), None)) else {
+        fail("expected a page of retained events")
+    }
+    expect(page.oldest == page.latest - 2 && list.len(page.events) == 2 && page.through ==
+        page.latest - 1, "event retention or page quantum ignored")
+    let mut unfunded = result.unwrap(resolve(custom))
+    unfunded.event_retention = 4294967295u64
+    let Error(Missing(field)) = reserve_events(unfunded) else {
+        fail("unfunded lifecycle reservation accepted")
+    }
+    expect(field == "host.operator.event_retention exceeds host memory",
+        "wrong reservation refusal")
+    unplug(mut reopened)
     Ok(())
 }

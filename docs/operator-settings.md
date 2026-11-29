@@ -610,6 +610,84 @@ Platform binds this `u64` when opening an in-process host. Required positive wir
 
 Platform binds this `JournalBinding` when opening an in-process host. Required explicit Standalone or Streamed journal. A stream plan requires Bucket authority. Omission refuses with `host.journal`.
 
+<a id="place-publisher-bytes"></a>
+
+## `place.publisher_bytes`
+
+Runner binds this `u64` at Place open. Required positive staging bytes, in addition to registration. The publisher must fund all admitted frames.
+
+<a id="place-server-bytes"></a>
+
+## `place.server_bytes`
+
+Runner binds this `u64` at Place open. Required positive server grant in bytes. It must cover the relay, supervisors, connections and handovers and fit the host reservation.
+
+<a id="place-state-bytes"></a>
+
+## `place.state_bytes`
+
+Runner binds this `u64` at Place open. Required positive factory grant per connection, in bytes. It must cover replay of the Place registration.
+
+<a id="place-request-bytes"></a>
+
+## `place.request_bytes`
+
+Runner binds this `u64` at Place open. Required positive request grant in bytes, up to the HTTP handler's allowance.
+
+<a id="place-frame-bytes"></a>
+
+## `place.frame_bytes`
+
+Runner binds this `u64` at Place open. Required positive maximum frame size in bytes. The publisher must fund every admitted read and subscription frame, including the retiring session.
+
+<a id="place-stream-queue"></a>
+
+## `place.stream_queue`
+
+Runner binds this `u64` at Place open. Required queued stream deliveries, from zero through four.
+
+<a id="place-move-max-outbox"></a>
+
+## `place.move.max_outbox`
+
+Fleet binds this `u64` at controller open. Defaults to 8 outstanding commands. At least two slots fund a primary claim and its recovery. The collection and the complete controller row must fit the Store value limit.
+
+<a id="place-move-max-history"></a>
+
+## `place.move.max_history`
+
+Fleet binds this `u64` at controller open. Defaults to 16 settled attempt IDs. Zero retains no settled IDs. The complete controller row must fit the Store value limit.
+
+<a id="place-move-barrier-window-ms"></a>
+
+## `place.move.barrier_window_ms`
+
+Fleet binds this `u64` at controller open. Defaults to 6000 milliseconds. A positive duration must convert to nanoseconds. A timeout requests a head read or clears its own probe barrier.
+
+<a id="place-room-msg-blocks"></a>
+
+## `place.room_msg_blocks`
+
+Runner binds this `u64` at relay creation. Defaults to four message blocks per owner. A positive count must fit the owner ceiling, including every message buffer, and the relay must fund the corresponding queue tokens before admission.
+
+<a id="host-shards-dials"></a>
+
+## `host.shards.dials`
+
+Platform binds this `u64` at in-process host startup. Defaults to 16 dial slots per child. At least one slot is required. Every shard funds each child's complete dial connection before startup.
+
+<a id="host-shards-place-task-bytes"></a>
+
+## `host.shards.place_task_bytes`
+
+Platform binds this `u64` at in-process host startup. Defaults to 65536 bytes per child supervisor. A positive allowance must fit one shard share. Child admission also charges the operated Place.
+
+<a id="entry-schedule-history"></a>
+
+## `entry.schedule.history`
+
+Runner binds this `u64` at schedule table declaration. Defaults to 16 recent events. Zero keeps only the alarm and last run. Counts above the u32 collection length refuse declaration. Each tick trims the oldest events under the bound for this open.
+
 <a id="place-webtransport-early-expiry"></a>
 
 ## `place.webtransport.early_expiry`
@@ -1054,6 +1132,18 @@ The standalone cascade link binds this `u32` at open. Defaults to 150 millisecon
 
 The standalone cascade link binds this `u32` at open. Defaults to 3,000 milliseconds. Refuses zero. A link restores one encoding after this long without a congestion drop or another change.
 
+<a id="entry-search-k1"></a>
+
+## `entry.search.k1`
+
+Search binds `f64` at the entry. Default: 1.2. Finite, nonnegative term-frequency saturation.
+
+<a id="entry-search-b"></a>
+
+## `entry.search.b`
+
+Search binds `f64` at the entry. Default: 0.75. Document-length normalization in the closed interval from zero to one.
+
 <a id="host-dtls-cookie-bucket-ns"></a>
 
 ## `host.dtls.cookie_bucket_ns`
@@ -1138,6 +1228,42 @@ The native host binds this `u64` at startup. Default: 8388608. Bytes per helper 
 
 The native host binds this `u64` at startup. Default: 1048576. Positive guest bytes on the two MiB contained fiber. Its native frames keep at least one MiB. Exhaustion traps within the guest.
 
+<a id="host-prof-cpu-hz"></a>
+
+## `host.prof.cpu_hz`
+
+The native host binds this `u64` at startup. Default: 997. CPU sampling frequency in Hz for an explicit run or attach. Linux checks the kernel sampling ceiling. macOS accepts up to 1000000 Hz.
+
+<a id="host-prof-stack-bytes"></a>
+
+## `host.prof.stack_bytes`
+
+The native host binds this `u64` at startup. Default: 32768. Linux CPU stack snapshots take 8 through 65408 bytes in multiples of eight. Other providers refuse this setting.
+
+<a id="host-prof-rss-ms"></a>
+
+## `host.prof.rss_ms`
+
+The native host binds this `u64` at startup. Default: 10. Linux live sampled memory waits this many milliseconds between residency observations. The positive interval must convert to nanoseconds.
+
+<a id="host-prof-near-misses"></a>
+
+## `host.prof.near_misses`
+
+The native host binds this `u64` at startup. Default: 20. Replay memory retains this many highest-utilization scopes. Zero keeps none. An explicit count may not exceed the observation entry budget.
+
+<a id="host-prof-threshold"></a>
+
+## `host.prof.threshold`
+
+The native host binds this `u64` at startup. Default: 80. Replay memory includes scopes at or above this percentage of their byte limit, from 0 through 100.
+
+<a id="host-prof-mem-entries"></a>
+
+## `host.prof.mem_entries`
+
+The native host binds this `u64` at startup. Default: 65536. Explicit memory observation can track 1 through 1048576 entries. Exhaustion records lost state in the capture.
+
 <a id="host-embed-client-bytes"></a>
 
 ## `host.embed.client_bytes`
@@ -1155,6 +1281,12 @@ The Swift runtime binds this `UInt32` at startup. Default: 10000. Milliseconds a
 ## `host.embed.changes_buffer`
 
 The Swift runtime binds this `Int` at startup. Default: 1024. Maximum queued events per subscription or room. Zero permits delivery only to a waiting consumer.
+
+<a id="client-call-deadline-ms"></a>
+
+## `client.call.deadline_ms`
+
+The TypeScript client binds this `number` at startup. Default: 30000. Accepts integers from 1 through `4294967295`. Milliseconds sent in the u32 wire deadline. A local timeout after possible execution reports LocallyUnknown.
 
 <a id="host-sdk-room-check-ms"></a>
 

@@ -362,10 +362,15 @@ fn wire_can_read[G: send](s: WireSession[G]) -> bool {
     }
 }
 
+// Two u64 schema fingerprints and the recovery tag follow the PROG-9 identity.
+fn entry_key_bytes(identity: Bytes) -> u64 {
+    list.len(identity) + 17u64
+}
+
 // The complete versioned PROG-9 identity prefixes every key.
 pub fn entry_key(identity: View[Bytes], args_fp: u64, result_fp: u64, recovery: Option[Recovery]) ->
     Bytes {
-    let mut key: Bytes = list.with_capacity(list.len(identity) + 17u64)
+    let mut key: Bytes = list.with_capacity(entry_key_bytes(identity))
     list.append(mut key, identity)
     std.codec.put_u64(args_fp, mut key)
     std.codec.put_u64(result_fp, mut key)

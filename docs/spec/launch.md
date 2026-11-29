@@ -1398,6 +1398,10 @@ starts the platform host as its first and only bootstrap child. This mode requir
 The host startup accepts [`host.idle_ms`](../launch-settings.md#host-idle-ms) for
 passivation. The launcher requires [`host.lifecycle`](../launch-settings.md#host-lifecycle)
 on every platform. Reopening a catalog refuses a live-group limit below its durable Dirty count.
+The host pages its group catalog by [`host.operator.workload_page`](../launch-settings.md#host-operator-workload-page).
+It retains [`host.operator.event_retention`](../launch-settings.md#host-operator-event-retention) lifecycle events
+and returns up to [`host.operator.event_page`](../launch-settings.md#host-operator-event-page) matching events per page.
+A cursor older than retained history receives the oldest available position and a gap.
 The launcher binds both sockets
 mode 0600 and creates `S/catalog`. The released `hirsel` executable embeds the native
 `platform_main` image in an ELF section on Linux and a signed Mach-O section on macOS.

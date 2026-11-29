@@ -332,6 +332,11 @@ fn place_grant_bytes[G: send, H: shareable + inert + send, S: send](config: Opti
     let Some(c) = view config else {
         return Ok(0u64)
     }
+    registered_grant_bytes(c)
+}
+
+fn registered_grant_bytes[G: send, H: shareable + inert + send, S: send](c: Grants[G, H, S]) ->
+    Result[u64, Capacity] {
     let attempt_inbox = option.unwrap(charge.channel(bytes[MintRequest[TriggerContext, G]], 1u64))
     let call_inbox = option.unwrap(charge.channel(bytes[MintRequest[(), G]], 1u64))
     let mut total = 0u64

@@ -223,7 +223,7 @@ def notes_source(out):
     edit_notes(gateway, "max_places: max_sessions, idle_ms: idle_ms, place_bytes: place_bytes, "
                "units: units, sessions: PLACE_SESSIONS, tasks: tasks", "tasks: tasks")
     edit_notes(gateway, "platform.local.local(take w, take lconfig)",
-               "platform.local.local(take w, platform.local.Settings(backing: Some(DiskBacking), "
+               "platform.local.local(take w, platform.local.Settings(shards: None, backing: Some(DiskBacking), "
                "place_bytes: Some(place_bytes), units: Some(units), sessions: Some(PLACE_SESSIONS), "
                "journal: Some(Standalone), host: platform.settings(Some(max_sessions), Some(idle_ms))), "
                "take lconfig)")

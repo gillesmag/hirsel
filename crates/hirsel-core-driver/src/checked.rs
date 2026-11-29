@@ -374,12 +374,22 @@ impl Driver {
 
 #[derive(Default)]
 pub struct Driver {
+    pub schema_limits: hirsel_data::SchemaLimits,
     pub(crate) package_check: bool,
     #[cfg(test)]
     pub(crate) layers: crate::layers::Probe,
     /// Each body builds every row it names, as `closure_laws` compares copies with.
     #[cfg(test)]
     pub(crate) fresh_rows: bool,
+}
+
+impl Driver {
+    pub(crate) fn with_schema_limits(schema_limits: hirsel_data::SchemaLimits) -> Self {
+        Self {
+            schema_limits,
+            ..Default::default()
+        }
+    }
 }
 
 pub(super) fn resolution_inputs(

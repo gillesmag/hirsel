@@ -12,6 +12,32 @@ pub type Site: codec {
 
 #[test]
 fn checked_data_laws() {
+    let two = "pub type Pair { value: u64 }";
+    let lower = |nodes, depth| {
+        Descriptor::lower_with_limits(
+            "sample",
+            two,
+            "Pair",
+            SchemaLimits::new(nodes, depth).unwrap(),
+        )
+    };
+    assert!(lower(2, 2).is_ok());
+    assert_eq!(
+        lower(1, 2).unwrap_err().kind,
+        ErrorKind::Limit("host.data.schema_nodes")
+    );
+    assert_eq!(
+        lower(2, 1).unwrap_err().kind,
+        ErrorKind::Limit("host.data.schema_depth")
+    );
+    for (nodes, depth, key) in [
+        (0, 1, "host.data.schema_nodes"),
+        (65_537, 1, "host.data.schema_nodes"),
+        (1, 0, "host.data.schema_depth"),
+        (1, 65, "host.data.schema_depth"),
+    ] {
+        assert_eq!(SchemaLimits::new(nodes, depth), Err(key));
+    }
     let schema = Descriptor::lower("orders_v1", SCHEMA, "Site").unwrap();
     let read = |text: &str| decode(text.as_bytes(), &[&schema], Limits::default());
     let doc = read(

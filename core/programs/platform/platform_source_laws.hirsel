@@ -345,7 +345,8 @@ fn source_blobs_rooted_across_crash(c: Clock, rnd: Random) -> Result[(), ()] wai
     upload(mut r, d_bytes, false)
     let mut lower = settings(Some(4u64), Some(1000u64))
     lower.operator = Some(OperatorSettings(admission_ms: Some(1), cutover_pause_ms: None,
-        source_bytes: Some(1), manifest_bytes: Some(1), diagnostics_bytes: None, reply_bytes: None))
+        source_bytes: Some(1), manifest_bytes: Some(1), diagnostics_bytes: None, reply_bytes: None,
+        workload_page: None, event_retention: None, event_page: None))
     let mut b = restart_with(take r, lower)
     b.now.wall_ms += 2
     let resumed = begin_with(mut b, pending, input)

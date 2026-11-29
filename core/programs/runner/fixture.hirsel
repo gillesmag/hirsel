@@ -234,7 +234,8 @@ fn started[G: send, H: shareable + inert + send, S: send](take p: runner.PlaceCo
     }
     let overhead = match runner.operate_bytes(p) {
         Ok(total) => total,
-        Error(cap) => return Error(Full(cap))
+        Error(Full(cap)) => return Error(Full(cap)),
+        Error(take problem) => return Error(Start(take problem))
     }
     let store_share = match p.backing {
         Memory => 1074790400u64,

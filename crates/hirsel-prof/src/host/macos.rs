@@ -26,7 +26,7 @@ pub(crate) const CLOCK: &str = "CLOCK_UPTIME_RAW";
 const FREQUENCIES: std::ops::RangeInclusive<u64> = 1..=1_000_000;
 
 /// Profile a just-built Hirsel executable: its runtime samples its own
-/// threads at `--freq` on the CPU clock.
+/// threads at `host.prof.cpu_hz` on the CPU clock.
 pub fn run(
     launch: &Launch<'_>,
     options: &CaptureOptions<'_>,
@@ -50,10 +50,10 @@ pub fn run(
         .into());
     }
     if options.stack_bytes.is_some() {
-        return Err("--stack-bytes is not available on macOS: the runtime walks frame pointers and copies no stack".into());
+        return Err("host.prof.stack_bytes is not available on macOS: the runtime walks frame pointers and copies no stack".into());
     }
     if !FREQUENCIES.contains(&options.freq) {
-        return Err("--freq must be between 1 and 1000000 on macOS".into());
+        return Err("host.prof.cpu_hz must be between 1 and 1000000 on macOS".into());
     }
     let path = launch.executable.canonicalize()?;
     let mut executable = File::open(&path)?;
@@ -69,6 +69,7 @@ pub fn run(
         path: scratch.as_ref().unwrap().path(),
         tasks: false,
         mem: None,
+        memory: Default::default(),
     });
     let mut command = std::process::Command::new(&path);
     command.args(launch.arguments);
@@ -78,12 +79,7 @@ pub fn run(
     if let Some(record) = launch.record {
         command.env("HIRSEL_RECORD", record);
     }
-    command.envs(
-        observation
-            .environment()
-            .into_iter()
-            .filter_map(|(key, value)| value.map(|value| (key, value))),
-    );
+    command.envs(observation.environment(false)?);
     command.env(ObservationOptions::KEYS[3], options.freq.to_string());
     let start = monotonic_ns()?;
     launch.redirect(&mut command)?;

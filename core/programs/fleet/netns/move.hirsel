@@ -182,7 +182,8 @@ fn iso_pair(place: u64) -> move_kernel.HeadPair {
 
 fn move_controller(take root: TestHost, take db: store.Db, take cell: store.Cell[roster.Roster],
     take table: store.Table[u64, live.PlaceRow], clock: Clock, random: Random, out: Stdout) waits {
-    let control = result.unwrap(live.control_open(db, 0, take table))
+    let control = result.unwrap(live.control_open(db, 0, take table, move_kernel.Settings(
+        max_outbox: None, max_history: None, barrier_window_ms: None)))
     let mut cl = IsoClient(root: take root, db: take db, cell: take cell, control: take control,
         replies: list.new(), nonce: 0, refused: false, ready: list.new())
     list.fill(mut cl.ready, 3, false)

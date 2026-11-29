@@ -338,12 +338,10 @@ impl Driver {
 
         let resolution_inputs =
             checked::resolution_inputs(&request.inputs, image_directory.as_deref())?;
-        let environment = reuse::environment(&resolution_inputs, compiler)?;
+        let environment = reuse::environment(&resolution_inputs, compiler, self.schema_limits)?;
         let produce = matches!(request.library, LibraryInput::Produce);
         let reachable_only = matches!(request.library, LibraryInput::ReachableImage(_));
-        // A file is read for its bytes alone: the snapshot names each source
-        // by its module, digest and manifest-relative name, never by where
-        // the checkout lives.
+        // The snapshot identifies sources by module, digest and manifest-relative name.
         let source_stamps: Vec<_> = sources
             .iter()
             .map(|s| (&s.0, s.1, s.3, &s.4, s.5))
@@ -665,6 +663,7 @@ impl Driver {
             let mut p = installed.unwrap_or_else(|| {
                 Program::declare_with_library(&index, &modules, resolutions.clone(), library)
             });
+            p.schema_limits = self.schema_limits;
             p.entry = request.entry.clone();
             if report_authority {
                 let test_sources = modules

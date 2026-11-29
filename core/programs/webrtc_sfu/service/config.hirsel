@@ -136,8 +136,8 @@ fn plan(s: Settings) -> Result[Config, ConfigError] {
     let rooms: u64 = int.widen(s.rooms)
     let participants: u64 = int.widen(s.participants)
     let owners = rooms * (2u64 * participants + 1u64)
-    let Some(relay_bytes) = runner.room_relay_bytes(owners, int.widen(s.rooms), WIRE_PEERS,
-        ROOM_ARG_BYTES) else {
+    let Some(relay_bytes) = runner.room_relay_bytes(runner.wire_defaults(0u64).room_policy, owners,
+        int.widen(s.rooms), WIRE_PEERS, ROOM_ARG_BYTES) else {
         return Error(OwnerLimit)
     }
     let Some(last) = int.checked_add(s.media.port, s.units - 1u16) else {

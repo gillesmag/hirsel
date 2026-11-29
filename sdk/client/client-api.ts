@@ -3,7 +3,7 @@ import {equal, type Change, type CallOptions, type Subscription, type Subscripti
 import type {HttpOptions, HttpReply} from './delivery.js';
 import type {DecodeEventGroup, EventHandlers} from './event.js';
 import type {Storage} from './persistence.js';
-import type {LiveRoom, RoomCodec, RoomHandlers, RoomSettings} from './room.js';
+import type {LiveRoom, RoomCodec, RoomHandlers, RoomPacing} from './room.js';
 import type {Codec, Outcome, SlotRow, SubscriptionEnd, Want} from './wire.js';
 
 export interface Transport {
@@ -31,15 +31,42 @@ export interface Identity {digest: Uint8Array; target: string; n_place: bigint}
 export type EntryKind = 'compute' | 'transact' | 'query' | 'granted' | 'room' | 'event';
 /** Milliseconds on the client clock. A call can end while still waiting for a lane. */
 export interface CallTiming { readonly enqueuedAt: number; readonly admittedAt?: number; readonly outcomeAt: number }
+// Each tuple gives the default and the largest exact value accepted by the host API.
+const clientFields = {
+  // Milliseconds sent in the u32 wire deadline. A local timeout after possible execution reports LocallyUnknown.
+  'client.call.deadline_ms': [30000, 4294967295],
+  // Milliseconds between checks while an unsent Set waits for the socket.
+  'host.sdk.room_check_ms': [16, 2147483647],
+  // Unsent socket bytes. Set waits at equality and Send drops above the threshold.
+  'host.sdk.pending_byte_threshold': [65536, Number.MAX_SAFE_INTEGER],
+} as const;
+export type ClientSettings = Partial<Record<keyof typeof clientFields, number>>;
+export interface BoundSettings extends RoomPacing { readonly deadlineMs: number }
+
+export function resolveSettings(settings: ClientSettings = {}): BoundSettings {
+  for (const key of Object.keys(settings)) {
+    if (!Object.hasOwn(clientFields, key)) throw new RangeError(`SDK client settings: unknown setting ${key}`);
+  }
+  function resolve(key: keyof typeof clientFields): number {
+    const [fallback, max] = clientFields[key];
+    if (!Object.hasOwn(settings, key)) return fallback;
+    const value = settings[key];
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1 || value > max)
+      throw new RangeError(`SDK client settings: ${key} must be an integer from 1 through ${max}`);
+    return value;
+  }
+  return {deadlineMs: resolve('client.call.deadline_ms'), checkMs: resolve('host.sdk.room_check_ms'), threshold: resolve('host.sdk.pending_byte_threshold')};
+}
+
 export interface Options {
-  settings?: RoomSettings;
+  settings?: ClientSettings;
   url: string; storage: Storage; frame: Codec; wants: Want[]; kinds: readonly EntryKind[]; identity?: Identity;
   // Called for the first Hello and once per credential recovery, outside the client's
   // serialized work and storage lock. Undefined bytes mean none can be had.
   credential?: () => Promise<Uint8Array | undefined>;
   http?: HttpOptions;
   onHttpRecovered?: (reply: HttpReply) => void;
-  socket?: (url: string, protocol: string) => Socket; clock?: Clock; deadlineMs?: number;
+  socket?: (url: string, protocol: string) => Socket; clock?: Clock;
   onState?: (state: State) => void;
   onDiagnostic?: (diagnostic: string) => void;
   onRecovered?: (outcome: Outcome<Uint8Array>) => void;

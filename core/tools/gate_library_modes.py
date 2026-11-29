@@ -398,7 +398,7 @@ def main():
                     '    list.push(mut texts, string.from("red fox"))\n'
                     '    list.push(mut texts, string.from("blue whale"))\n'
                     '    let mut keys = 0u64\n'
-                    '    for hit in search.rank(texts, string.from("whale")) {\n'
+                    '    for hit in search.rank(texts, string.from("whale"), search.defaults()) {\n'
                     '        keys = keys + hit.key + 1u64\n'
                     '    }\n'
                     '    if keys != 2u64 {\n'

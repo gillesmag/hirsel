@@ -98,6 +98,27 @@ A failed open or activation releases provisional reservations and preserves
 the existing instance, durable roots and grants. Writer exclusion and Store
 identity checks still apply.
 
+Before opening Store, Runner admits the [publisher](../operator-settings.md#place-publisher-bytes)
+and [server](../operator-settings.md#place-server-bytes) alongside Store, head and grant owners.
+The server funds each [connection factory](../operator-settings.md#place-state-bytes), the
+[request](../operator-settings.md#place-request-bytes) within its handler, and the surviving
+stream and upgrade handovers of [HTTP-15](http.md#http-15-ownership-inventory). The publisher
+funds the [frames](../operator-settings.md#place-frame-bytes) held by one-shot reads and the
+[stream queues](../operator-settings.md#place-stream-queue).
+
+Runner checks relay funding at two boundaries.
+
+1. Before Store opens, Runner includes the relay in the host sum. It prices every position
+   using the longest current registered, gone or keyed entry key. For persistent backing it
+   takes the greater of that length and the maximum admitted length of a gone key. The
+   preceding activation fits one Store value, including each entry's identity, fingerprints
+   and recovery tag. An explicit Store value limit therefore bounds a gone key. An opener
+   adopting recorded limits uses the format ceiling.
+2. After Store opens, Runner reads the description that supplies this activation's gone
+   entries. It reserves the exact [B-8 charge](http.md#b-8-the-http-relay-and-delivery-failure)
+   from the server grant before activation or serving. A reservation refusal returns
+   `RelayBudget`, closes Store and serves no requests.
+
 ### SET-5: Operator reference
 
 The typed input, CLI help and generated reference use the same declarations.

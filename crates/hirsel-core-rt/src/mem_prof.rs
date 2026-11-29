@@ -14,8 +14,7 @@ use std::{
     },
 };
 
-const TOP_SCOPES: usize = 20;
-const DEFAULT_ENTRIES: usize = 65_536;
+use hirsel_core_ids::prof_settings as prof_policy;
 const METRIC_VERSION: u64 = 2;
 
 #[derive(Clone, Copy)]
@@ -76,8 +75,8 @@ struct Scope {
 }
 
 impl Scope {
-    fn near_miss(self) -> bool {
-        crate::mem_sampler::near_miss(self.peak.bytes, self.limit)
+    fn near_miss(self, threshold: u64) -> bool {
+        crate::mem_sampler::near_miss(self.peak.bytes, self.limit, threshold)
     }
 
     fn words(self) -> [u64; 10] {
@@ -108,6 +107,8 @@ impl Scope {
 }
 
 struct Run {
+    threshold: u64,
+    near_limit: usize,
     capacity: usize,
     sampler: Option<Sampler>,
     root: usize,
@@ -134,36 +135,58 @@ pub(crate) fn enabled() -> bool {
 
 pub(crate) struct Settings {
     pub(crate) sampled: bool,
-    capacity: usize,
+    pub(crate) policy: prof_policy::Memory,
 }
 
-pub(crate) fn read_settings() -> Option<Settings> {
-    let mode = std::env::var("HIRSEL_PROFILE_MEM").ok()?;
-    let capacity = std::env::var("HIRSEL_PROFILE_MEM_ENTRIES")
-        .ok()
-        .and_then(|n| n.parse().ok())
-        .filter(|&size| (1..=1_048_576).contains(&size))
-        .unwrap_or(DEFAULT_ENTRIES);
-    // SAFETY: the launcher calls this before any program threads or grant
-    // snapshots. The profiler's observation settings are host-only inputs.
+pub(crate) fn read_settings() -> Result<Option<Settings>, String> {
+    if std::env::var_os("HIRSEL_PROFILE_MEM_ENTRIES").is_some() {
+        return Err("unknown observation setting HIRSEL_PROFILE_MEM_ENTRIES".into());
+    }
+    let Some(mode) = std::env::var_os("HIRSEL_PROFILE_MEM") else {
+        return Ok(None);
+    };
+    let sampled = match mode.to_str() {
+        Some("exact") => false,
+        Some("sampled") => true,
+        _ => return Err("unknown memory observer".into()),
+    };
+    let read = |index: usize, field: hirsel_core_ids::setting::Field| {
+        let key = prof_policy::MEMORY_ENV[index];
+        match std::env::var_os(key) {
+            None => Ok(field.default),
+            Some(text) => text
+                .to_str()
+                .and_then(|s| s.parse::<u64>().ok())
+                .ok_or_else(|| format!("{} requires a u64", field.key))
+                .and_then(|n| field.check(n)),
+        }
+    };
+    let policy = prof_policy::Memory {
+        rss_ms: read(0, prof_policy::RSS_MS)?,
+        near_misses: read(1, prof_policy::NEAR_MISSES)?,
+        threshold: read(2, prof_policy::THRESHOLD)?,
+        mem_entries: read(3, prof_policy::MEM_ENTRIES)?,
+    }
+    .check()?;
+    // SAFETY: called at process entry before threads and grant snapshots.
     unsafe {
         std::env::remove_var("HIRSEL_PROFILE_MEM");
-        std::env::remove_var("HIRSEL_PROFILE_MEM_ENTRIES");
+        for key in prof_policy::MEMORY_ENV {
+            std::env::remove_var(key);
+        }
     }
-    let sampled = match mode.as_str() {
-        "exact" => false,
-        "sampled" => true,
-        _ => return None,
-    };
-    Some(Settings { sampled, capacity })
+    Ok(Some(Settings { sampled, policy }))
 }
 
-pub(crate) fn start(Settings { sampled, capacity }: Settings) {
+pub(crate) fn start(Settings { sampled, policy }: Settings) {
+    let capacity = policy.mem_entries as usize;
     let sampler = sampled.then(|| Sampler::new(prof::now_ns()));
     RUN.with_borrow_mut(|run| {
         assert!(run.is_none(), "one memory profile per serial replay worker");
         *run = Some(Run {
             capacity,
+            threshold: policy.threshold,
+            near_limit: policy.near_misses as usize,
             sampler,
             root: 0,
             limit: 0,
@@ -173,7 +196,7 @@ pub(crate) fn start(Settings { sampled, capacity }: Settings) {
             allocations: HashMap::with_capacity(capacity),
             regions: HashMap::with_capacity(capacity),
             scopes: Vec::with_capacity(capacity),
-            near: Vec::with_capacity(TOP_SCOPES),
+            near: Vec::with_capacity(policy.near_misses as usize),
             next_id: 1,
             state_drops: 0,
             scope_refusals: HashMap::with_capacity(capacity),
@@ -310,7 +333,7 @@ impl Run {
             .map_or(0, |scope| scope.id)
     }
     fn keep(&mut self, scope: Scope) {
-        if !scope.near_miss() {
+        if self.near_limit == 0 || !scope.near_miss(self.threshold) {
             return;
         }
         let less = |a: Scope, b: Scope| {
@@ -318,7 +341,7 @@ impl Run {
             let (bn, bd) = b.usage();
             (an * bd, b.id) < (bn * ad, a.id)
         };
-        if self.near.len() < TOP_SCOPES {
+        if self.near.len() < self.near_limit {
             self.near.push(scope);
         } else {
             let mut lowest = 0;
@@ -638,7 +661,8 @@ thread_local! {
     static LIVE_WORKER: RefCell<Option<LiveWorker>> = const { RefCell::new(None) };
 }
 
-pub(crate) fn start_live(Settings { capacity, .. }: Settings) {
+pub(crate) fn start_live(Settings { policy, .. }: Settings) {
+    let capacity = policy.mem_entries as usize;
     let slots = (capacity * 2).next_power_of_two();
     let live = Live {
         samples: Mutex::new(HashMap::new()),

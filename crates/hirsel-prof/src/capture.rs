@@ -51,6 +51,7 @@ impl MemMode {
 
 #[derive(Clone, Copy)]
 pub struct ObservationOptions<'a> {
+    pub memory: hirsel_core_ids::prof_settings::Memory,
     pub path: &'a Path,
     pub tasks: bool,
     pub mem: Option<MemMode>,
@@ -59,25 +60,76 @@ pub struct ObservationOptions<'a> {
 impl<'a> ObservationOptions<'a> {
     /// The runtime's observation settings, then the rate at which a runtime
     /// that samples its own threads does so.
-    pub(crate) const KEYS: [&str; 4] = [
+    pub(crate) const KEYS: [&str; 9] = [
         "HIRSEL_PROFILE",
         "HIRSEL_PROFILE_TASKS",
         "HIRSEL_PROFILE_MEM",
         "HIRSEL_PROFILE_CPU_HZ",
+        hirsel_core_ids::prof_settings::MEMORY_ENV[0],
+        hirsel_core_ids::prof_settings::MEMORY_ENV[1],
+        hirsel_core_ids::prof_settings::MEMORY_ENV[2],
+        hirsel_core_ids::prof_settings::MEMORY_ENV[3],
+        "HIRSEL_PROFILE_MEM_ENTRIES",
     ];
 
-    pub(crate) fn environment(self) -> [(&'static str, Option<&'a OsStr>); 3] {
-        [
-            (Self::KEYS[0], Some(self.path.as_os_str())),
+    pub(crate) fn environment(
+        self,
+        replay: bool,
+    ) -> io::Result<Vec<(&'static str, std::ffi::OsString)>> {
+        let mut env = vec![
+            (Self::KEYS[0], self.path.as_os_str().to_owned()),
+            (Self::KEYS[1], if self.tasks { "1" } else { "0" }.into()),
+        ];
+        use hirsel_core_ids::prof_settings as fields;
+        let policy = self.memory.check().map_err(io::Error::other)?;
+        let replay_memory = replay && self.mem.is_some();
+        let live_memory =
+            !replay && self.mem == Some(MemMode::Sampled) && crate::host::LIVE_RSS_SAMPLING;
+        for (field, value, applicable, implicit) in [
             (
-                Self::KEYS[1],
-                Some(OsStr::new(if self.tasks { "1" } else { "0" })),
+                fields::RSS_MS,
+                policy.rss_ms,
+                live_memory,
+                fields::RSS_MS.default,
             ),
             (
-                Self::KEYS[2],
-                self.mem.map(|mode| OsStr::new(mode.as_str())),
+                fields::THRESHOLD,
+                policy.threshold,
+                replay_memory,
+                fields::THRESHOLD.default,
             ),
-        ]
+            (
+                fields::NEAR_MISSES,
+                policy.near_misses,
+                replay_memory,
+                fields::NEAR_MISSES.default.min(policy.mem_entries),
+            ),
+            (
+                fields::MEM_ENTRIES,
+                policy.mem_entries,
+                self.mem.is_some(),
+                fields::MEM_ENTRIES.default,
+            ),
+        ] {
+            if !applicable && value != implicit {
+                return Err(io::Error::other(format!(
+                    "{} is unavailable for this observer",
+                    field.key
+                )));
+            }
+        }
+        if let Some(mode) = self.mem {
+            env.push((Self::KEYS[2], mode.as_str().into()));
+            for (key, n) in hirsel_core_ids::prof_settings::MEMORY_ENV.into_iter().zip([
+                policy.rss_ms,
+                policy.near_misses,
+                policy.threshold,
+                policy.mem_entries,
+            ]) {
+                env.push((key, n.to_string().into()));
+            }
+        }
+        Ok(env)
     }
 }
 
@@ -118,12 +170,7 @@ pub fn replay(
         command.env_remove(key);
     }
     if let Some(options) = launch.observation {
-        command.envs(
-            options
-                .environment()
-                .into_iter()
-                .filter_map(|(key, value)| value.map(|value| (key, value))),
-        );
+        command.envs(options.environment(true)?);
     }
     launch.redirect(&mut command)?;
     let mut child = command.spawn()?;
@@ -145,7 +192,7 @@ pub fn replay(
     if let Some(options) = launch.observation {
         let observations = Observation::read(options.path)?;
         if let Some(mode) = options.mem {
-            import.store_memory(&observations, mode, false)?;
+            import.store_memory(&observations, mode, false, options.memory)?;
         } else {
             seed_mappings(&mut import, &observations)?;
         }

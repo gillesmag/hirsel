@@ -43,6 +43,7 @@ type RoomEntry: send {
 type RoomHooks {
     fold: fn(mut RoomPlan, RoomEntry),
     close: fn(mut RoomPlan, WireConfig),
+    shortage: fn(RoomPlan, WireConfig, u64) -> Option[Bound],
     schema: fn(Bytes, List[SlotSchema], RoomEntry) -> Result[Bytes, RegisterError],
     start: fn(RoomPlan, WireConfig, u64, Sender[PubIn], Tasks, Random) -> Result[Option[(RoomLink,
         Task[()])], StartError] waits,
@@ -61,12 +62,12 @@ type RoomHooks {
 }
 
 fn room_hooks() -> RoomHooks {
-    RoomHooks(fold: fold_room_plan, close: close_room_plan, schema: encode_room_schema,
-        start: spawn_room_relay, open: room_owner, join: room_owner_join, sync: room_owner_sync,
-        set: room_owner_set_input, send: room_owner_send_input, drain: room_owner_pass,
-        ring: room_owner_ring, live: room_owner_frame, finish: room_owner_finish,
-        reserve: reserve_room_grants, stage: stage_joiner_room_grants,
-        revoke: revoke_joiner_room_grants)
+    RoomHooks(fold: fold_room_plan, close: close_room_plan, shortage: room_shortage,
+        schema: encode_room_schema, start: spawn_room_relay, open: room_owner,
+        join: room_owner_join, sync: room_owner_sync, set: room_owner_set_input,
+        send: room_owner_send_input, drain: room_owner_pass, ring: room_owner_ring,
+        live: room_owner_frame, finish: room_owner_finish, reserve: reserve_room_grants,
+        stage: stage_joiner_room_grants, revoke: revoke_joiner_room_grants)
 }
 
 pub fn room[G: send, H: shareable + inert + send, A: codec, S: codec, M: codec](mut r: Registry[G,
@@ -248,13 +249,13 @@ fn close_room_plan(mut plan: RoomPlan, c: WireConfig) {
     if plan.roster != 0u64 {
         plan.live_limit = order.min(int.widen(LIVE_MAX), c.socket.max_frame)
         plan.owner_bytes = room_session_charge(plan.per_sub, plan.message, plan.decode,
-            plan.live_limit)
+            plan.live_limit, c.room_policy)
         plan.relay_bytes = c.n_relay
     }
 }
 
-fn room_relay_charge(limit: u64) -> u64 {
-    64u64 + option.unwrap(charge.seq(bytes[RoomRelayIn], ROOM_RELAY_TOKENS * limit))
+fn room_relay_charge(limit: u64, policy: RoomPolicy) -> u64 {
+    64u64 + option.unwrap(charge.seq(bytes[RoomRelayIn], policy.relay_tokens * limit))
 }
 
 // A decode of an n-byte value runs under 2n + 4 KiB (decode_room_value).
@@ -264,21 +265,22 @@ fn room_decode_bytes(len: u64) -> u64 {
 
 // The owner allocates every block below under the session's limit, and the
 // blocks keep that record when they move to the relay (MEM-20).
-fn room_session_charge(per_sub: u64, message: u64, decode: u64, frame_limit: u64) -> u64 {
+fn room_session_charge(per_sub: u64, message: u64, decode: u64, frame_limit: u64,
+    policy: RoomPolicy) -> u64 {
     let live = option.unwrap(charge.boxed(bytes[RoomLiveBuffer])) + option.unwrap(charge.seq(1u64,
         frame_limit + 10u64)) + option.unwrap(charge.seq(bytes[RoomPartRange], ROOMS_PER_SESSION))
     let desk = option.unwrap(charge.boxed(bytes[RoomDesk])) + 2u64 * live + option.unwrap(
         charge.seq(1u64, ROOM_RING_BYTES)) + 2u64 * option.unwrap(charge.seq(bytes[Box[
         RoomLiveBuffer]], 2u64)) + option.unwrap(charge.seq(bytes[Option[Box[RoomSeat]]],
-        ROOMS_PER_SESSION)) + option.unwrap(charge.channel(bytes[RoomOut], ROOM_OWNER_TOKENS)) +
+        ROOMS_PER_SESSION)) + option.unwrap(charge.channel(bytes[RoomOut], policy.owner_tokens)) +
         option.unwrap(charge.latest()) + option.unwrap(charge.counted(bytes[RoomGrantSet])) +
         option.unwrap(charge.block(bytes[(Sender[RoomRelayIn], RoomSession, Option[RoomGoneToken])],
         0u64))
     let block = option.unwrap(charge.boxed(bytes[RoomMsgBlock])) + option.unwrap(charge.seq(1u64,
         message))
     let owner = option.unwrap(charge.seq(bytes[Option[Box[RoomPen]]], ROOMS_PER_SESSION)) +
-        option.unwrap(charge.seq(bytes[Box[RoomMsgBlock]], ROOM_MSG_BLOCKS)) + ROOM_MSG_BLOCKS *
-        block + room_decode_bytes(decode)
+        option.unwrap(charge.seq(bytes[Box[RoomMsgBlock]], policy.blocks)) + policy.blocks * block +
+        room_decode_bytes(decode)
     desk + owner + ROOMS_PER_SESSION * per_sub
 }
 
@@ -304,25 +306,35 @@ fn start_room_relay(plan: RoomPlan, c: WireConfig, limit: u64, pub_to: Sender[Pu
     (hooks.start)(plan, c, limit, pub_to, tasks, random)
 }
 
+fn room_shortage(plan: RoomPlan, c: WireConfig, limit: u64) -> Option[Bound] {
+    if limit > WIRE_OWNER_LIMIT {
+        return Some(Bound(name: "max_sessions", value: limit, limit: WIRE_OWNER_LIMIT))
+    }
+    if plan.min_frame > plan.live_limit {
+        return Some(Bound(name: "socket.max_frame", value: plan.min_frame, limit: plan.live_limit))
+    }
+    let peak = int.saturating_add(wire_fixed_pool_bytes(c), int.saturating_add(c.n_granted,
+        plan.owner_bytes))
+    if peak > WIRE_SESSION_CEILING {
+        return Some(Bound(name: "session peak", value: peak, limit: WIRE_SESSION_CEILING))
+    }
+    let relay_fixed = room_relay_fixed_bytes(limit, c.room_policy)
+    let relay_min = relay_fixed + plan.roster
+    if plan.relay_bytes < relay_min {
+        return Some(Bound(name: "n_relay", value: relay_min, limit: plan.relay_bytes))
+    }
+    None
+}
+
 fn spawn_room_relay(plan: RoomPlan, c: WireConfig, limit: u64, pub_to: Sender[PubIn], tasks: Tasks,
     random: Random) -> Result[Option[(RoomLink, Task[()])], StartError] waits {
     if plan.roster == 0u64 {
         return Ok(None)
     }
-    if plan.min_frame > plan.live_limit {
-        return Error(Exceeds(Bound(name: "socket.max_frame", value: plan.min_frame,
-            limit: plan.live_limit)))
+    if let Some(short) = room_shortage(plan, c, limit) {
+        return Error(Exceeds(short))
     }
-    let peak = int.saturating_add(wire_fixed_pool_bytes(c), int.saturating_add(c.n_granted,
-        plan.owner_bytes))
-    if peak > WIRE_SESSION_CEILING {
-        return Error(Exceeds(Bound(name: "session peak", value: peak, limit: WIRE_SESSION_CEILING)))
-    }
-    let relay_fixed = room_relay_fixed_bytes(limit)
-    let relay_min = relay_fixed + plan.roster
-    if plan.relay_bytes < relay_min {
-        return Error(Exceeds(Bound(name: "n_relay", value: relay_min, limit: plan.relay_bytes)))
-    }
+    let relay_fixed = room_relay_fixed_bytes(limit, c.room_policy)
     let (answer, reply): (Sender[Latest[RoundAt]], Receiver[Latest[RoundAt]]) = channel.new(1u64)
     if let Error(_) = channel.send(pub_to, PubIn(e: RoomRounds(take answer))) {
         return Error(Open(PublisherStopped))
@@ -330,28 +342,29 @@ fn spawn_room_relay(plan: RoomPlan, c: WireConfig, limit: u64, pub_to: Sender[Pu
     let Ok(take rounds) = channel.receive(reply) else {
         return Error(Open(PublisherStopped))
     }
-    let (to, inbox): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(ROOM_RELAY_TOKENS *
-        limit)
-    let link = RoomLink(relay: take to, round_read: latest.handle(rounds),
+    let (to, inbox): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(
+        c.room_policy.relay_tokens * limit)
+    let link = RoomLink(policy: c.room_policy, relay: take to, round_read: latest.handle(rounds),
         max_message: plan.message, live_limit: plan.live_limit, hooks: room_hooks)
     let seed = RoomRelaySeed(inbox: take inbox, rounds: take rounds, random,
         room_bytes: plan.relay_bytes - relay_fixed, max_sessions: limit)
-    let task_bytes = plan.relay_bytes - room_relay_charge(limit)
+    let task_bytes = plan.relay_bytes - room_relay_charge(limit, c.room_policy)
     let spawned = task.try_spawn(tasks, bytes task_bytes, take seed, room_relay_run) ?=> |(cap,
         _)| Full(cap)
     Ok(Some((take link, take spawned)))
 }
 
-fn room_relay_fixed_bytes(owners: u64) -> u64 {
-    room_relay_charge(owners) + option.unwrap(charge.seq(bytes[RoomSession], owners)) +
+fn room_relay_fixed_bytes(owners: u64, policy: RoomPolicy) -> u64 {
+    room_relay_charge(owners, policy) + option.unwrap(charge.seq(bytes[RoomSession], owners)) +
         option.unwrap(charge.map(bytes[RoomSession], bytes[Box[RoomDesk]], owners)) + 4096u64
 }
 
 /// Relay grant for `rooms` rosters with the same registered peer and argument bounds.
-pub fn room_relay_bytes(owners: u64, rooms: u64, peers: u32, args: u64) -> Option[u64] {
+pub fn room_relay_bytes(policy: RoomPolicy, owners: u64, rooms: u64, peers: u32, args: u64) ->
+    Option[u64] {
     if owners > WIRE_OWNER_LIMIT || args > ROOM_ARGS_MAX {
         return None
     }
     let rosters = int.checked_mul(rooms, room_roster_bytes(args, int.widen(peers)))?
-    int.checked_add(room_relay_fixed_bytes(owners), rosters)
+    int.checked_add(room_relay_fixed_bytes(owners, policy), rosters)
 }

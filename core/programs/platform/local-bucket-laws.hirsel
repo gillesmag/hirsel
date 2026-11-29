@@ -102,7 +102,7 @@ fn run_local_bucket_law(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
         let check_bucket = local.local_bucket(spot, take check_creds, lanes, "bucket", 15000u64)
         let mut partial: store.StreamPlan = clone(plan)
         partial.stream.pin_ttl_s = None
-        let settings = local.Settings(backing: Some(BucketBacking(take check_bucket)),
+        let settings = local.Settings(shards: None, backing: Some(BucketBacking(take check_bucket)),
             place_bytes: Some(33554432u64), units: Some(1u64), sessions: Some(2u64), journal: Some(
             Streamed(take partial)), host: platform.settings(Some(2u64), None))
         match local.host_bytes(bucket_law_options(lanes), take settings) {
@@ -113,9 +113,9 @@ fn run_local_bucket_law(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
     let lb = local.local_bucket(spot, take creds, lanes, "bucket", 15000u64)
     let mut dir_name = string.with_capacity(32u64)
     let dir = result.unwrap(host.mkdtemp(parent, mut dir_name))
-    let settings = local.Settings(backing: Some(BucketBacking(take lb)), place_bytes: Some(
-        33554432u64), units: Some(1u64), sessions: Some(2u64), journal: Some(stream_binding(
-        take journal)), host: platform.settings(Some(2u64), Some(60000u64)))
+    let settings = local.Settings(shards: None, backing: Some(BucketBacking(take lb)),
+        place_bytes: Some(33554432u64), units: Some(1u64), sessions: Some(2u64), journal: Some(
+        stream_binding(take journal)), host: platform.settings(Some(2u64), Some(60000u64)))
     let cfg = local.Config(root: dir, options: bucket_law_options(lanes), factory: local.factory(
         keeping_place), seed: (), tasks: tasks, clock: clock, random: random, net: net, watch: None)
     let made = match local.local(local.doorway(), take settings, take cfg) {

@@ -4,6 +4,7 @@ type RoomSession: key + send {
 }
 
 type RoomLink: send {
+    policy: RoomPolicy,
     relay: Sender[RoomRelayIn],
     round_read: Latest[RoundAt],
     max_message: u64,
@@ -59,7 +60,7 @@ type RoomOwner: send {
 
 fn room_owner(take link: RoomLink, id: RoomSession, owner: Sender[WireEvent]) -> Result[RoomOwner,
     Capacity] {
-    let (out, inbox): (Sender[RoomOut], Receiver[RoomOut]) = channel.new(ROOM_OWNER_TOKENS)
+    let (out, inbox): (Sender[RoomOut], Receiver[RoomOut]) = channel.new(link.policy.owner_tokens)
     let grants = latest.new(arc.new(empty_room_grants()))
     let mut free: List[Box[RoomLiveBuffer]] = list.with_capacity(2u64)
     for _ in 0u64 .. 2u64 {
@@ -71,8 +72,8 @@ fn room_owner(take link: RoomLink, id: RoomSession, owner: Sender[WireEvent]) ->
         list.push(mut seats, None)
         list.push(mut pens, None)
     }
-    let mut messages: List[Box[RoomMsgBlock]] = list.with_capacity(ROOM_MSG_BLOCKS)
-    for _ in 0u64 .. ROOM_MSG_BLOCKS {
+    let mut messages: List[Box[RoomMsgBlock]] = list.with_capacity(link.policy.blocks)
+    for _ in 0u64 .. link.policy.blocks {
         let data: Bytes = list.with_capacity(link.max_message)
         list.push(mut messages, box.new(RoomMsgBlock(instance: 0u64, admission: 0u64,
             member_epoch: 0u32, publish_epoch: 0u32, to: 0u32, len: 0u32, data: take data)))
@@ -225,7 +226,7 @@ fn room_owner_regrant(mut owner: RoomOwner) {
 }
 
 fn room_owner_drain(mut owner: RoomOwner) {
-    for _ in 0u64 .. ROOM_OWNER_TOKENS {
+    for _ in 0u64 .. owner.link.policy.owner_tokens {
         let Ok(take next) = channel.try_receive(owner.inbox) else {
             return
         }
@@ -447,8 +448,9 @@ fn room_owner_frame(mut owner: RoomOwner) -> Option[Box[RoomLiveBuffer]] {
 }
 
 fn copy_room_link(link: RoomLink) -> RoomLink {
-    RoomLink(relay: channel.sender(link.relay), round_read: latest.handle(link.round_read),
-        max_message: link.max_message, live_limit: link.live_limit, hooks: link.hooks)
+    RoomLink(policy: link.policy, relay: channel.sender(link.relay), round_read: latest.handle(
+        link.round_read), max_message: link.max_message, live_limit: link.live_limit,
+        hooks: link.hooks)
 }
 
 fn wire_room_subscribe[G: send](mut s: WireSession[G], mut work: WireWork, sub: u32,

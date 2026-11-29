@@ -31,14 +31,15 @@ fn operate_http_law_config(c: Clock, r: Random, tasks: Tasks, cfg: std.http.Conf
         mint_steps: DEFAULT_STEPS)
     let grants = HttpGrants(check: wire(code.describe(sse_law_bind), 8192u64, DEFAULT_STEPS),
         bind: take mint, claim: None)
-    HttpPlaceConfig(backing: Memory, options: store.writer_opening(Memory, 67108864u64,
+    HttpPlaceConfig(backing: Memory, options: store.writer_opening(Memory, 16777216u64,
         store.default_settings()), selection: Reopen, place: code.describe(operate_http_law_place),
         schema: code.describe(sse_law_schema), on_migrate: None, listener: take listener,
         raw: take raw, managed: list.new(), http: clone(cfg), relay: RelayConfig(http_max: 4u64,
         sends_max: 4u64, positions_max: 4u64, arg_max: 4096u64), grants: Some(take grants),
         triggers: None, clock: c, tasks, random: r, n_place: HTTP_LAW_PLACE_BYTES,
-        n_publisher: 8388608u64, n_server: 16777216u64, state_bytes: 2097152u64,
-        request_bytes: 65536u64, frame_bytes: 65536u64, stream_queue: 4u64)
+        allowances: HttpAllowances(publisher_bytes: Some(8388608u64), server_bytes: Some(
+        16777216u64), state_bytes: Some(2097152u64), request_bytes: Some(65536u64),
+        frame_bytes: Some(65536u64), stream_queue: Some(4u64)))
 }
 
 type HttpOperateLaw: send {
@@ -115,8 +116,106 @@ fn operate_http_serves_routes_and_stops(c: Clock, r: Random, tasks: Tasks, n: Ne
 }
 
 @test
-fn operate_http_refuses_sse_handoff_over_budget(c: Clock, r: Random, tasks: Tasks, n: Net) ->
-    Result[(), ()] waits {
+fn operate_http_refuses_sse_handoff_over_budget(c: Clock, r: Random, tasks: Tasks, n: Net,
+    parent: Dir) -> Result[(), ()] waits {
+    let mut funds = publisher_allowance(None)
+    let fields =["place.publisher_bytes", "place.server_bytes", "place.state_bytes",
+        "place.request_bytes", "place.frame_bytes", "place.stream_queue"]
+    let mut i = 0u64
+    for key in fields {
+        let Error(Missing(missing)) = http_funding(funds) else {
+            fail("omitting this allowance must refuse")
+        }
+        if missing != key {
+            fail("omission must name the required setting")
+        }
+        match i {
+            0u64 => {
+                funds.publisher_bytes = Some(1u64)
+            },
+            1u64 => {
+                funds.server_bytes = Some(1u64)
+            },
+            2u64 => {
+                funds.state_bytes = Some(1u64)
+            },
+            3u64 => {
+                funds.request_bytes = Some(1u64)
+            },
+            4u64 => {
+                funds.frame_bytes = Some(1u64)
+            },
+            _ => {
+                funds.stream_queue = Some(0u64)
+            },
+        }
+        i += 1u64
+        if key != "place.stream_queue" {
+            if let Error(Exceeds(b)) = place_allowance(Some(0u64), key, 1u64) {
+                if b.name != key || b.limit != 0u64 || b.value != 1u64 {
+                    fail("wrong zero allowance diagnostic")
+                }
+            } else {
+                fail("byte allowances require a positive size")
+            }
+        }
+    }
+    let _ = result.unwrap(http_funding(funds))
+    if publisher_frame_slots(18446744073709551615u64, 1u64, 4u64) != None {
+        fail("the publisher must reject overflowing frame counts")
+    }
+    let mut names: List[String] = list.new()
+    list.push(mut names, "web")
+    let input =
+        b"operator.Settings(place_template: Some(Place(server_bytes: Some(11), state_bytes: Some(5))), places: Some([(\"web\", Place(server_bytes: Some(7)))]))"
+    let selected = result.unwrap(operator.read(input, recovery_settings_limits(), "host.hcfg",
+        "web", names, 0u64))
+    let mut supplied = publisher_allowance(Some(1u64))
+    let resolved = result.unwrap(operator.place_allowances(selected, supplied))
+    if resolved.server_bytes != Some(7u64) || resolved.state_bytes != Some(5u64) {
+        fail("instance must override template per field")
+    }
+    if let Error(InapplicableSetting(field)) = wire_publisher_allowance(selected, Some(1u64)) {
+        if field != "place.server_bytes" {
+            fail("wrong wire-only field diagnostic")
+        }
+    } else {
+        fail("a wire Place cannot spend an HTTP server grant")
+    }
+    let room_input =
+        b"operator.Settings(places: Some([(\"web\", Place(room_msg_blocks: Some(4)))]))"
+    let room_settings = result.unwrap(operator.read(room_input, recovery_settings_limits(),
+        "host.hcfg", "web", names, 0u64))
+    let direct = result.unwrap(room_policy(RoomRelaySettings(room_msg_blocks: Some(4u64))))
+    if let Error(DuplicateSetting(k)) = operator.room_at_open(room_settings, direct) {
+        if k != "place.room_msg_blocks" {
+            fail("wrong duplicate room assignment")
+        }
+    } else {
+        fail("an explicit default is still a room assignment")
+    }
+    if let Error(InapplicableSetting(k)) = operator.http_allowances(room_settings, supplied) {
+        if k != "place.room_msg_blocks" {
+            fail("wrong inapplicable room setting")
+        }
+    } else {
+        fail("an HTTP Place cannot bind the wire room relay")
+    }
+    supplied.server_bytes = Some(7u64)
+    if let Error(field) = operator.place_allowances(selected, supplied) {
+        if field != "place.server_bytes" {
+            fail("duplicate allowance must name the field")
+        }
+    } else {
+        fail("equal duplicate assignments must refuse")
+    }
+    for removed in[b"operator.Settings(place_template: Some(Place(n_server: Some(7))))",
+        b"operator.Settings(place_template: Some(Place(n_server: Some(7), server_bytes: Some(7))))"] {
+        if let Ok(_) = operator.read(removed, recovery_settings_limits(), "host.hcfg", "web", names,
+            0u64) {
+            fail("the removed allowance spelling must refuse")
+        }
+    }
     let (take listener, _) = result.unwrap(host.listen(n, Addr(ip: V4(0x7f000001u32), port: 0u16),
         8u16))
     let mut cfg = operate_http_law_http()
@@ -132,6 +231,31 @@ fn operate_http_refuses_sse_handoff_over_budget(c: Clock, r: Random, tasks: Task
     if out_cap != 8192u64 || state_max != 2097152u64 || handler_bytes != 262144u64 {
         fail("the SSE handoff refusal must report the three configured byte counts")
     }
+    let (take other_listener, _) = result.unwrap(host.listen(n, Addr(ip: V4(0x7f000001u32),
+        port: 0u16), 8u16))
+    let mut over = operate_http_law_config(c, r, tasks, operate_http_law_http(),
+        take other_listener)
+    let mut name = string.with_capacity(32u64)
+    let dir = result.unwrap(host.mkdtemp(parent, mut name))
+    over.backing = Disk(dir)
+    // Fund the relay on its own so refusal isolates the combined host reservation.
+    let mut settings = store.default_settings()
+    settings.limits = Some(store.StoreLimits(frame: 65536u64 + store.types.LIMIT_FRAME_ROOM,
+        value: 65536u64, meta: 65536u64))
+    over.options = store.writer_opening(Directory, 16777216u64, settings)
+    over.allowances.server_bytes = Some(runtime.root_limit())
+    let (_, ended): (Sender[()], Receiver[()]) = channel.new(1u64)
+    if let Error(PlaceStart(Full(cap))) = operate_http(take over, take ended) {
+        if cap.requested <= cap.available {
+            fail("an unfunded Place must report the actual shortage")
+        }
+    } else {
+        fail("Store, server and publisher must fit together before opening the Place")
+    }
+    if list.len(result.unwrap(std.dir.list(dir, None))) != 0u64 {
+        fail("host admission must refuse before Store creates any files")
+    }
+    result.unwrap(std.dir.remove_all(parent, name))
     Ok(())
 }
 
@@ -243,7 +367,7 @@ fn operate_http_law_managed_query(req: std.http.Request, _scratch: Region,
 fn operate_http_law_handler(path: String, take calls: List[Bytes]) -> HttpHandlerRoute {
     HttpHandlerRoute(method: "POST", path: string.from(path), handler: operate_http_law_managed,
         calls: take calls, reads: list.new(), subscriptions: list.new(), renderer: None,
-        arg_max: 4096u64, body_max: Some(0u64), steps: None)
+        stream_bytes: None, arg_max: 4096u64, body_max: Some(0u64), steps: None)
 }
 
 @test
@@ -261,12 +385,12 @@ fn operate_http_attenuates_managed_handlers(c: Clock, r: Random, tasks: Tasks, n
     list.push(mut reads, operate_http_law_query_key())
     list.push(mut config.managed, HttpHandlerRoute(method: "GET", path: "/managed-read",
         handler: operate_http_law_managed_query, calls: list.new(), reads: clone(reads),
-        subscriptions: list.new(), renderer: None, arg_max: 4096u64, body_max: Some(0u64),
-        steps: None))
+        subscriptions: list.new(), renderer: None, stream_bytes: None, arg_max: 4096u64,
+        body_max: Some(0u64), steps: None))
     list.push(mut config.managed, HttpHandlerRoute(method: "GET", path: "/managed-events",
         handler: operate_http_law_managed_query, calls: list.new(), reads: list.new(),
-        subscriptions: take reads, renderer: None, arg_max: 4096u64, body_max: Some(0u64),
-        steps: None))
+        subscriptions: take reads, renderer: None, stream_bytes: None, arg_max: 4096u64,
+        body_max: Some(0u64), steps: None))
     let (stop, stopping): (Sender[()], Receiver[()]) = channel.new(1u64)
     let server = task.spawn(tasks, bytes 50331648u64, HttpOperateLaw(config: take config,
         stop: take stopping), operate_http_law_run)

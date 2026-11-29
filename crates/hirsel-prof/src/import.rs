@@ -134,7 +134,18 @@ impl<'a> Import<'a> {
         observations: &Observation,
         mode: MemMode,
         live: bool,
+        policy: hirsel_core_ids::prof_settings::Memory,
     ) -> Result<()> {
+        use hirsel_core_ids::prof_settings as fields;
+        let mut setting = self.db.prepare("INSERT INTO run_meta VALUES (?1, ?2)")?;
+        setting.execute((fields::MEM_ENTRIES.key, Unsigned(policy.mem_entries)))?;
+        if live {
+            setting.execute((fields::RSS_MS.key, Unsigned(policy.rss_ms)))?;
+        } else {
+            setting.execute((fields::NEAR_MISSES.key, Unsigned(policy.near_misses)))?;
+            setting.execute((fields::THRESHOLD.key, Unsigned(policy.threshold)))?;
+        }
+        drop(setting);
         let mut memory = MemoryImport::default();
         let unknown = self.unknown_callsite()?;
         let mut records = observations.records.iter().peekable();

@@ -9,6 +9,9 @@ pub opaque type Policy: cross {
     source_bytes: u64,
     manifest_bytes: u64,
     reply_bytes: u64,
+    workload_page: u64,
+    event_retention: u64,
+    event_page: u64,
     interval_ns: u64,
 }
 
@@ -35,7 +38,8 @@ pub fn resolve(input: Settings) -> Result[Policy, String] {
     let operator = match input.operator {
         Some(v) => v,
         None => OperatorSettings(admission_ms: None, cutover_pause_ms: None, source_bytes: None,
-            manifest_bytes: None, diagnostics_bytes: None, reply_bytes: None),
+            manifest_bytes: None, diagnostics_bytes: None, reply_bytes: None, workload_page: None,
+            event_retention: None, event_page: None),
     }
     let admission_ms = policy_number(operator.admission_ms, DEFAULT_ADMISSION_MS, all / 1000000,
         "host.operator.admission_ms")?
@@ -49,6 +53,12 @@ pub fn resolve(input: Settings) -> Result[Policy, String] {
         launcher.MAX_FRAME - 28, "host.operator.diagnostics_bytes")?
     let reply_bytes = policy_number(operator.reply_bytes, DEFAULT_REPLY_BYTES, 4294967295u64,
         "host.operator.reply_bytes")?
+    let workload_page = policy_number(operator.workload_page, DEFAULT_WORKLOAD_PAGE, 4294967295u64,
+        "host.operator.workload_page")?
+    let event_retention = policy_number(operator.event_retention, DEFAULT_EVENT_RETENTION,
+        4294967295u64, "host.operator.event_retention")?
+    let event_page = policy_number(operator.event_page, DEFAULT_EVENT_PAGE, 4294967295u64,
+        "host.operator.event_page")?
     let retry = match input.restart {
         Some(v) => v,
         None => RestartSettings(backoff_first: None, max: None, healthy_reset: None),
@@ -77,7 +87,7 @@ pub fn resolve(input: Settings) -> Result[Policy, String] {
         cutover_pause_ms: cutover_pause_ms, backoff_first_ns: backoff_first * 1000000000,
         backoff_max_ns: max * 1000000000, healthy_reset_ns: healthy_reset * 1000000000,
         source_bytes: source_bytes, manifest_bytes: manifest_bytes, reply_bytes: reply_bytes,
-        interval_ns: interval * 1000000000))
+        workload_page, event_retention, event_page, interval_ns: interval * 1000000000))
 }
 
 pub fn max_places_of(policy: Policy) -> u64 {

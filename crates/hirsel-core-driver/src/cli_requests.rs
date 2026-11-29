@@ -82,9 +82,9 @@ pub enum AuditOption {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AttachOption {
+    Setting(String),
     ProfDebug(String),
     ProfDuration(String),
-    ProfFrequency(String),
     ProfKernel,
     ProfOut(String),
     ProfPmu(String),
@@ -366,14 +366,12 @@ pub enum CompilerOption {
     ObservedRuntime(String),
     Output(String),
     PackageStore(String),
-    ProfFrequency(String),
     ProfKernel,
     ProfMem(hirsel_prof::MemMode),
     ProfOut(String),
     ProfPmu(String),
     ProfRecordingRuntime(String),
     ProfRuntime(String),
-    ProfStackBytes(String),
     ProfTasks,
     ProfileFront,
     PropertyCorpus(String),

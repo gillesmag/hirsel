@@ -389,7 +389,7 @@ codec, `wants` and their `kinds`, and a `storage` adapter. Pass the generated `i
 check the launch digest, target and `n_place`. The optional `credential` is an
 async source, `() => Promise<Uint8Array | undefined>`, whose bytes go in Hello.
 The client calls it before its first Hello and once per credential recovery
-(below), never inside its serialized work or the storage lock. `deadlineMs` sets the server's call deadline and defaults to 30,000. A call's own `deadlineMs` and `signal` options (below) bound it alone.
+(below), never inside its serialized work or the storage lock. [`client.call.deadline_ms`](../operator-settings.md#client-call-deadline-ms) sets the server's call deadline. A call's own `deadlineMs` and `signal` options (below) bound it alone.
 The optional `socket` factory and `clock` override the platform WebSocket and
 time source. `onState`, `onDiagnostic`, `onRecovered` and `onBatch` observe
 state changes, diagnostics, recovered call outcomes and applied Batch versions.

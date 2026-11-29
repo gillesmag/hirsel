@@ -96,7 +96,7 @@ pub fn run(
         }
         runtime_samples(&mut import, &observations)?;
         if let Some(mode) = mem {
-            import.store_memory(&observations, mode, true)?;
+            import.store_memory(&observations, mode, true, options.memory)?;
         }
         observations.store(profile.connection())?;
     }

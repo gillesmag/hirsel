@@ -191,8 +191,8 @@ fn sse_law_handlers(key: Bytes) -> List[HttpHandlerRoute] {
             list.push(mut allowed, std.http.copy_bytes(key))
             list.push(mut handlers, HttpHandlerRoute(method: "GET", path: string.from(path),
                 handler: operate_http_law_managed_query, calls: list.new(), reads: list.new(),
-                subscriptions: take allowed, renderer: Some(take selected), arg_max: 4096u64,
-                body_max: Some(0u64), steps: None))
+                subscriptions: take allowed, renderer: Some(take selected), stream_bytes: None,
+                arg_max: 4096u64, body_max: Some(0u64), steps: None))
         }
     }
     take handlers
@@ -282,7 +282,7 @@ fn sse_law_serve(take job: SseLawServer) -> Result[(), HttpServeError] waits {
         steps: None)))
     let (take routes, take plans) = result.unwrap(http_router_with_policy(reg, None,
         HttpRetirements(policies: map.new()), take builder, sse_law_handlers(http_law_key(
-        reg.t.exported[0u64])), operator.http_defaults()))
+        reg.t.exported[0u64])), operator.http_defaults(), 0xffffffffffffffffu64))
     let declarations = result.unwrap(store.describe_declarations(clock, code.describe(
         sse_law_schema)))
     let reads = http_read_access(pub_to, declarations, frame_limit)

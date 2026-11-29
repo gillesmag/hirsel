@@ -7,7 +7,15 @@ type ScheduleLaw: shareable + send {
 
 fn schedule_law_schema(mut d: store.Declare) -> Result[ScheduleLaw, store.Error] {
     let triggers = triggers.declare_tables(mut d)?
-    let schedules = schedule.declare_tables(mut d, clone(triggers))?
+    let Error(Missing(name)) = schedule.declare_tables(mut d, clone(triggers), schedule.Settings(
+        history: Some(4294967296u64))) else {
+        fail("unrepresentable schedule history was accepted")
+    }
+    if name != "entry.schedule.history exceeds the codec collection length" {
+        fail("schedule history refusal lost its field")
+    }
+    let schedules = schedule.declare_tables(mut d, clone(triggers), schedule.Settings(
+        history: None))?
     Ok(ScheduleLaw(triggers: take triggers, schedules: take schedules))
 }
 
@@ -135,6 +143,25 @@ fn every_no_double_no_gap(d: Dir, random: Random, tasks: Tasks) -> Result[(), ()
     if one != base + 1000u64 || two != base + 2000u64 || three != base + 3000u64 {
         return Error(())
     }
+    let refused = store.run(mut reopened, None, store.copy_env(h2), fn(mut tx, handles) -> Result[
+        (), ()] {
+        let (take wiring, take work) = schedule_law_wiring()
+        let Error(InvalidInterval) = schedule.every(mut tx, handles.schedules, wiring, "job", 0,
+            work) else {
+            return Error(())
+        }
+        let Error(InvalidCron) = schedule.cron(mut tx, handles.schedules, wiring, "job",
+            "0 24 * * *", 0, work) else {
+            return Error(())
+        }
+        Ok(())
+    })
+    let checked = schedule_law_commit(take refused)
+    result.unwrap(store.durable(mut reopened, checked.ticket))
+    let kept = schedule_law_status(mut reopened, h2)
+    if kept.next != resumed.next || kept.tick != resumed.tick || kept.last_run != resumed.last_run {
+        return Error(())
+    }
     // 2024-02-29 00:15 at UTC+01:00 is 2024-02-28 23:15 UTC.
     let added = store.run(mut reopened, None, store.copy_env(h2), fn(mut tx, handles) -> Result[
         triggers.Id, schedule.Error] {
@@ -149,6 +176,22 @@ fn every_no_double_no_gap(d: Dir, random: Random, tasks: Tasks) -> Result[(), ()
         return Error(())
     }
     result.unwrap(store.close(take reopened))
+    let mut narrow = result.unwrap(store.open(tasks, dir, c, random, triggers.law_options()))
+    let small = result.unwrap(store.bind_declaration(mut narrow, Open, fn(
+        mut decl: store.Declare) -> Result[ScheduleLaw, store.Error] {
+        let triggers = triggers.declare_tables(mut decl)?
+        let schedules = schedule.declare_tables(mut decl, clone(triggers), schedule.Settings(
+            history: Some(1)))?
+        Ok(ScheduleLaw(triggers: take triggers, schedules: take schedules))
+    }))
+    clock.set_wall(mut time, cron.next)
+    schedule_law_fire(mut narrow, small, cron.tick, true)
+    let trimmed = schedule_law_status(mut narrow, small)
+    if list.len(trimmed.history) != 1 || trimmed.last_run != cron.last_run || trimmed.next <=
+        cron.next {
+        return Error(())
+    }
+    result.unwrap(store.close(take narrow))
     Ok(())
 }
 

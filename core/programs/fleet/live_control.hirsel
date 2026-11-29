@@ -19,6 +19,7 @@ pub type PlaceRow: codec + key + send {
 }
 
 pub type Control {
+    policy: move_kernel.Policy,
     me: u64,
     table: store.Table[u64, PlaceRow],
     rows: List[Option[PlaceRow]],
@@ -31,19 +32,61 @@ pub fn control_declare(mut d: store.Declare) -> Result[store.Table[u64, PlaceRow
     store.finish(mut d, take decl)
 }
 
+// The controller serves Directory[u64]. A sealed partition carries two encoded
+// u64 keys. Price the largest fixed row with both permits, both origins, the
+// pending barrier and a release receipt. The stored value starts with its two-byte schema number.
+fn fixed_control_row_bytes() -> u64 {
+    let id = move_kernel.id16_zero()
+    let pair = move_kernel.HeadPair(epoch: 0, holder: id)
+    let head = move_kernel.HeadView(pair, origin: Some(move_kernel.next_origin(None, 1, id,
+        Permit)))
+    let mut kernel = move_kernel.init_state(0, 0, 0, 0, head)
+    kernel.barrier = BarrierPending(0, 0)
+    let permit = move_kernel.PermitRow(attempt: id, expect: pair, target_node: 0,
+        target_incarnation: 0, generation: 0, is_recovery: false)
+    list.fill(mut kernel.open_permits, move_kernel.MAX_OPEN_PERMITS, permit)
+    let config = lease_directory.DirectoryConfig(partition_id: 0, drift_ppm: 0, default_lease_ns: 0,
+        max_lease_cap_ns: 0, first_renew_ns: 0, wait_unit: Nanoseconds)
+    let meta = lease_directory.PartitionMeta(config, min_key_bytes: b"00000000",
+        max_key_bytes: b"00000000", max_lease_ns: 0, dir_epoch: 0)
+    let seal = Seal(rows: 0, digest: roster.Pin(a: 0, b: 0, c: 0, d: 0), meta: take meta)
+    let codec: std.codec.Codec[PlaceRow] = std.codec.of()
+    let row = PlaceRow(kernel: take kernel, head, source: 0, seal: Some(take seal),
+        release: Awaiting(Pending(attempt: id, node: 0)))
+    2u64 + result.unwrap(std.codec.encoded_len(codec, row))
+}
+
 /// Load the committed place rows. A restarted controller resumes from them.
-pub fn control_open(db: store.Db, me: u64, take table: store.Table[u64, PlaceRow]) -> Result[
-    Control, MoveError] waits {
+pub fn control_open(db: store.Db, me: u64, take table: store.Table[u64, PlaceRow],
+    settings: move_kernel.Settings) -> Result[Control, MoveError] waits {
+    let value_limit = store.store_limits(db).value
+    let room = int.saturating_sub(value_limit, fixed_control_row_bytes())
+    let policy = move_kernel.resolve(settings, room) ?=> |take name| MoveSetting(take name)
     let reader = store.reader(db, 1048576) ?=> |_| Storage
     let snap = store.snapshot(db)
     let mut rows: List[Option[PlaceRow]] = list.new()
     let mut sent_at: List[u64] = list.new()
     for i in 0u64 .. PLACES {
-        let row = store.get(reader, snap, table, i + 1) ?=> |_| Storage
+        let mut row = store.get(reader, snap, table, i + 1) ?=> |_| Storage
+        if let Some(take entry) = take row {
+            let mut saved = take entry
+            if list.len(saved.kernel.outbox) > move_kernel.outbox_limit(policy) {
+                return Error(MoveSetting("place.move.max_outbox"))
+            }
+            let keep = move_kernel.history_limit(policy)
+            let count = list.len(saved.kernel.settled_attempts)
+            if count > keep {
+                saved.kernel.settled_attempts = clone(list.slice(saved.kernel.settled_attempts,
+                    count - keep, count))
+            }
+            row = Some(take saved)
+        } else {
+            row = None
+        }
         list.push(mut rows, take row)
         list.push(mut sent_at, 0)
     }
-    Ok(Control(me, table: take table, rows: take rows, sent_at: take sent_at))
+    Ok(Control(policy, me, table: take table, rows: take rows, sent_at: take sent_at))
 }
 
 fn save(mut c: Control, mut db: store.Db, i: u64, take row: PlaceRow) -> Result[(),
@@ -132,8 +175,8 @@ pub fn request_move(mut c: Control, mut db: store.Db, hub: roster.HostLinks, pla
         return Error(Busy)
     }
     let source = row.kernel.incumbent_node
-    let (take kernel, _) = move_kernel.step(row.kernel, RequestMove(target, m.incarnation,
-        row.kernel.desired_generation + 1, 0))
+    let (take kernel, _) = move_kernel.step_with(c.policy, row.kernel, RequestMove(target,
+        m.incarnation, row.kernel.desired_generation + 1, 0))
     if list.len(kernel.open_permits) != 1 || list.len(row.kernel.open_permits) != 0 {
         return Error(Busy)
     }
@@ -274,8 +317,8 @@ pub fn control_pump(mut c: Control, mut db: store.Db, mut hub: roster.HostLinks,
                 let Some(m) = roster.member(hub, target) else {
                     continue
                 }
-                let (take next, _) = move_kernel.step(row.kernel, RequestRecovery(target,
-                    m.incarnation, primary.generation, 0))
+                let (take next, _) = move_kernel.step_with(c.policy, row.kernel, RequestRecovery(
+                    target, m.incarnation, primary.generation, 0))
                 if list.len(next.open_permits) == 2 {
                     row.kernel = take next
                     save(mut c, mut db, i, clone(row))?
@@ -339,7 +382,7 @@ fn cas(mut c: Control, mut db: store.Db, hub: roster.HostLinks, from: u64, incar
     let epoch = actual.epoch + 1
     let head = move_kernel.HeadView(pair: move_kernel.HeadPair(epoch, holder), origin: Some(
         move_kernel.next_origin(row.head.origin, epoch, auth.attempt, Permit)))
-    let (take kernel, _) = move_kernel.step(row.kernel, HeadRead(head))
+    let (take kernel, _) = move_kernel.step_with(c.policy, row.kernel, HeadRead(head))
     if kernel.incumbent_node != from || list.len(kernel.open_permits) != 0 {
         return Error(Storage)
     }

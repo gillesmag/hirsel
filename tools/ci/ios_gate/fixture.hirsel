@@ -120,7 +120,7 @@ pub fn main(store_dir: Dir, args: Args, process: Process, errors: Stderr, clock:
             session: session,
             max_sessions: 4u64,
             proxies: list.new(),
-            n_publisher: 8388608u64,
+            publisher_bytes: Some(8388608u64),
             listen: Tcp(Addr(ip: V4(2130706433u32), port: 0u16)),
             net: net,
             tasks: tasks,

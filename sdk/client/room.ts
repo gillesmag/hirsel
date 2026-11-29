@@ -65,30 +65,7 @@ export function incarnationHex([low, high]: [bigint, bigint]): string {
   return hex;
 }
 
-// Each tuple gives the default and the largest exact value accepted by the host API.
-const pacingFields = {
-  // Milliseconds between checks while an unsent Set waits for the socket.
-  'host.sdk.room_check_ms': [16, 2147483647],
-  // Unsent socket bytes. Set waits at equality and Send drops above the threshold.
-  'host.sdk.pending_byte_threshold': [65536, Number.MAX_SAFE_INTEGER],
-} as const;
-export type RoomSettings = Partial<Record<keyof typeof pacingFields, number>>;
 export interface RoomPacing { readonly checkMs: number; readonly threshold: number }
-
-export function roomPacing(settings: RoomSettings = {}): RoomPacing {
-  for (const key of Object.keys(settings)) {
-    if (!Object.hasOwn(pacingFields, key)) throw new RangeError(`SDK client settings: unknown setting ${key}`);
-  }
-  function resolve(key: keyof typeof pacingFields): number {
-    const [fallback, max] = pacingFields[key];
-    if (!Object.hasOwn(settings, key)) return fallback;
-    const value = settings[key];
-    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1 || value > max)
-      throw new RangeError(`SDK client settings: ${key} must be an integer from 1 through ${max}`);
-    return value;
-  }
-  return {checkMs: resolve('host.sdk.room_check_ms'), threshold: resolve('host.sdk.pending_byte_threshold')};
-}
 
 export class RoomMember {
   self?: number;

@@ -19,6 +19,8 @@ pub type HttpHandlerRoute: shareable + send {
     reads: List[Bytes],
     subscriptions: List[Bytes],
     renderer: Option[HttpRenderer],
+    /// Additional reservation for an application-owned stream returned by this handler.
+    stream_bytes: Option[u64],
     arg_max: u64,
     body_max: Option[u64],
     steps: Option[u64],
@@ -115,8 +117,14 @@ fn add_http_handler[G: send, H: shareable + inert + send](mut builder: std.route
     let mut entry: std.router.Route[HttpConnection[G, H]] = std.router.raw(http_managed_handler)
     entry.body_max = route.body_max
     entry.steps = route.steps
+    entry.stream_bytes = route.stream_bytes
     if list.len(route.subscriptions) != 0u64 {
-        entry.stream_bytes = Some(18446744073709551615u64)
+        // A rendered subscription also reserves its renderer's allowance.
+        entry.stream_bytes = Some(int.saturating_add(order.max(plan.managed_stream_bytes,
+            match route.stream_bytes {
+            Some(n) => n,
+            None => 0u64
+        }), http_render_allowance(route.renderer)))
     }
     std.router.add_with_finish(mut builder, route.method, route.path, tag, take entry, Some(
         http_read_finished)) ?=> |_| invalid(Route)
