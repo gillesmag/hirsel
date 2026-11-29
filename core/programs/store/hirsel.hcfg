@@ -770,6 +770,10 @@ pkg_v1.Package(
             ("store@1/store/test_l102_hot_chain", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_l102_hot_build_two_orphans", TestRun(root_limit: Some(536870912))),
             ("store@1/store/tiered_l70_refusals", TestRun(root_limit: Some(536870912))),
+            ("store@1/store/tiered_residency_object_crash", TestRun(
+                root_limit: Some(536870912),
+                grant_change: Some(ReplaceNonDir([Clock, Tasks, Stdout])),
+            )),
             ("store@1/store/test_l97_tiered_install", TestRun(root_limit: Some(536870912))),
             ("store@1/store/bucket_stream_cancelled_settle_joins_worker", TestRun(root_limit: Some(268435456))),
             ("store@1/store/bucket_stream_claim_reuses_grant_after_conflict", TestRun(root_limit: Some(402653184))),

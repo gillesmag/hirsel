@@ -249,3 +249,506 @@ fn test_crash_arm_mid_probe_after_rename(d: Dir, c: Clock, r: Random, tasks: Tas
     Error] waits {
     crash_arm(d, c, r, tasks, MidProbe, true)
 }
+
+// MARK uses digest before length. HEAD and LOCATE use length before digest.
+fn residency_wire_ref(raw: Bytes, at: u64, mark: bool) -> pages.HistoryRef {
+    let a: u64 = list.word_le(raw, at + 16)
+    let b: u64 = list.word_le(raw, at + 24)
+    pages.HistoryRef(seq: list.word_le(raw, at), epoch: list.word_le(raw, at + 8), len: if mark {
+        b
+    } else {
+        a
+    }, digest: if mark {
+        a
+    } else {
+        b
+    })
+}
+
+fn residency_wire_object(report: std.sim.s3.Report, store: Bytes, reference: pages.HistoryRef,
+    prefix: String, lead: String, role: u8) -> Bytes {
+    let mut name = string.from(prefix)
+    string.push(mut name, history.history_key(lead, reference))
+    let Some(obj) = map.get(report.objects, name) else {
+        fail(take name)
+    }
+    let raw = view obj.data
+    if list.len(raw) != reference.len || std.check.xxh3(raw, 0, list.len(raw)) !=
+        reference.digest || raw[28] != role || list.slice(raw, 32, 48) != store || format.read_le(
+        raw, 48, 8) != reference.epoch || format.read_le(raw, 56, 8) != reference.seq {
+        fail("object does not match its history reference")
+    }
+    clone(raw)
+}
+
+fn residency_locator_walk(report: std.sim.s3.Report, store: Bytes, d: Dir, raw: Bytes, at: u64,
+    depth: u8, prefix: String, mut located: List[u64]) -> Result[(), Error] waits {
+    let width = format.read_le(raw, at + 4, 4)
+    if format.read_le(raw, at, 2) != 0x00c0 || width % 32 != 0 || at + 16 + width != list.len(raw) {
+        fail("incorrect LOCATE extent")
+    }
+    for i in 0u64 .. width / 32 {
+        let row = residency_wire_ref(raw, at + 16 + 32 * i, false)
+        if depth == 0 {
+            if list.len(located) != 0 && located[list.len(located) - 1] >= row.seq {
+                fail("duplicate or unordered pack in selected locator")
+            }
+            let pack = residency_wire_object(report, store, row, prefix, "p-", 3)
+            let name = failure_result_from_rep(manifest.paged_pack_path(row.seq))?
+            failure_result_from_rep(manifest.disk_write_synced(d, name, pack))?
+            list.push(mut located, row.seq)
+        } else {
+            let chunk = residency_wire_object(report, store, row, prefix, "l-", 8)
+            residency_locator_walk(report, store, d, chunk, 72, depth - 1, prefix, mut located)?
+        }
+    }
+    Ok(())
+}
+
+fn residency_checkpoint_walk(report: std.sim.s3.Report, store: Bytes, d: Dir, entry: Bytes,
+    prefix: String, mut receipt: String) -> Result[(), Error] waits {
+    if format.read_le(entry, 72, 2) != 0x00b0 || format.read_le(entry, 112, 2) != 0x0090 {
+        fail("the selected checkpoint has no LINK and MARK")
+    }
+    let mark = 128u64
+    let record = residency_wire_object(report, store, residency_wire_ref(entry, mark, true), prefix,
+        "m-", 1)
+    failure_result_from_rep(manifest.disk_write_synced(d, "MANIFEST", record))?
+    let mark_width = format.read_le(entry, 116, 4)
+    if mark_width != 85 + 32 * format.read_le(entry, mark + 41, 4) || entry[mark + 40] > 3 {
+        fail("invalid retained MARK or locator depth")
+    }
+    let mut located: List[u64] = list.new()
+    residency_locator_walk(report, store, d, entry, mark + mark_width, entry[mark + 40], prefix,
+        mut located)?
+    let graph = law_parse_locations(d)?
+    if list.len(located) != map.len(graph.packs) {
+        fail("the locator and the MANIFEST name different pack sets")
+    }
+    string.push(mut receipt, " MANIFEST=")
+    string.push(mut receipt, history.history_key("m-", residency_wire_ref(entry, mark, true)))
+    string.push(mut receipt, " memory=")
+    string.push_u64(mut receipt, format.read_le(record, 152, 8))
+    string.push(mut receipt, " tiered=")
+    string.push_u64(mut receipt, format.read_le(record, 160, 8))
+    string.push(mut receipt, " deferred_root=")
+    string.push_u64(mut receipt, format.read_le(record, 204, 8))
+    string.push(mut receipt, " packs=")
+    for seq in located {
+        string.push_u64(mut receipt, seq)
+        string.push(mut receipt, ",")
+        if !map.contains(graph.packs, seq) {
+            fail("locator contains an unreachable pack")
+        }
+    }
+    Ok(())
+}
+
+fn residency_history_walk(report: std.sim.s3.Report, scratch: Dir, attached: bool,
+    mut receipt: String) -> Result[(), Error] waits {
+    let prefix = if attached {
+        "place/"
+    } else {
+        ""
+    }
+    let Some(obj) = map.get(report.objects, if attached {
+        "place/head"
+    } else {
+        "head"
+    }) else {
+        fail("missing head")
+    }
+    let head = view obj.data
+    let store = list.slice(head, 32, 48)
+    let selected = residency_wire_ref(head, 152, false)
+    let mut suffix = residency_wire_ref(head, 120, false)
+    while suffix.seq > selected.seq {
+        let raw = residency_wire_object(report, store, suffix, prefix, "e-", 2)
+        if format.read_le(raw, 72, 2) != 0xb0 || format.read_le(raw, 76, 4) != 24 {
+            fail("suffix has no predecessor LINK")
+        }
+        suffix = pages.HistoryRef(seq: suffix.seq - 1, epoch: list.word_le(raw, 88),
+            len: list.word_le(raw, 96), digest: list.word_le(raw, 104))
+    }
+    if suffix != selected {
+        fail("suffix did not reach its selected MARK")
+    }
+    let entry = residency_wire_object(report, store, selected, prefix, "e-", 2)
+    let retained = format.read_le(entry, 169, 4)
+    let floor = format.read_le(head, 184, 8)
+    if floor != format.read_le(entry, 160, 8) || retained == 0 && floor != selected.seq {
+        fail("HEAD and MARK disagree on the retained floor")
+    }
+    string.push(mut receipt, " MARK=")
+    string.push(mut receipt, history.history_key("e-", selected))
+    residency_checkpoint_walk(report, store, disk_test_directory(scratch), entry, prefix,
+        mut receipt)?
+    let mut previous = 0u64
+    for i in 0u64 .. retained {
+        let row = residency_wire_ref(entry, 213 + 32 * i, true)
+        if row.seq <= previous || row.seq >= selected.seq || i == 0 && row.seq != floor {
+            fail("retained checkpoint order or floor disagrees with HEAD")
+        }
+        let old = residency_wire_object(report, store, row, prefix, "e-", 2)
+        string.push(mut receipt, " retained=")
+        string.push(mut receipt, history.history_key("e-", row))
+        residency_checkpoint_walk(report, store, disk_test_directory(scratch), old, prefix,
+            mut receipt)?
+        previous = row.seq
+    }
+    Ok(())
+}
+
+fn residency_cut_error(point: String, after: u64, e: Error) -> Error {
+    let mut message = string.from(point)
+    string.push_u64(mut message, after)
+    string.push(mut message, csim_error_name(e))
+    fail(take message)
+}
+
+fn residency_crash_open(sim: BucketSim, tasks: Tasks, r: Random, dir: Dir, host_name: String,
+    create: bool, take slot: Option[JournalSlot]) -> Result[Db, Error] waits {
+    let prefix = match slot {
+        Some(_) => "place/",
+        None => ""
+    }
+    let client = df_client_host(sim.endpoint, sim.time, tasks, host_name, 3758, prefix, 2)?
+    let mut options = df_options(create)
+    options.cache_bytes = 52232192
+    options.writer_pin_bytes = 34471936
+    options.dirty_bytes = 34471936
+    options.pager_task_bytes = 8617984
+    options.pack_bytes = 65536
+    options.probe_budget = 0
+    options.free_budget = 0
+    let auth = objects_cache(object_authority(take client, "bucket", DF_OP_MS), dir, 65536)
+    let backing = match take slot {
+        Some(take link) => streamed(take auth, take link)?,
+        None => take auth,
+    }
+    Ok(open_authority_funded(tasks, take backing, sim.time, r, options) ?=> |Refusal(error: take e,
+        ..)| take e)
+}
+
+fn residency_crash_service(sim: BucketSim, tasks: Tasks, r: Random, host_name: String,
+    attached: bool) -> Result[(Option[JournalService], Option[JournalSlot]), Error] waits {
+    if !attached {
+        return Ok((None, None))
+    }
+    let mut service = df_start_service_host(sim, tasks, r, host_name, 3759, df_sid_a(), 2, 0,
+        DF_OP_MS)?
+    let slot = journal_slot(mut service)?
+    Ok((Some(take service), Some(take slot)))
+}
+
+type ResidencyClaim: send {
+    tasks: Tasks,
+    time: Clock,
+    endpoint: std.sim.s3.Endpoint,
+    nth: u64
+}
+
+fn residency_overtake(take claim: ResidencyClaim) -> Result[(), Error] waits {
+    result.unwrap(std.sim.s3.requested(claim.endpoint, "PUT", "head", claim.nth))
+    let mut client = df_client_host(claim.endpoint, claim.time, claim.tasks, "spare.test", 17, "",
+        1)?
+    let mut buffers = failure_result_from_rep(history.history_buffers(1024))?
+    let due = std.object.deadline_after_ms(client, BUCKET_LAW_OP_MS)
+    let _ = failure_result_from_rep(history.history_fetch(mut client, "head", mut buffers.witness,
+        due))?
+    let captured = failure_result_from_rep(history.history_decode_head(buffers.witness))?
+    let HistoryClaimed(_) = history_replace_claim(mut client, captured.head, StoreId(hi: 13,
+        lo: 14), bucket_law_adopt_auth(), mut buffers, due, None)? else {
+        return Error(Missing("second holder failed to claim"))
+    }
+    Ok(())
+}
+
+fn residency_crash_case(c: Clock, tasks: Tasks, promote: bool, after: u64, take cut_holds: List[
+    std.sim.s3.Hold], overtake: Option[u64], attached: bool) -> Result[std.sim.s3.Report,
+    Error] waits {
+    let seed = 3758u64
+    let sim = bucket_law_sim_holds(tasks, c, seed, Some(bucket_law_wire_cut(0xffffffffffffffffu64,
+        false)), list.new(), take cut_holds, std.sim.world.plan(seed))
+    let r = provide.random(seed)
+    let (cache, server) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(seed),
+        4194304)
+    let (take service, take slot) = residency_crash_service(sim, tasks, r, "s3.test", attached)?
+    let mut db = residency_crash_open(sim, tasks, r, cache, "s3.test", true,
+        take slot) ?=> |e| residency_cut_error("genesis ", after, e)
+    let rows = residency_rows(mut db, 20) ?=> |e| residency_cut_error("fixture ", after, e)
+    if !promote {
+        set_residency(mut db, rows.id, Tiered) ?=> |e| residency_cut_error("prepare demotion ",
+            after, e)
+    }
+    let ticket = checkpoint(mut db) ?=> |e| residency_cut_error("checkpoint ", after, e)
+    durable(mut db, ticket) ?=> |e| residency_cut_error("durable ", after, e)
+    reclaim_barrier(db)?
+    if attached {
+        let Committed(done) = run(mut db, Some(100000), copy_env(rows), fn(mut tx: Tx,
+            handle: Table[u64, Bytes]) -> Result[(), Error] {
+            put(mut tx, handle, 21, bucket_law_value(21))
+        })? else {
+            fail("attached row did not commit")
+        }
+        durable(mut db, done.ticket)?
+    }
+    let base = version(snapshot(db))
+    df_marker(sim, tasks, "s3.test", "before-change") ?=> |e| residency_cut_error("start marker ",
+        after, e)
+    let contender = match overtake {
+        Some(nth) => Some(task.spawn(tasks, bytes 8388608, ResidencyClaim(tasks, time: sim.time,
+            endpoint: sim.endpoint, nth), residency_overtake)),
+        None => None,
+    }
+    let desired: Residency = if promote {
+        Tiered
+    } else {
+        Memory
+    }
+    let settled = if attached {
+        archive_settle_now(mut db)
+    } else {
+        Ok(())
+    }
+    let outcome = match take settled {
+        Ok(()) => set_residency(mut db, rows.id, desired),
+        Error(take problem) => Error(take problem),
+    }
+    let ack = match outcome {
+        Ok(()) => true,
+        Error(_) => false,
+    }
+    if let Some(take running) = take contender {
+        result.unwrap(task.join(take running))?
+        match (outcome, set_residency(mut db, rows.id, desired)) {
+            (Error(Fenced(1)), Error(Fenced(1))) => (),
+            _ => fail("overtaken residency issuer did not stay fenced"),
+        }
+    }
+    if ack {
+        let _ = reclaim_barrier(db)
+    }
+    drop(take db)
+    if let Some(take service_handle) = take service {
+        let _ = close_journal_service(take service_handle)
+    }
+    let report = bucket_law_finish(take sim)
+    let mut image = sim_disk_unmount(take cache, take server)
+    let mut crash = std.sim.world.plan(seed)
+    std.sim.fs.crash(mut image, mut crash)
+    if after != 0xffffffffffffffffu64 {
+        image = std.sim.fs.new()
+    }
+    let (next_cache, next_server) = sim_disk_mount(tasks, c, take image, std.sim.world.plan(seed),
+        4194304)
+    let restart = df_complete_expired_sim(tasks, c, seed)
+    {
+        let mut client = df_client_host(restart.endpoint, restart.time, tasks, "spare.test", seed,
+            "", 1)?
+        for (key, object) in report.objects {
+            let due = std.object.deadline_after_ms(client, DF_OP_MS)
+            let (take stored, _) = std.object.store(mut client, key, clone(object.data), due)
+            let _ = (take stored) ?=> Remote
+        }
+    }
+    let (take restarted, take recovered_slot) = residency_crash_service(restart, tasks, r,
+        "spare.test", attached)?
+    let mut recovered = residency_crash_open(restart, tasks, r, next_cache, "spare.test", false,
+        take recovered_slot) ?=> |e| residency_cut_error("reopen ", after, e)
+    let restored = table(mut recovered, "rows", std.codec.key_u64(), std.codec.of_bytes())?
+    let changed = version(snapshot(recovered)) == base + 1
+    if version(snapshot(recovered)) != base && !changed || ack && !changed || (residency_mode(
+        recovered, restored.id)? == (TableCollection, ResidentTiered)) != (changed == promote) {
+        fail(
+            "residency crash lost a schema acknowledgement or split the descriptor from its version")
+    }
+    residency_check_rows(recovered, snapshot(recovered), restored, 20)?
+    if attached {
+        let rd = reader(recovered, VALUE_LIMIT + 1048576)?
+        if get(rd, snapshot(recovered), restored, 21)? != Some(bucket_law_value(21)) {
+            fail("residency crash lost the acknowledged attached suffix")
+        }
+    }
+    let report_version = version(snapshot(recovered))
+    set_residency(mut recovered, restored.id, if changed == promote {
+        Tiered
+    } else {
+        Memory
+    })?
+    if report_version != version(snapshot(recovered)) {
+        fail("recovering an interrupted residency change advanced main twice")
+    }
+    close(take recovered)?
+    if let Some(take service_handle) = take restarted {
+        close_journal_service(take service_handle)?
+    }
+    let _ = sim_disk_unmount(take next_cache, take next_server)
+    let _ = bucket_law_report(take restart)
+    let mut seen = false
+    let head_name = if attached {
+        "place/head"
+    } else {
+        "head"
+    }
+    let mut prior_mark = 0u64
+    let mut mismatched = false
+    for req in report.requests {
+        if req.key == "before-change" {
+            seen = true
+        } else if req.key == head_name && req.method == "PUT" {
+            if !seen && req.applied {
+                for write in report.head_writes {
+                    if write.request == req.request {
+                        prior_mark = format.read_le(write.data, 152, 8)
+                    }
+                }
+            }
+            if seen && req.status == 412 {
+                mismatched = true
+            }
+        }
+    }
+    let advanced = {
+        let Some(selected_head) = map.get(report.objects, head_name) else {
+            fail("missing head")
+        }
+        let selected = view selected_head.data
+        format.read_le(selected, 152, 8) != prior_mark
+    }
+    if overtake != None && !mismatched {
+        fail("stale residency CAS did not reach the bucket")
+    }
+    if attached && after == 0xffffffffffffffffu64 {
+        let mut place_writes = 0u64
+        let mut in_change = false
+        for req in report.requests {
+            if req.key == "before-change" {
+                in_change = true
+            }
+            if in_change && req.key == head_name && req.method == "PUT" && req.applied {
+                place_writes += 1
+            }
+        }
+        if place_writes < 2 {
+            fail("attached fixture missed settlement before the residency CAS")
+        }
+    }
+    if !seen || advanced != changed || after == 0xffffffffffffffffu64 && !ack {
+        fail("recovered residency disagrees with the applied conditional checkpoint")
+    }
+    Ok(take report)
+}
+
+@test
+fn tiered_residency_object_crash(d: Dir, c: Clock, tasks: Tasks, out: Stdout) -> Result[(),
+    Error] waits {
+    csim_index_conversion_scenario(tasks) ?=> |why| Missing(take why)
+    for attached in[false, true] {
+        for promote in[true, false] {
+            let trace = residency_crash_case(c, tasks, promote, 0xffffffffffffffffu64, list.new(),
+                None, attached)?
+            let mut inside = false
+            let mut cuts: List[u64] = list.new()
+            let mut prior = 0u64
+            for req in trace.requests {
+                if req.key == "before-change" {
+                    inside = true
+                } else if inside && (req.method == "POST" || req.method == "PUT" || req.method ==
+                    "DELETE") {
+                    list.push(mut cuts, prior)
+                }
+                prior += 1
+            }
+            if list.len(cuts) < 4 {
+                fail("residency crash control missed its immutable writes and head advance")
+            }
+            let mut receipt = string.from(if promote {
+                "promotion"
+            } else {
+                "demotion"
+            })
+            if attached {
+                string.push(mut receipt, " attached")
+            }
+            string.push(mut receipt, " reached request pairs=")
+            string.push_u64(mut receipt, list.len(cuts))
+            residency_history_walk(trace, d, attached, mut receipt)?
+            string.push(mut receipt, "\n")
+            for at in cuts {
+                let expected = view trace.requests[at]
+                let mut nth = 1u64
+                for i in 0u64 .. at {
+                    let preceding = view trace.requests[i]
+                    if preceding.method == expected.method && preceding.key == expected.key {
+                        nth += 1
+                    }
+                }
+                if !attached && expected.key == "head" && expected.method == "PUT" {
+                    for race in[false, true] {
+                        let mut holds: List[std.sim.s3.Hold] = list.new()
+                        list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: "head", from: nth,
+                            count: 1, until: if race {
+                            Applied("PUT", "head", nth + 1)
+                        } else {
+                            At(0)
+                        }, then: if race {
+                            Apply
+                        } else {
+                            ApplyLoseReply
+                        }))
+                        let result = residency_crash_case(c, tasks, promote, if race {
+                            at
+                        } else {
+                            0xffffffffffffffffu64
+                        }, take holds, if race {
+                            Some(nth)
+                        } else {
+                            None
+                        }, false)?
+                        let mut witness = string.from("")
+                        residency_history_walk(result, d, false, mut witness)?
+                    }
+                }
+                for apply in[false, true] {
+                    let mut holds: List[std.sim.s3.Hold] = list.new()
+                    list.push(mut holds, std.sim.s3.Hold(method: clone(expected.method), key: clone(
+                        expected.key), from: nth, count: 1, until: At(0), then: CutWire(apply)))
+                    let cut = residency_crash_case(c, tasks, promote, at, take holds, None,
+                        attached)?
+                    let mut occurrences = 0u64
+                    let mut reached = false
+                    for witness in cut.requests {
+                        if reached && witness.applied {
+                            fail("a primary request applied after the simulated wire cut")
+                        }
+                        if witness.method == expected.method && witness.key == expected.key {
+                            occurrences += 1
+                            if occurrences == nth {
+                                reached = true
+                                if witness.applied != apply || !apply && witness.status != 0 {
+                                    fail("the selected request crossed the wrong side of the cut")
+                                }
+                            }
+                        }
+                    }
+                    if !reached {
+                        fail(clone(expected.key))
+                    }
+                    string.push(mut receipt, expected.method)
+                    string.push(mut receipt, " ")
+                    string.push(mut receipt, expected.key)
+                    string.push(mut receipt, if apply {
+                        " applied"
+                    } else {
+                        " dropped"
+                    })
+                    residency_history_walk(cut, d, attached, mut receipt)?
+                    string.push(mut receipt, "\n")
+                }
+            }
+            let _ = stdout.write(out, receipt)
+        }
+    }
+    Ok(())
+}

@@ -98,11 +98,58 @@ fn object_locator_boundary(mut source: history.ObjectPackRead, head: history.His
 }
 
 @test
-fn bucket_test_m2_checkpoint_advance(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let sim = bucket_law_sim(tasks, c, 992, None, list.new())
-    let outcome = object_cut_law(tasks, r, sim)
-    let _ = bucket_law_finish(take sim)
-    outcome
+fn bucket_test_m2_checkpoint_advance(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
+    let seed = 992u64
+    let sim = bucket_law_sim(tasks, c, seed, None, list.new())
+    object_cut_law(tasks, provide.random(seed), sim)?
+    let control = bucket_law_finish(take sim)
+    let Some(published) = map.get(control.objects, "head") else {
+        fail("missing checkpoint")
+    }
+    let mut chunks = 0u64
+    for request in control.requests {
+        if request.method != "PUT" || !string.starts_with(request.key, "l-") {
+            continue
+        }
+        chunks += 1
+        for apply in[false, true] {
+            let mut holds: List[std.sim.s3.Hold] = list.new()
+            list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: clone(request.key), from: 1,
+                count: 1, until: At(0), then: CutWire(apply)))
+            let replay = bucket_law_sim_holds(tasks, c, seed, None, list.new(), take holds,
+                std.sim.world.plan(seed))
+            let result = object_cut_law(tasks, provide.random(seed), replay)
+            let stopped = bucket_law_finish(take replay)
+            if let Ok(()) = result {
+                fail("locator construction acknowledged a disconnected create")
+            }
+            let Some(selected) = map.get(stopped.objects, "head") else {
+                fail("lost checkpoint")
+            }
+            if selected.data != published.data || map.contains(stopped.objects, request.key) !=
+                apply {
+                fail("partial locator construction changed the checkpoint or the selected chunk")
+            }
+            let mut reached = false
+            for observed in stopped.requests {
+                if observed.key == request.key && observed.method == "PUT" && !reached {
+                    reached = true
+                    if observed.applied != apply {
+                        fail("locator chunk crossed the wrong boundary")
+                    }
+                } else if reached && observed.applied {
+                    fail("locator wrote past the cut")
+                }
+            }
+            if !reached {
+                fail("missed locator chunk create")
+            }
+        }
+    }
+    if chunks != 2 {
+        fail("expected two locator chunk creates")
+    }
+    Ok(())
 }
 
 fn locator_reuse_law(tasks: Tasks, sim: BucketSim) -> Result[(), Error] waits {

@@ -30,7 +30,9 @@ pub type Hold: send {
 pub type Until: send = Requested(String, String, u64) | Applied(String, String, u64) | At(u64)
     | Never
 
-pub type Then: send = Apply | Drop | ApplyLoseReply | DenyAccess
+/// CutWire drops all later primary requests. The selected request can apply
+/// before the disconnect, in which case its reply is lost.
+pub type Then: send = Apply | Drop | ApplyLoseReply | DenyAccess | CutWire(bool)
 
 /// A decision in application order. Status zero denotes a pre-dispatch reset.
 pub type Request: send {
@@ -230,6 +232,7 @@ type Bucket {
     next_upload: u64,
     writes: u64,
     served: u64,
+    disconnected: bool,
     fragment_trace: u64
 }
 
@@ -1305,7 +1308,17 @@ fn flush(config: Config, gate: Gate, mut schedule: Schedule, mut bucket: Bucket,
     while let Some(i) = ready_pending(schedule, clock) {
         let saved: Pending = list.remove(mut schedule.pending, i)
         let Pending(peer: id, nth, fault, spare, incoming: take input, then, ..) = take saved
-        let decision = match then {
+        let action = if !spare && bucket.disconnected {
+            CutWire(false)
+        } else {
+            then
+        }
+        let decision = match action {
+            CutWire(false) if !spare => {
+                bucket.disconnected = true
+                record(mut bucket, id, input.target, 0, false, clock)
+                Decision(response: None, reset: true, applied: false, head: false)
+            },
             Drop => Decision(response: None, reset: true, applied: false, head: false),
             DenyAccess => {
                 record(mut bucket, id, input.target, 403, false, clock)
@@ -1315,7 +1328,11 @@ fn flush(config: Config, gate: Gate, mut schedule: Schedule, mut bucket: Bucket,
             _ => {
                 let target = RequestKey(method: clone(input.target.method), key: clone(
                     input.target.key))
-                let lose = match then {
+                let lose = match action {
+                    CutWire(_) if !spare => {
+                        bucket.disconnected = true
+                        true
+                    },
                     ApplyLoseReply => true,
                     _ => false
                 }
@@ -1446,7 +1463,8 @@ pub fn serve(tasks: Tasks, network: Net, n: Config, mut plan: sim.world.Plan, cl
 
 fn new_bucket() -> Bucket {
     Bucket(head_writes: list.new(), requests: list.new(), objects: map.new(), uploads: map.new(),
-        next_upload: 1, writes: 0, served: 0, fragment_trace: 0xcbf29ce484222325)
+        next_upload: 1, writes: 0, served: 0, disconnected: false,
+        fragment_trace: 0xcbf29ce484222325)
 }
 
 fn report(take bucket: Bucket, attempts: u64, withdrawn: u64, take connects: List[(Addr, u64)]) ->

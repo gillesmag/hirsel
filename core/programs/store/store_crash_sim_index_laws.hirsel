@@ -102,6 +102,7 @@ fn csim_index_conversion_scenario(tasks: Tasks) -> Result[(), String] waits {
         mut setup_db) ?=> |_| "crash sim index conversion: setup schema failed"
     csim_index_write_rows(mut setup_db,
         rows) ?=> |_| "crash sim index conversion: setup rows failed"
+    let funded = l70_source_plan(options, setup_db.accounting.resident)
     close(take setup_db) ?=> |_| "crash sim index conversion: setup close failed"
     let expected = csim_index_rows_expected()
     let mut image = sim_disk_unmount(take clean, take clean_server)
@@ -112,7 +113,8 @@ fn csim_index_conversion_scenario(tasks: Tasks) -> Result[(), String] waits {
             round), CSIM_ROOM)
         let dir = host.open_dir(root, "s") ?=> |_| "crash sim index conversion: open_dir failed"
         let mut db = open_funded(tasks, dir, c, r, clone(
-            options)) ?=> |_| "crash sim index conversion: open failed"
+            funded)) ?=> |_| "crash sim index conversion: open failed"
+        let base = version(snapshot(db))
         let to_tiered = round % 2 == 1
         match set_residency(mut db, ix.id, if to_tiered {
             Tiered
@@ -134,7 +136,12 @@ fn csim_index_conversion_scenario(tasks: Tasks) -> Result[(), String] waits {
         let after_dir = host.open_dir(after,
             "s") ?=> |_| "crash sim index conversion: reopen open_dir failed"
         let mut reopened = open_funded(tasks, after_dir, c, r, clone(
-            options)) ?=> |_| "crash sim index conversion: reopen failed"
+            funded)) ?=> |_| "crash sim index conversion: reopen failed"
+        let (_, mode) = residency_mode(reopened, ix.id) ?=> |_| "missing recovered index descriptor"
+        if (mode == ResidentTiered) != to_tiered || version(snapshot(reopened)) != base + 1 {
+            return Error(
+                "Directory recovery split the acknowledged residency change from its version")
+        }
         csim_check_indexed_rows(reopened, rows, ix, expected)?
         close(take reopened) ?=> |_| "crash sim index conversion: close after reopen failed"
         image = sim_disk_unmount(take after, take after_server)

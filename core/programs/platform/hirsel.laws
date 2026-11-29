@@ -19,9 +19,9 @@ platform@1/operator/operator_vectors src=e2b8188eb3965b7a sig=e49f4de932b3f368 r
 platform@1/platform/activation_window_recovers src=43702a9f72bf8107 sig=184f6cc8359d390f run=b1818af2b24835d3 bug=- oracle=- rows=pending
 platform@1/platform/assignment_wake src=af29d723a063c440 sig=967ff8fc8f2f32b8 run=b1818af2b24835d3 bug=- oracle=- rows=pending
 platform@1/platform/begin_source_limits src=5e0dfe680fd26f93 sig=e3a400f18ca559e9 run=b1818af2b24835d3 bug=- oracle=- rows=pending
-platform@1/platform/bucket_activation_witness_distinguishes_prepared src=b6a751250dcfe208 sig=c28f8b9d3bce2de7 run=1fd273d65cab0cd3 bug=- oracle=- rows=pending
+platform@1/platform/bucket_activation_witness_distinguishes_prepared src=b6a751250dcfe208 sig=3683cd1ad7b74e6d run=1fd273d65cab0cd3 bug=- oracle=- rows=pending
 platform@1/platform/bucket_hand_install_adopts_at_12 src=2c6fbdd815ef7806 sig=0de1d7122efe7d7b run=2f2681ca48ebe043 bug=- oracle=- rows=pending
-platform@1/platform/bucket_moved_activation_recovery src=925d2c2694032eea sig=7112305617983f0b run=1fd273d65cab0cd3 bug=- oracle=- rows=pending
+platform@1/platform/bucket_moved_activation_recovery src=925d2c2694032eea sig=c0e079ad52e9138a run=1fd273d65cab0cd3 bug=- oracle=- rows=pending
 platform@1/platform/cutover_survives_host_loss src=b3fee22db2621e5e sig=d7eb1bdc09744bb0 run=b1818af2b24835d3 bug=- oracle=- rows=pending
 platform@1/platform/deploy_admission_policy src=e196a8ace1d497cc sig=5be6e01637cc361c run=b1818af2b24835d3 bug=- oracle=- rows=pending
 platform@1/platform/deploy_drift_retry src=fdd5ccfc4904a375 sig=5ec32835a06d67dc run=b1818af2b24835d3 bug=- oracle=- rows=pending
@@ -45,7 +45,7 @@ platform@1/platform/slice3_observes_readiness_history_and_event_gaps src=d201776
 platform@1/platform/source_blob_checked src=ceaa89f69f16e2a7 sig=d955e58db4f7d2e4 run=b1818af2b24835d3 bug=- oracle=- rows=pending
 platform@1/platform/source_blobs_rooted_across_crash src=a56ad9baae24478f sig=63fd45b28ee3d9fa run=b1818af2b24835d3 bug=- oracle=- rows=pending
 platform@1/platform/source_by_content src=627287fc996f8118 sig=0616b1e856e56f79 run=b1818af2b24835d3 bug=- oracle=- rows=pending
-platform@1/platform/test_la11_host_adopts_restored_child src=3d4069afe6c928dc sig=38217021fdd164b3 run=aa75ab2775f5e821 bug=- oracle=- rows=pending
+platform@1/platform/test_la11_host_adopts_restored_child src=3d4069afe6c928dc sig=12c587fa650679ce run=aa75ab2775f5e821 bug=- oracle=- rows=pending
 platform@1/platform/test_la9_retire_exact_incarnation src=b7f1f349e1cafbd4 sig=0de7b971c6844907 run=dbf6722727633166 bug=- oracle=- rows=pending
 platform@1/platform/untrusted_source_admission src=98f5fa4f2da0c341 sig=a816d309c5cc551e run=b1818af2b24835d3 bug=- oracle=- rows=pending
 platform@1/platform/wake_arrival_during_drain src=e7ee6d5dcbccc9c1 sig=c9707f95784ff496 run=b1818af2b24835d3 bug=- oracle=- rows=pending
