@@ -218,7 +218,7 @@ fn first(a: u64) -> u64 {
 file        = { NL | item, ( END | EOF ) }, EOF ;
 item        = { attribute }, [ "pub", [ "opaque" ] ], ( [ "cold" ], function | type-def | const-def )
             | "clone", fn-header, block ;
-attribute   = "@", ( "test" | "compact", "(", ( "u16" | "u32" | "u64" ), ")" ) ;
+attribute   = "@", ( "test" | "codec_value" | "compact", "(", ( "u16" | "u32" | "u64" ), ")" ) ;
 const-def   = "const", ( name | "_" ), ":", type, "=", expression ;
 function    = "fn", name, fn-header, block ;
 fn-header   = [ generics ], "(", list(parameter), ")", [ "->", type ],
@@ -343,7 +343,7 @@ a type ([OWN-5](ownership.md#own-5-availability)); `let x` alone is refused here
 or `match` subject cannot end in an unparenthesized block. `for` patterns, `let` patterns
 without `else`, and `let`-condition patterns are checked for refutability after parsing
 ([LANG-17](language.md#lang-17-match)). An attribute applies only to its own target:
-`@test` to a function, `@compact` to a `type` that is neither `resource` nor `scoped`; a repeated
+`@test` and `@codec_value` to a function, `@compact` to a `type` that is neither `resource` nor `scoped`; a repeated
 attribute is refused by [LANG-7](language.md#lang-7-names), and an attribute on another item, a representation keyword on an alias,
 and `drop` on a declaration that is not `resource` are refused. A parameter marked `bytes`
 is a byte count of type `u64`, and its argument is written `bytes e`; the mark is part of the

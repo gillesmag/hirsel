@@ -164,7 +164,7 @@ fn row_key(k: u64) -> Bytes {
     for x in[0u8, 0u8, 0u8, 1u8] {
         list.push(mut out, x)
     }
-    std.codec.put_key_u64(k, mut out)
+    std.codec.encode_key(std.codec.key_u64(), k, mut out)
     out
 }
 

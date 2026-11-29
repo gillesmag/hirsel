@@ -1606,9 +1606,9 @@ fn random_bytes(mut seed: u64) -> Bytes {
 }
 
 // A tuple key (Bytes, i32), as the derive generates one: the parts concatenated.
-fn tk_put(x: (Bytes, i32), mut out: Bytes) {
-    codec.put_key_with(x.0, codec.key_bytes(), mut out)
-    codec.put_key_with(x.1, codec.key_i32(), mut out)
+fn tk_put(x: (Bytes, i32), out: codec.KeySink) {
+    codec.emit_key_with(x.0, codec.key_bytes(), out)
+    codec.emit_key_with(x.1, codec.key_i32(), out)
 }
 
 fn tk_take(b: Bytes, mut at: u64) -> Result[(Bytes, i32), codec.DecodeError] {

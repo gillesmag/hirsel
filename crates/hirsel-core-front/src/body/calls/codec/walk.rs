@@ -7,19 +7,27 @@ fn std_item(path: &DefPath, module: &str, name: &str) -> bool {
 }
 
 impl Cx<'_, '_, '_> {
+    fn is_output(&self, d: DeclId) -> bool {
+        let path = &self.p.decls[d.index()].path;
+        std_item(path, "codec_sink", "Sink") || std_item(path, "key_sink", "Sink")
+    }
+
     fn has_codec_sink(&self, f: &FnDecl) -> bool {
         f.params.iter().any(|p| {
             matches!(self.t.kind(p.ty), TyKind::Adt(d, _)
-                if std_item(&self.p.decls[d.index()].path, "codec_sink", "Sink"))
+                if self.is_output(*d))
         })
     }
 
     pub(in crate::body) fn check_codec_walk(&mut self, body: NodeId) -> bool {
+        if self.fd.codec_value {
+            return self.check_codec_scalar(body);
+        }
         let path = &self.fd.path;
         if path.0.name.contains('$')
             || !self.has_codec_sink(&self.fd)
             || path.package_is("std", "1")
-                && matches!(path.0.modules.as_slice(), [m] if m == "codec" || m == "codec_sink")
+                && matches!(path.0.modules.as_slice(), [m] if m == "codec" || m == "codec_sink" || m == "key_sink")
         {
             return true;
         }
@@ -28,11 +36,12 @@ impl Cx<'_, '_, '_> {
         };
         let signature = inputs.iter().all(|p| p.mode == Mode::View)
             && sink.mode == Mode::View
-            && matches!(self.t.kind(sink.ty), TyKind::Adt(d, _) if std_item(&self.p.decls[d.index()].path, "codec_sink", "Sink"))
-            && matches!(self.t.kind(self.fd.result), TyKind::Adt(d, xs)
+            && matches!(self.t.kind(sink.ty), TyKind::Adt(d, _) if self.is_output(*d))
+            && (self.fd.result == UNIT
+                || matches!(self.t.kind(self.fd.result), TyKind::Adt(d, xs)
                 if self.p.decls[d.index()].path.is_core("core.Result")
                     && matches!(xs.as_slice(), [ok, err] if *ok == UNIT && matches!(self.t.kind(*err),
-                        TyKind::Adt(e, _) if std_item(&self.p.decls[e.index()].path, "codec", "EncodeError"))));
+                        TyKind::Adt(e, _) if std_item(&self.p.decls[e.index()].path, "codec", "EncodeError")))));
         if !signature {
             self.refuse("SEM-10", self.header, "a codec walk borrows its inputs and takes a final Sink, returning Result[(), codec.EncodeError]");
             return false;
@@ -92,11 +101,11 @@ impl Cx<'_, '_, '_> {
                 let f = &self.p.fns[self.named_callee(callee).ok_or(callee)?];
                 let path = &f.path;
                 let emit = path.package_is("std", "1")
-                    && (path.0.modules == ["codec_sink"]
+                    && ((path.0.modules == ["codec_sink"] || path.0.modules == ["key_sink"])
                         && (path.0.name.starts_with("write_") || path.0.name == "unit")
                         || path.0.modules == ["codec"] && path.0.name.starts_with("emit_"));
                 let trusted = path.package_is("std", "1")
-                    && matches!(path.0.modules.as_slice(), [m] if m == "codec" || m == "codec_sink");
+                    && matches!(path.0.modules.as_slice(), [m] if m == "codec" || m == "codec_sink" || m == "key_sink");
                 if !emit && (trusted || !self.has_codec_sink(f)) {
                     return Err(callee);
                 }
@@ -151,18 +160,32 @@ impl Cx<'_, '_, '_> {
     }
 
     fn walk_argument(&self, n: NodeId) -> Result<(), NodeId> {
-        if self.walk_field(n) || matches!(self.kind(n), NodeKind::Literal | NodeKind::Unit) {
+        if self.walk_field(n)
+            || self.codec_constant(n)
+            || matches!(self.kind(n), NodeKind::Literal | NodeKind::Unit)
+        {
             return Ok(());
         }
         if self.kind(n) == NodeKind::Call {
             let c = self.kids(n);
             if let Some(f) = self.named_callee(c[0]) {
                 let p = &self.p.fns[f].path;
+                if self.p.fns[f].codec_value {
+                    for &arg in &c[1..] {
+                        self.walk_argument(arg)?;
+                    }
+                    return Ok(());
+                }
                 if p.is_core("code.describe") {
                     return Ok(());
                 } // Only names a function.
                 if p.package_is("std", "1") && p.0.modules == ["codec"] {
-                    if (p.0.name == "of" || p.0.name.starts_with("of_")) && c.len() == 1 {
+                    if (p.0.name == "of"
+                        || p.0.name.starts_with("of_")
+                        || p.0.name == "key_of"
+                        || ordered_codec::is_builtin_maker(&p.0.name))
+                        && c.len() == 1
+                    {
                         return Ok(());
                     }
                     if p.0.name == "make" {

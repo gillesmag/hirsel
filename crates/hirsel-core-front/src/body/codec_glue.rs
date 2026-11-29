@@ -173,15 +173,7 @@ impl CodecOp {
         let (params, dest) = match self {
             Self::Of => (vec![], Some(codec)),
             Self::Encode => (
-                vec![
-                    env,
-                    view(value),
-                    if format == Format::Value {
-                        view(rows.output)
-                    } else {
-                        out(rows.output)
-                    },
-                ],
+                vec![env, view(value), view(rows.output)],
                 (format == Format::Value).then_some(rows.written),
             ),
             Self::Decode => (
@@ -785,7 +777,7 @@ impl Derive<'_> {
             CodecOp::Encode => (
                 "put_key_desc",
                 vec![part.ty],
-                vec![view(rows.tuple), view(part.codec), out(rows.output)],
+                vec![view(rows.tuple), view(part.codec), view(rows.output)],
                 None,
             ),
             CodecOp::Decode => (

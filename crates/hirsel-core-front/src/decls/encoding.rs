@@ -108,3 +108,20 @@ fn derive_encoding_walk(
         _ => 0,
     }
 }
+
+pub(super) fn compact_width(
+    item: hirsel_core_syntax::Item<'_>,
+    n: &hirsel_core_syntax::Node,
+) -> Option<Width> {
+    let tokens = &n.origin.tokens;
+    item.tree.tokens[tokens.start as usize..tokens.end as usize]
+        .iter()
+        .find_map(
+            |t| match &item.text[t.span.start as usize..t.span.end as usize] {
+                "u16" => Some(Width::U16),
+                "u32" => Some(Width::U32),
+                "u64" => Some(Width::U64),
+                _ => None,
+            },
+        )
+}

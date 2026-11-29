@@ -1,5 +1,6 @@
 use super::*;
 
+mod scalar;
 mod walk;
 
 impl Cx<'_, '_, '_> {

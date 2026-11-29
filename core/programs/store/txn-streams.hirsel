@@ -275,8 +275,8 @@ pub fn write_caller_streams[Event: inert + shareable + send](mut tx: TxState[Eve
         None => list.push(mut raw, 0u8),
         Some(id) => {
             list.push(mut raw, 1u8)
-            std.codec.put_key_u64(id.t, mut raw)
-            std.codec.put_key_u64(id.n, mut raw)
+            std.codec.encode_key(std.codec.key_u64(), id.t, mut raw)
+            std.codec.encode_key(std.codec.key_u64(), id.n, mut raw)
         },
     }
     stream_write(mut tx, take caller_prefix, take raw, 0u64)

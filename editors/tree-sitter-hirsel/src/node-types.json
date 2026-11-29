@@ -7144,6 +7144,10 @@
     "named": false
   },
   {
+    "type": "codec_value",
+    "named": false
+  },
+  {
     "type": "cold",
     "named": false
   },

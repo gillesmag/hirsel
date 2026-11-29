@@ -1,0 +1,69 @@
+@codec_value
+fn flip(x: u8) -> u8 {
+    x ^ 0xff
+}
+
+fn write(x: u8, out: codec.KeySink) {
+    key_sink.write_u8(flip(x), out)
+}
+
+fn read(b: Bytes, mut at: u64) -> Result[u8, codec.DecodeError] {
+    Ok(flip(codec.take_key_u8(b, mut at)?))
+}
+
+fn describe(mut s: codec.Schema) -> Result[(), codec.EncodeError] {
+    codec.schema_u8(mut s)
+    Ok(())
+}
+
+fn same_encoding[T](k: codec.Key[T], x: T) -> bool {
+    let mut expected: Bytes = list.new()
+    codec.encode_key(k, x, mut expected)
+    let n = list.len(expected)
+    let count = bound bytes 0 {
+        codec.encoded_key_len(k, x)
+    }
+    let Ok(measured) = count else {
+        return false
+    }
+    if measured != n {
+        return false
+    }
+    let mut out: Bytes = list.with_capacity(1 + n)
+    list.push(mut out, 0x5au8)
+    if n > 0 {
+        let short = bound bytes 0 {
+            codec.encode_key_bounded(k, x, mut out, n - 1)
+        }
+        let Ok(Error(InsufficientSpace(required))) = short else {
+            return false
+        }
+        if required != n || out != b"Z" || list.capacity(out) != n + 1 {
+            return false
+        }
+    }
+    let fit = bound bytes 0 {
+        codec.encode_key_bounded(k, x, mut out, n)
+    }
+    let Ok(Ok(())) = fit else {
+        return false
+    }
+    list.capacity(out) == n + 1 && out[0u64] == 0x5a && list.slice(out, 1, n + 1) == expected
+}
+
+// expect: run exact_key_encoding() = true
+fn exact_key_encoding() -> bool {
+    let hand = codec.key_make(code.describe(write), code.describe(read), code.describe(describe))
+    let desc: codec.Key[codec.Desc[Bytes]] = codec.key_of()
+    let pair: codec.Key[(i32, String)] = codec.key_of()
+    let x: codec.Desc[Bytes] = codec.Desc(value: clone(b"\x00A"))
+    let mut raw: Bytes = list.with_capacity(5)
+    let exact = bound bytes 0 {
+        codec.encode_key_bounded(desc, x, mut raw, 5)
+    }
+    let Ok(Ok(())) = exact else {
+        return false
+    }
+    raw == b"\xff\x00\xbe\xff\xff" && same_encoding(desc, x) && same_encoding(pair, (-1i32, "λ")) &&
+        same_encoding(hand, 42u8) && same_encoding(codec.key_u64(), 0x0102030405060708u64)
+}

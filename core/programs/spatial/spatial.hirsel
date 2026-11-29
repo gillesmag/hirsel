@@ -40,8 +40,13 @@ pub fn contains(b: Box, p: Point) -> bool {
 
 // The point's position on the order-32 Hilbert curve.
 pub fn hilbert(p: Point) -> u64 {
-    let mut x: u64 = int.widen(p.x)
-    let mut y: u64 = int.widen(p.y)
+    hilbert_index(p.x, p.y)
+}
+
+@codec_value
+fn hilbert_index(px: u32, py: u32) -> u64 {
+    let mut x: u64 = int.widen(px)
+    let mut y: u64 = int.widen(py)
     let mut d: u64 = 0
     for step in 0u64 .. 32 {
         let shift = 31 - step
@@ -85,8 +90,8 @@ pub fn point_at(d: u64) -> Point {
     Point(x: int.narrow(x), y: int.narrow(y))
 }
 
-fn encode_point(p: Point, mut out: Bytes) {
-    std.codec.put_key_u64(hilbert(p), mut out)
+fn encode_point(p: Point, out: std.codec.KeySink) {
+    std.key_sink.write_u64(hilbert_index(p.x, p.y), out)
 }
 
 fn decode_point(raw: Bytes, mut at: u64) -> Result[Point, std.codec.DecodeError] {

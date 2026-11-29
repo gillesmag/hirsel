@@ -307,7 +307,7 @@ pub const SIBLING_READS: [(&str, &str, &str, SiblingReads); 12] = {
 pub const TUPLE_CODEC_READS: [&str; 6] = [
     "take_with",
     "emit_with",
-    "put_key_with",
+    "emit_key_with",
     "schema_of",
     "take_key_with",
     "schema_key",

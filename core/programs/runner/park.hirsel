@@ -20,8 +20,8 @@ pub opaque type Tables[S]: shareable + send {
     triggers: triggers.Tables
 }
 
-fn put_id(id: ParkId, mut raw: Bytes) {
-    std.codec.put_key_u64(id.number, mut raw)
+fn put_id(id: ParkId, out: std.codec.KeySink) {
+    std.key_sink.write_u64(id.number, out)
 }
 
 fn read_id(raw: Bytes, mut at: u64) -> Result[ParkId, std.codec.DecodeError] {

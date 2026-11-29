@@ -1,5 +1,6 @@
 //! Recovery, significant-token cursor, precedence climbing and item-local arena/origin
 //! mechanics adapted from hirsel-parser. Every grammar visitor is for the new language.
+mod attribute;
 mod borrowed;
 pub use borrowed::{DataParseError, DataSyntax, parse_data, parse_data_file};
 mod budget;
@@ -356,37 +357,7 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
                 return self.fail("FFI-2", "a foreign module contains only pub fn headers");
             }
         }
-        while self.eat(sym::AT) {
-            let a = self.pos - 1;
-            let n = self.name()?;
-            let word = self.tokens[n.0 as usize].symbol;
-            if word == sym::COMPACT {
-                self.expect(sym::LPAREN)?;
-                if !matches!(self.word(0), sym::U16 | sym::U32 | sym::U64) {
-                    return self.fail_expected(
-                        "LANG-5",
-                        "u16, u32 or u64 compact width",
-                        "expected compact width",
-                    );
-                }
-                self.bump();
-                self.expect(sym::RPAREN)?;
-            } else if word != sym::TEST {
-                self.diagnostics.push(
-                    Diagnostic::error(
-                        "LANG-5",
-                        self.tokens[n.0 as usize].span,
-                        "unknown attribute",
-                    )
-                    .with_comparison(
-                        self.symbols.unwrap().text(word),
-                        "test or compact attribute",
-                    ),
-                );
-                return Err(());
-            }
-            c.push(self.node(a, NodeKind::Attribute, Some(n), &[])?);
-        }
+        let codec_value = self.attributes(&mut c)?;
         let public = self.eat(sym::PUB);
         if public {
             c.push(self.node(self.pos - 1, NodeKind::Public, None, &[])?);
@@ -426,6 +397,9 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
                 return Err(());
             }
             return self.node(s, NodeKind::Function, Some(name), &c);
+        }
+        if codec_value {
+            return self.fail("LANG-5", "codec_value is an attribute of a function");
         }
         // `clone` is contextual: an item starting `clone [` or `clone (` is a clone body.
         if self.at(sym::CLONE) && matches!(self.word(1), sym::LBRACKET | sym::LPAREN) {

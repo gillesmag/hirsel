@@ -33,7 +33,12 @@ for opaque parts. They return None when a reached revision is unavailable. `reso
 an older writer's schema against c (defaulted fields, tombstones and removed variants) into a `Reader[T]`,
 and `read` and `read_at` decode under it. Resolution and both reads return
 `DecodeError` for data or schema errors. `key_make`, `encode_key` and `decode_key`
-are the hand-written key codec protocol. `encode_key` returns unit and `decode_key` returns
+are the hand-written key codec protocol. The encoder takes a borrowed `codec.KeySink`.
+Pass it to a `key_sink.write_*` operation or to `codec.emit_key_with` for a component.
+`encoded_key_len(k, x)` counts the emitted bytes without allocating.
+`encode_key_bounded(k, x, mut out, max)` uses that same count and returns
+`InsufficientSpace(required)` without changing the destination when either limit is short.
+A descending key inverts the bytes as they are written. `encode_key` returns unit and `decode_key` returns
 `Result[T, DecodeError]`.
 
 **Exact length and bounded append.** `encoded_len(c, x) -> Result[u64, EncodeError]`

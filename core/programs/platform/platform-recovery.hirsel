@@ -6,9 +6,9 @@ pub type Binding: codec + send {
 pub type Recovery: codec + send = Unmatched(launcher.Attempt, u64, Bytes, Option[u64]) | Adopted(
     launcher.Attempt, u64, Bytes)
 
-fn put_activation(k: (u64, u64), mut out: Bytes) {
-    std.codec.put_key_u64(k.0, mut out)
-    std.codec.put_key_u64(k.1, mut out)
+fn put_activation(k: (u64, u64), out: std.codec.KeySink) {
+    std.key_sink.write_u64(k.0, out)
+    std.key_sink.write_u64(k.1, out)
 }
 
 fn take_activation(raw: Bytes, mut at: u64) -> Result[(u64, u64), std.codec.DecodeError] {

@@ -118,6 +118,7 @@ impl Program<'_> {
                 .intern(TyKind::Fn(vec![], ty, false, crate::types::Callable::Plain));
         self.fns.push(FnDecl {
             is_test: false,
+            codec_value: false,
             cold: false,
             path,
             site,

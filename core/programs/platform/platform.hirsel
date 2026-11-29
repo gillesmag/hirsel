@@ -363,9 +363,9 @@ const BACKOFF_MAX_NS: u64 = 300000000000u64
 
 const CUTOVER_PAUSE_MS: u64 = 2000u64
 
-fn put_due(k: DueKey, mut out: Bytes) {
-    std.codec.put_key_u64(k.at, mut out)
-    std.codec.put_key_string(k.name, mut out)
+fn put_due(k: DueKey, out: std.codec.KeySink) {
+    std.key_sink.write_u64(k.at, out)
+    std.key_sink.write_string(k.name, out)
 }
 
 fn take_due(raw: Bytes, mut at: u64) -> Result[DueKey, std.codec.DecodeError] {

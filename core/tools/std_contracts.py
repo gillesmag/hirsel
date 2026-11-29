@@ -373,11 +373,13 @@ def native_compiler_contract(name, compiler, runtime, root, scratch, run, cc):
     diagnostics = product['diagnostics']
     expected = [('LANG-11', 'code.describe(old_put)', 'std@1/codec_sink/Sink'),
                 ('SEM-10', 'fn project(', 'a codec via projection must return a field view'),
-                ('SEM-10', 'let mut b: Bytes', 'a codec walk may inspect fields')]
+                ('SEM-10', 'let mut b: Bytes', 'a codec walk may inspect fields'),
+                ('LANG-11', 'code.describe(old_key)', 'std@1/key_sink/Sink'),
+                ('SEM-10', 'let mut scratch: Bytes', 'a codec_value function may only compute with scalars')]
     if (product['accepted'] or product['incomplete'] or product['resources'] or len(diagnostics) != len(expected)
             or not all(any(d['rule'] == rule and site in d['primary']['line_text'] and message in d['message']
                            for d in diagnostics) for rule, site, message in expected)):
-        return f'expected the raw encoder, via projection and scratch helper refusals: {diagnostics!r}'
+        return f'expected the value and key encoder refusals: {diagnostics!r}'
     return None
 
 

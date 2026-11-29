@@ -30,6 +30,10 @@ const BUILTINS: &[(&str, &str)] = &[
     ("core@1/core/List[u8]", "key_bytes"),
 ];
 
+pub(super) fn is_builtin_maker(name: &str) -> bool {
+    BUILTINS.iter().any(|&(_, maker)| maker == name)
+}
+
 pub(crate) const MAKERS: [&str; BUILTINS.len()] = {
     let mut names = [""; BUILTINS.len()];
     let mut i = 0;

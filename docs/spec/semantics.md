@@ -394,6 +394,15 @@ constructed from described functions. A walk propagates a component's refusal
 or returns `Error(CountOverflow(count))` for an unencodable value. No operation
 in the walk observes output length, output capacity or an allocation outcome.
 
+An ordered key encoder borrows its value and a `codec.KeySink`. It can emit
+ordered fields, match borrowed fields, or pass a field through a checked scalar
+function. The `@codec_value` attribute on a function requires borrowed scalar
+parameters and a scalar result. Its body may use scalar literals, constant
+scalars, local variables, scalar operators, conditionals, range loops and
+checked scalar calls. The compiler checks that function's own body against
+the restriction. Callers use the declared attribute. Key length and bounded
+append use the same emitted words as the ordinary key encoding.
+
 **Revision.** A codec's encoder, decoder and describer are described functions
 ([PROG-9](programs.md#prog-9-code-descriptors)): a hand-made codec is
 `codec.make(code.describe(e), code.describe(d), code.describe(w), least)`, a key codec

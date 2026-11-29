@@ -644,10 +644,10 @@ def run(root, compiler, runtime, contracts, engines, output, owners, cc=None, ti
                 inputs = scratch / 'inputs.json'
                 inputs.write_text(json.dumps(source_rows))
                 operation = 'run' if https or case.argv is not None else 'test'
-                owner = 'build' if operation == 'run' else 'tests'
+                setting_owner = 'build' if operation == 'run' else 'tests'
                 command = [str(compiler), operation, '--inputs', str(inputs), '--backend', engine,
                            '--runtime', str((record_runtime or runtime) if https or replay else runtime),
-                           '--store', str(work / 'store'), '--json', '--set', f'{owner}.root_limit={case.root_limit}', '-o', str(scratch / 'programs')]
+                           '--store', str(work / 'store'), '--json', '--set', f'{setting_owner}.root_limit={case.root_limit}', '-o', str(scratch / 'programs')]
                 if replay:
                     command.extend(['--replay', '--expect-verdict', 'Sealed', '--rerun'])
                 environment = None

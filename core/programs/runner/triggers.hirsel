@@ -85,12 +85,12 @@ fn outcomes_name() -> String {
     "store.triggers.outcomes"
 }
 
-fn put_id(id: Id, mut out: Bytes) {
-    std.codec.put_key_u64(id.store_hi, mut out)
-    std.codec.put_key_u64(id.store_lo, mut out)
-    std.codec.put_key_u32(id.branch, mut out)
-    std.codec.put_key_u64(id.version, mut out)
-    std.codec.put_key_u64(id.index, mut out)
+fn put_id(id: Id, out: std.codec.KeySink) {
+    std.key_sink.write_u64(id.store_hi, out)
+    std.key_sink.write_u64(id.store_lo, out)
+    std.key_sink.write_u32(id.branch, out)
+    std.key_sink.write_u64(id.version, out)
+    std.key_sink.write_u64(id.index, out)
 }
 
 fn take_id(raw: Bytes, mut at: u64) -> Result[Id, std.codec.DecodeError] {

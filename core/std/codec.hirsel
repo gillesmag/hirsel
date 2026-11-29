@@ -2629,9 +2629,11 @@ fn make_desc[T](take x: T) -> Result[Desc[T], DecodeError] {
     Ok(Desc(value: take x))
 }
 
+pub type KeySink = key_sink.Sink
+
 /// The key codec of T. Generated key codecs and the built-in ones below are the makers.
 pub opaque type Key[T] {
-    encoder: StaticFn[fn(T, mut Bytes) -> ()],
+    encoder: StaticFn[fn(T, KeySink) -> ()],
     decoder: StaticFn[fn(Bytes, mut u64) -> Result[T, DecodeError]],
     describer: StaticFn[fn(mut Schema) -> Result[(), EncodeError]],
     structural: bool
@@ -2643,7 +2645,7 @@ pub fn key_of[T]() -> Key[T] {
 }
 
 fn key_unit() -> Key[()] {
-    Key(encoder: code.describe(put_unit), decoder: code.describe(take_unit),
+    Key(encoder: code.describe(key_sink.write_unit), decoder: code.describe(take_unit),
         describer: code.describe(key_schema_unit), structural: true)
 }
 
@@ -2652,12 +2654,8 @@ fn key_schema_unit(mut s: Schema) -> Result[(), EncodeError] {
     Ok(())
 }
 
-fn put_key_desc[T](x: Desc[T], key: Key[T], mut out: Bytes) {
-    let mut raw: Bytes = list.new()
-    put_key_with(x.value, key, mut raw)
-    for byte in raw {
-        list.push(mut out, byte ^ 0xff)
-    }
+fn put_key_desc[T](x: Desc[T], key: Key[T], out: KeySink) {
+    key_sink.reversed(key.encoder, x.value, out)
 }
 
 fn take_key_desc[T](b: Bytes, mut at: u64, key: Key[T]) -> Result[Desc[T], DecodeError] {
@@ -2677,14 +2675,30 @@ fn schema_desc(mut s: Schema) {
 }
 
 /// A key codec from its parts. Ex: `codec.key_make(code.describe(id_put), code.describe(id_take), code.describe(id_schema))`
-pub fn key_make[T](e: StaticFn[fn(T, mut Bytes) -> ()], d: StaticFn[fn(Bytes, mut u64) -> Result[T,
+pub fn key_make[T](e: StaticFn[fn(T, KeySink) -> ()], d: StaticFn[fn(Bytes, mut u64) -> Result[T,
     DecodeError]], w: StaticFn[fn(mut Schema) -> Result[(), EncodeError]]) -> Key[T] {
     Key(encoder: e, decoder: d, describer: w, structural: false)
 }
 
 /// Appends x's key bytes to out. Fails: Capacity; out then holds a prefix of them.
 pub fn encode_key[T](k: Key[T], x: T, mut out: Bytes) {
-    (code.callable(k.encoder))(x, mut out)
+    key_sink.append(k.encoder, x, mut out)
+}
+
+/// The exact length of this key's ordered encoding.
+pub fn encoded_key_len[T](k: Key[T], x: T) -> u64 {
+    key_sink.count(k.encoder, x)
+}
+
+/// Append within the key budget and the existing capacity.
+pub fn encode_key_bounded[T](k: Key[T], x: T, mut out: Bytes, max: u64) -> Result[(),
+    BoundedEncodeError] {
+    let n = encoded_key_len(k, x)
+    if n > max || n > list.capacity(out) - list.len(out) {
+        return Error(InsufficientSpace(n))
+    }
+    encode_key(k, x, mut out)
+    Ok(())
 }
 
 /// Decodes all of b as one key: exactly the bytes encode_key produces, as decode.
@@ -2730,24 +2744,16 @@ pub fn schema_key[T](mut s: Schema, k: Key[T]) -> Result[(), EncodeError] {
 }
 
 /// A key component: what a generated tuple key calls per part.
-pub fn put_key_with[T](x: T, k: Key[T], mut out: Bytes) {
-    (code.callable(k.encoder))(x, mut out)
+pub fn emit_key_with[T](x: T, k: Key[T], out: KeySink) {
+    (code.callable(k.encoder))(x, out)
 }
 
 pub fn take_key_with[T](b: Bytes, mut at: u64, k: Key[T]) -> Result[T, DecodeError] {
     (code.callable(k.decoder))(b, mut at)
 }
 
-pub fn put_key_u8(x: u8, mut out: Bytes) {
-    put_byte(mut out, x)
-}
-
 pub fn take_key_u8(b: Bytes, mut at: u64) -> Result[u8, DecodeError] {
     take_u8(b, mut at)
-}
-
-pub fn put_key_u16(x: u16, mut out: Bytes) {
-    list.put_word_be(mut out, x)
 }
 
 pub fn take_key_u16(b: Bytes, mut at: u64) -> Result[u16, DecodeError] {
@@ -2757,19 +2763,11 @@ pub fn take_key_u16(b: Bytes, mut at: u64) -> Result[u16, DecodeError] {
     Ok(x)
 }
 
-pub fn put_key_u32(x: u32, mut out: Bytes) {
-    list.put_word_be(mut out, x)
-}
-
 pub fn take_key_u32(b: Bytes, mut at: u64) -> Result[u32, DecodeError] {
     need(b, at, 4)?
     let x: u32 = list.word_be(b, at)
     at += 4
     Ok(x)
-}
-
-pub fn put_key_u64(x: u64, mut out: Bytes) {
-    list.put_word_be(mut out, x)
 }
 
 pub fn take_key_u64(b: Bytes, mut at: u64) -> Result[u64, DecodeError] {
@@ -2779,19 +2777,9 @@ pub fn take_key_u64(b: Bytes, mut at: u64) -> Result[u64, DecodeError] {
     Ok(x)
 }
 
-pub fn put_key_i8(x: i8, mut out: Bytes) {
-    let bits: u8 = int.truncate(x)
-    put_byte(mut out, bits ^ 0x80)
-}
-
 pub fn take_key_i8(b: Bytes, mut at: u64) -> Result[i8, DecodeError] {
     let x = take_u8(b, mut at)?
     Ok(int.truncate(x ^ 0x80))
-}
-
-pub fn put_key_i16(x: i16, mut out: Bytes) {
-    let bits: u16 = int.truncate(x)
-    put_key_u16(bits ^ 0x8000, mut out)
 }
 
 pub fn take_key_i16(b: Bytes, mut at: u64) -> Result[i16, DecodeError] {
@@ -2799,19 +2787,9 @@ pub fn take_key_i16(b: Bytes, mut at: u64) -> Result[i16, DecodeError] {
     Ok(int.truncate(bits))
 }
 
-pub fn put_key_i32(x: i32, mut out: Bytes) {
-    let bits: u32 = int.truncate(x)
-    put_key_u32(bits ^ 0x80000000, mut out)
-}
-
 pub fn take_key_i32(b: Bytes, mut at: u64) -> Result[i32, DecodeError] {
     let bits = take_key_u32(b, mut at)? ^ 0x80000000
     Ok(int.truncate(bits))
-}
-
-pub fn put_key_i64(x: i64, mut out: Bytes) {
-    let bits: u64 = int.truncate(x)
-    put_key_u64(bits ^ 0x8000000000000000, mut out)
 }
 
 pub fn take_key_i64(b: Bytes, mut at: u64) -> Result[i64, DecodeError] {
@@ -2819,24 +2797,8 @@ pub fn take_key_i64(b: Bytes, mut at: u64) -> Result[i64, DecodeError] {
     Ok(int.truncate(x ^ 0x8000000000000000))
 }
 
-pub fn put_key_bool(x: bool, mut out: Bytes) {
-    put_bool(x, mut out)
-}
-
 pub fn take_key_bool(b: Bytes, mut at: u64) -> Result[bool, DecodeError] {
     take_bool(b, mut at)
-}
-
-pub fn put_key_bytes(x: Bytes, mut out: Bytes) {
-    list.reserve(mut out, list.len(x) + 2)
-    for byte in x {
-        put_byte(mut out, byte)
-        if byte == 0 {
-            put_byte(mut out, 0xff)
-        }
-    }
-    put_byte(mut out, 0)
-    put_byte(mut out, 0)
 }
 
 // The escaped run at `at`: how many bytes it unescapes to, and where its terminator ends.
@@ -2881,10 +2843,6 @@ pub fn take_key_bytes(b: Bytes, mut at: u64) -> Result[Bytes, DecodeError] {
     Ok(take raw)
 }
 
-pub fn put_key_string(x: String, mut out: Bytes) {
-    put_key_bytes(string.as_bytes(x), mut out)
-}
-
 /// As take_key_bytes, then UTF-8; Utf8 at the encoded byte that stops being UTF-8.
 pub fn take_key_string(b: Bytes, mut at: u64) -> Result[String, DecodeError] {
     let start = at
@@ -2919,7 +2877,7 @@ fn schema_bytes_type(mut s: Schema) -> Result[(), EncodeError] {
 }
 
 pub fn key_u8() -> Key[u8] {
-    Key(encoder: code.describe(put_key_u8), decoder: code.describe(take_key_u8),
+    Key(encoder: code.describe(key_sink.write_u8), decoder: code.describe(take_key_u8),
         describer: code.describe(key_schema_u8), structural: true)
 }
 
@@ -2929,7 +2887,7 @@ fn key_schema_u8(mut s: Schema) -> Result[(), EncodeError] {
 }
 
 pub fn key_u16() -> Key[u16] {
-    Key(encoder: code.describe(put_key_u16), decoder: code.describe(take_key_u16),
+    Key(encoder: code.describe(key_sink.write_u16), decoder: code.describe(take_key_u16),
         describer: code.describe(key_schema_u16), structural: true)
 }
 
@@ -2939,7 +2897,7 @@ fn key_schema_u16(mut s: Schema) -> Result[(), EncodeError] {
 }
 
 pub fn key_u32() -> Key[u32] {
-    Key(encoder: code.describe(put_key_u32), decoder: code.describe(take_key_u32),
+    Key(encoder: code.describe(key_sink.write_u32), decoder: code.describe(take_key_u32),
         describer: code.describe(key_schema_u32), structural: true)
 }
 
@@ -2949,7 +2907,7 @@ fn key_schema_u32(mut s: Schema) -> Result[(), EncodeError] {
 }
 
 pub fn key_u64() -> Key[u64] {
-    Key(encoder: code.describe(put_key_u64), decoder: code.describe(take_key_u64),
+    Key(encoder: code.describe(key_sink.write_u64), decoder: code.describe(take_key_u64),
         describer: code.describe(key_schema_u64), structural: true)
 }
 
@@ -2959,7 +2917,7 @@ fn key_schema_u64(mut s: Schema) -> Result[(), EncodeError] {
 }
 
 pub fn key_i8() -> Key[i8] {
-    Key(encoder: code.describe(put_key_i8), decoder: code.describe(take_key_i8),
+    Key(encoder: code.describe(key_sink.write_i8), decoder: code.describe(take_key_i8),
         describer: code.describe(key_schema_i8), structural: true)
 }
 
@@ -2969,7 +2927,7 @@ fn key_schema_i8(mut s: Schema) -> Result[(), EncodeError] {
 }
 
 pub fn key_i16() -> Key[i16] {
-    Key(encoder: code.describe(put_key_i16), decoder: code.describe(take_key_i16),
+    Key(encoder: code.describe(key_sink.write_i16), decoder: code.describe(take_key_i16),
         describer: code.describe(key_schema_i16), structural: true)
 }
 
@@ -2979,7 +2937,7 @@ fn key_schema_i16(mut s: Schema) -> Result[(), EncodeError] {
 }
 
 pub fn key_i32() -> Key[i32] {
-    Key(encoder: code.describe(put_key_i32), decoder: code.describe(take_key_i32),
+    Key(encoder: code.describe(key_sink.write_i32), decoder: code.describe(take_key_i32),
         describer: code.describe(key_schema_i32), structural: true)
 }
 
@@ -2989,7 +2947,7 @@ fn key_schema_i32(mut s: Schema) -> Result[(), EncodeError] {
 }
 
 pub fn key_i64() -> Key[i64] {
-    Key(encoder: code.describe(put_key_i64), decoder: code.describe(take_key_i64),
+    Key(encoder: code.describe(key_sink.write_i64), decoder: code.describe(take_key_i64),
         describer: code.describe(key_schema_i64), structural: true)
 }
 
@@ -2999,7 +2957,7 @@ fn key_schema_i64(mut s: Schema) -> Result[(), EncodeError] {
 }
 
 pub fn key_bool() -> Key[bool] {
-    Key(encoder: code.describe(put_key_bool), decoder: code.describe(take_key_bool),
+    Key(encoder: code.describe(key_sink.write_bool), decoder: code.describe(take_key_bool),
         describer: code.describe(key_schema_bool), structural: true)
 }
 
@@ -3009,12 +2967,12 @@ fn key_schema_bool(mut s: Schema) -> Result[(), EncodeError] {
 }
 
 pub fn key_bytes() -> Key[Bytes] {
-    Key(encoder: code.describe(put_key_bytes), decoder: code.describe(take_key_bytes),
+    Key(encoder: code.describe(key_sink.write_bytes), decoder: code.describe(take_key_bytes),
         describer: code.describe(schema_bytes_type), structural: true)
 }
 
 pub fn key_string() -> Key[String] {
-    Key(encoder: code.describe(put_key_string), decoder: code.describe(take_key_string),
+    Key(encoder: code.describe(key_sink.write_string), decoder: code.describe(take_key_string),
         describer: code.describe(key_schema_string), structural: true)
 }
 

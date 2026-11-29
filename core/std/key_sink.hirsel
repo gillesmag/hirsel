@@ -1,0 +1,102 @@
+/// A key writer emits a big-endian word at its wire width.
+pub opaque scoped type Sink {
+    word: scoped fn(u64, u8)
+}
+
+pub fn append[T](walk: StaticFn[fn(T, Sink)], x: T, mut out: Bytes) {
+    let s = Sink(word: scoped fn(bits: u64, width: u8) {
+        match width {
+            1u8 => {
+                let n: u8 = int.truncate(bits);
+                list.push(mut out, n)
+            },
+            2u8 => {
+                let n: u16 = int.truncate(bits);
+                list.put_word_be(mut out, n)
+            },
+            4u8 => {
+                let n: u32 = int.truncate(bits);
+                list.put_word_be(mut out, n)
+            },
+            _ => list.put_word_be(mut out, bits)
+        }
+    })
+    (code.callable(walk))(x, s)
+}
+
+pub fn count[T](walk: StaticFn[fn(T, Sink)], x: T) -> u64 {
+    let mut n = 0u64
+    let s = Sink(word: scoped fn(_bits: u64, width: u8) {
+        n += int.widen(width)
+    })
+    (code.callable(walk))(x, s)
+    n
+}
+
+pub fn reversed[T](walk: StaticFn[fn(T, Sink)], x: T, out: Sink) {
+    let inverted = Sink(word: scoped fn(bits: u64, width: u8) {
+        (out.word)(bits ^ 0xffffffffffffffff, width)
+    })
+    (code.callable(walk))(x, inverted)
+}
+
+pub fn write_unit(_x: (), _out: Sink) {}
+
+pub fn write_bool(x: bool, out: Sink) {
+    write_u8(if x {
+        1u8
+    } else {
+        0u8
+    }, out)
+}
+
+pub fn write_u8(x: u8, out: Sink) {
+    (out.word)(int.widen(x), 1u8)
+}
+
+pub fn write_u16(x: u16, out: Sink) {
+    (out.word)(int.widen(x), 2u8)
+}
+
+pub fn write_u32(x: u32, out: Sink) {
+    (out.word)(int.widen(x), 4u8)
+}
+
+pub fn write_u64(x: u64, out: Sink) {
+    (out.word)(x, 8u8)
+}
+
+pub fn write_i8(x: i8, out: Sink) {
+    let bits: u8 = int.truncate(x)
+    write_u8(bits ^ 128u8, out)
+}
+
+pub fn write_i16(x: i16, out: Sink) {
+    let bits: u16 = int.truncate(x)
+    write_u16(bits ^ 32768u16, out)
+}
+
+pub fn write_i32(x: i32, out: Sink) {
+    let bits: u32 = int.truncate(x)
+    write_u32(bits ^ 2147483648u32, out)
+}
+
+pub fn write_i64(x: i64, out: Sink) {
+    let bits: u64 = int.truncate(x)
+    write_u64(bits ^ 9223372036854775808u64, out)
+}
+
+pub fn write_bytes(x: Bytes, out: Sink) {
+    for byte in x {
+        write_u8(byte, out)
+        if byte == 0 {
+            write_u8(0xff, out)
+        }
+    }
+    write_u8(0, out)
+    write_u8(0, out)
+}
+
+pub fn write_string(x: String, out: Sink) {
+    write_bytes(string.as_bytes(x), out)
+}

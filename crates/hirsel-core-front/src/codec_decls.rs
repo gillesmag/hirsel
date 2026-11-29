@@ -253,7 +253,7 @@ impl Program<'_> {
 
     pub(crate) fn ordered_codec_protocol(&self) -> Option<&TupleCodecProtocol> {
         self.ordered_codec_protocol
-            .get_or_init(|| self.codec_protocol("put_key_with", "take_key_with", "schema_key"))
+            .get_or_init(|| self.codec_protocol("emit_key_with", "take_key_with", "schema_key"))
             .as_ref()
     }
 

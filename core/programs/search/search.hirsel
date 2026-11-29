@@ -192,12 +192,12 @@ pub fn analyze(analyzer: Tokenizer, text: String) -> Terms {
 // A statistics group's key: tag 0 for the corpus, tag 1 and the term for
 // a term. The corpus group's totals are the row count and the token sum;
 // a term group's count is its document frequency.
-fn encode_group(t: Term, mut out: Bytes) {
+fn encode_group(t: Term, out: std.codec.KeySink) {
     match t {
-        Corpus => std.codec.put_key_u8(CORPUS_TAG, mut out),
+        Corpus => std.key_sink.write_u8(CORPUS_TAG, out),
         Posting(term, _, _) => {
-            std.codec.put_key_u8(POSTING_TAG, mut out)
-            std.codec.put_key_string(term, mut out)
+            std.key_sink.write_u8(POSTING_TAG, out)
+            std.key_sink.write_string(term, out)
         },
     }
 }

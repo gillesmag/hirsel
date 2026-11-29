@@ -304,6 +304,7 @@ pub struct ParamDecl {
 pub struct FnDecl {
     /// PROG-4: only another test function may refer to this function.
     pub is_test: bool,
+    pub codec_value: bool,
     /// LANG-8: `cold fn`. Calls to it are cold sites and its body stays out of line.
     #[serde(default)]
     pub cold: bool,
@@ -458,6 +459,7 @@ impl Program<'_> {
                 };
                 let mut public = false;
                 let mut is_test = false;
+                let mut codec_value = false;
                 let mut cold = false;
                 let mut opaque = false;
                 let mut generics = vec![];
@@ -534,21 +536,10 @@ impl Program<'_> {
                         NodeKind::Attribute => {
                             self.claim_declaration_name(&mut attributes, at, c, "attribute");
                             let t = n.token.unwrap();
+                            codec_value |= item.tree.token_text(item.text, t) == "codec_value";
                             is_test |= item.tree.token_text(item.text, t) == "test";
                             if item.tree.token_text(item.text, t) == "compact" {
-                                let tokens = n.origin.tokens.clone();
-                                compact = item.tree.tokens
-                                    [tokens.start as usize..tokens.end as usize]
-                                    .iter()
-                                    .find_map(|t| {
-                                        match &item.text[t.span.start as usize..t.span.end as usize]
-                                        {
-                                            "u16" => Some(Width::U16),
-                                            "u32" => Some(Width::U32),
-                                            "u64" => Some(Width::U64),
-                                            _ => None,
-                                        }
-                                    });
+                                compact = encoding::compact_width(item, n);
                             }
                         }
                         _ => {}
@@ -568,6 +559,7 @@ impl Program<'_> {
                             .find(|&c| item.tree.node(c).kind == NodeKind::Block);
                         self.fns.push(FnDecl {
                             is_test,
+                            codec_value,
                             cold,
                             path,
                             result_site: site,
@@ -605,6 +597,7 @@ impl Program<'_> {
                     let body = item.tree.children(d).last().copied();
                     self.fns.push(FnDecl {
                         is_test: false,
+                        codec_value: false,
                         cold: false,
                         path: path.clone(),
                         result_site: site,
@@ -759,6 +752,7 @@ impl Program<'_> {
         let generics = generics_node.map_or(vec![], |g| self.generics(at, g));
         self.fns.push(FnDecl {
             is_test: false,
+            codec_value: false,
             cold: false,
             path,
             result_site: site,

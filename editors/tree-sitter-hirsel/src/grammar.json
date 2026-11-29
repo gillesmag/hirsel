@@ -115,6 +115,10 @@
               "value": "test"
             },
             {
+              "type": "STRING",
+              "value": "codec_value"
+            },
+            {
               "type": "SEQ",
               "members": [
                 {
