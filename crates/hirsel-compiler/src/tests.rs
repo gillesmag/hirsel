@@ -42,6 +42,24 @@ fn refusal(script: &str, caps: Caps) -> Refusal {
         .unwrap_err()
 }
 
+#[test]
+fn a_masking_policy_is_refused_before_a_job_is_allocated() {
+    const INDEX_MASKING: u64 = 0b10;
+
+    let dir = tempfile::tempdir().unwrap();
+    let scratch = dir.path().join("scratch");
+    let service = service(dir.path(), "exit 71", caps(), 1, 0);
+    let masking = Request {
+        policy: INDEX_MASKING,
+        ..request(Target::X86_64Linux)
+    };
+    assert!(matches!(
+        service.compile(&masking),
+        Err(Refusal::Unsupported(_))
+    ));
+    assert!(!scratch.exists());
+}
+
 fn module(target: Target) -> Vec<u8> {
     Image {
         header: Header {
