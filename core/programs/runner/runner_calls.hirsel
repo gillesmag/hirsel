@@ -5,9 +5,9 @@
 // - outcome bytes are std.codec.put_result of the body's Result[u64, u32];
 // - versions count commits from STORE-SPEC v2.8, where every commit, schema commits
 //   included, advances the branch version by one. Each case's store creates the table
-//   "data" (version 1); place_head commits nothing. A call's store.admit is one commit and
-//   its run, its aborted run's frame or its reply-only commit is the next; a refusal, a
-//   Duplicate, a Refused(HistoryUnavailable) and a Refused(RequestMismatch) commit nothing.
+//   "data" (version 1). Ordinary admission reserves a position without advancing the version
+//   (STORE-SPEC §1.8 S7). Completing the position commits the outcome. A duplicate, an older
+//   completed position and a digest mismatch at the latest position advance nothing.
 //   A write returns its own commit's version.
 type Hd: shareable + send {
     t: store.Table[u64, u64],
@@ -780,20 +780,20 @@ fn drive_duplicate(take d: Drive) -> () waits {
     let s0 = conn(d, 1u64)
     ask(s0, d.clock, 0u64, 0u64, k_write(), u64_arg(5u64), LATER)
     let first = frame(s0)
-    want(ok_value(first.outcome) == Some(3u64) && first.version == 3u64, "duplicate: first answer")
+    want(ok_value(first.outcome) == Some(2u64) && first.version == 2u64, "duplicate: first answer")
     hang(take s0)
     let s1 = conn(d, 1u64)
     ask(s1, d.clock, 0u64, 0u64, k_write(), u64_arg(5u64), LATER)
     let again = frame(s1)
     want(is(again.outcome, first.outcome), "duplicate: byte-equal reply")
-    want(again.version >= 3u64, "duplicate: frame below the commit it reports")
+    want(again.version >= 2u64, "duplicate: frame below the commit it reports")
     ask(s1, d.clock, 0u64, 1u64, k_write(), u64_arg(6u64), LATER)
     let next = frame(s1)
-    want(ok_value(next.outcome) == Some(5u64) && next.version == 5u64, "duplicate: p1 at 5")
+    want(ok_value(next.outcome) == Some(3u64) && next.version == 3u64, "duplicate: p1 at 3")
     ask(s1, d.clock, 0u64, 0u64, k_write(), u64_arg(5u64), LATER)
     let old = frame(s1)
-    want(is(old.outcome, Refused(HistoryUnavailable)) && old.version == 5u64,
-        "duplicate: HistoryUnavailable at 5")
+    want(is(old.outcome, Refused(HistoryUnavailable)) && old.version == 3u64,
+        "duplicate: HistoryUnavailable at 3")
     hang(take s1)
 }
 

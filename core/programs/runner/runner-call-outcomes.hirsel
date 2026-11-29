@@ -272,7 +272,7 @@ fn drive_session_mismatch(take d: Drive) -> () waits {
     result.unwrap(task.join(take proxy))
     let s1 = conn(d, 1u64)
     ask(s1, d.clock, 0u64, 0u64, k_write(), u64_arg(5u64), LATER)
-    want(ok_value(frame(s1).outcome) == Some(3u64), "session_mismatch: x ran once, at 3")
+    want(ok_value(frame(s1).outcome) == Some(2u64), "session_mismatch: x ran once, at 2")
     hang(take s1)
 }
 

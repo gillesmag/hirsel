@@ -158,7 +158,7 @@ pub fn serve_connection[C: send](tasks: Tasks, take upgraded: std.wsock.Upgraded
         managed: None, allocate: Some(take allocate))
     let run: fn(take WireOwner[C]) -> Result[(), std.wsock.Error] waits = wire_connection_owner
     let allowance = if wire_configuration(c) {
-        let pool = option.unwrap(charge.task(bytes[()], wire_connection_pool_bytes(c)))
+        let pool = option.unwrap(charge.task(bytes[()], wire_connection_pool_bytes(c, window)))
         let inbox = option.unwrap(charge.channel(bytes[WireAllocation[C]], WIRE_SESSION_SLOTS))
         WIRE_OWNER_FLOOR - wire_owner_task_bytes() + c.n_granted + bind_term + pool + inbox
     } else {
@@ -180,9 +180,13 @@ fn wire_connection_owner[C: send](take x: WireOwner[C]) -> Result[(), std.wsock.
         Some(take a) => take a,
         None => return Error(Configuration)
     }
+    let window = operator.call_window(operator.defaults())
+    let n = wire_connection_pool_bytes(c, window)
+    if let Some(shortage) = wire_credit_budget(c, n, 1u64, window) {
+        return Error(Allocation(window_budget_capacity(shortage)))
+    }
     let allocated: Result[(Sender[WireAllocation[C]], Sender[CreditRelease], Task[()]), Capacity] =
-        start_wire_pool(owner.tasks, c, owner.clock, wire_connection_pool_bytes(c),
-        WIRE_SESSION_SLOTS, operator.call_window(operator.defaults()), take allocate)
+        start_wire_pool(owner.tasks, c, owner.clock, n, WIRE_SESSION_SLOTS, window, take allocate)
     let (take to, take releases, take holding) = match take allocated {
         Ok(take pair) => take pair,
         Error(cap) => return Error(Allocation(cap)),

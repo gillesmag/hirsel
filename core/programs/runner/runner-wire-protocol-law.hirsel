@@ -79,9 +79,10 @@ fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network
         wire_service_allocate(mut context, held, take plan)
     }
     let window = operator.call_window(operator.defaults())
+    let pool_bytes = wire_connection_pool_bytes(config, window)
     let allocation: Result[(Sender[WireAllocation[WireSession[()]]], Sender[CreditRelease], Task[
-        ()]), Capacity] = start_wire_pool(tasks, config, clock, wire_connection_pool_bytes(config),
-        2u64, window, take allocate)
+        ()]), Capacity] = start_wire_pool(tasks, config, clock, pool_bytes, 2u64, window,
+        take allocate)
     let (take pool, take releases, take pooling) = result.unwrap(take allocation)
     let service: Service[WireSession[()]] = wire_service_seed(random, no_wire(), head, clock, tasks,
         config, string.new())
@@ -91,7 +92,7 @@ fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network
         publisher: take pub_input, c: config, reclaim_ns: window.reclaim_ns, clock: clock,
         tasks: tasks, control: None, completion: take completion, allocation: take pool,
         credit_returns: take releases, report: None)
-    let allowance = WIRE_OWNER_FLOOR + wire_connection_pool_bytes(config)
+    let allowance = WIRE_OWNER_FLOOR + pool_bytes
     let serve: fn(take WireAccept[WireSession[()]]) -> Result[(), std.wsock.Error] waits =
         wire_accepted
     let mut request: Bytes = clone(

@@ -10,8 +10,19 @@ type WireOwner[C: send]: send {
     allocate: Option[own[send] fn(mut C, take ServiceAllocation) -> Result[ServicePlan, u16]]
 }
 
-fn wire_connection_pool_bytes(c: WireConfig) -> u64 {
-    order.min(c.n_pool, wire_fixed_pool_bytes(c))
+// A standalone connection owns its pool. Reserve its session work, a progress
+// unit of call credit, and the return channel for the resulting pool size.
+fn wire_connection_pool_bytes(c: WireConfig, window: operator.Window) -> u64 {
+    let work = wire_fixed_pool_bytes(c) + CREDIT_ITEM_BYTES + wire_window_buffers(window)
+    let mut n = order.min(c.n_pool, work)
+    loop {
+        let return_capacity = wire_return_capacity(c, n, 1u64, window.calls)
+        let required = order.min(c.n_pool, work + wire_return_fixed(return_capacity))
+        if n == required {
+            return n
+        }
+        n = required
+    }
 }
 
 // What the owner holds for whoever started it until it ends: the accept

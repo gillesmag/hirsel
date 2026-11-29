@@ -536,12 +536,16 @@ fn wire_window_item(frame_max: u64, byte_count: u64) -> u64 {
     order.min(byte_count, int.saturating_sub(frame_max, CALL_FRAME_HEADER_BYTES))
 }
 
+fn wire_window_buffers(window: operator.Window) -> u64 {
+    2u64 * wire_window_item(WIRE_FRAME_MAX, window.byte_count)
+}
+
 fn wire_credit_budget(c: WireConfig, pool_bytes: u64, sessions: u64, window: operator.Window) ->
     Option[WindowBudget] {
     let service_job = wire_service_job_bytes(c)
     let credit_returns = wire_return_fixed(wire_return_capacity(c, pool_bytes, sessions,
         window.calls))
-    let item_buffers = 2u64 * wire_window_item(WIRE_FRAME_MAX, window.byte_count)
+    let item_buffers = wire_window_buffers(window)
     if pool_bytes < service_job + credit_returns + CREDIT_ITEM_BYTES + item_buffers {
         return Some(WindowBudget(service_job, credit_returns, call_record: CREDIT_ITEM_BYTES,
             item_buffers, pool_bytes))

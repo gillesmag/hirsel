@@ -945,21 +945,27 @@ fn keep_answers(mut waiting: List[Replies], take answers: List[CallAnswer]) {
 pub fn hold_session_mismatch_reply(take seed: (Sender[HeadInput], Receiver[HeadInput], Sender[
     ()])) waits {
     let (take head, take from, take ready) = take seed
-    let mut first = loop {
-        let next = result.unwrap(channel.receive(from))
-        match take next {
-            RunRequest(Req(e: Requested(take request))) => break take request,
+    let mut batch = loop {
+        match result.unwrap(channel.receive(from)) {
+            RunRequests(take requests) => break take requests,
             take message => result.unwrap(channel.send(head, take message)),
         }
     }
+    if list.len(batch) != 1u64 {
+        fail("session_mismatch: expected the first Call to contain one request")
+    }
     let (answer, received): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
-    first.reply_to = WireReply(take answer, None)
-    result.unwrap(channel.send(head, RunRequest(Req(e: Requested(take first)))))
+    if let Requested(Request(reply_to: WireReply(mut to, _), ..)) = batch[0u64].e {
+        to = take answer
+    } else {
+        fail("session_mismatch: expected a wire request")
+    }
+    result.unwrap(channel.send(head, RunRequests(take batch)))
     let WireEvent(e: FromRunner(Notice(e: Updated(reply)))) = result.unwrap(channel.receive(
         received)) else {
         fail("session_mismatch: the publisher did not answer the first call")
     }
-    if reply.version != 3u64 || list.len(reply.outcomes) != 1u64 {
+    if reply.version != 2u64 || list.len(reply.outcomes) != 1u64 {
         fail("session_mismatch: expected one outcome at the first commit")
     }
     result.unwrap(channel.send(ready, ()))
