@@ -286,6 +286,9 @@ of `[version,release_index,first_head_size]` rows. It may be rebuilt by scanning
 log; lag may delay discovery. A publisher receipt supplies the same locator immediately.
 Clients check hints against the logs. The history is sufficient to regenerate every hint.
 
+The origin reserves `/`, `/search`, `/p/` and `/assets/` for a human-readable view of the
+registry. These paths carry no protocol meaning, and clients must not depend on them.
+
 0. **Admit before any write.** Verify the precise intent and current scope authority,
    capture the parent and authenticated child history, check the Zstd and C limits and P,
    and run §2. Check that header identity and version equal the requested label. Check all row
