@@ -2,7 +2,7 @@
 """Standalone runner for Fleet T1/T2 formal specs and proofs (opt-in, not pre-push).
 
 Checks:
-  1. TLC bounded model check of proofs/fleet/FleetMove.tla (N=3, MaxEpoch=4).
+  1. TLC bounded model check, competing-permit witness and stale-ORIGIN control.
   2. TLC NDJSON trace validation of proofs/fleet/TraceFleetMove.tla against SM1 traces.
   3. Quint typecheck, randomized invariant check, and ITF MBT trace generation on fleet_move.qnt.
   4. Veil (Lean 4) all-N inductive fencing proof in proofs/fleet/FleetMoveVeil.lean.
@@ -45,13 +45,33 @@ def tlc_classpath():
 
 def check_tlc():
     with tempfile.TemporaryDirectory(prefix="tlc-fleet-") as meta:
-        run(
-            ["java", "-XX:+UseParallelGC", "-cp", tlc_classpath(), "tlc2.TLC",
-             "-noGenerateSpecTE", "-deadlock", "-workers", "4", "-metadir", f"{meta}/mc",
-             "-config", "FleetMove.cfg", "FleetMove.tla"],
-            cwd=HERE,
-        )
-    print("PASS Fleet bounded exploration", flush=True)
+        command = ["java", "-Xmx1g", "-XX:+UseParallelGC", "-cp", tlc_classpath(),
+                   "tlc2.TLC", "-noGenerateSpecTE", "-deadlock"]
+        run([*command, "-workers", "4", "-metadir", f"{meta}/mc",
+             "-config", "FleetMove.cfg", "FleetMove.tla"], cwd=HERE)
+        print("PASS Fleet bounded exploration", flush=True)
+        expect_invariant(command, meta, "Witness", "NoCompetingPermitWinner")
+        expect_invariant(command, meta, "Negative", "OriginEpochMatchesHead", exhaustive=True)
+
+
+def expect_invariant(command, meta, config, invariant, exhaustive=False):
+    options = ["-continue"] if exhaustive else []
+    result = subprocess.run(
+        [*command, *options, "-workers", "1", "-metadir", f"{meta}/{config}",
+         "-config", f"FleetMove{config}.cfg", "FleetMove.tla"],
+        cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+    )
+    output = result.stdout
+    errors = set(re.findall(r"^Error: (.+)$", output, re.MULTILINE))
+    errors.discard("The behavior up to this point is:")
+    complete = re.search(r"^\d+ states generated, \d+ distinct states found, 0 states left on queue\.$",
+                         output, re.MULTILINE)
+    # TLC exits 12 on the first invariant failure, or 0 after exhausting -continue.
+    status = result.returncode == 0 and complete if exhaustive else result.returncode == 12
+    if not status or errors != {f"Invariant {invariant} is violated."}:
+        print(output, file=sys.stderr)
+        raise SystemExit(f"Fleet {config}: expected exactly the {invariant} violation")
+    print(f"PASS Fleet {config}: TLC reached {invariant}", flush=True)
 
 
 def trace_from_tests(report):

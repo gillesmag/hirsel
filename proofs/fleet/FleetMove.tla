@@ -133,6 +133,9 @@ SpawnContinue ==
  * On match: installs (epoch + 1, fresh_holder) and writes ORIGIN per O1/O3.
  * On mismatch: returns Superseded with zero mutation to head.
  *)
+AdvanceOriginEpoch(old, new) == new
+KeepOriginEpoch(old, new) == old
+
 ExecCas(op) ==
     /\ op \in inflight
     /\ inflight' = inflight \ {op}
@@ -143,7 +146,7 @@ ExecCas(op) ==
             IN /\ head' = [
                       epoch          |-> new_ep,
                       holder         |-> op.holder,
-                      origin_epoch   |-> new_ep,
+                      origin_epoch   |-> AdvanceOriginEpoch(head.origin_epoch, new_ep),
                       origin_attempt |-> op.attempt,
                       origin_class   |-> op.class,
                       permit_epoch   |-> p_ep,
@@ -181,6 +184,19 @@ Next ==
     \/ ReadSettle
 
 Spec == Init /\ [][Next]_vars
+
+\* TLC must find a Permit CAS winner with its competing open still in flight.
+NoCompetingPermitWinner ==
+    ~( /\ head.origin_class = "Permit"
+       /\ Cardinality(open_permits) = 2
+       /\ \E p \in open_permits :
+            /\ p.attempt = head.origin_attempt
+            /\ p.expect_epoch + 1 = head.epoch
+            /\ \E op \in inflight :
+                 /\ op.class = "Permit"
+                 /\ op.attempt # p.attempt
+                 /\ op.expect_epoch = p.expect_epoch
+                 /\ op.expect_holder = p.expect_holder )
 
 (* ---- Safety Invariants ---- *)
 
