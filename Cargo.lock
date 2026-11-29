@@ -1610,6 +1610,7 @@ dependencies = [
  "hirsel-guard",
  "hirsel-mod",
  "hirsel-rt-kernel",
+ "libc",
  "tempfile",
 ]
 

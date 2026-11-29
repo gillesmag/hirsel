@@ -27,6 +27,20 @@ macro_rules! address {
             None
         }
     }};
+    // rustc emits calls to these libc functions in the same codegen unit.
+    // Declaring one as a data symbol conflicts with its function declaration.
+    (memcmp) => {
+        Some((libc::memcmp as *const ()).addr())
+    };
+    (memcpy) => {
+        Some((libc::memcpy as *const ()).addr())
+    };
+    (memmove) => {
+        Some((libc::memmove as *const ()).addr())
+    };
+    (memset) => {
+        Some((libc::memset as *const ()).addr())
+    };
     ($symbol:ident) => {{
         unsafe extern "C" {
             static $symbol: u8;
