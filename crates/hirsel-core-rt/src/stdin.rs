@@ -431,7 +431,7 @@ impl ReadRequest {
     }
 }
 
-pub struct Operations {
+pub(crate) struct Operations {
     pub(crate) step: unsafe fn(*mut Request, u64, bool) -> Step,
     pub(crate) abort: unsafe fn(*mut Request, u64, u8) -> Outcome,
 }

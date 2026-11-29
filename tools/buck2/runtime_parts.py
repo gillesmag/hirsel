@@ -48,7 +48,13 @@ def main():
             source = Path(scratch) / "runtime.a"
             bundle(tool("llvm-ar"), source, [args.archive, *args.native_archive],
                    args.native_object, environment)
-        subprocess.run([tool("llvm-objcopy"), "--strip-debug", source, args.stripped],
+        # Wasmtime's raw libcalls use #[used] to survive Rust LTO. Once Rust has
+        # emitted native objects, the VM's builtin table supplies their live
+        # relocations. Remove the ELF retention markers so that programs with
+        # no contained modules can discard the VM at the final link.
+        subprocess.run([tool("llvm-objcopy"), "--strip-debug", "--wildcard",
+                        "--remove-section=.data.rel.ro.*8wasmtime7runtime2vm8libcalls3raw*9I_AM_USED",
+                        source, args.stripped],
                        check=True, env=environment)
     if args.builtins:
         members = subprocess.check_output([tool("llvm-ar"), "t", args.stripped], text=True, env=environment).split()

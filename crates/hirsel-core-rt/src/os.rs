@@ -156,11 +156,14 @@ impl OsProvider {
         &mut self,
         directory: Option<&DirectoryOperations>,
         compiler: Option<&'static crate::entry::CompilerOperations>,
-        stdin_secret: Option<&'static crate::stdin::Operations>,
+        stdin_secret: Option<&'static crate::stdin_secret::Operations>,
     ) -> Provider {
         self.issue_file = directory.map(|ops| ops.issue);
         self.compiler_ops = compiler;
-        self.stdin_secret_ops = stdin_secret;
+        self.stdin_secret_ops = stdin_secret.map(|operations| {
+            crate::process::install_input_restore(operations.restore);
+            &operations.request
+        });
         Provider {
             state: (self as *mut Self).cast(),
             wait,

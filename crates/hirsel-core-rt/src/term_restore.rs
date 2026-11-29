@@ -51,8 +51,6 @@ impl Drop for Armed {
 /// Publishes `saved` for `fd`, then sets the quiet modes with `TCSAFLUSH`. Arming does not block `SIGTTOU`, so a background process stops
 /// here instead of changing the foreground's terminal.
 pub(crate) fn arm(fd: i32, saved: &libc::termios) -> Result<Armed, ArmError> {
-    static RESTORE: fn() = restore_now;
-    crate::process::install_input_restore(&RESTORE);
     let word = {
         let mut generation = SLOT.lock().unwrap();
         if STATE.load(Ordering::Relaxed) != 0 {

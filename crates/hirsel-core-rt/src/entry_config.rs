@@ -54,7 +54,7 @@ pub struct OsConfig {
     /// Other values carry the resolved allowance plus one.
     pub place: u64,
     pub compiler_ops: *const CompilerOperations,
-    pub stdin_secret_ops: *const crate::stdin::Operations,
+    pub stdin_secret_ops: *const crate::stdin_secret::Operations,
 }
 impl OsConfig {
     pub(crate) fn with_default_operations(&self) -> Self {

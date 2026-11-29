@@ -700,15 +700,17 @@ pub unsafe extern "C" fn hirsel_core_args_get(
 
 // Only secret input installs this callback. The terminating signal paths
 // must read it without a lock and may run on a different thread.
-static INPUT_RESTORE: AtomicPtr<fn()> = AtomicPtr::new(std::ptr::null_mut());
+static INPUT_RESTORE: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 
-pub(crate) fn install_input_restore(restore: &'static fn()) {
-    INPUT_RESTORE.store(std::ptr::from_ref(restore).cast_mut(), Ordering::Release);
+pub(crate) fn install_input_restore(restore: fn()) {
+    INPUT_RESTORE.store(restore as *mut (), Ordering::Release);
 }
 
 pub(crate) fn restore_input_now() {
-    // SAFETY: installation publishes an immutable static callback.
-    if let Some(restore) = unsafe { INPUT_RESTORE.load(Ordering::Acquire).as_ref() } {
+    let callback = INPUT_RESTORE.load(Ordering::Acquire);
+    if !callback.is_null() {
+        // SAFETY: only installation publishes non-null values, cast from fn().
+        let restore: fn() = unsafe { std::mem::transmute(callback) };
         restore();
     }
 }

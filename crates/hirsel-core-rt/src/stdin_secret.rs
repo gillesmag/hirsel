@@ -235,8 +235,15 @@ unsafe fn abort(request: *mut Request, token: u64, reason: u8) -> Outcome {
 }
 
 #[unsafe(no_mangle)]
-pub static hirsel_core_os_stdin_secret_ops: crate::stdin::Operations =
-    crate::stdin::Operations { step, abort };
+pub static hirsel_core_os_stdin_secret_ops: Operations = Operations {
+    request: crate::stdin::Operations { step, abort },
+    restore: crate::term_restore::restore_now,
+};
+
+pub struct Operations {
+    pub(crate) request: crate::stdin::Operations,
+    pub(crate) restore: fn(),
+}
 
 /// `stdin.read_secret(i, uses, until)`. The policy and the charge are decided
 /// before the provider, so their refusals pass no replay point.
