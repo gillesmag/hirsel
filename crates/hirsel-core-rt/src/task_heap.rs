@@ -483,6 +483,39 @@ mod tests {
     }
 
     #[test]
+    fn fresh_dedicated_reserves_fault_only_on_use() {
+        const BYTES: usize = 2 << 20;
+        const LIMIT: u64 = 6 * BYTES as u64;
+        if crate::test_process::run_isolated(
+            "task_heap::tests::fresh_dedicated_reserves_fault_only_on_use",
+        ) {
+            return;
+        }
+        let context = context::new(LIMIT);
+        let payer = unsafe { context.current.payer() };
+        let mut live = Vec::new();
+        for kind in [block::PLAIN, block::GRAPH, block::RESOURCE] {
+            for growable in [false, true] {
+                block::admit_storage(payer, Some(BYTES as u64)).unwrap();
+                let payload = hirsel_rt_kernel::task_heap::allocation::allocate(
+                    &context, payer, BYTES, 8, kind, growable,
+                );
+                assert_eq!(resident_pages(payload, BYTES), 0);
+                // SAFETY: the test owns the newly admitted payload through release.
+                unsafe { payload.as_ptr().write_volatile(1) };
+                assert_eq!(resident_pages(payload, BYTES), 1);
+                live.push(payload);
+            }
+        }
+        assert_eq!(context.available(), 0);
+        for payload in live {
+            // SAFETY: return the original slot and its entire charge exactly once.
+            unsafe { block::free_in(&context, payload, BYTES as u64) };
+        }
+        assert_eq!(context.available(), LIMIT);
+    }
+
+    #[test]
     fn emptied_dedicated_pages_stay_resident_within_the_peak_until_idle() {
         // Any idle worker in the process can purge these pages.
         if crate::test_process::run_isolated(

@@ -756,21 +756,26 @@ impl Heap {
     }
 
     /// # Safety
-    /// The caller owns the heap and `page`'s free list holds a slot of `class`.
+    /// The caller owns the heap and the page has a free slab slot or an unused dedicated slot.
     #[inline(always)]
     unsafe fn take(page: PagePointer, payer: Payer, class: Class, bytes: usize) -> NonNull<u8> {
         // SAFETY: the caller owns the page's slots.
         unsafe {
             let slots = &mut *page.as_ref().slots.get();
-            let free = NonNull::new_unchecked(slots.free);
-            #[cfg(feature = "memcheck")]
-            allocation_check::link_access(free, true);
-            slots.free = free.cast::<*mut u8>().read();
-            let pointer = free;
+            let pointer = if class.slab {
+                let free = NonNull::new_unchecked(slots.free);
+                #[cfg(feature = "memcheck")]
+                allocation_check::link_access(free, true);
+                slots.free = free.cast::<*mut u8>().read();
+                Page::payer_tag(free, class.payer_offset).write(payer);
+                free
+            } else {
+                // A dedicated page has one slot. Its descriptor holds the
+                // address and payer without faulting in the payload.
+                slots.bump = 1;
+                slots.first
+            };
             slots.live += 1;
-            if class.slab {
-                Page::payer_tag(pointer, class.payer_offset).write(payer);
-            }
             #[cfg(feature = "memcheck")]
             {
                 slots.checked_bytes = bytes;
@@ -835,8 +840,7 @@ impl Heap {
                     after > before,
                     reused_reservation,
                 );
-            }
-            if (*page.as_ref().slots.get()).free.is_null() {
+            } else if (*page.as_ref().slots.get()).free.is_null() {
                 extend(heap, pages, page, class);
             }
             let pointer = Self::take(page, payer, class, bytes);
