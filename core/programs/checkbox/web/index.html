@@ -49,9 +49,8 @@
     <p id="status" role="status">Connecting…</p>
   </main>
   <script type="module">
-    import {Client, BrowserStorage} from './client.js';
+    import {Client, BrowserStorage, signals} from './client.js';
     import {bind, identity, kind, want} from './entries.js';
-    import {Frame} from './frame.js';
 
     const width = 1000;
     const pixels = width * width;
@@ -145,7 +144,7 @@
       return created;
     });
     const client = await Client.open({
-      url: url.href, frame: Frame, wants: want, kinds: kind, identity, credential: async () => credential, storage: new BrowserStorage(),
+      url: url.href, crashDurable: true, wants: want, kinds: kind, identity, credential: async () => credential, storage: new BrowserStorage(),
       onDiagnostic: message => console.warn(message),
       onState: state => {
         if (state === 'Backoff' || state === 'Connecting') status.textContent = 'Connecting…';
@@ -154,24 +153,27 @@
       },
     });
     const api = bind(client);
-    const board = api.subscribeDecoded.main.board(undefined, {
-      onChange,
-      onEvent(_, {payload}) {
-        status.textContent = `Pixel ${payload.index + 1} ${payload.checked ? 'checked' : 'unchecked'}.`;
-      },
+    const adapter = signals(client, console.warn);
+    const committed = api.subscribeDecoded.main.board(undefined);
+    const board = adapter.track(committed, onChange);
+    client.observe(unit => {
+      if (unit.tag !== 'Batch') return;
+      for (const {handle, occurrence: {payload}} of unit.events) {
+        if (handle === board.id) status.textContent = `Pixel ${payload.index + 1} ${payload.checked ? 'checked' : 'unchecked'}.`;
+      }
     });
 
     async function toggle(i) {
       if (!painted || busy || client.state !== 'Ready') return;
       busy = true;
       try {
-        const outcome = await api.call.main.toggle(i, {optimistic(draft) {
+        const outcome = await adapter.preview(api.call.main.toggle(i), projection => {
           const key = i >> 9;
-          const row = draft.get(board, 'chunks', key);
+          const row = projection.get(board, 'chunks', key);
           const data = (row?.value.value ?? empty).slice();
           data[(i >> 3) & (chunkSize - 1)] ^= 1 << (i & 7);
-          draft.put(board, 'chunks', key, {slot: 'chunks', key, value: {tag: 'Some', value: data}});
-        }});
+          projection.put(board, 'chunks', key, {slot: 'chunks', key, value: {tag: 'Some', value: data}});
+        });
         if (outcome.tag !== 'Returned' || outcome.value.tag !== 'Ok') {
           status.textContent = `Toggle failed (${outcome.value?.tag ?? outcome.tag}).`;
         }

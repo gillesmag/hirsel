@@ -49,7 +49,7 @@ def apple_metadata_checks(targets):
         "core/std/**",
         "core/tests/decoder-corpus/**",
         "docs/spec/**",
-        "sdk/client/*.ts",
+        "sdk/client/package.json",
         ".cargo/config*",
     ]) + [
         "Cargo.lock",

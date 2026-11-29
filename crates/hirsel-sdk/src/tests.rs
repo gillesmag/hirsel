@@ -84,7 +84,7 @@ fn sdk_stub_paths_namespace_by_module() {
         assert!(files["entries.js"].contains(line), "{line}");
     }
     assert!(files["entries.d.ts"].contains(
-        "export function bind(client: Transport): {call: { \"a\": { \"get\": (args: codec.Args0, options?: CallOptions) => Promise<Outcome<codec.Result0>> }; \"b\": { \"get\": (args: codec.Args1, options?: CallOptions) => Promise<Outcome<codec.Result1>> }; \"x\": { \"y\": { \"get\": (args: codec.Args2, options?: CallOptions) => Promise<Outcome<codec.Result2>> } } }; subscribe: {  }; subscribeDecoded: {  }; room: {  } };\n"
+        "export function bind(client: Transport): {call: { \"a\": { \"get\": (args: codec.Args0, options?: CallOptions) => PendingCall<Outcome<codec.Result0>> }; \"b\": { \"get\": (args: codec.Args1, options?: CallOptions) => PendingCall<Outcome<codec.Result1>> }; \"x\": { \"y\": { \"get\": (args: codec.Args2, options?: CallOptions) => PendingCall<Outcome<codec.Result2>> } } }; subscribe: {  }; subscribeDecoded: {  }; room: {  } };\n"
     ));
     assert_eq!(
         stub_path(&entry("x", "%74oggle").identity).unwrap(),
@@ -380,6 +380,13 @@ fn sdk_event_entry_contract() {
             .collect::<BTreeMap<_, _>>()
     };
     assert_eq!(contents(first.path()), contents(second.path()));
+    let protocol = first.path().join("protocol");
+    write_ts_protocol(frame, &protocol).unwrap();
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    assert_eq!(
+        contents(&protocol),
+        contents(&repo.join("sdk/client/protocol"))
+    );
     let tool = |name| {
         std::env::var_os(name).map(|p| {
             Path::new(env!("CARGO_MANIFEST_DIR"))

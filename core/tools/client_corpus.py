@@ -8,7 +8,6 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from contract_exec import source_manifest
 from store_tests import ROOT, inputs, place_fixture
 
 
@@ -53,31 +52,22 @@ def generate(root, compiler, runtime, node=None, controls=()):
         subprocess.run(command, cwd=work, check=True, stdout=subprocess.DEVNULL)
         corpus = subprocess.check_output([executable], cwd=work)
         if node:
-            # The witness replays Runner's recorded bytes into the TypeScript client. Its
-            # expected values are the manifest's, which the probe took from the Store.
-            # Any Place yields the Frame codec. This one is the recovery laws' Place.
+            # Generate once from the compiler and verify the source package uses the same bytes.
             tests = root / 'core/programs/runner/tests'
-            place = place_fixture(work / 'place-fixture',
-                                  source_manifest(root, 'runner', ['runner'], tests / 'client_recovery_place.hirsel'),
-                                  'runner@1/runner/recovery_main', [('replay', 'runner', 'recovery_replay')])
-            build = [compiler, 'build', *place, '--source-core', '--source-std', '--store', work / 'store',
-                     '--set', 'build.root_limit=268435456', '-o', work / 'place']
-            for capability in ('Clock', 'Random', 'Tasks', 'Stdin', 'Stdout', 'Net=Listen 127.0.0.0/8 0-65535'):
-                build.extend(['--grant', capability])
-            if runtime:
-                build.extend(['--runtime', runtime])
-            subprocess.run(build, cwd=work, check=True, stdout=subprocess.DEVNULL)
-            sdk = work / 'sdk'
-            subprocess.run([compiler, 'sdk', 'ts', work / 'place', '--set', 'place.n_place=1048576',
-                            '--output', sdk], cwd=work, check=True, stdout=subprocess.DEVNULL)
+            protocol = work / 'protocol'
+            subprocess.run([compiler, 'sdk', 'ts-protocol', '--output', protocol], cwd=work, check=True)
+            for artifact in protocol.iterdir():
+                shipped = root / 'sdk/client/protocol' / artifact.name
+                if shipped.read_bytes() != artifact.read_bytes():
+                    raise SystemExit(f'{shipped.name} is stale. Regenerate sdk/client/protocol with hirsel sdk ts-protocol.')
             (work / 'corpus.json').write_bytes(corpus)
-            program = (f'import * as c from {json.dumps((sdk / "codec.js").as_uri())};'
+            program = (f'import {{Frame}} from {json.dumps((protocol / "frame.js").as_uri())};'
                        f'import {{corpusLaws}} from {json.dumps((tests / "client.mjs").as_uri())};'
-                       'await corpusLaws(c.Frame,process.argv[1],process.argv.slice(2));')
+                       'await corpusLaws(Frame,process.argv[1],process.argv.slice(2));')
             subprocess.run([node, '--input-type=module', '--eval', program, work / 'corpus.json',
                             *controls], cwd=work, check=True)
-            digests = (json.loads((sdk / 'package.json').read_text())['clientContractDigest'],
-                       contract_digest(root, (sdk / 'step-schema.json').read_bytes(), corpus))
+            digests = (json.loads((root / 'sdk/client/package.json').read_text())['clientContractDigest'],
+                       contract_digest(root, (protocol / 'step-schema.json').read_bytes(), corpus))
         return corpus, digests
 
 

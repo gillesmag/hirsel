@@ -1,7 +1,8 @@
 import type {Clock} from './browser.js';
 import type {Caller} from './persistence.js';
-import type {Change, Subscription} from './image.js';
-import type {Frame, Option, Part, SlotRow, SubscriptionEnd} from './wire.js';
+import type {Subscription} from './image.js';
+import type {Frame, Part, Row as SlotRow} from './protocol/frame.js';
+import type {Option} from './protocol/codec.js';
 
 export type PeerId = number;
 export interface ValueCodec<T> { encode(value: T): Uint8Array; decode(bytes: Uint8Array): T }
@@ -19,9 +20,7 @@ export interface RoomPeersChange {
   readonly selfChanged: boolean;
   readonly joined: readonly PeerId[]; readonly left: readonly PeerId[]; readonly set: readonly PeerId[];
 }
-export interface RoomHandlers<S, M, V, Slots extends object, Keys extends Record<keyof Slots, unknown>> {
-  // The Grant (the room's value) and any declared slot rows, as a subscription's onChange.
-  onChange?: (room: LiveRoom<S, M, V, Slots, Keys>, change: Change<V, Slots>) => void;
+export interface RoomHandlers<S, M> {
   onPeers?: (peers: ReadonlyMap<PeerId, RoomPeer<S>>, change: RoomPeersChange) => void;
   // Every change to this membership's peer id, including undefined when a session end,
   // a full room or a membership image without an admission clears it. `previous` is the
@@ -31,7 +30,6 @@ export interface RoomHandlers<S, M, V, Slots extends object, Keys extends Record
   onGap?: (dropped: number) => void;
   onLost?: (dropped: number) => void;
   onFull?: () => void;
-  onEnd?: (reason: SubscriptionEnd) => void;
 }
 export interface LiveRoom<S, M, V = Uint8Array, Slots extends object = Record<number, SlotRow>,
   Keys extends Record<keyof Slots, unknown> = Record<keyof Slots, Uint8Array>> extends Subscription<V, Slots, Keys> {
@@ -80,8 +78,8 @@ export class RoomMember {
   private owed = false;
   private timer?: unknown;
   constructor(private readonly codec: RoomCodec<unknown, unknown>,
-    private readonly handlers: RoomHandlers<unknown, unknown, unknown, object, Record<never, unknown>>,
-    private readonly link: LiveLink, private readonly sub: {readonly id?: number; readonly active: boolean}) {}
+    private readonly handlers: RoomHandlers<unknown, unknown>,
+    private readonly link: LiveLink, private readonly sub: {readonly wireId?: number; readonly handle: number; readonly active: boolean}) {}
 
   // Throws when a state or message does not decode; nothing is applied then.
   decode(part: Part): Decoded {
@@ -150,12 +148,12 @@ export class RoomMember {
     if (full) this.handlers.onFull?.();
     this.flush();
   }
-  // A membership ends with its session. The roster stays as last told until the next
-  // membership's image continues or replaces it, and the stored state is owed to that
-  // membership, which the client gets on resubscribe.
+  // A lost membership drops its roster. The latest local state can be sent again
+  // when a new membership is admitted.
   end(): void {
     const seatBefore = this.self;
     this.self = undefined; this.full = false;
+    this.peers.clear(); this.unconfirmed = undefined; this.incarnation = undefined; this.revision = undefined;
     this.owed = this.stored !== undefined;
     if (seatBefore !== undefined) this.handlers.onSeat?.(undefined, seatBefore);
     this.drop();
@@ -164,13 +162,13 @@ export class RoomMember {
     if (this.timer !== undefined) { this.link.clock.clear(this.timer); this.timer = undefined; }
   }
   flush(): void {
-    if (!this.owed || this.self === undefined || this.sub.id === undefined || !this.link.ready()) return;
+    if (!this.owed || this.self === undefined || this.sub.wireId === undefined || !this.link.ready()) return;
     if (this.link.backlog() >= this.link.pacing.threshold) {
       this.timer ??= this.link.clock.set(() => { this.timer = undefined; this.flush(); }, this.link.pacing.checkMs);
       return;
     }
     this.owed = false;
-    this.link.write({tag: 'Set', values: [this.sub.id, this.stored!]});
+    this.link.write({tag: 'Set', values: [this.sub.handle, this.stored!]});
   }
   set(state: unknown): void {
     if (!this.sub.active) return;
@@ -185,10 +183,10 @@ export class RoomMember {
     if (!this.sub.active) return;
     const raw = this.codec.message.encode(message), max = this.codec.messageMax;
     if (raw.length > max) throw new RangeError(`room message is ${raw.length} bytes; the room allows ${max}`);
-    if (this.self === undefined || this.sub.id === undefined || !this.link.ready() || this.link.backlog() > this.link.pacing.threshold) {
+    if (this.self === undefined || this.sub.wireId === undefined || !this.link.ready() || this.link.backlog() > this.link.pacing.threshold) {
       this.handlers.onLost?.(1); return;
     }
-    this.link.write({tag: 'Send', values: [this.sub.id, to === undefined ? {tag: 'None'} : {tag: 'Some', value: to}, raw]});
+    this.link.write({tag: 'Send', values: [this.sub.handle, to === undefined ? {tag: 'None'} : {tag: 'Some', value: to}, raw]});
   }
   // The room's handle: the subscription's, plus the membership.
   handle<T extends {unsubscribe(): void}>(base: T): T {

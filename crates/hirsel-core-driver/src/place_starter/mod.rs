@@ -14,8 +14,7 @@ use std::{
 };
 
 pub(super) const ISSUER_KEY: &str = ".dev-issuer.jwk";
-pub(super) const GITIGNORE: &str =
-    "program\n.hirsel-core/\n.hirsel-debug/\n.hirsel-dev/\n.bindings/\nweb/sdk/\n.dev-issuer.jwk\n";
+pub(super) const GITIGNORE: &str = "program\n.hirsel-core/\n.hirsel-debug/\n.hirsel-dev/\n.bindings/\nnode_modules/\nweb/sdk/\n.dev-issuer.jwk\n";
 
 pub(super) struct Starter {
     key: IssuerKey,
@@ -58,6 +57,7 @@ impl Starter {
             ("group.hcfg", include_str!("group.hcfg")),
             ("package.json", include_str!("package.json")),
             ("tsconfig.json", include_str!("tsconfig.json")),
+            ("web-sdk.mjs", include_str!("web-sdk.mjs")),
             ("web/index.html", include_str!("web/index.html")),
             ("web/session.js", include_str!("web/session.js")),
             ("web/app.js", include_str!("web/app.js")),

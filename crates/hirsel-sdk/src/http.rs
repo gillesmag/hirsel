@@ -127,9 +127,10 @@ pub(super) fn generate(
     }
     js.push_str("import {want} from './entries.js';\nconst bindings = {\n");
     let mut types = String::from(
-        "import type * as codec from './codec.js';\n         import type {DecodedRow} from './entries.js';\n         import type {Change, Client, Clock, EventGap, HttpReply, HttpRequest, Occurrence, Outcome, Subscription, SubscriptionEnd} from './client.js';\n         export type HttpFailure = {tag: 'Rejected' | 'ConnectDenied' | 'Unavailable' | 'HttpStatus'} | {tag: 'Refused' | 'Fault'; code: string};\n         export type HttpResult<T> = HttpReply & {value?: T; error?: HttpFailure};\n         export type HttpRow<S, K, V> = {slot: S; table: string; key: K} & ({present: true; value: V} | {present: false});\n         export interface HttpBatch<V, R> {version: bigint; groups: Array<{kind: 'complete'; sub: number; value: V; rows: R[]}>; outcomes: unknown[]}\n         export interface HttpOptions {url: string; fetch?: typeof fetch; credential?: string; clock?: Clock; onDiagnostic?: (message: string) => void}\n         export type HttpSubscriptionEnd = {tag: 'Ended'; reason: SubscriptionEnd} | {tag: 'Refused'; status: number; body: string} | {tag: 'Aborted' | 'ConnectDenied'};\n         export interface HttpSubscription<V, Slots extends object, Keys extends Record<keyof Slots, unknown>> extends Subscription<V, Slots, Keys> {readonly done: Promise<HttpSubscriptionEnd>}\n         export interface HttpSubscribeOptions<V, Slots extends object, Keys extends Record<keyof Slots, unknown>> {\n           signal?: AbortSignal;\n           onChange?: (sub: HttpSubscription<V, Slots, Keys>, change: Change<V, Slots>) => void;\n           onEnd?: (reason: SubscriptionEnd) => void;\n         }\n         export const httpBindings: {\n",
+        "import type * as codec from './codec.js';\n         import type {DecodedRow} from './entries.js';\n         import type {Change, Client, Clock, EventGap, HttpReply, HttpRequest, Occurrence, Outcome, Subscription, SubscriptionEnd} from '@hirsel/client/live';\n         export type HttpFailure = {tag: 'Rejected' | 'ConnectDenied' | 'Unavailable' | 'HttpStatus'} | {tag: 'Refused' | 'Fault'; code: string};\n         export type HttpResult<T> = HttpReply & {value?: T; error?: HttpFailure};\n         export type HttpRow<S, K, V> = {slot: S; table: string; key: K} & ({present: true; value: V} | {present: false});\n         export interface HttpBatch<V, R> {version: bigint; groups: Array<{kind: 'complete'; sub: number; value: V; rows: R[]}>; outcomes: unknown[]}\n         export interface HttpOptions {url: string; fetch?: typeof fetch; credential?: string; clock?: Clock; onDiagnostic?: (message: string) => void}\n         export type HttpSubscriptionEnd = {tag: 'Ended'; reason: SubscriptionEnd} | {tag: 'Refused'; status: number; body: string} | {tag: 'Aborted' | 'ConnectDenied'};\n         export interface HttpSubscription<V, Slots extends object, Keys extends Record<keyof Slots, unknown>> extends Subscription<V, Slots, Keys> {readonly done: Promise<HttpSubscriptionEnd>}\n         export interface HttpSubscribeOptions<V, Slots extends object, Keys extends Record<keyof Slots, unknown>> {\n           signal?: AbortSignal;\n           onChange?: (sub: HttpSubscription<V, Slots, Keys>, change: Change<V, Slots>) => void;\n           onEnd?: (reason: SubscriptionEnd) => void;\n         }\n         export const httpBindings: {\n",
     );
     let mut calls = Vec::new();
+    let mut direct = Vec::new();
     for binding in description.bindings {
         let &(index, entry) = entries
             .get(&binding.entry)
@@ -248,15 +249,21 @@ pub(super) fn generate(
             }
             _ => format!("HttpResult<codec.Result{index}>"),
         };
-        calls.push(format!(
-            "  {name}: (args: codec.Args{index}) => Promise<{output}>;\n"
-        ));
+        let signature = format!("  {name}: (args: codec.Args{index}) => Promise<{output}>;\n");
+        if binding.mode != "stream" {
+            direct.push(signature.clone());
+        }
+        calls.push(signature);
     }
     js.push_str(
-        "};\nexport const httpBindings = Object.freeze(bindings);\n         export function bindHttp(client, options) {\n           return Object.fromEntries(Object.entries(bindings).map(([name, binding]) => [name, (args, subscription) => binding.call(client, options, args, subscription)]));\n         }\n",
+        "};\nexport const httpBindings = Object.freeze(bindings);\n         export function bindHttp(client, options) {\n           return Object.fromEntries(Object.entries(bindings).map(([name, binding]) => [name, (args, subscription) => binding.call(client, options, args, subscription)]));\n         }\n         export function bindDirectHttp(options) {\n           return Object.fromEntries(Object.entries(bindings).filter(([, binding]) => binding.direct).map(([name, binding]) => [name, (args) => binding.call(undefined, options, args)]));\n         }\n",
     );
     types.push_str("};\nexport function bindHttp(client: Client, options: HttpOptions): {\n");
     for call in calls {
+        types.push_str(&call);
+    }
+    types.push_str("};\nexport function bindDirectHttp(options: HttpOptions): {\n");
+    for call in direct {
         types.push_str(&call);
     }
     types.push_str("};\n");

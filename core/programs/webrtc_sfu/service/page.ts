@@ -3,10 +3,9 @@
 // and answers the service's re-offers. Signals travel as `signal.Signal` room messages
 // (RTC-8). `window.n1` is what the N1 harness drives; the buttons drive the same calls.
 // Written by `hirsel sdk ts` (the client SDK and this place's bindings); run.py points esbuild there.
-import {Client} from 'generated/client.js';
-import {BrowserStorage} from 'generated/browser.js';
+import {Client} from '../../../../sdk/client/live.js';
+import {BrowserStorage} from '../../../../sdk/client/durable-browser.js';
 import {bind, identity, kind, want} from 'generated/entries.js';
-import {Frame} from 'generated/frame.js';
 
 type Signal = any;
 const enc = new TextEncoder();
@@ -190,7 +189,7 @@ async function start(o: Start) {
   const url = new URL('/hirsel', location.href);
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
   const client = await Client.open({
-    url: url.href, frame: Frame, wants: want, kinds: kind, identity, storage: new BrowserStorage(`n1-${crypto.randomUUID()}`),
+    url: url.href, crashDurable: true, wants: want, kinds: kind, identity, storage: new BrowserStorage(`n1-${crypto.randomUUID()}`),
     onDiagnostic: (message: string) => note(`diagnostic ${message}`),
   });
   await client.whenReady();
@@ -200,7 +199,11 @@ async function start(o: Start) {
   room = api.room.main.admit(roomNumber, {
     onMessage: (from: number, message: Signal, direct: boolean) => { void onSignal(from, message, direct); },
     onPeers: () => wake(),
-    onEnd: (reason: unknown) => note(`room ended ${JSON.stringify(reason, (_, v) => typeof v === 'bigint' ? String(v) : v)}`),
+  });
+  client.observe(unit => {
+    if (unit.tag === 'Ended' && unit.handle === room.id) {
+      note(`room ended ${JSON.stringify(unit.reason, (_, v) => typeof v === 'bigint' ? String(v) : v)}`);
+    }
   });
   await until(() => room.self !== undefined && room.peers().size >= o.peers + 1 && servers !== undefined, 20000, 'the room and Servers');
   note(`self ${room.self}, service ${service}, ${room.peers().size} peers`);

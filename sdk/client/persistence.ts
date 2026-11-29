@@ -1,18 +1,17 @@
-import type {Want} from './client.js';
+import type {Caller, StreamId, Want} from './protocol/frame.js';
+export type {Caller, StreamId} from './protocol/frame.js';
 import {equal} from './image.js';
 
-export interface Caller { readonly issuer: number; readonly subject: Uint8Array }
 export interface HttpRequest { readonly path: string; readonly body?: string }
-export interface StreamId { readonly t: bigint; readonly n: bigint }
 export interface Pending {
-  p: bigint; readonly want: Want; readonly args: Uint8Array; slot: number; readonly http?: HttpRequest;
+  p: bigint; readonly intent: bigint; readonly order: bigint; readonly want: Want; readonly args: Uint8Array; slot: number; readonly http?: HttpRequest;
   inflight: boolean; untouched: boolean; remintsLeft: 0 | 1;
 }
 export interface StreamRecord {
   readonly caller: Caller | null; next: bigint; pending?: Pending; retired: boolean;
   readonly id?: StreamId; minter: bigint | null; sent: boolean;
 }
-export const RECOVERY_VERSION = 5;
+export const RECOVERY_VERSION = 6;
 export interface Installation {
   readonly version: typeof RECOVERY_VERSION; readonly installation: bigint; readonly generation: bigint;
   directory: string[]; streams: Record<string, StreamRecord>;
@@ -25,6 +24,7 @@ export const replaceRecords = Symbol('replaceRecords');
 // state between read and write. Nested caller, want, args, http and stream id are immutable once stored.
 // Hold the installation lease across a read/modify/write sequence.
 export interface Storage {
+  readonly durability?: 'crash';
   lock(name: string, wait: boolean): Promise<Lease | null>;
   read(records?: typeof replaceRecords): Promise<Installation | null>;
   write(state: Installation, records?: typeof replaceRecords): Promise<void>;
@@ -192,7 +192,7 @@ function want(w: Want): boolean {
         || w.recovery.value?.tag === 'Participating')));
 }
 function pending(p: Pending, r: StreamRecord): boolean {
-  return p.p === r.next && want(p.want)
+  return p.p === r.next && token(p.intent) && u64(p.order) && want(p.want)
     && p.args instanceof Uint8Array && u32(p.slot) && r.caller !== null
     && typeof p.inflight === 'boolean' && (!p.inflight || r.sent)
     && typeof p.untouched === 'boolean' && (p.remintsLeft === 0 || p.remintsLeft === 1)

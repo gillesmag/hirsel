@@ -53,12 +53,12 @@ def write_wants(web, output, *, prefix=(), env=None):
 import {writeFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 const base = pathToFileURL(process.argv[1] + '/');
-const {Frame} = await import(new URL('frame.js', base));
+const {Frame} = await import(pathToFileURL(process.argv[3]));
 const {want, kind} = await import(new URL('entries.js', base));
 const wants = want.filter((_, i) => kind[i] !== 'compute');
 const demand = {calls: 0, byte_count: 0n, head_bytes: 0};
 await writeFile(process.argv[2], Frame.encode({tag: 'Hello', values: [{tag: 'None'}, wants, demand]}));
-""", web, output], check=True, cwd=ROOT, env=env)
+""", web, output, ROOT / "sdk/client/protocol/frame.js"], check=True, cwd=ROOT, env=env)
 
 
 def command(executable, listen, args):

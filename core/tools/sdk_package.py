@@ -47,7 +47,7 @@ def prepare(root, compiler, runtime, node_dist, tool_tarballs, work, *, env=None
     exports = json.loads((installed / 'package.json').read_text())['exports']
     # TypeScript can fall back to a declaration beside the JavaScript when
     # the explicit `types` target is missing. Check that advertised path too.
-    for subpath in ('.', './memory', './node'):
+    for subpath in ('.', './live', './memory', './signals', './frame', './step', './durable/node', './durable/browser'):
         declaration = exports[subpath]['types']
         if not declaration.startswith('./') or not (installed / declaration).is_file():
             raise ValueError(f'@hirsel/client export {subpath!r} has a missing types target: {declaration}')
@@ -105,6 +105,12 @@ def check(root, compiler, runtime, node_dist, tool_tarballs, *, packed_stdout=No
         subprocess.run([*isolated_node, f'--allow-fs-write={consumer}', 'consumer.ts'],
                        cwd=consumer, env=node_env, stdout=packed_stdout, check=True)
 
+        l0 = work / 'l0'
+        shutil.copytree(consumer / 'generated', l0)
+        subprocess.run([node, '--input-type=module', '--eval',
+                        'await import("./codec.js"); await import("./entries.js");',
+                        ], cwd=l0, env=node_env, check=True)
+
         standalone = work / 'standalone'
         standalone.mkdir()
         shutil.copyfile(consumer / 'package.json', standalone / 'package.json')
@@ -112,15 +118,20 @@ def check(root, compiler, runtime, node_dist, tool_tarballs, *, packed_stdout=No
         subprocess.run([compiler, 'sdk', 'ts', executable, '--output', standalone / 'generated'],
                        cwd=work, env=env, check=True)
         def contents(directory):
-            return {p.name: p.read_bytes() for p in directory.iterdir()}
+            return {p.relative_to(directory): p.read_bytes() for p in directory.rglob("*") if p.is_file()}
         if contents(consumer / 'generated') != contents(standalone / 'generated'):
             raise ValueError('generated SDK differs between consumers')
+        # An app can vendor the same complete package instead of installing from a registry.
+        vendored = standalone / 'node_modules/@hirsel/client'
+        installed = consumer / 'node_modules/@hirsel/client'
+        shutil.copytree(installed, vendored)
+        if contents(installed) != contents(vendored):
+            raise ValueError('vendored SDK differs from the installed package')
         subprocess.run([*install, *tool_tarballs], cwd=standalone, env=npm_env, check=True)
-        standalone_source = (consumer / 'consumer.ts').read_text()
-        standalone_source = standalone_source.replace("'@hirsel/client'", "'./generated/client.js'")
-        standalone_source = standalone_source.replace("'@hirsel/client/memory'", "'./generated/memory.js'")
-        standalone_source = standalone_source.replace("'@hirsel/client/node'", "'./generated/node.js'")
-        (standalone / 'consumer.ts').write_text(standalone_source)
+        vendored.parent.mkdir(parents=True, exist_ok=True)
+        if not vendored.exists():
+            shutil.copytree(installed, vendored)
+        shutil.copyfile(consumer / 'consumer.ts', standalone / 'consumer.ts')
         compiled = standalone / 'compiled'
         standalone_node = [node, '--permission', f'--allow-fs-read={standalone}',
                            f'--allow-fs-write={standalone}']

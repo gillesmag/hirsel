@@ -117,6 +117,18 @@ pub fn run(options: Options) -> Result<(), Error> {
     run_with(options, describe)
 }
 
+pub(crate) fn write_ts_protocol(request: Request<Opt>) -> Result<(), Error> {
+    let out = request
+        .options
+        .into_iter()
+        .find_map(|option| match option {
+            Opt::Output(path) => Some(path),
+            _ => None,
+        })
+        .ok_or("sdk ts-protocol requires --output DIR")?;
+    hirsel_sdk::write_ts_protocol(FRAME_SCHEMA, Path::new(&out))
+}
+
 pub(crate) fn describe(
     executable: &Path,
     n_place: u64,

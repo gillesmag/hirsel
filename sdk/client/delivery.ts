@@ -1,5 +1,6 @@
+import {ClientError, type State} from './client-api.js';
 import {decimalU64, streamHex, type Caller, type HttpRequest, type StreamId} from './persistence.js';
-import type {Refusal} from './wire.js';
+import type {Refusal} from './protocol/frame.js';
 
 export interface HttpReply { status: number; body: string; committed: boolean; replayed: boolean }
 export interface HttpAttempt extends HttpReply { refusal?: string; at?: bigint; retention?: bigint }
@@ -55,4 +56,47 @@ export function httpVerdict(reply: HttpReply, refusal: string | undefined): Http
     if (kind <= 0xffffffff) return {tag: 'Refused', refusal: {tag: 'Malformed', value: {kind, at: 0n}}};
   }
   return {tag: 'Retry', proven: false};
+}
+
+export const credentialUsable = (state: State) => state === 'Ready' || state === 'Connecting' || state === 'Backoff';
+
+export class HttpAuthority {
+  private authority = new AbortController();
+  private readonly waiters = new Set<() => void>();
+
+  constructor(private readonly state: () => State, private readonly bytes: () => Uint8Array | undefined,
+    private readonly hasCredential: boolean, private readonly reject: (cause: string, retried: boolean) => Promise<void>,
+    private readonly schedule: (work: () => Promise<void>) => Promise<void>) {}
+
+  stateChanged(state: State): void {
+    if (!credentialUsable(state)) this.authority.abort(new ClientError(state));
+    else if (this.authority.signal.aborted) this.authority = new AbortController();
+    for (const wake of this.waiters) wake();
+  }
+  async credential(signal: AbortSignal) {
+    while (true) {
+      signal.throwIfAborted();
+      if (credentialUsable(this.state()) && (!this.hasCredential || this.bytes())) break;
+      if (this.state() !== 'CredentialNeeded' && !credentialUsable(this.state())) throw new ClientError(this.state());
+      await new Promise<void>(resolve => {
+        const wake = () => {
+          this.waiters.delete(wake);
+          signal.removeEventListener('abort', wake);
+          resolve();
+        };
+        this.waiters.add(wake);
+        signal.addEventListener('abort', wake, {once: true});
+      });
+    }
+    const authority = this.authority;
+    return {
+      authorization: authorization(this.bytes()),
+      signal: authority.signal,
+      refused: (cause: string, retried: boolean) => this.schedule(async () => {
+        if (signal.aborted || authority.signal.aborted) return;
+        await this.reject(cause, retried);
+      }),
+    };
+  }
+
 }

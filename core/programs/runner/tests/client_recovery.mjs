@@ -8,6 +8,11 @@ import {promisify} from 'node:util';
 
 const exec = promisify(execFile);
 const returned = value => ({tag: 'Returned', value: {tag: 'Ok', value}});
+function assertCliReturned(fate, value) {
+  const {deliveryVersion, ...outcome} = fate;
+  assert(Number.isSafeInteger(deliveryVersion) && deliveryVersion >= 0, 'the CLI reports its reply frame version');
+  assert.deepEqual(outcome, returned(value));
+}
 const answered = value => ({tag: 'Returned', value});
 const historyUnavailable = {tag: 'Refused', value: {tag: 'HistoryUnavailable'}};
 const unknown = {tag: 'LocallyUnknown'};
@@ -113,7 +118,7 @@ function faultAfterCommit(mode) {
 }
 
 export async function realRecoveryLaws(runtime, compiler, executable, sdk) {
-  const {Frame} = await import(pathToFileURL(join(sdk, 'frame.js')));
+  const {Frame} = await import(pathToFileURL(join(runtime.dir, 'protocol/frame.js')));
   const {bind, want, kind, identity} = await import(pathToFileURL(join(sdk, 'entries.js')));
   const tests = {
     // Only a stored (transact) call consumes its position: the compute and granted calls
@@ -199,7 +204,7 @@ export async function realRecoveryLaws(runtime, compiler, executable, sdk) {
         sdkAnswer.then(result => assert.fail(`SDK settled before wire result: ${JSON.stringify(result)}`)),
       ]);
       try {
-        assert.deepEqual(await h.cli(22), returned(22));
+        assertCliReturned(await h.cli(22), 22);
       } finally {
         deliver();
       }
@@ -222,7 +227,7 @@ export async function realRecoveryLaws(runtime, compiler, executable, sdk) {
       // A later retained stream is legal within the Place's five-minute future
       // allowance. Both Welcome samples for the SDK are behind its birth.
       const later = BigInt(Date.now()) + 60000n;
-      assert.deepEqual(await h.cli(22, word(later) + word(0n)), returned(22));
+      assertCliReturned(await h.cli(22, word(later) + word(0n)), 22);
       assert.deepEqual(await a.bump(23), historyUnavailable);
       assert.equal(a.client.state, 'Ready', 'a retired stream ends only its own call');
       assert.equal(calls.length, 3);
@@ -343,7 +348,7 @@ export async function realRecoveryLaws(runtime, compiler, executable, sdk) {
         const birth = BigInt('0x' + key.slice(1, 17));
         const next = BigInt(Date.now());
         assert(next > birth, 'the evicting call has a later birth');
-        assert.deepEqual(await h.cli(22, word(next) + word(0n)), returned(22));
+        assertCliReturned(await h.cli(22, word(next) + word(0n)), 22);
       },
       checkEffects: async expected => {
         await stop();

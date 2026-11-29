@@ -2,9 +2,8 @@
 
 `hirsel sdk ts <program> --output <dir>` for a native target builds the program and runs its describe
 launch mode. It emits ES modules and `.d.ts` declarations for Node and
-browsers, along with the TypeScript client runtime.
-The output directory has `package.json` with `"type": "module"`, so Node loads
-the same `.js` files even inside a CommonJS project.
+browsers. The generated `package.json` pins the exact version of
+`@hirsel/client` used by the Place bindings.
 It also contains `manifest.json`, generated from the same Describe response.
 [Embedding](embed.md#emb-5-swift-bindings-and-the-xcframework) specifies the Swift bindings
 from the same manifest, over the C embed ABI instead of WebSocket.
@@ -58,83 +57,46 @@ The transport implements `call(want, argsBytes, resultDecoder)`, returning
 
 ### Subscriptions
 
-`subscribe(want, argsBytes, onChange, onEnd?)` returns a handle with `value()`,
-`rows(slot)`, `map(slot)`, `get(slot, key)` and `unsubscribe()`. The four reads
-return `Pending` until the current instance completes, `Ready` with the data
-from the server plus pending optimistic writes, or `Ended` after an `Ended`
-frame or `unsubscribe()`. `current()` reports whether the instance has a
-server image. An absent key in a ready image gives `Ready` with
-`undefined`.
+`api.subscribeDecoded.<module>.<name>(args)` returns a handle with `id`,
+`value()`, `rows(slot)`, `map(slot)`, `get(slot, key)`, and
+`unsubscribe()`. The reads return `Pending` until the current instance
+completes, `Ready` with the committed image, or `Ended` when the subscription
+has ended. An absent key in a ready image gives `Ready` with `undefined`.
 
-`value()` reads the query result. `rows(slot)` reads the rows as an array.
-`map(slot)` indexes the same rows by lowercase hex of the slot key.
-Raw subscriptions use the full wire key. Generated decoded subscriptions
-use the ordered key encoding without the store's four-byte collection id.
-`get(slot, key)` reads one row by key. The array and map each keep their
-identity until that slot changes. Reads and deltas share row references. The
-SDK freezes decoded plain objects, arrays and tuples, and exposes
-`ReadonlyMap` and readonly byte types. Mutating a shared map or
-`Uint8Array`, or any data within a map leaf, is undefined behavior.
+Use `api.subscribe` for numeric slots and raw wire keys. A decoded subscription
+uses named slots and ordered key bytes with the four-byte collection ID removed.
+`map(slot)` indexes by lower-case hex of those bytes. A slot's array and map
+keep their identity until that slot changes. The SDK freezes decoded plain
+objects, arrays and tuples. Applications must treat bytes and maps as readonly.
 
-`onChange(sub, change)` runs after the client applies the whole Batch or
-recomputes the image for a local change. `change.rows` contains typed `RowChange` records with the slot
-and hex key. An insertion has `new`, a deletion has `old`, and an update
-has both. `change.value` carries the old and new result when its encoded
-bytes change. `change.replaced` marks a completing group. Its rows still
-describe the difference from the current image, and a byte-identical
-completion of a ready image is silent. The first completion publishes even
-when its rows and value encoding are empty. An empty value in a
-non-completing group leaves that result as it was.
+Use `client.observe(listener)` to receive ordered publications. A `Batch`
+carries all content, events and Fates for its frame. `content` associates
+each handle ID with its changes. A row change includes `old` for a deletion,
+`new` for an insertion and both for an update. A complete has
+`replaced: true`. The committed image is available when the listener runs.
 
-Reset, transport loss and terminal client states clear the public image and
-detach old subscription ids immediately. When an image is cleared, its
-handler receives `{invalidated: true, replaced: false, rows: []}` after all
-affected handles read `Pending`. The next instance's first completion
-describes only the new image, including for the same Caller. The SDK ignores
-frames of lost connections and groups for retired ids. Reset and reconnect
-resubscribe. The SDK delivers the optional `onEnd` once after removing the
-matching subscription for an `Ended` frame.
-
-Use `api.subscribeDecoded.<module>.<name>(args, onChange, onEnd?)` for typed
-values, rows and keys. A row holds its slot name, decoded key and present
-value as `Some`. The generated stub uses the appropriate slot's
-`Key<i>_<s>` encoder for `get`. `codec.js` exports `Value<i>`,
-`Key<i>_<s>` and `RowValue<i>_<s>`
-for the query at index `i` and slot `s` in that query. Use
-`api.subscribe.<module>.<name>` for numeric slots and raw byte keys.
+`Gap` names the invalidated handles. Read those handles as `Pending` until a
+fresh complete. Reset and reconnect resubscribe using new wire subscription
+IDs and keep application handle IDs. `Ended` gives the reason and handle ID
+for a subscription that ended. `Room` carries the parts of a Live frame.
 
 ### Event subscriptions
 
-An Event entry exposes `api.subscribeDecoded.<module>.<feed>(topic, handlers)` and
-`api.subscribe.<module>.<feed>(topic, handlers)`. Each handler is optional. The
-decoded form uses the feed's payload codec. The raw form delivers its encoded bytes.
-Both use the ordinary subscription's value and row image.
+Call `api.subscribeDecoded.<module>.<feed>(topic)` to subscribe with the
+feed's payload codec, or use `api.subscribe` for encoded bytes. Each Batch
+lists occurrences as `{handle, occurrence: {version, order, payload}}`.
+Occurrences retain their order and multiplicity. The client validates the
+whole Batch before applying its groups, including the last event's payload.
 
-For an Event group, decode the value as R and each occurrence's payload as P.
-Only a `Delta` group carries occurrences. Validate the whole batch, including the
-final payload, before updating any handle. Apply all groups and outcomes, notify changes, then invoke
-`onEvent(sub, {version, order, payload})` in visible emission order. Break ties
-by increasing subscription ID. The version is a bigint and the order is a number.
-Finish with `onBatch(version)`. Reentrant operations run after dispatch. Report a
-throwing callback through diagnostics and continue sibling delivery.
-
-On Reset or connection loss, invalidate every established instance first and call
-`onGap(sub, {after})` once per instance. The value of `after` is the last fully
-applied server version or undefined. A gap can cover zero events. A new subscription
-starts with the current image. Optimistic writes cause no event callbacks. The
-client keeps events out of images, pending writes and persistent storage. A Hirsel
-client lends a scoped visitor to `call_visiting`, `wait_visiting` or
-`subscribe_event_visiting`. The visitor sees the applied image, including batches
-processed while waiting for a call reply. Read the projected value through
-`event_value` and use the subscription's typed entry to decode an occurrence.
+A Gap names each established event handle affected by the loss. A fresh
+complete restores the current image. The missed occurrences remain lost.
 
 ### Rooms
 
 `api.room.<module>.<name>(args, handlers?)` joins a room registered with
 `runner.room`. The handle is a decoded subscription to the room's admission
 view, so `value()` is its `Grant` (`{tag: 'Denied'}`, `{tag: 'Watch'}` or
-`{tag: 'Join'}`) and `rows`, `map` and `get` read its declared slots, with
-`handlers.onChange` as a subscription's `onChange`. `codec.js` exports
+`{tag: 'Join'}`) and `rows`, `map` and `get` read its declared slots. `codec.js` exports
 `State<i>` and `Message<i>` beside `Value<i>` for the room at index `i`, from
 the State and Message types the room registered. The room's live part adds:
 
@@ -200,41 +162,28 @@ different peer id on the same incarnation, `onSeat` fires for the new seat and
 from an old membership is dead. Parts for a room this client left are
 ignored.
 
-### Optimistic writes
+### L3 reconciliation
 
-Pass `{optimistic(draft) { … }}` as the call options to update subscription
-images while a call is queued or in flight. `draft.get(sub, slot, key)`
-reads the current draft. `put(sub, slot, key, row)`, `delete(sub, slot, key)`
-and `value(sub, result)` edit it. The draft uses the subscription's key type
-and encoder. A row passed to `put` must match its slot and key and carry a
-`Some` value. Custom subscription codecs provide `encodeRow` and
-`encodeValue` for the corresponding writes.
+Use the `@hirsel/client/signals` adapter to project a pending intent over a
+subscription. Track the committed handle with `signals(client).track(handle,
+listener)`. Pass a pending call and a synchronous projection to
+`adapter.preview(call, projection)`. The projection can read, put or delete
+rows and set the value through the adapter. The generated ordered key codec
+gives a preview and its committed row the same key.
 
-Write synchronous functions that use the draft for reads and writes. The
-client runs them in queue order over the latest server images on every
-commit and whenever optimistic work enters or leaves the queue. A call made
-while the client is `Ready` runs its function and notifies the changed
-subscriptions before `call` returns, even while earlier work is still being
-written to storage. If the call is then refused, its writes are removed. A throwing
-function loses its changes and reports its error to `onDiagnostic`. The
-call continues. The functions live in memory and disappear on reload.
+The adapter runs projections in submission order. It can show a preview on
+the calling tick while an earlier storage write is blocked. When a Batch
+confirms a preview, the adapter applies the committed content and reconciles
+the pending call in the same observer turn. Equal encoded rows and values
+keep their references. Keep the committed handle to read the server image
+independently of the preview.
 
-The SDK applies a successful outcome's server rows and removes the matching
-optimistic writes in the same commit. Equal encoded rows and values stay
-silent. After loss or Reset, reads remain `Pending` until the fresh instance
-completes. A successful outcome arriving early keeps its overlay until every
-subscription it wrote has completed or ended. Failures remove the overlay
-immediately. Runner rule 9 orders content and replies in the delivered update.
-If ordinary query content bounces, the reply may arrive alone and a later
-complete repairs the image. If an exact event bounces, Reset signals a gap.
-A later complete restores the image while the missed occurrences remain lost.
-A waiter for repaired rows needs a matching Place/history, principal and live
-handle, with a deadline. See the [client contract](CLIENT-SPEC.md#4-recovery-delivery-version-and-repair).
-
-Server rows and Draft writes use the same encoded key in decoded slots,
-so confirmation can keep an optimistically inserted row even when the slot
-was empty. The collection id belongs to the live store and can differ from
-ids in Describe's empty-store declaration run.
+A successful Fate can arrive before ordinary query content repairs. The
+adapter tracks the touched handles through their replacement images. Reset
+invalidates the images immediately. A gap on an exact-event handle records
+the loss of its occurrences. A waiter for repaired rows must match the Place,
+history, principal and live handle and set a deadline.
+[Client recovery contract](CLIENT-SPEC.md#4-recovery-delivery-version-and-repair)
 
 For a query, `Described.result` is R's value schema followed by the slot list,
 each slot's name, ordered key schema and value schema, each schema encoded as
@@ -254,7 +203,7 @@ fingerprints the full Result for Transact, so changing E changes result_fp too.
 The launch identity contains digest bytes, target and `n_place`. Fingerprints
 come from the described program; the generator does not implement fingerprinting.
 
-`frame.js` exports the Frame, Outcome, Fault and Refusal codecs, the fixed Raised
+`@hirsel/client/frame` exports the Frame, Outcome, Fault and Refusal codecs, the fixed Raised
 and BadKind number tables, and `subprotocol = "hirsel.7"`. Frame is a protocol
 type shared by every executable. The schema `std.codec.schema(of[runner.Frame]())`
 is generated from the Runner and std sources by `core/tools/frame_schema.py`
@@ -349,52 +298,38 @@ A type expression is an array starting with its codec schema opcode.
 
 ## Shared client runtime
 
-The generated directory includes the shared client runtime in `client.ts`,
-`persistence.ts`, `browser.ts`, `memory.ts` and `node.ts`. Compile these sources
-with your TypeScript app or bundle them with your browser app. Include the
-generated `codec.js`, `entries.js` and `frame.js` beside the compiled runtime.
-The SDK needs no runtime npm dependencies.
+Install the exact `@hirsel/client` version pinned in the generated
+`package.json`. Bindings for two Places in the same application use the same
+package instance. A vendored copy carries the same source and protocol files.
 
-```text
-import {Client} from './generated/client.js';
-import {BrowserStorage} from './generated/browser.js';
-import {Frame} from './generated/frame.js';
+```ts
+import {Client} from '@hirsel/client/live';
+import {BrowserStorage} from '@hirsel/client/durable/browser';
 import {bind, identity, kind, want} from './generated/entries.js';
 
 const client = await Client.open({
   url: 'wss://example.test/hirsel',
-  frame: Frame,
   wants: want,
   kinds: kind,
   identity,
   storage: new BrowserStorage(),
+  crashDurable: true,
 });
 await client.whenReady();
 const api = bind(client);
 ```
 
-For Node 22 or later, use `NodeStorage` from `./generated/node.js` and pass
-a private local state directory to its constructor. Processes sharing a state
-directory must share a PID namespace. The adapter needs Node type declarations
-when you type-check it.
+Use `@hirsel/client/memory` for session-memory recovery or
+`@hirsel/client/durable/node` for Node crash-durable recovery. Node clients
+sharing a state directory must share a PID namespace. The root import contains
+the step and its codecs. Live adds the transport and clock. Durable imports
+provide disk-backed storage.
 
-For stateless or ephemeral callers, use `MemoryStorage` from
-`./generated/memory.js`. It keeps in-session reconnect idempotency with zero
-disk syncs. Its state lasts only as long as the owning process or tab; a
-restart or reload starts empty.
-
-`Client.open` requires the ingress WebSocket `url`, the generated `frame`
-codec, `wants` and their `kinds`, and a `storage` adapter. Pass the generated `identity` to
-check the launch digest, target and `n_place`. The optional `credential` is an
-async source, `() => Promise<Uint8Array | undefined>`, whose bytes go in Hello.
-The client calls it before its first Hello and once per credential recovery
-(below), never inside its serialized work or the storage lock. [`client.call.deadline_ms`](../operator-settings.md#client-call-deadline-ms) sets the server's call deadline. A call's own `deadlineMs` and `signal` options (below) bound it alone.
-The optional `socket` factory and `clock` override the platform WebSocket and
-time source. `onState`, `onDiagnostic`, `onRecovered` and `onBatch` observe
-state changes, diagnostics, recovered call outcomes and applied Batch versions.
-`onCallTiming` observes enqueue, durable lane admission and caller settlement in
-milliseconds on the client clock. A call that ends while waiting has no admission
-time. An HTTP caller that joins recovered work records admission when it joins.
+The optional `credential` supplies Hello bytes. The driver calls it before
+the first Hello and once per credential recovery. The optional `socket` and
+`clock` override the platform drivers. `onPublication` and `client.observe`
+read the same ordered stream. State, diagnostics, recovery and timing callbacks
+remain available to the SDK's diagnostic consumers.
 
 Browser storage uses strict IndexedDB transactions and generation-scoped Web
 Locks. Node storage commits mutations by syncing checksummed WAL frames and

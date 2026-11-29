@@ -1,4 +1,4 @@
-import type {Frame} from './wire.js';
+import type {Frame} from './protocol/frame.js';
 
 type Welcome = Extract<Frame, {tag: 'Welcome'}>;
 type Update = Extract<Frame, {tag: 'Batch' | 'Reset' | 'Live' | 'Ended'}>;
@@ -11,7 +11,7 @@ type Attempt = {tag: 'Idle' | 'Preparing' | 'WebSocket' | 'Retry'} | {tag: 'Http
 interface Lane { readonly attempt: Attempt; readonly backoff: number }
 type Stopped = 'Fenced' | 'StorageUnavailable' | 'Closed';
 type Reconnectable = (Dormant & {tag: 'Backoff' | 'Incompatible' | 'ConnectDenied'}) | (Epoch & {tag: 'Unbound'; backoff: number});
-type LostCall = 'LocallyUnknown' | 'RequestMismatch';
+type LostCall = 'LocallyUnknown';
 type Connection =
   | (Dormant & {tag: 'Opening' | 'AwaitWelcome' | 'Binding'})
   | (Dormant & {tag: 'Placing'; remaining: number; welcomedAt: number})
@@ -27,8 +27,6 @@ export type Phase =
   | (Dormant & {tag: 'Losing'; loss: Loss})
   | (Epoch & {tag: Stopped});
 
-type Resume = () => void | Promise<void>;
-
 export type Event =
   | {tag: 'Start' | 'Reconnect'}
   | (Epoch & {tag: 'Begin' | 'SocketOpen' | 'LossRecorded' | 'BackoffElapsed'})
@@ -38,16 +36,14 @@ export type Event =
   | (Epoch & {tag: 'SocketLost'; code?: number})
   | (Epoch & {tag: 'Frame'; frame: Frame})
   | (Epoch & {tag: 'WelcomeBound'; at: number})
-  | (Epoch & {tag: 'AdvanceVersion'; version: bigint; apply: Resume})
-  | (Epoch & {tag: 'PrepareCall'; lane: number; prepare: Resume})
-  | (Epoch & {tag: 'SendCall'; lane: number; delivery: {tag: 'WebSocket'} | {tag: 'Http'; p: bigint}; send: Resume})
-  | (Epoch & {tag: 'HttpComplete'; lane: number; p: bigint; complete: Resume})
+  | (Epoch & {tag: 'PublishedVersion'; version: bigint})
+  | (Epoch & {tag: 'PrepareCall'; lane: number})
+  | (Epoch & {tag: 'SendCall'; lane: number; delivery: {tag: 'WebSocket'} | {tag: 'Http'; p: bigint}})
   | (Epoch & {tag: 'Transient'})
   | (Epoch & {tag: 'Incompatible'; code: number})
   | {tag: 'CredentialLost'; cause: string}
   | {tag: 'Unbound'; cause: string}
-  | {tag: 'Stop'; state: Stopped; outcome?: LostCall; diagnostic?: string}
-  | (Epoch & {tag: 'Resume'; run: Resume});
+  | {tag: 'Stop'; state: Stopped; outcome?: LostCall; diagnostic?: string};
 
 export type Action =
   | {tag: 'CancelTimers' | 'ClearSubscriptions' | 'CloseSocket' | 'OpenSocket' | 'SendHello' | 'RecordLoss' | 'ResetReady' | 'ContinueFrame'}
@@ -65,9 +61,7 @@ export type Action =
   | {tag: 'BecomeReady'; welcomedAt: number}
   | {tag: 'Finish'; outcome: LostCall}
   | {tag: 'RejectReady'; code: string}
-  | {tag: 'RejectCalls'; code: string}
-  | {tag: 'ClearOverlays'}
-  | {tag: 'Run'; run: Resume};
+  | {tag: 'RejectCalls'; code: string};
 
 const initialBackoff = 100;
 export const initialPhase: Phase = {tag: 'Initial', epoch: 0, backoff: initialBackoff};
@@ -160,9 +154,21 @@ const idleLane: Lane = {attempt: {tag: 'Idle'}, backoff: initialBackoff};
 const lane = (phase: Extract<Phase, {tag: 'Ready'}>, id: number): Lane => phase.attempts.get(id) ?? idleLane;
 const owes = (attempt: Attempt) => attempt.tag === 'Preparing' || attempt.tag === 'WebSocket' || attempt.tag === 'Http';
 // Whether the place owes this lane's send an Outcome, so its answer comes by the deadline it was sent.
+export const ownsHttp = (phase: Phase, id: number, p: bigint): boolean => {
+  if (phase.tag !== 'Ready') return false;
+  const {attempt} = lane(phase, id);
+  return attempt.tag === 'Http' && attempt.p === p;
+};
 export const laneOwed = (phase: Phase, id: number): boolean => phase.tag === 'Ready' && owes(lane(phase, id).attempt);
 
-export function step(phase: Phase, event: Event, ctx: StepContext): Transition {
+function setAttempt(phase: Extract<Phase, {tag: 'Ready'}>, id: number, attempt: Attempt, backoff: number,
+  ...actions: Action[]): Transition {
+  const attempts = new Map(phase.attempts);
+  attempts.set(id, {attempt, backoff});
+  return change({...phase, attempts}, ...actions);
+}
+
+export function transition(phase: Phase, event: Event, ctx: StepContext): Transition {
   if ('epoch' in event && !current(phase, event)) return change(phase);
   switch (event.tag) {
     case 'Start':
@@ -260,42 +266,34 @@ export function step(phase: Phase, event: Event, ctx: StepContext): Transition {
           : change({...accepted, tag: 'Placing', remaining: ctx.wants, welcomedAt: event.at});
       }
       break;
-    case 'AdvanceVersion':
-      if (phase.tag === 'Ready') return change({...phase, version: event.version}, {tag: 'Run', run: event.apply});
+    case 'PublishedVersion':
+      if (phase.tag === 'Ready') return change({...phase, version: event.version});
       break;
     case 'PrepareCall':
       if (phase.tag === 'Ready') {
         const {attempt, backoff} = lane(phase, event.lane);
         if (attempt.tag !== 'Idle') break;
-        phase.attempts.set(event.lane, {attempt: {tag: 'Preparing'}, backoff});
-        return change(phase, {tag: 'Run', run: event.prepare});
+        return setAttempt(phase, event.lane, {tag: 'Preparing'}, backoff);
       }
       break;
     case 'SendCall':
       if (phase.tag === 'Ready') {
         const {attempt, backoff} = lane(phase, event.lane);
         if (attempt.tag !== 'Preparing') break;
-        phase.attempts.set(event.lane, {attempt: event.delivery, backoff});
-        return change(phase, {tag: 'Run', run: event.send});
+        return setAttempt(phase, event.lane, event.delivery, backoff);
       }
       break;
-    case 'HttpComplete': {
-      if (phase.tag !== 'Ready') break;
-      const {attempt} = lane(phase, event.lane);
-      if (attempt.tag === 'Http' && attempt.p === event.p) return change(phase, {tag: 'Run', run: event.complete});
-      break;
-    }
     case 'CallFinished':
       if (phase.tag === 'Ready') {
-        phase.attempts.delete(event.lane);
-        return change(phase, {tag: 'SendPending'});
+        const attempts = new Map(phase.attempts);
+        attempts.delete(event.lane);
+        return change({...phase, attempts}, {tag: 'SendPending'});
       }
       break;
     case 'RetryCall':
       if (phase.tag === 'Ready') {
         const {attempt, backoff} = lane(phase, event.lane);
-        phase.attempts.set(event.lane, {attempt: {tag: 'Retry'}, backoff: nextBackoff(backoff)});
-        return change(phase,
+        return setAttempt(phase, event.lane, {tag: 'Retry'}, nextBackoff(backoff),
           {tag: 'ArmRetry', lane: event.lane, maxMs: backoff}, {tag: 'SendPending'});
       }
       break;
@@ -303,20 +301,16 @@ export function step(phase: Phase, event: Event, ctx: StepContext): Transition {
       if (phase.tag === 'Ready') {
         const {attempt, backoff} = lane(phase, event.lane);
         if (attempt.tag !== 'Retry') break;
-        phase.attempts.set(event.lane, {attempt: {tag: 'Idle'}, backoff});
-        return change(phase, {tag: 'SendPending'});
+        return setAttempt(phase, event.lane, {tag: 'Idle'}, backoff, {tag: 'SendPending'});
       }
       break;
     case 'Stop':
       if (phase.tag !== 'Closed' || event.state === 'Closed')
-        return change({tag: event.state, epoch: phase.epoch + 1}, {tag: 'ClearOverlays'}, ...teardown,
+        return change({tag: event.state, epoch: phase.epoch + 1}, ...teardown,
           {tag: 'State', state: event.state},
           ...(event.diagnostic === undefined ? [] : [{tag: 'Diagnostic', message: event.diagnostic} as const]),
           ...(event.outcome === undefined ? [] : [{tag: 'Finish', outcome: event.outcome} as const]),
           {tag: 'RejectReady', code: event.state});
-      break;
-    case 'Resume':
-      if (connected(phase) || phase.tag === 'Losing') return change(phase, {tag: 'Run', run: event.run});
       break;
   }
   return change(phase);

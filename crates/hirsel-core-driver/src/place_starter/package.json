@@ -1,5 +1,7 @@
 {
   "private": true,
   "type": "module",
-  "scripts": {"web": "npx --yes --package=typescript@5.9.3 tsc -p tsconfig.json"}
+  "dependencies": {"@hirsel/client": "0.2.0"},
+  "devDependencies": {"typescript": "5.9.3"},
+  "scripts": {"web": "tsc -p tsconfig.json && node web-sdk.mjs"}
 }

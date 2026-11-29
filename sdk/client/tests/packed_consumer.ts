@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {createInterface} from 'node:readline';
-import {Client, type Installation, type Socket, type Storage, type Subscription} from '@hirsel/client';
+import {Client, type Installation, type Socket, type Storage, type Subscription} from '@hirsel/client/live';
 import {MemoryStorage} from '@hirsel/client/memory';
-import {NodeStorage} from '@hirsel/client/node';
-import type {Part} from './generated/codec.js';
+import {NodeStorage} from '@hirsel/client/durable/node';
+import {Frame, type Part} from '@hirsel/client/frame';
+import {signals} from '@hirsel/client/signals';
 import {reopenWhileCalling, watchItem} from './subscription-cache.ts';
 
 // The generated codecs are frozen at module initialization. Observe their real methods
@@ -38,8 +39,6 @@ async function loadCodecs() {
   }
 }
 const codec = await loadCodecs();
-type Frame = import('./generated/frame.js').Frame;
-const {Frame} = codec;
 const {bind, identity, kind, tables, want} = await import('./generated/entries.js');
 
 const produced = await readFile(new URL('./payload.bin', import.meta.url));
@@ -57,11 +56,11 @@ async function memoryStorageIsolation() {
   const storage = new MemoryStorage(), key = 'pending-' + '0'.repeat(32);
   const record: Installation['streams'][string] = {
     caller, next: 0n, retired: false, minter: null, sent: false,
-    pending: {p: 0n, want: {identity: new Uint8Array([1]), args_fp: 1n, result_fp: 2n,
+    pending: {p: 0n, intent: 1n, order: 1n, want: {identity: new Uint8Array([1]), args_fp: 1n, result_fp: 2n,
       recovery: {tag: 'Some', value: {tag: 'Recovered'}}},
       args: new Uint8Array([7]), slot: 0, inflight: false, untouched: true, remintsLeft: 1},
   };
-  await storage.write({version: 5, installation: 2n, generation: 1n, directory: [key], streams: {[key]: record}});
+  await storage.write({version: 6, installation: 2n, generation: 1n, directory: [key], streams: {[key]: record}});
   record.next = 9n;
   record.pending!.inflight = true;
   const committed = await storage.read();
@@ -283,9 +282,10 @@ try {
     const item: ItemRow = {slot: 'items', key: 9007199254740993n,
       value: {tag: 'Some', value: {title: 'crème', done: true}}};
     const displayed: string[] = [];
+    const adapter = signals(client, error => diagnostic(error instanceof Error ? error : new Error(String(error))));
     const sub = await new Promise<Subscription<undefined, {items: ItemRow}, {items: bigint}>>((resolve, reject) => {
       diagnostic = reject;
-      const sub = watchItem(api, item.key, (current, change, text) => {
+      const sub = watchItem(adapter, api, item.key, (current, change, text) => {
         if (change.invalidated) return;
         displayed.push(text);
         assert.deepEqual(current.value(), {tag: 'Ready', value: undefined});
@@ -298,25 +298,25 @@ try {
         assert.deepEqual(current.get('items', item.key), {tag: 'Ready', value: item});
         assert.strictEqual(change.rows[0].new, item);
         resolve(current);
-      }, reject);
+      });
       assert.deepEqual(sub.value(), {tag: 'Pending'});
     });
     assert.deepEqual(sub.rows('items'), {tag: 'Ready', value: [item]});
-    assert.deepEqual(await reopenWhileCalling(api, sub, item.key), expected);
+    assert.deepEqual(await reopenWhileCalling(adapter, api, sub, item.key), expected);
     assert.deepEqual(displayed, ['crème: done (total: 1)', 'crème: open (total: 1)', 'crème: done (total: 1)']);
     let ran = false;
-    assert.deepEqual(await api.call.packed_consumer.packed_reply(undefined, {optimistic(draft) {
+    assert.deepEqual(await adapter.preview(api.call.packed_consumer.packed_reply(undefined), projection => {
       if (false) {
         // @ts-expect-error The generated slot's key is a bigint.
-        draft.put(sub, 'items', 1, item);
+        projection.put(sub, 'items', 1, item);
         // @ts-expect-error The generated slot's key is a bigint.
-        draft.delete(sub, 'items', 1);
+        projection.delete(sub, 'items', 1);
       }
-      assert.deepEqual(draft.get(sub, 'items', item.key), item);
-      draft.put(sub, 'items', item.key, item);
-      draft.value(sub, undefined);
+      assert.deepEqual(projection.get(sub, 'items', item.key), item);
+      projection.put(sub, 'items', item.key, item);
+      projection.value(sub, undefined);
       ran = true;
-    }}), expected);
+    }), expected);
     assert(ran);
   }
 } finally {
@@ -437,15 +437,14 @@ try {
   await waitFor(() => sent.slice(before).some(f => f.tag === 'Subscribe'));
   assert.equal(room.self, undefined);
   assert.deepEqual(seatEvents, ['none>5', '5>none'], 'ending the session reports the lost seat');
-  assert.equal(heard.at(-1), 'peers 5:-', 'the roster stays as last told across a session end');
+  assert.equal(room.peers().size, 0, 'session loss clears the roster');
   const again = sent.slice(before).find(f => f.tag === 'Subscribe') as Extract<Sent, {tag: 'Subscribe'}>;
   assert(again.values[0] > first);
   await deliver(live({sub: again.values[0], kind: {tag: 'Complete', value: {tag: 'Some', value: 6}}, joined: [[6, caller]]}));
   assert.equal(room.self, 6);
   assert.deepEqual(seatEvents, ['none>5', '5>none', 'none>6'], 'rejoining with a new peer id reports the new seat');
-  assert.deepEqual(peerSeat, ['renewed:self-changed', 'continued:self-same', 'continued:self-changed'],
-    'the same-incarnation rejoin marks selfChanged even though renewed is false');
-  assert.deepEqual(heard.at(-1), 'peers 6:-', 'the same incarnation\'s image omits the old admission 5');
+  assert.deepEqual(peerSeat, ['renewed:self-changed', 'continued:self-same', 'renewed:self-changed']);
+  assert.deepEqual(heard.at(-1), 'roster 6:-');
   assert.deepEqual(sent.at(-1), {tag: 'Set', values: [again.values[0], {tag: 'Some', value: codec.State2.encode({x: 6, y: 7})}]});
   room.leave();
   await waitFor(() => sent.at(-1)?.tag === 'Unsubscribe');
@@ -477,19 +476,18 @@ try {
   assert.deepEqual(changes, ['A@2 renewed +1 - ~ [1:-]', 'A@3 +2 - ~2 [1:- 2:1,1]', 'A@4 +3 - ~ [1:- 2:1,1 3:-]', 'A@5 + -3 ~ [1:- 2:1,1]']);
 
   // The same incarnation across a reconnect: during the gap the relay removed admission 1
-  // (6) and admitted this client as 4 (7). The image spans two Parts; peer 2 continues with
-  // its state, and peer 1, absent at the snapshot, leaves there.
+  // (6) and admitted this client as 4 (7). A two-Part image rebuilds the cleared roster.
   changes.length = 0;
   id = await reconnect();
-  assert.deepEqual([life.self, life.incarnation, life.revision, roster(life.peers())], [undefined, aHex, 5n, '1:- 2:1,1']);
+  assert.deepEqual([life.self, life.incarnation, life.revision, roster(life.peers())], [undefined, undefined, undefined, '']);
   await deliver(live({sub: id, kind: {tag: 'Complete', value: {tag: 'Some', value: 4}}, incarnation: a, revision: 7n, snapshot: false,
     joined: [[2, other], [4, caller]], states: [[2, s11]]}));
   assert.equal(life.revision, undefined, 'an image is partial until its snapshot');
-  assert.deepEqual(roster(life.peers()), '1:- 2:1,1 4:-');
+  assert.deepEqual(roster(life.peers()), '2:1,1 4:-');
   await deliver(live({sub: id, incarnation: a, revision: 7n}));
   assert.deepEqual([life.self, life.incarnation, life.revision], [4, aHex, 7n]);
   assert.deepEqual(life.peers().get(2)!.caller, other);
-  assert.deepEqual(changes, ['A@- +4 - ~2 [1:- 2:1,1 4:-]', 'A@7 + -1 ~ [2:1,1 4:-]']);
+  assert.deepEqual(changes, ['A@- renewed +2,4 - ~2 [2:1,1 4:-]', 'A@7 + - ~ [2:1,1 4:-]']);
 
   // A new incarnation: the room emptied during the gap and a different admission holds
   // peer 2 again. The roster is replaced, never merged; revision 3 is two admissions.
@@ -498,7 +496,7 @@ try {
   await deliver(live({sub: id, kind: {tag: 'Complete', value: {tag: 'Some', value: 1}}, incarnation: b, revision: 3n,
     joined: [[1, caller], [2, caller]]}));
   assert.deepEqual([life.self, life.incarnation, life.revision], [1, bHex, 3n]);
-  assert.deepEqual(changes, ['B@3 renewed +1,2 -2,4 ~ [1:- 2:-]']);
+  assert.deepEqual(changes, ['B@3 renewed +1,2 - ~ [1:- 2:-]']);
   life.leave();
 } finally {
   await roomClient.close();

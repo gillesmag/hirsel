@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import {Frame} from './frame.js';
+import {Frame} from './protocol/frame.js';
 import {want} from './entries.js';
-import {StepInput, StepEffect, PullResult, clientContractDigest} from './step.js';
+import {StepInput, StepEffect, PullResult, clientContractDigest} from './protocol/step.js';
 import {readFileSync} from 'node:fs';
 
 function vector(codec, value, hex) {

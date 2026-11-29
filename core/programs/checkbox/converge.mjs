@@ -1,3 +1,4 @@
+import {Frame} from '../../../sdk/client/protocol/frame.js';
 import assert from 'node:assert/strict';
 import {mkdtemp, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -173,7 +174,6 @@ export async function converge(origin, generated, {
   const url = new URL('/hirsel', origin);
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
   const imported = file => import(pathToFileURL(resolve(generated, file)).href);
-  const {Frame} = await imported('frame.js');
   const {want, kind, identity, bind} = await imported('entries.js');
   const runtime = await loadRuntime(mutant && ((file, text) => mutate(mutant, file, text)));
   const state = await mkdtemp(join(tmpdir(), 'checkbox-converge-'));
@@ -188,7 +188,6 @@ export async function converge(origin, generated, {
     const credential = crypto.getRandomValues(new Uint8Array(16));
     const sdk = await runtime.Client.open({
       url: url.href, frame: Frame, wants: want, kinds: kind, identity, storage, credential: async () => credential, socket: wire.connect,
-      onBatch: version => { board.version = version; wire.onBatch(); },
       onState: state => {
         if (['StorageUnavailable', 'Incompatible', 'Fenced'].includes(state)) {
           failure.error ??= new Error(`client ${id}: ${state}`);
@@ -197,7 +196,15 @@ export async function converge(origin, generated, {
     });
     live.push(sdk);
     const api = bind(sdk);
-    api.subscribeDecoded.main.board(undefined, {onChange: (_, change) => board.change(change)});
+    const handle = api.subscribeDecoded.main.board(undefined);
+    sdk.observe(unit => {
+      if (unit.tag === 'Batch') {
+        for (const {handle: id, change} of unit.content) if (id === handle.id) board.change(change);
+        if (unit.version !== undefined) { board.version = unit.version; wire.onBatch(); }
+      } else if (unit.tag === 'Gap' && unit.handles.includes(handle.id)) {
+        board.change({invalidated: true, replaced: false, rows: []});
+      }
+    });
     await waitFor(() => board.replacements > 0, failure);
     return {sdk, wire, board, toggle: api.call.main.toggle, storage, positions: new Set()};
   }

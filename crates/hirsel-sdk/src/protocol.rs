@@ -40,13 +40,6 @@ pub(super) fn emit(bytes: &[u8], files: &mut BTreeMap<String, String>) -> Result
     }
     files.get_mut("codec.js").unwrap().push_str(&js);
     files.get_mut("codec.d.ts").unwrap().push_str(&ts);
-    if let Some(http) = files.get_mut("http.js") {
-        let index = nominal(defs, "Outcome")?;
-        writeln!(
-            http,
-            "const outcomeSchema = [[19,{index}],codec.frameDefinitions];"
-        )?;
-    }
     let exports = exports.join(",");
     let mut js = format!(
         "export {{{exports}}} from './codec.js';\nexport const subprotocol = 'hirsel.7';\n"
@@ -111,5 +104,21 @@ pub(super) fn emit(bytes: &[u8], files: &mut BTreeMap<String, String>) -> Result
             json!({"type":"module","clientContractDigest":digest})
         ),
     );
+    Ok(())
+}
+
+pub(super) fn emit_http_outcome(
+    schema: &ClientSchema,
+    files: &mut BTreeMap<String, String>,
+) -> Result<(), Error> {
+    if let Some(http) = files.get_mut("http.js") {
+        let definitions = schema.frame.definitions();
+        let index = nominal(definitions, "Outcome")?;
+        writeln!(
+            http,
+            "const outcomeSchema = {};",
+            json!([[19, index], definitions])
+        )?;
+    }
     Ok(())
 }

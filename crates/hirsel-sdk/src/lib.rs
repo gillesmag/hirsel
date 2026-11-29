@@ -6,6 +6,7 @@ use std::path::Path;
 type Error = Box<dyn std::error::Error>;
 pub const RUNTIME: &str = include_str!("sdk_codec.js");
 const DECLARATIONS: &str = include_str!("sdk_codec.d.ts");
+const CLIENT_PACKAGE: &str = include_str!("../../../sdk/client/package.json");
 
 pub mod binding;
 pub mod compute;
@@ -561,7 +562,7 @@ fn generate_with_frame(
                 entries.push_str(&format!("{} = (args,options) => client.call(want[{i}],codec.{arg_name}.encode(args),codec.{result_name}.decode,options);\n", at("call")));
                 calls.insert(
                     path,
-                    format!("(args: codec.{arg_name}, options?: CallOptions) => Promise<Outcome<codec.{result_name}>>"),
+                    format!("(args: codec.{arg_name}, options?: CallOptions) => PendingCall<Outcome<codec.{result_name}>>"),
                 );
                 continue;
             }
@@ -571,10 +572,11 @@ fn generate_with_frame(
         };
         {
             if let EntryBinding::Query(_) = entry.binding {
-                entries.push_str(&format!("{} = (args,onChange,onEnd) => client.subscribe(want[{i}],codec.{arg_name}.encode(args),onChange,onEnd);\n", at("subscribe")));
-                subscriptions.insert(path, format!(
-                    "(args: codec.{arg_name}, onChange: (sub: Subscription, change: Change<Uint8Array, Record<number, SlotRow>>) => void, onEnd?: (reason: SubscriptionEnd) => void) => Subscription"
+                entries.push_str(&format!(
+                    "{} = (args) => client.subscribe(want[{i}],codec.{arg_name}.encode(args));\n",
+                    at("subscribe")
                 ));
+                subscriptions.insert(path, format!("(args: codec.{arg_name}) => Subscription"));
             }
             let value = format!("Value{i}");
             js.push_str(&query.value.javascript(&value));
@@ -614,19 +616,20 @@ fn generate_with_frame(
                 js.push_str(&payload.javascript(&payload_name));
                 dts.push_str(&payload.declarations(&payload_name));
                 entries.push_str(&format!(
-                    "{} = (topic,handlers) => client.subscribeEvent(want[{i}],codec.{arg_name}.encode(topic),handlers ?? {{}},bytes => bytes.slice());\n",
+                    "{} = (topic) => client.subscribeEvent(want[{i}],codec.{arg_name}.encode(topic),bytes => bytes.slice());\n",
                     at("subscribe")
                 ));
                 entries.push_str(&format!(
-                    "{} = (topic,handlers) => client.subscribeEvent(want[{i}],codec.{arg_name}.encode(topic),handlers ?? {{}},codec.{payload_name}.decode,{decode});\n",
+                    "{} = (topic) => client.subscribeEvent(want[{i}],codec.{arg_name}.encode(topic),codec.{payload_name}.decode,{decode});\n",
                     at("subscribeDecoded")
                 ));
-                subscriptions.insert(path, format!(
-                    "(topic: codec.{arg_name}, handlers?: EventHandlers<Uint8Array, Uint8Array, Record<number, SlotRow>, Record<number, Uint8Array>>) => Subscription"
-                ));
-                decoded.insert(path, format!(
-                    "(topic: codec.{arg_name}, handlers?: EventHandlers<codec.{payload_name}, codec.{value}, {slots}, {keys}>) => Subscription<codec.{value}, {slots}, {keys}>"
-                ));
+                subscriptions.insert(path, format!("(topic: codec.{arg_name}) => Subscription"));
+                decoded.insert(
+                    path,
+                    format!(
+                        "(topic: codec.{arg_name}) => Subscription<codec.{value}, {slots}, {keys}>"
+                    ),
+                );
                 continue;
             }
             if let EntryBinding::Room { room: live, .. } = &entry.binding {
@@ -643,16 +646,16 @@ fn generate_with_frame(
                     format!("codec.{state}, codec.{message}, codec.{value}, {slots}, {keys}");
                 rooms.insert(
                     path,
-                    format!("(args: codec.{arg_name}, handlers?: RoomHandlers<{types}>) => LiveRoom<{types}>"),
+                    format!("(args: codec.{arg_name}, handlers?: RoomHandlers<codec.{state}, codec.{message}>) => LiveRoom<{types}>"),
                 );
                 continue;
             }
             entries.push_str(&format!(
-                "{} = (args,onChange,onEnd) => client.subscribe(want[{i}],codec.{arg_name}.encode(args),onChange,onEnd,{decode});\n",
+                "{} = (args) => client.subscribe(want[{i}],codec.{arg_name}.encode(args),{decode});\n",
                 at("subscribeDecoded")
             ));
             let sub = format!("Subscription<codec.{value}, {slots}, {keys}>");
-            decoded.insert(path, format!("(args: codec.{arg_name}, onChange: (sub: {sub}, change: Change<codec.{value}, {slots}>) => void, onEnd?: (reason: SubscriptionEnd) => void) => {sub}"));
+            decoded.insert(path, format!("(args: codec.{arg_name}) => {sub}"));
         }
     }
     entries.push_str("return {call,subscribe,subscribeDecoded,room};\n}\n");
@@ -671,10 +674,10 @@ fn generate_with_frame(
         encodeValue: value.encode,
         encodeRow(name, key, row) {
             const i = positions.get(name);
-            if (row.slot !== name || row.value.tag !== 'Some') throw new codec.Malformed('invalid Draft row');
+            if (row.slot !== name || row.value.tag !== 'Some') throw new codec.Malformed('invalid projection row');
             const actual = keys[i].encode(row.key);
             if (actual.length !== key.length || actual.some((byte, j) => byte !== key[j])) {
-                throw new codec.Malformed('Draft row key mismatch');
+                throw new codec.Malformed('projection row key mismatch');
             }
             const raw = rows[i].encode(row.value.value);
             return {raw, decoded:decodeRow(i,key,{tag:'Some',value:raw})};
@@ -687,13 +690,13 @@ fn generate_with_frame(
 }
 "#);
     }
-    let (transport, event_import, event_kind) = if has_events {
-        ("EventTransport", ", EventHandlers", " | 'event'")
+    let (transport, event_kind) = if has_events {
+        ("EventTransport", " | 'event'")
     } else {
-        ("Transport", "", "")
+        ("Transport", "")
     };
     let entry_dts = format!(
-        "import type * as codec from './codec.js';\nimport type {{CallOptions, Change, Option, Outcome, LiveRoom, RoomHandlers, SlotRow, Subscription, SubscriptionEnd, {transport}, Want{event_import}}} from './client.js';\nexport const identity: {{readonly digest: Uint8Array; readonly target: string; readonly n_place: bigint}};\nexport const want: Want[];\nexport const recovery: ReadonlyArray<'recovered' | 'unrecovered' | 'participating' | null>;\nexport const kind: ReadonlyArray<'compute' | 'transact' | 'query' | 'granted' | 'room'{event_kind}>;\nexport const tables: ReadonlyArray<{{name: string; id: number; owner: number; kind: number}}>;\nexport type DecodedRow<S, K, V> = {{slot: S; key: K; value: Option<V>}};\nexport function bind(client: {transport}): {{call: {}; subscribe: {}; subscribeDecoded: {}; room: {} }};\n",
+        "import type * as codec from './codec.js';\nimport type {{CallOptions, Option, Outcome, LiveRoom, RoomHandlers, Subscription, PendingCall, {transport}, Want}} from '@hirsel/client/live';\nexport const identity: {{readonly digest: Uint8Array; readonly target: string; readonly n_place: bigint}};\nexport const want: Want[];\nexport const recovery: ReadonlyArray<'recovered' | 'unrecovered' | 'participating' | null>;\nexport const kind: ReadonlyArray<'compute' | 'transact' | 'query' | 'granted' | 'room'{event_kind}>;\nexport const tables: ReadonlyArray<{{name: string; id: number; owner: number; kind: number}}>;\nexport type DecodedRow<S, K, V> = {{slot: S; key: K; value: Option<V>}};\nexport function bind(client: {transport}): {{call: {}; subscribe: {}; subscribeDecoded: {}; room: {} }};\n",
         calls.render(),
         subscriptions.render(),
         decoded.render(),
@@ -704,62 +707,6 @@ fn generate_with_frame(
         ("codec.d.ts".into(), dts),
         ("entries.js".into(), entries),
         ("entries.d.ts".into(), entry_dts),
-        (
-            "client.ts".into(),
-            include_str!("../../../sdk/client/client.ts").into(),
-        ),
-        (
-            "client-api.ts".into(),
-            include_str!("../../../sdk/client/client-api.ts").into(),
-        ),
-        (
-            "subscriptions.ts".into(),
-            include_str!("../../../sdk/client/subscriptions.ts").into(),
-        ),
-        (
-            "delivery.ts".into(),
-            include_str!("../../../sdk/client/delivery.ts").into(),
-        ),
-        (
-            "image.ts".into(),
-            include_str!("../../../sdk/client/image.ts").into(),
-        ),
-        (
-            "event.ts".into(),
-            include_str!("../../../sdk/client/event.ts").into(),
-        ),
-        (
-            "lanes.ts".into(),
-            include_str!("../../../sdk/client/lanes.ts").into(),
-        ),
-        (
-            "browser.ts".into(),
-            include_str!("../../../sdk/client/browser.ts").into(),
-        ),
-        (
-            "memory.ts".into(),
-            include_str!("../../../sdk/client/memory.ts").into(),
-        ),
-        (
-            "node.ts".into(),
-            include_str!("../../../sdk/client/node.ts").into(),
-        ),
-        (
-            "persistence.ts".into(),
-            include_str!("../../../sdk/client/persistence.ts").into(),
-        ),
-        (
-            "room.ts".into(),
-            include_str!("../../../sdk/client/room.ts").into(),
-        ),
-        (
-            "state.ts".into(),
-            include_str!("../../../sdk/client/state.ts").into(),
-        ),
-        (
-            "wire.ts".into(),
-            include_str!("../../../sdk/client/wire.ts").into(),
-        ),
     ]);
     http::generate(&ir, &mut files)?;
     let http_import = if ir.bindings.is_empty() {
@@ -770,9 +717,30 @@ fn generate_with_frame(
     let place = format!("{http_import}\n{}", include_str!("sdk_place.ts"));
     files.insert("place.ts".into(), place);
     files.insert("manifest.json".into(), manifest::render(&ir)?);
-    protocol::emit(frame_schema, &mut files)?;
+    let schema = contract::ClientSchema::from_frame(frame_schema)?;
+    let package: Value = serde_json::from_str(CLIENT_PACKAGE)?;
+    let digest = contract::CLIENT_CONTRACT_DIGEST.map(|bytes| hirsel_core_ids::hex::encode(&bytes));
+    files.insert(
+        "package.json".into(),
+        format!(
+            "{}\n",
+            json!({"type": "module", "clientContractDigest": digest,
+                "dependencies": {"@hirsel/client": package["version"]}}),
+        ),
+    );
+    protocol::emit_http_outcome(&schema, &mut files)?;
     Ok(files)
 }
+/// Generate the shared TypeScript protocol sources independently of any Place.
+pub fn write_ts_protocol(frame_schema: &[u8], out: &Path) -> Result<(), Error> {
+    let mut files = BTreeMap::from([
+        ("codec.js".into(), RUNTIME.into()),
+        ("codec.d.ts".into(), DECLARATIONS.into()),
+    ]);
+    protocol::emit(frame_schema, &mut files)?;
+    write_files(files, out)
+}
+
 pub fn write(describe: &Describe, out: &Path) -> Result<(), Error> {
     let files = generate(describe)?;
     write_files(files, out)

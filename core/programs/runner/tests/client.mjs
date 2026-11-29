@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import {getEventListeners, once} from 'node:events';
-import {mkdtemp, readFile, writeFile, rm} from 'node:fs/promises';
+import {cp, mkdtemp, readFile, writeFile, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL, fileURLToPath} from 'node:url';
 import {stripTypeScriptTypes} from 'node:module';
 import {spawn} from 'node:child_process';
-import {optimisticLaws} from './client_mutations.mjs';
+import {signalLaws} from './client_signals.mjs';
 import {realRecoveryLaws} from './client_recovery.mjs';
 import {corpusLaws as corpusTests} from './client_corpus.mjs';
 
@@ -18,7 +18,7 @@ const want = {identity: bytes(1), args_fp: 1n, result_fp: 2n, recovery: recovere
 const other = {identity: bytes(2), args_fp: 3n, result_fp: 4n, recovery: recovered};
 const credential = bytes(...Array(16).fill(1));
 const caller = {issuer:2,subject:bytes(...Array(16).fill(7))};
-const initial = () => ({version:5,installation:2n,generation:1n,directory:[],streams:{}});
+const initial = () => ({version:6,installation:2n,generation:1n,directory:[],streams:{}});
 const birth = 14000000n, retention = 5184000000n;
 const streamKey = id => typeof id === 'object'
   ? id.t.toString(16).padStart(16,'0') + id.n.toString(16).padStart(16,'0') : String(id);
@@ -75,10 +75,10 @@ class Server {
         const f=this.codec.decode(data);this.sent.push(f);
         if(f.tag==='Hello') {
           if(this.welcome===false)return;
-          const identity=f.values[0].tag==='Some'?caller:{issuer:1,subject:bytes(...Array(16).fill(++this.anonymous))};
+          const identity=f.values[0].tag==='Some'?(this.caller ?? caller):{issuer:1,subject:bytes(...Array(16).fill(++this.anonymous))};
           s.demand=f.values[2];this.allocate(s,false);
           this.emit(s,{tag:'Welcome',values:[identity,s.epoch,s.credit,262144,262144n,
-            bytes(3),'test',1024n,birth,retention]});
+            this.revision ?? bytes(3),'test',1024n,birth,retention]});
           s.principal=identity.subject;this.onHello?.(s,f);
           if(this.placed)for(const _ of f.values[1])this.emit(s,{tag:'Placed',value:{tag:'Ready',value:0}});
         } else if(f.tag==='Window') {
@@ -98,7 +98,7 @@ class Server {
               const pending=this.storage.raw?.streams[streamKey(item.stream)]?.pending;
               assert(pending,'a send requires a durable pending request');
               assert.equal(pending.p,item.p);assert.deepEqual(pending.args,item.arg);
-              assert(pending.inflight,'the send attempt must be durable');
+              assert(pending.inflight,'commit_before_send: the send attempt must be durable');
               this.onCall?.(item,s);
             }
             for (const item of local) {
@@ -174,21 +174,42 @@ class Ledger {
   }
 }
 
+// Subscription laws read the session stream using the handle returned at subscribe.
+function observeSubscription(client, want, args, read, end, decode) {
+  const sub = client.subscribe(want, args, decode);
+  const stop = client.observe(unit => {
+    if (unit.tag === 'Batch') {
+      for (const {handle, change} of unit.content) {
+        if (handle === sub.id && (change.value || change.rows.length)) read?.(sub, change);
+      }
+    } else if (unit.tag === 'Gap' && unit.handles.includes(sub.id)) {
+      read?.(sub, {invalidated:true,replaced:false,rows:[]});
+    } else if (unit.tag === 'Ended' && unit.handle === sub.id) {
+      stop();
+      end?.(unit.reason);
+    }
+  });
+  return sub;
+}
+
 export async function loadRuntime(mutant) {
   const dir=await mkdtemp(join(tmpdir(),'hirsel-client-'));
   try {
     await writeFile(join(dir,'package.json'),'{"type":"module"}');
-    for(const name of ['client','client-api','delivery','event','image','lanes','persistence','browser','memory','node','room','state','subscriptions','wire']) {
+    await cp(new URL('protocol/',source),join(dir,'protocol'),{recursive:true});
+    await cp(new URL('http-subscribe.js',source),join(dir,'http-subscribe.js'));
+    for(const name of ['bindings','browser','live','client-api','credit','delivery','durable-browser','event','image','inbox','kernel','lanes','memory','node','outcome','persistence','publication','publication-driver','recovery-driver','room','signals','state','subscriptions']) {
       let text=await readFile(new URL(name+'.ts',source),'utf8');
       if(mutant)text=mutant(name,text);
       await writeFile(join(dir,name+'.js'),stripTypeScriptTypes(text,{mode:'transform'}));
     }
-    const client=await import(pathToFileURL(join(dir,'client.js')).href);
+    const client=await import(pathToFileURL(join(dir,'live.js')).href);
     const node=await import(pathToFileURL(join(dir,'node.js')).href);
     const persistence=await import(pathToFileURL(join(dir,'persistence.js')).href);
-    const browser=await import(pathToFileURL(join(dir,'browser.js')).href);
+    const browser=await import(pathToFileURL(join(dir,'durable-browser.js')).href);
+    const signals=await import(pathToFileURL(join(dir,'signals.js')).href);
     const memory=await import(pathToFileURL(join(dir,'memory.js')).href);
-    return {...client,...node,...persistence,...browser,...memory,dir,dispose:()=>rm(dir,{recursive:true,force:true})};
+    return {...client,...node,...persistence,...browser,...memory,...signals,dir,dispose:()=>rm(dir,{recursive:true,force:true})};
   }catch(error){
     await rm(dir,{recursive:true,force:true});
     throw error;
@@ -365,7 +386,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
   async function subscribed(decode) {
     const h=await setup();await ready(h);
     const changes=[];
-    const sub=h.client.subscribe(want,bytes(1),(_,change)=>changes.push(change),undefined,decode);
+    const sub=observeSubscription(h.client,want,bytes(1),(_,change)=>changes.push(change),undefined,decode);
     await settle();
     const send=async(version,groups)=>{
       h.server.emit(h.server.sockets[0],batch(BigInt(version),groups));
@@ -390,7 +411,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     const h=await setup();await ready(h);
     let a=h.client.call(want,bytes(7),x=>x);await settle();
     h.server.answer(h.server.sockets[0],0,0n,{tag:'Refused',value:{tag:'Malformed',value:{kind:1,at:0n}}});await settle();
-    assert.equal((await a).tag,'Refused');assert.equal(savedStream(h.storage.raw).next,0n);
+    assert.equal((await a).tag,'Refused');assert.equal(savedStream(h.storage.raw).next,0n,'refused_p_reused: a refusal leaves the position available');
     a=h.client.call(want,bytes(8),x=>x);await settle();
     assert.deepEqual(h.server.calls[1].frame,call(savedStream(h.storage.raw).id,0n,8));
     h.server.answer(h.server.sockets[0],0,0n,returned(8));await settle();await a;
@@ -427,7 +448,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     };
     for(const n of [7,8,9])void h.client.call(want,bytes(n),x=>x).catch(()=>{});
     await settle();
-    assert.equal(h.server.calls.length,0);
+    assert.equal(h.server.calls.length,0,'commit_before_send: a failed attempt write must prevent the Call');
     const saved=h.storage.raw.directory.map(key=>h.storage.raw.streams[key]);
     assert.equal(saved.length,3);
     assert(saved.every(record=>record.pending?.inflight));
@@ -493,8 +514,13 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
   };
   tests.adjacent_replies_share_a_durable_completion=async()=>{
     for(const observe of [false,true]) {
-      const versions=[];
-      const h=await setup(new Memory(),observe ? {onBatch:version=>versions.push(version)} : {});
+      const versions=[], fates=[];
+      const h=await setup(new Memory(),observe ? {onPublication:unit=>{
+        if(unit.tag==='Batch' && unit.version!==undefined) {
+          versions.push(unit.version);
+          fates.push(...unit.fates.map(fate=>fate.deliveryVersion));
+        }
+      }} : {});
       await ready(h);
       const delivered=[];
       const answers=[7,8,9].map(n=>h.client.call(want,bytes(n),x=>x).then(outcome=>{
@@ -523,14 +549,15 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
         await settle();
         assert.deepEqual(delivered,[]);
         assert.deepEqual(versions,[]);
-        assert.deepEqual(writes,observe ? [1] : [3],'the first write must settle the expected reply group');
+        assert.deepEqual(writes,[3],'adjacent_replies_share_a_durable_completion: the first write settles the whole reply group');
       } finally {commit();}
       const expected=[7,8,9].map(returned);
       assert.deepEqual(await Promise.all(answers),expected);
       await settle();
       assert.deepEqual(delivered,expected);
-      assert.deepEqual(versions,observe ? [1n,2n,3n] : []);
-      assert.deepEqual(writes,observe ? [1,2,3] : [3]);
+      assert.deepEqual(versions,observe ? [1n,2n,3n] : [],'adjacent_replies_share_a_durable_completion: each frame keeps its delivery version');
+      assert.deepEqual(writes,[3]);
+      assert.deepEqual(fates,observe ? [1n,2n,3n] : [],'adjacent_replies_share_a_durable_completion: each Fate keeps its delivery version');
       h.server.check();await h.client.close();
     }
   };
@@ -870,7 +897,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
   tests.auth_expired_refreshes_once_and_recovers=async()=>{
     const c=source(),fresh=bytes(...Array(16).fill(2));
     const h=await setup(new Memory(),{credential:c.fn});await c.give(0,credential);await ready(h);
-    const changes=[];h.client.subscribe(want,bytes(1),(_,change)=>changes.push(change));await settle();
+    const changes=[];observeSubscription(h.client,want,bytes(1),(_,change)=>changes.push(change));await settle();
     h.server.emit(h.server.sockets[0],batch(1n,[complete(0,[row(0,1,1)])]));await settle();
     const answer=h.client.call(want,bytes(7),x=>x);await settle();
     assert.deepEqual(h.server.calls[0].frame,call(savedStream(h.storage.raw).id,0n,7));
@@ -963,7 +990,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       requests.push({key:headers.get('Idempotency-Key'),signal,reply});
       return reply.promise;
     };
-    const h=await setup(new Memory(),{http:{url:'http://scripted/',fetch},onBatch:v=>batches.push(v)});
+    const h=await setup(new Memory(),{http:{url:'http://scripted/',fetch},onPublication:unit=>{if(unit.tag==='Batch' && unit.version!==undefined)batches.push(unit.version);}});
     await ready(h);
     let completed=false;
     const result=h.client.callHttp(want,{path:'/.hirsel/op/save'}).then(outcome=>{completed=true;return outcome;});
@@ -1009,7 +1036,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     a=h.client.call(want,bytes(8),x=>x);await settle();
     h.server.close(h.server.sockets[0],1001);await settle();await h.time.advance(50);
     h.server.answer(h.server.sockets[1],0,1n,refused('HistoryUnavailable'),'Reset');await settle();
-    assert.equal(h.client.state,'Ready');assert(savedStream(h.storage.raw).retired);assert.deepEqual(await a,{tag:'LocallyUnknown'});
+    assert.equal(h.client.state,'Ready');assert(savedStream(h.storage.raw).retired,'history_unavailable_retires: a used position cannot be reassigned');assert.deepEqual(await a,{tag:'LocallyUnknown'});
     // The retired stream's lane is gone; the next call starts a fresh stream at position 0.
     const c=h.client.call(want,bytes(9),x=>x);await settle();
     assert.deepEqual(h.server.calls[3].frame,call(savedStream(h.storage.raw,1).id,0n,9));
@@ -1031,7 +1058,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     const rejected=b.client.call(want,bytes(8),x=>x);await settle();
     await b.time.advance(100);assert.equal(b.server.calls.length,1,'mismatched bytes must never be resent');
     assert.equal(b.client.state,'Fenced');
-    assert.deepEqual(await rejected,{tag:'RequestMismatch'});assert.equal(store.effects,1);assert.notEqual(storage.raw.generation,h.client.generation);
+    assert.deepEqual(await rejected,refused('RequestMismatch'));assert.equal(store.effects,1);assert.notEqual(storage.raw.generation,h.client.generation);
     await b.time.advance(120000);assert.equal(b.server.calls.length,1);
     assert.deepEqual(storage.raw.directory,[]);
     const c=await setup(storage);await ready(c);assert.equal(c.server.calls.length,0);b.server.check();h.server.check();
@@ -1051,7 +1078,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
   };
   tests.retry_and_reconnect_order=async()=>{
     const h=await setup();await ready(h);const caches=[];
-    h.client.subscribe(want,bytes(1),sub=>caches.push(sub.rows(0).value));await settle();
+    observeSubscription(h.client,want,bytes(1),sub=>caches.push(sub.rows(0).value));await settle();
     const a=h.client.call(want,bytes(7),x=>x);await settle();
     h.server.close(h.server.sockets[0],1001);await settle();
     h.server.placed=false;await h.time.advance(50);
@@ -1072,7 +1099,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
   };
   tests.batch_complete=async()=>{
     const h=await setup();await ready(h);const caches=[];
-    h.client.subscribe(want,bytes(1),(sub,change)=>{if(!change.invalidated)caches.push(sub.rows(0).value);});await settle();
+    observeSubscription(h.client,want,bytes(1),(sub,change)=>{if(!change.invalidated)caches.push(sub.rows(0).value);});await settle();
     const a=h.client.call(want,bytes(7),x=>x);await settle();
     h.server.emit(h.server.sockets[0],batch(1n,[complete(0,[{slot:0,key:bytes(1),value:{tag:'Some',value:bytes(2)}}])],[{stream:savedStream(h.storage.raw).id,p:0n,outcome:returned(7)}]));await settle();await a;
     assert.equal(caches[0][0].value.value[0],2);
@@ -1093,10 +1120,10 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       row(r){ return {...r,slot:this.slot(r.slot)}; },
       key(_slot,data){ return data; },
     };
-    const first=h.client.subscribe(want,bytes(1),(sub,change)=>{
+    const first=observeSubscription(h.client,want,bytes(1),(sub,change)=>{
       if(!change.invalidated)calls.push([sub.value(),second.value()]);
     },undefined,access);
-    const second=h.client.subscribe(want,bytes(2),()=>{},undefined,access);
+    const second=observeSubscription(h.client,want,bytes(2),()=>{},undefined,access);
     const pending={tag:'Pending'};
     assert.deepEqual(first.value(),pending);
     assert.deepEqual(second.rows('left'),pending);
@@ -1242,8 +1269,8 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     const read=sub=>[sub.value(),sub.rows(0),sub.map(0),sub.get(0,bytes(1))];
     const view=()=>[read(left),read(right)];
     const record=(sub,change)=>events.push({sub,change,view:view()});
-    const left=h.client.subscribe(want,bytes(1),record);
-    const right=h.client.subscribe(want,bytes(2),record);
+    const left=observeSubscription(h.client,want,bytes(1),record);
+    const right=observeSubscription(h.client,want,bytes(2),record);
     const bothPending=[Array(4).fill(pending),Array(4).fill(pending)];
     await settle();
     const first=h.server.sockets[0];
@@ -1311,7 +1338,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
   tests.subscription_end_after_reset=async()=>{
     const h=await setup();await ready(h);
     const reasons=[];
-    const subscription=h.client.subscribe(want,bytes(1),()=>assert.fail('unexpected row delivery'),reason=>reasons.push(reason));
+    const subscription=observeSubscription(h.client,want,bytes(1),()=>assert.fail('unexpected row delivery'),reason=>reasons.push(reason));
     await settle();
     const socket=h.server.sockets[0];
     h.server.emit(socket,{tag:'Reset',values:[2n,[],[]]});await settle();
@@ -1531,7 +1558,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
         const proceed=()=>once(process,'message');
         if(mode==='crash') {
           await storage.lock('install',true);
-          const state={version:5,installation:2n,generation:1n,directory:[],streams:{}};
+          const state={version:6,installation:2n,generation:1n,directory:[],streams:{}};
           await storage.write(state);
           const stop=proceed();
           process.send('committed');
@@ -1593,8 +1620,8 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       await rm(dir,{recursive:true,force:true});
     }
   };
-  Object.assign(tests,optimisticLaws({setup,ready,want,bytes,row,complete,delta,batch,settle,returned,entries,savedStream}));
-  if(corpus)Object.assign(tests,corpusTests({setup,ready,settle,streamKey,codec,corpus}));
+  Object.assign(tests,signalLaws({signals:runtime.signals,setup,ready,want,bytes,row,complete,delta,batch,settle,returned,entries,savedStream}));
+  if(corpus)Object.assign(tests,corpusTests({setup,ready,settle,streamKey,codec,corpus,caller,bytes,complete,row,batch,want,returned,credential}));
   let cases=0;
   try {
     for(const [name,test] of Object.entries(tests)) {
@@ -1614,7 +1641,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
 export async function corpusLaws(codec, path, controls) {
   const corpus=JSON.parse(await readFile(path,'utf8'));
   const {unsupported}=await import('./client_corpus.mjs');
-  const names=[...corpus.cases.filter(test=>!unsupported[test.name]).map(test=>'corpus_'+test.name),'corpus_malformed_peers','corpus_unknown_room_part'];
+  const names=[...corpus.cases.filter(test=>!unsupported[test.name]).map(test=>'corpus_'+test.name),'corpus_malformed_peers','corpus_unknown_room_part','corpus_revision_reconnect_and_caller_scope'];
   const {cases}=await laws(codec,names,undefined,undefined,undefined,corpus);
   assert.equal(cases,names.length);
   for(const [name,why] of Object.entries(unsupported))console.error(`client corpus_${name}: NOT WITNESSED (${why})`);

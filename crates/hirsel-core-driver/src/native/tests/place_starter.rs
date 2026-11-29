@@ -86,10 +86,61 @@ fn generated_place_serves_authenticated_rows() {
             .arg("-C")
             .arg(law.dir.path()),
     );
+    let client = workspace.join("sdk/client");
+    let vendored = law.path("app/node_modules/@hirsel/client");
+    fs::create_dir_all(&vendored).unwrap();
+    fs::copy(client.join("package.json"), vendored.join("package.json")).unwrap();
+    let dist = vendored.join("dist");
+    let tsc = law.path("package/bin/tsc");
+    checked(
+        Command::new(&node)
+            .arg(&tsc)
+            .args([
+                "--strict",
+                "--skipLibCheck",
+                "--module",
+                "NodeNext",
+                "--target",
+                "ES2022",
+                "--declaration",
+                "--outDir",
+            ])
+            .arg(&dist)
+            .args([
+                client.join("live.ts"),
+                client.join("memory.ts"),
+                client.join("signals.ts"),
+            ]),
+    );
+    fs::copy(
+        client.join("http-subscribe.js"),
+        dist.join("http-subscribe.js"),
+    )
+    .unwrap();
+    fs::copy(
+        client.join("http-subscribe.d.ts"),
+        dist.join("http-subscribe.d.ts"),
+    )
+    .unwrap();
+    fs::create_dir_all(dist.join("protocol")).unwrap();
+    for artifact in fs::read_dir(client.join("protocol")).unwrap() {
+        let artifact = artifact.unwrap();
+        fs::copy(
+            artifact.path(),
+            dist.join("protocol").join(artifact.file_name()),
+        )
+        .unwrap();
+    }
     checked(
         Command::new(&node)
             .arg(law.path("package/bin/tsc"))
             .args(["-p", "tsconfig.json"])
+            .current_dir(law.path("app")),
+    );
+
+    checked(
+        Command::new(&node)
+            .arg("web-sdk.mjs")
             .current_dir(law.path("app")),
     );
 

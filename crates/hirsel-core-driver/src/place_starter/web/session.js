@@ -1,13 +1,12 @@
-import {Client} from './sdk/client.js';
+import {Client} from './sdk/live.js';
 import {MemoryStorage} from './sdk/memory.js';
-import {Frame} from './sdk/codec.js';
 import {bind, identity, kind, want} from './sdk/entries.js';
 
 export async function connect(origin, token) {
   const url = new URL('/hirsel', origin);
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
   const client = await Client.open({
-    url: url.href, frame: Frame, identity, kinds: kind, wants: want,
+    url: url.href, identity, kinds: kind, wants: want,
     storage: new MemoryStorage(),
     credential: async () => new TextEncoder().encode(token),
   });

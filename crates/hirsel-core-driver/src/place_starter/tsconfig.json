@@ -9,5 +9,5 @@
     "strict": true,
     "skipLibCheck": true
   },
-  "files": [".bindings/client.ts", ".bindings/memory.ts", ".bindings/codec.js", ".bindings/entries.js"]
+  "files": [".bindings/codec.js", ".bindings/entries.js"]
 }

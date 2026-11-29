@@ -1,15 +1,17 @@
 import type {HttpReply} from './delivery.js';
 import type {Clock} from './browser.js';
 import {ClientError, type CallTiming, type EntryKind, type Options} from './client-api.js';
-import {equal} from './image.js';
+import {sameWant} from './bindings.js';
+export {copyWant, sameWant} from './bindings.js';
 import {CorruptState, fresh, intact, leaseStreams, maxU64, recover, replaceRecords, sameCaller, type Caller, type HttpRequest, type Installation, type Lease, type Pending, type StreamRecord} from './persistence.js';
-import {callHeader, callItemBytes, callsMax, localItemBytes,
-  type CallItem, type Done, type Frame, type LocalItem, type Outcome, type SendWindow, type Want, type WindowWant} from './wire.js';
+import {callHeader, callItemBytes, callsMax, localItemBytes, type SendWindow} from './credit.js';
+import type {CallItem, Done, Frame, LocalDone, LocalItem, Want, WindowWant} from './protocol/frame.js';
+import type {Outcome} from './outcome.js';
 
 // A caller waiting on one call. `deadlineAt` (client clock) bounds this call alone.
 export interface Waiter {
   resolve: (outcome: Outcome<Uint8Array>) => void; reject: (error: unknown) => void;
-  overlay?: symbol; deadlineAt?: number;
+  intent: bigint; order: bigint; deadlineAt?: number; validate?: (bytes: Uint8Array) => unknown;
 }
 export interface Binding { readonly slot: number; readonly kind: EntryKind }
 export type Leased = readonly [stream: string, lease: Lease, binding?: Binding];
@@ -24,21 +26,8 @@ export interface Lane {
   call?: Waiter; binding?: Binding; abort?: AbortController; retry?: unknown; remintOnWelcome?: boolean;
   connectDenied?: boolean;
 }
-export interface Completion { lane: Lane; outcome: Outcome<Uint8Array>; advance: boolean; retire?: boolean; http?: HttpReply }
+export interface Completion { lane: Lane; outcome: Outcome<Uint8Array>; advance: boolean; retire?: boolean; http?: HttpReply; deliveryVersion?: bigint }
 
-export function ownsLanes(streams: Installation['streams'], lanes: Iterable<Lane>, caller: Caller | null): boolean {
-  for (const {stream} of lanes) {
-    const record = streams[stream];
-    if (!record || !sameCaller(record.caller, caller)) return false;
-  }
-  return true;
-}
-
-export const sameWant = (a: Want, b: Want) => a.args_fp === b.args_fp && a.result_fp === b.result_fp
-  && equal(a.identity, b.identity) && (a.recovery.tag === 'None'
-    ? b.recovery.tag === 'None' : b.recovery.tag === 'Some' && a.recovery.value.tag === b.recovery.value.tag);
-export const copyWant = (w: Want): Want => ({identity: new Uint8Array(w.identity), args_fp: w.args_fp, result_fp: w.result_fp,
-  recovery: w.recovery.tag === 'Some' ? {tag: 'Some', value: {tag: w.recovery.value.tag}} : {tag: 'None'}});
 export function resolveBinding(wants: readonly Want[], kinds: readonly EntryKind[], want: Want): Binding | undefined {
   const slot = wants.findIndex(w => sameWant(w, want));
   const kind = kinds[slot];
@@ -149,7 +138,7 @@ export const owner = (lanes: Iterable<Lane>, row: Done): Lane | undefined => [..
   pending?.inflight && !pending.http && row.stream.t === id?.t && row.stream.n === id.n && row.p === pending.p);
 // A new call at the stream's next position. It is untouched while only this installation has held its key.
 export const pendingFor = (record: StreamRecord, call: QueuedCall, installation: bigint): Pending => ({
-  p: record.next, want: call.want, args: call.args, slot: call.binding?.slot ?? 0, inflight: false,
+  p: record.next, intent: call.intent, order: call.order, want: call.want, args: call.args, slot: call.binding?.slot ?? 0, inflight: false,
   untouched: record.minter === installation, remintsLeft: 1, ...(call.http && {http: call.http}),
 });
 export function settle(state: Installation, {lane, advance, retire}: Completion): void {
@@ -159,3 +148,39 @@ export function settle(state: Installation, {lane, advance, retire}: Completion)
   if (retire || (advance && p === maxU64)) record.retired = true;
   state.streams[lane.stream] = record;
 }
+
+export function inspectOutcomes(lanes: Iterable<Lane>, local: ReadonlyMap<bigint, QueuedCall>,
+  done: readonly Done[], replies: readonly LocalDone[]): ReadonlyMap<bigint, number> | undefined {
+  const all = [...lanes], order = new Map<bigint, number>();
+  try {
+    for (const [index, row] of done.entries()) {
+      const lane = owner(all, row);
+      if (!lane) continue;
+      if (row.outcome.tag === 'InDoubt') return;
+      order.set(lane.call?.intent ?? lane.record.pending!.intent, index);
+      if (row.outcome.tag === 'Returned') lane.call?.validate?.(row.outcome.value);
+    }
+    for (const [index, {id, outcome}] of replies.entries()) {
+      const call = local.get(id);
+      if (!call) continue;
+      order.set(call.intent, done.length + index);
+      if (outcome.tag === 'Returned') call.validate?.(outcome.value);
+    }
+    return order;
+  } catch { return; }
+}
+
+export function storedAnswers(lanes: Iterable<Lane>, rows: readonly Done[], deliveryVersion: bigint, seen = new Set<Lane>()): Completion[] {
+    const available = [...lanes];
+    const complete: Completion[] = [];
+    for (const row of rows) {
+      const lane = owner(available, row);
+      if (!lane || seen.has(lane)) continue;
+      const {outcome} = row;
+      if (outcome.tag === 'Returned' || outcome.tag === 'Failed') {
+        seen.add(lane);
+        complete.push({lane, outcome, deliveryVersion, advance: lane.binding?.kind === 'transact'});
+      }
+    }
+    return complete;
+  }

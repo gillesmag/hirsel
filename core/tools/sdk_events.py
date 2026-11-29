@@ -45,12 +45,13 @@ def main():
         entry = web / 'test.mjs'
         source = json.dumps(str(CHECKBOX / 'tests/events.mjs'))
         entry.write_text(f"""
-import {{Client}} from './client.ts';
-import {{MemoryStorage}} from './memory.ts';
-import {{Frame}} from './frame.js';
+import {{Client}} from {json.dumps(str(ROOT / 'sdk/client/live.ts'))};
+import {{MemoryStorage}} from {json.dumps(str(ROOT / 'sdk/client/memory.ts'))};
+import {{Frame}} from {json.dumps(str(ROOT / 'sdk/client/protocol/frame.js'))};
+import {{signals}} from {json.dumps(str(ROOT / 'sdk/client/signals.ts'))};
 import {{bind, want, kind}} from './entries.js';
 import {{eventBatches}} from {source};
-export function run() {{ return eventBatches({{Client, MemoryStorage, Frame, bind, want, kind}}); }}
+export function run() {{ return eventBatches({{Client, MemoryStorage, Frame, bind, want, kind, signals}}); }}
 """)
         bundle = work / 'events.mjs'
         subprocess.run(['npm', 'exec', '--yes', '--package=esbuild@0.25.12', '--', 'esbuild',

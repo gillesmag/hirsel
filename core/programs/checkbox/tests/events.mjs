@@ -1,6 +1,6 @@
 // E6 oracle: DESIGN §1 and the 3718 version-v transcript. A Complete carries
 // the unit value and cannot carry occurrences. A commit can deliver equal payloads twice.
-export async function eventBatches({Client, MemoryStorage, Frame, bind, want, kind}) {
+export async function eventBatches({Client, MemoryStorage, Frame, bind, want, kind, signals}) {
   function equal(actual, expected) {
     if (JSON.stringify(actual) !== JSON.stringify(expected)) {
       throw new Error(`Expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
@@ -65,23 +65,28 @@ export async function eventBatches({Client, MemoryStorage, Frame, bind, want, ki
     storage: new MemoryStorage(), socket, credential: async () => bytes(...new Uint8Array(16)),
     clock: {now: () => Date.now(), random: () => 0.99,
       set: (fn, ms) => setTimeout(fn, ms), clear: id => clearTimeout(id)},
-    onBatch: version => history.push(['batch', Number(version)]),
     onDiagnostic: message => history.push(['diagnostic', message]),
   });
   try {
     await client.whenReady();
     const api = bind(client);
     const row = sub => sub.get('chunks', 0).value?.value.value[0];
-    const board = api.subscribeDecoded.main.board(undefined, {
-      onChange: (sub, change) => history.push(['change', row(sub) ?? null, !!change.invalidated]),
-      onEvent: (sub, {version, order, payload}) => {
-        history.push(['event', Number(version), order, payload.index, payload.checked, row(sub), row(other)]);
-        if (order === 0) throw new Error('event handler failure');
-      },
-      onGap: (sub, {after}) => history.push(['gap', Number(after), sub.value().tag]),
+    const adapter = signals(client);
+    const left = api.subscribeDecoded.main.board(undefined);
+    const board = adapter.track(left, (sub, change) => history.push(['change', row(sub) ?? null, !!change.invalidated]));
+    const other = api.subscribeDecoded.main.board(undefined);
+    client.observe(unit => {
+      if (unit.tag === 'Batch') {
+        for (const {handle, occurrence: {version, order, payload}} of unit.events) {
+          if (handle === left.id) history.push(['event', Number(version), order, payload.index, payload.checked, row(board), row(other)]);
+          if (handle === other.id) history.push(['second', order]);
+        }
+        if (unit.version !== undefined) history.push(['batch', Number(unit.version)]);
+      }
+      if (unit.tag === 'Gap' && unit.events.includes(left.id)) history.push(['gap', Number(unit.after), board.value().tag]);
     });
-    const other = api.subscribeDecoded.main.board(undefined, {
-      onEvent: (_, {order}) => history.push(['second', order]),
+    client.observe(unit => {
+      if (unit.tag === 'Batch' && unit.events.length && unit.version === 2n) throw new Error('event observer failure');
     });
     await settle();
     equal(ids.length, 2);
@@ -91,11 +96,11 @@ export async function eventBatches({Client, MemoryStorage, Frame, bind, want, ki
     equal(board.value().value, undefined);
     history.length = 0;
 
-    const call = api.call.main.toggle(3, {optimistic(draft) {
+    const call = adapter.preview(api.call.main.toggle(3), projection => {
       const data = new Uint8Array(64);
       data[0] = 8;
-      draft.put(board, 'chunks', 0, {slot: 'chunks', key: 0, value: some(data)});
-    }});
+      projection.put(board, 'chunks', 0, {slot: 'chunks', key: 0, value: some(data)});
+    });
     equal(history, [['change', 8, false]]);
     const held = await Promise.race([callSent, call.then(() => { throw new Error('reply before send'); })]);
     history.length = 0;
@@ -110,7 +115,7 @@ export async function eventBatches({Client, MemoryStorage, Frame, bind, want, ki
       ['event', 2, 0, 3, true, 8, 8], ['second', 0],
       ['event', 2, 1, 3, true, 8, 8], ['second', 1], ['batch', 2],
     ]);
-    equal(history.filter(([type]) => type === 'diagnostic').map(([, message]) => message.includes('event handler failure')), [true]);
+    equal(history.filter(([type]) => type === 'diagnostic').map(([, message]) => message.includes('event observer failure')), [true]);
 
     history.length = 0;
     emit(sockets[0], {tag: 'Reset', values: [3n, [], []]});

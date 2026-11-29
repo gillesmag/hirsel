@@ -1,4 +1,5 @@
 // Real socket laws. Run against a fresh place for each selector.
+import {Frame, subprotocol} from '../../../sdk/client/protocol/frame.js';
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
 import {request} from 'node:http';
@@ -13,7 +14,6 @@ const [name, origin, generated] = process.argv.slice(2);
 const url = new URL('/hirsel', origin);
 url.protocol = 'ws:';
 const imported = file => import(pathToFileURL(resolve(generated, file)).href);
-const {Frame, subprotocol} = await imported('frame.js');
 const {values, keys, Payload1} = await imported('codec.js');
 const {want, kind, identity, bind} = await imported('entries.js');
 const sockets = new Set();
@@ -129,11 +129,13 @@ async function toggle_smoke() {
     let established;
     const complete = new Promise(resolve => { established = resolve; });
     const events = [];
-    api.subscribeDecoded.main.board(undefined, {
-      onChange: (_, change) => { if (change.replaced) established(); },
-      onEvent: (sub, {version, order, payload}) => {
-        events.push({version, order, payload, chunk: sub.get('chunks', 0).value.value.value[0]});
-      },
+    const sub = api.subscribeDecoded.main.board(undefined);
+    client.observe(unit => {
+      if (unit.tag !== 'Batch') return;
+      if (unit.content.some(({handle, change}) => handle === sub.id && change.replaced)) established();
+      for (const {handle, occurrence} of unit.events) if (handle === sub.id) {
+        events.push({...occurrence, chunk: sub.get('chunks', 0).value.value.value[0]});
+      }
     });
     await complete;
     const {toggle} = api.call.main;

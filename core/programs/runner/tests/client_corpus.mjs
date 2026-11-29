@@ -21,7 +21,7 @@ export const unsupported = {
 };
 const recovered = {tag:'Some',value:{tag:'Recovered'}};
 
-export function corpusLaws({setup,ready,settle,streamKey,codec,corpus}) {
+export function corpusLaws({setup,ready,settle,streamKey,codec,corpus,caller,bytes,complete,row,batch,want,returned}) {
   const queries=new Set();
   for(const {steps} of corpus.cases) for(const step of steps) if(step.up) {
     const f=codec.decode(unhex(step.up)); if(f.tag==='Subscribe')queries.add(f.values[1]);
@@ -34,25 +34,44 @@ export function corpusLaws({setup,ready,settle,streamKey,codec,corpus}) {
   async function peer(observed) {
     const log=[];
     const h=await setup(undefined,{wants,kinds,settings:{'client.call.deadline_ms':10000},
-      ...(observed ? {onBatch:version=>log.push({tag:'version',version})} : {})});
+      ...(observed ? {onPublication:unit=>{
+        if(unit.tag==='Batch' && unit.version!==undefined)log.push({tag:'version',version:unit.version});
+      }} : {})});
     await ready(h);
     h.storage.afterWrite=()=>{log.push({tag:'write'});};
     return {h,log,calls:new Map(),handles:new Map(),socket:()=>h.server.sockets.at(-1),subscribes:()=>h.server.sent.filter(f=>f.tag==='Subscribe')};
   }
   function watch(p, slot, arg) {
     const entry={slot,arg,live:true,reset:false};
-    entry.handle=p.h.client.subscribe(wants[slot],arg,(sub,change)=>{
-      const rows=sub.rows(0);
-      p.log.push({tag:'change',entry,invalidated:change.invalidated===true,replaced:change.replaced,
-        digest:rows.tag==='Ready' ? cut(rows.value) : undefined,rows:rows.tag==='Ready' ? rows.value.length : undefined});
-    },reason=>p.log.push({tag:'end',entry,reason}));
+    entry.handle=p.h.client.subscribe(wants[slot],arg);
+    p.h.client.observe(unit=>{
+      const sub=entry.handle;
+      if(unit.tag==='Batch') {
+        const change=unit.content.find(({handle})=>handle===sub.id)?.change;
+        if (!change) return;
+        const rows=sub.rows(0);
+        const ready=rows.tag==='Ready';
+        p.log.push({tag:'change',entry,replaced:change.replaced,digest:ready ? cut(rows.value) : undefined,
+          rows:ready ? rows.value.length : undefined});
+      } else if(unit.tag==='Gap' && unit.handles.includes(sub.id)) {
+        p.log.push({tag:'change',entry,invalidated:true});
+      } else if(unit.tag==='Ended' && unit.handle===sub.id) {
+        p.log.push({tag:'end',entry,reason:unit.reason});
+      }
+    });
     return entry;
   }
   async function up(p, frame) {
     if(frame.tag==='Call') {
       const [item]=frame.values[0], before=p.h.server.calls.length;
       const record={};
-      record.answer=p.h.client.call(wants[item.slot],item.arg,x=>x).then(outcome=>{
+      const pending=p.h.client.call(wants[item.slot],item.arg,x=>x);
+      const stop=p.h.client.observe(unit=>{
+        if(unit.tag==='Room')return;
+        const fate=unit.fates.find(row=>row.intent===pending.intent);
+        if(fate){ record.deliveryVersion=fate.deliveryVersion; stop(); }
+      });
+      record.answer=pending.then(outcome=>{
         const saved=record.sent ? p.h.storage.raw.streams[streamKey(record.sent.stream)] : {};
         p.log.push({tag:'fate',record,outcome,pending:saved.pending,next:saved.next});
       });
@@ -95,6 +114,7 @@ export function corpusLaws({setup,ready,settle,streamKey,codec,corpus}) {
       const record=p.calls.get(fate.n+':'+fate.p), got=seen[i];
       assert.strictEqual(got.record,record,'Fates are exposed in the order of the unit');
       assert.deepEqual(got.outcome,rows[i].outcome,'the Fate carries Runner\'s outcome');
+      assert.equal(record.deliveryVersion,BigInt(fate.version ?? step.version),'each reply frame is delivered under its own version, in order');
       assert.equal(got.pending,undefined,'settle before notify: the stored request is settled when its call resolves');
       if(got.outcome.tag==='Refused')assert.equal(got.next,record.sent.p,'a refused position stays available');
       else assert.equal(got.next,record.sent.p+1n,'an answered position is spent');
@@ -112,7 +132,7 @@ export function corpusLaws({setup,ready,settle,streamKey,codec,corpus}) {
     const slice=p.log.slice(start);
     if(run.length>1) {
       // Neighbouring reply-only frames.
-      const all={fates:run.flatMap(step=>step.fates)}, rows=frames.flatMap(f=>f.values[2]);
+      const all={fates:run.flatMap(step=>step.fates.map(fate=>({...fate,version:step.version})))}, rows=frames.flatMap(f=>f.values[2]);
       fates(p,all,{tag:'Batch',values:[0n,[],rows,[]]},slice);
       if(observed)assert.deepEqual(slice.filter(e=>e.tag==='version').map(e=>e.version),run.map(step=>BigInt(step.version)),
         'each reply frame is delivered under its own version, in order');
@@ -206,6 +226,74 @@ export function corpusLaws({setup,ready,settle,streamKey,codec,corpus}) {
     p.socket().onmessage({data:raw});
     await settle();
     assert.equal(p.h.client.state,'Incompatible','unknown Room part tag refuses the session');
+  };
+  out.corpus_revision_reconnect_and_caller_scope=async()=>{
+    const commands=[want,wants.find((_, slot)=>queries.has(slot))];
+    const firstUnits=[], secondUnits=[];
+    const first=await setup(undefined,{wants:commands,kinds:['transact','query'],
+      onPublication:unit=>firstUnits.push(unit)});
+    const second=await setup(undefined,{wants:commands,kinds:['transact','query'],
+      onPublication:unit=>secondUnits.push(unit),
+      prepare:server=>{server.caller={issuer:caller.issuer,subject:bytes(...Array(16).fill(9))};}});
+    await ready(first); await ready(second);
+    const left=first.client.subscribe(commands[1],bytes(1));
+    const right=second.client.subscribe(commands[1],bytes(1));
+    const initial=first.client.call(want,bytes(5),x=>x);
+    const another=second.client.call(want,bytes(23),x=>x);
+    await settle();
+    const [old]=first.server.sockets, [other]=second.server.sockets;
+    const sent=first.server.calls[0].frame, distinct=second.server.calls[0].frame;
+    const wire=h=>h.server.sent.findLast(frame=>frame.tag==='Subscribe').values[0];
+    first.server.emit(old,batch(1n,[complete(wire(first),[row(0,1,5)])]));
+    second.server.emit(other,batch(1n,[complete(wire(second),[row(0,1,23)])],
+      [{stream:distinct.stream,p:distinct.p,outcome:returned(23)}]));
+    await settle();
+    assert.deepEqual(await another,returned(23));
+    assert.deepEqual(left.get(0,bytes(1)).value.value.value,bytes(5));
+    assert.deepEqual(right.get(0,bytes(1)).value.value.value,bytes(23));
+    assert.deepEqual(firstUnits.flatMap(unit=>unit.fates ?? []),[]);
+    const previousWire=wire(first);
+    first.server.close(old,1001);
+    first.server.revision=bytes(88);
+    await settle();
+    assert.equal(left.current(),false);
+    assert.equal(right.current(),true);
+    await first.time.advance(50); await ready(first);
+    const latest=first.server.sockets.at(-1);
+    assert.notEqual(latest,old);
+    assert(wire(first)>previousWire,'a reconnect across a Place revision uses a fresh wire instance');
+    assert.deepEqual(first.server.calls[1].frame,sent,'recovery preserves the original scope, position and arguments');
+    const stale=codec.encode(batch(2n,[complete(previousWire,[row(0,1,99)])],
+      [{stream:sent.stream,p:sent.p,outcome:returned(99)}]));
+    old.onmessage({data:stale});
+    await settle();
+    assert.equal(left.current(),false);
+    assert.deepEqual(firstUnits.flatMap(unit=>unit.fates ?? []),[]);
+    first.server.emit(latest,batch(3n,[complete(wire(first),[row(0,1,7)])],
+      [{stream:sent.stream,p:sent.p,outcome:returned(5)}]));
+    await settle();
+    assert.deepEqual(await initial,returned(5));
+    assert.deepEqual(firstUnits.flatMap(unit=>unit.fates ?? []).map(fate=>[fate.outcome,fate.deliveryVersion]),
+      [[returned(5),3n]]);
+    assert.deepEqual(secondUnits.flatMap(unit=>unit.fates ?? []).map(fate=>fate.outcome),[returned(23)]);
+    assert.deepEqual(left.get(0,bytes(1)).value.value.value,bytes(7));
+    assert.deepEqual(right.get(0,bytes(1)).value.value.value,bytes(23));
+
+    const privateCall=first.client.call(want,bytes(44),x=>x);
+    await settle();
+    first.server.close(latest,1001);
+    first.server.caller=second.server.caller;
+    await settle();
+    first.client.reconnect();
+    await settle();
+    assert.equal(first.client.state,'Fenced','a different authenticated Caller cannot adopt the old session');
+    assert.equal(first.server.calls.length,3,'the old Caller\'s pending call is never sent by the new Caller');
+    assert.deepEqual(await privateCall,{tag:'LocallyUnknown'});
+    const terminal=firstUnits.flatMap(unit=>unit.fates ?? []).at(-1);
+    assert.equal(Object.hasOwn(terminal,'deliveryVersion'),false,'a local decision has no delivery version');
+    assert.equal(left.current(),false);
+    assert.deepEqual(secondUnits.flatMap(unit=>unit.fates ?? []).map(fate=>fate.outcome),[returned(23)]);
+    assert.deepEqual(right.get(0,bytes(1)).value.value.value,bytes(23));
   };
   return out;
 }

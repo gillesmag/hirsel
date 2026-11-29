@@ -1,6 +1,6 @@
 import {Args0, Payload0} from './codec.js';
-import {Frame, type Part} from './frame.js';
-import {StepEffect, StepInput, PullResult} from './step.js';
+import {Frame, type Part} from './protocol/frame.js';
+import {StepEffect, StepInput, PullResult} from './protocol/step.js';
 
 const open = StepInput.decode(StepInput.encode({tag: 'Host', value: {tag: 'Open',
   value: {required: [{tag:'SessionMemory'}], hard: {bytes:512n,work:32n}, reserve:{bytes:64n,work:4n}}}}));

@@ -15,11 +15,11 @@ const run = promisify(execFile);
 
 function outbox(position) {
   return {
-    version: 5, installation: 2n, generation: 1n, directory: queues,
+    version: 6, installation: 2n, generation: 1n, directory: queues,
     streams: Object.fromEntries(queues.map((key, slot) => [key, {
       caller: {issuer: 1, subject: Uint8Array.of(7)}, id: {t: 0n, n: BigInt(slot + 1)},
       minter: 2n, next: position, retired: false, sent: true,
-      pending: {
+      pending: {intent: 1n, order: 1n,
         p: position, want: {identity: Uint8Array.of(1), args_fp: 1n, result_fp: 2n, recovery: {tag: "Some", value: {tag: "Recovered"}}},
         args: Uint8Array.of(slot, Number(position)), slot, inflight: true, untouched: true, remintsLeft: 1,
       },

@@ -1,8 +1,10 @@
-import type {Frame, Group, GroupEvent, SlotRow, SubscriptionEnd, Want} from './wire.js';
+import {equal} from './bindings.js';
+export {equal} from './bindings.js';
+import type {Frame, Group, GroupEvent, Row as SlotRow, Want} from './protocol/frame.js';
 import type {EventFeed} from './event.js';
 
 export type Access<T> = {tag: 'Pending' | 'Ended'} | {tag: 'Ready'; value: T};
-export interface SubscriptionControl { unsubscribe(): void }
+export interface SubscriptionControl { readonly id: number; unsubscribe(): void }
 export type Frozen<T> = T extends Uint8Array ? Readonly<T>
   : T extends ReadonlyMap<infer K, infer V> ? ReadonlyMap<K, V>
   : T extends object ? {readonly [K in keyof T]: Frozen<T[K]>}
@@ -36,78 +38,29 @@ export interface SubscriptionCodec<V, Slots extends object,
   encodeRow?<S extends keyof Slots>(slot: S, key: Uint8Array, row: Slots[S]): {raw: Uint8Array; decoded: Slots[S]};
   keyPrefixBytes?: number;
 }
-export interface Draft {
-  get<V, Slots extends object, Keys extends Record<keyof Slots, unknown>, S extends keyof Slots>(
-    sub: Subscription<V, Slots, Keys>, slot: S, key: NoInfer<Keys[S]>): Frozen<Slots[S]> | undefined;
-  put<V, Slots extends object, Keys extends Record<keyof Slots, unknown>, S extends keyof Slots>(
-    sub: Subscription<V, Slots, Keys>, slot: S, key: NoInfer<Keys[S]>, row: NoInfer<Slots[S]>): void;
-  delete<V, Slots extends object, Keys extends Record<keyof Slots, unknown>, S extends keyof Slots>(
-    sub: Subscription<V, Slots, Keys>, slot: S, key: NoInfer<Keys[S]>): void;
-  value<V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(
-    sub: Subscription<V, Slots, Keys>, value: NoInfer<V>): void;
-}
-// `deadlineMs` bounds this call alone, from submission; `signal` cancels this call alone.
-export interface CallOptions { optimistic?: (draft: Draft) => void; deadlineMs?: number; signal?: AbortSignal }
+// These options affect one call, from submission until the caller detaches.
+export interface CallOptions { deadlineMs?: number; signal?: AbortSignal }
 export interface Sub extends ImageState {
-  want: Want; args: Uint8Array; id?: number; active: boolean;
+  want: Want; args: Uint8Array; wireId?: number; handle: number; active: boolean;
   codec: SubscriptionCodec<unknown, ImageSlots, ImageSlots>;
-  notify: (change: ImageChange) => void;
-  onEnd?: (reason: SubscriptionEnd) => void;
   event?: EventFeed;
 }
 
-export type Layer = Map<Sub, ImageEdits>;
-export interface Overlay { run: NonNullable<CallOptions['optimistic']>; writes: Set<Sub>; done: boolean }
-
-export function imageEdits(layer: Layer, sub: Sub): ImageEdits {
-  let edits = layer.get(sub);
-  if (!edits) layer.set(sub, edits = {slots: new Map()});
-  return edits;
-}
-
-export function mergeLayer(layer: Layer, patch: Layer): void {
-  for (const [sub, edits] of patch) {
-    const combined = imageEdits(layer, sub);
-    if (edits.value) combined.value = edits.value;
-    for (const [slot, next] of edits.slots) {
-      const current = slotEdits(combined.slots, slot);
-      for (const [hex, row] of next) current.set(hex, row);
-    }
-  }
-}
-
-export function equal(a: Uint8Array, b: Uint8Array): boolean {
-  if (a === b) return true;
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
-  return true;
-}
 export const key = (b: Uint8Array) => Array.from(b, n => n.toString(16).padStart(2, '0')).join('');
 
-type ImageValue = {raw: Uint8Array; decoded: unknown};
+export type ImageValue = {raw: Uint8Array; decoded: unknown};
 interface SlotImage {
   entries: Map<string, ImageValue>;
   map?: ReadonlyMap<string, unknown>;
   rows?: readonly unknown[];
 }
-interface Image { value: ImageValue; slots: Map<PropertyKey, SlotImage> }
+export interface Image { value: ImageValue; slots: Map<PropertyKey, SlotImage> }
 export type ImageSlots = Record<PropertyKey, unknown>;
 export type ImageChange = Change<unknown, ImageSlots>;
 type SlotEdits = Map<string, ImageValue | undefined>;
 export interface ImageEdits { value?: ImageValue; slots: Map<PropertyKey, SlotEdits> }
-export interface ImageState { server?: Image; image?: Image }
+export interface ImageState { image?: Image }
 export type BatchFrame = Extract<Frame, {tag: 'Batch'}>;
-type Notify = (callback: () => void) => void;
-export interface StagedBatch {
-  staged: Map<Sub, ReturnType<typeof stageImageValue>>;
-  dispatch(publish: (notify?: Notify) => void, onBatch: () => void): void;
-}
-
-function publishBatch(publish: () => void, onBatch: () => void): void {
-  publish();
-  onBatch();
-}
-
 // One sub's groups in a Batch as a single image step. `first` is false when the sub's
 // first group is a Delta, which needs an image to change.
 export interface GroupStep {
@@ -135,27 +88,6 @@ export function foldGroups(groups: readonly Group[]): Map<number, GroupStep> {
   return steps;
 }
 
-export function stagePlainBatch(subscriptions: Iterable<Sub>, frame: BatchFrame): StagedBatch | undefined {
-  const steps = foldGroups(frame.values[1]);
-  const staged: StagedBatch['staged'] = new Map();
-  for (const sub of subscriptions) {
-    if (sub.id === undefined) continue;
-    const step = steps.get(sub.id);
-    if (!step) continue;
-    if ((!step.first && !sub.server) || step.events.length !== 0) return undefined;
-    staged.set(sub, stageImageValue(sub.codec, sub.server, step, step.replaced, step.value));
-  }
-  return {staged, dispatch: publishBatch};
-}
-
-export function applyBatchImages(staged: StagedBatch['staged']): void {
-  for (const [sub, edit] of staged) {
-    if (sub.id !== edit.id) { staged.delete(sub); continue; }
-    sub.server ??= {value: edit.value!, slots: new Map()};
-    applyImage(sub.server, edit);
-  }
-}
-
 export const rawSubscription: SubscriptionCodec<Uint8Array, Record<number, SlotRow>> = {
   value: bytes => bytes.slice(),
   slot: slot => slot,
@@ -164,7 +96,7 @@ export const rawSubscription: SubscriptionCodec<Uint8Array, Record<number, SlotR
   key: (_slot, bytes) => bytes,
   encodeValue: bytes => bytes,
   encodeRow: (slot, key, row) => {
-    if (row.slot !== slot || !equal(row.key, key) || row.value.tag !== 'Some') throw new TypeError('Invalid Draft row');
+    if (row.slot !== slot || !equal(row.key, key) || row.value.tag !== 'Some') throw new TypeError('Invalid projection row');
     const raw = row.value.value.slice();
     return {raw, decoded: rawSubscription.row({slot, key, value: {tag: 'Some', value: raw}})};
   },
@@ -230,7 +162,7 @@ export function applyImage(image: Image, {value, slots}: ImageEdits, rows?: RowC
   if (value) image.value = value;
 }
 
-const sameImageValue = (a?: ImageValue, b?: ImageValue) =>
+export const sameImageValue = (a?: ImageValue, b?: ImageValue) =>
   a === b || (a !== undefined && b !== undefined && equal(a.raw, b.raw));
 
 export function slotEdits(slots: ImageEdits['slots'], slot: PropertyKey): SlotEdits {
@@ -239,42 +171,25 @@ export function slotEdits(slots: ImageEdits['slots'], slot: PropertyKey): SlotEd
   return edits;
 }
 
-export function commitVisible(sub: ImageState, serverEdit?: ReturnType<typeof stageImageValue>,
-  prior?: ImageEdits, next?: ImageEdits): ImageChange | undefined {
-  const {image, server} = sub;
-  if (!server) return;
-  const value = next?.value ?? server.value;
-  const edits: ImageEdits = {slots: new Map()};
-  // Only server edits and old or new optimistic writes can change the visible image.
-  const slots = new Set([...serverEdit?.slots.keys() ?? [], ...prior?.slots.keys() ?? [], ...next?.slots.keys() ?? []]);
-  for (const slot of slots) {
-    const base = server.slots.get(slot);
-    const oldSlot = image?.slots.get(slot);
-    const nextEntries = next?.slots.get(slot);
-    const keys = new Set([...prior?.slots.get(slot)?.keys() ?? [],
-      ...serverEdit?.slots.get(slot)?.keys() ?? [], ...nextEntries?.keys() ?? []]);
-    for (const hex of keys) {
-      const after = nextEntries?.has(hex) ? nextEntries.get(hex) : base?.entries.get(hex);
-      if (!sameImageValue(oldSlot?.entries.get(hex), after)) slotEdits(edits.slots, slot).set(hex, after);
-    }
-  }
-  const changedValue = !sameImageValue(image?.value, value);
+export function commitImage(state: ImageState, edit: ReturnType<typeof stageImageValue>): ImageChange {
+  const prior = state.image?.value;
+  const value = edit.value && Object.freeze({...(prior && {old: prior.decoded}), new: edit.value.decoded});
   const rows: RowChange<ImageSlots>[] = [];
-  sub.image = image ?? {value, slots: new Map()};
-  const changeValue = changedValue && Object.freeze({...(image && {old: image.value.decoded}), new: value.decoded});
-  if (changedValue) edits.value = value;
-  applyImage(sub.image, edits, rows);
-  if (!changedValue && !rows.length) return;
-  return Object.freeze({replaced: serverEdit?.replaced ?? false,
-    ...(changeValue && {value: changeValue}), rows: Object.freeze(rows)});
+  state.image ??= {value: edit.value!, slots: new Map()};
+  applyImage(state.image, edit, rows);
+  return Object.freeze({replaced: edit.replaced, ...(value && {value}), rows: Object.freeze(rows)});
 }
 
 const emptyRows: readonly never[] = Object.freeze([]);
 const emptyMap: ReadonlyMap<string, never> = new Map<string, never>();
 export const invalidation: ImageChange = Object.freeze({invalidated: true, replaced: false, rows: emptyRows});
 
+type ReaderState = ImageState & {active: boolean; handle?: number};
+const readers = new WeakMap<object, {state: ReaderState; codec: Sub['codec']}>();
+export function subscriptionReader(handle: object) { return readers.get(handle); }
+
 export function subscriptionHandle<V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(
-  sub: ImageState & {active: boolean},
+  sub: ReaderState,
   codec: SubscriptionCodec<unknown, ImageSlots, ImageSlots>,
   unsubscribe: () => void,
 ): Subscription<V, Slots, Keys> {
@@ -284,6 +199,7 @@ export function subscriptionHandle<V, Slots extends object, Keys extends Record<
     return {tag: 'Ready', value: read(sub.image)};
   };
   const handle: Subscription<V, Slots, Keys> = {
+    id: sub.handle ?? 0,
     value: () => access(image => image.value.decoded as Frozen<V>),
     rows: slot => access(image => {
       const current = image.slots.get(slot);
@@ -303,59 +219,9 @@ export function subscriptionHandle<V, Slots extends object, Keys extends Record<
       const hex = key(codec.key(slot, typedKey));
       return current.entries.get(hex)?.decoded as Frozen<Slots[typeof slot]> | undefined;
     }),
-    current: () => sub.server !== undefined,
+    current: () => sub.active && sub.image !== undefined,
     unsubscribe,
   };
+  readers.set(handle, {state: sub, codec});
   return handle;
-}
-// Runs one optimistic recipe over the server image and earlier overlays, merging its writes into layer.
-export function runOverlay(overlay: Overlay, layer: Layer, handles: WeakMap<object, Sub>, refuse: (code: string) => Error): void {
-  const patch: Layer = new Map();
-  let open = true;
-  const find = (handle: object) => {
-    if (!open) throw refuse('DraftExpired');
-    const sub = handles.get(handle);
-    if (!sub) throw refuse('ForeignSubscription');
-    return sub.active ? sub : undefined;
-  };
-  try {
-    overlay.run({
-      get: (handle, slot, typedKey) => {
-        const sub = find(handle);
-        if (!sub) return undefined;
-        const hex = key(sub.codec.key(slot, typedKey));
-        for (const pending of [patch, layer]) {
-          const entries = pending.get(sub)?.slots.get(slot);
-          if (entries?.has(hex)) return entries.get(hex)?.decoded as never;
-        }
-        return sub.server?.slots.get(slot)?.entries.get(hex)?.decoded as never;
-      },
-      put: (handle, slot, typedKey, row) => {
-        const sub = find(handle);
-        if (!sub) return;
-        const encoded = sub.codec.key(slot, typedKey);
-        if (!sub.codec.encodeRow) throw refuse('DraftRowEncoderRequired');
-        const {raw, decoded} = sub.codec.encodeRow(slot, encoded, row);
-        slotEdits(imageEdits(patch, sub).slots, slot).set(key(encoded), {raw, decoded: freezeDecoded(decoded)});
-      },
-      delete: (handle, slot, typedKey) => {
-        const sub = find(handle);
-        if (!sub) return;
-        const hex = key(sub.codec.key(slot, typedKey));
-        slotEdits(imageEdits(patch, sub).slots, slot).set(hex, undefined);
-      },
-      value: (handle, value) => {
-        const sub = find(handle);
-        if (!sub) return;
-        if (!sub.codec.encodeValue) throw refuse('DraftValueEncoderRequired');
-        const raw = sub.codec.encodeValue(value).slice();
-        imageEdits(patch, sub).value = {raw, decoded: freezeDecoded(sub.codec.value(raw))};
-      },
-    });
-  } finally {
-    open = false;
-  }
-  overlay.writes = new Set([...overlay.writes].filter(sub => sub.active && !sub.server));
-  for (const sub of patch.keys()) overlay.writes.add(sub);
-  mergeLayer(layer, patch);
 }

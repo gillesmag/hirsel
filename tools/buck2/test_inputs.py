@@ -72,6 +72,7 @@ RUNTIME_DATA = {
 TEST_DATA = {
     "hirsel-driver-tests-test-command": ["core/core/**", "core/std/**"],
     "hirsel-driver-tests-test-record": ["core/core/**", "core/std/**", "crates/hirsel-core-rt/include/**"],
+    "hirsel-sdk-unittest": ["sdk/client/protocol/**"],
     "hirsel-core-ir-unittest": ["proofs/core-ir/OwnSoundness/ViewFixture.lean"],
     "hirsel-core-syntax-unittest": [
         "core/core/**", "core/std/**", "core/front/cases/**", "core/front/fixtures/**",
@@ -99,7 +100,7 @@ TEST_DATA = {
     ],
     "hirsel-core-program-tests-test-llvm_source": ["core/front/**", "core/core/**", "core/std/**", "crates/hirsel-core-rt/include/**"],
     "hirsel-pkg-unittest": ["crates/hirsel-reviewed-corpus/fixtures/archive.json"],
-    "hirsel-core-driver-unittest": [ "core/programs/platform/*.hirsel", "core/programs/platform/hirsel.hcfg",
+    "hirsel-core-driver-unittest": ["sdk/client/*.ts", "sdk/client/*.js", "sdk/client/protocol/**", "sdk/client/package.json", "core/programs/platform/*.hirsel", "core/programs/platform/hirsel.hcfg",
         "core/tools/store_tests.py", "core/tools/case_progress.py", "core/tools/std_native.py",
         "core/tools/contract_exec.py", "core/tools/std_contracts.py", "tools/loopback_peer.py", "core/core/**", "core/programs/ffi_laws/**", "core/programs/wasm_laws/**", "core/programs/sqlite/**", "core/front/**", "core/std/**", "core/programs/m1/**", "core/programs/m2b/**", "core/programs/store/*.hirsel", "core/programs/runner/*.hirsel", "core/programs/runner/observe/*.hirsel", "core/programs/runner/tests/*.hirsel", "core/programs/store/hirsel.hcfg", "core/programs/runner/hirsel.hcfg", "core/langarena/**/*.hirsel", "core/HOOK-ALLOWLIST", "crates/hirsel-core-rt/include/**"],
     "hirsel-core-driver-test-compute_admission": ["core/core/**", "core/std/**", "core/programs/wasm_laws/**"],

@@ -1,15 +1,54 @@
 {
   "name": "@hirsel/client",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "exports": {
-    ".": {"types": "./dist/client.d.ts", "default": "./dist/client.js"},
-    "./browser": {"types": "./dist/browser.d.ts", "default": "./dist/browser.js"},
-    "./memory": {"types": "./dist/memory.d.ts", "default": "./dist/memory.js"},
-    "./node": {"types": "./dist/node.d.ts", "default": "./dist/node.js"}
+    ".": {
+      "types": "./dist/kernel.d.ts",
+      "default": "./dist/kernel.js"
+    },
+    "./live": {
+      "types": "./dist/live.d.ts",
+      "default": "./dist/live.js"
+    },
+    "./memory": {
+      "types": "./dist/memory.d.ts",
+      "default": "./dist/memory.js"
+    },
+    "./durable/node": {
+      "types": "./dist/node.d.ts",
+      "default": "./dist/node.js"
+    },
+    "./durable/browser": {
+      "types": "./dist/durable-browser.d.ts",
+      "default": "./dist/durable-browser.js"
+    },
+    "./signals": {
+      "types": "./dist/signals.d.ts",
+      "default": "./dist/signals.js"
+    },
+    "./frame": {
+      "types": "./dist/protocol/frame.d.ts",
+      "default": "./dist/protocol/frame.js"
+    },
+    "./step": {
+      "types": "./dist/protocol/step.d.ts",
+      "default": "./dist/protocol/step.js"
+    }
   },
-  "files": ["dist"],
-  "scripts": {"build": "tsc -p tsconfig.json", "test": "npm run build && node --test tests/*.mjs"},
-  "devDependencies": {"typescript": "5.9.3", "@types/node": "22.19.1"},
-  "engines": {"node": ">=22"}
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node -e \"const fs = require('node:fs'); fs.cpSync('protocol', 'dist/protocol', {recursive:true}); for (const name of ['http-subscribe.js', 'http-subscribe.d.ts']) fs.copyFileSync(name, 'dist/' + name);\"",
+    "test": "npm run build && node --test tests/*.mjs"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "@types/node": "22.19.1"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "clientContractDigest": "92494867603a90a7a3657c1a3572e5b68be530666bb076cc3d8f4bc58c6e48db"
 }

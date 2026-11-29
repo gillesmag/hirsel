@@ -1,148 +1,168 @@
 import {ClientError} from './client-api.js';
-import type {DecodePayload, EventHandlers} from './event.js';
-import {commitVisible, invalidation, rawSubscription, runOverlay, subscriptionHandle, type StagedBatch,
-  type Change, type Layer, type Overlay, type Sub, type Subscription, type SubscriptionCodec} from './image.js';
+import type {DecodePayload, Occurrence} from './event.js';
+import {commitImage, foldGroups, rawSubscription, stageImageValue, subscriptionHandle,
+  type BatchFrame, type Sub, type Subscription, type SubscriptionCodec} from './image.js';
 import {copyWant, sameWant} from './lanes.js';
+import type {Content} from './publication.js';
 import {RoomMember, type Decoded, type LiveLink, type LiveRoom, type RoomCodec, type RoomHandlers} from './room.js';
-import type {Frame, SubscriptionEnd, Want} from './wire.js';
+import type {Frame, Group, Part, Want} from './protocol/frame.js';
+import type {StepEffect} from './protocol/step.js';
 
 export class Subscriptions {
   readonly entries = new Set<Sub>();
   readonly rooms = new Map<Sub, RoomMember>();
-  private readonly handles = new WeakMap<object, Sub>();
-  private layer: Layer = new Map();
-  private nextSub = 0;
+  private readonly instances = new Map<number, Sub>();
+  private nextHandle = 0;
+  private nextWire = 0;
 
   constructor(private readonly wants: readonly Want[], private readonly link: LiveLink,
-    private readonly schedule: () => void, private readonly removed: (id: number | undefined) => void,
-    private readonly deferRemoval: (remove: () => void) => void = remove => remove()) {}
+    private readonly schedule: () => void, private readonly removed: (id: number) => void) {}
 
-  receiveLive(parts: Extract<Frame, {tag: 'Live'}>['value']): number | undefined {
+  stage(frame: BatchFrame) {
+    const [version, groups] = frame.values;
+    const edits: {sub: Sub; wire: number; edit: ReturnType<typeof stageImageValue>}[] = [];
+    const events: {handle: number; wire: number; occurrence: Occurrence<unknown>}[] = [];
+    const initialized = new Set<Sub>();
+    const accepted: Group[] = [];
+    for (const group of groups) {
+      const wire = group.values[0];
+      if (wire >= this.nextWire) return;
+      const sub = this.instances.get(wire);
+      if (!sub) continue;
+      if (group.tag === 'Complete') {
+        initialized.add(sub);
+      } else {
+        if (!sub.image && !initialized.has(sub)) return;
+        const [, , , occurrences] = group.values;
+        if (occurrences.length !== 0 && !sub.event) return;
+        for (const {order, payload} of occurrences) {
+          events.push({handle: sub.handle, wire, occurrence: {version, order, payload: sub.event!.decode(payload)}});
+        }
+      }
+      accepted.push(group);
+    }
+    const folded = foldGroups(accepted);
+    const retained = new Map([...folded].map(([wire, group]) => [wire, new Set(group.rows)]));
+    // A later Complete may replace an earlier group. Its discarded values
+    // still need validation before any part of this frame can publish.
+    for (const group of accepted) {
+      const [wire, raw, rows] = group.values;
+      const sub = this.instances.get(wire)!;
+      const value = raw instanceof Uint8Array ? raw : raw.tag === 'Some' ? raw.value : undefined;
+      if (value !== undefined && value !== folded.get(wire)?.value) sub.codec.value(value);
+      for (const row of rows) if (!retained.get(wire)?.has(row)) sub.codec.row(row);
+    }
+    for (const group of folded.values()) {
+      const sub = this.instances.get(group.sub);
+      if (!sub) continue;
+      edits.push({sub, wire: group.sub, edit: stageImageValue(sub.codec, sub.image, group, group.replaced, group.value)});
+    }
+    events.sort((a, b) => a.occurrence.order - b.occurrence.order || a.wire - b.wire);
+    const mapped = accepted.map((group): Group => group.tag === 'Complete'
+      ? {tag: 'Complete', values: [this.instances.get(group.values[0])!.handle, group.values[1], group.values[2]]}
+      : {tag: 'Delta', values: [this.instances.get(group.values[0])!.handle, group.values[1], group.values[2], group.values[3]]});
+    return {edits, groups: mapped, events: events.map(({handle, occurrence}) => ({handle, occurrence}))};
+  }
+
+  commit(batch: NonNullable<ReturnType<Subscriptions['stage']>>): Content[] {
+    return batch.edits.flatMap(({sub, wire, edit}) => sub.wireId === wire
+      ? [{handle: sub.handle, change: commitImage(sub, edit)}] : []);
+  }
+
+  receiveLive(parts: readonly Part[]): {parts: Part[]} | {code: number} {
+    const staged: {part: Part; decoded: Decoded; room: RoomMember; handle: number}[] = [];
     for (const part of parts) {
-      if (part.sub >= this.nextSub) return 1008;
-      const sub = this.find(part.sub);
+      if (part.sub >= this.nextWire) return {code: 1008};
+      const sub = this.instances.get(part.sub);
       if (!sub) continue;
       const room = this.rooms.get(sub);
-      if (!room) return 1008;
-      let decoded: Decoded;
-      try { decoded = room.decode(part); } catch { return 1007; }
-      room.apply(part, decoded);
+      if (!room) return {code: 1008};
+      try { staged.push({part, room, decoded: room.decode(part), handle: sub.handle}); }
+      catch { return {code: 1007}; }
     }
+    for (const {part, room, decoded} of staged) room.apply(part, decoded);
+    return {parts: staged.map(({part, handle}) => ({...part, sub: handle}))};
   }
-  find(id: number): Sub | undefined {
-    for (const sub of this.entries) if (sub.id === id) return sub;
-  }
+
+  find(id: number): Sub | undefined { return this.instances.get(id); }
+
   subscribe<V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, args: Uint8Array,
-    onChange: (sub: Subscription<V, Slots, Keys>, change: Change<V, Slots>) => void,
-    onEnd?: (reason: SubscriptionEnd) => void, decode?: SubscriptionCodec<V, Slots, Keys>): Subscription<V, Slots, Keys> {
+    decode?: SubscriptionCodec<V, Slots, Keys>, payload?: DecodePayload<unknown>): Subscription<V, Slots, Keys> {
+    const sub = this.add(want, args, decode);
+    if (payload) sub.event = {decode: payload};
+    return this.reader<V, Slots, Keys>(sub);
+  }
+
+  private add<V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, args: Uint8Array,
+    decode?: SubscriptionCodec<V, Slots, Keys>): Sub {
     if (!this.wants.some(w => sameWant(w, want))) throw new ClientError('UnknownWant');
+    if (this.nextHandle > 0xffffffff) throw new ClientError('SubscriptionCapacity');
     const codec = (decode ?? rawSubscription) as unknown as Sub['codec'];
-    const sub: Sub = {
-      want: copyWant(want), args: args.slice(), active: true, codec, onEnd,
-      notify: change => onChange(handle, change as Change<V, Slots>),
-    };
-    const handle = this.add<V, Slots, Keys>(sub);
-    return handle;
-  }
-  subscribeEvent<P, V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, topic: Uint8Array,
-    handlers: EventHandlers<P, V, Slots, Keys>, decode: DecodePayload<P>,
-    selected?: SubscriptionCodec<V, Slots, Keys>): Subscription<V, Slots, Keys> {
-    if (!this.wants.some(w => sameWant(w, want))) throw new ClientError('UnknownWant');
-    const codec = (selected ?? rawSubscription) as unknown as Sub['codec'];
-    const event: NonNullable<Sub['event']> = {
-      decode,
-      onEvent: occurrence => handlers.onEvent?.(handle, occurrence as Parameters<NonNullable<typeof handlers.onEvent>>[1]),
-      onGap: gap => handlers.onGap?.(handle, gap),
-    };
-    const sub: Sub = {want: copyWant(want), args: topic.slice(), active: true, codec,
-      notify: change => handlers.onChange?.(handle, change as Change<V, Slots>),
-      onEnd: handlers.onEnd, event};
-    const handle = this.add<V, Slots, Keys>(sub);
-    return handle;
-  }
-  private add<V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(sub: Sub): Subscription<V, Slots, Keys> {
-    const handle = subscriptionHandle<V, Slots, Keys>(sub, sub.codec, () => this.deferRemoval(() => this.unsubscribe(sub)));
-    this.handles.set(handle, sub);
+    const sub = {handle: this.nextHandle++, want: copyWant(want), args: args.slice(), active: true, codec};
     this.entries.add(sub);
     this.schedule();
-    return handle;
+    return sub;
   }
+
+  private reader<V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(sub: Sub): Subscription<V, Slots, Keys> {
+    return subscriptionHandle(sub, sub.codec, () => {
+      if (!sub.active) return;
+      this.remove(sub);
+      this.removed(sub.handle);
+    });
+  }
+
   flushRooms(): void {
     for (const room of this.rooms.values()) room.flush();
   }
+
   room<S, M, V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, args: Uint8Array,
-    handlers: RoomHandlers<S, M, V, Slots, Keys>, decode: SubscriptionCodec<V, Slots, Keys>, live: RoomCodec<S, M>): LiveRoom<S, M, V, Slots, Keys> {
-    if (!this.wants.some(w => sameWant(w, want))) throw new ClientError('UnknownWant');
-    const codec = decode as unknown as Sub['codec'];
-    let handle: LiveRoom<S, M, V, Slots, Keys> | undefined;
-    const sub: Sub = {
-      want: copyWant(want), args: args.slice(), active: true, codec, onEnd: handlers.onEnd,
-      notify: change => handlers.onChange?.(handle!, change as Change<V, Slots>),
-    };
-    const room = new RoomMember(live as RoomCodec<unknown, unknown>, handlers as never, this.link, sub);
-    handle = room.handle(subscriptionHandle<V, Slots, Keys>(sub, codec,
-      () => this.deferRemoval(() => this.unsubscribe(sub)))) as LiveRoom<S, M, V, Slots, Keys>;
-    this.handles.set(handle, sub);
+    handlers: RoomHandlers<S, M>, decode: SubscriptionCodec<V, Slots, Keys>, live: RoomCodec<S, M>): LiveRoom<S, M, V, Slots, Keys> {
+    const sub = this.add(want, args, decode);
+    const room = new RoomMember(live as RoomCodec<unknown, unknown>, handlers as RoomHandlers<unknown, unknown>, this.link, sub);
     this.rooms.set(sub, room);
-    this.entries.add(sub);
-    this.schedule();
-    return handle;
+    return room.handle(this.reader<V, Slots, Keys>(sub)) as LiveRoom<S, M, V, Slots, Keys>;
   }
-  clear(notify: (callback: () => void) => void = callback => callback()): void {
-    for (const room of this.rooms.values()) room.end();
-    const cleared: Sub[] = [];
-    this.layer.clear();
+
+  clear(): {handles: number[]; events: number[]} {
+    const handles: number[] = [], events: number[] = [];
+    this.instances.clear();
     for (const sub of this.entries) {
-      if (sub.image) cleared.push(sub);
-      sub.id = undefined; sub.image = sub.server = undefined;
+      if (sub.image) {
+        handles.push(sub.handle);
+        if (sub.event) events.push(sub.handle);
+      }
+      sub.image = undefined;
+      sub.wireId = undefined;
     }
-    for (const sub of cleared) notify(() => sub.notify(invalidation));
+    for (const room of this.rooms.values()) room.end();
+    return {handles, events};
   }
+
   remove(sub: Sub): void {
-    sub.active = false; sub.id = undefined; sub.image = sub.server = undefined; this.entries.delete(sub);
-    this.layer.delete(sub);
+    if (sub.wireId !== undefined) this.instances.delete(sub.wireId);
+    sub.active = false;
+    sub.wireId = undefined;
+    sub.image = undefined;
+    this.entries.delete(sub);
     this.rooms.get(sub)?.drop();
     this.rooms.delete(sub);
   }
-  private unsubscribe(sub: Sub): void {
-    const id = sub.id;
-    this.remove(sub);
-    this.removed(id);
-  }
-  async sendPending(ready: () => boolean, send: (frame: Frame) => Promise<void>, exhausted: () => Promise<void>): Promise<void> {
+
+  async sendPending(ready: () => boolean, plan: (sub: Sub) => StepEffect | undefined,
+    send: (frame: Frame, operation: bigint) => Promise<void>, exhausted: () => Promise<void>): Promise<void> {
     for (const sub of this.entries) {
       if (!ready()) return;
-      if (!sub.active || sub.id !== undefined) continue;
-      if (this.nextSub > 0xffffffff) { await exhausted(); return; }
-      sub.id = this.nextSub++;
-      await send({tag: 'Subscribe', values: [sub.id, this.wants.findIndex(w => sameWant(w, sub.want)),
-        sub.args, {tag: 'None'}]});
-    }
-  }
-  recompute(overlays: Map<symbol, Overlay>, notify: (fn: () => void) => void,
-    diagnostic: ((message: string) => void) | undefined, staged?: StagedBatch['staged']): void {
-    const next: Layer = new Map();
-    const diagnostics: string[] = [];
-    for (const [id, overlay] of overlays) {
-      if (overlay.done && [...overlay.writes].every(sub => !sub.active || sub.server)) {
-        overlays.delete(id);
-        continue;
+      if (!sub.active || sub.wireId !== undefined) continue;
+      const effect = plan(sub);
+      if (!effect || effect.request.tag !== 'Send' || effect.request.value.tag !== 'Subscribe') {
+        await exhausted(); return;
       }
-      try { runOverlay(overlay, next, this.handles, code => new ClientError(code)); }
-      catch (error) {
-        overlays.delete(id);
-        diagnostics.push(String(error));
-      }
+      const frame = effect.request.value;
+      sub.wireId = frame.values[0];
+      this.nextWire = sub.wireId + 1;
+      this.instances.set(sub.wireId, sub);
+      await send(frame, effect.operation);
     }
-    const changes: Array<() => void> = [];
-    const affected = new Set([...staged?.keys() ?? [], ...this.layer.keys(), ...next.keys()]);
-    for (const sub of affected) {
-      const change = commitVisible(sub, staged?.get(sub), this.layer.get(sub), next.get(sub));
-      const id = sub.id;
-      if (change) changes.push(() => { if (sub.id === id) sub.notify(change); });
-    }
-    this.layer = next;
-    for (const change of changes) notify(change);
-    for (const message of diagnostics) notify(() => diagnostic?.(message));
   }
 }

@@ -342,13 +342,15 @@ commands! {
         Fmt(FmtOption), One: FmtCheck, FmtStdin, FmtData, Signatures, HELP;
     "explain", "explain RULE|MODULE|debug-lines|primer | explain --list [--json]", "Explain specification rules and find library declarations.";
         Explain(ExplainOption), One: ListRules, HELP, Json;
-    "sdk", "sdk <ts|json|swift>", "Export bindings or the schema for a place.";
+    "sdk", "sdk <ts|json|swift|ts-protocol>", "Export bindings or the schema for a place.";
         Simple(NoOption), Namespace: HELP;
     "sdk ts", "sdk ts <program> -o DIR [options]", "Generate TypeScript bindings for a Place or the selected freestanding Wasm exports.";
         Sdk(SdkOption), One: Setting as Repeatable,
             PackageStore, Locked, Frozen, HELP, SourceCore, SourceStd, CoreProduct,
             Release, DebugLines, Backend, Runtime, Cc, Target, Output, Entry, Libraries, Store,
             Inputs, Emit;
+    "sdk ts-protocol", "sdk ts-protocol -o DIR", "Generate the shared TypeScript protocol codecs.";
+        Sdk(SdkOption), None: HELP, Output;
     "sdk json", "sdk json <program> [options]", "Write the SDK schema manifest to stdout.";
         Sdk(SdkOption), One: Setting as Repeatable,
             PackageStore, Locked, Frozen, HELP, SourceCore, SourceStd, CoreProduct,

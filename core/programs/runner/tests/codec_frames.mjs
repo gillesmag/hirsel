@@ -1,5 +1,6 @@
 // The TypeScript partner of codec_frames.hirsel, loaded by std_native.py.
 import assert from 'node:assert/strict';
+import {Malformed as ProtocolMalformed} from '../../../../sdk/client/protocol/codec.js';
 import {laws as clientLaws} from './client.mjs';
 const bytes = hex => Uint8Array.from(Buffer.from(hex.replaceAll(' ',''),'hex'));
 const noDemand = {calls: 0, byte_count: 0n, head_bytes: 0};
@@ -11,13 +12,12 @@ const creditHex = '0400000000000000 c800000000000000 03000000 7800000000000000';
 
 export async function vectors(c,frame,entries,http) {
   assert.equal(frame.subprotocol,'hirsel.7');
-  assert.strictEqual(frame.Frame,c.Frame);
   assert.deepEqual(frame.Raised,{Overflow:1,Bounds:2,Division:3,Unwrap:4,Fail:5,Cancelled:6,Capacity:7,OutOfTime:8,Stack:10});
   assert.deepEqual(frame.BadKind,{Truncated:0,Invalid:1,Utf8:2,Duplicate:3,Trailing:4,Schema:5,Value:6});
   assert.deepEqual(entries.identity,{digest:bytes('0102'),target:'t',n_place:16777216n});
   assert.equal(entries.want[0].args_fp,9007199254740993n);
   let unsubscribed = false;
-  const options = {optimistic() {}};
+  const options = {deadlineMs: 700};
   const client = entries.bind({
     call(want,args,decode,receivedOptions) {
       if (want === entries.want[0]) {
@@ -31,7 +31,7 @@ export async function vectors(c,frame,entries,http) {
       const payload = committed ? '000000000900000000000000' : '0100000003000000626164';
       return Promise.resolve({tag:'Returned',value:decode(bytes(payload))});
     },
-    subscribe(want,args,onChange,onEnd,decode) {
+    subscribe(want,args,decode) {
       assert.strictEqual(want,entries.want[1]);
       assert.equal(Buffer.from(args).toString('hex'),'03000000');
       if (decode) {
@@ -45,31 +45,24 @@ export async function vectors(c,frame,entries,http) {
         assert.deepEqual(decode.encodeValue(undefined),bytes(''));
       }
       const subscription = {rows: () => ({tag:'Ready',value:[]}), unsubscribe() { unsubscribed = true; }};
-      onChange(subscription,{replaced:true,rows:[]});
-      onEnd({tag:'Refused',value:{tag:'Deadline'}});
       return subscription;
     }
   });
   assert.deepEqual(await client.call.main.toggle(7n,options),{tag:'Returned',value:8n});
   assert.deepEqual(await client.call.main.commit(1n),{tag:'Returned',value:{tag:'Ok',value:{n:9n}}});
   assert.deepEqual(await client.call.main.commit(0n),{tag:'Returned',value:{tag:'Error',value:{message:'bad'}}});
-  let delivered = false;
-  let reason;
-  client.subscribe.main.rows(3, (sub,change) => {
-    assert.deepEqual(sub.rows(0),{tag:'Ready',value:[]});
-    assert.deepEqual(change,{replaced:true,rows:[]});
-    delivered = true;
-  }, end => { reason = end; }).unsubscribe();
-  client.subscribeDecoded.main.rows(3, () => {}, () => {}).unsubscribe();
-  assert.equal(delivered,true); assert.equal(unsubscribed,true);
-  assert.deepEqual(reason,{tag:'Refused',value:{tag:'Deadline'}});
+  const raw = client.subscribe.main.rows(3);
+  assert.deepEqual(raw.rows(0), {tag:'Ready',value:[]});
+  raw.unsubscribe();
+  client.subscribeDecoded.main.rows(3).unsubscribe();
+  assert.equal(unsubscribed,true);
   let cases = 0;
   function vector(value,hex) {
     cases++;
-    assert.equal(Buffer.from(c.Frame.encode(value)).toString('hex'),hex.replaceAll(' ',''));
-    assert.deepEqual(c.Frame.decode(bytes(hex)),value);
-    assert.throws(() => c.Frame.decode(bytes(hex+'00')),c.Malformed);
-    for (let n=0;n<bytes(hex).length;n++) assert.throws(() => c.Frame.decode(bytes(hex).slice(0,n)),c.Malformed);
+    assert.equal(Buffer.from(frame.Frame.encode(value)).toString('hex'),hex.replaceAll(' ',''));
+    assert.deepEqual(frame.Frame.decode(bytes(hex)),value);
+    assert.throws(() => frame.Frame.decode(bytes(hex+'00')),ProtocolMalformed);
+    for (let n=0;n<bytes(hex).length;n++) assert.throws(() => frame.Frame.decode(bytes(hex).slice(0,n)),ProtocolMalformed);
   }
   vector({tag:'Hello',values:[{tag:'None'},[],noDemand]},'00000000 00000000 00000000 00000000 0000000000000000 00000000');
   vector({tag:'Hello',values:[{tag:'Some',value:bytes('aa')},[{identity:bytes('bb'),args_fp:1n,result_fp:2n,recovery:recovered}],want]},'00000000 01000000 01000000 aa 01000000 01000000 bb 0100000000000000 0200000000000000 01000000 00000000 '+wantHex);
@@ -120,17 +113,17 @@ export async function vectors(c,frame,entries,http) {
   vector({tag:'Window',values:[2n,want,1n,50n]},'0c000000 0200000000000000 '+wantHex+' 0100000000000000 3200000000000000');
   vector({tag:'Credit',values:[2n,windowGrant]},'0d000000 0200000000000000 '+creditHex);
   vector({tag:'WindowRefused',values:[2n,100,90]},'0e000000 0200000000000000 64000000 5a000000');
-  assert.throws(() => c.Frame.decode(bytes('0c000000')),c.Malformed);
-  assert.throws(() => c.Frame.decode(bytes('0500000003000000')),c.Malformed);
-  assert.throws(() => c.Frame.decode(bytes('0000000002000000')),c.Malformed);
-  assert.throws(() => c.Frame.decode(bytes('070000000000000005000000')),c.Malformed);
-  assert.throws(() => c.Frame.decode(bytes('07000000000000000200000008000000')),c.Malformed);
-  assert.throws(() => c.Frame.encode({tag:'Ended',values:[3,{tag:'Superseded'}]}),TypeError);
-  cases += (await clientLaws(c.Frame,undefined,undefined,entries,http)).cases;
+  assert.throws(() => frame.Frame.decode(bytes('0c000000')),ProtocolMalformed);
+  assert.throws(() => frame.Frame.decode(bytes('0500000003000000')),ProtocolMalformed);
+  assert.throws(() => frame.Frame.decode(bytes('0000000002000000')),ProtocolMalformed);
+  assert.throws(() => frame.Frame.decode(bytes('070000000000000005000000')),ProtocolMalformed);
+  assert.throws(() => frame.Frame.decode(bytes('07000000000000000200000008000000')),ProtocolMalformed);
+  assert.throws(() => frame.Frame.encode({tag:'Ended',values:[3,{tag:'Superseded'}]}),TypeError);
+  cases += (await clientLaws(frame.Frame,undefined,undefined,entries,http)).cases;
   return {cases};
 }
 
-export function differential(c) {
+export function differential(c,frame) {
   let state = 1066; const chunks = [];
   for (let i=0;i<10000;i++) {
     state = (Math.imul(state,1664525)+1013904223)>>>0;
@@ -151,7 +144,7 @@ export function differential(c) {
       case 10: value={tag:'Credit',values:[n,windowGrant]}; break;
       default: value={tag:'WindowRefused',values:[n,100,90]};
     }
-    const encoded = c.Frame.encode(value); assert.deepEqual(c.Frame.decode(encoded),value); chunks.push(encoded);
+    const encoded = frame.Frame.encode(value); assert.deepEqual(frame.Frame.decode(encoded),value); chunks.push(encoded);
   }
   return {cases:10000,hex:Buffer.concat(chunks).toString('hex')};
 }

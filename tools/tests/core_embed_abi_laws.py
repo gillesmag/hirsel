@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Native C11 header and discriminant, refusing-allocator (M3), and shared
-3145 leased-stream kernel transition vector laws (TS == Rust)."""
+"""Native C11 header, discriminant and refusing-allocator (M3) laws."""
 import os
 from pathlib import Path
 import re
@@ -27,237 +26,6 @@ EXPECTED_EXPORTS_V1 = [
     "hirsel_embed_v1_close",
     "hirsel_embed_v1_stop",
 ]
-
-KERNEL_VECTOR_SCRIPT = """\
-SCENARIO handshake_lanes_and_stale_drop 2 0
-Start
-SocketOpen 0
-SocketOpen 1
-FrameWelcome 1 2
-WelcomeBound 1 10 3
-FramePlaced 1 0
-FramePlaced 1 1
-PrepareCall 1 0
-SendCall 1 0 ws
-PrepareCall 1 1
-SendCall 1 1 ws
-PrepareCall 1 2
-SendCall 1 2 ws
-PrepareCall 1 3
-CallFinished 1 0
-PrepareCall 1 3
-SendCall 1 3 ws
-RetryCall 1 1
-RetryElapsed 1 1
-AdvanceVersion 1 5
-FrameBatch 1 5
-SocketLost 1 1006
-FrameBatch 1 6
-LossRecorded 2
-BackoffElapsed 3
-SocketOpen 4
-FrameWelcome 4 2
-WelcomeBound 4 100 3
-FramePlaced 4 0
-FramePlaced 4 1
-StableElapsed 4 20000
-StableElapsed 4 30100
-Stop Closed LocallyUnknown
-
-SCENARIO regressed_batch_version_incompatible 0 0
-Start
-SocketOpen 1
-FrameWelcome 1 1
-WelcomeBound 1 10 2
-AdvanceVersion 1 5
-FrameBatch 1 4
-
-SCENARIO credential_refresh_and_unbound 0 1
-Start
-CredentialResult 1 tokA
-SocketOpen 2
-SocketLost 2 4401
-LossRecorded 3
-CredentialResult 4 tokA
-Reconnect
-Begin 6
-CredentialResult 7 tokB
-SocketOpen 8
-FrameWelcome 8 1
-WelcomeBound 8 50 2
-SocketLost 8 4401
-LossRecorded 9
-CredentialResult 10 tokC
-SocketOpen 11
-SocketLost 11 1008
-LossRecorded 12
-
-SCENARIO incompatible_1008_1009_and_gone 1 0
-Start
-SocketOpen 1
-FrameWelcome 1 0
-WelcomeBound 1 0 1
-FramePlaced 1 gone
-Reconnect
-Begin 3
-SocketOpen 4
-FrameWelcome 4 0
-WelcomeBound 4 0 1
-FramePlaced 4 0
-SocketLost 4 1009
-LossRecorded 5
-Reconnect
-Begin 7
-SocketOpen 8
-FrameWelcome 8 0
-WelcomeBound 8 0 1
-FramePlaced 8 0
-SocketLost 8 1008
-LossRecorded 9
-Stop Fenced RequestMismatch
-"""
-
-NODE_RUNNER_JS = r"""
-import { initialPhase, step } from './state.ts';
-import fs from 'node:fs';
-
-const script = fs.readFileSync(0, 'utf8');
-const noop = () => {};
-
-function phaseBackoff(p) {
-  return 'backoff' in p ? p.backoff : -1;
-}
-function owedCount(p) {
-  if (p.tag !== 'Ready') return 0;
-  let n = 0;
-  for (const l of Object.values(p.lanes)) {
-    const t = l.attempt.tag;
-    if (t === 'Preparing' || t === 'WebSocket' || t === 'Http') n++;
-  }
-  return n;
-}
-function actionSig(a) {
-  switch (a.tag) {
-    case 'State': return `State:${a.state}`;
-    case 'ArmBackoff': return `ArmBackoff:${a.maxMs}`;
-    case 'ArmRetry': return `ArmRetry:${a.lane}:${a.maxMs}`;
-    case 'BecomeReady': return `BecomeReady:${a.welcomedAt}`;
-    case 'Finish': return `Finish:${a.outcome}`;
-    case 'RejectReady': return `RejectReady:${a.code}`;
-    case 'RejectCalls': return `RejectCalls:${a.code}`;
-    default: return a.tag;
-  }
-}
-
-let ctx = { wants: 0, hasCredentialSource: false };
-let phase = initialPhase;
-let out = '';
-
-for (const raw of script.split('\n')) {
-  const line = raw.trim();
-  if (!line || line.startsWith('#')) continue;
-  const parts = line.split(/\s+/);
-  if (parts[0] === 'SCENARIO') {
-    ctx = { wants: Number(parts[2]), hasCredentialSource: parts[3] === '1' };
-    phase = initialPhase;
-    out += `SCENARIO ${parts[1]}\n`;
-    continue;
-  }
-  let ev;
-  switch (parts[0]) {
-    case 'Start': ev = { tag: 'Start' }; break;
-    case 'Reconnect': ev = { tag: 'Reconnect' }; break;
-    case 'Begin': ev = { tag: 'Begin', epoch: Number(parts[1]) }; break;
-    case 'SocketOpen': ev = { tag: 'SocketOpen', epoch: Number(parts[1]) }; break;
-    case 'CredentialResult':
-      ev = {
-        tag: 'CredentialResult',
-        epoch: Number(parts[1]),
-        bytes: parts[2] === '-' ? undefined : new TextEncoder().encode(parts[2]),
-      };
-      break;
-    case 'SocketLost':
-      ev = {
-        tag: 'SocketLost',
-        epoch: Number(parts[1]),
-        code: parts[2] === '-' ? undefined : Number(parts[2]),
-      };
-      break;
-    case 'LossRecorded': ev = { tag: 'LossRecorded', epoch: Number(parts[1]) }; break;
-    case 'BackoffElapsed': ev = { tag: 'BackoffElapsed', epoch: Number(parts[1]) }; break;
-    case 'StableElapsed': ev = { tag: 'StableElapsed', epoch: Number(parts[1]), at: Number(parts[2]) }; break;
-    case 'FrameWelcome':
-      ev = {
-        tag: 'Frame',
-        epoch: Number(parts[1]),
-        frame: {
-          tag: 'Welcome',
-          values: [{ issuer: 1, subject: new Uint8Array([1]) }, Number(parts[2]), 0n, new Uint8Array(), 't', 16777216n, 262144n, 1000n],
-        },
-      };
-      break;
-    case 'WelcomeBound':
-      ev = { tag: 'WelcomeBound', epoch: Number(parts[1]), at: Number(parts[2]), width: Number(parts[3]) };
-      break;
-    case 'FramePlaced':
-      ev = {
-        tag: 'Frame',
-        epoch: Number(parts[1]),
-        frame: {
-          tag: 'Placed',
-          value: parts[2] === 'gone' ? { tag: 'Gone' } : { tag: 'Ready', value: Number(parts[2]) },
-        },
-      };
-      break;
-    case 'FrameBatch':
-      ev = {
-        tag: 'Frame',
-        epoch: Number(parts[1]),
-        frame: { tag: 'Batch', values: [BigInt(parts[2]), [], [], []] },
-      };
-      break;
-    case 'AdvanceVersion':
-      ev = { tag: 'AdvanceVersion', epoch: Number(parts[1]), version: BigInt(parts[2]), apply: noop };
-      break;
-    case 'PrepareCall':
-      ev = { tag: 'PrepareCall', epoch: Number(parts[1]), lane: Number(parts[2]), prepare: noop };
-      break;
-    case 'SendCall':
-      ev = {
-        tag: 'SendCall',
-        epoch: Number(parts[1]),
-        lane: Number(parts[2]),
-        delivery: parts[3] === 'ws' ? { tag: 'WebSocket' } : { tag: 'Http', p: BigInt(parts[3]) },
-        send: noop,
-      };
-      break;
-    case 'CallFinished':
-      ev = { tag: 'CallFinished', epoch: Number(parts[1]), lane: Number(parts[2]) };
-      break;
-    case 'RetryCall':
-      ev = { tag: 'RetryCall', epoch: Number(parts[1]), lane: Number(parts[2]) };
-      break;
-    case 'RetryElapsed':
-      ev = { tag: 'RetryElapsed', epoch: Number(parts[1]), lane: Number(parts[2]) };
-      break;
-    case 'Stop':
-      ev = {
-        tag: 'Stop',
-        state: parts[1],
-        ...(parts[2] ? { outcome: parts[2] } : {}),
-      };
-      break;
-    default:
-      throw new Error(`unknown event: ${parts[0]}`);
-  }
-  const tr = step(phase, ev, ctx);
-  phase = tr.phase;
-  const acts = tr.actions.map(actionSig).join(',');
-  out += `${phase.tag}|${phase.epoch}|${phaseBackoff(phase)}|${owedCount(phase)}|${acts}\n`;
-}
-process.stdout.write(out);
-"""
-
 
 def extract_header_v1() -> str:
     src = (ROOT / "crates/hirsel-core-ids/src/embed.rs").read_text()
@@ -286,7 +54,6 @@ class EmbedAbiLaws(unittest.TestCase):
     def setUpClass(cls):
         cls.archive = Path(os.environ["HIRSEL_EMBED_ABI_FIXTURE"]).resolve()
         cls.cc = Path(os.environ["LLVM_SYS_231_PREFIX"]) / "bin/clang"
-        cls.node = Path(os.environ["HIRSEL_NODE_EXE"]).resolve()
         cls.scratch = tempfile.TemporaryDirectory(prefix="hirsel-embed-abi-laws-")
         cls.dir = Path(cls.scratch.name)
         cls.header_path = cls.dir / "hirsel_embed.h"
@@ -365,6 +132,8 @@ class EmbedAbiLaws(unittest.TestCase):
         check_c = self.dir / "strict_c11.c"
         check_c.write_text(
             '#include "hirsel_embed.h"\n'
+            "#include <stdio.h>\n"
+            "extern hirsel_bytes embed_abi_fixture_header(void);\n"
             "int main(void) {\n"
             "  volatile uint32_t v = HIRSEL_EMBED_ABI;\n"
             "  (void)v;\n"
@@ -382,10 +151,12 @@ class EmbedAbiLaws(unittest.TestCase):
             "  (void)&hirsel_embed_v1_room_leave;\n"
             "  (void)&hirsel_embed_v1_close;\n"
             "  (void)&hirsel_embed_v1_stop;\n"
-            "  return 0;\n"
+            "  hirsel_bytes header = embed_abi_fixture_header();\n"
+            "  return fwrite(header.ptr, 1, header.len, stdout) != header.len;\n"
             "}\n"
         )
-        self._compile_strict_c11(check_c)
+        binary = self._compile_strict_c11(check_c)
+        self.assertEqual(subprocess.check_output([str(binary)], text=True), header_text)
 
     def test_refusing_allocator_m3_host_memory(self):
         source = ROOT / "crates/hirsel-core-rt/testdata/embed_abi_oom.c"
@@ -418,62 +189,6 @@ class EmbedAbiLaws(unittest.TestCase):
         )
         self.assertEqual(run.stderr, "")
         self.assertEqual(run.stdout, "EMBED_ABI_OOM_OK\n")
-
-    def test_shared_3145_kernel_vectors_match_ts_and_rust(self):
-        self.maxDiff = None
-        # 1. Build and run Rust `embed::kernel::step` vector runner.
-        source = ROOT / "crates/hirsel-core-rt/testdata/embed_abi_vectors.c"
-        binary = self.dir / "embed_abi_vectors"
-        subprocess.run(
-            [
-                str(self.cc),
-                "-O2",
-                "-std=c11",
-                f"-I{self.dir}",
-                str(source),
-                str(self.archive),
-                *self._link_flags(),
-                "-o",
-                str(binary),
-            ],
-            check=True,
-        )
-        rust_run = subprocess.run(
-            [str(binary)],
-            input=KERNEL_VECTOR_SCRIPT,
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        # Also verify `--header` emitted from compiled Rust `HEADER_V1` matches source header.
-        hdr_run = subprocess.run(
-            [str(binary), "--header"], capture_output=True, text=True, check=True
-        )
-        self.assertEqual(hdr_run.stdout, self.header_path.read_text())
-
-        # 2. Run exact same vector script against `sdk/client/state.ts` via Node.
-        node_dir = self.dir / "node_vectors"
-        node_dir.mkdir(exist_ok=True)
-        (node_dir / "package.json").write_text('{"type":"module"}\n')
-        (node_dir / "state.ts").write_text((ROOT / "sdk/client/state.ts").read_text())
-        runner_js = node_dir / "runner.mjs"
-        runner_js.write_text(NODE_RUNNER_JS)
-        ts_run = subprocess.run(
-            [str(self.node), "--experimental-strip-types", str(runner_js)],
-            input=KERNEL_VECTOR_SCRIPT,
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(
-            ts_run.returncode,
-            0,
-            f"node state.ts runner failed:\nstdout:\n{ts_run.stdout}\nstderr:\n{ts_run.stderr}",
-        )
-        self.assertEqual(
-            rust_run.stdout,
-            ts_run.stdout,
-            "3145 kernel transition mismatch between Rust embed::kernel and sdk/client/state.ts",
-        )
 
 
 if __name__ == "__main__":

@@ -1,27 +1,26 @@
 import type {Clock, Socket} from './browser.js';
-import {equal, type Change, type CallOptions, type Subscription, type SubscriptionCodec} from './image.js';
+import {equal, type CallOptions, type Subscription, type SubscriptionCodec} from './image.js';
 import type {HttpOptions, HttpReply} from './delivery.js';
-import type {DecodePayload, EventHandlers} from './event.js';
+import type {DecodePayload} from './event.js';
 import type {Storage} from './persistence.js';
 import type {LiveRoom, RoomCodec, RoomHandlers, RoomPacing} from './room.js';
-import type {Codec, Outcome, SlotRow, SubscriptionEnd, Want} from './wire.js';
+import type {Codec} from './protocol/codec.js';
+import type {Frame, Want} from './protocol/frame.js';
+import type {Outcome} from './outcome.js';
+import type {Open} from './protocol/step.js';
+import type {PendingCall, Publications, Publication} from './publication.js';
 
-export interface Transport {
-  call<R>(want: Want, args: Uint8Array, decode: (bytes: Uint8Array) => R, options?: CallOptions): Promise<Outcome<R>>;
-  subscribe(want: Want, args: Uint8Array, onChange: (sub: Subscription, change: Change<Uint8Array, Record<number, SlotRow>>) => void,
-    onEnd?: (reason: SubscriptionEnd) => void): Subscription;
+export interface Transport extends Publications {
+  call<R>(want: Want, args: Uint8Array, decode: (bytes: Uint8Array) => R, options?: CallOptions): PendingCall<Outcome<R>>;
   subscribe<V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, args: Uint8Array,
-    onChange: (sub: Subscription<V, Slots, Keys>, change: Change<V, Slots>) => void,
-    onEnd: ((reason: SubscriptionEnd) => void) | undefined,
-    decode: SubscriptionCodec<V, Slots, Keys>): Subscription<V, Slots, Keys>;
+    decode?: SubscriptionCodec<V, Slots, Keys>): Subscription<V, Slots, Keys>;
   room<S, M, V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, args: Uint8Array,
-    handlers: RoomHandlers<S, M, V, Slots, Keys>, decode: SubscriptionCodec<V, Slots, Keys>, live: RoomCodec<S, M>): LiveRoom<S, M, V, Slots, Keys>;
+    handlers: RoomHandlers<S, M>, decode: SubscriptionCodec<V, Slots, Keys>, live: RoomCodec<S, M>): LiveRoom<S, M, V, Slots, Keys>;
 }
 
 export interface EventTransport extends Transport {
   subscribeEvent<P, V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, topic: Uint8Array,
-    handlers: EventHandlers<P, V, Slots, Keys>, payload: DecodePayload<P>,
-    codec?: SubscriptionCodec<V, Slots, Keys>): Subscription<V, Slots, Keys>;
+    payload: DecodePayload<P>, codec?: SubscriptionCodec<V, Slots, Keys>): Subscription<V, Slots, Keys>;
 }
 
 export type State = 'Connecting' | 'Ready' | 'Backoff' | 'ConnectDenied' | 'Incompatible' | 'Unbound' | 'CredentialNeeded' | 'Fenced' | 'StorageUnavailable' | 'Closed';
@@ -60,7 +59,9 @@ export function resolveSettings(settings: ClientSettings = {}): BoundSettings {
 
 export interface Options {
   settings?: ClientSettings;
-  url: string; storage: Storage; frame: Codec; wants: Want[]; kinds: readonly EntryKind[]; identity?: Identity;
+  open?: Open;
+  crashDurable?: boolean;
+  url: string; storage: Storage; frame?: Codec<Frame>; wants: Want[]; kinds: readonly EntryKind[]; identity?: Identity;
   // Called for the first Hello and once per credential recovery, outside the client's
   // serialized work and storage lock. Undefined bytes mean none can be had.
   credential?: () => Promise<Uint8Array | undefined>;
@@ -70,7 +71,7 @@ export interface Options {
   onState?: (state: State) => void;
   onDiagnostic?: (diagnostic: string) => void;
   onRecovered?: (outcome: Outcome<Uint8Array>) => void;
-  onBatch?: (version: bigint) => void;
+  onPublication?: (unit: Publication) => void;
   onCallTiming?: (timing: CallTiming) => void;
 }
 

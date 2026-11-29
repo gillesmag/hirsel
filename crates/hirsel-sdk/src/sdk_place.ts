@@ -1,6 +1,5 @@
-import {BrowserStorage} from './browser.js';
-import {Client, ClientError, type Options} from './client.js';
-import {Frame} from './frame.js';
+import {BrowserStorage} from '@hirsel/client/durable/browser';
+import {Client, ClientError, type Options} from '@hirsel/client/live';
 import {bind, identity, kind, want} from './entries.js';
 
 /** Decode auth.Challenge.challenge before passing it to navigator.credentials. */
@@ -22,6 +21,7 @@ export interface PlaceOptions {
   onState?: Options['onState'];
   onRecovered?: Options['onRecovered'];
   onCallTiming?: Options['onCallTiming'];
+  onPublication?: Options['onPublication'];
 }
 
 export async function openPlace(path: string | URL, options: PlaceOptions = {}) {
@@ -80,14 +80,14 @@ export async function openPlace(path: string | URL, options: PlaceOptions = {}) 
   };
 
   const connection = await Client.open({
-    settings: options.settings, url: socket.href, storage: new BrowserStorage('hirsel:' + url.href + ':' + identity.n_place),
-    frame: Frame, wants: want, kinds: kind, identity, credential: refresh && acquire,
+    settings: options.settings, crashDurable: true, url: socket.href, storage: new BrowserStorage('hirsel:' + url.href + ':' + identity.n_place),
+    wants: want, kinds: kind, identity, credential: refresh && acquire,
     http: {url: url.href, fetch: send}, onState: options.onState, onRecovered: options.onRecovered,
-    onCallTiming: options.onCallTiming,
+    onCallTiming: options.onCallTiming, onPublication: options.onPublication,
   });
   client = connection;
   const {call, subscribe, subscribeDecoded} = bind(connection);
   const http = bindHttp(connection, {url: url.href, fetch: send});
-  return {call, http, subscribe, subscribeDecoded, whenReady: () => connection.whenReady(),
+  return {call, http, subscribe, subscribeDecoded, observe: connection.observe.bind(connection), whenReady: () => connection.whenReady(),
     async close() { lifetime.abort(); clearTimeout(timer); active = undefined; await connection.close(); }};
 }

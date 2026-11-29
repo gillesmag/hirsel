@@ -179,6 +179,10 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
         Invocation::Store(request) => launch::store_tool(request),
         Invocation::Sdk(mut request) => {
             use hirsel_cli_args::SdkOption;
+            if request.command.name == "sdk ts-protocol" {
+                crate::sdk_command::write_ts_protocol(request)?;
+                return conclude(Outcome::Exit(0));
+            }
             if request.command.name == "sdk ts"
                 && request
                     .options

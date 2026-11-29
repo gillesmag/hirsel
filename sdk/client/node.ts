@@ -23,6 +23,7 @@ interface Journal {
 }
 
 export class NodeStorage implements Storage {
+  readonly durability = 'crash' as const;
   private readonly directory: string;
   private readonly walPath: string;
   private leaseGenerations = new Map<string, number>();
