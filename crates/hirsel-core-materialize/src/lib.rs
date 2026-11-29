@@ -62,10 +62,14 @@ impl Resolver {
     /// after its hash is checked against its rows ([`Closure::new`]).
     pub fn add_closures<'a>(&mut self, closures: impl IntoIterator<Item = &'a Arc<Closure>>) {
         for closure in closures {
-            self.closures
-                .entry(closure.hash)
-                .or_insert_with(|| Arc::clone(closure));
+            self.intern(closure);
         }
+    }
+    /// The walk's shared copy of a type closure, including for instance records.
+    pub fn intern(&mut self, closure: &Arc<Closure>) -> &Arc<Closure> {
+        self.closures
+            .entry(closure.hash)
+            .or_insert_with(|| Arc::clone(closure))
     }
     /// The closures of `identity`'s arguments, or the first hash no closure has.
     pub fn arguments(&self, identity: &Identity) -> Result<Vec<&Closure>, ContentHash> {

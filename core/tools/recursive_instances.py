@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Declaration growth is a LANG-12 refusal; function growth still reaches a named resource refusal."""
+"""Check recursive growth refusals and the compiler memory bound for a finite Platform route."""
 import argparse
 import json
 import os
@@ -12,11 +12,52 @@ from case_progress import run_case
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def directory_route(compiler, runtime, directory):
+    """Two first routes must start one Directory child and shut it down."""
+    from store_tests import inputs
+
+    corpus = inputs(ROOT, tests=True, package='platform')
+    package = corpus['packages'][-1]
+    production = inputs(ROOT, package='platform')['packages'][-1]['sources']
+    package['sources'] = production + [row for row in package['sources']
+                                       if row not in production and row['modules'] == ['local_laws']]
+    manifest = directory / 'route.json'
+    manifest.write_text(json.dumps(corpus))
+    grant = directory / 'place'
+    grant.mkdir()
+    stats = directory / 'usage.json'
+    law = 'platform@1/local_laws/test_local_one_head'
+    command = [ROOT / 'tools/capped', '--stats', stats,
+               compiler, 'test', '--inputs', manifest, '--runtime', runtime,
+               '--set', 'tests.root_limit=134217728', '--dir', grant, '--grant', 'Clock',
+               '--grant', 'Random', '--grant', 'Tasks', '--grant', 'Env=HIRSEL_TEST_SIM_SEED',
+               '--grant', 'Net=Listen 127.0.0.0/8 0-65535;Connect 127.0.0.0/8 0-65535',
+               '--exact', law, '--test-timeout', '300', '--rerun', '--json']
+    # The checked products and native objects share the launcher's cache disk.
+    # Give both an empty store for every run.
+    with tempfile.TemporaryDirectory(dir=os.environ.get('HIRSEL_TEST_CACHE_ROOT', '/tmp'),
+                                     prefix='hirsel-route-cache-') as cache:
+        command.extend(['--store', Path(cache) / 'checked', '--test-cache', Path(cache) / 'tests'])
+        observed = run_case(law, 'cranelift', command, capture_output=True, text=True,
+                            env=os.environ | {'HIRSEL_MEMORY_LIMIT': '2G', 'HIRSEL_JOBS': '1',
+                                              'XDG_CACHE_HOME': cache})
+    if observed.returncode:
+        raise AssertionError(f'{law}: {observed.stdout} {observed.stderr}')
+    report = json.loads(observed.stdout)
+    [test] = report['tests']
+    if not (report['passed'] and test['definition'] == law and test['passed'] and test['source'] == 'executed'):
+        raise AssertionError(report)
+    peak = json.loads(stats.read_text())['max_rss_kib']
+    if not 0 < peak <= 2 * 1024 * 1024:
+        raise AssertionError(f'{law}: peak RSS {peak} KiB')
+    print(f'pass {law}: peak RSS {peak} KiB', flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--compiler', type=Path, required=True)
     parser.add_argument('--runtime', type=Path, default=os.environ.get('HIRSEL_CORE_RT_ARCHIVE'))
-    parser.add_argument('--only', choices=['forest', 'function'])
+    parser.add_argument('--only', choices=['forest', 'function', 'route'])
     # The combined core gate asks every harness for serial bodies; accept exactly that.
     parser.add_argument('--test-threads', type=int, choices=[1], default=1)
     args = parser.parse_args()
@@ -53,7 +94,7 @@ def main():
             if peak is None or int(peak[1]) > 256:
                 raise AssertionError(f'{name}: no completed, bounded peak observation: {stderr}')
             return observed.returncode, stdout, stderr
-        if args.only != 'function':
+        if args.only in (None, 'forest'):
             status, stdout, stderr = run('forest', 'pub type Nest[T] = Leaf(T) | Deeper(List[Nest[(T, T)]])')
             if status != 1:
                 raise AssertionError(f'Forest must be refused at its declaration, got {status}: {stdout} {stderr}')
@@ -67,13 +108,15 @@ def main():
             if refusal['primary']['module'] != 'forest.hirsel' or 'Nest' not in refusal['message'] or ' -> ' not in refusal['message']:
                 raise AssertionError(refusal)
             print('pass Forest: one declaration refusal naming its growing cycle', flush=True)
-        if args.only != 'forest':
+        if args.only in (None, 'function'):
             status, stdout, stderr = run('function', '''fn f[T](take x: T) { let y = (take x, ()); f(take y) }
 pub fn main() -> Result[(), Exit] { f(1u64); Ok(()) }
 ''', build=True)
             if status != 71 or 'memory limit 256M reached' not in stderr or 'while instantiating function f' not in stderr:
                 raise AssertionError(f'function must stop with a named resource refusal, not a rule, kill or hang: {status} {stdout} {stderr}')
             print('pass growing function: named resource refusal at unchanged 256M limit', flush=True)
+        if args.only in (None, 'route'):
+            directory_route(args.compiler.resolve(), args.runtime.resolve(), directory)
 
 
 if __name__ == '__main__':

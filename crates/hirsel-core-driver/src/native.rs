@@ -425,14 +425,13 @@ impl CheckProduct {
                     continue;
                 }
                 let materialized_body = materialized.get(instance);
-                let module = materialized_body.ir()?;
-                let symbols = materialized.link_symbols(instance, &mut names)?;
-                let object = emit_unit(module, || symbols, options, object_key, instance).map_err(
-                    |message| NativeStop::Emit {
+                let module = materialized_body.transient_ir()?;
+                let symbols = materialized.link_symbols(instance, &module, &mut names);
+                let object = emit_unit(&module, || symbols, options, object_key, instance)
+                    .map_err(|message| NativeStop::Emit {
                         definition: instance.definition.clone(),
                         message,
-                    },
-                )?;
+                    })?;
                 let fields = &materialized.fields[instance];
                 let record = crate::native_object::Instance {
                     schema: crate::native_object::INSTANCE_SCHEMA,
@@ -512,7 +511,7 @@ impl CheckProduct {
                 if let Some((bare, object)) = crate::native_object::load(store, object_key)? {
                     (bare, object, false)
                 } else {
-                    let symbols = materialized.link_symbols(instance, &mut names)?;
+                    let symbols = materialized.link_symbols(instance, module, &mut names);
                     let object = emit_unit(module, || symbols, options, object_key, instance)
                         .map_err(|message| NativeStop::Emit {
                             definition: instance.definition.clone(),

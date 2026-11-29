@@ -413,8 +413,9 @@ impl InstanceSet {
     pub fn link_symbols(
         &self,
         key: &Identity,
+        module: &Module,
         names: &mut Vec<Option<String>>,
-    ) -> io::Result<Vec<String>> {
+    ) -> Vec<String> {
         names.resize(self.bodies.len(), None);
         let mut name = |identity: &Identity| -> String {
             match self.rows.get(identity) {
@@ -423,8 +424,7 @@ impl InstanceSet {
             }
         };
         let body = self.get(key);
-        let module = body.ir()?;
-        Ok((0..module.functions.len() as u32)
+        (0..module.functions.len() as u32)
             .map(hirsel_core_ir::FuncId)
             .map(|f| {
                 hirsel_core_materialize::link_symbol(module, f, || {
@@ -437,7 +437,7 @@ impl InstanceSet {
                     }
                 })
             })
-            .collect())
+            .collect()
     }
     /// One hash per group after the walk has chosen the current body for every
     /// identity. Warm records supply only local body hashes and slot order.
@@ -824,9 +824,11 @@ impl CheckProduct {
                         .map_err(|e| input(e.to_string()))?
                         .filter(|r| r.identity == *key && r.own == own && r.env == records.digest),
                 };
-                if let Some(record) = hit {
+                if let Some(mut record) = hit {
                     observe(key, "hit");
-                    resolver.add_closures(&record.closures);
+                    for closure in &mut record.closures {
+                        *closure = Arc::clone(resolver.intern(closure));
+                    }
                     let pending = record.children.clone();
                     instances.hits.insert(key.clone(), record);
                     if !instances.materialize_hits {
@@ -878,13 +880,12 @@ impl CheckProduct {
                 return Err(InstanceStop::Unsupported(Box::new(stop)));
             }
             instances.target_inputs |= selected_target || values.is_some();
-            resolver.add(&children);
             if records.is_some() {
                 let mut closures = std::collections::BTreeMap::new();
                 for closure in children.iter().flat_map(|c| &c.closures) {
                     closures
                         .entry(closure.hash)
-                        .or_insert_with(|| Arc::clone(closure));
+                        .or_insert_with(|| Arc::clone(resolver.intern(closure)));
                 }
                 instances.fields.insert(
                     key.clone(),
@@ -904,6 +905,8 @@ impl CheckProduct {
                         closures: closures.into_values().collect(),
                     },
                 );
+            } else {
+                resolver.add(&children);
             }
             let mut externals: Vec<_> = children
                 .into_iter()
