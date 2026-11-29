@@ -275,6 +275,7 @@ impl Context {
 
     pub(crate) fn with_funding(current: Funding) -> Self {
         current.normalize();
+        let execution = run_stop::current_execution();
         let root_limit = current.capacity();
         static DEFAULT_KEYS: std::sync::OnceLock<MapKeys> = std::sync::OnceLock::new();
         let (map_hash_key, map_fast_salt, map_strong_key) =
@@ -286,7 +287,7 @@ impl Context {
             step_bounds: steps::Bounds::default(),
             step_ids: steps::Ids::default(),
             heap_heads: std::ptr::null(),
-            execution: run_stop::current_execution().map_or(std::ptr::null(), std::ptr::from_ref),
+            execution: execution.map_or(std::ptr::null(), std::ptr::from_ref),
             #[cfg(feature = "testing")]
             step_observation: None,
             step_slice_tail: steps::SLICE,
@@ -299,7 +300,7 @@ impl Context {
             map_fast_salt,
             map_strong_key,
             site_owner: std::ptr::null(),
-            allocation_custody: u8::from(run_stop::is_contained()),
+            allocation_custody: u8::from(execution.is_some_and(run_stop::Execution::is_contained)),
             cancel_requested: AtomicBool::new(false),
             owns_heap: true,
             cancel_shield: 0,
@@ -311,7 +312,9 @@ impl Context {
             active_resource: std::ptr::null_mut(),
             host_files: std::ptr::null_mut(),
             isolates: Vec::new(),
-            frame_lists: frame_list::FrameLists::default(),
+            frame_lists: frame_list::FrameLists::new(
+                execution.and_then(run_stop::Execution::frame_charges),
+            ),
             admitting: std::cell::Cell::new(None),
             spare_isolate_cell: None,
             foreign: std::ptr::null(),

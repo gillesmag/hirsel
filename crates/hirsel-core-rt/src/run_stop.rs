@@ -113,7 +113,7 @@ pub struct Execution {
     /// Fast-path flag checked at scheduling points and `hirsel_core_step_out`.
     ended: AtomicBool,
     /// Contained workers can abandon guest storage when they stop.
-    make_ledger: Option<fn() -> std::sync::Arc<dyn crate::task_heap::custody::Ledger>>,
+    custody: Option<&'static AllocationCustody>,
     len: AtomicU8,
     bytes: [AtomicU8; MAX_STOP_BYTES],
     /// The first hardware fault in loaded code (PACK-9).
@@ -127,6 +127,12 @@ pub struct Execution {
     pub(crate) guest_owners: crate::code::custody::GuestOwners,
 }
 
+/// Allocation ownership supplied only by an execution that can abandon a worker.
+struct AllocationCustody {
+    raw: fn() -> std::sync::Arc<dyn crate::task_heap::custody::Ledger>,
+    frames: crate::frame_list::MakeCharges,
+}
+
 impl Execution {
     pub const fn new(contained: bool) -> Self {
         Self {
@@ -134,8 +140,11 @@ impl Execution {
             worst: AtomicU8::new(0),
             state: AtomicU8::new(0),
             ended: AtomicBool::new(false),
-            make_ledger: if contained {
-                Some(crate::task_heap::custody::RawStorage::new_ledger)
+            custody: if contained {
+                Some(&AllocationCustody {
+                    raw: crate::task_heap::custody::RawStorage::new_ledger,
+                    frames: crate::frame_list::new_charges,
+                })
             } else {
                 None
             },
@@ -226,7 +235,11 @@ impl Execution {
     pub(crate) fn raw_storage(
         &self,
     ) -> Option<&std::sync::Arc<dyn crate::task_heap::custody::Ledger>> {
-        Some(self.raw_storage.get_or_init(self.make_ledger?))
+        Some(self.raw_storage.get_or_init(self.custody?.raw))
+    }
+
+    pub(crate) fn frame_charges(&self) -> Option<crate::frame_list::MakeCharges> {
+        Some(self.custody?.frames)
     }
 
     pub const fn contained() -> Self {
@@ -248,7 +261,7 @@ impl Execution {
 
     #[inline(always)]
     pub fn is_contained(&self) -> bool {
-        self.make_ledger.is_some()
+        self.custody.is_some()
     }
 
     #[inline(always)]
