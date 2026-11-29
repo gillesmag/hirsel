@@ -1,5 +1,6 @@
 //! Native tasks and their pinned-fiber dispatchers. Queue links, wait state and result storage
 //! are prepaid at spawn. Only blocking or explicit checkpoints switch stacks.
+use crate::host_input::{HostDeadline, TimerSample};
 #[cfg(feature = "prof")]
 use crate::prof::{self, Kind as ProfKind, Reason, WakeSource};
 use crate::{
@@ -18,7 +19,6 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
-    time::Duration,
 };
 
 mod frame;
@@ -33,11 +33,12 @@ pub(crate) use stop::{
 };
 use timers::{Timer, TimerHeap};
 mod transfer;
+pub(crate) use crate::host_input::{Member, RunView, run_tag};
 use frame::FrameRecord;
 pub(crate) use frame::held_wait;
 #[cfg(test)]
 pub(crate) use frame::{FRAME_HEADER, hirsel_core_frame_record};
-pub(crate) use quiet::{Member, RunView, run_tag};
+pub(crate) use quiet::current_run_view;
 use storage::MAX_SPARE_TASK_BYTES;
 pub(crate) use storage::Storage;
 pub use transfer::hirsel_core_transfer;
@@ -785,7 +786,7 @@ impl Scheduler {
         }
     }
 
-    unsafe fn take_timers_at(&mut self, now: u64) {
+    unsafe fn take_timers_at(&mut self, sample: TimerSample) {
         // SAFETY: this turn owns the timer heap and pinned operation frames.
         unsafe {
             // Detach every expired timer first: a wait that answers Until(now)
@@ -796,7 +797,7 @@ impl Scheduler {
             while self
                 .timers
                 .deadline()
-                .is_some_and(|deadline| deadline <= now)
+                .is_some_and(|deadline| sample.includes(deadline))
             {
                 let task = self.timers.root;
                 self.timers.remove(task);
@@ -818,12 +819,8 @@ impl Scheduler {
 
     pub(crate) unsafe fn take_timers(&mut self) {
         if !self.timers.root.is_null() {
-            #[cfg(test)]
-            let sample = TIMER_SAMPLE.get();
-            #[cfg(not(test))]
-            let sample: Option<u64> = None;
             // SAFETY: the scheduler owns the timer heap during this turn.
-            unsafe { self.take_timers_at(sample.unwrap_or_else(crate::os::monotonic_ns)) };
+            unsafe { self.take_timers_at(TimerSample::now()) };
         }
     }
 
@@ -993,12 +990,12 @@ impl Scheduler {
         let deadline = self.timers.deadline();
         if deadline.is_none() && !self.has_outside_wait() {
             match self.quiet() {
-                quiet::Decision::Run => return self.active(),
-                quiet::Decision::Deadlock => {
+                crate::host_input::Decision::Run => return self.active(),
+                crate::host_input::Decision::Deadlock => {
                     self.stop_quiescent();
                     return;
                 }
-                quiet::Decision::Park => {}
+                crate::host_input::Decision::Park => {}
             }
         }
         if crate::units::untied() {
@@ -1015,14 +1012,13 @@ impl Scheduler {
         let release = match deadline {
             Some(deadline) => {
                 if !self.net.is_null() {
-                    let (timeout, release) = self.net_idle_wait(poll_timeout(Some(deadline)));
+                    let (timeout, release) =
+                        self.net_idle_wait(HostDeadline::poll_timeout(Some(deadline)));
                     self.poll_net(timeout);
-                    release.is_some_and(|due| crate::os::monotonic_ns() >= due)
+                    release.is_some_and(HostDeadline::expired)
                 } else {
                     release_idle(self);
-                    std::thread::park_timeout(Duration::from_nanos(
-                        deadline.saturating_sub(crate::os::monotonic_ns()),
-                    ));
+                    std::thread::park_timeout(HostDeadline(deadline).remaining());
                     false
                 }
             }
@@ -1030,7 +1026,7 @@ impl Scheduler {
                 if !self.net.is_null() {
                     let (timeout, release) = self.net_idle_wait(-1);
                     self.poll_net(timeout);
-                    release.is_some_and(|due| crate::os::monotonic_ns() >= due)
+                    release.is_some_and(HostDeadline::expired)
                 } else {
                     release_idle(self);
                     std::thread::park();
@@ -1380,7 +1376,7 @@ pub(crate) struct Readies {
     unit: u32,
     /// A scheduler's run (tasks/quiet.rs), and whether it idles quiet.
     run: Option<Arc<RunView>>,
-    quiet: quiet::Quiet,
+    quiet: crate::host_input::Quiet,
 }
 impl Readies {
     pub(crate) fn for_unit(unit: u32) -> Arc<Self> {
@@ -1391,7 +1387,7 @@ impl Readies {
             outside: crate::units::sync::AtomicUsize::new(0),
             unit,
             run: None,
-            quiet: quiet::Quiet::default(),
+            quiet: crate::host_input::Quiet::default(),
         })
     }
     fn outside(&self) -> bool {
@@ -2204,7 +2200,7 @@ unsafe fn alone(
                 if readies.posted.take_if_pending(token) {
                     return true;
                 }
-                if deadline.is_some_and(|at| at <= crate::os::monotonic_ns()) {
+                if deadline.is_some_and(HostDeadline::expired) {
                     return false;
                 }
                 crate::units::park(deadline);
@@ -2228,24 +2224,26 @@ unsafe fn alone(
                 .unwrap_or_else(|e| e.into_inner())
                 .is_some();
             if network {
-                if deadline.is_some_and(|at| at <= crate::os::monotonic_ns()) {
+                if deadline.is_some_and(HostDeadline::expired) {
                     return false;
                 }
                 unsafe {
                     (*(*context).host_files)
                         .sockets
-                        .poll(poll_timeout(deadline), |token| readies.push(token))
+                        .poll(HostDeadline::poll_timeout(deadline), |token| {
+                            readies.push(token)
+                        })
                 }
                 .unwrap_or_else(|_| stop::stop_static(b"HostPoll"));
                 continue;
             }
             match deadline {
                 Some(at) => {
-                    let now = crate::os::monotonic_ns();
-                    if now >= at {
+                    let remaining = HostDeadline(at).remaining();
+                    if remaining.is_zero() {
                         return false;
                     }
-                    std::thread::park_timeout(Duration::from_nanos(at - now));
+                    std::thread::park_timeout(remaining);
                 }
                 None => std::thread::park(),
             }
@@ -2667,14 +2665,6 @@ pub(crate) fn attach_net(
     }
 }
 
-fn poll_timeout(deadline: Option<u64>) -> i32 {
-    deadline.map_or(-1, |at| {
-        at.saturating_sub(crate::os::monotonic_ns())
-            .div_ceil(1_000_000)
-            .min(i32::MAX as u64) as i32
-    })
-}
-
 pub(crate) fn current_id() -> u64 {
     let task = CURRENT.get();
     if task.is_null() {
@@ -2759,16 +2749,11 @@ unsafe fn checkpoint_inner(#[cfg(feature = "prof")] reason: Reason) {
     }
 }
 
-#[cfg(test)]
-thread_local! { static TIMER_SAMPLE: Local<Option<u64>> = const { Local::new(None) }; }
-
 /// Use a specified instant on the next scheduler turn of a single-worker test.
 #[cfg(test)]
 pub(crate) unsafe fn checkpoint_at(now: u64) {
-    TIMER_SAMPLE.set(Some(now));
     // SAFETY: the test calls this at an active fiber's checkpoint.
-    unsafe { checkpoint() };
-    TIMER_SAMPLE.set(None);
+    crate::host_input::with_sample(now, || unsafe { checkpoint() });
 }
 
 /// The task's thread-locals before its unit parks and after it resumes, in
@@ -3523,9 +3508,9 @@ impl RunPtr {
                         trim_run_heap(root);
                     }
                     let (timeout, release) = if wait_for_net && untied {
-                        (poll_timeout(run.timers.deadline()), None)
+                        (HostDeadline::poll_timeout(run.timers.deadline()), None)
                     } else if wait_for_net {
-                        run.net_idle_wait(poll_timeout(run.timers.deadline()))
+                        run.net_idle_wait(HostDeadline::poll_timeout(run.timers.deadline()))
                     } else {
                         (0, None)
                     };
@@ -3543,7 +3528,7 @@ impl RunPtr {
                     }
                     let task = run.pop();
                     if task.is_null() {
-                        if release.is_some_and(|due| crate::os::monotonic_ns() >= due) {
+                        if release.is_some_and(HostDeadline::expired) {
                             run.release_net_idle();
                         }
                         if !wait_for_net {

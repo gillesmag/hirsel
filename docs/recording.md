@@ -632,6 +632,11 @@ than written. The receiving unit's reads are checked from its own stream
 ([Replay of a run with helpers](#replay-of-a-run-with-helpers)): the arrival's snapshot,
 and the deliveries on its new ordinal.
 
+The scheduler samples the host clock once per nonempty timer heap at the timer
+phase. Readiness already taken at that turn wins a tie with expiry. At idle, a
+member publishes its quiet state and checks for a posted arrival before the
+last active member can decide quiescence for the run.
+
 **Takes.** A unit **takes** an arrival when it applies it: when the arrival leaves the
 unit's queue of arrivals that have reached it and changes the unit's state. That happens in
 `take`, in the single-item receive fast path `take_single_item`, and in `release_take`,
