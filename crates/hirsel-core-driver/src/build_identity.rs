@@ -188,6 +188,79 @@ mod build_identity {
         }
     }
 
+    #[test]
+    #[ignore = "explicit native integration target"]
+    fn release_std_bytes_are_independent_of_metrics() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let probe = Command::new(
+            root.join(std::env::var_os("HIRSEL_TEST_TAIL_CONTEXT").expect("tail-context artifact")),
+        )
+        .arg("--deferred-use-order")
+        .env(
+            "LD_LIBRARY_PATH",
+            hirsel_llvm_lazy::llvm_library().unwrap().parent().unwrap(),
+        )
+        .output()
+        .unwrap();
+        assert!(probe.status.success(), "{probe:?}");
+
+        let dir = tempfile::tempdir().unwrap();
+        let compiler =
+            root.join(std::env::var_os("HIRSEL_DEV_TEST_DRIVER").expect("driver artifact"));
+        let metrics = dir.path().join("metrics.json");
+        let build = |label, measure| {
+            let store = dir.path().join(label);
+            let mut command = Command::new(&compiler);
+            command
+                .args(["std-product", "--target", TARGET, "--store"])
+                .arg(&store)
+                .env("HIRSEL_JOBS", "1");
+            if measure {
+                command.arg("--metrics").arg(&metrics);
+            }
+            let output = command.output().unwrap();
+            assert!(output.status.success(), "{label}: {output:?}");
+            let mut prebuilt = std::fs::read_dir(&store)
+                .unwrap()
+                .map(|entry| entry.unwrap().path().join(std_release::PREBUILT))
+                .filter(|path| path.is_dir());
+            let release = prebuilt
+                .next()
+                .expect("the request published a release std");
+            assert!(
+                prebuilt.next().is_none(),
+                "the request published one release std"
+            );
+            release
+        };
+        let [plain, measured] = [build("plain", false), build("meter", true)];
+        assert!(metrics.is_file(), "the measured request wrote its report");
+
+        let files = |root: &Path, subdir| {
+            let paths = walkdir(&root.join(subdir))
+                .into_iter()
+                .map(|path| path.strip_prefix(root).unwrap().to_owned())
+                .collect::<BTreeSet<_>>();
+            assert!(!paths.is_empty(), "the release std published {subdir}");
+            paths
+        };
+        for subdir in ["keys", "o"] {
+            let paths = files(&plain, subdir);
+            assert!(
+                paths == files(&measured, subdir),
+                "different release std {subdir} paths"
+            );
+            for path in paths {
+                assert!(
+                    std::fs::read(plain.join(&path)).unwrap()
+                        == std::fs::read(measured.join(&path)).unwrap(),
+                    "release std {} differs with --metrics",
+                    path.display(),
+                );
+            }
+        }
+    }
+
     fn walkdir(root: &Path) -> Vec<PathBuf> {
         let mut files = Vec::new();
         let mut pending = vec![root.to_owned()];

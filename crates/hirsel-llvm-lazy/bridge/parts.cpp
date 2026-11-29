@@ -351,12 +351,11 @@ void hand_uses(Value &from, Value &to) {
 }
 
 // Bitcode of `m` alone: no IR symbol table, which only restates the module.
-// It keeps each value's use-list order, which instruction selection and
-// register allocation follow: a part generated from its bitcode is then the
-// code its definition gets in the module.
-void bitcode(const Module &m, SmallVectorImpl<char> &out) {
+// By default it keeps each value's use-list order so tails and immediate
+// codegen see the same order as in the live module.
+void bitcode(const Module &m, SmallVectorImpl<char> &out, bool preserve_use_list_order = true) {
     BitcodeWriter writer(out);
-    writer.writeModule(m, /*ShouldPreserveUseListOrder=*/true);
+    writer.writeModule(m, preserve_use_list_order);
     writer.writeStrtab();
 }
 
@@ -998,7 +997,7 @@ void lent_bodies(const Module &m, const StringMap<std::string> &sets, size_t lim
         if (lent.count(&f)) c->setLinkage(GlobalValue::AvailableExternallyLinkage);
         else c->deleteBody();
     }
-    bitcode(*p, out);
+    bitcode(*p, out, /*preserve_use_list_order=*/false);
 }
 
 }  // namespace
@@ -1071,9 +1070,13 @@ extern "C" int hirsel_llvm_emit_parts(LLVMModuleRef module, LLVMTargetMachineRef
                 }
     }
     if (code) {
+        // A deferred library part always generates from bitcode. Let the
+        // reader reconstruct use lists from the IR, since LLVM can leave
+        // different in-memory orders for the same instructions and operands.
+        // The std hashes these bytes for its ELF debug aliases.
         SmallVector<char, 0> bytes;
         if (whole) {
-            bitcode(m, bytes);
+            bitcode(m, bytes, /*preserve_use_list_order=*/false);
             code(context, "", 0, 1, (const uint8_t *)bytes.data(), bytes.size());
             return 0;
         }
@@ -1084,7 +1087,7 @@ extern "C" int hirsel_llvm_emit_parts(LLVMModuleRef module, LLVMTargetMachineRef
             with_part(m, f, sets, nullptr, nullptr, [&](auto &part) {
                 Module &p = *part;
                 bytes.clear();
-                bitcode(p, bytes);
+                bitcode(p, bytes, /*preserve_use_list_order=*/false);
                 bool strong = !p.getFunction(f.getName())->isWeakForLinker();
                 code(context, f.getName().data(), f.getName().size(), strong,
                      (const uint8_t *)bytes.data(), bytes.size());

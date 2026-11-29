@@ -2,7 +2,9 @@
 // is built only for tests.
 #include "parts.cpp"
 #include <functional>
+#include <llvm/IR/IRBuilder.h>
 #include <llvm/Support/TargetSelect.h>
+#include <llvm/TargetParser/Host.h>
 
 namespace {
 std::unique_ptr<TargetMachine> test_machine(StringRef &facts) {
@@ -24,6 +26,54 @@ std::unique_ptr<TargetMachine> test_machine(StringRef &facts) {
         CodeGenOptLevel::Aggressive));
     if (!machine || !facts.consume_front(machine_text(*machine))) return nullptr;
     return machine;
+}
+
+// A deferred object always reads its part back from bitcode. The order
+// LLVM encountered the uses of a value must not change those bytes.
+int deferred_use_order() {
+    LLVMContext context;
+    Module module("library", context);
+    Triple triple(sys::getDefaultTargetTriple());
+    std::string error;
+    const Target *target = TargetRegistry::lookupTarget(triple, error);
+    if (!target) {
+        errs() << error << '\n';
+        return 2;
+    }
+    auto machine = std::unique_ptr<TargetMachine>(target->createTargetMachine(
+        triple, "generic", "", TargetOptions(), Reloc::PIC_, std::nullopt,
+        CodeGenOptLevel::Aggressive));
+    if (!machine) return 2;
+    module.setTargetTriple(triple);
+    module.setDataLayout(machine->createDataLayout());
+    Type *word = Type::getInt64Ty(context);
+    auto *f = Function::Create(FunctionType::get(word, {word}, false),
+                               GlobalValue::ExternalLinkage, "entry", module);
+    IRBuilder<> builder(BasicBlock::Create(context, "", f));
+    auto *arg = f->getArg(0);
+    auto *left = builder.CreateAdd(arg, builder.getInt64(1));
+    auto *right = builder.CreateSub(arg, builder.getInt64(2));
+    builder.CreateRet(builder.CreateXor(left, right));
+    auto encode = [&] {
+        std::string bytes;
+        auto deliver = [](void *out, const char *, size_t, int, const uint8_t *code, size_t len) {
+            static_cast<std::string *>(out)->assign(reinterpret_cast<const char *>(code), len);
+        };
+        char *message = nullptr;
+        if (hirsel_llvm_emit_parts(wrap(&module), reinterpret_cast<LLVMTargetMachineRef>(machine.get()),
+                                   1, nullptr, nullptr, &bytes, 0, nullptr, nullptr, deliver, &message)) {
+            errs() << message << '\n';
+            free(message);
+            return std::string();
+        }
+        return bytes;
+    };
+    auto first = encode();
+    arg->reverseUseList();
+    auto second = encode();
+    if (!first.empty() && first == second) return 0;
+    errs() << "deferred library bitcode changes with use-list order\n";
+    return 1;
 }
 
 std::string decoded_part(StringRef code) {
@@ -132,8 +182,9 @@ Law key_law(StringRef input, StringRef ir) {
 } // namespace
 
 int main(int argc, char **argv) {
-    if (argc != 5) return 2;
     InitializeNativeTarget();
+    if (argc == 2 && StringRef(argv[1]) == "--deferred-use-order") return deferred_use_order();
+    if (argc != 5) return 2;
     auto key = MemoryBuffer::getFile(argv[1]);
     auto input = MemoryBuffer::getFile(argv[2]);
     auto cached = MemoryBuffer::getFile(argv[3]);

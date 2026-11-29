@@ -164,10 +164,9 @@ pub struct Deferred {
     pub code: Vec<u8>,
 }
 
-/// The objects of deferred library parts ([`Deferred::code`]), in order,
-/// generated for `target` on up to `jobs` threads as their program generates
-/// a part it does not defer, each alone. A part's object is the one its
-/// program generates; [`core::split_native_object`] cuts it.
+/// The objects of deferred library parts ([`Deferred::code`]), in order.
+/// Each is generated from its bitcode alone for `target`, on up to `jobs`
+/// threads. [`core::split_native_object`] cuts it.
 pub fn generate_parts(
     codes: &[&[u8]],
     target: hirsel_core_layout::Target,
