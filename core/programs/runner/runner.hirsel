@@ -1673,7 +1673,7 @@ pub type HeadInput: send = RunRequest(Req) | RunRequests(List[Req]) | RetireCall
     ExportCommand]) | ReserveImport(Box[ReserveImport]) | KeepImport(Box[KeepImport])
     | CheckHeadIdle | SyncWake | ParkWake | RecoveryTick | StoreUnhealthy | InboxEnded
     | ReadStreamTime(Sender[StreamTime]) | BackupCommand(Box[BackupCommand]) | ReleaseExport(Bytes,
-    Sender[()])
+    Sender[()]) | OpenSession(Box[SessionOpen]) | CloseSession(Box[SessionClose])
 
 pub type StreamTime: send {
     now_ms: u64,

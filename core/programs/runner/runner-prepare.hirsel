@@ -200,6 +200,7 @@ fn prepare_export[G: send, H: shareable + inert + send](p: PrepareConfig[G, H],
     let handles = (code.callable(p.schema))(mut declaration) ?=> |problem| Open(Migrate(problem))
     let mut staged = store.finish_export_declaration(source, take declaration) ?=> |problem| Open(
         Migrate(problem))
+    stage_session_table(registered, mut staged) ?=> |problem| Open(Migrate(problem))
     if let Error(take problem) = store.validate_preparation(source, staged) {
         return Error(Open(Store(take problem)))
     }

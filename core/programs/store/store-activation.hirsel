@@ -469,3 +469,11 @@ pub fn import_migration(imported: ValidatedImport) -> Result[(Bytes, List[Bytes]
     }
     Ok((take digest, take keys))
 }
+
+// Only the Store writer or the owner of a staged activation can install the
+// obligation table. Place schema callbacks receive neither capability.
+pub fn stage_session_obligations[K, V](mut staged: StagedMigration, key: std.codec.Key[K],
+    value: std.codec.Codec[V]) -> Result[(), Error] {
+    let _ = stage_system_table(mut staged.plan, "hirsel.runner.sessions", key, value)?
+    Ok(())
+}

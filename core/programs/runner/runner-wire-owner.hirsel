@@ -27,12 +27,16 @@ fn wire_connection_pool_bytes(c: WireConfig, window: operator.Window) -> u64 {
 
 // What the owner holds for whoever started it until it ends: the accept
 // loop's completion, or a lone connection's own allocation pool task.
-type WireTail = Served(OwnerCompletion) | Pooled(Task[()])
+type WireTail = Served(OwnerCompletion) | Pooled(Task[()]) | Hooked(OwnerCompletion)
 
 // Ends the owner's hold: the completion reports the count of sends its work
 // abandoned, or the pool task is dropped; then the pool sender goes.
 fn wire_tail[C: send](take tail: WireTail, take pool: Sender[WireAllocation[C]], abandoned: u64) {
     match take tail {
+        Hooked(take completion) => {
+            let mut report = take completion
+            report.abandoned = abandoned
+        },
         Served(take completion) => {
             let mut report = take completion
             report.abandoned = abandoned
@@ -119,7 +123,8 @@ type WireStep = Go(Option[Frame]) | Again | Stop(Result[(), std.wsock.Error])
 
 fn wire_owner[C: send](take x: WireOwner[C], take pool: Sender[WireAllocation[C]],
     take returns: Sender[CreditRelease], take tail: WireTail) -> Result[(), std.wsock.Error] waits {
-    let (take st, take service) = match wire_owner_setup(take x, pool, take returns) {
+    let read_window = match tail { Hooked(_) => 1u64, _ => WIRE_OWNER_INBOX }
+    let (take st, take service) = match wire_owner_setup(take x, pool, take returns, read_window) {
         Ok(take ready) => take ready,
         Error(take done) => {
             wire_tail(take tail, take pool, 0u64)
@@ -131,7 +136,7 @@ fn wire_owner[C: send](take x: WireOwner[C], take pool: Sender[WireAllocation[C]
 
 // Error(r) is the owner's result when it ends before its loop.
 fn wire_owner_setup[C: send](take x: WireOwner[C], pool: Sender[WireAllocation[C]],
-    take returns: Sender[CreditRelease]) -> Result[(WireLoop[C], Box[Service[C]]), Result[(),
+    take returns: Sender[CreditRelease], read_window: u64) -> Result[(WireLoop[C], Box[Service[C]]), Result[(),
     std.wsock.Error]] waits {
     let WireOwner(upgraded: take up, service: take initial_service, publisher: take pub_to,
         config: c, reclaim_ns, clock: clock, tasks: tasks, managed: take managed, allocate: _) =
@@ -151,7 +156,7 @@ fn wire_owner_setup[C: send](take x: WireOwner[C], pool: Sender[WireAllocation[C
         }
     }
     let (credit, credits): (Sender[()], Receiver[()]) = channel.new(WIRE_OWNER_INBOX)
-    for _ in 0u64 .. WIRE_OWNER_INBOX {
+    for _ in 0u64 .. read_window {
         let _ = channel.try_send(credit, ())
     }
     let (encoded_to, encoded_from): (Sender[Result[Bytes, std.wsock.Error]], Receiver[Result[Bytes,
@@ -291,6 +296,22 @@ fn wire_owner_run[C: send](take job: WireSteady[C]) -> Result[(), std.wsock.Erro
                         guard: take guard)) => (Ok(take caller), end, take guard),
                     Error(why) => (Error(why), None, None),
                 }
+                if let Hooked(control) = view tail {
+                    if let Ok(caller) = view identity_result {
+                        if let Error(code) = session_wire_decision(control, caller) {
+                            wire_owner_refuse(mut st, code)
+                        } else if wire_admission_closed(st.work, st.clock) {
+                            wire_owner_refuse(mut st, 1001u16)
+                        } else if std.stream_watch.revoked(guard, st.clock) {
+                            wire_owner_refuse(mut st, 4401u16)
+                        } else if let Some(end) = auth_end {
+                            if host.wall_ms(st.clock) >= end { wire_owner_refuse(mut st, 4401u16) }
+                        }
+                    }
+                }
+                if st.closing {
+                    None
+                } else {
                 match wire_owner_hello(mut st, take service, pool, take identity_result) {
                     Some(take kept) => {
                         service = take kept
@@ -307,6 +328,7 @@ fn wire_owner_run[C: send](take job: WireSteady[C]) -> Result[(), std.wsock.Erro
                         wire_tail(take tail, take pool, 0u64)
                         return lost
                     },
+                }
                 }
             },
             GrantedDone(take tick, take outcome) => {

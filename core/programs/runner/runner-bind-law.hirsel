@@ -254,3 +254,138 @@ fn test_bind_granted(clock: Clock, random: Random, tasks: Tasks, net: Net) -> Re
         Error(())
     }
 }
+
+type BindLatch = Sender[Sender[()]]
+
+fn latch_grant(seed: BindLatch, _h: Hd, _input: ()) -> Result[BindLatch, Capacity] {
+    Ok(channel.sender(seed))
+}
+
+fn latched_binding(latch: BindLatch, credential: Bytes) -> Result[runner.BoundCaller,
+    runner.BindRefusal] waits {
+    let (to, resumed): (Sender[()], Receiver[()]) = channel.new(1u64)
+    result.unwrap(channel.send(latch, take to))
+    result.unwrap(channel.receive(resumed))
+    if credential != b"client" {
+        return Error(Rejected)
+    }
+    Ok(runner.BoundCaller(caller: subject_caller(2u8), expires_at_ms: None))
+}
+
+fn deny_after_marker(mut tx: store.Tx, h: Hd, who: runner.Caller, id: runner.SessionId) -> Result[
+    (), runner.ConnectRefusal] {
+    result.unwrap(store.put(mut tx, h.t, 11u64, id.version))
+    Error(Denied)
+}
+
+fn record_disconnect(mut tx: store.Tx, h: Hd, who: runner.Caller, id: runner.SessionId,
+    why: runner.CloseCause) -> Result[(), store.Error] {
+    store.put(mut tx, h.t, 12u64, id.version)
+}
+
+fn denying_place(mut reg: runner.Registry[BindLatch, Hd]) -> Result[(), runner.RegisterError] {
+    runner.on_connect(mut reg, code.describe(deny_after_marker), 65536u64, runner.DEFAULT_STEPS)?
+    runner.on_disconnect(mut reg, code.describe(record_disconnect), 65536u64, runner.DEFAULT_STEPS)?
+    runner.transact_unrecovered(mut reg, code.describe(write), 65536u64, runner.DEFAULT_STEPS)?
+    runner.query(mut reg, code.describe(everything), query_slots()?, 65536u64, runner.DEFAULT_STEPS)
+}
+
+fn first_lifecycle_reply(take job: (std.wsock.Reader, Sender[u16])) waits {
+    let (take input, take observed) = take job
+    let mut reader = take input
+    loop {
+        match std.wsock.read(mut reader, Never) {
+            Ok(Need) => (),
+            Ok(Closed(p)) if p.len >= 2u64 => {
+                let mut payload: Bytes = list.new()
+                std.websocket.control(p, mut payload)
+                let hi: u16 = int.widen(payload[0u64])
+                let lo: u16 = int.widen(payload[1u64])
+                result.unwrap(channel.send(observed, hi * 256u16 + lo))
+                return
+            },
+            _ => {
+                result.unwrap(channel.send(observed, 0u16))
+                return
+            },
+        }
+    }
+}
+
+@test
+fn lifecycle_deny_before_service(parent: Dir, random: Random, tasks: Tasks, net: Net) -> Result[(),
+    String] waits {
+    let (time, ticks) = provide.clock(0u64, 1000u64)
+    let mut hand = take ticks
+    let mut name = string.with_capacity(32u64)
+    let dir = result.unwrap(host.mkdtemp(parent, mut name))
+    let (dialer, dials) = result.unwrap(std.wsock.dials(2u64))
+    let (latch, waiting): (BindLatch, Receiver[Sender[()]]) = channel.new(1u64)
+    let stop = runner.Stop(lag_ms: 0u64, grace_ms: 1000u64)
+    let base = managed_settings(dir, time, random, tasks, net, Addr(ip: V4(0x7f000001u32),
+        port: 0u16), stop)
+    let config: runner.PlaceConfig[BindLatch, Hd, BindLatch] = runner.PlaceConfig(backing: Disk(dir),
+        sizes: clone(base.sizes), selection: Current(0u64), place: code.describe(denying_place),
+        n_place: N_PLACE, on_migrate: None, schema: code.describe(schema), session: base.session,
+        max_sessions: 1u64, proxies: list.new(), n_publisher: 1048576u64, listen: InProcess(
+        take dials), net, tasks, clock: time, random, stop, wire: Some(runner.wire(code.describe(
+        latched_binding), 65536u64, runner.DEFAULT_STEPS)), grants: Some(runner.Grants(attempt: None,
+        call: None, claim: None, bind: Some(runner.Mint(seed: take latch, mint: latch_grant,
+        mint_bytes: 4096u64, mint_steps: runner.DEFAULT_STEPS)))), triggers: None, idle: None)
+    let (running, halt, phases, _) = start_managed(tasks, take config, false)
+    loop {
+        match channel.receive(phases) {
+            Ok(Ready) => break,
+            Ok(Starting(_)) => (),
+            _ => return Error("Place failed to open"),
+        }
+    }
+    let connected = result.unwrap(std.wsock.local_client(dialer, base.session.socket, time, random))
+    let std.wsock.Connected(reader: take read, writer: take w, outgoing: take out, ..) = take connected
+    let mut writer = take w
+    let mut outgoing = take out
+    let (told, first): (Sender[u16], Receiver[u16]) = channel.new(1u64)
+    let observing = task.spawn(tasks, bytes 1048576u64, (take read, take told), first_lifecycle_reply)
+    let entry_keys = result.unwrap(fixture.entry_keys(code.describe(denying_place)))
+    let mut frames: List[runner.Frame] = list.new()
+    list.push(mut frames, Hello(Some(b"client"), wire_client.wants(entry_keys), runner.WindowWant(
+        calls: 1u32, byte_count: 28u64, head_bytes: 28u32)))
+    let mut items: List[runner.LocalItem] = list.new()
+    list.push(mut items, runner.LocalItem(id: 1u64, slot: 0u32, deadline_ms: 1000u32, arg: u64_arg(
+        13u64)))
+    list.push(mut frames, Call(list.new(), take items))
+    list.push(mut frames, Subscribe(1u32, 1u32, b"\x00\x00\x00\x00", None))
+    let codec: std.codec.Codec[runner.Frame] = std.codec.of()
+    for packet in frames {
+        let mut raw: Bytes = list.new()
+        result.unwrap(std.codec.encode(codec, packet, mut raw))
+        result.unwrap(wire_client.send(mut writer, mut outgoing, 2u8, raw, time))
+    }
+    let resume = result.unwrap(channel.receive(waiting))
+    let _ = clock.idle(mut hand)
+    if let Error(Empty) = channel.try_receive(first) {} else {
+        return Error("peer received output during binding")
+    }
+    result.unwrap(channel.send(resume, ()))
+    if result.unwrap(channel.receive(first)) != 4403u16 {
+        return Error("first peer output must be Close 4403")
+    }
+    result.unwrap(task.join(take observing))
+    let _ = take writer
+    result.unwrap(channel.send(halt, ()))
+    if let Ok(Ok(Stopped(None))) = task.join(take running) {} else {
+        return Error("denied session prevented drain")
+    }
+    let mut db = result.unwrap(store.open(tasks, dir, time, random, disk_options()))
+    let h = result.unwrap(open_data(mut db))
+    let reader = result.unwrap(store.reader(db, store.READER_PIN_MIN))
+    let snap = store.snapshot(db)
+    for key in 11u64 .. 14u64 {
+        if let Some(_) = result.unwrap(store.get(reader, snap, h.t, key)) {
+            return Error("denial committed the connect marker, disconnect or pipelined call")
+        }
+    }
+    result.unwrap(store.close(take db))
+    result.unwrap(std.dir.remove_all(parent, name))
+    Ok(())
+}

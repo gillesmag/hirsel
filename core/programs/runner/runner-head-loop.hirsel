@@ -89,6 +89,14 @@ fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take i
         }
         take_waiter = !take_waiter
         match take next {
+            Some(CloseSession(take request)) => {
+                close_session(mut head, box.unbox(take request))?
+                continue
+            },
+            Some(OpenSession(take request)) => {
+                open_session(mut head, box.unbox(take request), closed || !none(pause))?
+                continue
+            },
             Some(ReadStreamTime(to)) => {
                 let (stream_max, caller_max) = store.stream_caps(head.db)
                 let _ = channel.try_send(to, StreamTime(now_ms: store.keyed_time(head.db),
