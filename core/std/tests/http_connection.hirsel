@@ -3,12 +3,13 @@ fn after_ms(at: u64, ms: u64) -> u64 {
 }
 
 fn test_config() -> http.Config {
+    let (budget_log, _) = provide.stderr(bytes 0, None)
     http.Config(ingress: list.new(), sockets_max: 2, http_max: 2, upgrades_max: 0, conns_max: 2,
         ip_sockets_max: 2, refuse_max: 1, refuse_ms: 5, inbox_cap: 2, head_max: 8192,
         fields_max: 64, pipeline_max: 8192, body_inline: 16384, body_max: 16384, out_cap: 128,
-        handler_bytes: 4096, first_head_ms: 16, idle_ms: 100, head_ms: 20, body_ms: 100,
-        handler_ms: 100, write_ms: 30, drain_ms: 10, linger_ms: 5, drain_max: 16, streams_max: 0,
-        state_max: 0, reads_max: 0, heartbeat_ms: 0, lease: stream.DEFAULT_LEASE)
+        handler_bytes: 4096, budget_log: budget_log, first_head_ms: 16, idle_ms: 100, head_ms: 20,
+        body_ms: 100, handler_ms: 100, write_ms: 30, drain_ms: 10, linger_ms: 5, drain_max: 16,
+        streams_max: 0, state_max: 0, reads_max: 0, heartbeat_ms: 0, lease: stream.DEFAULT_LEASE)
 }
 
 type TestServer: send {
@@ -734,14 +735,8 @@ fn http_handler_steps(n: Net, c: Clock, tasks: Tasks) -> bool waits {
         body_max: None, upgrade_bytes: None, stream_bytes: None, steps: Some(4096))))
     let (server, addr) = listen_with_routes(n, c, tasks, test_config(), result.unwrap(router.build(
         take routes)))
-    let (r, w) = net.split(result.unwrap(host.connect(n, addr, Never)))
-    let mut input = take r
-    let mut output = take w
-    let deadline = At(c, after_ms(host.mono_ns(c), 90))
-    let request = string.as_bytes("GET /small HTTP/1.1\r\nHost: a\r\n\r\n")
-    let mut received: Bytes = list.with_capacity(512)
-    if !client_send(mut output, request, deadline) || !client_end(mut input, mut received,
-        deadline) || list.len(received) != 0 {
+    if !route_wire(n, c, addr, b"GET /small HTTP/1.1\r\nHost: a\r\n\r\n", 500, "45", "",
+        b"HTTP handler refused: handler_steps limit=64\n") {
         return false
     }
     route_wire(n, c, addr, string.as_bytes(
@@ -1295,8 +1290,9 @@ fn http_configured_head_bounds(n: Net, c: Clock, tasks: Tasks) -> bool waits {
 // heads exceed 8 KiB) fits the default 32 KiB head_max and is served.
 // expect: run http_large_cookie_head(network) = true
 fn http_large_cookie_head(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let (budget_log, _) = provide.stderr(bytes 0, None)
     let mut cfg = test_config()
-    cfg.head_max = http.defaults().head_max
+    cfg.head_max = http.defaults(budget_log).head_max
     let (server, addr) = listen_for_law(n, c, tasks, take cfg)
     let (r, w) = net.split(result.unwrap(host.connect(n, addr, Never)))
     let mut input = take r
@@ -1705,12 +1701,8 @@ fn http_lazy_scratch_read_and_drain(n: Net, c: Clock, tasks: Tasks) -> bool wait
     http1.response(received, mut h2) == Complete && h2.status == 200 && h2.end == list.len(received)
 }
 
-// HTTP-1/MEM-24. Each connection reserves C = read(32768) + out(128) +
-// scratch(8192) + J/reply(1272) + handler(4096) = 46456, plus T(0) = 288 and
-// Completion = 72, so 46816 per connection. With supervisor fixed overhead
-// (~10094), a budget of 99600 admits one bodyless connection and refuses a
-// second concurrent bodyless connection with 503 (short by ~4126, less than
-// 8192), while 105000 admits both.
+// HTTP-1/MEM-24. The tight budget admits one active bodyless socket and sends
+// 503 for the next. The larger budget admits both, including their completion slots.
 // expect: run http_bodyless_connection_admission_budget(network) = true
 fn http_bodyless_connection_admission_budget(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let until = after_ms(host.mono_ns(c), 90)

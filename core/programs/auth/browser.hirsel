@@ -22,7 +22,7 @@ fn one_field(req: std.http.Request, name: Bytes, expected: Bytes) -> bool {
 /// Check ambient credentials before dispatch. A long-lived GET uses check_stream.
 pub fn check_request(req: std.http.Request, origin: BrowserOrigin) -> Result[(), Error] {
     request_policy(std.http.method(req), std.http.field(req, b"cookie") != None, std.http.field(req,
-        b"upgrade") != None, one_field(req, b"origin", string.as_bytes(origin.text)), one_field(req,
+        b"upgrade") != None, std.http.origin_matches(req, origin.text), one_field(req,
         b"sec-fetch-site", b"same-origin"))
 }
 
@@ -40,8 +40,8 @@ fn request_policy(method: Bytes, cookie: bool, upgrade: bool, origin_matches: bo
 /// A cookie that opens a long-lived response requires same-origin evidence.
 pub fn check_stream(req: std.http.Request, origin: BrowserOrigin) -> Result[(), Error] {
     stream_policy(std.http.method(req), std.http.field(req, b"cookie") != None, std.http.field(req,
-        b"upgrade") != None, std.http.field(req, b"origin") != None, one_field(req, b"origin",
-        string.as_bytes(origin.text)), one_field(req, b"sec-fetch-site", b"same-origin"))
+        b"upgrade") != None, std.http.field(req, b"origin") != None, std.http.origin_matches(req,
+        origin.text), one_field(req, b"sec-fetch-site", b"same-origin"))
 }
 
 fn stream_policy(method: Bytes, cookie: bool, upgrade: bool, has_origin: bool, origin_matches: bool,

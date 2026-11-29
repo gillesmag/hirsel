@@ -125,18 +125,13 @@ pub fn serve[App: send, Ctx: send](take listeners: List[Listener], clock: Clock,
         Ctx]]] = fn() -> std.http.ConnectionPlan[Endpoint[App, Ctx], Receiver[Invocation[Ctx]]] {
         connection(shared, registry, make_app(), verify)
     }
+    let promotion: std.http.PromotionConfig[Endpoint[App, Ctx], Invocation[Ctx], Receiver[
+        Invocation[Ctx]], ()] = std.http.PromotionConfig(lifecycle: std.http.promotion_defaults(
+        connection_bytes), make_state: make, make_stream: promote, drive: drive, retired: None,
+        make_session: None)
     std.http.serve_with_promotion_context(take listeners, clock, tasks, take cfg, take routes,
-        connection_bytes, make, request_done, no_retirement, drop_handoff, 0, promote, drive,
-        fn() {}, std.upgrade.no_session, take stop)
+        promotion, take stop)
 }
-
-fn request_done[App: send, Ctx: send](_endpoint: Endpoint[App, Ctx], _end: std.http.RequestEnd) {}
-
-fn no_retirement[Ctx: send](_handoff: Receiver[Invocation[Ctx]]) -> bool {
-    false
-}
-
-fn drop_handoff[Ctx: send](take _handoff: Receiver[Invocation[Ctx]]) {}
 
 type ResourceText: codec {
     uri: String,
@@ -145,14 +140,11 @@ type ResourceText: codec {
 }
 
 fn ok_headers[Ctx: send](req: std.http.Request, state: Server[Ctx]) -> bool {
-    let Some(origin) = std.http.field(req, b"origin") else {
+    if std.http.field(req, b"origin") == None {
         return true
     }
-    if let Some(_) = std.http.field_at(req, b"origin", 1) {
-        return false
-    }
     for candidate in state.origins {
-        if origin == string.as_bytes(candidate) {
+        if std.http.origin_matches(req, candidate) {
             return true
         }
     }
@@ -224,20 +216,6 @@ fn id_json(id: rpc.Id) -> String {
         rpc.write_id(w, id)
     })
     take encoded
-}
-
-fn read_body(req: std.http.Request, mut responder: std.http.Responder) -> Result[Bytes,
-    std.http.BodyError] waits {
-    if let Some(inline_data) = std.http.inline_body(req) {
-        return Ok(std.http.copy_bytes(inline_data))
-    }
-    let mut body: Bytes = list.new()
-    loop {
-        list.reserve(mut body, 8192)
-        if std.http.read(mut responder, mut body)? == 0 {
-            return Ok(take body)
-        }
-    }
 }
 
 const SUPPORTED_VERSIONS: String = rpc.typed_json(rpc.versions(Some(PerRequest)))
@@ -802,32 +780,14 @@ fn has_request_version(params: rpc.Fields) -> bool {
 
 fn credential(req: std.http.Request) -> Result[Option[String], ()] {
     let query = std.http.query_param(req, "token") ?=> |_| ()
-    let Some(raw) = std.http.field(req, b"authorization") else {
+    let Some(token) = std.http.bearer_token(req)? else {
         if query == Some("") {
             return Error(())
         }
         return Ok(take query)
     }
-    if query != None || std.http.field_at(req, b"authorization", 1) != None || list.len(raw) < 8 ||
-        !std.http1.equal_ascii(list.slice(raw, 0, 7), b"Bearer ") {
+    if query != None {
         return Error(())
-    }
-    let mut at = 7u64
-    while at < list.len(raw) && raw[at] == b' ' {
-        at += 1
-    }
-    if at == list.len(raw) || raw[at] == b'=' {
-        return Error(())
-    }
-    let token = list.slice(raw, at, list.len(raw))
-    let mut padding = false
-    for byte in token {
-        if byte == b'=' {
-            padding = true
-        } else if padding || !(std.int.is_ascii_alpha(byte) || std.int.is_ascii_digit(byte) ||
-            list.contains(b"-._~+/", byte)) {
-            return Error(())
-        }
     }
     Ok(Some(string.from_utf8(std.http.copy_bytes(token)) ?=> |_| ()))
 }
@@ -860,7 +820,7 @@ pub fn handle[App: send, Ctx: send](req: std.http.Request, scratch: Region,
     if !media_accepted(req, "application/json") || !media_accepted(req, "text/event-stream") {
         return empty(406)
     }
-    let data = match read_body(req, mut responder) {
+    let data = match std.http.read_body(mut responder) {
         Ok(take body) => take body,
         Error(e) => return empty(e.status),
     }

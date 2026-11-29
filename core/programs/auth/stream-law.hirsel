@@ -26,6 +26,7 @@ fn private_route(req: std.http.Request, _scratch: Region, mut _body: std.http.Re
 }
 
 fn serve_stream(take job: StreamServer) waits {
+    let (budget_log, _) = provide.stderr(bytes 0, None)
     let StreamServer(listener: take listener, clock, tasks, identity: take identity,
         stop: take stop) = take job
     let mut routes: std.router.Builder[runner.LiveBinding] = std.router.builder()
@@ -34,7 +35,7 @@ fn serve_stream(take job: StreamServer) waits {
         steps: None)))
     let mut sockets: List[Listener] = list.new()
     list.push(mut sockets, take listener)
-    let mut cfg = std.http.defaults()
+    let mut cfg = std.http.defaults(budget_log)
     cfg.streams_max = 1
     cfg.heartbeat_ms = 1000
     cfg.state_max = 256

@@ -1229,7 +1229,7 @@ fn front_upgrade_keeps_the_client_and_read_ahead(n: Net, c: Clock) -> Result[(),
     let mut buffered: Bytes = clone(head)
     list.append(mut buffered, b"early")
     let (take envelope, take owned) = result.unwrap(open_front_client(take source, take buffered,
-        peer, index, std.http.defaults(), c, host.mono_ns(c)))
+        peer, index, http_law_defaults(), c, host.mono_ns(c)))
     let Open(19u64, remote, take method, take uri, Some(1u64), _) = announce_front(take envelope,
         19u64) else {
         return Error(1u64)
@@ -1276,7 +1276,7 @@ type GroupLawJob: send {
 fn serve_group_law(take job: GroupLawJob) -> Result[(), NetError] waits {
     let GroupLawJob(listener: take listener, stream: take link, tasks, clock) = take job
     run_front_group(NetworkListener(take listener), Connected(take link), tasks, clock,
-        std.http.defaults(), GroupLimits(frame: 4096u64, reader_bytes: 262144u64,
+        http_law_defaults(), GroupLimits(frame: 4096u64, reader_bytes: 262144u64,
         writer_bytes: 131072u64))
 }
 
@@ -1408,7 +1408,7 @@ fn local_front_dial_streams_after_place_admission(c: Clock, tasks: Tasks) -> Res
         take job) waits {
         let (take arrivals, take link, workers, clock) = take job
         let _ = run_front_group(LocalDials(take arrivals, std.wsock.defaults(
-            std.http_origin.native_origin())), take link, workers, clock, std.http.defaults(),
+            std.http_origin.native_origin())), take link, workers, clock, http_law_defaults(),
             GroupLimits(frame: 4096u64, reader_bytes: 262144u64, writer_bytes: 131072u64))
     })
     let (take places, take handles) = result.unwrap(start_front_sessions(take place_link, tasks,

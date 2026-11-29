@@ -555,7 +555,8 @@ fn incomplete_metadata_at_limits() -> bool {
 // HTTP-1. The standalone limits are independent of the runner's edge policy.
 // expect: run http_server_defaults_contract() = true
 fn http_server_defaults_contract() -> bool {
-    let cfg = http.defaults()
+    let (errors, _) = provide.stderr(bytes 0, None)
+    let cfg = http.defaults(errors)
     cfg.sockets_max == 512 && cfg.http_max == 512 && cfg.conns_max == 512 && cfg.ip_sockets_max ==
         512 && cfg.head_max == 32768 && cfg.out_cap == 8192 && cfg.fields_max == 64 &&
         cfg.handler_bytes == 262144 && cfg.refuse_max == 16 && cfg.inbox_cap == 64 &&

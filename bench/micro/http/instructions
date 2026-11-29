@@ -51,7 +51,7 @@ def build_hirsel(compiler, runtime, cc, directory):
     command = [str(compiler), 'build', '--release', '--backend', 'llvm', '--source-core',
                '--inputs', str(inputs), '--entry', 'std@1/http/b1_main', '--set', f'build.root_limit={64 << 20}',
                '--runtime', str(runtime), '--store', str(directory / 'store'), '-o', str(binary),
-               '--grant', 'Clock', '--grant', 'Stdout', '--grant', 'Net=Listen 127.0.0.1/32 0-65535']
+               '--grant', 'Clock', '--grant', 'Stdout', '--grant', 'Stderr', '--grant', 'Net=Listen 127.0.0.1/32 0-65535']
     if cc:
         command.extend(['--cc', str(cc)])
     subprocess.run(command, check=True)

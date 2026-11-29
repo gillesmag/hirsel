@@ -37,6 +37,14 @@ type Source: send = Encoded(fn(take Seed) waits) | Owned(own[send] fn(take Seed,
     Dir]) waits, Option[Dir]) | Relayed(Box[http_client.Connection], u64) | Fixed(own[send] fn(
     take Seed, take Sender[Read]) waits, Sender[Read]) | Managed(StaticFn[fn()]) | Contextual
 
+fn producer_fits(room: Bounds, state_max: u64) -> Result[(), http.HandlerError] {
+    let need = int.saturating_add(int.saturating_mul(3u64, room.event_max), state_max)
+    if room.producer_bytes < need {
+        return Error(ProducerLimit(room.producer_bytes, need))
+    }
+    Ok(())
+}
+
 pub fn spec[P: codec + send](req: http.Request, response_status: u16, room: Bounds, state: P,
     driver: fn(take Seed) waits) -> Result[Spec, http.HandlerError] {
     if response_status < 200 || response_status > 599 || response_status == 204 ||
@@ -44,10 +52,7 @@ pub fn spec[P: codec + send](req: http.Request, response_status: u16, room: Boun
         return Error(InvalidStream)
     }
     let (out_cap, state_max) = http.handover_limits(req)
-    let need = int.saturating_add(int.saturating_mul(3u64, room.event_max), state_max)
-    if room.producer_bytes < need {
-        return Error(InvalidStream)
-    }
+    producer_fits(room, state_max)?
     encode_spec(response_status, room, state, out_cap, state_max, Encoded(driver))
 }
 
@@ -73,11 +78,11 @@ fn encode_spec[P: codec + send](spec_status: u16, room: Bounds, state: P, out_ca
         return Error(InvalidStream)
     }
     let coding: codec.Codec[P] = codec.of()
-    let made: Result[Result[Bytes, codec.EncodeError], Capacity] = bound bytes ((size + 7) / 8 *
-        8) {
+    let made: Result[Result[Bytes, codec.BoundedEncodeError], Capacity] = bound bytes ((size + 7) /
+        8 * 8) {
         let mut block: Bytes = list.with_capacity(size)
         list.fill(mut block, out_cap, 0u8)
-        match codec.encode(coding, state, mut block) {
+        match codec.encode_bounded(coding, state, mut block, state_max) {
             Ok(()) => Ok(take block),
             Error(e) => Error(e),
         }
@@ -86,7 +91,8 @@ fn encode_spec[P: codec + send](spec_status: u16, room: Bounds, state: P, out_ca
         Ok(Ok(take block)) => Ok(Spec(status: spec_status, length: None, fields: list.new(),
             block: take block, state_at: out_cap, room, source: take source, expires_at_ms: None,
             guard: None)),
-        Ok(Error(_)) => Error(InvalidStream),
+        Ok(Error(InsufficientSpace(n))) => Error(StateLimit(state_max, n)),
+        Ok(Error(Unencodable(_))) => Error(InvalidStream),
         Error(e) => Error(Allocation(e)),
     }
 }
@@ -172,8 +178,8 @@ fn held_spec(req: http.Request, response_status: u16, room: Bounds, take head_fi
         return Error(InvalidStream)
     }
     let (out_cap, _) = http.handover_limits(req)
-    if room.producer_bytes < int.saturating_mul(3u64, room.event_max) || out_cap >
-        18446744073709551608 {
+    producer_fits(room, 0)?
+    if out_cap > 18446744073709551608 {
         return Error(InvalidStream)
     }
     let made: Result[Bytes, Capacity] = bound bytes ((out_cap + 7) / 8 * 8) {
@@ -493,8 +499,9 @@ fn writer[E: send](take job: Writer[E]) -> WriteHalf waits {
                     Error(_) => false
                 }
             } else {
+                let mut started = false
                 match http_writer.reply_reset_until(mut socket, suppressed, retry_s, c,
-                    clock.deadline_after_ms(now, ms), signal) {
+                    clock.deadline_after_ms(now, ms), signal, mut started) {
                     Ok(()) => true,
                     Error(_) => false,
                 }

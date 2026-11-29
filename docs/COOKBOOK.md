@@ -188,25 +188,26 @@ fn user_by_id(
 type ServerJob: send {
   listener: Listener,
   clock: Clock,
-  tasks: Tasks
+  tasks: Tasks,
+    errors: Stderr
 }
 
 fn serve_api(take job: ServerJob) waits {
-  let ServerJob(listener: take listener, clock: c, tasks: tasks) = take job
+  let ServerJob(listener: take listener, clock: c, tasks: tasks, errors) = take job
   let mut listeners: List[Listener] = list.new()
   list.push(mut listeners, take listener)
   let mut builder: std.router.Builder[()] = std.router.builder()
   result.unwrap(std.router.add(mut builder, "GET", "/health", std.router.raw(health)))
   result.unwrap(std.router.add(mut builder, "GET", "/users/{id}", std.router.raw(user_by_id)))
   let routes = result.unwrap(std.router.build(take builder))
-  let cfg = std.http.defaults()
+  let cfg = std.http.defaults(errors)
   result.unwrap(std.http.serve(take listeners, c, tasks, take cfg, take routes, ()))
 }
 
 @test
-fn routes_user_json(n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+fn routes_user_json(n: Net, c: Clock, tasks: Tasks, errors: Stderr) -> Result[(), ()] waits {
   let (take listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 8))
-  let server = task.spawn(tasks, bytes 16777216, ServerJob(listener: take listener, clock: c, tasks: tasks), serve_api)
+  let server = task.spawn(tasks, bytes 16777216, ServerJob(listener: take listener, clock: c, tasks: tasks, errors), serve_api)
   let deadline = clock.deadline_after_ms(host.mono_ns(c), 5000)
   let req = std.http_client.Request(method: "GET", target: "/users/ada", headers: list.new(), body: Fixed(0))
   let mut client = result.unwrap(std.http_client.dial(n, addr, "127.0.0.1", c, req, deadline))

@@ -24,7 +24,8 @@ fn serve_coalesced_net(take job: (Served[NetOp], Clock)) waits {
     let _ = sim.net.serve(sim.net.new(config), mut plan, clock, take port)
 }
 
-fn coalesced_wire(tasks: Tasks, law: scoped fn(Net, Clock, Tasks) -> bool waits) -> bool waits {
+fn coalesced_wire(tasks: Tasks, law: scoped[view] fn(Net, Clock, Tasks) -> bool waits) ->
+    bool waits {
     let (take world, clock) = sim.world.new(1, 0, 0)
     let (net, take port) = provide.net(bytes 65536)
     let driver = task.spawn(tasks, bytes 65536, take world, drive_clock)
@@ -44,7 +45,8 @@ fn serve_requests[S: shareable + send](take job: RequestServer[S]) waits {
 }
 
 fn request_config() -> http.Config {
-    let mut config = http.defaults()
+    let (budget_log, _) = provide.stderr(bytes 0, None)
+    let mut config = http.defaults(budget_log)
     config.sockets_max = 2
     config.http_max = 2
     config.conns_max = 2
@@ -399,5 +401,278 @@ fn http_disk_asset_budget(d: Dir, tasks: Tasks) -> bool waits {
     result.unwrap(file.close(take dest))
     coalesced_wire(tasks, scoped fn(n: Net, c: Clock, t: Tasks) -> bool waits {
         serve_disk_fixture(d, n, c, t)
+    })
+}
+
+fn file_reply(_req: http.Request, _scratch: Region, mut _body: http.Responder, dir: Dir) -> Result[
+    http.Outcome, http.HandlerError] waits {
+    let data = result.unwrap(file.read_bounded(dir, "large", 4194304))
+    Ok(Reply(http.response(200, take data, false)?))
+}
+
+fn serve_file(take job: (Listener, Clock, Tasks, Dir, Stderr)) waits {
+    let (take listener, clock, tasks, dir, errors) = take job
+    let mut listeners: List[Listener] = list.new()
+    list.push(mut listeners, take listener)
+    let mut routes: router.Builder[Dir] = router.builder()
+    result.unwrap(router.add(mut routes, "GET", "/file", router.raw(file_reply)))
+    let mut cfg = request_config()
+    cfg.budget_log = errors
+    cfg.handler_bytes = 262144
+    result.unwrap(http.serve(take listeners, clock, tasks, take cfg, result.unwrap(router.build(
+        take routes)), dir))
+}
+
+// expect: run http_file_reply_over_handler_budget(dir, tasks) = true
+fn http_file_reply_over_handler_budget(dir: Dir, tasks: Tasks) -> bool waits {
+    let mut data: Bytes = list.with_capacity(4194304)
+    list.fill(mut data, 4194304, b'x')
+    result.unwrap(file.write(dir, "large", data))
+    coalesced_wire(tasks, fn(n: Net, c: Clock, group: Tasks) -> bool waits {
+        let (take listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0),
+            8))
+        let (errors, capture) = sim.io.capture_stderr(bytes 4096, None)
+        let log = task.spawn(group, bytes 16384, take capture, sim.io.collect)
+        let server = task.spawn(group, bytes 1048576, (take listener, c, group, dir, errors),
+            serve_file)
+        let received = exchange(n, c, addr,
+            b"GET /file HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n", b"")
+        let mut h = http1.head()
+        if http1.response(received, mut h) != Complete {
+            fail("handler_bytes refusal closed without an HTTP response")
+        }
+        if h.status != 500 {
+            fail("handler_bytes refusal must return HTTP 500")
+        }
+        let reason = result.unwrap(string.from_utf8(http.copy_bytes(list.slice(received, h.end,
+            list.len(received)))))
+        let _ = task.cancel_join(take server)
+        let logged = result.unwrap(task.join(take log))
+        if !string.starts_with(reason,
+            "HTTP handler refused: handler_bytes limit=262144 requested=4194304 available=") {
+            fail(take reason)
+        }
+        logged == string.as_bytes(reason)
+    })
+}
+
+fn inspect_request(req: http.Request, _scratch: Region, mut body: http.Responder, _state: ()) ->
+    Result[http.Outcome, http.HandlerError] waits {
+    if !http.origin_matches(req, "https://a") {
+        return Ok(Reply(http.response(403, b"", true)?))
+    }
+    let Ok(Some(token)) = http.bearer_token(req) else {
+        return Ok(Reply(http.response(401, b"", true)?))
+    }
+    if token != b"ab+/==" {
+        return Ok(Reply(http.response(401, b"", true)?))
+    }
+    let data = match http.read_body(mut body) {
+        Ok(take data) => take data,
+        Error(e) => return Ok(Reply(http.response(e.status, b"", e.close)?)),
+    }
+    Ok(Reply(http.response(200, take data, false)?))
+}
+
+// expect: run http_request_helpers(tasks) = true
+fn http_request_helpers(tasks: Tasks) -> bool waits {
+    coalesced_wire(tasks, fn(n: Net, c: Clock, group: Tasks) -> bool waits {
+        let mut routes: router.Builder[()] = router.builder()
+        let mut route = router.raw(inspect_request)
+        route.body_max = Some(3)
+        result.unwrap(router.add(mut routes, "POST", "/", take route))
+        let (_server, addr) = listen_requests(n, c, group, request_config(), take routes, ())
+        for (headers, body, status) in[(
+            "Origin: https://a\r\nAuthorization: bEaReR  ab+/==\r\nContent-Length: 3", "abc",
+            200u16), (
+            "Origin: https://a\r\nAuthorization: Bearer ab+/==\r\nTransfer-Encoding: chunked",
+            "3\r\nabc\r\n0\r\n\r\n", 200u16), (
+            "Origin: https://a\r\nAuthorization: Bearer ab+/==\r\nTransfer-Encoding: chunked",
+            "4\r\nabcd\r\n0\r\n\r\n", 413u16), ("Authorization: Bearer ab+/==", "", 403u16), (
+            "Origin: https://a\r\nOrigin: https://a", "", 403u16), ("Origin: https://a", "",
+            401u16), (
+            "Origin: https://a\r\nAuthorization: Bearer ab+/==\r\nAuthorization: Bearer ab+/==", "",
+            401u16), ("Origin: https://a\r\nAuthorization: Bearer ab=c", "", 401u16)] {
+            let mut request = string.from("POST / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n")
+            string.push(mut request, headers)
+            string.push(mut request, "\r\n\r\n")
+            let received = exchange(n, c, addr, string.as_bytes(request), string.as_bytes(body))
+            let mut head = http1.head()
+            if http1.response(received, mut head) != Complete || head.status != status || status ==
+                200 && list.slice(received, head.end, list.len(received)) != b"abc" {
+                return false
+            }
+        }
+        true
+    })
+}
+
+fn budget_upgrade(take _connection: upgrade.Taken) {}
+
+fn budget_route(req: http.Request, _scratch: Region, mut _body: http.Responder, _state: ()) ->
+    Result[http.Outcome, http.HandlerError] {
+    let path = http.path(req)
+    if path == b"/returned" {
+        return Error(Allocation(Capacity(requested: 8000, available: 100)))
+    }
+    if path == b"/head" {
+        let mut reply = http.response(200, b"", false)?
+        let mut value: Bytes = list.with_capacity(320)
+        list.fill(mut value, 320, b'x')
+        http.header(mut reply, b"Large", take value)?
+        return Ok(Reply(take reply))
+    }
+    if path == b"/late" {
+        let write: http.BodyWriter = fn(mut buf: Bytes, _flush: scoped fn(Bytes) -> bool waits) ->
+            bool {
+            list.reserve(mut buf, 16384)
+            true
+        }
+        return Ok(Reply(http.response_measured(200, 1, take write)?))
+    }
+    if path == b"/upgrade" {
+        return Ok(Upgrade(upgrade.spec(req, "game", 65, Encoded(list.new(), budget_upgrade))?))
+    }
+    if path == b"/state" {
+        let argument = upgrade.encoded(req, b"1234567890123456789012345678901234567890",
+            budget_upgrade)?
+        return Ok(Upgrade(upgrade.spec(req, "game", 64, take argument)?))
+    }
+    if path == b"/held" {
+        return Ok(Stream(stream.spec_contextual(req, 200, stream.Bounds(event_max: 16,
+            producer_bytes: 10, producer_steps: 100))?))
+    }
+    if path == b"/stream" || path == b"/producer" {
+        let room = stream.Bounds(event_max: 16, producer_bytes: if path == b"/producer" {
+            10
+        } else {
+            1024
+        }, producer_steps: 100)
+        return Ok(Stream(stream.spec(req, 200, room, true, decode_stream_state)?))
+    }
+    let mut sum = 0u64
+    for i in 0u64 .. 128 {
+        sum += i
+    }
+    Ok(Reply(http.response(if sum == 8128 {
+        204
+    } else {
+        500
+    }, b"", true)?))
+}
+
+fn budget_routes() -> router.Builder[()] {
+    let mut builder: router.Builder[()] = router.builder()
+    for path in["/returned", "/head", "/late", "/upgrade", "/state", "/stream", "/producer",
+        "/held", "/steps", "/ok"] {
+        let mut route = router.raw(budget_route)
+        route.steps = if path == "/steps" {
+            Some(16)
+        } else {
+            None
+        }
+        route.upgrade_bytes = Some(64)
+        route.stream_bytes = Some(1)
+        result.unwrap(router.add(mut builder, "GET", path, take route))
+    }
+    take builder
+}
+
+fn refusal_header(wire: Bytes, h: http1.Head) -> Option[String] {
+    for i in 0u64 .. h.count {
+        let f = h.fields[i]
+        if http1.equal_ascii(list.slice(wire, f.name.start, f.name.end), b"Hirsel-Budget") {
+            return Some(result.unwrap(string.from_utf8(http.copy_bytes(list.slice(wire,
+                f.value.start, f.value.end)))))
+        }
+    }
+    None
+}
+
+// expect: run http_handler_budget_refusals(tasks) = true
+fn http_handler_budget_refusals(tasks: Tasks) -> bool waits {
+    coalesced_wire(tasks, fn(n: Net, c: Clock, group: Tasks) -> bool waits {
+        let (errors, capture) = sim.io.capture_stderr(bytes 4096, None)
+        let log = task.spawn(group, bytes 16384, take capture, sim.io.collect)
+        let mut cfg = request_config()
+        cfg.budget_log = errors
+        cfg.out_cap = 256
+        cfg.state_max = 32
+        let (server, addr) = listen_requests(n, c, group, take cfg, budget_routes(), ())
+        let mut expected = string.new()
+        let mut nested = string.new()
+        for _i in 0u64 .. 100 {
+            string.push(mut nested, "/a")
+        }
+        for (path, name, limit, status) in[("/returned", "handler_bytes", 4096u64, 500u16), (
+            "/head", "out_cap", 256u64, 500u16), ("/upgrade", "upgrade_bytes", 64u64, 500u16), (
+            "/state", "state_max", 32u64, 500u16), ("/producer", "producer_bytes", 10u64, 500u16), (
+            "/held", "producer_bytes", 10u64, 500u16), ("/stream", "stream_bytes", 1u64, 500u16), (
+            "/steps", "handler_steps", 16u64, 500u16), (take nested, "handler_bytes", 4096u64,
+            503u16)] {
+            let mut request = string.from("GET ")
+            string.push(mut request, path)
+            string.push(mut request, if path == "/upgrade" || path == "/state" {
+                " HTTP/1.1\r\nHost: a\r\nUpgrade: game\r\nConnection: Upgrade\r\n\r\n"
+            } else if path == "/returned" {
+                " HTTP/1.1\r\nHost: a\r\nConnection: close\r\nContent-Length: 1\r\nExpect: 100-continue\r\n\r\n"
+            } else {
+                " HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"
+            })
+            let wire = exchange(n, c, addr, string.as_bytes(request), b"")
+            let mut h = http1.head()
+            if http1.response(wire, mut h) != Complete || h.status != status {
+                fail(string.from(path))
+            }
+            let Some(reason) = refusal_header(wire, h) else {
+                fail(string.from(path))
+            }
+            let mut prefix = string.from("HTTP handler refused: ")
+            string.push(mut prefix, name)
+            string.push(mut prefix, " limit=")
+            string.push_u64(mut prefix, limit)
+            if !string.starts_with(reason, prefix) {
+                fail(take reason)
+            }
+            string.push(mut expected, reason)
+            string.push(mut expected, "\n")
+        }
+        let clean = exchange(n, c, addr,
+            b"GET /ok HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n", b"")
+        let mut h = http1.head()
+        if http1.response(clean, mut h) != Complete || h.status != 204 {
+            return false
+        }
+        let late = exchange(n, c, addr,
+            b"GET /late HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n", b"")
+        if http1.response(late, mut h) != Complete || h.status != 200 || h.end != list.len(late) {
+            fail("second status after committed response")
+        }
+        let _ = task.cancel_join(take server)
+        let mut timed = request_config()
+        timed.budget_log = errors
+        timed.handler_ms = 0
+        let (timer, timed_addr) = listen_requests(n, c, group, take timed, budget_routes(), ())
+        let wire = exchange(n, c, timed_addr,
+            b"HEAD /ok HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n", b"")
+        if http1.response(wire, mut h) != Complete || h.status != 503 || h.end != list.len(wire) {
+            fail("HEAD deadline refusal")
+        }
+        let Some(reason) = refusal_header(wire, h) else {
+            return false
+        }
+        if !string.starts_with(reason, "HTTP handler refused: handler_ms limit=0 elapsed=") {
+            return false
+        }
+        let _ = task.cancel_join(take timer)
+        let logged = result.unwrap(string.from_utf8(result.unwrap(task.join(take log))))
+        string.push(mut expected, "HTTP handler refused: handler_bytes limit=4096 requested=")
+        let Some(end) = string.find(logged, string.byte_len(expected), "\n") else {
+            return false
+        }
+        let mut suffix = string.from(reason)
+        string.push(mut suffix, "\n")
+        string.starts_with(logged, expected) && list.slice(string.as_bytes(logged), end + 1,
+            string.byte_len(logged)) == string.as_bytes(suffix)
     })
 }

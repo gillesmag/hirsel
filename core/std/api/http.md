@@ -3,10 +3,14 @@
 [API overview](../API.md). [Specification](../../../docs/spec/http.md).
 [Outbound HTTP/1.1](http_client.md).
 
-`defaults()` sets ceilings of 512 sockets, HTTP connections, first-phase
+`defaults(budget_log)` sets ceilings of 512 sockets, HTTP connections, first-phase
 connections and sockets per source IP. It sets a `http1.HEAD_MAX` (32 KiB) head
 bound, an 8 KiB output buffer, 64 fields, a 256 KiB handler budget, 16 refusal workers and a 64-event
 supervisor inbox. Upgrades and event streams are disabled.
+
+For a Front session ingress, `serve_ingress` accepts the same `PromotionConfig` as `serve_with_promotion_context`.
+
+Pass the server’s `Stderr` grant as `budget_log`. A handler budget refusal writes one line there. Before commit, the client receives the same reason in `Hirsel-Budget`. A byte refusal reports the configured limit, the allocation requested and the bytes available. A route step refusal reports its step limit. Both return 500 and close. HEAD suppresses the body. After commit, the server logs the reason and closes.
 
 `Config.lease` is a [`stream.Lease`](stream.md). Set it with
 `stream.lease(milliseconds)` or use `stream.DEFAULT_LEASE` (300,000 ms).
@@ -43,6 +47,12 @@ connection. After the owner ends, the supervisor checks that value and, if
 retirement is pending, runs it in a task that keeps the connection slot.
 `serve_with_stream_factory` accepts the same connection lifecycle callbacks
 alongside its stream factory.
+
+`serve_with_promotion_context(take listeners, clock, tasks, take config, take routes, promotion, take stop)`
+accepts a `PromotionConfig` with named fields. Supply `make_state`, `make_stream`
+and `drive`. Set `lifecycle` to `promotion_defaults(state_bytes)` for zero
+stream-context bytes and idle lifecycle hooks. Set an unused `retired` or
+`make_session` callback to `None`.
 
 Build `routes` with [router](router.md). A raw handler receives an anchored
 `Request`, a scratch `Region`, a mutable `Responder` and a read-only
@@ -101,6 +111,16 @@ in receipt order and preserves repetitions. It removes hop-by-hop fields,
 names nominated by any `Connection` field and fields owned by the upstream
 request writer, including `Host`, `Content-Length` and `Expect`.
 
+`bearer_token(request)` borrows the RFC 6750 token. It returns `Ok(None)`
+for an absent Authorization field and `Error(())` for a duplicate, another
+scheme or invalid credentials. Scheme matching is ASCII case-insensitive.
+`origin_matches(request, expected)` requires exactly one Origin field whose
+value equals the serialized origin byte for byte.
+
+`read_body(mut body)` returns all remaining decoded bytes through EOF and
+honors the selected route’s `body_max`. Its allocations count toward
+`handler_bytes`. It preserves framing errors and the first-read 100 response.
+
 `inline_body` borrows a short fixed-length body already in the read buffer.
 `read(mut body, mut buffer)` copies decoded body bytes, including buffered
 bytes, into the buffer's spare capacity and returns zero at EOF. Borrowing the
@@ -121,7 +141,7 @@ through 599. `response_typed(status, format, value)` sends
 value once and measures the exact length before the connection streams the
 JSON through its output buffer. `header(mut response, take name, take value)` appends a field
 after checking HTTP field syntax. It refuses Content-Length, Transfer-Encoding
-Connection, Idempotent-Outcome and Hirsel-Refused case-insensitively with
+Connection, Idempotent-Outcome, Hirsel-Budget and Hirsel-Refused case-insensitively with
 `HeaderReserved`. Invalid status and field syntax return `StatusInvalid` and
 `HeaderInvalid` respectively. Tagged runner routes use `mark_committed` to
 report a committed reply and `mark_refused` to echo the request's

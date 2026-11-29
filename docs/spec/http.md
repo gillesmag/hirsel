@@ -37,7 +37,7 @@ Neither backend nor transmit policy changes the HTTP result or replay inputs.
 The runner column describes the unconfigured runner profile. Operators can select other
 limits. The Place entry point takes explicit HTTP and relay configurations. The runner
 binds the `place.http.*` settings listed below at activation. The std column
-gives the standalone defaults, including the fields returned by `std.http.defaults()`.
+gives the standalone defaults, including the fields returned by `std.http.defaults(budget_log)`.
 An equals sign means the same value as the runner profile. Rows for other owners give their
 bounds or policies.
 
@@ -101,7 +101,10 @@ take cfg: Config, take routes: router.Router[S], take state: S) -> Result[(), Se
 owns the listeners and shares S with handlers. The runner makes one call per process.
 Independent calls have independent caps. `serve_with_stop` also takes a stop receiver
 carrying the deadline. `serve_with_factory[S: send]` gives each admitted connection an owned S. The factory runs under `state_bytes` in the supervisor.
-HTTP-15 accounts for the surviving state. A generated handler receives its relay endpoint
+For contextual promotions, `serve_with_promotion_context` takes one `PromotionConfig`.
+Its lifecycle defaults reserve the specified state bytes, reserve zero stream-context bytes
+and require no retirement. The connection and stream factories, driver, optional retirement
+notification and upgrade factory are named fields. HTTP-15 accounts for the surviving state. A generated handler receives its relay endpoint
 in this state.
 
 `serve_https` uses TLS 1.3 and offers `http/1.1`. It selects the identity matching the
@@ -253,6 +256,12 @@ The request's `scratch: Region` is inside `handler_bytes`. Every handler exit re
 whole region (MEM-7–8). A response preserving region data must own a copy. Only between
 requests may the connection compact the pipelined tail.
 
+`bearer_token` borrows one RFC 6750 bearer credential. An absent Authorization field
+returns `Ok(None)`. Duplicate fields, other schemes and malformed tokens return `Error(())`.
+`origin_matches` requires exactly one byte-equal serialized Origin. `read_body` reads the
+remaining decoded bytes through EOF under the selected route's body limit and the handler's
+allocation budget. It uses the same framing, deadlines and 100-continue behavior as `read`.
+
 An arrived body within `body_inline` can be viewed in the request. Otherwise
 `body.read(mut b, mut into)` supplies buffered bytes first, then body bytes from bounded
 scratch. Bytes beyond its end remain available after the handler returns. Reads never modify
@@ -397,11 +406,16 @@ its body suppressed. `OPTIONS *` gives 204 with `Allow`.
 
 ### HTTP-12: Errors are values
 
-Before the final response commits, a returned handler error gives 500 with no body detail.
-HTTP-5 owns deadline errors. A handler failure, including `Capacity` from admission, closes
-without a new status on either side of commit. To answer a refusal with 503 the handler
-isolates allocating work (FAIL-16) and handles the refusal. Cancellation closes the
-connection. Cleanup is per connection (CONC-8).
+A handler budget refusal writes one line to the server's `Config.budget_log: Stderr`.
+Before a final head commits, the server closes with a `Hirsel-Budget` field containing
+that line without its trailing LF. Byte refusals report `handler_bytes`, its configured
+limit, the actual allocation requested and the bytes available. Step refusals report the
+route's step limit. Both return 500 with the diagnostic as a text body, suppressed for HEAD.
+Target decoding capacity and handler deadlines return 503 with the transport retry delay.
+A response head, encoded state, stream, upgrade or producer reservation exceeding its
+limit returns 500 and names that limit. After a final head commits, the server logs and
+closes the incomplete response. Other returned handler errors give 500. Cancellation
+closes the connection. Cleanup is per connection (CONC-8).
 
 ### HTTP-13: The SSE encoder (WHATWG event stream)
 
@@ -444,7 +458,7 @@ promotion while the connection still owns its slot.
 |---|---|
 | 1, 7, 7a · Fixed supervisor | Task, event inbox, router, config, `T(0) + 64` per acceptor and `refuse_max × R` at serve; refunded at stop. A refused task costs `R = T(0) + 64 + I`. Accepted sockets waiting in the inbox occupy items already paid for. |
 | 2–6, 9a–9b · Connection C | `T(0) + B_r + round8(out_cap) + I + handler_bytes + J + ch(1, reply)`, from spawn through task end. `B_r = round8(head_max + pipeline_max + body_inline)`. The head and cursor are inline. J is the B-5 depth stack. The one scratch allowance covers body, drain and finish in succession. |
-| 8–9 · Handler | Admit in C per request. Failure to admit answers 503 before the handler. Copies, body, encoded result and `arg_max` all fit this scope. Write the response before exit. The handovers below survive it. |
+| 8–9 · Handler | Admit in C per request. Handler admission failures follow HTTP-12. Copies, body, encoded result and `arg_max` all fit this scope. Write the response before exit. An Expect handler pays for a one-slot writer-return channel and its resource guard. Unwinding the handler returns the writer to the connection. The handovers below survive it. |
 | 13c · Stream handover | The handler funds one block of `round8(out_cap + state_max)` for the head and encoded state, or `round8(out_cap)` for a relay's head alone. The charge survives until the writer copies the head and the source releases the block. |
 | 13d · Relayed upstream connection | The handler also funds the boxed connection, including its wire buffer, final-head storage (HTTP-16), authority and encoding buffer. Its allocation record follows MEM-20 through connection exit until the stream owner or producer drops it. |
 | 10–13b · Stream group S | Admit before head commit and release at group end. The sum in §2 includes every child, credit and control slot. |

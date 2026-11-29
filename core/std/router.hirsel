@@ -458,14 +458,14 @@ pub fn allow[S: send](r: Router[S], path: List[String], all: bool) -> String {
     take methods
 }
 
-pub type TargetError: key = BadTarget | TargetCapacity
+pub type TargetError: key = BadTarget | TargetCapacity(u64, u64)
 
 fn segment(b: Bytes) -> Result[String, TargetError] {
     let end = list.len(b)
     // A refused target answers 503, so this admission is recovered inline.
     let mut decoded: Bytes = list.new()
-    if let Error(_) = list.try_reserve(mut decoded, end) {
-        return Error(TargetCapacity)
+    if let Error(c) = list.try_reserve(mut decoded, end) {
+        return Error(TargetCapacity(c.requested, c.available))
     }
     let mut at: u64 = 0
     while at < end {
@@ -503,8 +503,8 @@ pub fn request_segments(raw_path: Bytes) -> Result[List[String], TargetError] {
             return Error(BadTarget)
         }
         let s = segment(list.slice(raw_path, start, end))?
-        if let Error(_) = list.try_reserve(mut decoded_segments, 1) {
-            return Error(TargetCapacity)
+        if let Error(c) = list.try_reserve(mut decoded_segments, 1) {
+            return Error(TargetCapacity(c.requested, c.available))
         }
         list.push(mut decoded_segments, take s)
         if end == n {

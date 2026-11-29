@@ -16,14 +16,14 @@ protocol task before the 101 is written. A refusal returns both halves
 to HTTP for a 503. The accepted protocol task owns the socket.
 
 For `Context(key)`, supply `make_session` to `http.serve_with_connection_plan`
-or `http.serve_with_promotion_context`. After finding an upgrade slot, the
+or set `PromotionConfig.make_session` for `http.serve_with_promotion_context`. After finding an upgrade slot, the
 supervisor calls the factory with `key` and the originating connection's
 `ConnectionPlan.retire`. Return `None` to refuse. Return
 `Some(upgrade.Session(state: channel.sender(world), run: play))` to give
 `play(take socket: upgrade.Taken, take world: Sender[Command])` its own sender.
 Any `S: send` fits the state field. The factory can allocate up to `state_max`.
 The admitted task moves the state into `run` once. A refused spawn drops it.
-Use `upgrade.no_session` for a server that accepts only encoded targets.
+For encoded targets, set `PromotionConfig.make_session` to `None`.
 
 The protocol's first call is `start(take handover)`. It decodes the argument
 inside the new task's reservation, writes the full 101 and returns the

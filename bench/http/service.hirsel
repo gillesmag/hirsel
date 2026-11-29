@@ -265,7 +265,7 @@ pub fn main(net: Net, clock: Clock, tasks: Tasks, out: Stdout, err: Stderr, dir:
     let cfg = std.http.Config(ingress: list.new(), sockets_max: 128, http_max: 128, upgrades_max: 0,
         conns_max: 128, ip_sockets_max: 128, refuse_max: 4, refuse_ms: 1000, inbox_cap: 256,
         head_max: 8192, fields_max: 64, pipeline_max: 8192, body_inline: 16384, body_max: 1048576,
-        out_cap: 8192, handler_bytes: 262144, first_head_ms: 5000, idle_ms: 60000, head_ms: 10000,
+        out_cap: 8192, handler_bytes: 262144, budget_log: err, first_head_ms: 5000, idle_ms: 60000, head_ms: 10000,
         body_ms: 30000, handler_ms: 30000, write_ms: 30000, drain_ms: 2000, linger_ms: 2000,
         drain_max: 65536, streams_max: 0, state_max: 0, reads_max: 0, heartbeat_ms: 0, lease: std.stream.DEFAULT_LEASE)
     let (listener, address) = result.unwrap(host.listen(net, Addr(ip: V4(0x7f000001u32), port: 0),

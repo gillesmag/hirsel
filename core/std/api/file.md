@@ -25,7 +25,7 @@ pub fn file.read_bounded(d: Dir, p: String, max_bytes: u64) -> Result[Bytes, Bou
 pub fn file.read_string_bounded(d: Dir, p: String, max_bytes: u64) -> Result[String, BoundedReadError] waits
 ```
 
-The readers grow the buffer as needed and return the whole file through
+The readers use the open regular file’s reported size for the first allocation when it fits the limit. They read to EOF and grow the buffer if the file grows. They return the whole file through
 `max_bytes` bytes, inclusive. The first excess byte causes
 `Error(TooLarge(max_bytes))`. Other errors wrap the existing `file.Error` in
 `ReadError`. The string reader checks the byte limit before decoding. Invalid

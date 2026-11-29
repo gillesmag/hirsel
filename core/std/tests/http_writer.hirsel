@@ -7,6 +7,9 @@ fn http_response_fields() -> bool {
         return false
     }
     let mut r = result.unwrap(response(200, list.new(), false))
+    if let Ok(()) = header(mut r, b"hIrSeL-bUDgEt", b"forged") {
+        return false
+    }
     if let Error(HeaderReserved) = header(mut r, b"TrAnSfEr-EnCoDiNg", b"chunked") {
         if let Error(HeaderInvalid) = header(mut r, b"X-Value", b"ok\r\nInjected: value") {
             return list.len(r.fields) == 0
@@ -144,14 +147,14 @@ fn http_cached_date_capacity() -> bool {
     if exact != string.as_bytes(wire) {
         return false
     }
-    if let Error(HeadTooLarge) = response_head(mut short, r, 1, false, wall + 999, mut cache) {
+    if let Error(HeadTooLarge(_)) = response_head(mut short, r, 1, false, wall + 999, mut cache) {
         if short != string.as_bytes("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n") {
             return false
         }
     } else {
         return false
     }
-    if let Error(HeadTooLarge) = response_head(mut short, r, 1, false, wall + 1000, mut cache) {
+    if let Error(HeadTooLarge(_)) = response_head(mut short, r, 1, false, wall + 1000, mut cache) {
         result.unwrap(response_head(mut exact, r, 1, false, wall, mut cache))
         return exact == string.as_bytes(wire)
     }

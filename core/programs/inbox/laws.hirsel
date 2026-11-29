@@ -196,6 +196,7 @@ fn post(n: Net, c: Clock, addr: Addr, key: Bytes, data: Bytes) -> (u16, Bytes, b
 
 @test
 fn keyed_delivery(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
+    let (budget_log, _) = provide.stderr(bytes 0, None)
     let (take listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(0x7f000001u32), port: 0),
         8))
     let (seen, events): (Sender[Notice], Receiver[Notice]) = channel.new(8)
@@ -222,10 +223,10 @@ fn keyed_delivery(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] w
         upgrades_max: 0u64, conns_max: 2u64, ip_sockets_max: 2u64, refuse_max: 1u64,
         refuse_ms: 1000u64, inbox_cap: 8u64, head_max: 8192u64, fields_max: 64u64,
         pipeline_max: 8192u64, body_inline: 16384u64, body_max: 1024, out_cap: 1024u64,
-        handler_bytes: 262144u64, first_head_ms: 1000u64, idle_ms: 2000u64, head_ms: 1000u64,
-        body_ms: 1000u64, handler_ms: 2000u64, write_ms: 1000u64, drain_ms: 100u64, linger_ms: 5u64,
-        drain_max: 1024u64, streams_max: 0u64, state_max: 0u64, reads_max: 0u64, heartbeat_ms: 0u64,
-        lease: std.stream.DEFAULT_LEASE)
+        handler_bytes: 262144u64, budget_log: budget_log, first_head_ms: 1000u64, idle_ms: 2000u64,
+        head_ms: 1000u64, body_ms: 1000u64, handler_ms: 2000u64, write_ms: 1000u64,
+        drain_ms: 100u64, linger_ms: 5u64, drain_max: 1024u64, streams_max: 0u64, state_max: 0u64,
+        reads_max: 0u64, heartbeat_ms: 0u64, lease: std.stream.DEFAULT_LEASE)
     let (take session_front, take _front_owner) = result.unwrap(runner.local_http_front(
         take listener, tasks, c, http, runner.FrontFunding(frame_limit: 16384u64,
         group_bytes: 4194304u64, reader_bytes: 262144u64, writer_bytes: 131072u64,

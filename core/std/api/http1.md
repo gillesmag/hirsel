@@ -44,3 +44,5 @@ policies are intentionally excluded. Response coverage includes the upstream
 101 with a tab in its reason. References are in each test.
 
 `token(c)` reports whether a byte is permitted in an HTTP field name.
+
+`decode_body` advances the decoder used by `http.decode` through a body fragment.

@@ -55,7 +55,8 @@ fn origin_listener(take job: OriginListener) waits {
     result.unwrap(std.router.add(mut routes, "GET", "/hirsel", std.router.Route(
         handler: origin_route, body_max: None, upgrade_bytes: Some(4096), stream_bytes: None,
         steps: None)))
-    let mut cfg = std.http.defaults()
+    let (budget_log, _) = provide.stderr(bytes 0, None)
+    let mut cfg = std.http.defaults(budget_log)
     cfg.sockets_max = 2
     cfg.http_max = 2
     cfg.conns_max = 2

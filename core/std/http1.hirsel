@@ -1,6 +1,6 @@
 // ADAPTED from httparse a0fa552e src/lib.rs: request/status line, strict
 // header tokens, opaque field values, optional whitespace, CRLF or LF.
-// Offsets replace borrowed slices. No body parsing and no I/O.
+// Offsets locate parsed bytes in the input buffer.
 pub type Span: key {
     start: u64,
     end: u64
@@ -544,4 +544,262 @@ pub fn contains(b: Bytes, wanted: Bytes) -> bool {
         }
     }
     false
+}
+
+pub type BodyState: key = Fixed | UntilEof | Size | SizeWs | ExtStart | ExtName | ExtNameWs
+    | ExtValueStart | ExtToken | ExtQuote | ExtEscape | ExtAfter | ExtWs | ChunkLf | ChunkData
+    | DataCr | DataLf | TrailerStart | TrailerName | TrailerValue | TrailerLf | TrailerEndLf
+    | Finished | Broken
+
+fn decoder_fail(mut d: http.Decoder, status: u16) {
+    d.error = http.BodyError(status, close: true)
+    d.state = Broken
+}
+
+fn extension_end(c: u8, mut d: http.Decoder) {
+    if c == b';' {
+        d.state = ExtStart
+    } else if c == 13 {
+        d.state = ChunkLf
+    } else if http_connection_fields.whitespace(c) {
+        d.state = ExtWs
+    } else {
+        decoder_fail(mut d, 400)
+    }
+}
+
+fn extension_name_end(c: u8, mut d: http.Decoder) {
+    if c == b'=' {
+        d.state = ExtValueStart
+    } else if http_connection_fields.whitespace(c) {
+        d.state = ExtNameWs
+    } else {
+        extension_end(c, mut d)
+    }
+}
+
+fn chunk_line(c: u8, mut d: http.Decoder) {
+    match d.state {
+        Size => {
+            match int.ascii_digit(c, 16) {
+                Some(nibble) => {
+                    let digit: u64 = int.widen(nibble)
+                    if d.digits == 16 || d.size > (18446744073709551615u64 - digit) / 16 {
+                        decoder_fail(mut d, 400)
+                    } else {
+                        d.size = d.size * 16 + digit
+                        d.digits += 1
+                    }
+                },
+                None => {
+                    if d.digits == 0 {
+                        decoder_fail(mut d, 400)
+                    } else if http_connection_fields.whitespace(c) {
+                        d.state = SizeWs
+                    } else {
+                        extension_end(c, mut d)
+                    }
+                }
+            }
+        },
+        SizeWs => {
+            if c == b';' {
+                d.state = ExtStart
+            } else if !http_connection_fields.whitespace(c) {
+                decoder_fail(mut d, 400)
+            }
+        },
+        ExtStart => {
+            if token(c) {
+                d.state = ExtName
+            } else if !http_connection_fields.whitespace(c) {
+                decoder_fail(mut d, 400)
+            }
+        },
+        ExtName => {
+            if !token(c) {
+                extension_name_end(c, mut d)
+            }
+        },
+        ExtNameWs => {
+            if c == b'=' {
+                d.state = ExtValueStart
+            } else if c == b';' {
+                d.state = ExtStart
+            } else if !http_connection_fields.whitespace(c) {
+                decoder_fail(mut d, 400)
+            }
+        },
+        ExtValueStart => {
+            if c == b'"' {
+                d.state = ExtQuote
+            } else if token(c) {
+                d.state = ExtToken
+            } else if !http_connection_fields.whitespace(c) {
+                decoder_fail(mut d, 400)
+            }
+        },
+        ExtToken => {
+            if !token(c) {
+                extension_end(c, mut d)
+            }
+        },
+        ExtQuote => {
+            if c == b'"' {
+                d.state = ExtAfter
+            } else if c == b'\\' {
+                d.state = ExtEscape
+            } else if !http_connection_fields.field_value(c) {
+                decoder_fail(mut d, 400)
+            }
+        },
+        ExtEscape => {
+            if http_connection_fields.field_value(c) {
+                d.state = ExtQuote
+            } else {
+                decoder_fail(mut d, 400)
+            }
+        },
+        ExtAfter => extension_end(c, mut d),
+        ExtWs => {
+            if c == b';' {
+                d.state = ExtStart
+            } else if !http_connection_fields.whitespace(c) {
+                decoder_fail(mut d, 400)
+            }
+        },
+        ChunkLf => {
+            if c != 10 {
+                decoder_fail(mut d, 400)
+            } else if d.size > d.body_max - d.decoded {
+                decoder_fail(mut d, 413)
+            } else {
+                d.remaining = d.size
+                if d.size == 0 {
+                    d.state = TrailerStart
+                } else {
+                    d.state = ChunkData
+                }
+                d.size = 0
+                d.digits = 0
+                d.line_bytes = 0
+            }
+        },
+        _ => {}
+    }
+}
+
+fn in_trailers(d: http.Decoder) -> bool {
+    d.state == TrailerStart || d.state == TrailerName || d.state == TrailerValue || d.state ==
+        TrailerLf || d.state == TrailerEndLf
+}
+
+fn trailer(c: u8, mut d: http.Decoder) {
+    match d.state {
+        TrailerStart => {
+            if c == 13 {
+                d.state = TrailerEndLf
+            } else if !token(c) {
+                decoder_fail(mut d, 400)
+            } else if d.trailer_fields == 64 {
+                decoder_fail(mut d, 431)
+            } else {
+                d.trailer_fields += 1
+                d.state = TrailerName
+            }
+        },
+        TrailerName => {
+            if c == b':' {
+                d.state = TrailerValue
+            } else if !token(c) {
+                decoder_fail(mut d, 400)
+            }
+        },
+        TrailerValue => {
+            if c == 13 {
+                d.state = TrailerLf
+            } else if !http_connection_fields.field_value(c) {
+                decoder_fail(mut d, 400)
+            }
+        },
+        TrailerLf => {
+            if c == 10 {
+                d.state = TrailerStart
+            } else {
+                decoder_fail(mut d, 400)
+            }
+        },
+        TrailerEndLf => {
+            if c == 10 {
+                d.state = Finished
+            } else {
+                decoder_fail(mut d, 400)
+            }
+        },
+        _ => {}
+    }
+}
+
+/// Advances the HTTP/1 body decoder through a fragment.
+pub fn decode_body(mut d: http.Decoder, b: Bytes) -> http.BodyProgress {
+    d.used = 0
+    loop {
+        if d.state == Finished {
+            return Done
+        }
+        if d.state == Broken {
+            return Failed(d.error)
+        }
+        if d.used == list.len(b) {
+            if in_trailers(d) && d.trailer_bytes >= d.head_max {
+                decoder_fail(mut d, 431)
+                continue
+            }
+            if d.line_bytes == 1024 {
+                decoder_fail(mut d, 400)
+                continue
+            }
+            return More
+        }
+        if let Some(window) = http.body_payload(d) {
+            let start = d.used
+            let n = order.min(window, list.len(b) - start)
+            if n == 0 {
+                decoder_fail(mut d, 413)
+                continue
+            }
+            d.used += n
+            http.advance_body_payload(mut d, n)
+            return Data(Span(start, end: d.used))
+        }
+        let c = b[d.used]
+        d.used += 1
+        if in_trailers(d) {
+            if d.trailer_bytes >= d.head_max {
+                decoder_fail(mut d, 431)
+            } else {
+                d.trailer_bytes += 1
+                trailer(c, mut d)
+            }
+        } else if d.state == DataCr {
+            if c == 13 {
+                d.state = DataLf
+            } else {
+                decoder_fail(mut d, 400)
+            }
+        } else if d.state == DataLf {
+            if c == 10 {
+                d.state = Size
+            } else {
+                decoder_fail(mut d, 400)
+            }
+        } else {
+            if d.line_bytes == 1024 {
+                decoder_fail(mut d, 400)
+            } else {
+                d.line_bytes += 1
+                chunk_line(c, mut d)
+            }
+        }
+    }
 }

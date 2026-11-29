@@ -65,36 +65,21 @@ fn http_request_body(req: std.http.Request, mut resp: std.http.Responder, has_bo
     if has_body && !http_json_content_type(req) {
         return Error(MediaType)
     }
-    let body = http_request_body_bytes(req, mut resp, has_body)?
+    let body = http_request_body_bytes(mut resp, has_body)?
     Ok(string.from_utf8(take body) ?=> |_| BadArgument(2u32))
 }
 
-fn http_request_body_bytes(req: std.http.Request, mut resp: std.http.Responder, allow_body: bool) ->
-    Result[Bytes, HttpAssemblyError] waits {
-    if let Some(inline) = std.http.inline_body(req) {
-        if !allow_body && list.len(inline) != 0u64 {
-            return Error(BadArgument(1u32))
-        }
-        return Ok(std.http.copy_bytes(inline))
+fn http_request_body_bytes(mut resp: std.http.Responder, allow_body: bool) -> Result[Bytes,
+    HttpAssemblyError] waits {
+    if allow_body {
+        return Ok(std.http.read_body(mut resp) ?=> RequestBody)
     }
-    let mut chunk: Bytes = list.with_capacity(if allow_body {
-        4096u64
-    } else {
-        1u64
-    })
-    let mut body: Bytes = list.new()
-    loop {
-        let n = std.http.read(mut resp, mut chunk) ?=> RequestBody
-        if n == 0u64 {
-            break
-        }
-        if !allow_body {
-            return Error(BadArgument(1u32))
-        }
-        list.append(mut body, chunk)
-        list.clear(mut chunk)
+    let mut probe: Bytes = list.with_capacity(1)
+    let n = std.http.read(mut resp, mut probe) ?=> RequestBody
+    if n != 0 {
+        return Error(BadArgument(1u32))
     }
-    Ok(take body)
+    Ok(take probe)
 }
 
 fn http_json_content_type(req: std.http.Request) -> bool {

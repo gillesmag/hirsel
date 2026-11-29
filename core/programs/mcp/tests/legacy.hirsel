@@ -374,7 +374,8 @@ fn serve_fixture(take job: (LiveServer, Dir)) waits {
 }
 
 fn live_config() -> std.http.Config {
-    let mut cfg = std.http.defaults()
+    let (budget_log, _) = provide.stderr(bytes 0, None)
+    let mut cfg = std.http.defaults(budget_log)
     cfg.sockets_max = 4
     cfg.http_max = 4
     cfg.conns_max = 4

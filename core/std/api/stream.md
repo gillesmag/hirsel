@@ -35,7 +35,7 @@ cancels the producer. The callback may capture plain functions selected by
 the route configuration.
 
 `spec_contextual(request, status, bounds)` reserves a regular producer stream
-whose state comes from `http.serve_with_promotion_context`. Its stream factory
+whose state comes from `http.serve_with_promotion_context`. Its `PromotionConfig.make_stream` factory
 receives the originating connection's supervisor state after a slot is
 available. It can return `None` to refuse promotion. Pass the typed result to
 `drive_contextual(take work, take state, producer)` in that server's driver.

@@ -470,30 +470,31 @@ fn hello(req: std.http.Request, scratch: Region, mut out: std.http.Responder, st
 type Server: send {
     listener: Listener,
     clock: Clock,
-    tasks: Tasks
+    tasks: Tasks,
+    errors: Stderr
 }
 
 fn serve(take job: Server) waits {
-    let Server(listener: take listener, clock: c, tasks) = take job
+    let Server(listener: take listener, clock: c, tasks, errors) = take job
     let mut listeners: List[Listener] = list.new()
     list.push(mut listeners, take listener)
     let mut builder: std.router.Builder[()] = std.router.builder()
     result.unwrap(std.router.add(mut builder, "GET", "/", std.router.raw(hello)))
     let routes = result.unwrap(std.router.build(take builder))
-    let cfg = std.http.defaults()
+    let cfg = std.http.defaults(errors)
     result.unwrap(std.http.serve(take listeners, c, tasks, take cfg, take routes, ()))
 }
 
-pub fn main(n: Net, c: Clock, tasks: Tasks) -> Result[(), Exit] waits {
+pub fn main(n: Net, c: Clock, tasks: Tasks, errors: Stderr) -> Result[(), Exit] waits {
     let (take listener, _) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 8080), 8))
-    serve(Server(listener: take listener, clock: c, tasks))
+    serve(Server(listener: take listener, clock: c, tasks, errors))
     Ok(())
 }
 
 @test
-fn get_hello(n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+fn get_hello(n: Net, c: Clock, tasks: Tasks, errors: Stderr) -> Result[(), ()] waits {
     let (take listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 8))
-    let server = task.spawn(tasks, bytes 16777216, Server(listener: take listener, clock: c, tasks), serve)
+    let server = task.spawn(tasks, bytes 16777216, Server(listener: take listener, clock: c, tasks, errors), serve)
     let deadline = clock.deadline_after_ms(host.mono_ns(c), 5000)
     let req = std.http_client.Request(method: "GET", target: "/", headers: list.new(), body: Fixed(0))
     let mut client = result.unwrap(std.http_client.dial(n, addr, "127.0.0.1", c, req, deadline))
@@ -531,7 +532,7 @@ tests: Some(Tests(
 
 ```sh
 hirsel test
-hirsel run --grant Clock --grant Tasks --grant 'Net=Listen 127.0.0.1/32 8080-8080'
+hirsel run --grant Clock --grant Tasks --grant Stderr --grant 'Net=Listen 127.0.0.1/32 8080-8080'
 ```
 
 ## 13. A test with a simulated clock

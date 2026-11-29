@@ -656,9 +656,10 @@ fn http_keyed_handler[G: send, H: shareable + inert + send](req: std.http.Reques
     let Some(mint) = view state.grants else {
         return Ok(Reply(http_reply(401u16, "", false, None, false)?))
     }
-    let body = match http_request_body_bytes(req, mut resp, true) {
+    let body = match std.http.read_body(mut resp) {
         Ok(take value) => take value,
-        Error(take problem) => return Ok(Reply(http_assembly_error(take problem, retry_s)?)),
+        Error(take problem) => return Ok(Reply(http_assembly_error(RequestBody(take problem),
+            retry_s)?)),
     }
     if host.mono_ns(state.clock) >= horizon {
         return Ok(Reply(http_refusal(Deadline, retry_s)?))

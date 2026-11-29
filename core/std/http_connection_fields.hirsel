@@ -162,7 +162,7 @@ pub fn reserved_field(name: Bytes) -> bool {
     http1.equal_ascii(name, string.as_bytes("content-length")) || http1.equal_ascii(name,
         string.as_bytes("transfer-encoding")) || http1.equal_ascii(name, string.as_bytes(
         "connection")) || http1.equal_ascii(name, string.as_bytes("idempotent-outcome")) ||
-        http1.equal_ascii(name, b"hirsel-refused")
+        http1.equal_ascii(name, b"hirsel-refused") || http1.equal_ascii(name, b"hirsel-budget")
 }
 
 pub fn valid_field(name: Bytes, value: Bytes) -> bool {

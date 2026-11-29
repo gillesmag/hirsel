@@ -30,6 +30,13 @@ pub fn write_until(mut w: WriteHalf, prefix: Bytes, body: Bytes, c: Clock, deadl
 pub fn write_guarded(mut w: WriteHalf, prefix: Bytes, body: Bytes, c: Clock, deadline: u64,
     signal: Option[http.DrainSignal], check: Option[stream_watch.Guard]) -> Result[(),
     NetError] waits {
+    let mut started = false
+    write_guarded_progress(mut w, prefix, body, c, deadline, signal, check, mut started)
+}
+
+pub fn write_guarded_progress(mut w: WriteHalf, prefix: Bytes, body: Bytes, c: Clock, deadline: u64,
+    signal: Option[http.DrainSignal], check: Option[stream_watch.Guard], mut started: bool) ->
+    Result[(), NetError] waits {
     let boundary = list.len(prefix)
     let end = boundary + list.len(body)
     let mut committed: u64 = 0
@@ -51,6 +58,7 @@ pub fn write_guarded(mut w: WriteHalf, prefix: Bytes, body: Bytes, c: Clock, dea
         match sent {
             Ok(0) => return Error(Reset),
             Ok(n) => {
+                started = true
                 committed += n
             },
             Error(TimedOut) if until < end_at => (),
@@ -62,13 +70,15 @@ pub fn write_guarded(mut w: WriteHalf, prefix: Bytes, body: Bytes, c: Clock, dea
 
 pub fn write_json(mut writer: WriteHalf, mut out: Bytes, plan: json.JsonPlan, root: u64,
     binary: Bytes, c: Clock, deadline: u64, signal: Option[http.DrainSignal]) -> bool waits {
-    guarded_json(mut writer, mut out, plan, root, binary, c, deadline, signal, None)
+    let mut started = false
+    guarded_json(mut writer, mut out, plan, root, binary, c, deadline, signal, None, mut started)
 }
 
 pub fn guarded_json(mut writer: WriteHalf, mut out: Bytes, plan: json.JsonPlan, root: u64,
     binary: Bytes, c: Clock, deadline: u64, signal: Option[http.DrainSignal], check: Option[
-    stream_watch.Guard]) -> bool waits {
-    if let Error(_) = write_guarded(mut writer, out, b"", c, deadline, signal, check) {
+    stream_watch.Guard], mut started: bool) -> bool waits {
+    if let Error(_) = write_guarded_progress(mut writer, out, string.as_bytes(""), c, deadline,
+        signal, check, mut started) {
         return false
     }
     let flush = scoped fn(chunk: Bytes) -> bool waits {
@@ -85,13 +95,15 @@ pub fn guarded_json(mut writer: WriteHalf, mut out: Bytes, plan: json.JsonPlan, 
 
 pub fn write_measured(mut writer: WriteHalf, mut out: Bytes, write: http.BodyWriter, c: Clock,
     deadline: u64, signal: Option[http.DrainSignal]) -> bool waits {
-    guarded_measured(mut writer, mut out, write, c, deadline, signal, None)
+    let mut started = false
+    guarded_measured(mut writer, mut out, write, c, deadline, signal, None, mut started)
 }
 
 pub fn guarded_measured(mut writer: WriteHalf, mut out: Bytes, write: http.BodyWriter, c: Clock,
-    deadline: u64, signal: Option[http.DrainSignal], check: Option[stream_watch.Guard]) ->
-    bool waits {
-    if let Error(_) = write_guarded(mut writer, out, b"", c, deadline, signal, check) {
+    deadline: u64, signal: Option[http.DrainSignal], check: Option[stream_watch.Guard],
+    mut started: bool) -> bool waits {
+    if let Error(_) = write_guarded_progress(mut writer, out, string.as_bytes(""), c, deadline,
+        signal, check, mut started) {
         return false
     }
     list.clear(mut out)
@@ -133,8 +145,8 @@ pub fn pump_file(mut source: HostFile, offset: u64, length: u64, mut block: Byte
 }
 
 pub fn guarded_file(mut writer: WriteHalf, mut out: Bytes, span: FileSpan, c: Clock, deadline: u64,
-    signal: Option[http.DrainSignal], check: Option[stream_watch.Guard]) -> Result[(),
-    NetError] waits {
+    signal: Option[http.DrainSignal], check: Option[stream_watch.Guard], mut started: bool) ->
+    Result[(), NetError] waits {
     let mut source = match file.open(span.root, span.path, Read) {
         Ok(take handle) => take handle,
         Error(_) => {
@@ -150,7 +162,7 @@ pub fn guarded_file(mut writer: WriteHalf, mut out: Bytes, span: FileSpan, c: Cl
             return Error(Reset)
         },
     }
-    write_guarded(mut writer, out, b"", c, deadline, signal, check)?
+    write_guarded_progress(mut writer, out, b"", c, deadline, signal, check, mut started)?
     let sent = pump_file(mut source, span.offset, span.length, mut out, scoped fn(chunk: Bytes) ->
         bool waits {
         if let Error(_) = write_guarded(mut writer, b"", chunk, c, deadline, signal, check) {
@@ -186,7 +198,7 @@ pub fn reply_error_until(mut w: WriteHalf, status: u16, c: Clock, deadline: u64,
 }
 
 pub fn reply_reset_until(mut w: WriteHalf, suppressed: bool, retry_s: u64, c: Clock, deadline: u64,
-    signal: Option[http.DrainSignal]) -> Result[(), NetError] waits {
+    signal: Option[http.DrainSignal], mut started: bool) -> Result[(), NetError] waits {
     let before = "HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nRetry-After: "
     let after = "\r\nContent-Type: application/json\r\nContent-Length: 19\r\n\r\n"
     let mut head = string.with_capacity(string.byte_len(before) + 20u64 + string.byte_len(after))
@@ -198,12 +210,13 @@ pub fn reply_reset_until(mut w: WriteHalf, suppressed: bool, retry_s: u64, c: Cl
     } else {
         b"{\"refused\":\"reset\"}"
     }
-    write_until(mut w, string.as_bytes(head), body, c, deadline, signal)
+    write_guarded_progress(mut w, string.as_bytes(head), body, c, deadline, signal, None,
+        mut started)
 }
 
 pub fn append_head(mut out: Bytes, b: Bytes) -> Result[(), http.ResponseError] {
     if list.len(b) > list.capacity(out) - list.len(out) {
-        return Error(HeadTooLarge)
+        return Error(HeadTooLarge(int.saturating_add(list.len(out), list.len(b))))
     }
     list.append(mut out, b)
     Ok(())
@@ -223,7 +236,7 @@ fn decimal(mut out: Bytes, n: u64, width: u64) -> Result[(), http.ResponseError]
     if bytebuf.append_inline(mut out, digits, start, 64) {
         Ok(())
     } else {
-        Error(HeadTooLarge)
+        Error(HeadTooLarge(int.saturating_add(list.len(out), 64 - start)))
     }
 }
 
@@ -295,7 +308,7 @@ fn date_field(mut out: Bytes, wall_ms: u64) -> Result[(), http.ResponseError] {
         return Error(DateInvalid)
     }
     if list.capacity(out) - list.len(out) < http_date.DATE_BYTES + 8 {
-        return Error(HeadTooLarge)
+        return Error(HeadTooLarge(int.saturating_add(list.len(out), http_date.DATE_BYTES + 8)))
     }
     head_text(mut out, "Date: ")?
     http_date.push(mut out, stamp)
@@ -319,7 +332,7 @@ pub fn append_date(mut out: Bytes, wall_ms: u64, mut cache: DateCache) -> Result
         if bytebuf.append_inline(mut out, cache.data, 0, cache.length) {
             return Ok(())
         }
-        return Error(HeadTooLarge)
+        return Error(HeadTooLarge(int.saturating_add(list.len(out), cache.length)))
     }
     let start = list.len(out)
     date_field(mut out, wall_ms)?
@@ -330,4 +343,117 @@ pub fn append_date(mut out: Bytes, wall_ms: u64, mut cache: DateCache) -> Result
     cache.length = n
     cache.second = Some(second)
     Ok(())
+}
+
+pub type ReplyWriter: send = Writable(WriteHalf) | Interim(Receiver[WriteHalf]) | Released
+
+pub type ReplyGuard: send {
+    writer: ReplyWriter,
+    suppress: bool,
+    committed: bool
+}
+
+pub resource type InterimWriter: send {
+    writer: Option[WriteHalf],
+    returned: Sender[WriteHalf]
+} drop(interim) {
+    if let Some(take w) = replace(mut interim.writer, None) {
+        let _ = channel.try_send(interim.returned, take w)
+    }
+}
+
+/// Lends the writer for the first body read. A handler unwind returns it through the same slot.
+pub fn lend_writer(mut output: ReplyGuard) -> InterimWriter {
+    let (tx, rx): (Sender[WriteHalf], Receiver[WriteHalf]) = channel.new(1)
+    let mut loan = result.unwrap(InterimWriter(writer: None, returned: take tx))
+    let Writable(take w) = replace(mut output.writer, Interim(take rx)) else {
+        fail("writer already lent")
+    }
+    loan.writer = Some(take w)
+    take loan
+}
+
+pub fn ready_writer(mut output: ReplyGuard) {
+    let returned = match output.writer {
+        Interim(rx) => Some(result.unwrap(channel.try_receive(rx))),
+        _ => None
+    }
+    if let Some(take w) = take returned {
+        output.writer = Writable(take w)
+    }
+}
+
+pub type HandlerBudget: send = HandlerBytes(Capacity) | TargetBytes(Capacity) | HandlerSteps(u64)
+    | HandlerTime(u64) | OutputBytes(u64) | StreamBytes(u64, u64) | UpgradeBytes(u64, u64)
+    | StateBytes(u64, u64) | ProducerBytes(u64, u64)
+
+pub fn budget_reply(mut output: ReplyGuard, cfg: http.Config, c: Clock, signal: Option[
+    http.DrainSignal], budget: HandlerBudget) -> bool waits {
+    let (name, limit, requested, available, status): (String, u64, Option[u64], Option[u64], u16) =
+        match budget {
+        HandlerBytes(p) => ("handler_bytes", cfg.handler_bytes, Some(p.requested), Some(
+            p.available), 500),
+        TargetBytes(p) => ("handler_bytes", cfg.handler_bytes, Some(p.requested), Some(p.available),
+            503),
+        HandlerSteps(n) => ("handler_steps", n, None, None, 500),
+        HandlerTime(elapsed) => ("handler_ms", cfg.handler_ms, Some(elapsed), None, 503),
+        OutputBytes(size) => ("out_cap", cfg.out_cap, Some(size), None, 500),
+        StreamBytes(cap, size) => ("stream_bytes", cap, Some(size), None, 500),
+        UpgradeBytes(cap, size) => ("upgrade_bytes", cap, Some(size), None, 500),
+        ProducerBytes(cap, size) => ("producer_bytes", cap, Some(size), None, 500),
+        StateBytes(cap, size) => ("state_max", cap, Some(size), None, 500),
+    }
+    let mut reason = string.from("HTTP handler refused: ")
+    string.push(mut reason, name)
+    string.push(mut reason, " limit=")
+    string.push_u64(mut reason, limit)
+    if let Some(n) = requested {
+        string.push(mut reason, if name == "handler_ms" {
+            " elapsed="
+        } else {
+            " requested="
+        })
+        string.push_u64(mut reason, n)
+    }
+    if let Some(n) = available {
+        string.push(mut reason, " available=")
+        string.push_u64(mut reason, n)
+    }
+    let mut head = string.from(if status == 503 {
+        "HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\n"
+    } else {
+        "HTTP/1.1 500 Internal Server Error\r\n"
+    })
+    string.push(mut head, "Connection: close\r\nHirsel-Budget: ")
+    string.push(mut head, reason)
+    string.push(mut reason, "\n")
+    let _ = stderr.write(cfg.budget_log, reason)
+    if output.committed {
+        return false
+    }
+    ready_writer(mut output)
+    let has_detail = match budget {
+        HandlerBytes(_) => true,
+        HandlerSteps(_) => true,
+        _ => false
+    }
+    string.push(mut head, "\r\nContent-Type: text/plain\r\nContent-Length: ")
+    string.push_u64(mut head, if has_detail {
+        string.byte_len(reason)
+    } else {
+        0
+    })
+    string.push(mut head, "\r\n\r\n")
+    let body = list.slice(string.as_bytes(reason), 0, if output.suppress || !has_detail {
+        0
+    } else {
+        string.byte_len(reason)
+    })
+    if let Writable(mut w) = output.writer {
+        if let Ok(()) = write_until(mut w, string.as_bytes(head), body, c, clock.deadline_after_ms(
+            host.mono_ns(c), cfg.write_ms), signal) {
+            return true
+        }
+    }
+    false
 }

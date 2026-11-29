@@ -41,6 +41,7 @@ fn names(take first: std.x509_build.San) -> List[std.x509_build.San] {
 }
 
 fn serve(n: Net, c: Clock, tasks: Tasks, d: Dir, i: Stdin, r: Random, out: Stdout) -> Result[(), Exit] waits {
+    let (budget_log, _) = provide.stderr(bytes 0, None)
     let now = host.wall_ms(c) / 1000 * 1000
     let not_before = option.unwrap(std.time.from_unix_ms(now - 3600000))
     let not_after = option.unwrap(std.time.from_unix_ms(now + 86400000))
@@ -65,7 +66,7 @@ fn serve(n: Net, c: Clock, tasks: Tasks, d: Dir, i: Stdin, r: Random, out: Stdou
     let mut builder: std.router.Builder[()] = std.router.builder()
     result.unwrap(std.router.add(mut builder, "GET", "/{tail...}", std.router.raw(reply)))
     let routes = result.unwrap(std.router.build(take builder))
-    let cfg = std.http.Config(ingress: list.new(), sockets_max: 4, http_max: 4, upgrades_max: 0, conns_max: 4, ip_sockets_max: 4, refuse_max: 0, refuse_ms: 500, inbox_cap: 8, head_max: 1024, fields_max: 8, pipeline_max: 1024, body_inline: 1024, body_max: 1024, out_cap: 256, handler_bytes: 4096, first_head_ms: 5000, idle_ms: 1500, head_ms: 1500, body_ms: 1500, handler_ms: 1500, write_ms: 1500, drain_ms: 100, linger_ms: 100, drain_max: 1024, streams_max: 0, state_max: 0, reads_max: 0, heartbeat_ms: 0, lease: std.stream.DEFAULT_LEASE)
+    let cfg = std.http.Config(ingress: list.new(), sockets_max: 4, http_max: 4, upgrades_max: 0, conns_max: 4, ip_sockets_max: 4, refuse_max: 0, refuse_ms: 500, inbox_cap: 8, head_max: 1024, fields_max: 8, pipeline_max: 1024, body_inline: 1024, body_max: 1024, out_cap: 256, handler_bytes: 4096, budget_log: budget_log, first_head_ms: 5000, idle_ms: 1500, head_ms: 1500, body_ms: 1500, handler_ms: 1500, write_ms: 1500, drain_ms: 100, linger_ms: 100, drain_max: 1024, streams_max: 0, state_max: 0, reads_max: 0, heartbeat_ms: 0, lease: std.stream.DEFAULT_LEASE)
     let (send, receive): (Sender[u64], Receiver[u64]) = channel.new(1)
     let stopper = task.spawn(tasks, bytes 4096, Stop(input: i, send: take send, clock: c), stop_server)
     let mut line = string.new()

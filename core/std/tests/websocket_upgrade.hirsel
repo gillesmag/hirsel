@@ -605,6 +605,7 @@ fn world_context(key: u64, connection: Option[Sender[Sender[Bytes]]]) -> Option[
 }
 
 fn world_listener(take job: (Listener, Clock, Tasks, Sender[Sender[Bytes]])) waits {
+    let (budget_log, _) = provide.stderr(bytes 0, None)
     let (take listener, c, tasks, take world) = take job
     let mut listeners: List[Listener] = list.new()
     list.push(mut listeners, take listener)
@@ -615,7 +616,7 @@ fn world_listener(take job: (Listener, Clock, Tasks, Sender[Sender[Bytes]])) wai
         http.ConnectionPlan[(), Sender[Sender[Bytes]]] {
         http.ConnectionPlan(state: (), retire: Some(channel.sender(world)))
     }
-    let mut cfg = http.defaults()
+    let mut cfg = http.defaults(budget_log)
     cfg.http_max = 1
     cfg.upgrades_max = 1
     cfg.refuse_max = 0

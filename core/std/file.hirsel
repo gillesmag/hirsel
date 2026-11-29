@@ -115,13 +115,28 @@ pub fn read_string(d: Dir, p: String) -> Result[String, Error] waits {
 pub fn read_bounded(d: Dir, p: String, max_bytes: u64) -> Result[Bytes, BoundedReadError] waits {
     let mut f = host.open(d, p, Read) ?=> |e| ReadError(Io(e))
     let ceiling = int.saturating_add(max_bytes, 1)
-    let mut buf: Bytes = list.with_capacity(order.min(4096, ceiling))
+    // A regular file supplies the first allocation size. EOF still decides the
+    // length if the file changes, or its provider cannot report a size.
+    let initial = match host.stat_file(mut f) {
+        Ok(Stat(kind: File, size, ..)) if size > 0 && size <= max_bytes => size,
+        _ => order.min(4096, ceiling),
+    }
+    let mut buf: Bytes = list.with_capacity(initial)
     loop {
         if list.len(buf) == list.capacity(buf) {
+            let mut extra: Bytes = list.with_capacity(1)
+            if host.read(mut f, mut extra) ?=> |e| ReadError(Io(e)) == 0 {
+                break
+            }
+            if list.len(buf) == max_bytes {
+                return Error(TooLarge(max_bytes))
+            }
             let capacity = order.min(int.saturating_mul(list.capacity(buf), 2), ceiling)
             let mut next: Bytes = list.with_capacity(capacity)
             list.append(mut next, buf)
+            list.append(mut next, extra)
             buf = take next
+            continue
         }
         let n = host.read(mut f, mut buf) ?=> |e| ReadError(Io(e))
         if n == 0 {

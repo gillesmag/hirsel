@@ -32,7 +32,7 @@ pub fn b1_main(n: Net, c: Clock, out: Stdout, err: Stderr) -> Result[(), Exit] w
     let cfg = Config(ingress: list.new(), sockets_max: 1, http_max: 1, upgrades_max: 0,
         conns_max: 1, ip_sockets_max: 1, refuse_max: 0, refuse_ms: 1000, inbox_cap: 1,
         head_max: 8192, fields_max: 64, pipeline_max: 8192, body_inline: 16384, body_max: 1048576,
-        out_cap: 8192, handler_bytes: 262144, first_head_ms: 5000, idle_ms: 60000, head_ms: 10000,
+        out_cap: 8192, handler_bytes: 262144, budget_log: err, first_head_ms: 5000, idle_ms: 60000, head_ms: 10000,
         body_ms: 30000, handler_ms: 30000, write_ms: 30000, drain_ms: 2000, linger_ms: 2000,
         drain_max: 65536, streams_max: 0, state_max: 0, reads_max: 0, heartbeat_ms: 0, lease: std.stream.DEFAULT_LEASE)
     let addr = Addr(ip: V4(0x7f000001u32), port: 0)
@@ -46,7 +46,10 @@ pub fn b1_main(n: Net, c: Clock, out: Stdout, err: Stderr) -> Result[(), Exit] w
     let mut routes: router.Builder[()] = router.builder()
     result.unwrap(router.add(mut routes, "GET", "/", router.raw(b1_handler)))
     let routing = result.unwrap(router.build(take routes))
-    let completed = run_connection(take socket, c, cfg, peer.ip, at, routing, (), tx, 0, None, None)
+    let (done, _notices): (Sender[ChildNotice], Receiver[ChildNotice]) = channel.new(1)
+    let mut completion = result.unwrap(Completion(done: take done, wake: channel.sender(tx), slot: HttpChild(0), armed: false, fallback: None))
+    let (reader, writer) = net.split(take socket)
+    let completed = run_connection(take reader, take writer, c, mut completion, cfg, peer.ip, at, routing, (), tx, 0, None, None)
     b1_emit(out, "SERVED ", completed)
     Ok(())
 }

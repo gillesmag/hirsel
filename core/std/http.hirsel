@@ -35,8 +35,9 @@ pub opaque type Response: send {
     read_permit: Option[ReadPermit]
 }
 
-pub type ResponseError: send = StatusInvalid | HeaderReserved | HeaderInvalid | HeadTooLarge
-    | InvalidUpgrade | InvalidStream | Allocation(Capacity) | DateInvalid
+pub type ResponseError: send = StatusInvalid | HeaderReserved | HeaderInvalid | HeadTooLarge(u64)
+    | UpgradeLimit(u64, u64) | StateLimit(u64, u64) | ProducerLimit(u64, u64) | InvalidUpgrade
+    | InvalidStream | Allocation(Capacity) | DateInvalid
 
 pub type JsonResponseError = JsonEncoding(json.TypedWriteError) | JsonResponse(ResponseError)
 
@@ -414,6 +415,7 @@ pub type Config: shareable + send {
     body_max: u64,
     out_cap: u64,
     handler_bytes: u64,
+    budget_log: Stderr,
     first_head_ms: u64,
     idle_ms: u64,
     head_ms: u64,
@@ -431,11 +433,11 @@ pub type Config: shareable + send {
 }
 
 /// Standalone server ceilings. A connection reserves its bytes at spawn.
-pub fn defaults() -> Config {
+pub fn defaults(budget_log: Stderr) -> Config {
     Config(ingress: list.new(), sockets_max: 512, http_max: 512, upgrades_max: 0, conns_max: 512,
         ip_sockets_max: 512, refuse_max: 16, refuse_ms: 1000, inbox_cap: 64,
         head_max: http1.HEAD_MAX, fields_max: 64, pipeline_max: 8192, body_inline: 16384,
-        body_max: 1048576, out_cap: 8192, handler_bytes: 262144, first_head_ms: 5000,
+        body_max: 1048576, out_cap: 8192, handler_bytes: 262144, budget_log, first_head_ms: 5000,
         idle_ms: 60000, head_ms: 10000, body_ms: 30000, handler_ms: 30000, write_ms: 30000,
         drain_ms: 2000, linger_ms: 2000, drain_max: 65536, streams_max: 0, state_max: 0,
         reads_max: 0, heartbeat_ms: 0, lease: stream.DEFAULT_LEASE)
@@ -564,6 +566,43 @@ pub fn query_param(r: Request, name: String) -> Result[Option[String], QueryErro
 
 pub fn field(r: Request, name: Bytes) -> Option[View[Bytes]] in r {
     field_at(r, name, 0)
+}
+
+/// Returns the credential from one RFC 6750 Authorization field.
+pub fn bearer_token(r: Request) -> Result[Option[View[Bytes]], ()] in r {
+    let Some(raw) = field(r, b"authorization") else {
+        return Ok(None)
+    }
+    if field_at(r, b"authorization", 1) != None || list.len(raw) < 8 || !http1.equal_ascii(
+        list.slice(raw, 0, 7), b"Bearer ") {
+        return Error(())
+    }
+    let mut at = 7u64
+    while at < list.len(raw) && raw[at] == b' ' {
+        at += 1
+    }
+    if at == list.len(raw) || raw[at] == b'=' {
+        return Error(())
+    }
+    let credential = list.slice(raw, at, list.len(raw))
+    let mut padding = false
+    for byte in credential {
+        if byte == b'=' {
+            padding = true
+        } else if padding || !(int.is_ascii_alpha(byte) || int.is_ascii_digit(byte) ||
+            list.contains(b"-._~+/", byte)) {
+            return Error(())
+        }
+    }
+    Ok(Some(credential))
+}
+
+/// Requires exactly one Origin equal to the supplied serialized origin.
+pub fn origin_matches(r: Request, expected: String) -> bool {
+    if let Some(origin) = field(r, b"origin") {
+        return origin == string.as_bytes(expected) && field_at(r, b"origin", 1) == None
+    }
+    false
 }
 
 /// Returns an actual header field in its received order, including repetitions.
@@ -788,7 +827,7 @@ pub opaque scoped type Body {
     input: View[Bytes],
     input_at: u64,
     reader: ReadHalf,
-    writer: WriteHalf,
+    interim: Option[http_writer.InterimWriter],
     scratch: Bytes,
     scratch_at: u64,
     decoder: Decoder,
@@ -962,10 +1001,20 @@ pub fn read(mut b: Body, mut into: Bytes) -> Result[u64, BodyError] waits {
     }
     if b.expect_continue {
         let write_end = order.min(until, clock.deadline_after_ms(host.mono_ns(b.clock), b.write_ms))
-        let result = write_wire_until(mut b.writer, string.as_bytes(
-            "HTTP/1.1 100 Continue\r\n\r\n"), string.as_bytes(""), b.clock, write_end, b.stop)
         b.expect_continue = false
-        if let Error(_) = result {
+        let sent = if let Some(mut interim) = b.interim {
+            if let Some(mut writer) = interim.writer {
+                write_succeeded(write_wire_until(mut writer, string.as_bytes(
+                    "HTTP/1.1 100 Continue\r\n\r\n"), string.as_bytes(""), b.clock, write_end,
+                    b.stop))
+            } else {
+                false
+            }
+        } else {
+            false
+        }
+        b.interim = None
+        if !sent {
             b.output_failed = true
             return Error(body_fault(mut b, 408))
         }
@@ -990,6 +1039,28 @@ pub fn read(mut b: Body, mut into: Bytes) -> Result[u64, BodyError] waits {
             },
         }
     }
+}
+
+/// Collects the unread body under the route's effective body_max.
+pub fn read_body(mut b: Body) -> Result[Bytes, BodyError] waits {
+    if let Some(e) = b.fault {
+        return Error(e)
+    }
+    let mut data: Bytes = list.new()
+    if b.decoder.state == Fixed {
+        list.reserve(mut data, b.decoder.remaining)
+        while b.decoder.state != Finished {
+            let _ = read(mut b, mut data)?
+        }
+    } else if b.decoder.state != Finished {
+        let mut block: Bytes = list.with_capacity(order.min(8192, int.saturating_add(
+            b.decoder.body_max, 1)))
+        while read(mut b, mut block)? != 0 {
+            list.append(mut data, block)
+            list.clear(mut block)
+        }
+    }
+    Ok(take data)
 }
 
 fn drain(mut b: Body, remaining: u64, deadline: u64) -> bool waits {
@@ -1050,8 +1121,8 @@ type Handover: send = ToUpgrade(UpgradeOffer) | ToStream(stream.Offer)
 
 pub type RequestEnd: send = Completed | PeerLost | TimedOut | AuthExpired | Draining | Transferred
 
-type Step = Keep(u64, u64) | RepliedAndClose(RequestEnd) | CloseConnection(RequestEnd) | MoveSocket(
-    Handover)
+type Step = BudgetRefused(HandlerBudget) | Keep(u64, u64) | RepliedAndClose(RequestEnd)
+    | CloseConnection(RequestEnd) | MoveSocket(Handover)
 
 fn discard(take bytes_to_drop: Bytes) {}
 
@@ -1062,70 +1133,126 @@ fn write_succeeded(r: Result[(), NetError]) -> bool {
     }
 }
 
-type OutputResult = FinalReply(bool) | ClosingReply(bool) | EndedReply(bool, RequestEnd)
+type OutputResult = OutputRefused(HandlerBudget) | FinalReply(bool) | ClosingReply(bool)
+    | EndedReply(bool, RequestEnd)
 
-fn error_step(mut w: WriteHalf, status: u16, clock: Clock, end: u64, signal: Option[DrainSignal]) ->
-    Step waits {
-    match http_writer.reply_error_until(mut w, status, clock, end, signal) {
-        Ok(()) => RepliedAndClose(Completed),
-        Error(TimedOut) => CloseConnection(TimedOut),
-        Error(_) => CloseConnection(PeerLost),
+type HandlerBudget = http_writer.HandlerBudget
+
+type ReplyGuard = http_writer.ReplyGuard
+
+fn budget_reply(mut output: ReplyGuard, cfg: Config, c: Clock, signal: Option[DrainSignal],
+    budget: HandlerBudget) -> Step waits {
+    if http_writer.budget_reply(mut output, cfg, c, signal, budget) {
+        RepliedAndClose(match budget {
+            HandlerTime(_) => TimedOut,
+            _ => Completed
+        })
+    } else {
+        CloseConnection(PeerLost)
     }
 }
 
-fn timed_error_step(mut b: Body, status: u16, end: u64) -> Step waits {
-    match error_step(mut b.writer, status, b.clock, end, b.stop) {
+fn error_step(mut output: ReplyGuard, status: u16, clock: Clock, end: u64, signal: Option[
+    DrainSignal]) -> Step waits {
+    http_writer.ready_writer(mut output)
+    output.committed = true
+    if let Writable(mut w) = output.writer {
+        match http_writer.reply_error_until(mut w, status, clock, end, signal) {
+            Ok(()) => RepliedAndClose(Completed),
+            Error(TimedOut) => CloseConnection(TimedOut),
+            Error(_) => CloseConnection(PeerLost),
+        }
+    } else {
+        CloseConnection(PeerLost)
+    }
+}
+
+fn handler_error_step(mut output: ReplyGuard, e: HandlerError, c: Clock, end: u64, stop: Option[
+    DrainSignal]) -> Step waits {
+    match e {
+        Allocation(cap) => BudgetRefused(HandlerBytes(cap)),
+        HeadTooLarge(n) => BudgetRefused(OutputBytes(n)),
+        StateLimit(limit, n) => BudgetRefused(StateBytes(limit, n)),
+        UpgradeLimit(limit, n) => BudgetRefused(UpgradeBytes(limit, n)),
+        ProducerLimit(limit, n) => BudgetRefused(ProducerBytes(limit, n)),
+        _ => error_step(mut output, 500, c, end, stop),
+    }
+}
+
+fn timed_error_step(mut output: ReplyGuard, mut b: Body, status: u16, returned: u64, cfg: Config) ->
+    Step waits {
+    if status == 503 && returned >= b.handler_deadline && clamp_deadline(b.stop,
+        b.handler_deadline) == b.handler_deadline {
+        return BudgetRefused(HandlerTime(int.saturating_add(cfg.handler_ms, (returned -
+            b.handler_deadline) / 1000000)))
+    }
+    let end = clock.deadline_after_ms(returned, cfg.write_ms)
+    match error_step(mut output, status, b.clock, end, b.stop) {
         RepliedAndClose(_) => RepliedAndClose(TimedOut),
         _ => CloseConnection(TimedOut),
     }
 }
 
-fn send_response(mut b: Body, mut out: Bytes, r: Response, version: u8, suppress: bool, close: bool,
-    cfg: Config, mut cache: http_writer.DateCache) -> OutputResult waits {
-    if let Error(_) = response_head(mut out, r, version, close, host.wall_ms(b.clock), mut cache) {
-        return ClosingReply(write_succeeded(http_writer.reply_error_until(mut b.writer, 500,
-            b.clock, clock.deadline_after_ms(host.mono_ns(b.clock), cfg.write_ms), b.stop)))
-    }
-    let until = clock.deadline_after_ms(host.mono_ns(b.clock), cfg.write_ms)
-    if stream_watch.revoked(r.auth_guard, b.clock) || stream.auth_lapsed(b.clock, r.auth_end) {
-        return EndedReply(write_succeeded(http_writer.reply_error_until(mut b.writer, 401, b.clock,
-            until, b.stop)), AuthExpired)
-    }
-    let write_end = stream.release_deadline(b.clock, r.auth_end, until)
-    if let Some(release) = r.release {
-        if !read_fence(release.round, release.fence, release.version) {
-            let end = clock.deadline_after_ms(host.mono_ns(b.clock), cfg.write_ms)
-            return ClosingReply(write_succeeded(http_writer.reply_reset_until(mut b.writer,
-                suppress, release.retry_s, b.clock, end, b.stop)))
+fn send_response(mut output: ReplyGuard, mut b: Body, mut out: Bytes, r: Response, version: u8,
+    suppress: bool, close: bool, cfg: Config, mut cache: http_writer.DateCache) ->
+    OutputResult waits {
+    http_writer.ready_writer(mut output)
+    if let Writable(mut writer) = output.writer {
+        if let Error(e) = response_head(mut out, r, version, close, host.wall_ms(b.clock),
+            mut cache) {
+            if let HeadTooLarge(n) = e {
+                return OutputRefused(OutputBytes(n))
+            }
+            output.committed = true
+            return ClosingReply(write_succeeded(http_writer.reply_error_until(mut writer, 500,
+                b.clock, clock.deadline_after_ms(host.mono_ns(b.clock), cfg.write_ms), b.stop)))
         }
-    }
-    let sent = if suppress || !has_body(r.status) {
-        write_succeeded(http_writer.write_guarded(mut b.writer, out, string.as_bytes(""), b.clock,
-            write_end, b.stop, r.auth_guard))
-    } else {
-        match r.body {
-            OwnedBody(data) => write_succeeded(http_writer.write_guarded(mut b.writer, out,
-                bytebuf.as_bytes(data), b.clock, write_end, b.stop, r.auth_guard)),
-            SharedBody(data) => write_succeeded(http_writer.write_guarded(mut b.writer, out, data,
-                b.clock, write_end, b.stop, r.auth_guard)),
-            JsonBody(binary, plan, root, offset, _) => http_writer.guarded_json(mut b.writer,
-                mut out, plan, root, list.slice(binary, offset, list.len(binary)), b.clock,
-                write_end, b.stop, r.auth_guard),
-            FileBody(span) => write_succeeded(http_writer.guarded_file(mut b.writer, mut out, span,
-                b.clock, write_end, b.stop, r.auth_guard)),
-            MeasuredBody(_, write) => http_writer.guarded_measured(mut b.writer, mut out, write,
-                b.clock, write_end, b.stop, r.auth_guard),
-        }
-    }
-    if !sent {
+        let until = clock.deadline_after_ms(host.mono_ns(b.clock), cfg.write_ms)
         if stream_watch.revoked(r.auth_guard, b.clock) || stream.auth_lapsed(b.clock, r.auth_end) {
-            return EndedReply(false, AuthExpired)
+            output.committed = true
+            return EndedReply(write_succeeded(http_writer.reply_error_until(mut writer, 401,
+                b.clock, until, b.stop)), AuthExpired)
         }
-        if host.mono_ns(b.clock) >= write_end {
-            return EndedReply(false, TimedOut)
+        let write_end = stream.release_deadline(b.clock, r.auth_end, until)
+        if let Some(release) = r.release {
+            if !read_fence(release.round, release.fence, release.version) {
+                let end = clock.deadline_after_ms(host.mono_ns(b.clock), cfg.write_ms)
+                return ClosingReply(write_succeeded(http_writer.reply_reset_until(mut writer,
+                    suppress, release.retry_s, b.clock, end, b.stop, mut output.committed)))
+            }
         }
+        let sent = if suppress || !has_body(r.status) {
+            write_succeeded(http_writer.write_guarded_progress(mut writer, out, string.as_bytes(""),
+                b.clock, write_end, b.stop, r.auth_guard, mut output.committed))
+        } else {
+            match r.body {
+                OwnedBody(data) => write_succeeded(http_writer.write_guarded_progress(mut writer,
+                    out, bytebuf.as_bytes(data), b.clock, write_end, b.stop, r.auth_guard,
+                    mut output.committed)),
+                SharedBody(data) => write_succeeded(http_writer.write_guarded_progress(mut writer,
+                    out, data, b.clock, write_end, b.stop, r.auth_guard, mut output.committed)),
+                JsonBody(binary, plan, root, offset, _) => http_writer.guarded_json(mut writer,
+                    mut out, plan, root, list.slice(binary, offset, list.len(binary)), b.clock,
+                    write_end, b.stop, r.auth_guard, mut output.committed),
+                FileBody(span) => write_succeeded(http_writer.guarded_file(mut writer, mut out,
+                    span, b.clock, write_end, b.stop, r.auth_guard, mut output.committed)),
+                MeasuredBody(_, write) => http_writer.guarded_measured(mut writer, mut out, write,
+                    b.clock, write_end, b.stop, r.auth_guard, mut output.committed),
+            }
+        }
+        if !sent {
+            if stream_watch.revoked(r.auth_guard, b.clock) || stream.auth_lapsed(b.clock,
+                r.auth_end) {
+                return EndedReply(false, AuthExpired)
+            }
+            if host.mono_ns(b.clock) >= write_end {
+                return EndedReply(false, TimedOut)
+            }
+        }
+        FinalReply(sent)
+    } else {
+        ClosingReply(false)
     }
-    FinalReply(sent)
 }
 
 /// Writes an ordinary refusal from the stream writer before its head commits.
@@ -1137,12 +1264,13 @@ pub fn write_stream_response(mut writer: WriteHalf, mut out: Bytes, reply: Respo
     if suppressed {
         return write_wire_until(mut writer, out, b"", c, deadline, signal)
     }
+    let mut started = false
     match reply.body {
         OwnedBody(data) => write_wire_until(mut writer, out, bytebuf.as_bytes(data), c, deadline,
             signal),
         SharedBody(data) => write_wire_until(mut writer, out, data, c, deadline, signal),
         FileBody(span) => http_writer.guarded_file(mut writer, mut out, span, c, deadline, signal,
-            reply.auth_guard),
+            reply.auth_guard, mut started),
         _ => Error(Reset),
     }
 }
@@ -1178,8 +1306,11 @@ fn encode_upgrade(mut out: Bytes, req: Request, take spec: upgrade.Spec, max_byt
         Encoded(take data, entry) => (take data, Direct(entry)),
         Context(key) => (list.new(), Context(key)),
     }
-    if list.capacity(argument) > limit || reserve > authorized {
-        return Error(InvalidUpgrade)
+    if list.capacity(argument) > limit {
+        return Error(StateLimit(limit, list.capacity(argument)))
+    }
+    if reserve > authorized {
+        return Error(UpgradeLimit(authorized, reserve))
     }
     list.clear(mut out)
     http_writer.head_text(mut out,
@@ -1235,21 +1366,20 @@ fn encode_stream(mut out: Bytes, take spec: stream.Spec, c: Clock, version: u8, 
 }
 
 fn handle[S: send](input: Bytes, h: View[http1.Head], meta: RequestHead, frame: Framing, peer: Ip,
-    take request_body: Body in input, mut out: Bytes, cfg: Config, routes: router.Router[S],
-    state: S, mut cache: http_writer.DateCache) -> (Step, Option[Body]) in input waits {
+    take request_body: Body in input, mut output: ReplyGuard, mut out: Bytes, cfg: Config,
+    routes: router.Router[S], state: S, mut cache: http_writer.DateCache) -> (Step, Option[
+    Body]) in input waits {
     let mut b = take request_body
     let step = 'exchange: {
         let outcome = bound bytes cfg.handler_bytes {
             let normalized = match router.request_segments(part(input, meta.path)) {
                 Ok(take x) => take x,
                 Error(BadTarget) => {
-                    break 'exchange error_step(mut b.writer, 400, b.clock, clock.deadline_after_ms(
+                    break 'exchange error_step(mut output, 400, b.clock, clock.deadline_after_ms(
                         host.mono_ns(b.clock), cfg.write_ms), b.stop)
                 },
-                Error(TargetCapacity) => {
-                    break 'exchange error_step(mut b.writer, 503, b.clock, clock.deadline_after_ms(
-                        host.mono_ns(b.clock), cfg.write_ms), b.stop)
-                },
+                Error(TargetCapacity(requested, available)) => break 'exchange BudgetRefused(
+                    TargetBytes(Capacity(requested, available))),
             }
             let verb = part(input, h.method)
             let options_star = part(input, meta.path) == string.as_bytes("*")
@@ -1264,7 +1394,7 @@ fn handle[S: send](input: Bytes, h: View[http1.Head], meta: RequestHead, frame: 
             }
             if let ContentLength(n) = frame {
                 if n > body_max {
-                    break 'exchange error_step(mut b.writer, 413, b.clock, clock.deadline_after_ms(
+                    break 'exchange error_step(mut output, 413, b.clock, clock.deadline_after_ms(
                         host.mono_ns(b.clock), cfg.write_ms), b.stop)
                 }
             }
@@ -1283,6 +1413,9 @@ fn handle[S: send](input: Bytes, h: View[http1.Head], meta: RequestHead, frame: 
                     route: view entry.pattern, route_tag: entry.tag, peer, inline_body: inline,
                     deadline: b.handler_deadline, stop: share_signal(b.stop),
                     state_max: cfg.state_max, out_cap: cfg.out_cap)
+                if b.expect_continue {
+                    b.interim = Some(http_writer.lend_writer(mut output))
+                }
                 let handler = entry.route.handler
                 let handled = if let Some(limit) = entry.route.steps {
                     let limited = bound steps limit {
@@ -1297,13 +1430,14 @@ fn handle[S: send](input: Bytes, h: View[http1.Head], meta: RequestHead, frame: 
                             b = take resumed
                             take reply
                         },
-                        Error(_) => return (CloseConnection(PeerLost), None),
+                        Error(e) => return (BudgetRefused(HandlerSteps(e.steps)), None),
                     }
                 } else {
                     region scratch {
                         handler(req, scratch, mut b, state)
                     }
                 }
+                b.interim = None
                 // Inline bytes are already received, so skip any unread suffix
                 // before applying the drain budget or passing on the pipeline tail.
                 if inline != None && b.decoder.state == Fixed {
@@ -1315,38 +1449,43 @@ fn handle[S: send](input: Bytes, h: View[http1.Head], meta: RequestHead, frame: 
                     break 'exchange CloseConnection(PeerLost)
                 }
                 if let Some(BodyError(status: 413u16, ..)) = b.fault {
-                    break 'exchange error_step(mut b.writer, 413, b.clock, clock.deadline_after_ms(
+                    break 'exchange error_step(mut output, 413, b.clock, clock.deadline_after_ms(
                         host.mono_ns(b.clock), cfg.write_ms), b.stop)
                 }
                 match take handled {
                     Ok(Upgrade(take spec)) => {
                         let returned = host.mono_ns(b.clock)
                         if returned >= clamp_deadline(b.stop, b.handler_deadline) {
-                            break 'exchange error_step(mut b.writer, 503, b.clock,
-                                clock.deadline_after_ms(returned, cfg.write_ms), b.stop)
+                            break 'exchange timed_error_step(mut output, mut b, 503, returned, cfg)
                         }
                         match encode_upgrade(mut out, req, take spec, entry.route.upgrade_bytes,
                             b.clock, mut cache) {
                             Ok(take offer) => MoveSocket(ToUpgrade(take offer)),
-                            Error(Allocation(_)) => error_step(mut b.writer, 503, b.clock,
-                                clock.deadline_after_ms(returned, cfg.write_ms), b.stop),
-                            Error(_) => error_step(mut b.writer, 500, b.clock,
+                            Error(e) => handler_error_step(mut output, e, b.clock,
                                 clock.deadline_after_ms(returned, cfg.write_ms), b.stop),
                         }
                     },
                     Ok(Stream(take spec)) => {
                         let returned = host.mono_ns(b.clock)
                         if let Some(e) = b.fault {
-                            break 'exchange error_step(mut b.writer, e.status, b.clock,
+                            if e.status == 503 {
+                                break 'exchange timed_error_step(mut output, mut b, 503, returned,
+                                    cfg)
+                            }
+                            break 'exchange error_step(mut output, e.status, b.clock,
                                 clock.deadline_after_ms(returned, cfg.write_ms), b.stop)
                         }
                         if let Some(status) = stream.pre_head_refusal(spec, b.clock, returned,
                             clamp_deadline(b.stop, b.handler_deadline)) {
-                            break 'exchange error_step(mut b.writer, status, b.clock,
+                            if status == 503 {
+                                break 'exchange timed_error_step(mut output, mut b, 503, returned,
+                                    cfg)
+                            }
+                            break 'exchange error_step(mut output, status, b.clock,
                                 clock.deadline_after_ms(returned, cfg.write_ms), b.stop)
                         }
                         let Some(max_bytes) = entry.route.stream_bytes else {
-                            break 'exchange handle_reply(mut b, mut out, response(500,
+                            break 'exchange handle_reply(mut output, mut b, mut out, response(500,
                                 b"Stream requires router.Route.stream_bytes. For example, set stream_bytes: Some(32768).\n",
                                 true), h.version, verb == b"HEAD", true, cfg, mut cache,
                                 entry.finished, state)
@@ -1354,72 +1493,65 @@ fn handle[S: send](input: Bytes, h: View[http1.Head], meta: RequestHead, frame: 
                         match encode_stream(mut out, take spec, b.clock, h.version, verb ==
                             string.as_bytes("HEAD"), returned, b.handler_deadline, mut cache) {
                             Ok(take offer) => {
-                                if stream.reservation(offer, cfg.out_cap) > max_bytes {
-                                    break 'exchange error_step(mut b.writer, 500, b.clock,
-                                        clock.deadline_after_ms(returned, cfg.write_ms), b.stop)
+                                let required = stream.reservation(offer, cfg.out_cap)
+                                if required > max_bytes {
+                                    break 'exchange BudgetRefused(StreamBytes(max_bytes, required))
                                 }
                                 MoveSocket(ToStream(take offer))
                             },
-                            Error(Allocation(_)) => error_step(mut b.writer, 503, b.clock,
-                                clock.deadline_after_ms(returned, cfg.write_ms), b.stop),
-                            Error(_) => error_step(mut b.writer, 500, b.clock,
+                            Error(e) => handler_error_step(mut output, e, b.clock,
                                 clock.deadline_after_ms(returned, cfg.write_ms), b.stop),
                         }
                     },
-                    Ok(Reply(take reply)) => break 'exchange handle_reply(mut b, mut out, Ok(
-                        take reply), h.version, verb == string.as_bytes("HEAD"), meta.close, cfg,
-                        mut cache, entry.finished, state),
-                    Error(e) => break 'exchange handle_reply(mut b, mut out, Error(e), h.version,
-                        verb == string.as_bytes("HEAD"), meta.close, cfg, mut cache, entry.finished,
-                        state),
+                    Ok(Reply(take reply)) => break 'exchange handle_reply(mut output, mut b,
+                        mut out, Ok(take reply), h.version, verb == string.as_bytes("HEAD"),
+                        meta.close, cfg, mut cache, entry.finished, state),
+                    Error(e) => break 'exchange handle_reply(mut output, mut b, mut out, Error(e),
+                        h.version, verb == string.as_bytes("HEAD"), meta.close, cfg, mut cache,
+                        entry.finished, state),
                 }
             } else {
                 let finished: Option[fn(S)] = None
-                break 'exchange handle_reply(mut b, mut out, route_response(routes, normalized,
-                    options_star), h.version, verb == string.as_bytes("HEAD"), meta.close, cfg,
-                    mut cache, finished, state)
+                break 'exchange handle_reply(mut output, mut b, mut out, route_response(routes,
+                    normalized, options_star), h.version, verb == string.as_bytes("HEAD"),
+                    meta.close, cfg, mut cache, finished, state)
             }
             result
         }
         match take outcome {
             Ok(take step) => take step,
-            Error(_) => error_step(mut b.writer, 503, b.clock, clock.deadline_after_ms(host.mono_ns(
-                b.clock), cfg.write_ms), b.stop),
+            Error(c) => BudgetRefused(HandlerBytes(c)),
         }
     }
     (take step, Some(take b))
 }
 
-fn handle_reply[S: send](mut b: Body, mut out: Bytes, take result: Result[Response, HandlerError],
-    version: u8, suppress: bool, request_close: bool, cfg: Config, mut cache: http_writer.DateCache,
-    finished: Option[fn(S)], state: S) -> Step waits {
+fn handle_reply[S: send](mut output: ReplyGuard, mut b: Body, mut out: Bytes, take result: Result[
+    Response, HandlerError], version: u8, suppress: bool, request_close: bool, cfg: Config,
+    mut cache: http_writer.DateCache, finished: Option[fn(S)], state: S) -> Step waits {
     let returned = host.mono_ns(b.clock)
     if let Some(e) = b.fault {
         if e.status == 408 || e.status == 503 {
-            return timed_error_step(mut b, e.status, clock.deadline_after_ms(returned,
-                cfg.write_ms))
+            return timed_error_step(mut output, mut b, e.status, returned, cfg)
         }
     }
     if returned >= clamp_deadline(b.stop, b.handler_deadline) {
-        return timed_error_step(mut b, 503, clock.deadline_after_ms(returned, cfg.write_ms))
+        return timed_error_step(mut output, mut b, 503, returned, cfg)
     }
     // Stream and upgrade outcomes take the halves here, before any
     // response is committed. The caller owns ordinary close and drain.
     let mut reply = match take result {
         Ok(take r) => take r,
         Error(e) => {
-            let status: u16 = match e {
-                Allocation(_) => 503,
-                _ => 500
-            }
-            return error_step(mut b.writer, status, b.clock, clock.deadline_after_ms(returned,
+            return handler_error_step(mut output, e, b.clock, clock.deadline_after_ms(returned,
                 cfg.write_ms), b.stop)
         },
     }
     let abandon_expect = b.expect_continue && b.decoder.state != Finished
     let close = request_close || stop_deadline(b.stop) != None || reply.close || b.fault != None ||
         abandon_expect
-    let sent = send_response(mut b, mut out, reply, version, suppress, close, cfg, mut cache)
+    let sent = send_response(mut output, mut b, mut out, reply, version, suppress, close, cfg,
+        mut cache)
     reply.release = None
     if let Some(take permit) = replace(mut reply.read_permit, None) {
         let mut held = take permit
@@ -1430,6 +1562,7 @@ fn handle_reply[S: send](mut b: Body, mut out: Bytes, take result: Result[Respon
         read_done(take held)
     }
     match sent {
+        OutputRefused(reason) => BudgetRefused(reason),
         FinalReply(true) => if close {
             RepliedAndClose(Completed)
         } else {
@@ -1448,6 +1581,11 @@ type ConnectionSignal: send = ReadSlot(u64, Sender[ReadSignal]) | ReadDone(u64) 
     http_front.ExchangeTarget]) | ListenerFailed(NetError) | PromoteUpgrade(UpgradeRequest)
     | PromoteStream(StreamRequest) | Established(u64, u64) | Phase(u64, bool, Sender[bool])
     | StreamReady(u64, u64, stream.StopHandle) | Stop(Arc[Option[u64]]) | StopExpired
+
+type ChildNotice: send {
+    slot: ChildSlot,
+    fallback: Option[ReplyGuard]
+}
 
 type ChildSlot: send = HttpChild(u64) | PromotedChild(u64)
 
@@ -1551,34 +1689,47 @@ scoped type StreamHooks[Q: send, R: send] {
 }
 
 resource type Completion: send {
-    done: Sender[ChildSlot],
+    done: Sender[ChildNotice],
     wake: Sender[ConnectionSignal],
     slot: ChildSlot,
-    armed: bool
+    armed: bool,
+    fallback: Option[ReplyGuard]
 } drop(completion) {
     if completion.armed {
-        let _ = channel.try_send(completion.done, completion.slot)
+        let _ = channel.try_send(completion.done, ChildNotice(slot: completion.slot,
+            fallback: replace(mut completion.fallback, None)))
         // If the inbox is full, its queued event will wake the supervisor.
         let _ = channel.try_send(completion.wake, EndNotice)
     }
 }
 
 type RetireConnection[R: send]: send {
-    context: R,
+    context: Option[R],
+    refusal: Option[(ReplyGuard, HandlerBudget)],
+    cfg: Arc[Config],
+    clock: Clock,
+    stop: Option[DrainSignal],
     run: fn(take R) waits,
     completion: Completion
 }
 
 fn retire_connection[R: send](take job: RetireConnection[R]) waits {
-    let RetireConnection(context: take context, run, completion: take done) = take job
+    let RetireConnection(context: take context, refusal: take refusal, cfg: take cfg, clock,
+        stop: take stop, run, completion: take done) = take job
     let mut completion = take done
     completion.armed = true
-    run(take context)
+    if let Some((take guard, reason)) = take refusal {
+        let mut output = take guard
+        let _ = budget_reply(mut output, cfg, clock, stop, reason)
+    }
+    if let Some(take state) = take context {
+        run(take state)
+    }
 }
 
-fn ignore_retirement(take _context: ()) {}
+fn ignore_retirement[R: send](take _context: R) {}
 
-fn no_connection_retirement(_context: ()) -> bool {
+fn no_connection_retirement[R: send](_context: R) -> bool {
     false
 }
 
@@ -1715,8 +1866,8 @@ fn owned_connection[S: send](take opening: ConnectionStart[S], state: S) waits {
     let mut completion = take notice
     completion.armed = true
     let (r, w) = net.split(take socket)
-    let _ = run_connection(take r, take w, c, cfg, peer, accepted, routes, state, inbox, slot,
-        signal, request_done, take exchange_target)
+    let _ = run_connection(take r, take w, c, mut completion, cfg, peer, accepted, routes, state,
+        inbox, slot, signal, request_done, take exchange_target)
 }
 
 type Secured[S: shareable + send]: send {
@@ -1734,15 +1885,16 @@ fn secured_connection[S: shareable + send](take opening: ConnectionStart[S], sec
     completion.armed = true
     if let Ok((take r, take w)) = https.handshake(take socket, secured.tls, At(c,
         clock.deadline_after_ms(accepted, cfg.first_head_ms))) {
-        let _ = run_connection(take r, take w, c, cfg, peer, accepted, routes, secured.state, inbox,
-            slot, signal, request_done, take exchange_target)
+        let _ = run_connection(take r, take w, c, mut completion, cfg, peer, accepted, routes,
+            secured.state, inbox, slot, signal, request_done, take exchange_target)
     }
 }
 
-fn run_connection[S: send](take r: ReadHalf, take w: WriteHalf, c: Clock, cfg: Config, peer: Ip,
-    accepted: u64, routes: router.Router[S], state: S, inbox: Sender[ConnectionSignal], slot: u64,
-    signal: Option[DrainSignal], request_done: Option[fn(S, RequestEnd) waits],
-    take exchange_target: Option[http_front.ExchangeTarget]) -> u64 waits {
+fn run_connection[S: send](take r: ReadHalf, take w: WriteHalf, c: Clock,
+    mut completion: Completion, cfg: Config, peer: Ip, accepted: u64, routes: router.Router[S],
+    state: S, inbox: Sender[ConnectionSignal], slot: u64, signal: Option[DrainSignal],
+    request_done: Option[fn(S, RequestEnd) waits], take exchange_target: Option[
+    http_front.ExchangeTarget]) -> u64 waits {
     let mut reader = take r
     let mut writer = take w
     let mut input: Bytes = list.with_capacity(cfg.head_max + cfg.pipeline_max + cfg.body_inline)
@@ -1842,16 +1994,33 @@ fn run_connection[S: send](take r: ReadHalf, take w: WriteHalf, c: Clock, cfg: C
         }
         list.clear(mut scratch)
         let (reuse, input_at, scratch_at, offer) = {
+            completion.fallback = Some(http_writer.ReplyGuard(writer: Writable(take writer),
+                suppress: part(input, parsed.method) == b"HEAD", committed: false))
             let initial = Body(input: view input, input_at: head.end, reader: take reader,
-                writer: take writer, scratch: take scratch, scratch_at: 0, decoder: decoder(frame,
-                head, cfg.body_max, cfg.head_max), fields_max: cfg.fields_max, clock: c,
+                interim: None, scratch: take scratch, scratch_at: 0, decoder: decoder(frame, head,
+                cfg.body_max, cfg.head_max), fields_max: cfg.fields_max, clock: c,
                 stop: share_signal(signal), body_deadline: clock.deadline_after_ms(completed,
                 cfg.body_ms), handler_deadline: clock.deadline_after_ms(completed, cfg.handler_ms),
                 write_ms: cfg.write_ms, pipeline_max: cfg.pipeline_max,
                 expect_continue: policy.expect_continue, read_control: ReadControl(
                 inbox: channel.sender(inbox), slot: slot), fault: None, output_failed: false)
-            let (step, remaining) = handle(input, parsed, policy, frame, peer, take initial,
-                mut out, cfg, routes, state, mut date)
+            let (step, remaining, take next_writer) = if let Some(mut guard) = completion.fallback {
+                let (decision, remaining) = handle(input, parsed, policy, frame, peer, take initial,
+                    mut guard, mut out, cfg, routes, state, mut date)
+                let step = match take decision {
+                    BudgetRefused(reason) => budget_reply(mut guard, cfg, c, signal, reason),
+                    take other => take other,
+                }
+                http_writer.ready_writer(mut guard)
+                let Writable(take next_writer) = replace(mut guard.writer, Released) else {
+                    fail("missing response writer")
+                }
+                (take step, take remaining, take next_writer)
+            } else {
+                fail("missing response writer")
+            }
+            writer = take next_writer
+            completion.fallback = None
             if let Some(finished_request) = request_done {
                 let ending: RequestEnd = match step {
                     MoveSocket(_) => Transferred,
@@ -1859,6 +2028,7 @@ fn run_connection[S: send](take r: ReadHalf, take w: WriteHalf, c: Clock, cfg: C
                     Keep(..) => Completed,
                     RepliedAndClose(cause) => cause,
                     CloseConnection(cause) => cause,
+                    BudgetRefused(_) => PeerLost,
                 }
                 finished_request(state, ending)
             }
@@ -1883,12 +2053,12 @@ fn run_connection[S: send](take r: ReadHalf, take w: WriteHalf, c: Clock, cfg: C
                     (false, None)
                 },
                 CloseConnection(_) => (false, None),
+                BudgetRefused(_) => (false, None),
                 MoveSocket(take offer) => (false, Some(take offer)),
             }
-            let Body(reader: take next_reader, writer: take next_writer, scratch: take s, input_at,
-                scratch_at, ..) = take body
+            let Body(reader: take next_reader, scratch: take s, input_at, scratch_at, ..) =
+                take body
             reader = take next_reader
-            writer = take next_writer
             scratch = take s
             (reuse, input_at, scratch_at, take offer)
         }
@@ -1969,7 +2139,7 @@ pub fn front_request(data: Bytes, head: http1.Head, index: router.RouteIndex, bo
     let wire = frame_fields(data, view head, fields, body_max) ?=> |problem| problem.status
     let decoded_path = router.request_segments(part(data, meta.path)) ?=> |problem| match problem {
         BadTarget => 400u16,
-        TargetCapacity => 503u16,
+        TargetCapacity(_, _) => 503u16,
     }
     let key: Option[u64] = if part(data, meta.path) == b"*" {
         None
@@ -2144,13 +2314,13 @@ pub fn supervisor_bytes(cfg: Config, router_size: u64, retirement_slot: u64, lis
     let streams = order.min(cfg.streams_max, cfg.sockets_max)
     let upgrades = order.min(cfg.upgrades_max, cfg.sockets_max)
     let promoted = int.checked_add(streams, upgrades)?
-    let complete = charge.block(bytes[(Sender[ChildSlot], Sender[ConnectionSignal], ChildSlot,
-        bool)], 0u64)?
+    let complete = charge.block(bytes[(Sender[ChildNotice], Sender[ConnectionSignal], ChildSlot,
+        bool, Option[ReplyGuard])], 0u64)?
     let conn = int.checked_add(complete, int.checked_add(state_bytes, charge.task(bytes[()],
         bytes_for_connection(cfg))?)?)?
     let mut total = 0u64
     for term in[charge.counted(router_size)?, charge.counted(bytes[Config])?, charge.channel(
-        bytes[ConnectionSignal], cfg.inbox_cap)?, charge.channel(bytes[ChildSlot], order.max(1u64,
+        bytes[ConnectionSignal], cfg.inbox_cap)?, charge.channel(bytes[ChildNotice], order.max(1u64,
         int.checked_add(conns, promoted)?))?, charge.latest()?, charge.counted(bytes[Option[u64]])?,
         charge.task(bytes[()], 64u64)?, charge.seq(bytes[Option[HttpSlot]], conns)?, charge.seq(
         retirement_slot, conns)?, charge.seq(bytes[Option[PromotedSlot]], promoted)?, charge.seq(
@@ -2218,7 +2388,7 @@ fn promotion_slot(slots: List[Option[PromotedSlot]], start: u64, end: u64) -> u6
 }
 
 fn promote_upgrade[U: send, R: send](mut group: ServerTasks, tasks: Tasks, tx: Sender[
-    ConnectionSignal], done: Sender[ChildSlot], end: u64, mut generation: u64, signal: Option[
+    ConnectionSignal], done: Sender[ChildNotice], end: u64, mut generation: u64, signal: Option[
     DrainSignal], state_max: u64, make_session: scoped[view] fn(u64, Option[R]) -> Option[
     upgrade.Session[U]], states: List[Option[R]], take request: UpgradeRequest) {
     let UpgradeRequest(source_slot: slot, transfer: take transfer, reserve, run,
@@ -2229,7 +2399,7 @@ fn promote_upgrade[U: send, R: send](mut group: ServerTasks, tasks: Tasks, tx: S
         return
     }
     let completion = match Completion(done: channel.sender(done), wake: channel.sender(tx),
-        slot: PromotedChild(vacant), armed: false) {
+        slot: PromotedChild(vacant), armed: false, fallback: None) {
         Ok(take x) => take x,
         Error(_) => {
             let _ = channel.try_send(reply, Some(take transfer))
@@ -2287,7 +2457,7 @@ fn promote_upgrade[U: send, R: send](mut group: ServerTasks, tasks: Tasks, tx: S
 }
 
 fn promote_stream[Q: send, R: send](mut group: ServerTasks, tasks: Tasks, tx: Sender[
-    ConnectionSignal], done: Sender[ChildSlot], from: u64, mut in_first_phase: u64,
+    ConnectionSignal], done: Sender[ChildNotice], from: u64, mut in_first_phase: u64,
     mut generation: u64, signal: Option[DrainSignal], hooks: StreamHooks[Q, R], states: List[Option[
     R]], take request: StreamRequest) {
     let StreamRequest(source_slot: slot, transfer: take transfer, reply: take reply) = take request
@@ -2298,7 +2468,7 @@ fn promote_stream[Q: send, R: send](mut group: ServerTasks, tasks: Tasks, tx: Se
         return
     }
     let completion = match Completion(done: channel.sender(done), wake: channel.sender(tx),
-        slot: PromotedChild(vacant), armed: false) {
+        slot: PromotedChild(vacant), armed: false, fallback: None) {
         Ok(take x) => take x,
         Error(_) => {
             let _ = channel.try_send(reply, Some(take transfer))
@@ -2488,7 +2658,7 @@ pub fn serve_https[S: shareable + send](take listeners: List[Listener], c: Clock
     serve_without_managed(take listeners, c, tasks, take cfg, take routes, make, run, take incoming)
 }
 
-fn unused_managed(take job: stream.Work, take _context: ()) waits {
+fn unused_managed[Q: send](take job: stream.Work, take _context: Q) waits {
     stream.drive(take job)
 }
 
@@ -2533,12 +2703,16 @@ pub fn serve_connection_ingress[S: send, R: send, U: send](take ingress: Ingress
     needs_retirement: fn(R) -> bool, retire: fn(take R) waits, make_session: scoped[view] fn(u64,
     Option[R]) -> Option[upgrade.Session[U]], take incoming: Option[Receiver[u64]]) -> Result[(),
     ServeError] waits {
-    let unused: scoped[view] fn(Option[R]) -> Option[()] = fn(_retirement: Option[R]) -> Option[
-        ()] {
-        None
-    }
-    serve_ingress(take ingress, c, tasks, take cfg, take routes, state_bytes, plan, request_done,
-        needs_retirement, retire, 0, unused, unused_managed, fn() {}, make_session, take incoming)
+    let lifecycle = ConnectionLifecycle(state_bytes, stream_bytes: 0, request_done,
+        needs_retirement, retire)
+    let promotion: PromotionConfig[S, (), R, U] = PromotionConfig(lifecycle, make_state: fn() ->
+        ConnectionPlan[S, R] {
+        plan()
+    }, make_stream: no_stream, drive: unused_managed, retired: None, make_session: Some(fn(key: u64,
+        context: Option[R]) -> Option[upgrade.Session[U]] {
+        make_session(key, context)
+    }))
+    serve_ingress(take ingress, c, tasks, take cfg, take routes, promotion, take incoming)
 }
 
 /// Uses the same HTTP connection loop and starts application subscription
@@ -2554,50 +2728,89 @@ pub fn serve_with_stream_factory[S: send, Q: send, R: send](take listeners: List
         Q] {
         Some(make_stream())
     }
-    serve_with_promotion_context(take listeners, c, tasks, take cfg, take routes, state_bytes,
-        make_state, request_done, needs_retirement, retire, stream_bytes, contextual, drive,
-        retired, upgrade.no_session, take incoming)
+    let lifecycle = ConnectionLifecycle(state_bytes, stream_bytes, request_done, needs_retirement,
+        retire)
+    let promotion: PromotionConfig[S, Q, R, ()] = PromotionConfig(lifecycle, make_state: fn() ->
+        ConnectionPlan[S, R] {
+        make_state()
+    }, make_stream: contextual, drive, retired: Some(scoped fn() {
+        retired()
+    }), make_session: None)
+    serve_with_promotion_context(take listeners, c, tasks, take cfg, take routes, promotion,
+        take incoming)
+}
+
+/// The factories and lifecycle hooks for a connection that can promote its socket.
+pub scoped type PromotionConfig[S: send, Q: send, R: send, U: send] {
+    lifecycle: ConnectionLifecycle[S, R],
+    make_state: scoped[view] fn() -> ConnectionPlan[S, R],
+    make_stream: scoped[view] fn(Option[R]) -> Option[Q],
+    drive: fn(take stream.Work, take Q) waits,
+    retired: Option[scoped[view] fn()],
+    make_session: Option[scoped[view] fn(u64, Option[R]) -> Option[upgrade.Session[U]]]
+}
+
+pub type ConnectionLifecycle[S: send, R: send] {
+    state_bytes: u64,
+    stream_bytes: u64,
+    request_done: fn(S, RequestEnd) waits,
+    needs_retirement: fn(R) -> bool,
+    retire: fn(take R) waits
+}
+
+fn request_complete[S: send](_state: S, _end: RequestEnd) {}
+
+fn no_stream[R: send](_retirement: Option[R]) -> Option[()] {
+    None
+}
+
+pub fn promotion_defaults[S: send, R: send](state_bytes: u64) -> ConnectionLifecycle[S, R] {
+    ConnectionLifecycle(state_bytes, stream_bytes: 0, request_done: request_complete,
+        needs_retirement: no_connection_retirement, retire: ignore_retirement)
 }
 
 /// Supplies stream and upgrade contexts from the originating connection's supervisor state.
 pub fn serve_with_promotion_context[S: send, Q: send, R: send, U: send](take listeners: List[
     Listener], c: Clock, tasks: Tasks, take cfg: Config, take routes: router.Router[S],
-    state_bytes: u64, make_state: scoped[view] fn() -> ConnectionPlan[S, R], request_done: fn(S,
-    RequestEnd) waits, needs_retirement: fn(R) -> bool, retire: fn(take R) waits, stream_bytes: u64,
-    make_stream: scoped[view] fn(Option[R]) -> Option[Q], drive: fn(take stream.Work, take Q) waits,
-    retired: scoped[view] fn(), make_session: scoped[view] fn(u64, Option[R]) -> Option[
-    upgrade.Session[U]], take incoming: Option[Receiver[u64]]) -> Result[(), ServeError] waits {
-    serve_ingress(Listeners(take listeners), c, tasks, take cfg, take routes, state_bytes,
-        make_state, request_done, needs_retirement, retire, stream_bytes, make_stream, drive,
-        retired, make_session, take incoming)
+    promotion: PromotionConfig[S, Q, R, U], take incoming: Option[Receiver[u64]]) -> Result[(),
+    ServeError] waits {
+    serve_ingress(Listeners(take listeners), c, tasks, take cfg, take routes, promotion,
+        take incoming)
 }
 
 pub fn serve_ingress[S: send, Q: send, R: send, U: send](take ingress: Ingress, c: Clock,
-    tasks: Tasks, take cfg: Config, take routes: router.Router[S], state_bytes: u64,
-    make_state: scoped[view] fn() -> ConnectionPlan[S, R], request_done: fn(S, RequestEnd) waits,
-    needs_retirement: fn(R) -> bool, retire: fn(take R) waits, stream_bytes: u64,
-    make_stream: scoped[view] fn(Option[R]) -> Option[Q], drive: fn(take stream.Work, take Q) waits,
-    retired: scoped[view] fn(), make_session: scoped[view] fn(u64, Option[R]) -> Option[
-    upgrade.Session[U]], take incoming: Option[Receiver[u64]]) -> Result[(), ServeError] waits {
+    tasks: Tasks, take cfg: Config, take routes: router.Router[S], promotion: PromotionConfig[S, Q,
+    R, U], take incoming: Option[Receiver[u64]]) -> Result[(), ServeError] waits {
     let make: scoped[view] fn() -> Result[ConnectionPlan[S, R], Capacity] = fn() -> Result[
         ConnectionPlan[S, R], Capacity] {
-        bound bytes state_bytes {
-            make_state()
+        bound bytes promotion.lifecycle.state_bytes {
+            (promotion.make_state)()
         }
     }
     let subscription: scoped[view] fn(Option[R]) -> Result[Option[Q], Capacity] = fn(
         retirement: Option[R]) -> Result[Option[Q], Capacity] {
-        bound bytes stream_bytes {
-            make_stream(retirement)
+        bound bytes promotion.lifecycle.stream_bytes {
+            (promotion.make_stream)(retirement)
         }
     }
     let cleanup: scoped[view] fn() = fn() {
-        retired()
+        if let Some(on_retired) = view promotion.retired {
+            on_retired()
+        }
     }
-    let hooks = StreamHooks(make: subscription, drive: drive, retired: cleanup)
+    let session: scoped[view] fn(u64, Option[R]) -> Option[upgrade.Session[U]] = fn(key: u64,
+        context: Option[R]) -> Option[upgrade.Session[U]] {
+        if let Some(callback) = view promotion.make_session {
+            callback(key, context)
+        } else {
+            None
+        }
+    }
+    let hooks = StreamHooks(make: subscription, drive: promotion.drive, retired: cleanup)
     let run: fn(take ConnectionStart[S], S) waits = owned_connection
-    serve_internal(take ingress, c, tasks, take cfg, take routes, make, run, hooks, make_session,
-        Some(request_done), needs_retirement, retire, take incoming)
+    serve_internal(take ingress, c, tasks, take cfg, take routes, make, run, hooks, session, Some(
+        promotion.lifecycle.request_done), promotion.lifecycle.needs_retirement,
+        promotion.lifecycle.retire, take incoming)
 }
 
 fn serve_internal[S: send, E: send, Q: send, R: send, U: send](take ingress: Ingress, c: Clock,
@@ -2652,7 +2865,7 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send](take ingress: Ing
     let promoted_slots = int.saturating_add(upgrade_slots, stream_slots)
     let mut slots: List[Option[HttpSlot]] = list.with_capacity(http_slots)
     let mut promoted: List[Option[PromotedSlot]] = list.with_capacity(promoted_slots)
-    let (done_tx, done_rx): (Sender[ChildSlot], Receiver[ChildSlot]) = channel.new(order.max(
+    let (done_tx, done_rx): (Sender[ChildNotice], Receiver[ChildNotice]) = channel.new(order.max(
         int.saturating_add(http_slots, promoted_slots), 1))
     for _ in 0u64 .. http_slots {
         let _ = list.push(mut slots, None)
@@ -2743,7 +2956,8 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send](take ingress: Ing
                         },
                     }
                     let completion = match Completion(done: channel.sender(done_tx),
-                        wake: channel.sender(tx), slot: HttpChild(vacant), armed: true) {
+                        wake: channel.sender(tx), slot: HttpChild(vacant), armed: true,
+                        fallback: None) {
                         Ok(take x) => take x,
                         Error(_) => {
                             refuse(mut group.refusals, take socket, at)
@@ -2941,7 +3155,8 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send](take ingress: Ing
             },
             ListenerFailed(e) => return Error(Network(e)),
         }
-        while let Ok(slot) = channel.try_receive(done_rx) {
+        while let Ok(take notice) = channel.try_receive(done_rx) {
+            let ChildNotice(slot, fallback: take fallback) = take notice
             match slot {
                 HttpChild(i) => {
                     let ended = replace(mut group.connections[i], None)
@@ -2952,7 +3167,18 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send](take ingress: Ing
                         } else {
                             None
                         }
-                        let _ = task.join(take child)
+                        let joined = task.join(take child)
+                        let mut refusal: Option[(ReplyGuard, HandlerBudget)] = None
+                        if let Some(take guarded) = take fallback {
+                            if let Error(Failed(causes)) = joined {
+                                for cause in causes {
+                                    if let Capacity(problem) = cause.kind {
+                                        refusal = Some((take guarded, HandlerBytes(problem)))
+                                    }
+                                    break
+                                }
+                            }
+                        }
                         if first {
                             in_first_phase -= 1
                         }
@@ -2960,11 +3186,21 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send](take ingress: Ing
                             Some(take state) if needs_retirement(state) => Some(take state),
                             _ => None,
                         }
-                        if let Some(take state) = take retirement_work {
+                        let cleanup_needed = match retirement_work {
+                            Some(_) => true,
+                            None => false
+                        }
+                        let refused = match refusal {
+                            Some(_) => true,
+                            None => false
+                        }
+                        if cleanup_needed || refused {
                             let completion = Completion(done: channel.sender(done_tx),
-                                wake: channel.sender(tx), slot: HttpChild(i),
-                                armed: false) ?=> |_| Configuration
-                            let job = RetireConnection(context: take state, run: retire,
+                                wake: channel.sender(tx), slot: HttpChild(i), armed: false,
+                                fallback: None) ?=> |_| Configuration
+                            let job = RetireConnection(context: take retirement_work,
+                                refusal: take refusal, cfg: arc.share(settings), clock: c,
+                                stop: share_signal(signal), run: retire,
                                 completion: take completion)
                             let retire_child: fn(take RetireConnection[R]) waits = retire_connection
                             let retired_child = task.spawn(tasks, bytes 4096u64, take job,
@@ -3061,13 +3297,8 @@ fn message_framing(b: Bytes, h: View[http1.Head], fields: FramingFields, body_ma
     Ok(ContentLength(size))
 }
 
-type BodyState: key = Fixed | UntilEof | Size | SizeWs | ExtStart | ExtName | ExtNameWs
-    | ExtValueStart | ExtToken | ExtQuote | ExtEscape | ExtAfter | ExtWs | ChunkLf | ChunkData
-    | DataCr | DataLf | TrailerStart | TrailerName | TrailerValue | TrailerLf | TrailerEndLf
-    | Finished | Broken
-
 pub type Decoder {
-    state: BodyState,
+    state: http1.BodyState,
     used: u64,
     decoded: u64,
     remaining: u64,
@@ -3108,201 +3339,6 @@ pub fn decoder(frame: Framing, h: http1.Head, body_max: u64, head_max: u64) -> D
     d
 }
 
-fn fail(mut d: Decoder, status: u16) {
-    d.error = failure(status)
-    d.state = Broken
-}
-
-fn token(c: u8) -> bool {
-    int.is_ascii_alpha(c) || int.is_ascii_digit(c) || c == 33 || c == 35 || c == 36 || c == 37 ||
-        c == 38 || c == 39 || c == 42 || c == 43 || c == 45 || c == 46 || c == 94 || c == 95 || c ==
-        96 || c == 124 || c == 126
-}
-
-fn extension_end(c: u8, mut d: Decoder) {
-    if c == b';' {
-        d.state = ExtStart
-    } else if c == 13 {
-        d.state = ChunkLf
-    } else if http_connection_fields.whitespace(c) {
-        d.state = ExtWs
-    } else {
-        fail(mut d, 400)
-    }
-}
-
-fn extension_name_end(c: u8, mut d: Decoder) {
-    if c == b'=' {
-        d.state = ExtValueStart
-    } else if http_connection_fields.whitespace(c) {
-        d.state = ExtNameWs
-    } else {
-        extension_end(c, mut d)
-    }
-}
-
-fn chunk_line(c: u8, mut d: Decoder) {
-    match d.state {
-        Size => {
-            match int.ascii_digit(c, 16) {
-                Some(nibble) => {
-                    let digit: u64 = int.widen(nibble)
-                    if d.digits == 16 || d.size > (18446744073709551615u64 - digit) / 16 {
-                        fail(mut d, 400)
-                    } else {
-                        d.size = d.size * 16 + digit
-                        d.digits += 1
-                    }
-                },
-                None => {
-                    if d.digits == 0 {
-                        fail(mut d, 400)
-                    } else if http_connection_fields.whitespace(c) {
-                        d.state = SizeWs
-                    } else {
-                        extension_end(c, mut d)
-                    }
-                }
-            }
-        },
-        SizeWs => {
-            if c == b';' {
-                d.state = ExtStart
-            } else if !http_connection_fields.whitespace(c) {
-                fail(mut d, 400)
-            }
-        },
-        ExtStart => {
-            if token(c) {
-                d.state = ExtName
-            } else if !http_connection_fields.whitespace(c) {
-                fail(mut d, 400)
-            }
-        },
-        ExtName => {
-            if !token(c) {
-                extension_name_end(c, mut d)
-            }
-        },
-        ExtNameWs => {
-            if c == b'=' {
-                d.state = ExtValueStart
-            } else if c == b';' {
-                d.state = ExtStart
-            } else if !http_connection_fields.whitespace(c) {
-                fail(mut d, 400)
-            }
-        },
-        ExtValueStart => {
-            if c == b'"' {
-                d.state = ExtQuote
-            } else if token(c) {
-                d.state = ExtToken
-            } else if !http_connection_fields.whitespace(c) {
-                fail(mut d, 400)
-            }
-        },
-        ExtToken => {
-            if !token(c) {
-                extension_end(c, mut d)
-            }
-        },
-        ExtQuote => {
-            if c == b'"' {
-                d.state = ExtAfter
-            } else if c == b'\\' {
-                d.state = ExtEscape
-            } else if !http_connection_fields.field_value(c) {
-                fail(mut d, 400)
-            }
-        },
-        ExtEscape => {
-            if http_connection_fields.field_value(c) {
-                d.state = ExtQuote
-            } else {
-                fail(mut d, 400)
-            }
-        },
-        ExtAfter => extension_end(c, mut d),
-        ExtWs => {
-            if c == b';' {
-                d.state = ExtStart
-            } else if !http_connection_fields.whitespace(c) {
-                fail(mut d, 400)
-            }
-        },
-        ChunkLf => {
-            if c != 10 {
-                fail(mut d, 400)
-            } else if d.size > d.body_max - d.decoded {
-                fail(mut d, 413)
-            } else {
-                d.remaining = d.size
-                if d.size == 0 {
-                    d.state = TrailerStart
-                } else {
-                    d.state = ChunkData
-                }
-                d.size = 0
-                d.digits = 0
-                d.line_bytes = 0
-            }
-        },
-        _ => {}
-    }
-}
-
-fn in_trailers(state: BodyState) -> bool {
-    state == TrailerStart || state == TrailerName || state == TrailerValue || state == TrailerLf ||
-        state == TrailerEndLf
-}
-
-fn trailer(c: u8, mut d: Decoder) {
-    match d.state {
-        TrailerStart => {
-            if c == 13 {
-                d.state = TrailerEndLf
-            } else if !token(c) {
-                fail(mut d, 400)
-            } else if d.trailer_fields == 64 {
-                fail(mut d, 431)
-            } else {
-                d.trailer_fields += 1
-                d.state = TrailerName
-            }
-        },
-        TrailerName => {
-            if c == b':' {
-                d.state = TrailerValue
-            } else if !token(c) {
-                fail(mut d, 400)
-            }
-        },
-        TrailerValue => {
-            if c == 13 {
-                d.state = TrailerLf
-            } else if !http_connection_fields.field_value(c) {
-                fail(mut d, 400)
-            }
-        },
-        TrailerLf => {
-            if c == 10 {
-                d.state = TrailerStart
-            } else {
-                fail(mut d, 400)
-            }
-        },
-        TrailerEndLf => {
-            if c == 10 {
-                d.state = Finished
-            } else {
-                fail(mut d, 400)
-            }
-        },
-        _ => {}
-    }
-}
-
 /// Returns the number of consecutive payload bytes allowed by the decoder.
 /// None indicates framing or completion. A zero window requires EOF.
 pub fn body_payload(d: Decoder) -> Option[u64] {
@@ -3335,66 +3371,7 @@ pub fn advance_body_payload(mut d: Decoder, n: u64) {
 /// Done leaves the pipelined tail untouched. Data is a view into this input.
 /// Ex: `http.decode(mut d, input)`.
 pub fn decode(mut d: Decoder, b: Bytes) -> BodyProgress {
-    d.used = 0
-    loop {
-        if d.state == Finished {
-            return Done
-        }
-        if d.state == Broken {
-            return Failed(d.error)
-        }
-        if d.used == list.len(b) {
-            if in_trailers(d.state) && d.trailer_bytes >= d.head_max {
-                fail(mut d, 431)
-                continue
-            }
-            if d.line_bytes == 1024 {
-                fail(mut d, 400)
-                continue
-            }
-            return More
-        }
-        if let Some(window) = body_payload(d) {
-            let start = d.used
-            let n = order.min(window, list.len(b) - start)
-            if n == 0 {
-                fail(mut d, 413)
-                continue
-            }
-            d.used += n
-            advance_body_payload(mut d, n)
-            return Data(http1.Span(start, end: d.used))
-        }
-        let c = b[d.used]
-        d.used += 1
-        if in_trailers(d.state) {
-            if d.trailer_bytes >= d.head_max {
-                fail(mut d, 431)
-            } else {
-                d.trailer_bytes += 1
-                trailer(c, mut d)
-            }
-        } else if d.state == DataCr {
-            if c == 13 {
-                d.state = DataLf
-            } else {
-                fail(mut d, 400)
-            }
-        } else if d.state == DataLf {
-            if c == 10 {
-                d.state = Size
-            } else {
-                fail(mut d, 400)
-            }
-        } else {
-            if d.line_bytes == 1024 {
-                fail(mut d, 400)
-            } else {
-                d.line_bytes += 1
-                chunk_line(c, mut d)
-            }
-        }
-    }
+    http1.decode_body(mut d, b)
 }
 
 /// End of input finishes a close-delimited body. A short Content-Length
@@ -3406,7 +3383,8 @@ pub fn body_eof(mut d: Decoder) -> Result[(), BodyError] {
         return Ok(())
     }
     if d.state != Broken {
-        fail(mut d, 400)
+        d.error = failure(400)
+        d.state = Broken
     }
     Error(d.error)
 }

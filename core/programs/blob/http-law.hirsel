@@ -216,6 +216,7 @@ type ListenerJob: send {
 }
 
 fn serve_http(take job: ListenerJob) waits {
+    let (budget_log, _) = provide.stderr(bytes 0, None)
     let ListenerJob(listener: take socket, clock, tasks, state: take state, stop: take stop) =
         take job
     let mut routes: std.router.Builder[ServerState] = std.router.builder()
@@ -226,7 +227,7 @@ fn serve_http(take job: ListenerJob) waits {
     result.unwrap(std.router.add(mut routes, "GET", "/{key}", std.router.Route(
         handler: download_route, body_max: None, upgrade_bytes: None, stream_bytes: Some(131072),
         steps: None)))
-    let mut cfg = std.http.defaults()
+    let mut cfg = std.http.defaults(budget_log)
     cfg.sockets_max = 8
     cfg.conns_max = 4
     cfg.http_max = 4
