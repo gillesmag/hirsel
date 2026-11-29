@@ -2,6 +2,7 @@
 pub mod call;
 mod checked;
 pub use checked::Driver;
+pub use hirsel_core_ids::module_build::ExportSelection;
 pub mod cli;
 pub mod cli_tools;
 pub mod code_admission;
@@ -199,7 +200,7 @@ pub struct CheckProduct {
     native_entry: Option<native::EntryBinding>,
     test_entries: BTreeMap<DefPath, Result<native::EntryDecl, String>>,
     /// Closed `pub fn` and entry PACK-14/15 exports captured during check.
-    pub pack_exports: BTreeMap<DefPath, PackExportDecl>,
+    pub pack_exports: BTreeMap<ExportSelection, PackExportDecl>,
     export_declarations: BTreeMap<DefPath, hirsel_core_ir::normal::ExportDeclaration>,
     pub(crate) program_exports: Option<BTreeMap<String, ProgramExport>>,
     headers: Arc<reuse::Headers>,
@@ -296,7 +297,7 @@ impl Driver {
         meter: &mut Meter,
         record: Option<&request_record::Request>,
         report_authority: bool,
-        pack_exports: &[DefPath],
+        pack_exports: &[ExportSelection],
         mut compute: Option<&mut compute::Selection<'_>>,
         reuse: checked::CheckReuse<'_, '_>,
     ) -> io::Result<Checked> {
@@ -956,17 +957,14 @@ impl Driver {
                     let (path, decl) = native::bind_entry(&mut p, &path);
                     result.test_entries.insert(path, decl);
                 }
-                let fd = &p.fns[f];
-                let want_export = request.entry.as_ref() == Some(&fd.path)
-                    || pack_exports.contains(&fd.path)
-                    || program_exports.as_ref().is_some_and(|rows| {
-                        rows.values().any(|row| {
-                            row.role == ProgramExportRole::Publish && row.path == fd.path
-                        })
-                    });
-                if want_export {
-                    result.collect_pack_export(&p, f);
-                }
+                program_exports::bind(
+                    &mut result,
+                    &p,
+                    f,
+                    request.entry.as_ref(),
+                    program_exports.as_ref(),
+                    pack_exports,
+                );
             }
             let test_sources = modules
                 .iter()

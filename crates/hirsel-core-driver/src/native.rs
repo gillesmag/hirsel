@@ -754,7 +754,7 @@ impl CheckProduct {
                     .iter()
                     .map(|path| {
                         self.pack_exports.get(path).ok_or_else(|| {
-                            NativeStop::Entry(format!("missing checked module export {path}"))
+                            NativeStop::Entry(format!("missing checked module export {path:?}"))
                         })
                     })
                     .collect::<Result<_, _>>()?

@@ -9,6 +9,7 @@ TEST_FILES_ENV = {
         "HIRSEL_PLACE_TEST_PACKAGES": "//:place-starter-packages",
         "HIRSEL_PLACE_TEST_TYPESCRIPT": "//tools/buck2:sdk-typescript",
     },
+    "hirsel-pack-test-pack_export_abi": {"HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain-host"},
     "hirsel-compiler-unittest": {
         "HIRSEL_COMPILER_WORKER": "//:hirsel-core-driver-bin-hirsel",
     },

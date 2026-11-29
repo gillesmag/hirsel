@@ -34,6 +34,7 @@ pub use type_limits::{LAYOUT_BYTES, TYPE_DEPTH, TYPE_NODES};
 mod types;
 
 pub use body::flow::Facts as FlowFacts;
+pub use body::pack_export::PackActivation;
 pub use body::{
     CoreCheck, Counts, Emitter, GLUE_OPERATIONS, GenericTemplate, NamePart, import_instance,
     is_glue, materialize, materialize_glue,

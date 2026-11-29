@@ -1,11 +1,15 @@
 //! PACK-14/15 typed export adapters, real loader handle binding, sharing, and reflection.
 use super::*;
+#[path = "pack_activation.rs"]
+mod activation;
+pub use activation::PackActivation;
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::RtOp;
 
 /// Metadata emitted for one PACK-14/15 module export.
 pub struct PackExportMeta {
     pub adapter: FuncId,
+    pub root: FuncId,
     pub adapter_symbol: String,
     pub entry_identity: ContentHash,
     pub descriptor_symbol: Option<String>,
@@ -186,6 +190,7 @@ impl Emitter {
             identity_static.map(|_| self.module.descriptor_symbol(adapter, &adapter_symbol));
         Some(PackExportMeta {
             adapter,
+            root: raw,
             adapter_symbol,
             entry_identity,
             descriptor_symbol,
@@ -640,5 +645,52 @@ impl Cx<'_, '_, '_> {
 
         self.start(join);
         Some(self.pointer(to, n))
+    }
+}
+
+impl Emitter {
+    /// Resolve the arguments in PROG-9 order and have the ordinary call checker
+    /// establish the bounds before emitting an adapter.
+    pub fn pack_selection(
+        &mut self,
+        p: &Program,
+        item: usize,
+        selection: &hirsel_core_ids::module_build::ExportSelection,
+    ) -> Option<Vec<TyId>> {
+        let fd = &p.fns[item];
+        if fd.generics.is_empty() {
+            return (selection.arguments.is_empty() && selection.dictionaries.is_empty())
+                .then(Vec::new);
+        }
+        let order = crate::identity::type_parameter_order(&p.decls, &p.types, fd)?;
+        if order.len() != selection.arguments.len()
+            || fd.generics.iter().filter(|g| !g.region).count() != order.len()
+        {
+            return None;
+        }
+        let mut args = vec![UNIT; fd.generics.len()];
+        for (slot, name) in order.into_iter().zip(&selection.arguments) {
+            let mut matches = (0..p.types.len()).map(|i| TyId(i as u32)).filter(|&ty| {
+                !has_param(&p.types, ty)
+                    && !super::code_describe::names_region(&p.types, ty)
+                    && crate::identity::closed_type_text(&p.decls, &p.types, ty)
+                        .is_some_and(|text| &text == name)
+            });
+            args[slot as usize] = matches.next()?;
+            if matches.next().is_some() {
+                return None;
+            }
+        }
+        let mut c = Cx::new(p, item, self);
+        let found = args.iter().copied().map(Some).collect::<Vec<_>>();
+        let n = c.header;
+        c.determined(item, &found, &mut vec![false; args.len()], n, n);
+        if !c.out.refusals.is_empty() || c.out.resource_refusal.is_some() {
+            return None;
+        }
+        let (raw, _) = c.instance_row(item, &args).ok()?;
+        let identity = c.code_identity_recipe(item, raw, &args)?.render(&[])?;
+        let checked = hirsel_core_ids::module_build::ExportSelection::from_descriptor(&identity)?;
+        (checked == *selection).then_some(args)
     }
 }

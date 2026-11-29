@@ -321,6 +321,16 @@ pub(crate) fn link(
     roots: &[Root<'_>],
     sites: Vec<u8>,
 ) -> Result<Image, String> {
+    link_private(header, objects, roots, &[], sites)
+}
+
+pub(super) fn link_private(
+    header: Header,
+    objects: &[&[u8]],
+    roots: &[Root<'_>],
+    private: &[&str],
+    sites: Vec<u8>,
+) -> Result<Image, String> {
     let arch = header.target.arch();
     let mut link = Link {
         arch,
@@ -370,6 +380,16 @@ pub(crate) fn link(
     // Keep the sections the roots reach.
     let mut pending = Vec::new();
     let mut entries = Vec::new();
+    for &name in private {
+        let &(object, symbol) = link
+            .globals
+            .get(name.as_bytes())
+            .ok_or_else(|| format!("private entry {name} is not defined"))?;
+        let Target::Place(part, _) = link.resolve(object, symbol, 0)? else {
+            return refuse(format_args!("private entry {name} is not code"));
+        };
+        pending.push(part);
+    }
     for root in roots {
         let Some(&(object, symbol)) = link.globals.get(root.symbol.as_bytes()) else {
             return refuse(format_args!("entry {} is not defined", root.symbol));

@@ -453,3 +453,16 @@ pub(crate) fn closed_type_text(
     words.ty(types, ty)?;
     words.parameters.is_empty().then_some(words.s)
 }
+
+pub(crate) fn type_parameter_order(
+    decls: &crate::Rows<TypeDecl>,
+    t: &impl TyRead,
+    fd: &FnDecl,
+) -> Option<Vec<u32>> {
+    let TyKind::Fn(ps, result, waits, Callable::Plain) = t.kind(fd.callable) else {
+        return None;
+    };
+    let mut words = Words::new(decls, true);
+    words.callable(t, ps, *result, *waits)?;
+    Some(words.parameters)
+}

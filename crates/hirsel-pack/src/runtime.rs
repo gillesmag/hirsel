@@ -98,6 +98,7 @@ fn malformed_str(m: Malformed) -> &'static str {
         Malformed::TextFixups => "malformed module text fixups",
         Malformed::DataFixups => "malformed module data fixups",
         Malformed::Entries => "malformed module entries",
+        Malformed::Bindings => "malformed module bindings",
         Malformed::Spans => "malformed module spans",
         Malformed::Sites => "malformed module sites",
         Malformed::Names => "malformed module names",

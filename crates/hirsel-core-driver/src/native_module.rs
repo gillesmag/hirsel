@@ -9,6 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::sync::Arc;
 
+#[path = "native_module/activation.rs"]
+mod activation;
 #[path = "module_link.rs"]
 pub(super) mod link;
 
@@ -43,6 +45,9 @@ fn emit_adapter(
         .find(|name| **name == export.adapter_symbol)
     {
         *name = symbol.to_owned();
+    }
+    if let Some(activation) = export.activation {
+        symbols[activation.adapter.index()] = hirsel_mod::ACTIVATOR.to_owned();
     }
     let obj = super::emit_unit(&export.module, || symbols, options, object_key, &instance)
         .map_err(|message| NativeStop::Emit {
@@ -195,7 +200,7 @@ impl CheckProduct {
         )));
         let export = self
             .pack_exports
-            .get(entry)
+            .get(&crate::ExportSelection::plain(entry.clone()))
             .ok_or_else(|| build_error("missing Store retain adapter"))?;
         let layout = crate::program_exports::store_retain_layout(export).ok_or_else(|| {
             build_error("Store retain adapter has a different signature or layout")
@@ -242,7 +247,7 @@ impl CheckProduct {
     /// signature digest on either Cranelift or LLVM.
     pub fn build_pack_module(
         &self,
-        exports: &[DefPath],
+        exports: &[crate::ExportSelection],
         options: &NativeOptions,
     ) -> Result<Vec<u8>, NativeStop> {
         if exports.is_empty() {
@@ -259,7 +264,7 @@ impl CheckProduct {
         let mut decls = Vec::with_capacity(candidates.len());
         for path in candidates {
             let decl = self.pack_exports.get(path).ok_or_else(|| {
-                NativeStop::Entry(format!("no closed PACK-14 export available for {path}"))
+                NativeStop::Entry(format!("no closed PACK-14 export available for {path:?}"))
             })?;
             decls.push(decl);
         }
@@ -271,35 +276,11 @@ impl CheckProduct {
         let mut address_parts: Vec<ContentHash> = Vec::with_capacity(exports.len());
         let mut adapter_objects = Vec::with_capacity(decls.len());
         for decl in &decls {
-            let reached = self.reachable_objects(&decl.path, options)?;
-            let instances = reached.require_native(self, &decl.path, options)?;
-            let reached_addr = reached.address(&decl.path)?;
-            address_parts.push(reached_addr);
-            for (id, rev) in reached.revisions()? {
-                all_revisions.insert(id, rev);
-            }
-            if let Some((idx, _)) = decl
-                .module
-                .functions
-                .iter()
-                .enumerate()
-                .find(|(_, f)| f.pack_export)
-            {
-                let root = decl
-                    .module
-                    .revision_root(hirsel_core_ir::FuncId(idx as u32));
-                all_revisions.insert(
-                    root.identity().clone(),
-                    hirsel_core_ir::code_revision(reached_addr),
-                );
-            }
-            for inst in instances {
-                for item in reached.materialized.items(inst)? {
-                    all_items.insert(item.clone());
-                }
-            }
-            let (objects, _) = self.emit_reached(&decl.path, &reached, options)?;
-            drop(reached);
+            let deps = activation::dependencies(self, decl, options, target)?;
+            address_parts.extend(deps.addresses);
+            all_revisions.extend(deps.revisions);
+            all_items.extend(deps.items);
+            let objects = deps.objects;
             let mut counters = crate::reach::ReachCounters::default();
             let refs: Vec<_> = objects.iter().collect();
             let members = match super::link_input::object_members(&refs, &mut counters)? {
@@ -357,7 +338,13 @@ impl CheckProduct {
             .collect();
         let site_bytes =
             crate::native_entry::encode_module_sources(&sources).map_err(build_error)?;
-        let image = link::link(header, &inputs, &roots, site_bytes).map_err(NativeStop::Module)?;
+        let private = if decls.iter().any(|decl| decl.activation.is_some()) {
+            &[hirsel_mod::ACTIVATOR][..]
+        } else {
+            &[]
+        };
+        let image = link::link_private(header, &inputs, &roots, private, site_bytes)
+            .map_err(NativeStop::Module)?;
         let bytes = image.encode();
         hirsel_mod::Module::parse(&bytes)
             .map_err(|e| build_error(format_args!("the linked image is {e:?}")))?;

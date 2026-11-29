@@ -25,6 +25,8 @@ pub mod read_source;
 mod worker;
 pub use publication::{PUBLICATION_WORKER, PublishRequest};
 
+pub use hirsel_core_ids::module_build::ExportSelection;
+
 pub use check_library::{
     AuthorityCard, AuthorityVerdict, CarriedAuthority, CheckLibraryCaps, CheckLibraryRequest,
     CheckedBinding, CheckedHeader, CheckedLibrary, HistoryRow, InterfaceItem, InterfaceModule,
@@ -154,6 +156,15 @@ fn module_reply_io(error: std::io::Error) -> Refusal {
     }
 }
 
+/// Write one checked instance selection to a PACK-3 worker request.
+pub fn write_export_selection(
+    mut out: impl Write,
+    selection: &ExportSelection,
+) -> std::io::Result<()> {
+    serde_json::to_writer(&mut out, selection)?;
+    out.write_all(b"\n")
+}
+
 impl Service {
     /// A service that runs the `hirsel` tool at `worker`, at most `workers` at once with
     /// at most `queue` more waiting, and keeps its files under `scratch`.
@@ -216,29 +227,25 @@ impl Service {
     }
 
     /// Compile the selected closed functions into a single module in the capped
-    /// worker. Paths are fully qualified. An empty selection emits the program root.
+    /// worker. An empty selection emits the program root.
     pub fn compile_exports(
         &self,
         request: &Request<'_>,
-        exports: &[&str],
+        exports: &[ExportSelection],
     ) -> Result<Built, Refusal> {
-        let input = request
-            .files
-            .iter()
-            .map(|(name, bytes)| (name.len() as u64).saturating_add(bytes.len() as u64))
-            .chain(
-                exports
-                    .iter()
-                    .map(|path| (path.len() as u64).saturating_add(1)),
-            )
-            .fold(0u64, u64::saturating_add);
-        if input > self.caps.input_bytes {
-            return Err(Refusal::Limit(Limit::Input));
-        }
-        for path in exports {
-            if path.is_empty() || path.contains(['\r', '\n']) {
-                return Err(Refusal::Rejected("invalid module export path".into()));
+        let source_bytes = request.files.iter().fold(0u64, |sum, (name, bytes)| {
+            sum.saturating_add(name.len() as u64)
+                .saturating_add(bytes.len() as u64)
+        });
+        let mut selected = Vec::new();
+        for export in exports {
+            write_export_selection(&mut selected, export).map_err(unavailable)?;
+            if source_bytes.saturating_add(selected.len() as u64) > self.caps.input_bytes {
+                return Err(Refusal::Limit(Limit::Input));
             }
+        }
+        if source_bytes > self.caps.input_bytes {
+            return Err(Refusal::Limit(Limit::Input));
         }
         for (name, _) in request.files {
             let inside = Path::new(name)
@@ -280,9 +287,7 @@ impl Service {
             Stdio::null()
         } else {
             let mut file = tempfile::tempfile_in(&job.0).map_err(unavailable)?;
-            for export in exports {
-                writeln!(file, "{export}").map_err(unavailable)?;
-            }
+            file.write_all(&selected).map_err(unavailable)?;
             file.rewind().map_err(unavailable)?;
             file.into()
         };

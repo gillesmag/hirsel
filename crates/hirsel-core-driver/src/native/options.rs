@@ -46,7 +46,7 @@ pub struct NativeOptions {
     pub output: PathBuf,
     pub output_kind: OutputKind,
     /// Optional explicit list of closed function exports for `OutputKind::Module` (PACK-14/15).
-    pub module_exports: Vec<DefPath>,
+    pub module_exports: Vec<crate::ExportSelection>,
     pub root_limit: u64,
     pub(crate) place_allowance: Option<u64>,
     pub instance_limit: usize,

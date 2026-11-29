@@ -1,6 +1,6 @@
 //! The selected package's typed release exports.
-use crate::{CheckProduct, ContentHash, DefPath, NativeStop, Reachable};
-use hirsel_core_front::{Program, TyKind};
+use crate::{CheckProduct, ContentHash, DefPath, ExportSelection, NativeStop, Reachable};
+use hirsel_core_front::{Emitter, Program, TyKind};
 use hirsel_core_resolve::SourceId;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -18,12 +18,66 @@ pub(crate) fn adapter_identity(member: &hirsel_core_ir::Identity) -> hirsel_core
 #[derive(Clone)]
 pub struct PackExportDecl {
     pub path: DefPath,
+    pub(crate) adapter: hirsel_core_ir::FuncId,
+    pub(crate) root: hirsel_core_ir::FuncId,
     pub adapter_symbol: String,
     pub entry_identity: ContentHash,
     pub descriptor_symbol: Option<String>,
     pub signature: ContentHash,
     pub waits: bool,
     pub module: Arc<hirsel_core_ir::Module>,
+    pub(crate) activation: Option<hirsel_core_front::PackActivation>,
+}
+
+pub(crate) fn bind(
+    result: &mut CheckProduct,
+    p: &Program,
+    f: usize,
+    entry: Option<&DefPath>,
+    program_exports: Option<&BTreeMap<String, ProgramExport>>,
+    pack_exports: &[ExportSelection],
+) {
+    let fd = &p.fns[f];
+    if fd.body.is_none() || fd.is_test || fd.drop_of.is_some() || fd.clone_of.is_some() {
+        return;
+    }
+    let program_root = entry == Some(&fd.path)
+        || program_exports.as_ref().is_some_and(|rows| {
+            rows.values()
+                .any(|row| row.role == ProgramExportRole::Publish && row.path == fd.path)
+        });
+    let plain = ExportSelection::plain(fd.path.clone());
+    let selected = pack_exports.iter().filter(|row| row.definition == fd.path);
+    for selection in selected.chain(program_root.then_some(&plain)) {
+        if result.pack_exports.contains_key(selection) {
+            continue;
+        }
+        let mut em = Emitter::new();
+        let Some(args) = em.pack_selection(p, f, selection) else {
+            continue;
+        };
+        if let Some(meta) = em.emit_pack_export(p, f, &args) {
+            let activation = (pack_exports == std::slice::from_ref(selection))
+                .then(|| em.emit_pack_activation(p, f, &args))
+                .flatten();
+            em.seal();
+            result.pack_exports.insert(
+                selection.clone(),
+                PackExportDecl {
+                    path: fd.path.clone(),
+                    adapter: meta.adapter,
+                    root: meta.root,
+                    adapter_symbol: meta.adapter_symbol,
+                    entry_identity: meta.entry_identity,
+                    descriptor_symbol: meta.descriptor_symbol,
+                    signature: meta.signature,
+                    waits: meta.waits,
+                    module: Arc::new(em.module),
+                    activation,
+                },
+            );
+        }
+    }
 }
 
 pub(crate) fn declared(request: &crate::CheckRequest) -> Option<BTreeMap<String, ProgramExport>> {
@@ -115,7 +169,7 @@ pub(crate) fn check(
                 }
                 product
                     .pack_exports
-                    .get(&export.path)
+                    .get(&ExportSelection::plain(export.path.clone()))
                     .ok_or_else(|| fail("Publish requires an admitted PACK-15 signature"))?
                     .signature
             }
@@ -136,35 +190,6 @@ pub(crate) fn check(
 }
 
 impl CheckProduct {
-    pub(crate) fn collect_pack_export(&mut self, program: &Program<'_>, item: usize) {
-        let fd = &program.fns[item];
-        if fd.body.is_none()
-            || fd.is_test
-            || fd.drop_of.is_some()
-            || fd.clone_of.is_some()
-            || fd.has_region_parameters
-            || fd.generics.iter().any(|g| !g.region)
-        {
-            return;
-        }
-        let mut emitter = hirsel_core_front::Emitter::new();
-        if let Some(meta) = emitter.emit_pack_export(program, item, &[]) {
-            emitter.seal();
-            self.pack_exports.insert(
-                fd.path.clone(),
-                PackExportDecl {
-                    path: fd.path.clone(),
-                    adapter_symbol: meta.adapter_symbol,
-                    entry_identity: meta.entry_identity,
-                    descriptor_symbol: meta.descriptor_symbol,
-                    signature: meta.signature,
-                    waits: meta.waits,
-                    module: Arc::new(emitter.module),
-                },
-            );
-        }
-    }
-
     pub(crate) fn walk_program_exports(
         &self,
         entry: &DefPath,

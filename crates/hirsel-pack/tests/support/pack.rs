@@ -64,7 +64,11 @@ fn pkg(name: &str) -> PackageId {
     }
 }
 
-fn check_app(source: &str, dir: &Path, exports: &[DefPath]) -> Arc<CheckProduct> {
+fn check_app(
+    source: &str,
+    dir: &Path,
+    exports: &[hirsel_core_driver::ExportSelection],
+) -> Arc<CheckProduct> {
     let app_file = dir.join("main.hirsel");
     let req = CheckRequest {
         manifest: None,
@@ -114,7 +118,7 @@ impl CompiledModule {
         let path = DefPath::from_full(&format!("app@1/main/{fn_name}")).unwrap();
         self.product
             .pack_exports
-            .get(&path)
+            .get(&hirsel_core_driver::ExportSelection::plain(path))
             .unwrap_or_else(|| panic!("missing pack_export {fn_name}"))
             .entry_identity
     }
@@ -124,7 +128,7 @@ impl CompiledModule {
         let decl = self
             .product
             .pack_exports
-            .get(&path)
+            .get(&hirsel_core_driver::ExportSelection::plain(path))
             .unwrap_or_else(|| panic!("missing pack_export {fn_name}"));
         (decl.signature, decl.waits)
     }
@@ -149,9 +153,13 @@ fn compile_pack_target(
     target: hirsel_core_layout::Target,
 ) -> CompiledModule {
     let dir = tempfile::tempdir().unwrap();
-    let exports: Vec<DefPath> = export_names
+    let exports: Vec<_> = export_names
         .iter()
-        .map(|name| DefPath::from_full(&format!("app@1/main/{name}")).unwrap())
+        .map(|name| {
+            hirsel_core_driver::ExportSelection::plain(
+                DefPath::from_full(&format!("app@1/main/{name}")).unwrap(),
+            )
+        })
         .collect();
     let product = check_app(source, dir.path(), &exports);
     let mut opts = NativeOptions::development(

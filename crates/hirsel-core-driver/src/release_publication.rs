@@ -307,7 +307,7 @@ impl CheckProduct {
                 });
                 if role == Role::Publish {
                     let (group, body) = publish_adapter(
-                        &self.pack_exports[&declared.path],
+                        &self.pack_exports[&crate::ExportSelection::plain(declared.path.clone())],
                         store,
                         &released.addresses,
                     )?;

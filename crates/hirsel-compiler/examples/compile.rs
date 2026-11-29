@@ -23,7 +23,7 @@ fn main() {
     ] = &args[..]
     else {
         eprintln!(
-            "usage: compile <hirsel> <scratch> <package> <target> <cpu> <memory> <wall> [fully qualified export ...]"
+            "usage: compile <hirsel> <scratch> <package> <target> <cpu> <memory> <wall> [export selector JSON ...]"
         );
         std::process::exit(2);
     };
@@ -47,7 +47,10 @@ fn main() {
         .collect();
     let target = Target::from_triple(target).unwrap();
     let service = Service::new(worker.into(), scratch.into(), caps, 1, 0);
-    let exports = exports.iter().map(String::as_str).collect::<Vec<_>>();
+    let exports = exports
+        .iter()
+        .map(|s| serde_json::from_str(s).expect("export selector JSON"))
+        .collect::<Vec<_>>();
     let request = Request {
         files: &files,
         target,

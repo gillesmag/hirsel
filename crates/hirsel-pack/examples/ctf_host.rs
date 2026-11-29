@@ -184,11 +184,15 @@ struct Host {
 
 impl Host {
     fn compile(&self, file: &str, source: &[u8], exports: &[&str]) -> Result<Vec<u8>, Refusal> {
-        let exports: Vec<String> = exports
+        let exports: Vec<_> = exports
             .iter()
-            .map(|export| format!("local/app@1/{export}"))
+            .map(|export| {
+                hirsel_compiler::ExportSelection::plain(
+                    hirsel_core_ids::DefPath::from_full(&format!("local/app@1/{export}")).unwrap(),
+                )
+            })
             .collect();
-        let exports: Vec<&str> = exports.iter().map(String::as_str).collect();
+
         let request = Request {
             files: &[(file, source)],
             target: hirsel_code::TARGET,

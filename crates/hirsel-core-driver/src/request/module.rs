@@ -1,6 +1,6 @@
 //! The capped module worker receives its host's typed export selection on stdin.
 use super::{CheckRequest, Driver, Meter, NativeOptions, Outcome, conclude, output};
-use hirsel_core_ids::{DefPath, module_build::ModuleBuild};
+use hirsel_core_ids::module_build::{ExportSelection, ModuleBuild};
 use std::io::{self, BufRead};
 
 pub(super) const STORE_RETAIN_WORKER: &str = "--emit-store-retain-objects";
@@ -9,10 +9,10 @@ fn store_retain_worker() -> bool {
     std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(STORE_RETAIN_WORKER))
 }
 
-pub(super) fn exports() -> io::Result<Vec<DefPath>> {
+pub(super) fn exports() -> io::Result<Vec<ExportSelection>> {
     if store_retain_worker() {
         return Ok(vec![
-            DefPath::from_full("platform@1/store_tool/retain").unwrap(),
+            ExportSelection::plain(hirsel_core_ids::DefPath::from_full("platform@1/store_tool/retain").unwrap()),
         ]);
     }
     if !super::launch::module_worker() {
@@ -23,19 +23,15 @@ pub(super) fn exports() -> io::Result<Vec<DefPath>> {
         .lines()
         .map(|line| {
             let line = line?;
-            DefPath::from_full(&line).ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    format!("invalid module export {line:?}"),
-                )
-            })
+            serde_json::from_str(&line)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
         })
         .collect()
 }
 
 pub(super) fn build(
     request: CheckRequest,
-    exports: &[DefPath],
+    exports: &[ExportSelection],
     meter: &mut Meter,
     options: &NativeOptions,
     sources: &crate::SourceFiles,
@@ -50,7 +46,7 @@ pub(super) fn build(
         }
     } else {
         let built = if store_retain_worker() {
-            product.store_retain_objects(&exports[0], options)
+            product.store_retain_objects(&exports[0].definition, options)
         } else {
             product
                 .build_pack_module(exports, options)

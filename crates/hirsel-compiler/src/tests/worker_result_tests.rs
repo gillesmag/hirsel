@@ -29,7 +29,11 @@ fn capped_worker_emits_the_selected_typed_exports() {
         hirsel_mod::NO_DESCRIPTOR
     );
     let names = ["local/app@1/main/left", "local/app@1/main/right"];
-    let built = service.compile_exports(&request, &names).unwrap();
+    let select = |path: &str| {
+        crate::ExportSelection::plain(hirsel_core_ids::DefPath::from_full(path).unwrap())
+    };
+    let names_selected = names.map(select);
+    let built = service.compile_exports(&request, &names_selected).unwrap();
     let module = hirsel_mod::Module::parse(&built.bytes).unwrap();
     let entries: Vec<_> = module.entries().collect();
     assert_eq!(entries.len(), names.len());
@@ -50,7 +54,7 @@ fn capped_worker_emits_the_selected_typed_exports() {
         assert!(descriptor.revision.is_some());
     }
     let reversed = service
-        .compile_exports(&request, &[names[1], names[0]])
+        .compile_exports(&request, &[select(names[1]), select(names[0])])
         .unwrap();
     assert_eq!(built, reversed);
     let recording = service
@@ -59,14 +63,17 @@ fn capped_worker_emits_the_selected_typed_exports() {
                 policy: hirsel_mod::RECORDING,
                 ..request
             },
-            &names,
+            &names_selected,
         )
         .unwrap();
     assert_ne!(recording.key, built.key);
     let recording = hirsel_mod::Module::parse(&recording.bytes).unwrap();
     assert_eq!(recording.header.policy, hirsel_mod::RECORDING);
     assert!(matches!(
-        service.compile_exports(&request, &[names[0], "local/app@1/main/absent"]),
+        service.compile_exports(
+            &request,
+            &[select(names[0]), select("local/app@1/main/absent")]
+        ),
         Err(Refusal::Unsupported(_))
     ));
 }

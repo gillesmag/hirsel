@@ -236,6 +236,7 @@ pub fn call_via_bind() -> Big {
     }
 }
 
+mod mixed_place;
 mod parity_law;
 mod slot_laws;
 

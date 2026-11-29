@@ -66,7 +66,7 @@ mod depth_steps;
 mod editor;
 use editor::EditorType;
 mod exits;
-mod pack_export;
+pub(crate) mod pack_export;
 mod pack_export_ops;
 mod pack_witness;
 use exits::{Frame, FrameKind};

@@ -115,7 +115,7 @@ impl Driver {
     pub fn check_pack_exports(
         &mut self,
         request: CheckRequest,
-        exports: &[DefPath],
+        exports: &[crate::ExportSelection],
         meter: &mut Meter,
     ) -> io::Result<Arc<CheckProduct>> {
         hirsel_core_ids::published::catch_io(|| {

@@ -196,8 +196,11 @@ fleet worker may be configured with a shared builder on the same machine instead
 program sees one `Compiler` capability either way.
 
 A request carries one package's source files (path and bytes), a target, a backend and
-policy bits. The host may select closed named exports by fully qualified path. Their
-names count toward the input cap. The worker checks the source and links the union
+policy bits. Each selected export names one closed instance by its definition path,
+closed type arguments and bound dictionaries in PROG-9 descriptor order. A
+monomorphic selection has two empty lists. The worker checks the instance against
+the declaration. An open generic selection is refused. The encoded selections count
+toward the input cap. The worker checks the source and links the union
 of the selected functions' reachable units with their PACK-15 adapters. Reordering
 the selection preserves the module bytes and key. An empty selection builds the
 program entry. Policy bit 0 selects the same recording instrumentation as
@@ -872,11 +875,42 @@ Compute, granted, transact, query and fenced-attempt entries retain their regist
 order, identities, schemas, authority checks, store replay and bounds. Local typed
 calls use PACK-15 directly. A wire or journal boundary still runs its declared codec.
 
-A private bound registration table owns its image through invocation and capture
-cleanup. A selected same-image callback, including one nested inside a Runner
-environment, borrows that owner. A callback from another unloadable image must
-arrive with its original owner. The activator transfers the table with its owners
-before it releases the registration pin. Only a table borrow exposes its captures.
+For a packed Place, assembly requests the checked registration function by its
+closed PACK-3 instance identity. The module contains its reachable code and
+its private activation and binding adapters. PACK-7 admits the resulting import
+table before activation. A process-hosted Place enters through the Serve root.
+
+The private activation span is named `hirsel_pack_place_bind`. Its directory
+ends the literal band with consecutive candidate records followed by their
+little-endian `u32` count. The records have no padding or data fixups.
+The directory orders rows by the closed adapter's instance digest.
+Each row contains the 32-byte instance digest, the 32-byte PACK-15 signature, the
+32-byte PACK-16 witness of its capture type, then little-endian `u32` words for
+registration kind, adapter text offset, capture size, capture alignment and cleanup
+text offset and flags. Bit 0 of flags records `waits`; all other bits are zero.
+Kind tags are compute (0), granted (1), transact (2), query (3) and
+fenced attempt (4). Text offsets name function starts in the same image. An all-ones
+cleanup offset denotes a capture with no cleanup. A private adapter can be invoked
+only through its selected registration.
+
+A successful activation produces rows in insertion order. Each row names its
+candidate by directory index and owns the entry key, byte and step bounds, and an
+aligned value of the candidate's closed capture type. Compute and granted capture
+the selected function and codecs. Transact and fenced attempt capture the actual run
+function, its typed environment and codecs. A transact row carries its recovery
+mode. A query captures the selected function, caller mode, handle projection, ordered
+slot declarations and their selectors. Slot names and schemas come from the same
+registration that supplied the key. Store handles and grants enter at invocation.
+
+The activation moves each live capture once. Native field placement, variant tags
+and element strides follow the closed type's target layout. A private bound table owns
+its image through invocation and capture cleanup. Its own image backs a same-image
+callback, including a callback selected at run time inside a Runner environment.
+A callback from another unloadable image must arrive with its original owner.
+The activator transfers the table and its owners before releasing the registration
+pin. Only a table borrow exposes captures to their checked adapters. On refusal the
+activation destroys the staged values under their original cleanup recipes and then
+releases their pins.
 
 The installed image is the serving realization of a v7 recipe: it is emitted from the
 `Serve` export's closure only and holds no `Replay` factory, no object reached only from

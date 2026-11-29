@@ -7,6 +7,8 @@ use crate::{
 use hirsel_core_ids::ContentHash;
 use hirsel_core_layout::Target;
 
+mod binding;
+pub use binding::{ACTIVATOR, BindingCandidate, RegistrationKind};
 mod descriptor;
 pub use descriptor::Descriptor;
 
@@ -20,6 +22,7 @@ pub enum Malformed {
     TextFixups,
     DataFixups,
     Entries,
+    Bindings,
     Spans,
     Sites,
     Names,
@@ -221,6 +224,7 @@ impl<'a> Module<'a> {
         if from != bytes.len() {
             return Err(Malformed::Names);
         }
+        self.binding_candidates()?;
         Ok(())
     }
 
