@@ -10,7 +10,7 @@ pub struct Pending {
 }
 
 pub fn discard(cx: &mut Context) {
-    let Some(pending) = cx.decode.take() else {
+    let Some(pending) = cx.scratch.as_mut().and_then(|s| s.decode.take()) else {
         return;
     };
     let pending = ManuallyDrop::into_inner(pending);

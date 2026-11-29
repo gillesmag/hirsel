@@ -57,7 +57,6 @@ pub struct Context {
     /// Socket prefix of the pinned host registry. The pointer retains the
     /// provenance of the complete registry for host-owned operations.
     pub host_files: *mut hirsel_core_net::Sockets,
-    pub(crate) isolates: Vec<crate::isolate::Reservation>,
     pub step_bounds: crate::steps::Bounds,
     /// This task's unspent step account ids ([`crate::steps::Ids`]).
     pub step_ids: crate::steps::Ids,
@@ -69,16 +68,23 @@ pub struct Context {
     pub frame_lists: crate::frame_list::FrameLists,
     // A contained charge admitted for a slot the allocator has not yet returned.
     admitting: std::cell::Cell<Option<(crate::funding::Payer, u64)>>,
-    pub(crate) spare_isolate_cell: Option<causes::ReservedStorage>,
     pub foreign: *const std::ffi::c_void,
     /// The task's contained instances (FFI-13), dropped at its end.
     pub contained: Option<crate::foreign::contained::TaskInstances>,
     pub root_limit: u64,
     /// The cause in `causes` that the root limit refused, if any (PROG-3).
     pub root_refusal: *const crate::cause::Cause,
-    /// FAIL-17's glue worklist ([`glue`]).
+    /// FAIL-17's fallible glue worklist.
     pub(crate) glue: Vec<[u64; 4]>,
     pub(crate) make_heap: fn() -> std::sync::Arc<crate::task_heap::Heap>,
+    pub(crate) scratch: Option<Box<TaskScratch>>,
+}
+
+/// Isolate reservations and the unpublished decode journal stay with their task.
+#[derive(Default)]
+pub(crate) struct TaskScratch {
+    pub(crate) isolates: Vec<isolate::Reservation>,
+    pub(crate) spare_isolate_cell: Option<causes::ReservedStorage>,
     pub(crate) decode: Option<std::mem::ManuallyDrop<data_decode::Pending>>,
 }
 
@@ -120,12 +126,18 @@ impl Context {
     pub unsafe fn decode_journal(
         &mut self,
     ) -> &mut Option<std::mem::ManuallyDrop<data_decode::Pending>> {
-        &mut self.decode
+        &mut self.scratch_mut().decode
+    }
+
+    pub(crate) fn scratch_mut(&mut self) -> &mut TaskScratch {
+        self.scratch.get_or_insert_with(Box::default)
     }
 
     #[cfg(feature = "unit-check")]
     pub fn has_isolates(&self) -> bool {
-        !self.isolates.is_empty()
+        self.scratch
+            .as_ref()
+            .is_some_and(|s| !s.isolates.is_empty())
     }
 
     pub fn map_keys(&self) -> MapKeys {
@@ -228,19 +240,17 @@ impl Context {
             task_record: None,
             active_resource: std::ptr::null_mut(),
             host_files: std::ptr::null_mut(),
-            isolates: Vec::new(),
             frame_lists: crate::frame_list::FrameLists::new(
                 execution.and_then(crate::execution::Generation::frame_charges),
             ),
             admitting: std::cell::Cell::new(None),
-            spare_isolate_cell: None,
             foreign: std::ptr::null(),
             contained: None,
             root_limit,
             root_refusal: std::ptr::null(),
             glue: Vec::new(),
             make_heap,
-            decode: None,
+            scratch: None,
         }
     }
 
@@ -357,10 +367,9 @@ impl Drop for Context {
             payer.settle(charge);
         }
         self.frame_lists = Default::default();
-        self.isolates.clear();
+        self.scratch = None;
         self.causes = causes::Causes::default();
         self.primary = None;
-        self.spare_isolate_cell = None;
         self.task_record = None;
         self.regions = region::RegionCache::default();
         self.contained = None;

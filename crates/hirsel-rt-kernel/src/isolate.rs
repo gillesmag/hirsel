@@ -33,7 +33,10 @@ fn release_unused(
     storage: causes::ReservedStorage,
 ) {
     payer.refund(&context.current);
-    context.spare_isolate_cell.get_or_insert(storage);
+    context
+        .scratch_mut()
+        .spare_isolate_cell
+        .get_or_insert(storage);
 }
 
 /// Reserve the isolate's cause cell. Refusal is a value and leaves the context
@@ -53,6 +56,7 @@ pub unsafe extern "C" fn hirsel_core_isolate_enter(context: *mut Context) -> Iso
             }
         };
         let storage = context
+            .scratch_mut()
             .spare_isolate_cell
             .take()
             .unwrap_or_else(causes::ReservedStorage::new_uninit);
@@ -64,7 +68,7 @@ pub unsafe extern "C" fn hirsel_core_isolate_enter(context: *mut Context) -> Iso
             used: false,
             stack_limit: crate::stack::tighten(context, 0),
         };
-        context.isolates.push(reservation);
+        context.scratch_mut().isolates.push(reservation);
         IsolateEnter {
             entered: true,
             available: 0,
@@ -79,7 +83,11 @@ pub unsafe extern "C" fn hirsel_core_isolate_leave(context: *mut Context) {
     // SAFETY: the producer closes the top reservation only on a normal body return.
     unsafe {
         let context = &mut *context;
-        let reservation = context.isolates.pop().expect("isolate leave without enter");
+        let reservation = context
+            .scratch_mut()
+            .isolates
+            .pop()
+            .expect("isolate leave without enter");
         crate::stack::restore(context, reservation.stack_limit);
         release_unused(context, reservation.payer, reservation.storage);
         context.causes = reservation.saved;
@@ -93,7 +101,11 @@ pub unsafe extern "C" fn hirsel_core_isolate_catch(context: *mut Context) -> Iso
     // SAFETY: the handler is entered only after the body's cleanup completed.
     unsafe {
         let context = &mut *context;
-        let reservation = context.isolates.pop().expect("isolate catch without enter");
+        let reservation = context
+            .scratch_mut()
+            .isolates
+            .pop()
+            .expect("isolate catch without enter");
         crate::stack::restore(context, reservation.stack_limit);
         let caught = std::mem::take(&mut context.causes);
         let cancelled = caught.iter().next().is_some_and(|cause| {
