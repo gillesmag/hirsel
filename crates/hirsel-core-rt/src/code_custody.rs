@@ -2,7 +2,10 @@
 //! own their own counts. A normal guest drop or transfer removes its count here.
 use super::ops;
 use crate::{causes::CauseData, run_stop};
-use std::{collections::BTreeMap, sync::Mutex};
+use std::{
+    collections::BTreeMap,
+    sync::{Mutex, OnceLock},
+};
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum Owner {
@@ -11,23 +14,60 @@ pub(crate) enum Owner {
     Literal,
 }
 
+type Owners = Mutex<BTreeMap<(Owner, usize), usize>>;
+
+trait References: Send + Sync {
+    fn acquire(&self, key: (Owner, usize));
+    fn transfer(&self, key: (Owner, usize));
+    fn park(&mut self);
+    fn release_stopped(&mut self);
+}
+
 #[derive(Default)]
-pub(crate) struct GuestOwners(Mutex<BTreeMap<(Owner, usize), usize>>);
+pub(crate) struct GuestOwners(OnceLock<Box<dyn References>>);
 
 impl GuestOwners {
     pub(crate) const fn new() -> Self {
-        Self(Mutex::new(BTreeMap::new()))
+        Self(OnceLock::new())
     }
 
     pub(crate) fn park(&mut self) {
-        let owners = self.0.get_mut().unwrap();
+        if let Some(owners) = self.0.get_mut() {
+            owners.park();
+        }
+    }
+
+    pub(crate) fn release_stopped(&mut self) {
+        if let Some(owners) = self.0.get_mut() {
+            owners.release_stopped();
+        }
+    }
+}
+
+impl References for Owners {
+    fn acquire(&self, key: (Owner, usize)) {
+        *self.lock().unwrap().entry(key).or_default() += 1;
+    }
+
+    fn transfer(&self, key: (Owner, usize)) {
+        let mut owners = self.lock().unwrap();
+        if let Some(count) = owners.get_mut(&key) {
+            *count -= 1;
+            if *count == 0 {
+                owners.remove(&key);
+            }
+        }
+    }
+
+    fn park(&mut self) {
+        let owners = self.get_mut().unwrap();
         if owners.is_empty() {
             *owners = BTreeMap::new();
         }
     }
 
-    pub(crate) fn release_stopped(&mut self) {
-        for ((owner, address), count) in std::mem::take(self.0.get_mut().unwrap()) {
+    fn release_stopped(&mut self) {
+        for ((owner, address), count) in std::mem::take(self.get_mut().unwrap()) {
             let pointer = std::ptr::with_exposed_provenance_mut(address);
             for _ in 0..count {
                 // SAFETY: each entry owns a reference retained by the guest.
@@ -49,21 +89,17 @@ impl Owner {
         if !p.is_null()
             && let Some(generation) = run_stop::current_execution()
         {
-            let mut owners = generation.guest_owners.0.lock().unwrap();
-            *owners.entry((self, p.expose_provenance())).or_default() += 1;
+            let owners = generation
+                .guest_owners
+                .0
+                .get_or_init(|| Box::<Owners>::default());
+            owners.acquire((self, p.expose_provenance()));
         }
     }
 
     pub(crate) fn transfer<T>(self, p: *const T) {
-        if let Some(generation) = run_stop::current_execution() {
-            let mut owners = generation.guest_owners.0.lock().unwrap();
-            let key = (self, p.addr());
-            if let Some(count) = owners.get_mut(&key) {
-                *count -= 1;
-                if *count == 0 {
-                    owners.remove(&key);
-                }
-            }
+        if let Some(owners) = run_stop::current_execution().and_then(|g| g.guest_owners.0.get()) {
+            owners.transfer((self, p.addr()));
         }
     }
 }

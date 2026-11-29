@@ -46,6 +46,8 @@ pub struct CauseData {
     /// Mutable count outside the `PROT_READ` mapping.
     refs: AtomicUsize,
     /// Anonymous `PROT_READ` (R/NX) mapping: `[self_ptr: 8][literals][pad8][sites_body]`.
+    /// Loaded literals appoint their guest reference ledger at construction.
+    acquire_guest: fn(*const CauseData),
     chunk: Option<std::sync::Arc<chunks::Chunk>>,
     /// Address of the immutable 8-byte `self_ptr` word at the start of `mapped`.
     slot_addr: usize,
@@ -156,6 +158,7 @@ impl CauseData {
 
         let mut boxed = Box::new(Self {
             refs: AtomicUsize::new(1),
+            acquire_guest: |owner| crate::code::custody::Owner::Literal.acquire(owner),
             chunk: None,
             slot_addr: 0,
             literals_ptr: ptr::null(),
@@ -308,7 +311,8 @@ pub unsafe extern "C" fn hirsel_core_static_frozen(ptr: *const u8, len: usize) -
         };
     }
     if let Some(hit) = crate::code::locate_literal(ptr.addr(), len) {
-        crate::code::custody::Owner::Literal.acquire(hit.owner);
+        // SAFETY: a successful lookup owns one count on this literal.
+        unsafe { ((*hit.owner).acquire_guest)(hit.owner) };
         debug_assert_eq!(hit.owner.addr() & 1, 0);
         return StaticFrozen {
             data: hit.relocated.cast_mut(),
@@ -357,7 +361,8 @@ pub unsafe extern "C" fn hirsel_core_share_static_frozen(metadata: u64) -> bool 
     if metadata != hirsel_core_layout::FROZEN_STATIC_UNCHARGED {
         let owner = ptr::with_exposed_provenance::<CauseData>((metadata & !1) as usize);
         unsafe { CauseData::retain(owner) };
-        crate::code::custody::Owner::Literal.acquire(owner);
+        // SAFETY: the source carrier pins this owner.
+        unsafe { ((*owner).acquire_guest)(owner) };
     }
     true
 }
