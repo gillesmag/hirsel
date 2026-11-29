@@ -68,8 +68,6 @@ impl RootRun {
                 view.or_else(|| root_member.as_ref().map(Member::view))
                     .unwrap(),
             ),
-            ready_tokens: Vec::new(),
-            ready_arms: Vec::new(),
             cancels: Vec::new(),
             #[cfg(feature = "record")]
             outside_cancels: Vec::new(),

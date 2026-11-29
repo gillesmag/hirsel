@@ -76,8 +76,6 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
             test_chooser: None,
             script: None,
             readies: Readies::for_unit(crate::units::current()),
-            ready_tokens: Vec::new(),
-            ready_arms: Vec::new(),
             cancels: Vec::new(),
             #[cfg(feature = "record")]
             outside_cancels: Vec::new(),

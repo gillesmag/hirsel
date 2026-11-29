@@ -194,7 +194,6 @@ mod ready;
 #[cfg(test)]
 pub(crate) use ready::check_ready_scratch;
 pub(crate) use ready::clear_alone;
-use ready::{ready_scratch_bytes, release_ready_scratch};
 
 /// FIFO waiters on one task or channel condition. The owner stays pinned
 /// by every waiter, and registration lasts until a wake or cancellation.
@@ -319,8 +318,6 @@ struct Scheduler {
     #[cfg(any(test, feature = "testing"))]
     script: Option<Arc<crate::schedule_script::ScheduleScript>>,
     readies: Arc<Readies>,
-    ready_tokens: Vec<u64>,
-    ready_arms: Vec<ReadyArm>,
     /// Cancellation requests for tasks parked in a provider operation, in
     /// request order, taken at the next scheduler turn.
     cancels: Vec<*mut Task>,
@@ -502,13 +499,6 @@ impl Scheduler {
                     }
                 }
             }
-        }
-    }
-
-    fn capture_posted(&mut self, captured: &mut Vec<ReadyArm>) {
-        if self.readies.posted.capture_into(&mut self.ready_tokens) {
-            self.parked.capture(self.ready_tokens.drain(..), captured);
-            release_ready_scratch(&mut self.ready_tokens, ready_scratch_bytes() / 2);
         }
     }
 

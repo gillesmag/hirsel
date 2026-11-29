@@ -54,12 +54,12 @@ impl PostedReadiness {
         self.pending.load(Ordering::Acquire)
     }
 
-    pub fn capture_into(&self, batch: &mut Vec<u64>) -> bool {
+    pub fn capture(&self, spare: impl FnOnce() -> Vec<u64>) -> Option<Vec<u64>> {
         if !self.pending.swap(false, Ordering::Acquire) {
-            return false;
+            return None;
         }
-        std::mem::swap(batch, &mut *self.lock());
-        true
+        let spare = spare();
+        Some(std::mem::replace(&mut *self.lock(), spare))
     }
 
     pub fn take_if_pending(&self, token: u64) -> bool {

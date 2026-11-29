@@ -2,6 +2,14 @@ use crate::tasks::{
     Scheduler,
     ready::{ready_scratch_bytes, release_ready_scratch},
 };
+use hirsel_rt_kernel::readiness::arms::ReadyArm;
+use std::cell::Cell;
+
+thread_local! {
+    // Each dispatch returns both buffers empty after applying this run's captured tokens.
+    static TOKENS: Cell<Vec<u64>> = const { Cell::new(Vec::new()) };
+    static ARMS: Cell<Vec<ReadyArm>> = const { Cell::new(Vec::new()) };
+}
 
 #[cfg(feature = "record")]
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -29,7 +37,6 @@ impl Scheduler {
     pub(in crate::tasks) unsafe fn take_wakes(&mut self, net_timeout: i32) {
         // SAFETY: this scheduler owns its tasks and their parked operation frames for the turn.
         unsafe {
-            let mut captured = std::mem::take(&mut self.ready_arms);
             #[cfg(feature = "record")]
             self.take_tape_inputs(WakePhase::Cancellation);
             self.poll_arrivals_and_cancels(net_timeout);
@@ -45,18 +52,24 @@ impl Scheduler {
             }
             #[cfg(not(feature = "record"))]
             (*shared).publish();
-            self.capture_posted(&mut captured);
-            for ready in captured.drain(..) {
-                #[cfg(any(test, feature = "testing"))]
-                if let Some(script) = &self.script {
-                    script.pause(crate::schedule_script::PausePoint::ReadinessTaken {
-                        token: ready.token(),
-                    });
+            if let Some(mut tokens) = self.readies.posted.capture(|| TOKENS.take()) {
+                let mut captured = ARMS.take();
+                self.parked.capture(tokens.drain(..), &mut captured);
+                for ready in captured.drain(..) {
+                    #[cfg(any(test, feature = "testing"))]
+                    if let Some(script) = &self.script {
+                        script.pause(crate::schedule_script::PausePoint::ReadinessTaken {
+                            token: ready.token(),
+                        });
+                    }
+                    self.apply_ready(ready);
                 }
-                self.apply_ready(ready);
+                let budget = ready_scratch_bytes();
+                release_ready_scratch(&mut tokens, budget / 2);
+                release_ready_scratch(&mut captured, budget);
+                TOKENS.set(tokens);
+                ARMS.set(captured);
             }
-            release_ready_scratch(&mut captured, ready_scratch_bytes());
-            self.ready_arms = captured;
             self.take_timers();
         }
     }
