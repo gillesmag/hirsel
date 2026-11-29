@@ -219,6 +219,56 @@ impl Driver {
     }
 }
 
+type CapturedSource = (
+    hirsel_core_resolve::ModulePath,
+    hirsel_core_syntax::ParseMode,
+    bytes::Bytes,
+    ContentHash,
+    Option<String>,
+    bool,
+);
+
+pub(super) fn capture(
+    request: &CheckRequest,
+    meter: &mut Meter,
+) -> io::Result<(Vec<CapturedSource>, usize)> {
+    let _phase = crate::meter::trace::span("capture");
+    // The source digest is reused by file publication.
+    let mut sources = Vec::new();
+    let mut bytes_total = 0;
+    for package in &request.inputs.packages {
+        for source in &package.sources {
+            let bytes = {
+                hirsel_core_front::cost_scope!("non-check", "source file reads");
+                crate::meter::count(crate::meter::Count::FilesOpened, 1);
+                source.read()?
+            };
+            let hash = {
+                hirsel_core_front::cost_scope!("non-check", "source byte hashing");
+                crate::working_sets::source_hash(&source.file, &bytes)
+            };
+            bytes_total += bytes.len();
+            let name = source.name(request.manifest.as_deref())?;
+            sources.push((
+                hirsel_core_resolve::ModulePath {
+                    package: package.package.clone(),
+                    modules: source.modules.clone(),
+                },
+                source.mode(),
+                bytes,
+                hash,
+                name,
+                source
+                    .captured
+                    .as_ref()
+                    .is_some_and(|captured| captured.test),
+            ));
+        }
+    }
+    meter.finish("load/source files and hashes");
+    Ok((sources, bytes_total))
+}
+
 pub(super) fn finish_authority(
     mut result: CheckProduct,
     resolution_inputs: &CorpusManifest,

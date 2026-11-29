@@ -20,7 +20,7 @@ def core_gates(out, call, Raw, fixture_deps):
               "core/tools/edit_latency/resources.rs",
               "core/tools/edit_latency/editor.rs", f"{lsp}/file_uri.rs", f"{lsp}/stdio_client.rs",
               "crates/hirsel-cli/src/testdata/dev_place.hirsel"],
-        features=[], deps=["//:hirsel-guard", "//third-party:serde_json", "//third-party:tempfile"],
+        features=[], deps=["//:hirsel-guard", "//:hirsel-host-tools", "//third-party:serde_json", "//third-party:tempfile"],
         manifest_dir=".", package_name="edit-latency", version="0.0.0", edition="2024",
     ))
 

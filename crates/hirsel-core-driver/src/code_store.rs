@@ -26,7 +26,7 @@ mod pack;
 /// Each cache store's packs as a resident compiler has read them, by its
 /// content store and name.
 pub(crate) static PACKS: crate::working_sets::Memo<PathBuf, Arc<Mutex<pack::Packs>>> =
-    crate::working_sets::Memo::new();
+    crate::working_sets::Memo::for_dev();
 
 /// A launcher publish writes its recipe here until the compiling process exits.
 pub const PUBLISH_RECIPE_STAGE: &str = "HIRSEL_PUBLISH_RECIPE_STAGE";

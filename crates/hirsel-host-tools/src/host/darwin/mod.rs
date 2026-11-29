@@ -437,15 +437,7 @@ pub fn boot_clock_identity() -> Option<String> {
 /// interval the true time lies in: it counts from boot, keeps counting while
 /// the machine sleeps and is never stepped (`clock_gettime(3)`).
 pub fn boot_clock() -> Option<(u64, u64)> {
-    let mut now = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: 0,
-    };
-    // SAFETY: clock_gettime writes one timespec.
-    if unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut now) } != 0 {
-        return None;
-    }
-    let at = u64::try_from(now.tv_sec).ok()? * 1_000_000_000 + u64::try_from(now.tv_nsec).ok()?;
+    let at = super::monotonic_ns().ok()?;
     Some((at, at + 1_000))
 }
 

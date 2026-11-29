@@ -179,6 +179,7 @@ pub(super) fn materialise(
     let pass = Arc::new(crate::test_run::PassFacts::of(
         built.module.as_ref().expect("materialized module"),
     ));
+    crate::working_sets::share_dev_closures(&mut built.children);
     Ok(Materialised {
         pass: Arc::clone(&pass),
         module: built.module.map(|module| {

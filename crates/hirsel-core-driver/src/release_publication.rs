@@ -208,6 +208,7 @@ impl CheckProduct {
         store: &CodeStore,
         n_place: u64,
     ) -> Result<Publication, NativeStop> {
+        let _keys = crate::meter::trace::span("reach/keys");
         let _phase = crate::meter::trace::span("recipe publication");
         if options.recording
             && let Some(stop) = reached.recording_stop(self, entry)?
@@ -403,7 +404,7 @@ impl CheckProduct {
         let map = self.native_sources(&items)?;
         let sources = map.positions();
         let files = index.map(|_| file_digests(&map)).transpose()?;
-        let local = index.filter(|_| store.is_cache() && crate::working_sets::serving());
+        let local = index.filter(|_| store.is_cache() && crate::working_sets::retaining());
         let mut units = BTreeMap::new();
         let mut memos = BTreeMap::new();
         for (identity, anchored) in instances.iter().zip(&anchored) {

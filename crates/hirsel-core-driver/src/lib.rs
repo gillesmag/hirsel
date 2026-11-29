@@ -297,36 +297,7 @@ impl Driver {
             self.layers.shape = None;
             self.layers.tables.clear();
         }
-        // Read source bytes exactly once. The source digest is reused by file publication.
-        let mut sources = vec![];
-        let mut bytes_total = 0;
-        for p in &request.inputs.packages {
-            for s in &p.sources {
-                let bytes = {
-                    hirsel_core_front::cost_scope!("non-check", "source file reads");
-                    crate::meter::count(crate::meter::Count::FilesOpened, 1);
-                    s.read()?
-                };
-                let hash = {
-                    hirsel_core_front::cost_scope!("non-check", "source byte hashing");
-                    crate::working_sets::source_hash(&s.file, &bytes)
-                };
-                bytes_total += bytes.len();
-                let name = s.name(request.manifest.as_deref())?;
-                sources.push((
-                    ModulePath {
-                        package: p.package.clone(),
-                        modules: s.modules.clone(),
-                    },
-                    s.mode(),
-                    bytes,
-                    hash,
-                    name,
-                    s.captured.as_ref().is_some_and(|c| c.test),
-                ));
-            }
-        }
-        meter.finish("load/source files and hashes");
+        let (sources, bytes_total) = checked::capture(&request, meter)?;
         let compiler = self.compiler.0;
         meter.finish("load/compiler identity");
         let image = match &request.library {
@@ -388,6 +359,10 @@ impl Driver {
                 Err(miss) => meter.finish(miss.stage()),
             }
         }
+        if dev.is_some() && working_sets::retaining() {
+            // Exact request hits do not advance the age of the last checked work.
+            working_sets::sets().begin(working_sets::Input::Dev);
+        }
         let prior = check_index::ProgramIndex::open(&store)?;
         let mut publication = check_index::Publication::new();
         meter.finish("load/program index");
@@ -421,6 +396,7 @@ impl Driver {
                 )
             })
             .transpose()?;
+        let parse = meter::trace::span("parse");
         let mut parse_keys = Vec::new();
         let mut parsed_files = Vec::new();
         let mut modules = Vec::with_capacity(sources.len());
@@ -475,6 +451,8 @@ impl Driver {
             modules.push(output.syntax);
         }
         meter.finish_parse::<MEASURE>(trace_work, sources.len(), &parsed_files, &modules);
+        drop(parse);
+        let _check = meter::trace::span("check");
         let symbols = Arc::new(symbols);
         let mut index = image_directory.as_ref().map_or_else(
             || NameIndex::new(Arc::clone(&symbols)),

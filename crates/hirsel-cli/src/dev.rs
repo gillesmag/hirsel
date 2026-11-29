@@ -721,32 +721,22 @@ impl Supervisor<'_> {
         match answer {
             Ok(ResultKind::Built(build)) => {
                 use hirsel_core_driver::meter::trace;
-                let tracing = trace::enabled();
-                if tracing {
-                    trace::begin();
-                }
-                let result = {
-                    let _phase = trace::span("activate");
-                    match describe(&path, self.options.n_place, number) {
-                        Ok(mut candidate) => {
-                            candidate.build = build;
-                            self.activate(candidate)
-                        }
-                        Err(error) => {
-                            self.directory
-                                .discard(number)
-                                .map_err(Error::from)
-                                .map(|()| {
-                                    self.broken("identity refusal", error);
-                                    false
-                                })
-                        }
-                    }
+                let described = {
+                    let _phase = trace::span("assemble/admit");
+                    describe(&path, self.options.n_place, number)
                 };
-                if tracing {
-                    trace::finish();
+                match described {
+                    Ok(mut candidate) => {
+                        let _phase = trace::span("activate");
+                        candidate.build = build;
+                        self.activate(candidate)
+                    }
+                    Err(error) => {
+                        self.directory.discard(number)?;
+                        self.broken("identity refusal", error);
+                        Ok(false)
+                    }
                 }
-                result
             }
             Ok(ResultKind::Unchanged) => {
                 self.directory.discard(number)?;
@@ -874,6 +864,8 @@ fn image_ref_json(image: ImageRef) -> serde_json::Value {
 }
 
 fn watch(dev: &mut Supervisor<'_>, discovery: Result<Vec<PathBuf>, Error>) -> Result<(), Error> {
+    use hirsel_core_driver::meter::trace;
+    let tracing = trace::enabled();
     let fallback = fallback_sources(&dev.options.server);
     let mut files = fallback.clone();
     let mut next = Some(discovery);
@@ -885,7 +877,13 @@ fn watch(dev: &mut Supervisor<'_>, discovery: Result<Vec<PathBuf>, Error>) -> Re
     while !stopped() {
         dev.reap()?;
         if let Some(discovery) = next.take() {
-            let edit = control::edit(discovery.as_deref().unwrap_or(&fallback));
+            if tracing {
+                trace::begin();
+            }
+            let edit = {
+                let _phase = trace::span("capture");
+                control::edit(discovery.as_deref().unwrap_or(&fallback))
+            };
             let predecessor = dev.active.as_ref().map(|active| active.image.reference);
             let attempt = dev.control.begin(edit)?;
             if dev.options.json {
@@ -922,6 +920,9 @@ fn watch(dev: &mut Supervisor<'_>, discovery: Result<Vec<PathBuf>, Error>) -> Re
                 "Failed"
             };
             let receipt = dev.control.finish(outcome, superseded);
+            if tracing {
+                trace::finish();
+            }
             if dev.options.json {
                 control::record("event", Some(attempt), receipt)?;
             }

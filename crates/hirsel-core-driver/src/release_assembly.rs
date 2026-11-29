@@ -309,6 +309,7 @@ fn object<'m>(
         Some((bare, debug, bytes)) => ((bare, bytes), debug, false),
         None => {
             let module = module()?;
+            let _emit = crate::meter::trace::span("emit");
             let object = emit_unit(&module, || module.link_symbols(), options, key, instance)
                 .map_err(|message| NativeStop::Emit {
                     definition: instance.definition.clone(),
@@ -489,7 +490,7 @@ impl Publication {
         std: Option<StdSide>,
         library: Option<&Path>,
     ) -> Result<BuildProduct, NativeStop> {
-        let _phase = crate::meter::trace::span("native assembly");
+        let _phase = crate::meter::trace::span("assemble/admit");
         let mut counters = counters;
         counters.std_lowered = std.as_ref().map_or(0, |std| std.lowered);
         let manifest = (options.output_kind == OutputKind::StaticLibrary)

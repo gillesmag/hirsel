@@ -6,10 +6,10 @@ pub mod card;
 pub(crate) use card::{
     Card, Cards, Verdict, carried, carried_names, held_capabilities, holds_function, names,
 };
-use hirsel_core_materialize::Resolver;
+use hirsel_core_materialize::{Child, Resolver};
 use std::collections::VecDeque;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Node {
     pub(crate) children: BTreeSet<Identity>,
     operations: BTreeMap<u8, String>,
@@ -317,44 +317,72 @@ impl Walk<'_> {
             .resolver
             .arguments(id)
             .map_err(|_| "missing type argument".to_string())?;
-        if hirsel_core_front::is_glue(&id.definition) {
-            let (module, root) = hirsel_core_front::materialize_glue(id, &args)?;
-            self.module(id, &module, root);
-            return Ok(());
-        }
-        let body = self
-            .product
-            .demand_body(&id.definition)
-            .map_err(|e| e.to_string())?;
-        if let Some(refusal) = body.check.refusals.first() {
-            return Err(format!("{}: {}", refusal.rule, refusal.message));
-        }
-        if let Some(gap) = body.incomplete.first() {
-            return Err(gap.message.clone());
-        }
-        let root = body
-            .check
-            .function
-            .ok_or("definition has no checked body")?;
-        let module = body.transient_ir().map_err(|e| e.to_string())?;
-        if let Some(template) = &body.check.template {
-            let (module, root) =
-                hirsel_core_front::materialize(&module, root, template, id, &args)?;
-            self.module(id, &module, root);
+        let body = if hirsel_core_front::is_glue(&id.definition) {
+            None
         } else {
-            self.module(id, &module, root);
-        }
+            Some(
+                self.product
+                    .demand_body(&id.definition)
+                    .map_err(|e| e.to_string())?,
+            )
+        };
+        let own = body.as_ref().map(|body| body.record);
+        let key = (own != Some(ContentHash::default())).then(|| (id.clone(), own));
+        let expansion = crate::working_sets::AUTHORITY.get_or(key, || {
+            let expansion = match body.as_deref() {
+                None => {
+                    let (module, root) = hirsel_core_front::materialize_glue(id, &args)?;
+                    Expansion::new(id, &module, root)
+                }
+                Some(body) => {
+                    if let Some(refusal) = body.check.refusals.first() {
+                        return Err(format!("{}: {}", refusal.rule, refusal.message));
+                    }
+                    if let Some(gap) = body.incomplete.first() {
+                        return Err(gap.message.clone());
+                    }
+                    let root = body
+                        .check
+                        .function
+                        .ok_or("definition has no checked body")?;
+                    let module = body.transient_ir().map_err(|e| e.to_string())?;
+                    if let Some(template) = &body.check.template {
+                        let (module, root) =
+                            hirsel_core_front::materialize(&module, root, template, id, &args)?;
+                        Expansion::new(id, &module, root)
+                    } else {
+                        Expansion::new(id, &module, root)
+                    }
+                }
+            };
+            Ok::<_, String>(Arc::new(expansion))
+        })?;
+        self.resolver.add(&expansion.children);
+        self.pending
+            .extend(expansion.children.iter().map(|c| c.identity.clone()));
+        self.graph.extend(
+            expansion
+                .nodes
+                .iter()
+                .map(|(id, node)| (id.clone(), node.clone())),
+        );
         Ok(())
     }
+}
 
-    fn module(&mut self, id: &Identity, module: &Module, root: FuncId) {
-        // Retain the closure's local functions (including callable adapters) and
-        // implicit finalizers. Do not specialize away branches for the build host.
+pub(crate) struct Expansion {
+    nodes: Graph,
+    children: Vec<Child>,
+}
+
+impl Expansion {
+    fn new(id: &Identity, module: &Module, root: FuncId) -> Self {
+        // Retain the closure's local functions and implicit finalizers without
+        // specializing away branches for the build host.
         let (code, module) = hirsel_core_ir::normal::retain(module, root);
-        let children = hirsel_core_materialize::children_for_slots(&module, &code.slots);
-        self.resolver.add(&children);
-        self.pending
-            .extend(children.iter().map(|c| c.identity.clone()));
+        let mut children = hirsel_core_materialize::children_for_slots(&module, &code.slots);
+        crate::working_sets::share_dev_closures(&mut children);
+        let mut nodes = Graph::new();
         let mut explicit = BTreeSet::new();
         for (index, fun) in module.functions.iter().enumerate() {
             let Some(body) = &fun.body else { continue };
@@ -383,14 +411,14 @@ impl Walk<'_> {
             } else {
                 module.identity(fun.instance)
             };
-            self.graph.insert(own, node);
+            nodes.insert(own, node);
         }
-        let node = self.graph.get_mut(id).unwrap();
+        let node = nodes.get_mut(id).unwrap();
         node.children.extend(
             children
-                .into_iter()
-                .map(|c| c.identity)
-                .filter(|c| !explicit.contains(c)),
+                .iter()
+                .filter(|c| !explicit.contains(&c.identity))
+                .map(|c| c.identity.clone()),
         );
         for ty in &module.types {
             if let Some(f) = ty.finalizer {
@@ -398,6 +426,7 @@ impl Walk<'_> {
                     .insert(module.identity(module.functions[f.0 as usize].instance));
             }
         }
+        Self { nodes, children }
     }
 }
 

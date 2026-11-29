@@ -11,22 +11,40 @@
 //! passes the pressure share, so a request never builds its working set on
 //! top of another's.
 
-use std::sync::atomic::AtomicBool;
-static SERVING: AtomicBool = AtomicBool::new(false);
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    OneShot,
+    Resident,
+    Dev,
+}
+
+static MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(Mode::OneShot as u8);
 
 pub fn serving() -> bool {
-    SERVING.load(Ordering::Relaxed)
+    MODE.load(Ordering::Relaxed) == Mode::Resident as u8
+}
+
+pub(crate) fn retaining() -> bool {
+    MODE.load(Ordering::Relaxed) != Mode::OneShot as u8
 }
 
 pub fn serve<T>(run: impl FnOnce() -> T) -> T {
-    struct Serving;
-    impl Drop for Serving {
+    with_mode(Mode::Resident, run)
+}
+
+pub fn retain_for_dev<T>(run: impl FnOnce() -> T) -> T {
+    sets().begin(Input::Dev);
+    with_mode(Mode::Dev, run)
+}
+
+fn with_mode<T>(mode: Mode, run: impl FnOnce() -> T) -> T {
+    struct Restore(u8);
+    impl Drop for Restore {
         fn drop(&mut self) {
-            SERVING.store(false, Ordering::Relaxed);
+            MODE.store(self.0, Ordering::Relaxed);
         }
     }
-    let _serving = Serving;
-    SERVING.store(true, Ordering::Relaxed);
+    let _restore = Restore(MODE.swap(mode as u8, Ordering::Relaxed));
     run()
 }
 use hirsel_core_ids::ContentHash;
@@ -57,6 +75,8 @@ fn current() -> (SetId, u64) {
 /// never substitutes for a memo key or validates a previous result.
 #[derive(PartialEq, Eq)]
 pub enum Input {
+    /// The dev compiler child belongs to one supervisor and one package.
+    Dev,
     Package(PathBuf, Option<String>),
     Manifest(PathBuf, Option<String>),
     Recipe(String),
@@ -71,7 +91,7 @@ impl Input {
         match self {
             Self::Package(path, entry) => Self::Package(absolute(path), entry),
             Self::Manifest(path, entry) => Self::Manifest(absolute(path), entry),
-            Self::Recipe(_) => self,
+            Self::Dev | Self::Recipe(_) => self,
         }
     }
 }
@@ -297,14 +317,27 @@ impl<V> Value<V> {
 /// A pure derivation, keyed by every input it reads. Outside a server it
 /// remembers nothing.
 pub(crate) struct Memo<K, V> {
+    keep_in_dev: bool,
     entries: LazyLock<Mutex<HashMap<K, Value<V>>>>,
 }
 
 impl<K: std::hash::Hash + Eq, V: Clone> Memo<K, V> {
     pub(crate) const fn new() -> Self {
         Self {
+            keep_in_dev: false,
             entries: LazyLock::new(Default::default),
         }
+    }
+
+    pub(crate) const fn for_dev() -> Self {
+        Self {
+            keep_in_dev: true,
+            entries: LazyLock::new(Default::default),
+        }
+    }
+
+    fn retaining(&self) -> bool {
+        serving() || self.keep_in_dev && retaining()
     }
 
     /// The value under `key`, made by `make` unless remembered. A None key
@@ -314,7 +347,7 @@ impl<K: std::hash::Hash + Eq, V: Clone> Memo<K, V> {
         key: Option<K>,
         make: impl FnOnce() -> Result<V, E>,
     ) -> Result<V, E> {
-        let Some(key) = key.filter(|_| serving()) else {
+        let Some(key) = key.filter(|_| self.retaining()) else {
             return make();
         };
         let owner = current();
@@ -329,7 +362,7 @@ impl<K: std::hash::Hash + Eq, V: Clone> Memo<K, V> {
     }
 
     pub(crate) fn get(&self, key: &K) -> Option<V> {
-        if !serving() {
+        if !self.retaining() {
             return None;
         }
         let mut entries = self.entries.lock().unwrap();
@@ -339,7 +372,7 @@ impl<K: std::hash::Hash + Eq, V: Clone> Memo<K, V> {
     }
 
     pub(crate) fn insert(&self, key: K, value: V) {
-        if serving() {
+        if self.retaining() {
             self.remember(key, value, current());
             relieve();
         }
@@ -380,6 +413,10 @@ impl<K: std::hash::Hash + Eq, V: Clone> WorkingMemo<K, V> {
         Self(Memo::new())
     }
 
+    pub(crate) const fn for_dev() -> Self {
+        Self(Memo::for_dev())
+    }
+
     pub(crate) fn get_or<E>(
         &self,
         key: Option<K>,
@@ -411,19 +448,43 @@ pub(crate) static MATERIALISED: Memo<
         bool,
     ),
     crate::instances::Materialised,
-> = Memo::new();
+> = Memo::for_dev();
+
+// Both compiler walks can encounter the same large type closure from many
+// different callers. Keep one copy per content hash across the dev memos.
+static TYPE_CLOSURES: Memo<ContentHash, Arc<hirsel_core_ir::Closure>> = Memo::for_dev();
+
+pub(crate) fn share_dev_closures(children: &mut [hirsel_core_materialize::Child]) {
+    if MODE.load(Ordering::Relaxed) != Mode::Dev as u8 {
+        return;
+    }
+    for closure in children.iter_mut().flat_map(|child| &mut child.closures) {
+        *closure = TYPE_CLOSURES
+            .get_or(Some(closure.hash), || {
+                Ok::<_, std::convert::Infallible>(Arc::clone(closure))
+            })
+            .unwrap();
+    }
+}
+
+/// An authority walk's expansion of one checked instance, before native
+/// target specialization. Its arguments are identified by the instance.
+pub(crate) static AUTHORITY: Memo<
+    (hirsel_core_ir::Identity, Option<ContentHash>),
+    Arc<crate::reachability::authority::Expansion>,
+> = Memo::for_dev();
 
 /// The last accepted recipe header walk for an entry and its check inputs.
 pub(crate) static RECIPE_REACH: WorkingMemo<
     ContentHash,
     Arc<Mutex<Option<crate::reachability::RecipeGraph>>>,
-> = WorkingMemo::new();
+> = WorkingMemo::for_dev();
 
 /// Address plans for entries of a local build.
 pub(crate) static RECIPE_GROUPS: WorkingMemo<
     ContentHash,
     Arc<Mutex<Option<crate::native::recipe_groups::Groups>>>,
-> = WorkingMemo::new();
+> = WorkingMemo::for_dev();
 
 /// The site items each link input references, by the input's content key.
 pub(crate) static REFERENCED: Memo<
@@ -565,6 +626,8 @@ pub(crate) static RESOLVED: Memo<
 /// Drop, from every memo, the ownerships `drop` names.
 fn release(drop: &dyn Fn(SetId, u64) -> bool) {
     MATERIALISED.release(drop);
+    AUTHORITY.release(drop);
+    TYPE_CLOSURES.release(drop);
     RECIPE_REACH.0.release(drop);
     RECIPE_GROUPS.0.release(drop);
     REFERENCED.release(drop);

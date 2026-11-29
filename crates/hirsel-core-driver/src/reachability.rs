@@ -326,13 +326,13 @@ impl CheckProduct {
         entry: &DefPath,
         options: &NativeOptions,
     ) -> io::Result<Reachable<'_>> {
-        let _phase = crate::meter::trace::span("reach");
+        let _phase = crate::meter::trace::span("reach/keys");
         let (limit, target, td) = (
             options.instance_limit,
             build_target(options)?,
             options.store_teardown,
         );
-        if !crate::working_sets::serving() {
+        if !crate::working_sets::retaining() {
             return hirsel_core_ids::published::catch_io(|| {
                 self.reachable_inner(entry, limit, None, None, true, Some(target), td)
             });

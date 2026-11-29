@@ -5,7 +5,6 @@ use serde::Serialize;
 use std::cell::RefCell;
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
 
 pub fn enabled() -> bool {
     std::env::var_os("HIRSEL_TRACE_REQUEST_PHASES").is_some_and(|value| value == "1")
@@ -42,8 +41,8 @@ thread_local! {
 struct Trace {
     pid: u32,
     request: u64,
-    #[serde(skip)]
-    start: Instant,
+    /// Add this to an event's offset to compare timestamps across processes.
+    start_ns: u64,
     events: Vec<Event>,
 }
 
@@ -51,7 +50,7 @@ struct Trace {
 struct Event {
     phase: &'static str,
     boundary: Boundary,
-    ns: u128,
+    ns: u64,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -64,10 +63,13 @@ enum Boundary {
 
 pub fn begin() {
     static NEXT: AtomicU64 = AtomicU64::new(1);
+    let Ok(start_ns) = hirsel_host_tools::monotonic_ns() else {
+        return;
+    };
     let trace = Trace {
         pid: std::process::id(),
         request: NEXT.fetch_add(1, Ordering::Relaxed),
-        start: Instant::now(),
+        start_ns,
         events: Vec::new(),
     };
     ACTIVE.with_borrow_mut(|active| *active = Some(trace));
@@ -85,11 +87,13 @@ pub fn finish() {
 
 fn record(phase: &'static str, boundary: Boundary) -> bool {
     ACTIVE.with_borrow_mut(|active| {
-        if let Some(trace) = active {
+        if let Some(trace) = active
+            && let Ok(now) = hirsel_host_tools::monotonic_ns()
+        {
             trace.events.push(Event {
                 phase,
                 boundary,
-                ns: trace.start.elapsed().as_nanos(),
+                ns: now - trace.start_ns,
             });
             true
         } else {

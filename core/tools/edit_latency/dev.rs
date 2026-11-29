@@ -1,10 +1,11 @@
 use super::{Run, resources::Resources, run_command};
+use hirsel_host_tools::monotonic_ns;
 use serde_json::{Value, json};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdout, Command, Output, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const PLACE: &str = include_str!("../../../crates/hirsel-cli/src/testdata/dev_place.hirsel");
 
@@ -24,25 +25,26 @@ struct Attempt {
     receipt: Value,
     work: Value,
     phases: Vec<Value>,
+    client: Value,
     resources: Option<Value>,
 }
 
 impl Dev {
-    fn record(&mut self) -> (Instant, Value) {
+    fn record(&mut self) -> (u64, Value) {
         let mut line = String::new();
         assert_ne!(
             self.output.read_line(&mut line).unwrap(),
             0,
             "dev stream ended"
         );
-        let observed = Instant::now();
+        let observed = monotonic_ns().unwrap();
         (observed, serde_json::from_str(&line).unwrap())
     }
 
-    fn attempt(&mut self, run: &Run, start: Instant, expected: &str) -> Attempt {
+    fn attempt(&mut self, run: &Run, start: u64, expected: &str) -> Attempt {
         self.sequence += 1;
         let sequence = self.sequence.to_string();
-        let (_, begin) = self.record();
+        let (building, begin) = self.record();
         let (end, terminal) = self.record();
         let resources = self
             .resources
@@ -134,10 +136,11 @@ impl Dev {
             );
         }
         Attempt {
-            elapsed: end - start,
+            elapsed: Duration::from_nanos(end - start),
             receipt: receipt.clone(),
             work: Value::Object(work),
             phases,
+            client: json!({"start_ns": start, "building_ns": building, "terminal_ns": end}),
             resources,
         }
     }
@@ -145,7 +148,7 @@ impl Dev {
     fn save(&mut self, run: &Run, source: &str, expected: &str) -> Attempt {
         let mut file = tempfile::NamedTempFile::new_in(self.source.parent().unwrap()).unwrap();
         std::io::Write::write_all(&mut file, source.as_bytes()).unwrap();
-        let start = Instant::now();
+        let start = monotonic_ns().unwrap();
         file.persist(&self.source).unwrap();
         self.attempt(run, start, expected)
     }
@@ -194,7 +197,10 @@ fn release(revision: usize) -> String {
 
 fn sample(run: &mut Run, path: &'static str, attempt: Attempt) {
     let mut details = json!({
-        "receipt": attempt.receipt, "work": attempt.work, "phases": attempt.phases,
+        "receipt": attempt.receipt,
+        "work": attempt.work,
+        "phases": attempt.phases,
+        "client": attempt.client,
     });
     if let Some(resources) = attempt.resources {
         details["resources"] = resources;
@@ -256,7 +262,7 @@ pub(super) fn measure(run: &mut Run, two_saves: bool) {
         resources.configure(&mut command);
     }
 
-    let start = Instant::now();
+    let start = monotonic_ns().unwrap();
     let mut child = command.spawn().unwrap();
     let output = BufReader::new(child.stdout.take().unwrap());
     let mut stop = run.command(&project);

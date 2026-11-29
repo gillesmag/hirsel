@@ -107,7 +107,7 @@ pub(crate) fn in_worker() -> bool {
 }
 
 pub(crate) fn run_worker() -> i32 {
-    match work() {
+    match hirsel_core_driver::working_sets::retain_for_dev(work) {
         Ok(()) => 0,
         Err(error) => report_request_error(error.as_ref()),
     }
@@ -143,6 +143,7 @@ fn work() -> Result<(), Error> {
                 ResultKind::Failed
             }
         };
+        hirsel_core_driver::working_sets::sets().settle();
         if tracing {
             trace::finish();
         }
