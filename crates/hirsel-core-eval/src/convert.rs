@@ -37,8 +37,10 @@ pub(crate) fn convert(mode: ConvertMode, from: Ty, to: Ty, x: u64) -> (u64, u64)
             };
             (r, 0)
         }
-        ConvertMode::Reinterpret if from.is_float() => (bits(from, float(from, x)), 0),
-        ConvertMode::Reinterpret => (bits(to, float(to, x)), 0),
+        ConvertMode::Reinterpret => {
+            let float_ty = if from.is_float() { from } else { to };
+            (scalar::canonical_float(float_ty, x), 0)
+        }
         ConvertMode::FloatResize => (bits(to, float(from, x)), 0),
     }
 }

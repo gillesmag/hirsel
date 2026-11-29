@@ -1,5 +1,6 @@
-use super::{bits, bits32, fit, int, is_f32, mask, width};
-use hirsel_core_ir::{BinaryOp, Ty};
+use super::{Host, Machine, bits, bits32, fit, float, int, is_f32, mask, scrambled, width};
+use hirsel_core_ir::{BinaryOp, CompareOp, Ty};
+use std::cmp::Ordering;
 
 pub(super) fn mul_high(a: u64, b: u64) -> u64 {
     ((u128::from(a) * u128::from(b)) >> 64) as u64
@@ -77,3 +78,69 @@ macro_rules! float_binary_at_width {
 
 float_binary_at_width!(binary32, f32);
 float_binary_at_width!(binary64, f64);
+
+pub(super) fn float_sqrt(t: Ty, x: u64) -> u64 {
+    if is_f32(t) {
+        bits32(f32::from_bits(x as u32).sqrt())
+    } else {
+        bits(t, f64::from_bits(x).sqrt())
+    }
+}
+
+pub(super) fn float_mul_add(t: Ty, a: u64, b: u64, c: u64) -> u64 {
+    if is_f32(t) {
+        let f = |x| f32::from_bits(x as u32);
+        bits32(f(a).mul_add(f(b), f(c)))
+    } else {
+        bits(
+            t,
+            f64::from_bits(a).mul_add(f64::from_bits(b), f64::from_bits(c)),
+        )
+    }
+}
+
+pub(super) fn canonical_float(t: Ty, x: u64) -> u64 {
+    if is_f32(t) {
+        bits32(f32::from_bits(x as u32))
+    } else {
+        bits(t, f64::from_bits(x))
+    }
+}
+
+pub(super) fn float_neg(t: Ty, x: u64) -> u64 {
+    canonical_float(t, x ^ (1 << (width(t) - 1)))
+}
+
+pub(super) fn float_abs(t: Ty, x: u64) -> u64 {
+    canonical_float(t, x & !(1 << (width(t) - 1)))
+}
+
+pub(super) fn compare(op: CompareOp, ord: Option<Ordering>) -> bool {
+    use Ordering::*;
+    match op {
+        CompareOp::Eq => ord == Some(Equal),
+        CompareOp::Ne => ord != Some(Equal),
+        CompareOp::Lt => ord == Some(Less),
+        CompareOp::Le => matches!(ord, Some(Less | Equal)),
+        CompareOp::Gt => ord == Some(Greater),
+        CompareOp::Ge => matches!(ord, Some(Greater | Equal)),
+    }
+}
+
+pub(super) fn float_compare(t: Ty, op: CompareOp, a: u64, b: u64) -> bool {
+    compare(op, float(t, a).partial_cmp(&float(t, b)))
+}
+
+impl<'m, H: Host<'m>> Machine<'m, H> {
+    pub(super) fn float_store_word(&mut self, t: Ty, word: u64) -> u64 {
+        if let Some(k) = self.scrambled.as_mut()
+            && float(t, word).is_nan()
+        {
+            let word = scrambled(t, *k);
+            *k += 1;
+            word
+        } else {
+            canonical_float(t, word)
+        }
+    }
+}

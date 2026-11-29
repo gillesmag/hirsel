@@ -1,5 +1,7 @@
 use super::*;
 
+mod float;
+
 type VectorBytes = [u8; 32];
 
 /// Scalar registers retain their existing one-word storage. Only a frame that
@@ -50,6 +52,13 @@ pub(super) fn word_count(ty: Ty) -> usize {
     }
 }
 
+fn shape(ty: Ty) -> Vector {
+    match ty {
+        Ty::Vector(vector) => vector,
+        _ => unreachable!("verified SIMD type"),
+    }
+}
+
 fn get_lane(bytes: &VectorBytes, shape: Vector, lane: usize) -> u64 {
     let width = shape.lane().size() as usize;
     let offset = lane * width;
@@ -83,16 +92,12 @@ pub(super) fn apply(
     b: VectorBytes,
     scalar: u64,
 ) -> X<ResultValue> {
-    let shape = |ty| match ty {
-        Ty::Vector(v) => v,
-        _ => unreachable!("integer vector"),
-    };
     use SimdOp::*;
     if [first, result]
         .iter()
         .any(|t| matches!(t, Ty::Vector(v) if !v.is_integer()))
     {
-        return Err(Stop::Cause("unsupported float SIMD operation"));
+        return Ok(float::apply(op, result, first, a, b, scalar));
     }
     let bytes = match op {
         From | Lanes => unreachable!("vector loads are handled by the evaluator's memory"),
@@ -200,6 +205,152 @@ pub(super) fn apply(
 }
 
 impl<'m, H: Host<'m>> Machine<'m, H> {
+    pub(super) fn take_host_results(&mut self, f: FuncId) -> Vec<u64> {
+        let signature = &self.m.signatures[self.m.functions[f.index()].signature.index()];
+        let mut results = std::mem::take(&mut self.results);
+        let mut offset = 0;
+        // Internal calls use the same word packing but carry physical NaNs.
+        for &ty in &signature.results {
+            let end = offset + word_count(ty);
+            if let Ty::Vector(shape) = ty
+                && !shape.is_integer()
+            {
+                let lane = Ty::Scalar(shape.lane());
+                for word in &mut results[offset..end] {
+                    let low = scalar::canonical_float(lane, *word);
+                    *word = if is_f32(lane) {
+                        low | (scalar::canonical_float(lane, *word >> 32) << 32)
+                    } else {
+                        low
+                    };
+                }
+            }
+            offset = end;
+        }
+        results
+    }
+
+    pub(super) fn simd_inst(
+        &mut self,
+        body: &Body,
+        vals: &mut [u64],
+        vectors: &mut Vectors,
+        places: &[(u64, At)],
+        inst: &Inst,
+    ) -> X<()> {
+        let ty = |id: ValueId| body.values[id.index()];
+        match *inst {
+            Inst::Simd {
+                result,
+                op: SimdOp::From | SimdOp::Lanes,
+                first,
+                ..
+            } => {
+                vectors.set(
+                    result,
+                    self.load_vector(vals[first.index()], bytes_of(ty(result))),
+                );
+            }
+            Inst::Simd {
+                result,
+                op,
+                first,
+                second,
+                ..
+            } => {
+                let vector = |id| match ty(id) {
+                    Ty::Vector(_) => vectors.value(id),
+                    _ => [0; 32],
+                };
+                let scalar = if op == SimdOp::Splat {
+                    vals[first.index()]
+                } else {
+                    second.map_or(0, |id| vals[id.index()])
+                };
+                match apply(
+                    op,
+                    ty(result),
+                    ty(first),
+                    vector(first),
+                    second.map_or([0; 32], vector),
+                    scalar,
+                )? {
+                    ResultValue::Scalar(word) => vals[result.index()] = word,
+                    ResultValue::Vector(bytes) => vectors.set(result, bytes),
+                }
+            }
+            Inst::SimdTernary {
+                result,
+                op,
+                left,
+                right,
+                third,
+            } => {
+                let bytes = float::ternary(
+                    op,
+                    shape(ty(result)),
+                    vectors.value(left),
+                    vectors.value(right),
+                    vectors.value(third),
+                );
+                vectors.set(result, bytes);
+            }
+            Inst::SimdShuffle {
+                result,
+                left,
+                right,
+                lanes,
+            } => {
+                let bytes = float::shuffle(
+                    shape(ty(result)),
+                    vectors.value(left),
+                    vectors.value(right),
+                    lanes,
+                );
+                vectors.set(result, bytes);
+            }
+            Inst::SimdExtract {
+                result,
+                operand,
+                index,
+            } => {
+                vals[result.index()] =
+                    float::extract(shape(ty(operand)), vectors.value(operand), index);
+            }
+            Inst::PutLanes { to, vector, count } => {
+                let ptr = places[to.index()].0;
+                let count = vals[count.index()] as usize;
+                self.touch(to, ptr, count, true);
+                self.store_vector(ptr, shape(ty(vector)), &vectors.value(vector), count);
+            }
+            _ => unreachable!("SIMD instruction"),
+        }
+        Ok(())
+    }
+
+    pub(super) fn store_vector(
+        &mut self,
+        ptr: u64,
+        shape: Vector,
+        bytes: &VectorBytes,
+        count: usize,
+    ) {
+        if count == 0 {
+            return;
+        }
+        let prefix = &bytes[..count];
+        if shape.is_integer() {
+            self.put(ptr, prefix);
+        } else {
+            let lane = Ty::Scalar(shape.lane());
+            let width = shape.lane().size() as usize;
+            for (i, chunk) in prefix.chunks(width).enumerate() {
+                let word = self.float_store_word(lane, get_lane(bytes, shape, i));
+                self.store(ptr + (i * width) as u64, chunk.len(), word);
+            }
+        }
+    }
+
     pub(super) fn load_vector(&self, ptr: u64, len: usize) -> [u8; 32] {
         self.read_marked(ptr, len);
         let mut bytes = [0; 32];

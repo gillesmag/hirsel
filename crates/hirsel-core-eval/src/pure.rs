@@ -201,7 +201,7 @@ fn pure_root(
                 .expect("the root bound has a step");
         }
         mach.call(&mut t, f, &arguments)
-            .map(|()| std::mem::take(&mut mach.results))
+            .map(|()| mach.take_host_results(f))
     }));
     let outcome = match run {
         Ok(Ok(r)) => Outcome::Returned(r),

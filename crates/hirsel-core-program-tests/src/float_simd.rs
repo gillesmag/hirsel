@@ -25,3 +25,5 @@ fn float_simd_frontend() {
     );
     assert!(failures.is_empty(), "{failures:#?}");
 }
+
+mod replay;

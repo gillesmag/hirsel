@@ -1074,8 +1074,8 @@ pub fn run(m: &Module, f: FuncId, args: &[u64], limit: u64) -> Report {
 pub enum Nans {
     /// Every operation's NaN result is canonical: the placement most runs use.
     Canonical,
-    /// For conformance harnesses only. Each float `store` of a NaN writes a different
-    /// non-canonical quiet NaN: the sign and payload change from one store to the next.
+    /// For conformance harnesses only. Scalar and packet stores assign a different
+    /// noncanonical quiet NaN to each stored NaN lane.
     /// A producer that reads float-holding bytes at another type, or any observer other
     /// than `reinterpret`, then sees a pattern that a run in the canonical placement
     /// does not, so a hand-derived run line catches it.
@@ -1620,7 +1620,7 @@ fn task_thread<'m>(mut t: Task, f: FuncId, args: Vec<u64>, link: Link<'m>, proce
         let root = if k == 0 {
             let r = mach
                 .call(&mut t, f, &args)
-                .map(|()| std::mem::take(&mut mach.results));
+                .map(|()| mach.take_host_results(f));
             // The root ends as every task does (native `start`): END, failed or not.
             mach.event(END, 0, u64::from(r.is_err()));
             if process_entry {
@@ -4780,52 +4780,11 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         let ty = |v: ValueId| b.values[v.index()];
         match *inst {
             Inst::Const { result, bits } => vals[result.index()] = bits,
-            Inst::SimdTernary { .. } | Inst::SimdShuffle { .. } | Inst::SimdExtract { .. } => {
-                return Err(Stop::Cause("unsupported float SIMD operation"));
-            }
-            Inst::Simd {
-                result,
-                op,
-                first,
-                second,
-                ..
-            } => {
-                if matches!(op, SimdOp::From | SimdOp::Lanes) {
-                    let ptr = vals[first.index()];
-                    let len = bytes_of(ty(result));
-                    vectors.set(result, self.load_vector(ptr, len));
-                } else {
-                    let vector = |id| match ty(id) {
-                        Ty::Vector(_) => vectors.value(id),
-                        _ => [0; 32],
-                    };
-                    let scalar = if op == SimdOp::Splat {
-                        vals[first.index()]
-                    } else {
-                        second.map_or(0, |id| vals[id.index()])
-                    };
-                    match simd::apply(
-                        op,
-                        ty(result),
-                        ty(first),
-                        vector(first),
-                        second.map_or([0; 32], vector),
-                        scalar,
-                    )? {
-                        simd::ResultValue::Scalar(word) => vals[result.index()] = word,
-                        simd::ResultValue::Vector(bytes) => vectors.set(result, bytes),
-                    }
-                }
-            }
-            Inst::PutLanes { to, vector, count } => {
-                let ptr = places[to.index()].0;
-                let bytes = vectors.value(vector);
-                let count = vals[count.index()] as usize;
-                self.touch(to, ptr, count, true);
-                for (i, &byte) in bytes[..count].iter().enumerate() {
-                    self.store(ptr + i as u64, 1, u64::from(byte));
-                }
-            }
+            Inst::Simd { .. }
+            | Inst::SimdTernary { .. }
+            | Inst::SimdShuffle { .. }
+            | Inst::SimdExtract { .. }
+            | Inst::PutLanes { .. } => self.simd_inst(b, vals, vectors, places, inst)?,
             Inst::LayoutConst { .. } => unreachable!("engine-private operands are resolved"),
             Inst::FunctionRef { result, function } => {
                 vals[result.index()] = FN_BASE + u64::from(function.0)
@@ -4846,7 +4805,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 vals[result.index()] = match op {
                     UnaryOp::Not => x ^ 1,
                     UnaryOp::BitNot => mask(t, !x),
-                    UnaryOp::Neg if t.is_float() => bits(t, -float(t, x)),
+                    UnaryOp::Neg if t.is_float() => scalar::float_neg(t, x),
                     UnaryOp::Neg => fit(t, -int(t, x)).ok_or(Stop::Cause("Overflow"))?,
                 };
             }
@@ -4878,19 +4837,10 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             } => {
                 let t = ty(left);
                 let (a, c) = (vals[left.index()], vals[right.index()]);
-                let ord = if t.is_float() {
-                    float(t, a).partial_cmp(&float(t, c))
+                vals[result.index()] = u64::from(if t.is_float() {
+                    scalar::float_compare(t, op, a, c)
                 } else {
-                    Some(int(t, a).cmp(&int(t, c)))
-                };
-                use std::cmp::Ordering::*;
-                vals[result.index()] = u64::from(match op {
-                    CompareOp::Eq => ord == Some(Equal),
-                    CompareOp::Ne => ord != Some(Equal),
-                    CompareOp::Lt => ord == Some(Less),
-                    CompareOp::Le => matches!(ord, Some(Less | Equal)),
-                    CompareOp::Gt => ord == Some(Greater),
-                    CompareOp::Ge => matches!(ord, Some(Greater | Equal)),
+                    scalar::compare(op, Some(int(t, a).cmp(&int(t, c))))
                 });
             }
             Inst::Convert {
@@ -4945,15 +4895,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             } => {
                 let t = ty(result);
                 let [a, c, d] = [left, right, addend].map(|v| vals[v.index()]);
-                vals[result.index()] = if is_f32(t) {
-                    let f = |x: u64| f32::from_bits(x as u32);
-                    bits32(f(a).mul_add(f(c), f(d)))
-                } else {
-                    bits(
-                        t,
-                        f64::from_bits(a).mul_add(f64::from_bits(c), f64::from_bits(d)),
-                    )
-                };
+                vals[result.index()] = scalar::float_mul_add(t, a, c, d);
             }
             Inst::ScalarUnary {
                 result,
@@ -4964,14 +4906,13 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 let w = width(t);
                 let f = || float(t, x);
                 vals[result.index()] = match op {
-                    ScalarUnaryOp::Sqrt if is_f32(t) => bits32(f32::from_bits(x as u32).sqrt()),
-                    ScalarUnaryOp::Sqrt => bits(t, f().sqrt()),
+                    ScalarUnaryOp::Sqrt => scalar::float_sqrt(t, x),
                     ScalarUnaryOp::Floor => bits(t, f().floor()),
                     ScalarUnaryOp::Ceil => bits(t, f().ceil()),
                     ScalarUnaryOp::Trunc => bits(t, f().trunc()),
                     ScalarUnaryOp::Round => bits(t, f().round()),
                     ScalarUnaryOp::RoundEven => bits(t, f().round_ties_even()),
-                    ScalarUnaryOp::Abs => bits(t, f().abs()),
+                    ScalarUnaryOp::Abs => scalar::float_abs(t, x),
                     ScalarUnaryOp::LeadingZeros => u64::from(x.leading_zeros() - (64 - w)),
                     ScalarUnaryOp::TrailingZeros => u64::from(x.trailing_zeros().min(w)),
                     ScalarUnaryOp::CountOnes => u64::from(x.count_ones()),
@@ -5013,28 +4954,19 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 }
             }
             Inst::Store { address, value } => {
-                let (t, mut x) = (ty(value), vals[value.index()]);
+                let (t, x) = (ty(value), vals[value.index()]);
                 if let Ty::Vector(shape) = t {
                     let ptr = places[address.index()].0;
                     let n = shape.size() as usize;
                     self.touch(address, ptr, n, true);
-                    let bytes = vectors.value(value);
-                    for (i, chunk) in bytes[..n].chunks_exact(8).enumerate() {
-                        self.store(
-                            ptr + 8 * i as u64,
-                            8,
-                            u64::from_le_bytes(chunk.try_into().unwrap()),
-                        );
-                    }
+                    self.store_vector(ptr, shape, &vectors.value(value), n);
                     return Ok(());
                 }
-                if let Some(k) = self.scrambled.as_mut()
-                    && t.is_float()
-                    && float(t, x).is_nan()
-                {
-                    x = scrambled(t, *k);
-                    *k += 1;
-                }
+                let x = if t.is_float() {
+                    self.float_store_word(t, x)
+                } else {
+                    x
+                };
                 let n = bytes_of(t);
                 self.touch(address, places[address.index()].0, n, true);
                 self.store(places[address.index()].0, n, x);
