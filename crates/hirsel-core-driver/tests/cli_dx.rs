@@ -382,9 +382,12 @@ fn operator_scalar_cli_preserves_values_and_typed_errors() {
 
     fs::write(
         root.join("hirsel-core-toolchain.json"),
-        br#"{
-        "version": 7, "products": {}, "runtimes": [], "exec_helpers": {}, "links": {}
-    }"#,
+        serde_json::to_vec(&json!({
+            "version": 8, "products": {}, "runtimes": [], "exec_helpers": {}, "links": {},
+            "source_targets": hirsel_core_layout::BuildTarget::ALL.map(|t| json!({
+                "triple": t.triple(), "os": t.source_os(), "arch": t.source_arch(), "layout": t.layout_id()
+            }))
+        })).unwrap(),
     )
     .unwrap();
     let helper = root.join("libexec/hirsel/store_tool");

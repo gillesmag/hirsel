@@ -1,0 +1,16 @@
+load("@rules_cc//cc:cc_shared_library.bzl", "cc_shared_library")
+
+# Export the code generators and the LLVM C API used by the compiler. The
+# target libraries contain registration entry points looked up by name.
+cc_shared_library(
+    name = "compute-llvm",
+    deps = [
+        "@llvm-project//llvm:" + target + component
+        for target in ["X86", "AArch64", "WebAssembly"]
+        for component in ["Info", "UtilsAndDesc", "CodeGen", "AsmParser"]
+    ] + [
+        "@llvm-project//llvm:" + component
+        for component in ["Analysis", "AsmParser", "BitReader", "BitWriter", "Core",
+                          "IRReader", "Linker", "LTO", "Passes", "Support", "Target"]
+    ],
+)

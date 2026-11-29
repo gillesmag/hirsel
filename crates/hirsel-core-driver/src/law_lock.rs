@@ -414,7 +414,7 @@ fn check_key(
                 })
                 .collect::<Vec<_>>();
             let namespace = package.namespace.as_ref().map(|ns| {
-                let masks: Vec<_> = ns.authority.iter().map(|(_, mask)| *mask).collect();
+                let masks: Vec<_> = ns.authority.iter().map(|(_, _, mask)| *mask).collect();
                 (ns, masks)
             });
             (

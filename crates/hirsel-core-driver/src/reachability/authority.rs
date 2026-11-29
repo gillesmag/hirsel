@@ -3,7 +3,9 @@ use super::*;
 use hirsel_core_ir::{Callee, FuncId, HostOp, Inst, Module, RtOp, release_recipe::GrantKind};
 
 mod card;
-pub(crate) use card::{Card, Cards, Verdict, carried, carried_names, held_capabilities, names};
+pub(crate) use card::{
+    Card, Cards, Verdict, carried, carried_names, held_capabilities, holds_function, names,
+};
 use hirsel_core_materialize::Resolver;
 use std::collections::VecDeque;
 
@@ -231,7 +233,7 @@ pub(crate) fn enforce(facts: &Facts, inputs: &CorpusManifest) -> io::Result<bool
         let Some(ns) = &package.namespace else {
             continue;
         };
-        for (row, mask) in &ns.authority {
+        for (_, row, mask) in &ns.authority {
             let Some(found) = facts.get(&package.package) else {
                 return Ok(false);
             };
@@ -400,6 +402,7 @@ pub(crate) fn collect(
     product: &CheckProduct,
     inputs: &CorpusManifest,
     mut cards: Option<&mut Cards>,
+    tests: impl Iterator<Item = SourceId>,
 ) -> io::Result<Facts> {
     if !inputs.packages.iter().any(|p| p.namespace.is_some()) {
         return Ok(Facts::new());
@@ -416,6 +419,7 @@ pub(crate) fn collect(
         .as_ref()
         .map(|i| i.test_sources.clone())
         .unwrap_or_default();
+    test_sources.extend(tests);
     test_sources.extend(
         product
             .files

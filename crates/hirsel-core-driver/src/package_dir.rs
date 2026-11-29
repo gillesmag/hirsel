@@ -376,10 +376,11 @@ impl PackageDir {
         use std::collections::BTreeSet;
 
         let selected_member = resolution.workspace.members.get(selected);
-        let mut ceilings = BTreeMap::<&Id, Vec<(String, u16)>>::new();
-        for member in resolution.workspace.members.values() {
+        let mut ceilings = BTreeMap::<&Id, Vec<(PackageId, String, u16)>>::new();
+        for (consumer, member) in &resolution.workspace.members {
             for (alias, ceiling) in &member.ceilings {
                 ceilings.entry(&member.aliases[alias]).or_default().push((
+                    consumer.compiler_id(),
                     format!("{}: dependencies.{alias}", member.manifest_path.display()),
                     *ceiling,
                 ));

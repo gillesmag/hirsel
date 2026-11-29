@@ -16,7 +16,8 @@ fn submit[T](take t: T, n: u64) -> u64 {
     match target.os {
         Linux => batched(n),
         Macos => target.unsupported("batched submit needs io_uring"),
-        Ios => target.unsupported("batched submit needs io_uring")
+        Ios => target.unsupported("batched submit needs io_uring"),
+        Freestanding => target.unsupported("batched submit needs io_uring")
     }
 }
 

@@ -169,6 +169,7 @@ pub struct ResourceRefusal {
 }
 pub use body::DefinitionProduct;
 mod body;
+pub mod compute;
 mod program_exports;
 pub use program_exports::PackExportDecl;
 use program_exports::{ProgramExport, ProgramExportRole};
@@ -296,6 +297,7 @@ impl Driver {
         record: Option<&request_record::Request>,
         report_authority: bool,
         pack_exports: &[DefPath],
+        mut compute: Option<&mut compute::Selection<'_>>,
         reuse: checked::CheckReuse<'_, '_>,
     ) -> io::Result<Checked> {
         use checked::CheckReuse;
@@ -349,26 +351,8 @@ impl Driver {
         };
         let image_directory = image.as_ref().map(|i| i.directory()).transpose()?;
 
-        let mut resolution_inputs = request.inputs.clone();
-        if let Some(directory) = &image_directory {
-            for package in &directory.inputs.packages {
-                if !resolution_inputs
-                    .packages
-                    .iter()
-                    .any(|p| p.package == package.package)
-                {
-                    let mut package = package.clone();
-                    package.sources.clear();
-                    package.namespace = directory
-                        .stamps
-                        .get(&package.package)
-                        .ok_or_else(|| io::Error::other("image package is missing its stamp"))?
-                        .namespace
-                        .clone();
-                    resolution_inputs.packages.push(package);
-                }
-            }
-        }
+        let resolution_inputs =
+            checked::resolution_inputs(&request.inputs, image_directory.as_deref())?;
         let environment = reuse::environment(&resolution_inputs, compiler)?;
         let produce = matches!(request.library, LibraryInput::Produce);
         let reachable_only = matches!(request.library, LibraryInput::ReachableImage(_));
@@ -988,12 +972,18 @@ impl Driver {
                 .iter()
                 .zip(&sources)
                 .filter_map(|(module, source)| source.5.then_some(module.source));
-            if let Err(error) =
-                program_exports::check(program_exports.as_ref(), &p, &mut result, test_sources)
-            {
+            if let Err(error) = program_exports::check(
+                program_exports.as_ref(),
+                &p,
+                &mut result,
+                test_sources.clone(),
+            ) {
                 return Err(checked::RejectedCheck::with_product(result, error));
             }
             result.program_exports = program_exports;
+            if let Some(selection) = compute.as_deref_mut() {
+                result = selection.admit(&p, result, &resolution_inputs, test_sources)?;
+            }
             diagnostics::resolve_method_edits(&p, &mut result.diagnostics);
             if let Some((_, editor)) = &mut editor {
                 editor.declarations(&p);
@@ -1042,7 +1032,14 @@ impl Driver {
             layer.finish(&store, layer_record.as_deref())?;
         }
         meter.finish("publish/declared layer");
-        let result = checked::finish_authority(result, &resolution_inputs, report_authority)?;
+        if compute.is_none() {
+            result = checked::finish_authority(
+                result,
+                &resolution_inputs,
+                report_authority,
+                std::iter::empty(),
+            )?;
+        }
         let result = Arc::new(result);
         meter.finish("publish/commit and Arc move");
         drop(index);

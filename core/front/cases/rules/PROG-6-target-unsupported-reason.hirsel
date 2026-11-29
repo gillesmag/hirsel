@@ -5,6 +5,7 @@
 fn either() -> u64 {
     match target.arch {
         X86_64 => target.unsupported("no x86_64 path"),
-        Aarch64 => target.unsupported("no aarch64 path")
+        Aarch64 => target.unsupported("no aarch64 path"),
+        Wasm32 => target.unsupported("no wasm32 path")
     }
 }

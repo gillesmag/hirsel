@@ -16,6 +16,8 @@ pub struct CodecDecl {
 }
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct CodecVia {
+    /// Checked conversion names, retained with an installed type's declaration.
+    pub conversions: Option<[DefPath; 2]>,
     pub ty: TyId,
     pub node: NodeId,
 }
@@ -42,6 +44,27 @@ impl TypeDecl {
     }
 }
 impl Program<'_> {
+    pub(crate) fn codec_via(
+        &self,
+        at: ItemRef,
+        node: NodeId,
+        ty: TyId,
+        children: &[NodeId],
+    ) -> CodecVia {
+        let conversion = |n| match self.target(at, n) {
+            Some(Target::Definition(id)) => Some(self.index.definition_path(*id)),
+            _ => None,
+        };
+        let conversions = conversion(children[1])
+            .zip(conversion(children[2]))
+            .map(|(to, from)| [to, from]);
+        CodecVia {
+            node,
+            ty,
+            conversions,
+        }
+    }
+
     /// Binds each codec declaration of this program to its derived maker, the function
     /// `<Name>$codec` the syntax derive generated beside it in the same module.
     pub(crate) fn bind_codec_makers(&mut self) {

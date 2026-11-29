@@ -21,6 +21,12 @@ exports=$(sed -n 's/^pub fn \([a-z_0-9]*\)(.*/--export=hwl_\1/p' native.hirsel)
     --initial-memory=131072 --table-base=3 $exports --export=hwl_loan_area \
     "$stage/box.o" "$stage/box_traps.o" -o "$stage/box.wasm"
 "$objcopy" --add-section=hirsel_abi="$stage/abi.txt" "$stage/box.wasm"
+pin=$(sha256sum "$stage/box.wasm" | cut -d' ' -f1)
+# Require exactly one pin in the fixture before replacing either file.
+awk -v pin="$pin" '
+    /^[[:space:]]*sha256: "[0-9a-f]+",$/ { sub(/"[0-9a-f]+"/, "\"" pin "\""); ++pins }
+    { print }
+    END { if (pins != 1) exit 1 }
+' hirsel.hcfg > "$stage/hirsel.hcfg"
 cp "$stage/box.wasm" box.wasm
-pin=$(sha256sum box.wasm | cut -d' ' -f1)
-sed -i "s/^module = .*/module = { file = \"box.wasm\", sha256 = \"$pin\" }/" hirsel.hcfg
+cp "$stage/hirsel.hcfg" hirsel.hcfg

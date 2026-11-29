@@ -1,0 +1,206 @@
+//! Rows supported by the freestanding compute target. Adding an IR opcode requires
+//! deciding its status here even when ordinary authority collection reports no grant.
+use hirsel_core_ir::{AllocPlace, Body, Callee, Inst, RtOp, Terminator};
+
+fn runtime(op: RtOp) -> Result<(), String> {
+    match op {
+        // Static carriers refer to the one fixed module's own immutable data.
+        // Fixed images have no pack owner to register on resource construction.
+        RtOp::ResourceOrigin { .. }
+        | RtOp::StaticString
+        | RtOp::StaticFrozen
+        | RtOp::DropStaticStrings
+        | RtOp::ShareStaticFrozen
+        | RtOp::ReleaseStaticBytes
+        | RtOp::CompareBytes
+        | RtOp::CauseNext
+        | RtOp::CauseValue
+        | RtOp::IsolateEnter
+        | RtOp::IsolateLeave
+        | RtOp::IsolateCatch
+        | RtOp::StepEnter
+        | RtOp::StepLeave
+        | RtOp::StepCatch
+        | RtOp::WorkSteps
+        | RtOp::ZeroBytes
+        | RtOp::ByteCapacity { .. }
+        | RtOp::GlueMark
+        | RtOp::GluePush
+        | RtOp::GluePop
+        | RtOp::GlueCut => Ok(()),
+        RtOp::Closed(index) => {
+            let name = hirsel_core_ir::CLOSED
+                .get(usize::from(index))
+                .copied()
+                .unwrap_or("unknown closed operation");
+            Err(format!("unavailable runtime operation {name}"))
+        }
+        RtOp::Spawn { .. }
+        | RtOp::Join { .. }
+        | RtOp::Cancel
+        | RtOp::CheckCancel
+        | RtOp::ChannelNew { .. }
+        | RtOp::ChannelSender
+        | RtOp::Send { .. }
+        | RtOp::TrySend { .. }
+        | RtOp::Receive { .. }
+        | RtOp::ReceiveUntil { .. }
+        | RtOp::TryReceive { .. }
+        | RtOp::LatestNew { .. }
+        | RtOp::LatestHandle
+        | RtOp::ConnNew { .. }
+        | RtOp::ConnClient
+        | RtOp::SecretShare
+        | RtOp::ConnSend { .. }
+        | RtOp::ConnTrySend { .. }
+        | RtOp::ConnReceive { .. }
+        | RtOp::ConnTryReceive { .. }
+        | RtOp::ConnReceiveUntil { .. }
+        | RtOp::SpawnUnit { .. }
+        | RtOp::LatestPublish
+        | RtOp::LatestRead
+        | RtOp::SharedNew { .. }
+        | RtOp::SharedShare
+        | RtOp::SharedRelease { .. }
+        | RtOp::DestId
+        | RtOp::MapHashBytes
+        | RtOp::MapHashWord
+        | RtOp::MapHashStart
+        | RtOp::MapHashAddWord
+        | RtOp::MapHashAddBytes
+        | RtOp::MapHashFinish
+        | RtOp::MapPlaceWord
+        | RtOp::MapPlaceBytes
+        | RtOp::MapStrongWord
+        | RtOp::MapStrongBytes
+        | RtOp::MapStrongStart
+        | RtOp::Sha256Blocks
+        | RtOp::Sha512Blocks
+        | RtOp::ArgsLen
+        | RtOp::ArgsGet
+        | RtOp::Host(_)
+        | RtOp::RootLimit
+        | RtOp::LaunchWord
+        | RtOp::LaunchTarget { .. }
+        | RtOp::DescribeEmit
+        | RtOp::Flow(_)
+        | RtOp::Sha1Blocks
+        | RtOp::Xxh3Short
+        | RtOp::Xxh3Stripes
+        | RtOp::LaunchHandle
+        | RtOp::Crc32c
+        | RtOp::Crc64Nvme
+        | RtOp::Crc32cCombine
+        | RtOp::Crc64NvmeCombine
+        | RtOp::Ed25519Verify
+        | RtOp::P256Verify
+        | RtOp::P256VerifyDer
+        | RtOp::P384Verify
+        | RtOp::P384VerifyDer
+        | RtOp::RsaVerifyPkcs1Sha256
+        | RtOp::RsaVerifyPssSha256
+        | RtOp::Argon2id
+        | RtOp::FrameRecord
+        | RtOp::Returnable(_)
+        | RtOp::ReceiveRec { .. }
+        | RtOp::Transfer { .. }
+        | RtOp::Sha1Compress
+        | RtOp::CodeBind
+        | RtOp::CodeLoad
+        | RtOp::CodeShare
+        | RtOp::CodeSlotNew
+        | RtOp::CodeActivate
+        | RtOp::CodeDispatchBegin
+        | RtOp::CodeDispatchEnd
+        | RtOp::HeldNew { .. }
+        | RtOp::HeldTake { .. }
+        | RtOp::DataDecode { .. }
+        | RtOp::CodeIdentity
+        | RtOp::CodeRevision => Err(format!("unavailable runtime operation {op:?}")),
+    }
+}
+
+pub(super) fn instruction(inst: &Inst, body: &Body) -> Result<(), String> {
+    match inst {
+        Inst::Call { call } => match body.calls[call.index()].callee {
+            Callee::Direct(_) => Ok(()),
+            Callee::Runtime(op) => runtime(op),
+            Callee::PackExport(_) => Err("dynamic pack export".into()),
+            // calls::Calls resolves each such operand over the complete retained graph.
+            Callee::Indirect(_) => Ok(()),
+        },
+        Inst::DescriptorRef { spawn: Some(_), .. } => Err("task entry descriptor".into()),
+        Inst::Simd { .. } | Inst::PutLanes { .. } => {
+            Err("vector operation needs scalar lowering".into())
+        }
+        Inst::Alloc { place, .. } => match place {
+            AllocPlace::FileBuffer | AllocPlace::FilePartner(_) => {
+                Err("host file buffer allocation".into())
+            }
+            AllocPlace::Current
+            | AllocPlace::Like(_)
+            | AllocPlace::Region(_)
+            | AllocPlace::LentFrame(_)
+            | AllocPlace::ByteHead
+            | AllocPlace::ByteTail(_) => Ok(()),
+        },
+        Inst::DescriptorRef { spawn: None, .. }
+        | Inst::Const { .. }
+        | Inst::ReadStatic { .. }
+        | Inst::FunctionRef { .. }
+        | Inst::Unary { .. }
+        | Inst::Binary { .. }
+        | Inst::Compare { .. }
+        | Inst::Convert { .. }
+        | Inst::IntArith { .. }
+        | Inst::MulAdd { .. }
+        | Inst::ScalarUnary { .. }
+        | Inst::Address { .. }
+        | Inst::Read { .. }
+        | Inst::Store { .. }
+        | Inst::StorageLive { .. }
+        | Inst::StorageDead { .. }
+        | Inst::UpdateMask { .. }
+        | Inst::Pointer { .. }
+        | Inst::Free { .. }
+        | Inst::FrameAdmit { .. }
+        | Inst::FrameActive { .. }
+        | Inst::FrameRefund { .. }
+        | Inst::Copy { .. }
+        | Inst::Grow { .. }
+        | Inst::Case { .. }
+        | Inst::SetCase { .. }
+        | Inst::RegionOpen { .. }
+        | Inst::RegionClose { .. }
+        | Inst::Trim { .. }
+        | Inst::LimitEnter { .. }
+        | Inst::LimitExit
+        | Inst::Drop { .. }
+        | Inst::Share { .. }
+        | Inst::Release { .. }
+        | Inst::TryUnwrap { .. }
+        | Inst::Mark { .. }
+        | Inst::Unmark { .. }
+        | Inst::Step { .. }
+        | Inst::PromoteFrame { .. }
+        | Inst::LayoutConst { .. }
+        | Inst::CompactWidth { .. }
+        | Inst::BuiltinUse { .. }
+        | Inst::LoopIteration
+        | Inst::Move { .. }
+        | Inst::Prefetch { .. }
+        | Inst::StackCheck { .. } => Ok(()),
+    }
+}
+
+pub(super) fn terminator(term: &Terminator) {
+    match term {
+        Terminator::Jump(_)
+        | Terminator::Branch { .. }
+        | Terminator::Switch { .. }
+        | Terminator::Return(_)
+        | Terminator::Unreachable
+        | Terminator::Raise { .. }
+        | Terminator::Propagate => {}
+    }
+}

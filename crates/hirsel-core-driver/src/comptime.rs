@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use hirsel_core_ids::{ContentHash, DefPath};
 use hirsel_core_ir::{Identity, StaticValue};
-use hirsel_core_layout::{FieldTy, Target, Ty};
+use hirsel_core_layout::{BuildTarget as Target, FieldTy, Ty};
 
 use crate::CheckProduct;
 use crate::instances::{InstanceSet, Units};

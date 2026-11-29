@@ -14,6 +14,24 @@ pub struct PackExportMeta {
 }
 
 impl Emitter {
+    /// Materialize the same concrete signature row as a source call to a checked export helper.
+    pub fn closed_function(
+        &mut self,
+        program: &Program,
+        types: &mut impl TyRead,
+        path: &DefPath,
+        arguments: &[TyId],
+    ) -> Result<FuncId, &'static str> {
+        let Some(f) = program.function_id(path) else {
+            return Err("missing function declaration");
+        };
+        if program.fns[f].generics.len() != arguments.len() {
+            return Err("unresolved generic arguments");
+        }
+        self.instance(program, types, f, arguments)
+            .map(|(function, _)| function)
+    }
+
     pub(super) fn pack_sig_row(&mut self, adapter_sig: Signature) -> SigId {
         // A rigid argument can become a scalar or disappear when the template is
         // instantiated. The PACK-15 result always uses the caller's result place.

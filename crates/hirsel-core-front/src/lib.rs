@@ -42,7 +42,7 @@ pub use decls::*;
 pub use types::*;
 
 use hirsel_core_ids::DefPath;
-use hirsel_core_layout::Target as BuildTarget;
+use hirsel_core_layout::BuildTarget;
 use hirsel_core_resolve::{
     DefinitionId, ModuleId, NameIndex, Refusal, Resolution, ResolutionScratch, ResolvedUse, Site,
     Target,
@@ -127,6 +127,8 @@ pub struct Program<'a> {
     pub constant_parts: Rows<ConstValue>,
     pub(crate) constant_strings: Rows<Vec<u8>>,
     pub(crate) constant_ids: Rows<Option<u32>>,
+    /// Declaration-owned table ends before branch decisions append body-specific rows.
+    branch_base: Option<layer::BranchBase>,
     /// Each `match` scrutinee and `if` condition that is a constant expression, by its
     /// item and node: its value on each target (PROG-6).
     pub(crate) constant_branches: HashMap<(ItemRef, NodeId), [ConstValue; BuildTarget::ALL.len()]>,
@@ -682,6 +684,7 @@ impl<'a> Program<'a> {
                 ids.resize(index.definitions.len(), None);
                 ids
             },
+            branch_base: None,
             constant_branches: HashMap::new(),
             length_constants: HashMap::new(),
             by_path: hashbrown::HashTable::new(),

@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Unsupported {
     pub why: String,
-    pub target: hirsel_core_layout::Target,
+    pub target: hirsel_core_layout::BuildTarget,
     /// The entry first, then each function the walk first reached the next one through,
     /// ending at the function whose retained code calls `target.unsupported`.
     pub chain: Vec<DefPath>,

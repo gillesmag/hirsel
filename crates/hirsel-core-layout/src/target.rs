@@ -68,6 +68,73 @@ pub enum Target {
     Aarch64IosSim,
 }
 
+/// A target used by source constants, instance retention and product identity.
+/// Only native targets have a C ABI, a native link kit and a native object format.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub enum BuildTarget {
+    Native(Target),
+    Wasm32,
+}
+
+impl From<Target> for BuildTarget {
+    fn from(target: Target) -> Self {
+        Self::Native(target)
+    }
+}
+
+impl BuildTarget {
+    pub const ALL: [Self; 6] = [
+        Self::Native(Target::X86_64Linux),
+        Self::Native(Target::Aarch64Linux),
+        Self::Native(Target::Aarch64Darwin),
+        Self::Native(Target::Aarch64Ios),
+        Self::Native(Target::Aarch64IosSim),
+        Self::Wasm32,
+    ];
+
+    pub const fn index(self) -> usize {
+        match self {
+            Self::Native(target) => target.index(),
+            Self::Wasm32 => Target::ALL.len(),
+        }
+    }
+
+    pub const fn triple(self) -> &'static str {
+        match self {
+            Self::Native(target) => target.triple(),
+            Self::Wasm32 => "wasm32-unknown-unknown",
+        }
+    }
+
+    pub const fn layout_id(self) -> &'static str {
+        match self {
+            Self::Native(_) => "form-le64-v1",
+            Self::Wasm32 => "form-wasm32-v1",
+        }
+    }
+
+    pub const fn source_os(self) -> &'static str {
+        match self {
+            Self::Native(target) => match target.os() {
+                Os::Linux => "Linux",
+                Os::Macos => "Macos",
+                Os::Ios => "Ios",
+            },
+            Self::Wasm32 => "Freestanding",
+        }
+    }
+
+    pub const fn source_arch(self) -> &'static str {
+        match self {
+            Self::Native(target) => match target.arch() {
+                Arch::X86_64 => "X86_64",
+                Arch::Aarch64 => "Aarch64",
+            },
+            Self::Wasm32 => "Wasm32",
+        }
+    }
+}
+
 /// The instruction set a target runs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Arch {

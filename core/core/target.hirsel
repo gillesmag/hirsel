@@ -1,7 +1,7 @@
 // Module `target` (PROG-6): the target a build is for, as constants the toolchain supplies.
-pub type Os: key = Linux | Macos | Ios
+pub type Os: key = Linux | Macos | Ios | Freestanding
 
-pub type Arch: key = X86_64 | Aarch64
+pub type Arch: key = X86_64 | Aarch64 | Wasm32
 
 /// Supplied by the toolchain from the build's target (LANG-20).
 pub const os: Os

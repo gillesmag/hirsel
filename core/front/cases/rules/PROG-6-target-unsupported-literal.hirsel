@@ -4,6 +4,7 @@ fn gate(why: String) -> u64 {
     match target.os {
         Linux => target.unsupported(why),
         Macos => 2,
-        Ios => 3
+        Ios => 3,
+        Freestanding => 3
     }
 }

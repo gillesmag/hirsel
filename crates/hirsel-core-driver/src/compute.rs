@@ -1,0 +1,229 @@
+//! Admission of closed compute exports. The native request parser does not name this product.
+use crate::{CheckProduct, CheckRequest, ContentHash, CorpusManifest, DefPath, Driver, Meter};
+use hirsel_core_front::Program;
+use hirsel_core_ids::PackageId;
+use hirsel_core_ir::{Identity, release_recipe::GrantBinding};
+use hirsel_core_layout::BuildTarget;
+use hirsel_sdk::Schema;
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
+
+mod calls;
+mod handles;
+mod operations;
+mod schema;
+mod signature;
+mod walk;
+
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ComputeExport {
+    pub definition: DefPath,
+    pub stub_path: Vec<String>,
+    pub parameters: Vec<Schema>,
+    pub result: Schema,
+    pub codecs: BTreeSet<Identity>,
+}
+
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize)]
+pub struct ComputeIndirect {
+    pub caller: ContentHash,
+    pub instruction: usize,
+    pub targets: BTreeSet<ContentHash>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ComputeDescriptor {
+    pub abi: u32,
+    pub target: String,
+    pub layout: String,
+    pub features: Vec<String>,
+    pub compiler: ContentHash,
+    /// An entry ID is its index in this canonical identity order.
+    pub exports: Vec<ComputeExport>,
+    pub indirect: Vec<ComputeIndirect>,
+    /// Content hashes of retained functions, codec bodies and computed initializers.
+    pub bodies: Vec<(Identity, ContentHash)>,
+}
+
+impl ComputeDescriptor {
+    pub fn hash(&self) -> io::Result<ContentHash> {
+        crate::native::key("hirsel.compute.admission.v1", self)
+    }
+}
+
+pub(super) struct Selection<'a> {
+    roots: &'a [DefPath],
+    package: &'a PackageId,
+    descriptor: Option<ComputeDescriptor>,
+}
+
+impl Driver {
+    /// Prove the selected product against current checked bodies, including on a cache hit.
+    pub fn check_compute(
+        &mut self,
+        request: CheckRequest,
+        package: &PackageId,
+        roots: &[DefPath],
+        grants: &[GrantBinding],
+        cached: Option<&ComputeDescriptor>,
+        meter: &mut Meter,
+    ) -> io::Result<ComputeDescriptor> {
+        let Some(first) = roots.first() else {
+            return Err(io::Error::other("compute requires an explicit export"));
+        };
+        if !grants.is_empty() {
+            return Err(io::Error::other(format!(
+                "{first}: compute forbids launch grants"
+            )));
+        }
+        let mut selection = Selection {
+            roots,
+            package,
+            descriptor: None,
+        };
+        let product = hirsel_core_ids::published::catch_io(|| {
+            self.check_inner::<false>(
+                request,
+                meter,
+                None,
+                false,
+                &[],
+                Some(&mut selection),
+                crate::checked::CheckReuse::Ordinary,
+            )?
+            .product()
+        })?;
+        if let Some(d) = product.diagnostics.first() {
+            return Err(io::Error::other(format!(
+                "{first}: {}: {}",
+                d.rule, d.message
+            )));
+        }
+        if let Some(r) = product.resources.first() {
+            return Err(io::Error::other(format!("{first}: {}", r.message)));
+        }
+        if !product.incomplete.is_empty() {
+            return Err(io::Error::other(format!(
+                "{first}: incomplete package check: {:?}",
+                product.incomplete
+            )));
+        }
+        let descriptor = selection.descriptor.ok_or_else(|| {
+            io::Error::other(format!("{first}: compute declarations unavailable"))
+        })?;
+        if cached.is_some_and(|prior| prior != &descriptor) {
+            return Err(io::Error::other(format!(
+                "{first}: stale compute descriptor"
+            )));
+        }
+        Ok(descriptor)
+    }
+}
+
+impl Selection<'_> {
+    pub(super) fn admit(
+        &mut self,
+        program: &Program<'_>,
+        product: CheckProduct,
+        inputs: &CorpusManifest,
+        tests: impl Iterator<Item = hirsel_core_resolve::SourceId> + Clone,
+    ) -> io::Result<CheckProduct> {
+        let product = crate::checked::finish_authority(product, inputs, false, tests.clone())?;
+        if product.accepted() {
+            let mut tests: BTreeSet<_> = tests.collect();
+            if let Some(image) = &product.image {
+                tests.extend(&image.directory()?.test_sources);
+            }
+            self.check(program, &product, inputs, &tests)?;
+        }
+        Ok(product)
+    }
+
+    fn check(
+        &mut self,
+        program: &Program<'_>,
+        product: &CheckProduct,
+        inputs: &CorpusManifest,
+        tests: &BTreeSet<hirsel_core_resolve::SourceId>,
+    ) -> io::Result<()> {
+        let first = &self.roots[0];
+        let mut pending = vec![self.package];
+        let mut packages = BTreeSet::new();
+        while let Some(id) = pending.pop() {
+            if !packages.insert(id) {
+                continue;
+            }
+            let package = inputs
+                .packages
+                .iter()
+                .find(|p| &p.package == id)
+                .ok_or_else(|| {
+                    io::Error::other(format!("{first}: unresolved package {}", id.name))
+                })?;
+            pending.extend(&package.dependencies);
+        }
+        for package in &inputs.packages {
+            if let Some(ns) = &package.namespace {
+                for (consumer, edge, mask) in &ns.authority {
+                    if packages.contains(consumer) && *mask != 0 {
+                        return Err(io::Error::other(format!(
+                            "{first} -> {edge}: nonempty dependency authority"
+                        )));
+                    }
+                }
+            }
+        }
+        let mut exports = BTreeMap::new();
+        let mut proof = walk::Proof::new(program, product);
+        for path in self.roots {
+            if &path.0.package != self.package {
+                return Err(io::Error::other(format!(
+                    "{path}: export is outside the selected package"
+                )));
+            }
+            let public = program.index.definitions().any(|(id, def)| {
+                def.visibility.is_public()
+                    && !def.site.source.is_some_and(|s| tests.contains(&s))
+                    && program.index.definition_path(id) == *path
+            });
+            if !public {
+                return Err(io::Error::other(format!(
+                    "{path}: compute requires a public function"
+                )));
+            }
+            if exports.contains_key(path) {
+                return Err(io::Error::other(format!(
+                    "{path}: duplicate compute export"
+                )));
+            }
+            let export = signature::export(program, path, &mut proof.resolver)?;
+            proof.export(&export)?;
+            exports.insert(path.clone(), export);
+        }
+        let mut exports: Vec<_> = exports.into_values().collect();
+        exports.sort_by_cached_key(|export| export.definition.definition_identity());
+        let paths: Vec<_> = exports
+            .iter()
+            .map(|export| export.stub_path.clone())
+            .collect();
+        if let Some((a, b)) = hirsel_sdk::path_collision(&paths) {
+            return Err(io::Error::other(format!(
+                "{} and {}: colliding compute stub paths",
+                exports[a].definition, exports[b].definition
+            )));
+        }
+        self.descriptor = Some(ComputeDescriptor {
+            abi: 1,
+            target: BuildTarget::Wasm32.triple().into(),
+            layout: BuildTarget::Wasm32.layout_id().into(),
+            features: ["sign-ext", "bulk-memory", "nontrapping-fptoint"]
+                .map(str::to_owned)
+                .to_vec(),
+            compiler: crate::compiler_identity(),
+            exports,
+            indirect: proof.calls.finish()?,
+            bodies: proof.bodies.into_iter().collect(),
+        });
+        Ok(())
+    }
+}

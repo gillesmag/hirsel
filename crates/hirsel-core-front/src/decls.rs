@@ -871,8 +871,8 @@ impl Program<'_> {
                 NodeKind::CodecVia => {
                     let children = item.tree.children(c);
                     let ty = self.lower_ty(at, children[0], &generics);
-                    self.decls[d.index()].codec_mut().via =
-                        Some(crate::codec_decls::CodecVia { ty, node: c });
+                    let via = self.codec_via(at, c, ty, children);
+                    self.decls[d.index()].codec_mut().via = Some(via);
                 }
                 NodeKind::Fields => {
                     let mut fields = vec![];

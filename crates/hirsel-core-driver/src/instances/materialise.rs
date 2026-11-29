@@ -67,7 +67,7 @@ pub(super) fn materialise(
     arguments: &[&hirsel_core_ir::Closure],
     observe: &mut impl FnMut(&Identity, &'static str),
     compact_recipe: bool,
-    target: hirsel_core_layout::Target,
+    target: hirsel_core_layout::BuildTarget,
     values: &[(DefPath, Arc<crate::comptime::Value>)],
 ) -> Result<Materialised, InstanceStop> {
     let input = |message: String| InstanceStop::Input {

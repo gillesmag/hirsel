@@ -20,7 +20,8 @@ fn os_code() -> u64 {
     match target.os {
         Linux => 100,
         Macos => 200,
-        Ios => 300
+        Ios => 300,
+        Freestanding => 400
     }
 }
 
@@ -41,7 +42,8 @@ fn via_local() -> u64 {
     match o {
         Linux => 1,
         Macos => 2,
-        Ios => 3
+        Ios => 3,
+        Freestanding => 3
     }
 }
 
@@ -57,6 +59,7 @@ fn read() -> u64 {
     let a: target.Arch = target.arch
     match a {
         X86_64 => 10,
-        Aarch64 => 20
+        Aarch64 => 20,
+        Wasm32 => 30
     }
 }

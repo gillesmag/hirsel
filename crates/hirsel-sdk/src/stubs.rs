@@ -38,19 +38,25 @@ pub fn stub_paths(describe: &Describe) -> Result<Vec<Vec<String>>, Error> {
         .iter()
         .map(|entry| stub_path(&entry.identity))
         .collect::<Result<Vec<_>, Error>>()?;
-    let mut order: Vec<usize> = (0..paths.len()).collect();
-    order.sort_by(|&a, &b| paths[a].cmp(&paths[b]));
-    // In sorted order, a path that prefixes any later path prefixes the next one.
-    for pair in order.windows(2) {
-        if paths[pair[1]].starts_with(&paths[pair[0]]) {
-            let (first, second) = (pair[0].min(pair[1]), pair[0].max(pair[1]));
-            return Err(duplicate_stub_name(
-                &describe.exported[first].identity,
-                &describe.exported[second].identity,
-            ));
-        }
+    if let Some((a, b)) = path_collision(&paths) {
+        return Err(duplicate_stub_name(
+            &describe.exported[a].identity,
+            &describe.exported[b].identity,
+        ));
     }
     Ok(paths)
+}
+
+/// Two exported paths that coincide or place a function at a namespace prefix.
+pub fn path_collision(paths: &[Vec<String>]) -> Option<(usize, usize)> {
+    let mut order: Vec<usize> = (0..paths.len()).collect();
+    order.sort_by_key(|&i| &paths[i]);
+    order.windows(2).find_map(|pair| {
+        let (a, b) = (pair[0], pair[1]);
+        paths[b]
+            .starts_with(&paths[a])
+            .then_some((a.min(b), a.max(b)))
+    })
 }
 
 fn decode_identity_component(component: &str) -> Result<Vec<u8>, Error> {

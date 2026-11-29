@@ -6,6 +6,7 @@ fn pick() -> u64 {
     match target.os {
         Linux => 1,
         Macos => true,
-        Ios => 2
+        Ios => 2,
+        Freestanding => 2
     }
 }

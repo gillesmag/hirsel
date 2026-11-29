@@ -27,7 +27,7 @@
 //! (glibc, libstdc++, libgcc_s) stay the system's.
 use crate::{CoreImage, Meter, PackageProduct};
 use hirsel_core_ids::ContentHash;
-use hirsel_core_layout::Target;
+use hirsel_core_layout::{BuildTarget, Target};
 pub(crate) use hirsel_llvm_lazy::compiler_executable;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -37,7 +37,7 @@ use std::path::{Path, PathBuf};
 mod exec_helper;
 
 const FILE: &str = "hirsel-core-toolchain.json";
-const VERSION: u32 = 7;
+const VERSION: u32 = 8;
 /// The installed compiler's name in its prefix.
 const EXECUTABLE: &str = "hirsel";
 
@@ -119,87 +119,7 @@ struct Registration {
     links: BTreeMap<String, PathBuf>,
 }
 
-#[derive(Serialize, Deserialize)]
-struct RegistrationFile {
-    version: u32,
-    products: BTreeMap<String, PathBuf>,
-    runtimes: Vec<RuntimeRow>,
-    exec_helpers: BTreeMap<String, PathBuf>,
-    links: BTreeMap<String, PathBuf>,
-}
-
-#[derive(Serialize, Deserialize)]
-struct RuntimeRow {
-    target: String,
-    #[serde(flatten)]
-    flavour: Flavour,
-    path: PathBuf,
-}
-
-impl Registration {
-    fn read(root: &Path) -> io::Result<Option<Self>> {
-        let path = root.join(FILE);
-        let bytes = match std::fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e),
-        };
-        #[derive(Deserialize)]
-        struct Header {
-            version: u32,
-        }
-        let header: Header = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
-        if header.version != VERSION {
-            return Err(io::Error::other(format!(
-                "unsupported core toolchain registration version {} in {}; reinstall the toolchain in a fresh prefix",
-                header.version,
-                path.display(),
-            )));
-        }
-        let file: RegistrationFile = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
-        let mut runtimes = BTreeMap::new();
-        for row in file.runtimes {
-            check_runtime_slot(&row.target, row.flavour)?;
-            if runtimes
-                .insert((row.flavour, row.target), row.path)
-                .is_some()
-            {
-                return Err(io::Error::other(
-                    "duplicate runtime in core toolchain registration",
-                ));
-            }
-        }
-        Ok(Some(Self {
-            products: file.products,
-            runtimes,
-            exec_helpers: file.exec_helpers,
-            links: file.links,
-        }))
-    }
-
-    fn write(self, root: &Path) -> io::Result<()> {
-        let file = RegistrationFile {
-            version: VERSION,
-            products: self.products,
-            runtimes: self
-                .runtimes
-                .into_iter()
-                .map(|((flavour, target), path)| RuntimeRow {
-                    target,
-                    flavour,
-                    path,
-                })
-                .collect(),
-            exec_helpers: self.exec_helpers,
-            links: self.links,
-        };
-        let mut temp = tempfile::NamedTempFile::new_in(root)?;
-        serde_json::to_writer_pretty(&mut temp, &file).map_err(io::Error::other)?;
-        temp.write_all(b"\n")?;
-        temp.persist(root.join(FILE))?;
-        Ok(())
-    }
-}
+mod registration;
 
 pub struct Installed {
     pub root: PathBuf,

@@ -16,7 +16,7 @@ pub mod swift;
 pub use http::HttpBinding;
 pub use manifest::manifest_json;
 use stubs::StubTypes;
-pub use stubs::{entry_path, stub_paths};
+pub use stubs::{entry_path, path_collision, stub_paths};
 
 pub struct Reader<'a> {
     bytes: &'a [u8],
@@ -91,13 +91,22 @@ impl<'a> Reader<'a> {
     }
 }
 
-#[derive(serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Schema {
     root: Value,
     definitions: Vec<Value>,
     key: bool,
 }
 impl Schema {
+    /// The codec schema for a checked value type and its nominal definitions.
+    pub fn value(root: Value, definitions: Vec<Value>) -> Self {
+        Self {
+            root,
+            definitions,
+            key: false,
+        }
+    }
+
     pub fn root(&self) -> &Value {
         &self.root
     }

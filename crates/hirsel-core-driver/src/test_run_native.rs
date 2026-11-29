@@ -2149,16 +2149,16 @@ pub fn main(f: Foreign[laws.Laws]) -> Result[(), Exit] {
 }
 pub fn pure() -> Result[(), Exit] { Ok(()) }
 pub fn retained(f: Foreign[laws.Laws]) -> Result[(), Exit] {
-    let _ = match target.arch { X86_64 => 0u64, Aarch64 => native.made(f) }
+    let _ = match target.arch { X86_64 => 0u64, Aarch64 => native.made(f), Wasm32 => 0u64 }
     Ok(())
 }
 pub fn kept(f: Foreign[laws.Laws]) -> Result[(), Exit] {
     let a = target.arch
-    let _ = match a { X86_64 => 0u64, Aarch64 => native.made(f) }
+    let _ = match a { X86_64 => 0u64, Aarch64 => native.made(f), Wasm32 => 0u64 }
     Ok(())
 }
 pub fn refused() -> Result[(), Exit] {
-    let _ = match target.arch { X86_64 => target.unsupported("needs aarch64"), Aarch64 => 0u64 }
+    let _ = match target.arch { X86_64 => target.unsupported("needs aarch64"), Aarch64 => 0u64, Wasm32 => 0u64 }
     Ok(())
 }
 "#,

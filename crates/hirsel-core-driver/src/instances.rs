@@ -134,7 +134,7 @@ pub(crate) struct InstanceSet {
     /// Whether a record hit is materialised too. A prebuild takes the hit's
     /// object and still needs the instance's module for its recipe object.
     materialize_hits: bool,
-    target: Option<hirsel_core_layout::Target>,
+    target: Option<hirsel_core_layout::BuildTarget>,
     /// A reached module reads the target or binds a computed constant's value.
     target_inputs: bool,
     pub(crate) foreign: BTreeSet<Identity>,
@@ -343,8 +343,11 @@ impl InstanceSet {
         self
     }
     /// Materialise each instance's retained code for `target` (PROG-10).
-    pub(crate) fn for_target(mut self, target: Option<hirsel_core_layout::Target>) -> Self {
-        self.target = target;
+    pub(crate) fn for_target(
+        mut self,
+        target: Option<impl Into<hirsel_core_layout::BuildTarget>>,
+    ) -> Self {
+        self.target = target.map(Into::into);
         self
     }
     /// After a complete records-free walk, whether all inputs to the reached
@@ -795,7 +798,7 @@ impl CheckProduct {
             };
             let target = instances
                 .target
-                .unwrap_or_else(crate::reachability::default_target);
+                .unwrap_or_else(|| crate::reachability::default_target().into());
             // The values of the constants the body reads, on this target: a
             // changed value changes the instance's record, its memo and its group.
             let values = match product.as_deref() {

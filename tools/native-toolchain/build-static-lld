@@ -4,7 +4,7 @@
 #   build-static-lld DIR [package]   build and package DIR/ld.lld, or package an
 #                                   already-built linker, and print its lock record
 #
-# The result is ld.lld only: the ELF and Mach-O ports (static-lld-elf-macho.patch;
+# The result is ld.lld only: the ELF, Mach-O and WebAssembly ports (lld-ports.patch;
 # `ld.lld -flavor darwin` is ld64.lld), X86 and AArch64, Release without assertions, linked -static-pie and stripped. A static PIE
 # finds unwind tables through PT_GNU_EH_FRAME; a plain -static binary's crtbeginT
 # registers .eh_frame instead and libgcc then classifies every FDE at start-up
@@ -41,11 +41,11 @@ if (( $# == 1 )); then
   rm -rf "$dir/src" "$dir/build"
   mkdir "$dir/src"
   tar xf "$archive" --strip-components=1 -C "$dir/src"
-  patch -d "$dir/src" -p1 < "$here/static-lld-elf-macho.patch"
+  patch -d "$dir/src" -p1 < "$here/lld-ports.patch"
 
   cmake -S "$dir/src/llvm" -B "$dir/build" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release -DLLVM_ENABLE_ASSERTIONS=OFF \
-    -DLLVM_ENABLE_PROJECTS=lld -DLLVM_TARGETS_TO_BUILD='X86;AArch64' \
+    -DLLVM_ENABLE_PROJECTS=lld -DLLVM_TARGETS_TO_BUILD='X86;AArch64;WebAssembly' \
     -DBUILD_SHARED_LIBS=OFF -DLLVM_BUILD_LLVM_DYLIB=OFF -DLLVM_LINK_LLVM_DYLIB=OFF \
     -DCMAKE_C_FLAGS=-fPIE -DCMAKE_CXX_FLAGS=-fPIE \
     -DCMAKE_EXE_LINKER_FLAGS=-static-pie -DCMAKE_SKIP_RPATH=ON -DLLVM_ENABLE_PLUGINS=OFF \
@@ -61,4 +61,5 @@ strip --strip-all -o "$dir/ld.lld" "$dir/build/bin/lld"
 ! readelf -l "$dir/ld.lld" | grep -q INTERP || fail "ld.lld needs an interpreter"
 [[ "$("$dir/ld.lld" --version)" == *" $version "* ]] || fail "ld.lld does not report $version"
 [[ "$("$dir/ld.lld" -flavor darwin --version)" == *" $version"* ]] || fail "ld.lld has no Mach-O port"
-echo "static_lld $(sha256sum "$dir/ld.lld" | cut -d ' ' -f 1) $(stat -c %s "$dir/ld.lld") ld.lld-$version-elf-macho-static-pie-manylinux_2_28-x86_64"
+[[ "$("$dir/ld.lld" -flavor wasm --version)" == *" $version"* ]] || fail "ld.lld has no WebAssembly port"
+echo "static_lld $(sha256sum "$dir/ld.lld" | cut -d ' ' -f 1) $(stat -c %s "$dir/ld.lld") ld.lld-$version-elf-macho-wasm-static-pie-manylinux_2_28-x86_64"

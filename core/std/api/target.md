@@ -6,8 +6,8 @@ Core module `target` names the target a build is for, so a program can branch on
 compile time:
 
 ```
-pub type Os: key = Linux | Macos | Ios
-pub type Arch: key = X86_64 | Aarch64
+pub type Os: key = Linux | Macos | Ios | Freestanding
+pub type Arch: key = X86_64 | Aarch64 | Wasm32
 pub const os: Os        // supplied by the toolchain
 pub const arch: Arch    // supplied by the toolchain
 pub fn unsupported(why: String) -> Never
@@ -28,6 +28,7 @@ not shipped:
 | `aarch64-apple-darwin` | `Macos` | `Aarch64` |
 | `aarch64-apple-ios` | `Ios` | `Aarch64` |
 | `aarch64-apple-ios-sim` | `Ios` | `Aarch64` |
+| `wasm32-unknown-unknown` (internal) | `Freestanding` | `Wasm32` |
 
 `Macos` and `Ios` name target values. The
 [reserved list](../../../docs/spec/reserved.md) tracks iOS until its device gate passes.

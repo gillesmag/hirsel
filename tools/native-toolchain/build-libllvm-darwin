@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the Darwin-host LLVM pin (`darwin_llvm` in llvm-23.lock): the compiler's
-# lib/libLLVM.23.1.dylib and a bin/ld.lld with the ELF and Mach-O ports
-# (static-lld-elf-macho.patch) that loads that dylib through @loader_path/../lib.
+# lib/libLLVM.23.1.dylib and a bin/ld.lld with the ELF, Mach-O and WebAssembly ports
+# (lld-ports.patch) that loads that dylib through @loader_path/../lib.
 #
 #   build-libllvm-darwin DIR [package]   build and package DIR/llvm-darwin.tar.xz, or
 #                                         package an already-built tree, and print its
@@ -14,7 +14,7 @@
 # (the name `llvm-config --link-shared --libs` links by), include/llvm and
 # include/llvm-c, and the licenses. The installer copies bin/ld.lld and lib/libLLVM.23.1.dylib into an
 # installation, so the linker's one search path is @loader_path/../lib and the dylib
-# has none. Configuration: Release without assertions, targets X86 and AArch64,
+# has none. Configuration: Release without assertions, targets X86, AArch64 and WebAssembly,
 # zlib on (the SDK's libz), zstd, libxml2, libedit, ffi, z3 and libpfm off, no
 # profile, LTO or BOLT; minos comes from the macOS target record and build paths are
 # mapped out of the binaries. The result loads only libSystem, libc++ and libz.
@@ -59,7 +59,7 @@ if (( $# == 1 )); then
   rm -rf "$dir/src" "$build"
   mkdir "$dir/src"
   tar xf "$archive" --strip-components=1 -C "$dir/src"
-  patch -s -d "$dir/src" -p1 < "$here/static-lld-elf-macho.patch"
+  patch -s -d "$dir/src" -p1 < "$here/lld-ports.patch"
 
   sdk="$(xcrun --sdk macosx --show-sdk-path)"
   flags="-ffile-prefix-map=$dir/=/llvm/"
@@ -69,7 +69,7 @@ if (( $# == 1 )); then
     -DCMAKE_OSX_SYSROOT="$sdk" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET="$floor" \
     -DCMAKE_C_FLAGS="$flags" -DCMAKE_CXX_FLAGS="$flags" \
     -DLLVM_HOST_TRIPLE="$triple" -DLLVM_DEFAULT_TARGET_TRIPLE="$triple" \
-    -DLLVM_TARGETS_TO_BUILD='X86;AArch64' -DLLVM_ENABLE_PROJECTS=lld \
+    -DLLVM_TARGETS_TO_BUILD='X86;AArch64;WebAssembly' -DLLVM_ENABLE_PROJECTS=lld \
     -DLLVM_BUILD_LLVM_DYLIB=ON -DLLVM_LINK_LLVM_DYLIB=ON \
     -DLLVM_ENABLE_ZLIB=FORCE_ON -DLLVM_ENABLE_ZSTD=OFF -DLLVM_ENABLE_LIBXML2=OFF -DLLVM_ENABLE_LIBEDIT=OFF \
     -DLLVM_ENABLE_FFI=OFF -DLLVM_ENABLE_Z3_SOLVER=OFF -DLLVM_ENABLE_LIBPFM=OFF \
@@ -121,6 +121,7 @@ done
 [[ -z "$(rpaths "$stage/$library_path")" ]] || fail "$library carries a search path"
 [[ "$("$stage/bin/ld.lld" --version)" == *" $version "* ]] || fail "ld.lld does not report $version"
 [[ "$("$stage/bin/ld.lld" -flavor darwin --version)" == *" $version"* ]] || fail "ld.lld has no Mach-O port"
+[[ "$("$stage/bin/ld.lld" -flavor wasm --version)" == *" $version"* ]] || fail "ld.lld has no WebAssembly port"
 [[ "$("$stage/bin/llvm-config" --version)" == "$version" ]] || fail "llvm-config does not report $version"
 for tool in llvm-ar llvm-objcopy llvm-objdump; do
   [[ "$("$stage/bin/$tool" --version)" == *"LLVM version $version"* ]] || fail "$tool does not report $version"

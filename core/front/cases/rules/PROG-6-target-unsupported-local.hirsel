@@ -10,6 +10,7 @@ fn pick() -> u64 {
     match o {
         Linux => 1,
         Macos => target.unsupported("needs Linux"),
-        Ios => 2
+        Ios => 2,
+        Freestanding => 2
     }
 }

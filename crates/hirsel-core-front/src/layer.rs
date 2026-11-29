@@ -295,6 +295,12 @@ impl Bind for Bound<'_, '_, '_> {
     }
 }
 
+pub(crate) struct BranchBase {
+    pub types: usize,
+    pub parts: usize,
+    pub strings: usize,
+}
+
 impl<'a> Program<'a> {
     /// The declared tables, free of this parse; None when declaration refused,
     /// left a gap or a resource refusal, or a handle has no parse-free form.
@@ -303,15 +309,26 @@ impl<'a> Program<'a> {
         {
             return None;
         }
+        let base = self.branch_base.as_ref()?;
         let mut d = Declared {
-            types: (self.types.own_start()..self.types.len())
+            types: (self.types.own_start()..base.types)
                 .map(|t| self.types.kind(TyId(t as u32)).clone())
                 .collect(),
             decls: self.decls.own_iter().cloned().collect(),
             fns: self.fns.own_iter().cloned().collect(),
             constants: self.constants.own_iter().cloned().collect(),
-            constant_parts: self.constant_parts.own_iter().cloned().collect(),
-            constant_strings: self.constant_strings.own_iter().cloned().collect(),
+            constant_parts: self
+                .constant_parts
+                .own_iter()
+                .take(base.parts)
+                .cloned()
+                .collect(),
+            constant_strings: self
+                .constant_strings
+                .own_iter()
+                .take(base.strings)
+                .cloned()
+                .collect(),
             constant_ids: self.constant_ids.own_iter().cloned().collect(),
             by_path: {
                 // The program's map has no order; the record's rows are sorted
@@ -407,6 +424,7 @@ impl<'a> Program<'a> {
         // PROG-4 runs again: its reference rule reads every item's resolved
         // names, bodies included, so it is not a function of the shape. It also
         // sets has_test_functions, which the record therefore does not hold.
+        p.decide_constant_branches();
         test_functions::check(&mut p);
         Some(p)
     }

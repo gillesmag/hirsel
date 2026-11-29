@@ -1,0 +1,193 @@
+use super::*;
+use hirsel_core_ir::Module;
+use hirsel_core_materialize::{Published, Resolver};
+
+pub(super) struct Proof<'a, 'p> {
+    program: &'a Program<'p>,
+    product: &'a CheckProduct,
+    pub resolver: Resolver,
+    pub calls: super::calls::Calls,
+    pub bodies: BTreeMap<Identity, ContentHash>,
+}
+
+impl<'a, 'p> Proof<'a, 'p> {
+    pub fn new(program: &'a Program<'p>, product: &'a CheckProduct) -> Self {
+        Self {
+            program,
+            product,
+            resolver: Resolver::default(),
+            calls: Default::default(),
+            bodies: BTreeMap::new(),
+        }
+    }
+
+    pub fn export(&mut self, export: &ComputeExport) -> io::Result<()> {
+        let root = Identity::plain(export.definition.clone());
+        let mut parents = BTreeMap::new();
+        let codecs = &export.codecs;
+        for codec in codecs {
+            if codec != &root {
+                parents.insert(codec.clone(), root.clone());
+            }
+        }
+        let roots = std::iter::once(root.clone()).chain(codecs.iter().cloned());
+        self.calls.entries(roots.clone());
+        crate::instance_walk::collect_instances(
+            roots,
+            crate::native::DEFAULT_INSTANCE_LIMIT,
+            |id| {
+                let chain = crate::unsupported_reach::chain(&parents, id);
+                let children = self.expand(id, &chain).map_err(|message| {
+                    crate::instances::InstanceStop::Input {
+                        definition: root.definition.clone(),
+                        message: format!(
+                            "{}: {message}",
+                            chain
+                                .iter()
+                                .map(ToString::to_string)
+                                .collect::<Vec<_>>()
+                                .join(" -> ")
+                        ),
+                    }
+                })?;
+                for child in &children {
+                    if child != &root {
+                        parents.entry(child.clone()).or_insert_with(|| id.clone());
+                    }
+                }
+                Ok(children)
+            },
+        )
+        .map_err(|stop| io::Error::other(stop.to_string()))?;
+        Ok(())
+    }
+
+    fn expand(&mut self, id: &Identity, chain: &[DefPath]) -> Result<Vec<Identity>, String> {
+        if self.bodies.contains_key(id) {
+            return Ok(Vec::new());
+        }
+        let target = BuildTarget::Wasm32;
+        let args = self
+            .resolver
+            .arguments(id)
+            .map_err(|_| "missing type argument")?;
+        let made = if hirsel_core_front::is_glue(&id.definition) {
+            hirsel_core_materialize::materialize_glue(id, &args, target)?
+        } else {
+            if let Some(fun) = self.program.function(&id.definition) {
+                if let Some(how) = self.program.index.module_containment(fun.site.module) {
+                    return Err(format!("{how:?} foreign call"));
+                }
+                if fun.waits {
+                    return Err("waits function".into());
+                }
+                if fun
+                    .params
+                    .iter()
+                    .map(|p| p.ty)
+                    .chain([fun.result])
+                    .any(|ty| {
+                        crate::reachability::authority::held_capabilities(self.program, ty) != 0
+                    })
+                {
+                    return Err("reached signature carries a capability".into());
+                }
+            }
+            let def = self
+                .product
+                .demand_body(&id.definition)
+                .map_err(|e| e.to_string())?;
+            if !def.check.refusals.is_empty()
+                || !def.incomplete.is_empty()
+                || def.check.resource_refusal.is_some()
+            {
+                return Err("incomplete checked body".into());
+            }
+            let ir = def.transient_ir().map_err(|e| e.to_string())?;
+            let published = Published {
+                module: &ir,
+                function: def.check.function.ok_or("missing checked body")?,
+                template: def.check.template.as_ref(),
+            };
+            hirsel_core_materialize::materialize(&published, id, &args, target)?
+        };
+        let module = made.module.as_ref().ok_or("missing retained module")?;
+        if let Some(reason) = hirsel_core_ir::unsupported_reason(module, made.function) {
+            return Err(format!("target.unsupported: {reason}"));
+        }
+        inspect(self.program, module)?;
+        self.calls.collect(module, chain);
+        self.resolver.add(&made.children);
+        let mut children: Vec<_> = made
+            .children
+            .into_iter()
+            .map(|child| child.identity)
+            .collect();
+        // A published constant value cannot substitute for proving its initializer.
+        children.extend(made.code.described.iter().cloned());
+        children.extend(made.code.constants.iter().cloned().map(Identity::plain));
+        let constants = made
+            .code
+            .constants
+            .iter()
+            .map(|path| {
+                let evaluation = self.product.computed(path, target);
+                let value = evaluation
+                    .value
+                    .map_err(|reason| format!("{path}: {reason}"))?;
+                Ok((path, value.hash))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let hash = crate::native::key(
+            "hirsel.compute.body.v1",
+            &(
+                made.code.hash(),
+                &children,
+                constants,
+                made.code
+                    .slots
+                    .iter()
+                    .map(|s| s.identity(module))
+                    .collect::<Vec<_>>(),
+            ),
+        )
+        .map_err(|e| e.to_string())?;
+        self.bodies.insert(id.clone(), hash);
+        Ok(children)
+    }
+}
+
+fn inspect(program: &Program<'_>, module: &Module) -> Result<(), String> {
+    for fun in &module.functions {
+        let Some(body) = &fun.body else { continue };
+        for (i, inst) in body.insts.iter().enumerate() {
+            let mut checked = operations::instruction(inst, body);
+            if let hirsel_core_ir::Inst::Call { call } = inst
+                && let hirsel_core_ir::Callee::Direct(target) = body.calls[call.index()].callee
+            {
+                let path =
+                    &module.instances[module.functions[target.index()].instance.index()].definition;
+                if let Some(f) = program.function(path)
+                    && let Some(how) = program.index.module_containment(f.site.module)
+                {
+                    checked = Err(format!("{path}: {how:?} foreign call"));
+                }
+            }
+            if let Err(why) = checked {
+                let path = &module.instances[fun.instance.index()].definition;
+                let site = body.inst_anchors[i].map_or_else(
+                    || format!("instruction {i}"),
+                    |a| format!("byte {}", a.start),
+                );
+                return Err(format!("{path} at {site}: {why}"));
+            }
+        }
+        for term in &body.terminators {
+            operations::terminator(term);
+        }
+    }
+    for row in &module.types {
+        handles::check(row).map_err(|why| format!("{}: {why}", row.name))?;
+    }
+    Ok(())
+}

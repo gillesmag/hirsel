@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Build the internal LLVM/wasm-ld kit for a compiler host using Kiln RE."""
+import argparse
+import configparser
+import hashlib
+from pathlib import Path
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import urllib.request
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+HOSTS = {"x86_64-unknown-linux-gnu": "linux_x86_64", "aarch64-apple-darwin": "macos_aarch64"}
+
+
+def kiln_config(path):
+    config = configparser.ConfigParser(interpolation=None)
+    config.read(ROOT / ".buckconfig.local")
+    re = config["buck2_re_client"]
+    properties = next(row["remote_properties"] for row in config.values() if "remote_properties" in row)
+    path.write_text("\n".join([
+        "build --spawn_strategy=remote",
+        "build --remote_download_outputs=toplevel",
+        "build --remote_executor=grpcs://" + re["engine_address"],
+        "build --remote_instance_name=" + re["instance_name"],
+        "build --tls_certificate=" + re["tls_ca_certs"],
+        "build --tls_client_certificate=" + re["tls_client_cert"],
+        "build --tls_client_key=" + re["tls_client_cert"],
+        "build --remote_default_exec_properties=" + properties,
+    ]) + "\n")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("host", choices=HOSTS)
+    parser.add_argument("directory", type=Path)
+    args = parser.parse_args()
+    directory = args.directory.resolve()
+    directory.mkdir(parents=True, exist_ok=True)
+    lock = dict(line.split(" ", 1) for line in (HERE / "llvm-23.lock").read_text().splitlines()
+                if line and not line.startswith("#"))
+    archive = directory / "llvm.tar.xz"
+    with tempfile.TemporaryDirectory(dir=directory) as staging:
+        source_path = archive
+        if not archive.exists():
+            source_path = Path(staging) / archive.name
+            with urllib.request.urlopen(lock["source_url"]) as response, source_path.open("wb") as output:
+                shutil.copyfileobj(response, output)
+        with source_path.open("rb") as source:
+            if hashlib.file_digest(source, "sha256").hexdigest() != lock["source_sha256"]:
+                raise SystemExit("LLVM source does not match llvm-23.lock")
+        if source_path != archive:
+            source_path.replace(archive)
+    with tempfile.TemporaryDirectory(dir=directory) as extracted:
+        with tarfile.open(archive) as tar:
+            tar.extractall(extracted, filter="tar")
+        tree, = Path(extracted).iterdir()
+        workspace = tree / "utils/bazel"
+        manifest = workspace / "MODULE.bazel"
+        invocation = 'llvm_configure(name = "llvm-project")'
+        text = manifest.read_text()
+        if text.count(invocation) != 1:
+            raise SystemExit("expected one LLVM target configuration")
+        manifest.write_text(text.replace(invocation, 'llvm_configure(name = "llvm-project", targets = ["WebAssembly", "AArch64", "X86"])'))
+        (workspace / "hirsel").mkdir()
+        shutil.copyfile(HERE / "compute-kit.BUILD.bazel", workspace / "hirsel/BUILD.bazel")
+        rc = Path(extracted) / "kiln.bazelrc"
+        kiln_config(rc)
+        bazel = ["bazel", "--output_user_root=" + str(directory / "bazel-cache"), "--bazelrc=" + str(rc)]
+        options = ["--config=hermetic-toolchain", "-c", "opt", "--platforms=@llvm//platforms:" + HOSTS[args.host]]
+        if args.host == "aarch64-apple-darwin":
+            floor = subprocess.check_output(["python3", ROOT / "tools/buck2/apple_records.py", "macos", "floor"], text=True).strip()
+            options.append("--macos_minimum_os=" + floor)
+        targets = {
+            "//hirsel:compute-llvm": "libcompute-llvm." + ("dylib" if args.host == "aarch64-apple-darwin" else "so"),
+            "@llvm-project//lld:wasm-ld": "wasm-ld",
+        }
+        try:
+            subprocess.run([*bazel, "build", *options, *targets], cwd=workspace, check=True)
+            out = directory / args.host
+            out.mkdir(exist_ok=True)
+            for target, name in targets.items():
+                files = subprocess.check_output([*bazel, "cquery", *options, "--output=files", target],
+                                                cwd=workspace, text=True).splitlines()
+                artifact, = (workspace / file for file in files if Path(file).name == name)
+                shutil.copy2(artifact, out / name)
+        finally:
+            subprocess.run([*bazel, "shutdown"], cwd=workspace, check=True)
+
+
+if __name__ == "__main__":
+    main()

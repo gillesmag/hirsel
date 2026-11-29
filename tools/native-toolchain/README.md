@@ -19,7 +19,7 @@ https://github.com/SamGalanakis/hirsel-lang/releases/tag/toolchain-llvm-23.1.5.
 - `fixtures/`: `version.c` for `check`; `smoke.ll`, `smoke_harness.c` and `smoke.expected`,
   the FFI smoke that `crates/hirsel-llvm/tests/it/native.rs` compiles, links and runs.
 
-- `build-static-lld DIR`, `static-lld-elf-macho.patch`: build the toolchain image's
+- `build-static-lld DIR`, `lld-ports.patch`: build the toolchain image's
   `bin/ld.lld` (the lock's `static_lld` record). See below.
 - `darwin/<library>.symbols`: every symbol of libSystem, CoreFoundation or Security a
   program may import on `aarch64-apple-darwin`; the link kit turns each into
@@ -27,11 +27,22 @@ https://github.com/SamGalanakis/hirsel-lang/releases/tag/toolchain-llvm-23.1.5.
 - `build-libllvm DIR ARTIFACTS`, `engine_llvm.py`: build the compiler's engine libLLVM
   (the lock's `engine_llvm` record) and guard it. See below.
 
+## Freestanding compute compiler tools
+
+Run `python3 tools/buck2/prepare.py` in the checkout, then run
+`tools/native-toolchain/build-compute-kit HOST DIR`. Choose
+`x86_64-unknown-linux-gnu` or `aarch64-apple-darwin` for HOST. This recipe
+verifies the source archive against `llvm-23.lock` and uses upstream Bazel
+with the Kiln executor to build libLLVM and wasm-ld for that compiler host.
+The Darwin tools use the link kit's deployment floor. Find the library and
+linker under `DIR/HOST`.
+
 ## Static ld.lld
 
-The toolchain image's `bin/ld.lld` is built once per pin
-from the locked source archive by `build-static-lld`: the ELF and Mach-O ports only
-(`static-lld-elf-macho.patch`; `ld.lld -flavor darwin` is `ld64.lld`), targets X86 and AArch64, Release without assertions,
+The distributed `static_lld` pin contains the ELF and Mach-O ports.
+The current `build-static-lld` recipe builds the ELF, Mach-O and Wasm ports
+from the locked source archive with `lld-ports.patch`. It enables the X86,
+AArch64 and WebAssembly targets and builds Release without assertions,
 linked `-static-pie` and stripped. It loads no library, so each link skips
 the dynamic loader's work for libLLVM (about 18 M instructions per run). It is a static
 PIE rather than plain `-static` because a `-static` binary's start-up registers

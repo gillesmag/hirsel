@@ -119,8 +119,16 @@ impl Driver {
         meter: &mut Meter,
     ) -> io::Result<Arc<CheckProduct>> {
         hirsel_core_ids::published::catch_io(|| {
-            self.check_inner::<false>(request, meter, None, false, exports, CheckReuse::Ordinary)?
-                .product()
+            self.check_inner::<false>(
+                request,
+                meter,
+                None,
+                false,
+                exports,
+                None,
+                CheckReuse::Ordinary,
+            )?
+            .product()
         })
     }
     /// Check `request`, answered from its request record when `record` names
@@ -152,11 +160,11 @@ impl Driver {
     ) -> io::Result<Checked> {
         if meter.enabled() {
             hirsel_core_ids::published::catch_io(|| {
-                self.check_inner::<true>(request, meter, record, false, &[], reuse)
+                self.check_inner::<true>(request, meter, record, false, &[], None, reuse)
             })
         } else {
             hirsel_core_ids::published::catch_io(|| {
-                self.check_inner::<false>(request, meter, record, false, &[], reuse)
+                self.check_inner::<false>(request, meter, record, false, &[], None, reuse)
             })
         }
     }
@@ -171,6 +179,7 @@ impl Driver {
                 None,
                 true,
                 &[],
+                None,
                 CheckReuse::Ordinary,
             )?
             .product()
@@ -190,6 +199,7 @@ impl Driver {
                 None,
                 true,
                 &[],
+                None,
                 CheckReuse::Editor(cache, editor),
             )?
             .product()
@@ -201,12 +211,14 @@ pub(super) fn finish_authority(
     mut result: CheckProduct,
     resolution_inputs: &CorpusManifest,
     report_authority: bool,
+    tests: impl Iterator<Item = hirsel_core_resolve::SourceId>,
 ) -> io::Result<CheckProduct> {
     let mut cards = std::mem::take(&mut result.authority_cards);
     match reachability::authority::collect(
         &result,
         resolution_inputs,
         report_authority.then_some(&mut cards),
+        tests,
     ) {
         Ok(facts) => result.authority = facts,
         Err(error) => return Err(RejectedCheck::with_product(result, error)),
@@ -363,4 +375,31 @@ pub struct Driver {
     /// Each body builds every row it names, as `closure_laws` compares copies with.
     #[cfg(test)]
     pub(crate) fresh_rows: bool,
+}
+
+pub(super) fn resolution_inputs(
+    inputs: &CorpusManifest,
+    directory: Option<&crate::image::ImageDirectory>,
+) -> io::Result<CorpusManifest> {
+    let mut resolution_inputs = inputs.clone();
+    if let Some(directory) = directory {
+        for package in &directory.inputs.packages {
+            if !resolution_inputs
+                .packages
+                .iter()
+                .any(|p| p.package == package.package)
+            {
+                let mut package = package.clone();
+                package.sources.clear();
+                package.namespace = directory
+                    .stamps
+                    .get(&package.package)
+                    .ok_or_else(|| io::Error::other("image package is missing its stamp"))?
+                    .namespace
+                    .clone();
+                resolution_inputs.packages.push(package);
+            }
+        }
+    }
+    Ok(resolution_inputs)
 }

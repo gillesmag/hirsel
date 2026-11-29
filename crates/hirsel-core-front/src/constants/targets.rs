@@ -2,7 +2,7 @@
 //! evaluated once per target core module `target` names, and a failure on any one
 //! refuses it on all.
 use super::*;
-use hirsel_core_layout::{Arch, Os, Target};
+use hirsel_core_layout::BuildTarget as Target;
 use hirsel_core_syntax::Tree;
 
 /// A constant item's last child and whether it is an initialiser: a constant without
@@ -61,16 +61,9 @@ impl Program<'_> {
         let mut values = [None; Target::ALL.len()];
         for target in Target::ALL {
             let case = if name == "os" {
-                match target.os() {
-                    Os::Linux => "Linux",
-                    Os::Macos => "Macos",
-                    Os::Ios => "Ios",
-                }
+                target.source_os()
             } else {
-                match target.arch() {
-                    Arch::X86_64 => "X86_64",
-                    Arch::Aarch64 => "Aarch64",
-                }
+                target.source_arch()
             };
             let case = cases.iter().position(|c| c.name == case)? as u32;
             values[target.index()] = Some(ConstValue {
@@ -162,6 +155,11 @@ impl Program<'_> {
     /// (PROG-6): exactly what a constant's initialiser admits, so no call and no local.
     /// Deciding refuses nothing; a branch that does not evaluate keeps every arm.
     pub(crate) fn decide_constant_branches(&mut self) {
+        self.branch_base = Some(crate::layer::BranchBase {
+            types: self.types.len(),
+            parts: self.constant_parts.len() - self.constant_parts.base_len(),
+            strings: self.constant_strings.len() - self.constant_strings.base_len(),
+        });
         for m in self.library_modules..self.modules.len() {
             for i in 0..self.modules[m].syntax.items().len() {
                 let at = ItemRef {

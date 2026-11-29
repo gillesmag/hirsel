@@ -5,7 +5,7 @@
 /// kept arms no longer reach leave the body when its normal form is taken.
 pub fn select(
     module: &crate::Module,
-    target: hirsel_core_layout::Target,
+    target: impl Into<hirsel_core_layout::BuildTarget>,
 ) -> std::borrow::Cow<'_, crate::Module> {
     use crate::{Inst, LayoutQuery, Terminator};
     let targeted = |i: &Inst| {
@@ -26,7 +26,7 @@ pub fn select(
         return std::borrow::Cow::Borrowed(module);
     }
     let mut module = module.clone();
-    let index = target.index() as u64;
+    let index = target.into().index() as u64;
     for body in module.functions.iter_mut().filter_map(|f| f.body.as_mut()) {
         let mut reads = std::collections::BTreeSet::new();
         for inst in &mut body.insts {
