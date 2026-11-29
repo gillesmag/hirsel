@@ -20,7 +20,6 @@ mod runner_call;
 pub use binding::{ActivationError, BoundRow, BoundTable, RegisterRefusal};
 pub use place::{DispatchError, Place, PlaceError, PlaceSlot};
 pub use publication::{PublicationRefusal, invoke_publication};
-mod row_address;
 pub mod rows;
 pub mod runtime;
 

@@ -15,6 +15,8 @@ use hirsel_rt_kernel::tasks::SchedulerProvider;
 
 use super::*;
 
+mod row_abi;
+
 /// A root entry as `run_contained_worker` calls it.
 #[derive(Clone, Copy)]
 #[repr(transparent)]

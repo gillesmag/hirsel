@@ -25,7 +25,7 @@ use std::{
     },
 };
 
-mod frame;
+pub(crate) mod frame;
 #[path = "host_input/mod.rs"]
 pub(crate) mod host_input;
 mod quiet;

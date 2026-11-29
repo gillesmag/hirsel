@@ -13,7 +13,6 @@ hirsel-code = { path = "../hirsel-code" }
 hirsel-core-ids = { path = "../hirsel-core-ids" }
 hirsel-core-rt = { path = "../hirsel-core-rt", features = ["record"] }
 hirsel-mod = { path = "../hirsel-mod" }
-libc = { version = "0.2", default-features = false }
 
 [dev-dependencies]
 hirsel-compiler-id = { path = "../hirsel-compiler-id" }

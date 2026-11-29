@@ -5,7 +5,7 @@
 //! rows ask this module which pool and which image own an address.
 
 #[path = "held.rs"]
-mod held;
+pub(crate) mod held;
 #[path = "code_ops.rs"]
 mod ops;
 pub(crate) use ops::promote_worker_borrows;

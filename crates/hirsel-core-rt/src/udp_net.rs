@@ -1,7 +1,7 @@
 //! Native UDP carriers and provider requests.
 
 use crate::host_file;
-mod abi;
+pub(crate) mod abi;
 mod native;
 #[cfg(feature = "record")]
 pub(crate) mod record;

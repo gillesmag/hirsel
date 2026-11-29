@@ -159,7 +159,7 @@ def native_host(call, Raw, library: str, features: list, fixture_deps) -> str:
     return call("hirsel_library", name=library + "-native-host", crate="hirsel_native_host",
                 crate_root="crates/hirsel-pack/src/native_archive.rs",
                 srcs=Raw('glob(["crates/hirsel-pack/src/*.rs"])'), features=[],
-                deps=fixture_deps(library, features, "hirsel_rt_kernel", "libc",
+                deps=fixture_deps(library, features, "hirsel_rt_kernel",
                                   extra=["//:hirsel-code", "//:hirsel-core-ids", "//:hirsel-mod", "//:hirsel-compiler"]),
                 manifest_dir="crates/hirsel-pack", package_name="hirsel-pack",
                 version="0.1.0", edition="2024")

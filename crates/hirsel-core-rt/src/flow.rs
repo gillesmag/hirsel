@@ -4,7 +4,7 @@ use crate::context;
 use hirsel_rt_kernel::cause;
 #[doc(hidden)]
 pub mod bench;
-mod native;
+pub(crate) mod native;
 #[cfg(test)]
 pub(crate) use native::fixtures;
 use std::{

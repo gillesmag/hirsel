@@ -14,7 +14,7 @@ use std::{
 };
 
 #[repr(C)]
-struct Held {
+pub(crate) struct Held {
     frame: MaybeUninit<Holder>,
     cursor: u64,
     witness: [u8; 32],
@@ -35,7 +35,7 @@ pub struct Admission {
 /// Source owns an initialized value described by layout. The caller keeps
 /// custody on refusal and transfers it when the returned handle is nonnull.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn hirsel_core_held_new(
+pub(crate) unsafe extern "C" fn hirsel_core_held_new(
     ctx: &Context,
     source: *const u8,
     witness: *const [u8; 32],
@@ -90,7 +90,7 @@ unsafe fn free(handle: *mut Held) {
 /// Handle is an exclusive owner. A matching witness guarantees the caller
 /// supplied aligned output for the stored type.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn hirsel_core_held_take(
+pub(crate) unsafe extern "C" fn hirsel_core_held_take(
     handle: *mut Held,
     witness: *const [u8; 32],
     output: *mut u8,
@@ -122,14 +122,14 @@ unsafe fn step(ctx: *mut Context, frame: *mut Holder, list: *mut Worklist) -> bo
 /// # Safety
 /// The caller transfers one live Held owner for ordinary cleanup.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn hirsel_core_held_drop(ctx: *mut Context, handle: *mut Held) -> u8 {
+pub(crate) unsafe extern "C" fn hirsel_core_held_drop(ctx: *mut Context, handle: *mut Held) -> u8 {
     unsafe { hirsel_rt_kernel::counted::drain_holder(ctx, handle.cast(), step, 0) as u8 }
 }
 
 /// # Safety
 /// The active worklist has room for one staged child at this point.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn hirsel_core_held_release(
+pub(crate) unsafe extern "C" fn hirsel_core_held_release(
     _: *mut Context,
     handle: *mut Held,
     list: *mut Worklist,

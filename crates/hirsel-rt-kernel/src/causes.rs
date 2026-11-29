@@ -9,7 +9,8 @@ mod owner;
 
 use crate::cause_data::{CauseData, OwnerPair, PAIR_TAG};
 pub use owner::{
-    StaticFrozen, drop_frozen_bytes, hirsel_core_release_static_bytes, hirsel_core_static_frozen,
+    StaticFrozen, drop_frozen_bytes, hirsel_core_drop_static_strings,
+    hirsel_core_release_static_bytes, hirsel_core_share_static_frozen, hirsel_core_static_frozen,
     hirsel_core_static_string,
 };
 

@@ -1,21 +1,21 @@
 //! Owned media state is pinned independently of the one-word resource carrier.
 use crate::host_file;
-mod agreement;
+pub(crate) mod agreement;
 use hirsel_rt_kernel::{Context, funding::Payer};
 #[cfg(feature = "record")]
 use hirsel_tape_format::media::Operand;
 
 #[cfg(feature = "record")]
 use crate::host_input::capture;
-mod import;
-mod packet;
-mod schedule;
-mod sframe;
+pub(crate) mod import;
+pub(crate) mod packet;
+pub(crate) mod schedule;
+pub(crate) mod sframe;
 #[cfg(feature = "record")]
 mod snapshot;
 #[cfg(feature = "record")]
 pub(crate) use snapshot::{restore, snapshot};
-mod transitions;
+pub(crate) mod transitions;
 // The tape laws drive SFrame imports and seals through the host ops (TLS-8 PC9).
 use hirsel_rt_kernel::funding::charge::{Charge, ChargeCell, HandedCharge, HandedOver};
 use std::{

@@ -12,7 +12,7 @@ use std::sync::Arc;
 #[path = "exec_launch.rs"]
 mod launch;
 #[path = "../exec/narrow.rs"]
-mod narrow;
+pub(crate) mod narrow;
 pub(crate) use launch::Launch;
 pub use launch::{Binding, Operations};
 pub(crate) use narrow::NarrowedGrant;

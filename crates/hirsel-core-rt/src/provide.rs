@@ -5,16 +5,16 @@
 //! Construction charges `charge::PROVIDE_CELL` to the current limit (MEM-24).
 //! Ending that limit withdraws its cells.
 mod cells;
-mod clock;
+pub(crate) mod clock;
 mod net;
-mod payload;
+pub(crate) mod payload;
 mod quiet;
 use cells::{Cells, WITHDRAWN, cell, live};
 pub(crate) use cells::{RETIRED, pinned};
 use quiet::{IDLE, SERVERS, register};
 pub(crate) mod random;
 mod replies;
-mod udp;
+pub(crate) mod udp;
 use crate::unix_net::{
     SERVED_DATAGRAM_RECV, SERVED_UNIX_LISTEN, UnixField, UnixHandle, UnixOperation, UnixReply,
     UnixRequest,

@@ -59,6 +59,7 @@ pub mod os;
 mod os_net;
 mod os_resolve;
 mod os_tls;
+pub mod pack_rows;
 use host::unix_api as os_unix;
 pub use os_tls::packet_cipher::PacketCipher;
 #[cfg(any(test, feature = "charge-observation"))]

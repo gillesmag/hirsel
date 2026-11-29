@@ -568,7 +568,7 @@ def run(argv, deadline):
     status = check_darwin_import_law()
     if status:
         return status, 'no laws', None
-    if changed_paths('crates/hirsel-core-ids/src/native_import.rs',
+    if changed_paths('crates/hirsel-core-ids/src/native_import.rs', 'crates/hirsel-core-rt/src/pack_rows.rs',
                      'crates/hirsel-pack/src', 'crates/hirsel-pack/Cargo.toml', 'crates/hirsel-mod/src/rows.rs',
                      'tools/buck2/core_gates.py', 'tools/buck2/defs.bzl', 'tools/buck2/profile.bzl',
                      'tools/buck2/sync.py', 'tools/buck2/distribution_gates.py', 'tools/toolchain-dist/product.hcfg'):

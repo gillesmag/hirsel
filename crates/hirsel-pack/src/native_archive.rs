@@ -1,35 +1,30 @@
 //! Composition root for the native archive. Only a granted Loader entry references
 //! the pool resolver. Other executables link just their required runtime members.
-use hirsel_core_rt as _;
 use hirsel_rt_kernel::process::View;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 mod pools;
 use pools::pool;
-mod row_address;
 mod runtime;
 
 macro_rules! allowed {
-    ($symbol:ident Pure) => {
-        row_address::address!($symbol)
-    };
-    ($symbol:ident Metered) => {
-        row_address::address!($symbol)
-    };
-    ($symbol:ident Task) => {
-        row_address::address!($symbol)
-    };
     ($symbol:ident $class:ident) => {
-        None
+        match hirsel_mod::Class::$class {
+            hirsel_mod::Class::Pure | hirsel_mod::Class::Metered | hirsel_mod::Class::Task => {
+                hirsel_core_rt::pack_rows::$symbol
+            }
+            _ => None,
+        }
     };
 }
 macro_rules! addresses {
     ($($symbol:ident $class:ident $($authority:ident)?,)*) => { &[$(allowed!($symbol $class)),*] };
 }
+#[forbid(unsafe_code)]
 fn address(index: u32) -> Option<usize> {
-    const ROWS: &[Option<*const u8>] = hirsel_core_ids::native_imports!(addresses);
-    ROWS.get(index as usize)?.map(|pointer| pointer.addr())
+    const ROWS: &[Option<*const ()>] = hirsel_core_ids::native_imports!(addresses);
+    ROWS.get(index as usize)?.map(<*const ()>::addr)
 }
 
 /// Resolve a named zero-capability pool for a native entry.
