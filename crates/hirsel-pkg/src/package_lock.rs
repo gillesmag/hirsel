@@ -51,7 +51,7 @@ pub struct Row {
     pub version: Option<String>,
     pub root: Option<Root>,
     pub source: String,
-    edges: Vec<Id>,
+    pub edges: Vec<Id>,
     /// `<name@major> <tested root>` for each edge whose recorded root is not the resolved one.
     pub tested: Vec<String>,
 }

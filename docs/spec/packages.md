@@ -1370,6 +1370,37 @@ evidence. Preview and apply use the same plan. The preview has effect `none`, ev
 package store admitted verified content. A partial publication names committed and pending
 files.
 
+**PKG-UX-1. Member dependency delta.** Both `add` and `update` compare the identities
+reachable from the selected member through effective bindings before and after the
+proposed edit. An identity is its name and major. A change of root alone contributes
+no addition or removal. An identity already used by a sibling still counts when this
+member first reaches it. The starting member and implicit `core@1` are excluded.
+
+Use the captured manifests and prior selections for the before graph. When an update
+repairs a diamond, follow each prior bound root until selection settles it. If the
+prior content needed to establish reachability is unavailable, report the missing
+identity and root before publication. A missing or stale lock cannot make an
+existing dependency appear new.
+
+`result.plan.graph_delta` is null at a workspace root with no selected member.
+Otherwise it is an object with these fields. All identity strings use `name@major`.
+Lists of packages and binders use bytewise name order, then numeric major order.
+
+| Field | Contents |
+|---|---|
+| `added.direct`, `added.transitive` | Arrays of newly reachable identities. Each entry has `id`, `path` and `introduced_by`. A binding from the selected member makes an addition direct even when a longer path also reaches it. |
+| `removed.direct`, `removed.transitive` | Arrays of identity strings that cease to be reachable, classified by the selected member's bindings before the edit. |
+| `outside` | Array of newly reachable identities supplied by neither a workspace member nor the toolchain. Its length is the number of distinct outside packages introduced. |
+
+Each `path` is an array of identities from the selected member to the addition,
+including both endpoints. Use the shortest path, breaking ties by the package order
+in §5 at the first differing position. A diamond contributes one addition.
+`introduced_by` lists every distinct reachable package that binds that identity
+after the edit, including binders on longer paths. The ordinary plan shows the
+classification, paths and distinct outside packages. Request `--json` for the
+introducing edges. Each non-null `before` or `after` row in `result.plan.locks`
+also includes `edges`, the array of bound identity strings from the lock row.
+
 Exit 0 means the requested plan or edit succeeded. Exit 1 means a definitive refusal or
 publication failure. Exit 2 means invalid or stale input. Exit 75 means a blocked edit.
 A proposed authority expansion within the declared ceiling holds an ordinary edit before
@@ -1481,7 +1512,9 @@ give the input bytes and expected results. Each law links to its fixture owner.
 | L42 | §8 | [Frozen network and DNS isolation][test_run_namespace_native] |
 | L43 | §7 | [Fresh checkout checks offline across a displaced floor][laws_selection] |
 | L44 | §7 | [Exported store contains exactly the effective workspace roots][laws_selection] |
+| PKG-UX-1 | §12 | [Member reachability, shortest paths and introducing edges][laws_plans] |
 
+[laws_plans]: ../../crates/hirsel-cli/src/package_add/laws_plans.rs
 [laws]: ../../crates/hirsel-cli/src/package_add/laws.rs
 [laws_git_add]: ../../crates/hirsel-cli/src/package_add/laws_git_add.rs
 [laws_git_bounds]: ../../crates/hirsel-cli/src/package_add/laws_git_bounds.rs

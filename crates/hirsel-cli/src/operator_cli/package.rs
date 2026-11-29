@@ -50,6 +50,9 @@ impl<'a> EditReceipt<'a> {
         plan: &Plan,
         evidence: Value,
     ) -> Result<(), Failure> {
+        if !self.json {
+            plan.print_graph_delta();
+        }
         let plan = serde_json::to_value(plan).map_err(|e| Failure::input("plan", e))?;
         let intent = serde_json::to_value(&self.intent).map_err(|e| Failure::input("intent", e))?;
         let hash = plan_digest(self.action.unwrap_or(self.envelope.command), &intent, &plan);
@@ -178,6 +181,16 @@ impl<'a> EditReceipt<'a> {
             && let Some(summary) = &self.summary
         {
             println!("{summary}");
+        }
+        if !self.json
+            && let Some(plan) = self
+                .envelope
+                .result
+                .get_mut("plan")
+                .and_then(Value::as_object_mut)
+        {
+            // The human plan already printed the member delta with binding paths.
+            plan.remove("graph_delta");
         }
         self.envelope.render(self.json)
     }

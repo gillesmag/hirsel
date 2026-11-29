@@ -117,3 +117,107 @@ fn package_edit_plans_match_applied_files() {
         assert_eq!(snapshot(), before);
     }
 }
+
+#[test]
+fn member_dependency_delta() {
+    use serde_json::json;
+    let law = PackageLaw::new();
+    law.fixture_json();
+    wrap(&law, "work/two/wrap.hpkg");
+    copy(&law, "work/two/wrap.hpkg", "work/ten/wrap.hpkg");
+    copy(&law, "vendor/jx.hpkg", "work/sibling/json.hpkg");
+    law.write(
+        "work/hirsel.hcfg",
+        r#"pkg_v1.Workspace(members: ["app", "hub", "two", "ten", "sibling"])"#,
+    );
+    law.app("work/app", "");
+    let two = r#"("two", Path(package: "local/arm", major: 2, path: "../two", authority: []))"#;
+    let ten = r#"("ten", Path(package: "local/arm", major: 10, path: "../ten", authority: []))"#;
+    let wrapper = exact_row("wrap", 1, PACKAGE_W);
+    for (dir, name, version, bindings) in [
+        ("hub", "local/hub", "1.0.0", format!("{ten}, {two}")),
+        ("two", "local/arm", "2.0.0", format!("{ten}, {wrapper}")),
+        ("ten", "local/arm", "10.0.0", wrapper),
+        (
+            "sibling",
+            "local/sibling",
+            "1.0.0",
+            exact_row("json", 1, PACKAGE_X),
+        ),
+    ] {
+        law.library(
+            &format!("work/{dir}"),
+            name,
+            version,
+            "",
+            &format!("dependencies: [{bindings}],"),
+        );
+    }
+    let plan = |command, args: &[&str]| {
+        let output = invocation_command(&law, "work/app", command, args)
+            .output()
+            .unwrap();
+        let receipt: serde_json::Value =
+            serde_json::from_str(&PackageLaw::pass(result(output))).unwrap();
+        receipt["result"]["plan"].clone()
+    };
+    PackageLaw::pass(law.run(&["lock", "work/app"]));
+    let prior_lock = fs::read(law.path("work/hirsel.lock")).unwrap();
+    let added = plan("add", &["../hub", "--plan", "--json"]);
+    let delta = &added["graph_delta"];
+    let app = "local/app@1";
+    let hub = "local/hub@1";
+    let two = "local/arm@2";
+    let ten = "local/arm@10";
+    let wrap = "fixture.test/wrap@1";
+    let leaf = "fixture.test/json@1";
+    let entry = |id: &str, path: &[&str], binders: &[&str]| json!({"id": id, "path": path, "introduced_by": binders});
+    assert_eq!(
+        delta["added"]["direct"],
+        json!([entry(hub, &[app, hub], &[app])])
+    );
+    // Both arms introduce wrap. Numeric major 2 wins the tie even though 10 sorts
+    // first as text. The direct hop from hub to arm@10 beats the route through arm@2.
+    assert_eq!(
+        delta["added"]["transitive"],
+        json!([
+            entry(leaf, &[app, hub, two, wrap, leaf], &[wrap]),
+            entry(wrap, &[app, hub, two, wrap], &[two, ten]),
+            entry(two, &[app, hub, two], &[hub]),
+            entry(ten, &[app, hub, ten], &[two, hub]),
+        ])
+    );
+    assert_eq!(delta["outside"], json!([leaf, wrap]));
+    assert_eq!(plan("add", &["../hub", "--json"])["graph_delta"], *delta);
+
+    // Refresh both archives. The sibling alone gains std and retains json,
+    // while the selected member loses json through both arms.
+    law.library("wrap", "fixture.test/wrap", "1.0.1", "", "");
+    law.fixture("wrap", "work/two/wrap.hpkg");
+    copy(&law, "work/two/wrap.hpkg", "work/ten/wrap.hpkg");
+    law.library(
+        "jx",
+        "fixture.test/json",
+        "1.0.1",
+        "",
+        r#"dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],"#,
+    );
+    law.fixture("jx", "work/sibling/json.hpkg");
+    // Leave the pre-add lock in place: it has no app -> hub edge.
+    law.write("work/hirsel.lock", prior_lock);
+    let update = plan("update", &["--plan", "--json"]);
+    let delta = &update["graph_delta"];
+    assert_eq!(
+        delta["removed"],
+        json!({"direct": [], "transitive": [leaf]})
+    );
+    assert_eq!(delta["added"], json!({"direct": [], "transitive": []}));
+    assert_eq!(delta["outside"], json!([]));
+    assert!(
+        update["locks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == "std@1" && row["before"].is_null())
+    );
+}

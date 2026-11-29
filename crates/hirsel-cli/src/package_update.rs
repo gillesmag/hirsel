@@ -18,6 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
+mod graph_delta;
 pub(crate) mod plan;
 mod report;
 pub(crate) mod transaction;

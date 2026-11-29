@@ -11,6 +11,7 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use super::graph_delta::GraphDelta;
 use super::report::Diff;
 
 #[derive(Serialize)]
@@ -21,7 +22,8 @@ pub(crate) struct Plan {
     pub(crate) files: Vec<FileChange>,
     bindings: Vec<BindingChange>,
     selections: Vec<Change<Selection>>,
-    locks: Vec<Change<Selection>>,
+    locks: Vec<Change<LockRow>>,
+    graph_delta: Option<GraphDelta>,
     exports: BTreeMap<String, BTreeMap<String, ExportChange>>,
     authority: BTreeMap<String, Diff>,
     pub(crate) registry: Vec<serde_json::Value>,
@@ -92,17 +94,26 @@ struct Selection {
     root: Option<String>,
     version: Option<String>,
     source: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    tested: Option<Vec<String>>,
 }
 
-impl From<&Row> for Selection {
+#[derive(Serialize)]
+struct LockRow {
+    #[serde(flatten)]
+    selection: Selection,
+    edges: Vec<String>,
+    tested: Vec<String>,
+}
+
+impl From<&Row> for LockRow {
     fn from(row: &Row) -> Self {
         Self {
-            root: row.root.map(|root| root.to_string()),
-            version: row.version.clone(),
-            source: Some(row.source.clone()),
-            tested: Some(row.tested.clone()),
+            selection: Selection {
+                root: row.root.map(|root| root.to_string()),
+                version: row.version.clone(),
+                source: Some(row.source.clone()),
+            },
+            edges: row.edges.iter().map(ToString::to_string).collect(),
+            tested: row.tested.clone(),
         }
     }
 }
@@ -178,6 +189,11 @@ impl Plan {
             .and_then(|lock| old_rows(&lock.bytes))
             .unwrap_or_default();
         let new_rows = make_rows(trial);
+        let graph_delta = before
+            .member
+            .as_ref()
+            .map(|member| GraphDelta::new(member, before, baseline, trial, &new_rows))
+            .transpose()?;
         let locks = old_rows
             .keys()
             .chain(new_rows.keys())
@@ -188,8 +204,8 @@ impl Plan {
                 let new = new_rows.get(id);
                 (old != new).then(|| Change {
                     id: id.to_string(),
-                    before: old.map(Selection::from),
-                    after: new.map(Selection::from),
+                    before: old.map(LockRow::from),
+                    after: new.map(LockRow::from),
                 })
             })
             .collect();
@@ -222,7 +238,6 @@ impl Plan {
                             .and_then(|res| res.libraries.get(root))
                             .map(|lib| lib.content.version.to_string()),
                         source: source.as_ref().map(ToString::to_string),
-                        tested: None,
                     };
                 (old != new).then(|| Change {
                     id: id.to_string(),
@@ -294,6 +309,7 @@ impl Plan {
             bindings,
             selections,
             locks,
+            graph_delta,
             exports,
             authority: BTreeMap::new(),
             registry: Vec::new(),
@@ -314,6 +330,12 @@ impl Plan {
             self.authority.insert(name, diff);
         }
         expanded
+    }
+
+    pub(crate) fn print_graph_delta(&self) {
+        if let (Some(member), Some(delta)) = (&self.member, &self.graph_delta) {
+            delta.print(member);
+        }
     }
 
     pub(crate) fn paths(&self) -> impl Iterator<Item = &Path> {
