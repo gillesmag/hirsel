@@ -15,6 +15,9 @@ pub fn package(name: &str) -> hirsel_core_ids::PackageId {
     hirsel_core_driver::package(name)
 }
 
+#[path = "../../../core/front/support/numeric_oracle.rs"]
+mod numeric_oracle;
+
 fn std_manifest() -> PackageManifest {
     let mut manifest =
         PackageManifest::directory(&repo().join("core/std"), package("std"), false).unwrap();
@@ -84,10 +87,17 @@ pub(crate) fn source_manifest(
         }],
         toolchain: false,
     });
-    CorpusManifest {
+    let mut inputs = CorpusManifest {
         core: package("core"),
         packages,
+    };
+    if source
+        .lines()
+        .any(|line| line == "// library: numeric-oracle")
+    {
+        numeric_oracle::add_dependency(&mut inputs, &repo().join("core"));
     }
+    inputs
 }
 
 /// A source request and its immutable products, keeping their private store alive.

@@ -80,6 +80,7 @@ mod key_glue;
 mod lists;
 mod maps;
 mod numeric_glue;
+mod numeric_lower;
 mod ops;
 pub(crate) mod ordered_codec;
 mod patterns;
@@ -1196,7 +1197,6 @@ struct Cx<'c, 'a, 'e> {
     map_entries: HashMap<(TyId, TyId), maps::MapEntry>,
     key_functions: HashMap<(TyId, key_glue::KeyOp), (TypeId, FuncId, Rep)>,
     key_args: Vec<Arg>,
-    numeric_functions: HashMap<(usize, TyId, TyId), numeric_glue::NumericAbi>,
     #[cfg(test)]
     key_metadata_builds: usize,
     patterns: patterns::Patterns,
@@ -1371,7 +1371,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
             map_entries: HashMap::default(),
             key_functions: HashMap::default(),
             key_args: vec![],
-            numeric_functions: HashMap::default(),
             #[cfg(test)]
             key_metadata_builds: 0,
             patterns: patterns::Patterns::default(),
@@ -1887,17 +1886,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
     }
     pub(super) fn callback_step_to(&mut self, n: NodeId, fail: Option<BlockId>) {
         self.inst(Inst::Step { fail }, n);
-    }
-    fn konst(&mut self, t: Ty, bits: u64, n: NodeId) -> Option<ValueId> {
-        if !self.live() {
-            return None;
-        }
-        let result = self.value(t);
-        if bits == 1 && t == Ty::Scalar(Scalar::U64) {
-            self.growth.recent_one = Some(result);
-        }
-        self.inst(Inst::Const { result, bits }, n);
-        Some(result)
     }
     /// How a value of `ty` is carried, or the gap that says why it is not built: an
     /// emit step never ends on a representation without naming it (FORM #120).
@@ -2791,6 +2779,13 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
                 });
                 let (address, fresh) = to.map_or((None, false), |(_, to, fresh)| (Some(to), fresh));
                 self.expr_into_field(c[0], expect(ty), address, fresh)
+            }
+            NodeKind::Literal | NodeKind::Unary | NodeKind::Binary
+                if let Some(w) = want
+                    && let Some(family) = self.numeric_family(w.ty)
+                    && !self.synthesises(n) =>
+            {
+                self.rigid_literal(n, w.ty, family)
             }
             NodeKind::Literal => self.literal(n, want, false),
             NodeKind::BytesOf => self.bytes_of(n, c[0]),

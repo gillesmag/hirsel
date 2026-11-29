@@ -16,13 +16,10 @@ pub(crate) fn run_lines_native(backend: Backend, case: &str) {
         let want = want.split_once(" trace ").map_or(want, |(v, _)| v);
         let want = want.split_once(" used ").map_or(want, |(v, _)| v);
         if let Some(cause) = want.strip_prefix("fail ") {
-            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
             let dir = tempfile::tempdir().unwrap();
             let source =
                 format!("{case}\npub fn main() -> Result[(), Exit] {{ let _ = {call}; Ok(()) }}\n");
-            let mut request = source_request(&source, dir.path());
-            request.inputs.packages[1] =
-                PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
+            let request = case_request(&source, dir.path());
             let product = Driver::default()
                 .check(request, &mut Meter::new(false))
                 .unwrap();
@@ -33,9 +30,14 @@ pub(crate) fn run_lines_native(backend: Backend, case: &str) {
             let output = Command::new(&built.executable).output().unwrap();
             assert_eq!(output.status.code(), Some(101), "{call}: {output:?}");
             if let Some((kind, site)) = cause.split_once('@') {
+                let site = if site.contains(".hirsel:") {
+                    site.to_owned()
+                } else {
+                    format!("app@1/main.hirsel:{site}")
+                };
                 assert_eq!(
                     output.stderr,
-                    format!("{kind} at app@1/main.hirsel:{site}\n").as_bytes(),
+                    format!("{kind} at {site}\n").as_bytes(),
                     "{call}: {output:?}"
                 );
             } else {
@@ -53,4 +55,18 @@ pub(crate) fn run_lines_native(backend: Backend, case: &str) {
     }
     main += "  Ok(())\n}\n";
     ordered_case(backend, &format!("{case}\n{main}"));
+}
+
+fn case_request(source: &str, dir: &Path) -> CheckRequest {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core");
+    let mut request = source_request(source, dir);
+    request.inputs.packages[1] =
+        PackageManifest::directory(&root.join("core"), package("core"), true).unwrap();
+    if source
+        .lines()
+        .any(|line| line == "// library: numeric-oracle")
+    {
+        bounded_numeric_oracle::add_dependency(&mut request.inputs, &root);
+    }
+    request
 }

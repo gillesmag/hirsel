@@ -191,10 +191,10 @@ pub(super) fn rewrite(
     own: &Plan,
     old_calls: &[CallPlan],
     numeric_sites: &[NumericSite],
-) {
+) -> Result<(), &'static str> {
     let unchanged = !own.changed() && old_calls.iter().all(|call| !call.conversion.changed());
     let dest = convert(module, body, old_signature, own, old_calls);
-    numeric::inline(module, body, numeric_sites);
+    numeric::inline(module, body, numeric_sites)?;
     // A closed slot cleanup query is a layout constant. In particular, a
     // separately compiled own finalizer must not call out for its value.
     for inst in &mut body.insts {
@@ -227,9 +227,10 @@ pub(super) fn rewrite(
         });
     if unchanged && !needs_places {
         remap::calls(body);
-        return;
+        return Ok(());
     }
     promote(module, recipes, body, dest);
+    Ok(())
 }
 
 impl Plan {

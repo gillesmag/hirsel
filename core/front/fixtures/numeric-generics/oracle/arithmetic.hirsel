@@ -1,0 +1,92 @@
+pub fn identity[F: float](x: F) -> F {
+    x
+}
+
+pub fn midpoint[F: float]() -> F {
+    1.0000000596046447753906250001 + 0.0
+}
+
+pub fn from_int[I: integer, F: float](x: I) -> F {
+    float.from_int(x)
+}
+
+pub fn to_int[F: float, I: integer](x: F) -> Result[I, FloatError] {
+    float.to_int(x)
+}
+
+pub fn separate[F: float](a: F, b: F) -> F {
+    a * b - 1.0
+}
+
+pub fn fused[F: float](a: F, b: F, c: F) -> F {
+    float.mul_add(a, b, c)
+}
+
+pub fn plus[F: float](a: F, b: F) -> F {
+    a + b
+}
+
+pub fn minus[F: float](a: F, b: F) -> F {
+    a - b
+}
+
+pub fn quotient[F: float](a: F, b: F) -> F {
+    a / b
+}
+
+pub fn root[F: float](x: F) -> F {
+    float.sqrt(x)
+}
+
+pub fn order[F: float](x: F, y: F) -> Order {
+    float.total_order(x, y)
+}
+
+pub fn predicates[F: float](x: F, y: F) -> u8 {
+    if float.eq(x, y) {
+        8
+    } else if float.lt(x, y) {
+        16
+    } else if float.gt(x, y) {
+        4
+    } else {
+        0
+    }
+}
+
+pub fn bump[I: integer](x: I) -> I {
+    x + 1
+}
+
+pub fn div[I: integer](x: I, y: I) -> I {
+    x / y
+}
+
+resource type Held {
+    id: u64
+} drop(owner) {}
+
+pub fn exercise[I: integer](op: u8, x: I, y: I, wide: u64, signed: i64) -> I {
+    let held = result.unwrap(Held(id: 7))
+    match op {
+        0 => x + y,
+        1 => x / y,
+        2 => x % y,
+        3 => x << y,
+        4 => x >> y,
+        5 => match int.checked_add(x, y) {
+            Some(v) => v,
+            None => 0
+        },
+        6 => int.narrow(wide),
+        7 => int.narrow(signed),
+        8 => {
+            let mut count: I = 0
+            for _ in x ..= y {
+                count += 1
+            }
+            count
+        },
+        _ => int.abs(x),
+    }
+}

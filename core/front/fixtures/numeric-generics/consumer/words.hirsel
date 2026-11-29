@@ -1,0 +1,163 @@
+// Same entry signatures as the concrete word oracle.
+fn bits32(x: u32) -> u32 {
+    float.to_bits32(arithmetic.identity(float.from_bits32(x)))
+}
+
+fn bits64(x: u64) -> u64 {
+    float.to_bits64(arithmetic.identity(float.from_bits64(x)))
+}
+
+fn convert(x: f64) -> i8 {
+    let r: Result[i8, FloatError] = arithmetic.to_int(x)
+    match r {
+        Ok(i) => i,
+        Error(NaN) => 11,
+        Error(OutOfRange) => 22
+    }
+}
+
+fn convert_bits(x: u64) -> i8 {
+    convert(float.from_bits64(x))
+}
+
+fn fused(a: f64, b: f64, c: f64) -> u64 {
+    float.to_bits64(arithmetic.fused(a, b, c))
+}
+
+fn resize(x: f32) -> u32 {
+    float.to_bits32(float.narrow(float.widen(arithmetic.identity(x))))
+}
+
+fn integer(x: u32) -> u32 {
+    float.to_bits32(arithmetic.from_int(x))
+}
+
+fn rank(r: Order) -> u8 {
+    match r {
+        Less => 1,
+        Equal => 2,
+        Greater => 3
+    }
+}
+
+fn order(a: u64, b: u64) -> u8 {
+    rank(arithmetic.order(float.from_bits64(a), float.from_bits64(b)))
+}
+
+fn operand32(x: f32) -> u32 {
+    float.to_bits32(arithmetic.identity(x))
+}
+
+fn folded_literal32() -> u32 {
+    float.to_bits32(arithmetic.midpoint())
+}
+
+fn unsigned32(x: u64) -> u32 {
+    float.to_bits32(arithmetic.from_int(x))
+}
+
+fn folded_unsigned32() -> u32 {
+    unsigned32(9223372036854775808u64 + 549755813888 + 1)
+}
+
+fn separate32(a: f32, b: f32) -> u32 {
+    float.to_bits32(arithmetic.separate(a, b))
+}
+
+fn separate64(a: f64, b: f64) -> u64 {
+    float.to_bits64(arithmetic.separate(a, b))
+}
+
+fn fused32(a: f32, b: f32) -> u32 {
+    float.to_bits32(arithmetic.fused(a, b, -1.0))
+}
+
+fn fused64(a: f64, b: f64) -> u64 {
+    float.to_bits64(arithmetic.fused(a, b, -1.0))
+}
+
+fn folded_fma_split() -> bool {
+    let a: f32 = 1.0 + 0.0001220703125
+    let b: f32 = 1.0 - 0.0001220703125
+    let x: f64 = 1.0 + 0.000000007450580596923828125
+    let y: f64 = 1.0 - 0.000000007450580596923828125
+    separate32(a, b) == 0 && separate64(x, y) == 0 && fused32(a, b) == 0xb2800000 && fused64(x,
+        y) == 0xbc90000000000000
+}
+
+fn subtract32(a: u32, b: u32) -> u32 {
+    float.to_bits32(arithmetic.minus(float.from_bits32(a), float.from_bits32(b)))
+}
+
+fn add32(a: u32, b: u32) -> u32 {
+    float.to_bits32(arithmetic.plus(float.from_bits32(a), float.from_bits32(b)))
+}
+
+fn divide32(a: u32, b: u32) -> u32 {
+    float.to_bits32(arithmetic.quotient(float.from_bits32(a), float.from_bits32(b)))
+}
+
+fn sqrt_word32(x: u32) -> u32 {
+    float.to_bits32(arithmetic.root(float.from_bits32(x)))
+}
+
+fn folded_sqrt32() -> u32 {
+    float.to_bits32(arithmetic.root(4.0f32 / 2.0))
+}
+
+fn compare_order32(a_bits: u32, b_bits: u32) -> u8 {
+    let a = float.from_bits32(a_bits)
+    let b = float.from_bits32(b_bits)
+    arithmetic.predicates(a, b) + rank(arithmetic.order(a, b))
+}
+
+fn unsigned_trunc32(bits: u32) -> u8 {
+    let r: Result[u8, FloatError] = arithmetic.to_int(float.from_bits32(bits))
+    match r {
+        Ok(x) => if x == 0 {
+            1
+        } else {
+            0
+        },
+        Error(OutOfRange) => 2,
+        Error(NaN) => 3
+    }
+}
+
+fn signed_trunc32(bits: u32) -> i16 {
+    let r: Result[i8, FloatError] = arithmetic.to_int(float.from_bits32(bits))
+    match r {
+        Ok(x) => int.widen(x),
+        Error(NaN) => -129,
+        Error(OutOfRange) => -130
+    }
+}
+
+fn u64_boundary32(bits: u32) -> u8 {
+    let r: Result[u64, FloatError] = arithmetic.to_int(float.from_bits32(bits))
+    match r {
+        Ok(x) => if x == 18446742974197923840 {
+            1
+        } else {
+            0
+        },
+        Error(OutOfRange) => 2,
+        Error(NaN) => 3,
+    }
+}
+
+fn folded_trunc32() -> bool {
+    let r: Result[u8, FloatError] = arithmetic.to_int(-1.5f32 / 2.0)
+    match r {
+        Ok(x) => x == 0,
+        Error(_) => false
+    }
+}
+
+fn checked_sum(x: u8) -> u8 {
+    arithmetic.bump(x)
+}
+
+fn checked_div(x: i64, y: i64) -> i64 {
+    arithmetic.div(x, y)
+}

@@ -29,7 +29,11 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 // Unary minus is for signed integers and floats (LANG-21).
                 let r = match int_of(t) {
                     Some((true, _)) => self.emit_unary(UnaryOp::Neg, t, v, n),
-                    None if is_float(t) => self.emit_unary(UnaryOp::Neg, t, v, n),
+                    None if is_float(t)
+                        || self.numeric_family(t) == Some(&numeric_glue::FLOATS[..]) =>
+                    {
+                        self.emit_unary(UnaryOp::Neg, t, v, n)
+                    }
                     _ => return self.no_operator(n, t),
                 };
                 (t, r)
@@ -42,13 +46,18 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 (t, self.emit_unary(UnaryOp::Not, t, v, n))
             }
             "~" => {
-                let hint =
-                    want.filter(|w| int_of(w.ty).is_some() || self.vector_shape(w.ty).is_some());
+                let hint = want.filter(|w| {
+                    int_of(w.ty).is_some()
+                        || self.numeric_family(w.ty).is_some()
+                        || self.vector_shape(w.ty).is_some()
+                });
                 let (t, v) = self.expr(e, hint);
                 if self.vector_shape(t).is_some() {
                     return (t, self.emit_simd(SimdOp::BitNot, t, v, None, n));
                 }
-                if int_of(t).is_none() {
+                if int_of(t).is_none()
+                    && self.numeric_family(t) != Some(&numeric_glue::INTEGERS[..])
+                {
                     return self.no_operator(n, t);
                 }
                 (t, self.emit_unary(UnaryOp::BitNot, t, v, n))
@@ -179,6 +188,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     }
     pub(super) fn is_numeric(&self, t: TyId) -> bool {
         matches!(self.t.kind(t), TyKind::Scalar(s) if numeric(*s))
+            || self.numeric_family(t).is_some()
     }
     pub(super) fn emit_unary(
         &mut self,
@@ -187,6 +197,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         v: Option<ValueId>,
         n: NodeId,
     ) -> Option<ValueId> {
+        if self.numeric_family(t).is_some() {
+            return self.numeric_site(numeric_glue::NumericOp::Unary(op), &[t], &[v], t, vec![], n);
+        }
         let (operand, ty) = (v?, value_ty(&self.t, t).ok().flatten()?);
         if !self.live() {
             return None;
@@ -216,6 +229,16 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         r: Option<ValueId>,
         n: NodeId,
     ) -> Option<ValueId> {
+        if self.numeric_family(t).is_some() {
+            return self.numeric_site(
+                numeric_glue::NumericOp::Binary(op),
+                &[t, t],
+                &[l, r],
+                t,
+                vec![],
+                n,
+            );
+        }
         let (left, right, ty) = (l?, r?, value_ty(&self.t, t).ok().flatten()?);
         if !self.live() {
             return None;
@@ -258,7 +281,17 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     let a = self.shown(t);
                     let b = if need == KEY { "key" } else { "ordered" };
                     let message = format!("`{a}` is not {b}");
-                    self.refuse_compared("LANG-21", n, a, b, message);
+                    self.refuse_compared_at(
+                        "LANG-21",
+                        if self.numeric_family(t).is_some() {
+                            self.op_span(n)
+                        } else {
+                            self.span(n)
+                        },
+                        a,
+                        b,
+                        message,
+                    );
                     return (BOOL, None);
                 }
                 let cop = match op {
@@ -269,6 +302,19 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     ">" => CompareOp::Gt,
                     _ => CompareOp::Ge,
                 };
+                if self.numeric_family(t).is_some() {
+                    return (
+                        BOOL,
+                        self.numeric_site(
+                            numeric_glue::NumericOp::Compare(cop),
+                            &[t, t],
+                            &[lv, rv],
+                            BOOL,
+                            vec![],
+                            n,
+                        ),
+                    );
+                }
                 if t == UNIT {
                     let eq = matches!(cop, CompareOp::Eq | CompareOp::Le | CompareOp::Ge);
                     return (BOOL, self.konst(Ty::Scalar(Scalar::Bool), u64::from(eq), n));
@@ -469,8 +515,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             };
             return self.emit_simd(op, t, l, r, n);
         }
-        let int = int_of(t).is_some();
-        let float = is_float(t);
+        let int =
+            int_of(t).is_some() || self.numeric_family(t) == Some(&numeric_glue::INTEGERS[..]);
+        let float = is_float(t) || self.numeric_family(t) == Some(&numeric_glue::FLOATS[..]);
         let bop = match op {
             "+" => BinaryOp::Add,
             "-" => BinaryOp::Sub,

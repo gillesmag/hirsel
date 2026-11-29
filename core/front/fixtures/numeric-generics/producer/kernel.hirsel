@@ -1,0 +1,8 @@
+pkg fn sum[I: integer](a: I, b: I) -> I {
+    a + b
+}
+
+pkg fn stamp[I: integer](x: I, c: Clock) -> I {
+    let _ = host.wall_ms(c)
+    x
+}

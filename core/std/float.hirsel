@@ -2,9 +2,7 @@
 // over its core conversions (from_int, to_int, widen, narrow, to_bits32/64,
 // from_bits32/64; core/core/float.hirsel).
 //
-// A library function cannot be generic over f32 and f64: no bound names the float types
-// (OWN-4), so each operation is written at each width it serves, as Go's ParseFloat takes
-// a bit size. An f32 result is not `float.narrow` of the f64 one: that rounds twice.
+// Decimal parsing rounds directly to the requested precision.
 //
 // Parsing (Rust core::num::dec2flt, Go strconv.ParseFloat). The decimal mantissa is read
 // into a u64 (19 significant digits) and a decimal exponent.

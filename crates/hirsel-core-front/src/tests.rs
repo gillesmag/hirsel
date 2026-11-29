@@ -280,36 +280,21 @@ fn growth_arm_calls_are_cold() {
     assert_eq!(cold, ["grow", "mark(2)"]);
 }
 
-/// OWN-4 (e9073564): `integer` and `float` imply every bound all their admitted types
-/// have, and a core body may rely on them. `T: integer` is plain and ordered, so `max`
-/// copies and compares; `T: float` is not key, so `same`'s `==` is refused under
-/// LANG-21 (7d90583a, Q41).
-/// These bounds are written only in core, so the bodies are a module of a copy of core.
+/// OWN-4 and LANG-21 apply at a library or application's definition.
 #[test]
 fn integer_and_float_bounds_imply_their_types_bounds() {
-    let scratch = tempfile::tempdir().unwrap();
-    let dir = scratch.path();
-    for e in std::fs::read_dir(core_dir()).unwrap() {
-        let path = e.unwrap().path();
-        if path.extension().is_some_and(|e| e == "hirsel") {
-            std::fs::copy(&path, dir.join(path.file_name().unwrap())).unwrap();
-        }
-    }
-    std::fs::write(
-        dir.join("bounds.hirsel"),
-        "pub fn max[T: integer](a: T, b: T) -> T { if a < b { b } else { a } }\n\
-         pub fn same[T: float](a: T, b: T) -> bool { a == b }\n\
-         pub fn accepts[T: codec](x: T) -> u64 { 1 }\n\
-         pub fn integral[T: integer](x: T) -> u64 { accepts(x) }\n\
-         pub fn fractional[T: float](x: T) -> u64 { accepts(x) }\n",
-    )
-    .unwrap();
-    let (index, inputs) = inputs_with_core("", dir);
+    let (index, inputs) = program_inputs(
+        "fn max[T: integer](a: T, b: T) -> T { if a < b { b } else { a } }\n\
+         fn same[T: float](a: T, b: T) -> bool { a == b }\n\
+         fn accepts[T: codec](x: T) -> u64 { 1 }\n\
+         fn integral[T: integer](x: T) -> u64 { accepts(x) }\n\
+         fn fractional[T: float](x: T) -> u64 { accepts(x) }\n",
+    );
     let p = Program::declare(&index, &inputs);
     assert!(p.refusals.is_empty(), "{:?}", p.refusals);
     let mut rules = HashMap::new();
     for (f, fd) in p.fns.iter().enumerate() {
-        if fd.path.0.modules == ["bounds"] {
+        if fd.path.package_is("app", "1") {
             let mut emitter = Emitter::new();
             let check = p.check_lower(f, &mut emitter);
             let refused: Vec<&str> = check.refusals.iter().map(|r| r.rule.as_str()).collect();
@@ -1371,3 +1356,6 @@ fn checked()->u64 {
 
 #[path = "tests_identity.rs"]
 mod identity;
+
+#[path = "numeric_recipe_tests.rs"]
+mod numeric_recipe_tests;

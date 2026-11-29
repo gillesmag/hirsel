@@ -1,0 +1,34 @@
+// expect: accept
+// expect: run root32(9) = 3
+// expect: run root64(16) = 4
+fn root[F: float](x: F) -> F {
+    float.sqrt(x)
+}
+
+fn root32(x: f32) -> f32 {
+    root(x)
+}
+
+fn root64(x: f64) -> f64 {
+    root(x)
+}
+
+type Sample = f32
+
+fn zero[F: float]() -> F {
+    0.0
+}
+
+fn one[I: integer]() -> I {
+    1
+}
+
+fn alias_sample(x: Sample) -> bool {
+    float.eq(root(x), zero())
+}
+
+fn integer_unit() -> i8 {
+    one()
+}
+// expect: run alias_sample(0) = true
+// expect: run integer_unit() = 1

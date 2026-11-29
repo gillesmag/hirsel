@@ -97,3 +97,101 @@ fn numeric_float_controls() {
         run_lines_native(backend, source);
     }
 }
+
+#[path = "../../../core/front/support/numeric_oracle.rs"]
+mod bounded_numeric_oracle;
+
+#[test]
+#[ignore = "explicit native integration target"]
+fn numeric_generic_float_controls() {
+    let source = bounded_numeric_oracle::consumer();
+    for backend in [Backend::Cranelift, Backend::Llvm] {
+        run_lines_native(backend, &source);
+    }
+}
+
+#[test]
+#[ignore = "explicit native integration target"]
+fn numeric_generic_integer_controls() {
+    for ty in bounded_numeric_oracle::INTEGER_TYPES {
+        let cases = bounded_numeric_oracle::integer_cases(ty);
+        let mut source = bounded_numeric_oracle::integers(ty);
+        source.push_str("pub fn main(a: Args)->Result[(),Exit] {\nmatch args.len(a) {\n");
+        for (i, (args, expected)) in cases.iter().enumerate() {
+            let args = args
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(",");
+            for (j, function) in ["mono", "generic"].iter().enumerate() {
+                let call = format!("{function}({args})");
+                let arm = match expected {
+                    Ok(value) => format!(
+                        "if {call} == {value} {{ Ok(()) }} else {{ Error(Exit(status: 1)) }}"
+                    ),
+                    Err(_) => format!("{{ let _ = {call}; Error(Exit(status: 2)) }}"),
+                };
+                source.push_str(&format!("{} => {arm},\n", 2 * i + j));
+            }
+        }
+        source.push_str("_ => Error(Exit(status: 3)),\n}\n}\n");
+        let dir = tempfile::tempdir().unwrap();
+        let product = Driver::default()
+            .check(case_request(&source, dir.path()), &mut Meter::new(false))
+            .unwrap();
+        assert!(
+            product.accepted(),
+            "{ty}: {:?} {:?}",
+            product.diagnostics,
+            product.incomplete
+        );
+        let entry = DefPath::from_full("app@1/main/main").unwrap();
+        for backend in [Backend::Cranelift, Backend::Llvm] {
+            let built = product
+                .build(&entry, &native_options(backend, dir.path()))
+                .unwrap();
+            for (i, (args, expected)) in cases.iter().enumerate() {
+                let run = |n| {
+                    Command::new(&built.executable)
+                        .args(std::iter::repeat_n("x", n))
+                        .output()
+                        .unwrap()
+                };
+                let mono = run(2 * i);
+                let generic = run(2 * i + 1);
+                for output in [&mono, &generic] {
+                    assert!(output.stdout.is_empty());
+                    assert_eq!(
+                        output.status.code(),
+                        Some(if expected.is_ok() { 0 } else { 101 }),
+                        "{backend:?} {ty} {args:?}: {output:?}"
+                    );
+                }
+                if let Err(kind) = expected {
+                    let parse = |output: &std::process::Output, function: &str, source: &str| {
+                        let message = std::str::from_utf8(&output.stderr).unwrap().trim_end();
+                        let site = message.strip_prefix(&format!("{kind} at ")).unwrap();
+                        let mut fields = site.rsplitn(3, ':');
+                        let column = fields.next().unwrap().parse::<usize>().unwrap();
+                        let line = fields.next().unwrap().parse::<usize>().unwrap();
+                        let header = source
+                            .lines()
+                            .position(|l| l.contains(&format!("fn {function}")))
+                            .unwrap()
+                            + 1;
+                        (line - header, column)
+                    };
+                    let producer = include_str!(
+                        "../../../core/front/fixtures/numeric-generics/oracle/arithmetic.hirsel"
+                    );
+                    assert_eq!(
+                        parse(&mono, "concrete", &source),
+                        parse(&generic, "exercise", producer)
+                    );
+                } else {
+                    assert!(mono.stderr.is_empty() && generic.stderr.is_empty());
+                }
+            }
+        }
+    }
+}

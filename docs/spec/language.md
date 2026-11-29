@@ -336,7 +336,9 @@ So `let n: u16 = result.unwrap(int.parse(s))` fixes `unwrap`'s `T`, then
 differently is refused at the argument or result that determined it second; a hole still
 open when its call has been visited is refused by
 [LANG-12](#lang-12-generics) at that call. Nothing is inferred across statements, from a
-later use or between definitions. An unsuffixed number needs an
+later use or between definitions. For `fn unit[F: float]() -> F { 1.0 }`, the expected
+result in `let one: f32 = unit()` fixes `F`. The binding `let one = unit()` leaves it
+open. An unsuffixed number needs an
 expected type ([LANG-3](syntax.md#lang-3-literals)); operands follow
 [LANG-21](#lang-21-operators). There are no implicit conversions except these: `Never` to any type; a
 `View[T]` of a plain `T` to `T` ([OWN-8](ownership.md#own-8-views)); a `Box`, `Rc` or `Arc`
@@ -426,7 +428,9 @@ each expression as it types it. So `let x = None`, `let y = Ok(1u64)`, `let xs =
 list.new()` and `let r = if c { None } else { Some(1u64) }` are refused without a written
 type, on the binding or as an ascription ([LANG-11](#lang-11-typing-is-local)), and
 `None == v` is refused where `v == None` and `(None : Option[u64]) == v` are accepted. Each use of a
-generic type writes its arguments.
+generic type writes its arguments. A numeric argument must satisfy its scalar family
+bound at the same point as any other bound. A bounded record can carry a scalar in a
+field, as in `type Pair[F: float] { left: F, right: F }`.
 
 A type definition is refused when following its recursive references requires infinitely
 many type instances. The refusal is at the field or variant payload that closes a growing
@@ -943,6 +947,11 @@ shift takes a scalar count of its lane type. A compound assignment `a op= b` typ
 | `== !=` | one `key` type ([SEM-7](semantics.md#sem-7-equality-and-order)) | `bool` |
 | `< <= > >=` | one `ordered` type (SEM-7) | `bool` |
 | index `a[i]` | `a` a `List[T]`, an `Inline[T, n]` or a `FixedSpan[T]`, or a view of one; `i` a `u8`, `u16`, `u32` or `u64` | a place of type `T` |
+
+An integer or float parameter can stand for its family in the table when every member
+admits the operation. Unary minus on an integer parameter is refused because unsigned
+types are members. Binary operands of rigid numeric type must have the same parameter.
+A float parameter admits `float.eq(a, b)` and `float.lt(a, b)`.
 
 Indexing reads and assigns as [SEM-4](semantics.md#sem-4-lists),
 [SEM-9](semantics.md#sem-9-inline-arrays) and [MEM-12](memory.md#mem-12-region-sequences)

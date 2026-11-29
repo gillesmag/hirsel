@@ -1,9 +1,9 @@
 //! Source corpus assertions over per-definition products and reached units.
 mod budgets;
-use crate::{Checked, repo};
+use crate::{Checked, package, repo};
 use hirsel_core_eval as eval;
 use hirsel_core_front::*;
-use hirsel_core_ids::{DefPath, PackageId};
+use hirsel_core_ids::DefPath;
 use hirsel_core_ir::{FuncId, Identity, Module, Param, Ty, wf};
 use hirsel_core_resolve::{
     CorpusManifest, ModulePath, ModuleSource, NameIndex, PackageManifest, Site,
@@ -14,6 +14,7 @@ use std::{borrow::Cow, collections::HashMap};
 #[path = "../../../core/front/support/cases.rs"]
 mod case_source;
 mod engines;
+mod numeric_cost;
 mod ordered_cost;
 mod targets;
 use case_source::DiagnosticExpectation;
@@ -24,13 +25,6 @@ fn root() -> PathBuf {
 
 fn core_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core/core")
-}
-
-fn package(name: &str) -> PackageId {
-    PackageId {
-        name: name.into(),
-        version: "1".into(),
-    }
 }
 
 pub(crate) fn program_inputs(source: &str) -> (NameIndex, Vec<ModuleInput>) {
@@ -166,6 +160,10 @@ fn concrete_rows_reaching_rigid(module: &Module) -> Vec<(String, String)> {
 
 pub(crate) fn run_case(path: &Path) -> Vec<String> {
     let source = std::fs::read_to_string(path).expect("case reads");
+    run_source_case(path, source)
+}
+
+fn run_source_case(path: &Path, source: String) -> Vec<String> {
     let (index, modules) = program_inputs(&source);
     let mut p = Program::declare(&index, &modules);
     let main = index
@@ -366,6 +364,9 @@ pub(crate) fn run_case(path: &Path) -> Vec<String> {
             checked += 1;
         }
         assert_eq!(checked, 4);
+    }
+    if path.ends_with("numeric-generics/consumer/words.hirsel") {
+        numeric_cost::closed_float_code(&unit_modules);
     }
     if path.file_stem().is_some_and(|x| x == "ordered-cost") {
         ordered_cost::check(&unit_modules);
@@ -698,19 +699,14 @@ pub(crate) fn run_case(path: &Path) -> Vec<String> {
                 // SITES.md: a site resolves through its item's place in the source
                 // table, `line:column` (columns count scalars) in the case file.
                 let site = |a: hirsel_core_ir::Anchor| {
-                    let path = &module.items[a.item.index()];
-                    let Some(fd) = p.fns.iter().find(|fd| &fd.path == path) else {
-                        return format!("{path:?}");
-                    };
-                    if modules[fd.at.module as usize].id != main {
-                        return "core".to_string();
-                    }
-                    let syntax = &modules[fd.at.module as usize].syntax;
-                    let at = (syntax.items[fd.at.item as usize].file_offset + a.start) as usize;
-                    let before = &syntax.source[..at];
-                    let line = before.matches('\n').count() + 1;
-                    let column = before.rsplit('\n').next().unwrap().chars().count() + 1;
-                    format!("{line}:{column}")
+                    numeric_cost::source_site(
+                        &p,
+                        &modules,
+                        main,
+                        want.iter().any(|s| s.contains(".hirsel:")),
+                        module,
+                        a,
+                    )
                 };
                 failures.extend(run_expect(module, &functions, call, want, &site));
                 failures.extend(on.others(call, want, module, &site));

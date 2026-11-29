@@ -930,7 +930,7 @@ fn fill(
         &s.plans[&old_signature],
         &old_calls,
         &template.numeric_sites,
-    );
+    )?;
     s.module.functions[target.index()].versioned = s.module.functions[source.index()].versioned;
     s.module.functions[target.index()].cold = s.module.functions[source.index()].cold;
     s.module.functions[target.index()].body = Some(body);

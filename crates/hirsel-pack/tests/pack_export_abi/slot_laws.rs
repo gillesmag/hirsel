@@ -579,3 +579,48 @@ fn unit_local(take x: u64) -> u64 waits {
         );
     }
 }
+
+#[test]
+fn closed_numeric_adapter_checks_width_before_invocation() {
+    let _alone = alone();
+    let (loader, loader_id) = primary_loader();
+    let source = r#"
+fn root[F: float](x: F) -> F { float.sqrt(x) }
+pub fn small(x: f32) -> f32 { root(x) }
+pub fn invoke(l: Loader, key: Inline[u8,32], id: Inline[u8,32]) -> u32 {
+    let wide: Result[Code[fn(f64) -> f64], code.LoadError] = code.load(l, key, id)
+    match wide { Error(NoEntry) => {}, _ => return 0 }
+    let handle: Code[fn(f32) -> f32] = result.unwrap(code.load(l, key, id))
+    float.to_bits32(handle(2.0f32))
+}
+"#;
+    for backend in BACKENDS {
+        let compiled = compile_pack_module(source, &["small", "invoke"], backend);
+        loader.admit_module(&compiled.bytes).unwrap();
+        let code = compiled.load_raw(loader, "invoke");
+        type Invoke = unsafe extern "C" fn(
+            *mut Context,
+            *mut u32,
+            u64,
+            *const [u8; 32],
+            *const [u8; 32],
+        ) -> u8;
+        // PACK-15 passes the loader word and two inline arrays to the checked adapter.
+        let invoke: Invoke = unsafe { std::mem::transmute(code.entry()) };
+        assert_eq!(
+            run_in_worker(1 << 20, |ctx| {
+                let mut out = 0;
+                let id = compiled.entry_identity("small");
+                assert_eq!(
+                    unsafe { invoke(ctx, &mut out, loader_id, &compiled.key.0, &id.0) },
+                    0
+                );
+                assert_eq!(out, 0x3fb5_04f3);
+                0
+            }),
+            Ok(0)
+        );
+        drop(code);
+        loader.reclaim().unwrap();
+    }
+}

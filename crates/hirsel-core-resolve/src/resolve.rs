@@ -1,6 +1,7 @@
 use crate::{index::path_tokens, *};
 use hirsel_core_syntax::{Item, NodeId, NodeKind, Span, Symbol, TokenId, sym};
 
+mod bounds;
 mod constructors;
 mod lengths;
 mod private_access;
@@ -192,15 +193,14 @@ impl ResolutionScratch {
             label_base: 0,
             loop_base: 0,
             numeric_parameter: false,
-            numeric_declaration: Some(package) == index.core
-                && matches!(
-                    item.tree.node(item.root).kind,
-                    NodeKind::Function
-                        | NodeKind::CloneHook
-                        | NodeKind::TypeDecl
-                        | NodeKind::ResourceType
-                        | NodeKind::ScopedType
-                ),
+            numeric_declaration: matches!(
+                item.tree.node(item.root).kind,
+                NodeKind::Function
+                    | NodeKind::CloneHook
+                    | NodeKind::TypeDecl
+                    | NodeKind::ResourceType
+                    | NodeKind::ScopedType
+            ),
             lost: false,
             refused_bindings: Vec::new(),
             scope_id: 0,
@@ -1376,20 +1376,7 @@ impl<'a> Resolver<'a, '_> {
                         self.visit(child);
                     }
                 }
-                NodeKind::BoundName => {
-                    if matches!(self.name(token.unwrap()), sym::INTEGER | sym::FLOAT)
-                        && !(self.numeric_declaration && self.numeric_parameter)
-                    {
-                        self.out.diagnostics.push(Refusal::new(
-                        "OWN-4",
-                        self.site(n),
-                        "numeric bounds are only permitted on type parameters of core declarations",
-                    ).with_comparison(
-                        format!("{} bound on {} in package {}", self.index.symbols.text(self.name(token.unwrap())),
-                            if self.numeric_parameter { "a type parameter" } else { "a declaration" }, self.index.module_path(self.module).package.name),
-                        "numeric bound on a core declaration's type parameter"));
-                    }
-                }
+                NodeKind::BoundName => self.numeric_bound(n, token.unwrap()),
                 NodeKind::Error => {}
                 NodeKind::TypeArguments if self.held_send(c) || self.inline_length(c) => {}
                 _ => {

@@ -734,7 +734,7 @@ impl Derive<'_> {
             &plan,
             &old_calls,
             &[],
-        );
+        )?;
         self.module.functions[row.index()].signature = signature;
         self.module.functions[row.index()].body = Some(c.body);
         self.active.pop();

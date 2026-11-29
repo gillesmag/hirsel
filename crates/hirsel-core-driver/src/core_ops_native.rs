@@ -1326,11 +1326,8 @@ fn statement_slot_extents_llvm() {
     statement_slot_extents(Backend::Llvm);
 }
 fn ordered_case(backend: Backend, source: &str) {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dir = tempfile::tempdir().unwrap();
-    let mut request = source_request(source, dir.path());
-    request.inputs.packages[1] =
-        PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
+    let request = case_request(source, dir.path());
     let product = Driver::default()
         .check(request, &mut Meter::new(false))
         .unwrap();

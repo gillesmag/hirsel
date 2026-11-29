@@ -341,21 +341,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             // compute, install; plain-only, and every type built here is plain.
             self.out.counts.places += 1;
             let bop = op.trim_end_matches('=');
-            let old = match (address, value_ty(&self.t, at.ty)) {
-                (Some(address), Ok(Some(t))) if self.live() => {
-                    let result = self.value(t);
-                    self.inst(
-                        Inst::Read {
-                            result,
-                            address,
-                            mode: ReadMode::Bits,
-                        },
-                        s,
-                    );
-                    Some(result)
-                }
-                _ => None,
-            };
+            let old = address
+                .filter(|_| self.live())
+                .and_then(|a| self.load_at_address(a, at.ty, s));
             let before = self.out.refusals.len();
             let rv = self.second_operand(s, value, at.ty);
             let t = if self.out.refusals.len() > before {
@@ -364,15 +352,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 at.ty
             };
             if let Some(new) = self.arith(bop, at.ty, old, rv, s)
-                && let Some(address) = address
+                && let (Some(address), Ok(rep)) = (address, self.rep(at.ty))
             {
-                self.inst(
-                    Inst::Store {
-                        address,
-                        value: new,
-                    },
-                    s,
-                );
+                self.install(address, rep, Some(new), s);
             }
             t == NEVER
         };
@@ -587,7 +569,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 return (ERROR, None);
             }
             let (ty, lo, hi) = self.operands(ungrouped, None);
-            if ty != ERROR && int_of(ty).is_none() {
+            if ty != ERROR
+                && int_of(ty).is_none()
+                && self.numeric_family(ty) != Some(&numeric_glue::INTEGERS[..])
+            {
                 self.refuse(
                     "SEM-6",
                     ungrouped,
@@ -789,31 +774,20 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.frames[fi].header = Some(advance);
             self.jump(head, &[], n);
             self.start(head);
-            let index = self.value(index_ir);
-            self.inst(
-                Inst::Read {
-                    result: index,
-                    address: index_slot,
-                    mode: ReadMode::Bits,
-                },
-                n,
-            );
-            let condition = self.value(Ty::Scalar(Scalar::Bool));
-            self.inst(
-                Inst::Compare {
-                    result: condition,
-                    op: if causes {
-                        CompareOp::Ne
-                    } else if inclusive {
-                        CompareOp::Le
-                    } else {
-                        CompareOp::Lt
-                    },
-                    left: index,
-                    right: limit,
-                },
-                n,
-            );
+            let rigid = range && self.numeric_family(index_ty).is_some();
+            let index = if rigid {
+                self.pointer(index_slot, n)
+            } else {
+                self.read_bits(index_slot, index_ir, n)
+            };
+            let op = if causes {
+                CompareOp::Ne
+            } else if inclusive {
+                CompareOp::Le
+            } else {
+                CompareOp::Lt
+            };
+            let condition = self.range_comparison(rigid, index_ty, op, index, limit, n);
             let yes = self.edge(body, &[]);
             let no = self.edge(out, &[]);
             self.decide(Terminator::Branch { condition, yes, no }, n);
@@ -874,7 +848,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                             );
                             Some(el)
                         })
-                        .and_then(|at| self.iteration_value(at, elem, n))
+                        .and_then(|at| self.load_at_address(at, elem, n))
                 } else {
                     let place = self.place_ty(collection, n);
                     let element = self.place_ty(elem, n);
@@ -899,7 +873,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                                 let base = self.address(AddressBase::Value(pointer), &[], place, n);
                                 self.index_address(base, collection, index, element, n)
                             };
-                            at.and_then(|at| self.iteration_value(at, elem, n))
+                            at.and_then(|at| self.load_at_address(at, elem, n))
                         }
                         _ => None,
                     }
@@ -955,16 +929,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             if inclusive {
                 // Test the inclusive end before incrementing, so MAX never overflows.
                 let increment = self.new_block(&[]);
-                let finished = self.value(Ty::Scalar(Scalar::Bool));
-                self.inst(
-                    Inst::Compare {
-                        result: finished,
-                        op: CompareOp::Eq,
-                        left: index,
-                        right: limit,
-                    },
-                    n,
-                );
+                let rigid = self.numeric_family(index_ty).is_some();
+                let finished =
+                    self.range_comparison(rigid, index_ty, CompareOp::Eq, index, limit, n);
                 let yes = self.edge(out, &[]);
                 let no = self.edge(increment, &[]);
                 self.decide(
@@ -992,6 +959,27 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     );
                     self.jump(head, &[], n);
                 }
+            } else if let Some(family) = self.numeric_family(index_ty) {
+                let words = family.iter().map(|&s| (s, 1)).collect();
+                let one = self.numeric_site(
+                    numeric_glue::NumericOp::Literal,
+                    &[],
+                    &[],
+                    index_ty,
+                    words,
+                    n,
+                );
+                let next = self.numeric_site(
+                    numeric_glue::NumericOp::Arithmetic(ArithMode::Wrapping, ArithOp::Add),
+                    &[index_ty, index_ty],
+                    &[Some(index), one],
+                    index_ty,
+                    vec![],
+                    n,
+                );
+                let rep = self.rep(index_ty).expect("integer range index");
+                self.install(index_slot, rep, next, n);
+                self.jump(head, &[], n);
             } else {
                 let one = self.konst(index_ir, 1, n).unwrap();
                 let next = self.value(index_ir);
@@ -1025,7 +1013,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.unfreeze(freezes, |_| None);
         (UNIT, None)
     }
-    fn iteration_value(&mut self, address: AddressId, ty: TyId, n: NodeId) -> Option<ValueId> {
+    fn load_at_address(&mut self, address: AddressId, ty: TyId, n: NodeId) -> Option<ValueId> {
         match self.rep_at(ty, n)? {
             Rep::None => None,
             Rep::Scalar(t) => {

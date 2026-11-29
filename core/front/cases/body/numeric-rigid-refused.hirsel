@@ -1,0 +1,64 @@
+type Boxed { n: i8 }
+type Money: integer { n: i64 }
+type Angle: float { n: f64 }
+
+fn signed_only[I: signed](x: I) -> I { x }
+fn unsigned_only[I: unsigned](x: I) -> I { x }
+fn bounded[I: integer](x: I) -> I { x }
+fn bool_arg(x: bool) -> bool { bounded(x) }
+fn record_arg(x: Boxed) -> Boxed { bounded(x) }
+fn mixed[I: integer, J: integer](x: I, y: J) -> I { x + y }
+fn negate[I: integer](x: I) -> I { -x }
+fn equal[F: float](x: F, y: F) -> bool { x == y }
+fn widen[I: integer, J: integer](x: I) -> J { int.widen(x) }
+fn truncate[I: integer, J: integer](x: I) -> J { int.truncate(x) }
+fn logarithm[I: integer](x: I) -> Option[u32] { int.ilog2(x) }
+// library: std
+fn fixed_arg[F: float](x: F) -> f64 { float.exp(x) }
+fn open_literal() { let x = 0.0 }
+fn large[I: integer]() -> I { 128 }
+fn sum[I: integer]() -> I { 100 + 100 }
+fn suffix[I: integer]() -> I { 1u8 }
+fn wrong_literal[F: float]() -> F { 1 }
+fn float_suffix[F: float]() -> F { 1.0f64 }
+fn vector[I: integer](v: Simd[I, 4]) {}
+fn float_vector[F: float](v: Simd[F, 4]) {}
+fn one[F: float]() -> F { 1.0 }
+fn open_call() { let x = one() }
+// expect: refuse OWN-4 at 2:13
+// expect: compared OWN-4 at 2:13 | integer bound on a declaration in package app | numeric bound on a declaration's type parameter
+// expect: refuse OWN-4 at 3:13
+// expect: compared OWN-4 at 3:13 | float bound on a declaration in package app | numeric bound on a declaration's type parameter
+// expect: refuse LANG-5 at 5:19
+// expect: compared LANG-5 at 5:19 | signed | plain, shareable, send, cross, key, ordered, integer, float, packed, streamable, codec, inert
+// expect: refuse LANG-5 at 6:21
+// expect: compared LANG-5 at 6:21 | unsigned | plain, shareable, send, cross, key, ordered, integer, float, packed, streamable, codec, inert
+// expect: refuse LANG-12 at 8:32
+// expect: compared LANG-12 at 8:32 | bool | integer
+// expect: refuse LANG-12 at 9:36
+// expect: compared LANG-12 at 9:36 | app@1/main/Boxed | key + ordered + integer + codec
+// expect: refuse LANG-21 at 10:55
+// expect: compared LANG-21 at 10:55 | $1 | $0
+// expect: refuse LANG-21 at 11:36
+// expect: compared LANG-21 at 11:36 | $0 | an operand type of `-`
+// expect: refuse LANG-21 at 12:44
+// expect: compared LANG-21 at 12:44 | $0 | key
+// expect: refuse SEM-1 at 13:47
+// expect: refuse SEM-1 at 14:50
+// expect: refuse SEM-1 at 15:49
+// expect: refuse LANG-11 at 17:49
+// expect: compared LANG-11 at 17:49 | $0 | f64
+// expect: refuse LANG-11 at 18:29
+// expect: refuse LANG-3 at 19:31
+// expect: compared LANG-3 at 19:31 | 128 | i8
+// expect: refuse LANG-3 at 20:29
+// expect: compared LANG-3 at 20:29 | 200 | i8
+// expect: refuse LANG-11 at 21:32
+// expect: compared LANG-11 at 21:32 | u8 | $0
+// expect: refuse LANG-3 at 22:37
+// expect: compared LANG-3 at 22:37 | 1 | f32
+// expect: refuse LANG-11 at 23:36
+// expect: compared LANG-11 at 23:36 | f64 | $0
+// expect: refuse SEM-11 at 24:26
+// expect: refuse SEM-11 at 25:30
+// expect: refuse LANG-12 at 27:26

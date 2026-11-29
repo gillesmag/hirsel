@@ -328,7 +328,7 @@ pub fn derive(
         &plan,
         &old_calls,
         &[],
-    );
+    )?;
     d.module.functions[f.index()].signature = signature;
     d.module.functions[f.index()].body = Some(c.body);
     Ok(f)

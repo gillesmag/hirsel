@@ -27,7 +27,8 @@ is refused. `int.rotate_left(x, n)` and
 besides the operators of [LANG-21](language.md#lang-21-operators).
 
 ```hirsel
-fn add(x: u8) -> u8 { int.wrapping_add(x, 100) }
+fn add[I: integer](x: I) -> I { int.wrapping_add(x, 100) }
+fn same_width[I: integer](x: I) -> I { int.widen(x) }
 ```
 ```hirsel
 fn grow(x: u8) -> u32 { int.truncate(x) }                // refused: SEM-1, u32 is wider than u8
@@ -46,6 +47,10 @@ round to nearest even. [core](core.md) lists every numeric conversion. `%` is in
 Floats are neither `key` nor `ordered`; `float.total_order` orders them by IEEE 754
 totalOrder. The predicates `float.eq`, `float.lt`, `float.le`, `float.gt` and `float.ge`
 perform the IEEE 754 quiet comparisons described in [core](core.md#contracts-the-signatures-do-not-state).
+
+```hirsel
+fn hypotenuse[F: float](x: F, y: F) -> F { float.sqrt(x * x + y * y) }
+```
 
 ### SEM-3: Text
 

@@ -175,16 +175,12 @@ The bounds are:
   `Dir` is plain and not inert. On a type parameter it is a bound the argument must have,
   and a body may rely on it: a value of type `T: inert` carries no authority, so an owning
   closure may capture it ([LANG-14](language.md#lang-14-captures)).
-- `integer`: exactly the integer types; `float`: exactly `f32` and `f64`. They are written
-  only on the type parameters of core declarations ([core](core.md)), and are refused
-  anywhere else: numeric generics are not in v1
-  ([reserved](reserved.md#not-in-v1)). Each implies every bound that all the types it admits
-  have, so a body may rely on those and an instance needs no further check: `T: integer` is
-  also `plain`, `shareable`, `send`, `key`, `ordered`, `codec`, `inert`, `packed` and `streamable`, and `T:
-  float` is `plain`, `shareable`, `send`, `codec`, `inert`, `packed` and `streamable` but neither
-  `key` nor `ordered`. So a core body `fn max[T: integer](a: T, b: T) -> T { if a < b { b } else { a }
-  }` copies and compares, and `fn same[T: float](a: T, b: T) -> bool { a == b }` is refused
-  by [LANG-21](language.md#lang-21-operators).
+- `integer` admits the eight signed and unsigned integer types. `float` admits `f32` and
+  `f64`. Both bounds apply to function and type parameters in any package. A transparent
+  alias of an admitted scalar satisfies its bound. A nominal declaration cannot promise
+  either bound. Both imply `plain`, `shareable`, `send`, `cross`, `codec`, `inert`,
+  `packed` and `streamable`. Integers also imply `key` and `ordered`. Float comparisons
+  use the predicates in [SEM-2](semantics.md#sem-2-floats).
 - `packed`, `streamable`: compact encodings
   ([MEM-12](memory.md#mem-12-region-sequences)), computed like `plain`; `streamable` implies
   `packed`, as MEM-12 defines it.
@@ -1088,7 +1084,9 @@ fn bump(mut l: Layer) { l.n = 1 }
 ### OWN-23: Generic bodies
 
 A body is checked once with its type parameters rigid: it uses only what their declared
-bounds give. A value of type `T` moves in the body whatever `T` is later instantiated
+bounds give. An operation on a numeric parameter must type-check for every scalar its
+bound admits. Separate parameters stay distinct even when one caller supplies the same
+type for both. A value of type `T` moves in the body whatever `T` is later instantiated
 with: `let` moves it, and `copy` needs `T: plain`. Instantiation never re-checks a body. A
 type parameter cannot be instantiated with a scoped type (OWN-19); a core signature
 accepts scoped arguments only where it writes `View[T]` or a scoped type itself.

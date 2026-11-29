@@ -1,11 +1,6 @@
 // Module `int`, extended (LANG-7): library members of the core module `int` (SEM-1). The
 // core members (wrapping_, checked_, saturating_, widen, narrow, try_narrow, truncate,
 // parse) are declared in core/core/int.hirsel, generic over the integer types.
-//
-// A library function cannot be generic over the integer types: no bound names them
-// (OWN-4), so a library `[T]` admits every type and its body cannot do arithmetic on T.
-// Radix parsing is therefore written once at u64 and once at i64, as Go's ParseUint and
-// ParseInt; a narrower result is `int.try_narrow` of it. Nothing here allocates.
 /// Parses the whole of s as an unsigned number in `base` (2 to 36), digits as char.digit
 /// reads them; no sign, prefix, spaces or '_'.
 /// Fails: Fail when base is outside 2..=36; Error(Empty) for "", Error(Invalid(i)) at

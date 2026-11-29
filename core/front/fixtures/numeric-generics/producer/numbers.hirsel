@@ -1,0 +1,20 @@
+pub type Pair[I: integer] {
+    left: I,
+    right: I
+}
+
+pub fn sum[I: integer](p: Pair[I]) -> I {
+    kernel.sum(p.left, p.right)
+}
+
+pub fn unit[F: float]() -> F {
+    1.0
+}
+
+pub fn root[F: float](x: F) -> F {
+    float.sqrt(x)
+}
+
+pub fn stamp[I: integer](x: I, c: Clock) -> I {
+    kernel.stamp(x, c)
+}

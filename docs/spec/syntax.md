@@ -95,7 +95,12 @@ literal: `300` as a `u8`, `300u8`, and a magnitude above `MAX` that is not the o
 negation giving `MIN`. A literal operand ([LANG-21](language.md#lang-21-operators)) is
 evaluated when checked; one whose evaluation fails in the type it takes (a value that does
 not fit, a division by zero, a shift count out of range) is refused here, at the
-literal operand, and never fails at run time.
+literal operand, and never fails at run time. With an expected numeric parameter the
+checker evaluates a literal operand once at each admitted width and signedness. A failure
+at any width refuses the definition. Specialization selects the checked word for its type.
+For `I: integer`, `let n: I = 127` succeeds and `let n: I = 100 + 100` overflows
+`i8`. For `F: float`, `let n: F = 1.0` rounds the decimal directly at each precision.
+A suffix fixes a concrete type.
 
 ```hirsel
 const MASK: u32 = 0xff_ff

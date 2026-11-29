@@ -373,19 +373,16 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     /// and emitted as one constant: it has no run-time effect. A failure is refused
     /// LANG-3 at the operation that fails.
     pub(super) fn literal_operand(&mut self, n: NodeId, s: Scalar) -> (TyId, Option<ValueId>) {
-        match self.fold(n, s, true) {
-            Some(x) => {
-                let bits = match x {
-                    Num::Int(v) => {
-                        let w = Ty::Scalar(s).int().map_or(64, |(_, w)| w);
-                        (v as u64) & (u64::MAX >> (64 - w))
-                    }
-                    Num::Float(bits) => bits,
-                };
-                (scalar(s), self.konst(Ty::Scalar(s), bits, n))
-            }
-            None => (ERROR, None),
-        }
+        let Some(bits) = self.literal_word(n, s) else {
+            return (ERROR, None);
+        };
+        (scalar(s), self.konst(Ty::Scalar(s), bits, n))
+    }
+    pub(super) fn literal_word(&mut self, n: NodeId, s: Scalar) -> Option<u64> {
+        Some(match self.fold(n, s, true)? {
+            Num::Int(v) => (v as u64) & (u64::MAX >> (64 - s.size() * 8)),
+            Num::Float(bits) => bits,
+        })
     }
     /// `n`'s value in `s`; `check` is false only for a number directly under unary `-`,
     /// whose magnitude may be one past the type's maximum (LANG-3).

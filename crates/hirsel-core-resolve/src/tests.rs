@@ -561,8 +561,8 @@ fn repeated_reads_are_a_set_but_missing_and_shadowed_reads_survive() {
     );
 }
 #[test]
-fn numeric_bounds_only_on_core_type_parameters() {
-    for (source, core_allowed) in [
+fn numeric_bounds_only_on_type_parameters() {
+    for (source, allowed) in [
         ("pub fn f[T: integer, F: float](x: T) -> F", true),
         ("pub opaque type Numeric[T: integer]", true),
         ("fn f[F: float](x: F) -> F { x }", true),
@@ -574,7 +574,6 @@ fn numeric_bounds_only_on_core_type_parameters() {
         for pkg in ["core", "app"] {
             let (i, f) = packages(&[(pkg, "numeric", source)], Symbols::default());
             let r = run(&i, &f, 0, 0);
-            let allowed = pkg == "core" && core_allowed;
             assert_eq!(
                 r.diagnostics.iter().any(|d| d.rule == "OWN-4"),
                 !allowed,
@@ -593,7 +592,7 @@ fn numeric_bounds_only_on_core_type_parameters() {
                 );
                 assert_eq!(
                     d.required.as_deref(),
-                    Some("numeric bound on a core declaration's type parameter")
+                    Some("numeric bound on a declaration's type parameter")
                 );
                 assert_eq!(d.primary.module, f[0].0);
                 assert_eq!(d.primary.item, 0);
