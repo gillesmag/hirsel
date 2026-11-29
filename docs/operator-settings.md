@@ -814,6 +814,42 @@ The SFU binds this `u64` at open. Defaults to 8,000,000,000 nanoseconds. Refuses
 
 The SFU binds this `u64` at open. Defaults to 30,000,000,000 nanoseconds. Zero reports an empty room immediately. Accepts the full u64 duration range. The clock is compared by elapsed time.
 
+<a id="place-sfu-speaker-active-level"></a>
+
+## `place.sfu.speaker_active_level`
+
+The SFU binds this `u8` at open. Defaults to level 35 (-35 dBov). Refuses 80 or more, the level scored for audio that carries none. Audio at or louder than this level counts toward the speaker score.
+
+<a id="place-sfu-speaker-audible-level"></a>
+
+## `place.sfu.speaker_audible_level`
+
+The SFU binds this `u8` at open. Defaults to level 102 (-102 dBov). Refuses less than 80 and more than 127. Audio at or louder than this level can fill a free audio forwarding slot.
+
+<a id="place-sfu-speaker-window-ms"></a>
+
+## `place.sfu.speaker_window_ms`
+
+The SFU binds this `u32` at open. Defaults to 400 milliseconds. Refuses zero. A speaker score changes once per this much observed audio.
+
+<a id="place-sfu-speaker-active-ms"></a>
+
+## `place.sfu.speaker_active_ms`
+
+The SFU binds this `u32` at open. Defaults to 160 milliseconds. Refuses zero and more than `speaker_window_ms`. A window with less active audio than this sets the score to zero.
+
+<a id="place-sfu-speaker-silent-ns"></a>
+
+## `place.sfu.speaker_silent_ns`
+
+The SFU binds this `u64` at open. Defaults to 800,000,000 nanoseconds. Refuses zero. A publication silent this long loses its scores.
+
+<a id="place-sfu-stream-stop-windows"></a>
+
+## `place.sfu.stream_stop_windows`
+
+The SFU binds this `u8` at open. Defaults to 2 windows. Refuses zero. A measured stream that sends nothing for this many one-second rate windows in a row, while the publication sends, counts as stopped.
+
 <a id="place-moq-requests"></a>
 
 ## `place.moq.requests`

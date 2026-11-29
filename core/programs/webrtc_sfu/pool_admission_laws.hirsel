@@ -407,7 +407,7 @@ fn pool_timing(input: Bytes) -> Result[signal.ServiceTiming, signal.TimingReadEr
 }
 
 /// bug: Invalid intervals can stall recovery after a lost unit doorbell or delay rejoin past its configured backoff.
-/// oracle: RTC-10. The idle poll is positive and at most 50 ms, the active poll is positive and no slower than idle, sends have positive timeouts, and the initial retry is positive and at most the maximum.
+/// oracle: RTC-10. The idle poll is positive and at most 50 ms, the active poll is positive and no slower than idle, sends have positive timeouts, and the initial retry is positive and at most the maximum. RTC-6: the active level is below the unmeasured level 80, the audible level is from 80 to 127, the window, active time, silence expiry and stop count are positive, and the active time is at most the window (default 400 ms).
 @test
 fn pool_timing_refusals() -> Result[(), ()] {
     let cases =[
@@ -420,6 +420,22 @@ fn pool_timing_refusals() -> Result[(), ()] {
         (b"signal.TimingSettings(rejoin_min: Some(0))", "place.sfu.rejoin_min", false),
         (b"signal.TimingSettings(rejoin_max: Some(0))", "place.sfu.rejoin_max", false),
         (b"signal.TimingSettings(rejoin_min: Some(8000000001))", "place.sfu.rejoin_min", true),
+        (b"signal.TimingSettings(speaker_active_level: Some(80))", "place.sfu.speaker_active_level",
+            false),
+        (b"signal.TimingSettings(speaker_audible_level: Some(79))",
+            "place.sfu.speaker_audible_level", false),
+        (b"signal.TimingSettings(speaker_audible_level: Some(128))",
+            "place.sfu.speaker_audible_level", false),
+        (b"signal.TimingSettings(speaker_window_ms: Some(0))", "place.sfu.speaker_window_ms",
+            false),
+        (b"signal.TimingSettings(speaker_active_ms: Some(0))", "place.sfu.speaker_active_ms",
+            false),
+        (b"signal.TimingSettings(speaker_active_ms: Some(401))", "place.sfu.speaker_active_ms",
+            true),
+        (b"signal.TimingSettings(speaker_silent_ns: Some(0))", "place.sfu.speaker_silent_ns",
+            false),
+        (b"signal.TimingSettings(stream_stop_windows: Some(0))", "place.sfu.stream_stop_windows",
+            false),
     ]
     for (input, expected, relation) in cases {
         match pool_timing(input) {

@@ -92,7 +92,7 @@ type Encoding {
     planned: u64,
     // On the home unit, whether the last allocation left this stream inactive.
     idle: bool,
-    // On the home unit, the closed rate windows in a row, up to `STOP_WINDOWS`, in
+    // On the home unit, the closed rate windows in a row, up to the stop count, in
     // which the published stream sent nothing while the publication sent (RTC-6).
     empty: u8,
     // On the home unit, the dynacast mask (RTC-6): the units whose local mask holds
@@ -361,7 +361,9 @@ pub opaque type Router {
     rates: Option[Rates],
     opens: Bucket,
     // The pool's bounds, once `reserve_pool` holds its row lists (RTC-10 Sizing).
-    pool: Option[PoolBounds]
+    pool: Option[PoolBounds],
+    // The pool's active-speaker profile (RTC-6).
+    speaker: SpeakerProfile
 }
 
 /// The maximum encodings per publication and the stride of RTP-11 source IDs.
@@ -391,7 +393,8 @@ pub fn on_unit(r: Random, clock: Clock, unit: u16) -> Router {
         rows: list.new(), next_publication: 1, next_handle: int.widen(unit), counts: Counts(
         unrequested: 0, ring_misses: 0, unparsed: 0, unmapped: 0, refused: 0, unknown: 0, stale: 0,
         over_open: 0), posts: list.new(), parked: list.new(), empty: shared.new(list.new()),
-        notices: list.new(), moved: false, rates: None, opens: full(), pool: None)
+        notices: list.new(), moved: false, rates: None, opens: full(), pool: None,
+        speaker: DEFAULT_SPEAKER)
 }
 
 /// Route RTC-6 score changes to the configured cascade door.

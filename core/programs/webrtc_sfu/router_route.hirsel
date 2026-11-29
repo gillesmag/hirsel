@@ -290,7 +290,7 @@ fn route(mut r: Router, now: u64, mi: u64, m: peer.MediaIn, fresh: bool, slot: B
         }
         None
     }
-    let talking = speaking(r.publications[pi].voice)
+    let talking = speaking(r, r.publications[pi].voice)
     spread(mut r, now, pi, m, handle, fresh, talking, slot, mut out)
 }
 

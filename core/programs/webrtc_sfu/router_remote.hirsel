@@ -251,7 +251,7 @@ pub fn inject_remote_media(mut r: Router, now: u64, room: peer.RoomId, publicati
         planned(mut r, pi, encoding, pl, now, mut out)?
     }
     let handle = keep_ingress(mut r, pi, list.slice(raw, 0, end))
-    let talking = speaking(r.publications[pi].voice)
+    let talking = speaking(r, r.publications[pi].voice)
     spread(mut r, now, pi, m, Some(handle), true, talking, raw, mut out)
 }
 

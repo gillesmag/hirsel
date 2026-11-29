@@ -198,6 +198,7 @@ fn unit_task(take s: Start) -> Result[(), ServeError] waits {
         plane) ?=> |take e| Router(e)
     units.reserve_pool(mut u, bounds)
     units.set_timing(mut u, timing.udp)
+    units.set_speaker(mut u, timing.speaker)
     units.set_rates(mut u, rates)
     let home = Home(id: unit_identity(random, clock)?, at: at, policy: take policy, limits: session)
     let mut sock = take socket
@@ -523,6 +524,7 @@ pub fn serve_pool[M: codec + send](take p: Pool[M]) -> Result[(), ServeError] wa
     }
     units.reserve_pool(mut u, bounds)
     units.set_timing(mut u, timing.udp)
+    units.set_speaker(mut u, timing.speaker)
     units.set_rates(mut u, rates)
     let home = Home(id: unit_identity(random, clock)?, at: at, policy: policy, limits: session)
     let mut free: List[u64] = list.new()

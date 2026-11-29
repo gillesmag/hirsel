@@ -502,3 +502,51 @@ fn audio_forward_without_level() -> Result[(), router.RouterError] {
     }
     Ok(())
 }
+
+fn profiled(seed: u64, input: Bytes) -> (router.Router, Client, router.PublicationId) {
+    let timing = match signal.read_timing(input, std.data.Limits(input_bytes: 1024, depth: 8,
+        nodes: 32, collection: 16, decoded_bytes: 2048, comparison_bytes: 2048, diagnostics: 1)) {
+        Ok(t) => t,
+        Error(_) => fail("a speaker profile inside its bounds was refused"),
+    }
+    let mut r = router.router(provide.random(seed), test_lease_clock())
+    router.set_speaker(mut r, timing.speaker)
+    result.unwrap(router.open_room(mut r, room_id(), speaker_limits(0)))
+    let c = admit(mut r, seed + 1, speaker_offer(b" vad=on"), 1)
+    let p = result.unwrap(router.publish(mut r, room_id(), c.who, 0))
+    (take r, take c, p)
+}
+
+/// bug: a pool's speaker settings are read and checked but the router keeps scoring with the build values, so a stricter active level or a shorter window changes nothing.
+/// oracle: RTC-6 by hand for one publication at level 30 every 20 ms, amp(30) = 2,072. Defaults: the first 400 ms window closes at packet 20 fully active, score floor(2072 · 2/3) = 1381, and it is 0 before. Active level 20: level 30 is never active, so the closed window sets 0. Window 200 ms with 80 ms active: 1381 at packet 10 and 1381 + floor(691 · 2/3) = 1841 at packet 20.
+@test
+fn speaker_profile_scores() -> Result[(), router.RouterError] {
+    let mut inputs: List[Bytes] = list.new()
+    list.push(mut inputs, b"signal.TimingSettings()")
+    list.push(mut inputs, b"signal.TimingSettings(speaker_active_level: Some(20))")
+    list.push(mut inputs,
+        b"signal.TimingSettings(speaker_window_ms: Some(200), speaker_active_ms: Some(80))")
+    let at_ten: Inline[i64, 3] =[0, 0, 1381]
+    let at_twenty: Inline[i64, 3] =[1381, 0, 1841]
+    for i in 0u64 .. 3u64 {
+        let (take r0, take c0, p) = profiled(300 + 10 * i, clone(inputs[i]))
+        let mut r = take r0
+        let mut c = take c0
+        let mut out = result.unwrap(peer.outbox(65536, 64))
+        for k in 0u64 .. 21u64 {
+            let now = round_at(k)
+            let _ = router.poll(mut r, now, mut out)
+            peer.clear_outbox(mut out)
+            let packet = voiced(mut c.cs, k, 30, false)
+            feed(mut r, now, c.who, c.at, packet, mut out)
+            peer.clear_outbox(mut out)
+            if k == 10 && router.speaker_score(r, room_id(), p) != Some(at_ten[i]) {
+                fail("the score at 200 ms does not follow the pool's speaker profile")
+            }
+        }
+        if router.speaker_score(r, room_id(), p) != Some(at_twenty[i]) {
+            fail("the score at 400 ms does not follow the pool's speaker profile")
+        }
+    }
+    Ok(())
+}

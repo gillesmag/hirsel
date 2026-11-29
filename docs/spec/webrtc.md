@@ -754,8 +754,8 @@ rate (`stream_kbps`, RTP-3). Stopped streams retain their planned rate.
 Reallocate on a changed planned rate.
 
 An encoding enabled in the published mask is dropped when the newest allocation
-marks it inactive, or other encodings sent while it missed `STOP_WINDOWS` closed
-rate windows (one window if never measured). A packet or active allocation ends
+marks it inactive, or other encodings sent while it missed
+[`place.sfu.stream_stop_windows`](../operator-settings.md#place-sfu-stream-stop-windows) closed rate windows (one window if never measured). A packet or active allocation ends
 the drop. A router-paused encoding is distinct. Turning it on again clears its
 drop until new evidence. Affected legs take the highest live encoding below,
 otherwise the lowest live encoding above, keeping their spatial and temporal
@@ -848,6 +848,19 @@ signed integer arithmetic and all durations in the same units.
   murmur by the same rules using `AUDIBLE_LEVEL`, the faintest nonzero Q16
   amplitude, in place of `ACTIVE_LEVEL`, with its own duration and loudest
   level. Only audio gate vacancies use the murmur.
+
+`ACTIVE_LEVEL`, `AUDIBLE_LEVEL`, `WINDOW_MS`, `ACTIVE_MS` and `SILENT_NS` name
+the pool's speaker profile, read once at pool open with its timing
+(SPEC-RULE-1128) and set on every unit, because each unit compares posted
+scores with the active level. The pool refuses a profile whose active level is
+80 or more, whose audible level is below 80 or above 127, whose active time
+exceeds its window, or whose window, active time, silence expiry or stop count
+is zero. The fallback level 80 therefore always counts toward the murmur and
+never toward the score (`pool_timing_refusals`, `speaker_profile_scores`). The
+profile changes no reservation. The 400 ms notification grid, the 1 s rate
+window and the ranking width of 8 stay build constants: units agree on the
+grid and the rate window without exchanging them, and the ranking is an inline
+array.
 
 Rank speaking publications by descending score, then ascending participant ID and
 publication ID. `Event.Speakers(room, top, count)` reports a changed top list on a
@@ -1416,11 +1429,11 @@ package bounds. Other rows identify the policy quantity used in the rule.
 | `MIN_INTERVAL_NS`, RTT update threshold | 100 ms, change greater than one quarter |
 | `SVC_STRUCTURE_WINDOWS` | 2 rate windows |
 | `SVC_SPATIAL_SHIFT`, `SVC_TEMPORAL_SHIFT` | 2, 1 |
-| `RATE_NS`, `STOP_WINDOWS` | 1 s, 2 missed windows for a measured stream |
-| `ACTIVE_LEVEL`, `ACTIVE_MS`, `WINDOW_MS` | Level 35, 160 ms active, 400 ms observed |
-| `SILENT_NS`, `TICK_NS` | 800 ms silence expiry, 400 ms speaker notification grid |
+| `RATE_NS`, [`place.sfu.stream_stop_windows`](../operator-settings.md#place-sfu-stream-stop-windows) | 1 s, 2 missed windows for a measured stream |
+| `ACTIVE_LEVEL`, `ACTIVE_MS`, `WINDOW_MS`: [`place.sfu.speaker_active_level`](../operator-settings.md#place-sfu-speaker-active-level), [`speaker_active_ms`](../operator-settings.md#place-sfu-speaker-active-ms), [`speaker_window_ms`](../operator-settings.md#place-sfu-speaker-window-ms) | Level 35, 160 ms active, 400 ms observed |
+| `SILENT_NS`: [`place.sfu.speaker_silent_ns`](../operator-settings.md#place-sfu-speaker-silent-ns); `TICK_NS` | 800 ms silence expiry, 400 ms speaker notification grid |
 | Score smoothing weight, missing audio level | Two thirds, level 80 |
-| `AUDIBLE_LEVEL` | Greatest level with nonzero Q16 amplitude |
+| `AUDIBLE_LEVEL`: [`place.sfu.speaker_audible_level`](../operator-settings.md#place-sfu-speaker-audible-level) | Level 102, the greatest level with nonzero Q16 amplitude |
 | [`place.sfu.idle_poll`](../operator-settings.md#place-sfu-idle-poll), [`place.sfu.active_tick`](../operator-settings.md#place-sfu-active-tick) | Unit recovery poll and active pool tick |
 | [`place.sfu.media_send`](../operator-settings.md#place-sfu-media-send), [`place.sfu.control_send`](../operator-settings.md#place-sfu-control-send) | Send timeouts |
 | [`place.sfu.rejoin_min`](../operator-settings.md#place-sfu-rejoin-min), [`place.sfu.rejoin_max`](../operator-settings.md#place-sfu-rejoin-max) | Rejoin backoff |

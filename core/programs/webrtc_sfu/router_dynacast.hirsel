@@ -11,25 +11,66 @@ const AMP: Inline[i64, 128] =[65536, 58409, 52057, 46396, 41350, 36854, 32846, 2
     2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0]
 
-// The loudest level that counts as active, -35 dBov.
-const ACTIVE_LEVEL: u8 = 35
+/// The pool's active-speaker thresholds and stream stop count (RTC-6). Every unit
+/// of a pool holds the same profile, because each compares posted scores with it.
+pub type SpeakerProfile: key {
+    // The loudest level that counts as active.
+    active_level: u8,
+    // The faintest level `murmur` counts.
+    audible_level: u8,
+    window_ms: u32,
+    active_ms: u32,
+    silent_ns: u64,
+    // The closed rate windows in a row without a packet after which a measured
+    // stream counts as stopped (a stream never measured: one).
+    stop_windows: u8
+}
 
-// The faintest level `AMP` gives a nonzero value, -102 dBov: what `murmur` counts.
-const AUDIBLE_LEVEL: u8 = 102
+/// -35 dBov active, -102 dBov audible (the faintest level `AMP` gives a nonzero value).
+pub const DEFAULT_SPEAKER: SpeakerProfile = SpeakerProfile(active_level: 35, audible_level: 102,
+    window_ms: 400, active_ms: 160, silent_ns: 800000000, stop_windows: 2)
 
-const WINDOW_MS: u64 = 400
+/// The level scored for audio that carries no level (RTC-6). It counts toward the
+/// murmur alone, so the active level stays below it and the audible level at or above.
+pub const UNMEASURED_LEVEL: u8 = 80
 
-const ACTIVE_MS: u64 = 160
+pub type SpeakerBound: key = ActiveLevel | AudibleLevel | WindowMs | ActiveMs | ActiveOverWindow
+    | SilentNs | StopWindows
 
-const SILENT_NS: u64 = 800000000
+/// Refuse a profile the scores cannot honour, naming the bound.
+pub fn check_speaker(p: SpeakerProfile) -> Result[(), SpeakerBound] {
+    if p.active_level >= UNMEASURED_LEVEL {
+        return Error(ActiveLevel)
+    }
+    if p.audible_level < UNMEASURED_LEVEL || p.audible_level > 127 {
+        return Error(AudibleLevel)
+    }
+    if p.window_ms == 0 {
+        return Error(WindowMs)
+    }
+    if p.active_ms == 0 {
+        return Error(ActiveMs)
+    }
+    if p.active_ms > p.window_ms {
+        return Error(ActiveOverWindow)
+    }
+    if p.silent_ns == 0 {
+        return Error(SilentNs)
+    }
+    if p.stop_windows == 0 {
+        return Error(StopWindows)
+    }
+    Ok(())
+}
+
+/// Set the pool's profile on this unit's router. The caller checked it.
+pub fn set_speaker(mut r: Router, p: SpeakerProfile) {
+    r.speaker = p
+}
 
 const TICK_NS: u64 = 400000000
 
 const RATE_NS: u64 = 1000000000
-
-// RTC-6: the closed rate windows in a row without a packet after which a measured
-// stream counts as stopped (a stream never measured: one).
-const STOP_WINDOWS: u8 = 2
 
 const TOP: u64 = 8
 
@@ -56,8 +97,8 @@ fn quiet() -> Voice {
         highest: None, last: 0)
 }
 
-fn speaking(v: Voice) -> bool {
-    v.score >= AMP[35]
+fn speaking(r: Router, v: Voice) -> bool {
+    v.score >= AMP[int.widen(r.speaker.active_level)]
 }
 
 fn earliest(a: Option[u64], b: Option[u64]) -> Option[u64] {
@@ -582,7 +623,7 @@ fn planned(mut r: Router, pi: u64, encoding: u8, plan: peer.Plan, now: u64, mut 
 
 // RTC-6's stopped streams of publication `pi` on its home unit, one bit per
 // encoding: a published stream the publisher's last allocation left inactive, or that
-// sent nothing in the last `STOP_WINDOWS` closed rate windows (one, for a stream never
+// sent nothing in the last `stop_windows` closed rate windows (one, for a stream never
 // measured) while the publication sent.
 fn stopped(r: Router, pi: u64) -> u8 {
     let mut mask = 0u64
@@ -590,7 +631,7 @@ fn stopped(r: Router, pi: u64) -> u8 {
         let empty = r.publications[pi].encodings[e].empty
         let unmeasured = r.publications[pi].encodings[e].rate == 0 &&
             r.publications[pi].encodings[e].planned == 0
-        let silent = empty >= STOP_WINDOWS || (empty > 0 && unmeasured)
+        let silent = empty >= r.speaker.stop_windows || (empty > 0 && unmeasured)
         if r.publications[pi].encodings[e].on && (r.publications[pi].encodings[e].idle || silent) {
             mask = mask | (1u64 << e)
         }
@@ -689,7 +730,7 @@ fn measure(mut r: Router, pi: u64, e: u64, len: u64, now: u64, mut out: peer.Out
             let n = r.publications[pi].encodings[k].counted
             if n == 0 {
                 if r.publications[pi].encodings[k].on && r.publications[pi].encodings[k].empty <
-                    STOP_WINDOWS {
+                    r.speaker.stop_windows {
                     r.publications[pi].encodings[k].empty += 1
                 }
                 continue
@@ -734,28 +775,28 @@ fn observe(mut r: Router, pi: u64, m: peer.MediaIn, now: u64, mut out: peer.Outb
     r.publications[pi].voice.observed += d
     let l = match m.audio_level {
         Some(x) => x,
-        None if m.payload_len > 0 => 80u8,
+        None if m.payload_len > 0 => UNMEASURED_LEVEL,
         None => 127u8,
     }
-    if l <= ACTIVE_LEVEL {
+    if l <= r.speaker.active_level {
         r.publications[pi].voice.active += d
         if l < r.publications[pi].voice.loudest {
             r.publications[pi].voice.loudest = l
         }
     }
-    if l <= AUDIBLE_LEVEL {
+    if l <= r.speaker.audible_level {
         r.publications[pi].voice.audible += d
         if l < r.publications[pi].voice.peak {
             r.publications[pi].voice.peak = l
         }
     }
     let clock: u64 = int.widen(r.publications[pi].clock)
-    let window = clock * WINDOW_MS / 1000
+    let window = clock * int.widen(r.speaker.window_ms) / 1000
     if r.publications[pi].voice.observed < window {
         return Ok(())
     }
     let v = r.publications[pi].voice
-    let floor = clock * ACTIVE_MS / 1000
+    let floor = clock * int.widen(r.speaker.active_ms) / 1000
     r.publications[pi].voice.score = smoothed(v.score, v.active, v.loudest, floor, window)
     r.publications[pi].voice.murmur = smoothed(v.murmur, v.audible, v.peak, floor, window)
     r.publications[pi].voice.observed = 0
@@ -862,9 +903,9 @@ fn ranked(r: Router, room: peer.RoomId, skip: Option[peer.Gen], n: u64, faint: b
                 continue
             }
             let fits = if faint {
-                !speaking(p.voice) && p.voice.murmur > 0
+                !speaking(r, p.voice) && p.voice.murmur > 0
             } else {
-                speaking(p.voice)
+                speaking(r, p.voice)
             }
             if !fits {
                 continue
@@ -968,7 +1009,7 @@ fn dynamics(mut r: Router, now: u64, mut out: peer.Outbox) -> Result[Option[u64]
         let Some(_) = r.publications[pi].voice.highest else {
             continue
         }
-        let quiet_at = r.publications[pi].voice.last + SILENT_NS
+        let quiet_at = int.saturating_add(r.publications[pi].voice.last, r.speaker.silent_ns)
         if now < quiet_at {
             wake = earliest(wake, Some(quiet_at))
             continue

@@ -5,12 +5,13 @@ pub type ServiceTiming: key {
     active_tick_ns: u64,
     rejoin_initial_ns: u64,
     rejoin_max_ns: u64,
-    empty_idle_ns: u64
+    empty_idle_ns: u64,
+    speaker: router.SpeakerProfile
 }
 
 pub const DEFAULT_TIMING: ServiceTiming = ServiceTiming(udp: units.DEFAULT_TIMING,
     active_tick_ns: 5000000, rejoin_initial_ns: 1000000000, rejoin_max_ns: 8000000000,
-    empty_idle_ns: 30000000000)
+    empty_idle_ns: 30000000000, speaker: router.DEFAULT_SPEAKER)
 
 pub type TimingSettings {
     /// Defaults to 50,000,000 nanoseconds. Refuses zero or a value above 50,000,000.
@@ -29,11 +30,66 @@ pub type TimingSettings {
     /// Defaults to 30,000,000,000 nanoseconds. Zero reports an empty room immediately.
     /// Accepts the full u64 duration range. The clock is compared by elapsed time.
     empty_idle: Option[u64],
+    /// Defaults to level 35 (-35 dBov). Refuses 80 or more, the level scored for
+    /// audio that carries none.
+    /// Audio at or louder than this level counts toward the speaker score.
+    speaker_active_level: Option[u8],
+    /// Defaults to level 102 (-102 dBov). Refuses less than 80 and more than 127.
+    /// Audio at or louder than this level can fill a free audio forwarding slot.
+    speaker_audible_level: Option[u8],
+    /// Defaults to 400 milliseconds. Refuses zero.
+    /// A speaker score changes once per this much observed audio.
+    speaker_window_ms: Option[u32],
+    /// Defaults to 160 milliseconds. Refuses zero and more than `speaker_window_ms`.
+    /// A window with less active audio than this sets the score to zero.
+    speaker_active_ms: Option[u32],
+    /// Defaults to 800,000,000 nanoseconds. Refuses zero.
+    /// A publication silent this long loses its scores.
+    speaker_silent_ns: Option[u64],
+    /// Defaults to 2 windows. Refuses zero.
+    /// A measured stream that sends nothing for this many one-second rate windows
+    /// in a row, while the publication sends, counts as stopped.
+    stream_stop_windows: Option[u8],
 }
 
 pub type TimingError: cross + send = Range(String) | Relation(String)
 
 pub type TimingReadError = Data(std.data.DataError) | InvalidTiming(TimingError)
+
+fn speaker_value(s: TimingSettings) -> router.SpeakerProfile {
+    let mut p = router.DEFAULT_SPEAKER
+    if let Some(n) = s.speaker_active_level {
+        p.active_level = n
+    }
+    if let Some(n) = s.speaker_audible_level {
+        p.audible_level = n
+    }
+    if let Some(n) = s.speaker_window_ms {
+        p.window_ms = n
+    }
+    if let Some(n) = s.speaker_active_ms {
+        p.active_ms = n
+    }
+    if let Some(n) = s.speaker_silent_ns {
+        p.silent_ns = n
+    }
+    if let Some(n) = s.stream_stop_windows {
+        p.stop_windows = n
+    }
+    p
+}
+
+fn speaker_error(which: router.SpeakerBound) -> TimingError {
+    match which {
+        ActiveLevel => Range(string.from("place.sfu.speaker_active_level")),
+        AudibleLevel => Range(string.from("place.sfu.speaker_audible_level")),
+        WindowMs => Range(string.from("place.sfu.speaker_window_ms")),
+        ActiveMs => Range(string.from("place.sfu.speaker_active_ms")),
+        ActiveOverWindow => Relation(string.from("place.sfu.speaker_active_ms")),
+        SilentNs => Range(string.from("place.sfu.speaker_silent_ns")),
+        StopWindows => Range(string.from("place.sfu.stream_stop_windows")),
+    }
+}
 
 fn timing_value(value: Option[u64], default_value: u64) -> u64 {
     match value {
@@ -53,7 +109,8 @@ pub fn read_timing(input: Bytes, envelope: std.data.Limits) -> Result[ServiceTim
         active_tick_ns: timing_value(settings.active_tick, d.active_tick_ns),
         rejoin_initial_ns: timing_value(settings.rejoin_min, d.rejoin_initial_ns),
         rejoin_max_ns: timing_value(settings.rejoin_max, d.rejoin_max_ns),
-        empty_idle_ns: timing_value(settings.empty_idle, d.empty_idle_ns))
+        empty_idle_ns: timing_value(settings.empty_idle, d.empty_idle_ns), speaker: speaker_value(
+        settings))
     check_timing(timing) ?=> |take e| InvalidTiming(take e)
     Ok(timing)
 }
@@ -83,5 +140,6 @@ fn check_timing(t: ServiceTiming) -> Result[(), TimingError] {
     if t.rejoin_initial_ns > t.rejoin_max_ns {
         return Error(Relation(string.from("place.sfu.rejoin_min")))
     }
+    router.check_speaker(t.speaker) ?=> |which| speaker_error(which)
     Ok(())
 }
