@@ -320,9 +320,16 @@ pub fn session_crash_main(dir: Dir, time: Clock, random: Random, tasks: Tasks, a
         None => fail("missing session hooks")
     }
     if phase == "read" {
+        // Each durable action reports its completion to the W2 parent before the next write.
+        let Some(text) = args.get(argv, 3u64) else {
+            fail("missing W2 acknowledgements")
+        }
+        let completed = result.unwrap(std.int.parse_uint(text, 10u32))
+        let clean = after_close && completed == 2u64
+        let two_orphans = recovering && completed == 2u64
         let table = result.unwrap(session_table(db))
         let first = result.unwrap(first_obligation(db, table))
-        if before || after_close {
+        if completed == 0u64 || clean {
             if let Some(_) = first {
                 fail("unexpected recovered obligation")
             }
@@ -338,7 +345,7 @@ pub fn session_crash_main(dir: Dir, time: Clock, random: Random, tasks: Tasks, a
                 fail("removing an owed disconnect was accepted")
             }
         }
-        if recovering {
+        if two_orphans {
             set(mut db, data, 101u64, 1u64)
             if let Error(SessionCleanup(_, Orphaned, Changed(_))) = recover_sessions(mut db, reg,
                 h) {} else {
@@ -367,9 +374,9 @@ pub fn session_crash_main(dir: Dir, time: Clock, random: Random, tasks: Tasks, a
             result.unwrap(recover_sessions(mut db, reg, h))
             let read = result.unwrap(store.reader(db, store.READER_PIN_MIN))
             let snap = store.snapshot(db)
-            let expected: Option[u64] = if before {
+            let expected: Option[u64] = if completed == 0u64 {
                 None
-            } else if after_close {
+            } else if clean {
                 Some(12u64)
             } else {
                 Some(13u64)
@@ -377,9 +384,9 @@ pub fn session_crash_main(dir: Dir, time: Clock, random: Random, tasks: Tasks, a
             if result.unwrap(store.get(read, snap, data, 2u64)) != expected {
                 fail("wrong committed disconnect count or cause")
             }
-            let ordered: Option[u64] = if before {
+            let ordered: Option[u64] = if completed == 0u64 {
                 None
-            } else if recovering {
+            } else if two_orphans {
                 Some(23u64)
             } else {
                 Some(2u64)
@@ -387,7 +394,12 @@ pub fn session_crash_main(dir: Dir, time: Clock, random: Random, tasks: Tasks, a
             if result.unwrap(store.get(read, snap, data, 100u64)) != ordered {
                 fail("disconnect order or multiplicity changed")
             }
-            if recovering && result.unwrap(store.get(read, snap, data, 3u64)) != Some(13u64) {
+            let second = if two_orphans {
+                Some(13u64)
+            } else {
+                None
+            }
+            if result.unwrap(store.get(read, snap, data, 3u64)) != second {
                 fail("second orphan not cleaned")
             }
             if let Some(_) = result.unwrap(first_obligation(db, table)) {
@@ -400,10 +412,13 @@ pub fn session_crash_main(dir: Dir, time: Clock, random: Random, tasks: Tasks, a
     let id: Option[SessionId] = if before {
         None
     } else {
-        Some(crash_session_open(mut db, h, hooks))
+        let opened = crash_session_open(mut db, h, hooks)
+        result.unwrap(stdout.write(out, "ACK 1"))
+        Some(opened)
     }
     if recovering {
         let _ = crash_session_open(mut db, h, hooks)
+        result.unwrap(stdout.write(out, "ACK 2"))
     }
     let mut observer: Option[Task[()]] = None
     let mut forwarder: Option[Task[()]] = None
@@ -421,6 +436,7 @@ pub fn session_crash_main(dir: Dir, time: Clock, random: Random, tasks: Tasks, a
         let hook: DisconnectHook[Qh] = option.unwrap(clone(hooks.disconnect))
         let ticket = result.unwrap(run_session_cleanup(mut db, h, hook, option.unwrap(id), Clean))
         result.unwrap(store.durable(mut db, ticket))
+        result.unwrap(stdout.write(out, "ACK 2"))
     }
     if recovering {
         result.unwrap(recover_sessions(mut db, reg, h))

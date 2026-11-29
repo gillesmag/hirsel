@@ -221,8 +221,8 @@ static int phase(void *state,const HirselCoreOsConfig *input,const HirselCoreSou
         }
         if(port && client.pid==0) {
             char address[16];snprintf(address,sizeof address,"%u",port);
-            const char *client_args[]={"client",scenario,modes[number],address,saved_token};
-            client=launch(input,sources,entry,client_args,5,server.fd,-1,peers[1]);
+            const char *client_args[]={"client",scenario,modes[number],address,saved_token,floor};
+            client=launch(input,sources,entry,client_args,!strncmp(scenario,"event-",6)?6:5,server.fd,-1,peers[1]);
         }
         Child *children[]={&server,&client};
         for(size_t i=0;i<2;i++) {
@@ -240,9 +240,17 @@ static int phase(void *state,const HirselCoreOsConfig *input,const HirselCoreSou
         if(fds[1].revents) service(state,&client,0,number,stop_case,l61_case,peers[1]);
     }
     close(peers[1]);
-    if(store_crash_crashed(state)) store_crash_process_exit(state);
+    if(store_crash_crashed(state)) {
+        store_crash_process_exit(state);
+        if(l61_case && number==1 && WIFEXITED(server.status) && WEXITSTATUS(server.status)==99)
+            return 0;
+    }
     if(l61_case && number==1) {
         if(WIFSIGNALED(server.status) && WTERMSIG(server.status)==SIGKILL) {
+            uint64_t floor=store_crash_floor(state);
+            if((!strcmp(scenario,"event-before-ack") || !strcmp(scenario,"session-before-connect")) && floor!=0) return 120;
+            if((!strcmp(scenario,"event-after-ack") || !strcmp(scenario,"session-after-connect") || !strcmp(scenario,"session-during-disconnect")) && floor!=1) return 120;
+            if((!strcmp(scenario,"session-after-disconnect") || !strcmp(scenario,"session-during-orphan")) && floor!=2) return 120;
             store_crash_signal_exit(state);
             return 0;
         }
@@ -281,6 +289,10 @@ uint8_t __wrap_hirsel_core_os_run_with_sources(const HirselCoreOsConfig *input,c
     for(int n=early?1:0;n<(early || twice?2:3);n++) {
         store_crash_phase(state,(uint64_t)n);
         if(phase(state,input,sources,entry,scenario,n)) {status=120;break;}
+        if(n==1 && l61 && !uncut && store_crash_events(state)!=cut) {
+            fprintf(stderr,"%s: W2 cut %llu was not reached\n",scenario,(unsigned long long)cut);
+            status=120;break;
+        }
         if(n==1 && poison && store_crash_failed_syncs(state)!=1) {fprintf(stderr,"named sync failure was not reached\n");status=120;break;}
         if(n==1 && uncut && !early && !twice && !l61 && !store_crash_acked(state)) {fprintf(stderr,"uncut run did not acknowledge its checkpoint\n");status=120;break;}
     }

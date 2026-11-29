@@ -1,6 +1,6 @@
 // The W2 parent stops only the server. Its independently running client reads
 // through EOF and must see just the fresh image, on both sides of the crash.
-fn event_crash_client(n: Net, argv: Args, after_ack: bool) waits {
+fn event_crash_client(n: Net, argv: Args) waits {
     let Some(port_text) = args.get(argv, 3u64) else {
         fail("missing crash fixture port")
     }
@@ -31,7 +31,7 @@ fn event_crash_client(n: Net, argv: Args, after_ack: bool) waits {
     let Some(mode) = args.get(argv, 2u64) else {
         fail("missing crash fixture mode")
     }
-    let recovered = after_ack && mode == "read"
+    let recovered = mode == "read" && args.get(argv, 5u64) == Some("1")
     if index != list.len(packet) || list.len(complete) != 1u64 || complete[0u64] != 1u32 ||
         list.len(groups) != 1u64 || list.len(done) + list.len(local) != 0u64 ||
         groups[0u64].value != b"\x01\0\0\0\0\0\0\0" || list.len(groups[0u64].rows) != 1u64 ||
@@ -74,7 +74,7 @@ pub fn event_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, o
     }
     let after_ack = scenario == "event-after-ack"
     if phase == "client" {
-        event_crash_client(n, argv, after_ack);
+        event_crash_client(n, argv);
         return Ok(())
     }
     let mut db = result.unwrap(store.open(tasks, d, c, r, store.writer_opening(Directory, 48u64 *
@@ -122,9 +122,10 @@ pub fn event_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, o
     wire_sent(mut peer.owner, mut peer.work)
     let admission = result.unwrap(store.admit(mut db, stream, 0u64, digest))
     if phase == "read" {
+        let acknowledged = args.get(argv, 3u64) == Some("1")
         match take admission {
-            Duplicate(saved) if after_ack && saved.reply == b"committed" => (),
-            Admitted(_) if !after_ack => (),
+            Duplicate(saved) if acknowledged && saved.reply == b"committed" => (),
+            Admitted(_) if !acknowledged => (),
             _ => fail("unexpected recovered call disposition"),
         }
         result.unwrap(channel.send(to, PubIn(e: Halt)))
@@ -173,6 +174,7 @@ pub fn event_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, o
     if list.len(unsent) == 0u64 {
         fail("empty event batch")
     }
+    result.unwrap(stdout.write(out, "ACK 1"))
     result.unwrap(stdout.write(out, "CUT EVENT"))
     fail("event cut returned after ack")
 }
