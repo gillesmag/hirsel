@@ -2,7 +2,7 @@
 """Measure idle Place density or wake/refuse churn on the production launcher."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from decimal import Decimal
 import http.client
 from itertools import chain
@@ -65,7 +65,7 @@ def checked(command, **kwargs):
         raise RuntimeError(f"{command[0]} {command[1]} exited {error.returncode}: {error.stderr.strip()}") from error
 
 
-def publish(compiler, scratch):
+def publish(compiler, scratch, *, assembly_cache=None):
     source = scratch / "source"
     source.mkdir()
     for name in ("hirsel.hcfg", "main.hirsel"):
@@ -81,7 +81,7 @@ def publish(compiler, scratch):
     checked([
         compiler, "build", "--recipe", recipe, "--code-store", scratch / "code",
         "--release", "-o", scratch / "prepared",
-    ])
+    ], env=os.environ | {"XDG_CACHE_HOME": str(assembly_cache)} if assembly_cache else None)
     return recipe
 
 
@@ -314,10 +314,11 @@ def churn_memory_sample(scope, cycle):
             "current": int((scope / "memory.current").read_text())}
 
 
-def churn(compiler, scratch):
+def churn(compiler, scratch, *, cycles=CHURN_CYCLES,
+          sample_cycles=CHURN_SAMPLE_CYCLES, recipe=None, process_samples=False):
     scope = cgroup()
     memory_samples = []
-    recipe = publish(compiler, scratch)
+    recipe = recipe if recipe is not None else publish(compiler, scratch)
     state = scratch / "host"
     state.mkdir(mode=0o700)
     # The platform persists its initial idle policy in the catalog at genesis.
@@ -336,11 +337,23 @@ def churn(compiler, scratch):
             return [launcher, *map(int, children)]
 
         # Warm up once so lazy startup does not count as resource growth.
-        ready(port)
+        if ready(port)[2] != digest:
+            raise RuntimeError("churn warmup woke the wrong image")
         wait_until(cold, "Place did not idle after warmup")
         pids = host_pids()
         start = [resource_counts(pid) for pid in pids]
-        for cycle in range(1, CHURN_CYCLES + 1):
+
+        def collect(cycle):
+            observed = churn_memory_sample(scope, cycle)
+            if process_samples:
+                if host_pids() != pids:
+                    raise RuntimeError("platform processes changed during churn")
+                observed["processes"] = [proc_values(pid) for pid in pids]
+            memory_samples.append(observed)
+
+        if process_samples:
+            collect(0)
+        for cycle in range(1, cycles + 1):
             connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
             try:
                 connection.request("GET", "/hirsel")
@@ -353,12 +366,19 @@ def churn(compiler, scratch):
             finally:
                 connection.close()
             wait_until(cold, f"cycle {cycle}: Place did not idle")
-            if cycle in CHURN_SAMPLE_CYCLES:
-                memory_samples.append(churn_memory_sample(scope, cycle))
+            if cycle in sample_cycles:
+                collect(cycle)
         if host_pids() != pids:
             raise RuntimeError("platform processes changed during churn")
         end = [resource_counts(pid) for pid in pids]
-    return {"cycles": CHURN_CYCLES, "before": start, "after": end, "memory_samples": memory_samples}
+    result = {"cycles": cycles, "before": start, "after": end, "memory_samples": memory_samples}
+    if process_samples:
+        growth = {}
+        for key in ("rss_kib", "pss_kib", "threads", "fds"):
+            values = [sum(process[key] for process in sample["processes"]) for sample in memory_samples]
+            growth[key] = {"final_delta": values[-1] - values[0], "maximum": max(values)}
+        result.update(image=digest, growth=growth)
+    return result
 
 
 def idle_instructions(pids):
@@ -379,46 +399,53 @@ def idle_instructions(pids):
     return events["instructions:u"], events["duration_time"]
 
 
-def sample(compiler, state, addresses, digest, scratch):
-    with host(compiler, state, scratch / "measure.log", measured=True) as launcher:
+def sample(compiler, state, addresses, digest, scratch, *, idle=True):
+    places = len(addresses)
+    with host(compiler, state, scratch / "measure.log", measured=idle, places=places) as launcher:
         if served_children(launcher):
             raise RuntimeError("a Place is live before the cold wake probes")
         trace = scratch / "forks.perf"
-        with record_forks(launcher, trace):
+        with record_forks(launcher, trace) if idle else nullcontext():
             replies = {work: ready(port) for work, port in addresses.items()}
-        forks = fork_times(trace, launcher)
         children = served_children(launcher)
         if children.keys() != addresses.keys():
-            raise RuntimeError(f"expected {PLACES} Places after readiness, observed {len(children)}")
-        if set(forks) != set(children.values()):
-            raise RuntimeError("fork trace did not match the serving processes one to one")
+            raise RuntimeError(f"expected {places} Places after readiness, observed {len(children)}")
         images = {(Path(f"/proc/{pid}/exe").stat().st_dev, Path(f"/proc/{pid}/exe").stat().st_ino)
                   for pid in children.values()}
         if len(images) != 1 or any(served != digest for _, _, served in replies.values()):
             raise RuntimeError("the Places do not share the registered executable inode")
         wakes = {}
-        for work, (started, ended, _) in replies.items():
-            forked = forks[children[work]]
-            if not started <= forked < ended:
-                raise RuntimeError(f"{work.name} did not spawn between the request and its Ready reply")
-            wakes[work] = (ended - forked) / 1e6
+        if idle:
+            forks = fork_times(trace, launcher)
+            if set(forks) != set(children.values()):
+                raise RuntimeError("fork trace did not match the serving processes one to one")
+            for work, (started, ended, _) in replies.items():
+                forked = forks[children[work]]
+                if not started <= forked < ended:
+                    raise RuntimeError(f"{work.name} did not spawn between the request and its Ready reply")
+                wakes[work] = (ended - forked) / 1e6
         time.sleep(SETTLE_SECONDS)
-        samples = [dict(place=work.name, pid=pid, wake_ms=wakes[work], **proc_values(pid))
+        samples = [dict(place=work.name, pid=pid, **proc_values(pid))
                    for work, pid in sorted(children.items())]
-        count, elapsed_ns = idle_instructions(children.values())
+        if idle:
+            count, elapsed_ns = idle_instructions(children.values())
         if served_children(launcher) != children:
-            raise RuntimeError("a Place exited during the quiet window")
+            raise RuntimeError("a Place exited before sampling finished")
 
     durations = sorted(wakes.values())
     result = {key: statistics.mean(place[key] for place in samples)
               for key in sorted(samples[0].keys() - {"place", "pid", "wake_ms"})}
-    result.update(dirty_swap_kib=result["private_dirty_kib"] + result["swap_kib"],
-                  idle_instructions_per_second=count / (elapsed_ns / 1e9) / PLACES,
-                  wake_p10_ms=durations[math.ceil(PLACES * 0.1) - 1],
-                  wake_p50_ms=statistics.median(durations),
-                  wake_p90_ms=durations[math.ceil(PLACES * 0.9) - 1])
-    return {"places": PLACES, "metrics": result, "samples": samples, "image": digest,
-            "quiet_ns": elapsed_ns, "idle_instructions": count}
+    evidence = {"places": places, "metrics": result, "samples": samples, "image": digest}
+    if idle:
+        for observed, work in zip(samples, sorted(children), strict=True):
+            observed["wake_ms"] = wakes[work]
+        result.update(dirty_swap_kib=result["private_dirty_kib"] + result["swap_kib"],
+                      idle_instructions_per_second=count / (elapsed_ns / 1e9) / places,
+                      wake_p10_ms=durations[math.ceil(places * 0.1) - 1],
+                      wake_p50_ms=statistics.median(durations),
+                      wake_p90_ms=durations[math.ceil(places * 0.9) - 1])
+        evidence.update(quiet_ns=elapsed_ns, idle_instructions=count)
+    return evidence
 
 
 def check_idle(cpus):
@@ -430,13 +457,13 @@ def check_idle(cpus):
     return busy
 
 
-def setup(compiler, scratch):
-    recipe = publish(compiler, scratch)
-    print(f"Registering {PLACES} Places through the launcher", flush=True)
+def setup(compiler, scratch, *, places=PLACES, recipe=None):
+    recipe = recipe if recipe is not None else publish(compiler, scratch)
+    print(f"Registering {places} Places through the launcher", flush=True)
     state = scratch / "host"
     state.mkdir(mode=0o700)
-    with host(compiler, state, scratch / "register.log") as launcher:
-        addresses, digest = register_places(compiler, scratch, state, recipe, launcher)
+    with host(compiler, state, scratch / "register.log", places=places) as launcher:
+        addresses, digest = register_places(compiler, scratch, state, recipe, launcher, places=places)
     return addresses, digest
 
 
@@ -493,9 +520,40 @@ def main():
     parser.add_argument("--lock", type=Path, default=BOARD)
     parser.add_argument("--sample", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--churn", action="store_true", help="run 1,000 unshielded wake/refuse cycles")
+    parser.add_argument("--prepare", action="store_true", help="publish a recipe and its code store")
+    parser.add_argument("--canary", choices=["density", "churn"])
+    parser.add_argument("--prepared", type=Path, help="recipe and code store produced by --prepare")
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
     compiler = args.hirsel.resolve()
+    if args.prepare:
+        args.output.mkdir()
+        with tempfile.TemporaryDirectory(prefix="place-inputs-", dir=args.output.parent) as directory:
+            work = Path(directory).resolve()
+            recipe = publish(compiler, work, assembly_cache=work / "assembly-cache")
+            (work / "assembly-cache/hirsel/cas").rename(args.output / "cas")
+            (args.output / "recipe").write_text(recipe + "\n")
+            (work / "code").rename(args.output / "code")
+        return 0
+    if args.canary:
+        if args.prepared is None:
+            parser.error("--canary requires --prepared")
+        with tempfile.TemporaryDirectory(prefix="hirsel-place-canary-") as directory:
+            scratch = Path(directory).resolve()
+            recipe = (args.prepared / "recipe").read_text().strip()
+            (scratch / "code").symlink_to(args.prepared.resolve() / "code", target_is_directory=True)
+            # Admission writes new CAS records. Give it a private disk-backed copy.
+            cache = Path(os.environ["XDG_CACHE_HOME"]) / "hirsel/cas"
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            subprocess.run(["cp", "-aL", "--reflink=auto", args.prepared / "cas", cache], check=True)
+            if args.canary == "density":
+                addresses, digest = setup(compiler, scratch, places=8, recipe=recipe)
+                result = sample(compiler, scratch / "host", addresses, digest, scratch, idle=False)
+            else:
+                result = churn(compiler, scratch, cycles=32, sample_cycles=(8, 16, 24, 32),
+                               recipe=recipe, process_samples=True)
+        args.output.write_text(json.dumps(result, indent=2) + "\n")
+        return 0
     if args.churn:
         # Genesis writes the compiler's objects and native image under this
         # root. Disk-backed pages can be reclaimed within the board's cap.

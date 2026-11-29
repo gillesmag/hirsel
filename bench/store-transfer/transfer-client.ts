@@ -41,12 +41,15 @@ try {
   console.log('ready');
   assert.equal((await input.next()).value, 'start');
   let next = 0;
+  let acks = 0;
   await Promise.all(Array.from({length: inflight}, async () => {
     while (next < calls) {
       const from = 2 * next++;
       returned(await api.transfer({from_id: from, to_id: from + 1, amount: 1n}));
+      acks++;
     }
   }));
+  assert.equal(acks, calls);
   console.log('settled');
   assert.equal((await input.next()).value, 'verify');
   const digest = createHash('sha256');
@@ -60,7 +63,7 @@ try {
   assert.deepEqual(returned(await api.verify(initial)), {
     count: BigInt(accounts), changed: BigInt(accounts), min: initial - 1n, sum: initial * BigInt(accounts),
   });
-  console.log(JSON.stringify({acks: calls, balances_sha256: digest.digest('hex')}));
+  console.log(JSON.stringify({acks, balances_sha256: digest.digest('hex')}));
 } finally {
   await client.close();
   await input.return?.();

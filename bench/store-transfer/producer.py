@@ -2,7 +2,7 @@
 """Build and run the fixed transfer cohort, then print S4/transfer/body evidence."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import csv
 import hashlib
 import json
@@ -17,21 +17,29 @@ import subprocess
 import sys
 import tarfile
 import time
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "core/tools"))
 from store_tests import inputs as runner_inputs, place_fixture
+from omap_bench import OutputReader, PhaseTimeout, counter_command, remaining, wait_process
 
-from symbols import write_symbols
+from symbols import stack_switch_symbols, write_symbols
 
 CALLS = 4096
 INITIAL = 1_000_000_000
 WORKLOAD = "keynote2-distinct-account-pairs-v1"
-BALANCES = hashlib.sha256(
-    "".join(f"{i}={INITIAL + (1 if i % 2 else -1)}\n" for i in range(2 * CALLS)).encode()
-).hexdigest()
 EXPECTED = {"fetches": 8192, "puts": 8192, "admissions": 4096}
 OBSERVATION_KEYS = ("instructions_per_transfer", "steps", "copy_bytes", "backing_allocations")
+
+
+def balances(calls):
+    return hashlib.sha256(
+        "".join(f"{i}={INITIAL + (1 if i % 2 else -1)}\n" for i in range(2 * calls)).encode()
+    ).hexdigest()
+
+
+BALANCES = balances(CALLS)
 
 
 def checked(command, cwd=ROOT, stdout=None, env=None):
@@ -57,7 +65,7 @@ def manifest(out):
     return place_fixture(workspace, document, "local/store_transfer@1/main/main", exports=[])
 
 
-def build_place(args, out):
+def build_place(args, out, *, directory_grant=None):
     store = out / "store"
     compile_store = args.compile_store or out / "compile-store"
     store.mkdir()
@@ -65,8 +73,9 @@ def build_place(args, out):
     place = out / "store-transfer-place"
     checked([
         args.compiler, "build", *manifest(out), "--release", "--backend", "llvm",
-        "--runtime", args.runtime, "--cc", ROOT / "tools/buck2/toolchains/llvm-files/bin/hirsel-clang",
-        "--store", compile_store, "--dir", store, "--set", f"build.root_limit={8 << 30}",
+        "--runtime", args.runtime, "--cc",
+        getattr(args, "cc", None) or ROOT / "tools/buck2/toolchains/llvm-files/bin/hirsel-clang",
+        "--store", compile_store, "--dir", directory_grant or store, "--set", f"build.root_limit={8 << 30}",
         "--set", "place.n_place=1048576",
         "--grant", "Clock", "--grant", "Random", "--grant", "Tasks", "--grant", "Process",
         "--grant", "Stderr", "--grant", "Net=Listen 127.0.0.1/32 0-65535",
@@ -120,7 +129,7 @@ def free_port():
         return probe.getsockname()[1]
 
 
-def signal_child(child):
+def signal_child(child, sig=signal.SIGTERM):
     if child.poll() is not None:
         return
     try:
@@ -129,7 +138,7 @@ def signal_child(child):
         return
     if name not in {"sudo", "perf", "bpftrace", "node", "MainThread", "store-transfer-", "hirsel-keynote2"}:
         raise RuntimeError(f"unexpected process {name} for {child.pid}")
-    child.send_signal(signal.SIGTERM)
+    child.send_signal(sig)
 
 
 @contextmanager
@@ -143,10 +152,14 @@ def running(command, **io):
                 child.wait(timeout=20)
 
 
-def line(stream, expected=None):
-    if not select.select([stream], [], [], 120)[0]:
-        raise ValueError(f"timed out waiting for {expected or 'client output'}")
-    value = stream.readline().strip("\x00 \r\n")
+def line(stream, expected=None, *, deadline_at=None, expired=None):
+    if isinstance(stream, OutputReader):
+        value = stream.readline(deadline_at, expired)
+    else:
+        if not select.select([stream], [], [], 120)[0]:
+            raise ValueError(f"timed out waiting for {expected or 'client output'}")
+        value = stream.readline()
+    value = value.strip("\x00 \r\n")
     if not value or (expected and value != expected):
         raise ValueError(f"expected {expected or 'client output'}, received {value!r}")
     return value
@@ -157,18 +170,20 @@ def send(stream, value):
     stream.flush()
 
 
-def wait_tcp(child, address, log):
-    deadline = time.monotonic() + 30
+def wait_tcp(child, address, log, deadline_at=None, expired=None):
+    deadline = time.monotonic() + 30 if deadline_at is None else deadline_at
     while child.poll() is None and time.monotonic() < deadline:
         try:
-            with socket.create_connection(address, timeout=0.1):
+            with socket.create_connection(address, timeout=min(0.1, remaining(deadline, expired) if expired else 0.1)):
                 return
         except OSError:
             time.sleep(0.03)
+    if expired and child.poll() is None:
+        raise expired()
     raise ValueError(f"Place did not listen (exit {child.poll()}): {log.read_text()[-2000:].strip()}")
 
 
-def trace_counts(place_path, place_pid, client, symbols, out):
+def trace_counts(place_path, place_pid, client, symbols, out, *, client_output=None, deadline_at=None, expired=None):
     probes = ['BEGIN { printf("ready\\n"); }']
     for metric, names in symbols.items():
         for name in names:
@@ -178,13 +193,21 @@ def trace_counts(place_path, place_pid, client, symbols, out):
     with (out / "bpftrace.log").open("w") as log, running(
         ["sudo", "-n", "bpftrace", "-q", "-B", "none", script], stdout=subprocess.PIPE, stderr=log
     ) as tracer:
-        line(tracer.stdout, "ready")
+        tracer_output = OutputReader(tracer.stdout) if deadline_at else tracer.stdout
+        line(tracer_output, "ready", deadline_at=deadline_at, expired=expired)
         send(client.stdin, "start")
-        line(client.stdout, "settled")
-        tracer.send_signal(signal.SIGINT)
-        output, _ = tracer.communicate(timeout=30)
+        line(client_output or client.stdout, "settled", deadline_at=deadline_at, expired=expired)
+        signal_child(tracer, signal.SIGINT)
+        if deadline_at:
+            output = tracer_output.read_rest(deadline_at, expired)
+            wait_process(tracer, deadline_at, expired)
+        else:
+            output, _ = tracer.communicate(timeout=30)
         if tracer.returncode not in (0, -signal.SIGINT, 128 + signal.SIGINT):
             raise ValueError(f"bpftrace exited {tracer.returncode}")
+    (out / "bpftrace.out").write_text(output)
+    if re.search(r"lost|dropped|failed", (out / "bpftrace.log").read_text(), re.I):
+        raise ValueError("serving ELF uprobe events were lost or refused")
     counts = dict(re.findall(r"^@(\w+): (\d+)$", output, flags=re.MULTILINE))
     return {metric: int(value) for metric, value in counts.items()}
 
@@ -206,7 +229,7 @@ def perf_instructions(place_pid, client, out):
             line(client.stdout, "settled")
             send(commands, "disable")
             line(replies, "ack")
-            counter.send_signal(signal.SIGINT)
+            signal_child(counter, signal.SIGINT)
             if counter.wait(timeout=30) not in (0, -signal.SIGINT, 128 + signal.SIGINT):
                 raise ValueError("perf failed to stop")
     finally:
@@ -222,36 +245,105 @@ def perf_instructions(place_pid, client, out):
     return int(value)
 
 
-def run_cohort(args, out, place, store, client_js, symbols, measure_instructions=False):
+@contextmanager
+def serving_group(out):
+    parent = next(line[4:] for line in Path("/proc/self/cgroup").read_text().splitlines()
+                  if line.startswith("0::/"))
+    path = Path("/sys/fs/cgroup") / parent / ("serve-" + out.name)
+    path.mkdir()
+    try:
+        yield path
+    finally:
+        path.rmdir()
+
+
+def cgroup_instructions(group, client, output, out, event, deadline_at, expired):
+    cpu, = os.sched_getaffinity(0)
+    name = str(group.relative_to("/sys/fs/cgroup"))
+    controls = [out / "perf-control", out / "perf-ack"]
+    for path in controls:
+        os.mkfifo(path)
+    counts = out / "perf.csv"
+    fds = []
+    try:
+        for path in controls:
+            fds.append(os.open(path, os.O_RDWR | os.O_NONBLOCK))
+        with (out / "perf.log").open("w") as log, running(
+            ["perf", "stat", "--no-big-num", "--no-scale", "-x,", "-a", "-C", str(cpu),
+             "-e", event, "-G", name, "-D", "-1", "--control=fifo:" + ",".join(map(str, controls)),
+             "-o", counts], stdout=log, stderr=log,
+        ) as counter:
+            counter_command(fds, "enable", deadline_at, expired)
+            send(client.stdin, "start")
+            line(output, "settled", deadline_at=deadline_at, expired=expired)
+            counter_command(fds, "disable", deadline_at, expired)
+            signal_child(counter, signal.SIGINT)
+            if wait_process(counter, deadline_at, expired) not in (0, -signal.SIGINT, 128 + signal.SIGINT):
+                raise ValueError("serving cgroup counter failed to stop")
+    finally:
+        for fd in fds:
+            os.close(fd)
+        for path in controls:
+            path.unlink(missing_ok=True)
+    rows = [row.split(",") for row in counts.read_text().splitlines() if row and not row.startswith("#")]
+    if len(rows) != 1 or len(rows[0]) < 6:
+        raise ValueError("expected one serving cgroup instruction counter")
+    value, _, observed, label, running_ns, active, *_ = rows[0]
+    if (observed != event or label != name or not value.isdecimal() or int(value) <= 0
+            or not running_ns.isdecimal() or int(running_ns) <= 0 or float(active) != 100):
+        raise ValueError(f"invalid serving instruction counter: {rows[0]}")
+    return {"instructions": int(value), "counter_runtime_ns": int(running_ns),
+            "counter_event": event, "counter_active_percent": float(active), "cgroup": name}
+
+
+def run_cohort(args, out, place, store, client_js, symbols, measure_instructions=False, *,
+               event=None, deadline_at=None, expired=None):
     out.mkdir(parents=True, exist_ok=True)
     port = free_port()
     address = ("127.0.0.1", port)
-    accounts = args.calls * 2
     place_log_path = out / "place.log"
-    with place_log_path.open("w") as place_log, running(
-        [place, "--listen", f"127.0.0.1:{port}"],
-        stdout=place_log, stderr=place_log) as server:
-        wait_tcp(server, address, place_log_path)
+    with serving_group(out) if event else nullcontext() as group, place_log_path.open("w") as place_log:
+        def join_group():
+            (group / "cgroup.procs").write_text("0\n")
+
+        with running([place, "--listen", f"127.0.0.1:{port}"],
+                     cwd=store if event else None, preexec_fn=join_group if group else None,
+                     stdout=place_log, stderr=place_log) as server:
+            return measured_transfer(args, address, out, server, place, client_js, symbols,
+                                     measure_instructions, place_log_path, group, event,
+                                     deadline_at, expired)
+
+
+def measured_transfer(args, address, out, server, place, client_js, symbols,
+                      measure_instructions, place_log_path, group, event, deadline_at, expired):
+    port = address[1]
+    accounts = args.calls * 2
+    counts = instructions = None
+    try:
+        wait_tcp(server, address, place_log_path, deadline_at, expired)
         with (out / "client.log").open("w") as client_log, running(
             [args.node, client_js, str(port), str(accounts), str(args.inflight)],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=client_log) as client:
-            line(client.stdout, "ready")
-            if measure_instructions:
-                leader_instructions = perf_instructions(server.pid, client, out)
-                counts = None
+            output = OutputReader(client.stdout) if deadline_at else client.stdout
+            line(output, "ready", deadline_at=deadline_at, expired=expired)
+            if measure_instructions and group:
+                instructions = cgroup_instructions(group, client, output, out, event, deadline_at, expired)
+            elif measure_instructions:
+                instructions = perf_instructions(server.pid, client, out)
             else:
-                counts = trace_counts(place, server.pid, client, symbols, out)
-                leader_instructions = None
+                counts = trace_counts(place, server.pid, client, symbols, out, client_output=output,
+                                      deadline_at=deadline_at, expired=expired)
             send(client.stdin, "verify")
-            oracle = json.loads(line(client.stdout))
+            oracle = json.loads(line(output, deadline_at=deadline_at, expired=expired))
             client.stdin.close()
-            if client.wait(timeout=30):
+            if client.wait(timeout=30 if deadline_at is None else remaining(deadline_at, expired)):
                 raise ValueError("fixed transfer client failed")
-    if oracle["acks"] != args.calls:
-        raise ValueError(f"transfer ack count {oracle['acks']} != {args.calls}")
-    if args.calls == CALLS and oracle != {"acks": CALLS, "balances_sha256": BALANCES}:
+    finally:
+        if server.poll() is not None:
+            raise ValueError(f"serving cohort exited early: {server.returncode}")
+    if oracle != {"acks": args.calls, "balances_sha256": balances(args.calls)}:
         raise ValueError("fixed transfer balance oracle failed")
-    return counts, leader_instructions, oracle
+    return counts, instructions, oracle
 
 
 def evidence(args, counts, instructions, resolved):
@@ -295,22 +387,79 @@ def produce(args):
     return 0 if result["status"] == "ok" else 1
 
 
+def prepare_canary(args):
+    out = args.out.resolve()
+    out.mkdir()
+    with tempfile.TemporaryDirectory(prefix="runner-inputs-", dir=out.parent) as directory:
+        work = Path(directory)
+        place = build_place(args, work, directory_grant=".")
+        client = build_client(args, place, work)
+        place.rename(out / place.name)
+        client.parent.rename(out / "client")
+
+
+def measure_canary(args):
+    started = time.monotonic()
+
+    def expired():
+        return PhaseTimeout(f"Runner {args.canary}", args.deadline_s, started)
+
+    work = args.out.resolve()
+    place = args.prepared.resolve() / "store-transfer-place"
+    client = args.prepared.resolve() / "client/transfer-client.js"
+    work.mkdir()
+    with tempfile.TemporaryDirectory(prefix="hirsel-runner-store-", dir=work) as directory:
+        trace = args.canary == "switches"
+        symbols = stack_switch_symbols(place) if trace else None
+        counts, instructions, oracle = run_cohort(
+            args, work / args.canary, place, Path(directory), client, symbols,
+            measure_instructions=not trace, event=args.event,
+            deadline_at=started + args.deadline_s, expired=expired,
+        )
+    if trace:
+        switches = counts.get("switches")
+        if not switches:
+            raise ValueError("the traced cohort recorded no Hirsel stack switches")
+        result = {"switches": switches, "switches_per_call": switches / args.calls, "symbols": symbols}
+    else:
+        result = instructions
+    print(json.dumps(result | {"completed_operations": args.calls, "observed_oracle": oracle}))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--compiler", type=Path, required=True)
-    parser.add_argument("--runtime", type=Path, required=True)
+    parser.add_argument("--compiler", type=Path)
+    parser.add_argument("--runtime", type=Path)
+    parser.add_argument("--cc", type=Path)
     parser.add_argument("--node", type=Path, required=True)
-    parser.add_argument("--typescript", type=Path, required=True)
-    parser.add_argument("--node-types", type=Path, required=True)
-    parser.add_argument("--undici-types", type=Path, required=True)
+    parser.add_argument("--typescript", type=Path)
+    parser.add_argument("--node-types", type=Path)
+    parser.add_argument("--undici-types", type=Path)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--compile-store", type=Path,
                         help="optional persistent compiler cache reused across small and fixed runs")
     parser.add_argument("--calls", type=int, default=CALLS)
     parser.add_argument("--inflight", type=int, default=1)
+    parser.add_argument("--prepare-canary", action="store_true")
+    parser.add_argument("--canary", choices=["instructions", "switches"])
+    parser.add_argument("--prepared", type=Path)
+    parser.add_argument("--deadline-s", type=float)
+    parser.add_argument("--event", choices=["instructions:u", "cpu_core/instructions/u"])
     args = parser.parse_args()
     if args.calls < 1 or args.inflight < 1:
         parser.error("--calls and --inflight must be positive")
+    if args.canary:
+        if args.calls != 128 or args.inflight != 1 or not args.prepared or not args.event or not args.deadline_s:
+            parser.error("--canary requires 128 calls, inflight=1, a prepared cohort, PMU event and deadline")
+        return measure_canary(args)
+    if not all((args.compiler, args.runtime, args.typescript, args.node_types, args.undici_types)):
+        parser.error("building a cohort requires the compiler, runtime and pinned SDK tarballs")
+    if args.prepare_canary:
+        for field in ("compiler", "runtime", "cc", "node", "typescript", "node_types", "undici_types"):
+            path = getattr(args, field)
+            if path is not None:
+                setattr(args, field, path.resolve())
+        return prepare_canary(args)
     return produce(args)
 
 

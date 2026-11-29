@@ -237,6 +237,23 @@ def langarena_compile(row, bundle, raw, env, deadline_at, expired, event):
                      "observed_oracle": observed}
 
 
+def places(row, bundle, raw, env, deadline_at, expired, _event):
+    output = raw / "place.json"
+    mode = row["mode"]
+    # The launcher uses a pathname socket. Keep its Store and socket paths
+    # short even when the controller's durable run directory is deeply nested.
+    with (tempfile.TemporaryDirectory(prefix="hirsel-place-", dir="/var/tmp") as scratch,
+          tempfile.TemporaryDirectory(prefix="cache-", dir=raw) as cache):
+        tmp = Path(scratch)
+        run([sys.executable, ROOT / "bench/place-density/run.py", "--canary", mode,
+             "--prepared", bundle / "place-recipe", "--hirsel", bundle / "place-toolchain/hirsel", output],
+            raw / "run", env | {"TMPDIR": scratch, "XDG_CACHE_HOME": cache,
+                                "XDG_DATA_HOME": str(tmp / "data")}, deadline_at, expired)
+    result = json.loads(output.read_text())
+    observed = validate_oracle(row, {key: result.get(key) for key in row["oracle"]})
+    return result | {"completed_operations": row["operations"], "observed_oracle": observed}
+
+
 def packed_sdk(row, bundle, raw, env, deadline_at, expired, event):
     consumer = raw / "consumer"
     shutil.copytree(bundle / "packed-sdk", consumer)
@@ -295,6 +312,54 @@ def packed_sdk(row, bundle, raw, env, deadline_at, expired, event):
     return counts | {"completed_operations": result["acks"], "phase_ns": int(result["wallNs"]),
                      "instructions_per_call": counts["instructions"] / result["acks"],
                      "observed_oracle": observed}
+
+
+def runner(row, bundle, raw, env, deadline_at, expired, event):
+    output = run([sys.executable, ROOT / "bench/store-transfer/producer.py",
+                  "--canary", row["mode"], "--prepared", bundle / "runner-inputs", "--out", raw / "cohort",
+                  "--node", bundle / "node", "--calls", "128", "--inflight", "1", "--event", event,
+                  "--deadline-s", str(remaining(deadline_at, expired))],
+                 raw / "run", env, deadline_at, expired)
+    result = json.loads(output)
+    validate_oracle(row, result["observed_oracle"])
+    if result["completed_operations"] != row["work"]:
+        raise OracleMismatch({"completed_operations": result["completed_operations"]})
+    if row["mode"] == "instructions":
+        result["instructions_per_call"] = result["instructions"] / result["completed_operations"]
+    return result
+
+
+def journal(row, bundle, raw, env, deadline_at, expired, event):
+    from store_disk_bench import journal_result
+
+    phase = row["phase"]
+    with tempfile.TemporaryDirectory(prefix="hirsel-journal-canary-",
+                                     dir=env.get("HIRSEL_CANARY_JOURNAL_DIR", raw.parent)) as directory:
+        work = Path(directory)
+        mount = run(["findmnt", "-n", "-T", work, "-o", "FSTYPE,SOURCE,TARGET"], raw / "mount",
+                    env, deadline_at, expired).strip()
+        if mount.split()[0] == "tmpfs":
+            raise RuntimeError("journal canary requires the durable benchmark filesystem")
+        sample = measure([bundle / "store-journal", phase, "0"], raw, env | {"HIRSEL_UNTIED": "1"},
+                         "phase", row["oracle"].get("done"), host_directory=work, events=event,
+                         unshielded=True, deadline_s=remaining(deadline_at, expired),
+                         phase=phase, canary=True)
+        journal_result(sample, phase, (raw / "phase/stdout").read_text())
+    if sample.get("refusal") == "timeout":
+        raise expired()
+    if not sample["complete"]:
+        if sample["done_result"] is not None and "completed_operations" not in sample:
+            raise OracleMismatch({"done": sample["done_result"], "validation": sample["censored"]})
+        raise RuntimeError(sample["censored"] or f"{phase} journal counter refused")
+    counts = instructions(raw / "phase/perf.csv", event)
+    completed = sample["completed_operations"]
+    return counts | {"completed_operations": completed, "phase_ns": sample["wall_ns"], "mount": mount,
+                     "instructions_per_commit": counts["instructions"] / completed,
+                     "commits_per_second": completed * 1e9 / sample["wall_ns"],
+                     "validation": {key: sample[key] for key in ("done_result", "commits", "version")},
+                     "observed_oracle": validate_oracle(row, {"done": sample["done_result"]}
+                                                        if phase == "R4" else
+                                                        {"recovered_commits_match_done": True})}
 
 
 def dev_latency(rows, bundle, out, env, cpu, *, group_end=None, emit=None):
@@ -368,15 +433,9 @@ def dev_latency(rows, bundle, out, env, cpu, *, group_end=None, emit=None):
     return int(not all(receipt["complete"] for receipt in receipts.values()))
 
 
-PROBES = {
-    "vector": vector,
-    "doc": gated,
-    "omap": gated,
-    "awfy": awfy,
-    "arena": board_runtime,
-    "compile": langarena_compile,
-    "sdk": packed_sdk,
-}
+PROBES = {"arena": board_runtime, "awfy": awfy, "compile": langarena_compile,
+          "doc": gated, "journal": journal, "omap": gated, "places": places, "runner": runner,
+          "sdk": packed_sdk, "vector": vector}
 
 
 def measurement_scope(cpu, event):
@@ -536,6 +595,78 @@ def wire_result(receipt):
                        "metrics": {m["name"]: row_metric(m, receipt) for m in receipt["metrics"]}}
 
 
+RUNGS = (256, 2048, 8192)
+SCALING_ORACLE = {"separate_commits": True, "ordered_accounts": True, "recovered_head": True}
+
+
+def store_ladder(row, bundle, out, env, deadline_at, emit):
+    from store_disk_bench import sized_rung
+
+    operation = row["operation"]
+    raw = out / row["id"]
+    raw.mkdir(parents=True)
+    store_root = Path(env["HIRSEL_CANARY_TMPFS"]) / "store-ladder"
+    store_root.mkdir(exist_ok=True)
+    started = time.monotonic()
+    checks = {}
+    events = {}
+    missing = {}
+    response = {"event": "result", "row": row["id"], "state": "ok",
+                "argv": [str(bundle / "store-journal"), f"sized-{operation}", "N"],
+                "observed": SCALING_ORACLE}
+    for n in RUNGS:
+        directory = store_root / str(n)
+        live = directory / "insert-verified.json"
+        if operation != "insert" and not live.is_file():
+            missing[n] = "populated Store rung unavailable after insert"
+            continue
+        current = time.monotonic()
+        if current >= deadline_at:
+            missing[n] = "group deadline reached"
+            break
+        sample = sized_rung(bundle / "store-journal", store_root, raw,
+                            env | {"HIRSEL_UNTIED": "1"}, operation, n,
+                            deadline_at - current, env["HIRSEL_CANARY_EVENT"])
+        key = str(n)
+        (raw / f"{n}.json").write_text(json.dumps(sample, indent=2) + "\n")
+        if not sample["complete"]:
+            missing[n] = sample["censored"] or "Store rung incomplete"
+            if operation == "insert" or sample.get("refusal") == "timeout":
+                break
+            continue
+        if operation == "insert":
+            live.write_text(json.dumps({"head": sample["head"], "digest": sample["digest"]}) + "\n")
+        elif sample["before"] != json.loads(live.read_text())["head"]:
+            missing[n] = "Store rung started from the wrong populated head"
+            continue
+        checks[key] = {name: sample[name] for name in ("before", "head", "recovered_head", "live_rows", "digest")}
+        counter = instructions(raw / f"{operation}-{n}" / "perf.csv", env["HIRSEL_CANARY_EVENT"])
+        events[key] = {"event": counter["counter_event"], "value": counter["instructions"],
+                       "active_percent": counter["counter_active_percent"],
+                       "runtime_ns": counter["counter_runtime_ns"]}
+        # Only validated append-only prefixes are eligible to stop the insert ladder.
+        if operation == "insert":
+            elapsed = time.monotonic() - started
+            message = response | {"work": sum(map(int, events)), "elapsed_s": elapsed,
+                                  "checksums": checks, "metrics": {"instructions": events}}
+            if emit(message) == "stop":
+                break
+        if operation == "delete":
+            shutil.rmtree(directory)
+    (raw / "scaling.json").write_text(json.dumps({"events": events, "checks": checks,
+                                                 "missing": missing}, indent=2) + "\n")
+    if operation != "insert" or not events:
+        elapsed = time.monotonic() - started
+        if events:
+            emit(response | {"work": sum(map(int, events)), "elapsed_s": elapsed,
+                              "checksums": checks, "metrics": {"instructions": events}})
+        else:
+            emit(response | {"state": "timeout" if any("timeout" in reason or "deadline" in reason
+                                                        for reason in missing.values()) else "unavailable",
+                              "reason": repr(missing), "observed": None, "work": None,
+                              "metrics": {}, "elapsed_s": elapsed})
+
+
 def serve(request):
     cpu, event = request["cpu"], request["pmu"]
     measurement_scope(cpu, event)
@@ -547,13 +678,14 @@ def serve(request):
     bundle = Path(request["bundle"]).resolve()
     out = scratch / "rows"
     env = probe_env() | {"HIRSEL_CANARY_RUN_WORK": str(scratch.parent),
-                         "HIRSEL_CANARY_TMPFS": request["tmpfs"]}
+                         "HIRSEL_CANARY_TMPFS": request["tmpfs"],
+                         "HIRSEL_CANARY_EVENT": event}
     deadline = request["deadline"] - 0.5
     started = time.monotonic()
     stdin = OutputReader(sys.stdin)
 
-    def emit(receipt):
-        print(json.dumps(wire_result(receipt)), flush=True)
+    def emit_wire(response):
+        print(json.dumps(response), flush=True)
         reply = stdin.readline(deadline, lambda: PhaseTimeout("controller acknowledgement",
                                                              deadline - started, started)).strip()
         if reply not in ("continue", "stop"):
@@ -561,6 +693,15 @@ def serve(request):
         return reply
 
     print(json.dumps({"event": "ready"}), flush=True)
+    if rows[0]["probe"] == "store-scaling":
+        for row in rows:
+            store_ladder(row, bundle, out, env, deadline, emit_wire)
+        print(json.dumps({"event": "done"}), flush=True)
+        return 0
+
+    def emit(receipt):
+        return emit_wire(wire_result(receipt))
+
     selected = {row["id"] for row in rows}
     if selected == {"awfy/size"} or rows[0]["group"] == "dev":
         # The size check requires all original invocations, and edit samples

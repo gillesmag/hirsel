@@ -869,6 +869,147 @@
           "field": "phase_ns"
         }
       ]
+    },
+    {
+      "id": "journal/R4",
+      "probe": "journal",
+      "core": "A",
+      "deadline_s": 24,
+      "group_deadline_s": 44,
+      "engine": "llvm",
+      "profile": "release",
+      "scope": "READY/DONE durable journal transactions",
+      "unit": "durable commit",
+      "phase": "R4",
+      "oracle": {
+        "done": 50635000
+      },
+      "group": "r4",
+      "selector": "journal/R4",
+      "build_target": "//bench/perf-canary:inputs-r4",
+      "metrics": [
+        {
+          "name": "instructions",
+          "units": "instructions per completed unit",
+          "rule": "instructions-5"
+        },
+        {
+          "name": "rate",
+          "units": "milli commits/s",
+          "rule": "throughput",
+          "field": "commits_per_second"
+        }
+      ],
+      "work": 10000
+    },
+    {
+      "id": "journal/R5",
+      "probe": "journal",
+      "core": "A",
+      "deadline_s": 20,
+      "group_deadline_s": 44,
+      "engine": "llvm",
+      "profile": "release",
+      "scope": "READY/DONE durable journal transactions",
+      "unit": "durable commit",
+      "phase": "R5",
+      "oracle": {
+        "recovered_commits_match_done": true
+      },
+      "group": "r5",
+      "selector": "journal/R5",
+      "build_target": "//bench/perf-canary:inputs-r5",
+      "metrics": [
+        {
+          "name": "instructions",
+          "units": "instructions per completed unit",
+          "rule": "instructions-5"
+        },
+        {
+          "name": "rate",
+          "units": "milli commits/s",
+          "rule": "throughput",
+          "field": "commits_per_second"
+        }
+      ]
+    },
+    {
+      "id": "store/insert",
+      "selector": "store/insert",
+      "probe": "store-scaling",
+      "group": "store-insert",
+      "core": "A",
+      "engine": "llvm",
+      "profile": "release",
+      "scope": "gated Store operation ladder",
+      "operation": "insert",
+      "deadline_s": 5,
+      "unit": "row",
+      "oracle": {
+        "separate_commits": true,
+        "ordered_accounts": true,
+        "recovered_head": true
+      },
+      "build_target": "//bench/perf-canary:inputs-store-insert",
+      "metrics": [
+        {
+          "name": "instructions",
+          "units": "instructions per row",
+          "rule": "scaling"
+        }
+      ]
+    },
+    {
+      "id": "store/scan",
+      "selector": "store/scan",
+      "probe": "store-scaling",
+      "group": "store-scan-delete",
+      "core": "A",
+      "engine": "llvm",
+      "profile": "release",
+      "scope": "gated Store operation ladder",
+      "operation": "scan",
+      "deadline_s": 15,
+      "unit": "row",
+      "oracle": {
+        "separate_commits": true,
+        "ordered_accounts": true,
+        "recovered_head": true
+      },
+      "build_target": "//bench/perf-canary:inputs-store-scan-delete",
+      "metrics": [
+        {
+          "name": "instructions",
+          "units": "instructions per row",
+          "rule": "scaling"
+        }
+      ]
+    },
+    {
+      "id": "store/delete",
+      "selector": "store/delete",
+      "probe": "store-scaling",
+      "group": "store-scan-delete",
+      "core": "A",
+      "engine": "llvm",
+      "profile": "release",
+      "scope": "gated Store operation ladder",
+      "operation": "delete",
+      "deadline_s": 15,
+      "unit": "row",
+      "oracle": {
+        "separate_commits": true,
+        "ordered_accounts": true,
+        "recovered_head": true
+      },
+      "build_target": "//bench/perf-canary:inputs-store-scan-delete",
+      "metrics": [
+        {
+          "name": "instructions",
+          "units": "instructions per row",
+          "rule": "scaling"
+        }
+      ]
     }
   ]
 }

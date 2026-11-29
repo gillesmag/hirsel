@@ -490,6 +490,11 @@ fn disk_bench_body(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, argv:
         let target: u64 = result.unwrap(int.parse(target_arg))
         return disk_bench_bl15_follower(d, c, tasks, out, name_arg, target)
     }
+    if mode == "sized-insert" || mode == "sized-scan" || mode == "sized-delete" {
+        let rung = option.unwrap(args.get(argv, 1))
+        let n: u64 = result.unwrap(int.parse(rung))
+        return disk_bench_sized(d, c, r, tasks, out, n, mode)
+    }
     if mode == "R4" || mode == "R5" {
         return disk_bench_journal(d, c, r, tasks, out, mode)
     }
@@ -680,4 +685,141 @@ fn disk_bench_body(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, argv:
     let owned = option.unwrap(list.pop(mut finished))
     result.unwrap(close(take owned))
     Ok(())
+}
+
+// A sized rung uses the same table and individual commit path as R8. Its
+// directory survives the insert process so scan and delete can be timed later.
+fn disk_bench_sized(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, n: u64, mode: String) ->
+    Result[(), Exit] waits {
+    if n != 256 && n != 2048 && n != 8192 {
+        return Error(Exit(status: 8))
+    }
+    let child = result.unwrap(host.open_dir(d, "store"))
+    let mut options = writer_opening(Directory, 2147483648u64, default_settings())
+    if mode != "sized-insert" {
+        options.settings.create = Some(false)
+    }
+    let mut db = result.unwrap(open(tasks, child, c, r, options))
+    let dictionary: std.codec.Codec[DiskAccount] = std.codec.of()
+    if mode == "sized-insert" {
+        let _ = result.unwrap(law_table(mut db, "accounts", std.codec.key_u64(), dictionary))
+    }
+    let t = result.unwrap(table(mut db, "accounts", std.codec.key_u64(), dictionary))
+    let before = snapshot(db).head
+    if mode == "sized-delete" {
+        let _ = disk_bench_sized_verify(result.unwrap(reader(db, 0u64)), snapshot(db), t, n)
+    }
+    let mut gate = result.unwrap(host.open(d, "gate", Read))
+    let mut byte: Bytes = list.with_capacity(1)
+    result.unwrap(stdout.write(out, "READY\n"))
+    disk_bench_wait(mut gate, mut byte)?
+    let started = host.mono_ns(c)
+    let workload = if mode == "sized-insert" {
+        for key in 0u64 .. n {
+            disk_bench_put(mut db, t, key, key)
+        }
+        (n, 0u64)
+    } else if mode == "sized-scan" {
+        let read = result.unwrap(reader(db, 0u64))
+        let mut rows = result.unwrap(scan(read, snapshot(db), t, Unbounded, Unbounded))
+        let mut visited = 0u64
+        let mut digest = 0u64
+        while let Some(row) = result.unwrap(next(read, mut rows)) {
+            digest = disk_bench_sized_hash(digest, row)
+            visited += 1
+        }
+        (visited, digest)
+    } else {
+        for key in 0u64 .. n {
+            let outcome = result.unwrap(run(mut db, None, (copy_env(key), copy_env(t)), fn(mut tx,
+                input) -> Result[bool, Error] {
+                delete(mut tx, input.1, input.0)
+            }))
+            let Committed(done) = outcome else {
+                fail("disk bench sized delete did not commit")
+            }
+            if !done.value {
+                fail("disk bench sized delete missed its row")
+            }
+        }
+        (n, 0u64)
+    }
+    let elapsed = host.mono_ns(c) - started
+    let mut rendered = string.from("DONE ")
+    string.push_u64(mut rendered, workload.0)
+    string.push(mut rendered, " ")
+    string.push_u64(mut rendered, elapsed)
+    string.push(mut rendered, "\n")
+    result.unwrap(stdout.write(out, rendered))
+    disk_bench_wait(mut gate, mut byte)?
+    let head = snapshot(db).head
+    let expected_head = if mode == "sized-scan" {
+        before
+    } else {
+        before + n
+    }
+    if head != expected_head {
+        fail("disk bench sized version")
+    }
+    let final_rows = if mode == "sized-delete" {
+        0u64
+    } else {
+        n
+    }
+    let validation = host.mono_ns(c)
+    if mode != "sized-scan" {
+        let checkpointed = result.unwrap(checkpoint(mut db))
+        result.unwrap(durable(mut db, checkpointed))
+    }
+    disk_bench_say(out, "CHECKPOINT_NS", host.mono_ns(c) - validation)
+    let closing = host.mono_ns(c)
+    result.unwrap(close(take db))
+    disk_bench_say(out, "CLOSE_NS", host.mono_ns(c) - closing)
+    let opening = host.mono_ns(c)
+    options.settings.create = Some(false)
+    let reopened = result.unwrap(open_read_only(child, c, options))
+    disk_bench_say(out, "OPEN_NS", host.mono_ns(c) - opening)
+    let checking = host.mono_ns(c)
+    let recovered = read_only_snapshot(reopened)
+    let reopened_table = result.unwrap(read_only_table(reopened, "accounts", std.codec.key_u64(),
+        dictionary))
+    let digest = disk_bench_sized_verify(result.unwrap(read_only_reader(reopened, 0u64)), recovered,
+        reopened_table, final_rows)
+    if recovered.head != head || (mode == "sized-scan" && digest != workload.1) {
+        fail("disk bench sized recovery or scan digest")
+    }
+    disk_bench_say(out, "CHECK_NS", host.mono_ns(c) - checking)
+    let recovered_head = recovered.head
+    disk_bench_say(out, "BEFORE", before)
+    disk_bench_say(out, "HEAD", head)
+    disk_bench_say(out, "RECOVERED", recovered_head)
+    disk_bench_say(out, "ROWS", final_rows)
+    disk_bench_say(out, "DIGEST", digest)
+    Ok(())
+}
+
+fn disk_bench_sized_hash(digest: u64, row: (u64, DiskAccount)) -> u64 {
+    // Incorporate position, key, value and owner length. Exact field
+    // inspection takes place outside the measured windows.
+    let balance: u64 = int.truncate(row.1 .balance)
+    let fields = row.0 * 29 + row.1 .id * 17 + balance * 13 + string.byte_len(row.1 .owner)
+    int.wrapping_add(int.wrapping_mul(digest, 1099511628211), fields)
+}
+
+fn disk_bench_sized_verify(read: Reader, state: Snapshot, t: Table[u64, DiskAccount], n: u64) ->
+    u64 waits {
+    let mut rows = result.unwrap(scan(read, state, t, Unbounded, Unbounded))
+    let mut digest = 0u64
+    for key in 0u64 .. n {
+        let row = option.unwrap(result.unwrap(next(read, mut rows)))
+        if row.0 != key || row.1 .id != key || row.1 .balance != int.narrow(key) || row.1 .owner !=
+            "owner000" {
+            fail("disk bench sized wrong row")
+        }
+        digest = disk_bench_sized_hash(digest, row)
+    }
+    if let Some(_) = result.unwrap(next(read, mut rows)) {
+        fail("disk bench sized extra row")
+    }
+    digest
 }

@@ -71,6 +71,89 @@ def parse_deadlines(parser, values):
     return deadlines
 
 
+def disk_inputs(out):
+    store = ROOT / 'core/programs/store/store.hirsel'
+    frozen = out / 'store.hirsel'
+    frozen.write_text(store.read_text() + '\n' + (store.parent / 'disk_bench.hirsel').read_text())
+    corpus = inputs(ROOT, tests=True)
+    store_input, = (item for item in corpus['packages'][-1]['sources'] if item['file'] == str(store))
+    store_input['file'] = str(frozen)
+    manifest = out / 'inputs.json'
+    manifest.write_text(json.dumps(corpus))
+    return manifest
+
+
+def build_hirsel(compiler, runtime, cc, out, manifest, profile, host, env, *,
+                 suffix='', launcher=(ROOT / 'tools/capped',)):
+    binary = out / (profile + suffix)
+    argv = [*launcher, compiler, 'build', '--inputs', manifest,
+            '--source-core', '--source-std', '--entry', 'store@1/store/disk_bench_main',
+            '--backend', 'llvm' if profile == 'release' else 'cranelift', '--runtime', runtime,
+            '--dir', host, '--set', 'build.root_limit=1073741824', '--store', out / 'objects',
+            '--cc', cc, '-o', binary, '--json']
+    for grant in ('Clock', 'Random', 'Tasks', 'Stdout'):
+        argv += ['--grant', grant]
+    if profile == 'release':
+        argv.append('--release')
+    command(argv, binary.with_name(binary.name + '-build.json'), env, admit=bool(launcher))
+    return binary
+
+
+def expected_digest(rows):
+    digest = 0
+    for key in range(rows):
+        digest = (digest * 1099511628211 + 59 * key + 8) % (1 << 64)
+    return digest
+
+
+def sized_rung(binary, store_root, raw, env, operation, n, deadline_s, event):
+    host = store_root / str(n)
+    if operation == 'insert':
+        (host / 'store').mkdir(parents=True)
+    tag = f'{operation}-{n}'
+    sample = measure([binary, f'sized-{operation}', str(n)], raw, env, tag, n,
+                     host_directory=host, events=event, unshielded=True,
+                     deadline_s=deadline_s, phase=tag, canary=True)
+    sample.update(operation=operation, n=n, raw=str(raw / tag))
+    if not sample['complete']:
+        return sample
+    output = (raw / tag / 'stdout').read_text()
+    receipt = re.fullmatch(
+        r'READY\nDONE \d+ \d+\nCHECKPOINT_NS (\d+)\nCLOSE_NS (\d+)\nOPEN_NS (\d+)\nCHECK_NS (\d+)\n'
+        r'BEFORE (\d+)\nHEAD (\d+)\nRECOVERED (\d+)\nROWS (\d+)\nDIGEST (\d+)\n',
+        output,
+    )
+    if receipt:
+        checkpoint, close, opening, check, before, head, recovered, rows, digest = map(int, receipt.groups())
+        sample.update(checkpoint_ns=checkpoint, close_ns=close, recovery_open_ns=opening, content_check_ns=check)
+        expected_rows = 0 if operation == 'delete' else n
+        expected_delta = 0 if operation == 'scan' else n
+        if (head - before, recovered, rows, digest) == (
+            expected_delta, head, expected_rows, expected_digest(expected_rows),
+        ):
+            sample.update(completed_operations=n, before=before, head=head, recovered_head=recovered,
+                          live_rows=rows, digest=digest, instructions_per_operation=sample['instructions'] / n)
+            return sample
+    sample.update(complete=False, censored='Store version, row count or digest oracle refused',
+                  instructions=None)
+    return sample
+
+
+def journal_result(row, workload, output):
+    """Validate the count against the replay-checked terminal commit total."""
+    journal = re.search(r'^COMMITS (\d+) VERSION (\d+)\n', output, re.MULTILINE)
+    if journal:
+        total, version = map(int, journal.groups())
+        measured = total - 64
+        result = row['done_result']
+        valid = ((measured, result) == (10000, 50635000) if workload == 'R4'
+                 else measured > 0 and measured == result and measured % 64 == 0)
+        if valid and version == total + 1:
+            row.update(commits=total, version=version, completed_operations=measured)
+            return
+    row.update(complete=False, censored=row['censored'] or 'journal DONE and recovered commit total disagreed')
+
+
 def r6_result(row, output, before):
     timing = re.search(r'CUT (\d+) REMOVAL (\d+) REMOVE_ATTEMPTS (\d+) DRAIN_GROUP_SYNCS (\d+)\n', output)
     if timing is None:
@@ -435,30 +518,11 @@ def main():
         build_env = env | {'HIRSEL_MEMORY_LIMIT': os.environ.get('HIRSEL_MEMORY_LIMIT', '2G')}
         if args.allocations:
             cc = allocation_linker(cc, out)
-        store = ROOT / 'core/programs/store/store.hirsel'
-        source = (store.read_text() + '\n'
-                  + (store.parent / 'disk_bench.hirsel').read_text())
-        frozen = out / 'store.hirsel'
-        frozen.write_text(source)
-        corpus = inputs(ROOT, tests=True)
-        store_input, = (item for item in corpus['packages'][-1]['sources'] if item['file'] == str(store))
-        store_input['file'] = str(frozen)
-        manifest = out / 'inputs.json'
-        manifest.write_text(json.dumps(corpus))
+        manifest = disk_inputs(out)
         for profile in profiles:
-            binary = profile + suffix
-            command_line = [ROOT / 'tools/capped', identity['compiler'], 'build', '--inputs', manifest,
-                            '--source-core', '--source-std', '--entry', 'store@1/store/disk_bench_main',
-                            '--backend', 'llvm' if profile == 'release' else 'cranelift',
-                            '--runtime', runtime, '--dir', host,
-                            '--set', 'build.root_limit=1073741824', '--store', out / 'objects',
-                            '--cc', cc, '-o', out / binary, '--json']
-            for grant in ['Clock', 'Random', 'Tasks', 'Stdout']:
-                command_line += ['--grant', grant]
-            if profile == 'release':
-                command_line.append('--release')
-            command(command_line, out / (binary + '-build.json'), build_env)
-            print('prepared', binary, flush=True)
+            binary = build_hirsel(identity['compiler'], runtime, cc, out, manifest, profile, host,
+                                  build_env, suffix=suffix)
+            print('prepared', binary.name, flush=True)
         (out / f'environment{suffix}.json').write_text(json.dumps(dict(
             artifacts=identity, root_limit=1073741824,
             population='R4/R5 16 keys after 64 durable commits, 100k R6/R7/migrate, 1M R8; Account codec30 with schema2, tree key12',
@@ -533,10 +597,9 @@ def main():
                                           unshielded=args.unshielded, deadline_s=deadlines[mode], phase=mode)
                         text = (out / tag / 'stdout').read_text()
                         extra = re.search(r'PACK_BYTES (\d+) NEW_PAGES (\d+) ACCOUNT (\d+)\n', text)
-                        journal = re.search(r'COMMITS (\d+) VERSION (\d+)\n', text)
                         row.update(profile=profile, workload=mode, indexes=index, artifacts=identity)
-                        if mode in ('R4', 'R5') and journal:
-                            row.update(commits=int(journal[1]), version=int(journal[2]))
+                        if mode in ('R4', 'R5'):
+                            journal_result(row, mode, text)
                         elif extra:
                             row.update(pack_bytes=int(extra[1]), new_pages=int(extra[2]), account=int(extra[3]))
                         else:

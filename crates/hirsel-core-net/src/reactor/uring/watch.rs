@@ -104,7 +104,7 @@ impl Watches {
                 let next = self.id(tag)?;
                 let watch = self.live.get_mut(&tag).unwrap();
                 watch.id = next;
-                ring.arm(watch);
+                ring.arm(tag, watch);
             }
             self.forget(id);
         }
@@ -177,7 +177,7 @@ impl Watches {
                         let watch = self.live.get_mut(&tag).unwrap();
                         watch.id = id;
                         ring.push(Uring::poll_remove(old), None);
-                        ring.arm(watch);
+                        ring.arm(tag, watch);
                         left -= 2;
                     }
                 }
@@ -192,9 +192,11 @@ impl Uring {
         self.watched.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn arm(&self, watch: &Watch) {
+    fn arm(&self, tag: u64, watch: &Watch) {
+        // Linux removes a poll from an io_uring-signalled eventfd's wait queue.
+        // A one-shot CQE makes the owner rearm after draining the eventfd.
         let entry = opcode::PollAdd::new(types::Fd(watch.fd.as_raw_fd()), watch.interest)
-            .multi(true)
+            .multi(tag != FILE_READY)
             .build()
             .user_data(watch.id);
         self.push(entry, Some(watch.fd.clone()));
@@ -214,7 +216,7 @@ impl Uring {
             INTEREST
         };
         let watch = Watch { fd, interest, id };
-        self.arm(&watch);
+        self.arm(tag, &watch);
         let previous = watches.live.insert(tag, watch);
         debug_assert!(previous.is_none());
         Ok(())

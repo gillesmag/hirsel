@@ -93,6 +93,32 @@ def executable_symbols(executable):
     return result
 
 
+def stack_switch_symbols(executable):
+    """Resolve the actual switch entry addresses in the serving image."""
+    command = ["nm", "-an", str(executable)]
+    raw = subprocess.check_output(command, text=True)
+    demangled = subprocess.check_output([*command[:-1], "--demangle=rust", command[-1]], text=True)
+    by_address = {}
+    for line in raw.splitlines():
+        fields = line.split()
+        if len(fields) == 3 and fields[1] in ("t", "T"):
+            by_address.setdefault(fields[0], []).append(fields[2])
+    switches = {}
+    normal = False
+    for line in demangled.splitlines():
+        match = re.fullmatch(r"([0-9a-f]+) [tT] hirsel_stack::(switch(?:_\w+)?)(?:::[0-9a-fh]+)?", line)
+        if match:
+            address, entry = match.groups()
+            candidates = [name for name in by_address.get(address, ()) if "hirsel_stack" in name]
+            if len(candidates) != 1:
+                raise ValueError(f"{executable}: ambiguous switch symbol at {address}: {candidates}")
+            switches[address] = candidates[0]
+            normal |= entry == "switch"
+    if not normal:
+        raise ValueError(f"{executable}: missing hirsel_stack::switch entry")
+    return {"switches": sorted(switches.values())}
+
+
 def callees(executable, symbol):
     """Direct call-target linkage symbols in one executable symbol's disassembly."""
     try:

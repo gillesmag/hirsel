@@ -57,3 +57,35 @@ fn wide_unit_tags_route_socket_and_file_completions() {
 fn ptr(answer: &AtomicI32) -> *const () {
     std::ptr::from_ref(answer).cast()
 }
+
+#[test]
+fn consecutive_file_events_wake_the_readiness_ring() {
+    if !super::kernel_offers_io_uring() {
+        return;
+    }
+    let poller = Poller::from_uring(Uring::open().unwrap());
+    let Backend::Uring(owner) = &poller.backend else {
+        unreachable!()
+    };
+    // SAFETY: this thread owns both rings until the poller drops.
+    let files = unsafe { poller.file_ring().unwrap() };
+    let mut events = [Event::EMPTY; 16];
+    owner.enter(Some(0));
+    unsafe fn completed(_: *const (), result: i32) {
+        assert_eq!(result, 0);
+    }
+    for index in 0..4 {
+        let request = FileRequest::new(
+            io_uring::opcode::Nop::new().build(),
+            std::ptr::null(),
+            completed,
+        );
+        // SAFETY: drain dispatches the NOP before the stack request goes away.
+        unsafe { files.queue(&request) };
+        files.drain().unwrap();
+        owner.ring.submit(1, Some(100_000_000)).unwrap_or_else(|e| {
+            panic!("file completion {index} did not wake the readiness ring: {e}")
+        });
+        poller.wait_slot(&mut events, Some(0)).unwrap();
+    }
+}
