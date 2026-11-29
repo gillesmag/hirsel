@@ -133,7 +133,7 @@ fn catalog_law(exe: &Path, tmp: &Path) {
         .arg(tmp)
         .args([
             "--set",
-            "build.root_limit=134217728",
+            "tests.root_limit=134217728",
             "--exact",
             fixture,
             "--rerun",

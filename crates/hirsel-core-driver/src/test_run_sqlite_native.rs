@@ -12,14 +12,24 @@ fn sqlite_hot_journal(db: &[u8], super_name: Option<&[u8]>) -> Vec<u8> {
     bytes.extend_from_slice(&1u32.to_be_bytes());
     let page = &db[..page_size as usize];
     bytes.extend_from_slice(page);
-    let checksum: u32 = (1..page.len()).rev()
-        .skip(199).step_by(200).map(|i| u32::from(page[i])).sum();
+    let checksum: u32 = (1..page.len())
+        .rev()
+        .skip(199)
+        .step_by(200)
+        .map(|i| u32::from(page[i]))
+        .sum();
     bytes.extend_from_slice(&checksum.to_be_bytes());
     if let Some(name) = super_name {
         bytes.extend_from_slice(&(0x40000000u32 / page_size + 1).to_be_bytes());
         bytes.extend_from_slice(name);
         bytes.extend_from_slice(&(name.len() as u32).to_be_bytes());
-        bytes.extend_from_slice(&name.iter().map(|&b| u32::from(b)).sum::<u32>().to_be_bytes());
+        bytes.extend_from_slice(
+            &name
+                .iter()
+                .map(|&b| u32::from(b))
+                .sum::<u32>()
+                .to_be_bytes(),
+        );
         bytes.extend_from_slice(&MAGIC);
     }
     bytes
@@ -36,11 +46,27 @@ fn sqlite_directory_recovery_locking_and_sync() {
     crate::openat2_required::require();
     let law = PackageLaw::new();
     let fixture = law.libraries.join("programs/sqlite");
-    let manifest = fs::read_to_string(fixture.join("hirsel.hcfg")).unwrap()
-        .replace(r#"("native.hirsel", "native")"#, r#"("native.hirsel", "native"), ("boundary.hirsel", "boundary")"#);
+    let manifest = fs::read_to_string(fixture.join("hirsel.hcfg"))
+        .unwrap()
+        .replace(
+            r#"("native.hirsel", "native")"#,
+            r#"("native.hirsel", "native"), ("boundary.hirsel", "boundary")"#,
+        );
     law.write("core/programs/sqlite/hirsel.hcfg", manifest);
-    for file in ["sqlite.hirsel", "native.hirsel", "libhirsel_sqlite.a", "libhirsel_sqlite-aarch64-unknown-linux-gnu.a", "libhirsel_sqlite-aarch64-apple-darwin.a", "tests.hirsel", "error_buffer_test.hirsel", "example.hirsel"] {
-        law.write(&format!("core/programs/sqlite/{file}"), fs::read(fixture.join(file)).unwrap());
+    for file in [
+        "sqlite.hirsel",
+        "native.hirsel",
+        "libhirsel_sqlite.a",
+        "libhirsel_sqlite-aarch64-unknown-linux-gnu.a",
+        "libhirsel_sqlite-aarch64-apple-darwin.a",
+        "tests.hirsel",
+        "error_buffer_test.hirsel",
+        "example.hirsel",
+    ] {
+        law.write(
+            &format!("core/programs/sqlite/{file}"),
+            fs::read(fixture.join(file)).unwrap(),
+        );
     }
     law.write("core/programs/sqlite/boundary.hirsel", r#"
 fn expect_code(take r: Result[(), sqlite.SqliteError], expected: i32) {
@@ -101,7 +127,8 @@ pub fn main(f: Foreign[sqlite.Sqlite], d: Dir, args_: Args, input: Stdin, output
 "#);
     // Fail just the durability call on a directory, leaving file data sync intact.
     let (fault, preload) = match crate::host::HOST_TARGET.object_format() {
-        hirsel_core_layout::ObjectFormat::Elf => (r#"
+        hirsel_core_layout::ObjectFormat::Elf => (
+            r#"
 #define _GNU_SOURCE
 #include <errno.h>
 #include <sys/stat.h>
@@ -115,25 +142,54 @@ int fsync(int fd) {
     }
     return syscall(SYS_fsync, fd);
 }
-"#, "LD_PRELOAD"),
-        hirsel_core_layout::ObjectFormat::MachO => (include_str!("sqlite_sync_fault_darwin.c"), "DYLD_INSERT_LIBRARIES"),
+"#,
+            "LD_PRELOAD",
+        ),
+        hirsel_core_layout::ObjectFormat::MachO => (
+            include_str!("sqlite_sync_fault_darwin.c"),
+            "DYLD_INSERT_LIBRARIES",
+        ),
     };
     law.write("sync-fault.c", fault);
     let options = native_options(Backend::Cranelift, law.dir.path());
-    command(Command::new(options.link.driver()).current_dir(law.dir.path())
-        .args(["-shared", "-fPIC", "sync-fault.c", "-o", "sync-fault.so"])).unwrap();
+    command(
+        Command::new(options.link.driver())
+            .current_dir(law.dir.path())
+            .args(["-shared", "-fPIC", "sync-fault.c", "-o", "sync-fault.so"]),
+    )
+    .unwrap();
     let db = law.path("data/a.db");
     let journal = law.path("data/a.db-journal");
     let shm = law.path("data/a.db-shm");
     let alias = law.path("data/b.db");
     for backend in ["cranelift", "llvm"] {
         fs::create_dir(law.path("data")).unwrap();
-        let exe = law.path(if backend == "llvm" { "sqlite-llvm" } else { "sqlite-cl" });
+        let exe = law.path(if backend == "llvm" {
+            "sqlite-llvm"
+        } else {
+            "sqlite-cl"
+        });
         PackageLaw::pass(law.run(&[
-            "build", "core/programs/sqlite", "--entry", "hirsel.ai/sqlite@1/boundary/main",
-            "--backend", backend, "--source-core", "--source-std", "--set", "tests.root_limit=67108864",
-            "--grant", "Foreign=hirsel.ai/sqlite@1/sqlite/Sqlite", "--grant", "Stdin", "--grant", "Stdout",
-            "--dir", law.path("data").to_str().unwrap(), "-o", exe.to_str().unwrap(),
+            "build",
+            "core/programs/sqlite",
+            "--entry",
+            "hirsel.ai/sqlite@1/boundary/main",
+            "--backend",
+            backend,
+            "--source-core",
+            "--source-std",
+            "--set",
+            "build.root_limit=67108864",
+            "--grant",
+            "Foreign=hirsel.ai/sqlite@1/sqlite/Sqlite",
+            "--grant",
+            "Stdin",
+            "--grant",
+            "Stdout",
+            "--dir",
+            law.path("data").to_str().unwrap(),
+            "-o",
+            exe.to_str().unwrap(),
         ]));
         let child = |mode: &str| {
             let mut cmd = Command::new(&exe);
@@ -141,10 +197,15 @@ int fsync(int fd) {
             cmd
         };
         let success = |out: std::process::Output| {
-            assert!(out.status.success(), "{backend}: {}", String::from_utf8_lossy(&out.stderr));
+            assert!(
+                out.status.success(),
+                "{backend}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
         };
         let bounded = |cmd: &mut Command| {
-            let (out, expired) = crate::test_run::capture(cmd, Some(std::time::Duration::from_secs(15))).unwrap();
+            let (out, expired) =
+                crate::test_run::capture(cmd, Some(std::time::Duration::from_secs(15))).unwrap();
             assert!(!expired, "{cmd:?} timed out");
             success(out);
         };
@@ -157,9 +218,14 @@ int fsync(int fd) {
                 .current_dir(law.dir.path())
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
-                .spawn().unwrap();
+                .spawn()
+                .unwrap();
             let output = holder.stdout.take().unwrap();
-            let mut poll = libc::pollfd { fd: output.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+            let mut poll = libc::pollfd {
+                fd: output.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
             // SAFETY: the child output remains open and poll borrows one initialized row.
             assert_eq!(unsafe { libc::poll(&raw mut poll, 1, 15_000) }, 1);
             let mut signal = String::new();
@@ -199,19 +265,29 @@ int fsync(int fd) {
         assert!(shm.is_file());
         let identity = Command::new("ps")
             .args(["-o", "comm=", "-p", &dead.id().to_string()])
-            .output().unwrap();
+            .output()
+            .unwrap();
         assert!(identity.status.success());
-        assert_eq!(Path::new(String::from_utf8_lossy(&identity.stdout).trim()).file_name(), exe.file_name());
+        assert_eq!(
+            Path::new(String::from_utf8_lossy(&identity.stdout).trim()).file_name(),
+            exe.file_name()
+        );
         dead.kill().unwrap();
         assert_eq!(dead.wait().unwrap().signal(), Some(libc::SIGKILL));
-        assert!(shm.is_file(), "the killed connection must leave its shared index behind");
+        assert!(
+            shm.is_file(),
+            "the killed connection must leave its shared index behind"
+        );
         fs::write(&shm, [0xff; 32768]).unwrap();
         let mut stale = fs::File::open(&shm).unwrap();
         run("read");
         // Retain the old inode even if SQLite unlinks the index on close.
         let mut index = Vec::new();
         stale.read_to_end(&mut index).unwrap();
-        assert!(index.is_empty() || index.last() == Some(&0), "{backend}: stale WAL index survived recovery");
+        assert!(
+            index.is_empty() || index.last() == Some(&0),
+            "{backend}: stale WAL index survived recovery"
+        );
         fs::remove_dir_all(law.path("data")).unwrap();
     }
 }
