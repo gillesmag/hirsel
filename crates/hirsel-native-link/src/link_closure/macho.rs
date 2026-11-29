@@ -401,7 +401,7 @@ impl Walk {
     }
 }
 
-pub(crate) fn arm64_slice(bytes: &[u8]) -> Option<&[u8]> {
+pub fn arm64_slice(bytes: &[u8]) -> Option<&[u8]> {
     use object::read::macho::{FatArch as _, MachOFatFile32, MachOFatFile64};
     match object::FileKind::parse(bytes).ok() {
         Some(object::FileKind::MachOFat32) => MachOFatFile32::parse(bytes)

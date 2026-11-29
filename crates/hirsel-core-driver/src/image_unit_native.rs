@@ -357,7 +357,7 @@ fn a_child_tool_sees_only_its_listed_environment() {
     let bin = dir.join("tree/bin");
     std::fs::create_dir_all(&bin).unwrap();
     let format = crate::host::HOST_TARGET.object_format();
-    let editor_name = crate::link_closure::editor_name(format);
+    let editor_name = hirsel_native_link::link_closure::editor_name(format);
     let (driver, editor) = (bin.join("clang"), bin.join(editor_name));
     let (marker, uses_prelink) = match format {
         hirsel_core_layout::ObjectFormat::Elf => ("--defsym=review_marker=${REVIEW_MARK:-1}", true),

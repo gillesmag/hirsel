@@ -72,7 +72,6 @@ mod unsupported_reach;
 pub use prebuild::Prebuilt;
 mod core_inventory;
 mod layers;
-mod link_closure;
 mod reach;
 mod reachability;
 pub mod request;

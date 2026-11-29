@@ -36,7 +36,7 @@ fn link_recipe(
     let format = Target::from_triple(target)
         .ok_or_else(|| io::Error::other(format!("no link target {target}")))?
         .object_format();
-    let editor = crate::link_closure::editor_name(format);
+    let editor = hirsel_native_link::link_closure::editor_name(format);
     let gcc = match format {
         ObjectFormat::Elf => true,
         ObjectFormat::MachO => false,
@@ -368,9 +368,9 @@ fn recipe_files(
     linker: &Path,
     args: &[String],
     configuration: impl Iterator<Item = PathBuf>,
-) -> io::Result<(Vec<RecipeFile>, crate::link_closure::Closure)> {
-    let mut closure =
-        crate::link_closure::for_format(format, args, INPUT_MARKER).map_err(|error| {
+) -> io::Result<(Vec<RecipeFile>, hirsel_native_link::link_closure::Closure)> {
+    let mut closure = hirsel_native_link::link_closure::for_format(format, args, INPUT_MARKER)
+        .map_err(|error| {
             if error.kind() == io::ErrorKind::NotFound {
                 host_link_input_error(format, error)
             } else {
@@ -438,7 +438,7 @@ fn recipe_identity(
     args: &[String],
     files: &[RecipeFile],
     source_files: &[RecipeFile],
-    closure: &crate::link_closure::Closure,
+    closure: &hirsel_native_link::link_closure::Closure,
 ) -> io::Result<ContentHash> {
     let editor = files
         .iter()

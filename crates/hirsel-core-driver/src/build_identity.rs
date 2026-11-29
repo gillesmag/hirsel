@@ -348,7 +348,9 @@ fn development_link_recapture_preserves_the_observed_recipe() {
             let mut options = native_options(Backend::Cranelift, dir.path());
             let bin = dir.path().join("bin");
             std::fs::create_dir(&bin).unwrap();
-            let linker = crate::link_closure::editor_name(crate::host::HOST_TARGET.object_format());
+            let linker = hirsel_native_link::link_closure::editor_name(
+                crate::host::HOST_TARGET.object_format(),
+            );
             let first = bin.join("first").join(linker);
             let second = bin.join("second").join(linker);
             for path in [&first, &second] {

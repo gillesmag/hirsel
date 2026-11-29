@@ -722,8 +722,9 @@ fn macho_recipe_closes_over_sdk_libraries_and_frameworks() {
         "-framework",
         "Example",
     ];
-    let closure =
-        |args: &[String]| crate::link_closure::for_format(ObjectFormat::MachO, args, INPUT_MARKER);
+    let closure = |args: &[String]| {
+        hirsel_native_link::link_closure::for_format(ObjectFormat::MachO, args, INPUT_MARKER)
+    };
     let mut args = args.map(str::to_owned).to_vec();
     let observed = closure(&args).unwrap();
     assert_eq!(observed.binaries, [fw, dep, lib]);

@@ -397,7 +397,7 @@ fn installed_toolchain(
         .ok_or_else(|| refused("names no target".into()))?
         .object_format();
     let closure = match format {
-        ObjectFormat::Elf => crate::link_closure::closure(&args, INPUT_MARKER, true)
+        ObjectFormat::Elf => hirsel_native_link::link_closure::closure(&args, INPUT_MARKER, true)
             .map_err(|error| refused(error.to_string()))?,
         // ld64 searches nothing for this recipe: its files are its operands.
         ObjectFormat::MachO => {
@@ -407,7 +407,7 @@ fn installed_toolchain(
                 .filter(|arg| arg.starts_with("link/kit/"))
                 .map(|arg| root.join(arg))
                 .collect();
-            crate::link_closure::Closure {
+            hirsel_native_link::link_closure::Closure {
                 binaries: files.clone(),
                 files,
                 absent: Vec::new(),

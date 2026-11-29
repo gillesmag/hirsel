@@ -23,20 +23,16 @@ use std::path::{Component, Path, PathBuf};
 mod macho;
 mod macho_stub;
 
-pub(crate) use macho::arm64_slice;
+pub use macho::arm64_slice;
 
-pub(crate) fn editor_name(format: ObjectFormat) -> &'static str {
+pub fn editor_name(format: ObjectFormat) -> &'static str {
     match format {
         ObjectFormat::Elf => "ld.lld",
         ObjectFormat::MachO => "ld64.lld",
     }
 }
 
-pub(crate) fn for_format(
-    format: ObjectFormat,
-    args: &[String],
-    marker: &str,
-) -> io::Result<Closure> {
+pub fn for_format(format: ObjectFormat, args: &[String], marker: &str) -> io::Result<Closure> {
     match format {
         ObjectFormat::Elf => closure(args, marker, false),
         ObjectFormat::MachO => macho::closure(args, marker),
@@ -160,7 +156,7 @@ fn joined_only(name: &str) -> bool {
 /// The files a recipe's link reads and the paths its searches found absent,
 /// each sorted.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct Closure {
+pub struct Closure {
     pub files: Vec<PathBuf>,
     /// The binary inputs, including those named by a linker script.
     pub binaries: Vec<PathBuf>,
@@ -169,11 +165,7 @@ pub(crate) struct Closure {
 }
 
 /// The closure of `args`. The input marker stands for the request's own inputs.
-pub(crate) fn closure(
-    args: &[String],
-    marker: &str,
-    require_libraries: bool,
-) -> io::Result<Closure> {
+pub fn closure(args: &[String], marker: &str, require_libraries: bool) -> io::Result<Closure> {
     let refuse = |what: String| io::Error::other(format!("link recipe refused: {what}"));
     // First pass: the options, the search directories and the sysroot,
     // which hold for every library wherever they stand.

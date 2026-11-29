@@ -417,7 +417,12 @@ pub(crate) fn recipe_binaries(
     Ok(if macho {
         recipe.binaries.clone()
     } else {
-        crate::link_closure::closure(&recipe.args, crate::tool_inputs::INPUT_MARKER, true)?.binaries
+        hirsel_native_link::link_closure::closure(
+            &recipe.args,
+            crate::tool_inputs::INPUT_MARKER,
+            true,
+        )?
+        .binaries
     })
 }
 
@@ -428,7 +433,7 @@ pub(crate) fn input_definitions(
     bytes: &[u8],
     defined: &mut dyn FnMut(&[u8]) -> Result<(), AdmissionError>,
 ) -> Option<Result<(), AdmissionError>> {
-    let bytes = crate::link_closure::arm64_slice(bytes)?;
+    let bytes = hirsel_native_link::link_closure::arm64_slice(bytes)?;
     if bytes.starts_with(AR) {
         let archive = ArchiveFile::parse(bytes).ok()?;
         for member in archive.members() {
