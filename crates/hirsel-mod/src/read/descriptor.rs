@@ -26,6 +26,9 @@ impl<'a> Module<'a> {
         let start = at.checked_add(DESCRIPTOR).ok_or(Malformed::Entries)?;
         let len = word(at + 8)?;
         let identity = self.fixed_data(start, len)?;
+        if identity.first() != Some(&hirsel_core_ids::CODE_IDENTITY_VERSION) {
+            return Err(Malformed::Entries);
+        }
         let pointer = |offset: usize| -> Result<Option<usize>, Malformed> {
             let Some(reloc) = self.data_fixup_at(offset) else {
                 return if word(offset)? == 0 {

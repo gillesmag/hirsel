@@ -442,7 +442,7 @@ impl Derive<'_> {
             // A `StaticFn` (PROG-9), so the codec's revision covers this glue.
             let instance =
                 &self.module.instances[self.module.functions[function.index()].instance.index()];
-            let mut bytes = vec![1];
+            let mut bytes = vec![hirsel_core_ids::CODE_IDENTITY_VERSION];
             bytes.extend(instance.definition.to_string().into_bytes());
             let identity = hirsel_core_ir::StaticId(self.module.statics.len() as u32);
             self.module

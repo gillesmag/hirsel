@@ -22,11 +22,11 @@ fn code_identity_bytes_follow_prog9() {
             "app@1/main/double(mut core@1/core/List[u8],take core@1/core/List[u8],u64)->()",
         ),
         ("main", "fn double() -> () {}", "app@1/main/double()->()"),
-        // `waits` stays, as a word after the result.
+        // `waits` stays, as a word before the result arrow.
         (
             "main",
             "fn add_one(take x: u64) -> u64 { x + 1 }\nfn double(tasks: Tasks) waits { let h = task.spawn(tasks, bytes 64, 41u64, add_one); let _ = result.unwrap(task.join(take h)) }",
-            "app@1/main/double(core@1/core/Tasks)->()waits",
+            "app@1/main/double(core@1/core/Tasks)waits->()",
         ),
         // No generics list; a region generic is a root `in ^i`.
         (
@@ -79,6 +79,11 @@ fn code_identity_bytes_follow_prog9() {
             "fn double(take k: own[send] fn(u64) -> u64, g: fn(mut u64)) -> u64 { k(1) }",
             "app@1/main/double(take own[send]fn(u64)->u64,fn(mut u64)->())->u64",
         ),
+        (
+            "main",
+            "fn double[in r](f: fn() -> (scoped fn() -> u64) in r) {}",
+            "app@1/main/double(fn()->[scoped fn()->u64]in ^0)->()",
+        ),
         // Every byte of a component other than a letter, digit or `_` is `%XX`, in the
         // function's identity and in every type path's.
         (
@@ -89,7 +94,7 @@ fn code_identity_bytes_follow_prog9() {
     ];
     let mut failures = vec![];
     for &(module, header, expected) in cases {
-        let mut want = vec![1u8];
+        let mut want = vec![2u8];
         want.extend_from_slice(expected.as_bytes());
         // The function under test is the one the expected identity names.
         let name = expected
@@ -190,7 +195,7 @@ fn code_identity_bytes_follow_prog9() {
             .find(|fd| fd.path.package_is("app", "1") && fd.path.0.name == "arguments")
             .unwrap();
         let args: Vec<_> = args.params.iter().map(|p| p.ty).collect();
-        let want = [&[1][..], expected.as_bytes()].concat();
+        let want = [&[2][..], expected.as_bytes()].concat();
         let got = crate::identity::code_identity(&program.decls, &program.types, target, &args);
         if got.as_deref() != Some(&want) {
             failures.push(format!(

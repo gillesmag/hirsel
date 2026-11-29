@@ -3047,9 +3047,9 @@ fn write_canonical<const LAYOUT: bool>(
                 });
                 child(*p, s);
             }
-            s.push_str(") -> ");
+            s.push_str(if LAYOUT && *w { ") waits -> " } else { ") -> " });
             child(*r, s);
-            if *w {
+            if !LAYOUT && *w {
                 s.push_str(" waits");
             }
         }

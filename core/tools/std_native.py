@@ -563,14 +563,14 @@ def run(root, compiler, runtime, contracts, engines, output, owners, cc=None, ti
                         returned = (bytes([3]) + count(2) + record_definition('fixture.main.Reply', 'n', bytes([6]))
                                     + record_definition('fixture.main.Problem', 'message', bytes([13]))
                                     + bytes([17, 19]) + count(0) + bytes([19]) + count(1))
-                        transaction = (count(1) + blob(b'\x01fixture@1/main/commit(take u64)->core@1/core/Result[fixture@1/main/Reply,fixture@1/main/Problem]')
+                        transaction = (count(1) + blob(b'\x02fixture@1/main/commit(take u64)->core@1/core/Result[fixture@1/main/Reply,fixture@1/main/Problem]')
                                        + blob(bytes([3, 0, 0, 0, 0, 6])) + blob(returned) + count(1) + count(0)
                                        + (5).to_bytes(8, 'little') + (9).to_bytes(8, 'little') + blob(bytes(32)) + bytes(8))
                         unit = blob(bytes([3, 0, 0, 0, 0, 0]))
                         slots = (count(1) + blob(b"rows") + count(0) + blob(bytes([4, 0, 0, 0, 0, 6]))
                                  + blob(bytes([3, 0, 0, 0, 0, 6]))
                                  + blob(bytes([3, 0, 0, 0, 0, 14, 3])))
-                        events_identity = b'\x01fixture@1/main/events(take ())->EventValue'
+                        events_identity = b'\x02fixture@1/main/events(take ())->EventValue'
                         event_value = bytes([3]) + count(1) + blob(b'fixture.main.EventValue') + count(0) + bytes([0]) + count(0) + bytes([19]) + count(0)
                         def event_slot(name, value):
                             return (blob(name) + count(0) + blob(bytes([4, 0, 0, 0, 0, 5]))
@@ -583,8 +583,8 @@ def run(root, compiler, runtime, contracts, engines, output, owners, cc=None, ti
                                          + count(0) + count(1) + (200).to_bytes(2, 'little') + (422).to_bytes(2, 'little')
                                          + b''.join(n.to_bytes(8, 'little') for n in [0, 4096, 1000, 10000]) + count(0))
                         description = (count(0xffffffff) + count(1) + blob(bytes([1, 2])) + blob(b't') + (16777216).to_bytes(8, 'little') + blob(bytes(32)) + count(4)
-                                       + exported(0, b'\x01fixture@1/main/toggle(take u64)->u64', b'\x06', b'\x06', 9007199254740993, 7)
-                                       + exported(2, b'\x01fixture@1/main/rows(take u32)->Bytes', b'\x05', unit + slots, 2, 3, slots + unit)
+                                       + exported(0, b'\x02fixture@1/main/toggle(take u64)->u64', b'\x06', b'\x06', 9007199254740993, 7)
+                                       + exported(2, b'\x02fixture@1/main/rows(take u32)->Bytes', b'\x05', unit + slots, 2, 3, slots + unit)
                                        + transaction + event_entry + count(0) + count(1) + event_binding)
                         description_file.write_bytes(description)
                         (work / 'package.json').write_text('{"type":"commonjs"}\n')

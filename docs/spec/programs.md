@@ -247,7 +247,7 @@ first such type parameter in declared order and `f` the function's name:
 `StaticFn` values are equal exactly when their identity bytes are, and nothing else about a
 function takes part in that equality. The bytes are produced once for each function or instance, by the front end, from
 the checked declarations, and are the same on every engine and build
-([SEM-8](semantics.md#sem-8-determinism)). They are one version byte, `0x01`, which versions
+([SEM-8](semantics.md#sem-8-determinism)). They are one version byte, `0x02`, which versions
 this encoding and nothing else, followed by the UTF-8 text `D A S`:
 
 - `D` is the definition identity (PROG-1): `package@major/module/../name`, the package's
@@ -284,7 +284,11 @@ this encoding and nothing else, followed by the UTF-8 text `D A S`:
   type path is replaced by the definition identity of the type it names, aliases expanded
   first, and keeps its type arguments; the builtin type names of
   [LANG-10](language.md#lang-10-built-in-types) are written as themselves; a missing result
-  is written `->()`; `waits` stays; the outlives clauses are written as `where x:y`
+  is written `->()`. A callable header is `"(" parameters ")" ["waits"] "->" type`,
+  including each nested callable type. An anchor on a callable encloses the entire callable
+  in square brackets before its `in` root. For example, `[scoped fn()->T]in #0` anchors
+  the callable and `scoped fn()->T in #0` anchors its result. The outer header writes
+  outlives clauses as `where x:y`
   pairs, one for each `x` that the declared clauses make outlive a different `y`, directly
   or by transitivity, sorted by `x` then `y`, every `^i` before every `#i` and each by `i`;
   bounds in `own[..]` are written in the order of the `bound-name` production.
@@ -293,15 +297,18 @@ this encoding and nothing else, followed by the UTF-8 text `D A S`:
   type parameter `$i`, and no list has a trailing comma.
 - `D`'s escape writes every `[`, `{`, `(` and `$` in a component as `%XX`, so `D` ends at
   the first `[` or `(`; a type and a dictionary text each close every bracket they open, so
-  `A` ends at the `]` or `}` that closes it. The text is therefore read back to one
+  `A` ends at the `]` or `}` that closes it. At each callable the matching `)` and the
+  following arrow enclose exactly that callable's optional `waits`. Decoding then consumes
+  one result type recursively. A bracket around an anchored callable ends before its root.
+  The text therefore decodes to one
   `(D, arguments, dictionaries, header)`, and two descriptors have equal bytes exactly
   when those four are equal.
 
 So `fn double(b: Bytes) -> Bytes` in module `main` of package `local/app`
-version 1 has the identity bytes `0x01` followed by
+version 1 has the identity bytes `0x02` followed by
 `local%2Fapp@1/main/double(core@1/core/List[u8])->core@1/core/List[u8]`.
 And `fn edges[in b, in a](s: Region, r: Region, t: Text in a, u: Text in b) -> u64 where
-a: r, r: s` there, or the same header with `[in a, in b]`, has `0x01` followed by
+a: r, r: s` there, or the same header with `[in a, in b]`, has `0x02` followed by
 `local%2Fapp@1/main/edges(core@1/core/Region,core@1/core/Region,core@1/core/Text in ^0,core@1/core/Text in ^1)->u64 where ^0:#0,^0:#1,#1:#0`.
 A change to a function's package, version, module path, name, parameter modes or types,
 result, anchors, `waits` or outlives clauses changes its identity; a change to its
@@ -314,12 +321,12 @@ parameter's name or declared order, to the fields or body of a type an argument 
 the call site, the enclosing instance or the package that describes it does not. The bytes
 hold no closure hash, layout name, source position, ordinal or build product, so the same
 source gives the same bytes in every build. So `fn pick[T: plain](a: T, b: T) -> T` in module
-`main` of package `app` version 1, described at `u64` and at `u32`, has `0x01` followed by
+`main` of package `app` version 1, described at `u64` and at `u32`, has `0x02` followed by
 `local%2Fapp@1/main/pick[u64]{plain[u64]}($0,$0)->$0` and by
 `local%2Fapp@1/main/pick[u32]{plain[u32]}($0,$0)->$0`: two instances, two descriptors, each calling
 its own instance. `fn swap[B, A: send](take p: (A, B)) -> (B, A)` at `A` = `u64` and `B` =
 `Text` writes `A` as `$0`, since the parameters name it first, whatever the declared order:
-it has `0x01` followed by
+it has `0x02` followed by
 `local%2Fapp@1/main/swap[u64,core@1/core/Text]{send[u64]}(take($0,$1))->($1,$0)`. A
 function without type parameters has an empty `A` and no `$i`, so its bytes are the ones
 this section gave before generic descriptors.

@@ -5,8 +5,8 @@ use serde_json::json;
 use std::collections::BTreeMap;
 
 pub(crate) fn entry_path(identity: &[u8]) -> Result<&str, Error> {
-    // PROG-9: version 01 followed by UTF-8 D A S. D ends at the first '[' or '('.
-    if identity.first() != Some(&1) {
+    // PROG-9: version 02 followed by UTF-8 D A S. D ends at the first '[' or '('.
+    if identity.first() != Some(&hirsel_core_ids::CODE_IDENTITY_VERSION) {
         return Err("Malformed: entry identity version".into());
     }
     let text = std::str::from_utf8(&identity[1..])?;

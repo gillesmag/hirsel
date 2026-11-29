@@ -106,7 +106,7 @@ static const char abi[sizeof(ABI) - 1] = ABI;
     let measure = if profile {
         "(core@1/core/Foreign[ffi_laws@1/laws/Laws],i8,f32)->u64"
     } else {
-        "(core@1/core/Foreign[ffi_laws@1/laws/Laws],i8,f32)->u64 waits"
+        "(core@1/core/Foreign[ffi_laws@1/laws/Laws],i8,f32)waits->u64"
     };
     let leaf = ForeignLeaf {
         module: DefPath::from_full("ffi_laws@1/native").unwrap(),
@@ -115,7 +115,7 @@ static const char abi[sizeof(ABI) - 1] = ABI;
         functions: [
             ("measure", measure),
             ("make", "(core@1/core/Foreign[ffi_laws@1/laws/Laws])->core@1/core/Option[core@1/foreign/Ptr[ffi_laws@1/laws/Obj]]"),
-            ("free", "(core@1/core/Foreign[ffi_laws@1/laws/Laws],take core@1/foreign/Ptr[ffi_laws@1/laws/Obj])->()waits"),
+            ("free", "(core@1/core/Foreign[ffi_laws@1/laws/Laws],take core@1/foreign/Ptr[ffi_laws@1/laws/Obj])waits->()"),
             ("freed", "(core@1/core/Foreign[ffi_laws@1/laws/Laws])->u64"),
         ].into_iter().map(|(name, header)| ForeignFunction {
             identity: Identity::plain(DefPath::from_full(&format!("ffi_laws@1/native/{name}")).unwrap()),

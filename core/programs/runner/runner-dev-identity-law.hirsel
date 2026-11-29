@@ -104,3 +104,53 @@ fn dev_identity_vectors(out: Stdout) -> Result[(), ()] waits {
     }
     Ok(())
 }
+
+type IdentityImmediate = fn() -> u64
+
+type IdentityWaiting = fn() -> u64 waits
+
+type IdentityOuterWaits = fn() -> IdentityImmediate waits
+
+type IdentityInnerWaits = fn() -> IdentityWaiting
+
+fn identity_place[G: send](mut _reg: Registry[G, ()]) -> Result[(), RegisterError] {
+    Ok(())
+}
+
+fn identity_registration[G: send]() -> StaticFn[fn(mut Registry[G, ()]) -> Result[(),
+    RegisterError]] {
+    code.describe(identity_place)
+}
+
+type IdentityWaitFor[T] = fn() -> T waits
+
+fn identity_waiting_registration[T]() -> StaticFn[fn(mut Registry[IdentityWaitFor[T], ()]) ->
+    Result[(), RegisterError]] {
+    identity_registration()
+}
+
+@test
+fn nested_waits_entry_keys() -> Result[(), u64] {
+    let outer: StaticFn[fn(mut Registry[IdentityOuterWaits, ()]) -> Result[(), RegisterError]] =
+        code.describe(identity_place)
+    let inner: StaticFn[fn(mut Registry[IdentityInnerWaits, ()]) -> Result[(), RegisterError]] =
+        code.describe(identity_place)
+    let a = code.identity(outer)
+    let b = code.identity(inner)
+    if a == b {
+        return Error(1u64)
+    }
+    if outer != identity_registration() || inner != identity_registration() {
+        return Error(3u64)
+    }
+    if outer != identity_waiting_registration() {
+        return Error(5u64)
+    }
+    if triggers.identity_path(a) == triggers.identity_path(b) {
+        return Error(4u64)
+    }
+    if entry_key(a, 0u64, 0u64, None) == entry_key(b, 0u64, 0u64, None) {
+        return Error(2u64)
+    }
+    Ok(())
+}

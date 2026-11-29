@@ -329,7 +329,7 @@ fn scan_value(
                 c.bytes()?;
             }
             2 => {
-                if c.bytes()?.first() != Some(&1) {
+                if c.bytes()?.first() != Some(&hirsel_core_ids::CODE_IDENTITY_VERSION) {
                     return Err(Corrupt);
                 }
             }
@@ -739,7 +739,7 @@ pub struct EntryBody<'a> {
 
 fn read_entry<'a>(c: &mut Cursor<'a>) -> Result<EntryBody<'a>, Corrupt> {
     let descriptor = c.bytes()?;
-    if descriptor.first() != Some(&1) {
+    if descriptor.first() != Some(&hirsel_core_ids::CODE_IDENTITY_VERSION) {
         return Err(Corrupt);
     }
     let n = c.u64()?;

@@ -90,11 +90,8 @@ impl NameRecipe {
                     });
                     self.ty(p, t, ty);
                 }
-                self.text(") -> ");
+                self.text(if *waits { ") waits -> " } else { ") -> " });
                 self.ty(p, t, *r);
-                if *waits {
-                    self.text(" waits");
-                }
             }
             TyKind::Anchored(x, _) => self.ty(p, t, *x),
             TyKind::Region(_) => self.text(crate::decls::layout_name(&p.decls, t, ty)),

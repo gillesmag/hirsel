@@ -129,7 +129,7 @@ fn render(bytes: &[u8]) -> Result<String, Error> {
     for entry in description.exported {
         let identity = entry
             .identity
-            .strip_prefix(&[1])
+            .strip_prefix(&[hirsel_core_ids::CODE_IDENTITY_VERSION])
             .ok_or("manifest entry identity version")?;
         let name = std::str::from_utf8(identity)?;
         let revision = if entry.revision.is_empty() {

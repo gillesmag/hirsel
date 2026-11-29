@@ -36,10 +36,11 @@ pub(crate) struct Abi<'a> {
 
 impl<'a> Abi<'a> {
     pub(crate) fn parse(header: &'a str) -> Option<Self> {
-        let (parameters, result) = header.strip_prefix('(')?.split_once(")->")?;
-        let (result, waits) = result
-            .strip_suffix("waits")
-            .map_or((result, false), |r| (r.trim_end(), true));
+        let (parameters, tail) = header.strip_prefix('(')?.split_once(')')?;
+        let (waits, tail) = tail
+            .strip_prefix("waits")
+            .map_or((false, tail), |t| (true, t));
+        let result = tail.strip_prefix("->")?;
         let (interface, arguments) = match parameters.split_once(',') {
             Some((_, "")) => return None,
             Some(parts) => parts,

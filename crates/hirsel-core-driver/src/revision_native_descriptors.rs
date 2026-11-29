@@ -110,8 +110,8 @@ pub fn main() -> Result[(), Exit] {
     let a = direct()
     let b: StaticFn[fn(u64, u64) -> bool] = std.descriptor.describe_same()
     let c: StaticFn[fn(u32, u32) -> bool] = std.descriptor.describe_same()
-    if a != b || code.identity(b) != b"\x01std@1/descriptor/same[u64]{key[u64]}($0,$0)->bool"
-        || code.identity(c) != b"\x01std@1/descriptor/same[u32]{key[u32]}($0,$0)->bool"
+    if a != b || code.identity(b) != b"\x02std@1/descriptor/same[u64]{key[u64]}($0,$0)->bool"
+        || code.identity(c) != b"\x02std@1/descriptor/same[u32]{key[u32]}($0,$0)->bool"
         || !(code.callable(b))(3, 3) {
         return Error(Exit(status: 1u8))
     }

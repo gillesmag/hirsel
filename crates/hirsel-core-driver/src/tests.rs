@@ -165,7 +165,7 @@ fn runner_describe_launch_is_bounded_and_precedes_serve() {
     let duplicate = run_runner_launch(&product, "law_duplicate", 1024 * 1024, true);
     assert_eq!(duplicate.outcome, eval::Outcome::Returned(vec![2]));
     assert_eq!(&duplicate.stdout[..4], &1u32.to_le_bytes());
-    assert!(duplicate.stdout[8..].starts_with(b"\x01runner@1/runner_launch/echo("));
+    assert!(duplicate.stdout[8..].starts_with(b"\x02runner@1/runner_launch/echo("));
     let denied = run_runner_launch(&product, "law_capability", 1024 * 1024, true);
     assert_eq!(denied.outcome, eval::Outcome::Stopped("DescribeCapability"));
     assert!(denied.stdout.is_empty());
@@ -201,7 +201,7 @@ fn runner_describe_capture_matches_reply_schema() {
     assert!(bytes(&mut wire).is_empty()); // The evaluator fixture has no release revision.
     assert_eq!(count(&mut wire), 2);
     assert_eq!(count(&mut wire), 0); // Described.kind = Compute.
-    assert!(bytes(&mut wire).starts_with(b"\x01runner@1/runner_launch/echo("));
+    assert!(bytes(&mut wire).starts_with(b"\x02runner@1/runner_launch/echo("));
     let args = bytes(&mut wire);
     let result = bytes(&mut wire);
     assert_eq!(args, result);
@@ -214,7 +214,7 @@ fn runner_describe_capture_matches_reply_schema() {
     assert_eq!(count(&mut wire), 0); // A call declares no slots...
     assert!(bytes(&mut wire).is_empty()); // ...and no query value.
     assert_eq!(count(&mut wire), 1); // Transact.
-    assert!(bytes(&mut wire).starts_with(b"\x01runner@1/runner_launch/transaction("));
+    assert!(bytes(&mut wire).starts_with(b"\x02runner@1/runner_launch/transaction("));
     assert_eq!(bytes(&mut wire), &[3, 0, 0, 0, 0, 6]);
     // Result[u64,bool], including its Result opcode 17 and error arm bool=1.
     assert_eq!(bytes(&mut wire), &[3, 0, 0, 0, 0, 17, 6, 1]);

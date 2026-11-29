@@ -146,7 +146,8 @@ Compiled Arc cleanup transfers one live holder to the row, which decrements the
 count in replay order and returns whether the caller owns the final release.
 
 ABI revision 7 classifies `hirsel_core_root_limit` as `metered`. It reads the
-original byte limit of the task in the current execution.
+original byte limit of the task in the current execution. ABI revision 8 carries PROG-9
+version 2 descriptor identities. Installation requires the matching ABI digest.
 
 ### Fixups
 

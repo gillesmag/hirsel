@@ -54,6 +54,7 @@ runner@1/runner/keyed_refusal_ceiling_does_not_wrap src=ba6221dbb6f68858 sig=4d2
 runner@1/runner/law_trigger_model src=6c2aa8bbdec82e85 sig=da98745f54f864e6 run=4e2c39d888a20f27 bug=- oracle=- rows=pending
 runner@1/runner/leaving_sub_does_not_block_successor src=d4898694e5dceadc sig=d62e42d30681a4f9 run=dbf6722727633166 bug=- oracle=- rows=pending
 runner@1/runner/message_delivered_under_full_state_churn src=7370a096bbae29e6 sig=ba30f5fe47d770b7 run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
+runner@1/runner/nested_waits_entry_keys src=1589ee4077c666c5 sig=691bbe096dc01e3b run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
 runner@1/runner/one_realization_budget_named_slot_schema src=13f90a464fd47f8c sig=ae16baa79a3a9d47 run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
 runner@1/runner/one_realization_two_registration_orders src=3df397fff0e8f324 sig=546951d3d575b7c5 run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
 runner@1/runner/operate_derived_budgets src=9309862647280186 sig=55bbec1f8ab7027e run=f8edcacf92eec475 bug=- oracle=- rows=pending
@@ -196,7 +197,7 @@ runner@1/signup/keyed_outside_step src=4420a8fa5783d031 sig=f62206b679c7f48c run
 runner@1/site_laws/test_site_request_target_and_head src=728002cf4170aa71 sig=d8dcaf01ff8d5046 run=088de3f8c80e0f85 bug=- oracle=- rows=pending
 runner@1/site_laws/test_site_streams_large_asset src=09a52de852200957 sig=56ca4da1b425f49f run=088de3f8c80e0f85 bug=- oracle=- rows=pending
 runner@1/steps/journal_test_steps_fence src=74e40d0f2fc2cda3 sig=426dc406a849b372 run=ea720f3846592392 bug=- oracle=- rows=pending
-runner@1/steps/journal_test_steps_fingerprint src=65514ec52ec62414 sig=c397108f3d416000 run=ea720f3846592392 bug=- oracle=- rows=pending
+runner@1/steps/journal_test_steps_fingerprint src=dc1948dce816ae8a sig=c397108f3d416000 run=ea720f3846592392 bug=- oracle=- rows=pending
 runner@1/steps/journal_test_steps_in_doubt src=a49b2edabb064e67 sig=a0440a63c13002ad run=ea720f3846592392 bug=- oracle=- rows=pending
 runner@1/steps/journal_test_steps_own_rows src=3096e0220c4d38b5 sig=35e2b5754a97a73b run=ea720f3846592392 bug=- oracle=- rows=pending
 runner@1/steps/journal_test_steps_revision src=b7cbba329beaeb47 sig=5e2e243027edd63f run=ea720f3846592392 bug=- oracle=- rows=pending

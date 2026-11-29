@@ -1,6 +1,6 @@
 //! PROG-9 identity bytes: the one encoder of `code.identity`.
 //!
-//! Version 1 is the byte `0x01` followed by the UTF-8 text `D A S`. `D` is the definition
+//! Version 2 is the byte `0x02` followed by the UTF-8 text `D A S`. `D` is the definition
 //! identity, with every byte of a component other than an ASCII letter, digit or `_`
 //! written `%XX`. `A` is the type arguments and their declared dictionaries, in the order
 //! their parameters first occur in `S`. `S` is the header's meaning: no parameter names; the default mode is
@@ -147,7 +147,7 @@ enum DescriptorPart {
 
 impl DescriptorRecipe {
     pub(crate) fn render(&self, arguments: &[String]) -> Option<Vec<u8>> {
-        let mut out = String::from("\x01");
+        let mut out = String::from(char::from(hirsel_core_ids::CODE_IDENTITY_VERSION));
         let mut previous_word = false;
         for part in &self.parts {
             match part {
@@ -324,12 +324,11 @@ impl<'a> Words<'a> {
             self.ty(t, p)?;
         }
         self.punct(")");
-        self.punct("->");
-        self.ty(t, result)?;
         if waits {
             self.word("waits");
         }
-        Some(())
+        self.punct("->");
+        self.ty(t, result)
     }
 
     fn list(&mut self, t: &impl TyRead, xs: &[TyId]) -> Option<()> {
@@ -399,7 +398,13 @@ impl<'a> Words<'a> {
                 self.root(root_key(t, ty)?);
             }
             TyKind::Anchored(x, r) => {
-                self.ty(t, x)?;
+                if matches!(t.kind(x), TyKind::Fn(..)) {
+                    self.punct("[");
+                    self.ty(t, x)?;
+                    self.punct("]");
+                } else {
+                    self.ty(t, x)?;
+                }
                 self.ty(t, r)?;
             }
             TyKind::Fn(ps, r, w, k) => {

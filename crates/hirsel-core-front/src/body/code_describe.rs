@@ -180,7 +180,11 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 template.descriptor_adapter = Some(raw);
             }
             self.descriptor_recipes.insert(function, recipe);
-            (self.e.static_bytes(&[1]), None)
+            (
+                self.e
+                    .static_bytes(&[hirsel_core_ids::CODE_IDENTITY_VERSION]),
+                None,
+            )
         } else {
             if !revision_only {
                 self.nested.remove(&function);
@@ -244,7 +248,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let identity = if depends_on_enclosing {
             // Rendered per instance, as a described generic's is.
             self.descriptor_recipes.insert(function, recipe);
-            self.e.static_bytes(&[1])
+            self.e
+                .static_bytes(&[hirsel_core_ids::CODE_IDENTITY_VERSION])
         } else {
             let bytes = recipe.render(&[]).expect("closed descriptor recipe");
             self.e.static_bytes(&bytes)

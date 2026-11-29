@@ -6,7 +6,7 @@ fn scalar(op: u8) -> Vec<u8> {
 fn entry(module: &str, name: &str) -> Exported {
     Exported {
         kind: 0,
-        identity: format!("\x01app@1/{module}/{name}(take u64)->u64").into_bytes(),
+        identity: format!("\x02app@1/{module}/{name}(take u64)->u64").into_bytes(),
         args: scalar(6),
         result: scalar(6),
         recovery: None,
@@ -90,19 +90,19 @@ fn sdk_stub_paths_namespace_by_module() {
         ["x", "toggle"]
     );
     assert_eq!(
-        stub_path(b"\x01runner@1/runner_launch/echo(take u64)->u64").unwrap(),
+        stub_path(b"\x02runner@1/runner_launch/echo(take u64)->u64").unwrap(),
         ["runner_launch", "echo"]
     );
     let generic_cases: &[(&[u8], [&str; 2])] = &[
         (
-            b"\x01app@1/main/pick[u64]{plain[u64]}($0,$0)->$0",
+            b"\x02app@1/main/pick[u64]{plain[u64]}($0,$0)->$0",
             ["main", "pick"],
         ),
         (
-            b"\x01app@1/main/swap[u64,core@1/core/Text]{send[u64]}(take($0,$1))->($1,$0)",
+            b"\x02app@1/main/swap[u64,core@1/core/Text]{send[u64]}(take($0,$1))->($1,$0)",
             ["main", "swap"],
         ),
-        (b"\x01app@1/main/a%5Bb(u64)->u64", ["main", "a[b"]),
+        (b"\x02app@1/main/a%5Bb(u64)->u64", ["main", "a[b"]),
     ];
     for &(identity, expected) in generic_cases {
         assert_eq!(stub_path(identity).unwrap(), expected);
@@ -117,7 +117,7 @@ fn sdk_stub_paths_namespace_by_module() {
     assert!(!out.exists());
     d.exported.truncate(2);
     d.exported[0].identity = generic_cases[0].0.to_vec();
-    d.exported[1].identity = b"\x01app@1/main/pick[u32]{plain[u32]}($0,$0)->$0".to_vec();
+    d.exported[1].identity = b"\x02app@1/main/pick[u32]{plain[u32]}($0,$0)->$0".to_vec();
     assert_eq!(
         write(&d, &out).unwrap_err().to_string(),
         "DuplicateStubName(main::pick, main::pick)"

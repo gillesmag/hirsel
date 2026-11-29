@@ -465,7 +465,8 @@ impl Cx<'_, '_, '_> {
             template.descriptor_adapter = Some(raw);
             self.nested.insert(adapter, template);
             self.descriptor_recipes.insert(adapter, recipe);
-            self.e.static_bytes(&[1])
+            self.e
+                .static_bytes(&[hirsel_core_ids::CODE_IDENTITY_VERSION])
         } else {
             let bytes = recipe.render(&[]).expect("closed descriptor recipe");
             self.e.static_bytes(&bytes)

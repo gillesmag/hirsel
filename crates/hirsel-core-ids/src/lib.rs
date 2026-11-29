@@ -21,6 +21,9 @@ hirsel_guard::install!();
 
 use sha2::{Digest, Sha256};
 
+/// Version byte of PROG-9 code identities.
+pub const CODE_IDENTITY_VERSION: u8 = 2;
+
 /// Stable SHA-256 digest of domain-separated, length-framed inputs (PROG-5).
 #[derive(
     serde::Serialize,

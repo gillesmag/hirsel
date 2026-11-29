@@ -166,9 +166,17 @@ fn copy_bytes(b: Bytes) -> Result[Bytes, Error] {
 }
 
 fn definition_path(identity: Bytes) -> View[Bytes] in identity {
-    // PROG-9 encodes a path between the version byte and the first '('.
+    // A trigger names the closed instance across changes to its header. Parentheses
+    // inside a type argument or dictionary belong to the instance.
     let mut end = 1u64
-    while identity[end] != 40u8 {
+    let mut depth = 0u64
+    while depth != 0u64 || identity[end] != b'(' {
+        let token = identity[end]
+        if token == b'[' || token == b'{' {
+            depth += 1u64
+        } else if token == b']' || token == b'}' {
+            depth -= 1u64
+        }
         end += 1u64
     }
     list.slice(identity, 1u64, end)

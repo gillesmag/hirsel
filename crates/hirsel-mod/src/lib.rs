@@ -93,8 +93,9 @@ pub fn rows_digest() -> ContentHash {
 /// program-root ABI). Revision 5 introduced PACK-16 `Held` lowering, literal ownership
 /// by an image's `CauseData` and stop custody. Revision 6 admits ordered Arc release
 /// under the same metered class as the other Arc operations. Revision 7 admits
-/// reading the current task's root byte limit under this class.
-pub const ABI: u32 = 7;
+/// reading the current task's root byte limit under this class. Revision 8 uses
+/// PROG-9 version 2 identities in native descriptors.
+pub const ABI: u32 = 8;
 
 /// The runtime ABI digest of this build: [`ABI`] and the row table.
 pub fn abi() -> ContentHash {
