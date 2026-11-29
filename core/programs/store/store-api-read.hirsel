@@ -789,6 +789,29 @@ fn read_row_value[V](r: Readers[V], id: u32, raw: Bytes) -> Result[V, types.Fail
     read.decode_value(r.codec, r.current, r.older, id, raw)
 }
 
+pub scoped type CurrentRow = Absent | Current(View[Bytes]) | Older
+
+/// Lends the codec payload only when the row uses this handle's current writer.
+pub fn fetch_current[K, V](tx: Tx, t: Table[K, V], k: K) -> Result[CurrentRow, Error] in tx {
+    let Some(raw) = fetch_bytes(tx, t, k)? else {
+        return Ok(Absent)
+    }
+    if list.len(raw) < 2 {
+        return Error(Decode(Truncated(0)))
+    }
+    let writer: u16 = list.word_le(raw, 0)
+    if writer == t.readers.current {
+        return Ok(Current(list.slice(raw, 2, list.len(raw))))
+    }
+    let slot: u64 = int.widen(writer)
+    if slot < list.len(t.readers.older) {
+        if let Some(_) = t.readers.older[slot] {
+            return Ok(Older)
+        }
+    }
+    Error(Stale(t.id))
+}
+
 fn row_value[V](r: Readers[V], id: u32, raw: Bytes) -> Result[V, Error] {
     failure_result_from_rep(read_row_value(r, id, raw))
 }

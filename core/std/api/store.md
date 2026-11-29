@@ -297,6 +297,11 @@ The paged store uses packed pages, scoped views, and journaled forks:
   `Result[Option[View[Bytes]], Error] in tx`, a zero-copy view anchored to the Tx and
   usable inside `run` and `look`. The bytes are the stored schema number and the codec
   payload. The owned `fetch` decodes from the view and transcodes older schemas as needed.
+  `fetch_current(tx, t, k)` returns `Result[CurrentRow, Error] in tx`.
+  `Absent` means no row. `Current(payload)` lends the current codec bytes after
+  the two-byte schema number. `Older` means the handle has a reader for this
+  earlier layout. Use `fetch` to decode it. An unknown number returns `Stale(t.id)`.
+  Staged writes and deletes are visible through both operations.
   A Snapshot read outside a `look` goes through a `Reader` and
   returns owned values.
 - **Accounts.** Admission counts each distinct row version (tree, logical key,

@@ -321,6 +321,7 @@ store@1/store/test_empty_commit_follower_and_weak_level src=70a500e4bde148d9 sig
 store@1/store/test_empty_commit_memory_ticket src=365c97238518c652 sig=37076fce1e3c24cf run=aff7b6b8625190d8 bug=- oracle=- rows=pending
 store@1/store/test_f3_corrupt_fold_refuses_the_call src=c4d6f6c87d649fe6 sig=0784ad2bbdb30664 run=0fbf0f9c200aa0aa bug=- oracle=- rows=pending
 store@1/store/test_f4_superseded_redefinition_and_tiered_catchup_diff src=efa83d00112633ba sig=3db057fa48fd52fb run=aa75ab2775f5e821 bug=- oracle=- rows=pending
+store@1/store/test_fetch_current_schema src=0f44b1b8c8e02394 sig=4c7f575209d4875d run=aff7b6b8625190d8 bug=- oracle=- rows=pending
 store@1/store/test_fetch_many_blob_values_rerun_once src=8d46c654c3ddb974 sig=60df1b3687b254e6 run=aa75ab2775f5e821 bug=c84cc83faaa2fa2f oracle=ef3d247a930725e0 rows=pending
 store@1/store/test_fetch_many_cold_keys_rerun_once src=42084bb36d3fcb8a sig=30540a55b98948e3 run=aa75ab2775f5e821 bug=- oracle=- rows=pending
 store@1/store/test_follow src=56ac419bdf357155 sig=c1bedcfaf8223657 run=aff7b6b8625190d8 bug=- oracle=- rows=pending

@@ -262,3 +262,38 @@ fn test_index_span_cursor_parity(d: Dir, c: Clock, tasks: Tasks) -> Result[(), E
     cursor_law_rows(mut db, t, 50000)?
     scan_span_budget(snapshot(db), t)
 }
+
+@test
+fn test_fetch_current_schema(c: Clock) -> Result[(), Error] waits {
+    let mut db = test_db(c, 1073741824)
+    let _ = law_table(mut db, "accounts", std.codec.key_u64(), old_codec())?
+    let old = table(mut db, "accounts", std.codec.key_u64(), old_codec())?
+    let Committed(_) = run(mut db, None, old, fn(mut tx, t) -> Result[(), Error] {
+        put(mut tx, t, 1, OldAccount(balance: 10))
+    })? else {
+        fail("the old row must commit")
+    }
+    let current = table(mut db, "accounts", std.codec.key_u64(), new_codec())?
+    let Committed(_) = run(mut db, None, current, fn(mut tx, t) -> Result[(), Error] {
+        if let Older = fetch_current(tx, t, 1)? {} else {
+            fail("the stored row still uses its old layout")
+        }
+        if let Absent = fetch_current(tx, t, 2)? {} else {
+            fail("an absent row has no writer schema")
+        }
+        let Some(account) = fetch(tx, t, 1)? else {
+            fail("the old row must decode")
+        }
+        if account.balance != 10 || account.bonus != 7 {
+            fail("the older reader supplies bonus")
+        }
+        put(mut tx, t, 1, account)?
+        match fetch_current(tx, t, 1)? {
+            Current(payload) if payload == two_words(10, 7) => Ok(()),
+            _ => fail("a staged rewrite lends the new payload without its schema number"),
+        }
+    })? else {
+        fail("the rewrite must commit")
+    }
+    Ok(())
+}
