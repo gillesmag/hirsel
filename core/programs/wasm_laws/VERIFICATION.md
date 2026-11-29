@@ -134,3 +134,15 @@ failure followed by Division during cleanup. The caller can release with no
 guest steps remaining. A guest allocation that exceeds physical memory
 publishes HostMemory through the fixed control record. The retired instance
 refuses begin and a fresh instance succeeds.
+
+Pass the native executable for `compute/native_fingerprint` after `abi`.
+Build that entry from the same package with the native backend and the Stdout
+grant. Node compares its 32 output bytes with the nested codec's two storage
+fingerprints in the custom section and with the fingerprint returned by Wasm.
+
+For the SDK law, select all ten `compute/abi*` definitions with both
+`hirsel build` and `hirsel sdk ts` for `wasm32-unknown-unknown`. Compare
+the built module byte for byte with the SDK's `compute.wasm`. Run
+`node crates/hirsel-core-driver/examples/wasm_compute/abi.mjs MODULE NATIVE SDK`
+with a TypeScript compiler on PATH or in `TSC`. This also compiles the strict
+consumer and counts bulk copies of a 64 KiB subarray across the guest boundary.

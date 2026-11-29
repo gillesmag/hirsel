@@ -71,9 +71,18 @@ path for `build` and `pack`, and a directory for `sdk ts`.
 A native build emits an executable or a static library, chosen by `--emit exe` <!-- doc-ref: planned -->
 or `--emit staticlib` <!-- doc-ref: planned --> ([EMB-1](embed.md#emb-1-output-kinds)). Each target
 admits the kinds its row in EMB-1's table names. `hirsel build` takes either kind; a
-command that runs what it builds (`run`, `test`, `sdk ts`, `sdk json`) takes only `exe`;
+native command that runs what it builds (`run`, `test`, `sdk ts`, `sdk json`) takes only `exe`;
 `sdk swift` <!-- doc-ref: planned --> builds static libraries itself and refuses `--emit` <!-- doc-ref: planned -->.
 Any other pair is refused at request validation, before installation lookup or work.
+
+For `wasm32-unknown-unknown`, `build` emits a freestanding module by default.
+It accepts `--emit wasm` and uses LLVM. Select at least one public definition
+with `--entry`. Each additional `--entry` adds an export to the same module.
+Repeated definitions and colliding JavaScript paths fail validation. Native
+output kinds, Cranelift, native runtime and linker overrides, recording and
+launch grants are refused. With the same target and entries, `sdk ts` writes
+the module and its typed companion to the output directory. Both commands
+derive entry IDs from sorted qualified definition identities.
 
 ## Checking packages
 

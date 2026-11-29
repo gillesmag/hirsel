@@ -117,3 +117,17 @@ fn check(bytes: &[u8], pages: u32, framed: bool) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// Read the canonical compute descriptor for SDK generation.
+pub fn compute_descriptor(wasm: &[u8]) -> Result<&[u8], String> {
+    let mut data = None;
+    for item in Parser::new(0).parse_all(wasm) {
+        if let Payload::CustomSection(section) = item.map_err(|e| e.to_string())?
+            && section.name() == "hirsel.compute.v1"
+            && data.replace(section.data()).is_some()
+        {
+            return Err("duplicate compute descriptor".into());
+        }
+    }
+    data.ok_or_else(|| "missing compute descriptor".into())
+}

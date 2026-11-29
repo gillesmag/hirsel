@@ -79,7 +79,7 @@ any program or foreign member must resolve even if that reference is weak.
 a cached archive cannot answer an executable request. The archive is identified
 by its inputs and selected output kind.
 
-**The target and kind table.** Which kinds a target builds is one exhaustive table in the
+**The native target and kind table.** Which native kinds a target builds is one exhaustive table in the
 layout crate (`Target::admits(self, OutputKind) -> Result<(), Refusal>`), consulted at
 request validation (EMB-8):
 
@@ -90,6 +90,10 @@ request validation (EMB-8):
 | `aarch64-apple-darwin` | yes | yes |
 | `aarch64-apple-ios` | refused: an iOS app is an Xcode-signed bundle, which Hirsel does not produce | yes |
 | `aarch64-apple-ios-sim` | refused, as above | yes |
+
+| Freestanding target | Output kind | Commands |
+|---|---|---|
+| `wasm32-unknown-unknown` | `wasm` | `build`, `sdk ts` |
 
 ## EMB-2: Apple target records
 

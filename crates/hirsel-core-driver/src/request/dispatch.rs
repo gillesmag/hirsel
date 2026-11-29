@@ -1,4 +1,6 @@
 use super::*;
+#[path = "compute.rs"]
+mod compute;
 use launch::dev::compiler;
 
 #[path = "../check_library.rs"]
@@ -168,6 +170,15 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
         Invocation::Store(request) => launch::store_tool(request),
         Invocation::Sdk(mut request) => {
             use crate::cli::SdkOption;
+            if request.command.name == "sdk ts"
+                && request
+                    .options
+                    .iter()
+                    .any(|opt| matches!(opt,SdkOption::Target(t) if t == compute::TARGET))
+            {
+                compute::sdk(request)?;
+                return conclude(Outcome::Exit(0));
+            }
             let emit = request
                 .options
                 .extract_if(.., |option| matches!(option, SdkOption::Emit(_)))
@@ -450,6 +461,15 @@ fn run_compiler(
     mut invocation: Request<Opt>,
     dev: Option<&mut compiler::Build<'_>>,
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
+    if invocation.command.name == "build"
+        && invocation
+            .options
+            .iter()
+            .any(|opt| matches!(opt,Opt::Target(t) if t == compute::TARGET))
+    {
+        compute::build(invocation.positional, invocation.options, false)?;
+        return conclude(Outcome::Exit(0));
+    }
     if invocation.command.name == "tape replay"
         && !invocation.options.iter().any(|o| matches!(o, Opt::Tape(_)))
     {

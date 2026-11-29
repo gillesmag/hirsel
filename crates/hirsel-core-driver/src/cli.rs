@@ -162,7 +162,7 @@ commands! {
             PublishTokenCommand as Once, HELP;
     "pack", "pack [package-dir] -o FILE [options]", "Publish a library and its dependency closure to an archive.";
         Compiler(CompilerOption), One: PackageStore, Locked, Frozen, Libraries, HELP, Output;
-    "build", "build [package-dir | --recipe HASH] [options]", "Build native output or publish a release recipe.";
+    "build", "build [package-dir | --recipe HASH] [options]", "Build native or freestanding Wasm output, or publish a release recipe.";
         Compiler(CompilerOption), One: Setting as Repeatable,
             PackageStore, Locked, Frozen, Recipe, CodeStore, ReleaseManifest,
             HELP, Resident, Json, SourceCore, SourceStd, CoreProduct, Dir as Repeatable, Grant as Repeatable, Release,

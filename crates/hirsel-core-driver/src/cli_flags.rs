@@ -131,13 +131,13 @@ flags! {
     Runtime ["--runtime"] "ARCHIVE" => "Select the core runtime archive for the requested recording mode.";
     LogicalChargeReport ["--logical-charge-report"] "FILE" => "Instrument root logical reservation; unsuitable for timings.";
     Cc ["--cc"] "PROGRAM" => "Select the C linker driver for this request.";
-    Emit ["--emit"] "exe|staticlib|module|recipe" => "Select the output kind (default exe). Recipe emission requires build and --code-store.";
-    Target ["--target"] "TRIPLE" => "Select the full native target triple.";
+    Emit ["--emit"] "exe|staticlib|module|recipe|wasm" => "Select the output kind (wasm for the compute target, otherwise exe). Recipe emission requires build and --code-store.";
+    Target ["--target"] "TRIPLE" => "Select the full target triple. Build and sdk ts accept wasm32-unknown-unknown.";
     CoreIr ["--coreir"] => "Export linked checked CoreIR, layouts and source annexes as JSON.";
     Emulator ["--emulator"] "FILE" => "Run through this explicit QEMU user executable.";
     Sysroot ["--sysroot"] "DIR" => "Use this QEMU runtime sysroot with --emulator.";
     Output ["-o", "--output"] "PATH" => "Write the command output to this path.";
-    Entry ["--entry"] "DEFINITION" => "Select an entry by its full definition path.";
+    Entry ["--entry"] "DEFINITION" => "Select an entry by its full definition path. Repeat to export multiple compute functions.";
     Libraries ["--libraries"] "ROOT" => "Select a root containing core/ and std/.";
     Fresh ["--fresh"] => "Start a new dev-owned store generation.";
     Store ["--store"] "DIRECTORY" => "Select the database for dry-run, or the request or product store.";

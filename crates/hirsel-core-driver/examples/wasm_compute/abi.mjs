@@ -9,6 +9,7 @@ assert.deepEqual(WebAssembly.Module.exports(module).map(({name, kind}) => [name,
     ["hc_release", "function"], ["hc_run", "function"], ["memory", "memory"],
 ]);
 
+let completedRuns = 0;
 function instantiate() {
     const {memory, hc_begin, hc_control, hc_detail, hc_release, hc_run} =
         new WebAssembly.Instance(module, {}).exports;
@@ -38,7 +39,11 @@ function instantiate() {
         assert.equal(row.getUint32(28, true), 0);
         return site;
     };
-    return { data, base, control, check, begin, cause, hc_detail, hc_release, hc_run };
+    return { data, base, control, check, begin, cause, hc_detail, hc_release, hc_run() {
+        const status = hc_run();
+        if (status !== 4) completedRuns++;
+        return status;
+    }};
 }
 
 const {data, base, control, check, begin, cause, hc_detail, hc_release, hc_run} = instantiate();
@@ -134,7 +139,9 @@ assert.equal(row.resultFingerprint.storage, nativeDigest.toString('hex'));
 function frame(entry, input, status, checkFrame) {
     assert.equal(fresh.begin(entry,input.length,1400000n,10000000n),0);
     new Uint8Array(fresh.data.buffer, fresh.control()[2], input.length).set(input);
-    assert.equal(fresh.hc_run(),status);
+    const actual = fresh.hc_run();
+    assert.equal(actual,status,
+        `entry ${entry}, detail ${fresh.control()[6]}, site ${fresh.control()[7]}`);
     if (status === 0) {
         const [, , , , ptr, n] = fresh.control();
         checkFrame(new Uint8Array(fresh.data.buffer,ptr,n));
@@ -146,6 +153,12 @@ function frame(entry, input, status, checkFrame) {
 }
 const nested = Uint8Array.from(Buffer.from('02000000c3a90100000001000000ff0000000000000080','hex'));
 frame(7,nested,0, data => assert.deepEqual(data,nested));
+// core.string switches to the byte-vector validator at 128 bytes.
+const longLabel = new TextEncoder().encode('é'.repeat(64));
+const longRow = Uint8Array.of(128,0,0,0, ...longLabel, ...nested.subarray(6));
+frame(7,longRow,0, data => assert.deepEqual(data,longRow));
+longRow[4+64] = 255;
+frame(7,longRow,1, () => fresh.cause(0,18,68n));
 frame(7,Uint8Array.of(1,0,0,0,255),1, () => fresh.cause(0,18,4n));
 frame(7,Uint8Array.of(0,0,0,0,1,0,0,0,0,0,0,0),1, () => fresh.cause(0,22,8n));
 frame(7,Uint8Array.of(0,0,0,0,2,0,0,0),1, () => fresh.cause(0,17,4n));
@@ -155,7 +168,32 @@ frame(9,new Uint8Array(),0, data => {
     assert.deepEqual(Array.from(data.subarray(0,4)),[32,0,0,0]);
     assert.deepEqual(Buffer.from(data.subarray(4)),nativeDigest);
 });
-console.log(`compute ABI v1 passed on Node ${process.version} in 16 invocations`);
+// Reusing one instance must reclaim the staged, decoded and result buffers.
+// Alternate sizes so leaking either allocation eventually exhausts fixed memory.
+const echoes = [1024,65536].map(n => {
+    const bytes = new Uint8Array(4+n);
+    new DataView(bytes.buffer).setUint32(0,n,true);
+    bytes.fill(0xa5,4);
+    return bytes;
+});
+let peak = 0;
+for (let i = 0; i < 2000; i++) {
+    const bytes = echoes[i % 2];
+    // One exact-capacity decoded payload, then the output rounded to eight bytes.
+    const room = BigInt((bytes.length-4) + Math.ceil(bytes.length/8)*8);
+    assert.equal(fresh.begin(8,bytes.length,room,10000000n),0);
+    const start = fresh.control()[2];
+    new Uint8Array(fresh.data.buffer,start,bytes.length).set(bytes);
+    assert.equal(fresh.hc_run(),0);
+    const [, , , , at, size] = fresh.control();
+    assert.equal(size,bytes.length);
+    assert.deepEqual(new Uint8Array(fresh.data.buffer,at,size),bytes);
+    const end = Math.max(start+bytes.length,at+size);
+    if (i < 2) peak = Math.max(peak,end);
+    else assert.ok(end <= peak,'transport high-water mark grew on reuse');
+    assert.equal(fresh.hc_release(),0);
+}
+console.log(`compute ABI v1 passed on Node ${process.version} in ${completedRuns} invocations`);
 
 if (process.argv[4]) {
     const {resolve, join} = await import('node:path');

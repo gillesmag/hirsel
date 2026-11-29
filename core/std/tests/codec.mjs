@@ -80,6 +80,26 @@ export function vectors(c) {
   for (const [name,value,bytes] of [['u16',4660,'1234'],['u32',7,'00000007'],['u64',9007199254740993n,'0020000000000001'],['i8',-1,'7f'],['i16',-2,'7ffe'],['i32',-3,'7ffffffd'],['bool',true,'01'],['string','a\0b','6100ff620000'],['bytes',from('00ff'),'00ffff0000']]) vector(c.keys[name],value,bytes);
   vector(c.makeCodec([18,[[9],[13]]],[],true),[-1,'a'],'7fffffff610000');
   for (const bytes of ['00','0001']) assert.throws(() => c.keys.bytes.decode(from(bytes)),c.Malformed);
+  const limits = {maxBytes: 16, maxNodes: 3, maxDepth: 2};
+  const payload = from('ee12ffef').subarray(1,3);
+  const pair = [payload, ''];
+  Object.defineProperty(pair, 1, {get() {
+    payload.fill(0);
+    return 'é';
+  }});
+  const plan = c.planValue([18,[[14,[3]],[13]]], [], pair, limits);
+  assert.equal(plan.size, 12);
+  const framed = new Uint8Array(14).fill(0x7f);
+  plan.writeInto(framed.subarray(1,13));
+  assert.equal(hex(framed), '7f0200000012ff02000000c3a97f');
+  assert.throws(() => plan.writeInto(framed), TypeError);
+  assert.throws(() => c.planValue([14,[3]], [], new Uint8Array(new SharedArrayBuffer(4)), limits), TypeError);
+  assert.throws(() => c.planValue([14,[0]], [], Array(3), limits), RangeError);
+  assert.throws(() => c.planValue([16,[16,[0]]], [], {tag:'Some',value:{tag:'Some'}}, limits), RangeError);
+  assert.throws(() => c.planValue([13], [], '😀'.repeat(4), limits), RangeError);
+  assert.throws(() => c.planValue([13], [], '\ud800', limits), TypeError);
+  const oversized = new Proxy([], {get: (_, k) => k === 'length' ? 2**32 : undefined});
+  assert.throws(() => c.planValue([14,[0]], [], oversized, limits), RangeError);
   return {cases};
 }
 

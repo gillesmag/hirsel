@@ -45,15 +45,128 @@ class Writer {
     else for (let i = 0; i < bytes.length; i++) this.bytes[at + i] = bytes[i] ^ 255;
   }
   count(n) {
-    if (!Number.isInteger(n) || n < 0 || n > 0xffffffff) throw new RangeError('u32 count');
-    const at = this.reserve(4);
-    this.view.setUint32(at, this.inverted ? ~n : n, true);
+    checkCount(n);
+    this.scalar(4, dataView.setUint32, this.inverted ? ~n : n, true);
   }
+  scalar(width, set, value, little) {
+    const at = this.reserve(width);
+    set.call(this.view, at, value, little);
+  }
+  string(value, key) { writeBytes(stringBytes(value), this, key); }
+  identity(start) { return keyString(this.bytes.subarray(start, this.size)); }
   byte(n) { const at = this.reserve(1); this.bytes[at] = this.inverted ? n ^ 255 : n; }
   finish() {
     return this.size === this.bytes.length ? this.bytes : this.bytes.slice(0, this.size);
   }
 }
+function checkCount(n) {
+  if (!Number.isInteger(n) || n < 0 || n > 0xffffffff) throw new RangeError('u32 count');
+}
+
+const typedArray = Object.getPrototypeOf(Uint8Array.prototype);
+const typedGet = name => Object.getOwnPropertyDescriptor(typedArray, name).get;
+const byteBuffer = typedGet('buffer'), byteOffset = typedGet('byteOffset'), byteLength = typedGet('byteLength');
+const arrayBufferLength = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength').get;
+
+export function stableSpan(bytes) {
+  const buffer = byteBuffer.call(bytes);
+  // The intrinsic getter accepts normal ArrayBuffers from any realm and
+  // refuses SharedArrayBuffer. The span can then be read synchronously.
+  arrayBufferLength.call(buffer);
+  return new Uint8Array(buffer, byteOffset.call(bytes), byteLength.call(bytes));
+}
+
+class FixedPlan {
+  constructor(maxBytes, maxNodes, maxDepth) {
+    this.maxBytes = maxBytes;
+    this.remaining = maxNodes;
+    this.maxDepth = maxDepth;
+    this.depth = 0;
+    this.size = 0;
+    this.inverted = false;
+    this.writes = [];
+  }
+  enter() {
+    if (--this.remaining < 0 || ++this.depth > this.maxDepth) {
+      throw new RangeError('compute codec traversal limit');
+    }
+  }
+  leave() { this.depth--; }
+  reserve(width) {
+    if (width > this.maxBytes - this.size) throw new RangeError('compute wire size limit');
+    const at = this.size;
+    this.size += width;
+    return at;
+  }
+  scalar(width, set, value, little) {
+    const at = this.reserve(width);
+    this.writes.push({at, width, set, value, little});
+  }
+  byte(n) { this.scalar(1, dataView.setUint8, this.inverted ? n ^ 255 : n, true); }
+  count(n) {
+    checkCount(n);
+    this.scalar(4, dataView.setUint32, this.inverted ? ~n : n, true);
+  }
+  put(bytes) {
+    const value = stableSpan(bytes);
+    const width = value.length;
+    const at = this.reserve(width);
+    // Later getters can detach or mutate the original buffer.
+    if (width) this.writes.push({at, width, value: new Uint8Array(value), inverted: this.inverted});
+  }
+  string(value) {
+    if (typeof value !== 'string') throw new TypeError('expected String');
+    let width = 0;
+    const room = this.maxBytes - this.size - 4;
+    if (value.length > room) throw new RangeError('compute wire size limit');
+    for (let i = 0; i < value.length; i++) {
+      const unit = value.charCodeAt(i);
+      if (unit < 0x80) width++;
+      else if (unit < 0x800) width += 2;
+      else if (unit < 0xd800 || unit >= 0xe000) width += 3;
+      else {
+        const low = value.charCodeAt(++i);
+        if (unit >= 0xdc00 || !(low >= 0xdc00 && low < 0xe000)) {
+          throw new TypeError('unpaired surrogate');
+        }
+        width += 4;
+      }
+      if (width > room) throw new RangeError('compute wire size limit');
+    }
+    this.count(width);
+    const at = this.reserve(width);
+    if (width) this.writes.push({at, width, value});
+  }
+  identity(start) {
+    const key = new Uint8Array(this.size - start);
+    const view = new DataView(key.buffer);
+    // Only the just-written key participates in comparison.
+    for (let i = this.writes.length - 1; i >= 0; i--) {
+      const row = this.writes[i];
+      if (row.at < start) break;
+      this.writeRow(row, key, view, row.at - start);
+    }
+    return keyString(key);
+  }
+  writeRow(row, bytes, view, at) {
+    if (row.set) {
+      row.set.call(view, at, row.value, row.little);
+    } else if (typeof row.value === 'string') {
+      text.encodeInto(row.value, bytes.subarray(at, at + row.width));
+    } else {
+      if (!row.inverted) bytes.set(row.value, at);
+      else for (let i = 0; i < row.width; i++) bytes[at + i] = row.value[i] ^ 255;
+    }
+  }
+  writeInto(bytes) {
+    if (!(bytes instanceof Uint8Array) || bytes.byteLength !== this.size) {
+      throw new TypeError('expected the measured frame destination');
+    }
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    for (const row of this.writes) this.writeRow(row, bytes, view, row.at);
+  }
+}
+
 function numberInteger(width, min, max, get, set) {
   const signed = min < 0;
   // Signed getters extend the sign bit, so their inversion mask is -1.
@@ -73,8 +186,7 @@ function numberInteger(width, min, max, get, set) {
       if (width === 1) {
         w.byte(raw);
       } else {
-        const at = w.reserve(width);
-        set.call(w.view, at, w.inverted ? ~raw : raw, !key);
+        w.scalar(width, set, w.inverted ? ~raw : raw, !key);
       }
     }
   };
@@ -89,8 +201,8 @@ function bigInteger(min, max, get) {
     write(value, w, key) {
       if (typeof value !== 'bigint') throw new TypeError('expected bigint');
       if (value < min || value > max) throw new RangeError('integer out of range');
-      const raw = key ? value ^ min : value, at = w.reserve(8);
-      w.view.setBigUint64(at, w.inverted ? ~raw : raw, !key);
+      const raw = key ? value ^ min : value;
+      w.scalar(8, dataView.setBigUint64, w.inverted ? ~raw : raw, !key);
     }
   };
 }
@@ -119,7 +231,7 @@ function readBytes(r, key, borrow = false) {
 }
 function writeBytes(bytes, w, key) {
   if (!(bytes instanceof Uint8Array)) throw new TypeError('expected Uint8Array');
-  if (!key) { w.count(bytes.length); w.put(bytes); return; }
+  if (!key) { w.count(byteLength.call(bytes)); w.put(bytes); return; }
   for (const b of bytes) { w.byte(b); if (b === 0) w.byte(255); } w.byte(0); w.byte(0);
 }
 function decodeString(bytes) { try { return utf8.decode(bytes); } catch { throw new Malformed('invalid UTF-8'); } }
@@ -151,7 +263,7 @@ function readParts(parts, r) {
   for (const part of parts) values.push(part(r));
   return values;
 }
-function compileReader(root, definitions, key) {
+function compileReader(root, definitions, key, bounded = false) {
   const readers = [];
 
   function definition(index) {
@@ -190,6 +302,14 @@ function compileReader(root, definitions, key) {
   }
 
   function compile(t) {
+    const read = node(t);
+    if (!bounded) return read;
+    return r => {
+      if (--r.remaining < 0 || ++r.depth > r.maxDepth) throw new Malformed('compute codec traversal limit');
+      try { return read(r); } finally { r.depth--; }
+    };
+  }
+  function node(t) {
     const op = t[0];
     if (integers[op]) return integers[op].reader(key);
     switch (op) {
@@ -258,39 +378,60 @@ function compileReader(root, definitions, key) {
   return compile(root);
 }
 function write(t, defs, value, w, key) {
+  if (!w.enter) return writeNode(t, defs, value, w, key);
+  w.enter();
+  try { writeNode(t, defs, value, w, key); }
+  finally { w.leave(); }
+}
+function writeNode(t, defs, value, w, key) {
   const op = t[0];
   if (integers[op]) { integers[op].write(value,w,key); return; }
   if (op === 0) { if (value !== undefined) throw new TypeError('expected unit'); return; }
   if (op === 20) throw new TypeError('Never has no values');
   if (op === 1) { if (typeof value !== 'boolean') throw new TypeError('expected bool'); w.byte(value ? 1 : 0); return; }
   if (op === 2) {
-    const bytes = stringBytes(value); const points = Array.from(value);
-    if (points.length !== 1 || bytes.length === 0) throw new TypeError('expected char'); w.count(value.codePointAt(0)); return;
+    if (typeof value !== 'string') throw new TypeError('expected char');
+    const c = value.codePointAt(0);
+    if (value.length !== (c > 0xffff ? 2 : 1) || (c >= 0xd800 && c < 0xe000)) {
+      throw new TypeError('expected char');
+    }
+    w.count(c); return;
   }
   if (op === 11 || op === 12) {
     if (typeof value !== 'number') throw new TypeError('expected float');
-    const at = w.reserve(op === 11 ? 4 : 8), view = w.view;
-    if (op === 11) { if (Number.isNaN(value)) view.setUint32(at,0x7fc00000,true); else view.setFloat32(at,value,true); }
-    else { if (Number.isNaN(value)) view.setBigUint64(at,0x7ff8000000000000n,true); else view.setFloat64(at,value,true); }
-    if (w.inverted) for (let i = at; i < w.size; i++) w.bytes[i] ^= 255;
+    // Float rows exist only in the value schema, so inversion never applies.
+    if (op === 11) {
+      if (Number.isNaN(value)) w.scalar(4, dataView.setUint32, 0x7fc00000, true);
+      else w.scalar(4, dataView.setFloat32, value, true);
+    } else {
+      if (Number.isNaN(value)) w.scalar(8, dataView.setBigUint64, 0x7ff8000000000000n, true);
+      else w.scalar(8, dataView.setFloat64, value, true);
+    }
     return;
   }
-  if (op === 13) { writeBytes(stringBytes(value),w,key); return; }
+  if (op === 13) { w.string(value,key); return; }
   if (op === 14) {
     if (t[1][0] === 3) { writeBytes(value,w,key); return; }
     if (!Array.isArray(value)) throw new TypeError('expected List');
-    w.count(value.length); for (const item of value) write(t[1],defs,item,w,key); return;
+    const n = value.length;
+    w.count(n);
+    for (let i = 0; i < n; i++) write(t[1],defs,value[i],w,key);
+    return;
   }
   if (op === 15) {
     if (!(value instanceof Map)) throw new TypeError('expected Map');
-    const seen = new Set(); w.count(value.size);
+    const seen = new Set(), n = value.size;
+    w.count(n);
     for (const [k,v] of value) {
+      if (seen.size >= n) throw new TypeError('map changed during encoding');
       const start = w.size;
       write(t[1],defs,k,w,key);
-      const identity = keyString(w.bytes.subarray(start,w.size));
+      const identity = w.identity(start);
       if (seen.has(identity)) throw new TypeError('duplicate map key'); seen.add(identity);
       write(t[2],defs,v,w,key);
-    } return;
+    }
+    if (seen.size !== n) throw new TypeError('map changed during encoding');
+    return;
   }
   if (op === 16 || op === 17) {
     const names = op === 16 ? ['None','Some'] : ['Ok','Error'], tag = names.indexOf(value?.tag);
@@ -310,7 +451,8 @@ function write(t, defs, value, w, key) {
   const d = defs[t[1]];
   if (d.kind === 2) { write(d.body,defs,value,w,key); return; }
   if (d.kind === 0) { for (const field of d.body) if (!field.removed) write(field.type,defs,value[field.name],w,key); return; }
-  const tag = d.body.findIndex(v => !v.removed && v.name === value?.tag);
+  const name = value?.tag;
+  const tag = d.body.findIndex(v => !v.removed && v.name === name);
   if (tag < 0) throw new TypeError('unknown variant'); w.count(tag);
   const fields = d.body[tag].fields;
   const values = fields.length === 1 ? [value.value] : fields.length === 0 ? [] : value.values;
@@ -323,6 +465,28 @@ export function makeCodec(root, definitions = [], key = false) {
     encode(value) { const w = new Writer(); write(root,definitions,value,w,key); return w.finish(); },
     decode(bytes) { const r = new Reader(bytes); const value = read(r); r.done(); return value; }
   });
+}
+export function boundedDecoder({root, definitions}, {maxNodes, maxDepth}) {
+  const read = compileReader(root, definitions, false, true);
+  return bytes => {
+    const r = new Reader(bytes);
+    Object.assign(r, {remaining:maxNodes, depth:0, maxDepth});
+    const value = read(r);
+    r.done();
+    return value;
+  };
+}
+export function planValue(root, definitions, value, limits) {
+  return planArguments([{root, definitions}], [value], limits);
+}
+export function planArguments(parameters, values, {maxBytes, maxNodes, maxDepth}) {
+  if (parameters.length !== values.length) throw new TypeError('compute argument count');
+  if (![maxBytes, maxNodes, maxDepth].every(n => Number.isSafeInteger(n) && n >= 0)) {
+    throw new RangeError('invalid compute codec limit');
+  }
+  const plan = new FixedPlan(maxBytes, maxNodes, maxDepth);
+  parameters.forEach(({root, definitions}, i) => write(root, definitions, values[i], plan, false));
+  return Object.freeze({size: plan.size, writeInto: bytes => plan.writeInto(bytes)});
 }
 export const values = Object.freeze(Object.fromEntries(['unit','bool','char','u8','u16','u32','u64','i8','i16','i32','i64','f32','f64','string'].map((name,op) => [name,makeCodec([op])]).concat([['bytes',makeCodec([14,[3]])]])));
 export const keys = Object.freeze(Object.fromEntries(['bool','u8','u16','u32','u64','i8','i16','i32','i64','string'].map(name => [name,makeCodec([{bool:1,u8:3,u16:4,u32:5,u64:6,i8:7,i16:8,i32:9,i64:10,string:13}[name]],[],true)]).concat([['bytes',makeCodec([14,[3]],[],true)]])));

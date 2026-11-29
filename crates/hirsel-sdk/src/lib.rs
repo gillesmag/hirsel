@@ -7,6 +7,7 @@ type Error = Box<dyn std::error::Error>;
 pub const RUNTIME: &str = include_str!("sdk_codec.js");
 const DECLARATIONS: &str = include_str!("sdk_codec.d.ts");
 
+pub mod compute;
 mod describe;
 mod http;
 mod manifest;
@@ -184,6 +185,12 @@ impl Schema {
         )
     }
     pub fn declarations(&self, name: &str) -> String {
+        let mut out = self.type_declarations(name);
+        out.push_str(&format!("export const {name}: Codec<{name}>;\n"));
+        out
+    }
+
+    fn type_declarations(&self, name: &str) -> String {
         let mut out = String::new();
         for (i, d) in self.definitions.iter().enumerate() {
             let mut ty = match d["kind"].as_u64().unwrap() {
@@ -229,7 +236,7 @@ impl Schema {
             out.push_str(&format!("export type {name}Def{i} = {ty};\n"));
         }
         out.push_str(&format!(
-            "export type {name} = {};\nexport const {name}: Codec<{name}>;\n",
+            "export type {name} = {};\n",
             Self::typescript(&self.root, name)
         ));
         out

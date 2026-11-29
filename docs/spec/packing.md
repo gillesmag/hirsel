@@ -975,3 +975,8 @@ The [slot activation law](../../crates/hirsel-code/src/tests.rs) checks
 | G10 | hostile compiles: no pack host exit |
 | G11 | hostile runtime: no pack host exit other than the PACK-9 fault stop; dead cohorts fault |
 | G12 | a million load and unload rounds return resident memory to within 2% |
+
+The freestanding compute product binds its SEM-10 value schemas, storage
+fingerprints and code revisions in the `hirsel.compute.v1` custom section.
+The artifact digest and the descriptor digest bind the generated SDK to its
+module ([compute bindings](sdk.md#freestanding-compute-bindings)).

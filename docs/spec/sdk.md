@@ -1,6 +1,6 @@
 # Generated TypeScript bindings
 
-`hirsel sdk ts <program> --output <dir>` builds the program and runs its describe
+`hirsel sdk ts <program> --output <dir>` for a native target builds the program and runs its describe
 launch mode. It emits ES modules and `.d.ts` declarations for Node and
 browsers, along with the TypeScript client runtime.
 The output directory has `package.json` with `"type": "module"`, so Node loads
@@ -612,3 +612,33 @@ messageOffset:u32, messageBytes:u32` in that order. Unused words are zero.
 | Truncated, Invalid, Utf8, Duplicate, Trailing, Schema, Value | 16 through 22 | SEM-10 byte offset in a. |
 | CountOverflow | 23 | Unrepresentable count in a. |
 | HostMemory | 32 | Run stop in the control record. |
+
+## Freestanding compute bindings
+
+`hirsel sdk ts DIR --target wasm32-unknown-unknown --entry DEFINITION --output OUT`
+writes an ESM package and `compute.wasm`. The build and SDK commands use the same
+checked exports, codecs, fixed memory profile and linker inputs. The generator
+publishes the directory after all files have been produced.
+
+`load(source)` accepts a byte array, array buffer or successful Response and
+returns a promise for one binding. It verifies the complete module's SHA-256
+digest and the canonical JSON descriptor digest before instantiation. The
+`hirsel.compute.v1` custom section maps each dense entry ID to its path, code
+revision, parameter and result schemas, SEM-10 storage and schema fingerprints.
+It records the physical profile, wire and traversal limits, and the definition
+and source offset for each diagnostic site.
+
+`binding.call.<module>.<name>(...arguments, {bytes, steps})` accepts unsigned
+64-bit budgets as bigint. It takes a bounded snapshot of the arguments and
+writes their SEM-10 representation into the staged span. A raw call through
+`binding.raw` takes the complete encoded argument tuple. The guest decodes
+every argument, rejects trailing input, calls the selected function, measures
+the result and encodes it within the output cap. Nominal conversions participate
+in decode. A successful call returns owned bytes for each byte field. The raw
+result holds one owned byte array. Reentry on a live call is refused.
+
+The outcome tags are `Returned`, `Failed`, `Refused` and `Stopped`. Details
+preserve the primary cause and its cleanup causes in order. Ordinary release
+clears the invocation even when a caller conversion throws. HostMemory retires
+the instance. A trap or invalid ABI projection raises `EngineFault` and retires
+the instance. The next call on that binding creates a fresh instance.
