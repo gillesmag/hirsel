@@ -296,7 +296,7 @@ Three failures stay distinct: a validation error (`Corrupt`, `Dangling` or `Unsu
 | `head` | 7 | HEADER(seq = position) ‖ HEAD ‖ AUTHORITY, then ATTACH while the Place is attached to a host stream (§12.11.2) | genesis: create (`If-None-Match: *`); after that only `store_if` with `Match(t)` (§12.3) |
 | `e-<position>-<epoch>-<digest>` | 2 | one entry: HEADER(seq = position, `prev_end` 0) ‖ LINK ‖ body frames | create-only |
 | `m-<generation>-<epoch>-<digest>` | 1 | a MANIFEST (AP14) | create-only |
-| `p-<seq>-<epoch>-<digest>` | 3 | a pack (class 0, 1 or 2) | create-only multipart (`upload(NoClobber)`, `parts`, `complete`) |
+| `p-<seq>-<epoch>-<digest>` | 3 | a pack (class 0, 1, 2, 3 or 4) | create-only multipart (`upload(NoClobber)`, `parts`, `complete`) |
 | `l-<position>-<epoch>-<digest>` | 8 | a locator chunk: HEADER(seq = the position of the CHECKPOINT entry that first wrote it) ‖ one LOCATE frame ("The pack locator") | create-only |
 
 - **Create-only everywhere**. Every entry, MANIFEST, pack and chunk is written with `If-None-Match: *`, and a name is never written twice with different bytes:

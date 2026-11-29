@@ -258,10 +258,10 @@ ArchiveStagedSafe ==
     (archive.uploaded \cap Objects(archive.history, (archive.through+1)..Current(archive)))
         \subseteq archive.sink
 
-Init ==
-    /\ head = [res |-> "T", refs |-> [x \in Keys |-> Hot(x)],
+InitFor(res) ==
+    /\ head = [res |-> res, refs |-> IF res = "M" THEN MemRefs ELSE [x \in Keys |-> Hot(x)],
                u |-> IF WithBuild THEN Hot(NKeys + 1) ELSE Mem]
-    /\ gen = [hres |-> "T", hrefs |-> MemRefs, hu |-> Mem, pin |-> NoRoot, queue |-> {},
+    /\ gen = [hres |-> res, hrefs |-> MemRefs, hu |-> Mem, pin |-> NoRoot, queue |-> {},
               fork |-> NoFork, build |-> NoRoot, img |-> NoRoot, cells |-> {},
               listed |-> {}, live |-> [p \in Packs |-> {}]]
     /\ packRows = [p \in Packs |-> <<>>]
@@ -278,6 +278,8 @@ Init ==
     /\ rewind = "none"
     /\ ev = {}
     /\ crashes = 0
+
+Init == InitFor("T")
 
 -----------------------------------------------------------------------------
 \* Commits and Snapshots (between cuts).

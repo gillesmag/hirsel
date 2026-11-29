@@ -46,3 +46,10 @@ StoreFollowerCapture - cache_skips_witness follower_capture NoReclaimedRead  a p
 StoreFollowerCapture - reclaim_before_sync follower_capture NoFalseReclaim   the witness reports Reclaimed(G) from a renamed MANIFEST before its O1 directory sync, and a power cut keeps the old generation (§13.5 "Followers", Ordering)
 StoreFollowerCapture - witness_before_open follower_capture NoFalseAbsent   the witness compares the MANIFEST identity taken before the pack open, so a pack AP16 removed after a newer durable cut is reported Corrupt(Absent) instead of Reclaimed(G) (§13.5 "Followers", Decide a Cold read)
 StoreFollowerCapture - capture_skips_o1 follower_capture CaptureDurable   a capture confirms a renamed MANIFEST without the O1 directory sync, so a power cut can drop the generation the follower reads (§13.5 "Followers", Capture; §3.3b O1)
+
+# Bucket publication and capture (objects@1 and sim@1, §§12.5–12.6, 13.5).
+StoreBucketFollower - head_before_last_pack bucket_follower HeadComplete
+StoreBucketFollower - warm_after_expiry bucket_follower NoExpiredValue
+StoreBucketFollower - every_head_evicts bucket_follower NoFalseReclaim
+StoreBucketFollower - missing_is_reclaim bucket_follower MissingVerdict
+StoreBucketFollower - latest_locator_only bucket_follower ProtectedClosure

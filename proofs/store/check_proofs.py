@@ -98,12 +98,17 @@ BOUNDS["direct_replay"] = {"MaxOps": "4"}
 # Directory follower capture retention (STORE-SPEC §13.5 "Followers"): three
 # publishes, three packs, one lost or kept unsynced rename, one erased pack.
 BOUNDS["follower_capture"] = {"MaxPub": "3", "MaxPack": "3", "MaxCrash": "1", "MaxErase": "1"}
+BOUNDS["bucket_follower"] = {}
+BOUNDS["bucket_cycle"] = BOUNDS["retention_tail"]
 ARCHIVE_INVARIANTS = ["ArchiveComplete", "ArchiveIntervals", "ArchiveBounded", "ArchiveSourceReadable", "ArchiveStagedSafe"]
 
 INVARIANTS = {
     "StoreRetention": ["RetainReachable", "SnapReadable", "ImageComplete", "AckedDurable",
                        "IdleReachesNoFrame", "ProbeClaim", "Progress", "CellsListed", "IdleProgress"],
     "StoreDirectReplay": ["StampDisjoint", "CounterCovers"],
+    "StoreBucketFollower": ["HeadComplete", "ProtectedClosure", "WholeCapture", "AckSelected", "NoExpiredValue",
+                            "NoFalseReclaim", "MissingVerdict"],
+    "StoreBucketResidency": ["RetainReachable", "SnapReadable", "SelectedCut", "BoundMark"],
     "StoreFollowerCapture": ["NoReclaimedRead", "NoFalseReclaim", "NoFalseAbsent",
                              "CaptureDurable", "FloorDurable"],
     "StoreDirectPack": [*ARCHIVE_INVARIANTS, "DirectReadable", "FollowerReadable"],
@@ -130,6 +135,8 @@ PREVIEW_WATCH = ["retireOverExtend", "extendOverRetire", "lapsedExtend", "bumpOv
 # (about 5 minutes each on 8 workers) run only with --deep.
 BASELINES = [
     ("direct-replay", "StoreDirectReplay", None, "direct_replay", False),
+    ("bucket-follower", "StoreBucketFollower", None, "bucket_follower", False),
+    ("bucket-residency-cycle", "StoreBucketResidency", "v2164", "bucket_cycle", False),
     ("follower-capture", "StoreFollowerCapture", None, "follower_capture", False),
     ("direct-pack", "StoreDirectPack", "v2164", "direct", False),
     ("foreign-pack", "StorePreviewPack", "v2164", "foreign", False),
@@ -157,9 +164,13 @@ HOLES = [
 # (witness invariant, bounds): each must be violated under the current rules, with
 # Track on, so every behaviour the v2.164 fold adds is reachable (not vacuous).
 COVER_MODULE = {"direct_replay": "StoreDirectReplay", "direct": "StoreDirectPack", "foreign": "StorePreviewPack",
-                "follower_capture": "StoreFollowerCapture"}
-UNRULED = ("direct_replay", "follower_capture")
+                "follower_capture": "StoreFollowerCapture", "bucket_follower": "StoreBucketFollower",
+                "bucket_cycle": "StoreBucketResidency"}
+UNRULED = ("direct_replay", "follower_capture", "bucket_follower")
 COVERS = [
+    ("NoRetainedRead", "bucket_follower"), ("NoPresentReclaim", "bucket_follower"),
+    ("NoLostReplyRace", "bucket_follower"), ("NoLateCAS", "bucket_follower"),
+    ("NoResidencyCycle", "bucket_cycle"),
     # One per §13.12 L66 follower-capture case (follower_laws, tiered_open_laws,
     # store_mixed_tail_laws via the warm hit, follower_crash_laws).
     ("NoWarmReclaim", "follower_capture"), ("NoColdReclaim", "follower_capture"),
@@ -198,10 +209,10 @@ def classpath():
 
 def write_cfg(path, module, rules, mutant, bounds, invariants, track, properties=(), extra=None):
     spec = {"archive": "ArchiveSpec", "preview": "PreviewSpec", "direct": "DirectSpec",
-            "foreign": "ForeignSpec"}.get(bounds, "Spec")
+            "bucket_cycle": "CycleSpec", "foreign": "ForeignSpec"}.get(bounds, "Spec")
     lines = [f"SPECIFICATION {spec}", "CONSTANTS"]
     lines += [f"    {k} = {v}" for k, v in {**BOUNDS[bounds], **(extra or {})}.items()]
-    if module in ("StoreRetention", "StorePreviewHold", "StoreDirectPack", "StorePreviewPack"):
+    if module in ("StoreBucketResidency", "StoreRetention", "StorePreviewHold", "StoreDirectPack", "StorePreviewPack"):
         lines.append(f"    Track = {'TRUE' if track else 'FALSE'}")
     if rules is not None:
         lines.append(f'    Rules = "{rules}"')
