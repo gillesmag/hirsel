@@ -1225,21 +1225,14 @@ Directory journal writes use the provider durability and alignment contracts bel
   - **`Direct`** is `Durable` with an alignment contract. Every `write_at` and `zero_at` on the handle must have an offset, a length and (for `write_at`) a buffer address that are multiples of A. Otherwise the host returns `Other(22)` (EINVAL; `IoError` is `NotFound | Denied | Exists | Closed | Other(u32)`, `core/core/core.hirsel:321`) without issuing any I/O.
   - The host checks that contract itself on every provider, the sim fs and the crash bridge included. It does not rely on the file system to refuse.
   - **What the open asks for.** Where the provider accepts O_DIRECT with `statx` `STATX_DIOALIGN` offset and memory alignments that divide A, the host opens O_DIRECT|O_DSYNC. Otherwise it opens O_DSYNC alone and keeps the same contract.
-  - On a ring host it is one `WRITEV` whose iovecs all point at one read-only, runtime-owned, A-aligned zero region of 64 KiB. A 1 MiB step is 16 iovecs, well under `UIO_MAXIOV`.
-  - On a helper host it is `pwritev` with the same iovecs.
-  - The sim fs and the crash bridge write zeros.
 - **`Durable` and `Direct` in the sim fs and the crash bridge (two events).** The schedule orders two events for each issued write on such a handle.
   - **Readable.** Any subset of the write's 512-byte sectors becomes visible to reads through any handle of the file.
   - **Complete.** The write's result is returned. A successful complete makes every sector durable. A failed complete makes none durable and leaves the readable subset visible.
   - **A power cut** may fall anywhere, including between the two events. It keeps any subset of the sectors that are readable and not yet durable, each old or new. Cuts between the pieces of a split write do the same.
   - **A `sync`** on any handle of the file makes durable the readable sectors of every write that has completed, whether it succeeded or failed, or else the `sync` fails. It makes nothing of an incomplete write durable.
   - **A process crash** keeps each issued, incomplete write pending: its readable and complete events still fall at schedule points after the restart. Its handle's lock is released only at its complete event (BL11).
-  - So the step-1 law on sim keeps its mid-write cut. Without the readable event, sim would make every direct write atomic and hide case (a). Without the gap between the two events, an opener that reads before completion could not be told from one that reads after, and case (d) would stay green without the fence.
-- **Tail image.** The journal task keeps the bytes of the open segment in [⌊e⌋ₐ, e), fewer than A of them, at the head of its group buffer.
-  - **Its initial value.** The Db task, not the journal task, creates segments (open step 8, cut step 1, `disk_new_segment` `store.hirsel:3803`). So the creator hands the journal task the segment's 72 HEADER bytes, the same `Bytes` value it wrote: in the spawn input for the first segment, and in the rotation message for later ones, which becomes `Rotate(HostFile, HostFile, Bytes)`. On a switch, the task copies those 72 bytes to the buffer head and sets e = 72 and w = A. A wrong image would rewrite [0, 72) with other bytes under a good END, which reads as `Corrupt(Header)`. So the image must be the creator's written value, never a re-encoding.
-  - **Later values.** After each group, the image is the bytes this task just wrote in [⌊e⌋ₐ, e). No other writer touches a live segment: each open rotates (§3.4 step 8), and only the journal task writes after creation. So the image is exact.
-  - **The creation block.** The Db task keeps one A-aligned block of A bytes, allocated at open and reused for every segment it creates. It holds the HEADER followed by zeros. The Db task is its only user, so creation allocates nothing new for alignment.
-- **Group buffers.** The head owns two A-aligned buffers, each with room for ⌈max(1, `group_bytes` / 2)⌉ₐ + A bytes. It encodes into the active buffer after the committed prefix. A refused draft leaves that prefix intact. A frame crossing a logical half-buffer window or too large for it uses private storage. On a seal the head copies the trailing partial Direct block to the spare and sends the committed bytes to the worker. The worker returns the buffer after write completion. On Linux a file ring can register both payloads and submit `WRITE_FIXED`; ordinary Direct writes have the same durability. The creation block uses `list.with_capacity_aligned`.
+  - The readable event keeps a mid-write cut visible on sim. The gap between the two events separates an opener that reads before completion from one that reads after.
+- **Tail image.** The bytes of the open segment in [⌊e⌋ₐ, e), fewer than A of them. After its creator, only the journal task writes a live segment, and each open rotates (§3.4 step 8). So the task's copy of those bytes equals the bytes on disk: the creator's written HEADER bytes on a fresh segment, never a re-encoding, and afterwards the bytes of the last group written.
 
 Store file I/O must preserve the durability, cancellation and alignment contracts of the granted provider. The COMMIT and END barriers apply on both host backends.
 
@@ -1250,27 +1243,23 @@ Store file I/O must preserve the durability, cancellation and alignment contract
   - The file is A bytes long, not 72. HEADER readers bound their read by 72 and are unchanged.
 - **A group.** Let the group's frames total g bytes. The task writes the range R = [⌊e⌋ₐ, ⌈e + g⌉ₐ) as one `write_at` from the group buffer: the tail image, then the frames, then zeros up to ⌈e + g⌉ₐ.
   - When the write completes: e += g, w = max(w, ⌈e⌉ₐ), the tail image becomes the bytes in [⌊e⌋ₐ, e) taken from the buffer, and `Synced` follows.
-  - A frame larger than G − A is written in pieces. The first is [⌊e⌋ₐ, ⌊e⌋ₐ + G) with the tail image. Each later piece is a multiple of A at the next aligned offset, and the last is padded.
+  - A frame too large for one write is written in pieces. The first starts at ⌊e⌋ₐ with the tail image. Each later piece is a multiple of A at the next aligned offset, and the last is padded.
   - Each piece is durable at its completion. The ack follows the last piece.
   - A crash between pieces leaves a frame cut short over zeros or at EOF, which is the torn tail (below).
 - **Invariants.** w is a multiple of A, and w ≥ ⌈e⌉ₐ. Every byte in [e, w) is a zero this task wrote durably.
-  - The window includes the padded tail because the padded tail is part of the window: zeros written and durable.
   - When e + g ≤ w, the write overwrites durable zeros in the aligned window.
   - Past w, the write extends the file.
 - **Counters.** `Synced`, END's `d`, F, U, `since` and `prev_end` count frames. The tail image and the pad are not frame bytes.
 - **Window steps (§3.3a).** A due step is `zero_at(segment, w, s)` with s = min(E, ⌈e + T⌉ₐ − w), then w += s.
   - It is due only when w − e < T/2, so e + T > w and s > 0.
-  - It is one durable write, not Z-sized writes plus a sync. With O_DSYNC every write pays a flush, so 32 chunk writes per 1 MiB would cost 32 flushes. The single WRITEV costs one.
-  - Admission (§3.3a) is unchanged: a step runs only on an admitted provider.
+  - It is one durable write, with no separate sync.
 - **Disk (§3.3a).** The file end of a segment is at most max(⌈e⌉ₐ, ⌈e + T⌉ₐ) ≤ e + T + 4,095 at every cut. So the bytes past its frames are at most f + 4,095, and at most 4,095 on a provider that is not admitted.
-  - C-4's disk statement (§11.11) gains up to 4,096 bytes per retained segment, the HEADER block included.
-  - U and every frame count are unchanged.
+  - C-4's disk statement (§11.11) includes up to 4,096 bytes per retained segment for this padding, the HEADER block included.
 - **Not admitted (§3.3a).** T = 0, so no step ever runs. A group still writes R, whose padded tail extends the file to ⌈e⌉ₐ with zeros written in the same O_DSYNC write.
-  - On a direct handle the file system moves i_size only at I/O completion. An extending direct write sets `IOMAP_DIO_COMP_WORK` (`fs/iomap/direct-io.c:755-756`), so a crash mid-write leaves the old size, or a size covering written bytes.
-  - That is [D] for providers other than ext4, and it is never worse than the buffered append it replaces.
+  - On a direct handle the file system moves i_size only at I/O completion, so a crash mid-write leaves the old size, or a size covering written bytes. On providers other than ext4 this is assumed, not verified.
 - The journal writes END on the group-count or elapsed-time trigger in §3.3, and writes a final END on rotation or graceful close.
-- **END.** After the ack: `write_at(end_file, 0, END(d))` on the `Durable` handle, with no `sync`. END stays 96 bytes, unaligned and buffered, because its readers ([disk_read_end](store-journal-support.hirsel)) parse every byte to EOF, and zero padding there would fail them. It reaches io-wq on ext4 (K2) and is off the ack path.
-- **Barrier `Written` (W2).** It is answered when the group's write completes. That now also means durable, which W2 allows.
+- **END.** After the ack: `write_at(end_file, 0, END(d))` on the `Durable` handle, with no `sync`. END stays 96 bytes, unaligned and buffered, because its readers ([disk_read_end](store-journal-support.hirsel)) parse every byte to EOF, and zero padding there would fail them. It is off the ack path.
+- **Barrier `Written` (§3.3 W2).** It is answered when the group's write completes, which on these handles also means durable.
 
 **Segment fence.** The writer retains the exclusive lock on the segment's open file description until its last direct write completes, including after a process crash.
 - **What a free fence means.** `try_lock_shared` on a segment succeeds exactly when no handle holds the segment exclusive. Then:
@@ -1285,7 +1274,7 @@ Store file I/O must preserve the durability, cancellation and alignment contract
     - That happens at genesis over a dead genesis's `j-1`. It also happens at step 8 over a torn-header segment, but there step 5's take has already waited the block out, so the poll answers at once. A cut's new segment has never existed, so no one holds its fence.
     - The wait is therefore one device write, which a hung device stretches no further than it stretches a `sync`.
   - **The journal task closes its segment handle once its last write completes.** It does so at rotation (§3.3), at `close`, at drop (§1.10), and when it ends with `Failed(e)` (§3.8). The close releases the fence. A poisoned Db keeps `LOCK` but holds no segment handle (BL6).
-  - Both backends, the sim fs and the crash bridge follow the rule. On a helper host a `pwrite` keeps its thread, and with it the file, alive until it returns. A synchronous direct write waits in TASK_UNINTERRUPTIBLE until its bios finish (`fs/iomap/direct-io.c:860-868`), so even SIGKILL cannot end the thread first. So the fence holds there too, and a helper-host opener waits out a ring-host owner the same way.
+  - Both backends, the sim fs and the crash bridge follow the rule. On a helper host a synchronous direct write keeps its thread, and with it the file, alive until its I/O finishes, even under SIGKILL. So a helper-host opener waits out a ring-host owner the same way.
 - **The opener (§3.4 step 5).** Under `LOCK`, `open` takes `try_lock_shared` on each segment's read handle before it syncs and reads that segment. Shared is enough, because only an exclusive holder (a writing handle) can have writes in flight. It also lets the opener pass a reader's shared fence without waiting.
   - This covers every segment step 5 opens. That includes a last segment with a bad header, which step 5 treats as absent and step 8 re-creates with `Write`. Without the take, a dead owner's creation block landing after the re-creation would overwrite the new owner's first frames.
   - **The wait.** While `try_lock_shared` answers false, the opener waits one [`store.journal.lock_poll_ns`](../../../docs/operator-settings.md#store-journal-lock-poll-ns) on the open's clock and tries again, with **no deadline**. [`store.lock_wait_ms`](../../../docs/operator-settings.md#store-lock-wait-ms) governs `LOCK` only, so a fence never makes `open` return `Held`.
@@ -1295,32 +1284,33 @@ Store file I/O must preserve the durability, cancellation and alignment contract
     - a failed journal task closes its handle (§3.8).
     So the wait ends when the device completes that write. A device that never completes it would hang the open's `sync` the same way.
   - The opener releases the fence (`unlock`, then close) when it has read the segment. A dead owner can issue nothing more, and step 8 writes only new segments.
-  - **Why the sync runs after the fence (2249 M4).** A free fence means every write has completed, not that every write is durable. A write that completed with an error left bytes that are readable and that a power cut can take back.
-    - The sync after the fence either makes those bytes durable or fails, and a failure ends the open with `Io(e)`. A flush covers every command completed before it. On ext4, an fsync of a clean inode still sends one: `jbd2_trans_will_send_data_barrier` returns 0 for a committed transaction, so `blkdev_issue_flush` runs (`fs/ext4/fsync.c:123-125`, `:177-179`).
+  - **Why the sync runs after the fence.** A free fence means every write has completed, not that every write is durable. A write that completed with an error left bytes that are readable and that a power cut can take back.
+    - The sync after the fence either makes those bytes durable or fails, and a failure ends the open with `Io(e)`. A flush covers every command completed before it, and the provider sends one even for a clean inode.
     - Without the sync, the opener could name a failed write's bytes in `prev_end`, and a power cut would then make the store `Corrupt(Truncated)`.
   - **Page-cache errors.** This applies only on a page-cache write path: the O_DSYNC-only fallback, or ext4's buffered fallback of a direct write.
     - There a failed write can leave pages readable in the page cache that never reached the device.
-    - A later fsync on another descriptor may not report the error once the writer has seen it (`errseq`). That is §3.8's known limit, which now also covers a new process in the same boot.
+    - A later fsync on another descriptor may not report the error once the writer has seen it (`errseq`). That is §3.8's known limit, which also covers a new process in the same boot.
     - It reaches only frames past the last successful write, and those were never acked. Store does not defend past it, and a reboot clears it.
+
 **Reader captures.** A log@1 follower or live read-only opener uses this protocol without the writer's LOCK.
 1. **Walk.** Read MANIFEST whole. Then, for n = `first_live`, `first_live` + 1, …, open `j-<n>` until NotFound, reading its END file first and then its HEADER.
    - **The order matters.** The creator writes the HEADER block, then END(72) (the barrier table). So an END that reads good implies that the HEADER read after it is the creator's. A reader that read the HEADER first could see a bad HEADER, then a good END, mid-creation, and report a false `Corrupt(Header)` (BL7).
    - When the segment is the last one opened (`j-<n+1>` is NotFound), a short or bad HEADER with a missing or bad END means the segment is absent, and the walk ends before it, as in §3.4 step 5. A bad HEADER with a good END is `Corrupt(Header)`, as is a bad HEADER on any segment that has a successor.
    - The last segment present is the **terminal** segment. Each earlier segment is bounded by its successor's `prev_end`.
-   - **No fence is taken during the walk, and none is ever taken on a segment without a good HEADER (2249 M1).**
+   - **No fence is taken during the walk, and none is ever taken on a segment without a good HEADER.**
 2. **Bound.** Take `try_lock_shared` on the terminal segment's read handle.
    - **Granted: the torn-tail bound.** The segment's bytes are final (what a free fence means, above).
    - **Refused:** probe `LOCK` with `try_lock_shared` on a `Read` handle, then `unlock` at once. A missing `LOCK` file counts as free.
      - **`LOCK` held: the END bound.** A live journal task is writing the segment.
-     - **`LOCK` free:** an exclusive holder without `LOCK` is a dead owner's request still at the device. The reader waits one [`store.journal.lock_poll_ns`](../../../docs/operator-settings.md#store-journal-lock-poll-ns) interval and repeats step 2, within the call's deadline. `open_read_only` has no deadline and waits like the opener. At the deadline the call returns its deadline result (`Behind`, or `Remote(Retriable(Deadline))` mapped as today) and publishes nothing new.
-   - **`LOCK` matters only when the fence is refused.** Once no handle writes the terminal segment, an open owner changes nothing. So a reader reads to the torn tail beside a poisoned owner whose journal task has ended (2249 M3). It does the same beside an opener in steps 2–7 that has not yet created its segment, which removes B1's first trigger (below).
+     - **`LOCK` free:** an exclusive holder without `LOCK` is a dead owner's request still at the device. The reader waits one [`store.journal.lock_poll_ns`](../../../docs/operator-settings.md#store-journal-lock-poll-ns) interval and repeats step 2, within the call's deadline. `open_read_only` has no deadline and waits like the opener. At the deadline the call returns its deadline result (`Behind`, or `Remote(Retriable(Deadline))`) and publishes nothing new.
+   - **`LOCK` matters only when the fence is refused.** Once no handle writes the terminal segment, an open owner changes nothing. So a reader reads to the torn tail beside a poisoned owner whose journal task has ended. It does the same beside an opener in steps 2–7 that has not yet created its segment.
 3. **Gate.** The **capture key** is the MANIFEST bytes' digest, the segment numbers walked, the terminal END file's bytes (or its absence), and the bound.
    - If the key equals the key of this follower's last capture attempt, the capture repeats that attempt's outcome, whether it was published or kept by the monotone rule. It reads no segment and issues no `sync_dir` and no sync. It still revalidates the packs against the MANIFEST.
    - An attempt that ended in an error records no key.
-   - The worker keeps the key. Why the key is enough is under "The capture key", below.
+   - The worker keeps the key. The key is enough because bytes below an END's `d` are acked and are only ever rewritten with the same bytes (the tail image), and a good-header segment with a free fence is final.
 4. **Read** (a changed key).
    - First `sync_dir` (O1, §12.5). Then re-read MANIFEST: if its bytes differ from those the key digested, the capture restarts at step 1. So the MANIFEST a capture publishes was read after a `sync_dir` that covers its name.
-   - **Torn-tail bound.** The reader keeps the fence and syncs the terminal segment. The sync is required, because a free fence means completed, not durable (M4, BL13). It then reads past `d` to the first bad frame as §3.4 step 5 does, and unlocks.
+   - **Torn-tail bound.** The reader keeps the fence and syncs the terminal segment. The sync is required, because a free fence means completed, not durable (BL13). It then reads past `d` to the first bad frame as §3.4 step 5 does, and unlocks.
    - **END bound.** The reader holds no fence and issues no segment sync. It applies only frames of the terminal segment that end at or below that segment's END `d` (the END bound, below).
    - **Middle segments** are read to their successor's `prev_end`, with no sync on either bound. Their bytes below `prev_end` were durable before the successor's HEADER named it (§3.5 step 0, §3.4 step 5), and that holds even across a successor HEADER that is visible before it is durable.
    - A Directory capture whose branches and pins are all resident can open after demotion. The reader validates the pack inventory and deferred-free queue even when the queue still names a class-3 or class-4 pack. A nonzero `deferred_next` records the queue's allocation history and survives its last drain.
@@ -1340,8 +1330,7 @@ Store file I/O must preserve the durability, cancellation and alignment contract
   - Readers fence only good-header segments, and only shared. So a reader never delays a creator, and an opener's shared take passes it.
   - **Lock contention.** An opener with `lock_wait_ms` = 0 makes one `LOCK` attempt. That attempt can meet a reader's shared `LOCK` probe, which the reader holds across two inline calls and makes only when the terminal fence was refused. The opener then returns `Held`, an explicit refusal.
     - Under §12.5's exclusion no opener runs beside a reader. Beside one, `lock_wait_ms` > 0 polls past it.
-    - To reverse it, drop the probe and accept that a `fresh` beside a live writer waits.
-  - A poll whose key has not changed costs file reads of MANIFEST and of each segment's END and HEADER, one inline `try_lock_shared`, and at most one `LOCK` probe. It sends no flush to the writer's device (2249 M2).
+  - A poll whose key has not changed costs file reads of MANIFEST and of each segment's END and HEADER, one inline `try_lock_shared`, and at most one `LOCK` probe. It sends no flush to the writer's device.
 
 **The monotone rule.** A follower's published state never moves backwards on any branch. The worker compares each candidate C with the published capture P that the request names:
 - **C is behind P** when, for some branch id b < `P.next_branch`, any of these holds:
@@ -1358,27 +1347,19 @@ Store file I/O must preserve the durability, cancellation and alignment contract
   - A torn-tail bound reads final, synced bytes that a §3.4 recovery would also read. objects@1 follows a linearizable head chain (§12.2).
   - So a behind candidate of either kind means the store lost what the follower showed: media damage (D6, §3.4) or the page-cache residual.
 - **Otherwise C goes to the caller's swap.**
-- **One place.** This replaces the main-only guards in `catch_up` and `fresh` (`store-followers.hirsel:291-293`, `:304`). The comparison moves into the worker, covers every branch, and is the only place a candidate is refused for order. `at_least` and `fresh` get it the same way.
-- **B1's two triggers.**
-  - **Torn tail, then END over the same segment, can no longer happen.** A terminal segment read to the torn tail had a free fence, so it will never be written again, and the next owner's segment carries the same stop as its `prev_end`. That trigger is gone by construction of the bound (step 2), not by this rule.
-  - **An unreadable or racing terminal END** beside a live writer still yields `d` = 72 or an old `d`. This rule keeps P, and it is the only mechanism for that trigger.
-  - Both triggers are B1's NO-GO traces. BL9 checks both.
-
-**Capture key.**
-- bytes below an END's `d` are acked, and are only ever rewritten with the same bytes (the tail image);
-- a good-header segment with a free fence is final.
-
+- The worker applies this comparison to every branch, for `catch_up`, `at_least` and `fresh` alike. It is the only place a candidate is refused for order.
+- **Which candidates can be behind.** A terminal segment read to the torn tail had a free fence, so it is never written again, and the next owner's segment carries the same stop as its `prev_end`. Beside a healthy store, a behind candidate therefore comes only from an unreadable or racing terminal END beside a live writer, which yields `d` = 72 or an old `d`. This rule keeps P then, and it is the only mechanism for that case (BL9).
 
 **Why rewriting the tail block is safe.** Each group rewrites up to 4,095 bytes of frames that are already acked: the [⌊e⌋ₐ, e) prefix of R.
 - The bytes written there equal the bytes on disk (the tail image is exact, above). So under the sector-atomicity assumption every crash cut leaves each sector old or new, and both are the same acked bytes.
 - **The sector-atomicity assumption.** A sector a crash interrupts reads back as its old or its new content.
 
-**A torn direct write, and recovery** (§3.4 step 5 reads every case unchanged).
+**A torn direct write, and recovery** (§3.4 step 5 reads every case).
 - **Crash with a group write in flight or partly persisted.**
   - R's sectors may persist in any subset.
   - Sectors below e hold the same bytes either way.
   - Sectors in [e, ⌈e + g⌉ₐ) hold new frame bytes, the window's durable zeros, or (past the old file end) nothing visible.
-  - Recovery reads from `d` ≤ e and stops at the first bad frame, so it recovers a run of whole frames from e, each of whose bytes in the image are the bytes written, and nothing after the first gap. That is §3.3a's "a group cut inside the window", unchanged. None of the group was acked, because its ack waits for completion.
+  - Recovery reads from `d` ≤ e and stops at the first bad frame, so it recovers a run of whole frames from e, each of whose bytes in the image are the bytes written, and nothing after the first gap. That is §3.3a's "a group cut inside the window". None of the group was acked, because its ack waits for completion.
 - **Crash with the write submitted but its CQE not yet received.** The same image set, since completion only tells the writer the I/O happened. The writer is dead, so it sent no ack.
   - Process exit can leave a request in flight. The segment fence waits for its completion.
   - **The segment fence orders it.** The opener takes each segment's fence before it syncs and reads. The fence is free only once the dead writer's write has completed. The opener's sync then makes durable whatever a failed completion left readable, or it fails. Only then does the opener read and set `prev_end`.
@@ -1386,131 +1367,110 @@ Store file I/O must preserve the durability, cancellation and alignment contract
 - **The padded tail.** Its zeros lie past e. If they persist, recovery reads a kind-0 head at e+: torn, the stop. If they don't, the bytes there are the window's earlier zeros or past EOF. Either way the stop is at or before e + g.
 - **Pieces of a large frame.** A crash after some pieces leaves the frame's head and part of its payload, so its check fails or it is short. That is torn past `d`, never `Corrupt`, because `d` ≤ e.
 - **END older than its data.** END is written after the ack, so `d` ≤ the last acked e at every cut. A crash after a group and before the next END leaves `d` behind e. Recovery reads past `d` to the torn tail. An END can never be newer than its data: `d` names an e whose writes completed successfully, and a successful `Durable` or `Direct` completion is durable (a failed one is EIO and poisons before any END names it).
-- **Window step cut short.** `zero_at` persists any subset of its sectors over a region past w that is absent or zero. It lies past every frame (§3.6 row "window step", unchanged).
+- **Window step cut short.** `zero_at` persists any subset of its sectors over a region past w that is absent or zero. It lies past every frame (§3.6 row "window step").
 
 **EIO and short writes.**
 - **Reads.** A ring `READ` returns n > 0 bytes, 0 at EOF, or an error.
   - A short read is not an error: the host returns the bytes it got, as `read`/`read_at` already may (`docs/spec/core.md`).
   - An unreadable page gives `Other(5)` (EIO) for the read that reaches it. The host never fills zeros, and never returns bytes from a page the kernel did not read.
   - A Tiered page read or a journal scan that hits it fails like any failed host read. Other pages are unaffected, and a later read of the same page is a new read.
-  - This differs from TigerBeetle, which zero-fills an unreadable sector and treats it as a checksum failure (prior art). In Store a zero run is a kind-0 head, the torn tail: a zero-filled page below `d` would read as `Corrupt`, and one past `d` would silently end recovery early.
+  - Zero-filling is not an option. A zero run is a kind-0 head, the torn tail: a zero-filled page below `d` would read as `Corrupt`, and one past `d` would silently end recovery early.
 - **Writes.** A ring `WRITE`, `WRITEV` or helper `pwrite` that completes with n:
   - n = the requested length: done.
-  - 0 < n < length, and (on a `Direct` handle) at + n a multiple of A: the host submits the rest at at + n. Each part is durable at its completion, so the call is durable when the last part completes. This is TigerBeetle's rule (prior art).
+  - 0 < n < length, and (on a `Direct` handle) at + n a multiple of A: the host submits the rest at at + n. Each part is durable at its completion, so the call is durable when the last part completes.
   - 0 < n < length with at + n not a multiple of A on a `Direct` handle: `Other(5)` (EIO). The rest could not be issued aligned.
-  - n = 0: `Other(5)` (EIO), as `write_all_from` does today.
-  - −EAGAIN or −EINTR: resubmit the same SQE (TigerBeetle `linux.zig:611-620`).
+  - n = 0: `Other(5)` (EIO).
+  - −EAGAIN or −EINTR: resubmit the same SQE.
   - Any other negative result, ENOSPC included: that error.
   - A failed write is a failed write of the segment, so it poisons the store with no retry (§3.8). With O_DSYNC, a write error is also the sync failure: there is no later sync to report it.
 
 **The END bound.** Apply it while the live writer holds the terminal segment fence.
 - Middle segments stay bounded by the successor's `prev_end`.
 - The reader reads END, then reads the segment to `d`. A segment shorter than `d` gets one size refresh on the same handle, then is `Truncated`. A missing or bad END means `d` = 72.
-- This branch reads without a segment sync.
+- This branch reads without a segment sync. A direct write puts its bytes on the device before they are durable, so a concurrent buffered read can fetch them while the write is in flight, and the reader's later flush covers only commands completed before it. `d` names only bytes whose writes completed successfully, which on these handles means durable. So the bound needs no claim about device or page-cache order.
 - **A damaged END under the END bound.** If the terminal END is unreadable, the candidate stops at `d` = 72 and, if that is behind what was published, the monotone rule keeps the published capture until the writer's next END rewrites the file whole. This costs freshness, not data, and never a false `Diverged`. A `Locked` open still reads past `d` to the torn tail (§3.4, "What a damaged END file costs"), so for recovery a damaged END still costs only detection.
-  - A direct write puts its bytes on the device before they are durable. A concurrent buffered read can fetch them from the device's volatile cache while the write is still in flight.
-  - The reader's later flush covers only commands completed before it was submitted. So the reader could publish a frame that a power cut takes back.
-  - `d` names only bytes whose writes completed successfully, and on these handles that means durable. So the bound needs no claim about device or page-cache order, and no sync.
 - It applies on both backends, so like readers read alike.
 - **Cost and lag.** The lag exists only while a live journal task holds the terminal segment's fence.
   - Beside a live writer a follower sees the prefix covered by the last END (§3.3).
   - **Beside a poisoned owner** there is no lag. Its journal task closed its handle when it failed, so the next capture reads to the torn tail (Reader captures, step 2).
   - **`at_least`** re-captures at the follower poll cadence (§12.5), and an unchanged key costs no flush.
   - **`fresh`** beside a live writer returns its END-bounded capture at once, or the published one under the monotone rule. Under exclusion it waits out a dead owner's last write by the fence.
-- **Page-cache coherence for completed writes.** A direct write invalidates the range before (`fs/iomap/direct-io.c:765`) and after (`:139`) the I/O, so a buffered read that starts after completion sees the new bytes.
-  - The invalidation after the I/O can fail. The kernel then only warns (`mm/filemap.c:4229-4237`) and can leave a stale tail-block folio below `d`. Rows 19 and 26 depend on it (BL16).
-
-**Every reader of a segment's file size.**
-- **Recovery scan** (§3.4 step 5, [journal_input](store-dir-journal-recover.hirsel)): the size bounds reads and checks "shorter than `d`". Padding lengthens files only past e, so this is unchanged.
-- **Live/follower refresh** (`journal_refresh_size`, `store-journal-recover.hirsel`): it refreshes the bound before `Truncated`. With END-bounded capture the boundary is `d` ≤ the durable e ≤ size, so a refresh matters only for a reader racing segment creation. Unchanged.
-- **Export copy** (`store.hirsel:3871`, `replay_export`): it reads the scratch copy, which E1–E3 wrote through the captured terminal offset with `Write`, never the live padded file. The check `size > boundary` is unchanged.
-- **`disk_read_paged_file`** (`store-manifest.hirsel:210`): it reads whole small files (MANIFEST, LOCK, END) by size, none of them `Direct`.
-- **C-4 and `checkpoint_bytes`** count frames, not sizes (§11.11). Only the disk statement changes (Disk, above).
+- **Page-cache coherence for completed writes.** A direct write invalidates the range before and after the I/O, so a buffered read that starts after completion sees the new bytes. The invalidation after the I/O can fail with only a kernel warning, which leaves a stale tail-block folio below `d` (BL16).
 
 **Store I/O laws (§3.3b).**
-- **BL1. Both backends and a real disk.** The real-worker laws L3, L8 and L10 and the store law suites run once with [`host.udp.backend`](../../../docs/operator-settings.md#host-udp-backend) set to `IoUring` and once with it set to `Epoll`. The real-worker laws also run once on an ext4 directory under `/workspace` (O_DIRECT honoured), not only on `/dev/shm`. These are runs of existing laws, not new tests. The commit law (§3.3a) and L86's image contract are unchanged.
-- **BL2. Tail-block images (case (a), L86).** For a group written over a tail block, build each crash image from every subset of R's 512-byte sectors, each old or new, and check acked ⊆ recovered ⊆ issued. Include the first group of a fresh segment (row 6a).
+- **BL1. Both backends and a real disk.** The real-worker laws L3, L8 and L10 and the store law suites run once with [`host.udp.backend`](../../../docs/operator-settings.md#host-udp-backend) set to `IoUring` and once with it set to `Epoll`. The real-worker laws also run once on an ext4 directory under `/workspace` (O_DIRECT honoured), not only on `/dev/shm`.
+- **BL2. Tail-block images (L86).** For a group written over a tail block, build each crash image from every subset of R's 512-byte sectors, each old or new, and check acked ⊆ recovered ⊆ issued. Include the first group of a fresh segment.
   - Bug: a tail image not refreshed after a group, which rewrites acked bytes with stale ones.
   - Oracle: the hand-derived image.
-- **BL3. The host's alignment contract (case (b), the host file laws).** A `Direct` `write_at` with an unaligned offset, length or address returns `Other(22)` on tmpfs and in the sim fs.
+- **BL3. The host's alignment contract (the host file laws).** A `Direct` `write_at` with an unaligned offset, length or address returns `Other(22)` on tmpfs and in the sim fs.
   - Bug: a padding error that tmpfs would accept and ext4 would refuse in production.
   - Oracle: the contract.
-- **BL4. The END bound (case (c), follower image case).** Use a hand-built directory whose terminal segment holds well-formed frames past its END's `d`.
+- **BL4. The END bound (follower image case).** Use a hand-built directory whose terminal segment holds well-formed frames past its END's `d`.
   - With `LOCK` and the segment's fence held exclusive, a capture applies only the frames below `d`.
   - With both free, the same directory is read to the torn tail.
   - Bug: a reader that publishes in-flight direct bytes.
   - Oracle: the hand-built image.
-- **BL5. The terminal fence decides the bound (2249 M3).** A capture tries the terminal fence first. Granted gives the torn tail whatever `LOCK`'s state. Refused with `LOCK` held gives the END bound. Refused with `LOCK` free means poll within the deadline.
-  - Check, part 1: case (c) gets a third arm, with `LOCK` held and the fence free, which reads to the torn tail.
+- **BL5. The terminal fence decides the bound.** A capture tries the terminal fence first. Granted gives the torn tail whatever `LOCK`'s state. Refused with `LOCK` held gives the END bound. Refused with `LOCK` free means poll within the deadline.
+  - Check, part 1: BL4 has a third arm, with `LOCK` held and the fence free, which reads to the torn tail.
   - Check, part 2: a poison case in `follower_crash_laws.hirsel` on the sim fs. The writer acks 63 groups past its last END, and then the 64th group's own Direct write fails with ENOSPC, so the Db stays open and poisoned. (A window step cannot be the trigger: it runs only after an END write that covers every ack, so no window step fails while acks lie past END.) `at_least(position(t))` for the last acked t returns that branch's Snapshot.
   - Bug: an END-bounded capture under a held `LOCK`, which returns `Behind` until the process closes.
   - Oracle: the acked tickets (commit law).
-- **BL6. A journal task that ends releases its fence, and a fenced-free segment is final (M3's premise).**
+- **BL6. A journal task that ends releases its fence, and a fenced-free segment is final.**
   - A journal task that ends by `Failed(e)`, `close` or drop closes its segment handle.
   - No handle writes a good-header segment after its fence has been free.
   - Check: BL5's poison case, which turns red if the failed task keeps its handle, because the capture is then END-bounded. The sim fs also fails the law on any write to a segment through a handle that does not hold its fence exclusive.
   - Bug: a handle kept or reopened past the task's end, which makes torn-tail reads unsound.
   - Oracle: the rule itself.
-- **BL7. Header before fence, END before HEADER (2249 M1).** A reader reads each segment's END file and then its HEADER, and takes no fence on a segment without a good HEADER.
-  - Check, part 1: a sim schedule case. The reader's walk runs between the creator's open of the new segment and its `try_lock` (2249 M1's trace), and the reader is then suspended right after step 2's fence take while the writer finishes the cut. The cut, and the commits queued behind it, complete while the reader stays suspended.
+- **BL7. Header before fence, END before HEADER.** A reader reads each segment's END file and then its HEADER, and takes no fence on a segment without a good HEADER.
+  - Check, part 1: a sim schedule case. The reader's walk runs between the creator's open of the new segment and its `try_lock`, and the reader is then suspended right after step 2's fence take while the writer finishes the cut. The cut, and the commits queued behind it, complete while the reader stays suspended.
     - Bug: a reader that fences a fresh segment and stalls the creator.
     - Oracle: the spec's claim that no reader delays a creator.
   - Check, part 2: a reader interleaved at every schedule point of a segment creation never answers `Corrupt(Header)`.
     - Bug: HEADER read before END.
     - Oracle: no damage is injected.
-- **BL8. The creator's poll has one cause (M1).** The poll stays with no deadline. The text and code that handle a stopped reader holding a fresh segment's fence are deleted.
+- **BL8. The creator's poll has one cause.** The poll has no deadline, and its only cause is a dead creator's in-flight creation block.
   - Check: BL14, whose genesis arm is red without the creator's `try_lock`.
-- **BL9. Monotone publication (2249 B1).** The worker applies the monotone rule and the caller-side guards at `store-followers.hirsel:291-293` and `:304` are deleted. Check: L57 (d) gains three arms.
+- **BL9. Monotone publication.** The worker applies the monotone rule. Check: three arms of L57 (d).
   - **(i) The unreadable-END trigger.** A live writer holds `LOCK` and the fence. Publish a capture with main at m and side branch b at v+1, both below `d`. Then make the terminal END unreadable.
     - The next `catch_up`, `at_least` and `fresh` keep `applied(f, main)` and `applied(f, b)` unchanged, and none returns `Diverged`.
     - `fresh` with no deadline returns the published Snapshot at once.
   - **(ii) A behind torn-tail candidate.** With no writer, add a hand-built successor segment, with a free fence, whose `prev_end` lies below the published stop. The walk changes the capture key, the bound stays the torn tail, and the candidate is behind. (Damaging the terminal segment alone changes no key, so the gate would reuse the last attempt and the arm could not go red.) The answer is `Diverged(b)` with the lowest behind branch, and the published state stays.
   - **(iii) The restart trigger, on the crash bridge.** Kill the writer after acks past `d`. A follower captures to the torn tail. A new owner is then held in steps 2–7, and then after step 8. No branch's applied position decreases.
-  - Bug: an END-bounded capture beside the held owner before the terminal fence is tried, or step 8 writing a `prev_end` below the acked tips. With a correct reader no candidate in this trace is behind, so (iii) cannot go red on the main-only guard; (i) and (ii) cover that guard.
+  - Bug: an END-bounded capture beside the held owner before the terminal fence is tried, or step 8 writing a `prev_end` below the acked tips. With a correct reader no candidate in this trace is behind, so (iii) cannot go red on a reader that guards main only; (i) and (ii) cover that.
   - Oracle: hand-derived branch tips.
-- **BL10. The capture key, and no flush on the END bound (2249 M2).**
+- **BL10. The capture key, and no flush on the END bound.**
   - The key is as defined in "Reader captures".
   - An attempt with an equal key reads no segment and issues no `sync` and no `sync_dir`.
   - An END-bounded read issues no segment sync, and a torn-tail read syncs the terminal segment only.
-  - The witness code and its cases are deleted.
   - Check, in the crash bridge, which already counts `segment_syncs` and the other syncs: an `at_least` that polls 10 times over a live store with an unchanged END issues 0 syncs. A changed END then costs 1 `sync_dir` and 0 segment syncs.
   - Bug: per-poll device flushes against the writer.
   - Oracle: the counts this law states.
-- **BL11. The two-event write model, with per-handle locks (2249 H1).** The sim fs and the crash bridge implement the Terms rule "`Durable` and `Direct` in the sim fs and the crash bridge".
+- **BL11. The two-event write model, with per-handle locks.** The sim fs and the crash bridge implement the Terms rule "`Durable` and `Direct` in the sim fs and the crash bridge".
   - **Lock state is per handle on a file.** The file is the inode: it is kept across opens of the same name until it is removed, so a `Write` re-open of a torn-header segment keeps it.
   - Each file has a set of holders, each a handle with a shared or exclusive lock, under `flock`'s conflict rule.
   - A handle that a crash closes keeps its entry until its last pending write's complete event.
-  - Today the bridge keys locks by name and exclusive only (`core/tools/store_crash_bridge.rs:43`, `:477-489`). The build replaces that map, adds `try_lock_shared`, and adds the readable and complete events.
   - Check: BL12–BL14 are red on their named bugs only with this model.
-- **BL12. Case (d1): a late group landing (two events).** Kill the writer with a group's direct write issued and not complete, then open.
+- **BL12. A late group landing (two events).** Kill the writer with a group's direct write issued and not complete, then open.
   - The bridge places the write's readable event at every schedule point of the new owner's open: before step 5's take, during its wait, and after. It places the complete event later.
   - A power cut falls after the new owner's first commit, at every point, including between readable and complete.
   - Oracle: the commit law, and the reopened store opens with no `Corrupt`.
   - Bug: an opener that reads before the fence. It names readable, non-durable bytes in `prev_end`, and the cut drops them, giving `Corrupt(Truncated)`.
-- **BL13. Case (d2): a late landing that fails, and the sync after the fence (2249 M4).** This is (d1) with a failed complete event, whose readable sectors stay visible and not durable.
+- **BL13. A late landing that fails, and the sync after the fence.** This is BL12 with a failed complete event, whose readable sectors stay visible and not durable.
   - The opener and every torn-tail reader sync the segment after the fence, and before they read it, on every provider. A failed sync is `Io(e)`.
-  - Oracle: as (d1).
+  - Oracle: as BL12.
   - Bug: an opener or reader that drops the sync because "a free fence means durable". It names the failed write's bytes, and the power cut drops them.
-- **BL14. Case (d3): a creation block in flight (2249 H1, single event).**
+- **BL14. A creation block in flight (single event).**
   - **Arm 1 (cut).** Kill a cut's creator with its creation block issued on `j-k` and not yet readable, so `j-k` has a torn header. The new owner opens, and the block lands at every schedule point. The case is red only when both the opener's step-5 take and the creator's `try_lock` are missing.
   - **Arm 2 (genesis).** Kill a genesis with `j-1`'s creation block in flight. The case is red when the new genesis skips `try_lock`.
   - Oracle: the commit law over the new owner's acked frames.
   - Bug: a dead creation block landing over a re-created segment's first frames.
-- **BL15. The gate, with a follower attached (2249 L1).** PLAN step 3's gate measures Store sync p50 and p99, and `off_slot` handoffs (0 during R8's commit and read phases, 1 per Store open), for R8 commits twice: alone, and with one log@1 follower polling `at_least`.
-  - A follower's buffered read of the tail block caches it, and the next group write then takes -EAGAIN under NOWAIT and goes to io-wq (`mm/filemap.c:2904-2907`, `fs/iomap/direct-io.c:765-779`). That costs latency only.
-- **BL16. Page-cache invalidation can fail (review, 2249 L2).** Rows 19 and 26 rely on the invalidation after the I/O, which the kernel only warns about when it fails (`mm/filemap.c:4229-4237`).
-  - A stale tail-block folio below `d` reads as `Corrupt` to an END-bounded reader, which then keeps its published state (a failed capture publishes nothing).
-  - The build surfaces the `Corrupt` and neither retries nor masks it. No test: the kernel offers no way to make the invalidation fail.
-- **BL17. What `Direct` completion fences (doc, 2249 L3).** `docs/spec/core.md` §host files states it (this amend).
+- **BL15. Retired.** A build-time latency gate, not a law. A follower's buffered read of the tail block caches it, and the next group write can then take the slower kernel path, which costs latency only.
+- **BL16. Page-cache invalidation can fail.** A stale tail-block folio below `d` reads as `Corrupt` to an END-bounded reader, which then keeps its published state (a failed capture publishes nothing). Store surfaces the `Corrupt` and neither retries nor masks it. No law: the kernel offers no way to make the invalidation fail.
+- **BL17. What `Direct` completion fences.** `docs/spec/core.md` §host files states it.
   - The completion of a `Direct` or `Durable` write on a handle means its bytes are durable when it succeeds.
   - A process's exit does not wait for its in-flight direct writes, so another process can run while they land.
   - A program that hands such a file to another process must order the handoff itself. Store does it with an exclusive `flock` on the writing handle, which the kernel holds until the last request on that handle completes.
-- **BL18. Carried build constraints.**
-  - No SQPOLL, and no fixed files, on fenced handles (row 31).
-  - After a large frame written in pieces, copy [⌊e⌋ₐ, e) to the group buffer's head (row 24 (b)).
-  - The MEM items of row 29: delete §11.11's idle release of the group buffer, and charge the creation block to the opener's limit.
-  - The "laws to revisit" under the END bound.
-  - `store_journal_laws_4.hirsel:779` checks e, not the file size.
+- **BL18. Fenced handles.** A fenced handle is never used through an SQPOLL ring or as a fixed (registered) file.
 
 ### 3.3c Sync on a macOS host
 
@@ -4240,7 +4200,6 @@ The worker shares a monotone observation of the verified HEAD and MARK with all 
   - Removing one of several holders at w leaves (w, 1) in B, and changes no cell and no `live`.
   - The cut that removes the last holder at w applies the drop rule below.
   - No rule depends on two holders at w having the same tree. Every rule uses only the fact that no holder at w reaches a frame of stamp ≥ w.
-- **Why derived, and not a count or a row per holder.** The pins and the fork rows are already in the generation. A stored multiplicity, or one boundary row per holder, would be a second copy of those facts, kept in step by our own writer. Deriving B leaves nothing to fall out of step, and a crash cannot split holders from boundaries because both ride one MANIFEST (§13.6a, "Crash argument").
 
 **The `lineage` tree.** It is a class-2 list tree with two kinds of row, told apart by the key's first byte. Keys are big-endian. Values follow §2's little-endian rule.
 
@@ -4370,7 +4329,7 @@ Let B be the positive `probe_budget` and R be the sum, over the admitted members
 - A historical promotion keeps cohort membership, order and cursors. It copies a frame behind the installed cursor as §13.5 step 2 requires. A ratio selection that converts a running recount into compaction resets that member's cursor and sum once, in its existing place. Count the bound anew using the cohort's remaining rows after the reset. The log@1 worker currently implements ratio compaction only.
 - A Tiered-idle cut uses the whole-pack rule below. It admits no reading probes and counts as no qualifying cut. Its retirements remove members it reaches. Every surviving member retains its exact cursor and position for the next reading cut.
 
-A live-head fork made in between can hold the only remaining path to a matched frame, so the finishing cut rewrote stale paths and retired a pack that the child still read. Moving each match at its own cut needs no restart rule for forks.
+A live-head fork made between two cuts of one probe can hold the only remaining path to a matched frame. Each match is moved at its own cut and no path carries to the next, so forks need no restart rule.
 
 **The cut that finishes a probe** (its cursor reaches the end of the index) publishes the result:
 - a compaction probe's pack leaves the inventory, in AP16's removal plan;
@@ -4382,12 +4341,12 @@ A reading cut removes a pack only when its probe finishes. A Tiered-idle cut can
 - At admission, Tiered packs with `live` / `bytes` below [`store.compact_permille`](../../../docs/operator-settings.md#store-compact-permille) divided by 1000 qualify for a compaction probe. Other packs not probed in `repair_cuts` cuts qualify for recount. The second rule repairs drift in `live`.
 - It probes them as above. A compaction probe copies its matched frames into fresh class 3 or 4 packs, and rewrites the paths found at this cut with the new location, as AP16 rewrites old copies and list edits. The probe's paths take the place of incoming lists.
 
-**Tiered-idle cuts.** A generation is **Tiered-idle** when no holder root (branch head, pin, the import pin) has a collection descriptor of residency Tiered and the candidate queue (installed rows and this cut's added rows) is empty. A Tiered-idle generation reaches no class-3/4 frame. A Memory tree lives in class 0/1, and a Tiered → Memory change re-stamps the tree into fresh Memory pages and hands the old Cold root to the queue (§13.8). The collection map, `streams`, `catalog` and `lineage` are Memory or class-2 trees, and the base root is tag 0 (§11.10). The queue is empty. So the probe's positive-match test fails for every frame of every class-3/4 pack.
+**Tiered-idle cuts.** A generation is **Tiered-idle** when no holder root (branch head, pin, the import pin) has a collection descriptor of residency Tiered and the candidate queue (installed rows and this cut's added rows) is empty. **I-TI:** a Tiered-idle generation reaches no class-3/4 frame. A Memory tree lives in class 0/1, and a Tiered → Memory change re-stamps the tree into fresh Memory pages and hands the old Cold root to the queue (§13.8). The collection map, `streams`, `catalog` and `lineage` are Memory or class-2 trees, and the base root is tag 0 (§11.10). The queue is empty. So the probe's positive-match test fails for every frame of every class-3/4 pack.
 - **A Tiered-idle cut decides whole packs.** A cut whose published generation is Tiered-idle reads nothing and needs no pager. It takes every listed class-3/4 pack in sequence order. Each one it reaches retires whole at this cut: I-TI says no root of the published generation reaches any frame of any class-3/4 pack, so every row of the pack, before and after any installed cursor, has no match. This holds for a compaction probe, a recount probe and an unselected pack alike (a recount's running sum bounds matches in earlier generations, and none survives). Each pack charges `probe_budget` with its rows left (the inventory's `frames` less an installed cursor's `rows`). The cut takes a pack while budget is left and finishes it even when its rows exceed what is left, so every Tiered-idle cut that lists a class-3/4 pack retires at least one, with no reads. The step allocates the retiring list and deletes the retiring packs' lineage cells as T8 step 7 does, on the writer's limit. A refused allocation drops the step as any probe progress is dropped (AP16 item 3): the installed cursors stand and nothing retires. The mandatory-only retry likewise drops it.
 - **No cursor ever covers an unread prefix.** The step never installs a cursor. It removes the cursor of a pack it retires and leaves every other installed cursor byte-exact, as the last reading cut left it (`next_data`, the PACK_INDEX position and the front-coded predecessor). So a promotion's "behind the cursor" test (§13.5 step 2) always compares against frames a reading probe has decided, and a reading probe always resumes where a reading probe stopped.
 - **The transition both ways.** Idle → reading: a cut whose generation is not Tiered-idle (a promotion at this very cut, a Memory → Tiered change, a new queue row) runs the reading probe from the installed cursors, which no idle cut moved. A pack the idle cut retired is unlisted, so a later promotion copies each frame it reaches there through the Snapshot's own locator, which its lease keeps readable (§13.5 step 2, "Holder leases"), and AP16's Remove waits for that lease. An expired lease is `Reclaimed(floor)` before anything is written (§13.5 step 1). Reading → idle: the idle cut retires the pack whole, discarding the cursor. Nothing is reconstructed and nobody pays for reconstruction, so there is no new refusal kind.
 - Tiered-idle is a property of one generation, never of a pack's future. A Snapshot captured earlier can still be promoted at a later cut, and then copies as above. A superseded root (§13.7, D-D7-5) drained with no durable holder leaves its pack listed at `live` 0; its queue row keeps the generation non-idle while it exists, and a pin of a pre-cut Snapshot afterwards either lands at a non-idle cut, which reads, or after an idle retirement, which copies. Either way no published root names a frame of a pack that leaves the list (L100 (a), (d)).
-- **Rejected.** A logical row cursor with exact reconstruction before promotion or resumption: it rereads the PACK_INDEX prefix on K at the promotion cut, adds a pager and an `Io`/`Corrupt` refusal to a no-pager store, and keeps a second cursor form. A byte-exact idle cursor from PACK_INDEX reads alone: it needs the pager the step exists to avoid (L100 (b)). Resetting the cursor on the transition: it breaks the progress bound (L88 (f)). Treating an idle-advanced pack as wholly behind the cursor at promotion: resumption still needs the offsets. Per-frame offsets in the inventory: a format change for one step. Review 3157's count beside the cursor, dropped with a restart at row 0 on the first non-idle cut: sound, but it adds a third reset under "Progress", keeps a second progress form, and wastes the idle work whenever the generation leaves Tiered-idle before the count ends. A pin or a new queue row every few cuts then restarts a large pack each time, while the whole-pack step finishes a pack the first time an idle cut takes it. 3157's other alternative, retiring every selected pack regardless of budget, is D-TI-1 without the budget charge. D-TI-1 keeps the charge so one cut's retiring list stays bounded by `probe_budget` plus one pack.
+- The budget charge bounds one cut's retiring list by `probe_budget` rows plus one pack.
 - `live` is never a reachability fact. No rule retires, skips, or leaves out of an image a pack because its `live` is 0 (L100 (a)).
 
 **Deferred frees (F34).**
@@ -4440,11 +4399,7 @@ T2. **The Tiered emission walk.** It is mandatory and runs inside the mandatory 
 T3. Selection and the relocation closure are unchanged for classes 0–2. For Tiered packs they are §13.6's compaction.
    - **The probe's roots are the published generation's.** These are the holder roots after the fold and the materializations, the lists, and the candidate queue, which includes the rows formed at step 3 above.
    - A compaction probe moves its matches at this cut and carries no path to a later one (§13.6 "A probe across cuts").
-   - Checking only the installed queue loses a reachable frame in this case:
-     1. A durable whole-Log trim detached its only Cold root R into the dropped list.
-     2. The probe finished R's pack P with no match.
-     3. T8 then enqueued R, and the cut published P's retirement.
-     4. After Remove, the queue named a pack outside the inventory.
+   - The probe must see the rows formed at step 3, and not only the installed queue. Otherwise a Cold root R that a whole-Log trim detached onto the dropped list goes unmatched, its pack retires at the cut that enqueues R, and the queue then names a pack outside the inventory (L87 (a)).
 T4. **At AP16 item 4, the data layout runs class 4, class 3, class 1, class 0, with class 2 after them at AP16 item 7.**
    - N₄'s blobs, then N₃'s pages, are laid out from the installed `next_pack` upward. Each class's packs are contiguous, Tiered packs are closed and indexed by §13.1's PACK_INDEX rules, and class-3 frames are in post-order.
    - The order is children first across classes. A Tiered leaf names class-4 BLOBs. A class-0 collection-map leaf names class-3 roots. A Memory leaf names class-1 BLOBs. Class-2 lists name packs and PagePtrs of every class.
@@ -4498,43 +4453,13 @@ T9. **The output buffer, at AP16 item 8,** takes the maximum across classes 4, 3
   - A crash between two cuts loses nothing derived. B is recomputed from the recovered holders.
   - A journaled FORK's watermark is in its frame, so replay rebuilds the fork row the next cut writes.
 - **Lists.** The replaced and dropped lists exist only in writer memory. The fold cut rebuilds them from the trees it folds, where each branch owns the replacements and detaches it actually made, inherited at FORK (§13.7). It files them against the same B_new rule. L50 lets live and replay build different trees from one suffix, so the rebuilt lists can differ from the lost ones. Each still lists exactly the Cold edges its branch's published tree stopped reaching, once, so the deadlist matches the generation that publishes it.
-- **The tiered-write-2188 sequence.**
+- **Cover example.**
   1. A put overwrites row 3 from 30 to 31 and is acknowledged. Its COMMIT is in journal frame f, and its pages are Hot.
   2. Reopen. Replay puts 31 into the overlay over the Cold tree that holds 30.
   3. `checkpoint`. That cut is the fold cut. It applies the overlay, emits the fresh class-3 path through T2, names the new root in the map leaf, and moves `first_live` past f in the same MANIFEST.
   4. A crash before the rename reopens to the old MANIFEST plus f, and so to the same overlay. A crash after it reopens to a Cold tree that holds 31.
 
   With no reopen between the put and `checkpoint`, T2 emits the Hot path instead, with the same two outcomes. There is no generation in which `first_live` is past f and the root still holds 30.
-
-**Traces.** In each, pack 7 is chosen by `compact_ratio`, and "Remove" is AP16's step after publication.
-- **#1, crash after Remove.**
-  1. Main's Tiered Log X has one Cold leaf root R in pack 7, of 4,000 bytes. The rest of pack 7 is dead. `deferred_frees` holds 5,000 older one-page rows, and `free_budget` is 4,096.
-  2. `trim(X, next_seq)` detaches R onto the live dropped list, and `checkpoint` follows.
-  3. The mandatory candidate adds row R. T3's probe of pack 7 compares R with the added row directly and matches. Compaction copies R to R′ in a fresh pack q, and the added row takes R′.
-  4. In T8, step 3 writes the row R′. Step 4 drains 4,096 older rows. Step 7 retires pack 7, and the cut publishes. Crash after Remove.
-  5. Reopen: the queue holds 904 older rows and R′, and q is listed. A later cut's drain takes R′ and files it dead on main.
-
-  In the mandatory-only variant, step 3 writes R itself and step 7 is skipped, so pack 7 stays listed.
-- **#2, fork between two cuts of one probe.**
-  1. `probe_budget` is 2, and pack 7 holds leaves A, F and G of main's table T.
-  2. Cut 1 matches A and F, copies them to A′ and F′, rewrites main's paths and publishes. The cursor is 2.
-  3. A live-head fork `beta` shares main's head, which names F′.
-  4. Main overwrites a row in F′. Its kill goes into the cell under `beta`'s parent side.
-  5. Cut 2 matches G, moves it, reaches the end of the index and retires pack 7. `beta` reads F′ before and after a crash. After cut 1 publishes, no root names F in pack 7, so cut 2 has no stale path to rewrite.
-- **#3, queue rows.**
-  1. Log X's surviving boundary leaf B, in pack 8, names Cold blob G in class-4 pack 7. Queued page row Q, in pack 8, has a leaf child Y in class-3 pack 6.
-  2. A trim removes G's row. Cut 1 is a mandatory-only retry: it enqueues the Blob row G behind 5,000 rows and drains nothing.
-  3. Cut 2 probes packs 6 and 7. G matches its Blob row directly. Y matches by descending from Q along Y's index key. G and Y are copied, Q is re-emitted as Q′, and both rows take their new values. Packs 6 and 7 retire.
-  4. After a crash and reopen, every queue row names a listed pack.
-- **Fold merge.** These are §13.7's examples, with the figures of L87 (d).
-  1. The merge of L and R is folded on main, which records both.
-  2. `beta` folds its fork-time overlay first and records nothing.
-  3. `adopt(beta)` drops `beta`'s parent side, and the cell holding L and R leaves `live` once.
-- **Counter.**
-  1. The MANIFEST's `next_stamp` is 300. The crashed open drew stamps up to 499 and journaled FORK `beta` with watermark 500.
-  2. Reopen resumes the counter at 300, and the replayed FORK raises it to 500.
-  3. `beta`'s first put into an unwritten Cold Tiered table makes leaf N with stamp ≥ 500, and the next cut emits N.
-  4. `beta` then overwrites N's row. The kill has s ≥ w₀ and W(`beta`) is empty, so N leaves `live`. Without the raise, N's stamp falls in [300, 500), and N goes into an origin cell for good.
 
 **Promotion fixtures for L88.** The probe takes one row per cut. Pack 7 holds main's class-3 leaves A (stamp 30) and F (31), each 4,000 bytes, under R (40) in pack 9. Capture S at watermark 50. L88 gives the expected pack locations after reopening.
 
