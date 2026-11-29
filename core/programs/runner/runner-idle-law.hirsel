@@ -133,8 +133,8 @@ fn idle_trigger_case(parent: Dir, wall_clock: Clock, random: Random, tasks: Task
         bind: None)
     let mut wire = runner.wire_defaults(65536u64)
     wire.n_pool = 4194304u64
-    let settings: runner.PlaceConfig[IdleGrant, Hd, IdleSeed] = runner.PlaceConfig(backing: Disk(
-        dir), sizes: {
+    let settings: runner.PlaceConfig[IdleGrant, Hd, IdleSeed] = runner.PlaceConfig(
+        backing: runner.disk_backing(dir), sizes: {
         let mut supplied_store = store.default_settings()
         supplied_store.resident_limit = Some(1048576u64)
         supplied_store.checkpoint_bytes = Some(4194304u64)

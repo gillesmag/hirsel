@@ -105,7 +105,7 @@ fn run_with(binding: StaticFn[fn(mut store.Declare) -> Result[Handles, store.Err
     runner.main(a, process, errors, tasks, c, code.describe(place), binding, scoped fn(
         take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
         let selected = runner.launch_selection(a) ?=> Usage
-        let config: runner.PlaceConfig[(), Handles, ()] = runner.PlaceConfig(backing: Disk(
+        let config: runner.PlaceConfig[(), Handles, ()] = runner.PlaceConfig(backing: runner.disk_backing(
             directory), sizes: store.default_settings(), selection: take selected,
             place: code.describe(place), n_place: 1048576, on_migrate: None, schema: binding,
             session: runner.wire_defaults(65536), max_sessions: runner.WIRE_OWNER_LIMIT,

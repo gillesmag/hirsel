@@ -559,13 +559,14 @@ fn jwt_hmac_bind(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
         mint_bytes: 4096u64, mint_steps: runner.DEFAULT_STEPS)))
     let mut session = runner.wire_defaults(65536u64)
     session.n_pool = 4194304u64
-    let settings: runner.PlaceConfig[MacGrant, (), JwtSeed] = runner.PlaceConfig(backing: Memory,
-        sizes: store.default_settings(), selection: Current(0u64), place: code.describe(mac_place),
-        n_place: 1048576u64, on_migrate: None, schema: code.describe(no_schema), session: session,
-        max_sessions: 1u64, proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(
-        Addr(ip: V4(0x7f000001u32), port: 0u16)), net: n, tasks: tasks, clock: c, random: r,
-        stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(runner.wire(code.describe(
-        mac_bound), BIND_BYTES, BIND_STEPS)), grants: Some(take given), triggers: None, idle: None)
+    let settings: runner.PlaceConfig[MacGrant, (), JwtSeed] = runner.PlaceConfig(
+        backing: runner.memory_backing(), sizes: store.default_settings(), selection: Current(0u64),
+        place: code.describe(mac_place), n_place: 1048576u64, on_migrate: None,
+        schema: code.describe(no_schema), session: session, max_sessions: 1u64, proxies: list.new(),
+        publisher_bytes: Some(1048576u64), listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)),
+        net: n, tasks: tasks, clock: c, random: r, stop: runner.Stop(lag_ms: 0u64,
+        grace_ms: 1000u64), wire: Some(runner.wire(code.describe(mac_bound), BIND_BYTES,
+        BIND_STEPS)), grants: Some(take given), triggers: None, idle: None)
     let Ok(place) = runner.fixture.start(take settings, 5000u64) else {
         fail("L71: the Mac place did not start")
     }
@@ -817,7 +818,7 @@ fn jwt_default_place(clock: Clock, r: Random, tasks: Tasks, n: Net) -> Result[()
         claim: None, bind: Some(runner.Mint(seed: jwt_seed(grant(v), report),
         mint: default_bind_mint, mint_bytes: 4096u64, mint_steps: runner.DEFAULT_STEPS)))
     let settings: runner.PlaceConfig[DefaultGrant, (), JwtSeed] = runner.PlaceConfig(
-        backing: Memory, sizes: store.default_settings(), selection: Current(0u64),
+        backing: runner.memory_backing(), sizes: store.default_settings(), selection: Current(0u64),
         place: code.describe(default_place), n_place: 1048576u64, on_migrate: None,
         schema: code.describe(no_schema), session: session, max_sessions: 1u64, proxies: list.new(),
         publisher_bytes: Some(1048576u64), listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)),

@@ -284,15 +284,9 @@ fn reserve_place_store[G: send, H: shareable + inert + send, S: send](placing: P
     let overhead = operate_reservation(p, n_place, claims, rooms, wire_config, n_publisher) ?=> Full
     let reserved = add_place_bytes(overhead, template_keep(n_place, registered) ?=> Full) ?=> Full
     let limit = runtime.root_limit()
-    let kind: store.Kind = match p.backing {
-        Memory => Memory,
-        Bucket(b) => Bucket(b.lanes),
-        StreamedBucket(b, _) => Bucket(b.lanes),
-        Sim(b) => Bucket(std.object.request_lanes(b.requests)),
-        _ => Directory,
-    }
+    let kind = backing_kind(p.backing)
     let weak_room = match p.backing {
-        Sim(b) => store.sim_level_reservation(b.declaration),
+        Sim(b, _) => store.sim_level_reservation(b.declaration),
         _ => 0u64
     }
     let required = add_place_bytes(reserved, weak_room) ?=> Full
@@ -301,7 +295,7 @@ fn reserve_place_store[G: send, H: shareable + inert + send, S: send](placing: P
     }
     if opening && persistent_backing(p.backing) {
         if let None = p.sizes.limits {
-            let sim = if let Sim(_) = p.backing {
+            let sim = if let Sim(..) = p.backing {
                 Some(weak_room)
             } else {
                 None
@@ -332,7 +326,7 @@ fn reserve_place_store[G: send, H: shareable + inert + send, S: send](placing: P
             return Error(Full(cap))
         },
     }
-    let head_store = if let Sim(_) = p.backing {
+    let head_store = if let Sim(..) = p.backing {
         store.planned_sim_bytes(plan, weak_room) ?=> Full
     } else {
         store.planned_bytes(plan)

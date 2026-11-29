@@ -223,10 +223,8 @@ pub fn start_dialed[G: send, H: shareable + inert + send, S: send](take p: runne
 
 fn started[G: send, H: shareable + inert + send, S: send](take p: runner.PlaceConfig[G, H, S],
     take dialer: Option[std.wsock.Dialer], within_ms: u64) -> Result[Fixture, FixtureError] waits {
-    match p.backing {
-        Memory => (),
-        Temp(_) => (),
-        _ => return Error(Start(Missing("backing")))
+    if runner.persistent_backing(p.backing) {
+        return Error(Start(Missing("backing")))
     }
     let keys = match place_keys(p.place) {
         Ok(take k) => take k,
@@ -237,7 +235,7 @@ fn started[G: send, H: shareable + inert + send, S: send](take p: runner.PlaceCo
         Error(Full(cap)) => return Error(Full(cap)),
         Error(take problem) => return Error(Start(take problem))
     }
-    let store_share = match p.backing {
+    let store_share = match runner.backing_kind(p.backing) {
         Memory => 1074790400u64,
         _ => 67108864u64
     }

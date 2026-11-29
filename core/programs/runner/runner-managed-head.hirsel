@@ -17,16 +17,63 @@ pub type SimBacking: send {
     claim_auth: Option[store.ClaimAuth]
 }
 
-pub type Backing: send = Memory | Disk(Dir) | Temp(Dir) | Bucket(BucketBacking) | StreamedBucket(
-    BucketBacking, store.JournalSlot) | Sim(SimBacking)
+type OpenedBacking = Result[(store.Db, Option[TemporaryBacking]), BackingOpenError]
 
-fn persistent_backing(backing: Backing) -> bool {
+type OpenStore = Result[store.Db, BackingOpenError]
+
+type OpenWith[B] = fn(take B, store.Opening, Tasks, Clock, Random) -> OpenStore waits
+
+pub opaque type Backing: send = Memory(fn(Clock, Random, store.Opening) -> Result[store.Db,
+    store.Error]) | Disk(Dir, fn(Tasks, Dir, Clock, Random, store.Opening) -> Result[store.Db,
+    store.Error] waits) | Temp(Dir, fn(Dir, mut String, store.Opening, Tasks, Clock, Random) ->
+    OpenStore waits) | Bucket(BucketBacking, OpenWith[BucketBacking]) | StreamedBucket(
+    BucketBacking, store.JournalSlot, OpenWith[(BucketBacking, store.JournalSlot)]) | Sim(
+    SimBacking, OpenWith[SimBacking])
+
+pub fn memory_backing() -> Backing {
+    Memory(store.memory)
+}
+
+pub fn disk_backing(dir: Dir) -> Backing {
+    Disk(dir, store.open)
+}
+
+pub fn temp_backing(parent: Dir) -> Backing {
+    Temp(parent, open_temp)
+}
+
+pub fn bucket_backing(take bucket: BucketBacking) -> Backing {
+    Bucket(take bucket, open_bucket)
+}
+
+pub fn streamed_bucket_backing(take bucket: BucketBacking, take journal_slot: store.JournalSlot) ->
+    Backing {
+    StreamedBucket(take bucket, take journal_slot, open_streamed_bucket)
+}
+
+pub fn sim_backing(take sim: SimBacking) -> Backing {
+    Sim(take sim, open_sim)
+}
+
+pkg fn persistent_backing(backing: Backing) -> bool {
     match backing {
-        Disk(_) => true,
-        Bucket(_) => true,
-        StreamedBucket(_, _) => true,
-        Sim(_) => true,
-        _ => false
+        Memory(_) => false,
+        Disk(..) => true,
+        Temp(..) => false,
+        Bucket(..) => true,
+        StreamedBucket(..) => true,
+        Sim(..) => true,
+    }
+}
+
+pub fn backing_kind(backing: Backing) -> store.Kind {
+    match backing {
+        Memory(_) => Memory,
+        Disk(..) => Directory,
+        Temp(..) => Directory,
+        Bucket(b, _) => Bucket(b.lanes),
+        StreamedBucket(b, _, _) => Bucket(b.lanes),
+        Sim(b, _) => Bucket(std.object.request_lanes(b.requests)),
     }
 }
 
@@ -97,84 +144,86 @@ fn backing_start_error(take failure: BackingOpenError) -> StartError {
     }
 }
 
-fn open_backing(take backing: Backing, options: store.Opening, tasks: Tasks, clock: Clock,
-    random: Random) -> Result[(store.Db, Option[TemporaryBacking]), BackingOpenError] waits {
-    let mut temporary: Option[TemporaryBacking] = None
-    let opened: Result[store.Db, store.Error] = match backing {
-        Memory => store.memory(clock, random, options),
-        Disk(dir) => store.open(tasks, dir, clock, random, options),
-        Temp(parent) => {
-            let name = string.with_capacity(32u64)
-            let mut cleanup = match TemporaryBacking(dir: parent, name: take name) {
+fn open_selected(take backing: Backing, options: store.Opening, tasks: Tasks, clock: Clock,
+    random: Random) -> OpenedBacking waits {
+    let db = match take backing {
+        Memory(open) => open(clock, random, options) ?=> backing_store_error,
+        Disk(dir, open) => open(tasks, dir, clock, random, options) ?=> backing_store_error,
+        Temp(parent, open) => {
+            let mut cleanup = match TemporaryBacking(dir: parent, name: string.with_capacity(
+                32u64)) {
                 Ok(take guard) => take guard,
                 Error((cap, _)) => return Error(Start(Full(cap)))
             }
-            let dir = match std.dir.create_temp(parent, mut cleanup.name) {
-                Ok(dir) => dir,
-                Error(problem) => return Error(Start(Open(Store(Io(problem)))))
-            }
-            temporary = Some(take cleanup)
-            store.open(tasks, dir, clock, random, options)
+            let db = open(parent, mut cleanup.name, options, tasks, clock, random)?
+            return Ok((take db, Some(take cleanup)))
         },
-        Sim(take sim) => {
-            let SimBacking(requests: take requests, declaration: take declaration, sync: take sync,
-                op_ms, claim_auth: take backing_auth) = take sim
-            let open_opts = backing_open_options(options, take backing_auth)
-            let client = std.object.attach(take requests, None)
-            let authority = store.sim_authority(take client, declaration, take sync, op_ms)
-            Ok(store.open_authority(tasks, take authority, clock, random,
-                open_opts) ?=> |refusal| BucketOpen(take refusal, op_ms))
-        },
-        Bucket(take bucket) => {
-            let BucketBacking(net, place: take place, credentials: take credentials, lanes,
-                level: take level, op_ms, cache, claim_auth: take backing_auth) = take bucket
-            let open_opts = backing_open_options(options, take backing_auth)
-            let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), op_ms)
-            match std.object.start(net, tasks, take place, take credentials, None, System, clock,
-                random, lanes, deadline) {
-                Ok(take client) => {
-                    let authority = store.object_authority(take client, level, op_ms)
-                    let configured = match cache {
-                        Some((dir, cache_bytes)) => store.objects_cache(take authority, dir,
-                            cache_bytes),
-                        None => take authority,
-                    }
-                    Ok(store.open_authority(tasks, take configured, clock, random,
-                        open_opts) ?=> |refusal| BucketOpen(take refusal, op_ms))
-                },
-                Error(take problem) => Error(Remote(take problem)),
-            }
-        },
-        StreamedBucket(take bucket, take journal_slot) => {
-            let BucketBacking(net, place: take place, credentials: take credentials, lanes,
-                level: take level, op_ms, cache, claim_auth: take backing_auth) = take bucket
-            let open_opts = backing_open_options(options, take backing_auth)
-            let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), op_ms)
-            match std.object.start(net, tasks, take place, take credentials, None, System, clock,
-                random, lanes, deadline) {
-                Ok(take client) => {
-                    let authority = store.object_authority(take client, level, op_ms)
-                    let configured = match cache {
-                        Some((dir, cache_bytes)) => store.objects_cache(take authority, dir,
-                            cache_bytes),
-                        None => take authority,
-                    }
-                    let attached = match store.streamed(take configured, take journal_slot) {
-                        Ok(take streamed_authority) => take streamed_authority,
-                        Error(take problem) => return Error(Start(Open(Store(take problem)))),
-                    }
-                    Ok(store.open_authority(tasks, take attached, clock, random,
-                        open_opts) ?=> |refusal| BucketOpen(take refusal, op_ms))
-                },
-                Error(take problem) => Error(Remote(take problem)),
-            }
-        },
+        Sim(take sim, open) => open(take sim, options, tasks, clock, random)?,
+        Bucket(take bucket, open) => open(take bucket, options, tasks, clock, random)?,
+        StreamedBucket(take bucket, take journal_slot, open) => open((take bucket,
+            take journal_slot), options, tasks, clock, random)?,
     }
-    let db = match take opened {
-        Ok(take db) => take db,
-        Error(take problem) => return Error(Start(Open(Store(take problem))))
+    Ok((take db, None))
+}
+
+fn backing_store_error(take problem: store.Error) -> BackingOpenError {
+    Start(Open(Store(take problem)))
+}
+
+fn open_temp(parent: Dir, mut name: String, options: store.Opening, tasks: Tasks, clock: Clock,
+    random: Random) -> OpenStore waits {
+    let dir = std.dir.create_temp(parent, mut name) ?=> |problem| Start(Open(Store(Io(problem))))
+    Ok(store.open(tasks, dir, clock, random, options) ?=> backing_store_error)
+}
+
+fn open_sim(take sim: SimBacking, options: store.Opening, tasks: Tasks, clock: Clock,
+    random: Random) -> OpenStore waits {
+    let SimBacking(requests: take requests, declaration: take declaration, sync: take sync, op_ms,
+        claim_auth: take auth) = take sim
+    let opening = backing_open_options(options, take auth)
+    let client = std.object.attach(take requests, None)
+    let authority = store.sim_authority(take client, declaration, take sync, op_ms)
+    open_remote(take authority, opening, tasks, clock, random, op_ms)
+}
+
+fn open_remote(take authority: store.Authority, options: store.Opening, tasks: Tasks, clock: Clock,
+    random: Random, op_ms: u64) -> OpenStore waits {
+    Ok(store.open_authority(tasks, take authority, clock, random, options) ?=> |refusal| BucketOpen(
+        take refusal, op_ms))
+}
+
+fn bucket_authority(take bucket: BucketBacking, options: store.Opening, tasks: Tasks, clock: Clock,
+    random: Random) -> Result[(store.Authority, store.Opening), BackingOpenError] waits {
+    let BucketBacking(net, place: take place, credentials: take credentials, lanes,
+        level: take level, op_ms, cache, claim_auth: take auth) = take bucket
+    let opening = backing_open_options(options, take auth)
+    let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), op_ms)
+    let client = std.object.start(net, tasks, take place, take credentials, None, System, clock,
+        random, lanes, deadline) ?=> |problem| Start(Open(Store(Remote(take problem))))
+    let authority = store.object_authority(take client, level, op_ms)
+    let configured = match cache {
+        Some((dir, cache_bytes)) => store.objects_cache(take authority, dir, cache_bytes),
+        None => take authority,
     }
-    Ok((take db, take temporary))
+    Ok((take configured, take opening))
+}
+
+fn open_bucket(take bucket: BucketBacking, options: store.Opening, tasks: Tasks, clock: Clock,
+    random: Random) -> OpenStore waits {
+    let op_ms = bucket.op_ms
+    let (take authority, take opening) = bucket_authority(take bucket, options, tasks, clock,
+        random)?
+    open_remote(take authority, opening, tasks, clock, random, op_ms)
+}
+
+fn open_streamed_bucket(take source: (BucketBacking, store.JournalSlot), options: store.Opening,
+    tasks: Tasks, clock: Clock, random: Random) -> OpenStore waits {
+    let (take bucket, take journal_slot) = take source
+    let op_ms = bucket.op_ms
+    let (take authority, take opening) = bucket_authority(take bucket, options, tasks, clock,
+        random)?
+    let attached = store.streamed(take authority, take journal_slot) ?=> backing_store_error
+    open_remote(take attached, opening, tasks, clock, random, op_ms)
 }
 
 // Auth on the backing is an embedding's own. A managed launch drops it:
@@ -241,7 +290,7 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send](take job: Ma
         opening.binding = Some(clone(record.binding))
         registration = Some((take reg, take description, take record))
     }
-    let (take opened, take temporary) = match open_backing(take backing, opening, tasks, clock,
+    let (take opened, take temporary) = match open_selected(take backing, opening, tasks, clock,
         random) {
         Ok(take opened) => take opened,
         Error(BucketOpen(store.Refusal(error: NotCurrent(version), authority: take authority),

@@ -12,7 +12,7 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, a: Args, n: Net, process:
     errors: Stderr) -> Result[(), Exit] waits {
     runner.main(a, process, errors, tasks, c, code.describe(place), code.describe(schema),
         scoped fn(take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
-        let config: runner.PlaceConfig[(), (), ()] = runner.PlaceConfig(backing: Disk(d),
+        let config: runner.PlaceConfig[(), (), ()] = runner.PlaceConfig(backing: runner.disk_backing(d),
             sizes: store.default_settings(), selection: (runner.launch_selection(a) ?=> Usage),
             place: code.describe(place), n_place: N_PLACE, on_migrate: None, schema: code.describe(
             schema), session: runner.wire_defaults(65536u64), max_sessions: 4u64,

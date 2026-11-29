@@ -93,7 +93,7 @@ fn capture_budget_config(c: Clock, r: Random, tasks: Tasks, n: Net, endpoint: St
         credentials: std.cred.from_secret("access", secret.share(key), ""),
         lanes: std.object.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64),
         level: "bucket", op_ms: 30000u64, cache: None, claim_auth: Some(budget_adopt_auth()))
-    let mut config = budget_config(Bucket(take bucket), c, r, tasks, n)
+    let mut config = budget_config(bucket_backing(take bucket), c, r, tasks, n)
     config.sizes = {
         let mut supplied_store = store.default_settings()
         supplied_store.resident_limit = Some(1048576u64)
@@ -144,7 +144,7 @@ fn keyed_budget_runner_bytes() -> u64 {
 }
 
 fn bucket_budget_store(config: PlaceConfig[(), (), ()]) -> u64 {
-    let Bucket(backing) = view config.backing else {
+    let Bucket(backing, _) = view config.backing else {
         fail("L60: expected Bucket backing")
     }
     // The fixture fixes resident, pack, checkpoint and group bytes. Its
@@ -185,7 +185,7 @@ fn seed_budget_bucket(take config: PlaceConfig[(), (), ()]) -> Result[store.Stor
         true) ?=> |problem| start_text(problem)
     let PlaceConfig(backing: take backing, clock: clock, random: random, tasks: tasks, ..) =
         take config
-    let (take opened, _) = open_backing(take backing, options, tasks, clock,
+    let (take opened, _) = open_selected(take backing, options, tasks, clock,
         random) ?=> |problem| start_text(backing_start_error(take problem))
     let mut db = take opened
     let mut revision: Bytes = list.with_capacity(32u64)
@@ -263,14 +263,14 @@ fn exercise_local_budgets(take grants: (Dir, Clock, Random, Tasks, Net)) -> Resu
         return Error("L60: executable limit")
     }
     let expected_share = runtime.root_limit() - keyed_budget_runner_bytes()
-    let memory = budget_config(Memory, c, r, tasks, n)
+    let memory = budget_config(memory_backing(), c, r, tasks, n)
     let (_, share, memory_total, _, _) = place_store(placing_of(memory), memory, None,
         true) ?=> |problem| start_text(problem)
     if share != expected_share || memory_total != expected_share {
         return Error("L60: Memory share")
     }
     open_sized_place(take memory, 0u64)?
-    let disk = budget_config(Temp(d), c, r, tasks, n)
+    let disk = budget_config(temp_backing(d), c, r, tasks, n)
     let (disk_sizes, disk_share, disk_total, _, _) = place_store(placing_of(disk), disk, None,
         true) ?=> |problem| start_text(problem)
     let disk_plan = result.unwrap(store.planned(Directory, expected_share, disk.sizes))
@@ -302,7 +302,7 @@ fn default_disk_share_funds_executor(d: Dir, c: Clock, r: Random, tasks: Tasks, 
     let directory = result.unwrap(host.mkdtemp(d, mut leaf))
     // The executor reserves its work before operate. It spends that allowance at Ready,
     // while the Directory writer and the serving task are both live.
-    let config = budget_config(Disk(directory), c, r, tasks, n)
+    let config = budget_config(disk_backing(directory), c, r, tasks, n)
     let work = 16777216u64
     let available = 67108864u64
     let smaller = default_disk_share_with_room(config, available)
@@ -325,7 +325,7 @@ fn operate_derived_budgets(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) ->
     result.unwrap(task.join(take local))?
     exercise_bucket_budget(c, r, tasks, n)?
     exercise_bucket_capture(c, r, tasks, n)?
-    let low = budget_config(Memory, c, r, tasks, n)
+    let low = budget_config(memory_backing(), c, r, tasks, n)
     // Two MiB fund the resident and keep. The two 45,352-byte head grants
     // and the 8,192-byte walk belong to the writer.
     let minimum = 2 * 1048576u64 + 2 * 45352u64 + 8192u64
@@ -346,7 +346,7 @@ fn reopen_cached_bucket(take config: PlaceConfig[(), (), ()], id: store.StoreId)
     let mut opening = take options
     opening.settings.create = Some(false)
     opening.expect = Some(id)
-    let (take db, _) = open_backing(take backing, opening, tasks, clock,
+    let (take db, _) = open_selected(take backing, opening, tasks, clock,
         random) ?=> |problem| start_text(backing_start_error(take problem))
     let active = activation_version(db) ?=> |problem| start_text(Open(Store(take problem)))
     if store.identity_words(db) != (id.hi, id.lo) || active != 3u64 {
@@ -359,19 +359,19 @@ fn reopen_cached_bucket(take config: PlaceConfig[(), (), ()], id: store.StoreId)
 fn restart_cache_config(c: Clock, r: Random, tasks: Tasks, n: Net, endpoint: String, key: Secret,
     d: Dir) -> PlaceConfig[(), (), ()] {
     let mut config = capture_budget_config(c, r, tasks, n, endpoint, key)
-    let Bucket(take backing) = replace(mut config.backing, Memory) else {
+    let Bucket(take backing, _) = replace(mut config.backing, memory_backing()) else {
         fail("Bucket restart fixture has no backing")
     }
     let mut with_cache = take backing
     with_cache.cache = Some((d, 1048576u64))
-    config.backing = Bucket(take with_cache)
+    config.backing = bucket_backing(take with_cache)
     take config
 }
 
 fn cold_budget_backing(c: Clock, r: Random, tasks: Tasks, n: Net, endpoint: String, key: Secret,
     cache: Option[Dir]) -> BucketBacking {
     let PlaceConfig(backing: take source, ..) = capture_budget_config(c, r, tasks, n, endpoint, key)
-    let Bucket(take backing) = take source else {
+    let Bucket(take backing, _) = take source else {
         fail("expected a Bucket backing")
     }
     let mut selected = take backing
@@ -432,8 +432,8 @@ fn restored_publisher_rows(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, en
     let mounts: Inline[Option[Dir], 2] =[None, Some(d)]
     for cache in mounts {
         let backing = cold_budget_backing(c, r, tasks, n, endpoint, key, cache)
-        let (take db, _) = open_backing(Bucket(take backing), options, tasks, c,
-            r) ?=> |problem| start_text(backing_start_error(take problem))
+        let db = open_bucket(take backing, options, tasks, c, r) ?=> |problem| start_text(
+            backing_start_error(take problem))
         let mut owned = take db
         let rows = result.unwrap(store.table(mut owned, "data", std.codec.key_u64(),
             std.codec.of_u64()))
@@ -502,7 +502,7 @@ fn managed_directory_binds_recorded_frame(d: Dir, c: Clock, r: Random, tasks: Ta
     let db = result.unwrap(store.open(tasks, directory, c, r, store.writer_opening(Directory,
         67108864, genesis)))
     result.unwrap(store.close(take db))
-    let mut cfg = budget_config(Disk(directory), c, r, tasks, n)
+    let mut cfg = budget_config(disk_backing(directory), c, r, tasks, n)
     let data =
         b"operator.Settings(store_template: Some(Settings(checkpoint_bytes: Some(1048576), journal_limit: Some(2000000))), stores: Some([(\"orders\", Settings(journal_limit: Some(1376336)))]))"
     let mut input_limits = recovery_settings_limits()

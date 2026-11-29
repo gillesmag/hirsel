@@ -31,7 +31,7 @@ pub fn main(
         let socket = result.unwrap(host.connect(net, peer, Never))
         let _ = tls.connect(net, take socket, "localhost", System, list.new(), Never)
         let cfg: runner.PlaceConfig[(), PlaceTables, ()] = runner.PlaceConfig(
-            backing: Disk(storage),
+            backing: runner.disk_backing(storage),
             sizes: store.default_settings(),
             selection: runner.launch_selection(args) ?=> Usage,
             place: reg,

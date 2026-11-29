@@ -111,7 +111,7 @@ fn head_stamp_provenance(random: Random, tasks: Tasks, net: Net) -> Result[(), (
     let (head, _head_hand) = provide.clock(500000000000u64, 0)
     let (a, _a_hand) = provide.clock(10000000000u64, 1000)
     let (b, _b_hand) = provide.clock(20000000000u64, 2000)
-    let serving = directory_start(Memory, head, random, tasks, net)
+    let serving = directory_start(runner.memory_backing(), head, random, tasks, net)
     let mut one = directory_connect(serving.address, a, random, net)
     let mut two = directory_connect(serving.address, b, random, net)
     let first = result.unwrap(directory_claim(mut one, directory_claim_request(7, 1, 0, a)))
@@ -140,7 +140,7 @@ fn writer_open_quarantine(parent: Dir, random: Random, tasks: Tasks, net: Net) -
     let (old, _old_hand) = provide.clock(500000000000u64, 0)
     let (head, head_hand) = provide.clock(5000000000u64, 1000)
     let (caller, _caller_hand) = provide.clock(10000000000u64, 2000)
-    let first = directory_start(Disk(dir), old, random, tasks, net)
+    let first = directory_start(runner.disk_backing(dir), old, random, tasks, net)
     let relay = result.unwrap(runner.fixture.relay(tasks, net, first.address, caller, random))
     let mut incumbent = directory_connect(runner.fixture.relay_address(relay), caller, random, net)
     let _ = result.unwrap(directory_claim(mut incumbent, directory_claim_request(7, 1, 0, caller)))
@@ -165,7 +165,7 @@ fn writer_open_quarantine(parent: Dir, random: Random, tasks: Tasks, net: Net) -
     runner.fixture.relay_end(take relay)
     let ServingDirectory(running: take crashed, ..) = take first
     let _ = task.cancel_join(take crashed)
-    let second = directory_start(Disk(dir), head, random, tasks, net)
+    let second = directory_start(runner.disk_backing(dir), head, random, tasks, net)
     let mut contender = directory_connect(second.address, caller, random, net)
     if let Error(StaleSequence(1)) = directory_renew(mut contender, clone(renew)) {} else {
         fail("L78: the renew whose reply was lost is not durable after the reopen")

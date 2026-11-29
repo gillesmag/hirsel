@@ -360,7 +360,7 @@ fn operate_http_registered[G: send, H: shareable + inert + send, S: send](
     let outcome = http_outcome_plan()
     check_http_place_grant(options.share, n_place, n_publisher, n_server, claims, own,
         grant) ?=> |c| PlaceStart(Full(c))
-    let (take db, take temporary) = open_backing(take backing, options, tasks, clock,
+    let (take db, take temporary) = open_selected(take backing, options, tasks, clock,
         random) ?=> |take problem| PlaceStart(backing_start_error(take problem))
     let mut owned = take db
     let prior = match prior_http_activation(owned, selection) {

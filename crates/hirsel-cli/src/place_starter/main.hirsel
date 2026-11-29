@@ -119,7 +119,7 @@ pub fn main(directory: Dir, web: Dir, net: Net, clock: Clock, random: Random, ta
         let verifier = auth.local_verifier(net, clock, random, tasks)
         let mut session = runner.wire_defaults(65536u64)
         session.site = Some(std.wsock.Site(dir: web, find: asset))
-        let config = runner.PlaceConfig(backing: Disk(directory), sizes: store.default_settings(),
+        let config = runner.PlaceConfig(backing: runner.disk_backing(directory), sizes: store.default_settings(),
             selection: take selected, place: code.describe(register), n_place: PLACE_BYTES,
             on_migrate: None, schema: code.describe(schema), session: take session,
             max_sessions: 8u64, proxies: list.new(), publisher_bytes: Some(8388608u64), listen: Tcp(

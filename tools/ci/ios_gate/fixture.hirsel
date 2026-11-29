@@ -110,7 +110,7 @@ pub fn main(store_dir: Dir, args: Args, process: Process, errors: Stderr, clock:
         session.n_relay = 262144u64
         session.n_granted = 2097152u64
         let config: runner.PlaceConfig[Net, Handles, Net] = runner.PlaceConfig(
-            backing: Disk(store_dir),
+            backing: runner.disk_backing(store_dir),
             sizes: store.default_settings(),
             selection: runner.launch_selection(args) ?=> Usage,
             place: register,

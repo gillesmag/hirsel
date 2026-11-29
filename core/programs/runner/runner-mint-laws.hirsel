@@ -387,8 +387,8 @@ pub fn law_mint_per_use(mut log: MintLog, clock: Clock, random: Random, tasks: T
     let (report, reports): (Sender[u64], Receiver[u64]) = channel.new(64u64)
     let (arrive, arrivals): (Sender[Sender[()]], Receiver[Sender[()]]) = channel.new(8u64)
     let (grants, modes) = mn_grants(report, arrive, Some(called_list()), true, true)
-    let wired = result.unwrap(fixture.start(mn_settings(clock, random, tasks, net, Memory, Some(
-        take grants), true, true), 5000u64))
+    let wired = result.unwrap(fixture.start(mn_settings(clock, random, tasks, net,
+        runner.memory_backing(), Some(take grants), true, true), 5000u64))
     let address = option.unwrap(fixture.status(wired).addr)
     let (out, outs): (Sender[u64], Receiver[u64]) = channel.new(4u64)
     let first = spawn_call(tasks, net, clock, random, address, out)
@@ -472,8 +472,8 @@ pub fn law_bind_mint_refused(mut log: MintLog, clock: Clock, random: Random, tas
     let (report, reports): (Sender[u64], Receiver[u64]) = channel.new(64u64)
     let (arrive, arrivals): (Sender[Sender[()]], Receiver[Sender[()]]) = channel.new(8u64)
     let (grants, modes) = mn_grants(report, arrive, Some(called_list()), true, true)
-    let wired = result.unwrap(fixture.start(mn_settings(clock, random, tasks, net, Memory, Some(
-        take grants), true, true), 5000u64))
+    let wired = result.unwrap(fixture.start(mn_settings(clock, random, tasks, net,
+        runner.memory_backing(), Some(take grants), true, true), 5000u64))
     let address = option.unwrap(fixture.status(wired).addr)
     let mn_keys = result.unwrap(fixture.entry_keys(code.describe(mn_place)))
     let mut refused = true
@@ -512,22 +512,22 @@ pub fn law_mint_scope(mut log: MintLog, clock: Clock, random: Random, tasks: Tas
     let (report, reports): (Sender[u64], Receiver[u64]) = channel.new(64u64)
     let (arrive, arrivals): (Sender[Sender[()]], Receiver[Sender[()]]) = channel.new(8u64)
     let (no_bind, _) = mn_grants(report, arrive, Some(called_list()), true, false)
-    let bind_refused = match fixture.start(mn_settings(clock, random, tasks, net, Memory, Some(
-        take no_bind), true, true), 5000u64) {
+    let bind_refused = match fixture.start(mn_settings(clock, random, tasks, net,
+        runner.memory_backing(), Some(take no_bind), true, true), 5000u64) {
         Error(Start(Open(BindNoGrant))) => true,
         _ => false,
     }
     let (stray, _) = mn_grants(report, arrive, Some(granted_list(code.describe(mn_stray))), true,
         true)
-    let stray_refused = match fixture.start(mn_settings(clock, random, tasks, net, Memory, Some(
-        take stray), true, true), 5000u64) {
+    let stray_refused = match fixture.start(mn_settings(clock, random, tasks, net,
+        runner.memory_backing(), Some(take stray), true, true), 5000u64) {
         Error(Start(Open(CallNotGranted(path)))) => path == b"runner@1/runner_calls/mn_stray",
         _ => false,
     }
     let opens_quiet = quiet(reports)
     let (anonymous, _) = mn_grants(report, arrive, Some(called_list()), true, false)
-    let open = result.unwrap(fixture.start(mn_settings(clock, random, tasks, net, Memory, Some(
-        take anonymous), false, true), 5000u64))
+    let open = result.unwrap(fixture.start(mn_settings(clock, random, tasks, net,
+        runner.memory_backing(), Some(take anonymous), false, true), 5000u64))
     let mut c = result.unwrap(fixture.client(open, None, 5000u64))
     let anonymous_bound = fixture.bound_caller(c).issuer == 1u8 && quiet(reports)
     let unlisted = match fixture.call(mut c, fixture.granted_entry(code.describe(mn_unlisted)),
@@ -550,8 +550,8 @@ pub fn law_grants_without_triggers(mut log: MintLog, clock: Clock, random: Rando
     let (report, reports): (Sender[u64], Receiver[u64]) = channel.new(64u64)
     let (arrive, arrivals): (Sender[Sender[()]], Receiver[Sender[()]]) = channel.new(8u64)
     let (grants, _) = mn_grants(report, arrive, Some(called_list()), false, true)
-    let wired = result.unwrap(fixture.start(mn_settings(clock, random, tasks, net, Memory, Some(
-        take grants), true, false), 5000u64))
+    let wired = result.unwrap(fixture.start(mn_settings(clock, random, tasks, net,
+        runner.memory_backing(), Some(take grants), true, false), 5000u64))
     let mut c = result.unwrap(fixture.client(wired, Some(b"\x02"), 5000u64))
     let session_bound = logged_bind(mut log, clock, reports) == 301u64
     let called = both_are(logged_ask(mut log, mut c, clock, reports), 101u64, 101u64) && quiet(
@@ -600,8 +600,8 @@ fn mn_row(dir: Dir, clock: Clock, random: Random, tasks: Tasks, id: triggers.Id)
 
 fn mn_disk(dir: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
     take grants: runner.Grants[Mn, Hd, MnSeed]) -> runner.PlaceConfig[Mn, Hd, MnSeed] {
-    let mut config = mn_settings(clock, random, tasks, net, Disk(dir), Some(take grants), false,
-        true)
+    let mut config = mn_settings(clock, random, tasks, net, runner.disk_backing(dir), Some(
+        take grants), false, true)
     config.sizes = {
         let mut supplied_store = store.default_settings()
         supplied_store.resident_limit = Some(1048576u64)

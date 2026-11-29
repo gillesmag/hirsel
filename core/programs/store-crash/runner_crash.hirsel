@@ -134,7 +134,8 @@ pub fn host_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net, 
             Some(arg) if arg == "hold-install" => code.describe(hold_install),
             _ => code.describe(migrate),
         }
-        let config: runner.PlaceConfig[(), Hd, ()] = runner.PlaceConfig(backing: Disk(d), sizes: {
+        let config: runner.PlaceConfig[(), Hd, ()] = runner.PlaceConfig(
+            backing: runner.disk_backing(d), sizes: {
             clone(disk.settings)
         }, selection: (runner.launch_selection(argv) ?=> Usage), place: code.describe(place),
             n_place: N_PLACE, on_migrate: Some(migration), schema: code.describe(schema),
@@ -160,7 +161,8 @@ pub fn identity_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: N
         wire.n_pool = 4194304u64
         let mut disk = options()
         disk.settings.lock_wait_ms = Some(10000u64)
-        let config: runner.PlaceConfig[(), Hd, ()] = runner.PlaceConfig(backing: Disk(d), sizes: {
+        let config: runner.PlaceConfig[(), Hd, ()] = runner.PlaceConfig(
+            backing: runner.disk_backing(d), sizes: {
             clone(disk.settings)
         }, selection: (runner.launch_selection(argv) ?=> Usage), place: code.describe(place),
             n_place: n_place, on_migrate: Some(code.describe(migrate)), schema: code.describe(
@@ -798,13 +800,14 @@ fn activation_pairs(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, out: Stdo
     } else {
         code.describe(place)
     }
-    let settings: runner.PlaceConfig[(), Hd, ()] = runner.PlaceConfig(backing: Disk(d),
-        sizes: clone(existing.settings), selection: take chosen, place: placing, n_place: N_PLACE,
-        on_migrate: Some(code.describe(migrate)), schema: code.describe(schema), session: wire,
-        max_sessions: 1u64, proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(
-        Addr(ip: V4(0x7f000001u32), port: 0u16)), net: n, tasks: tasks, clock: c, random: r,
-        stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(runner.ingress.binding()),
-        grants: Some(runner.ingress.bind_grants()), triggers: None, idle: None)
+    let settings: runner.PlaceConfig[(), Hd, ()] = runner.PlaceConfig(backing: runner.disk_backing(
+        d), sizes: clone(existing.settings), selection: take chosen, place: placing,
+        n_place: N_PLACE, on_migrate: Some(code.describe(migrate)), schema: code.describe(schema),
+        session: wire, max_sessions: 1u64, proxies: list.new(), publisher_bytes: Some(1048576u64),
+        listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)), net: n, tasks: tasks, clock: c,
+        random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(
+        runner.ingress.binding()), grants: Some(runner.ingress.bind_grants()), triggers: None,
+        idle: None)
     let installing = match settings.selection {
         Install(_) => true,
         _ => false
@@ -912,7 +915,8 @@ fn freeze_until_stop(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, n: 
     let mut wire = runner.wire_defaults(131072u64)
     wire.n_pool = 4194304u64
     wire.socket.max_frame = 65536u64
-    let config: runner.PlaceConfig[(), Hd, ()] = runner.PlaceConfig(backing: Disk(d), sizes: {
+    let config: runner.PlaceConfig[(), Hd, ()] = runner.PlaceConfig(backing: runner.disk_backing(d),
+        sizes: {
         let mut supplied_store = store.default_settings()
         supplied_store.resident_limit = Some(1048576u64)
         supplied_store.checkpoint_bytes = Some(4194304u64)

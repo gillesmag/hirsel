@@ -10,13 +10,13 @@ fn local_wire() -> runner.WireConfig {
 fn local_config(supplied: local.Supplied, place_fn: StaticFn[fn(mut Calls) -> Result[(),
     runner.RegisterError]], schema_fn: StaticFn[fn(mut store.Declare) -> Result[Hd, store.Error]],
     stop: runner.Stop) -> runner.PlaceConfig[(), Hd, ()] {
-    runner.PlaceConfig(backing: Memory, sizes: store.default_settings(), selection: Install(
-        runner.fate.none()), place: place_fn, n_place: N_PLACE, on_migrate: None, schema: schema_fn,
-        session: local_wire(), max_sessions: 1u64, proxies: list.new(), publisher_bytes: Some(
-        1048576u64), listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)), net: supplied.net,
-        tasks: supplied.tasks, clock: supplied.clock, random: supplied.random, stop: stop,
-        wire: Some(runner.ingress.binding()), grants: Some(runner.ingress.bind_grants()),
-        triggers: None, idle: None)
+    runner.PlaceConfig(backing: runner.memory_backing(), sizes: store.default_settings(),
+        selection: Install(runner.fate.none()), place: place_fn, n_place: N_PLACE, on_migrate: None,
+        schema: schema_fn, session: local_wire(), max_sessions: 1u64, proxies: list.new(),
+        publisher_bytes: Some(1048576u64), listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)),
+        net: supplied.net, tasks: supplied.tasks, clock: supplied.clock, random: supplied.random,
+        stop: stop, wire: Some(runner.ingress.binding()), grants: Some(
+        runner.ingress.bind_grants()), triggers: None, idle: None)
 }
 
 // A place that stops at once.
@@ -816,14 +816,14 @@ fn test_platform_serve_budgets(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net
     if runtime.root_limit() != 67108864u64 {
         return Error("L60: executable limit")
     }
-    serve_fits(serve_budget_config(Memory, c, r, tasks, n), tasks)?
-    serve_fits(serve_budget_config(Temp(d), c, r, tasks, n), tasks)?
+    serve_fits(serve_budget_config(runner.memory_backing(), c, r, tasks, n), tasks)?
+    serve_fits(serve_budget_config(runner.temp_backing(d), c, r, tasks, n), tasks)?
     // RUNNER-SPEC "Store sizes": the share is the root limit − operate_bytes − the keep
     // (PLACE_KEEP and the Template's n_place), and Store's Shortage at that share is the
     // refusal. An 8 MiB child leaves this config less than a Memory store's floor.
-    let limited = serve_budget_config(Memory, c, r, tasks, n)
-    let sizing = task.spawn(tasks, bytes 8388608u64, serve_budget_config(Memory, c, r, tasks, n),
-        serve_share)
+    let limited = serve_budget_config(runner.memory_backing(), c, r, tasks, n)
+    let sizing = task.spawn(tasks, bytes 8388608u64, serve_budget_config(runner.memory_backing(), c,
+        r, tasks, n), serve_share)
     let share = result.unwrap(task.join(take sizing))
     let Error(short) = store.planned(Memory, share, store.default_settings()) else {
         return Error("L60: the law's share must be short for a Memory store")

@@ -277,7 +277,7 @@ fn operate_install[G: send, H: shareable + inert + send, S: send](placing: Placi
     if let Some((hi, lo)) = expected {
         opening.expect = Some(store.StoreId(hi, lo))
     }
-    let (take db, take temporary) = open_backing(take backing, opening, tasks, clock,
+    let (take db, take temporary) = open_selected(take backing, opening, tasks, clock,
         random) ?=> backing_start_error
     let mut opened = take db
     if let Some(id) = expected {

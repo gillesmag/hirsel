@@ -1,0 +1,24 @@
+pub fn memory_backing() -> runner.Backing {
+    runner.memory_backing()
+}
+
+pub fn disk_backing(dir: Dir) -> runner.Backing {
+    runner.disk_backing(dir)
+}
+
+pub fn temp_backing(parent: Dir) -> runner.Backing {
+    runner.temp_backing(parent)
+}
+
+pub fn sim_backing(take sim: runner.SimBacking) -> runner.Backing {
+    runner.sim_backing(take sim)
+}
+
+pub fn bucket_backing(take bucket: runner.BucketBacking) -> runner.Backing {
+    runner.bucket_backing(take bucket)
+}
+
+pub fn streamed_bucket_backing(take bucket: runner.BucketBacking,
+    take journal_slot: store.JournalSlot) -> runner.Backing {
+    runner.streamed_bucket_backing(take bucket, take journal_slot)
+}

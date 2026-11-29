@@ -64,13 +64,14 @@ fn progress_settings(take s: local.Supplied, p: Progress) -> Result[runner.Place
         take bind))
     let mut session = local_wire()
     session.n_granted = 131072u64
-    Ok(runner.PlaceConfig(backing: Memory, sizes: store.default_settings(), selection: Current(
-        0u64), place: code.describe(progress_registry), n_place: N_PLACE, on_migrate: None,
-        schema: code.describe(schema), session: session, max_sessions: 1u64, proxies: list.new(),
-        publisher_bytes: Some(1048576u64), listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)),
-        net: s.net, tasks: s.tasks, clock: s.clock, random: s.random, stop: runner.Stop(
-        lag_ms: 0u64, grace_ms: 2000u64), wire: Some(runner.wire(code.describe(progress_binding),
-        4096u64, 65536u64)), grants: Some(take gives), triggers: None, idle: None))
+    Ok(runner.PlaceConfig(backing: runner.memory_backing(), sizes: store.default_settings(),
+        selection: Current(0u64), place: code.describe(progress_registry), n_place: N_PLACE,
+        on_migrate: None, schema: code.describe(schema), session: session, max_sessions: 1u64,
+        proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(Addr(ip: V4(
+        0x7f000001u32), port: 0u16)), net: s.net, tasks: s.tasks, clock: s.clock, random: s.random,
+        stop: runner.Stop(lag_ms: 0u64, grace_ms: 2000u64), wire: Some(runner.wire(code.describe(
+        progress_binding), 4096u64, 65536u64)), grants: Some(take gives), triggers: None,
+        idle: None))
 }
 
 type ProgressCall: send {

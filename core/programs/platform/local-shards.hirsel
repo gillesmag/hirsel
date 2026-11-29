@@ -279,10 +279,10 @@ fn start_made[G: send, H: shareable + inert + send, S: send](take launch: Launch
         sessions: sessions, available: available, ..) = take launch
     let mut config = take made
     config.backing = match take launch_backing {
-        LaunchDisk(dir) => Disk(dir),
-        LaunchBucket(take b) => Bucket(runner_bucket(take b, net, random)),
-        LaunchStreamedBucket(take b, take slot) => StreamedBucket(runner_bucket(take b, net,
-            random), take slot),
+        LaunchDisk(dir) => runner.disk_backing(dir),
+        LaunchBucket(take b) => runner.bucket_backing(runner_bucket(take b, net, random)),
+        LaunchStreamedBucket(take b, take slot) => runner.streamed_bucket_backing(runner_bucket(
+            take b, net, random), take slot),
     }
     config.sizes = sizing.sizes
     config.selection = Current(version)

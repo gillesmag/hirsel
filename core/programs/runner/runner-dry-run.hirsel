@@ -82,8 +82,8 @@ fn push_operator_refusal(mut line: String, refusal: OperatorRefusal) {
 fn operate_dry_run[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S],
     take options: store.Opening, n_place: u64) -> Result[Ended, StartError] waits {
     let dir = match p.backing {
-        Disk(d) => d,
-        Temp(d) => d,
+        Disk(d, _) => d,
+        Temp(d, _) => d,
         _ => return Error(Missing("directory store")),
     }
     let _ = placed(p.place, n_place) ?=> |problem| Open(Place(problem))
@@ -288,8 +288,8 @@ fn operate_store_repair[G: send, H: shareable + inert + send, S: send](p: PlaceC
 fn open_operator_store[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S],
     take options: store.Opening, n_place: u64) -> Result[store.Db, StartError] waits {
     let dir = match p.backing {
-        Disk(d) => d,
-        Temp(d) => d,
+        Disk(d, _) => d,
+        Temp(d, _) => d,
         _ => return Error(Missing("directory store")),
     }
     let _ = placed(p.place, n_place) ?=> |problem| Open(Place(problem))

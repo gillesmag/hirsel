@@ -64,8 +64,8 @@ fn sim_release_round(endpoint: std.sim.s3.Endpoint, time: Clock, tasks: Tasks, r
     let (take requests, take workers) = std.object.split(take client)
     let backing = SimBacking(requests: take requests, declaration: sim_release_levels(),
         sync: store.level_sync(mut world)?, op_ms: 30000, claim_auth: Some(budget_adopt_auth()))
-    let mut config = budget_config(Sim(take backing), time, rnd, tasks, std.sim.s3.endpoint_network(
-        endpoint))
+    let mut config = budget_config(sim_backing(take backing), time, rnd, tasks,
+        std.sim.s3.endpoint_network(endpoint))
     config.sizes = {
         let mut supplied_store = store.default_settings()
         supplied_store.resident_limit = Some(1048576)
@@ -83,7 +83,7 @@ fn sim_release_round(endpoint: std.sim.s3.Endpoint, time: Clock, tasks: Tasks, r
     let PlaceConfig(backing: take selected, ..) = take config
     let mut options = take sized
     options.settings.head_poll_ms = Some(600000)
-    let started = open_backing(take selected, options, tasks, time, rnd)
+    let started = open_selected(take selected, options, tasks, time, rnd)
     let (take opened, _) = match take started {
         Ok(take value) => take value,
         Error(BucketOpen(store.Refusal(error: take problem, ..), _)) => return Error(take problem),

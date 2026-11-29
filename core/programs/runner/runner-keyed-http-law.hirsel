@@ -785,9 +785,9 @@ fn placing_keyed_place(mut r: Registry[(), HttpLawHandles]) -> Result[(), Regist
 
 fn keyed_http_settings(c: Clock, random: Random, tasks: Tasks, net: Net) -> PlaceConfig[(),
     HttpLawHandles, ()] {
-    PlaceConfig(backing: Memory, sizes: store.default_settings(), selection: Current(0u64),
-        place: code.describe(keyed_http_place), n_place: HTTP_LAW_PLACE_BYTES, on_migrate: None,
-        schema: code.describe(http_law_schema), session: wire_defaults(262144u64),
+    PlaceConfig(backing: memory_backing(), sizes: store.default_settings(), selection: Current(
+        0u64), place: code.describe(keyed_http_place), n_place: HTTP_LAW_PLACE_BYTES,
+        on_migrate: None, schema: code.describe(http_law_schema), session: wire_defaults(262144u64),
         max_sessions: 4u64, proxies: list.new(), publisher_bytes: Some(4194304u64), listen: Tcp(
         Addr(ip: V4(0x7f000001u32), port: 0u16)), net, tasks, clock: c, random, stop: Stop(
         lag_ms: 1u64, grace_ms: 1000u64), wire: None, grants: None, triggers: None, idle: None)

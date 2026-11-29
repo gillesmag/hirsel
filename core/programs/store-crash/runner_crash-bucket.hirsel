@@ -61,7 +61,7 @@ fn bucket_config(argv: Args, key: Secret, c: Clock, r: Random, tasks: Tasks, n: 
     } else {
         None
     }
-    Ok(runner.PlaceConfig(backing: Bucket(take backing), sizes: {
+    Ok(runner.PlaceConfig(backing: runner.bucket_backing(take backing), sizes: {
         let mut supplied_store = store.default_settings()
         supplied_store.group_bytes = Some(65536u64)
         supplied_store.group_commits = groups
@@ -171,15 +171,10 @@ fn bucket_hold(argv: Args, key: Secret, c: Clock, r: Random, tasks: Tasks, n: Ne
     let (watch, watching): (Sender[Receiver[runner.Phase]], Receiver[Receiver[runner.Phase]]) =
         channel.new(1u64)
     let status = result.unwrap(runner.status_root())
-    let lanes = {
-        let Bucket(backing) = view config.backing else {
-            fail("bucket T1: expected Bucket backing")
-        }
-        backing.lanes
-    }
     // Size the Store at 81 MiB, then add Runner's 1 MiB keep and a
     // fixture MiB outside the head.
-    let plan = result.unwrap(store.planned(Bucket(lanes), 81 * 1048576u64, config.sizes))
+    let plan = result.unwrap(store.planned(runner.backing_kind(config.backing), 81 * 1048576u64,
+        config.sizes))
     let allowance = result.unwrap(runner.operate_bytes(config)) + 2 * 1048576u64 +
         store.planned_bytes(plan)
     let fixture = DeadlinePlace(config: take config, stop: take stopping, status: latest.handle(
@@ -346,8 +341,8 @@ pub fn stop_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Std
             runner.MainError] waits {
             let mut wire = runner.wire_defaults(131072u64)
             wire.n_pool = 4194304u64
-            let config: runner.PlaceConfig[(), Hd, ()] = runner.PlaceConfig(backing: Disk(d),
-                sizes: {
+            let config: runner.PlaceConfig[(), Hd, ()] = runner.PlaceConfig(
+                backing: runner.disk_backing(d), sizes: {
                 let mut supplied_store = store.default_settings()
                 supplied_store.resident_limit = Some(1048576u64)
                 supplied_store.checkpoint_bytes = Some(4194304u64)

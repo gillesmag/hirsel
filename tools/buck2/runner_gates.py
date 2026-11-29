@@ -7,6 +7,13 @@ WORKSPACE = '"core/programs/hirsel.hcfg", "core/programs/hirsel.lock", "core/pro
 
 
 def runner_gates(out, call, Raw):
+    out.append("\n" + call("hirsel_script_test", name="core-runner-backing-authority",
+                            script="core/tools/runner_backing_authority.py",
+                            files_env={"HIRSEL_BACKING_COMPILER": "//:hirsel-cli-bin-hirsel",
+                                       "HIRSEL_BACKING_RUNNER": "//:toolchain-package-runner",
+                                       "HIRSEL_BACKING_STORE": "//:toolchain-package-store"},
+                            data=["core/programs/runner/tests/backing_authority.hirsel",
+                                  "bench/place-density/hirsel.hcfg", "bench/place-density/main.hirsel"]))
     out.append("\n" + call("hirsel_script_test", name="core-sdk-recovery", script="core/tools/sdk_recovery.py",
                             host=True, native_tools=True,
                             args=["--compiler", "buck-out/tmp/cargo-bin-exe/core-sdk-recovery/hirsel",
