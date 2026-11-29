@@ -24,6 +24,9 @@ fn builtin_arity(module: &str, name: &str) -> Option<(usize, usize)> {
         ("list" | "deque" | "heap", "slots_put" | "slots_shift") => (1, 3),
         ("list" | "deque" | "heap", "slots_move" | "slots_list_move") => (1, 5),
         ("int" | "string" | "list" | "deque" | "log" | "compiler", "work_steps") => (0, 2),
+        ("string", "base64_tail_publish") => (0, 2),
+        ("string", "base64_tail_lanes") => (0, 3),
+        ("string", "base64_tail_quad") => (0, 6),
         ("bytebuf", "append_inline") => (1, 4),
         ("bytebuf", "freeze" | "as_bytes" | "with_tail" | "file_buffer") => (0, 1),
         ("bytebuf", "from_tail" | "file_partner") => (0, 2),
@@ -147,6 +150,26 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 )),
                 _ => None,
             };
+        }
+        if module == ["string"] && name.starts_with("base64_tail_") {
+            match name {
+                "base64_tail_lanes" => {
+                    self.base64_tail_lanes(vals[0]?, vals[1]?, vals[2]?, n)?;
+                }
+                "base64_tail_quad" => {
+                    self.base64_tail_quad(
+                        vals[0]?,
+                        vals[1]?,
+                        [vals[2]?, vals[3]?, vals[4]?, vals[5]?],
+                        n,
+                    )?;
+                }
+                "base64_tail_publish" => {
+                    self.base64_tail_publish(vals[0]?, vals[1]?, n)?;
+                }
+                _ => return None,
+            }
+            return Some(None);
         }
         if name == "work_steps"
             && matches!(module, [m] if matches!(m.as_str(), "int" | "string" | "list" | "deque" | "log" | "compiler"))

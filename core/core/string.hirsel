@@ -67,10 +67,8 @@ fn encode_base64_triple(b: Bytes, mut out: Bytes, src: u64, dst: u64) {
     let a = b[src]
     let c = b[src + 1]
     let d = b[src + 2]
-    out[dst] = base64_symbol(a >> 2)
-    out[dst + 1] = base64_symbol(((a & 3) << 4) | (c >> 4))
-    out[dst + 2] = base64_symbol(((c & 15) << 2) | (d >> 6))
-    out[dst + 3] = base64_symbol(d & 63)
+    base64_tail_quad(mut out, dst, base64_symbol(a >> 2), base64_symbol(((a & 3) << 4) | (c >> 4)),
+        base64_symbol(((c & 15) << 2) | (d >> 6)), base64_symbol(d & 63))
 }
 
 /// Appends RFC 4648's standard alphabet with '=' padding. O(n).
@@ -89,7 +87,9 @@ pub fn append_base64_bytes(b: Bytes, mut out: Bytes) {
         1
     }) * 4
     let mut dst = list.len(out)
-    list.fill(mut out, size, b'=')
+    list.reserve(mut out, size)
+    work_steps(5, size)
+    let out_len = int.wrapping_add(dst, size)
     let scalar_end = int.saturating_sub(n, 2)
     if n >= 34 {
         // Two triples let each vector load begin four bytes before src.
@@ -111,7 +111,6 @@ pub fn append_base64_bytes(b: Bytes, mut out: Bytes) {
         let m_d: Simd[u32, 8] = simd.splat(0x3f000000)
         let sub51: Simd[u8, 32] = simd.splat(51)
         // Each load includes four bytes before and four after its encoded input.
-        let out_len = list.len(out)
         let pair_end = int.saturating_sub(n, 51)
         let pair_dst_end = int.saturating_sub(out_len, 63)
         while src < pair_end {
@@ -135,9 +134,9 @@ pub fn append_base64_bytes(b: Bytes, mut out: Bytes) {
             let u1: Simd[u8, 32] = simd.cast(simd.lt(edge, s1))
             let c0 = simd.wrapping_sub(simd.saturating_sub(d0, sub51), u0)
             let c1 = simd.wrapping_sub(simd.saturating_sub(d1, sub51), u1)
-            list.set_lanes(mut out, dst, simd.wrapping_add(d0, simd.swizzle(roll, c0)))
-            list.set_lanes(mut out, int.wrapping_add(dst, 32), simd.wrapping_add(d1, simd.swizzle(
-                roll, c1)))
+            base64_tail_lanes(mut out, dst, simd.wrapping_add(d0, simd.swizzle(roll, c0)))
+            base64_tail_lanes(mut out, int.wrapping_add(dst, 32), simd.wrapping_add(d1,
+                simd.swizzle(roll, c1)))
             dst = int.wrapping_add(dst, 64)
             src = int.wrapping_add(at, 48)
         }
@@ -157,7 +156,7 @@ pub fn append_base64_bytes(b: Bytes, mut out: Bytes) {
             let above_uppercase: Simd[u8, 32] = simd.cast(simd.lt(edge, signed_digits))
             let class = simd.wrapping_sub(simd.saturating_sub(digits, sub51), above_uppercase)
             let ascii = simd.wrapping_add(digits, simd.swizzle(roll, class))
-            list.set_lanes(mut out, dst, ascii)
+            base64_tail_lanes(mut out, dst, ascii)
             dst = int.wrapping_add(dst, 32)
             src = int.wrapping_add(at, 24)
         }
@@ -176,12 +175,14 @@ pub fn append_base64_bytes(b: Bytes, mut out: Bytes) {
         } else {
             0
         }
-        out[dst] = base64_symbol(a >> 2)
-        out[dst + 1] = base64_symbol(((a & 3) << 4) | (c >> 4))
-        if tail == 2 {
-            out[dst + 2] = base64_symbol((c & 15) << 2)
-        }
+        base64_tail_quad(mut out, dst, base64_symbol(a >> 2), base64_symbol(((a & 3) << 4) | (c >>
+            4)), if tail == 2 {
+            base64_symbol((c & 15) << 2)
+        } else {
+            b'='
+        }, b'=')
     }
+    base64_tail_publish(mut out, out_len)
 }
 
 // ADAPTED from simdutf8 0.1.5 src/implementation/algorithm.rs:69-170 (Keiser-Lemire).
@@ -623,6 +624,14 @@ fn view_string(b: Bytes) -> View[String] in b
 
 // n <= byte_len(s), at a scalar boundary. Only the length changes: data and capacity stay.
 fn shorten(mut s: String, n: u64)
+
+// Base64's private output tail. `out` has spare capacity for every write; the caller
+// publishes exactly one past the tail's last initialized byte.
+fn base64_tail_lanes(mut out: Bytes, at: u64, v: Simd[u8, 32])
+
+fn base64_tail_quad(mut out: Bytes, at: u64, a: u8, b: u8, c: u8, d: u8)
+
+fn base64_tail_publish(mut out: Bytes, len: u64)
 
 // MEM-30's work charge for a loop in this module: `code` names a row of the
 // work table (hirsel-core-ids work_steps::code: 0 walk, 1 parse, 2 UTF-8,

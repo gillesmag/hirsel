@@ -210,6 +210,78 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(self.pointer(to, n))
     }
 
+    /// Base64's private output tail: write a vector into spare capacity without
+    /// publishing it. The core caller certifies that the whole write is in room
+    /// already reserved for the tail.
+    pub(super) fn base64_tail_lanes(
+        &mut self,
+        header: ValueId,
+        at: ValueId,
+        vector: ValueId,
+        n: NodeId,
+    ) -> Option<()> {
+        let bytes = match self.b.values[vector.index()] {
+            Ty::Vector(shape) if shape.lane() == Scalar::U8 => shape.size(),
+            _ => {
+                self.gap(n, "base64_tail_lanes needs a u8 vector");
+                return None;
+            }
+        };
+        let item = scalar(Scalar::U8);
+        let carrier = self.list_carrier(item, n)?;
+        let data = self.carrier_word(header, carrier, SeqWord::Data, n);
+        let to = self.address(
+            AddressBase::Value(data),
+            &[Step::Byte(at)],
+            PlaceTy::Value(Ty::Scalar(Scalar::U8)),
+            n,
+        );
+        let count = self.konst(Ty::Scalar(Scalar::U64), bytes, n)?;
+        self.inst(Inst::PutLanes { to, vector, count }, n);
+        Some(())
+    }
+
+    /// Base64's private output tail: write four scalar-encoded bytes into spare
+    /// capacity without publishing them.
+    pub(super) fn base64_tail_quad(
+        &mut self,
+        header: ValueId,
+        at: ValueId,
+        bytes: [ValueId; 4],
+        n: NodeId,
+    ) -> Option<()> {
+        let item = scalar(Scalar::U8);
+        let carrier = self.list_carrier(item, n)?;
+        let data = self.carrier_word(header, carrier, SeqWord::Data, n);
+        let byte = PlaceTy::Value(Ty::Scalar(Scalar::U8));
+        let mut offset = at;
+        for (index, value) in bytes.into_iter().enumerate() {
+            if index != 0 {
+                let one = self.konst(Ty::Scalar(Scalar::U64), 1, n)?;
+                offset = self
+                    .list_arith(ArithOp::Add, ArithMode::Wrapping, offset, one, n)
+                    .0;
+            }
+            let to = self.address(AddressBase::Value(data), &[Step::Byte(offset)], byte, n);
+            self.inst(Inst::Store { address: to, value }, n);
+        }
+        Some(())
+    }
+
+    /// Publish Base64's initialized output tail. The core caller certifies that
+    /// `len` is within capacity and every byte from the old length to it is initialized.
+    pub(super) fn base64_tail_publish(
+        &mut self,
+        header: ValueId,
+        len: ValueId,
+        n: NodeId,
+    ) -> Option<()> {
+        let item = scalar(Scalar::U8);
+        let carrier = self.list_carrier(item, n)?;
+        self.set_carrier_word(header, carrier, SeqWord::Len, len, n);
+        Some(())
+    }
+
     pub(super) fn inline_byte_count(&self, source: TyId) -> Option<u64> {
         match self.t.kind(self.bare(source)) {
             TyKind::Array(byte, count) if *byte == scalar(Scalar::U8) => Some(*count),

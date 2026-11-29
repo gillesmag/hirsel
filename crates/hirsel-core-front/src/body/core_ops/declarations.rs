@@ -15,7 +15,13 @@ pub(crate) fn assert_declarations(p: &Program<'_>) {
                 entry.module == "string"
                     && matches!(
                         entry.name,
-                        "of_bytes" | "to_bytes" | "view_string" | "shorten"
+                        "of_bytes"
+                            | "to_bytes"
+                            | "view_string"
+                            | "shorten"
+                            | "base64_tail_lanes"
+                            | "base64_tail_quad"
+                            | "base64_tail_publish"
                     )
                     || entry.module == "compiler" && matches!(entry.name, "check" | "read_member")
                     || entry.module == "map"
