@@ -3778,8 +3778,9 @@ Which slots of a snapshot are Hot is fixed when the snapshot is captured. No lat
 - Checkpoint recovery uses the cache for immutable packs named by the Bucket locator. It verifies the pack length, content digest and the existing frame and edge checks. Class-2 packs still use the fixed 65,536-byte stream buffer. A cut may populate the cache after Bucket acknowledges a pack upload.
 - Bucket metadata and journal reads choose the state to recover. Scrub and verification read the objects in the Bucket. If the cache is missing, unavailable or corrupt, recovery can fetch the packs again.
 - Entries are keyed by the full immutable name `p-<seq>-<epoch>-<digest>` and the offset, so a key never holds two contents.
+- Readers open published entries directly and verify the open file. The descriptor remains readable across eviction or replacement. Publication, eviction and discard take the cache mutation lock. A streaming checkpoint fill reserves its bytes in a private staging file and releases the mutation lock during Bucket reads.
 - **Byte-identical.** An entry is a byte range of the pack object exactly as the bucket returned it, at the same offsets: frames are decoded from it as from the bucket, and nothing is transcoded, re-framed or recompressed. A logical page stays one 4 KiB-target PAGE frame (AP3) on NVMe as in the pack.
-- Every NVMe read re-runs AP20's five checks. A failure deletes the entry and refetches from the bucket. It is never `Corrupt` while the bucket's copy is good.
+- Every NVMe read re-runs AP20's five checks. A failure refetches from the bucket and discards the entry if it can take the mutation lock. It is never `Corrupt` while the bucket's copy is good.
 - log@1 (Directory) has no NVMe tier: its packs are already local files, and the RAM cache reads them directly.
 
 **Targets.** A Cold target is a PAGE or a BLOB, and the two are distinct demands:

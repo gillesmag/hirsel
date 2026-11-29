@@ -1,7 +1,5 @@
 pub const OBJECTS_CACHE_DIR: String = "objects-cache"
 
-pub const PACK_CACHE_INCOMING: String = "incoming"
-
 pub fn pack_cache_directory(cache: Option[pager.ObjectsCache]) -> Option[pager.ObjectsCache] waits {
     let Some(location) = cache else {
         return None
@@ -39,9 +37,6 @@ pub fn pack_cache_lock(d: Dir) -> Option[std.file.Lock] waits {
 
 pub fn pack_cache_read(cache: pager.ObjectsCache, path: String, width: u64, expected: Option[u64],
     mut raw: Bytes) -> bool waits {
-    let Some(take locked) = pack_cache_lock(cache.dir) else {
-        return false
-    }
     let Ok(take opened) = host.open(cache.dir, path, Read) else {
         return false
     }
@@ -75,15 +70,8 @@ pub fn pack_cache_read(cache: pager.ObjectsCache, path: String, width: u64, expe
         }
     }
     drop(take file)
-    let _ = host.remove(cache.dir, path)
-    drop(take locked)
+    pack_cache_discard(cache, path)
     false
-}
-
-pub fn pack_cache_publish(d: Dir, path: String, take file: HostFile) waits {
-    if let Ok(()) = host.close(take file) {
-        let _ = host.rename(d, PACK_CACHE_INCOMING, path)
-    }
 }
 
 pub fn pack_cache_open(cache: pager.ObjectsCache, path: String, width: u64) -> Option[

@@ -705,10 +705,23 @@ fn bucket_m2_pack_entry(mut raw: Bytes, id: StoreId, manifest: pages.HistoryRef,
     Ok(history.history_new_ref(1, 1, raw))
 }
 
+fn bucket_checkpoint_pack(d: Dir, id: StoreId, seq: u64) -> Result[Bytes, Error] waits {
+    let file = failure_result_from_rep(manifest.paged_pack_path(seq))?
+    let mut raw = failure_result_from_rep(manifest.disk_read_paged_file(d, file, 1048576))?
+    bucket_m2_object_header(mut raw, id, 3, seq)?
+    Ok(take raw)
+}
+
 fn bucket_m2_upload_checkpoint(d: Dir, tasks: Tasks, sim: BucketSim) -> Result[(
     history.ObjectPackRead, history.HistoryHead), Error] waits {
+    bucket_upload_checkpoint(d, tasks, sim, 7, None)
+}
+
+fn bucket_upload_checkpoint(d: Dir, tasks: Tasks, sim: BucketSim, required_kinds: u8,
+    published: Option[Dir]) -> Result[(history.ObjectPackRead, history.HistoryHead), Error] waits {
     let (id, take selected) = read_page_manifest_file(d)?
-    let validated = validate_page_manifest(d, id, take selected)?
+    let tiered = selected.account_tiered != 0
+    let validated = validate_directory_graph(d, id, take selected, tiered)?
     let manifest.ValidatedPageManifest(manifest: take initial, inventory: take inventory, ..) =
         take validated
     let mut page_record = take initial
@@ -720,16 +733,17 @@ fn bucket_m2_upload_checkpoint(d: Dir, tasks: Tasks, sim: BucketSim) -> Result[(
     let mut kinds = 0u8
     for (seq, pack) in inventory {
         kinds |= 1u8 << pack.class
-        let file = failure_result_from_rep(manifest.paged_pack_path(seq))?
-        let mut raw = failure_result_from_rep(manifest.disk_read_paged_file(d, file, 1048576))?
-        bucket_m2_object_header(mut raw, id, 3, seq)?
+        let mut raw = bucket_checkpoint_pack(d, id, seq)?
         let item = history.history_new_ref(seq, 1, raw)
         let name = history.history_key("p-", item)
+        if let Some(local) = published {
+            result.unwrap(std.file.write(local, name, raw))
+        }
         let mut buffer: Bytes = list.with_capacity(item.len)
         failure_result_from_rep(history.history_create(mut client, name, mut raw, mut buffer, due))?
         list.push(mut refs, item)
     }
-    if kinds != 7 {
+    if kinds & required_kinds != required_kinds {
         fail("the checkpoint fixture missed a pack class")
     }
     list.sort(mut refs, fn(a: pages.HistoryRef, b: pages.HistoryRef) -> Order {
@@ -1132,6 +1146,171 @@ fn bucket_test_pack_cache(d: Dir, c: Clock, r: Random, tasks: Tasks, seed_grant:
     // Three PUTs, three cold GETs and one refetch of the damaged range.
     if requests.attempts != 7 {
         fail("the restarted pager did not reuse and refetch the expected ranges")
+    }
+    Ok(())
+}
+
+type CacheFillFollower: send {
+    tasks: Tasks,
+    endpoint: std.sim.s3.Endpoint,
+    time: Clock,
+    cache_dir: Dir,
+    slot: FollowerSlot,
+    owner: StoreId,
+    version: u64
+}
+
+fn cache_fill_follower(take job: CacheFillFollower) -> Result[(), Error] waits {
+    let CacheFillFollower(tasks, endpoint, time, cache_dir, slot: take slot, owner,
+        version: expected) = take job
+    let client = bucket_endpoint_client(endpoint, std.sim.s3.endpoint_network(endpoint), time,
+        tasks, "s3.test", 3684, true, 0)?
+    let authority = objects_cache(object_authority(take client, "bucket", BUCKET_LAW_OP_MS),
+        cache_dir, 1048576)
+    let mut ids = followers()
+    let followed = follower(mut ids, take slot, take authority, time, Some(owner))?
+    let snap = snapshot_follower(followed, follower_main(followed))?
+    if version(snap) != expected {
+        fail("the follower recovered a different version after its checkpoint fill")
+    }
+    Ok(())
+}
+
+fn cache_fill_marker(mut source: history.ObjectPackRead, key: String) waits {
+    let mut raw: Bytes = list.with_capacity(64)
+    let _ = history.history_fetch(mut source.client, key, mut raw, source.deadline)
+}
+
+fn cache_fill_read(db: Db, rows: Table[u64, Bytes], local: pager.ObjectsCache,
+    cold: pages.HistoryRef, mut source: history.ObjectPackRead) -> Result[bool, Error] waits {
+    let reading = reader(db, READER_PIN_MIN)?
+    let snap = snapshot(db)
+    // Hold the mutation lock even when the checkpoint scan has released it.
+    let held = history.pack_cache_lock(local.dir)
+    if get(reading, snap, rows, 1)? != Some(b"warm") {
+        fail("the writer lost the row in the published cache entry")
+    }
+    drop(take held)
+    cache_fill_marker(mut source, "cache-fill-warm-end")
+    if get(reading, snap, rows, 2)? != Some(bucket_m2_pack_value()) {
+        fail("the writer lost the row in the fetched window")
+    }
+    let mut raw: Bytes = list.with_capacity(cold.len)
+    Ok(history.pack_cache_read(local, history.history_key("p-", cold), cold.len, Some(cold.digest),
+        mut raw))
+}
+
+fn cache_fill_run(d: Dir, sim: BucketSim, r: Random, tasks: Tasks, cache_dir: Dir, blocked: String,
+    nth: u64, cold: pages.HistoryRef) -> Result[bool, Error] waits {
+    let local = option.unwrap(history.pack_cache_directory(Some(pager.ObjectsCache(dir: cache_dir,
+        capacity_bytes: 1048576))))
+    let (take initial, head) = bucket_upload_checkpoint(d, tasks, sim, 29, Some(local.dir))?
+    let mut source = take initial
+    let mut workspace = failure_result_from_rep(history.history_buffers(1024))?
+    let cfg = history.object_history_config(std.object.bucket_config(source.client), "bucket")
+    let authority = failure_result_from_rep(history.history_config_bytes(cfg))?
+    failure_result_from_rep(history.history_encode_head(mut workspace.body, head, authority))?
+    let issued = history.history_write_head_issue(mut source.client, Absent, mut workspace.body,
+        source.deadline)
+    if let HistoryApplied(_) = history.history_write_head_finish(mut source.client, take issued,
+        mut workspace.body, mut workspace.witness, source.deadline) {} else {
+        fail("the cache fill fixture could not publish its checkpoint")
+    }
+    let client = bucket_law_client_with(sim, tasks, "s3.test", 3683, true)?
+    let mut overrides = derived_sizes()
+    overrides.resident_limit = Some(182375272)
+    overrides.pack_bytes = Some(65536)
+    let kind: Kind = Bucket(bucket_law_lanes(0))
+    let mut options = result.unwrap(sized_with(kind, 2147483648, overrides))
+    options.create = false
+    options.claim_auth = Some(bucket_law_adopt_auth())
+    options.expect = Some(store_key_from_rep(head.store))
+    let cached = objects_cache(object_authority(take client, "bucket", BUCKET_LAW_OP_MS), cache_dir,
+        local.capacity_bytes)
+    let mut db = open_authority(tasks, take cached, sim.time, r, options) ?=> |Refusal(
+        error: take problem, ..)| take problem
+    let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
+    let plan = follower_law_plan(kind, options)
+    let service = follower_law_service(tasks, plan, 1)?
+    result.unwrap(host.remove(local.dir, blocked))
+    result.unwrap(host.remove(local.dir, history.history_key("p-", cold)))
+    let following = task.spawn(tasks, bytes 16777216, CacheFillFollower(tasks,
+        endpoint: sim.endpoint, time: sim.time, cache_dir, slot: follower_slot(follower_owner(
+        service)?, plan)?, owner: identity(db), version: version(snapshot(db))),
+        cache_fill_follower)
+    result.unwrap(std.sim.s3.requested(sim.endpoint, "GET", blocked, nth))
+    cache_fill_marker(mut source, "cache-fill-warm-start")
+    let published = cache_fill_read(db, rows, local, cold, mut source)
+    cache_fill_marker(mut source, "cache-fill-release")
+    result.unwrap(task.join(take following))?
+    close_follower_service(take service)?
+    close(take db)?
+    take published
+}
+
+fn cache_fill_pack(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[pages.HistoryRef,
+    Error] waits {
+    let mut db = open(tasks, d, c, r, l96_tiered_options(182375272, 65536, 500)?)?
+    let rows = archive_hold_table(mut db)?
+    l96_put_bytes(mut db, rows, 1, b"warm")?
+    l96_put_bytes(mut db, rows, 2, bucket_m2_pack_value())?
+    set_residency(mut db, rows.id, Tiered)?
+    bucket_law_checkpoint(mut db)?
+    let seq = compact_blob_pack(db)?
+    let owner = identity(db)
+    close(take db)?
+    Ok(history.history_new_ref(seq, 1, bucket_checkpoint_pack(d, owner, seq)?))
+}
+
+@test
+fn bucket_test_pack_cache_during_fill(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
+    let checkpoint_dir = disk_test_directory(d)
+    let cold = cache_fill_pack(checkpoint_dir, c, r, tasks)?
+    let (owner, take record) = read_page_manifest_file(checkpoint_dir)?
+    let seq = record.pack_root.pack
+    let blocked = history.history_key("p-", history.history_new_ref(seq, 1, bucket_checkpoint_pack(
+        checkpoint_dir, owner, seq)?))
+    // Each nonempty manifest list has one page. The scan request follows those reads.
+    let mut nth = 1u64
+    for root in[record.pack_root, record.deferred_frees, record.lineage] {
+        if root.stamp != 0 && root.pack == seq {
+            nth += 1
+        }
+    }
+    let mut holds: List[std.sim.s3.Hold] = list.with_capacity(1)
+    list.push(mut holds, std.sim.s3.Hold(method: "GET", key: clone(blocked), from: nth, count: 1,
+        until: Requested("GET", "cache-fill-release", 1), then: Apply))
+    let sim = bucket_law_sim_holds(tasks, c, 3683, None, list.new(), take holds, std.sim.world.plan(
+        3683))
+    let published = cache_fill_run(checkpoint_dir, sim, r, tasks, disk_test_directory(d), blocked,
+        nth, cold)
+    let report = bucket_law_finish(take sim)
+    let mut during_warm_read = false
+    let mut during_cold_read = false
+    let mut fetched = false
+    let cold_key = history.history_key("p-", cold)
+    for request in report.requests {
+        if request.method == "GET" {
+            if request.key == "cache-fill-warm-start" {
+                during_warm_read = true
+            } else if request.key == "cache-fill-warm-end" {
+                during_warm_read = false
+                during_cold_read = true
+            } else if request.key == "cache-fill-release" {
+                during_cold_read = false
+            } else if during_warm_read && string.starts_with(request.key, "p-") {
+                fail("published cache read issued a Bucket GET during a checkpoint fill")
+            } else if during_cold_read && request.key == cold_key {
+                fetched = true
+            }
+        }
+    }
+    if !published? {
+        fail("the fetched window was not cached during a checkpoint fill")
+    }
+    if !fetched {
+        fail("the Cold row did not fetch its missing window during the fill")
     }
     Ok(())
 }

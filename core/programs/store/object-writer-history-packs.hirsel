@@ -15,17 +15,17 @@ fn history_check_list_pack(mut client: std.object.Client, locator: history.Histo
             history.pack_stream_refetch(mut stream)
             history.pack_cache_discard(local, path)
         }
-        if let Some((take locked, take file)) = pack_cache_stage(local, path, item.len) {
+        if let Some(take file) = pack_cache_stage_checkpoint(local, item.len) {
             history.pack_stream_stage(mut stream, take file)
             let checked = history.history_scan_list_pack(mut client, deadline, path, mut stream, id,
                 next_stamp, offsets)
             if let Some(take staged) = history.pack_stream_staged(mut stream) {
-                if let Ok(_) = checked {
-                    history.pack_cache_publish(local.dir, path, take staged)
+                let verified = match view checked {
+                    Ok(_) => true,
+                    Error(_) => false,
                 }
+                pack_cache_finish_checkpoint(local, path, take staged, verified)
             }
-            let _ = host.remove(local.dir, history.PACK_CACHE_INCOMING)
-            drop(take locked)
             return take checked
         }
     }

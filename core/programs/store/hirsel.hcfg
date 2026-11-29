@@ -722,6 +722,7 @@ pkg_v1.Package(
                 root_limit: Some(134217728),
                 grant_change: Some(ReplaceNonDir([Clock, Random, Tasks, Env(["HIRSEL_TEST_SIM_SEED"]), Stdout])),
             )),
+            ("store@1/store/bucket_test_pack_cache_during_fill", TestRun(root_limit: Some(536870912))),
             ("store@1/store/bucket_test_empty_commit_fenced", TestRun(root_limit: Some(268435456))),
             ("store@1/store/bucket_stream_empty_commit_fenced", TestRun(root_limit: Some(402653184))),
             ("store@1/store/journal_test_empty_commit_at_limit_and_due_cut", TestRun(root_limit: Some(536870912))),
