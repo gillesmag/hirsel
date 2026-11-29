@@ -526,7 +526,7 @@ fn split(
             let free = body.insts.iter().enumerate().any(|(k, inst)| {
                 !bounded[k]
                     && match *inst {
-                        Inst::Step { .. } => true,
+                        _ if free_charge(body, inst) => true,
                         Inst::Call { call } => matches!(
                             body.calls[call.index()].callee,
                             Callee::Direct(g) if differs[g.index()]
@@ -665,28 +665,46 @@ fn bounded_points(body: &Body) -> Option<Vec<bool>> {
     Some(bounded)
 }
 
+/// With no current bound these exact charges have no result, failure or slice.
+fn free_charge(body: &Body, inst: &Inst) -> bool {
+    match *inst {
+        Inst::Step { .. } => true,
+        Inst::Call { call } => body.calls[call.index()].callee == Callee::Runtime(RtOp::WorkSteps),
+        _ => false,
+    }
+}
+
 /// The free body: the steps outside the body's own scopes are gone, and direct
 /// calls there reach their callees' free bodies.
 fn rewrite(body: &Body, bounded: &[bool], version: &[FuncId]) -> Body {
     let mut free = body.clone();
     free.insts.clear();
     free.inst_anchors.clear();
+    free.calls.clear();
+    free.pools.args.clear();
     for (b, block) in body.blocks.iter().enumerate() {
         let start = free.insts.len() as u32;
         let (first, len) = (block.insts.start as usize, block.insts.len as usize);
         for (k, inst) in body.insts.iter().enumerate().skip(first).take(len) {
-            if !bounded[k] {
-                match *inst {
-                    Inst::Step { .. } => continue,
-                    Inst::Call { call } => {
-                        if let Callee::Direct(g) = body.calls[call.index()].callee {
-                            free.calls[call.index()].callee = Callee::Direct(version[g.index()]);
-                        }
-                    }
-                    _ => {}
-                }
+            if !bounded[k] && free_charge(body, inst) {
+                continue;
             }
-            free.insts.push(inst.clone());
+            let inst = if let Inst::Call { call } = *inst {
+                let mut site = body.calls[call.index()].clone();
+                if !bounded[k]
+                    && let Callee::Direct(g) = site.callee
+                {
+                    site.callee = Callee::Direct(version[g.index()]);
+                }
+                let args = site.args.get(&body.pools.args).expect("verified call");
+                site.args = PoolRange::push(&mut free.pools.args, args.iter().copied());
+                let call = CallId(free.calls.len() as u32);
+                free.calls.push(site);
+                Inst::Call { call }
+            } else {
+                inst.clone()
+            };
+            free.insts.push(inst);
             free.inst_anchors.push(body.inst_anchors[k]);
         }
         free.blocks[b].insts = PoolRange::new(start, free.insts.len() as u32 - start);

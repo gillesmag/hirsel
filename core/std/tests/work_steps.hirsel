@@ -554,6 +554,10 @@ fn byte_ops_steps() -> bool {
 }
 
 // == on two 58,368-byte Strings is an operator, no call step: ceil(116,736 / 4,096) = 29.
+fn equal_text(a: String, b: String) -> bool {
+    a == b
+}
+
 // expect: run string_eq_steps() = true
 fn string_eq_steps() -> bool {
     let a = text(58368, b'a')
@@ -564,8 +568,23 @@ fn string_eq_steps() -> bool {
     let short = bound steps 28 {
         a == b
     }
-    match (done, short) {
-        (Ok(true), Error(OutOfTime(steps: 28))) => true,
+    // The same callee costs 1 call + 29 work steps under a bound. Catch a
+    // one-step shortfall, then refund the second inner scope's unused step.
+    let plain = equal_text(a, b)
+    let nested = bound steps 89 {
+        let caught = bound steps 29 {
+            equal_text(a, b)
+        }
+        let paid = bound steps 31 {
+            equal_text(a, b)
+        }
+        match (caught, paid) {
+            (Error(OutOfTime(steps: 29)), Ok(true)) => equal_text(a, b),
+            _ => false,
+        }
+    }
+    match (plain, done, short, nested) {
+        (true, Ok(true), Error(OutOfTime(steps: 28)), Ok(true)) => true,
         _ => false,
     }
 }
