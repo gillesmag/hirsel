@@ -20,7 +20,8 @@ pub(crate) struct RootRun {
 impl RootRun {
     /// Make the run and ready its root.
     /// # Safety
-    /// As for [`run_root`]; the operands stay pinned until [`RootRun::finish`].
+    /// As for [`run_root`]. The context and result destination stay pinned
+    /// through [`RootRun::finish`]. This call copies the argument into root storage.
     #[allow(clippy::too_many_arguments)]
     pub(crate) unsafe fn begin(
         context: *mut Context,

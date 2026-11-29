@@ -306,7 +306,7 @@ pub(crate) unsafe fn start_helper(
         )),
         Some(Box::new(helper)),
     );
-    crate::units::spawn_language_job(start);
+    crate::units::spawn_language_job(Box::new(start));
 }
 
 /// A replay's stand-in for a client that arrived from another unit: a

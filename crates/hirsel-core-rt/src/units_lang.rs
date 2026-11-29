@@ -44,7 +44,7 @@ use std::{collections::HashMap, mem::MaybeUninit, ptr, sync::Arc};
 
 mod held;
 mod inbox;
-use held::Held;
+use held::{Held, UnitCharges};
 pub use inbox::{
     ReceiveOutcome, hirsel_core_conn_receive, hirsel_core_conn_receive_rec,
     hirsel_core_conn_receive_until, hirsel_core_inbox_drop,
@@ -95,13 +95,7 @@ pub(crate) struct LangUnit {
     inboxes: Map<usize, *mut InboxH>,
     sends: Map<u32, *mut SendWait>,
     helpers: Map<usize, *mut HelperH>,
-    /// Header and unused room of cleaned connections, until the last release;
-    /// likewise the bytes of an ended helper's live `Shared` nodes.
-    retained: Map<usize, Held>,
-    /// Each live `Shared` node made here, with the bytes it holds (CONC-15).
-    pub(crate) homed: Map<usize, u64>,
-    /// Run-owned grants paid from helper reservations, held until this unit ends.
-    run_grants: Vec<Held>,
+    charges: Option<Box<UnitCharges>>,
     /// Tasks waiting on something another unit settles: the scheduler does
     /// not call such a wait a deadlock.
     pub(crate) waits: usize,
@@ -128,10 +122,6 @@ pub(crate) struct LangUnit {
 }
 
 impl LangUnit {
-    pub(crate) fn refund_retained(&mut self, id: usize) {
-        self.retained.remove(&id);
-    }
-
     pub(crate) fn run_view(&self) -> Option<Arc<hirsel_rt_kernel::readiness::quiescence::RunView>> {
         self.helper.as_ref().map(|h| h.0.view())
     }
@@ -165,9 +155,7 @@ impl LangUnit {
             inboxes: map(),
             sends: map(),
             helpers: map(),
-            retained: map(),
-            homed: map(),
-            run_grants: Vec::new(),
+            charges: None,
             waits: 0,
             root: ptr::null_mut(),
             helper,

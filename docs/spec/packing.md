@@ -1122,7 +1122,9 @@ the payer, limits and cause state. The Unit owns its handles, port, arrivals and
 connection registrations. The Place owns the run configuration and shared grants.
 A wake preserves the scheduler's ready order, deadlines and recording position.
 Workers reuse empty buffers when they dispatch ready tokens. Pending tokens
-and their task registrations belong to the run.
+and their task registrations belong to the run. The first turn copies the helper's
+arguments into root storage and releases the launch record. The Unit allocates
+tables for surviving charges and finalizer results when it first needs them.
 
 The stock holds one spare stack per worker and the stacks the pool's retention
 allowance keeps. A stack's guard page is installed when the stack is mapped and

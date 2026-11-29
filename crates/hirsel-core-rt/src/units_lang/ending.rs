@@ -52,7 +52,7 @@ pub(super) unsafe fn end_take(u: &mut LangUnit, h: &mut HelperH) {
     #[cfg(not(feature = "record"))]
     let _ = taken;
     for &(key, bytes) in &ended.survivors {
-        u.retained.insert(key, held.split(bytes));
+        u.charges().retained.insert(key, held.split(bytes));
     }
     #[cfg(feature = "record")]
     if !ended.replay_survivors.is_empty() {
@@ -69,7 +69,7 @@ pub(super) unsafe fn end_take(u: &mut LangUnit, h: &mut HelperH) {
         }
     }
     if ended.run_grants != 0 {
-        u.run_grants.push(held.split(ended.run_grants));
+        u.charges().run_grants.push(held.split(ended.run_grants));
     }
     let causes = ended
         .causes

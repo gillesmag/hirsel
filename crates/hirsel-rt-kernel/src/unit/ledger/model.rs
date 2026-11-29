@@ -58,7 +58,9 @@ impl UnitCtx {
 
     pub fn alloc_run_lifetime(&mut self, size: u64) -> Result<(), Cap> {
         let r = self.admit(size)?;
-        self.run_lifetime.push(Charge { size, payer: r });
+        self.retention()
+            .run_lifetime
+            .push(Charge { size, payer: r });
         Ok(())
     }
 

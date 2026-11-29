@@ -865,7 +865,7 @@ impl UnitCtx {
         #[cfg(feature = "unit-check")]
         self.close_room(c);
         if c.admitting.is_some() {
-            self.rooms.push(inbox.0.clone());
+            self.retention().rooms.push(inbox.0.clone());
         }
         let last = {
             let mut s = c.slow.lock().unwrap();

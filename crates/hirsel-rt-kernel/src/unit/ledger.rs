@@ -840,13 +840,19 @@ pub enum Took {
 /// `took_ident`, and its names in test builds.
 pub type Released = (Took, usize, TakeInfo);
 
+/// Storage surviving a connection cleanup or a resource finalizer.
+#[derive(Default)]
+struct UnitRetention {
+    rooms: Vec<Arc<ConnCore>>,
+    run_lifetime: Vec<Charge>,
+    fin_made: Vec<Option<Shared>>,
+}
+
 /// One unit's runtime state, touched only by the thread running the unit.
 pub struct UnitCtx {
     pub port: Arc<Port>,
     /// A model unit's current scope; none for a language unit.
     funding: Option<Funding>,
-    /// A model unit's cleaned connections, kept for their room's survivors.
-    rooms: Vec<Arc<ConnCore>>,
     #[cfg(feature = "unit-check")]
     books: Vec<(String, Book)>,
     reached: VecDeque<ArrivalRef>,
@@ -868,7 +874,7 @@ pub struct UnitCtx {
     /// The active primary cell (helpers only).
     cell: Option<Charge>,
     settled: Vec<(u32, Value)>,
-    run_lifetime: Vec<Charge>,
+    retained: Option<Box<UnitRetention>>,
     next_conn: u32,
     next_spawn: u32,
     next_shared: u32,
@@ -877,9 +883,6 @@ pub struct UnitCtx {
     next_send: u32,
     #[cfg(feature = "unit-check")]
     next_bound: u32,
-    /// Nodes a finalizer made in this unit, in order: handed out, or None if
-    /// it dropped them itself.
-    pub fin_made: Vec<Option<Shared>>,
     /// What the last take was about: a settlement's send id, an item's,
     /// close's, seal answer's or last release's connection (`ConnCore`
     /// address), or a helper end's helper index; 0 otherwise.

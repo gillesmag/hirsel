@@ -5,7 +5,6 @@ impl UnitCtx {
         UnitCtx {
             port: Port::new(),
             funding: None,
-            rooms: Vec::new(),
             #[cfg(feature = "unit-check")]
             books: Vec::new(),
             reached: VecDeque::new(),
@@ -20,7 +19,7 @@ impl UnitCtx {
             helper: None,
             cell: None,
             settled: Vec::new(),
-            run_lifetime: Vec::new(),
+            retained: None,
             next_conn: 0,
             next_spawn: 0,
             next_shared: 0,
@@ -29,11 +28,21 @@ impl UnitCtx {
             next_send: 0,
             #[cfg(feature = "unit-check")]
             next_bound: 0,
-            fin_made: Vec::new(),
             took_ident: 0,
             #[cfg(feature = "unit-check")]
             label,
         }
+    }
+
+    pub(super) fn retention(&mut self) -> &mut UnitRetention {
+        self.retained.get_or_insert_with(Box::default)
+    }
+
+    #[cfg(feature = "unit-check")]
+    pub fn take_finalizer_nodes(&mut self) -> Vec<Option<Shared>> {
+        self.retained
+            .as_mut()
+            .map_or_else(Vec::new, |r| std::mem::take(&mut r.fin_made))
     }
 
     /// A language unit: the program's limits account for its bytes.
@@ -141,15 +150,15 @@ impl UnitCtx {
             let c = in_grant(fin.spawn_shared);
             let s = self.new_node(c, Charges::Empty, Vec::new());
             if fin.share_out {
-                self.fin_made.push(Some(s));
+                self.retention().fin_made.push(Some(s));
             } else {
-                self.fin_made.push(None);
+                self.retention().fin_made.push(None);
                 self.drop_shared(s);
             }
         }
         if fin.run_lifetime > 0 {
             let c = in_grant(fin.run_lifetime);
-            self.run_lifetime.push(c);
+            self.retention().run_lifetime.push(c);
         }
         if fin.keep_survivor > 0 {
             survivors.push(in_grant(fin.keep_survivor));
@@ -288,7 +297,9 @@ impl UnitCtx {
         if let Some(f) = &self.funding {
             f.normalize();
         }
-        self.rooms.append(&mut h.rooms);
+        if let Some(retained) = &mut h.retained {
+            self.retention().rooms.append(&mut retained.rooms);
+        }
         // Forward.
         let raw = Arc::into_raw(self.port.clone()) as *mut Port;
         let old = h.port.fwd.swap(raw, Ordering::Release);
@@ -315,7 +326,11 @@ impl UnitCtx {
                 self.layer(a);
             }
         }
-        self.run_lifetime.append(&mut h.run_lifetime);
+        if let Some(retained) = &mut h.retained {
+            self.retention()
+                .run_lifetime
+                .append(&mut retained.run_lifetime);
+        }
         self.helpers[info.k].as_mut().unwrap().state = HState::Ended(info.ret);
     }
 
@@ -557,7 +572,9 @@ impl UnitCtx {
     pub fn end_root(&mut self) {
         #[cfg(feature = "unit-check")]
         self.books.retain(|(_, b)| !matches!(b, Book::Root(_)));
-        self.run_lifetime.clear();
+        if let Some(retained) = &mut self.retained {
+            retained.run_lifetime.clear();
+        }
         self.discard_arrivals();
     }
 

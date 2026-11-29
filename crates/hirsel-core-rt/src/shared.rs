@@ -135,7 +135,7 @@ pub unsafe extern "C" fn hirsel_core_shared_new(
                 .map(|o| round8(word(payload.add(o[0] as usize + 16)) * o[3]))
                 .sum::<u64>();
         let node = header.cast::<u8>().add(COUNT);
-        unit.homed.insert(node.addr(), held);
+        unit.home_node(node.addr(), held);
         #[cfg(feature = "record")]
         hirsel_rt_kernel::recording::units::shared_new(
             hirsel_rt_kernel::tasks::running::current_group(),
@@ -291,8 +291,7 @@ pub(crate) unsafe fn clean(unit: &mut LangUnit, context: *mut Context, node: *mu
         free(context, header.cast(), charge);
         drop(Arc::from_raw(home));
         // Home's own node, or a survivor of an ended home helper.
-        unit.homed.remove(&node.addr());
-        unit.refund_retained(node.addr());
+        unit.release_node(node.addr());
     }
 }
 

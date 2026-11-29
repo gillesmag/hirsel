@@ -9,7 +9,6 @@ pub(super) struct Helper {
     lu: Box<LangUnit>,
     run: Box<tasks::RootRun>,
     grant: Option<Arc<hirsel_rt_kernel::steps::Account>>,
-    _input: Vec<u8>,
     result: Vec<u8>,
     rb: u64,
     ro: Vec<[u64; 4]>,
@@ -37,33 +36,34 @@ pub(super) fn helper_job(
     steps: Option<u64>,
     shared: Arc<HelperShared>,
     tape: TapeHelper,
-) -> crate::units::Job {
-    let mut start = Some(SendPtr((
+) -> impl FnMut() -> tasks::Turn + Send {
+    // The launch inputs live only until the first turn copies them into the root.
+    let mut start = Some(Box::new(SendPtr((
         hctx, data, sockets, xb, xo, rb, ro, run, foreign, map_keys, registry, body, layout, n,
         steps, shared, tape,
-    )));
+    ))));
     let mut live: Option<SendPtr<Helper>> = None;
     let mut turn = move |vacate, heap: Option<&Arc<hirsel_rt_kernel::task_heap::Heap>>| {
-        if let Some(SendPtr((
-            hctx,
-            data,
-            sockets,
-            xb,
-            xo,
-            rb,
-            ro,
-            run,
-            foreign,
-            map_keys,
-            registry,
-            body,
-            layout,
-            n,
-            steps,
-            shared,
-            tape,
-        ))) = start.take()
-        {
+        if let Some(start) = start.take() {
+            let SendPtr((
+                hctx,
+                data,
+                sockets,
+                xb,
+                xo,
+                rb,
+                ro,
+                run,
+                foreign,
+                map_keys,
+                registry,
+                body,
+                layout,
+                n,
+                steps,
+                shared,
+                tape,
+            )) = *start;
             let Some(helper) = helper_begin(
                 hctx, data, sockets, xb, xo, rb, ro, run, foreign, map_keys, registry, body,
                 layout, n, steps, shared, tape, heap,
@@ -85,7 +85,7 @@ pub(super) fn helper_job(
         }
         turn
     };
-    Box::new(move || {
+    move || {
         if crate::units::running().is_some() {
             let stock = &crate::run_stop::current_execution().unwrap().helper_heaps;
             // SAFETY: the helper detaches every context or finishes it before returning.
@@ -99,7 +99,7 @@ pub(super) fn helper_job(
                 }
             }
         }
-    })
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -197,7 +197,6 @@ pub(super) fn helper_begin(
             lu,
             run,
             grant,
-            _input: input,
             result,
             rb,
             ro,
@@ -213,7 +212,6 @@ pub(super) fn helper_end(helper: Helper) {
         mut lu,
         run,
         grant,
-        _input,
         result,
         rb,
         ro,
@@ -238,11 +236,16 @@ pub(super) fn helper_end(helper: Helper) {
         };
         // The owner carries the surviving connection and Shared node charges
         // until their last release.
-        let survivors = lu
+        let mut kept = lu
+            .charges
+            .take()
+            .map(|charges| *charges)
+            .unwrap_or_default();
+        let survivors = kept
             .retained
             .drain()
             .map(|(k, h)| (k, h.bytes))
-            .chain(lu.homed.drain())
+            .chain(kept.homed.drain())
             .collect();
         let payer = context.current.payer();
         let charges = hirsel_rt_kernel::unit::files::hand_over(files, payer);
@@ -264,7 +267,11 @@ pub(super) fn helper_end(helper: Helper) {
             },
             survivors,
             run_grants: payer.run_owned()
-                + lu.run_grants.drain(..).map(|held| held.bytes).sum::<u64>(),
+                + kept
+                    .run_grants
+                    .drain(..)
+                    .map(|held| held.bytes)
+                    .sum::<u64>(),
             charges,
             residual,
             #[cfg(feature = "record")]

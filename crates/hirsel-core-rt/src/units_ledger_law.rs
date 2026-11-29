@@ -138,7 +138,7 @@ impl Run {
 
     /// Bind the nodes a finalizer made during the call to the model's ids.
     fn made(&mut self, u: u64, want: &str) -> String {
-        let made = std::mem::take(&mut ctx(&mut self.units, u).fin_made);
+        let made = ctx(&mut self.units, u).take_finalizer_nodes();
         if made.is_empty() {
             return String::new();
         }
