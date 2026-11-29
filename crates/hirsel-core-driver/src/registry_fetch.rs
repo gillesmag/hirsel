@@ -262,6 +262,12 @@ impl<'a> Client<'a> {
             .map_err(Into::into)
     }
 
+    pub(crate) fn scope_generation(&self, head: &Checkpoint, scope: &str) -> Result<Option<u64>> {
+        self.release_log(head)?
+            .prove(|objects| head.scope_generation(scope, |path| objects.read(path)))
+            .map_err(Into::into)
+    }
+
     pub(crate) fn release_from_hint(
         &self,
         head: &Checkpoint,

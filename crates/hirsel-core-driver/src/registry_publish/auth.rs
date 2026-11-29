@@ -1,6 +1,6 @@
 use super::{Failure, METADATA_LIMIT, decimal, hex};
 use crate::call::base64;
-use crate::registry_verify::decode_base64;
+use crate::registry_verify::valid_subject;
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -9,7 +9,6 @@ use std::io::Read;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use ureq::http::Uri;
 
 pub(super) struct Authorizer {
     pub(super) subject: Value,
@@ -196,48 +195,29 @@ fn validate_subjects(subjects: &[Value]) -> Result<(), Failure> {
     Ok(())
 }
 
-fn valid_subject(subject: &Value) -> bool {
-    let Some(fields) = subject.as_array().map(Vec::as_slice) else {
-        return false;
-    };
-    let positive =
-        |s: &str| !s.is_empty() && !s.starts_with('0') && s.bytes().all(|b| b.is_ascii_digit());
-    match fields {
-        [tag, key] if tag == "ed25519" => key
-            .as_str()
-            .and_then(decode_base64)
-            .is_some_and(|key| key.len() == 32),
-        [tag, issuer, id, workflow] if tag == "oidc" => {
-            let uri = issuer
-                .as_str()
-                .filter(|s| s.starts_with("https://") && !s.contains('#'))
-                .and_then(|s| s.parse::<Uri>().ok());
-            let id = id.as_str().and_then(|value| value.split_once('/'));
-            let workflow = workflow.as_str().and_then(|value| value.split_once('/'));
-            uri.is_some_and(|uri| {
-                uri.scheme_str() == Some("https")
-                    && uri.authority().is_some_and(|a| !a.as_str().contains('@'))
-            }) && id.is_some_and(|(kind, n)| matches!(kind, "owner" | "repo") && positive(n))
-                && workflow.is_some_and(|(repo, selector)| {
-                    positive(repo)
-                        && selector
-                            .split_once("@refs/")
-                            .is_some_and(|(path, git_ref)| {
-                                !path.is_empty() && !path.starts_with('/') && !git_ref.is_empty()
-                            })
-                })
-        }
-        _ => false,
-    }
-}
-
-pub(super) fn generation(text: Option<&str>, enrollment: bool) -> Result<u64, Failure> {
+pub(super) fn generation_pin(text: Option<&str>, enrollment: bool) -> Result<Option<u64>, Failure> {
     match (text, enrollment) {
-        (None, true) => Ok(0),
-        (None, false) => Ok(1),
+        (None, _) => Ok(None),
         (Some(text), false) => decimal(text)
             .filter(|value| *value > 0)
+            .map(Some)
             .ok_or_else(|| "--generation requires a positive decimal generation".into()),
         (Some(_), true) => Err("--enroll starts at generation zero; omit --generation".into()),
     }
+}
+
+pub(super) fn check_generation_pin(
+    pin: Option<u64>,
+    generation: u64,
+    scope: &str,
+) -> Result<u64, Failure> {
+    if let Some(pin) = pin
+        && pin != generation
+    {
+        return Err(format!(
+            "--generation {pin} does not match the verified current generation {generation} for {scope}"
+        )
+        .into());
+    }
+    Ok(generation)
 }

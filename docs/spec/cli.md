@@ -446,10 +446,12 @@ The workspace form publishes dependencies first and reports which members commit
 later member fails. A retry resumes by verifying those releases. `hirsel build --emit recipe --code-store DIR` keeps
 its executable recipe meaning. [Registry protocol and client](registry.md)
 
-`hirsel registry rebind SCOPE --subjects FILE --generation N` replaces the signing subjects for
-`HOST` or `HOST/TENANT`. Give the current generation and a nonempty, distinct subject set in canonical JSON byte
-order. A current subject signs with `--key FILE` or with `--workload FILE --token-command FILE`, as for
-publish. The command verifies the committed release-log entry and prints its JSON receipt.
+`hirsel registry rebind SCOPE --subjects FILE [--generation N]` replaces the signing subjects for
+`HOST` or `HOST/TENANT`. The client reads the current generation from the scope's newest bind or rebind
+in the verified release log before signing; `--generation` is a must-match pin. Give a nonempty,
+distinct subject set in canonical JSON byte order. A current subject signs with `--key FILE` or with
+`--workload FILE --token-command FILE`, as for publish. The command verifies the committed release-log
+entry and prints its JSON receipt.
 
 ## Adding a dependency
 

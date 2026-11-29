@@ -1,4 +1,4 @@
-use super::{Failure, auth, decimal, wire};
+use super::{Failure, auth, decimal, now, wire};
 use crate::cli::{RegistryRebindOption, Request};
 use crate::package_store::PackageStore;
 use serde_json::json;
@@ -19,13 +19,22 @@ pub(crate) fn run(request: Request<RegistryRebindOption>) -> Result<(), Failure>
             RegistryRebindOption::PublishTokenCommand(value) => token_command = Some(value),
         }
     }
-    let generation = generation.ok_or("registry rebind requires --generation")?;
-    let generation = auth::generation(Some(&generation), false)?;
+    let pin = auth::generation_pin(generation.as_deref(), false)?;
     let path = subjects.ok_or("registry rebind requires --subjects FILE")?;
     let subjects = auth::rebind_subjects(&path)?;
     let store = PackageStore::new(None);
     let client = store.registry_scope(scope)?;
     let origin = client.route().origin().to_string();
+    let head = now()
+        .and_then(|time| client.release_checkpoint(time))
+        .map_err(|error| -> Failure { error })?;
+    let current = client
+        .scope_generation(&head, scope)
+        .map_err(|error| -> Failure { error })?
+        .ok_or_else(|| -> Failure {
+            format!("{scope}: scope is not enrolled in the verified release log").into()
+        })?;
+    let generation = auth::check_generation_pin(pin, current, scope)?;
     let authorizer = auth::Authorizer::load(key, workload, token_command)?;
     let metadata = authorizer.metadata(
         auth::Intent {

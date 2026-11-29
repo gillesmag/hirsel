@@ -156,7 +156,7 @@ commands! {
         RegistryPublish(RegistryPublishOption), One:
             PublishWorkspace, PublishKey, PublishWorkload, PublishTokenCommand, PublishGeneration, PublishEnroll,
             PublishDescription, PublishSourceCommit, PackageStore, Libraries, HELP;
-    "registry rebind", "registry rebind SCOPE --subjects FILE --generation N [options]", "Replace a scope's authorized signing subjects.";
+    "registry rebind", "registry rebind SCOPE --subjects FILE [--generation N] [options]", "Replace a scope's authorized signing subjects.";
         RegistryRebind(RegistryRebindOption), One:
             RebindSubjects as Once, RebindGeneration as Once, PublishKey as Once, PublishWorkload as Once,
             PublishTokenCommand as Once, HELP;

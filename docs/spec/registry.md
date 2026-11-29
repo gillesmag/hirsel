@@ -72,7 +72,8 @@ generation increases by one and releases keep their original spelling.
 enrollment is the initial subject set for first use, otherwise null. For `scope-rebind`,
 root is null and body is the new subject set. For each status action, root is the affected P
 and body is `[previous_event,payload]` as in §3. The generation is zero for enrollment, one
-for the initial committed bind. Metadata is covered even when a retry uses another token.
+for the initial committed bind, and increases by one at each committed rebind. Metadata is
+covered even when a retry uses another token.
 An Ed25519 publisher signs these exact bytes. A workload requests a token with a single
 audience equal to `origin + "/intent/" + action + "/" + (root or "-") + "/" + hex(SHA256(intent))`.
 Use the actual compact JWS ASCII bytes for `token_sha256`.
@@ -403,19 +404,25 @@ verified checkpoints by origin, log and trust policy. Changing a URL for a pinne
 source requires an explicit source change; preview state cannot seed witnessed acceptance.
 
 `hirsel registry publish [--workspace]`<!-- doc-ref: planned --> captures and checks the member.
-For a registry-derived tested dependency, encode a floor only after checking a stable child
-release's inclusion and matching its C. Prerelease and unlogged Git/URL/archive dependencies
-use exact pins. The publisher builds those C bytes *before* computing P, compressing and
+Unless `--enroll` supplies the initial subject set, the client reads the scope's current
+generation before signing: at a verified release-log checkpoint, the newest `scope-bind`
+or `scope-rebind` entry for the scope. `scope-bind` starts generation 1; after a rebind
+the current generation is its `old_generation` plus one. `--generation N` is a must-match
+pin; a mismatch refuses before signing and names both values. A scope with no bind in the
+log refuses as not enrolled. `--enroll` uses generation zero, reads no log and refuses
+`--generation`. For a registry-derived tested dependency, encode a floor only after checking
+a stable child release's inclusion and matching its C. Prerelease and unlogged Git/URL/archive
+dependencies use exact pins. The publisher builds those C bytes *before* computing P, compressing and
 obtaining root-bound authorization. Deliver the head and the exact-pin unlogged closure
 frames needed at the receiving registry; logged children are fetched or verified through
 their own trusted routes. A single publish cannot upload under another scope's release label.
 
-`hirsel registry rebind SCOPE --subjects FILE --generation N` selects the route
-for the scope. The file holds the complete next subject array as canonical JSON bytes with distinct
-entries in canonical byte order. The current generation is explicit because the public transport
-exposes release log objects and keeps the scope index private. Use the same key or OIDC signer
-options as publish. A current subject may authorize its own removal. The client verifies the matching
-rebind entry in the release log and prints the receipt.
+`hirsel registry rebind SCOPE --subjects FILE [--generation N]` selects the route
+for the scope. The file holds the complete next subject array as canonical JSON bytes with
+distinct entries in canonical byte order. The client derives the current generation from the
+verified release log as for publish, and `--generation` is the same must-match pin. Use the
+same key or OIDC signer options as publish. A current subject may authorize its own removal.
+The client verifies the matching rebind entry in the release log and prints the receipt.
 
 The write endpoint is
 `POST /v1/submit` over TLS. The body is a four-byte big-endian metadata length, canonical

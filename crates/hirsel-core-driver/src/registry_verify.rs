@@ -11,10 +11,11 @@ mod tiles;
 mod laws;
 
 use hirsel_pkg::package_content::{Id, Root, parse_digest};
-use hirsel_pkg::package_manifest::name::{Version, scoped};
+use hirsel_pkg::package_manifest::name::{Version, registry_scope, scoped};
 use notes::{Checkpoint, Log};
 use serde_json::Value;
 use std::fmt;
+use ureq::http::Uri;
 
 pub(crate) type Hash = [u8; 32];
 
@@ -164,6 +165,30 @@ impl Checkpoint {
             index,
             &mut read,
         )?)
+    }
+
+    /// Finds the current generation carried by the newest scope authority row.
+    pub(crate) fn scope_generation(
+        &self,
+        scope: &str,
+        mut read: impl FnMut(&str) -> Result<Vec<u8>, Error>,
+    ) -> Result<Option<u64>, Error> {
+        if self.log() != Log::Release {
+            return Err(Error::Origin);
+        }
+        for bundle in (0..self.size().div_ceil(tiles::WIDTH)).rev() {
+            let bytes = tiles::included_bundle(self.size(), self.root(), bundle, &mut read)?;
+            for entry in tiles::bundle_entries(&bytes, self.size(), bundle)?
+                .into_iter()
+                .rev()
+            {
+                let row = entry_json(entry)?;
+                if let Some(generation) = scope_generation_row(&row, scope)? {
+                    return Ok(Some(generation));
+                }
+            }
+        }
+        Ok(None)
     }
 
     pub(crate) fn single_bundle(&self) -> bool {
@@ -321,28 +346,100 @@ fn entry_json(bytes: &[u8]) -> Result<Value, Error> {
     Ok(entry)
 }
 
+fn scope_generation_row(row: &Value, scope: &str) -> Result<Option<u64>, Error> {
+    let fields = row.as_array().map(Vec::as_slice).ok_or(Error::Entry)?;
+    let valid_row = |subjects: &Value, time: &Value, auth: &Value| {
+        valid_scope_subjects(subjects)
+            && time.as_str().and_then(decimal).is_some()
+            && valid_auth(auth)
+    };
+    match fields {
+        [tag, row_scope, subjects, enrollment_digest, time, auth]
+            if tag == "scope-bind" && row_scope == scope =>
+        {
+            if row_scope.as_str().is_some_and(registry_scope)
+                && valid_row(subjects, time, auth)
+                && json_digest(enrollment_digest).is_some()
+            {
+                Ok(Some(1))
+            } else {
+                Err(Error::Entry)
+            }
+        }
+        [tag, row_scope, old_generation, subjects, time, auth]
+            if tag == "scope-rebind" && row_scope == scope =>
+        {
+            let old = old_generation
+                .as_str()
+                .and_then(decimal)
+                .filter(|generation| *generation > 0)
+                .ok_or(Error::Entry)?;
+            if row_scope.as_str().is_some_and(registry_scope) && valid_row(subjects, time, auth) {
+                old.checked_add(1).map(Some).ok_or(Error::Entry)
+            } else {
+                Err(Error::Entry)
+            }
+        }
+        _ => Ok(None),
+    }
+}
+
+fn valid_scope_subjects(subjects: &Value) -> bool {
+    let Some(subjects) = subjects.as_array() else {
+        return false;
+    };
+    let encoded = subjects
+        .iter()
+        .map(serde_json::to_vec)
+        .collect::<Result<Vec<_>, _>>();
+    !subjects.is_empty()
+        && subjects.iter().all(valid_subject)
+        && encoded.is_ok_and(|rows| rows.windows(2).all(|pair| pair[0] < pair[1]))
+}
+
+pub(crate) fn valid_subject(subject: &Value) -> bool {
+    let Some(fields) = subject.as_array().map(Vec::as_slice) else {
+        return false;
+    };
+    let positive =
+        |s: &str| !s.is_empty() && !s.starts_with('0') && s.bytes().all(|b| b.is_ascii_digit());
+    match fields {
+        [tag, key] if tag == "ed25519" => canonical_base64(key, 32),
+        [tag, issuer, id, workflow] if tag == "oidc" => {
+            let uri = issuer
+                .as_str()
+                .filter(|s| s.starts_with("https://") && !s.contains('#'))
+                .and_then(|s| s.parse::<Uri>().ok());
+            let id = id.as_str().and_then(|value| value.split_once('/'));
+            let workflow = workflow.as_str().and_then(|value| value.split_once('/'));
+            uri.is_some_and(|uri| {
+                uri.scheme_str() == Some("https")
+                    && uri.authority().is_some_and(|a| !a.as_str().contains('@'))
+            }) && id.is_some_and(|(kind, n)| matches!(kind, "owner" | "repo") && positive(n))
+                && workflow.is_some_and(|(repo, selector)| {
+                    positive(repo)
+                        && selector
+                            .split_once("@refs/")
+                            .is_some_and(|(path, git_ref)| {
+                                !path.is_empty() && !path.starts_with('/') && !git_ref.is_empty()
+                            })
+                })
+        }
+        _ => false,
+    }
+}
+
 fn valid_auth(auth: &Value) -> bool {
     let Some([subject, intent, token, signature]) = auth.as_array().map(Vec::as_slice) else {
         return false;
     };
-    if json_digest(intent).is_none() {
+    if !valid_subject(subject) || json_digest(intent).is_none() {
         return false;
     }
     match subject.as_array().map(Vec::as_slice) {
-        Some([kind, key]) if kind == "ed25519" => {
-            canonical_base64(key, 32) && token.is_null() && canonical_base64(signature, 64)
-        }
-        Some([kind, issuer, id, selector]) if kind == "oidc" => {
-            issuer.as_str().is_some_and(|s| s.starts_with("https://"))
-                && id.as_str().is_some_and(|s| {
-                    s.strip_prefix("owner/")
-                        .or_else(|| s.strip_prefix("repo/"))
-                        .and_then(decimal)
-                        .is_some_and(|id| id > 0)
-                })
-                && selector.as_str().is_some_and(|s| !s.is_empty())
-                && json_digest(token).is_some()
-                && signature.is_null()
+        Some([kind, _]) if kind == "ed25519" => token.is_null() && canonical_base64(signature, 64),
+        Some([kind, _, _, _]) if kind == "oidc" => {
+            json_digest(token).is_some() && signature.is_null()
         }
         _ => false,
     }

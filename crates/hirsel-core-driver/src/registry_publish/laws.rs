@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
@@ -209,38 +210,22 @@ fn rebind_rotates_the_scope_authority() {
             .public_key()
             .as_ref(),
     );
-    peer.state.lock().unwrap().rows.push(
-        serde_json::to_vec(&json!([
-            "scope-bind",
-            "fixture.test",
-            [&current],
-            "ab".repeat(32),
-            "100",
-            [
-                &current,
-                "cd".repeat(32),
-                null,
-                crate::call::base64(&[0; 64])
-            ]
-        ]))
-        .unwrap(),
-    );
     let new_subjects = dir.join("subjects.json");
-    let rebind = |key: &str, generation: &str| {
-        fixture.run(
-            "workspace",
-            &[
-                "registry",
-                "rebind",
-                "fixture.test",
-                "--subjects",
-                new_subjects.to_str().unwrap(),
-                "--generation",
-                generation,
-                "--key",
-                dir.join(key).to_str().unwrap(),
-            ],
-        )
+    let rebind = |key: &str, generation: Option<&str>| {
+        let key_path = dir.join(key);
+        let mut args = vec![
+            "registry",
+            "rebind",
+            "fixture.test",
+            "--subjects",
+            new_subjects.to_str().unwrap(),
+            "--key",
+            key_path.to_str().unwrap(),
+        ];
+        if let Some(generation) = generation {
+            args.extend(["--generation", generation]);
+        }
+        fixture.run("workspace", &args)
     };
     let connections = peer.state.lock().unwrap().connections;
     for (bytes, reason) in [
@@ -252,7 +237,7 @@ fn rebind_rotates_the_scope_authority() {
         ),
     ] {
         fs::write(&new_subjects, bytes).unwrap();
-        let result = rebind("missing.pk8", "1");
+        let result = rebind("missing.pk8", Some("1"));
         assert!(
             result.0 != Some(0) && result.2.contains(reason),
             "{result:?}"
@@ -277,25 +262,119 @@ fn rebind_rotates_the_scope_authority() {
         );
         assert_eq!(public(), before);
     };
-    refused_without_public_change(&|| rebind("next.pk8", "1"));
+    refused_without_public_change(&|| rebind("next.pk8", Some("1")));
 
-    let result = rebind("signing.pk8", "1");
+    let result = rebind("signing.pk8", Some("1"));
     assert_eq!(result.0, Some(0), "{result:?}");
     assert_eq!(
         serde_json::from_str::<Value>(&result.1).unwrap(),
         json!([format!("{}/log", peer.authority), "1", "2", null])
     );
-    assert_eq!(peer.state.lock().unwrap().scope(), (2, vec![next]));
+    assert_eq!(
+        peer.state.lock().unwrap().scope().unwrap(),
+        (2, vec![next.clone()])
+    );
 
     fs::write(&new_subjects, serde_json::to_vec(&[&current]).unwrap()).unwrap();
-    refused_without_public_change(&|| rebind("next.pk8", "1"));
-    refused_without_public_change(&|| fixture.publish("workspace/base", &["--generation", "2"]));
-    let accepted = fixture.publish_with_key("workspace/base", "next.pk8", &["--generation", "2"]);
+    refused_without_public_change(&|| rebind("signing.pk8", None));
+
+    let workload = dir.join("workload.json");
+    fs::write(
+        &workload,
+        serde_json::to_vec(&json!([
+            "oidc",
+            "https://issuer.example",
+            "repo/123",
+            "123/.github/workflows/publish.yml@refs/heads/main"
+        ]))
+        .unwrap(),
+    )
+    .unwrap();
+    let marker = dir.join("token-invoked");
+    let token_command = dir.join("token-command");
+    let quoted_marker = marker.to_str().unwrap().replace('\'', "'\\''");
+    fs::write(
+        &token_command,
+        format!("#!/bin/sh\nprintf invoked > '{quoted_marker}'\nprintf bad\n"),
+    )
+    .unwrap();
+    fs::set_permissions(&token_command, fs::Permissions::from_mode(0o755)).unwrap();
+    let package_store = dir.join("store");
+    let pinned = fixture.run(
+        "workspace/base",
+        &[
+            "registry",
+            "publish",
+            "--workload",
+            workload.to_str().unwrap(),
+            "--token-command",
+            token_command.to_str().unwrap(),
+            "--description",
+            DESCRIPTION,
+            "--source-commit",
+            SOURCE,
+            "--package-store",
+            package_store.to_str().unwrap(),
+            "--libraries",
+            fixture.libraries.to_str().unwrap(),
+            "--generation",
+            "1",
+        ],
+    );
+    assert!(
+        pinned.0 != Some(0)
+            && pinned
+                .2
+                .contains("--generation 1 does not match the verified current generation 2"),
+        "{pinned:?}"
+    );
+    assert!(!marker.exists(), "{pinned:?}");
+    assert!(
+        peer.state.lock().unwrap().committed.is_empty(),
+        "{pinned:?}"
+    );
+
+    refused_without_public_change(&|| fixture.publish("workspace/base", &[]));
+    let accepted = fixture.publish_with_key("workspace/base", "next.pk8", &[]);
     assert_eq!(accepted.0, Some(0), "{accepted:?}");
+    {
+        let state = peer.state.lock().unwrap();
+        let intent: Value = serde_json::from_slice(&state.intent["base"]).unwrap();
+        assert_eq!(intent[4], "2");
+    }
+
+    let result = rebind("next.pk8", None);
+    assert_eq!(result.0, Some(0), "{result:?}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&result.1).unwrap(),
+        json!([format!("{}/log", peer.authority), "3", "4", null])
+    );
+    let state = peer.state.lock().unwrap();
+    let row: Value = serde_json::from_slice(&state.rows[3]).unwrap();
+    assert_eq!(row[0], "scope-rebind");
+    assert_eq!(row[2], "2");
+    assert_eq!(state.scope().unwrap(), (3, vec![current]));
 }
 
 fn key_subject(public_key: &[u8]) -> Value {
     json!(["ed25519", crate::call::base64(public_key)])
+}
+
+fn scope_bind(subject: &Value) -> Vec<u8> {
+    serde_json::to_vec(&json!([
+        "scope-bind",
+        "fixture.test",
+        [subject],
+        "ab".repeat(32),
+        "100",
+        [
+            subject,
+            "cd".repeat(32),
+            null,
+            crate::call::base64(&[0; 64])
+        ]
+    ]))
+    .unwrap()
 }
 
 struct Fixture {
@@ -361,7 +440,10 @@ impl Fixture {
         )
         .unwrap();
         let key = Ed25519KeyPair::from_pkcs8(&fs::read(dir.join("signing.pk8")).unwrap()).unwrap();
-        peer.state.lock().unwrap().public_key = key.public_key().as_ref().to_vec();
+        let subject = key_subject(key.public_key().as_ref());
+        let mut state = peer.state.lock().unwrap();
+        state.public_key = key.public_key().as_ref().to_vec();
+        state.rows.push(scope_bind(&subject));
     }
 
     fn publish(&self, dir: &str, extra: &[&str]) -> (Option<i32>, String, String) {
@@ -451,15 +533,16 @@ impl State {
         (self.posts.clone(), self.committed.clone())
     }
 
-    fn scope(&self) -> (u64, Vec<Value>) {
-        let mut state = (1, vec![key_subject(&self.public_key)]);
+    fn scope(&self) -> Option<(u64, Vec<Value>)> {
+        let mut state = None;
         for row in &self.rows {
             let row: Value = serde_json::from_slice(row).unwrap();
             match row[0].as_str().unwrap() {
-                "scope-bind" => state = (1, row[2].as_array().unwrap().clone()),
+                "scope-bind" => state = Some((1, row[2].as_array().unwrap().clone())),
                 "scope-rebind" => {
-                    assert_eq!(row[2], state.0.to_string());
-                    state = (state.0 + 1, row[3].as_array().unwrap().clone());
+                    let (generation, _) = state.expect("rebind before scope bind");
+                    assert_eq!(row[2], generation.to_string());
+                    state = Some((generation + 1, row[3].as_array().unwrap().clone()));
                 }
                 "release" => {}
                 tag => panic!("unexpected release-log entry {tag}"),
@@ -480,7 +563,9 @@ impl State {
         UnparsedPublicKey::new(&ED25519, &key)
             .verify(&signed, &signature)
             .unwrap();
-        let (generation, allowed) = self.scope();
+        let Some((generation, allowed)) = self.scope() else {
+            return (403, b"[\"unauthorized\"]".to_vec());
+        };
         if intent[4] != generation.to_string() || !allowed.contains(&subject) {
             return (403, b"[\"unauthorized\"]".to_vec());
         }

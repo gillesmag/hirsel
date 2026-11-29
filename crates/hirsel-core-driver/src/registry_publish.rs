@@ -9,7 +9,7 @@ use hirsel_pkg::package_content::Id;
 use hirsel_pkg::package_manifest::name::scoped;
 use hirsel_pkg::package_workspace::Workspace;
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 mod auth;
@@ -105,7 +105,8 @@ pub(crate) fn run(
         options.workload.take(),
         options.token_command.take(),
     )?;
-    let generation = auth::generation(options.generation.as_deref(), options.enroll.is_some())?;
+    let generation_pin =
+        auth::generation_pin(options.generation.as_deref(), options.enroll.is_some())?;
     let enrollment = options
         .enroll
         .as_deref()
@@ -120,6 +121,32 @@ pub(crate) fn run(
         (jobs, frames, history, resolution.store)
     };
 
+    let mut generations = BTreeMap::new();
+    if enrollment.is_none() {
+        for job in &jobs {
+            let client = store.registry(&job.id.name, None)?;
+            let origin = client.route().origin().to_string();
+            let scope = job.id.name.rsplit_once('/').expect("scoped member").0;
+            let key = (origin.clone(), scope.to_owned());
+            if generations.contains_key(&key) {
+                continue;
+            }
+            let head = now()
+                .and_then(|time| client.release_checkpoint(time))
+                .map_err(|error| -> Failure { error })?;
+            let current = client
+                .scope_generation(&head, scope)
+                .map_err(|error| -> Failure { error })?
+                .ok_or_else(|| -> Failure {
+                    format!("{origin}: {scope} is not enrolled in the verified release log").into()
+                })?;
+            generations.insert(
+                key,
+                auth::check_generation_pin(generation_pin, current, scope)?,
+            );
+        }
+    }
+
     let mut scopes = BTreeSet::new();
     for (i, job) in jobs.iter().enumerate() {
         let result = (|| {
@@ -128,10 +155,10 @@ pub(crate) fn run(
             let scope = job.id.name.rsplit_once('/').expect("scoped member").0;
             let first = scopes.insert((origin.clone(), scope));
             let initial = enrollment.as_ref().filter(|_| first);
-            let generation = if enrollment.is_some() && !first {
-                1
+            let generation = if enrollment.is_some() {
+                if first { 0 } else { 1 }
             } else {
-                generation
+                generations[&(origin.clone(), scope.to_owned())]
             };
             let root = hex(&job.root.0);
             let children = job
