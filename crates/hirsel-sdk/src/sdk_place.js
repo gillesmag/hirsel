@@ -72,8 +72,8 @@ export async function openPlace(path, options = {}) {
     onCallTiming: options.onCallTiming, onPublication: options.onPublication,
   });
   client = connection;
-  const {call, subscribe, subscribeDecoded} = bind(connection);
+  const entries = bind(connection);
   const http = bindHttp(connection, {url: url.href, fetch: send});
-  return {call, http, subscribe, subscribeDecoded, observe: connection.observe.bind(connection), whenReady: () => connection.whenReady(),
+  return {...entries, http, observe: connection.observe.bind(connection), whenReady: () => connection.whenReady(),
     async close() { lifetime.abort(); clearTimeout(timer); active = undefined; await connection.close(); }};
 }

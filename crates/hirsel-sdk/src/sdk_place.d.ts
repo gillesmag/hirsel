@@ -19,7 +19,7 @@ export interface PlaceOptions {
 }
 
 export function openPlace(path: string | URL, options?: PlaceOptions): Promise<
-  Pick<ReturnType<typeof bind>, 'call' | 'subscribe' | 'subscribeDecoded'> & {
+  ReturnType<typeof bind> & {
     http: PlaceHttp;
     observe: Client['observe'];
     whenReady: Client['whenReady'];

@@ -36,6 +36,10 @@ way, `main` included, and there is no flat name. Calls (compute, granted and
 transact entries) appear under `call`; queries appear under `subscribe` and
 `subscribeDecoded`; rooms (`runner.room`) appear under `room`.
 
+For a same-origin browser connection, `openPlace(path, options?)` in `place.js`
+returns every namespace from `bind` together with `http`, `observe`,
+`whenReady` and `close`.
+
 An entry's **stub path** comes from its definition identity `D`, which in the
 identity bytes ends at the first `[` or `(` ([PROG-9](programs.md#prog-9-code-descriptors)).
 The package component is dropped, and every remaining component, each module path

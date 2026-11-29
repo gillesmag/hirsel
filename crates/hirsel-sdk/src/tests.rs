@@ -1,5 +1,21 @@
 use super::stubs::stub_path;
 use super::*;
+
+fn blob(out: &mut Vec<u8>, value: &[u8]) {
+    out.extend_from_slice(&(value.len() as u32).to_le_bytes());
+    out.extend_from_slice(value);
+}
+
+fn tool(name: &str) -> Option<std::path::PathBuf> {
+    std::env::var_os(name).map(|path| {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(path)
+            .canonicalize()
+            .unwrap()
+    })
+}
+
 fn scalar(op: u8) -> Vec<u8> {
     vec![3, 0, 0, 0, 0, op]
 }
@@ -189,6 +205,46 @@ fn sdk_generation_preserves_identity_fingerprints_and_entry_kinds() {
         "module"
     );
 }
+
+#[test]
+fn sdk_open_place_exposes_every_bound_namespace() {
+    let mut query = entry("berths", "current");
+    query.kind = EntryKind::Query;
+    query.value = scalar(0);
+
+    let mut room = entry("berths", "admit");
+    room.kind = EntryKind::Room;
+    room.value = scalar(0);
+    room.result.clear();
+    blob(&mut room.result, &room.value);
+    blob(&mut room.result, &0u32.to_le_bytes());
+    blob(&mut room.result, &scalar(3));
+    blob(&mut room.result, &scalar(13));
+    for limit in [2u32, 8192, 32768] {
+        room.result.extend_from_slice(&limit.to_le_bytes());
+    }
+
+    let description = Describe {
+        digest: vec![1, 2],
+        target: "x86_64-unknown-linux-gnu".into(),
+        n_place: 1048576,
+        revision: vec![],
+        exported: vec![entry("berths", "list"), query, room],
+        tables: vec![],
+        bindings: vec![],
+        hooks: vec![],
+    };
+    let output = tempfile::tempdir().unwrap();
+    write(&description, output.path()).unwrap();
+    let node = tool("HIRSEL_SDK_NODE").unwrap_or_else(|| "node".into());
+    let status = std::process::Command::new(node)
+        .current_dir(output.path())
+        .args(["--input-type=module", "-e", include_str!("open_place.mjs")])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
 #[test]
 fn sdk_describe_and_nominal_schemas() {
     // Describe {digest: [], target: "t", n_place: 17, revision: [], exported: [], tables: [], bindings: []}.
@@ -296,10 +352,6 @@ fn sdk_describe_result_is_the_complete_returned_codec() {
 fn sdk_event_entry_contract() {
     // DESIGN §1 fixes tag 5 and the result codec tuple. This fixture has a
     // zero-width unit R and a u8 P, with no declared slots.
-    fn blob(out: &mut Vec<u8>, value: &[u8]) {
-        out.extend_from_slice(&(value.len() as u32).to_le_bytes());
-        out.extend_from_slice(value);
-    }
     let feed = entry("main", "board");
     let mut result = Vec::new();
     blob(&mut result, b"hirsel.event.v1");
@@ -395,15 +447,6 @@ fn sdk_event_entry_contract() {
         contents(&protocol),
         contents(&repo.join("sdk/client/protocol"))
     );
-    let tool = |name| {
-        std::env::var_os(name).map(|p| {
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../..")
-                .join(p)
-                .canonicalize()
-                .unwrap()
-        })
-    };
     let node = tool("HIRSEL_SDK_NODE").unwrap_or_else(|| "node".into());
     let status = std::process::Command::new(&node)
         .current_dir(first.path())
