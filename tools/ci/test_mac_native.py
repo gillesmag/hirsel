@@ -62,7 +62,6 @@ class NativeDriverTest(unittest.TestCase):
         (self.inputs / "kit").mkdir()
         (self.inputs / "kit/manifest.json").touch()
         (self.inputs / "place-packages").mkdir()
-        (self.inputs / "typescript.tgz").touch()
         for archive in mac_native.DRIVER_RUNTIMES.values():
             (self.inputs / f"{archive}.a").touch()
         self.output = self.enterContext(redirect_stdout(StringIO()))

@@ -1,5 +1,5 @@
-import {Client} from './sdk/live.js';
-import {MemoryStorage} from './sdk/memory.js';
+import {Client} from './sdk/client/live.js';
+import {MemoryStorage} from './sdk/client/memory.js';
 import {bind, identity, kind, want} from './sdk/entries.js';
 
 export async function connect(origin, token) {

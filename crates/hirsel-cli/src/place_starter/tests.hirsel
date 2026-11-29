@@ -7,7 +7,7 @@ fn only_the_local_caller_can_write(clock: Clock, random: Random) -> Result[(), s
     let _ = store.seal(mut db, take declaration)?
     let tried = store.run(mut db, None, tables, fn(mut tx, h) -> Result[(), store.Error] {
         let stranger = store.Caller(issuer: 2u8, subject: b"stranger")
-        if let Error(Forbidden) = write_note(mut tx, h, stranger, Edit(id: 42u32,
+        if let Error(Forbidden) = put_note(mut tx, h, stranger, Edit(id: 42u32,
             text: "unauthorized")) {} else {
             fail("the stranger wrote a note")
         }
@@ -15,7 +15,7 @@ fn only_the_local_caller_can_write(clock: Clock, random: Random) -> Result[(), s
             fail("the refused write changed the table")
         }
         let local = store.Caller(issuer: 2u8, subject: b"local")
-        let _ = result.unwrap(write_note(mut tx, h, local, Edit(id: 42u32, text: "hello")))
+        let _ = result.unwrap(put_note(mut tx, h, local, Edit(id: 42u32, text: "hello")))
         let Some(note) = store.fetch(tx, h.notes, 42u32)? else {
             fail("the local write did not insert a note")
         }

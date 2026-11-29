@@ -1,4 +1,5 @@
 import {Args0, Payload0} from './codec.js';
+import {openPlace} from './place.js';
 import {Frame, type Part} from './protocol/frame.js';
 import {StepEffect, StepInput, PullResult} from './protocol/step.js';
 
@@ -13,6 +14,8 @@ StepEffect.encode({operation:1n, request:{tag:'Send', value:frame}});
 StepInput.encode({tag:'Completed', values:[1n, {tag:'Time',value:11n}]});
 Args0.encode(undefined);
 Payload0.encode(17);
+const place = await openPlace('/hirsel');
+place.subscribeDecoded.main.board(undefined);
 // @ts-expect-error A host closure cannot cross the step boundary.
 StepInput.encode({tag:'Host', value: () => open});
 // @ts-expect-error Operation IDs must preserve all 64 bits.

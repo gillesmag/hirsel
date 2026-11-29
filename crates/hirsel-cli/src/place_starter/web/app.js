@@ -1,4 +1,5 @@
 import {connect, ok, returned} from './session.js';
+import {signals} from './sdk/client/signals.js';
 
 const byId = id => document.getElementById(id);
 const status = byId('status');
@@ -21,12 +22,14 @@ function submit(id, run) {
 }
 
 submit('login', async () => {
-  ({api} = await connect(location.origin, byId('token').value.trim()));
+  const session = await connect(location.origin, byId('token').value.trim());
+  api = session.api;
   byId('token').value = '';
   byId('login').hidden = true;
   byId('workspace').hidden = false;
   status.textContent = 'Signed in.';
-  api.subscribeDecoded.main.notes(undefined, sub => {
+  const notes = api.subscribeDecoded.main.notes(undefined);
+  signals(session.client).track(notes, sub => {
     const notes = sub.rows('notes');
     if (notes.tag !== 'Ready') {
       byId('notes').replaceChildren();

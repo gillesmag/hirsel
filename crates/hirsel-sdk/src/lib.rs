@@ -9,6 +9,8 @@ const DECLARATIONS: &str = include_str!("sdk_codec.d.ts");
 const CLIENT_PACKAGE: &str = include_str!("../../../sdk/client/package.json");
 
 pub mod binding;
+mod browser;
+pub use browser::browser_module_paths;
 pub mod compute;
 pub mod contract;
 mod protocol;
@@ -696,7 +698,7 @@ fn generate_with_frame(
         ("Transport", "")
     };
     let entry_dts = format!(
-        "import type * as codec from './codec.js';\nimport type {{CallOptions, Option, Outcome, LiveRoom, RoomHandlers, Subscription, PendingCall, {transport}, Want}} from '@hirsel/client/live';\nexport const identity: {{readonly digest: Uint8Array; readonly target: string; readonly n_place: bigint}};\nexport const want: Want[];\nexport const recovery: ReadonlyArray<'recovered' | 'unrecovered' | 'participating' | null>;\nexport const kind: ReadonlyArray<'compute' | 'transact' | 'query' | 'granted' | 'room'{event_kind}>;\nexport const tables: ReadonlyArray<{{name: string; id: number; owner: number; kind: number}}>;\nexport type DecodedRow<S, K, V> = {{slot: S; key: K; value: Option<V>}};\nexport function bind(client: {transport}): {{call: {}; subscribe: {}; subscribeDecoded: {}; room: {} }};\n",
+        "import type * as codec from './codec.js';\nimport type {{CallOptions, Option, Outcome, LiveRoom, RoomHandlers, Subscription, PendingCall, {transport}, Want}} from './client/live.js';\nexport const identity: {{readonly digest: Uint8Array; readonly target: string; readonly n_place: bigint}};\nexport const want: Want[];\nexport const recovery: ReadonlyArray<'recovered' | 'unrecovered' | 'participating' | null>;\nexport const kind: ReadonlyArray<'compute' | 'transact' | 'query' | 'granted' | 'room'{event_kind}>;\nexport const tables: ReadonlyArray<{{name: string; id: number; owner: number; kind: number}}>;\nexport type DecodedRow<S, K, V> = {{slot: S; key: K; value: Option<V>}};\nexport function bind(client: {transport}): {{call: {}; subscribe: {}; subscribeDecoded: {}; room: {} }};\n",
         calls.render(),
         subscriptions.render(),
         decoded.render(),
@@ -709,13 +711,26 @@ fn generate_with_frame(
         ("entries.d.ts".into(), entry_dts),
     ]);
     http::generate(&ir, &mut files)?;
-    let http_import = if ir.bindings.is_empty() {
-        "const bindHttp = (_client: Client, _options: {url: string; fetch: typeof fetch}) => ({});"
+    let (http_import, http_type) = if ir.bindings.is_empty() {
+        (
+            "const bindHttp = () => ({});",
+            "type PlaceHttp = Record<never, never>;",
+        )
     } else {
-        "import {bindHttp} from './http.js';"
+        (
+            "import {bindHttp} from './http.js';",
+            "type PlaceHttp = ReturnType<typeof import('./http.js').bindHttp>;",
+        )
     };
-    let place = format!("{http_import}\n{}", include_str!("sdk_place.ts"));
-    files.insert("place.ts".into(), place);
+    files.insert(
+        "place.js".into(),
+        format!("{http_import}\n{}", include_str!("sdk_place.js")),
+    );
+    files.insert(
+        "place.d.ts".into(),
+        format!("{http_type}\n{}", include_str!("sdk_place.d.ts")),
+    );
+    browser::emit(&mut files);
     files.insert("manifest.json".into(), manifest::render(&ir)?);
     let schema = contract::ClientSchema::from_frame(frame_schema)?;
     let package: Value = serde_json::from_str(CLIENT_PACKAGE)?;
@@ -754,7 +769,11 @@ pub fn write_with_frame(describe: &Describe, frame_schema: &[u8], out: &Path) ->
 fn write_files(files: BTreeMap<String, String>, out: &Path) -> Result<(), Error> {
     std::fs::create_dir_all(out)?;
     for (name, content) in files {
-        std::fs::write(out.join(name), content)?;
+        let path = out.join(name);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(path, content)?;
     }
     Ok(())
 }

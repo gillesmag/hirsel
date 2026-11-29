@@ -1,0 +1,48 @@
+import type { DecodePayload, Occurrence } from './event.js';
+import { stageImageValue, type BatchFrame, type Sub, type Subscription, type SubscriptionCodec } from './image.js';
+import type { Content } from './publication.js';
+import { RoomMember, type LiveLink, type LiveRoom, type RoomCodec, type RoomHandlers } from './room.js';
+import type { Frame, Group, Part, Want } from './protocol/frame.js';
+import type { StepEffect } from './protocol/step.js';
+export declare class Subscriptions {
+    private readonly wants;
+    private readonly link;
+    private readonly schedule;
+    private readonly removed;
+    readonly entries: Set<Sub>;
+    readonly rooms: Map<Sub, RoomMember>;
+    private readonly instances;
+    private nextHandle;
+    private nextWire;
+    constructor(wants: readonly Want[], link: LiveLink, schedule: () => void, removed: (id: number) => void);
+    stage(frame: BatchFrame): {
+        edits: {
+            sub: Sub;
+            wire: number;
+            edit: ReturnType<typeof stageImageValue>;
+        }[];
+        groups: Group[];
+        events: {
+            handle: number;
+            occurrence: Occurrence<unknown>;
+        }[];
+    } | undefined;
+    commit(batch: NonNullable<ReturnType<Subscriptions['stage']>>): Content[];
+    receiveLive(parts: readonly Part[]): {
+        parts: Part[];
+    } | {
+        code: number;
+    };
+    find(id: number): Sub | undefined;
+    subscribe<V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, args: Uint8Array, decode?: SubscriptionCodec<V, Slots, Keys>, payload?: DecodePayload<unknown>): Subscription<V, Slots, Keys>;
+    private add;
+    private reader;
+    flushRooms(): void;
+    room<S, M, V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, args: Uint8Array, handlers: RoomHandlers<S, M>, decode: SubscriptionCodec<V, Slots, Keys>, live: RoomCodec<S, M>): LiveRoom<S, M, V, Slots, Keys>;
+    clear(): {
+        handles: number[];
+        events: number[];
+    };
+    remove(sub: Sub): void;
+    sendPending(ready: () => boolean, plan: (sub: Sub) => StepEffect | undefined, send: (frame: Frame, operation: bigint) => Promise<void>, exhausted: () => Promise<void>): Promise<void>;
+}

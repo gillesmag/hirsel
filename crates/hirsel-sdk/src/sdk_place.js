@@ -1,42 +1,28 @@
-import {BrowserStorage} from '@hirsel/client/durable/browser';
-import {Client, ClientError, type Options} from '@hirsel/client/live';
+import {BrowserStorage} from './client/durable-browser.js';
+import {Client, ClientError} from './client/live.js';
 import {bind, identity, kind, want} from './entries.js';
 
 /** Decode auth.Challenge.challenge before passing it to navigator.credentials. */
-export function passkeyChallenge(text: string): Uint8Array<ArrayBuffer> {
+export function passkeyChallenge(text) {
   if (!/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(text)) {
     throw new ClientError('InvalidChallenge');
   }
   return Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/') + '='), ch => ch.charCodeAt(0));
 }
 
-export interface ScopedToken {
-  authorization: string;
-  expiresAtMs: number;
-}
-
-export interface PlaceOptions {
-  settings?: Options['settings'];
-  refreshToken?: () => Promise<ScopedToken>;
-  onState?: Options['onState'];
-  onRecovered?: Options['onRecovered'];
-  onCallTiming?: Options['onCallTiming'];
-  onPublication?: Options['onPublication'];
-}
-
-export async function openPlace(path: string | URL, options: PlaceOptions = {}) {
+export async function openPlace(path, options = {}) {
   const url = new URL(path, location.href);
   if (url.protocol !== 'https:' || url.origin !== location.origin || url.username ||
       url.password || url.search || url.hash) throw new ClientError('InvalidPlaceOrigin');
   const socket = new URL(url);
   socket.protocol = 'wss:';
   const refresh = options.refreshToken;
-  let active: ScopedToken | undefined;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let client: Client | undefined;
+  let active;
+  let timer;
+  let client;
   const lifetime = new AbortController();
 
-  async function expire(token: ScopedToken) {
+  async function expire(token) {
     if (!client || active !== token || lifetime.signal.aborted) return;
     const current = await client.httpSubscribeCredential(lifetime.signal);
     if (active === token && current.authorization === token.authorization) {
@@ -47,7 +33,7 @@ export async function openPlace(path: string | URL, options: PlaceOptions = {}) 
   async function acquire() {
     active = undefined;
     clearTimeout(timer);
-    const token = await refresh!();
+    const token = await refresh();
     if (lifetime.signal.aborted) throw new ClientError('Closed');
     const remaining = token.expiresAtMs - Date.now();
     if (!Number.isSafeInteger(token.expiresAtMs) || remaining <= 0 || remaining > 300000 ||
@@ -61,7 +47,7 @@ export async function openPlace(path: string | URL, options: PlaceOptions = {}) 
     return bytes;
   }
 
-  const send: typeof fetch = async (input, init) => {
+  const send = async (input, init) => {
     const request = new Request(input, init);
     if (new URL(request.url).origin !== url.origin) throw new ClientError('InvalidPlaceOrigin');
     const headers = new Headers(request.headers);

@@ -1,0 +1,47 @@
+import type { Occurrence } from './event.js';
+import type { ImageChange } from './image.js';
+import type { Outcome, SubscriptionEnd } from './outcome.js';
+import type { Part } from './protocol/frame.js';
+import type { CapacityEnd } from './protocol/step.js';
+export interface Fate {
+    readonly intent: bigint;
+    readonly outcome: Outcome<Uint8Array>;
+    readonly deliveryVersion?: bigint;
+}
+export interface Content {
+    readonly handle: number;
+    readonly change: ImageChange;
+}
+export type Publication = {
+    readonly tag: 'Batch';
+    readonly version?: bigint;
+    readonly content: readonly Content[];
+    readonly events: readonly {
+        readonly handle: number;
+        readonly occurrence: Occurrence<unknown>;
+    }[];
+    readonly fates: readonly Fate[];
+} | {
+    readonly tag: 'Gap';
+    readonly after?: bigint;
+    readonly scopeChanged?: true;
+    readonly handles: readonly number[];
+    readonly events: readonly number[];
+    readonly fates: readonly Fate[];
+} | {
+    readonly tag: 'Ended';
+    readonly handle?: number;
+    readonly reason: SubscriptionEnd | string;
+    readonly capacity?: CapacityEnd;
+    readonly fates: readonly Fate[];
+} | {
+    readonly tag: 'Room';
+    readonly parts: readonly Part[];
+};
+export interface Publications {
+    observe(listener: (unit: Publication) => void): () => void;
+}
+export type PendingCall<T> = Promise<T> & {
+    readonly intent: bigint;
+    readonly domainError?: () => boolean;
+};

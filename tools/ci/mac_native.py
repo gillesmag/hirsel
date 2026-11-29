@@ -120,17 +120,15 @@ def export_driver_inputs(destination):
     targets = {name: f"root//:{name}[aarch64-apple-darwin]"
                for name in DRIVER_RUNTIMES.values()}
     packages = "root//:place-starter-packages"
-    typescript = "root//tools/buck2:sdk-typescript"
     built = json.loads(subprocess.check_output(
         [ROOT / ".buck2/bin/buck2", "build", "-j4", "--show-json-output",
-         LINK_KIT, packages, typescript, *targets.values()], cwd=ROOT, text=True,
+         LINK_KIT, packages, *targets.values()], cwd=ROOT, text=True,
     ))
     destination.mkdir(parents=True)
     shutil.copytree(ROOT / built[LINK_KIT], destination / "kit")
     for name, target in targets.items():
         shutil.copyfile(ROOT / built[target], destination / f"{name}.a")
     shutil.copytree(ROOT / built[packages], destination / "place-packages")
-    shutil.copyfile(ROOT / built[typescript], destination / "typescript.tgz")
 
 
 def build_driver(destination, inputs):
@@ -273,8 +271,7 @@ def run_driver(source, inputs, shard=0, shards=1):
                HIRSEL_CORE_RT_SCRIPTED_RECORD_ARCHIVE=str(scripted_record),
                HIRSEL_STORE_RETAIN=str((source / "store-retain").resolve(strict=True)),
                HIRSEL_PLACE_TEST_NODE=node,
-               HIRSEL_PLACE_TEST_PACKAGES=str((inputs / "place-packages").resolve(strict=True)),
-               HIRSEL_PLACE_TEST_TYPESCRIPT=str((inputs / "typescript.tgz").resolve(strict=True)))
+               HIRSEL_PLACE_TEST_PACKAGES=str((inputs / "place-packages").resolve(strict=True)))
     for variable, name in DRIVER_RUNTIMES.items():
         env[variable] = str((inputs / f"{name}.a").resolve(strict=True))
     suites = [(source / "harness", DRIVER_DIR), (source / "cli", CLI_DIR),

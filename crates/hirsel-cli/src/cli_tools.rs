@@ -392,8 +392,7 @@ pub(crate) fn print_scaffold_summary(directory: &str, template: Scaffold) {
     }
     println!("  hirsel test");
     if template == Scaffold::Place {
-        println!("  hirsel sdk ts . --output .bindings");
-        println!("  npm install && npm run web");
+        println!("  hirsel sdk ts . --output web/sdk");
         println!("  hirsel dev");
         println!("  hirsel dev token     # Paste the token into the local page");
     }

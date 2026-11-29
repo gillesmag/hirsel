@@ -14,11 +14,13 @@ use std::{
 };
 
 pub(super) const ISSUER_KEY: &str = ".dev-issuer.jwk";
-pub(super) const GITIGNORE: &str = "program\n.hirsel-core/\n.hirsel-debug/\n.hirsel-dev/\n.bindings/\nnode_modules/\nweb/sdk/\n.dev-issuer.jwk\n";
+pub(super) const GITIGNORE: &str =
+    "program\n.hirsel-core/\n.hirsel-debug/\n.hirsel-dev/\nweb/sdk/\n.dev-issuer.jwk\n";
 
 pub(super) struct Starter {
     key: IssuerKey,
     auth: String,
+    main: String,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -45,19 +47,21 @@ impl Starter {
             x: public_key,
             d: URL_SAFE_NO_PAD.encode(seed),
         };
-        Ok(Self { key, auth })
+        let sdk_assets = hirsel_sdk::browser_module_paths()
+            .map(|name| format!("\"sdk/{name}\""))
+            .collect::<Vec<_>>()
+            .join(",\n        ");
+        let main = include_str!("main.hirsel").replace("\"SDK_MODULES\"", &sdk_assets);
+        Ok(Self { key, auth, main })
     }
 
     pub(super) fn files(&self) -> Vec<(&'static str, &str)> {
         vec![
             ("hirsel.hcfg", include_str!("hirsel.hcfg")),
-            ("main.hirsel", include_str!("main.hirsel")),
+            ("main.hirsel", &self.main),
             ("auth.hirsel", self.auth.as_str()),
             ("tests.hirsel", include_str!("tests.hirsel")),
             ("group.hcfg", include_str!("group.hcfg")),
-            ("package.json", include_str!("package.json")),
-            ("tsconfig.json", include_str!("tsconfig.json")),
-            ("web-sdk.mjs", include_str!("web-sdk.mjs")),
             ("web/index.html", include_str!("web/index.html")),
             ("web/session.js", include_str!("web/session.js")),
             ("web/app.js", include_str!("web/app.js")),

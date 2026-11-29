@@ -52,10 +52,14 @@ fn generated_place_serves_authenticated_rows() {
         .unwrap();
     }
     let hirsel = prefix.join("hirsel");
+    let empty_path = law.path("empty-path");
+    fs::create_dir(&empty_path).unwrap();
     let command = |verb: &str| {
         let mut child = Command::new(&hirsel);
         child
             .arg(verb)
+            .env("PATH", &empty_path)
+            .env("TMPDIR", law.dir.path())
             .current_dir(law.path("app"))
             .env("XDG_CACHE_HOME", law.path("cache"))
             .env("XDG_RUNTIME_DIR", law.path("run"));
@@ -69,81 +73,23 @@ fn generated_place_serves_authenticated_rows() {
     );
     checked(command("check").arg("--locked"));
     checked(command("test").args(["--test-timeout", "300"]));
-    checked(command("sdk").args(["ts", ".", "--output", ".bindings"]));
+    checked(command("sdk").args(["ts", ".", "--output", "web/sdk"]));
+    // Dev uses its own compiler store. Release the build scratch before starting it.
+    fs::remove_dir_all(law.path("app/.hirsel-core")).unwrap();
 
     let node = workspace
         .join(std::env::var_os("HIRSEL_PLACE_TEST_NODE").unwrap())
         .canonicalize()
         .unwrap();
-    let typescript = workspace
-        .join(std::env::var_os("HIRSEL_PLACE_TEST_TYPESCRIPT").unwrap())
-        .canonicalize()
-        .unwrap();
-    checked(
-        Command::new("tar")
-            .arg("-xf")
-            .arg(typescript)
-            .arg("-C")
-            .arg(law.dir.path()),
-    );
-    let client = workspace.join("sdk/client");
-    let vendored = law.path("app/node_modules/@hirsel/client");
-    fs::create_dir_all(&vendored).unwrap();
-    fs::copy(client.join("package.json"), vendored.join("package.json")).unwrap();
-    let dist = vendored.join("dist");
-    let tsc = law.path("package/bin/tsc");
-    checked(
-        Command::new(&node)
-            .arg(&tsc)
-            .args([
-                "--strict",
-                "--skipLibCheck",
-                "--module",
-                "NodeNext",
-                "--target",
-                "ES2022",
-                "--declaration",
-                "--outDir",
-            ])
-            .arg(&dist)
-            .args([
-                client.join("live.ts"),
-                client.join("memory.ts"),
-                client.join("signals.ts"),
-            ]),
-    );
-    fs::copy(
-        client.join("http-subscribe.js"),
-        dist.join("http-subscribe.js"),
-    )
-    .unwrap();
-    fs::copy(
-        client.join("http-subscribe.d.ts"),
-        dist.join("http-subscribe.d.ts"),
-    )
-    .unwrap();
-    fs::create_dir_all(dist.join("protocol")).unwrap();
-    for artifact in fs::read_dir(client.join("protocol")).unwrap() {
-        let artifact = artifact.unwrap();
-        fs::copy(
-            artifact.path(),
-            dist.join("protocol").join(artifact.file_name()),
-        )
-        .unwrap();
+    for file in [
+        "package.json",
+        "tsconfig.json",
+        "web-sdk.mjs",
+        ".bindings",
+        "node_modules",
+    ] {
+        assert!(!law.path(&format!("app/{file}")).exists());
     }
-    checked(
-        Command::new(&node)
-            .arg(law.path("package/bin/tsc"))
-            .args(["-p", "tsconfig.json"])
-            .current_dir(law.path("app")),
-    );
-
-    checked(
-        Command::new(&node)
-            .arg("web-sdk.mjs")
-            .current_dir(law.path("app")),
-    );
-
     let output = law.path("dev.stdout");
     let error = law.path("dev.stderr");
     let starting = Instant::now();
@@ -186,6 +132,8 @@ fn generated_place_serves_authenticated_rows() {
                 "--test-timeout=300000",
             ])
             .arg("exercise.mjs")
+            .env("PATH", &empty_path)
+            .env("TMPDIR", law.dir.path())
             .env("HIRSEL_PLACE_URL", format!("http://{address}"))
             .env("HIRSEL_PLACE_LINK_URL", format!("http://{link}"))
             .env("HIRSEL_BIN", &hirsel)

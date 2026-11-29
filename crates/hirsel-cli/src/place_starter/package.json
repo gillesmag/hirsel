@@ -1,7 +1,0 @@
-{
-  "private": true,
-  "type": "module",
-  "dependencies": {"@hirsel/client": "0.2.0"},
-  "devDependencies": {"typescript": "5.9.3"},
-  "scripts": {"web": "tsc -p tsconfig.json && node web-sdk.mjs"}
-}

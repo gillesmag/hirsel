@@ -79,6 +79,16 @@ def prepare(root, compiler, runtime, node_dist, tool_tarballs, work, *, env=None
                     '--store', store or work / 'store', '-o', executable], cwd=work, env=env, check=True)
     subprocess.run([compiler, 'sdk', 'ts', executable, '--output', consumer / 'generated'],
                    cwd=work, env=env, check=True)
+    dist = installed / 'dist'
+    expected = {p.relative_to(dist): p.read_bytes() for p in dist.rglob('*')
+                if p.is_file() and p.name.endswith(('.js', '.d.ts'))
+                and p.name not in ('node.js', 'node.d.ts')}
+    emitted = consumer / 'generated/client'
+    actual = {p.relative_to(emitted): p.read_bytes() for p in emitted.rglob('*') if p.is_file()}
+    if expected != actual:
+        changed = sorted(str(p) for p in expected.keys() | actual.keys()
+                         if expected.get(p) != actual.get(p))
+        raise ValueError(f'Emitted browser client is stale. Run npm run build:browser in sdk/client. {changed}')
     (consumer / 'payload.bin').write_bytes(subprocess.check_output([executable], cwd=work, env=env))
     shutil.copyfile(fixture.with_suffix('.ts'), consumer / 'consumer.ts')
     example = 'subscription-cache.ts'
@@ -138,10 +148,9 @@ def check(root, compiler, runtime, node_dist, tool_tarballs, *, packed_stdout=No
         subprocess.run([*standalone_node, standalone / 'node_modules/typescript/bin/tsc',
                         '--strict', '--module', 'NodeNext', '--target', 'ES2022',
                         '--rewriteRelativeImportExtensions', '--outDir', compiled,
-                        'consumer.ts', 'generated/place.ts'],
+                        'consumer.ts', 'generated/place.d.ts'],
                        cwd=standalone, env=node_env, check=True)
-        for module in (standalone / 'generated').glob('*.js'):
-            shutil.copyfile(module, compiled / 'generated' / module.name)
+        shutil.copytree(standalone / 'generated', compiled / 'generated', dirs_exist_ok=True)
         shutil.copyfile(fixture.with_name('open-place.js'), compiled / 'open-place.js')
         subprocess.run([*standalone_node, 'open-place.js'], cwd=compiled, env=node_env, check=True)
         shutil.copyfile(consumer / 'payload.bin', compiled / 'payload.bin')

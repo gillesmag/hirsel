@@ -1,0 +1,90 @@
+import type { Clock } from './browser.js';
+import type { Caller } from './persistence.js';
+import type { Subscription } from './image.js';
+import type { Frame, Part, Row as SlotRow } from './protocol/frame.js';
+export type PeerId = number;
+export interface ValueCodec<T> {
+    encode(value: T): Uint8Array;
+    decode(bytes: Uint8Array): T;
+}
+export interface RoomCodec<S, M> {
+    state: ValueCodec<S>;
+    message: ValueCodec<M>;
+    peers: number;
+    stateMax: number;
+    messageMax: number;
+}
+export interface RoomPeer<S> {
+    readonly caller: Caller;
+    readonly state: S | undefined;
+}
+export interface RoomPeersChange {
+    readonly incarnation: string;
+    readonly revision: bigint | undefined;
+    readonly renewed: boolean;
+    readonly selfChanged: boolean;
+    readonly joined: readonly PeerId[];
+    readonly left: readonly PeerId[];
+    readonly set: readonly PeerId[];
+}
+export interface RoomHandlers<S, M> {
+    onPeers?: (peers: ReadonlyMap<PeerId, RoomPeer<S>>, change: RoomPeersChange) => void;
+    onSeat?: (self: PeerId | undefined, previous: PeerId | undefined) => void;
+    onMessage?: (from: PeerId, message: M, direct: boolean) => void;
+    onGap?: (dropped: number) => void;
+    onLost?: (dropped: number) => void;
+    onFull?: () => void;
+}
+export interface LiveRoom<S, M, V = Uint8Array, Slots extends object = Record<number, SlotRow>, Keys extends Record<keyof Slots, unknown> = Record<keyof Slots, Uint8Array>> extends Subscription<V, Slots, Keys> {
+    readonly self: PeerId | undefined;
+    readonly full: boolean;
+    readonly incarnation: string | undefined;
+    readonly revision: bigint | undefined;
+    peers(): ReadonlyMap<PeerId, RoomPeer<S>>;
+    set(state: S | undefined): void;
+    send(message: M, to?: PeerId): void;
+    leave(): void;
+}
+export interface LiveLink {
+    ready(): boolean;
+    backlog(): number;
+    pacing: RoomPacing;
+    write(frame: Frame): void;
+    clock: Pick<Clock, 'set' | 'clear'>;
+}
+export type Decoded = [states: [number, unknown][], msgs: [number, unknown, boolean][]];
+export declare function incarnationHex([low, high]: [bigint, bigint]): string;
+export interface RoomPacing {
+    readonly checkMs: number;
+    readonly threshold: number;
+}
+export declare class RoomMember {
+    private readonly codec;
+    private readonly handlers;
+    private readonly link;
+    private readonly sub;
+    self?: number;
+    full: boolean;
+    incarnation?: string;
+    revision?: bigint;
+    readonly peers: Map<number, RoomPeer<unknown>>;
+    private unconfirmed?;
+    private stored?;
+    private owed;
+    private timer?;
+    constructor(codec: RoomCodec<unknown, unknown>, handlers: RoomHandlers<unknown, unknown>, link: LiveLink, sub: {
+        readonly wireId?: number;
+        readonly handle: number;
+        readonly active: boolean;
+    });
+    decode(part: Part): Decoded;
+    apply(part: Part, [states, msgs]: Decoded): void;
+    end(): void;
+    drop(): void;
+    flush(): void;
+    set(state: unknown): void;
+    send(message: unknown, to?: PeerId): void;
+    handle<T extends {
+        unsubscribe(): void;
+    }>(base: T): T;
+}

@@ -1348,7 +1348,6 @@ def hirsel_core_driver_native_test(name, data, case_filter = "native::tests::", 
     if owner == "hirsel-cli" and not delegated_cgroup:
         files_env["HIRSEL_PLACE_TEST_NODE"] = "//tools/buck2:sdk-node[bin/node]"
         files_env["HIRSEL_PLACE_TEST_PACKAGES"] = "//:place-starter-packages"
-        files_env["HIRSEL_PLACE_TEST_TYPESCRIPT"] = "//tools/buck2:sdk-typescript"
     cases = OPENAT2_TEST_CASES.get(name, [])
     common = dict(
         harness = "//:" + harness + "-harness",

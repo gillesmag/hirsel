@@ -22,7 +22,7 @@ fn schema(mut declaration: store.Declare) -> Result[Tables, store.Error] {
     Ok(Tables(notes: store.finish(mut declaration, take table)?))
 }
 
-fn write_note(mut tx: store.Tx, tables: Tables, caller: runner.Caller, take edit: Edit) -> Result[
+fn put_note(mut tx: store.Tx, tables: Tables, caller: runner.Caller, edit: Edit) -> Result[
     u32, EditError] {
     if !auth.can_edit(caller) {
         return Error(Forbidden)
@@ -31,9 +31,9 @@ fn write_note(mut tx: store.Tx, tables: Tables, caller: runner.Caller, take edit
         edit.text) > 16384u64 {
         return Error(Invalid)
     }
-    let Edit(id, text: take text) = take edit
-    store.put(mut tx, tables.notes, id, Note(owner: "local", text: take text)) ?=> |_| Store
-    Ok(id)
+    store.put(mut tx, tables.notes, edit.id, Note(owner: "local", text: clone(edit.text))) ?=> |_|
+        Store
+    Ok(edit.id)
 }
 
 fn note_table(tables: Tables) -> store.Table[u32, Note] {
@@ -44,9 +44,31 @@ fn notes(tx: store.Tx, tables: Tables, take _input: ()) -> Result[runner.Answer[
     runner.table_answer("notes", tables.notes, Unbounded, Unbounded)
 }
 
+fn note_edits(_tx: store.Tx, _tables: Tables, caller: runner.Caller, take _topic: ()) ->
+    Result[runner.Access[()], Capacity] {
+    if !auth.can_edit(caller) {
+        return Ok(Deny)
+    }
+    Ok(Allow(runner.Answer(value: (), covers: runner.covers())))
+}
+
+fn edit_feed() -> runner.Feed[Tables, (), (), u32] {
+    runner.feed(code.describe(note_edits), std.codec.of_u32())
+}
+
+fn write_note(mut tx: runner.EventTx, tables: Tables, caller: runner.Caller, take edit: Edit) ->
+    Result[u32, EditError] {
+    let id = runner.with_rows(mut tx, scoped fn(mut rows: store.Tx) -> Result[u32, EditError] {
+        put_note(mut rows, tables, caller, edit)
+    })?
+    runner.emit(mut tx, edit_feed(), (), id) ?=> |_| Store
+    Ok(id)
+}
+
 fn register(mut entries: runner.Registry[jwtbind.Grant, Tables]) -> Result[(), runner.RegisterError] {
-    runner.transact_recovered(mut entries, code.describe(write_note), 65536u64,
-        runner.DEFAULT_STEPS)?
+    runner.transact_emitting_recovered(mut entries, code.describe(write_note),
+        runner.EventLimits(count: 1u32, byte_count: 4096u64), 65536u64, runner.DEFAULT_STEPS)?
+    runner.event(mut entries, edit_feed(), runner.slots(), 65536u64, runner.DEFAULT_STEPS)?
     let slots = runner.table_slot("notes", code.describe(note_table))?
     runner.query(mut entries, code.describe(notes), take slots, 1048576u64, runner.DEFAULT_STEPS)
 }
@@ -73,12 +95,7 @@ fn asset(path: Bytes) -> Option[std.wsock.Asset] {
     if path == b"/" {
         return Some(std.wsock.Asset(name: "index.html", content_type: "text/html; charset=utf-8"))
     }
-    let assets =["app.js", "session.js", "sdk/codec.js", "sdk/entries.js",
-        "sdk/live.js", "sdk/client-api.js", "sdk/memory.js", "sdk/browser.js",
-        "sdk/bindings.js", "sdk/credit.js", "sdk/delivery.js", "sdk/event.js", "sdk/http-subscribe.js",
-        "sdk/image.js", "sdk/inbox.js", "sdk/kernel.js", "sdk/lanes.js", "sdk/persistence.js",
-        "sdk/publication.js", "sdk/publication-driver.js", "sdk/recovery-driver.js", "sdk/room.js", "sdk/state.js", "sdk/subscriptions.js",
-        "sdk/protocol/codec.js", "sdk/protocol/frame.js", "sdk/protocol/step.js"]
+    let assets = ["app.js", "session.js", "SDK_MODULES"]
     for name in assets {
         let mut route = string.from("/")
         string.push(mut route, name)

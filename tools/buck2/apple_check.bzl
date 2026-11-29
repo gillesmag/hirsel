@@ -50,6 +50,10 @@ def apple_metadata_checks(targets):
         "core/tests/decoder-corpus/**",
         "docs/spec/**",
         "sdk/client/package.json",
+        "sdk/client/http-subscribe.js",
+        "sdk/client/http-subscribe.d.ts",
+        "sdk/client/browser-dist/**",
+        "sdk/client/protocol/**",
         ".cargo/config*",
     ]) + [
         "Cargo.lock",

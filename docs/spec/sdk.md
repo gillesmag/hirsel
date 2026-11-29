@@ -2,9 +2,9 @@
 
 `hirsel sdk ts <program> --output <dir>` for a native target builds the program and runs its describe
 launch mode. It emits ES modules and `.d.ts` declarations for Node and
-browsers. The generated `package.json` pins the exact version of
-`@hirsel/client` used by the Place bindings.
-It also contains `manifest.json`, generated from the same Describe response.
+browsers. The output includes the browser client and its declarations in
+`client/`. The generated `package.json` records the client version and contract
+digest. The output also contains `manifest.json` from the same Describe response.
 [Embedding](embed.md#emb-5-swift-bindings-and-the-xcframework) specifies the Swift bindings
 from the same manifest, over the C embed ABI instead of WebSocket.
 
@@ -298,13 +298,13 @@ A type expression is an array starting with its codec schema opcode.
 
 ## Shared client runtime
 
-Install the exact `@hirsel/client` version pinned in the generated
-`package.json`. Bindings for two Places in the same application use the same
-package instance. A vendored copy carries the same source and protocol files.
+Serve the output directory and import its ES modules directly. Applications
+that use a package manager can share one `@hirsel/client` instance across
+their Place bindings. Use the version recorded in the generated `package.json`.
 
 ```ts
-import {Client} from '@hirsel/client/live';
-import {BrowserStorage} from '@hirsel/client/durable/browser';
+import {Client} from './generated/client/live.js';
+import {BrowserStorage} from './generated/client/durable-browser.js';
 import {bind, identity, kind, want} from './generated/entries.js';
 
 const client = await Client.open({
@@ -319,7 +319,7 @@ await client.whenReady();
 const api = bind(client);
 ```
 
-Use `@hirsel/client/memory` for session-memory recovery or
+Use `client/memory.js` for session-memory recovery or
 `@hirsel/client/durable/node` for Node crash-durable recovery. Node clients
 sharing a state directory must share a PID namespace. The root import contains
 the step and its codecs. Live adds the transport and clock. Durable imports

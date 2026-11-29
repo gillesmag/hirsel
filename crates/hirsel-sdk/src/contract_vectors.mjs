@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import {Frame} from './protocol/frame.js';
 import {want} from './entries.js';
+import {openPlace} from './place.js';
 import {StepInput, StepEffect, PullResult, clientContractDigest} from './protocol/step.js';
 import {readFileSync} from 'node:fs';
+
+assert.equal(typeof openPlace, 'function');
 
 function vector(codec, value, hex) {
   const bytes = Uint8Array.from(Buffer.from(hex.replaceAll(' ', ''), 'hex'));

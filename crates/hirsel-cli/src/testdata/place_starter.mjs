@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
+import {readdirSync} from 'node:fs';
 import {SourceTextModule} from 'node:vm';
 
 const origin = process.env.HIRSEL_PLACE_URL;
 const stage = (name, since) => console.log(`${name}: ${(performance.now() - since).toFixed(1)} ms`);
 const response = await fetch(origin);
 assert.equal(response.status, 200);
-assert.match(await response.text(), /<title>Hirsel Place<\/title>/);
+const html = await response.text();
+assert.match(html, /<title>Hirsel Place<\/title>/);
 assert.equal((await fetch(new URL('/.dev-issuer.jwk', origin))).status, 404);
 
 const modules = new Map();
@@ -22,10 +24,35 @@ function load(url) {
   }
   return modules.get(id);
 }
+const link = (name, from) => {
+  assert.match(name, /^\.\.?\//, `${from.identifier}: ${name}`);
+  const url = new URL(name, from.identifier);
+  assert.equal(url.origin, new URL(origin).origin);
+  return load(url);
+};
+const app = await load(new URL(html.match(/<script type="module" src="([^"]+)"/)[1], origin));
+await app.link(link);
+const sdkModules = readdirSync('web/sdk', {recursive: true}).filter(name => name.endsWith('.js'));
+for (const name of sdkModules) {
+  const mod = await load(new URL(`/sdk/${name}`, origin));
+  if (mod.status === 'unlinked') await mod.link(link);
+}
+console.log(`Linked the page entry and ${sdkModules.length} SDK modules from the Place origin`);
 const session = await load(new URL('/session.js', origin));
-await session.link((name, from) => load(new URL(name, from.identifier)));
 await session.evaluate();
 const {connect, ok, returned} = session.namespace;
+const signalModule = await load(new URL('/sdk/client/signals.js', origin));
+await signalModule.evaluate();
+const {signals} = signalModule.namespace;
+
+function watch(connection, receive) {
+  const adapter = signals(connection.client);
+  const notes = adapter.track(connection.api.subscribeDecoded.main.notes(undefined), receive);
+  return () => {
+    notes.unsubscribe();
+    adapter.close();
+  };
+}
 
 // A call spends credit the Place grants on the same connection, so `hold in` can only fall
 // between that grant and the reply. The test arms the hold synchronously just before the client
@@ -75,7 +102,7 @@ try {
     const initial = new Promise(resolve => { ready = resolve; });
     let received;
     const update = new Promise(resolve => { received = resolve; });
-    const sub = reader.api.subscribeDecoded.main.notes(undefined, current => {
+    const unwatch = watch(reader, current => {
       const row = current.get('notes', 42);
       if (row.tag !== 'Ready') return;
       if (row.value?.value.tag === 'Some') received({note: row.value.value.value, at: performance.now()});
@@ -90,7 +117,7 @@ try {
       assert.deepEqual(note, {owner: 'local', text: 'hello Place'});
       console.log(`second-session live update: ${(at - writeStart).toFixed(1)} ms`);
     } finally {
-      sub.unsubscribe();
+      unwatch();
     }
   } finally {
     await reader.client.close();
@@ -115,7 +142,7 @@ if (linkOrigin) {
     };
     let committed43;
     const seen43 = new Promise(resolve => { committed43 = resolve; });
-    const verify = normal.api.subscribeDecoded.main.notes(undefined, current => {
+    const unwatch = watch(normal, current => {
       const row = current.get('notes', 43);
       if (row.tag === 'Ready' && row.value?.value.tag === 'Some') committed43();
     });
@@ -131,7 +158,7 @@ if (linkOrigin) {
       assert.equal(outcome.tag, 'Returned', JSON.stringify(outcome));
       assert.equal(ok(returned(outcome)), 43);
     } finally {
-      verify.unsubscribe();
+      unwatch();
     }
 
     // Law: inbound bytes held while 2560 concurrent writes arrive through the normal port,
@@ -142,13 +169,24 @@ if (linkOrigin) {
     const relayedReader = await connect(linkOrigin, login());
     try {
       const bulk = 'x'.repeat(12288);
+      const finalText = 'settled note';
       let initial;
       const ready = new Promise(resolve => { initial = resolve; });
+      const feed = relayedReader.api.subscribeDecoded.main.note_edits(undefined);
+      let feedReady;
+      const readyFeed = new Promise(resolve => { feedReady = resolve; });
+      let lostEvents;
+      const gap = new Promise(resolve => { lostEvents = resolve; });
+      let opened = false;
+      const stopObserving = relayedReader.client.observe(unit => {
+        if (unit.tag === 'Batch' && feed.value().tag === 'Ready') feedReady();
+        if (opened && unit.tag === 'Gap' && unit.events.includes(feed.id)) lostEvents();
+      });
       let converged;
       const complete = new Promise(resolve => { converged = resolve; });
       let armed = false;
       const states = new Set();
-      const sub = relayedReader.api.subscribeDecoded.main.notes(undefined, current => {
+      const unwatch = watch(relayedReader, current => {
         states.add(relayedReader.client.state);
         if (!armed) {
           if (current.get('notes', 42).tag === 'Ready') initial();
@@ -156,27 +194,38 @@ if (linkOrigin) {
         }
         for (let id = 1; id <= 128; id++) {
           const row = current.get('notes', id);
-          if (row.tag !== 'Ready' || row.value?.value.tag !== 'Some' || row.value.value.value.text !== bulk) return;
+          if (row.tag !== 'Ready' || row.value?.value.tag !== 'Some' || row.value.value.value.text !== finalText) return;
         }
         converged();
       });
       try {
         await within(ready, 'relayed subscription initial image');
+        await within(readyFeed, 'relayed event feed initial image');
         control('hold', 'in');
         armed = true;
+        const writes = 2560;
+        const rows = 128;
+        const concurrent = 16;
+        // Large deltas saturate the connection. The final image fits in a single Runner frame.
         const write = async i => {
-          const id = 1 + (i % 128);
-          assert.equal(ok(returned(await normal.api.call.main.write_note({id, text: bulk}))), id);
+          const id = 1 + (i % rows);
+          const text = i < writes - rows ? `${bulk}${i}` : finalText;
+          assert.equal(ok(returned(await normal.api.call.main.write_note({id, text}))), id);
         };
-        for (let round = 0; round < 160; round++) {
-          await Promise.all(Array.from({length: 16}, (_, i) => write(round * 16 + i)));
+        for (let start = 0; start < writes; start += concurrent) {
+          await Promise.all(Array.from({length: concurrent}, (_, i) => write(start + i)));
         }
         control('open');
+        opened = true;
+        await within(gap, 'held event feed reports a Gap after open');
+        console.log('Held event feed reported a Gap after link open');
         await within(complete, 'held subscription converges after open');
         assert.equal(relayedReader.client.state, 'Ready');
         assert.deepEqual([...states], ['Ready'], 'the held session never reconnected');
       } finally {
-        sub.unsubscribe();
+        unwatch();
+        stopObserving();
+        feed.unsubscribe();
       }
     } finally {
       await relayedReader.client.close();

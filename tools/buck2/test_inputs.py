@@ -26,16 +26,12 @@ TEST_FILES_ENV = {
     "hirsel-core-driver-unittest": {
         "HIRSEL_REQUEST_TEST_HARNESS": "//:hirsel-cli-unittest-harness",
         "HIRSEL_CORE_RT_SCRIPTED_ARCHIVE": "//:core-scripted-runtime-pic",
-        "HIRSEL_PLACE_TEST_NODE": "//tools/buck2:sdk-node[bin/node]",
-        "HIRSEL_PLACE_TEST_PACKAGES": "//:place-starter-packages",
-        "HIRSEL_PLACE_TEST_TYPESCRIPT": "//tools/buck2:sdk-typescript",
     },
     "hirsel-cli-unittest": {
         "HIRSEL_REQUEST_TEST_HARNESS": "//:hirsel-cli-unittest-harness",
         "HIRSEL_CORE_RT_SCRIPTED_ARCHIVE": "//:core-scripted-runtime-pic",
         "HIRSEL_PLACE_TEST_NODE": "//tools/buck2:sdk-node[bin/node]",
         "HIRSEL_PLACE_TEST_PACKAGES": "//:place-starter-packages",
-        "HIRSEL_PLACE_TEST_TYPESCRIPT": "//tools/buck2:sdk-typescript",
     },
     "hirsel-pack-test-pack_export_abi": {
         "HIRSEL_COMPILER_WORKER": "//:hirsel-cli-bin-hirsel",
@@ -116,7 +112,7 @@ TEST_DATA = {
     ],
     "hirsel-core-program-tests-test-llvm_source": ["core/front/**", "core/core/**", "core/std/**", "crates/hirsel-core-rt/include/**"],
     "hirsel-pkg-unittest": ["crates/hirsel-reviewed-corpus/fixtures/archive.json"],
-    "hirsel-core-driver-unittest": ["sdk/client/*.ts", "sdk/client/*.js", "sdk/client/protocol/**", "sdk/client/package.json", "core/programs/platform/*.hirsel", "core/programs/platform/hirsel.hcfg",
+    "hirsel-core-driver-unittest": ["core/programs/platform/*.hirsel", "core/programs/platform/hirsel.hcfg",
         "core/tools/store_tests.py", "core/tools/case_progress.py", "core/tools/std_native.py",
         "core/tools/contract_exec.py", "core/tools/std_contracts.py", "tools/loopback_peer.py", "core/core/**", "core/programs/ffi_laws/**", "core/programs/wasm_laws/**", "core/programs/sqlite/**", "core/front/**", "core/std/**", "core/programs/m1/**", "core/programs/m2b/**", "core/programs/store/*.hirsel", "core/programs/runner/*.hirsel", "core/programs/runner/observe/*.hirsel", "core/programs/runner/tests/*.hirsel", "core/programs/store/hirsel.hcfg", "core/programs/runner/hirsel.hcfg", "core/langarena/**/*.hirsel", "core/HOOK-ALLOWLIST", "crates/hirsel-core-rt/include/**"],
     "hirsel-cli-unittest": [ "core/programs/platform/*.hirsel", "core/programs/platform/hirsel.hcfg",

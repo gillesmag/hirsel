@@ -169,8 +169,8 @@ fn sdk_generation_preserves_identity_fingerprints_and_entry_kinds() {
     };
     let files = generate(&d).unwrap();
     assert_eq!(files, generate(&d).unwrap());
-    assert!(files["place.ts"].contains("export async function openPlace("));
-    assert!(!files["place.ts"].contains("from './http.js'"));
+    assert!(files["place.js"].contains("export async function openPlace("));
+    assert!(!files["place.js"].contains("from './http.js'"));
     assert!(files["entries.js"].contains("n_place:18446744073709551615n"));
     assert!(files["entries.js"].contains("args_fp:18446744073709551615n"));
     assert!(files["entries.js"].contains("ns(call,[\"m\"])[\"toggle\"]"));
@@ -370,15 +370,23 @@ fn sdk_event_entry_contract() {
     let second = tempfile::tempdir().unwrap();
     write_with_frame(&extended, frame, first.path()).unwrap();
     write_with_frame(&extended, frame, second.path()).unwrap();
-    let contents = |dir: &Path| {
-        std::fs::read_dir(dir)
-            .unwrap()
-            .map(|e| {
-                let e = e.unwrap();
-                (e.file_name(), std::fs::read(e.path()).unwrap())
-            })
-            .collect::<BTreeMap<_, _>>()
-    };
+    fn contents(dir: &Path) -> BTreeMap<std::path::PathBuf, Vec<u8>> {
+        let mut files = BTreeMap::new();
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            if entry.file_type().unwrap().is_dir() {
+                files.extend(
+                    contents(&path)
+                        .into_iter()
+                        .map(|(name, bytes)| (Path::new(&entry.file_name()).join(name), bytes)),
+                );
+            } else {
+                files.insert(entry.file_name().into(), std::fs::read(path).unwrap());
+            }
+        }
+        files
+    }
     assert_eq!(contents(first.path()), contents(second.path()));
     let protocol = first.path().join("protocol");
     write_ts_protocol(frame, &protocol).unwrap();

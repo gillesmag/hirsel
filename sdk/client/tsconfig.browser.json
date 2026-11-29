@@ -1,0 +1,6 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {"outDir": "browser-dist", "types": []},
+  "include": [],
+  "files": ["durable-browser.ts", "live.ts", "memory.ts", "signals.ts"]
+}

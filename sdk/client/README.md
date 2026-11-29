@@ -38,7 +38,9 @@ to preview pending changes. The [subscription example](tests/subscription-cache.
 shows how to read a committed row and project an edit while a call is pending.
 
 Build the package with `npm install` and `npm run build`. The output is
-`dist/`. To regenerate the shared protocol from a matching Hirsel compiler,
+`dist/`. When changing the browser client sources, run `npm run build:browser`
+and include the updated `browser-dist/` files. These are the emitted files
+the Hirsel toolchain ships. To regenerate the shared protocol from a matching Hirsel compiler,
 run `hirsel sdk ts-protocol --output protocol`. The
 [client contract](../../docs/spec/CLIENT-SPEC.md) defines the protocol and
 qualification digest. [Generated bindings](../../docs/spec/sdk.md) describes
