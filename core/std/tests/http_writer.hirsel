@@ -22,7 +22,7 @@ fn http_response_wire_head() -> bool {
     let mut out: Bytes = list.with_capacity(128)
     let mut r = result.unwrap(response(204, b"unexpected", false))
     result.unwrap(content_type(mut r, ApplicationJson))
-    let mut cache = date_cache()
+    let mut cache = http_writer.date_cache()
     let first =
         "HTTP/1.0 204 No Content\r\nContent-Type: application/json\r\nConnection: keep-alive\r\nDate: Tue, 29 Feb 2000 00:00:00 GMT\r\n\r\n"
     let next =
@@ -52,7 +52,10 @@ fn http_response_wire_head() -> bool {
     let prefix =
         "HTTP/1.0 204 No Content\r\nContent-Type: application/json\r\nConnection: keep-alive\r\n"
     if let Error(DateInvalid) = response_head(mut out, r, 0, false, 253402300800000, mut cache) {
-        return out == string.as_bytes(prefix) && cache.second == Some(253402300799)
+        if out == string.as_bytes(prefix) {
+            result.unwrap(response_head(mut out, r, 0, false, 253402300799999, mut cache))
+            return out == string.as_bytes(last)
+        }
     }
     false
 }
@@ -134,7 +137,7 @@ fn http_cached_date_capacity() -> bool {
     let mut exact: Bytes = list.with_capacity(75)
     let mut short: Bytes = list.with_capacity(72)
     let r = result.unwrap(response(200, list.new(), false))
-    let mut cache = date_cache()
+    let mut cache = http_writer.date_cache()
     let wall = 951782400000u64
     let wire = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nDate: Tue, 29 Feb 2000 00:00:00 GMT\r\n\r\n"
     result.unwrap(response_head(mut exact, r, 1, false, wall, mut cache))
@@ -218,14 +221,13 @@ fn http_query_param_contract() -> bool {
 
 fn typed_response_matches[T: codec](format: json.Format[T], value: T, expected: String) ->
     bool waits {
-    let shared: Arc[json.Format[T]] = arc.new(clone(format))
     let manual_json = result.unwrap(json.to_string(format, value))
     let mut manual = result.unwrap(response(200, copy_bytes(string.as_bytes(manual_json)), false))
     result.unwrap(content_type(mut manual, ApplicationJson))
-    let typed = result.unwrap(response_typed(200, shared, value))
+    let typed = result.unwrap(response_typed(200, format, value))
     let mut manual_head: Bytes = list.with_capacity(256)
     let mut typed_head: Bytes = list.with_capacity(256)
-    let mut cache = date_cache()
+    let mut cache = http_writer.date_cache()
     result.unwrap(response_head(mut manual_head, manual, 1, false, 0, mut cache))
     result.unwrap(response_head(mut typed_head, typed, 1, false, 0, mut cache))
     let mut body: Bytes = list.new()
