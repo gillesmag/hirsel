@@ -12,8 +12,9 @@ fn plain_forget(mut _mode: (), _all: Subscriptions, _who: u64) {}
 
 fn plain_projections(_mode: (), mut _all: Subscriptions, mut _owes: List[Owe]) {}
 
-fn no_event_release(_mode: (), mut _all: Subscriptions, mut _owes: List[Owe], _joined: List[Joiner],
-    take _tail: Arc[Emission], _version: u64, _staging: u64) -> Map[u64, ()] {
+fn no_event_release[G: send, H: shareable + inert + send](mut _mode: (), mut _board: Board[G, H],
+    mut _joined: List[Joiner], mut _waiting: List[Replies], mut _relay: List[Option[RelayTell]],
+    mut _rounds: RoundRegister, take _boundary: Box[EventBoundary], _staging: u64) -> u64 {
     fail("runner: event on an ordinary publisher")
 }
 

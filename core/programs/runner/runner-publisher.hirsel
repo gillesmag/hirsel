@@ -5,7 +5,7 @@ fn publisher[G: send, H: shareable + inert + send](take r: Registry[G, H], take 
         let topics = publication_topics(r, staging)
         run_publisher(take r, take h, take read_handle, take base, take from, take register,
             staging, take topics, event_join, event_leave, event_forget, event_projections,
-            apply_event_audience)
+            publish_event_boundary)
     } else {
         run_publisher(take r, take h, take read_handle, take base, take from, take register,
             staging, (), plain_join, plain_leave, plain_forget, plain_projections, no_event_release)
@@ -17,8 +17,9 @@ fn run_publisher[G: send, H: shareable + inert + send, T](take r: Registry[G, H]
     take register: RoundRegister, staging: u64, take selected: T, subscribe: fn(mut T, mut Board[G,
     H], mut List[Joiner], mut List[Owe], u64, u32, u64, take SubscriptionInput) waits,
     unsubscribe: fn(mut T, Subscriptions, u64, u32), leaving: fn(mut T, Subscriptions, u64),
-    project: fn(T, mut Subscriptions, mut List[Owe]), release: fn(T, mut Subscriptions, mut List[
-    Owe], List[Joiner], take Arc[Emission], u64, u64) -> Map[u64, ()]) waits {
+    project: fn(T, mut Subscriptions, mut List[Owe]), release: fn(mut T, mut Board[G, H], mut List[
+    Joiner], mut List[Replies], mut List[Option[RelayTell]], mut RoundRegister, take Box[
+    EventBoundary], u64) -> u64 waits) waits {
     let mut mode = take selected
     let mut at = published_version(base)
     let mut b = Board(r: take r, h: take h, read_handle: take read_handle, reads: publisher_reads(),
@@ -130,34 +131,8 @@ fn run_publisher[G: send, H: shareable + inert + send, T](take r: Registry[G, H]
                 }
             },
             EventReleased(take boxed) => {
-                let EventBoundary(image: take committed, tail: take tail, answers: take answers) =
-                    box.unbox(take boxed)
-                at = store.version(committed)
-                collect_answers(mut waiting, mut relay, take answers)
-                b.newest = Some(take committed)
-                let mut fenced = Fenced(sessions: map.new())
-                owes = round(mut b, mut fenced)
-                project(mode, mut b.subs, mut owes)
-                let exact = release(mode, mut b.subs, mut owes, joined, take tail, at, staging)
-                stage_room_grants(b.subs, mut joined, at)
-                fence_round(mut joined, take fenced, at, mut rounds)
-                wake_room_grants(mut joined)
-                sweep_retiring(mut b.subs, mut joined, scoped fn(all: Subscriptions, who: u64) {
-                    leaving(mut mode, all, who)
-                })
-                let mut repairs: List[Owe] = list.new()
-                repair(mut b, mut joined, mut repairs)
-                project(mode, mut b.subs, mut repairs)
-                for take restored in repairs {
-                    let k = owe(mut owes, restored.session, at)
-                    merge_owe(mut owes[k], take restored)
-                }
-                http_project_owes(mut b, mut owes)
-                settle_retiring(mut b.subs, mut joined, mut waiting, take owes, at, exact,
-                    event_recipient, scoped fn(all: Subscriptions, who: u64) {
-                    leaving(mut mode, all, who)
-                })
-                tell_relay(mut relay)
+                at = release(mut mode, mut b, mut joined, mut waiting, mut relay, mut rounds,
+                    take boxed, staging)
                 continue
             },
             RelayJoined(take pending) => {
@@ -243,6 +218,41 @@ fn run_publisher[G: send, H: shareable + inert + send, T](take r: Registry[G, H]
         })
         tell_relay(mut relay)
     }
+}
+
+fn publish_event_boundary[G: send, H: shareable + inert + send](mut topics: EventTopics,
+    mut b: Board[G, H], mut joined: List[Joiner], mut waiting: List[Replies], mut relay: List[
+    Option[RelayTell]], mut rounds: RoundRegister, take boxed: Box[EventBoundary], staging: u64) ->
+    u64 waits {
+    let EventBoundary(image: take committed, tail: take tail, answers: take answers) = box.unbox(
+        take boxed)
+    let at = store.version(committed)
+    collect_answers(mut waiting, mut relay, take answers)
+    b.newest = Some(take committed)
+    let mut fenced = Fenced(sessions: map.new())
+    let mut owes = round(mut b, mut fenced)
+    event_projections(topics, mut b.subs, mut owes)
+    let exact = apply_event_audience(topics, mut b.subs, mut owes, joined, take tail, at, staging)
+    stage_room_grants(b.subs, mut joined, at)
+    fence_round(mut joined, take fenced, at, mut rounds)
+    wake_room_grants(mut joined)
+    sweep_retiring(mut b.subs, mut joined, scoped fn(all: Subscriptions, who: u64) {
+        event_forget(mut topics, all, who)
+    })
+    let mut repairs: List[Owe] = list.new()
+    repair(mut b, mut joined, mut repairs)
+    event_projections(topics, mut b.subs, mut repairs)
+    for take restored in repairs {
+        let k = owe(mut owes, restored.session, at)
+        merge_owe(mut owes[k], take restored)
+    }
+    http_project_owes(mut b, mut owes)
+    settle_retiring(mut b.subs, mut joined, mut waiting, take owes, at, exact, event_recipient,
+        scoped fn(all: Subscriptions, who: u64) {
+        event_forget(mut topics, all, who)
+    })
+    tell_relay(mut relay)
+    at
 }
 
 // Reserve storage at join. Every element consumes a held relay position, so
