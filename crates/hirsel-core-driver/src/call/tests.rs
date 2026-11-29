@@ -194,7 +194,7 @@ fn call_under_grant(local: bool, grant: u64) -> (String, (u32, u64, u32), Vec<us
         stream: None,
         call: Vec::new(),
     };
-    let frame = Schema::read(crate::product::bundled::FRAME_SCHEMA).unwrap();
+    let frame = Schema::read(hirsel_bundled::FRAME_SCHEMA).unwrap();
     let error = exchange(
         &url,
         &frame,
