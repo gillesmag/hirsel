@@ -167,6 +167,7 @@ fn module_options(backend: Backend, target: String) -> NativeOptions {
         secret_grants: Vec::new(),
         cred_grants: Vec::new(),
         foreign_grants: BTreeSet::new(),
+        loader_pools: Vec::new(),
         exec_grants: Vec::new(),
         env_patterns: None,
         logical_charge_report: None,

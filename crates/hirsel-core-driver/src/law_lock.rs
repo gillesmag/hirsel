@@ -93,10 +93,24 @@ impl Inventory {
                     bytes(&text.join("\n"))
                 }
             };
-            let (limit, mask, net, credentials, env, dirs, foreign, exec, ..) =
+            let (limit, mask, net, credentials, env, dirs, foreign, (exec, loaders), ..) =
                 crate::native_entry::policy(&run);
-            let config =
-                serde_json::to_string(&(limit, mask, net, credentials, env, dirs, foreign, exec))?;
+            // A test's existing observations depend only on the grants it receives.
+            let config = if loaders.is_empty() {
+                serde_json::to_string(&(limit, mask, net, credentials, env, dirs, foreign, exec))
+            } else {
+                serde_json::to_string(&(
+                    limit,
+                    mask,
+                    net,
+                    credentials,
+                    env,
+                    dirs,
+                    foreign,
+                    exec,
+                    loaders,
+                ))
+            }?;
             result.insert(
                 test.to_string(),
                 Columns {

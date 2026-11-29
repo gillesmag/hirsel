@@ -388,6 +388,9 @@ unsafe extern "C" fn invoke(
         let mut cred_grants = startup.cred_grants.into_iter();
         for i in 0..run.requirements_len {
             let req = &*run.requirements.add(i);
+            if req.kind == entry::LOADER {
+                return stopped(run, "Loader grant recording and replay are unavailable");
+            }
             if req.kind == entry::COMPILER {
                 return stopped(run, "Compiler grant recording and replay are unavailable");
             }

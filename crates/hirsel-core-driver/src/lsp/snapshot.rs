@@ -709,7 +709,7 @@ impl Context<'_> {
         Key::Module(project.to_owned(), module.package, module.modules)
     }
 
-    fn binding(&self, package: &PackageId, name: &str) -> Option<(PackageId, Option<u16>)> {
+    fn binding(&self, package: &PackageId, name: &str) -> Option<(PackageId, Option<u32>)> {
         let Project::Workspace(resolved) = self.project else {
             return None;
         };
@@ -730,7 +730,7 @@ impl Context<'_> {
         Some((id.compiler_id(), None))
     }
 
-    fn ceiling(&self, package: &PackageId, name: Option<&str>, target: &PackageId) -> Option<u16> {
+    fn ceiling(&self, package: &PackageId, name: Option<&str>, target: &PackageId) -> Option<u32> {
         let (dependency, ceiling) = self.binding(package, name?)?;
         (&dependency == target).then_some(ceiling).flatten()
     }

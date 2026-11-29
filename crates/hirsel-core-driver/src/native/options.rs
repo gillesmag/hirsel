@@ -60,6 +60,7 @@ pub struct NativeOptions {
     /// `Cred` grants, one per named `main` parameter (TLS-7).
     pub cred_grants: Vec<hirsel_core_net::CredGrant>,
     pub foreign_grants: BTreeSet<String>,
+    pub(crate) loader_pools: Vec<String>,
     pub(crate) exec_grants: Vec<hirsel_pkg::exec_binding::ExecBinding>,
     pub env_patterns: Option<hirsel_core_net::EnvPatterns>,
     /// Diagnostic build: exact root reservation peak, unsuitable for timing samples.
@@ -98,6 +99,7 @@ impl NativeOptions {
         self.secret_grants.clone_from(&grants.secrets);
         self.cred_grants.clone_from(&grants.creds);
         self.foreign_grants.clone_from(&grants.foreign);
+        self.loader_pools.clone_from(&grants.loader_pools);
         self.exec_grants.clone_from(&grants.exec);
         self.env_patterns.clone_from(&grants.env);
     }
@@ -149,6 +151,7 @@ impl NativeOptions {
             secret_grants: vec![],
             cred_grants: vec![],
             foreign_grants: BTreeSet::new(),
+            loader_pools: vec![],
             exec_grants: vec![],
             env_patterns: None,
             logical_charge_report: None,

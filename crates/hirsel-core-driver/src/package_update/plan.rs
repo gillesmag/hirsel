@@ -75,7 +75,7 @@ impl From<&Dependency> for Binding {
             id: id.map(ToString::to_string),
             root,
             source,
-            authority: authority.map(|mask| names(mask.into())),
+            authority: authority.map(|mask| names(mask)),
         }
     }
 }

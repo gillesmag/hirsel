@@ -121,6 +121,7 @@ fn native_tuple(options: &NativeOptions) -> io::Result<Vec<u8>> {
         cred_grants,
         foreign_grants,
         exec_grants,
+        loader_pools,
         env_patterns,
         // An observation build writes a report besides its answer; it is
         // never recorded (`Request` is not made for one).
@@ -143,7 +144,7 @@ fn native_tuple(options: &NativeOptions) -> io::Result<Vec<u8>> {
         grant_mask,
         (net_rules, unix_roots),
         (secret_grants, cred_grants),
-        (foreign_grants, exec_grants),
+        (foreign_grants, exec_grants, loader_pools),
         env_patterns,
         recording,
         replay,

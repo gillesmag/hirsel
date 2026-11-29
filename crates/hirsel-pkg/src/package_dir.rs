@@ -48,14 +48,30 @@ pub struct Grants {
     pub secrets: Vec<SecretGrant>,
     pub creds: Vec<hirsel_core_net::CredGrant>,
     pub foreign: std::collections::BTreeSet<String>,
+    pub loader_pools: Vec<String>,
     pub exec: Vec<crate::exec_binding::ExecBinding>,
     pub env: Option<EnvPatterns>,
 }
 
 impl Grants {
+    fn loader(&mut self, pool: &str) -> Result<(), String> {
+        if !hirsel_core_ids::launch::valid_pool_name(pool) {
+            return Err(
+                "Loader requires a pool name of letters, digits, dots, hyphens or underscores"
+                    .into(),
+            );
+        }
+        self.loader_pools.push(pool.to_owned());
+        Ok(())
+    }
+
     /// Add one `--grant` value.
     pub fn grant(&mut self, value: &str) -> Result<(), Box<dyn Error>> {
-        if let Some(request) = value.strip_prefix("Exec=") {
+        if let Some(pool) = value.strip_prefix("Loader=") {
+            self.loader(pool)?;
+        } else if value == "Loader" {
+            return Err("Loader requires --grant Loader=POOL".into());
+        } else if let Some(request) = value.strip_prefix("Exec=") {
             let request = hirsel_core_net::exec::Request::parse(request)?;
             self.exec.push(crate::exec_binding::ExecBinding {
                 request,
@@ -129,6 +145,7 @@ impl Grants {
             && self.creds.is_empty()
             && self.foreign.is_empty()
             && self.exec.is_empty()
+            && self.loader_pools.is_empty()
     }
 }
 
@@ -483,12 +500,15 @@ impl PackageDir {
     /// that declares `[program]` grants takes them from there alone, and the
     /// command line may add only Foreign and Exec grants, as for `[tests]`.
     pub fn program_grants(&mut self, command: &str, grants: &mut Grants) -> Result<(), String> {
-        let Some(program) = self.program.take() else {
-            return Ok(());
-        };
         if !matches!(command, "build" | "run") {
             return Ok(());
         }
+        let Some(program) = self.program.take() else {
+            if !grants.loader_pools.is_empty() {
+                return Err("declare the package's Loader pool in hirsel.hcfg".into());
+            }
+            return Ok(());
+        };
         let mut configured = grants.clone();
         configured.foreign.clear();
         configured.exec.clear();
@@ -522,7 +542,7 @@ impl crate::package_resolve::Resolution {
         use std::collections::BTreeSet;
 
         let selected_member = self.workspace.members.get(selected);
-        let mut ceilings = BTreeMap::<&Id, Vec<(PackageId, String, u16)>>::new();
+        let mut ceilings = BTreeMap::<&Id, Vec<(PackageId, String, u32)>>::new();
         for (consumer, member) in &self.workspace.members {
             for (alias, ceiling) in &member.ceilings {
                 ceilings.entry(&member.aliases[alias]).or_default().push((

@@ -35,7 +35,7 @@ pub(crate) fn grant_units(recipe: &Recipe) -> BTreeSet<String> {
                     .iter()
                     .map(|v| format!("{name}={}", hirsel_core_ids::launch::dir_display(v))),
             ),
-            GrantKind::Net | GrantKind::Env | GrantKind::Foreign => {
+            GrantKind::Net | GrantKind::Env | GrantKind::Foreign | GrantKind::Loader => {
                 units.extend(grant.values.iter().map(|v| format!("{name}={v}")));
             }
             // The program's own arguments, which every release reads.
@@ -87,6 +87,12 @@ pub(crate) fn refuse_unmatched_grants(
         .find(|&(tag, _)| options.grant_mask & (1 << tag) != 0 && counts[tag] == 0)
         .map(|(_, name)| format!("--grant {name}"));
     let unmatched = unmatched
+        .or_else(|| {
+            options
+                .loader_pools
+                .get(counts[GrantKind::Loader as usize])
+                .map(|pool| format!("--grant Loader={pool}"))
+        })
         .or_else(|| {
             options
                 .directories

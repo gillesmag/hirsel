@@ -230,7 +230,8 @@ pub(crate) fn check(
                 waits: function.waits,
                 parameters: u32::try_from(function.params.len())
                     .map_err(|_| fail("export has too many source parameters"))?,
-                capability_kinds: capabilities,
+                // Both admitted roles exclude capability parameters above.
+                capability_kinds: 0,
                 adapter: digest,
             },
         );

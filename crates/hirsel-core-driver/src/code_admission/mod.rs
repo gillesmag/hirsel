@@ -276,6 +276,37 @@ impl VerifiedRelease {
         &self.recipe
     }
 
+    /// Resolve a Loader parameter of this admitted release in the pack host's
+    /// approved pools for this launch. Pool handles have process-local identity.
+    pub fn resolve_loader(
+        &self,
+        ordinal: usize,
+        issued_handle: impl FnOnce(&str) -> Option<u64>,
+    ) -> io::Result<u64> {
+        use hirsel_core_ir::release_recipe::GrantKind;
+        let binding = self
+            .recipe
+            .launch
+            .grants
+            .get(ordinal)
+            .filter(|binding| binding.kind == GrantKind::Loader)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::PermissionDenied, "Loader not granted"))?;
+        let [pool] = binding.values.as_slice() else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "missing Loader pool",
+            ));
+        };
+        issued_handle(pool)
+            .filter(|handle| *handle != 0)
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    format!("Loader pool {pool} unavailable"),
+                )
+            })
+    }
+
     /// Groups in recipe order.
     pub fn groups(&self) -> &[Group] {
         &self.groups

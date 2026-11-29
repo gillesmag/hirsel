@@ -52,6 +52,7 @@ pub(crate) fn check(p: &mut Program<'_>) {
                         &[
                             "Dir", "Net", "Clock", "Random", "Stdout", "Stderr", "Stdin", "Env",
                             "Process", "Tasks", "Secret", "Foreign", "Exec", "Cred", "Compiler",
+                            "Loader",
                         ],
                     )
                     .is_none())

@@ -28,6 +28,7 @@ pub(super) fn launch_options(
     };
     options.root_limit = recipe.launch.root_limit;
     options.directories.clear();
+    options.loader_pools.clear();
     options.grant_mask = 0;
     options.net_rules.clear();
     options.unix_roots.clear();
@@ -60,6 +61,12 @@ pub(super) fn launch_options(
             continue;
         }
         match kind {
+            GrantKind::Loader => match values.as_slice() {
+                [pool] if hirsel_core_ids::launch::valid_pool_name(pool) => {
+                    options.loader_pools.push(pool.clone())
+                }
+                _ => return Err(invalid()),
+            },
             GrantKind::Exec => match values.as_slice() {
                 [] => {}
                 [file, names @ ..] if !names.is_empty() && options.exec_grants.len() == index => {

@@ -350,6 +350,15 @@ fn bindings(
                 }
                 None => Vec::new(),
             },
+            GrantKind::Loader => vec![
+                options
+                    .loader_pools
+                    .get(index)
+                    .ok_or_else(|| {
+                        NativeStop::Entry(format!("not granted: Loader parameter {}", param.name))
+                    })?
+                    .clone(),
+            ],
             GrantKind::Dir => options
                 .directories
                 .get(index)
@@ -407,7 +416,11 @@ pub(crate) fn display_grants(recipe: &Recipe) -> Vec<String> {
                     grants.push(format!("Exec={file} {}", names.join(",")));
                 }
             }
-            GrantKind::Dir | GrantKind::Net | GrantKind::Env | GrantKind::Foreign => grants.extend(
+            GrantKind::Dir
+            | GrantKind::Net
+            | GrantKind::Env
+            | GrantKind::Foreign
+            | GrantKind::Loader => grants.extend(
                 grant
                     .values
                     .iter()

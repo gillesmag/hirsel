@@ -60,6 +60,7 @@ pub(crate) fn native_options(backend: Backend, dir: &Path) -> NativeOptions {
         secret_grants: vec![],
         cred_grants: vec![],
         foreign_grants: BTreeSet::new(),
+        loader_pools: vec![],
         exec_grants: vec![],
         env_patterns: None,
         logical_charge_report: None,

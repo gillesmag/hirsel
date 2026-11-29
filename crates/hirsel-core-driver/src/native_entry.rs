@@ -143,7 +143,7 @@ pub(crate) fn policy(
     Option<&hirsel_core_net::EnvPatterns>,
     &[String],
     &std::collections::BTreeSet<String>,
-    &[hirsel_pkg::exec_binding::ExecBinding],
+    (&[hirsel_pkg::exec_binding::ExecBinding], &[String]),
     Option<&[u8]>,
     bool,
     Option<&crate::native::ReplayPlan>,
@@ -157,7 +157,7 @@ pub(crate) fn policy(
         options.env_patterns.as_ref(),
         &options.directories,
         &options.foreign_grants,
-        &options.exec_grants,
+        (&options.exec_grants, &options.loader_pools),
         options
             .logical_charge_report
             .as_ref()

@@ -9,7 +9,7 @@ use std::fmt::Write;
 pub(super) struct Authority {
     pub(super) package: PackageId,
     pub(super) export: Option<String>,
-    pub(super) ceiling: Option<u16>,
+    pub(super) ceiling: Option<u32>,
     pub(super) unresolved: bool,
 }
 
@@ -104,7 +104,7 @@ fn card(out: &mut String, cards: &Cards, binding: &Authority) {
         write!(
             out,
             "\n\nConsumer ceiling · [{}]",
-            names(u32::from(ceiling)).join(", ")
+            names(ceiling).join(", ")
         )
         .unwrap();
     }

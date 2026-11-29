@@ -23,7 +23,7 @@ pub struct Member {
     pub package: Package,
     pub edges: BTreeMap<Id, Edge>,
     /// Per-consumer policy, outside the content graph and its keys.
-    pub ceilings: BTreeMap<String, u16>,
+    pub ceilings: BTreeMap<String, u32>,
     /// Each dependency's alias, after inherited declarations are expanded.
     pub aliases: BTreeMap<String, Id>,
     pub content: Content,

@@ -42,7 +42,7 @@ pub type Locator = Store | Archive(String) | Url(String) | Git(url: String, rev:
     reference: Option[String], dir: Option[String]) | Registry(String)
 
 pub type Capability = Args | Compiler | Clock | Random | Tasks | Stdin | Stdout | Stderr | Dir | Net
-    | Exec | Foreign | Secret | Cred | Env | Process
+    | Exec | Foreign | Secret | Cred | Env | Process | Loader
 
 pub type Build {
     root_limit: Option[u64],
@@ -97,4 +97,4 @@ pub type Directory = Dir(String) | ScopedDir(kind: DirectoryKind, app: String)
 pub type NonDirGrant = Compiler | Clock | Random | Tasks | Stdin | Stdout | Stderr | Process | Net(
     NetRule) | Env(List[String]) | Secret(parameter: String, source: Binding, policy: String)
     | Cred(parameter: String, source: String, policy: String) | Foreign(String) | Exec(
-    policy: String, profiles: List[String])
+    policy: String, profiles: List[String]) | Loader(String)

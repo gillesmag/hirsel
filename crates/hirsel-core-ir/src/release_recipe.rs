@@ -78,10 +78,11 @@ pub enum GrantKind {
     Exec = 13,
     Cred = 14,
     Compiler = 15,
+    Loader = 16,
 }
 
 impl GrantKind {
-    const KINDS: [Self; 16] = [
+    const KINDS: [Self; 17] = [
         Self::Dir,
         Self::Net,
         Self::Clock,
@@ -98,6 +99,7 @@ impl GrantKind {
         Self::Exec,
         Self::Cred,
         Self::Compiler,
+        Self::Loader,
     ];
 
     pub fn from_tag(tag: u8) -> Option<Self> {
@@ -549,6 +551,11 @@ impl Recipe {
             let kind = GrantKind::from_tag(u8::read(input)?)
                 .ok_or_else(|| invalid("unknown grant kind tag"))?;
             let values: Vec<String> = Wire::read(input)?;
+            if kind == GrantKind::Loader
+                && !matches!(values.as_slice(), [pool] if hirsel_core_ids::launch::valid_pool_name(pool))
+            {
+                return Err(invalid("a Loader grant takes one pool name"));
+            }
             let archive = if kind == GrantKind::Foreign {
                 let [interface] = values.as_slice() else {
                     return Err(invalid("a Foreign grant takes one interface"));

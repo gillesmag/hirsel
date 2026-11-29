@@ -10,6 +10,24 @@ use crate::{
 };
 use hirsel_rt_kernel::process::View;
 
+pub const DIR: u8 = 0;
+pub const NET: u8 = 1;
+pub const CLOCK: u8 = 2;
+pub const RANDOM: u8 = 3;
+pub const STDOUT: u8 = 4;
+pub const STDERR: u8 = 5;
+pub const STDIN: u8 = 6;
+pub const ENV: u8 = 7;
+pub const PROCESS: u8 = 8;
+pub const TASKS: u8 = 9;
+pub const ARGS: u8 = 10;
+pub const SECRET: u8 = 11;
+pub const FOREIGN: u8 = 12;
+pub const EXEC: u8 = 13;
+pub const CRED: u8 = 14;
+pub const COMPILER: u8 = 15;
+pub const LOADER: u8 = 16;
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct OsConfig {

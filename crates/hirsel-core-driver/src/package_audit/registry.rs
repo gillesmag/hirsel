@@ -50,13 +50,13 @@ pub(crate) fn unbound(
     id: &Id,
     root: Root,
     origin: &Origin,
-    ceiling: u16,
+    ceiling: u32,
     trial: Option<Library>,
 ) -> Result<(BTreeMap<Id, Finding>, Vec<String>), Failure> {
     // The workspace lock omits unused shared rows. Resolve this declaration with
     // the same carrier walk and compiler checks as a member inheriting the row.
     let dir = tempfile::tempdir()?;
-    let kinds = crate::reachability::authority::names(ceiling.into());
+    let kinds = crate::reachability::authority::names(ceiling);
     let manifest = format!(
         "pkg_v1.Package(name: \"local/consumer\", version: \"1.0.0\", charge: ChargeV1, sources: [(\"main.hirsel\", \"main\")], dependencies: [(\"subject\", Published(package: {}, major: {}, root: \"{root}\", locator: Registry(\"{origin}\"), authority: [{}]))])",
         hirsel_config_schema::quote(&id.name),

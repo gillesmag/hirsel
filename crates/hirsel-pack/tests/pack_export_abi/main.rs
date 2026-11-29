@@ -246,6 +246,7 @@ pub fn call_via_bind() -> Big {
 mod mixed_place;
 mod parity_law;
 mod slot_laws;
+mod workshop;
 
 #[test]
 fn recursive_box_clone_and_drop_in_loaded_module() {

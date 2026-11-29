@@ -135,7 +135,7 @@ pub(super) fn prepare(
                     return None;
                 }
                 let mask = member.ceilings.get(alias).copied().unwrap_or_default();
-                let mut kinds = crate::reachability::authority::names(mask.into());
+                let mut kinds = crate::reachability::authority::names(mask);
                 kinds.sort_unstable();
                 Some((alias.clone(), kinds))
             })

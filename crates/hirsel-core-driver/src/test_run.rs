@@ -198,16 +198,19 @@ pub(crate) fn grant_parameters(decl: &EntryDecl, options: &mut NativeOptions) {
     let mut taken = 0u64;
     let mut directories = 0;
     let mut exec = 0;
+    let mut loaders = 0;
     for parameter in &decl.parameters {
         if let Some(kind) = kind(&parameter.ty) {
             taken |= 1 << kind;
             directories += usize::from(kind == named("Dir"));
             exec += usize::from(kind == named("Exec"));
+            loaders += usize::from(kind == named("Loader"));
         }
     }
     options.grant_mask &= taken;
     options.directories.truncate(directories);
     options.exec_grants.truncate(exec);
+    options.loader_pools.truncate(loaders);
     if taken & (1 << named("Net")) == 0 {
         options.net_rules.clear();
         options.unix_roots.clear();

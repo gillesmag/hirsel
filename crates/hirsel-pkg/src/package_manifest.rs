@@ -106,8 +106,8 @@ pub(crate) fn git_ref_rule(reference: &str) -> bool {
 #[derive(Clone)]
 pub enum Dependency {
     Toolchain(Id),
-    Member(Id, String, u16),
-    Published(Id, Root, Option<SourceLocation>, u16),
+    Member(Id, String, u32),
+    Published(Id, Root, Option<SourceLocation>, u32),
     Inherited,
 }
 
@@ -551,7 +551,7 @@ fn published(
     Ok((root, source))
 }
 
-fn ceiling(kinds: &[cfg::Capability], field: &str) -> Result<u16, String> {
+fn ceiling(kinds: &[cfg::Capability], field: &str) -> Result<u32, String> {
     use cfg::Capability as C;
     use hirsel_core_ir::release_recipe::GrantKind as G;
     let mut mask = 0;
@@ -572,9 +572,10 @@ fn ceiling(kinds: &[cfg::Capability], field: &str) -> Result<u16, String> {
             C::Foreign => G::Foreign,
             C::Exec => G::Exec,
             C::Cred => G::Cred,
+            C::Loader => G::Loader,
             C::Compiler => G::Compiler,
         };
-        let bit = 1u16 << tag as u8;
+        let bit = 1u32 << tag as u8;
         if mask & bit != 0 {
             return Err(format!("{field}.authority: names {kind:?} twice"));
         }

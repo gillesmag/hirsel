@@ -105,6 +105,14 @@ pub fn valid_app(app: &str) -> bool {
             .all(|&b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
+/// A pack pool name occupies one token in the launch grant.
+pub fn valid_pool_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+}
+
 /// A `--dir` value as the configuration bakes it: a path as written, or an
 /// `xdg-*:<app>` form as its tagged slot. A path that starts like a form is
 /// written with a leading `./`.

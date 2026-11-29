@@ -74,7 +74,7 @@ pub struct PackageNamespace {
     /// Incoming workspace edges, with the consuming package, diagnostic label and kind mask.
     /// Consumer policy never enters package content, images or compiler keys.
     #[serde(skip)]
-    pub authority: Vec<(PackageId, String, u16)>,
+    pub authority: Vec<(PackageId, String, u32)>,
     pub root: Option<hirsel_core_ids::ContentHash>,
     pub foreign: hirsel_core_ids::ContentHash,
     pub published_bindings: std::collections::BTreeMap<PackageId, hirsel_core_ids::ContentHash>,

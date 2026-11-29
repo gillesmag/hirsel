@@ -46,6 +46,7 @@ impl Node {
             RtOp::Spawn { .. } | RtOp::SpawnUnit { .. } | RtOp::Join { .. } | RtOp::Cancel => {
                 &[GrantKind::Tasks]
             }
+            RtOp::CodeLoad | RtOp::CodeSlotNew => &[GrantKind::Loader],
             RtOp::SecretShare => &[GrantKind::Secret],
             RtOp::Closed(i) if hirsel_core_ir::CLOSED.get(usize::from(i)).is_none() => {
                 self.unresolved = Some(format!(
@@ -134,9 +135,7 @@ impl Node {
             | RtOp::HeldTake { .. }
             | RtOp::ResourceOrigin { .. }
             | RtOp::CodeBind
-            | RtOp::CodeLoad
             | RtOp::CodeShare
-            | RtOp::CodeSlotNew
             | RtOp::CodeActivate
             | RtOp::CodeDispatchBegin
             | RtOp::CodeDispatchEnd
@@ -253,7 +252,7 @@ fn check_row(
     found: &Result<BTreeMap<u8, String>, String>,
     id: &PackageId,
     row: &str,
-    mask: u16,
+    mask: u32,
 ) -> io::Result<()> {
     let prefix = format!("{row}: {}@{}", id.name, id.version);
     let witnesses = found
@@ -293,7 +292,7 @@ pub(crate) fn test_check(
     graph: &Graph,
     package: &PackageId,
     root: Identity,
-    mask: u16,
+    mask: u32,
 ) -> io::Result<()> {
     let facts = reached(graph, &[package.clone()].into(), &[root].into(), None);
     check_row(&facts, package, "row", mask)

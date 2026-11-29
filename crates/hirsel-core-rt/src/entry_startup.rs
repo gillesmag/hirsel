@@ -348,6 +348,11 @@ impl super::OsProcess {
                 });
                 continue;
             }
+            // A describe child has no pool. A metadata index is not a Loader handle.
+            if describe_mode && requirement.kind == super::LOADER {
+                self.grants.push(0);
+                continue;
+            }
             // SAFETY: the process owns the live capability table in its config.
             match unsafe {
                 super::hirsel_core_entry_grant(&self.config, requirement.kind, requirement.index)

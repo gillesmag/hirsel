@@ -153,6 +153,7 @@ pub(super) fn authority(tree: &Tree) -> Result<(), Failure> {
             Grant::Env(_) => "Env".into(),
             Grant::Secret { .. } => "Secret".into(),
             Grant::Cred { .. } => "Cred".into(),
+            Grant::Loader(_) => "Loader".into(),
             Grant::Compiler => "Compiler".into(),
         };
         Err(Failure::Denied(format!(

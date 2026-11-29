@@ -1,6 +1,6 @@
-pub const GRANT_NAMES: [&str; 16] = [
+pub const GRANT_NAMES: [&str; 17] = [
     "Dir", "Net", "Clock", "Random", "Stdout", "Stderr", "Stdin", "Env", "Process", "Tasks",
-    "Args", "Secret", "Foreign", "Exec", "Cred", "Compiler",
+    "Args", "Secret", "Foreign", "Exec", "Cred", "Compiler", "Loader",
 ];
 
 /// Runtime CAP-4 kind numbers. Args is always supplied by the process constructor.
