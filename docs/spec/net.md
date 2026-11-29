@@ -183,7 +183,10 @@ for example `Connect 0.0.0.0/0 0-65535`; it is never implicit.
 
 A rule permits its direction, prefix and inclusive port interval only. A `Connect` rule
 with the `public` reach permits only public addresses within them (NET-18). A wildcard
-listen requires a `/0` rule of the same family. Listen port 0 lets the kernel
+listen requires a `/0` rule of the same family. For every address direction, a rule that
+names the unspecified address must spell the wildcard as `0.0.0.0/0` or `::/0`.
+A bind rule must include a nonzero port. A prefix wholly within unscoped link-local
+IPv6, and a UDP send rule for the IPv4 limited broadcast alone, are invalid. Listen port 0 lets the kernel
 choose a port. The matching Listen rules must together cover every nonzero port
 (`1-65535`) so the kernel cannot bind outside the grant. IPv4-mapped IPv6 and
 unscoped `fe80::/10` are denied.

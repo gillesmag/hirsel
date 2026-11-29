@@ -66,6 +66,7 @@ fn network(net: &mut net::NetGrant, rule: N) -> Result<(), String> {
             .then(|| net::UnixRule::new(dir, label, path))
             .flatten()
             .map(GrantRule::Unix)
+            .ok_or_else(|| "invalid network rule".to_owned())
     };
     let rule = match rule {
         N::Listen {
@@ -104,10 +105,13 @@ fn network(net: &mut net::NetGrant, rule: N) -> Result<(), String> {
         N::UnixConnect { label, path } => unix(U::Connect, &label, &path),
         N::UnixBind { label, path } => unix(U::Bind, &label, &path),
         N::UnixSend { label, path } => unix(U::Send, &label, &path),
-        N::Resolve(patterns) => net::ResolveRule::new(&patterns).map(GrantRule::Resolve),
-        N::Tls(policy) => net::TlsRule::parse(&format!("Tls {policy}")).map(GrantRule::Tls),
-    }
-    .ok_or("invalid network rule")?;
+        N::Resolve(patterns) => net::ResolveRule::new(&patterns)
+            .map(GrantRule::Resolve)
+            .ok_or_else(|| "invalid network rule".to_owned()),
+        N::Tls(policy) => net::TlsRule::parse(&format!("Tls {policy}"))
+            .map(GrantRule::Tls)
+            .ok_or_else(|| "invalid network rule".to_owned()),
+    }?;
     net.rules.push(rule);
     Ok(())
 }
