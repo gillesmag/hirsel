@@ -106,9 +106,7 @@ unsafe fn request_cancel(task: *mut tasks::Task) {
             return;
         }
         if !(*h).ended {
-            (*h).port.publish(crate::units::ledger::ArrivalRef::boxed(
-                crate::units::ledger::Body::Cancel,
-            ));
+            (*h).port.request_cancel();
         }
     }
 }

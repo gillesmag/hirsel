@@ -68,6 +68,7 @@ use timers::{add_timer, clear_timer, fire_timers};
 #[path = "units_sync.rs"]
 pub(crate) mod sync;
 use hirsel_core_net::{ready::Ready, xstats_enabled};
+use hirsel_rt_kernel::unit::Mutex;
 use hirsel_rt_kernel::unit::atomics::AtomicU64;
 use std::{
     cell::Cell,
@@ -75,7 +76,6 @@ use std::{
     ptr,
     sync::{Arc, OnceLock, atomic::Ordering},
 };
-use sync::Mutex;
 
 /// The running pool unit's id, or NONE outside the pool.
 #[inline(never)]
@@ -127,9 +127,9 @@ pub(crate) fn spin() -> bool {
 // Idle workers: a searcher watches the queued count for a few microseconds,
 // then parks on its own handle. A wake hands one parked worker the searching
 // role, so a burst of newly runnable units wakes one worker at a time.
+use hirsel_rt_kernel::unit::atomics::AtomicPtr;
 use hirsel_rt_kernel::unit::atomics::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize};
 use std::cell::UnsafeCell;
-use sync::AtomicPtr;
 
 use hirsel_rt_kernel::unit::{NONE, wake_id};
 const WAKE_TAG: u64 = u64::MAX;
@@ -606,7 +606,7 @@ fn notify_worker(p: &Pool, reserved: usize) {
 }
 
 /// Wake the most recently parked worker, if any, with the search role.
-fn hand_search(p: &Pool, mut idle: sync::MutexGuard<'_, Vec<usize>>) -> bool {
+fn hand_search(p: &Pool, mut idle: hirsel_rt_kernel::unit::MutexGuard<'_, Vec<usize>>) -> bool {
     let Some(w) = idle.pop() else { return false };
     p.nsleep.fetch_sub(1, Ordering::SeqCst);
     // The woken worker searches on this count.

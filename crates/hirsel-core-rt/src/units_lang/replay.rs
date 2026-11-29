@@ -4,8 +4,9 @@
 //! publishes the recorded result to the unit's port, where the take, the
 //! join and the charges run as they do for a helper that ran.
 use super::*;
-use crate::{host_file, tape::units::replay as tape, units::ledger::Body as LBody};
+use crate::{host_file, tape::units::replay as tape};
 use hirsel_rt_kernel::recording::group::Turn;
+use hirsel_rt_kernel::unit::ledger::Body as LBody;
 
 /// A replayed spawn's `UNIT_SPAWN` arguments, or why it is not replayed;
 /// None when the spawning unit does not replay.
@@ -141,7 +142,9 @@ pub(crate) unsafe fn take_one(u: &mut LangUnit) -> bool {
             // put until the item is published.
             let admitted = unsafe {
                 let c = &(*ih).inbox.0;
-                let live = packing::unpack_in_place(&mut flat, c.stride, &c.rows, c.guarded);
+                let live = hirsel_rt_kernel::unit::packing::unpack_in_place(
+                    &mut flat, c.stride, &c.rows, c.guarded,
+                );
                 let bytes = item_charge(flat.as_ptr(), live.as_deref().unwrap_or(&c.seqs));
                 let mut source = CrossSend::new(flat.as_ptr());
                 source.rows = live;

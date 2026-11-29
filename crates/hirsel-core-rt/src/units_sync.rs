@@ -21,8 +21,6 @@ pub(crate) fn wait(
 pub(crate) fn wake(waker: hirsel_core_net::ready::Waker) {
     waker.wake()
 }
-#[cfg(not(test))]
-pub(crate) use std::sync::{Mutex, MutexGuard, atomic::AtomicPtr};
 
 #[cfg(test)]
 pub(crate) use super::check::seam::*;

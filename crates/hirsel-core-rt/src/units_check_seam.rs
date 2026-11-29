@@ -15,169 +15,44 @@ fn at_point(addr: usize, op: &'static str, at: &'static Location<'static>) {
 }
 
 pub(super) fn observe_atomics() {
-    hirsel_rt_kernel::unit::atomics::observe(at_point, |text| note(text), shown);
-}
-
-#[repr(transparent)]
-pub(crate) struct AtomicPtr<T>(std::sync::atomic::AtomicPtr<T>);
-impl<T> AtomicPtr<T> {
-    pub(crate) const fn new(v: *mut T) -> Self {
-        Self(std::sync::atomic::AtomicPtr::new(v))
-    }
-    fn a(&self) -> usize {
-        self as *const Self as usize
-    }
-    pub(crate) fn raw(&self) -> *mut T {
-        self.0.load(Ordering::SeqCst)
-    }
-    #[track_caller]
-    pub(crate) fn load(&self, o: Ordering) -> *mut T {
-        at_point(self.a(), "load", Location::caller());
-        let v = self.0.load(o);
-        note(|| super::unit_name(v as usize));
-        v
-    }
-    #[track_caller]
-    pub(crate) fn store(&self, v: *mut T, o: Ordering) {
-        at_point(self.a(), "store", Location::caller());
-        self.0.store(v, o);
-        note(|| super::unit_name(v.addr()));
-    }
-    #[track_caller]
-    pub(crate) fn swap(&self, v: *mut T, o: Ordering) -> *mut T {
-        at_point(self.a(), "swap", Location::caller());
-        let r = self.0.swap(v, o);
-        note(|| {
-            format!(
-                "{} => {}",
-                super::unit_name(r as usize),
-                super::unit_name(v as usize)
-            )
-        });
-        r
-    }
-    #[track_caller]
-    pub(crate) fn compare_exchange(
-        &self,
-        c: *mut T,
-        n: *mut T,
-        s: Ordering,
-        f: Ordering,
-    ) -> Result<*mut T, *mut T> {
-        at_point(self.a(), "compare_exchange", Location::caller());
-        self.0.compare_exchange(c, n, s, f)
-    }
-}
-
-/// A mutex whose lock is a scheduling point and whose contention blocks
-/// the thread in the checker, so a descheduled holder never spins the
-/// scheduler.
-pub(crate) struct Mutex<T> {
-    inner: std::sync::Mutex<T>,
-}
-pub(crate) struct MutexGuard<'a, T> {
-    g: std::mem::ManuallyDrop<std::sync::MutexGuard<'a, T>>,
-    addr: usize,
-}
-#[derive(Debug)]
-pub(crate) struct WouldBlock;
-impl<T> Mutex<T> {
-    pub(crate) const fn new(v: T) -> Self {
-        Self {
-            inner: std::sync::Mutex::new(v),
-        }
-    }
-    fn a(&self) -> usize {
-        self as *const Self as usize
-    }
-    fn guard(&self) -> Option<MutexGuard<'_, T>> {
-        let g = match self.inner.try_lock() {
-            Ok(g) => g,
-            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
-            Err(std::sync::TryLockError::WouldBlock) => return None,
-        };
-        Some(MutexGuard {
-            g: std::mem::ManuallyDrop::new(g),
-            addr: self.a(),
-        })
-    }
-    /// The contents for a state dump, if nobody holds the lock.
-    pub(crate) fn peek<R>(&self, f: impl FnOnce(&T) -> R) -> Option<R> {
-        self.inner.try_lock().ok().map(|g| f(&g))
-    }
-    #[track_caller]
-    pub(crate) fn lock(&self) -> Result<MutexGuard<'_, T>, WouldBlock> {
-        let at = Location::caller();
-        let Some(m) = me() else {
-            let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            return Ok(MutexGuard {
-                g: std::mem::ManuallyDrop::new(g),
-                addr: self.a(),
-            });
-        };
-        // A quiet lock is no scheduling point, but a held one still waits.
-        if !quiet(self.a()) {
-            point(m, Wait::Run, |st| format!("lock {}", st.name(self.a())), at);
-        }
-        loop {
-            if let Some(g) = self.guard() {
-                return Ok(g);
+    use hirsel_rt_kernel::unit::checked_lock::{self, LockHooks};
+    hirsel_rt_kernel::unit::atomics::observe(at_point, |text| note(text), shown, super::unit_name);
+    checked_lock::observe(LockHooks {
+        begin: |address, at| {
+            let worker = me()?;
+            if !quiet(address) {
+                point(
+                    worker,
+                    Wait::Run,
+                    |st| format!("lock {}", st.name(address)),
+                    at,
+                );
             }
+            Some(worker)
+        },
+        held: |worker, address, at| {
             point(
-                m,
-                Wait::Lock(self.a()),
-                |st| format!("lock {} (held: waits)", st.name(self.a())),
+                worker,
+                Wait::Lock(address),
+                |st| format!("lock {} (held: waits)", st.name(address)),
                 at,
             );
-        }
-    }
-    #[track_caller]
-    pub(crate) fn try_lock(&self) -> Result<MutexGuard<'_, T>, WouldBlock> {
-        at_point(self.a(), "try_lock", Location::caller());
-        let r = self.guard().ok_or(WouldBlock);
-        note(|| {
-            if r.is_ok() {
-                "taken".into()
-            } else {
-                "held".into()
-            }
-        });
-        r
-    }
-}
-impl<T> Drop for MutexGuard<'_, T> {
-    fn drop(&mut self) {
-        // SAFETY: dropped once, here.
-        unsafe { std::mem::ManuallyDrop::drop(&mut self.g) };
-        if SCHED_ON.load(Ordering::Relaxed) {
-            let mut st = lock();
-            for t in &mut st.threads {
-                if t.wait == Wait::Lock(self.addr) {
-                    t.wait = Wait::Run;
+        },
+        released: |address| {
+            if SCHED_ON.load(Ordering::Relaxed) {
+                let mut st = lock();
+                for t in &mut st.threads {
+                    if t.wait == Wait::Lock(address) {
+                        t.wait = Wait::Run;
+                    }
                 }
             }
-        }
-    }
-}
-#[track_caller]
-pub(crate) fn read_arrival<T>(node: *const T) {
-    at_point(node.addr(), "read arrival", Location::caller());
+        },
+    });
 }
 
 pub(super) static SCHED_ON: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
-impl<T> std::ops::Deref for MutexGuard<'_, T> {
-    type Target = T;
-    fn deref(&self) -> &T {
-        &self.g
-    }
-}
-impl<T> std::ops::DerefMut for MutexGuard<'_, T> {
-    fn deref_mut(&mut self) -> &mut T {
-        &mut self.g
-    }
-}
-
 #[track_caller]
 pub(crate) fn monotonic_ns() -> u64 {
     if SCHED.get().is_none() {

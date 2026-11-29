@@ -2,11 +2,11 @@
 //! frames, and the object ordinals of connections, clients, helper handles
 //! and `Shared` nodes (docs/recording.md, "Unit recordings").
 use super::*;
-use crate::net::CrossingSockets;
 use crate::units_lang::Cross;
 use format::{TakeBody, TakePoint};
 use hirsel_core_layout::cross::{CAPABILITY, CLIENT, MEDIA, SECRET, SHARED, SOCKET};
 use hirsel_rt_kernel::recording::group::Group;
+use hirsel_rt_kernel::unit::sockets::CrossingSockets;
 use item_grants::Granted;
 use std::collections::HashMap;
 

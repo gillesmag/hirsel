@@ -4,7 +4,7 @@
 //! value back. A ready receiver polls its port; a parked one waits, so every
 //! crossing wakes it.
 use super::abi::*;
-use super::conn::Client;
+use hirsel_rt_kernel::unit::ledger::conn::Client;
 use std::{
     hint::spin_loop,
     mem::MaybeUninit,

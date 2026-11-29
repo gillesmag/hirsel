@@ -14,9 +14,9 @@
 //!
 //! Refusals write a `Capacity` (bytes asked, bytes left) and admit nothing.
 
-use super::conn::{Client, Inbox, Received, Sent};
-use super::{Cap, Took, UnitCtx, Value};
 use hirsel_rt_kernel::limit::Capacity;
+use hirsel_rt_kernel::unit::ledger::conn::{Client, Inbox, Received, Sent};
+use hirsel_rt_kernel::unit::ledger::{Cap, Took, UnitCtx, Value};
 use std::mem::MaybeUninit;
 
 pub(crate) type ValueSlot = MaybeUninit<Value>;
@@ -100,7 +100,7 @@ fn took_code(u: &UnitCtx, t: &Took, ident: *mut usize) -> u32 {
 /// Called on a running pool unit. The unit returned is used only by that
 /// pool unit.
 pub(crate) unsafe extern "C" fn hirsel_unit_root(limit: u64) -> *mut UnitCtx {
-    let u = Box::new(UnitCtx::root(limit));
+    let u = Box::new(UnitCtx::root(|| crate::limit::Scheduler::root(limit)));
     // SAFETY: called by a running pool unit (the contract).
     u.bind(unsafe { (*super::super::cur()).id });
     Box::into_raw(u)
@@ -196,7 +196,10 @@ pub(crate) unsafe extern "C" fn hirsel_unit_conn_new(
     client: *mut *mut Client,
     cap: *mut Capacity,
 ) -> bool {
-    if slots == 0 || slots > super::conn::MAX_CAP || room > super::conn::MAX_ROOM {
+    if slots == 0
+        || slots > hirsel_core_layout::charge::CONNECTION_MAX_CAPACITY
+        || room > hirsel_core_layout::charge::CONNECTION_MAX_ROOM
+    {
         cap_out(
             cap,
             Cap {

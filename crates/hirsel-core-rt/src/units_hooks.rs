@@ -41,6 +41,12 @@ pub(super) fn install_pool(pool: Pool) {
     });
     hirsel_rt_kernel::unit::install_wake(hirsel_rt_kernel::unit::Wake {
         unit: wake_unit_by_id,
+        receiver: |id| super::unit_ref(id).map(|unit| std::ptr::NonNull::from(unit).cast()),
+        spin_peer: |peer, ready| {
+            // SAFETY: port wake targets are run-pinned records in this pool.
+            super::spin_connection(unsafe { peer.cast::<super::Unit>().as_ref() }, ready)
+        },
+        park_receiver: || park_unit(None),
         stop: super::host_calls::stop_installed_pool,
     });
     // Publish the stop callback before the pool can be observed by another thread.

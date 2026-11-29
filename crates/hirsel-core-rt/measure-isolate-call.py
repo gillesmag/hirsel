@@ -300,7 +300,7 @@ def copy_workspace_for_layout(tmp):
              '    println!("size Context {}", std::mem::size_of::<Context>());',
              '    println!("size Scheduler {}", tasks::PACKING_SCHEDULER_SIZE);',
              '    println!("size Readies {}", std::mem::size_of::<tasks::Readies>());',
-             '    println!("size UnitCtx {}", std::mem::size_of::<units::ledger::UnitCtx>());',
+             '    println!("size UnitCtx {}", std::mem::size_of::<hirsel_rt_kernel::unit::ledger::UnitCtx>());',
              '    println!("size InboxH {}", std::mem::size_of::<units_lang::InboxH>());',
              '    println!("size HelperH {}", std::mem::size_of::<units_lang::HelperH>());']
     lines += [f'    println!("offset Context.{name} {{}}", std::mem::offset_of!(Context, {name}));' for name in fields]

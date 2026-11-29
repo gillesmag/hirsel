@@ -9,8 +9,8 @@ use std::{collections::VecDeque, sync::Arc};
 
 impl UnitCtx {
     /// Test hook: the oldest held arrival from `src` reaches the unit.
-    #[cfg(test)]
-    pub(crate) fn reach(&mut self, src: &str) -> Option<String> {
+    #[cfg(feature = "unit-check")]
+    pub fn reach(&mut self, src: &str) -> Option<String> {
         if self.held.is_none() {
             self.held = Some(VecDeque::new());
         }
@@ -32,7 +32,7 @@ impl UnitCtx {
         Some(id)
     }
 
-    pub(crate) fn hook(&mut self) {
+    pub fn hook(&mut self) {
         self.held.get_or_insert_with(VecDeque::new);
     }
 
@@ -41,7 +41,7 @@ impl UnitCtx {
     }
 
     /// Test hook: when holding, what was published to the port is held.
-    pub(crate) fn hold_published(&mut self) {
+    pub fn hold_published(&mut self) {
         if self.held.is_none() {
             return;
         }
@@ -56,7 +56,7 @@ impl UnitCtx {
 
     /// Test hook: the oldest held arrival, from any source, reaches the unit;
     /// false when nothing was published to it.
-    pub(crate) fn reach_oldest(&mut self) -> bool {
+    pub fn reach_oldest(&mut self) -> bool {
         self.hook();
         self.hold_published();
         let Some(a) = self.held.as_mut().unwrap().pop_front() else {
@@ -67,7 +67,7 @@ impl UnitCtx {
     }
 
     /// Test hook: stop holding; every held arrival reaches the unit, in order.
-    pub(crate) fn unhook(&mut self) {
+    pub fn unhook(&mut self) {
         if let Some(held) = self.held.take() {
             self.reached.extend(held);
         }
@@ -75,7 +75,7 @@ impl UnitCtx {
 
     /// Test hook: hooked, and an arrival the hook let reach the unit waits
     /// for a take. Unhooked units keep the port's own answer.
-    pub(crate) fn has_reached(&self) -> bool {
+    pub fn has_reached(&self) -> bool {
         self.held.is_some() && !self.reached.is_empty()
     }
 

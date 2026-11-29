@@ -1,5 +1,5 @@
-use crate::units::ledger::{Released, Took, conn::ConnCore};
 use crate::units_lang::{self, LangUnit};
+use hirsel_rt_kernel::unit::ledger::{Released, Took, conn::ConnCore};
 
 /// An effective ledger take at the receiving domain's current position.
 pub(crate) struct UnitArrival(Took, usize);

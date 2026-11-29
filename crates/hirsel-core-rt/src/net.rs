@@ -1133,7 +1133,7 @@ pub(crate) unsafe fn spend_write(files: *mut host_file::Files, key: u64) {
 }
 
 mod crossing;
-pub(crate) use crossing::{CrossedSocket, CrossingSockets, SocketCrossing};
+pub(crate) use crossing::CrossedSocket;
 
 mod parts;
 pub use parts::{hirsel_core_net_join, hirsel_core_net_split};

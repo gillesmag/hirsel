@@ -1,12 +1,6 @@
 use crate::{
-    host_file,
-    net::CrossingSockets,
-    tasks,
-    units::ledger::{
-        UnitCtx,
-        conn::{Client, Sent},
-    },
-    units_lang::{ClientH, CrossSend, LangUnit},
+    host_file, tasks,
+    units_lang::{ClientH, LangUnit},
 };
 use hirsel_rt_kernel::Context;
 #[cfg(feature = "record")]
@@ -130,7 +124,7 @@ impl SendNote {
         client: *mut ClientH,
         value: *const u8,
         wait: bool,
-        sockets: Option<&crate::net::CrossingSockets>,
+        sockets: Option<&hirsel_rt_kernel::unit::sockets::CrossingSockets>,
     ) -> Self {
         let group = hirsel_rt_kernel::tasks::running::current_group();
         // SAFETY: by the contract; the sender's handle pins the client, and
@@ -197,3 +191,12 @@ impl SendNote {
         }
     }
 }
+
+use hirsel_rt_kernel::unit::sockets::CrossingSockets;
+
+use hirsel_rt_kernel::unit::ledger::{
+    UnitCtx,
+    conn::{Client, Sent},
+};
+
+use hirsel_rt_kernel::unit::packing::CrossSend;

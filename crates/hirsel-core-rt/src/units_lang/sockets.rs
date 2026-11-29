@@ -28,7 +28,7 @@ pub(super) unsafe fn detach_sockets(
             }
         })
         .collect();
-    (!sockets.is_empty()).then(|| Arc::new(Mutex::new(SocketCrossing::InTransit(sockets))))
+    (!sockets.is_empty()).then(|| CrossedSocket::transfer(sockets))
 }
 
 /// Install the socket keys in a received value or give a refused send its
@@ -55,7 +55,7 @@ unsafe fn attach_crossing(
     // SAFETY: the caller owns the destination and runs in its registry's unit.
     unsafe {
         let files = &mut *host_file::files(context);
-        let keys = sockets.lock().unwrap().keys(files);
+        let keys = sockets.keys(files.handle());
         for (offset, key) in offsets.zip(keys) {
             set_word(value.add(offset as usize), key);
         }
@@ -78,17 +78,14 @@ pub(super) unsafe fn take_sockets(u: &mut LangUnit, h: &InboxH) {
 }
 #[inline(never)]
 unsafe fn take_crossing(u: &mut LangUnit, h: &InboxH) {
-    if let Some(sockets) = h
-        .inbox
-        .0
-        .side()
+    if let Some(sockets) = unsafe { h.inbox.0.owner_side() }
         .taken
         .back()
         .and_then(|item| item.value().item_sockets())
     {
         // SAFETY: the inbox belongs to this unit, which owns its host files.
         let files = unsafe { &mut *h.files };
-        sockets.lock().unwrap().take(files);
+        unsafe { sockets.take(files.handle()) };
         if files.sockets.active_poller().is_some() {
             u.socket_registry = &raw mut files.sockets;
         }

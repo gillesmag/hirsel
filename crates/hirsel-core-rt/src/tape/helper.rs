@@ -12,11 +12,7 @@
 use super::*;
 use crate::{
     host_file,
-    net::CrossingSockets,
-    units_lang::{
-        Cross, SpawnEntry,
-        packing::{append, copy_elements, copy_flat},
-    },
+    units_lang::{Cross, SpawnEntry},
 };
 use hirsel_core_layout::cross::{
     CAPABILITY, CLIENT, ELEMENT, FUNCTION, MEDIA, OTHER, PADDING, SECRET, SEQ, SHARED, SOCKET,
@@ -832,3 +828,7 @@ fn wire_cause(cause: &Cause) -> format::Cause<'_> {
         detail,
     }
 }
+
+use hirsel_rt_kernel::unit::sockets::CrossingSockets;
+
+use hirsel_rt_kernel::unit::packing::{append, copy_elements, copy_flat};

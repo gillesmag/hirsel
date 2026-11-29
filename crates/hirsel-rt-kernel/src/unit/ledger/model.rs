@@ -15,22 +15,22 @@ const CELL: u64 = 32;
 const BOARD_ROOT: u64 = 32;
 
 impl Shared {
-    pub(crate) fn share(&self) -> Shared {
+    pub fn share(&self) -> Shared {
         // SAFETY: a live share keeps the node alive.
         unsafe { self.0.as_ref() }
             .count
             .fetch_add(1, Ordering::Relaxed);
         Shared(self.0)
     }
-    pub(crate) fn same(&self, o: &Shared) -> bool {
+    pub fn same(&self, o: &Shared) -> bool {
         self.0 == o.0
     }
 }
 
-pub(crate) struct BoardCore {
+pub struct BoardCore {
     root: Charge,
     home: Arc<Port>,
-    st: crate::units::sync::Mutex<BoardSt>,
+    st: crate::unit::Mutex<BoardSt>,
     label: String,
 }
 struct BoardSt {
@@ -46,23 +46,23 @@ impl UnitCtx {
     // -- local operations -------------------------------------------------------------
 
     /// The bytes charged to the scope that admits now.
-    pub(crate) fn current_used(&self) -> u64 {
+    pub fn current_used(&self) -> u64 {
         self.funding
             .as_ref()
             .map_or(0, |f| unsafe { f.payer() }.usage().0)
     }
 
-    pub(crate) fn probe(&self) -> u64 {
+    pub fn probe(&self) -> u64 {
         self.funding().available()
     }
 
-    pub(crate) fn alloc_run_lifetime(&mut self, size: u64) -> Result<(), Cap> {
+    pub fn alloc_run_lifetime(&mut self, size: u64) -> Result<(), Cap> {
         let r = self.admit(size)?;
         self.run_lifetime.push(Charge { size, payer: r });
         Ok(())
     }
 
-    pub(crate) fn make_resource(
+    pub fn make_resource(
         &mut self,
         fields: u64,
         grant: u64,
@@ -99,7 +99,7 @@ impl UnitCtx {
     }
 
     /// One value holding all of these (no charge; a resource's finalizer is lost).
-    pub(crate) fn combine(&mut self, vals: Vec<Value>) -> Value {
+    pub fn combine(&mut self, vals: Vec<Value>) -> Value {
         let mut charges = Charges::Empty;
         let mut shared = Vec::new();
         for v in vals {
@@ -114,7 +114,7 @@ impl UnitCtx {
         out
     }
 
-    pub(crate) fn enter_bound(&mut self, size: u64) -> Result<(), Cap> {
+    pub fn enter_bound(&mut self, size: u64) -> Result<(), Cap> {
         let f = self
             .funding
             .as_mut()
@@ -134,7 +134,7 @@ impl UnitCtx {
 
     /// Leave the innermost bound: its unused bytes go back to the scope
     /// around it, which pays for its charges from now on.
-    pub(crate) fn exit_bound(&mut self) {
+    pub fn exit_bound(&mut self) {
         let i = self
             .books
             .iter()
@@ -146,7 +146,7 @@ impl UnitCtx {
     /// Catch a failure inside an isolate: a replacement cell is admitted;
     /// in a helper, the active primary cell is caught and the replacement
     /// becomes the primary cell.
-    pub(crate) fn isolate_fail(&mut self) -> Result<Value, Cap> {
+    pub fn isolate_fail(&mut self) -> Result<Value, Cap> {
         let r = self.admit(CELL)?;
         let new = Charge {
             size: CELL,
@@ -167,7 +167,7 @@ impl UnitCtx {
     /// and the 32-byte cell are reservations prepaid from that charge,
     /// ended at the end take. The argument's blocks move into the root.
     #[allow(clippy::type_complexity)]
-    pub(crate) fn spawn_helper(
+    pub fn spawn_helper(
         &mut self,
         n: u64,
         r: u64,
@@ -223,7 +223,7 @@ impl UnitCtx {
 
     // -- shared nodes and boards ------------------------------------------------------
 
-    pub(crate) fn make_shared(
+    pub fn make_shared(
         &mut self,
         size: u64,
         payload: Option<Value>,
@@ -236,7 +236,7 @@ impl UnitCtx {
         Ok(self.new_node(Charge { size, payer: r }, parts.charges, parts.shared))
     }
 
-    pub(crate) fn make_board(&mut self, init: Shared) -> Result<Arc<BoardCore>, (Cap, Shared)> {
+    pub fn make_board(&mut self, init: Shared) -> Result<Arc<BoardCore>, (Cap, Shared)> {
         let r = match self.admit(BOARD_ROOT) {
             Ok(r) => r,
             Err(c) => return Err((c, init)),
@@ -250,7 +250,7 @@ impl UnitCtx {
                 payer: r,
             },
             home: self.port.clone(),
-            st: crate::units::sync::Mutex::new(BoardSt {
+            st: crate::unit::Mutex::new(BoardSt {
                 cur: Some(init),
                 poster: true,
                 handles: 1,
@@ -259,11 +259,11 @@ impl UnitCtx {
         }))
     }
 
-    pub(crate) fn board_add_handle(b: &BoardCore) {
+    pub fn board_add_handle(b: &BoardCore) {
         b.st.lock().unwrap().handles += 1;
     }
 
-    pub(crate) fn board_read(&self, b: &BoardCore) -> Shared {
+    pub fn board_read(&self, b: &BoardCore) -> Shared {
         b.st.lock()
             .unwrap()
             .cur
@@ -272,7 +272,7 @@ impl UnitCtx {
             .share()
     }
 
-    pub(crate) fn board_post(&mut self, b: &BoardCore, s: Shared) {
+    pub fn board_post(&mut self, b: &BoardCore, s: Shared) {
         let old = {
             let mut st = b.st.lock().unwrap();
             assert!(st.poster);
@@ -283,7 +283,7 @@ impl UnitCtx {
         }
     }
 
-    pub(crate) fn board_drop_poster(&mut self, b: &BoardCore) {
+    pub fn board_drop_poster(&mut self, b: &BoardCore) {
         let rel = {
             let mut st = b.st.lock().unwrap();
             assert!(st.poster);
@@ -293,7 +293,7 @@ impl UnitCtx {
         self.board_release(b, rel);
     }
 
-    pub(crate) fn board_drop_handle(&mut self, b: &BoardCore) {
+    pub fn board_drop_handle(&mut self, b: &BoardCore) {
         let rel = {
             let mut st = b.st.lock().unwrap();
             st.handles -= 1;
@@ -317,5 +317,40 @@ impl UnitCtx {
             format!("credits:{label}")
         );
         b.home.publish(a);
+    }
+}
+
+impl super::Body {
+    /// What an arrival carried, part of its taker's input.
+    pub(super) fn content(&self) -> String {
+        use super::{Body, Credit, Settle};
+        let amounts = |cs: &[Credit]| {
+            cs.iter()
+                .map(|c| c.amount.to_string())
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        match self {
+            Body::Credits(cs) => amounts(cs),
+            Body::LastRelease(retained, _) => retained.to_string(),
+            // SAFETY: the end arrival owns the ended helper's context.
+            Body::HelperEnd(e) => {
+                let h = unsafe { e.0.as_ref() };
+                let info = h.helper.as_ref().unwrap();
+                format!(
+                    "root {} ret {}",
+                    h.current_used(),
+                    info.ret.as_ref().map_or(0, |v| v.bytes())
+                )
+            }
+            Body::Settlement(_, Settle::Accepted(cs)) => amounts(cs),
+            Body::Settlement(_, Settle::Closed(v) | Settle::Withdrawn(v)) => {
+                format!("{} bytes", v.bytes())
+            }
+            Body::Item(_, v) => format!("{} bytes tag {}", v.bytes(), v.tag),
+            Body::Close(_) | Body::SealAnswer(_) | Body::Cancel | Body::SharedRelease(_) => {
+                String::new()
+            }
+        }
     }
 }

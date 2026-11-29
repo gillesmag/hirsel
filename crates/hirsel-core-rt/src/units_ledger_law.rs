@@ -9,9 +9,11 @@
 //! runtime's own.
 //!
 //! The trace is regenerated with `export.py` in the model directory.
-use super::conn::{Client, Inbox, Received, Sent};
-use super::model::BoardCore;
-use super::{Fin, NAMING, Released, Shared, TakeInfo, Took, UnitCtx, Value};
+use hirsel_rt_kernel::unit::ledger::conn::{Client, Inbox, Received, Sent};
+use hirsel_rt_kernel::unit::ledger::model::BoardCore;
+use hirsel_rt_kernel::unit::ledger::{
+    Fin, NAMING, Released, Shared, TakeInfo, Took, UnitCtx, Value,
+};
 use std::{
     collections::{HashMap, HashSet},
     panic::{AssertUnwindSafe, catch_unwind},
@@ -81,7 +83,7 @@ fn fin(s: &str) -> Option<Fin> {
     Some(f)
 }
 
-fn cap(c: super::Cap) -> String {
+fn cap(c: hirsel_rt_kernel::unit::ledger::Cap) -> String {
     format!("cap {} {}", c.req, c.avail)
 }
 
@@ -523,7 +525,9 @@ fn replay(sc: &Scenario) -> Option<String> {
         for (k, l) in sc.lines.iter().enumerate() {
             i = k;
             if let Some(lim) = l.strip_prefix("root ") {
-                let mut r = Box::new(UnitCtx::root(lim.parse().unwrap()));
+                let mut r = Box::new(UnitCtx::root(|| {
+                    crate::limit::Scheduler::root(lim.parse().unwrap())
+                }));
                 r.hook();
                 run.by_label.insert("U0".into(), 0);
                 run.units.insert(0, Slot::Live(r));
@@ -591,40 +595,5 @@ fn ledger_law() {
                 .collect::<Vec<_>>()
                 .join("\n")
         );
-    }
-}
-
-impl super::Body {
-    /// What an arrival carried, part of its taker's input.
-    pub(super) fn content(&self) -> String {
-        use super::{Body, Credit, Settle};
-        let amounts = |cs: &[Credit]| {
-            cs.iter()
-                .map(|c| c.amount.to_string())
-                .collect::<Vec<_>>()
-                .join(",")
-        };
-        match self {
-            Body::Credits(cs) => amounts(cs),
-            Body::LastRelease(retained, _) => retained.to_string(),
-            // SAFETY: the end arrival owns the ended helper's context.
-            Body::HelperEnd(e) => {
-                let h = unsafe { e.0.as_ref() };
-                let info = h.helper.as_ref().unwrap();
-                format!(
-                    "root {} ret {}",
-                    h.current_used(),
-                    info.ret.as_ref().map_or(0, |v| v.bytes())
-                )
-            }
-            Body::Settlement(_, Settle::Accepted(cs)) => amounts(cs),
-            Body::Settlement(_, Settle::Closed(v) | Settle::Withdrawn(v)) => {
-                format!("{} bytes", v.bytes())
-            }
-            Body::Item(_, v) => format!("{} bytes tag {}", v.bytes(), v.tag),
-            Body::Close(_) | Body::SealAnswer(_) | Body::Cancel | Body::SharedRelease(_) => {
-                String::new()
-            }
-        }
     }
 }

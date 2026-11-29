@@ -22,7 +22,7 @@ pub unsafe extern "C" fn hirsel_core_inbox_drop(context: *mut Context, inbox: *m
                 u.reach();
             }
             pump(u);
-            if h.inbox.0.side().seal_taken {
+            if unsafe { h.inbox.0.owner_side() }.seal_taken {
                 break;
             }
             if tasks::park_unit_alone(tasks::current_task(), || false) {
@@ -37,7 +37,7 @@ pub unsafe extern "C" fn hirsel_core_inbox_drop(context: *mut Context, inbox: *m
         }
         u.waits -= 1;
         (*context).cancel_shield -= 1;
-        let side = h.inbox.0.side();
+        let side = unsafe { h.inbox.0.owner_side() };
         for v in side.taken.iter().rev() {
             drop_packed_owners(
                 context,
@@ -232,11 +232,11 @@ unsafe fn conn_receive<const REC: bool>(
                 return out(1 << 8, 0, 0);
             }
             let counted = !std::mem::take(&mut spun);
-            if c.side().taken.is_empty() && counted {
+            if unsafe { c.owner_side() }.taken.is_empty() && counted {
                 // A position whether or not anything is pending.
                 u.reach();
             }
-            if c.side().taken.is_empty() && crate::host_input::unit_pending(u) {
+            if unsafe { c.owner_side() }.taken.is_empty() && crate::host_input::unit_pending(u) {
                 if crate::host_input::UnitArrival::single_item(u, c).is_some() {
                     take_sockets(u, &*inbox);
                 } else {
@@ -280,7 +280,7 @@ unsafe fn conn_receive<const REC: bool>(
                     Err(e) => out(2, e.requested, e.available),
                 };
             }
-            if c.side().closed {
+            if unsafe { c.owner_side() }.closed {
                 if waited {
                     u.waits -= 1;
                 }

@@ -5,11 +5,11 @@
 //! `TAKE`, and a replayed send delivers nothing.
 use super::super::{Body, UnitCtx};
 use super::{ConnCore, Outgoing, Sent};
-use crate::units_lang::CrossSend;
+use crate::unit::packing::CrossSend;
 
 impl UnitCtx {
     /// From now on what is published to the unit is parked.
-    pub(crate) fn park(&mut self) {
+    pub fn park(&mut self) {
         self.hook();
         self.parking = true;
     }
@@ -24,7 +24,7 @@ impl UnitCtx {
 
     /// The first parked notice `body` matches reaches the unit; false when
     /// none was published to it.
-    pub(crate) fn admit_parked(&mut self, matches: impl Fn(&Body) -> bool) -> bool {
+    pub fn admit_parked(&mut self, matches: impl Fn(&Body) -> bool) -> bool {
         self.hold_published();
         let Some(held) = self.held.as_mut() else {
             return false;
@@ -38,7 +38,7 @@ impl UnitCtx {
     }
 
     /// The end of the helper whose context is `helper` reaches the unit.
-    pub(crate) fn admit_end(&mut self, helper: usize) -> bool {
+    pub fn admit_end(&mut self, helper: usize) -> bool {
         self.admit_parked(|b| matches!(b, Body::HelperEnd(e) if e.0.as_ptr().addr() == helper))
     }
 
@@ -46,12 +46,7 @@ impl UnitCtx {
     /// copied from `source`; false when the connection cannot admit it.
     /// # Safety
     /// `source` holds an item laid out as `c`'s items are.
-    pub(crate) unsafe fn replay_item(
-        &mut self,
-        c: &ConnCore,
-        source: CrossSend,
-        bytes: u64,
-    ) -> bool {
+    pub unsafe fn replay_item(&mut self, c: &ConnCore, source: CrossSend, bytes: u64) -> bool {
         self.hold_published();
         let item = Outgoing::Cross(source);
         let sent = match c.room.admit_fast(&c.hot.word, bytes) {

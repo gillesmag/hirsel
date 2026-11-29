@@ -1,7 +1,7 @@
 //! Optional launcher-side export of validated, committed output. The client
 //! supplies a private directory descriptor and owns publication and cleanup.
 use crate::provider::{SEND_PAIR, STDERR, STDOUT};
-use crate::tape::{Live, Request, ResourceKind, buffer_bytes, units::crossing::Snapshot};
+use crate::tape::{Live, Request, ResourceKind, buffer_bytes};
 use std::{
     collections::BTreeMap,
     ffi::CString,
@@ -140,3 +140,5 @@ pub(in crate::tape) fn finish(status: u8) -> u8 {
     }
     status
 }
+
+use hirsel_rt_kernel::unit::sockets::Snapshot;

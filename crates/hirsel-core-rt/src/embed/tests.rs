@@ -13,8 +13,7 @@ use super::{
 };
 use crate::{
     entry::{DIR, FOREIGN, PROCESS},
-    units::ledger::{Took, UnitCtx, conn::Client},
-    units_lang::{ClientH, CrossSend},
+    units_lang::ClientH,
 };
 use hirsel_core_ids::embed::{ABI_VERSION, manifest_fingerprint};
 use hirsel_core_layout::cross::{CLIENT, SEQ};
@@ -211,7 +210,7 @@ unsafe extern "C" fn mock_place_entry(
     }
 
     // Serve dials until dial_inbox closes (when `stop` shuts down `Transport` and drops `Dialer`).
-    let mut session_in: Option<crate::units::ledger::conn::Inbox> = None;
+    let mut session_in: Option<hirsel_rt_kernel::unit::ledger::conn::Inbox> = None;
     let mut session_out: Option<Client> = None;
     let mut ws_buf: Vec<u8> = Vec::new();
     let mut held_calls: Vec<(StreamId, u64, Vec<u8>)> = Vec::new();
@@ -235,7 +234,7 @@ unsafe extern "C" fn mock_place_entry(
     let mut raised = false;
     let mut pongs = 0u8;
     let dial_key = Arc::as_ptr(&dial_inbox.0) as usize;
-    let mut sealing: std::collections::HashMap<usize, crate::units::ledger::conn::Inbox> =
+    let mut sealing: std::collections::HashMap<usize, hirsel_rt_kernel::unit::ledger::conn::Inbox> =
         std::collections::HashMap::new();
 
     loop {
@@ -976,3 +975,7 @@ fn sequential_calls_report_spend_in_wire_order() {
         "Window spend fell below observed Call spend"
     );
 }
+
+use hirsel_rt_kernel::unit::ledger::{Took, UnitCtx, conn::Client};
+
+use hirsel_rt_kernel::unit::packing::CrossSend;

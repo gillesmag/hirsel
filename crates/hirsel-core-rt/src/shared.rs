@@ -19,11 +19,7 @@
 //! its port forwards the arrival there.
 use crate::{
     tasks,
-    units::ledger::{ArrivalRef, Body, Port},
-    units_lang::{
-        Cross, LangUnit,
-        packing::{copy_flat, live_rows},
-    },
+    units_lang::{Cross, LangUnit},
 };
 use hirsel_core_layout::cross::{CAPABILITY, CASE, ELEMENT, FUNCTION, PADDING, SEQ, SHARED};
 use hirsel_rt_kernel::{
@@ -249,7 +245,7 @@ unsafe fn release_last(unit: &mut LangUnit, context: *mut Context, node: *mut u8
             unit.shared_release_take(node.addr());
             clean(unit, context, node);
         } else {
-            (*home).publish(ArrivalRef::boxed(Body::SharedRelease(node.addr())));
+            (*home).release_shared(node.addr());
         }
     }
 }
@@ -442,3 +438,7 @@ unsafe fn clean_stand_in(node: *mut u8) {
         dealloc(hdr.cast(), layout);
     }
 }
+
+use hirsel_rt_kernel::unit::ledger::Port;
+
+use hirsel_rt_kernel::unit::packing::{copy_flat, live_rows};

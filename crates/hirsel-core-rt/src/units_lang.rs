@@ -21,27 +21,27 @@
 //! capacity. Clients move as handles. Sockets move with their registrations detached.
 use crate::{
     context, host_file,
-    net::{CrossedSocket, CrossingSockets, SocketCrossing},
+    net::CrossedSocket,
     tasks::{self, Body, TaskLayout, Waiters},
-    units::ledger::conn::{Client, Inbox, MAX_CAP, MAX_ROOM},
-    units::ledger::{Released, Took, UnitCtx, Value},
 };
 use hirsel_core_layout::{
-    charge,
+    charge::{self, CONNECTION_MAX_CAPACITY as MAX_CAP, CONNECTION_MAX_ROOM as MAX_ROOM},
     cross::{CLIENT, MEDIA, SEQ, SHARED, SOCKET},
 };
 use hirsel_rt_kernel::{
     Context, block,
     cause::{BOUNDS, CANCELLED, Cause},
     causes::{self, Causes, Cell},
+    unit::{
+        ledger::{
+            Released, Took, UnitCtx, Value,
+            conn::{Client, Inbox},
+        },
+        sockets::CrossingSockets,
+    },
 };
 use hirsel_rt_kernel::{limit::Capacity, readiness::Readies, run_stop::stop_static};
-use std::{
-    collections::HashMap,
-    mem::MaybeUninit,
-    ptr,
-    sync::{Arc, Mutex},
-};
+use std::{collections::HashMap, mem::MaybeUninit, ptr, sync::Arc};
 
 mod held;
 mod inbox;
@@ -62,11 +62,10 @@ pub(crate) mod replay;
 mod sockets;
 use sockets::{attach_sockets, detach_sockets, socket_offsets, take_sockets};
 pub(crate) mod takes;
-pub(crate) use packing::CrossSend;
-use packing::{
-    drop_packed_owners, free_owners, inbox_owners, item_charge, live_charge, live_rows, pack,
-    round8, set_word, unpack, unpack_owners, word,
+use hirsel_rt_kernel::unit::packing::{
+    CrossSend, inbox_owners, item_charge, live_charge, live_rows, pack, round8, set_word, word,
 };
+use packing::{drop_packed_owners, free_owners, unpack, unpack_owners};
 
 /// Keyed by addresses and slot ids; a fixed seed keeps lookups cheap.
 type Map<K, V> = HashMap<K, V, foldhash::fast::FixedState>;
@@ -648,7 +647,7 @@ pub struct HelperH {
     k: usize,
     waiters: Waiters,
     ended: bool,
-    port: Arc<crate::units::ledger::Port>,
+    port: Arc<hirsel_rt_kernel::unit::ledger::Port>,
     /// The spawn's charge, `256 + size(R) + 32 + n`, less what its end take
     /// returned or handed on.
     charge: Option<Held>,

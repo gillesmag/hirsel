@@ -129,7 +129,7 @@ unsafe extern "C" fn embed_stop_abort(
 
 struct DialCaptureSlot {
     armed: bool,
-    captured: Option<crate::units::ledger::conn::Client>,
+    captured: Option<hirsel_rt_kernel::unit::ledger::conn::Client>,
 }
 
 static DIAL_CAPTURE: Mutex<DialCaptureSlot> = Mutex::new(DialCaptureSlot {
@@ -143,7 +143,7 @@ pub(crate) fn arm_dialer_capture() {
     g.captured = None;
 }
 
-pub fn maybe_capture_dialer(client: &crate::units::ledger::conn::Client) {
+pub fn maybe_capture_dialer(client: &hirsel_rt_kernel::unit::ledger::conn::Client) {
     let mut g = DIAL_CAPTURE.lock().unwrap();
     if g.armed {
         g.armed = false;
@@ -151,7 +151,7 @@ pub fn maybe_capture_dialer(client: &crate::units::ledger::conn::Client) {
     }
 }
 
-pub(crate) fn take_captured_dialer() -> Option<crate::units::ledger::conn::Client> {
+pub(crate) fn take_captured_dialer() -> Option<hirsel_rt_kernel::unit::ledger::conn::Client> {
     let mut g = DIAL_CAPTURE.lock().unwrap();
     g.armed = false;
     g.captured.take()
@@ -530,7 +530,7 @@ impl LaunchedPlace {
         dir_bases: &[u8],
         store_dir: &[u8],
         exec_helper: &[u8],
-    ) -> Result<(Self, crate::units::ledger::conn::Client), String> {
+    ) -> Result<(Self, hirsel_rt_kernel::unit::ledger::conn::Client), String> {
         // 1. Baseline-safe ISA check (EMB-3: never reads env, never calls exit).
         crate::isa::init_embedded().map_err(|s| s.to_owned())?;
 

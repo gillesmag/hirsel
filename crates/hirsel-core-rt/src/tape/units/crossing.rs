@@ -6,53 +6,36 @@
 //! reactor key in the receiving unit. A socket that comes back without a take
 //! (a refused send) keeps the sender's ordinal.
 use super::super::*;
-use crate::net::CrossingSockets;
+use hirsel_rt_kernel::unit::sockets::CrossingSockets;
 
-/// A TCP socket's (tag 2) or listener's (tag 3) snapshot, as its own stream
-/// proves it.
-#[derive(Clone, Copy)]
-pub(crate) enum Snapshot {
-    /// A socket: whether an ACCEPT delivered it (else a CONNECT made it),
-    /// the peer address that operation named, and the state its own
-    /// receives showed. Bit 0: a receive with room delivered no bytes.
-    /// Bit 1: an operation on it failed with a reset.
-    Stream {
-        accepted: bool,
-        address: [u8; 19],
-        state: u8,
-    },
-    /// A listener: the address its LISTEN bound.
-    Listener { address: [u8; 19] },
-}
+use hirsel_rt_kernel::unit::sockets::Snapshot;
 
-impl Snapshot {
-    /// A handle part's snapshot after its part tag: kind, ordinal, body.
-    fn part(&self, ordinal: u64) -> Vec<u8> {
-        let mut out = vec![];
-        match *self {
-            Self::Stream {
-                accepted,
-                address,
-                state,
-            } => {
-                out.push(2);
-                put_varint(&mut out, ordinal);
-                out.push(u8::from(accepted));
-                out.extend_from_slice(&address);
-                // No TLS: a socket with a TLS session never crosses.
-                out.push(0);
-                out.push(state);
-            }
-            Self::Listener { address } => {
-                out.push(3);
-                put_varint(&mut out, ordinal);
-                // A listener's direction byte is always 0.
-                out.push(0);
-                out.extend_from_slice(&address);
-            }
+/// A handle part's snapshot after its part tag: kind, ordinal, body.
+fn part(snapshot: Snapshot, ordinal: u64) -> Vec<u8> {
+    let mut out = vec![];
+    match snapshot {
+        Snapshot::Stream {
+            accepted,
+            address,
+            state,
+        } => {
+            out.push(2);
+            put_varint(&mut out, ordinal);
+            out.push(u8::from(accepted));
+            out.extend_from_slice(&address);
+            // No TLS: a socket with a TLS session never crosses.
+            out.push(0);
+            out.push(state);
         }
-        out
+        Snapshot::Listener { address } => {
+            out.push(3);
+            put_varint(&mut out, ordinal);
+            // A listener's direction byte is always 0.
+            out.push(0);
+            out.extend_from_slice(&address);
+        }
     }
+    out
 }
 
 /// Record a delivery's effect on a socket's snapshot: a new socket or
@@ -253,11 +236,14 @@ pub(in crate::tape) fn sent(
     word: u64,
     ordinal: Option<u64>,
 ) -> Result<Vec<u8>, &'static str> {
-    let crossing = sockets.ok_or(UNWRITTEN_SOCKET)?;
-    let mut crossing = crossing.lock().unwrap();
-    let d = crossing.departed(word).ok_or(UNWRITTEN_SOCKET)?;
-    let snapshot = d.snapshot.ok_or(UNWRITTEN_SOCKET)?;
-    Ok(snapshot.part(ordinal.unwrap_or(d.ordinal as u64)))
+    let mut result = Err(UNWRITTEN_SOCKET);
+    sockets
+        .ok_or(UNWRITTEN_SOCKET)?
+        .visit_snapshot(word, &mut |sender, snapshot| {
+            result = Ok(part(snapshot, ordinal.unwrap_or(sender)));
+            None
+        });
+    result
 }
 
 /// A socket arriving in `live` (cell `at`, `generation`): a new ordinal,
@@ -269,17 +255,30 @@ pub(in crate::tape) fn arrived(
     sockets: Option<&CrossingSockets>,
     word: u64,
 ) -> Result<Vec<u8>, &'static str> {
-    let crossing = sockets.ok_or(UNWRITTEN_SOCKET)?;
-    let mut crossing = crossing.lock().unwrap();
-    let d = crossing.departed(word).ok_or(UNWRITTEN_SOCKET)?;
-    let snapshot = d.snapshot.ok_or(UNWRITTEN_SOCKET)?;
-    let ordinal = live.unit_object() as usize;
-    live.sockets.insert(ordinal, snapshot);
-    d.arrival = Some((at, generation, ordinal));
-    Ok(snapshot.part(ordinal as u64))
+    let mut result = Err(UNWRITTEN_SOCKET);
+    sockets
+        .ok_or(UNWRITTEN_SOCKET)?
+        .visit_snapshot(word, &mut |_, snapshot| {
+            let ordinal = live.unit_object() as usize;
+            live.sockets.insert(ordinal, snapshot);
+            result = Ok(part(snapshot, ordinal as u64));
+            Some((at, generation, ordinal))
+        });
+    result
 }
 
 impl Departed {
+    pub(crate) fn visit_snapshot(
+        &mut self,
+        visit: &mut hirsel_rt_kernel::unit::sockets::VisitSnapshot<'_>,
+    ) {
+        if let Some(snapshot) = self.snapshot
+            && let Some(arrival) = visit(self.ordinal as u64, snapshot)
+        {
+            self.arrival = Some(arrival);
+        }
+    }
+
     pub(crate) fn key(&self) -> u64 {
         self.key
     }

@@ -233,7 +233,7 @@ struct Live {
     takes: units::Takes,
     /// Record: each TCP socket's and listener's snapshot by ordinal, as a
     /// unit operation that carries it to another unit writes it.
-    sockets: BTreeMap<usize, units::crossing::Snapshot>,
+    sockets: BTreeMap<usize, hirsel_rt_kernel::unit::sockets::Snapshot>,
 }
 
 /// A Record operation between issue and deliver: deliver runs the inner

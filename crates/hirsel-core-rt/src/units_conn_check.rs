@@ -16,9 +16,9 @@
 //!   input break the law. A room's balance is left out: it moves with other
 //!   units' sends, and no limit sees it apart from those send decisions.
 use super::{FLAG, PARAM, compute_until, draw, now, param, served, this_unit, wait_flag};
-use crate::units::ledger::conn::{Client, Inbox, Received, Sent};
-use crate::units::ledger::{NAMING, Released, Shared, TakeInfo, Took, UnitCtx, Value};
-use crate::units_lang::CrossSend;
+use hirsel_rt_kernel::unit::ledger::conn::{Client, Inbox, Received, Sent};
+use hirsel_rt_kernel::unit::ledger::{NAMING, Released, Shared, TakeInfo, Took, UnitCtx, Value};
+use hirsel_rt_kernel::unit::packing::CrossSend;
 use hirsel_rt_kernel::unit::wake_id;
 use std::sync::atomic::Ordering;
 
@@ -120,7 +120,13 @@ struct Cx {
 impl Cx {
     fn root(ix: usize, limit: u64) -> Cx {
         NAMING.store(true, Ordering::Relaxed);
-        Self::on(ix, Box::new(UnitCtx::root_as(limit, &format!("U{ix}"))))
+        Self::on(
+            ix,
+            Box::new(UnitCtx::root_as(
+                || crate::limit::Scheduler::root(limit),
+                &format!("U{ix}"),
+            )),
+        )
     }
     fn on(ix: usize, u: Box<UnitCtx>) -> Cx {
         u.bind(this_unit());
@@ -264,7 +270,7 @@ fn retire(cx: &mut Cx, inbox: &Inbox) -> u64 {
     cx.u.seal(inbox);
     cx.obs("seal", "");
     while cx.wait() != Took::SealAnswer {}
-    let cleaned = inbox.0.side().taken.len() as u64;
+    let cleaned = unsafe { inbox.0.owner_side() }.taken.len() as u64;
     let (causes, took) = cx.u.clean(inbox);
     assert!(causes.is_empty());
     cx.released(&took);
@@ -275,7 +281,7 @@ fn retire(cx: &mut Cx, inbox: &Inbox) -> u64 {
         while cx.wait() != Took::LastRelease {}
     }
     assert!(
-        inbox.0.side().taken.is_empty(),
+        unsafe { inbox.0.owner_side() }.taken.is_empty(),
         "an item came in after the cleaning"
     );
     assert_eq!(cx.used(), 0, "the owner's root kept a charge");
@@ -384,7 +390,7 @@ fn reuse(id: u32, flat: bool) -> u8 {
                 if got.is_some() {
                     assert_eq!(Some(item), tag, "slot reuse changed the flat bytes");
                     (item, None)
-                } else if inbox.0.side().closed {
+                } else if unsafe { inbox.0.owner_side() }.closed {
                     break;
                 } else {
                     cx.wait();
@@ -586,7 +592,7 @@ pub(super) fn params_helper_forward(r: &mut dyn FnMut(u64, u64) -> u64) {
 /// `a`'s own take then gets it.
 #[test]
 fn lone_item_stays_with_its_inbox() {
-    let mut u = UnitCtx::root_as(4096, "U0");
+    let mut u = UnitCtx::root_as(|| crate::limit::Scheduler::root(4096), "U0");
     let (a, to_a) = u.conn_new(1, 8, 64).unwrap();
     let (b, to_b) = u.conn_new(1, 8, 64).unwrap();
     let mut v = u.alloc_block(16).unwrap();
@@ -594,7 +600,7 @@ fn lone_item_stays_with_its_inbox() {
     assert!(matches!(u.send(&to_a, v, false), Sent::Accepted));
     assert!(!u.take_single_item(&b.0), "b took a's item");
     assert!(u.port.pending(), "a refused take moved the item");
-    assert!(b.0.side().taken.is_empty());
+    assert!(unsafe { b.0.owner_side() }.taken.is_empty());
     assert!(u.take_single_item(&a.0));
     match u.receive(&a) {
         Received::Ok(v) => {

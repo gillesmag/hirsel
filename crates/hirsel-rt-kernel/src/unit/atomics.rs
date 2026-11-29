@@ -11,21 +11,27 @@ struct Trace {
     point: Point,
     note: Note,
     shown: fn(u64) -> String,
+    unit_name: fn(usize) -> String,
 }
 static TRACE: OnceLock<Trace> = OnceLock::new();
 
 /// The schedule checker installs its trace operations before starting workers.
-pub fn observe(point: Point, note: Note, shown: fn(u64) -> String) {
-    TRACE.get_or_init(|| Trace { point, note, shown });
+pub fn observe(point: Point, note: Note, shown: fn(u64) -> String, unit_name: fn(usize) -> String) {
+    TRACE.get_or_init(|| Trace {
+        point,
+        note,
+        shown,
+        unit_name,
+    });
 }
 
-fn at_point(address: usize, op: &'static str, location: &'static Location<'static>) {
+pub(super) fn at_point(address: usize, op: &'static str, location: &'static Location<'static>) {
     if let Some(trace) = TRACE.get() {
         (trace.point)(address, op, location);
     }
 }
 
-fn note(text: impl Fn() -> String) {
+pub(super) fn note(text: impl Fn() -> String) {
     if let Some(trace) = TRACE.get() {
         (trace.note)(&text);
     }
@@ -182,5 +188,56 @@ impl AtomicBool {
         let r = self.0.swap(v, o);
         note(|| format!("{r} => {v}"));
         r
+    }
+}
+
+#[repr(transparent)]
+pub struct AtomicPtr<T>(std::sync::atomic::AtomicPtr<T>);
+impl<T> AtomicPtr<T> {
+    pub const fn new(v: *mut T) -> Self {
+        Self(std::sync::atomic::AtomicPtr::new(v))
+    }
+    fn a(&self) -> usize {
+        self as *const Self as usize
+    }
+    pub fn raw(&self) -> *mut T {
+        self.0.load(Ordering::SeqCst)
+    }
+    #[track_caller]
+    pub fn load(&self, o: Ordering) -> *mut T {
+        at_point(self.a(), "load", Location::caller());
+        let v = self.0.load(o);
+        note(|| (TRACE.get().unwrap().unit_name)(v as usize));
+        v
+    }
+    #[track_caller]
+    pub fn store(&self, v: *mut T, o: Ordering) {
+        at_point(self.a(), "store", Location::caller());
+        self.0.store(v, o);
+        note(|| (TRACE.get().unwrap().unit_name)(v.addr()));
+    }
+    #[track_caller]
+    pub fn swap(&self, v: *mut T, o: Ordering) -> *mut T {
+        at_point(self.a(), "swap", Location::caller());
+        let r = self.0.swap(v, o);
+        note(|| {
+            format!(
+                "{} => {}",
+                (TRACE.get().unwrap().unit_name)(r as usize),
+                (TRACE.get().unwrap().unit_name)(v as usize)
+            )
+        });
+        r
+    }
+    #[track_caller]
+    pub fn compare_exchange(
+        &self,
+        c: *mut T,
+        n: *mut T,
+        s: Ordering,
+        f: Ordering,
+    ) -> Result<*mut T, *mut T> {
+        at_point(self.a(), "compare_exchange", Location::caller());
+        self.0.compare_exchange(c, n, s, f)
     }
 }

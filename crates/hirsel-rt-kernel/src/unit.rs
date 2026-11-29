@@ -64,6 +64,9 @@ pub fn identity() -> usize {
 pub struct Wake {
     pub unit: fn(u32),
     pub stop: fn(),
+    pub receiver: fn(u32) -> Option<std::ptr::NonNull<()>>,
+    pub spin_peer: unsafe fn(std::ptr::NonNull<()>, &mut dyn FnMut() -> bool) -> bool,
+    pub park_receiver: fn(),
 }
 static WAKE: std::sync::OnceLock<Wake> = std::sync::OnceLock::new();
 
@@ -82,3 +85,28 @@ pub fn wake_all_for_stop() {
 pub const NONE: u32 = u32::MAX;
 
 pub mod room;
+
+pub mod sockets;
+
+#[cfg(feature = "unit-check")]
+pub mod checked_lock;
+#[cfg(feature = "unit-check")]
+pub use checked_lock::{Mutex, MutexGuard};
+#[cfg(not(feature = "unit-check"))]
+pub use std::sync::{Mutex, MutexGuard};
+
+pub mod ledger;
+pub mod packing;
+
+pub(self) fn receiver(id: u32) -> Option<std::ptr::NonNull<()>> {
+    (WAKE.get()?.receiver)(id)
+}
+
+/// The peer came from the installed pool, whose unit records live for the run.
+unsafe fn spin_peer(peer: std::ptr::NonNull<()>, ready: &mut dyn FnMut() -> bool) -> bool {
+    unsafe { (WAKE.get().unwrap().spin_peer)(peer, ready) }
+}
+
+fn park_receiver() {
+    (WAKE.get().unwrap().park_receiver)()
+}

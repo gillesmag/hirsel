@@ -167,11 +167,7 @@ impl CrossedSocket {
     }
 }
 
-/// Sockets taken from a waiting send are held jointly by its item and the
-/// issuing call, which needs them back if the send is refused or withdrawn.
-pub(crate) type CrossingSockets = std::sync::Arc<std::sync::Mutex<SocketCrossing>>;
-
-pub(crate) enum SocketCrossing {
+enum SocketCrossing {
     InTransit(Vec<CrossedSocket>),
     Taken(Vec<u64>),
 }
@@ -215,6 +211,49 @@ impl SocketCrossing {
         match std::mem::replace(self, Self::Taken(Vec::new())) {
             Self::InTransit(_) => Vec::new(),
             Self::Taken(keys) => keys,
+        }
+    }
+}
+
+struct Transfer(std::sync::Mutex<SocketCrossing>);
+
+impl CrossedSocket {
+    pub(crate) fn transfer(sockets: Vec<Self>) -> hirsel_rt_kernel::unit::sockets::CrossingSockets {
+        std::sync::Arc::new(Transfer(std::sync::Mutex::new(SocketCrossing::InTransit(
+            sockets,
+        ))))
+    }
+}
+
+impl hirsel_rt_kernel::unit::sockets::SocketTransfer for Transfer {
+    unsafe fn take(&self, registry: *mut hirsel_core_net::Sockets) {
+        // SAFETY: the destination unit supplied its pinned host registry.
+        self.0
+            .lock()
+            .unwrap()
+            .take(unsafe { &mut *host_file::Files::from_handle(registry) });
+    }
+
+    unsafe fn keys(&self, registry: *mut hirsel_core_net::Sockets) -> Vec<u64> {
+        // SAFETY: the caller owns the destination and takes the settled keys.
+        self.0
+            .lock()
+            .unwrap()
+            .keys(unsafe { &mut *host_file::Files::from_handle(registry) })
+    }
+
+    fn discard(&self) -> Vec<u64> {
+        self.0.lock().unwrap().discard()
+    }
+
+    #[cfg(feature = "record")]
+    fn visit_snapshot(
+        &self,
+        key: u64,
+        visit: &mut hirsel_rt_kernel::unit::sockets::VisitSnapshot<'_>,
+    ) {
+        if let Some(record) = self.0.lock().unwrap().departed(key) {
+            record.visit_snapshot(visit);
         }
     }
 }

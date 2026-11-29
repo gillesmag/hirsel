@@ -4,13 +4,7 @@
 //! One lightweight I/O thread per generation owns a single `UnitCtx::unfunded()`
 //! and multiplexes all open embedded sessions' `Dial`, `Accepted`, and `Bytes`
 //! connections without sockets, environment reads, or polling loops.
-use crate::{
-    units::ledger::{
-        Took, UnitCtx,
-        conn::{Client, Inbox, Sent},
-    },
-    units_lang::{ClientH, CrossSend},
-};
+use crate::units_lang::ClientH;
 use hirsel_core_layout::cross::{CLIENT, SEQ};
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
@@ -153,7 +147,7 @@ impl Transport {
 
 fn push_released(
     pending: &mut VecDeque<(Took, usize)>,
-    released: Vec<crate::units::ledger::Released>,
+    released: Vec<hirsel_rt_kernel::unit::ledger::Released>,
 ) {
     for (took, ident, _) in released {
         pending.push_back((took, ident));
@@ -811,3 +805,10 @@ impl DialServer {
         }
     }
 }
+
+use hirsel_rt_kernel::unit::ledger::{
+    Took, UnitCtx,
+    conn::{Client, Inbox, Sent},
+};
+
+use hirsel_rt_kernel::unit::packing::CrossSend;
