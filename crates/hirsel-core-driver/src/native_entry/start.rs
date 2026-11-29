@@ -143,6 +143,15 @@ pub(super) fn emit(
     } else {
         f.constant(0)
     };
+    let cred_ops = if plan.cred_grants.iter().any(Option::is_some) {
+        let operations = f
+            .object
+            .declare_data("hirsel_core_os_cred_ops", Linkage::Import, false, false)
+            .map_err(error)?;
+        f.address(operations)
+    } else {
+        f.constant(0)
+    };
     let env_ops =
         if plan.replay.is_none() && plan.grant_mask & (1 << grant_kind("Env").unwrap()) != 0 {
             let operations = f
@@ -225,6 +234,7 @@ pub(super) fn emit(
             f.constant(plan.secret_grants.len() as u64),
         ),
         (abi::OS_CONFIG_SECRET_OPS, secret_ops),
+        (abi::OS_CONFIG_CRED_OPS, cred_ops),
         (abi::OS_CONFIG_CRED_GRANTS, f.address(data.cred_grants)),
         (
             abi::OS_CONFIG_CRED_GRANTS_LEN,

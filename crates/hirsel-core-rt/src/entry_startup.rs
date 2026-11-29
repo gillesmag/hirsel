@@ -1,6 +1,5 @@
 //! Startup refusals: what stops a run before main, and their `not started: ` lines.
-use super::{OsProvider, View, bytes, io};
-use crate::os::DirectoryOperations;
+use super::{CRED, OsProvider, SECRET, View, bytes, io};
 use hirsel_core_ids::launch::{FIRST_INHERITED_FD, INHERITED_SLOT, XDG_FORMS, xdg_slot};
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
@@ -152,7 +151,7 @@ pub(crate) fn take_inherited(fd: i32) -> io::Result<OwnedFd> {
 /// A directory grant at startup: open, or a launcher-resolved directory
 /// whose path is checked and which is created and opened only after every
 /// other grant is (launch.md, Launcher-resolved directories).
-pub(super) enum DirectoryGrant {
+pub(crate) enum DirectoryGrant {
     Open(u64),
     Resolved(std::path::PathBuf),
 }
@@ -160,16 +159,15 @@ pub(super) enum DirectoryGrant {
 /// Open the directory grant `index`, configured as `slot`: a path,
 /// [`INHERITED_SLOT`] for the directory the launch passed at its descriptor,
 /// or a launcher-resolved directory, which is only resolved and checked here.
-pub(super) fn grant_directory(
+pub(crate) fn grant_directory(
     os: &mut OsProvider,
-    operations: &DirectoryOperations,
     slot: &[u8],
     index: usize,
 ) -> Result<DirectoryGrant, StartupError> {
     if slot == INHERITED_SLOT.as_bytes() {
         let fd = FIRST_INHERITED_FD + index as i32;
         return take_inherited(fd)
-            .and_then(|dir| (operations.adopt)(os, dir))
+            .and_then(|dir| os.adopt(dir))
             .map(DirectoryGrant::Open)
             .map_err(|error| StartupError::Directory(format!("/dev/fd/{fd}").into(), error));
     }
@@ -195,7 +193,7 @@ pub(super) fn grant_directory(
         return Ok(DirectoryGrant::Resolved(path));
     }
     let path = std::path::Path::new(std::ffi::OsStr::from_bytes(slot));
-    (operations.grant)(os, path)
+    os.grant(path)
         .map(DirectoryGrant::Open)
         .map_err(|error| StartupError::Directory(path.to_owned(), error))
 }
@@ -218,9 +216,8 @@ fn check_resolved(path: &std::path::Path) -> io::Result<()> {
 
 /// Create a resolved directory's missing components, mode 0700 (an existing
 /// one is success), and open it. The last step before main.
-pub(super) fn create_resolved(
+pub(crate) fn create_resolved(
     os: &mut OsProvider,
-    operations: &DirectoryOperations,
     path: &std::path::Path,
 ) -> Result<u64, StartupError> {
     let refused = |error| StartupError::Directory(path.to_owned(), error);
@@ -235,5 +232,41 @@ pub(super) fn create_resolved(
             }
         }
     }
-    (operations.grant)(os, path).map_err(refused)
+    os.grant(path).map_err(refused)
+}
+
+impl super::OsProcess {
+    /// Bind parameters and report every missing grant in declaration order.
+    pub(super) fn bind_parameters(
+        &mut self,
+        requirements: &[super::Requirement],
+        unread: Vec<usize>,
+        describe_mode: bool,
+    ) -> Result<(), StartupError> {
+        let mut unread = unread.into_iter().peekable();
+        let mut missing = Vec::new();
+        for (n, requirement) in requirements.iter().enumerate() {
+            if unread.next_if_eq(&n).is_some() {
+                missing.push(if requirement.kind == SECRET {
+                    Missing::Secret(n)
+                } else {
+                    Missing::Grant(n)
+                });
+                continue;
+            }
+            // SAFETY: the process owns the live capability table in its config.
+            match unsafe {
+                super::hirsel_core_entry_grant(&self.config, requirement.kind, requirement.index)
+            } {
+                // A previous unread record can shift a later Cred or Secret's ordinal.
+                0 if !describe_mode && matches!(requirement.kind, SECRET | CRED) => {}
+                0 => missing.push(Missing::Grant(n)),
+                handle => self.grants.push(handle),
+            }
+        }
+        if !missing.is_empty() {
+            return Err(StartupError::Missing(missing));
+        }
+        Ok(())
+    }
 }

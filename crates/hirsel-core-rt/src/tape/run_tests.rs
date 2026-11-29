@@ -113,6 +113,7 @@ pub(in crate::tape) fn check_launch_replay() {
             place: 0,
             compiler_ops: std::ptr::null(),
             stdin_secret_ops: std::ptr::null(),
+            cred_ops: std::ptr::null(),
             target: View {
                 data: target.as_ptr(),
                 len: target.len(),

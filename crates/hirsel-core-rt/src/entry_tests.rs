@@ -279,6 +279,7 @@ fn describe_launch_skips_directory_grants_and_owns_only_transport_fds() {
         place: 0,
         compiler_ops: std::ptr::null(),
         stdin_secret_ops: std::ptr::null(),
+        cred_ops: std::ptr::null(),
         cred_grants: std::ptr::null(),
         cred_grants_len: 0,
         target: View {
@@ -386,6 +387,7 @@ fn c_entry_constructor_fills_main_order_with_u64_handles_and_copies_argv() {
         place: 0,
         compiler_ops: std::ptr::null(),
         stdin_secret_ops: std::ptr::null(),
+        cred_ops: std::ptr::null(),
         cred_grants: std::ptr::null(),
         cred_grants_len: 0,
         target: crate::process::View {
@@ -530,6 +532,7 @@ fn c_constructor_refuses_missing_grants_bad_descriptors_and_invalid_argv_before_
         place: 0,
         compiler_ops: std::ptr::null(),
         stdin_secret_ops: std::ptr::null(),
+        cred_ops: std::ptr::null(),
         cred_grants: std::ptr::null(),
         cred_grants_len: 0,
         target: crate::process::View {
@@ -639,6 +642,7 @@ fn c_u64_capability_operands_feed_host_requests_and_ok_is_initialized() {
         place: 0,
         compiler_ops: std::ptr::null(),
         stdin_secret_ops: std::ptr::null(),
+        cred_ops: std::ptr::null(),
         cred_grants: std::ptr::null(),
         cred_grants_len: 0,
         target: crate::process::View {
@@ -847,6 +851,7 @@ fn broken_pipe_child() {
             place: 0,
             compiler_ops: std::ptr::null(),
             stdin_secret_ops: std::ptr::null(),
+            cred_ops: std::ptr::null(),
             cred_grants: std::ptr::null(),
             cred_grants_len: 0,
             target: crate::process::View {

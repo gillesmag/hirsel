@@ -190,6 +190,8 @@ typedef struct HirselCoreSocketActivation HirselCoreSocketActivation;
 extern const HirselCoreSocketActivation hirsel_core_os_socket_activation;
 typedef struct HirselCoreSecretOperations HirselCoreSecretOperations;
 extern const HirselCoreSecretOperations hirsel_core_os_secret_ops;
+typedef struct HirselCoreCredOperations HirselCoreCredOperations;
+extern const HirselCoreCredOperations hirsel_core_os_cred_ops;
 typedef struct HirselCoreEnvOperations HirselCoreEnvOperations;
 extern const HirselCoreEnvOperations hirsel_core_os_env_ops;
 typedef struct HirselCoreCompilerOperations HirselCoreCompilerOperations;
@@ -234,6 +236,8 @@ typedef struct {
     const HirselCoreCompilerOperations *compiler_ops;
     /* Set to &hirsel_core_os_stdin_secret_ops for a live secret-input launch. */
     const HirselCoreStdinSecretOperations *stdin_secret_ops;
+    /* Set to &hirsel_core_os_cred_ops for a launch with Cred grants. */
+    const HirselCoreCredOperations *cred_ops;
 } HirselCoreOsConfig;
 typedef struct HirselCoreOsProcess HirselCoreOsProcess;
 typedef struct { HirselCoreOsProcess *process; HirselCoreIoError error; } HirselCoreOpenProcess;

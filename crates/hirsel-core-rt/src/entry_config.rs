@@ -55,6 +55,7 @@ pub struct OsConfig {
     pub place: u64,
     pub compiler_ops: *const CompilerOperations,
     pub stdin_secret_ops: *const crate::stdin_secret::Operations,
+    pub cred_ops: *const crate::cred::GrantOperations,
 }
 impl OsConfig {
     pub(crate) fn with_default_operations(&self) -> Self {
@@ -66,6 +67,7 @@ impl OsConfig {
             env_ops: &hirsel_core_os_env_ops,
             compiler_ops: &crate::host::compiler::hirsel_core_os_compiler_ops,
             stdin_secret_ops: &crate::stdin_secret::hirsel_core_os_stdin_secret_ops,
+            cred_ops: &crate::cred::hirsel_core_os_cred_ops,
             ..*self
         }
     }

@@ -2,7 +2,8 @@
 // native emitters include these constants without linking runtime semantics.
 pub const CONTEXT_CURRENT_LIMIT: usize = 0;
 // The process C ABI is identical on the two supported 64-bit targets.
-pub const OS_CONFIG_BYTES: u32 = 248;
+pub const OS_CONFIG_BYTES: u32 = 256;
+pub const OS_CONFIG_CRED_OPS: i32 = 248;
 pub const OS_CONFIG_STDIN_SECRET_OPS: i32 = 240;
 pub const OS_CONFIG_COMPILER_OPS: i32 = 232;
 pub const OS_CONFIG_PLACE: i32 = 224;

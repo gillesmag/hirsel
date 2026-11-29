@@ -39,6 +39,16 @@ pub(crate) struct Granted {
     pub(crate) handle: u64,
 }
 
+/// Parses the startup grant without contacting the credential source.
+pub struct GrantOperations {
+    pub(crate) read: fn([&[u8]; 3]) -> Option<Granted>,
+}
+
+#[unsafe(no_mangle)]
+pub static hirsel_core_os_cred_ops: GrantOperations = GrantOperations {
+    read: Granted::read,
+};
+
 impl Granted {
     pub(crate) fn read([name, source, policy]: [&[u8]; 3]) -> Option<Self> {
         let text = |view| std::str::from_utf8(view).ok();

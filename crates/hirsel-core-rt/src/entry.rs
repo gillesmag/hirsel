@@ -7,8 +7,8 @@ pub use config::OsConfig;
 #[path = "entry_launch.rs"]
 mod launch_options;
 #[path = "entry_startup.rs"]
-mod startup;
-pub(crate) use startup::{Missing, StartupError, report_startup, take_inherited};
+pub(crate) mod startup;
+pub(crate) use startup::{StartupError, report_startup, take_inherited};
 
 #[path = "entry_describe.rs"]
 mod describe;
@@ -456,15 +456,13 @@ impl OsProcess {
                     } else {
                         bytes(*input.directories.add(index))
                     };
-                    dirs.push(
-                        match startup::grant_directory(&mut os, operations, slot, index)? {
-                            startup::DirectoryGrant::Open(handle) => handle,
-                            startup::DirectoryGrant::Resolved(path) => {
-                                resolved.push((index, path));
-                                0
-                            }
-                        },
-                    );
+                    dirs.push(match (operations.open_slot)(&mut os, slot, index)? {
+                        startup::DirectoryGrant::Open(handle) => handle,
+                        startup::DirectoryGrant::Resolved(path) => {
+                            resolved.push((index, path));
+                            0
+                        }
+                    });
                 }
             }
             drop(inherited_store);
@@ -533,7 +531,7 @@ impl OsProcess {
             let mut metadata = Vec::new();
             let mut secrets = Vec::new();
             let mut creds = Vec::new();
-            let mut missing = Vec::new();
+            let mut unread = Vec::new();
             if !describe_mode {
                 for i in 0..input.parameters_len {
                     let requirement = &*input.parameters.add(i);
@@ -551,7 +549,7 @@ impl OsProcess {
                         };
                         match read() {
                             Some(secret) => secrets.push(secret),
-                            None => missing.push(Missing::Secret(i)),
+                            None => unread.push(i),
                         }
                     } else if requirement.kind == CRED {
                         // The launcher checked each record; nothing is read
@@ -561,11 +559,11 @@ impl OsProcess {
                                 return None;
                             }
                             let views = *input.cred_grants.add(requirement.index);
-                            crate::cred::Granted::read(views.map(|view| bytes(view)))
+                            (input.cred_ops.as_ref()?.read)(views.map(|view| bytes(view)))
                         };
                         match read() {
                             Some(cred) => creds.push(cred),
-                            None => missing.push(Missing::Grant(i)),
+                            None => unread.push(i),
                         }
                     }
                 }
@@ -708,24 +706,7 @@ impl OsProcess {
                 describe_out,
                 host,
             });
-            for n in 0..input.parameters_len {
-                let requirement = &*input.parameters.add(n);
-                // The read above decided each Secret and Cred: once one is
-                // missing, a later one's ordinal no longer finds its row.
-                let read = !describe_mode && matches!(requirement.kind, SECRET | CRED);
-                match hirsel_core_entry_grant(&process.config, requirement.kind, requirement.index)
-                {
-                    0 if !read => missing.push(Missing::Grant(n)),
-                    0 => {}
-                    handle => process.grants.push(handle),
-                }
-            }
-            if !missing.is_empty() {
-                missing.sort_unstable_by_key(|m| match *m {
-                    Missing::Grant(n) | Missing::Secret(n) => n,
-                });
-                return Err(StartupError::Missing(missing));
-            }
+            process.bind_parameters(requirements, unread, describe_mode)?;
             // The host check for Dir (openat2) runs on the first Dir parameter's
             // root; when that is a launcher-resolved directory, it runs once the
             // directory is opened, as nothing else can show it.
@@ -746,7 +727,7 @@ impl OsProcess {
                 let operations =
                     directory_ops.ok_or_else(|| io::Error::from_raw_os_error(libc::EACCES))?;
                 let os = process.os.as_mut().unwrap();
-                let handle = startup::create_resolved(os, operations, &path)?;
+                let handle = (operations.create_resolved)(os, &path)?;
                 let at = process
                     ._metadata
                     .iter()
