@@ -63,7 +63,8 @@ def prepare(args):
         shutil.copyfile(args.langarena / config.name, config)
         arena.build_hirsel(arena_dir, artifacts, arena_rows, env, directory_grant=".")
     commit = board.git(build.ROOT, "rev-parse", "HEAD")
-    (args.out / "screen.json").write_text(json.dumps({"commit": commit}) + "\n")
+    metadata = {"commit": commit, "rows": [[suite, name] for suite, name in rows]}
+    (args.out / "screen.json").write_text(json.dumps(metadata) + "\n")
 
 
 def linked_image(binary):
@@ -77,14 +78,33 @@ def linked_image(binary):
     return report
 
 
-def stage(directory, upstream, target, selected, *, instructions_only):
+def declared_rows(metadata, document, allow_contract_change):
+    rows = document.get("rows")
+    if rows is None:
+        if allow_contract_change:
+            return None
+        raise ValueError(f"{metadata}: missing workload rows")
+    if (not isinstance(rows, list) or
+            any(not isinstance(row, list) or len(row) != 2 or
+                not all(isinstance(part, str) for part in row) for row in rows)):
+        raise ValueError(f"{metadata}: malformed workload rows")
+    return {tuple(row) for row in rows}
+
+
+def stage(directory, upstream, target, selected, *, instructions_only, allow_contract_change=False):
     import awfy_measure
     from elf_census import strip_image
 
     metadata = directory / "screen.json"
-    commit = json.loads(metadata.read_text())["commit"]
+    document = json.loads(metadata.read_text())
+    commit = document["commit"]
     if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ValueError(f"{metadata}: missing build commit")
+    available = declared_rows(metadata, document, allow_contract_change)
+    if available is None or any(row not in available for row in selected):
+        if allow_contract_change:
+            return commit, None
+        raise ValueError(f"{metadata}: missing a selected workload")
     target.mkdir()
     config = directory / "arena/run.js"
     if any(suite == "arena" for suite, _ in selected):
@@ -109,21 +129,34 @@ def stage(directory, upstream, target, selected, *, instructions_only):
     return commit, rows
 
 
-def screen_job(args, bundle, selected=ROWS, *, instructions_only=False):
+def screen_job(args, bundle, selected=ROWS, *, instructions_only=False, rebaseline=False):
     if any(suite != "arena" for suite, _ in selected):
         check_peer(args.awfy, "awfy")
     commits = {}
     row_sets = []
     for arm, source in zip(ARMS, (args.base, args.candidate), strict=True):
         commits[arm], rows = stage(source, args.awfy, bundle / arm, selected,
-                                   instructions_only=instructions_only)
+                                   instructions_only=instructions_only, allow_contract_change=arm == "base")
         row_sets.append(rows)
-    if (row_sets[0] != row_sets[1] or
-            (any(suite == "arena" for suite, _ in selected) and
-             (bundle / "base/run.js").read_bytes() != (bundle / "candidate/run.js").read_bytes())):
-        raise ValueError("base and candidate board workload contracts differ")
+    differs = (row_sets[0] is None or row_sets[0] != row_sets[1] or
+               (any(suite == "arena" for suite, _ in selected) and
+                (bundle / "base/run.js").read_bytes() != (bundle / "candidate/run.js").read_bytes()))
+    arms = ARMS
+    rows = row_sets[0]
+    if differs:
+        if not rebaseline:
+            raise ValueError("base and candidate board workload contracts differ")
+        staged_base = bundle / "base"
+        if staged_base.exists():
+            shutil.rmtree(staged_base)
+        commits = {"candidate": commits["candidate"]}
+        arms = ("candidate",)
+        rows = row_sets[1]
     shutil.copyfile(__file__, bundle / "screen.py")
-    (bundle / "inputs.json").write_text(json.dumps({"commits": commits, "rows": row_sets[0]}))
+    inputs = {"arms": list(arms), "commits": commits, "rows": rows}
+    (bundle / "inputs.json").write_text(json.dumps(inputs))
+    if differs:
+        print("screen rebaselined: contract changed", file=sys.stderr)
     command = "python3 screen.py sample"
     if instructions_only:
         command += " --instructions-only > instructions.tsv"
@@ -152,7 +185,7 @@ def sample(*, instructions_only=False):
     header = "workload\tarm\tcommit\tinstructions"
     print(header if instructions_only else header + "\tstripped_bytes\tpeak_rss_kib", flush=True)
     for row in data["rows"]:
-        for arm in ARMS:
+        for arm in data["arms"]:
             directory = Path(arm)
             argv, marker = row["argv"], row["marker"].encode()
             checked_sample(["sudo", "-n", "perf", "stat", "--no-big-num", "-x", ",",
@@ -201,7 +234,7 @@ def main():
             run_screen(args)
         elif args.command == "manifest":
             args.out.mkdir()
-            print(json.dumps([screen_job(args, args.out)]))
+            print(json.dumps([screen_job(args, args.out, rebaseline=True)]))
         else:
             sample(instructions_only=args.instructions_only)
     except (OSError, KeyError, ValueError, subprocess.CalledProcessError) as error:
