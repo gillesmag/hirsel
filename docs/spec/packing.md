@@ -214,7 +214,9 @@ program roots and typed exports. A reply is a module (its bytes, digest and key)
 | `Limit(Wall)` | the worker ran longer than `wall_ms` | no |
 | `Limit(Output)` | the module exceeds `output_bytes` | by request digest and caps |
 | `Busy` | the service's bounded queue is full | no |
-| `Unavailable` | the worker or the service ended for any other reason, including an explicit tool refusal, a missing or malformed result, or disagreement with process termination | no |
+| `ToolRefusal` | the typed module build result reports an explicit tool refusal | no |
+| `Unavailable` | the host cannot prepare or start the worker, or cannot collect its reply due to a host I/O failure | no |
+| `Internal` | a started worker crashes or returns a missing, malformed or mismatched reply | no |
 
 **Caps.** A service has five caps, all required, with these defaults under `hirsel host`:
 `cpu_seconds = 10`, `memory_bytes = 512 MiB`, `wall_ms = 20 000`, `input_bytes = 16 MiB`,

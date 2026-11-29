@@ -100,9 +100,9 @@ pub enum Refusal {
     Busy,
     /// The worker completed with an explicit tool refusal.
     ToolRefusal(String),
-    /// The worker or the service ended for any other reason.
+    /// The host could not run the worker, collect its reply, or complete the request.
     Unavailable(String),
-    /// A started library check worker ended or replied outside its protocol.
+    /// A started worker ended or replied outside its protocol.
     Internal(String),
 }
 
@@ -144,6 +144,14 @@ impl Drop for Job {
 
 pub(crate) fn unavailable(error: impl std::fmt::Display) -> Refusal {
     Refusal::Unavailable(error.to_string())
+}
+
+fn module_reply_io(error: std::io::Error) -> Refusal {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        Refusal::Internal("missing module worker reply".into())
+    } else {
+        unavailable(error)
+    }
 }
 
 impl Service {
@@ -354,17 +362,15 @@ impl Service {
             (Some(MEMORY_STATUS), _) => return Err(Refusal::Limit(Limit::Memory)),
             (_, Some(libc::SIGXCPU)) => return Err(Refusal::Limit(Limit::Cpu)),
             (_, Some(libc::SIGXFSZ)) => return Err(Refusal::Limit(Limit::Output)),
-            (None, _) => {
-                return Err(Refusal::Unavailable(format!(
-                    "the worker ended with {status}"
-                )));
+            (Some(0..=2), _) => {}
+            _ => {
+                return Err(Refusal::Internal(format!("the worker ended with {status}")));
             }
-            _ => {}
         }
         use hirsel_core_ids::module_build::ModuleBuild;
-        let reply = std::fs::File::open(&result).map_err(unavailable)?;
+        let reply = std::fs::File::open(&result).map_err(module_reply_io)?;
         if reply.metadata().map_err(unavailable)?.len() > DIAGNOSTICS as u64 {
-            return Err(Refusal::Unavailable("oversized module worker reply".into()));
+            return Err(Refusal::Internal("oversized module worker reply".into()));
         }
         match (status.success(), serde_json::from_reader(reply)) {
             (true, Ok(ModuleBuild::Built)) => {}
@@ -374,22 +380,17 @@ impl Service {
                 return Err(Refusal::Unsupported(reason));
             }
             _ => {
-                return Err(Refusal::Unavailable(if said.is_empty() {
+                return Err(Refusal::Internal(if said.is_empty() {
                     format!("worker ended with {status} without a completed module")
                 } else {
                     said
                 }));
             }
         }
-        let bytes = std::fs::read(&output).map_err(unavailable)?;
-        let header = match Module::parse(&bytes) {
-            Ok(module) => module.header,
-            Err(error) => {
-                return Err(Refusal::Unavailable(format!(
-                    "the worker's module: {error:?}"
-                )));
-            }
-        };
+        let bytes = std::fs::read(&output).map_err(module_reply_io)?;
+        let header = Module::parse(&bytes)
+            .map_err(|error| Refusal::Internal(format!("the worker's module: {error:?}")))?
+            .header;
         if (header.target, header.backend, header.policy, header.abi)
             != (
                 request.target,
@@ -398,7 +399,7 @@ impl Service {
                 hirsel_mod::abi(),
             )
         {
-            return Err(Refusal::Unavailable(
+            return Err(Refusal::Internal(
                 "the worker's module is for another request".into(),
             ));
         }

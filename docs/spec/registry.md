@@ -118,9 +118,9 @@ Refusal = Rejected(text) | Unsupported(text) | Limit(Input|Cpu|Wall|Memory|Outpu
 
 `Unavailable` means the check did not run or was cancelled: the host cannot confine a
 worker, the worker cannot start, or the request ended first. `Internal` means a started
-worker ended or replied outside its protocol: it crashed, exited with an unknown status, or
-returned a reply that does not decode or does not name the requested root. The same request
-gets the same `Internal` refusal until the toolchain changes.
+worker ended or replied outside its protocol. This includes a crash, an unknown exit
+status, an undecodable reply, or a mismatch between the reply and the request. The same
+classification applies to source reads and PACK-3 module compilation.
 
 The registry constructs `history` **only** from release leaves whose inclusion it verified at
 a trusted checkpoint of the registry routed for the child's scope. The uploader may supply
@@ -173,7 +173,8 @@ members, and `MalformedArchive` covers undecodable archives and non-UTF-8 member
 any text. The worker and queue use the same confinement and resource refusals as
 admission. The Registry verifies the release status and the bounded Zstd frame against
 its signed release root before requesting the source. The MCP, HTTP and CLI discovery
-entries require a `Compiler` grant and cap a source reply at 1 MiB.
+entries require a `Compiler` grant and cap a source reply at 1 MiB. An `Internal` source
+refusal returns HTTP 500 with `["internal"]` on the JSON discovery route.
 
 ## 3. The two logs
 
@@ -419,8 +420,11 @@ accept no trailer. Success returns `[checkpoint_origin,leaf_index,first_head_siz
 using a committed head, with null root for a rebind. An authenticated repeat returns the
 same locator. Use 403 for authority, 409 for label or predecessor conflicts, 422 for invalid
 input, 413 for size caps and 503 for a temporarily unavailable service or uncertain outcome.
-A §2 `Internal` refusal returns 500 with the body `["internal"]` and writes nothing; a retry
-of the same submission cannot succeed before the Registry's toolchain changes.
+A check worker's `Limit(Cpu)`, `Limit(Memory)` and `Limit(Output)` return 413 with the bodies
+`["limit.cpu"]`, `["limit.memory"]` and `["limit.output"]`, respectively. These are
+per-submission caps. `Limit(Wall)` returns 503 with `["unavailable"]` because host contention
+can exhaust the wall budget. A §2 `Internal` refusal returns 500 with `["internal"]` and
+writes nothing.
 With a workspace, preflight the entire requested member graph for cycles, unpublishable names
 and routing. Publish dependency-first, breaking ties by canonical identity. Use the committed
 child root and version when packing its parent. Obtain separate authorization per root and

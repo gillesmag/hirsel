@@ -95,7 +95,7 @@ pub type Refusal = Rejected(String) | Unsupported(String) | Limit(ResourceLimit)
 fn check(c: Compiler, request: Bytes, mut reply: Bytes) -> u64 waits
 
 pub type SourceReadError = InvalidPath | MissingPath | MalformedArchive | Limit(ResourceLimit)
-    | Busy | Unavailable(String)
+    | Busy | Unavailable(String) | Internal(String)
 
 fn read_member(c: Compiler, content: Bytes, path: Bytes, limit: u64, mut reply: Bytes) -> u64 waits
 
@@ -112,7 +112,10 @@ pub fn read_source(c: Compiler, content: Bytes, path: String, limit: u64) -> Res
     let mut reply: Bytes = list.new()
     let tag = read_member(c, content, string.as_bytes(path), limit, mut reply)
     if tag == 0 {
-        return Ok(result.unwrap(string.from_utf8(take reply)))
+        return match string.from_utf8(take reply) {
+            Ok(text) => Ok(take text),
+            Error(_) => Error(Internal("source worker reply is not UTF-8")),
+        }
     }
     if tag == 1 {
         return Error(InvalidPath)
@@ -139,6 +142,9 @@ pub fn read_source(c: Compiler, content: Bytes, path: String, limit: u64) -> Res
         return Error(Busy)
     }
     if tag == 10 {
+        return Error(Internal(result.unwrap(string.from_utf8(take reply))))
+    }
+    if tag == 11 {
         return Error(MalformedArchive)
     }
     Error(Unavailable(result.unwrap(string.from_utf8(take reply))))

@@ -74,10 +74,10 @@ pub(crate) fn answer(reply: worker::Reply) -> Result<(u64, Vec<u8>), Refusal> {
         Some(0) => 0,
         Some(INVALID_PATH) => 1,
         Some(MISSING_PATH) => 2,
-        Some(MALFORMED_ARCHIVE) => 10,
+        Some(MALFORMED_ARCHIVE) => 11,
         Some(OUTPUT_LIMIT) => return Err(Refusal::Limit(Limit::Output)),
         _ => {
-            return Err(Refusal::Unavailable(format!(
+            return Err(Refusal::Internal(format!(
                 "the source worker ended with {}: {}",
                 reply.status,
                 String::from_utf8_lossy(&reply.diagnostics)

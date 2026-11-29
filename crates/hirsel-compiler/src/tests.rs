@@ -155,17 +155,29 @@ fn a_worker_s_end_is_classified_and_its_module_is_checked() {
     );
     assert_eq!(
         refusal("echo 'hirsel: no runtime' >&2; exit 1", caps()),
-        Refusal::Unavailable("hirsel: no runtime\n".into())
+        Refusal::Internal("hirsel: no runtime\n".into())
     );
     assert!(matches!(
         refusal("kill -SEGV $$", caps()),
-        Refusal::Unavailable(_)
+        Refusal::Internal(_)
     ));
     assert!(matches!(
-        refusal("echo junk > \"${10}\"", caps()),
-        Refusal::Unavailable(_)
+        refusal("echo '\"Rejected\"'; exit 101", caps()),
+        Refusal::Internal(_)
     ));
-    assert!(matches!(refusal("exit 0", caps()), Refusal::Unavailable(_)));
+    assert!(matches!(
+        refusal("echo junk > \"${10}\"; echo '\"Built\"'", caps()),
+        Refusal::Internal(_)
+    ));
+    assert!(matches!(refusal("exit 0", caps()), Refusal::Internal(_)));
+    assert!(matches!(
+        read_source::answer(worker::Reply {
+            status: std::process::ExitStatus::from_raw(101 << 8),
+            bytes: vec![],
+            diagnostics: b"worker panic".to_vec(),
+        }),
+        Err(Refusal::Internal(_))
+    ));
 
     let dir = tempfile::tempdir().unwrap();
     let bytes = module(Target::X86_64Linux);
@@ -181,7 +193,7 @@ fn a_worker_s_end_is_classified_and_its_module_is_checked() {
     assert_eq!(built.key, Module::parse(&bytes).unwrap().header.key());
     // The same reply to a request for another target is not that request's module.
     let other = service.compile(&request(Target::Aarch64Linux));
-    assert!(matches!(other, Err(Refusal::Unavailable(_))));
+    assert!(matches!(other, Err(Refusal::Internal(_))));
     // A source path cannot leave the job's package directory.
     for name in ["../escape", "/escape", "a/../../escape", ""] {
         let files = [(name, &b"x"[..])];
