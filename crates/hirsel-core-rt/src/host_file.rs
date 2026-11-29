@@ -106,7 +106,7 @@ impl<T> Resources<T> {
 
 /// A run-local resource map built by its first insert. Only insert names the
 /// value destructor, so a run that never holds this kind carries none of it.
-pub(crate) struct LazyMap<T>(Option<Resources<T>>);
+pub(crate) struct LazyMap<T>(Option<Box<Installed<BTreeMap<u64, T>>>>);
 
 impl<T> Default for LazyMap<T> {
     fn default() -> Self {
@@ -116,28 +116,25 @@ impl<T> Default for LazyMap<T> {
 
 impl<T> LazyMap<T> {
     pub(crate) fn get(&self, key: &u64) -> Option<&T> {
-        self.0.as_ref()?.values.get(key)
+        self.0.as_ref()?.get(key)
     }
     pub(crate) fn get_mut(&mut self, key: &u64) -> Option<&mut T> {
-        self.0.as_mut()?.values.get_mut(key)
+        self.0.as_mut()?.get_mut(key)
     }
     #[cfg(test)]
     pub(crate) fn is_empty(&self) -> bool {
-        self.0
-            .as_ref()
-            .is_none_or(|resources| resources.values.is_empty())
+        self.0.as_ref().is_none_or(|resources| resources.is_empty())
     }
     pub(crate) fn contains_key(&self, key: &u64) -> bool {
         self.get(key).is_some()
     }
     pub(crate) fn insert(&mut self, key: u64, value: T) -> Option<T> {
         self.0
-            .get_or_insert_with(|| Resources::new(|values, _| values.clear()))
-            .values
+            .get_or_insert_with(|| Box::new(Installed::new(BTreeMap::new())))
             .insert(key, value)
     }
     pub(crate) fn remove(&mut self, key: &u64) -> Option<T> {
-        self.0.as_mut()?.values.remove(key)
+        self.0.as_mut()?.remove(key)
     }
     pub(crate) fn clear(&mut self) {
         self.0 = None;
