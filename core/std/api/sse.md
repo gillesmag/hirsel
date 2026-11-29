@@ -42,7 +42,7 @@ resume at the reported offset or discard the decoder.
 
 `last_event_id(decoder)` borrows the ID committed by the latest blank
 line. `retry_ms(decoder)` returns the latest ASCII-digit retry value in
-milliseconds, if one was supplied. A retry value outside u64 ends
-parsing with `TooLarge`. `finish(mut decoder)` discards an unfinished block at EOF
-and keeps the committed ID and retry value. The caller decides when to
+milliseconds, if one was supplied. A retry value outside u64 is ignored,
+leaving the prior value unchanged. `finish(mut decoder)` discards an unfinished
+block at EOF and keeps the committed ID and retry value. The caller decides when to
 reconnect and what to send as Last-Event-ID.

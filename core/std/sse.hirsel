@@ -214,7 +214,7 @@ fn retry_digits(value: Bytes) -> Result[Option[u64], SseError] {
     }
     match int.parse_decimal_span(value, 0, list.len(value), 18446744073709551615) {
         Ok(n) => Ok(Some(n)),
-        Error(_) => Error(TooLarge),
+        Error(_) => Ok(None),
     }
 }
 

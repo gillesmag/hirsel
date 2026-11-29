@@ -75,6 +75,42 @@ fn eventsource_fragments() -> bool {
     true
 }
 
+// WHATWG HTML §9.2.6: an ASCII-digit retry value the receiver cannot
+// represent is ignored like a nondigit. Decoding continues, and a later valid
+// hint wins.
+// expect: run eventsource_retry_overflow() = true
+fn eventsource_retry_overflow() -> bool {
+    let mut d = sse.decoder(128)
+    let mut seen: Bytes = list.with_capacity(32)
+    let first_wire = string.as_bytes("retry: 1234567890123456789012345678\ndata: after\n\n")
+    let first = match sse.feed(mut d, first_wire, fn(name: Bytes, data: Bytes, id: Bytes) ->
+        sse.FeedControl[()] {
+        list.append(mut seen, name)
+        list.append(mut seen, string.as_bytes("|"))
+        list.append(mut seen, data)
+        list.append(mut seen, string.as_bytes("|"))
+        list.append(mut seen, id)
+        list.append(mut seen, string.as_bytes(";"))
+        Continue
+    }) {
+        Ok(take progress) => take progress,
+        Error(_) => return false,
+    }
+    if first != Consumed(list.len(first_wire)) || seen != string.as_bytes("message|after|;") ||
+        sse.retry_ms(d) != None {
+        return false
+    }
+    let second_wire = string.as_bytes("retry: 1500\n")
+    let second = match sse.feed(mut d, second_wire, fn(_name: Bytes, _data: Bytes, _id: Bytes) ->
+        sse.FeedControl[()] {
+        Continue
+    }) {
+        Ok(take progress) => take progress,
+        Error(_) => return false,
+    }
+    second == Consumed(list.len(second_wire)) && sse.retry_ms(d) == Some(1500)
+}
+
 // expect: run eventsource_feed_control() = true
 fn eventsource_feed_control() -> bool {
     let wire = string.as_bytes("data: A\n\ndata: B\r\n\r\nid: third\nretry: 50\ndata: C\n\n")
