@@ -2529,20 +2529,13 @@ fn unend(mut ended: List[TerminalUpdate], sub: u32) {
 // Fold the ledger and this round into the same attempt as the owner's pending outcomes.
 fn settle(mut subs: Subscriptions, mut joined: List[Joiner], mut waiting: List[Replies],
     take owes: List[Owe], at: u64) {
-    settle_selected(mut subs, mut joined, mut waiting, take owes, at, scoped fn(_who: u64) -> bool {
-        false
-    })
+    settle_retiring(mut subs, mut joined, mut waiting, take owes, at, (), ordinary_recipient,
+        scoped fn(_all: Subscriptions, _who: u64) {})
 }
 
-fn settle_selected(mut subs: Subscriptions, mut joined: List[Joiner], mut waiting: List[Replies],
-    take owes: List[Owe], at: u64, exact: scoped fn(u64) -> bool) {
-    settle_retiring(mut subs, mut joined, mut waiting, take owes, at, exact, scoped fn(
-        _all: Subscriptions, _who: u64) {})
-}
-
-fn settle_retiring(mut subs: Subscriptions, mut joined: List[Joiner], mut waiting: List[Replies],
-    take owes: List[Owe], at: u64, exact: scoped fn(u64) -> bool, leaving: scoped fn(Subscriptions,
-    u64)) {
+fn settle_retiring[A](mut subs: Subscriptions, mut joined: List[Joiner], mut waiting: List[Replies],
+    take owes: List[Owe], at: u64, audience: A, exact: fn(A, u64) -> bool, leaving: scoped fn(
+    Subscriptions, u64)) {
     let mut contents = take owes
     // There is one entry per owner. The joined list walks increasing owner numbers.
     list.sort(mut contents, scoped fn(a: Owe, b: Owe) -> Order {
@@ -2616,7 +2609,7 @@ fn settle_retiring(mut subs: Subscriptions, mut joined: List[Joiner], mut waitin
             continue
         }
         let content = if has_content {
-            if exact(who) {
+            if bytes[A] != 0u64 && exact(audience, who) {
                 let ordinary = replace(mut next.body, Reset(OweReset(reasons: 0u8)))
                 next.body = marking_exact(take ordinary, true)
             }

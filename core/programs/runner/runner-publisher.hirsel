@@ -153,10 +153,8 @@ fn run_publisher[G: send, H: shareable + inert + send, T](take r: Registry[G, H]
                     merge_owe(mut owes[k], take restored)
                 }
                 http_project_owes(mut b, mut owes)
-                settle_retiring(mut b.subs, mut joined, mut waiting, take owes, at, scoped fn(
-                    who: u64) -> bool {
-                    map.contains(exact, who)
-                }, scoped fn(all: Subscriptions, who: u64) {
+                settle_retiring(mut b.subs, mut joined, mut waiting, take owes, at, exact,
+                    event_recipient, scoped fn(all: Subscriptions, who: u64) {
                     leaving(mut mode, all, who)
                 })
                 tell_relay(mut relay)
@@ -234,12 +232,13 @@ fn run_publisher[G: send, H: shareable + inert + send, T](take r: Registry[G, H]
         repair(mut b, mut joined, mut owes)
         stage_room_grants(b.subs, mut joined, at)
         wake_room_grants(mut joined)
-        project(mode, mut b.subs, mut owes)
+        // Unit specializes the plain publisher without an event projection call.
+        if bytes[T] != 0u64 {
+            project(mode, mut b.subs, mut owes)
+        }
         http_project_owes(mut b, mut owes)
-        settle_retiring(mut b.subs, mut joined, mut waiting, take owes, at, scoped fn(_who: u64) ->
-            bool {
-            false
-        }, scoped fn(all: Subscriptions, who: u64) {
+        settle_retiring(mut b.subs, mut joined, mut waiting, take owes, at, (), ordinary_recipient,
+            scoped fn(all: Subscriptions, who: u64) {
             leaving(mut mode, all, who)
         })
         tell_relay(mut relay)

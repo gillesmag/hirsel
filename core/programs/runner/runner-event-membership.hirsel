@@ -144,3 +144,11 @@ fn event_projections(topics: EventTopics, mut all: Subscriptions, mut owes: List
         }
     }
 }
+
+fn ordinary_recipient(_unit: (), _who: u64) -> bool {
+    false
+}
+
+fn event_recipient(audience: Map[u64, ()], who: u64) -> bool {
+    map.contains(audience, who)
+}

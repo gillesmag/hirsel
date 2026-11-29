@@ -34,8 +34,8 @@ runner@1/runner/event_nested_rows src=68ac1c3b5245dc49 sig=c1ebf2eab9d26c24 run=
 runner@1/runner/event_poison_before_ack src=9a2273c8ada5c04a sig=77a02b1c5d29f14d run=ea720f3846592392 bug=- oracle=- rows=pending
 runner@1/runner/event_publication_socket src=b5258f2aee333832 sig=77a02b1c5d29f14d run=ea720f3846592392 bug=- oracle=- rows=pending
 runner@1/runner/event_recovered_transfer src=f6ca7b091272197d sig=dd8a21e6e4416fb7 run=b1818af2b24835d3 bug=- oracle=- rows=pending
-runner@1/runner/event_revoke_and_regrant src=2d475d4fac0d3332 sig=fc336d1a4d38ca6b run=b1818af2b24835d3 bug=- oracle=- rows=pending
-runner@1/runner/event_slow_owner src=fe9acee532530d9d sig=9ba3959c18ef3f87 run=b1818af2b24835d3 bug=- oracle=- rows=pending
+runner@1/runner/event_revoke_and_regrant src=58381a94dc910e9f sig=e779b7f62bf77e2d run=b1818af2b24835d3 bug=- oracle=- rows=pending
+runner@1/runner/event_slow_owner src=4ea81ed8779736f3 sig=73b1d1f7e9d18be0 run=b1818af2b24835d3 bug=- oracle=- rows=pending
 runner@1/runner/event_writer_budget src=d342bb162a6edc1a sig=e1cba181e0995963 run=dbf6722727633166 bug=- oracle=- rows=pending
 runner@1/runner/every_no_double_no_gap src=20b785da04214db7 sig=8634af92bd72ba47 run=52846919a3decb1f bug=- oracle=- rows=pending
 runner@1/runner/expiry_sweep_keeps_time_and_limits src=dc8f67b182e93a32 sig=838f55ba3281b7b3 run=0d24389cbe40867e bug=- oracle=- rows=pending

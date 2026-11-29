@@ -55,10 +55,7 @@ fn event_slow_owner(clock: Clock, random: Random) -> Result[(), String] waits {
         let mut owes: List[Owe] = list.new()
         let exact = apply_event_audience(topics, mut board.subs, mut owes, joined, gap_law_tail(
             int.narrow(65u64 + i)), base, 1048576u64)
-        settle_selected(mut board.subs, mut joined, mut waiting, take owes, base, scoped fn(
-            who: u64) -> bool {
-            map.contains(exact, who)
-        })
+        settle_selected(mut board.subs, mut joined, mut waiting, take owes, base, exact)
         let update_fast = gap_law_receive(fast.from)
         let Some(content) = view update_fast.content else {
             return Error("fast owner lost event")
@@ -203,4 +200,10 @@ fn event_index_capacity(clock: Clock, random: Random) -> Result[(), String] wait
     }
     result.unwrap(store.close(take db))
     Ok(())
+}
+
+fn settle_selected(mut subs: Subscriptions, mut joined: List[Joiner], mut waiting: List[Replies],
+    take owes: List[Owe], at: u64, audience: Map[u64, ()]) {
+    settle_retiring(mut subs, mut joined, mut waiting, take owes, at, audience, event_recipient,
+        scoped fn(_all: Subscriptions, _who: u64) {})
 }
