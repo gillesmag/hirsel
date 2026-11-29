@@ -75,6 +75,7 @@ These goals decide between designs. A rule that would break one of them is wrong
 | [Process creation](exec.md) | EXEC-1 to EXEC-8 |
 | [In-process code loading](packing.md) | PACK-1 to PACK-17 |
 | [SDK](sdk.md) | |
+| [Client kernel](CLIENT-SPEC.md) | |
 | [Registry](registry.md) | |
 | [Fleet](fleet.md) | FLT-1 to FLT-8 |
 | [Compute](compute.md) | COMP-1 to COMP-9 |

@@ -3,6 +3,10 @@
 REVIEWED_HTTP1 = {"HIRSEL_REVIEWED_HTTP1": "//tools/decoder-fuzz:http1"}
 
 TEST_FILES_ENV = {
+    "hirsel-sdk-unittest": {
+        "HIRSEL_SDK_NODE": "//tools/buck2:sdk-node[bin/node]",
+        "HIRSEL_SDK_TYPESCRIPT": "//tools/buck2:sdk-typescript",
+    },
     "hirsel-core-driver-unittest": {
         "HIRSEL_CORE_RT_SCRIPTED_ARCHIVE": "//:core-scripted-runtime-pic",
         "HIRSEL_PLACE_TEST_NODE": "//tools/buck2:sdk-node[bin/node]",

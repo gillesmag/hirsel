@@ -329,6 +329,7 @@ fn sdk_event_entry_contract() {
     let description = Describe::read(&wire).unwrap();
     let manifest: serde_json::Value =
         serde_json::from_str(&manifest_json(&description).unwrap()).unwrap();
+    assert!(manifest.get("hooks").is_none());
     assert_eq!(manifest["entries"][0]["kind"], "event");
     assert_eq!(manifest["entries"][0]["result"]["root"], json!([0]));
     assert_eq!(
@@ -348,7 +349,104 @@ fn sdk_event_entry_contract() {
     let extended = Describe::read(&wire).unwrap();
     let files = generate(&extended).unwrap();
     let manifest: serde_json::Value = serde_json::from_str(&files["manifest.json"]).unwrap();
-    assert_eq!(manifest["hooks"][0]["role"], "connect");
+    // Hand-built Describe bytes above and the SDK manifest v2 contract.
+    let scalar_ast = |op| json!({"root":[op], "definitions":[], "key":false});
+    assert_eq!(
+        manifest,
+        json!({
+            "version": 2,
+            "launch": {"digest":[], "target":"test", "n_place":"1048576", "revision":vec![42;32]},
+            "tables": [],
+            "entries": [{"module":["main"],"name":"board","kind":"event","recovery":null,
+                "identity":feed.identity, "revision":feed.revision, "args_fp":"7465576384521540656",
+                "result_fp":fp.to_string(), "slots":[], "args":scalar_ast(0),
+                "result":scalar_ast(0), "event":{"payload":scalar_ast(3)}}],
+            "hooks":[{"role":"connect","identity":b"\x02app@1/main/admit".to_vec(),
+                "revision":vec![1;32], "byte_limit":"8192", "step_limit":"50"}]
+        })
+    );
+    let frame = include_bytes!("../../../core/programs/runner/frame-schema.bin");
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    write_with_frame(&extended, frame, first.path()).unwrap();
+    write_with_frame(&extended, frame, second.path()).unwrap();
+    let contents = |dir: &Path| {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| {
+                let e = e.unwrap();
+                (e.file_name(), std::fs::read(e.path()).unwrap())
+            })
+            .collect::<BTreeMap<_, _>>()
+    };
+    assert_eq!(contents(first.path()), contents(second.path()));
+    let tool = |name| {
+        std::env::var_os(name).map(|p| {
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../..")
+                .join(p)
+                .canonicalize()
+                .unwrap()
+        })
+    };
+    let node = tool("HIRSEL_SDK_NODE").unwrap_or_else(|| "node".into());
+    let status = std::process::Command::new(&node)
+        .current_dir(first.path())
+        .args([
+            "--input-type=module",
+            "-e",
+            include_str!("contract_vectors.mjs"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let mut tsc = if let Some(tarball) = tool("HIRSEL_SDK_TYPESCRIPT") {
+        assert!(
+            std::process::Command::new("tar")
+                .arg("-xf")
+                .arg(tarball)
+                .arg("-C")
+                .arg(second.path())
+                .status()
+                .unwrap()
+                .success()
+        );
+        let mut command = std::process::Command::new(node);
+        command.arg(second.path().join("package/bin/tsc"));
+        command
+    } else {
+        std::process::Command::new("tsc")
+    };
+    std::fs::write(
+        first.path().join("consumer.ts"),
+        include_str!("contract_consumer.ts"),
+    )
+    .unwrap();
+    assert!(
+        tsc.current_dir(first.path())
+            .args([
+                "--strict",
+                "--noEmit",
+                "--module",
+                "NodeNext",
+                "--target",
+                "ES2022",
+                "consumer.ts"
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    // A dangling definition or wrong root must fail before any directory is written.
+    for bad in [
+        &frame[..frame.len() - 1],
+        &[3, 0, 0, 0, 0, 19, 0, 0, 0, 0],
+        &scalar(0),
+    ] {
+        let absent = first.path().join("bad");
+        assert!(write_with_frame(&extended, bad, &absent).is_err());
+        assert!(!absent.exists());
+    }
     assert_eq!(manifest["hooks"][0]["byte_limit"], "8192");
     assert_eq!(manifest["hooks"][0]["step_limit"], "50");
     assert_eq!(

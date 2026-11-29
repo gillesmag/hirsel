@@ -1,4 +1,4 @@
-use super::{Error, Reader, Recovery};
+use super::{Error, Reader};
 
 pub struct HttpDefault {
     pub definition: u64,
@@ -100,7 +100,7 @@ pub(super) fn bind_error(r: &mut Reader<'_>) -> Result<String, Error> {
 }
 
 pub(super) fn generate(
-    description: &super::Describe,
+    description: &super::BindingIr<'_>,
     files: &mut std::collections::BTreeMap<String, String>,
 ) -> Result<(), Error> {
     use serde_json::json;
@@ -110,22 +110,10 @@ pub(super) fn generate(
         return Ok(());
     }
     let entries = description
-        .exported
+        .entries
         .iter()
         .enumerate()
-        .map(|(i, entry)| {
-            let mut key = entry.identity.clone();
-            key.extend(entry.args_fp.to_le_bytes());
-            key.extend(entry.result_fp.to_le_bytes());
-            // Match Runner's entry_key, including the recovery option tag.
-            key.push(match entry.recovery {
-                None => 0,
-                Some(Recovery::Recovered) => 1,
-                Some(Recovery::Unrecovered) => 2,
-                Some(Recovery::Participating) => 3,
-            });
-            (key, (i, entry))
-        })
+        .map(|(i, entry)| (entry.placement_key(), (i, entry)))
         .collect::<std::collections::BTreeMap<_, _>>();
     let mut js = String::from(include_str!("sdk_http.js"));
     js.push_str("\nimport * as codec from './codec.js';\n");
@@ -141,38 +129,30 @@ pub(super) fn generate(
         "import type * as codec from './codec.js';\n         import type {DecodedRow} from './entries.js';\n         import type {Change, Client, Clock, EventGap, HttpReply, HttpRequest, Occurrence, Outcome, Subscription, SubscriptionEnd} from './client.js';\n         export type HttpFailure = {tag: 'Rejected' | 'ConnectDenied' | 'Unavailable' | 'HttpStatus'} | {tag: 'Refused' | 'Fault'; code: string};\n         export type HttpResult<T> = HttpReply & {value?: T; error?: HttpFailure};\n         export type HttpRow<S, K, V> = {slot: S; table: string; key: K} & ({present: true; value: V} | {present: false});\n         export interface HttpBatch<V, R> {version: bigint; complete: number[]; groups: Array<{sub: number; value?: V; rows: R[]}>; outcomes: unknown[]}\n         export interface HttpOptions {url: string; fetch?: typeof fetch; credential?: string; clock?: Clock; onDiagnostic?: (message: string) => void}\n         export type HttpSubscriptionEnd = {tag: 'Ended'; reason: SubscriptionEnd} | {tag: 'Refused'; status: number; body: string} | {tag: 'Aborted' | 'ConnectDenied'};\n         export interface HttpSubscription<V, Slots extends object, Keys extends Record<keyof Slots, unknown>> extends Subscription<V, Slots, Keys> {readonly done: Promise<HttpSubscriptionEnd>}\n         export interface HttpSubscribeOptions<V, Slots extends object, Keys extends Record<keyof Slots, unknown>> {\n           signal?: AbortSignal;\n           onChange?: (sub: HttpSubscription<V, Slots, Keys>, change: Change<V, Slots>) => void;\n           onEnd?: (reason: SubscriptionEnd) => void;\n         }\n         export const httpBindings: {\n",
     );
     let mut calls = Vec::new();
-    for binding in &description.bindings {
+    for binding in description.bindings {
         let &(index, entry) = entries
             .get(&binding.entry)
             .ok_or("Malformed: HTTP binding references an unknown entry")?;
-        if entry.kind == 4 {
+        if entry.kind == super::EntryKind::Room {
             return Err("Malformed: an HTTP binding names a room entry".into());
         }
-        if entry.kind == 5 && binding.mode != "subscribe" {
+        if entry.kind == super::EntryKind::Event && binding.mode != "subscribe" {
             return Err("Malformed: event entries require HTTP Subscribe".into());
         }
-        let event = (entry.kind == 5)
-            .then(|| entry.event_schemas())
-            .transpose()?;
-        let args = super::Schema::read(&entry.args)?;
-        let result = super::Schema::read(if matches!(entry.kind, 2 | 5) {
-            &entry.value
-        } else {
-            &entry.result
-        })?;
-        let projections = entry
+        let event = &entry.event_payload;
+        let args = &entry.args;
+        let result = &entry.result;
+        let projections: Vec<_> = entry
             .slots
             .iter()
             .map(|slot| {
-                let key = super::Schema::read(&slot.key_json)?;
-                let value = super::Schema::read(&slot.value)?;
-                Ok(json!({
+                json!({
                     "slot": slot.name,
-                    "key": [key.root, json!(key.definitions)],
-                    "value": [value.root, json!(value.definitions)],
-                }))
+                    "key": [slot.key_json.root, slot.key_json.definitions],
+                    "value": [slot.row.root, slot.row.definitions],
+                })
             })
-            .collect::<Result<Vec<_>, Error>>()?;
+            .collect();
         let mut params = json!({
             "op": binding.op,
             "path": binding.path,
@@ -181,13 +161,13 @@ pub(super) fn generate(
             "fields": binding.fields.iter().map(|f| [&f.name, f.source]).collect::<Vec<_>>(),
             "args": [json!(args.root), json!(args.definitions)],
             "result": [json!(result.root), json!(result.definitions)],
-            "query": entry.kind == 2,
+            "query": entry.kind == super::EntryKind::Query,
             "projections": projections,
             "okStatus": binding.ok_status,
             "errorStatus": binding.error_status,
         });
-        if let Some(event) = &event {
-            params["event"] = json!([event.payload.root, event.payload.definitions]);
+        if let Some(payload) = event {
+            params["event"] = json!([payload.root, payload.definitions]);
         }
         let name = json!(binding.op);
         writeln!(
@@ -250,7 +230,7 @@ pub(super) fn generate(
             "stream" => format!(
                 "HttpResult<codec.Result{index}> | Exclude<Outcome<never>, {{tag: 'Returned'}}>"
             ),
-            _ if entry.kind == 2 => {
+            _ if entry.kind == super::EntryKind::Query => {
                 let rows = entry.slots.iter().enumerate().map(|(slot_index, slot)| {
                     format!("HttpRow<{}, codec.Key{index}_{slot_index}, codec.RowValue{index}_{slot_index}>", json!(slot.name))
                 }).collect::<Vec<_>>();

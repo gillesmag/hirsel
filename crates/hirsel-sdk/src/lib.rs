@@ -7,7 +7,11 @@ type Error = Box<dyn std::error::Error>;
 pub const RUNTIME: &str = include_str!("sdk_codec.js");
 const DECLARATIONS: &str = include_str!("sdk_codec.d.ts");
 
+pub mod binding;
 pub mod compute;
+pub mod contract;
+mod protocol;
+use binding::{BindingIr, EntryKind, SlotKind};
 mod describe;
 mod http;
 mod manifest;
@@ -64,22 +68,28 @@ impl<'a> Reader<'a> {
             Err("Malformed: trailing bytes".into())
         }
     }
-    fn ty(&mut self, key: bool) -> Result<Value, Error> {
+    fn ty(&mut self, key: bool, definitions: usize) -> Result<Value, Error> {
         let op = self.byte()?;
         Ok(match op {
             0..=13 | 20 => json!([op]),
-            14 | 16 => json!([op, self.ty(key)?]),
-            21 if key => json!([op, self.ty(key)?]),
-            15 | 17 => json!([op, self.ty(key)?, self.ty(key)?]),
+            14 | 16 => json!([op, self.ty(key, definitions)?]),
+            21 if key => json!([op, self.ty(key, definitions)?]),
+            15 | 17 => json!([op, self.ty(key, definitions)?, self.ty(key, definitions)?]),
             18 => {
                 let n = self.count()?;
                 let mut types = Vec::new();
                 for _ in 0..n {
-                    types.push(self.ty(key)?);
+                    types.push(self.ty(key, definitions)?);
                 }
                 json!([op, types])
             }
-            19 => json!([op, self.count()?]),
+            19 => {
+                let index = self.count()?;
+                if index >= definitions {
+                    return Err("Malformed: schema definition reference".into());
+                }
+                json!([op, index])
+            }
             _ => return Err(format!("Malformed: schema opcode {op}").into()),
         })
     }
@@ -127,14 +137,14 @@ impl Schema {
             4 => true,
             _ => return Err("Malformed: schema version".into()),
         };
-        let n = r.count()?;
+        let def_count = r.count()?;
         let mut definitions = Vec::new();
-        for _ in 0..n {
+        for _ in 0..def_count {
             let name = r.name()?;
             let count = r.count()?;
             let mut arguments = Vec::new();
             for _ in 0..count {
-                arguments.push(r.ty(key)?);
+                arguments.push(r.ty(key, def_count)?);
             }
             let kind = r.byte()?;
             let body = match kind {
@@ -143,7 +153,7 @@ impl Schema {
                     let mut fields = Vec::new();
                     for _ in 0..n {
                         fields.push(
-                            json!({"removed":r.removed()?,"name":r.name()?,"type":r.ty(key)?}),
+                            json!({"removed":r.removed()?,"name":r.name()?,"type":r.ty(key, def_count)?}),
                         );
                     }
                     json!(fields)
@@ -157,18 +167,18 @@ impl Schema {
                         let n = r.count()?;
                         let mut fields = Vec::new();
                         for _ in 0..n {
-                            fields.push(r.ty(key)?);
+                            fields.push(r.ty(key, def_count)?);
                         }
                         variants.push(json!({"removed":removed,"name":name,"fields":fields}));
                     }
                     json!(variants)
                 }
-                2 => r.ty(key)?,
+                2 => r.ty(key, def_count)?,
                 _ => return Err("Malformed: schema definition kind".into()),
             };
             definitions.push(json!({"name":name,"arguments":arguments,"kind":kind,"body":body}));
         }
-        let root = r.ty(key)?;
+        let root = r.ty(key, def_count)?;
         r.done()?;
         Ok(Self {
             root,
@@ -193,55 +203,56 @@ impl Schema {
     fn type_declarations(&self, name: &str) -> String {
         let mut out = String::new();
         for (i, d) in self.definitions.iter().enumerate() {
-            let mut ty = match d["kind"].as_u64().unwrap() {
-                0 => format!(
-                    "{{ {} }}",
-                    d["body"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .filter(|f| f["removed"] == false)
-                        .map(|f| format!("{}: {}", f["name"], Self::typescript(&f["type"], name)))
-                        .collect::<Vec<_>>()
-                        .join("; ")
-                ),
-                1 => d["body"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .filter(|v| v["removed"] == false)
-                    .map(|v| {
-                        let fields = v["fields"].as_array().unwrap();
-                        let payload = match fields.len() {
-                            0 => String::new(),
-                            1 => format!("; value: {}", Self::typescript(&fields[0], name)),
-                            _ => format!(
-                                "; values: [{}]",
-                                fields
-                                    .iter()
-                                    .map(|f| Self::typescript(f, name))
-                                    .collect::<Vec<_>>()
-                                    .join(", ")
-                            ),
-                        };
-                        format!("{{ tag: {}{payload} }}", v["name"])
-                    })
-                    .collect::<Vec<_>>()
-                    .join(" | "),
-                _ => Self::typescript(&d["body"], name),
-            };
-            if ty.is_empty() {
-                ty = "never".into();
-            }
+            let ty = Self::definition_type(d, &|index| format!("{name}Def{index}"));
             out.push_str(&format!("export type {name}Def{i} = {ty};\n"));
         }
         out.push_str(&format!(
             "export type {name} = {};\n",
-            Self::typescript(&self.root, name)
+            Self::typescript(&self.root, &|index| format!("{name}Def{index}"))
         ));
         out
     }
-    fn typescript(t: &Value, prefix: &str) -> String {
+    fn definition_type(d: &Value, reference: &dyn Fn(usize) -> String) -> String {
+        let ty = match d["kind"].as_u64().unwrap() {
+            0 => format!(
+                "{{ {} }}",
+                d["body"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|f| f["removed"] == false)
+                    .map(|f| format!("{}: {}", f["name"], Self::typescript(&f["type"], reference)))
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            ),
+            1 => d["body"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|v| v["removed"] == false)
+                .map(|v| {
+                    let fields = v["fields"].as_array().unwrap();
+                    let payload = match fields.len() {
+                        0 => String::new(),
+                        1 => format!("; value: {}", Self::typescript(&fields[0], reference)),
+                        _ => format!(
+                            "; values: [{}]",
+                            fields
+                                .iter()
+                                .map(|f| Self::typescript(f, reference))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ),
+                    };
+                    format!("{{ tag: {}{payload} }}", v["name"])
+                })
+                .collect::<Vec<_>>()
+                .join(" | "),
+            _ => Self::typescript(&d["body"], reference),
+        };
+        if ty.is_empty() { "never".into() } else { ty }
+    }
+    fn typescript(t: &Value, reference: &dyn Fn(usize) -> String) -> String {
         let op = t[0].as_u64().unwrap();
         match op {
             0 => "undefined".into(),
@@ -250,30 +261,30 @@ impl Schema {
             6 | 10 => "bigint".into(),
             3..=12 => "number".into(),
             14 if t[1] == json!([3]) => "Uint8Array".into(),
-            14 => format!("Array<{}>", Self::typescript(&t[1], prefix)),
+            14 => format!("Array<{}>", Self::typescript(&t[1], reference)),
             15 => format!(
                 "ReadonlyMap<{}, {}>",
-                Self::typescript(&t[1], prefix),
-                Self::typescript(&t[2], prefix)
+                Self::typescript(&t[1], reference),
+                Self::typescript(&t[2], reference)
             ),
-            16 => format!("Option<{}>", Self::typescript(&t[1], prefix)),
+            16 => format!("Option<{}>", Self::typescript(&t[1], reference)),
             17 => format!(
                 "Result<{}, {}>",
-                Self::typescript(&t[1], prefix),
-                Self::typescript(&t[2], prefix)
+                Self::typescript(&t[1], reference),
+                Self::typescript(&t[2], reference)
             ),
             18 => format!(
                 "[{}]",
                 t[1].as_array()
                     .unwrap()
                     .iter()
-                    .map(|t| Self::typescript(t, prefix))
+                    .map(|t| Self::typescript(t, reference))
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
-            19 => format!("{prefix}Def{}", t[1]),
+            19 => reference(t[1].as_u64().unwrap() as usize),
             20 => "never".into(),
-            21 => format!("{{ value: {} }}", Self::typescript(&t[1], prefix)),
+            21 => format!("{{ value: {} }}", Self::typescript(&t[1], reference)),
             _ => unreachable!(),
         }
     }
@@ -389,9 +400,13 @@ impl RoomSchemas {
     }
 }
 
-pub(crate) struct QuerySlot {
+#[derive(serde::Serialize)]
+pub struct QuerySlot {
+    pub kind: SlotKind,
+    pub key_json: Schema,
     pub name: String,
     pub key: Schema,
+    #[serde(rename = "value")]
     pub row: Schema,
 }
 
@@ -435,18 +450,22 @@ impl Exported {
         }
         let mut slots = Vec::new();
         for slot in &self.slots {
-            let key = match slot.kind {
-                0 | 2 => Schema::read(&slot.key)?,
-                1 if slot.key.is_empty() => Schema::read(&[4, 0, 0, 0, 0, 0])?,
+            let (kind, key) = match slot.kind {
+                0 => (SlotKind::Table, Schema::read(&slot.key)?),
+                2 => (SlotKind::Log, Schema::read(&slot.key)?),
+                1 if slot.key.is_empty() => (SlotKind::Cell, Schema::read(&[4, 0, 0, 0, 0, 0])?),
                 _ => return Err("Malformed: query slot kind or key schema".into()),
             };
             let row = Schema::read(&slot.value)?;
-            if !key.key || row.key {
+            let key_json = Schema::read(&slot.key_json)?;
+            if !key.key || row.key || key_json.key {
                 return Err(
                     "Malformed: slot needs an ordered key schema and a value schema".into(),
                 );
             }
             slots.push(QuerySlot {
+                kind,
+                key_json,
                 name: slot.name.clone(),
                 key,
                 row,
@@ -465,7 +484,17 @@ impl Exported {
         if r.bytes()? != self.value {
             return Err("Malformed: room result disagrees with its value schema".into());
         }
-        r.bytes()?;
+        let slots_bytes = r.bytes()?;
+        let mut slots = Reader::new(&slots_bytes);
+        if slots.count()? != self.slots.len() {
+            return Err("Malformed: room slot count".into());
+        }
+        for slot in &self.slots {
+            if &describe::read_slot(&mut slots)? != slot {
+                return Err("Malformed: room slot schema".into());
+            }
+        }
+        slots.done()?;
         let state = Schema::read(&r.bytes()?)?;
         let message = Schema::read(&r.bytes()?)?;
         let (peers, state_max, message_max) =
@@ -537,17 +566,27 @@ pub fn place_error(bytes: &[u8]) -> Result<String, Error> {
 
 /// Complete all generation before touching the requested output directory.
 pub fn generate(describe: &Describe) -> Result<BTreeMap<String, String>, Error> {
-    let paths = stub_paths(describe)?;
+    generate_with_frame(
+        describe,
+        include_bytes!("../../../core/programs/runner/frame-schema.bin"),
+    )
+}
+
+fn generate_with_frame(
+    describe: &Describe,
+    frame_schema: &[u8],
+) -> Result<BTreeMap<String, String>, Error> {
+    let ir = BindingIr::from_describe(describe)?;
     let mut js = RUNTIME.to_owned();
     let mut dts = DECLARATIONS.to_owned();
     let mut entries = "import * as codec from './codec.js';\n".to_owned();
-    entries.push_str(&format!("export const identity = Object.freeze({{digest:Uint8Array.from({}),target:{},n_place:{}n}});\n",json!(describe.digest),json!(describe.target),describe.n_place));
+    entries.push_str(&format!("export const identity = Object.freeze({{digest:Uint8Array.from({}),target:{},n_place:{}n}});\n",json!(ir.digest),json!(ir.target),ir.n_place));
     entries.push_str(&format!(
         "export const tables = Object.freeze({});\n",
-        json!(describe.tables)
+        json!(ir.tables)
     ));
     entries.push_str("export const want = [\n");
-    for entry in &describe.exported {
+    for entry in &ir.entries {
         let recovery = match entry.recovery {
             Some(kind) => format!("{{tag:'Some',value:{{tag:'{}'}}}}", kind.wire_name()),
             None => "{tag:'None'}".into(),
@@ -560,17 +599,8 @@ pub fn generate(describe: &Describe) -> Result<BTreeMap<String, String>, Error> 
         ));
     }
     entries.push_str("];\nexport const recovery = Object.freeze(want.map(entry => entry.recovery.tag === 'None' ? null : entry.recovery.value.tag.toLowerCase()));\nexport const kind = Object.freeze([");
-    for entry in &describe.exported {
-        let kind = match entry.kind {
-            0 => "compute",
-            1 => "transact",
-            2 => "query",
-            3 => "granted",
-            4 => "room",
-            5 => "event",
-            _ => return Err("Malformed: exported entry kind".into()),
-        };
-        entries.push_str(&format!("{},", json!(kind)));
+    for entry in &ir.entries {
+        entries.push_str(&format!("{},", json!(entry.kind)));
     }
     entries.push_str("]);\nexport function bind(client) {\nconst call = Object.create(null), subscribe = Object.create(null), subscribeDecoded = Object.create(null), room = Object.create(null);\nconst ns = (root, path) => path.reduce((o, k) => o[k] ??= Object.create(null), root);\n");
     let mut calls = StubTypes::default();
@@ -578,41 +608,33 @@ pub fn generate(describe: &Describe) -> Result<BTreeMap<String, String>, Error> 
     let mut decoded = StubTypes::default();
     let mut rooms = StubTypes::default();
     let mut has_events = false;
-    for (i, entry) in describe.exported.iter().enumerate() {
-        let args = Schema::read(&entry.args)?;
+    for (i, entry) in ir.entries.iter().enumerate() {
+        let args = &entry.args;
         let arg_name = format!("Args{i}");
         js.push_str(&args.javascript(&arg_name));
         dts.push_str(&args.declarations(&arg_name));
-        let path = &paths[i];
+        let path = &entry.path;
         let (name, module) = path.split_last().expect("stub path has a module");
         let at = |root: &str| format!("ns({root},{})[{}]", json!(module), json!(name));
-        if matches!(entry.kind, 2 | 4 | 5) {
-            let room_schemas = if entry.kind == 4 {
-                Some(entry.room_schemas()?)
-            } else {
-                None
-            };
-            let (query, payload) = if entry.kind == 5 {
-                let event = entry.event_schemas()?;
-                (event.query, Some(event.payload))
-            } else {
-                (entry.query_schemas()?, None)
-            };
-            if entry.kind == 2 {
+        if matches!(
+            entry.kind,
+            EntryKind::Query | EntryKind::Room | EntryKind::Event
+        ) {
+            if entry.kind == EntryKind::Query {
                 entries.push_str(&format!("{} = (args,onChange,onEnd) => client.subscribe(want[{i}],codec.{arg_name}.encode(args),onChange,onEnd);\n", at("subscribe")));
                 subscriptions.insert(path, format!(
                     "(args: codec.{arg_name}, onChange: (sub: Subscription, change: Change<Uint8Array, Record<number, SlotRow>>) => void, onEnd?: (reason: SubscriptionEnd) => void) => Subscription"
                 ));
             }
             let value = format!("Value{i}");
-            js.push_str(&query.value.javascript(&value));
-            dts.push_str(&query.value.declarations(&value));
+            js.push_str(&entry.result.javascript(&value));
+            dts.push_str(&entry.result.declarations(&value));
             let mut names = Vec::new();
             let mut key_codecs = Vec::new();
             let mut row_codecs = Vec::new();
             let mut slot_types = Vec::new();
             let mut slot_keys = Vec::new();
-            for (s, slot) in query.slots.iter().enumerate() {
+            for (s, slot) in entry.slots.iter().enumerate() {
                 let key = format!("Key{i}_{s}");
                 let row = format!("RowValue{i}_{s}");
                 js.push_str(&slot.key.javascript(&key));
@@ -636,15 +658,15 @@ pub fn generate(describe: &Describe) -> Result<BTreeMap<String, String>, Error> 
             );
             let slots = format!("{{ {} }}", slot_types.join("; "));
             let keys = format!("{{ {} }}", slot_keys.join("; "));
-            if let Some(payload) = payload {
+            if let Some(payload) = &entry.event_payload {
                 has_events = true;
                 let payload_name = format!("Payload{i}");
                 js.push_str(&payload.javascript(&payload_name));
                 dts.push_str(&payload.declarations(&payload_name));
                 js.push_str(&format!(
                     "export const EventGroup{i} = makeEventGroup({}, {}, {}, {});\n",
-                    query.value.root,
-                    json!(query.value.definitions),
+                    entry.result.root,
+                    json!(entry.result.definitions),
                     payload.root,
                     json!(payload.definitions),
                 ));
@@ -664,7 +686,7 @@ pub fn generate(describe: &Describe) -> Result<BTreeMap<String, String>, Error> 
                 ));
                 continue;
             }
-            if let Some(live) = room_schemas {
+            if let Some(live) = &entry.room {
                 let (state, message) = (format!("State{i}"), format!("Message{i}"));
                 js.push_str(&live.state.javascript(&state));
                 js.push_str(&live.message.javascript(&message));
@@ -689,7 +711,7 @@ pub fn generate(describe: &Describe) -> Result<BTreeMap<String, String>, Error> 
             let sub = format!("Subscription<codec.{value}, {slots}, {keys}>");
             decoded.insert(path, format!("(args: codec.{arg_name}, onChange: (sub: {sub}, change: Change<codec.{value}, {slots}>) => void, onEnd?: (reason: SubscriptionEnd) => void) => {sub}"));
         } else {
-            let result = Schema::read(&entry.result)?;
+            let result = &entry.result;
             let result_name = format!("Result{i}");
             js.push_str(&result.javascript(&result_name));
             dts.push_str(&result.declarations(&result_name));
@@ -748,7 +770,6 @@ pub fn generate(describe: &Describe) -> Result<BTreeMap<String, String>, Error> 
         rooms.render()
     );
     let mut files = BTreeMap::from([
-        ("package.json".into(), "{\"type\":\"module\"}\n".into()),
         ("codec.js".into(), js),
         ("codec.d.ts".into(), dts),
         ("entries.js".into(), entries),
@@ -810,15 +831,16 @@ pub fn generate(describe: &Describe) -> Result<BTreeMap<String, String>, Error> 
             include_str!("../../../sdk/client/wire.ts").into(),
         ),
     ]);
-    http::generate(describe, &mut files)?;
-    let http_import = if describe.bindings.is_empty() {
+    http::generate(&ir, &mut files)?;
+    let http_import = if ir.bindings.is_empty() {
         "const bindHttp = (_client: Client, _options: {url: string; fetch: typeof fetch}) => ({});"
     } else {
         "import {bindHttp} from './http.js';"
     };
     let place = format!("{http_import}\n{}", include_str!("sdk_place.ts"));
     files.insert("place.ts".into(), place);
-    files.insert("manifest.json".into(), manifest::render(describe, &paths)?);
+    files.insert("manifest.json".into(), manifest::render(&ir)?);
+    protocol::emit(frame_schema, &mut files)?;
     Ok(files)
 }
 pub fn write(describe: &Describe, out: &Path) -> Result<(), Error> {
@@ -827,44 +849,7 @@ pub fn write(describe: &Describe, out: &Path) -> Result<(), Error> {
 }
 
 pub fn write_with_frame(describe: &Describe, frame_schema: &[u8], out: &Path) -> Result<(), Error> {
-    let mut files = generate(describe)?;
-    let schema = Schema::read(frame_schema)?;
-    files
-        .get_mut("codec.js")
-        .unwrap()
-        .push_str(&schema.javascript("Frame"));
-    files
-        .get_mut("codec.d.ts")
-        .unwrap()
-        .push_str(&schema.declarations("Frame"));
-    for name in ["Outcome", "Fault", "Refusal", "StreamId", "Part"] {
-        let index = schema
-            .definitions
-            .iter()
-            .position(|d| {
-                d["name"]
-                    .as_str()
-                    .is_some_and(|path| path.rsplit(['.', '/']).next() == Some(name))
-            })
-            .ok_or_else(|| format!("Frame schema has no {name}"))?;
-        if name == "Outcome"
-            && let Some(http) = files.get_mut("http.js")
-        {
-            http.push_str(&format!(
-                "const outcomeSchema = [[19,{index}],{}];\n",
-                json!(schema.definitions)
-            ));
-        }
-        files.get_mut("codec.js").unwrap().push_str(&format!(
-            "export const {name} = makeCodec([19,{index}],{});\n",
-            json!(schema.definitions)
-        ));
-        files.get_mut("codec.d.ts").unwrap().push_str(&format!(
-            "export type {name} = FrameDef{index};\nexport const {name}: Codec<{name}>;\n"
-        ));
-    }
-    files.insert("frame.js".into(),"export {Frame,Outcome,Fault,Refusal,StreamId,Part} from './codec.js';\nexport const subprotocol = 'hirsel.5';\nexport const Raised = Object.freeze({Overflow:1,Bounds:2,Division:3,Unwrap:4,Fail:5,Cancelled:6,Capacity:7,OutOfTime:8,Stack:10});\nexport const BadKind = Object.freeze({Truncated:0,Invalid:1,Utf8:2,Duplicate:3,Trailing:4,Schema:5,Value:6});\n".into());
-    files.insert("frame.d.ts".into(),"export {Frame,Outcome,Fault,Refusal,StreamId,Part} from './codec.js';\nexport const subprotocol: 'hirsel.5';\nexport const Raised: Readonly<{Overflow:1; Bounds:2; Division:3; Unwrap:4; Fail:5; Cancelled:6; Capacity:7; OutOfTime:8; Stack:10}>;\nexport const BadKind: Readonly<{Truncated:0; Invalid:1; Utf8:2; Duplicate:3; Trailing:4; Schema:5; Value:6}>;\n".into());
+    let files = generate_with_frame(describe, frame_schema)?;
     write_files(files, out)
 }
 

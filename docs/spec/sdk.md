@@ -225,8 +225,12 @@ optimistic writes in the same commit. Equal encoded rows and values stay
 silent. After loss or Reset, reads remain `Pending` until the fresh instance
 completes. A successful outcome arriving early keeps its overlay until every
 subscription it wrote has completed or ended. Failures remove the overlay
-immediately. If an instance is current and the server delivers a successful
-outcome before its rows in a later Batch, the visible row can revert briefly.
+immediately. Runner rule 9 orders content and replies in the delivered update.
+If ordinary query content bounces, the reply may arrive alone and a later
+complete repairs the image. If an exact event bounces, Reset signals a gap.
+A later complete restores the image while the missed occurrences remain lost.
+A waiter for repaired rows needs a matching Place/history, principal and live
+handle, with a deadline. See the [client contract](CLIENT-SPEC.md#4-recovery-delivery-version-and-repair).
 
 Server rows and Draft writes use the same encoded key in decoded slots,
 so confirmation can keep an optimistically inserted row even when the slot
@@ -282,20 +286,22 @@ the Describe allowance, timeout, and native build options. Only `sdk ts`
 takes `--output`.
 
 The manifest is a compact UTF-8 JSON object with lexicographically sorted
-object keys and a final newline. It has four fields.
+object keys and a final newline. The writer omits the optional hooks field when the Place has no session hooks.
 
 | Field | Contents |
 | --- | --- |
-| `version` | Integer `1` for this manifest format. |
+| `version` | Integer `2`. |
 | `launch` | `digest`, `target`, `n_place`, and `revision` from Describe. |
 | `tables` | Declared collections in Describe order. Each has `name`, `id`, `owner`, and the store catalog's numeric `kind`. |
 | `entries` | Exported entries in registration order. |
+| `hooks` (optional) | Registered session hooks in role order, connect then disconnect when both exist. Each has `role` (`connect` or `disconnect`), byte-array `identity` and `revision`, and decimal-string u64 `byte_limit` and `step_limit`. |
 
 Each entry has `module` (an array of decoded module path components) and
 `name` (the decoded function name). Together they give the TypeScript stub
 path from section 4. `identity` retains the full PROG-9 entry identity,
 including the instance and signature. `kind` is `compute`, `transact`,
-`query`, `granted`, or `room`. `args_fp`, `result_fp`, and `revision` come from
+`query`, `granted`, `room`, or `event`. Every entry has `recovery`. For a transaction it is
+`recovered`, `unrecovered`, or `participating`. Other entries carry JSON null. `args_fp`, `result_fp`, and `revision` come from
 Describe. The launch's `n_place` and both fingerprints are decimal strings
 to preserve all 64 bits. `digest`, `identity`, and `revision` are arrays of
 byte integers.
@@ -309,7 +315,9 @@ cell has the ordered unit codec for `key`. Calls have an empty `slots` array.
 A room's `result` is its admission view's Grant codec and `slots` its declared
 slots, as for a query. Only a room has `room`: its `state` and `message` value
 codecs and the `peers`, `state_max`, and `message_max` bounds from
-`runner.room`.
+`runner.room`. An event entry's `args` encodes its topic, `result` its projected
+value, and `slots` its declared rows. Its `event` object has one field,
+`payload`, the codec for an exact occurrence. Hook metadata is separate from callable entries.
 
 A codec AST has `key` (true for ordered keys, false for values), `root` (a
 type expression), and `definitions` (an array indexed from zero). A nominal
