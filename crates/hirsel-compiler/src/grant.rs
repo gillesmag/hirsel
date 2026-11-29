@@ -70,7 +70,7 @@ impl Designation {
     /// Validate the borrowed grant message before a helper can copy it or open scratch.
     pub fn admit(&self, input: &[u8], source: Option<&[u8]>) -> Result<(), (u64, Vec<u8>)> {
         if let Some(path) = source {
-            if path.len() > read_source::MAX_PATH {
+            if path.len() > read_source::MAX_REQUEST {
                 return Err((1, Vec::new()));
             }
             if input.len() as u64 > self.bounds.max_raw_content_bytes {

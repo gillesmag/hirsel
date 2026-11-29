@@ -777,14 +777,8 @@ impl NameIndex {
     }
     pub fn index_item(&mut self, module: ModuleId, source: SourceId, ordinal: u32, item: Item<'_>) {
         let root = item.tree.node(item.root);
-        let kind = match root.kind {
-            NodeKind::Function => DefinitionKind::Function,
-            NodeKind::Constant => DefinitionKind::Constant,
-            NodeKind::TypeDecl | NodeKind::ResourceType | NodeKind::ScopedType => {
-                DefinitionKind::Type
-            }
-            NodeKind::CloneHook => DefinitionKind::Clone,
-            _ => return,
+        let Some(kind) = DefinitionKind::of_node(root.kind) else {
+            return;
         };
         let Some(t) = root.token else { return };
         // An assertion (`const _`, LANG-20) names nothing: like a clone body it is
@@ -843,7 +837,7 @@ impl NameIndex {
         let mut d = Definition {
             name,
             kind,
-            visibility: Visibility::Module,
+            visibility: Visibility::of_item(item),
             opaque: false,
             site,
             fields: Rows::default(),
@@ -853,8 +847,6 @@ impl NameIndex {
         for &child in item.tree.children(item.root) {
             let n = item.tree.node(child);
             match n.kind {
-                NodeKind::Public => d.visibility = Visibility::Public,
-                NodeKind::PackageVisibility => d.visibility = Visibility::Package,
                 NodeKind::Opaque => d.opaque = true,
                 NodeKind::Fields | NodeKind::Variants => {
                     let start = self.member_names.len() as u32;

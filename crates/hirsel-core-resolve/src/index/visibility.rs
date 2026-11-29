@@ -7,7 +7,32 @@ pub enum Visibility {
     Public,
 }
 
+impl DefinitionKind {
+    pub fn of_node(node: NodeKind) -> Option<Self> {
+        match node {
+            NodeKind::Function => Some(Self::Function),
+            NodeKind::Constant => Some(Self::Constant),
+            NodeKind::TypeDecl | NodeKind::ResourceType | NodeKind::ScopedType => Some(Self::Type),
+            NodeKind::CloneHook => Some(Self::Clone),
+            _ => None,
+        }
+    }
+}
+
 impl Visibility {
+    pub fn of_item(item: Item<'_>) -> Self {
+        item.tree
+            .children(item.root)
+            .iter()
+            .fold(Self::Module, |visibility, &child| {
+                match item.tree.node(child).kind {
+                    NodeKind::Public => Self::Public,
+                    NodeKind::PackageVisibility => Self::Package,
+                    _ => visibility,
+                }
+            })
+    }
+
     pub fn visible_from(self, index: &NameIndex, owner: ModuleId, reader: ModuleId) -> bool {
         match self {
             Self::Module => owner == reader,

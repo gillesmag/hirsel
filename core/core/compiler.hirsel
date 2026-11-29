@@ -94,10 +94,13 @@ pub type Refusal = Rejected(String) | Unsupported(String) | Limit(ResourceLimit)
 // complete reply to the empty owned carrier before returning its refusal tag.
 fn check(c: Compiler, request: Bytes, mut reply: Bytes) -> u64 waits
 
-pub type SourceReadError = InvalidPath | MissingPath | MalformedArchive | Limit(ResourceLimit)
-    | Busy | Unavailable(String) | Internal(String)
+pub type IndexLimit = Files | LibraryBytes | FileBytes | LineBytes | Lines | Exports
 
-fn read_member(c: Compiler, content: Bytes, path: Bytes, limit: u64, mut reply: Bytes) -> u64 waits
+pub type SourceReadError = IndexLimit(IndexLimit) | InvalidPath | MissingPath | MalformedArchive
+    | Limit(ResourceLimit) | Busy | Unavailable(String) | Internal(String)
+
+fn read_archive(c: Compiler, content: Bytes, request: Bytes, limit: u64, mut reply: Bytes) ->
+    u64 waits
 
 /// Read one UTF-8 member by its canonical relative path in a library's C v3 bytes.
 /// The caller verifies the release root before reading. The limit is in bytes.
@@ -106,13 +109,30 @@ pub fn read_source(c: Compiler, content: Bytes, path: String, limit: u64) -> Res
     if string.byte_len(path) > 1024 {
         return Error(InvalidPath)
     }
+    let mut request: Bytes = list.new()
+    list.push(mut request, 0)
+    list.append(mut request, string.as_bytes(path))
+    let reply = archive(c, content, request, limit)?
+    Ok(string.from_utf8(take reply) ?=> |_| Internal("source worker reply is not UTF-8"))
+}
+
+fn archive(c: Compiler, content: Bytes, request: Bytes, limit: u64) -> Result[Bytes,
+    SourceReadError] waits {
     let mut reply: Bytes = list.new()
-    let tag = read_member(c, content, string.as_bytes(path), limit, mut reply)
+    let tag = read_archive(c, content, request, limit, mut reply)
     if tag == 0 {
-        return match string.from_utf8(take reply) {
-            Ok(text) => Ok(take text),
-            Error(_) => Error(Internal("source worker reply is not UTF-8")),
+        return Ok(take reply)
+    }
+    if tag >= 12 && tag <= 17 {
+        let reason: IndexLimit = match tag {
+            12u64 => Files,
+            13u64 => LibraryBytes,
+            14u64 => FileBytes,
+            15u64 => LineBytes,
+            16u64 => Lines,
+            _ => Exports,
         }
+        return Error(IndexLimit(take reason))
     }
     if tag == 1 {
         return Error(InvalidPath)
@@ -145,6 +165,135 @@ pub fn read_source(c: Compiler, content: Bytes, path: String, limit: u64) -> Res
         return Error(MalformedArchive)
     }
     Error(Unavailable(result.unwrap(string.from_utf8(take reply))))
+}
+
+/// Discovery bounds are independent of the designated compiler's admission limits.
+pub type IndexBounds {
+    files: u64,
+    byte_count: u64,
+    file_bytes: u64,
+    lines: u64,
+    line_bytes: u64,
+    exports: u64,
+    output_bytes: u64
+}
+
+pub type Member {
+    ordinal: u64,
+    path: String,
+    modules: List[String],
+    byte_count: u64,
+    lines: u64
+}
+
+pub type Declaration {
+    kind: String,
+    name: String,
+    offset: u64
+}
+
+pub type IndexedMember {
+    file: Member,
+    source: String,
+    declarations: List[Declaration]
+}
+
+pub type FileList {
+    total: u64,
+    files: List[Member]
+}
+
+pub type MemberWindow {
+    sidebar: FileList,
+    file: Member,
+    previous: Option[u64],
+    next: Option[u64],
+    source: String
+}
+
+fn member(b: Bytes, mut at: u64) -> Member {
+    Member(ordinal: count(b, mut at), path: read_text(b, mut at), modules: strings(b, mut at),
+        byte_count: count(b, mut at), lines: count(b, mut at))
+}
+
+pub fn index_release(c: Compiler, content: Bytes, bounds: IndexBounds) -> Result[List[
+    IndexedMember], SourceReadError] waits {
+    let mut request: Bytes = list.new()
+    list.push(mut request, 1)
+    for n in[bounds.files, bounds.byte_count, bounds.file_bytes, bounds.lines, bounds.line_bytes,
+        bounds.exports] {
+        list.put_word_le(mut request, n)
+    }
+    let data = archive(c, content, request, bounds.output_bytes)?
+    let mut at = 0u64
+    let files = count(data, mut at)
+    let mut items: List[IndexedMember] = list.with_capacity(files)
+    for _ in 0u64 .. files {
+        work_steps(0, 1)
+        let file = member(data, mut at)
+        let source = read_text(data, mut at)
+        let n = count(data, mut at)
+        let mut declarations: List[Declaration] = list.with_capacity(n)
+        for _ in 0u64 .. n {
+            work_steps(0, 1)
+            let kind = match byte(data, mut at) {
+                0u8 => "function",
+                1u8 => "constant",
+                _ => "type",
+            }
+            list.push(mut declarations, Declaration(kind: string.from(kind), name: read_text(data,
+                mut at), offset: count(data, mut at)))
+        }
+        list.push(mut items, IndexedMember(file: take file, source: take source,
+            declarations: take declarations))
+    }
+    Ok(take items)
+}
+
+fn sidebar(b: Bytes, mut at: u64) -> FileList {
+    let total = count(b, mut at)
+    let n = count(b, mut at)
+    let mut files: List[Member] = list.with_capacity(n)
+    for _ in 0u64 .. n {
+        work_steps(0, 1)
+        list.push(mut files, member(b, mut at))
+    }
+    FileList(total: total, files: take files)
+}
+
+pub fn list_source(c: Compiler, content: Bytes, first: u64, limit: u64) -> Result[FileList,
+    SourceReadError] waits {
+    let mut request: Bytes = list.new()
+    list.push(mut request, 2)
+    list.put_word_le(mut request, first)
+    let data = archive(c, content, request, limit)?
+    let mut at = 0u64
+    Ok(sidebar(data, mut at))
+}
+
+fn neighbor(b: Bytes, mut at: u64) -> Option[u64] {
+    let n = count(b, mut at)
+    if n == 0 {
+        None
+    } else {
+        Some(n)
+    }
+}
+
+pub fn read_window(c: Compiler, content: Bytes, path: String, first_line: u64, sidebar_from: u64,
+    limit: u64) -> Result[MemberWindow, SourceReadError] waits {
+    if string.byte_len(path) > 1024 || first_line == 0 {
+        return Error(InvalidPath)
+    }
+    let mut request: Bytes = list.new()
+    list.push(mut request, 3)
+    list.put_word_le(mut request, sidebar_from)
+    list.put_word_le(mut request, first_line)
+    list.append(mut request, string.as_bytes(path))
+    let data = archive(c, content, request, limit)?
+    let mut at = 0u64
+    Ok(MemberWindow(sidebar: sidebar(data, mut at), file: member(data, mut at), previous: neighbor(
+        data, mut at), next: neighbor(data, mut at), source: read_text(data, mut at)))
 }
 
 fn put_bytes(mut out: Bytes, b: Bytes) {

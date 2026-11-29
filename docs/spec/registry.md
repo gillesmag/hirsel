@@ -181,6 +181,21 @@ its signed release root before requesting the source. The MCP, HTTP and CLI disc
 entries require a `Compiler` grant. The registry checks [`host.registry.mcp_source_bytes`](../operator-settings.md#host-registry-mcp-source-bytes) against the escaped reply budget before fetching source. An `Internal` source
 refusal returns HTTP 500 with `["internal"]` on the JSON discovery route.
 
+Discovery can request a library inventory through the same confined Compiler grant.
+`compiler.index_release` decodes the verified C once. It returns members in canonical path
+order with their assigned module components, original UTF-8 bytes and public declarations.
+A declaration records the syntax kind, name and byte offset of its first significant token.
+The inventory excludes foreign artifacts. The caller supplies ceilings on file count,
+aggregate and per-file bytes, line count, bytes per line, public declarations and encoded
+output. A deterministic input limit identifies the dimension that refused the inventory.
+
+`compiler.list_source` returns a page of member metadata by ordinal. A historical
+`compiler.read_window` returns the selected member, a sidebar page, the original bytes
+in the requested window and the starts of its neighboring windows. A line feed advances
+one line. The CR in CRLF belongs to the terminator. A trailing line feed adds no empty
+line. All three operations use the source worker's confinement and preserve its typed
+resource and availability refusals.
+
 ## 3. The two logs
 
 The release and status prefixes are `/log` and `/status`, respectively. Their distinct
