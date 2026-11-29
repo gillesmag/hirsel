@@ -172,10 +172,13 @@ fn store_grants(
     })
 }
 
-pub(super) fn exercise_factory(loader: &Loader, bytes: &[u8]) {
+pub(super) fn exercise_factory(
+    loader: &Loader,
+    bytes: &[u8],
+    image: &PackedImage,
+    schema: Descriptor<'_>,
+) {
     let module = Module::parse(bytes).unwrap();
-    let installed = loader.image(bytes, true).unwrap();
-    let bindings = installed.bindings(bytes).unwrap().unwrap();
     let server = module
         .entries()
         .find(|entry| entry.role == hirsel_mod::EntryRole::ServingFactory)
@@ -190,39 +193,38 @@ pub(super) fn exercise_factory(loader: &Loader, bytes: &[u8]) {
         ),
         Err(hirsel_code::Refusal::NoEntry)
     ));
-    let execution =
-        hirsel_core_rt::run_stop::Execution::in_pool(hirsel_pack::loader_handle(loader).unwrap())
+    ContainedWorker::scope(|runtime| {
+        let slot = PackedSlot::new(loader).unwrap();
+        let place = slot
+            .install(runtime, 0, image, schema, 64 << 20, 262144)
             .unwrap();
-    let mut os = os_provider();
-    let provider = os.provider();
-    let grants = store_grants(&provider);
-    let result = configured_worker(
-        128 << 20,
-        &grants,
-        |_| unreachable!(),
-        |cfg, _| {
-            let words = [0, 1, 2];
-            let cfg = hirsel_rt_kernel::process::Config {
-                grants: words.as_ptr(),
-                grants_len: words.len(),
-                ..*cfg
-            };
-            // SAFETY: the checked factory takes Args, Clock and Random. Its admitted
-            // installation, grant descriptors and provider live through worker return.
-            unsafe {
-                hirsel_core_rt::run_stop::run_contained_worker(
-                    &execution,
-                    &cfg,
-                    std::mem::transmute::<usize, process::Entry>(bindings.serving_factory.unwrap()),
-                )
-            }
-        },
-    );
-    assert_eq!(
-        result,
-        Ok(71),
-        "package factory must open and close the Store"
-    );
+        let mut os = os_provider();
+        let provider = os.provider();
+        let grants = store_grants(&provider);
+        let result = configured_worker(
+            128 << 20,
+            &grants,
+            |_| unreachable!(),
+            |cfg, _| {
+                let words = [0, 1, 2];
+                let cfg = hirsel_rt_kernel::process::Config {
+                    grants: words.as_ptr(),
+                    grants_len: words.len(),
+                    ..*cfg
+                };
+                // SAFETY: the factory takes Args, Clock and Random; the grants,
+                // descriptors and provider remain live through endpoint retirement.
+                let status = unsafe { place.serve(&mut loader.worker(), runtime, &cfg) }.unwrap();
+                Ok(status)
+            },
+        );
+        assert_eq!(
+            result,
+            Ok(71),
+            "package factory must open and close the Store"
+        );
+    })
+    .unwrap();
 }
 
 pub(super) fn served(

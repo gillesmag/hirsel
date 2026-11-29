@@ -948,7 +948,10 @@ stream to that Place's Front once. Its PACK-7 import class is Provider. It has
 no operands and returns an empty option when the stream is absent or already taken. The factory receives
 no listener grant. Only the serving endpoint may enter the factory. A request for
 a published function cannot select either root. PACK-7 admits their combined imports
-before activation. A process-hosted Place enters through the Serve root.
+before activation. On entry the packed endpoint pins the installed checkout. The
+factory runs on that Place’s Execution and the pin covers its return or contained
+stop. The endpoint retires its registration before reporting its end. A
+process-hosted Place enters through the Serve root.
 
 The launcher keeps a stop handle for each installed Place. For a registration
 whose captures freeze into host storage, that handle names the dormant successor.

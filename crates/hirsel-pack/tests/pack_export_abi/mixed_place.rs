@@ -238,7 +238,6 @@ fn mixed_place_registration_uses_its_activation_budget() {
         use RegistrationKind::{Compute, FencedAttempt, Granted, Query, Transact};
         let loader = place_loader();
         loader.admit_module(&bytes).unwrap();
-        serving::exercise_factory(loader, &bytes);
         let image = hirsel_pack::packed_place::PackedImage::open(loader, &bytes).unwrap();
         assert_eq!(image.registration(), &root);
         let slot = hirsel_pack::packed_place::PackedSlot::new(loader).unwrap();
@@ -290,6 +289,7 @@ fn mixed_place_registration_uses_its_activation_budget() {
             identity: &identity,
             revision: Some(&revision),
         };
+        serving::exercise_factory(loader, &bytes, &image, schema_descriptor);
         exercise_checkout(loader, &slot, &image, schema_descriptor, &probes);
         drop(slot);
         drop(image);

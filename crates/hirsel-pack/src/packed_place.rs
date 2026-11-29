@@ -73,7 +73,7 @@ impl PackedImage {
         let routes = Arc::new(Routes {
             entries,
             by_key,
-            _image: self.bindings.clone(),
+            image: self.bindings.clone(),
         });
         held.push(Arc::downgrade(&routes));
         (routes, captures.into())
@@ -101,7 +101,7 @@ struct Routes {
     entries: Vec<Entry>,
     by_key: Vec<usize>,
     // Descriptor words in plain captures also borrow the installed image.
-    _image: Arc<Bindings>,
+    image: Arc<Bindings>,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -307,6 +307,42 @@ impl PackedPlace {
             Instance::Frozen { execution, .. } => execution.execution(),
             Instance::Guest { activation, .. } => &activation.execution,
         }
+    }
+
+    /// Run the private serving factory on the installed Place's execution. Retirement
+    /// releases the registration before the launcher can report this endpoint ended.
+    ///
+    /// # Safety
+    /// The launcher must supply the checked factory's grant layout and keep every
+    /// pointer in the configuration valid through return. The caller owns resources
+    /// until worker entry and must also handle refusal before entry.
+    pub unsafe fn serve(
+        mut self,
+        worker: &mut Worker,
+        runtime: &mut ContainedWorker,
+        config: &hirsel_rt_kernel::process::Config,
+    ) -> Result<u8, PackedError> {
+        let entry = self
+            .routes
+            .image
+            .serving_factory
+            .ok_or(PackedError::Entry(Refusal::NoEntry))?;
+        let result = worker.with_checkout(&self.checkout, || {
+            // SAFETY: the loader checked the private factory ABI. The checkout
+            // pins it across guest execution, including return from a contained stop.
+            unsafe {
+                runtime.run(
+                    self.execution(),
+                    config,
+                    std::mem::transmute::<usize, hirsel_core_rt::process::Entry>(entry),
+                )
+            }
+        });
+        self.instance.close(runtime)?;
+        result
+            .map_err(PackedError::Entry)?
+            .ok_or(PackedError::Entry(Refusal::NoEntry))?
+            .map_err(|end| PackedError::Worker(RunError::Ended(end)))
     }
 
     /// Lend a selected row while Runner executes its Store operation. The pin
