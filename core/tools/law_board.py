@@ -18,6 +18,7 @@ import sys
 import tempfile
 
 import sdk_package
+import scratch_owner
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -87,7 +88,8 @@ def temporary_scratch(prefix, parent):
 def package_environment(member, compiler_scratch):
     prefix = f"hirsel-laws-{member.replace('/', '-')}-"
     parent = os.getenv("HIRSEL_LAWS_SCRATCH_DIR", "/dev/shm")
-    with temporary_scratch(prefix, parent) as scratch:
+    scratch_owner.sweep_orphaned(prefix, parent)
+    with temporary_scratch(scratch_owner.owner_prefix(prefix), parent) as scratch:
         cache = (compiler_scratch or scratch) / "cache"
         yield os.environ | {"TMPDIR": str(scratch), "XDG_CACHE_HOME": str(cache)}
 

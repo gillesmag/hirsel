@@ -3,6 +3,7 @@ import importlib.machinery
 import importlib.util
 import gzip
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -10,6 +11,7 @@ import tempfile
 import unittest
 
 import sim_campaign as prepare
+import scratch_owner
 from vopr_failure_groups import group, publish
 
 
@@ -22,6 +24,25 @@ spec.loader.exec_module(sim_campaign)
 
 def red(stderr, law="store@1/store/law", status=101):
     return {"law": law, "seed": 7, "status": status, "stdout": "", "stderr": stderr}
+
+
+class ScratchOwner(unittest.TestCase):
+    def test_dead_owner_is_removed_and_live_owner_is_kept(self):
+        child = subprocess.Popen([sys.executable, '-c', 'pass'])
+        child.wait()
+        dead_pid = child.pid
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            dead = root / f'hirsel-vopr-test-{dead_pid}-orphan'
+            live = root / f'hirsel-vopr-test-{os.getpid()}-live'
+            unparsed = root / 'hirsel-vopr-test-not-a-pid-live'
+            for path in (dead, live, unparsed):
+                path.mkdir()
+                (path / 'kept-by-live-owners-only').write_text('x')
+            scratch_owner.sweep_orphaned('hirsel-vopr-test-', root)
+            self.assertFalse(dead.exists())
+            self.assertTrue(live.is_dir())
+            self.assertTrue(unparsed.is_dir())
 
 
 class FailureGroups(unittest.TestCase):

@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/toolchain-di
 import hcfg
 
 import runner_tests
+import scratch_owner
 import std_native
 
 
@@ -476,7 +477,9 @@ def _prepare(compiler, work, kind, group, jobs, seeds, build, runtime, recording
 def prepare(compiler, work, kind, group, jobs, seeds, build, runtime, recording_runtime,
             results=None, attempt=0, probes=None, *, defer_probe_gate=False):
     """Build a covered normal leg and a recording leg for SEM-8 replay."""
-    with tempfile.TemporaryDirectory(prefix=f'hirsel-vopr-{kind}-', dir='/dev/shm') as parent:
+    prefix = f'hirsel-vopr-{kind}-'
+    scratch_owner.sweep_orphaned(prefix, '/dev/shm')
+    with tempfile.TemporaryDirectory(prefix=scratch_owner.owner_prefix(prefix), dir='/dev/shm') as parent:
         return _prepare(compiler, work, kind, group, jobs, seeds, build, runtime, recording_runtime,
                         results, attempt, probes, defer_probe_gate=defer_probe_gate,
                         objects=Path(parent) / 'objects')
