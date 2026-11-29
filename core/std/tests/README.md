@@ -18,7 +18,7 @@ beside the test. Keep the pinned inputs there for offline runs.
 
 The same walker discovers core/core/tests and core/std/tests. A filter is a module/function prefix (file, file:read, core.list, core.list:law) or source path prefix. Existing std filters retain their spelling; std.file also works.
 Repeat --filter for several prefixes. The compiler and runtime are Buck targets
-hirsel-core-driver-bin-hirsel and the shipping hirsel-core-rt-archives.
+hirsel-cli-bin-hirsel and the shipping hirsel-core-rt-archives.
 Use core/tools/measurement_artifacts.py to locate the release compiler and archive.
 
 No-argument scalar tests, f(dir), f(out), f(err), f(clock), f(tasks) and f(dir, tasks) are supported. Dir tests receive

@@ -14,7 +14,7 @@ pub(super) fn bundle_key(kind: ObjectKind, hash: ContentHash) -> Key {
     }
 }
 
-pub(crate) fn frame_limit(limits: &AdmissionLimits) -> Result<usize, AdmissionError> {
+pub fn frame_limit(limits: &AdmissionLimits) -> Result<usize, AdmissionError> {
     let too_large = || AdmissionError::Limit(Limit::ObjectBytes);
     limits
         .closure_objects
@@ -68,7 +68,7 @@ fn admit_recipe_bundle<'a>(
 }
 
 /// The expected typed root and exactly the bytes admitted for that root.
-pub(crate) struct AdmittedPublication {
+pub struct AdmittedPublication {
     root: Key,
     rows: CanonicalRows,
 }
@@ -116,7 +116,7 @@ impl AdmittedPublication {
     }
 }
 
-pub(crate) fn admit_publication(
+pub fn admit_publication(
     mut input: impl BufRead,
     root: Key,
     limits: &AdmissionLimits,
@@ -343,7 +343,7 @@ fn publication_entries(
 }
 
 /// Transmit the compiler's candidate inventory. The receiving process admits it.
-pub(crate) fn send_candidate(
+pub fn send_candidate(
     mut out: impl Write,
     store: &CodeStore,
     publication: &crate::Publication,

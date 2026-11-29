@@ -17,7 +17,7 @@ fn failure_sites_rebind(backend: Backend, optimize: bool, debug_lines: bool) {
         let mut request = source_request(source, dir.path());
         request.inputs.packages[1] =
             PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request, &mut Meter::new(false))
             .unwrap();
         assert!(
@@ -99,10 +99,17 @@ fn failure_sites_rebind(backend: Backend, optimize: bool, debug_lines: bool) {
 
     // A rebuilt Hirsel compiler (DESIGN v4.1 3a's cross-toolchain case) owns no
     // object or executable an earlier build published.
-    crate::reuse::TOOLCHAIN.set(Some(ContentHash::of_bytes(b"another compiler build")));
-    let rebuilt = warm.build(&entry, &options);
-    crate::reuse::TOOLCHAIN.set(None);
-    let rebuilt = rebuilt.unwrap();
+    let rebuilt = warm
+        .build(
+            &entry,
+            &NativeOptions {
+                compiler: hirsel_core_ids::CompilerIdentity(ContentHash::of_bytes(
+                    b"another compiler build",
+                )),
+                ..options.clone()
+            },
+        )
+        .unwrap();
     assert_eq!(
         rebuilt.compiled, cold.compiled,
         "another compiler must recompile every object"
@@ -398,7 +405,7 @@ fn failure_sites_relocated(backend: Backend) {
         std::fs::create_dir_all(dir.path().join(cache)).unwrap();
         std::fs::write(project.join("main.hirsel"), source).unwrap();
         let request = CheckRequest::program(&project, &libraries, &project.join("store")).unwrap();
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check_reachable_with_product(request, &dir.path().join(cache), &mut Meter::new(false))
             .unwrap();
         assert!(
@@ -458,7 +465,7 @@ fn failure_sites_discarded_by_linker() {
     let source = format!(
         "{PREFIX}x + 1\n}}\npub fn main() -> Result[(), Exit] {{\n    if overflow(18446744073709551615u64) == 0 {{ Ok(()) }} else {{ Error(Exit(status: 7)) }}\n}}\n"
     );
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(source_request(&source, dir.path()), &mut Meter::new(false))
         .unwrap();
     assert!(product.accepted(), "{:?}", product.diagnostics);
@@ -698,7 +705,7 @@ fn failure_sites_adapter(backend: Backend, optimize: bool, debug_lines: bool) {
             let mut request = source_request(&format!("{APPLY}{main}"), dir.path());
             request.inputs.packages[1] =
                 PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-            let product = Driver::default()
+            let product = Driver::new(hirsel_compiler_id::IDENTITY)
                 .check(request, &mut Meter::new(false))
                 .unwrap();
             assert!(
@@ -773,7 +780,7 @@ fn failure_sites_two_files(backend: Backend) {
                 signatures: false,
             })
             .to_vec();
-        Driver::default()
+        Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request, &mut Meter::new(false))
             .unwrap()
     };

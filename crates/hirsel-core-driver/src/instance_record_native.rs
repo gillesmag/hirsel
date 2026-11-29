@@ -3,16 +3,23 @@
 // files (debug lines name them).
 fn record_request(app: &str, core: &Path, dir: &Path, store: &str) -> CheckRequest {
     let mut request = source_request(app, dir);
-    request.inputs.packages[1] =
-        PackageManifest::directory(core, package("core"), true).unwrap();
+    request.inputs.packages[1] = PackageManifest::directory(core, package("core"), true).unwrap();
     request.store = dir.join(store);
     request
 }
 fn record_check(app: &str, core: &Path, dir: &Path, store: &str) -> Arc<CheckProduct> {
-    let product = Driver::default()
-        .check(record_request(app, core, dir, store), &mut Meter::new(false))
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
+        .check(
+            record_request(app, core, dir, store),
+            &mut Meter::new(false),
+        )
         .unwrap();
-    assert!(product.accepted(), "{:?} {:?}", product.diagnostics, product.incomplete);
+    assert!(
+        product.accepted(),
+        "{:?} {:?}",
+        product.diagnostics,
+        product.incomplete
+    );
     product
 }
 fn core_sources() -> PathBuf {
@@ -81,7 +88,11 @@ fn exit_layout_misses_the_entry_record(backend: Backend) {
     .unwrap();
     let rebuilt = executable_bytes(&record_check(APP, &core, dir.path(), "store"), &options);
     if matches!(backend, Backend::Cranelift) {
-        assert_eq!(entry_records(&options.cas), before + 1, "the entry record misses");
+        assert_eq!(
+            entry_records(&options.cas),
+            before + 1,
+            "the entry record misses"
+        );
     }
     let fresh = executable_bytes(
         &record_check(APP, &core, dir.path(), "fresh"),
@@ -91,7 +102,10 @@ fn exit_layout_misses_the_entry_record(backend: Backend) {
         },
     );
     assert_eq!(rebuilt.1, Some(7), "{backend:?}: moved status");
-    assert!(rebuilt == fresh, "{backend:?}: the rebuilt executable is a fresh store's");
+    assert!(
+        rebuilt == fresh,
+        "{backend:?}: the rebuilt executable is a fresh store's"
+    );
 }
 #[test]
 #[ignore = "explicit native integration target"]
@@ -119,7 +133,10 @@ fn same_length_ir_damage_refuses_once_then_builds_fresh() {
         debug_lines,
         ..native_options(Backend::Cranelift, dir.path())
     };
-    executable_bytes(&record_check(APP, &core, dir.path(), "store"), &lines(false));
+    executable_bytes(
+        &record_check(APP, &core, dir.path(), "store"),
+        &lines(false),
+    );
     let store = Store::new(&dir.path().join("store")).unwrap();
     let get = DefPath::from_full("app@1/main/get").unwrap();
     let (_, record) = check_index::ProgramIndex::open(&store)
@@ -149,7 +166,10 @@ fn same_length_ir_damage_refuses_once_then_builds_fresh() {
         )),
         "{error}"
     );
-    assert!(!store.path(record).exists(), "request 1 removes the damaged record");
+    assert!(
+        !store.path(record).exists(),
+        "request 1 removes the damaged record"
+    );
     let second = record_check(APP, &core, dir.path(), "store");
     assert!(second.rechecked.contains(&get), "{:?}", second.rechecked);
     let rebuilt = executable_bytes(&second, &lines(true));
@@ -161,7 +181,10 @@ fn same_length_ir_damage_refuses_once_then_builds_fresh() {
         },
     );
     assert_eq!(rebuilt.1, Some(7));
-    assert!(rebuilt == fresh, "request 2 builds a fresh store's executable");
+    assert!(
+        rebuilt == fresh,
+        "request 2 builds a fresh store's executable"
+    );
 }
 
 /// Law (985 a): every link-plan input the environment does not cover is in
@@ -194,14 +217,62 @@ fn each_plan_input_builds_a_fresh_stores_executable() {
     };
     let variants: Vec<(&str, NativeOptions)> = vec![
         ("base", base()),
-        ("root limit", NativeOptions { root_limit: 2_097_152, ..base() }),
-        ("grant mask", NativeOptions { grant_mask: 0, ..base() }),
-        ("directories", NativeOptions { directories: vec![a.clone(), c], ..base() }),
-        ("directory order", NativeOptions { directories: vec![b.clone(), a.clone()], ..base() }),
-        ("optimize", NativeOptions { optimize: true, ..base() }),
-        ("debug lines", NativeOptions { debug_lines: true, ..base() }),
-        ("backend", NativeOptions { backend: Backend::Llvm, ..base() }),
-        ("output path", NativeOptions { output: dir.path().join("elsewhere"), ..base() }),
+        (
+            "root limit",
+            NativeOptions {
+                root_limit: 2_097_152,
+                ..base()
+            },
+        ),
+        (
+            "grant mask",
+            NativeOptions {
+                grant_mask: 0,
+                ..base()
+            },
+        ),
+        (
+            "directories",
+            NativeOptions {
+                directories: vec![a.clone(), c],
+                ..base()
+            },
+        ),
+        (
+            "directory order",
+            NativeOptions {
+                directories: vec![b.clone(), a.clone()],
+                ..base()
+            },
+        ),
+        (
+            "optimize",
+            NativeOptions {
+                optimize: true,
+                ..base()
+            },
+        ),
+        (
+            "debug lines",
+            NativeOptions {
+                debug_lines: true,
+                ..base()
+            },
+        ),
+        (
+            "backend",
+            NativeOptions {
+                backend: Backend::Llvm,
+                ..base()
+            },
+        ),
+        (
+            "output path",
+            NativeOptions {
+                output: dir.path().join("elsewhere"),
+                ..base()
+            },
+        ),
         ("base again", base()),
     ];
     let shared = record_check(APP, &core, dir.path(), "store");
@@ -216,27 +287,50 @@ fn each_plan_input_builds_a_fresh_stores_executable() {
         );
         let status = if name == "grant mask" { 103 } else { 7 };
         assert_eq!(built.1, Some(status), "{name}: exit status");
-        assert!(built == fresh, "{name}: the shared store's executable is a fresh store's");
+        assert!(
+            built == fresh,
+            "{name}: the shared store's executable is a fresh store's"
+        );
     }
     // A record from a complete walk is not used under a limit the walk
     // exceeds: the build stops where a fresh store's stops.
     let entry = DefPath::from_full("app@1/main/main").unwrap();
-    let limited = || NativeOptions { instance_limit: 0, ..base() };
-    assert!(shared.build(&entry, &limited()).is_err(), "instance limit: the shared store stops");
+    let limited = || NativeOptions {
+        instance_limit: 0,
+        ..base()
+    };
+    assert!(
+        shared.build(&entry, &limited()).is_err(),
+        "instance limit: the shared store stops"
+    );
     let fresh = record_check(APP, &core, dir.path(), "fresh-limit");
     assert!(
         fresh
-            .build(&entry, &NativeOptions { cas: dir.path().join("fresh-cas-limit"), ..limited() })
+            .build(
+                &entry,
+                &NativeOptions {
+                    cas: dir.path().join("fresh-cas-limit"),
+                    ..limited()
+                }
+            )
             .is_err(),
         "instance limit: a fresh store stops"
     );
 }
 
 /// The instance records a store holds, with their addresses.
-fn instance_records(store: &Store, root: &Path) -> Vec<(ContentHash, crate::native_object::Instance)> {
+fn instance_records(
+    store: &Store,
+    root: &Path,
+) -> Vec<(ContentHash, crate::native_object::Instance)> {
     crate::store::collect::records(root)
         .into_iter()
-        .filter_map(|(_, key)| Some((key, decode::<crate::native_object::Instance>(&store.get(key).ok()??)?)))
+        .filter_map(|(_, key)| {
+            Some((
+                key,
+                decode::<crate::native_object::Instance>(&store.get(key).ok()??)?,
+            ))
+        })
         .collect()
 }
 
@@ -263,9 +357,18 @@ fn a_forged_closure_misses_its_parent() {
     let (_, mut parent) = records
         .iter()
         .find(|(_, r)| r.identity.definition == get)
-        .map(|(a, r)| (*a, decode::<crate::native_object::Instance>(&encode(r).unwrap()).unwrap()))
+        .map(|(a, r)| {
+            (
+                *a,
+                decode::<crate::native_object::Instance>(&encode(r).unwrap()).unwrap(),
+            )
+        })
         .unwrap();
-    assert_eq!(parent.closures.len(), 2, "get argues echo with P and with Q");
+    assert_eq!(
+        parent.closures.len(),
+        2,
+        "get argues echo with P and with Q"
+    );
     let child = |hash: ContentHash| {
         records
             .iter()
@@ -274,13 +377,20 @@ fn a_forged_closure_misses_its_parent() {
     };
     // The closure whose child is echo[P]: P's rows are the longer layout.
     let (p, q) = (parent.closures[0].clone(), parent.closures[1].clone());
-    let (p, q) = if child(p.hash).is_some() { (p, q) } else { (q, p) };
+    let (p, q) = if child(p.hash).is_some() {
+        (p, q)
+    } else {
+        (q, p)
+    };
     parent.closures = parent
         .closures
         .iter()
         .map(|c| {
             if c.hash == p.hash {
-                Arc::new(hirsel_core_ir::Closure { rows: q.rows.clone(), hash: p.hash })
+                Arc::new(hirsel_core_ir::Closure {
+                    rows: q.rows.clone(),
+                    hash: p.hash,
+                })
             } else {
                 Arc::clone(c)
             }
@@ -304,7 +414,10 @@ fn a_forged_closure_misses_its_parent() {
         },
     );
     assert_eq!(rebuilt.1, Some(7));
-    assert!(rebuilt == fresh, "the forged parent misses and the build is a fresh store's");
+    assert!(
+        rebuilt == fresh,
+        "the forged parent misses and the build is a fresh store's"
+    );
 }
 
 /// A two-package request: `app` (main.hirsel) depends on `lib` (api.hirsel)
@@ -315,11 +428,11 @@ fn library_request(app: &str, lib: &str, core: &Path, dir: &Path, store: &str) -
     std::fs::write(&file, lib).unwrap();
     request.inputs.packages[0].dependencies.push(package("lib"));
     request.inputs.packages.push(PackageManifest {
-                    namespace: None,
+        namespace: None,
         package: package("lib"),
         sources: vec![hirsel_core_resolve::ModuleSource {
-                    foreign: None,
-                    captured: None,
+            foreign: None,
+            captured: None,
             file,
             modules: vec!["api".into()],
             signatures: false,
@@ -330,13 +443,19 @@ fn library_request(app: &str, lib: &str, core: &Path, dir: &Path, store: &str) -
     request
 }
 fn library_check(app: &str, lib: &str, core: &Path, dir: &Path, store: &str) -> Arc<CheckProduct> {
-    Driver::default()
-        .check(library_request(app, lib, core, dir, store), &mut Meter::new(false))
+    Driver::new(hirsel_compiler_id::IDENTITY)
+        .check(
+            library_request(app, lib, core, dir, store),
+            &mut Meter::new(false),
+        )
         .unwrap()
 }
 /// The diagnostics a build of `app@1/main/main` stops on: rule, module and
 /// file span, sorted.
-fn build_diagnostics(product: &CheckProduct, options: &NativeOptions) -> Vec<(String, String, u32, u32)> {
+fn build_diagnostics(
+    product: &CheckProduct,
+    options: &NativeOptions,
+) -> Vec<(String, String, u32, u32)> {
     let entry = DefPath::from_full("app@1/main/main").unwrap();
     let reached = product.reachable_objects(&entry, options).unwrap();
     let mut found: Vec<_> = reached
@@ -356,8 +475,7 @@ fn malformed_literal(start: u32) -> Vec<(String, String, u32, u32)> {
         .map(|rule| (rule.to_string(), "lib@1/api".to_string(), start, start + 5))
         .collect()
 }
-const PROBE_MAIN: &str =
-    "pub fn main() -> Result[(), Exit] { if probe() == 7u64 { Ok(()) } else { Error(Exit(status: 91u8)) } }\n";
+const PROBE_MAIN: &str = "pub fn main() -> Result[(), Exit] { if probe() == 7u64 { Ok(()) } else { Error(Exit(status: 91u8)) } }\n";
 
 /// Law: a build reports the diagnostics of every library body it reaches,
 /// also behind an instance walk that stopped. An edit makes the malformed
@@ -374,13 +492,23 @@ fn new_reachable_diagnostic(backend: Backend) {
     let core = core_sources();
     let options = native_options(backend, dir.path());
     let primed = library_check(&before, LIB, &core, dir.path(), "store");
-    assert_eq!(executable_bytes(&primed, &options).1, Some(0), "{backend:?}: primed");
-    let edited = build_diagnostics(&library_check(&after, LIB, &core, dir.path(), "store"), &options);
+    assert_eq!(
+        executable_bytes(&primed, &options).1,
+        Some(0),
+        "{backend:?}: primed"
+    );
+    let edited = build_diagnostics(
+        &library_check(&after, LIB, &core, dir.path(), "store"),
+        &options,
+    );
     let fresh_options = NativeOptions {
         cas: dir.path().join("fresh-cas"),
         ..native_options(backend, dir.path())
     };
-    let fresh = build_diagnostics(&library_check(&after, LIB, &core, dir.path(), "fresh"), &fresh_options);
+    let fresh = build_diagnostics(
+        &library_check(&after, LIB, &core, dir.path(), "fresh"),
+        &fresh_options,
+    );
     assert_eq!(edited, malformed_literal(21), "{backend:?}: primed store");
     assert_eq!(fresh, malformed_literal(21), "{backend:?}: fresh store");
 }
@@ -407,10 +535,23 @@ fn rejected_repair(backend: Backend) {
     let dir = tempfile::tempdir().unwrap();
     let core = core_sources();
     let options = native_options(backend, dir.path());
-    let rejected = library_check(&app, "pub fn get()->u64{0u128}\n", &core, dir.path(), "store");
-    assert_eq!(build_diagnostics(&rejected, &options), malformed_literal(18), "{backend:?}: rejected");
+    let rejected = library_check(
+        &app,
+        "pub fn get()->u64{0u128}\n",
+        &core,
+        dir.path(),
+        "store",
+    );
+    assert_eq!(
+        build_diagnostics(&rejected, &options),
+        malformed_literal(18),
+        "{backend:?}: rejected"
+    );
     const REPAIRED: &str = "pub fn get()->u64{7}\n";
-    let repaired = executable_bytes(&library_check(&app, REPAIRED, &core, dir.path(), "store"), &options);
+    let repaired = executable_bytes(
+        &library_check(&app, REPAIRED, &core, dir.path(), "store"),
+        &options,
+    );
     let fresh = executable_bytes(
         &library_check(&app, REPAIRED, &core, dir.path(), "fresh"),
         &NativeOptions {
@@ -419,7 +560,10 @@ fn rejected_repair(backend: Backend) {
         },
     );
     assert_eq!(repaired.1, Some(0), "{backend:?}: repaired");
-    assert!(repaired == fresh, "{backend:?}: the repaired build is a fresh store's");
+    assert!(
+        repaired == fresh,
+        "{backend:?}: the repaired build is a fresh store's"
+    );
 }
 #[test]
 #[ignore = "explicit native integration target"]
@@ -455,7 +599,8 @@ fn stored_objects(root: &Path) -> Vec<PathBuf> {
         object::File::parse(bytes).is_ok_and(|file| {
             file.kind() == ObjectKind::Relocatable
                 && file.sections().any(|s| {
-                    s.name().is_ok_and(code_section) && s.file_range().is_some_and(|(_, size)| size > 0)
+                    s.name().is_ok_and(code_section)
+                        && s.file_range().is_some_and(|(_, size)| size > 0)
                 })
         })
     };
@@ -505,7 +650,10 @@ fn damaged_objects_build_a_fresh_stores_executable(backend: Backend) {
         let dir = tempfile::tempdir().unwrap();
         let core = core_sources();
         let options = native_options(backend, dir.path());
-        executable_bytes(&record_check(DAMAGE_APP, &core, dir.path(), "store"), &options);
+        executable_bytes(
+            &record_check(DAMAGE_APP, &core, dir.path(), "store"),
+            &options,
+        );
         let objects = stored_objects(&options.cas);
         assert!(!objects.is_empty());
         for object in &objects {
@@ -525,9 +673,16 @@ fn damaged_objects_build_a_fresh_stores_executable(backend: Backend) {
             },
         );
         assert_eq!(rebuilt.1, Some(7), "{how:?}");
-        assert!(rebuilt == fresh, "{how:?}: the executable is a fresh store's");
+        assert!(
+            rebuilt == fresh,
+            "{how:?}: the executable is a fresh store's"
+        );
         let again = edited.build(&entry, &options).unwrap();
-        assert_eq!((again.compiled, again.linked), (0, false), "{how:?}: a plain hit");
+        assert_eq!(
+            (again.compiled, again.linked),
+            (0, false),
+            "{how:?}: a plain hit"
+        );
     }
 }
 #[test]
@@ -559,20 +714,32 @@ fn damaged_executable_links_again(backend: Backend) {
     let blob = Store::cas(&options.cas)
         .unwrap()
         .blob_path(crate::store::Bare::of(&first.0).address);
-    let magic: &[u8] = if options.target.contains("apple") { b"\xcf\xfa\xed\xfe" } else { b"\x7fELF" };
+    let magic: &[u8] = if options.target.contains("apple") {
+        b"\xcf\xfa\xed\xfe"
+    } else {
+        b"\x7fELF"
+    };
     assert!(
         std::fs::read(&blob).is_ok_and(|b| b.starts_with(magic)),
         "the executable blob"
     );
     use std::os::unix::fs::PermissionsExt;
-    let mode = |path: &std::path::Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o111;
-    assert_eq!((mode(&blob), mode(&built.executable)), (0, 0o111), "only the delivered file is executable");
+    let mode =
+        |path: &std::path::Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o111;
+    assert_eq!(
+        (mode(&blob), mode(&built.executable)),
+        (0, 0o111),
+        "only the delivered file is executable"
+    );
     damage(&blob, Damage::Middle);
     let again = product.build(&entry, &options).unwrap();
     assert!(again.linked, "the damaged executable is not reused");
     let status = Command::new(&again.executable).status().unwrap().code();
     assert!((std::fs::read(&again.executable).unwrap(), status) == first);
-    assert!(!product.build(&entry, &options).unwrap().linked, "then a plain hit");
+    assert!(
+        !product.build(&entry, &options).unwrap().linked,
+        "then a plain hit"
+    );
 }
 #[test]
 #[ignore = "explicit native integration target"]

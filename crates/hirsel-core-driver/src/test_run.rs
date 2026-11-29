@@ -13,23 +13,22 @@ mod launch;
 #[cfg(test)]
 pub(crate) use launch::capture;
 mod laws;
-mod link_only;
+pub mod link_only;
 mod replay;
-mod session;
+pub mod session;
 mod slots;
 mod snapshot;
 pub use cache::TestCache;
 use coverage::CoverageCapture;
-pub(crate) use coverage::{Flags, RunCoverage, Session, header, records};
+pub use coverage::{Flags, RunCoverage, Session, header, records};
 pub(crate) use identity::PassFacts;
 use launch::Observe;
-pub(crate) use launch::{LaunchSpec, Plan, Ran, Steps, drive};
+pub use launch::{LaunchSpec, Plan, Ran, Steps, drive};
 pub(crate) use laws::{LawReport, LawRow, class_rank};
-pub(crate) use link_only::{link_only, requested as link_only_requested};
 pub use session::TestSession;
-pub(crate) use session::{Prepare, select_tests};
+pub use session::{Prepare, select_tests};
 use slots::InheritedSlots;
-pub(crate) use snapshot::Snapshot;
+pub use snapshot::Snapshot;
 use std::io;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
@@ -158,7 +157,7 @@ impl TestOutcome {
 
 /// What a run's nonzero exit status means (PROG-3), for the driver's line on
 /// a run or test that did not succeed, after any line the run wrote for it.
-pub(crate) fn outcome_text(status: std::process::ExitStatus) -> String {
+pub fn outcome_text(status: std::process::ExitStatus) -> String {
     use std::os::unix::process::ExitStatusExt;
     match (status.code(), status.signal()) {
         (Some(code @ 1..=100), _) => format!("returned an error, exit status {code}"),
@@ -236,7 +235,7 @@ pub(crate) fn grant_parameters(decl: &EntryDecl, options: &mut NativeOptions) {
     });
 }
 
-pub(crate) fn affinity_jobs() -> io::Result<NonZeroUsize> {
+pub fn affinity_jobs() -> io::Result<NonZeroUsize> {
     hirsel_host_tools::available_cpus()
 }
 

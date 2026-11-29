@@ -19,7 +19,7 @@ def python_gates(out, call, Raw):
     out.append("\n" + call("alias", name="fast-perf-canary-inputs", actual="//bench/perf-canary:inputs"))
     out.append("\n" + call("filegroup", name="fast-perf-canary-native-sources", copy=False,
                             visibility=["//bench/perf-canary:"], srcs={
-        "hirsel": "//:hirsel-core-driver-bin-hirsel",
+        "hirsel": "//:hirsel-cli-bin-hirsel",
         "runtime.a": "//:hirsel-core-rt-archives-host[x86_64]",
         "link-kit": "//tools/buck2/native-toolchain:kit",
         "llvm": "toolchains//:llvm",
@@ -110,11 +110,11 @@ def python_gates(out, call, Raw):
     # Runs the driver against a loopback TLS proxy whose CA openssl creates on the host.
     out.append("\n" + call("hirsel_script_test", name="test-upgrade-read", script="tools/tests/upgrade_read.py",
                            host=True, needs_llvm=False, data=["//tools/toolchain-dist:fixtures/synthetic_releases.py"],
-                           files_env={"HIRSEL_UPGRADE_TEST_DRIVER": "//:hirsel-core-driver-bin-hirsel"}))
+                           files_env={"HIRSEL_UPGRADE_TEST_DRIVER": "//:hirsel-cli-bin-hirsel"}))
     out.append("\n" + call("hirsel_script_test", name="test-upgrade-apply", script="tools/tests/upgrade_apply.py",
                            host=True, needs_llvm=False,
                            data=["tools/tests/upgrade_read.py", "//tools/toolchain-dist:fixtures/synthetic_releases.py"],
-                           files_env={"HIRSEL_UPGRADE_TEST_DRIVER": "//:hirsel-core-driver-bin-hirsel",
+                           files_env={"HIRSEL_UPGRADE_TEST_DRIVER": "//:hirsel-cli-bin-hirsel",
                                       "HIRSEL_UPGRADE_TEST_WORKER": "//:hirsel-distribution-bin-hirsel-install",
                                       "HIRSEL_UPGRADE_TEST_FAULT_WORKER": "//:hirsel-distribution-example-fault-worker"}))
     out.append("\n" + call("hirsel_script_test", name="test-buck2-client", script="tools/tests/buck2_client.py",

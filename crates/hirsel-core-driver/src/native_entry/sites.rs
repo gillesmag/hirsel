@@ -44,18 +44,20 @@ pub(crate) fn runtime_sources(
     let scans = keys
         .iter()
         .enumerate()
-        .map(|(n, key)| crate::resident::REFERENCED.get_or(Some(*key), || referenced(&members[n])))
+        .map(|(n, key)| {
+            crate::working_sets::REFERENCED.get_or(Some(*key), || referenced(&members[n]))
+        })
         .collect::<std::io::Result<Vec<_>>>()?;
     let digests: Vec<_> = scans.iter().map(|scan| scan.digest).collect();
     let key = map.map(|map| (map, digests.clone()));
-    crate::resident::RUNTIME_SOURCES.get_or(key, || {
+    crate::working_sets::RUNTIME_SOURCES.get_or(key, || {
         // A resident compiler that rebased its map carries over what it kept
         // of the previous map for the same inputs.
         let rebased = map
             .and_then(crate::source_delta::transition)
             .and_then(|transition| {
                 let (prior, uses) =
-                    crate::resident::RUNTIME_SOURCES.get(&(transition.from, digests))?;
+                    crate::working_sets::RUNTIME_SOURCES.get(&(transition.from, digests))?;
                 Some((rebase(sources, &scans, &prior, &transition)?, uses))
             });
         Ok(rebased.unwrap_or_else(|| filter(sources, &scans)))
@@ -78,7 +80,8 @@ pub(super) fn descriptors(
     let mut spawnables = BTreeSet::new();
     let mut entries = BTreeSet::new();
     for (n, key) in keys.iter().enumerate().filter(|_| indexed) {
-        let scan = crate::resident::REFERENCED.get_or(Some(*key), || referenced(&members[n]))?;
+        let scan =
+            crate::working_sets::REFERENCED.get_or(Some(*key), || referenced(&members[n]))?;
         names.extend(scan.descriptors.iter().cloned());
         spawnables.extend(scan.spawnables.iter().cloned());
         entries.extend(scan.entries.iter().cloned());

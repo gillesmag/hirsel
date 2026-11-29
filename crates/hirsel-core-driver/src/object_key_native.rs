@@ -43,7 +43,7 @@ fn fresh_objects(
     options: &NativeOptions,
     n: usize,
 ) -> BTreeMap<String, (Vec<u8>, Vec<u8>)> {
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(
             object_request(source, dir, &format!("fresh{n}")),
             &mut Meter::new(false),
@@ -119,7 +119,7 @@ pub fn main(a: Args) -> Result[(), Exit] {
         hirsel_core_layout::ObjectFormat::MachO => return,
     }
     let dir = tempfile::tempdir().unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(
             object_request(SOURCE, dir.path(), "store"),
             &mut Meter::new(false),
@@ -171,7 +171,7 @@ fn dev_objects_served_from_the_store_are_fresh_emissions() {
     for backend in [Backend::Cranelift, Backend::Llvm] {
         let dir = tempfile::tempdir().unwrap();
         let check = |source: &str| {
-            let product = Driver::default()
+            let product = Driver::new(hirsel_compiler_id::IDENTITY)
                 .check(
                     object_request(source, dir.path(), "store"),
                     &mut Meter::new(false),
@@ -245,7 +245,7 @@ fn another_libllvm_misses_every_llvm_object() {
         path
     };
     let (first, second) = (library("first", 0), library("second", 1));
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(
             object_request(SHAPE, dir.path(), "store"),
             &mut Meter::new(false),
@@ -304,7 +304,7 @@ fn llvm_facts_child() {
     };
     let dir = PathBuf::from(dir);
     let n = std::env::var("OBJECT_KEY_FACTS_RUN").unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(object_request(SHAPE, &dir, "store"), &mut Meter::new(false))
         .unwrap();
     assert!(product.accepted(), "{:?}", product.diagnostics);
@@ -361,7 +361,7 @@ fn a_body_record_with_another_module_part_misses_its_object() {
         let dir = tempfile::tempdir().unwrap();
         let options = native_options(backend, dir.path());
         let check = |source: &str, store: &str| {
-            let product = Driver::default()
+            let product = Driver::new(hirsel_compiler_id::IDENTITY)
                 .check(
                     object_request(source, dir.path(), store),
                     &mut Meter::new(false),
@@ -438,7 +438,7 @@ fn a_new_caller_of_shared_glue_leaves_every_existing_object_a_hit() {
         let options = native_options(backend, dir.path());
         let entry = DefPath::from_full("app@1/main/main").unwrap();
         let check = |source: &str| {
-            let product = Driver::default()
+            let product = Driver::new(hirsel_compiler_id::IDENTITY)
                 .check(
                     object_request(source, dir.path(), "store"),
                     &mut Meter::new(false),
@@ -481,7 +481,7 @@ pub fn main() -> Result[(), Exit] {
 }
 "#;
     let dir = tempfile::tempdir().unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(
             object_request(source, dir.path(), "store"),
             &mut Meter::new(false),

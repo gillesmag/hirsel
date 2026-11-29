@@ -66,7 +66,7 @@ pub(crate) fn product_of(dir: &Path, source: &str) -> Arc<CheckProduct> {
         .inputs
         .packages
         .push(PackageManifest::directory(&root, package("core"), true).unwrap());
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     assert!(
@@ -79,7 +79,7 @@ pub(crate) fn product_of(dir: &Path, source: &str) -> Arc<CheckProduct> {
 }
 
 pub(crate) fn options(backend: Backend, dir: &Path) -> NativeOptions {
-    let mut options = crate::native::tests::fixtures::native_options(backend, dir);
+    let mut options = crate::native::tests::inputs::native_options(backend, dir);
     for name in ["Stdin", "Stdout", "Stderr"] {
         options.grant_mask |= 1 << hirsel_pkg::grant::kind(name).unwrap();
     }
@@ -87,28 +87,7 @@ pub(crate) fn options(backend: Backend, dir: &Path) -> NativeOptions {
     options
 }
 
-pub(crate) fn pty() -> (OwnedFd, OwnedFd) {
-    let mut master = -1;
-    let mut slave = -1;
-    // SAFETY: the two result slots are distinct and live. Null selects
-    // the default terminal settings and skips the device name.
-    unsafe {
-        assert_eq!(
-            libc::openpty(
-                &mut master,
-                &mut slave,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-            ),
-            0,
-            "{}",
-            std::io::Error::last_os_error(),
-        );
-        (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave))
-    }
-}
-
+use hirsel_driver_fixtures::pty;
 #[test]
 fn terminal_bits_follow_each_granted_descriptor() {
     let dir = tempfile::tempdir().unwrap();

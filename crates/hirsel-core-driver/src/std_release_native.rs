@@ -452,10 +452,15 @@ fn std_checked(dir: &Path, project: &str, source: &str, cache: &str) -> Arc<Chec
     std::fs::create_dir_all(dir.join(cache)).unwrap();
     std::fs::write(project.join("main.hirsel"), source).unwrap();
     let request = CheckRequest::program(&project, &libraries, &project.join("store")).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check_reachable_with_product(request, &dir.join(cache), &mut Meter::new(false))
         .unwrap();
-    assert!(product.accepted(), "{:?} {:?}", product.diagnostics, product.incomplete);
+    assert!(
+        product.accepted(),
+        "{:?} {:?}",
+        product.diagnostics,
+        product.incomplete
+    );
     product
 }
 
@@ -481,7 +486,7 @@ fn idle_websocket_readers_return_their_stacks() {
         captured: None,
     });
     request.entry = Some(entry.clone());
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     assert!(
@@ -559,7 +564,13 @@ fn std_of(
 }
 
 /// What a run of a program shows: exit, stdout, stderr, charge report, tape.
-type Shown = (Option<i32>, Vec<u8>, Vec<u8>, Option<Vec<u8>>, Option<Vec<u8>>);
+type Shown = (
+    Option<i32>,
+    Vec<u8>,
+    Vec<u8>,
+    Option<Vec<u8>>,
+    Option<Vec<u8>>,
+);
 
 /// How a program's build takes the std.
 #[derive(Clone, Copy, Debug)]
@@ -576,7 +587,12 @@ enum StdBuild {
 }
 
 /// Assemble the entry with the selected std parts and imports.
-fn std_executable(product: &CheckProduct, options: &NativeOptions, build: StdBuild, dir: &Path) -> PathBuf {
+fn std_executable(
+    product: &CheckProduct,
+    options: &NativeOptions,
+    build: StdBuild,
+    dir: &Path,
+) -> PathBuf {
     use crate::native::recipe_build::Publication;
     let entry = DefPath::from_full("local/app@1/main/main").unwrap();
     let code = crate::code_store::CodeStore::new(dir.join("code"));
@@ -585,18 +601,23 @@ fn std_executable(product: &CheckProduct, options: &NativeOptions, build: StdBui
         optimize: false,
         ..options.clone()
     };
-    let options = if matches!(build, StdBuild::Dev) { &dev } else { options };
+    let options = if matches!(build, StdBuild::Dev) {
+        &dev
+    } else {
+        options
+    };
     let reached = product.reachable(&entry, options.instance_limit).unwrap();
     let mut publication = product
         .publish_release(&entry, &reached, options, &code, 16 * 1024 * 1024)
         .unwrap();
     let std = match build {
         StdBuild::Dev => None,
-        StdBuild::Parts => std_of(options, &mut publication, None)
-            .map(|std| crate::native::std_release::StdSide {
+        StdBuild::Parts => {
+            std_of(options, &mut publication, None).map(|std| crate::native::std_release::StdSide {
                 lent: Default::default(),
                 ..std
-            }),
+            })
+        }
         StdBuild::Imported => std_of(options, &mut publication, None),
         StdBuild::Prebuilt => {
             let library = product.image.as_ref().map(|image| image.store_root());
@@ -607,17 +628,23 @@ fn std_executable(product: &CheckProduct, options: &NativeOptions, build: StdBui
                 DefPath::from_full("std@1/base64/encode_string").unwrap(),
             );
             assert_eq!(
-                std.as_ref().is_some_and(|std| std.roots.contains(&unreached)),
+                std.as_ref()
+                    .is_some_and(|std| std.roots.contains(&unreached)),
                 options.logical_charge_report.is_none() && !options.recording,
                 "the prebuilt side serves exactly the shipping generator"
             );
             std
         }
     };
-    Publication::open(&code, publication.root, &crate::request::local_admission_limits())
-        .unwrap()
-        .assemble_over(options, reached.counters, std, None)
-        .unwrap().executable
+    Publication::open(
+        &code,
+        publication.root,
+        &crate::code_admission::limits::local_admission_limits(),
+    )
+    .unwrap()
+    .assemble_over(options, reached.counters, std, None)
+    .unwrap()
+    .executable
 }
 
 fn std_run(product: &CheckProduct, options: &NativeOptions, build: StdBuild, dir: &Path) -> Shown {
@@ -631,16 +658,24 @@ fn std_run(product: &CheckProduct, options: &NativeOptions, build: StdBuild, dir
     command.current_dir(dir).env_remove("HIRSEL_RECORD");
     if options.recording && options.replay.is_none() {
         // A fixed tape id, so the two builds' tapes differ only by build.
-        command.env("HIRSEL_RECORD", &tape).env("HIRSEL_RECORD_ID", "00112233445566778899aabbccddeeff");
+        command
+            .env("HIRSEL_RECORD", &tape)
+            .env("HIRSEL_RECORD_ID", "00112233445566778899aabbccddeeff");
     }
     let run = command.output().unwrap();
     (
         run.status.code(),
         run.stdout,
         run.stderr,
-        options.logical_charge_report.as_ref().map(|p| std::fs::read(p).expect("the run wrote its charge report")),
+        options
+            .logical_charge_report
+            .as_ref()
+            .map(|p| std::fs::read(p).expect("the run wrote its charge report")),
         // Both builds must agree on whether a run leaves a tape.
-        options.recording.then(|| std::fs::read(&tape).ok()).flatten(),
+        options
+            .recording
+            .then(|| std::fs::read(&tape).ok())
+            .flatten(),
     )
 }
 
@@ -691,7 +726,10 @@ fn a_separate_std_is_lowered_once_for_the_roots_a_program_reaches() {
     // missing").
     for cache in ["cache", "cache-b", "cache-c"] {
         if cache == "cache-c" {
-            let side = crate::store::Store::cas(&options.cas).unwrap().side(sides[0].0).unwrap();
+            let side = crate::store::Store::cas(&options.cas)
+                .unwrap()
+                .side(sides[0].0)
+                .unwrap();
             let blobs = crate::store::collect::blobs(side.root());
             assert!(!blobs.is_empty(), "the side holds its blobs");
             for (path, _) in blobs {
@@ -720,31 +758,52 @@ fn a_separate_std_is_lowered_once_for_the_roots_a_program_reaches() {
             "the specialised probe keeps its plain helper"
         );
         if cache != "cache-b" {
-            assert!(std.lowered > 0, "a build that lowers the std counts what it lowered");
+            assert!(
+                std.lowered > 0,
+                "a build that lowers the std counts what it lowered"
+            );
         } else {
-            assert_eq!(std.lowered, 0, "a build over the stored side lowers none of it");
+            assert_eq!(
+                std.lowered, 0,
+                "a build over the stored side lowers none of it"
+            );
         }
         assert!(!std.lent.bytes.is_empty(), "the std lends bodies");
-        assert!(std.roots.contains(&exp), "the std side optimises the scalar routine");
+        assert!(
+            std.roots.contains(&exp),
+            "the std side optimises the scalar routine"
+        );
         sides.push((std.key, std.codes(), std.lent.bytes));
         if cache == "cache-c" {
             // The recipe outlives its inputs: with the program's source and
             // image gone, it assembles over the side its build stored.
             let root = publication.root();
             let library = product.image.as_ref().map(|image| image.store_root());
-            let built = publication.assemble_with(&options, reached.counters, library.as_deref()).unwrap();
+            let built = publication
+                .assemble_with(&options, reached.counters, library.as_deref())
+                .unwrap();
             let run = Command::new(&built.executable).output().unwrap();
-            assert_eq!((run.status.code(), run.stdout), (Some(0), b"right".to_vec()));
+            assert_eq!(
+                (run.status.code(), run.stdout),
+                (Some(0), b"right".to_vec())
+            );
             let first = std::fs::read(&built.executable).unwrap();
             drop(product);
             std::fs::remove_dir_all(dir.path().join(cache)).unwrap();
             std::fs::remove_file(dir.path().join(name).join("main.hirsel")).unwrap();
             std::fs::remove_file(&built.executable).unwrap();
-            let again = Publication::open(&code, root, &crate::request::local_admission_limits())
-                .unwrap()
-                .assemble(&options, Default::default())
-                .unwrap();
-            assert!(std::fs::read(&again.executable).unwrap() == first, "the recipe's executable");
+            let again = Publication::open(
+                &code,
+                root,
+                &crate::code_admission::limits::local_admission_limits(),
+            )
+            .unwrap()
+            .assemble(&options, Default::default())
+            .unwrap();
+            assert!(
+                std::fs::read(&again.executable).unwrap() == first,
+                "the recipe's executable"
+            );
         }
     }
     assert!(sides[0] == sides[1] && sides[1] == sides[2], "the std side");
@@ -754,7 +813,10 @@ fn a_separate_std_is_lowered_once_for_the_roots_a_program_reaches() {
     // separator and the program ends with its status 2 and writes nothing,
     // where over the unedited std it writes "right" and ends 0.
     let libraries = dir.path().join("libraries");
-    copy_tree(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core"), &libraries);
+    copy_tree(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core"),
+        &libraries,
+    );
     let (name, source) = UNIT_PROGRAMS[2];
     let project = dir.path().join("sources");
     std::fs::create_dir_all(&project).unwrap();
@@ -765,22 +827,42 @@ fn a_separate_std_is_lowered_once_for_the_roots_a_program_reaches() {
     options.grant_mask = 1 << 4;
     let run = |label: &str| {
         let request = CheckRequest::program(&project, &libraries, &project.join(label)).unwrap();
-        let product = Driver::default().check(request, &mut Meter::new(false)).unwrap();
-        assert!(product.accepted() && product.image.is_none(), "{name} {label}");
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
+            .check(request, &mut Meter::new(false))
+            .unwrap();
+        assert!(
+            product.accepted() && product.image.is_none(),
+            "{name} {label}"
+        );
         let code = crate::code_store::CodeStore::new(project.join(label).join("code"));
         let reached = product.reachable(&entry, options.instance_limit).unwrap();
-        let publication =
-            product.publish_release(&entry, &reached, &options, &code, 16 * 1024 * 1024).unwrap();
+        let publication = product
+            .publish_release(&entry, &reached, &options, &code, 16 * 1024 * 1024)
+            .unwrap();
         let built = publication.assemble(&options, reached.counters).unwrap();
-        let run = Command::new(&built.executable).current_dir(&project).output().unwrap();
+        let run = Command::new(&built.executable)
+            .current_dir(&project)
+            .output()
+            .unwrap();
         (run.status.code(), run.stdout)
     };
-    assert_eq!(run("before"), (Some(0), b"right".to_vec()), "over the unedited std");
+    assert_eq!(
+        run("before"),
+        (Some(0), b"right".to_vec()),
+        "over the unedited std"
+    );
     let list = libraries.join("std/list.hirsel");
     let text = std::fs::read_to_string(&list).unwrap();
     let head = "pub fn find_byte(xs: Bytes, start: u64, end: u64, byte: u8) -> Option[u64] {\n";
     assert!(text.contains(head), "list.find_byte");
-    std::fs::write(&list, text.replace(head, &format!("{head}    if end >= start {{\n        return None\n    }}\n"))).unwrap();
+    std::fs::write(
+        &list,
+        text.replace(
+            head,
+            &format!("{head}    if end >= start {{\n        return None\n    }}\n"),
+        ),
+    )
+    .unwrap();
     assert_eq!(run("after"), (Some(2), Vec::new()), "over the edited std");
 }
 
@@ -809,15 +891,25 @@ fn the_engine_file_keys_the_std_side_but_not_elf_debug_aliases() {
         let code = crate::code_store::CodeStore::new(base.join("code"));
         let reached = product.reachable(&entry, options.instance_limit).unwrap();
         let limit = 16 * 1024 * 1024;
-        let mut publication = product.publish_release(&entry, &reached, &options, &code, limit).unwrap();
+        let mut publication = product
+            .publish_release(&entry, &reached, &options, &code, limit)
+            .unwrap();
         let std = std_of(&options, &mut publication, None).expect("an optimised build's std");
         let key = std.key;
-        let limits = crate::request::local_admission_limits();
-        let opened = crate::native::recipe_build::Publication::open(&code, publication.root, &limits);
-        let built = opened.unwrap().assemble_over(&options, reached.counters, Some(std), None).unwrap();
+        let limits = crate::code_admission::limits::local_admission_limits();
+        let opened =
+            crate::native::recipe_build::Publication::open(&code, publication.root, &limits);
+        let built = opened
+            .unwrap()
+            .assemble_over(&options, reached.counters, Some(std), None)
+            .unwrap();
         crate::tool_inputs::LLVM_LIBRARY.set(None);
         let run = Command::new(&built.executable).output().unwrap();
-        assert_eq!((run.status.code(), run.stdout), (Some(0), b"right".to_vec()), "{stand_in}");
+        assert_eq!(
+            (run.status.code(), run.stdout),
+            (Some(0), b"right".to_vec()),
+            "{stand_in}"
+        );
         let bytes = std::fs::read(&built.executable).unwrap();
         let image = object::File::parse(&bytes[..]).unwrap();
         if image.format() == object::BinaryFormat::Elf {
@@ -826,161 +918,19 @@ fn the_engine_file_keys_the_std_side_but_not_elf_debug_aliases() {
                 .filter_map(|s| s.name().ok().filter(|n| n.starts_with("__hirsel_debug_")))
                 .collect();
             let unique: BTreeSet<_> = aliases.iter().collect();
-            assert!(!aliases.is_empty() && unique.len() == aliases.len(), "ELF debug aliases");
+            assert!(
+                !aliases.is_empty() && unique.len() == aliases.len(),
+                "ELF debug aliases"
+            );
         }
         (key, bytes)
     };
     let (first, second) = (build(0), build(1));
     assert_ne!(first.0, second.0, "the engine file keys the std side");
-    assert_eq!(first.1, second.1, "the executables do not differ by the engine file");
-}
-
-/// Each corpus program, built for development and over the separate std, under each
-/// of `modes` (the options a mode changes from the base); the number of runs
-/// whose tape both builds replayed.
-fn std_differential(modes: &[&str]) -> usize {
-    let dir = tempfile::tempdir().unwrap();
-    let runtime = |name: &str| {
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(std::env::var_os(name).unwrap_or_else(|| panic!("{name}")))
-    };
-    let mut taped = 0;
-    let mut prebuilt = false;
-    for (name, source) in UNIT_PROGRAMS.into_iter().chain([STD_FAILS, STD_WAITS, STD_RECEIVES, STD_CALLBACKS]) {
-        let product = std_checked(dir.path(), name, source, "cache");
-        if !std::mem::replace(&mut prebuilt, true) {
-            // The std product's prebuild into the library image every
-            // program here is checked over.
-            let target = native_options(Backend::Llvm, dir.path()).target;
-            product.prebuilt_std(&target).unwrap().lower().unwrap();
-        }
-        let project = dir.path().join(name);
-        let mut base = native_options(Backend::Llvm, &dir.path().join("shared"));
-        base.optimize = true;
-        base.instance_limit = crate::native::DEFAULT_INSTANCE_LIMIT;
-        base.debug_lines = true;
-        // The grants the program's main takes.
-        base.grant_mask = [("out: Stdout", "Stdout"), ("n: Net", "Net"), ("tasks: Tasks", "Tasks")]
-            .into_iter()
-            .filter(|(param, _)| source.contains(param))
-            .fold(0, |mask, (_, kind)| mask | 1 << crate::native::grant_kind(kind).unwrap());
-        if source.contains("n: Net") {
-            base.net_rules = ["Connect 127.0.0.0/8 1-65535", "Listen 127.0.0.0/8 0-65535"]
-                .map(|r| hirsel_core_net::GrantRule::parse(r).unwrap())
-                .to_vec();
-        }
-        for &mode in modes {
-            let options = match mode {
-                "plain" => base.clone(),
-                "charges" => NativeOptions {
-                    logical_charge_report: Some(project.join("charges")),
-                    runtime: runtime("HIRSEL_CORE_RT_OBSERVED_ARCHIVE"),
-                    ..base.clone()
-                },
-                "limited" => NativeOptions { root_limit: 40, ..base.clone() },
-                // The release unit, whose failures name their site rows.
-                "release" => NativeOptions { debug_lines: false, ..base.clone() },
-                "recorded" => NativeOptions {
-                    recording: true,
-                    runtime: runtime("HIRSEL_CORE_RT_RECORD_ARCHIVE"),
-                    ..base.clone()
-                },
-                _ => unreachable!("{mode}"),
-            };
-            // The development build is the oracle: a call to the std's part,
-            // and an inlined copy of a std body, does and reports what the
-            // program's own copy of the std body does.
-            let parts = std_run(&product, &options, StdBuild::Dev, &project);
-            if (name, mode) == ("receives", "plain") {
-                assert_eq!(
-                    (parts.0, String::from_utf8_lossy(&parts.1)),
-                    (Some(0), "231 Cancelled 30 0 1 2 42".into()),
-                    "receives: {}",
-                    String::from_utf8_lossy(&parts.2)
-                );
-            }
-            if (name, mode) == ("waits", "plain") {
-                assert_eq!(
-                    (parts.0, String::from_utf8_lossy(&parts.1)),
-                    (Some(0), "1000 OutOfTime".into()),
-                    "waits: each task keeps its step context: {}",
-                    String::from_utf8_lossy(&parts.2)
-                );
-            }
-            let mut tapes = vec![(StdBuild::Dev, parts.4.clone())];
-            for build in [StdBuild::Parts, StdBuild::Imported, StdBuild::Prebuilt] {
-                let shown = std_run(&product, &options, build, &project);
-                assert_eq!(
-                    (parts.0, &parts.1, &parts.2),
-                    (shown.0, &shown.1, &shown.2),
-                    "{name} {mode} {build:?}: what the program does and reports"
-                );
-                assert_eq!(parts.3, shown.3, "{name} {mode} {build:?}: the charge report");
-                assert_eq!(parts.4.is_some(), shown.4.is_some(), "{name} {mode} {build:?}: a tape");
-                tapes.push((build, shown.4));
-            }
-            if options.recording {
-                taped += std_replay_matrix(&product, &options, &project, &tapes);
-            }
-        }
-    }
-    taped
-}
-
-#[test]
-#[ignore = "explicit native integration target"]
-fn a_program_over_a_separate_std_does_what_it_does_whole() {
-    std_differential(&["plain", "release", "charges", "limited"]);
-}
-
-include!("std_replay_native.rs");
-
-/// Recording opens the tape's directory through the OS Dir provider (openat2),
-/// so this body runs on the host.
-#[test]
-#[ignore = "explicit native integration target"]
-fn a_program_over_a_separate_std_records_what_it_records_whole() {
-    assert!(std_differential(&["recorded"]) > 0, "a recorded run wrote a tape");
-}
-
-/// A published release carries the values of its computed constants (PROG-10),
-/// and admission binds them before the bodies lower: a program whose std reach
-/// holds base64's alphabet table and the float printer's power tables, opened
-/// from its recipe alone, decodes and prints what RFC 4648 and the shortest
-/// round-trip spelling say. Red before 2845, where `Publication::open` stopped
-/// on "computed constant std@1/base64/VALUES reached emission unbound".
-#[test]
-#[ignore = "explicit native integration target"]
-fn a_published_release_binds_its_computed_constants() {
-    let dir = tempfile::tempdir().unwrap();
-    let source = r#"pub fn main(out: Stdout) -> Result[(), Exit] {
-    let decoded = match std.base64.decode(string.as_bytes("aGVsbG8sIEhpcnNlbA==")) {
-        Some(take decoded) => take decoded,
-        None => return Error(Exit(status: 2u8)),
-    }
-    let mut line = match string.from_utf8(take decoded) {
-        Ok(take line) => take line,
-        Error(_) => return Error(Exit(status: 3u8)),
-    }
-    string.push(mut line, " ")
-    std.float.push_f64(mut line, 0.1)
-    string.push(mut line, " ")
-    std.float.push_f64(mut line, 1000000000000000000000.0)
-    result.unwrap(stdout.write(out, line));
-    Ok(())
-}
-"#;
-    let product = std_checked(dir.path(), "constants", source, "cache");
-    let mut options = native_options(Backend::Cranelift, &dir.path().join("constants"));
-    options.instance_limit = crate::native::DEFAULT_INSTANCE_LIMIT;
-    options.grant_mask = 1 << 4;
-    let (status, stdout, stderr, _, _) =
-        std_run(&product, &options, StdBuild::Dev, &dir.path().join("constants"));
     assert_eq!(
-        (status, String::from_utf8_lossy(&stdout).into_owned()),
-        (Some(0), "hello, Hirsel 0.1 1000000000000000000000".to_owned()),
-        "{}",
-        String::from_utf8_lossy(&stderr)
+        first.1, second.1,
+        "the executables do not differ by the engine file"
     );
 }
+
+include!("std_differential_native.rs");

@@ -78,7 +78,7 @@ for target in sys.argv[1:]:
 ' "$@"
 }
 python3 tools/buck2/prepare.py
-driver=hirsel-core-driver-bin-hirsel
+driver=hirsel-cli-bin-hirsel
 runtime=core-driver-runtime-pic
 recording=core-driver-record-runtime-pic
 outputs=$(.buck2/bin/buck2 build -j4 --show-json-output \

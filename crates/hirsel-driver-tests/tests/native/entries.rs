@@ -13,7 +13,7 @@ fn capability_entry(backend: Backend, kind: &str, expected_kind: u8) {
     let dir = tempfile::tempdir().unwrap();
     let mut options = native_options(backend, dir.path());
     let source = format!("pub fn main(cap: {kind}) -> Result[(), Exit] {{ Ok(()) }}\n");
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(source_request(&source, dir.path()), &mut Meter::new(false))
         .unwrap();
     assert!(
@@ -88,7 +88,7 @@ fn product_entry(backend: Backend, optimize: bool) {
         .write_all(b"pub fn answer() -> u8 { 7u8 }\npub fn identity[T](take x: T) -> T { x }\npub fn unused_bad() -> u64 { true }\n")
         .unwrap();
     let entry = DefPath::from_full("app@1/main/main").unwrap();
-    let checked = Driver::default()
+    let checked = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request.clone(), &mut Meter::new(false))
         .unwrap();
     let mut first = options.clone();
@@ -115,7 +115,7 @@ fn product_entry(backend: Backend, optimize: bool) {
         )
         .unwrap(),
     );
-    let installed = Driver::default()
+    let installed = Driver::new(hirsel_compiler_id::IDENTITY)
         .check_reachable_with_product(
             request,
             &dir.path().join("products"),
@@ -155,7 +155,7 @@ fn product_entry(backend: Backend, optimize: bool) {
     // source_request refreshes its small core fixture; restore the same package.
     std::fs::OpenOptions::new().append(true).open(dir.path().join("core.hirsel")).unwrap().write_all(b"pub fn answer() -> u8 { 7u8 }\npub fn identity[T](take x: T) -> T { x }\npub fn unused_bad() -> u64 { true }\n").unwrap();
     request.store = dir.path().join("reached-negative");
-    let refused = Driver::default()
+    let refused = Driver::new(hirsel_compiler_id::IDENTITY)
         .check_reachable_with_product(request, &cache, &mut Meter::new(false))
         .unwrap();
     assert!(
@@ -183,7 +183,7 @@ fn exercise(backend: Backend) {
     let mut options = native_options(backend, dir.path());
     let entry = DefPath::from_full("app@1/main/main").unwrap();
     let literal = "pub fn main() -> Result[(), Exit] { Error(Exit(status: 7u8)) }\n";
-    let mut driver = Driver::default();
+    let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
     let product = driver
         .check(source_request(literal, dir.path()), &mut Meter::new(false))
         .unwrap();
@@ -200,7 +200,7 @@ fn exercise(backend: Backend) {
     assert_eq!(built.compiled, 1);
     assert!(built.linked);
     run_clean(&built.executable, 7);
-    let cached = Driver::default()
+    let cached = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(source_request(literal, dir.path()), &mut Meter::new(false))
         .unwrap();
     assert!(cached.rechecked.is_empty());

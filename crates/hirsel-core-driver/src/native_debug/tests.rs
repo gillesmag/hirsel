@@ -256,7 +256,8 @@ fn native_symbol_tiers_follow_the_elf_identity() {
 
 #[test]
 fn native_fiber_boundary_has_no_caller() {
-    use crate::{CheckRequest, Driver, Meter, native::tests::fixtures::native_options};
+    use crate::native::tests::inputs::native_options;
+    use crate::{CheckRequest, Driver, Meter};
     use gimli::{
         BaseAddresses, CfaRule, EhFrame, LittleEndian, Register, RegisterRule, UnwindContext,
         UnwindSection as _,
@@ -278,7 +279,7 @@ fn native_fiber_boundary_has_no_caller() {
     )
     .unwrap();
     let request = CheckRequest::program(app, &core, &app.join("store")).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     let entry = hirsel_core_ids::DefPath::from_full("local/app@1/main/main").unwrap();

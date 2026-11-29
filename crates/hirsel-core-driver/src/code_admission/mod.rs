@@ -5,11 +5,8 @@ mod closure;
 #[cfg(test)]
 pub(crate) mod code_store;
 mod exchange;
-mod incident;
-pub use incident::RetainedIncident;
-#[path = "../owner_publications.rs"]
-mod owner_publications;
-pub use owner_publications::{OwnerPublications, RetainedPublication};
+pub mod incident;
+pub mod limits;
 #[cfg(test)]
 mod operation_tags;
 mod reservation;
@@ -18,10 +15,10 @@ mod wf_laws;
 
 pub use crate::code_store::ObjectKind;
 use crate::code_store::{CodeStore, Object};
-pub(crate) use bundle::frame_limit as publication_bundle_limit;
-pub(crate) use bundle::{AdmittedPublication, admit_publication, send_candidate};
+pub use bundle::frame_limit as publication_bundle_limit;
+pub use bundle::{AdmittedPublication, admit_publication, send_candidate};
 pub use bundle::{admit_bundle, export_bundle};
-pub(crate) use exchange::send_release_until;
+pub use exchange::send_release_until;
 pub use exchange::{ControlConnection, send_release};
 use hirsel_pkg::publication_closure::ExactClosure;
 pub use reservation::AdmissionStore;
@@ -29,11 +26,12 @@ pub use reservation::AdmissionStore;
 use exchange::Exchange;
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::address::Group;
-use hirsel_core_ir::decode::{Debit, DecodeBudget, DecodeError, DecodeLimit, DecodeLimits};
+use hirsel_core_ir::decode::{Debit, DecodeError, DecodeLimit};
 pub use hirsel_core_ir::normal::EngineTag;
 use hirsel_core_ir::normal::{self, Annex, DecodedBody, Slot};
 use hirsel_core_ir::release_recipe::{Backend, ObjectRef, Recipe};
 use hirsel_core_ir::{FuncId, Identity};
+use limits::{budget, deadline};
 use reservation::{ListedObject, Listing, Reservation};
 use std::collections::btree_map::Entry;
 use std::fmt;
@@ -335,7 +333,7 @@ impl VerifiedRelease {
 
 /// The verified inputs and their collection and staging leases.
 pub struct AdmittedRelease<'a> {
-    pub(crate) exec_lines: String,
+    pub exec_lines: String,
     release: VerifiedRelease,
     lease: ReleaseLease<'a>,
 }
@@ -369,7 +367,7 @@ impl ReleaseLease<'_> {
             .map(|(&key, _)| (key, self.0.staged_path(key).expect("received in staging")))
     }
 
-    pub(crate) fn publish(&self, store: &CodeStore, recipe: &[u8]) -> io::Result<()> {
+    pub fn publish(&self, store: &CodeStore, recipe: &[u8]) -> io::Result<()> {
         for (key, path) in self.staged_objects() {
             store.publish_staged(key.kind, key.hash, &path)?;
         }
@@ -446,7 +444,7 @@ impl AdmissionStore {
         )
     }
 
-    pub(crate) fn admit_for_runtime(
+    pub fn admit_for_runtime(
         &self,
         connection: &mut ControlConnection,
         limits: &AdmissionLimits,
@@ -741,23 +739,6 @@ fn check_foreign_archive_bindings(
     Ok(())
 }
 
-fn deadline(limits: &AdmissionLimits) -> Result<Instant, AdmissionError> {
-    limits
-        .timeout
-        .and_then(|timeout| Instant::now().checked_add(timeout))
-        .ok_or(AdmissionError::Limit(Limit::Deadline))
-}
-
-fn budget(limits: &AdmissionLimits, deadline: Option<Instant>) -> DecodeBudget {
-    DecodeBudget::new(DecodeLimits {
-        bytes: limits.decoded_bytes,
-        members: limits.members,
-        slots: limits.edges,
-        depth: limits.nesting,
-        deadline,
-    })
-}
-
 fn listed_objects(
     recipe: &Recipe,
     limits: &AdmissionLimits,
@@ -979,4 +960,27 @@ fn charge_rows<T>(budget: &Debit<'_>, count: usize) -> Result<(), AdmissionError
         .ok_or(AdmissionError::Limit(Limit::DecodeBytes))?;
     budget.charge_bytes(size)?;
     Ok(())
+}
+
+/// The bytes the code store holds for recipe `root`, checked against its name.
+pub fn read_stored_recipe(
+    code: &CodeStore,
+    root: ContentHash,
+    max: Option<usize>,
+) -> io::Result<Recipe> {
+    let max = max.map_or(u64::MAX, |max| max as u64);
+    let mut bytes = Vec::new();
+    code.open(ObjectKind::Recipe, root)?
+        .take(max.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 <= max && Recipe::obsolete_root(&bytes, root) {
+        return Err(hirsel_core_ir::decode::DecodeError::Unsupported("code frame version").into());
+    }
+    if bytes.len() as u64 > max || Recipe::hash(&bytes) != root {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "stored recipe hash or length",
+        ));
+    }
+    Ok(Recipe::decode(&bytes, &Debit::unlimited())?)
 }

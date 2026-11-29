@@ -6,7 +6,7 @@
 // Each frame is a u32 little-endian length (at most 16 MiB, `MAX_FRAME`), then one
 // value-codec `Ask` (operator to host) or `Answer` (host to operator). Declared variant
 // order fixes the u32 wire tags in each direction; the Rust CLI
-// (crates/hirsel-core-driver/src/operator.rs) mirrors these types, and operator_wire.hirsel
+// (crates/hirsel-cli/src/operator.rs) mirrors these types, and operator_wire.hirsel
 // holds the byte vectors both sides check.
 //
 // D is the client's random 16-byte request ID, A a host-generated launcher.Attempt, and a

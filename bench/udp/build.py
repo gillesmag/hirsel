@@ -11,7 +11,7 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "core" / "tools"))
 from omap_bench import inputs
 
-COMPILER = "//:hirsel-core-driver-bin-hirsel"
+COMPILER = "//:hirsel-cli-bin-hirsel"
 RUNTIME = "//:hirsel-core-rt-archives"
 
 

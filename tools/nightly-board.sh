@@ -314,9 +314,9 @@ fi
 # shellcheck disable=SC2317 # Invoked by run_stage.
 run_containment() (
   local output compiler runtime meter evaluator
-  output=$(taskset -c 8-11 .buck2/bin/buck2 build -j4 --show-json-output //:hirsel-core-driver-bin-hirsel \
+  output=$(taskset -c 8-11 .buck2/bin/buck2 build -j4 --show-json-output //:hirsel-cli-bin-hirsel \
     //:core-driver-runtime-pic //:core-scripted-runtime-pic //:hirsel-core-contract-eval-bin-hirsel-core-contract-eval) || return
-  read -r compiler runtime meter evaluator < <(python3 -c 'import json, sys; j = json.load(sys.stdin); print(*(j["root//:" + target] for target in ("hirsel-core-driver-bin-hirsel", "core-driver-runtime-pic", "core-scripted-runtime-pic", "hirsel-core-contract-eval-bin-hirsel-core-contract-eval")))' <<<"$output") || return
+  read -r compiler runtime meter evaluator < <(python3 -c 'import json, sys; j = json.load(sys.stdin); print(*(j["root//:" + target] for target in ("hirsel-cli-bin-hirsel", "core-driver-runtime-pic", "core-scripted-runtime-pic", "hirsel-core-contract-eval-bin-hirsel-core-contract-eval")))' <<<"$output") || return
   export LLVM_SYS_231_PREFIX="$checkout/tools/buck2/toolchains/llvm-files"
   export LD_LIBRARY_PATH="$LLVM_SYS_231_PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
   exec taskset -c 8-11 python3 core/tools/containment_fuzz.py nightly --cpu-seconds 3600 --base-seed "$started" \
@@ -338,9 +338,9 @@ fi
 run_ownership_soundness() (
   local output compiler runtime evaluator
   python3 core/tools/test_ownership_soundness_fuzz.py || return
-  output=$(taskset -c 8-11 .buck2/bin/buck2 build -j4 --show-json-output //:hirsel-core-driver-bin-hirsel \
+  output=$(taskset -c 8-11 .buck2/bin/buck2 build -j4 --show-json-output //:hirsel-cli-bin-hirsel \
     //:core-driver-runtime-pic //:hirsel-core-contract-eval-bin-hirsel-core-contract-eval) || return
-  read -r compiler runtime evaluator < <(python3 -c 'import json, sys; j = json.load(sys.stdin); print(*(j["root//:" + target] for target in ("hirsel-core-driver-bin-hirsel", "core-driver-runtime-pic", "hirsel-core-contract-eval-bin-hirsel-core-contract-eval")))' <<<"$output") || return
+  read -r compiler runtime evaluator < <(python3 -c 'import json, sys; j = json.load(sys.stdin); print(*(j["root//:" + target] for target in ("hirsel-cli-bin-hirsel", "core-driver-runtime-pic", "hirsel-core-contract-eval-bin-hirsel-core-contract-eval")))' <<<"$output") || return
   export LLVM_SYS_231_PREFIX="$checkout/tools/buck2/toolchains/llvm-files"
   export LD_LIBRARY_PATH="$LLVM_SYS_231_PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
   exec taskset -c 8-11 python3 core/tools/ownership_soundness_fuzz.py nightly --count 240 --cpu-seconds 600 \
@@ -395,8 +395,8 @@ printf 'VOPR exit %s · Laws exit %s · Media vectors exit %s\n' \
 run_w2() (
   local output compiler runtime bridge
   output=$(taskset -c 8-11 .buck2/bin/buck2 build -j4 --show-json-output \
-    //:hirsel-core-driver-bin-hirsel //:core-scripted-runtime-pic '//:core-store-crash-provider[shared]') || return
-  read -r compiler runtime bridge < <(python3 -c 'import json, sys; j = json.load(sys.stdin); print(*(j["root//:" + target] for target in ("hirsel-core-driver-bin-hirsel", "core-scripted-runtime-pic", "core-store-crash-provider[shared]")))' <<<"$output") || return
+    //:hirsel-cli-bin-hirsel //:core-scripted-runtime-pic '//:core-store-crash-provider[shared]') || return
+  read -r compiler runtime bridge < <(python3 -c 'import json, sys; j = json.load(sys.stdin); print(*(j["root//:" + target] for target in ("hirsel-cli-bin-hirsel", "core-scripted-runtime-pic", "core-store-crash-provider[shared]")))' <<<"$output") || return
   export LLVM_SYS_231_PREFIX="$checkout/tools/buck2/toolchains/llvm-files"
   export LD_LIBRARY_PATH="$LLVM_SYS_231_PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
   taskset -c 8-11 python3 core/tools/store_crash_tests.py prepare \
@@ -468,8 +468,8 @@ run_decoder_discovery() (
   local -a hosts
   output=$(taskset -c 8-11 .buck2/bin/buck2 build -j4 --show-json-output //:hirsel-pkg-decoder-fuzz \
     //:hirsel-data-decoder-fuzz //:hirsel-mod-decoder-fuzz //:hirsel-core-net-decoder-fuzz \
-    //:hirsel-core-driver-bin-hirsel //:core-driver-runtime-pic) || return
-  mapfile -t hosts < <(python3 -c 'import json, sys; j = json.load(sys.stdin); print(*(j["root//:" + target] for target in ("hirsel-core-driver-bin-hirsel", "core-driver-runtime-pic")), *(option for target in sorted(j) if target.endswith("-decoder-fuzz") for option in ("--host", j[target])), sep="\n")' <<<"$output") || return
+    //:hirsel-cli-bin-hirsel //:core-driver-runtime-pic) || return
+  mapfile -t hosts < <(python3 -c 'import json, sys; j = json.load(sys.stdin); print(*(j["root//:" + target] for target in ("hirsel-cli-bin-hirsel", "core-driver-runtime-pic")), *(option for target in sorted(j) if target.endswith("-decoder-fuzz") for option in ("--host", j[target])), sep="\n")' <<<"$output") || return
   compiler=${hosts[0]} runtime=${hosts[1]}
   (( ${#hosts[@]} == 10 )) || return
   export LLVM_SYS_231_PREFIX="$checkout/tools/buck2/toolchains/llvm-files"

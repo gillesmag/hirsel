@@ -6,8 +6,7 @@ use std::path::PathBuf;
 use std::process::{Child, ChildStdout, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-const PLACE: &str =
-    include_str!("../../../crates/hirsel-core-driver/src/testdata/dev_place.hirsel");
+const PLACE: &str = include_str!("../../../crates/hirsel-cli/src/testdata/dev_place.hirsel");
 
 struct Dev {
     child: Child,
@@ -206,9 +205,7 @@ pub(super) fn measure(run: &mut Run, two_saves: bool) {
     if let Some(resources) = &mut resources {
         begin_phase("dev_initial", resources, None);
     }
-    let fixture = run
-        .repository
-        .join("crates/hirsel-core-driver/src/testdata");
+    let fixture = run.repository.join("crates/hirsel-cli/src/testdata");
     let scratch = tempfile::Builder::new()
         .prefix("edit-latency-dev-")
         .tempdir_in(&run.dev_scratch)

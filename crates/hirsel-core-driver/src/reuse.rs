@@ -1269,25 +1269,6 @@ fn header_end(item: Item<'_>) -> usize {
 }
 
 #[cfg(test)]
-thread_local! {
-    /// Tests stand in for another compiler build with another identity.
-    pub(crate) static TOOLCHAIN: std::cell::Cell<Option<ContentHash>> = const { std::cell::Cell::new(None) };
-}
-include!(concat!(env!("OUT_DIR"), "/compiler.rs"));
-
-/// What the compiler is: its source closure, pins and bundled libraries, fixed
-/// when the toolchain is built (build.rs; docs/building.md, "Compiler
-/// identity"). Not where it was linked: a cross and a native build of one
-/// source share it.
-pub(crate) fn compiler_identity() -> ContentHash {
-    #[cfg(test)]
-    if let Some(identity) = TOOLCHAIN.get() {
-        return identity;
-    }
-    ContentHash(COMPILER)
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1352,7 +1333,7 @@ mod tests {
         }
         // Independent SHA-256 of the domain and ID, each framed by u64 LE length.
         assert_eq!(
-            crate::installation::link_identity::read(&mut io::Cursor::new(&elf))
+            hirsel_native_link::link_identity::read(&mut io::Cursor::new(&elf))
                 .unwrap()
                 .0,
             [
@@ -1362,7 +1343,7 @@ mod tests {
         );
         elf[136] = 255;
         assert_eq!(
-            crate::installation::link_identity::read(&mut io::Cursor::new(&elf))
+            hirsel_native_link::link_identity::read(&mut io::Cursor::new(&elf))
                 .unwrap()
                 .0,
             [
@@ -1371,7 +1352,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            crate::installation::link_identity::read(&mut io::Cursor::new(
+            hirsel_native_link::link_identity::read(&mut io::Cursor::new(
                 b"compiler-without-a-note"
             ))
             .unwrap()

@@ -98,7 +98,11 @@ fn root(take x: Outer) -> Outer { keep(take x) }\n";
 #[test]
 fn closure_rows_differ_in_every_layout_field_and_import_unchanged() {
     let dir = tempfile::tempdir().unwrap();
-    let product = check(FIELDS, dir.path(), &mut Driver::default());
+    let product = check(
+        FIELDS,
+        dir.path(),
+        &mut Driver::new(hirsel_compiler_id::IDENTITY),
+    );
     let reached = product
         .reachable(&DefPath::from_full("local/app@1/main/root").unwrap(), 64)
         .unwrap();
@@ -240,7 +244,11 @@ fn edit_field(module: &mut Module, ty: TypeId, edit: impl Fn(&FieldTy) -> Option
 #[test]
 fn reordered_declarations_argue_the_same_identities() {
     let dir = tempfile::tempdir().unwrap();
-    let first = check(FIELDS, dir.path(), &mut Driver::default());
+    let first = check(
+        FIELDS,
+        dir.path(),
+        &mut Driver::new(hirsel_compiler_id::IDENTITY),
+    );
     let mut lines: Vec<_> = FIELDS.lines().collect();
     lines.reverse();
     let reordered = format!(
@@ -248,7 +256,11 @@ fn reordered_declarations_argue_the_same_identities() {
         lines.join("\n")
     );
     let other = tempfile::tempdir().unwrap();
-    let second = check(&reordered, other.path(), &mut Driver::default());
+    let second = check(
+        &reordered,
+        other.path(),
+        &mut Driver::new(hirsel_compiler_id::IDENTITY),
+    );
     let ids = |p: &CheckProduct| {
         snapshot(p, "local/app@1/main/root")
             .into_keys()
@@ -263,7 +275,11 @@ fn reordered_declarations_argue_the_same_identities() {
 #[test]
 fn a_generic_finalizer_binds_its_scalar_argument() {
     let dir = tempfile::tempdir().unwrap();
-    let product = check(FIELDS, dir.path(), &mut Driver::default());
+    let product = check(
+        FIELDS,
+        dir.path(),
+        &mut Driver::new(hirsel_compiler_id::IDENTITY),
+    );
     let reached = product
         .reachable(&DefPath::from_full("local/app@1/main/root").unwrap(), 64)
         .unwrap();
@@ -301,7 +317,11 @@ fn a_hook_at_a_rigid_parameter_is_not_reached() {
 fn divide(d: u64) -> u64 { 100u64 / d }\n\
 fn hold[T](take g: Guard[T]) -> u64 { 1u64 }\n\
 fn root(take g: Guard[u64]) -> u64 { hold(take g) }\n";
-    let product = check(source, dir.path(), &mut Driver::default());
+    let product = check(
+        source,
+        dir.path(),
+        &mut Driver::new(hirsel_compiler_id::IDENTITY),
+    );
     let reached = product
         .reachable(&DefPath::from_full("local/app@1/main/root").unwrap(), 64)
         .unwrap();
@@ -352,7 +372,11 @@ fn a_resident_driver_builds_each_universe_like_a_fresh_one() {
         std::thread::spawn(move || {
             let dir = tempfile::tempdir().unwrap();
             snapshot(
-                &check(&source, dir.path(), &mut Driver::default()),
+                &check(
+                    &source,
+                    dir.path(),
+                    &mut Driver::new(hirsel_compiler_id::IDENTITY),
+                ),
                 "local/app@1/main/root",
             )
         })
@@ -366,7 +390,7 @@ fn a_resident_driver_builds_each_universe_like_a_fresh_one() {
         fresh_b.keys().collect::<Vec<_>>()
     );
     let dir = tempfile::tempdir().unwrap();
-    let mut driver = Driver::default();
+    let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
     let a = check(UNIVERSE, dir.path(), &mut driver);
     assert_eq!(snapshot(&a, "local/app@1/main/root"), fresh_a, "A");
     let b = check(&edited, dir.path(), &mut driver);
@@ -384,7 +408,7 @@ fn a_resident_driver_builds_each_universe_like_a_fresh_one() {
 #[test]
 fn a_resident_recipe_reaches_added_and_removed_calls_like_a_fresh_walk() {
     let dir = tempfile::tempdir().unwrap();
-    let mut driver = Driver::default();
+    let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
     let entry = DefPath::from_full("local/app@1/main/root").unwrap();
     let mut record = None;
     let mut previous = None;
@@ -401,7 +425,11 @@ fn a_resident_recipe_reaches_added_and_removed_calls_like_a_fresh_walk() {
             .reachable_recipe_record(&entry, 256, true, &mut record, None, false)
             .unwrap();
         let fresh_dir = tempfile::tempdir().unwrap();
-        let fresh = check(&source, fresh_dir.path(), &mut Driver::default());
+        let fresh = check(
+            &source,
+            fresh_dir.path(),
+            &mut Driver::new(hirsel_compiler_id::IDENTITY),
+        );
         let fresh = fresh.reachable(&entry, 256).unwrap();
         assert!(reached.accepted() && fresh.accepted(), "{body}");
         assert_eq!(
@@ -449,7 +477,11 @@ const CODEC_BODIES: [&str; 7] = [
 fn a_copied_row_closure_is_the_fresh_build() {
     let all = format!("{CODEC_TYPES}{}", CODEC_BODIES.concat());
     let dir = tempfile::tempdir().unwrap();
-    let together = check(&all, dir.path(), &mut Driver::default());
+    let together = check(
+        &all,
+        dir.path(),
+        &mut Driver::new(hirsel_compiler_id::IDENTITY),
+    );
     let mut hooked = false;
     for body in CODEC_BODIES {
         let name = body[3..body.find('(').unwrap()].to_owned();
@@ -458,7 +490,7 @@ fn a_copied_row_closure_is_the_fresh_build() {
         let alone = check(
             &format!("{CODEC_TYPES}{body}"),
             alone_dir.path(),
-            &mut Driver::default(),
+            &mut Driver::new(hirsel_compiler_id::IDENTITY),
         );
         let fresh = alone.definitions[&path].ir().unwrap();
         hooked |= fresh.types.iter().any(|s| s.codec.is_some());
@@ -468,7 +500,7 @@ fn a_copied_row_closure_is_the_fresh_build() {
     let fresh_dir = tempfile::tempdir().unwrap();
     let mut fresh_driver = Driver {
         fresh_rows: true,
-        ..Driver::default()
+        ..Driver::new(hirsel_compiler_id::IDENTITY)
     };
     let fresh = check(&all, fresh_dir.path(), &mut fresh_driver);
     assert_eq!(

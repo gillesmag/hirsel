@@ -1,0 +1,342 @@
+//! The operator socket's wire vectors, shared with operator_wire.hirsel.
+use super::*;
+use hirsel_core_driver::code_admission::ObjectKind;
+use hirsel_core_ids::ContentHash;
+
+fn hex(s: &str) -> Vec<u8> {
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+        .collect()
+}
+fn d() -> Vec<u8> {
+    vec![0x21; 16]
+}
+fn group() -> Group {
+    Group {
+        name: "g".into(),
+        incarnation: 3,
+    }
+}
+fn condition() -> Precondition {
+    Precondition {
+        name: "g".into(),
+        generation: 3,
+        predecessor: Some(2),
+        assembly: vec![],
+        store_id: None,
+        policy_digest: vec![],
+    }
+}
+fn attempt() -> Attempt {
+    Attempt {
+        hi: 0x0102030405060708,
+        lo: 0x1112131415161718,
+    }
+}
+fn state(phase: Phase) -> Answer {
+    Answer::State(d(), group(), Input::Publication(vec![1]), phase)
+}
+fn report(pause: Pause) -> Report {
+    Report {
+        fetch_ns: None,
+        assemble_ns: None,
+        pause,
+        preview: Preview::default(),
+    }
+}
+fn grants() -> Grants {
+    Grants {
+        added: vec!["Clock".into()],
+        removed: vec!["Dir=a".into()],
+    }
+}
+// A Prepared-stage decision: tree aa, no H, the grant diff, a migration and one unmatched
+// held entry path.
+fn decision() -> Decision {
+    Decision {
+        gate_toolchain: None,
+        tree: Some(vec![0xaa]),
+        root: None,
+        stage: DecisionStage::Prepared,
+        grants: grants(),
+        approvals: None,
+        migration: Some(Migration {
+            digest: vec![0xbb],
+            changes: vec!["t".into()],
+        }),
+        triggers: TriggerReport {
+            rows: Vec::new(),
+            unmatched: vec![vec![0x03]],
+        },
+    }
+}
+
+// The two endpoints share the frame ceiling of the operator protocol.
+#[test]
+fn protocol_constants_agree_with_hirsel() {
+    let source = include_str!("../../../../core/programs/platform/operator.hirsel");
+    assert!(
+        source
+            .lines()
+            .any(|line| line == format!("pub const MAX_FRAME: u64 = {MAX_FRAME}u64"))
+    );
+    let answer = Answer::Error(Class::Invalid, "x".repeat(128));
+    let bytes = answer.encode();
+    let total = bytes.len() as u64;
+    let first = Answer::Part(total, 0, bytes[..7].to_vec());
+    let last = Answer::Part(total, 7, bytes[7..].to_vec());
+    let read = |cap, frames: &[Answer]| {
+        let (mut sender, stream) = UnixStream::pair().unwrap();
+        for frame in frames {
+            let body = frame.encode();
+            sender
+                .write_all(&(body.len() as u32).to_le_bytes())
+                .unwrap();
+            sender.write_all(&body).unwrap();
+        }
+        drop(sender);
+        Connection {
+            stream,
+            reply_bytes: cap,
+            observer: None,
+        }
+        .recv()
+    };
+    assert_eq!(
+        read(total, std::slice::from_ref(&answer)).unwrap(),
+        Some(answer.clone())
+    );
+    assert!(read(total - 1, std::slice::from_ref(&answer)).is_err());
+    assert_eq!(
+        read(512, &[first.clone(), last.clone()]).unwrap(),
+        Some(answer)
+    );
+    assert!(read(total - 1, &[first.clone(), last]).is_err());
+    assert!(read(512, std::slice::from_ref(&first)).is_err());
+    assert!(read(512, &[first, Answer::Part(total, 8, bytes[7..].to_vec())]).is_err());
+}
+
+// The expected bytes are shared with core/programs/platform/operator_wire.hirsel. They were
+// derived from core/std/api/codec.md's format by an encoder written apart from both
+// implementations.
+#[test]
+fn operator_vectors() {
+    let asks = [
+        (
+            Ask::Begin(
+                d(),
+                condition(),
+                BeginInput::Attested(vec![0xcc; 32]),
+                vec!["f".into()],
+                vec!["e".into()],
+                true,
+            ),
+            "000000001000000021212121212121212121212121212121010000006703000000000000000100000002000000000000000000000000000000000000000000000020000000cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc01000000010000006601000000010000006501",
+        ),
+        (
+            Ask::Begin(
+                d(),
+                condition(),
+                BeginInput::Source {
+                    manifest: vec![1],
+                    gate: true,
+                },
+                Vec::new(),
+                Vec::new(),
+                false,
+            ),
+            "0000000010000000212121212121212121212121212121210100000067030000000000000001000000020000000000000000000000000000000000000002000000010000000101000000000000000000",
+        ),
+        (
+            Ask::Data(d(), attempt(), vec![1, 2]),
+            "01000000100000002121212121212121212121212121212108070605040302011817161514131211020000000102",
+        ),
+        (
+            Ask::End(d(), attempt()),
+            "02000000100000002121212121212121212121212121212108070605040302011817161514131211",
+        ),
+        (
+            Ask::Confirm(d(), attempt(), vec![0xdd; 32]),
+            "0300000010000000212121212121212121212121212121210807060504030201181716151413121120000000dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        ),
+        (
+            Ask::Status(d()),
+            "040000001000000021212121212121212121212121212121",
+        ),
+        (
+            Ask::Resolve(vec![0x31; 16]),
+            "050000001000000031313131313131313131313131313131",
+        ),
+        (Ask::Lookup("g".into()), "060000000100000067"),
+        (Ask::Backup("g".into()), "090000000100000067"),
+        (
+            Ask::Decide(
+                d(),
+                vec![0xaa],
+                Verdict::Approve(Fates {
+                    all: Some(HeldFate::Release),
+                    entries: Vec::new(),
+                }),
+            ),
+            "08000000100000002121212121212121212121212121212101000000aa00000000010000000000000000000000",
+        ),
+        (
+            Ask::Register(
+                d(),
+                Box::new(Registration {
+                    name: "g".into(),
+                    tenant: "t".into(),
+                    workdir: "/w".into(),
+                    trusted: false,
+                    listen: "127.0.0.1:9".into(),
+                    store: "/store".into(),
+                    memory: Some(4096),
+                    args: vec!["--port".into()],
+                    record: Some(Record {
+                        dir: "/tapes".into(),
+                        retention_s: 60,
+                    }),
+                    front: Some(Front {
+                        names: vec!["edge.example".into()],
+                        forward: Forward::Stream,
+                    }),
+                    packages: vec![[0xee; 32]],
+                }),
+                Input::Publication(vec![1]),
+                Vec::new(),
+                Vec::new(),
+                condition(),
+                false,
+            ),
+            "07000000100000002121212121212121212121212121212101000000670100000074020000002f77000b0000003132372e302e302e313a39060000002f73746f726501000000001000000000000001000000060000002d2d706f727401000000060000002f74617065733c0000000000000001000000010000000c000000656467652e6578616d706c65010000000100000020000000eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee01000000010000000100000000000000000100000067030000000000000001000000020000000000000000000000000000000000000000",
+        ),
+    ];
+    let answers = [
+        (
+            Answer::State(
+                d(),
+                group(),
+                Input::Attested(vec![0xcc; 32]),
+                Phase::AwaitInput(attempt()),
+            ),
+            "000000001000000021212121212121212121212121212121010000006703000000000000000000000020000000cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc0000000008070605040302011817161514131211",
+        ),
+        (
+            state(Phase::Pending(attempt(), 5)),
+            "0000000010000000212121212121212121212121212121210100000067030000000000000001000000010000000105000000080706050403020118171615141312110500000000000000",
+        ),
+        (
+            state(Phase::Undecided(attempt(), 5, "lost".into())),
+            "0000000010000000212121212121212121212121212121210100000067030000000000000001000000010000000106000000080706050403020118171615141312110500000000000000040000006c6f7374",
+        ),
+        (
+            state(Phase::Installed(
+                5,
+                vec![0xaa; 32],
+                Report {
+                    fetch_ns: Some(7),
+                    assemble_ns: None,
+                    pause: Pause::Measured(2000),
+                    preview: Preview {
+                        grants: Grants {
+                            added: vec!["Clock".into()],
+                            removed: Vec::new(),
+                        },
+                        entries: vec![EntryLine {
+                            identity: vec![0xee],
+                            change: EntryChange::Changed,
+                            previous_revision: Some(b"a".to_vec()),
+                            revision: Some(b"b".to_vec()),
+                        }],
+                        triggers: TriggerReport {
+                            rows: vec![TriggerLine {
+                                class: 1,
+                                kind: 1,
+                                path: vec![1],
+                                schema: vec![2],
+                                hold: Some(HeldBy::Request(true)),
+                                fate: Some(HeldFate::Cancel),
+                                count: 3,
+                                earliest_due: 4,
+                            }],
+                            unmatched: vec![vec![3]],
+                        },
+                        migration: Some(Migration {
+                            digest: vec![0xbb],
+                            changes: vec!["t".into()],
+                        }),
+                    },
+                },
+            )),
+            "0000000010000000212121212121212121212121212121210100000067030000000000000001000000010000000107000000050000000000000020000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0100000007000000000000000000000002000000d0070000000000000100000005000000436c6f636b000000000100000001000000ee02000000010000000100000061010000000100000062010000000100000001000000010000000101000000020100000002000000010100000001000000030000000000000004000000000000000100000001000000030100000001000000bb010000000100000074",
+        ),
+        (
+            state(Phase::Installed(
+                0,
+                vec![0xaa; 32],
+                report(Pause::StartFailed("x".into())),
+            )),
+            "0000000010000000212121212121212121212121212121210100000067030000000000000001000000010000000107000000000000000000000020000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0000000000000000040000000100000078000000000000000000000000000000000000000000000000",
+        ),
+        (
+            state(Phase::Failed(
+                Class::Denied,
+                "no".into(),
+                report(Pause::NotStarted),
+            )),
+            "000000001000000021212121212121212121212121212121010000006703000000000000000100000001000000010800000001000000020000006e6f000000000000000000000000000000000000000000000000000000000000000000000000",
+        ),
+        (
+            state(Phase::AwaitDecision(Box::new(decision()))),
+            "0000000010000000212121212121212121212121212121210100000067030000000000000001000000010000000109000000000000000100000001000000aa00000000010000000100000005000000436c6f636b01000000050000004469723d61000000000100000001000000bb01000000010000007400000000010000000100000003",
+        ),
+        (
+            Answer::Need(
+                d(),
+                attempt(),
+                vec![Needed::Object(ObjectKey {
+                    kind: ObjectKind::Group,
+                    hash: ContentHash([0xaa; 32]),
+                })],
+                true,
+            ),
+            "01000000100000002121212121212121212121212121212108070605040302011817161514131211010000000000000020000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa01",
+        ),
+        (
+            Answer::Need(d(), attempt(), vec![Needed::Blob([0xcc; 32])], false),
+            "01000000100000002121212121212121212121212121212108070605040302011817161514131211010000000500000020000000cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc00",
+        ),
+        (
+            Answer::Display(d(), attempt(), vec![0xcc; 32], "foreign: x\n".into()),
+            "0200000010000000212121212121212121212121212121210807060504030201181716151413121120000000cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc0b000000666f726569676e3a20780a",
+        ),
+        (
+            Answer::Pin(Resolved::Found(vec![0xaa; 32])),
+            "030000000000000020000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        ),
+        (Answer::Pin(Resolved::Gone), "0300000001000000"),
+        (
+            Answer::Error(Class::NotInstalledAfterRecovery, "x".into()),
+            "040000000b0000000100000078",
+        ),
+        (Answer::Group(group()), "0500000001000000670300000000000000"),
+        (
+            Answer::Part(10, 0, vec![1, 2]),
+            "060000000a000000000000000000000000000000020000000102",
+        ),
+        (
+            Answer::Backup(group(), 1, 2, 9, "b".into()),
+            "07000000010000006703000000000000000100000000000000020000000000000009000000000000000100000062",
+        ),
+        (Answer::BackupOffline("/s".into()), "08000000020000002f73"),
+    ];
+    for (value, expected) in &asks {
+        assert_eq!(value.encode(), hex(expected), "{value:?}");
+        assert_eq!(&Ask::decode(&hex(expected)).unwrap(), value);
+    }
+    for (value, expected) in &answers {
+        assert_eq!(value.encode(), hex(expected), "{value:?}");
+        assert_eq!(&Answer::decode(&hex(expected)).unwrap(), value);
+    }
+}

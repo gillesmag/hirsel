@@ -34,11 +34,11 @@ pub(super) fn emit(
     Ok(word)
 }
 
-pub(crate) fn is_place(executable: &std::fs::File) -> bool {
+pub fn is_place(executable: &std::fs::File) -> bool {
     place_word(executable).is_some_and(|word| word != 0)
 }
 
-pub(crate) fn allowance(path: &std::path::Path) -> Option<u64> {
+pub fn allowance(path: &std::path::Path) -> Option<u64> {
     let word = place_word(&std::fs::File::open(path).ok()?)?;
     (word > 1).then(|| word - 1)
 }

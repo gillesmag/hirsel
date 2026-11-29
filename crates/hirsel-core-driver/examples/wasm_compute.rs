@@ -129,7 +129,7 @@ fn abi(checkout: &Path, kit: &ComputeKit, native: &Path) -> Result<(), Box<dyn E
         DefPath::from_full(&format!("hirsel.ai/wasm_laws@1/compute/abi{id}_{name}")).unwrap()
     })
     .collect::<Vec<_>>();
-    let (_, bytes) = Driver::default().compile_compute_abi(
+    let (_, bytes) = Driver::new(hirsel_compiler_id::IDENTITY).compile_compute_abi(
         request,
         &roots[0].0.package,
         &roots,
@@ -184,7 +184,7 @@ fn exercise(
     let libraries = checkout.join("core");
     let corpus = libraries.join("programs/wasm_laws");
     let temp = tempfile::tempdir()?;
-    let mut driver = Driver::default();
+    let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
     let mut meter = Meter::new(false);
     let mut request = CheckRequest::program(&corpus, &libraries, &temp.path().join("app"))?;
     let roots = names

@@ -7,8 +7,19 @@ use std::io::{self, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-pub(crate) fn enabled() -> bool {
+pub fn enabled() -> bool {
     std::env::var_os("HIRSEL_TRACE_REQUEST_PHASES").is_some_and(|value| value == "1")
+}
+
+pub(crate) fn parse_work(parsed_bytes: usize, parse_misses: usize, parse_hits: usize) {
+    eprintln!(
+        "hirsel-build-work {}",
+        serde_json::json!({
+            "parsed_bytes": parsed_bytes,
+            "parse_misses": parse_misses,
+            "parse_hits": parse_hits,
+        })
+    );
 }
 
 pub(crate) fn body_work(enabled: bool, body_hits: usize, body_checks: usize) {
@@ -51,7 +62,7 @@ enum Boundary {
     End,
 }
 
-pub(crate) fn begin() {
+pub fn begin() {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let trace = Trace {
         pid: std::process::id(),
@@ -63,7 +74,7 @@ pub(crate) fn begin() {
     mark("request accepted");
 }
 
-pub(crate) fn finish() {
+pub fn finish() {
     mark("reply");
     if let Some(trace) = ACTIVE.with_borrow_mut(Option::take)
         && let Ok(line) = serde_json::to_string(&trace)
@@ -87,13 +98,13 @@ fn record(phase: &'static str, boundary: Boundary) -> bool {
     })
 }
 
-pub(crate) fn mark(phase: &'static str) {
+pub fn mark(phase: &'static str) {
     record(phase, Boundary::Mark);
 }
 
-pub(crate) struct Span(&'static str);
+pub struct Span(&'static str);
 
-pub(crate) fn span(phase: &'static str) -> Option<Span> {
+pub fn span(phase: &'static str) -> Option<Span> {
     record(phase, Boundary::Begin).then_some(Span(phase))
 }
 

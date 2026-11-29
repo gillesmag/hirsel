@@ -19,14 +19,14 @@ pub struct ControlConnection {
 }
 
 impl ControlConnection {
-    pub(crate) fn local(peer: UnixStream) -> Self {
+    pub fn local(peer: UnixStream) -> Self {
         Self {
             stream: peer,
             need_sent: false,
         }
     }
 
-    pub(crate) fn refuse_before_need(&mut self, reason: &str, deadline: Instant) -> io::Result<()> {
+    pub fn refuse_before_need(&mut self, reason: &str, deadline: Instant) -> io::Result<()> {
         if self.need_sent {
             return Ok(());
         }
@@ -38,7 +38,7 @@ impl ControlConnection {
     }
     /// After a verified admission, the input must end here: one more byte is trailing
     /// input, and no end before the deadline is a missing boundary.
-    pub(crate) fn finished(&mut self, deadline: Instant) -> Result<(), AdmissionError> {
+    pub fn finished(&mut self, deadline: Instant) -> Result<(), AdmissionError> {
         let mut exchange = Exchange::on(&mut self.stream, deadline);
         let read = exchange.read(&mut [0])?;
         exchange.check_deadline()?;
@@ -246,7 +246,7 @@ pub fn send_release(
     send_release_until(stream, store, root, limits, super::deadline(limits)?)
 }
 
-pub(crate) fn send_release_until(
+pub fn send_release_until(
     stream: &mut UnixStream,
     store: &CodeStore,
     root: ContentHash,

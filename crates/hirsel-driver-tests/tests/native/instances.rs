@@ -13,7 +13,7 @@ fn anchored_instance_key(backend: Backend) {
     let mut request = source_request(source, dir.path());
     request.inputs.packages[1] =
         PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     let built = product
@@ -46,7 +46,7 @@ fn grouped_region_calls(backend: Backend) {
         let mut request = source_request(source, dir.path());
         request.inputs.packages[1] =
             PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request, &mut Meter::new(false))
             .unwrap();
         let built = product
@@ -78,7 +78,7 @@ fn mut_anchored_results(backend: Backend) {
     let mut request = source_request(source, dir.path());
     request.inputs.packages[1] =
         PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     let built = product
@@ -111,7 +111,7 @@ fn anchored_map_rows(backend: Backend) {
         let mut request = source_request(source, dir.path());
         request.inputs.packages[1] =
             PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request, &mut Meter::new(false))
             .unwrap();
         let built = product
@@ -141,7 +141,7 @@ fn scalar_task_entry(backend: Backend) {
     let mut request = source_request(source, dir.path());
     request.inputs.packages[1] =
         PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     let mut options = native_options(backend, dir.path());
@@ -189,7 +189,7 @@ fn scalar_callable_instances(backend: Backend) {
         let mut request = source_request(&source, dir.path());
         request.inputs.packages[1] =
             PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request, &mut Meter::new(false))
             .unwrap();
         let built = product
@@ -219,7 +219,7 @@ fn scalar_key_carriage(backend: Backend) {
     let mut request = source_request(source, dir.path());
     request.inputs.packages[1] =
         PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     let built = product

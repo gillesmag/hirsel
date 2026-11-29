@@ -169,7 +169,7 @@ pub(super) fn pack(
                 },
                 policy: u64::from(options.recording),
                 abi: hirsel_mod::abi(),
-                compiler: crate::reuse::compiler_identity(),
+                compiler: options.compiler.0,
                 coreir: address,
                 text_align: 64,
                 data_align: 64,
@@ -227,7 +227,7 @@ pub(super) fn pack(
 
 impl CheckProduct {
     /// Emit the fixed host-tool adapter, its layout, and all reached native objects.
-    pub(crate) fn store_retain_objects(
+    pub fn store_retain_objects(
         &self,
         entry: &DefPath,
         options: &NativeOptions,
@@ -292,7 +292,7 @@ impl CheckProduct {
         self.build_pack_module_with_schema(exports, false, options)
     }
 
-    pub(crate) fn build_pack_module_with_schema(
+    pub fn build_pack_module_with_schema(
         &self,
         exports: &[crate::ExportSelection],
         serving: bool,
@@ -418,7 +418,7 @@ impl CheckProduct {
             },
             policy: u64::from(options.recording),
             abi: hirsel_mod::abi(),
-            compiler: crate::reuse::compiler_identity(),
+            compiler: options.compiler.0,
             coreir,
             text_align: 64,
             data_align: 64,

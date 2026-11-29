@@ -6,20 +6,11 @@ mod linux;
 #[cfg(all(test, target_os = "macos"))]
 pub(crate) use darwin::*;
 #[cfg(target_os = "macos")]
-pub(crate) use darwin::{HOST_TARGET, link_sdk, spawn as launch};
+pub use darwin::{HOST_TARGET, link_sdk};
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) use linux::*;
 #[cfg(target_os = "linux")]
-pub(crate) use linux::{HOST_TARGET, link_sdk, spawn as launch};
+pub use linux::{HOST_TARGET, link_sdk};
 
 #[cfg(test)]
 pub(crate) const LINUX_LIVE_PROFILING: bool = cfg!(target_os = "linux");
-
-#[cfg(all(test, target_os = "linux"))]
-#[path = "linux/lsp_test.rs"]
-mod lsp_test;
-#[cfg(all(test, target_os = "macos"))]
-#[path = "darwin/lsp_test.rs"]
-mod lsp_test;
-#[cfg(test)]
-pub(crate) use lsp_test::offline_editor;

@@ -21,7 +21,7 @@ fn tape_run_build(
     let mut request = source_request(&source, dir);
     request.inputs.packages[1] =
         PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     assert!(
@@ -190,7 +190,7 @@ pub fn main(i: Stdin, e: Env, out: Stdout) -> Result[(), Exit] waits {
     request.inputs.packages[0].dependencies.push(package("std"));
     let libraries = CheckRequest::libraries(&root.join("core"), &request.store).unwrap();
     request.inputs.packages.extend(libraries.inputs.packages);
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     assert!(
@@ -293,7 +293,7 @@ fn recording_schedule_replays_across_engines() {
     let mut request = source_request(source, dir.path());
     request.inputs.packages[1] =
         PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     assert!(
@@ -413,7 +413,7 @@ pub fn main(p: Process, out: Stdout) -> Result[(), Exit] waits {
     let mut request = source_request(source, dir.path());
     request.inputs.packages[1] =
         PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     assert!(product.accepted(), "{:?}", product.diagnostics);
@@ -495,7 +495,7 @@ pub fn main(out: Stdout) -> Result[(), Exit] {
         let mut request = source_request(source, dir.path());
         request.inputs.packages[1] =
             PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request, &mut Meter::new(false))
             .unwrap();
         assert!(product.accepted(), "{tag}: {:?}", product.diagnostics);
@@ -559,7 +559,7 @@ fn run_tape_replays_fifo_after_eventless_receive() {
     let mut request = source_request(source, dir.path());
     request.inputs.packages[1] =
         PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     assert!(

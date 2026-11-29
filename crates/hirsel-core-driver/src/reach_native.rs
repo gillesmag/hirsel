@@ -6,7 +6,10 @@
 // store's build, and the hand-derived exit and compiled count of each step.
 
 /// One build of a step: the product, the executable's bytes and its status.
-fn reach_build(product: &CheckProduct, options: &NativeOptions) -> (BuildProduct, Vec<u8>, Option<i32>) {
+fn reach_build(
+    product: &CheckProduct,
+    options: &NativeOptions,
+) -> (BuildProduct, Vec<u8>, Option<i32>) {
     let entry = DefPath::from_full("app@1/main/main").unwrap();
     let built = product.build(&entry, options).unwrap();
     let status = Command::new(&built.executable).status().unwrap().code();
@@ -39,7 +42,10 @@ fn reach_steps(name: &str, backend: Backend, core: &Path, steps: &[Step]) {
             },
         );
         assert_eq!(status, Some(step.exit), "{name} step {n}: exit");
-        assert!(bytes == fresh.1, "{name} step {n}: the primed store's executable is a fresh store's");
+        assert!(
+            bytes == fresh.1,
+            "{name} step {n}: the primed store's executable is a fresh store's"
+        );
         // A record written from a prior one (patched) is the fresh record.
         assert!(
             same_records(&options.cas, &fresh_store.join("cas")),
@@ -53,7 +59,11 @@ fn reach_steps(name: &str, backend: Backend, core: &Path, steps: &[Step]) {
         }
         let (again, again_bytes, _) = reach_build(&product, &options);
         assert!(again_bytes == bytes, "{name} step {n}: repeat");
-        assert_eq!((again.compiled, again.linked), (0, false), "{name} step {n}: a repeat is a hit");
+        assert_eq!(
+            (again.compiled, again.linked),
+            (0, false),
+            "{name} step {n}: a repeat is a hit"
+        );
         if matches!(backend, Backend::Cranelift) {
             assert_eq!(
                 (again.reach.instance_path, again.reach.objects_verified),
@@ -66,7 +76,10 @@ fn reach_steps(name: &str, backend: Backend, core: &Path, steps: &[Step]) {
             std::fs::remove_file(path).unwrap();
         }
         let (_, unrecorded, _) = reach_build(&product, &options);
-        assert!(unrecorded == bytes, "{name} step {n}: a build without a record");
+        assert!(
+            unrecorded == bytes,
+            "{name} step {n}: a build without a record"
+        );
         assert!(
             same_records(&options.cas, &fresh_store.join("cas")),
             "{name} step {n}: a record written without a prior is a fresh store's"
@@ -75,10 +88,18 @@ fn reach_steps(name: &str, backend: Backend, core: &Path, steps: &[Step]) {
 }
 macro_rules! step {
     ($app:expr, $exit:expr) => {
-        Step { app: $app, exit: $exit, work: None }
+        Step {
+            app: $app,
+            exit: $exit,
+            work: None,
+        }
     };
     ($app:expr, $exit:expr, $compiled:expr, $path:expr) => {
-        Step { app: $app, exit: $exit, work: Some(($compiled, $path)) }
+        Step {
+            app: $app,
+            exit: $exit,
+            work: Some(($compiled, $path)),
+        }
     };
 }
 /// The edit kinds, each a sequence over one store (cases R1-R3, R7, R10,
@@ -87,68 +108,119 @@ fn reach_edit_kinds(backend: Backend) {
     let core = core_sources();
     const DEEP: &str = "fn c() -> u8 { 7u8 }\nfn b() -> u8 { c() }\nfn a() -> u8 { b() }\npub fn main() -> Result[(), Exit] { Error(Exit(status: a())) }\n";
     // R1: a deep leaf edit compiles the leaf alone.
-    reach_steps("R1 deep leaf", backend, &core, &[
-        step!(DEEP, 7),
-        step!(&DEEP.replace("{ 7u8 }", "{ 9u8 }"), 9, 1, 1),
-    ]);
+    reach_steps(
+        "R1 deep leaf",
+        backend,
+        &core,
+        &[
+            step!(DEEP, 7),
+            step!(&DEEP.replace("{ 7u8 }", "{ 9u8 }"), 9, 1, 1),
+        ],
+    );
     // R2: a call added, then removed; the removed callee leaves the link.
     const ONE: &str = "fn f() -> u8 { 3u8 }\nfn g() -> u8 { 4u8 }\npub fn main() -> Result[(), Exit] { Error(Exit(status: f())) }\n";
-    reach_steps("R2 calls", backend, &core, &[
-        step!(ONE, 3),
-        step!(&ONE.replace("status: f()", "status: f() + g()"), 7, 2, 2),
-        step!(ONE, 3, 0, 1),
-    ]);
+    reach_steps(
+        "R2 calls",
+        backend,
+        &core,
+        &[
+            step!(ONE, 3),
+            step!(&ONE.replace("status: f()", "status: f() + g()"), 7, 2, 2),
+            step!(ONE, 3, 0, 1),
+        ],
+    );
     // R3: an unused constant is checked (LANG-20), so it enters the record.
     const CONSTANT: &str = "pub fn main() -> Result[(), Exit] { Error(Exit(status: 5u8)) }\n";
-    reach_steps("R3 constant", backend, &core, &[
-        step!(CONSTANT, 5),
-        step!(&format!("{CONSTANT}const UNUSED: u8 = 9u8\n"), 5),
-        step!(CONSTANT, 5),
-    ]);
+    reach_steps(
+        "R3 constant",
+        backend,
+        &core,
+        &[
+            step!(CONSTANT, 5),
+            step!(&format!("{CONSTANT}const UNUSED: u8 = 9u8\n"), 5),
+            step!(CONSTANT, 5),
+        ],
+    );
     // R7: a header-only change: an unreached function's signature.
     const HEADER: &str = "fn spare(x: u8) -> u8 { x }\npub fn main() -> Result[(), Exit] { Error(Exit(status: 6u8)) }\n";
-    reach_steps("R7 header", backend, &core, &[
-        step!(HEADER, 6),
-        step!(&HEADER.replace("fn spare(x: u8) -> u8 { x }", "fn spare(x: u16) -> u16 { x }"), 6, 0, 0),
-    ]);
+    reach_steps(
+        "R7 header",
+        backend,
+        &core,
+        &[
+            step!(HEADER, 6),
+            step!(
+                &HEADER.replace(
+                    "fn spare(x: u8) -> u8 { x }",
+                    "fn spare(x: u16) -> u16 { x }"
+                ),
+                6,
+                0,
+                0
+            ),
+        ],
+    );
     // R10: two programs alternate in one store under one entry path. The
     // record is the entry's, so each takes the other's: every row differs,
     // each instance walks its record (DEEP: main, a, b, c; OTHER: main, k),
     // and none compiles again.
-    const OTHER: &str = "fn k() -> u8 { 2u8 }\npub fn main() -> Result[(), Exit] { Error(Exit(status: k())) }\n";
-    reach_steps("R10 two programs", backend, &core, &[
-        step!(DEEP, 7),
-        step!(OTHER, 2),
-        step!(DEEP, 7, 0, 4),
-        step!(OTHER, 2, 0, 2),
-    ]);
+    const OTHER: &str =
+        "fn k() -> u8 { 2u8 }\npub fn main() -> Result[(), Exit] { Error(Exit(status: k())) }\n";
+    reach_steps(
+        "R10 two programs",
+        backend,
+        &core,
+        &[
+            step!(DEEP, 7),
+            step!(OTHER, 2),
+            step!(DEEP, 7, 0, 4),
+            step!(OTHER, 2, 0, 2),
+        ],
+    );
     // R11: glue (a generic instance) reached through a changed parent.
     const GLUE: &str = "fn id[T](take x: T) -> T { x }\nfn p() -> u8 { id(4u8) }\npub fn main() -> Result[(), Exit] { Error(Exit(status: p())) }\n";
-    reach_steps("R11 glue", backend, &core, &[
-        step!(GLUE, 4),
-        step!(&GLUE.replace("id(4u8)", "id(5u8)"), 5, 1, 1),
-        step!(&GLUE.replace("id(4u8)", "id(id(5u8))"), 5, 1, 1),
-    ]);
+    reach_steps(
+        "R11 glue",
+        backend,
+        &core,
+        &[
+            step!(GLUE, 4),
+            step!(&GLUE.replace("id(4u8)", "id(5u8)"), 5, 1, 1),
+            step!(&GLUE.replace("id(4u8)", "id(id(5u8))"), 5, 1, 1),
+        ],
+    );
     // R13: SourceMap-only movement: trailing lines move no row, one relink.
-    reach_steps("R13 trailing lines", backend, &core, &[
-        step!(DEEP, 7),
-        step!(&format!("{DEEP}\n\n\n"), 7, 0, 0),
-    ]);
+    reach_steps(
+        "R13 trailing lines",
+        backend,
+        &core,
+        &[step!(DEEP, 7), step!(&format!("{DEEP}\n\n\n"), 7, 0, 0)],
+    );
     // R14: two calls swapped in the entry's body: the link order is fresh's.
     const ORDER: &str = "fn x() -> u8 { 1u8 }\nfn y() -> u8 { 2u8 }\npub fn main() -> Result[(), Exit] { Error(Exit(status: x() + y())) }\n";
-    reach_steps("R14 order", backend, &core, &[
-        step!(ORDER, 3),
-        step!(&ORDER.replace("x() + y()", "y() + x()"), 3, 1, 1),
-    ]);
+    reach_steps(
+        "R14 order",
+        backend,
+        &core,
+        &[
+            step!(ORDER, 3),
+            step!(&ORDER.replace("x() + y()", "y() + x()"), 3, 1, 1),
+        ],
+    );
     // R15: a literal edit in a body only constant initialisers reach, by a
     // direct call (DIRECT), a two-level chain (CHAIN) and a constant derived
     // from both (DERIVED): every reader takes the new values, then the old.
     const VALUES: &str = "fn leaf() -> u8 { 7u8 }\nfn mid() -> u8 { leaf() }\nconst DIRECT: u8 = leaf()\nconst CHAIN: u8 = mid()\nfn derive(n: u8) -> u8 { DIRECT + 2u8 * n }\nconst DERIVED: u8 = derive(CHAIN)\npub fn main() -> Result[(), Exit] { Error(Exit(status: DERIVED + DIRECT + CHAIN)) }\n";
-    reach_steps("R15 constant callee", backend, &core, &[
-        step!(VALUES, 35),
-        step!(&VALUES.replace("{ 7u8 }", "{ 9u8 }"), 45),
-        step!(VALUES, 35),
-    ]);
+    reach_steps(
+        "R15 constant callee",
+        backend,
+        &core,
+        &[
+            step!(VALUES, 35),
+            step!(&VALUES.replace("{ 7u8 }", "{ 9u8 }"), 45),
+            step!(VALUES, 35),
+        ],
+    );
 }
 #[test]
 #[ignore = "explicit native integration target"]
@@ -180,10 +252,12 @@ fn reach_core(dir: &Path, name: &str, bump: u8) -> PathBuf {
 fn reach_two_images_and_a_shadowing_name() {
     const APP: &str = "pub fn main() -> Result[(), Exit] { Error(exit_with(7u8)) }\n";
     let dir = tempfile::tempdir().unwrap();
-    let [a, b] = [("core-a", 0), ("core-b", 1)].map(|(name, bump)| reach_core(dir.path(), name, bump));
+    let [a, b] =
+        [("core-a", 0), ("core-b", 1)].map(|(name, bump)| reach_core(dir.path(), name, bump));
     let options = native_options(Backend::Cranelift, dir.path());
     for (n, (core, exit)) in [(&a, 7), (&b, 8), (&a, 7), (&b, 8)].into_iter().enumerate() {
-        let (built, bytes, status) = reach_build(&record_check(APP, core, dir.path(), "store"), &options);
+        let (built, bytes, status) =
+            reach_build(&record_check(APP, core, dir.path(), "store"), &options);
         let fresh = reach_build(
             &record_check(APP, core, dir.path(), &format!("fresh{n}")),
             &NativeOptions {
@@ -198,15 +272,21 @@ fn reach_two_images_and_a_shadowing_name() {
             // The cores differ in one body: its instance alone walks, a hit
             // after the first time each core is built.
             let compiled = usize::from(n == 1);
-            assert_eq!((built.compiled, built.reach.instance_path), (compiled, 1), "core {n}");
+            assert_eq!(
+                (built.compiled, built.reach.instance_path),
+                (compiled, 1),
+                "core {n}"
+            );
         }
     }
-    let shadow = format!("{APP}fn exit_with(status: u8) -> Exit {{ Exit(status: status + 2u8) }}\n");
-    reach_steps("shadowing name", Backend::Cranelift, &a, &[
-        step!(APP, 7),
-        step!(&shadow, 9),
-        step!(APP, 7),
-    ]);
+    let shadow =
+        format!("{APP}fn exit_with(status: u8) -> Exit {{ Exit(status: status + 2u8) }}\n");
+    reach_steps(
+        "shadowing name",
+        Backend::Cranelift,
+        &a,
+        &[step!(APP, 7), step!(&shadow, 9), step!(APP, 7)],
+    );
 }
 
 /// The two cores under the release build, where a part's object is keyed by
@@ -219,7 +299,8 @@ fn reach_two_images_and_a_shadowing_name() {
 fn reach_two_cores_release() {
     const APP: &str = "pub fn main() -> Result[(), Exit] { Error(exit_with(7u8)) }\n";
     let dir = tempfile::tempdir().unwrap();
-    let [a, b] = [("core-a", 0), ("core-b", 1)].map(|(name, bump)| reach_core(dir.path(), name, bump));
+    let [a, b] =
+        [("core-a", 0), ("core-b", 1)].map(|(name, bump)| reach_core(dir.path(), name, bump));
     let mut options = native_options(Backend::Llvm, dir.path());
     options.optimize = true;
     let store = Store::cas(&options.cas).unwrap();
@@ -232,7 +313,11 @@ fn reach_two_cores_release() {
         }
         let mut units = 0;
         for (path, key) in crate::store::collect::records(&options.cas) {
-            if store.get(key).unwrap().is_some_and(|p| super::release::is_unit_record(&p)) {
+            if store
+                .get(key)
+                .unwrap()
+                .is_some_and(|p| super::release::is_unit_record(&p))
+            {
                 std::fs::remove_file(path).unwrap();
                 units += 1;
             }
@@ -255,7 +340,10 @@ fn release_part_constant_names_its_own_function() {
     let dir = tempfile::tempdir().unwrap();
     let mut options = native_options(Backend::Llvm, dir.path());
     options.optimize = true;
-    let (_, _, status) = reach_build(&record_check(APP, &core_sources(), dir.path(), "store"), &options);
+    let (_, _, status) = reach_build(
+        &record_check(APP, &core_sources(), dir.path(), "store"),
+        &options,
+    );
     assert_eq!(status, Some(10));
 }
 
@@ -273,7 +361,10 @@ fn release_compact_width_is_each_blobs_own() {
     let dir = tempfile::tempdir().unwrap();
     let mut options = native_options(Backend::Llvm, dir.path());
     options.optimize = true;
-    let (_, _, status) = reach_build(&record_check(APP, &core_sources(), dir.path(), "store"), &options);
+    let (_, _, status) = reach_build(
+        &record_check(APP, &core_sources(), dir.path(), "store"),
+        &options,
+    );
     assert_eq!(status, Some(3));
 }
 
@@ -302,9 +393,15 @@ fn release_part_alone_is_the_part_beside_other_misses() {
         // Exits: a = 1 + .. + (LAST - 1), b = 1 + 2, then the suffixes of "{a} {b}" parsed as i64:
         // "15 3", "5 3" and " 3" do not parse (1 each), "3" is 3; so 15 + 3 + 6 = 24, and
         // 21 + 3 + 6 = 30.
-        let (cold, _, status) = reach_build(&record_check(&first, &core_sources(), dir.path(), "store"), &options);
+        let (cold, _, status) = reach_build(
+            &record_check(&first, &core_sources(), dir.path(), "store"),
+            &options,
+        );
         assert_eq!(status, Some(24), "debug lines {debug_lines}");
-        let (mixed, bytes, status) = reach_build(&record_check(&second, &core_sources(), dir.path(), "store"), &options);
+        let (mixed, bytes, status) = reach_build(
+            &record_check(&second, &core_sources(), dir.path(), "store"),
+            &options,
+        );
         assert_eq!(status, Some(30), "debug lines {debug_lines}");
         assert!(
             mixed.compiled >= 1 && mixed.compiled < cold.compiled,
@@ -323,16 +420,31 @@ fn release_part_alone_is_the_part_beside_other_misses() {
                 ..native_options(Backend::Llvm, dir.path())
             },
         );
-        assert_eq!(fresh_build.compiled, cold.compiled, "debug lines {debug_lines}: a fresh build generates every part");
+        assert_eq!(
+            fresh_build.compiled, cold.compiled,
+            "debug lines {debug_lines}: a fresh build generates every part"
+        );
         let (primed, fresh) = (cached_objects(&options.cas), cached_objects(&fresh_parts));
-        let shared = fresh.keys().filter(|name| primed.contains_key(*name)).count();
-        assert!(shared >= 2, "debug lines {debug_lines}: parts in both stores");
+        let shared = fresh
+            .keys()
+            .filter(|name| primed.contains_key(*name))
+            .count();
+        assert!(
+            shared >= 2,
+            "debug lines {debug_lines}: parts in both stores"
+        );
         for (name, object) in &fresh {
             if let Some(alone) = primed.get(name) {
-                assert!(alone == object, "debug lines {debug_lines}: part {name:?} alone and beside the other misses");
+                assert!(
+                    alone == object,
+                    "debug lines {debug_lines}: part {name:?} alone and beside the other misses"
+                );
             }
         }
-        assert!(bytes == fresh_bytes, "debug lines {debug_lines}: the executable");
+        assert!(
+            bytes == fresh_bytes,
+            "debug lines {debug_lines}: the executable"
+        );
     }
 }
 
@@ -381,9 +493,15 @@ fn reach_damaged_record_walks_again() {
         let (built, bytes, status) = reach_build(&product, &options);
         assert_eq!(status, Some(6), "{how:?}");
         assert!(bytes == first, "{how:?}: the first build's executable");
-        assert!(built.reach.instance_path > 0, "{how:?}: the damaged record is not used");
+        assert!(
+            built.reach.instance_path > 0,
+            "{how:?}: the damaged record is not used"
+        );
         let (again, _, _) = reach_build(&product, &options);
-        assert_eq!(again.reach.instance_path, 0, "{how:?}: the new record is used");
+        assert_eq!(
+            again.reach.instance_path, 0,
+            "{how:?}: the new record is used"
+        );
     }
 }
 
@@ -402,7 +520,10 @@ fn reach_replaced_objects_build_a_fresh_stores_executable() {
     let core = core_sources();
     let dir = tempfile::tempdir().unwrap();
     let options = native_options(Backend::Cranelift, dir.path());
-    reach_build(&record_check(REACH_APP, &core, dir.path(), "store"), &options);
+    reach_build(
+        &record_check(REACH_APP, &core, dir.path(), "store"),
+        &options,
+    );
     let objects = stored_objects(&options.cas);
     assert!(objects.len() >= 2);
     let bytes: Vec<_> = objects.iter().map(|p| std::fs::read(p).unwrap()).collect();
@@ -410,7 +531,8 @@ fn reach_replaced_objects_build_a_fresh_stores_executable() {
         std::fs::write(object, &bytes[(i + 1) % bytes.len()]).unwrap();
     }
     let edited = REACH_APP.replace("{ 5u8 }", "{ 6u8 }");
-    let (built, rebuilt, status) = reach_build(&record_check(&edited, &core, dir.path(), "store"), &options);
+    let (built, rebuilt, status) =
+        reach_build(&record_check(&edited, &core, dir.path(), "store"), &options);
     let fresh = reach_build(
         &record_check(&edited, &core, dir.path(), "fresh"),
         &NativeOptions {
@@ -423,7 +545,11 @@ fn reach_replaced_objects_build_a_fresh_stores_executable() {
     assert!(rebuilt == fresh.1, "a fresh store's executable");
     let n = objects.len();
     assert_eq!(
-        (built.compiled, built.reach.objects_refused, built.reach.objects_verified),
+        (
+            built.compiled,
+            built.reach.objects_refused,
+            built.reach.objects_verified
+        ),
         (n, n as u64 - 1, n as u64),
         "compiled, refused and checked objects"
     );
@@ -438,7 +564,10 @@ fn reach_inode_swap_after_the_check_links_the_checked_object() {
     let core = core_sources();
     let dir = tempfile::tempdir().unwrap();
     let options = native_options(Backend::Cranelift, dir.path());
-    reach_build(&record_check(REACH_APP, &core, dir.path(), "store"), &options);
+    reach_build(
+        &record_check(REACH_APP, &core, dir.path(), "store"),
+        &options,
+    );
     let swap = dir.path().join("swap");
     AFTER_CHECK.with(|hook| {
         *hook.borrow_mut() = Some(Box::new(move |paths: &[PathBuf]| {
@@ -450,9 +579,13 @@ fn reach_inode_swap_after_the_check_links_the_checked_object() {
         }));
     });
     let edited = REACH_APP.replace("{ 5u8 }", "{ 6u8 }");
-    let (built, swapped, status) = reach_build(&record_check(&edited, &core, dir.path(), "store"), &options);
+    let (built, swapped, status) =
+        reach_build(&record_check(&edited, &core, dir.path(), "store"), &options);
     AFTER_CHECK.with(|hook| *hook.borrow_mut() = None);
-    assert!(built.linked && built.reach.objects_verified > 0, "the link checked stored objects");
+    assert!(
+        built.linked && built.reach.objects_verified > 0,
+        "the link checked stored objects"
+    );
     let fresh = reach_build(
         &record_check(&edited, &core, dir.path(), "fresh"),
         &NativeOptions {
@@ -481,16 +614,27 @@ fn reach_object_swapped_before_the_link_opens_it_links_the_checked_bytes() {
     let core = core_sources();
     let entry = DefPath::from_full("app@1/main/main").unwrap();
     let leaf = DefPath::from_full("app@1/main/leaf").unwrap();
-    for (backend, optimize) in [(Backend::Cranelift, false), (Backend::Llvm, false), (Backend::Llvm, true)] {
+    for (backend, optimize) in [
+        (Backend::Cranelift, false),
+        (Backend::Llvm, false),
+        (Backend::Llvm, true),
+    ] {
         let how = format!("{backend:?} optimize={optimize}");
         let dir = tempfile::tempdir().unwrap();
-        let base = || NativeOptions { optimize, ..native_options(backend, dir.path()) };
+        let base = || NativeOptions {
+            optimize,
+            ..native_options(backend, dir.path())
+        };
         let options = base();
         let at = |name: &str| NativeOptions {
             output: dir.path().join(format!("{name}-program")),
             ..base()
         };
-        assert_eq!(reach_build(&record_check(A, &core, dir.path(), "store"), &options).2, Some(41), "{how}: prime");
+        assert_eq!(
+            reach_build(&record_check(A, &core, dir.path(), "store"), &options).2,
+            Some(41),
+            "{how}: prime"
+        );
         // B forces a link; its target object is stored before the build. A
         // release build's objects are its assembly's, so its target is the
         // first object its link opens.
@@ -502,16 +646,30 @@ fn reach_object_swapped_before_the_link_opens_it_links_the_checked_bytes() {
             let seen = std::rc::Rc::clone(&first);
             BEFORE_OPEN.with(|hook| {
                 *hook.borrow_mut() = Some(Box::new(move |paths: &[PathBuf]| {
-                    seen.borrow_mut().get_or_insert_with(|| std::fs::read(&paths[0]).unwrap());
+                    seen.borrow_mut()
+                        .get_or_insert_with(|| std::fs::read(&paths[0]).unwrap());
                 }))
             });
-            assert_eq!(reach_build(&donor, &at("donor")).2, Some(42), "{how}: donor");
+            assert_eq!(
+                reach_build(&donor, &at("donor")).2,
+                Some(42),
+                "{how}: donor"
+            );
             BEFORE_OPEN.with(|hook| *hook.borrow_mut() = None);
             (None, first.take().unwrap())
         } else {
-            let leaf = |objects: Vec<ObjectProduct>| objects.into_iter().find(|o| o.instance.definition == leaf).unwrap().path;
+            let leaf = |objects: Vec<ObjectProduct>| {
+                objects
+                    .into_iter()
+                    .find(|o| o.instance.definition == leaf)
+                    .unwrap()
+                    .path
+            };
             let path = leaf(b.emit_reachable(&entry, &options).unwrap());
-            (Some(path), std::fs::read(leaf(donor.emit_reachable(&entry, &at("donor")).unwrap())).unwrap())
+            (
+                Some(path),
+                std::fs::read(leaf(donor.emit_reachable(&entry, &at("donor")).unwrap())).unwrap(),
+            )
         };
         let swap = dir.path().join("swap");
         let mut once = true;
@@ -527,13 +685,19 @@ fn reach_object_swapped_before_the_link_opens_it_links_the_checked_bytes() {
         });
         let (_, swapped, status) = reach_build(&b, &options);
         BEFORE_OPEN.with(|hook| *hook.borrow_mut() = None);
-        let fresh = reach_build(&record_check(&source, &core, dir.path(), "fresh"), &at("fresh"));
+        let fresh = reach_build(
+            &record_check(&source, &core, dir.path(), "fresh"),
+            &at("fresh"),
+        );
         assert_eq!(fresh.2, Some(41), "{how}: fresh");
         assert_eq!(status, Some(41), "{how}: the checked bytes were linked");
         assert!(swapped == fresh.1, "{how}: a fresh store's executable");
         let (_, again, status) = reach_build(&b, &options);
         assert_eq!(status, Some(41), "{how}: next request");
-        assert!(again == fresh.1, "{how}: the next request's executable is a fresh store's");
+        assert!(
+            again == fresh.1,
+            "{how}: the next request's executable is a fresh store's"
+        );
     }
 }
 
@@ -545,10 +709,15 @@ fn reach_object_swapped_before_the_link_opens_it_links_the_checked_bytes() {
 #[test]
 #[ignore = "explicit native integration target"]
 fn parallel_builds_launch_at_once() {
-    const APP: &str = "fn leaf()->u8{19u8}\npub fn main()->Result[(),Exit]{Error(Exit(status:leaf()))}\n";
+    const APP: &str =
+        "fn leaf()->u8{19u8}\npub fn main()->Result[(),Exit]{Error(Exit(status:leaf()))}\n";
     let core = core_sources();
     let entry = DefPath::from_full("app@1/main/main").unwrap();
-    for (backend, optimize) in [(Backend::Cranelift, false), (Backend::Llvm, false), (Backend::Llvm, true)] {
+    for (backend, optimize) in [
+        (Backend::Cranelift, false),
+        (Backend::Llvm, false),
+        (Backend::Llvm, true),
+    ] {
         let dir = tempfile::tempdir().unwrap();
         let barrier = std::sync::Barrier::new(8);
         let refused: usize = std::thread::scope(|scope| {
@@ -580,14 +749,23 @@ fn parallel_builds_launch_at_once() {
                 .collect();
             threads.into_iter().map(|t| t.join().unwrap()).sum()
         });
-        assert_eq!(refused, 0, "{backend:?} release={optimize}: launches refused with ETXTBSY");
+        assert_eq!(
+            refused, 0,
+            "{backend:?} release={optimize}: launches refused with ETXTBSY"
+        );
     }
 }
 
 /// Build `files` (name, source) as project `project` over std imaged into
 /// `dir/cache`, with debug lines, into `store` on `backend`: the executable's
 /// bytes and its run's exit and stderr.
-fn reach_files_build(dir: &Path, project: &str, files: &[(&str, &str)], store: &str, backend: Backend) -> (Vec<u8>, (Option<i32>, Vec<u8>)) {
+fn reach_files_build(
+    dir: &Path,
+    project: &str,
+    files: &[(&str, &str)],
+    store: &str,
+    backend: Backend,
+) -> (Vec<u8>, (Option<i32>, Vec<u8>)) {
     let libraries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core");
     let project = dir.join(project);
     if project.exists() {
@@ -598,18 +776,32 @@ fn reach_files_build(dir: &Path, project: &str, files: &[(&str, &str)], store: &
     for (name, source) in files {
         std::fs::write(project.join(name), source).unwrap();
     }
-    let request = CheckRequest::program(&project, &libraries, &dir.join(store).join("check")).unwrap();
-    let product = Driver::default()
+    let request =
+        CheckRequest::program(&project, &libraries, &dir.join(store).join("check")).unwrap();
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check_reachable_with_product(request, &dir.join("cache"), &mut Meter::new(false))
         .unwrap();
-    assert!(product.accepted(), "{:?} {:?}", product.diagnostics, product.incomplete);
+    assert!(
+        product.accepted(),
+        "{:?} {:?}",
+        product.diagnostics,
+        product.incomplete
+    );
     let mut options = native_options(backend, dir);
     options.cas = dir.join(store).join("native");
     options.output = dir.join(store).join("program");
     options.debug_lines = true;
-    let built = product.build(&DefPath::from_full("local/app@1/main/main").unwrap(), &options).unwrap();
+    let built = product
+        .build(
+            &DefPath::from_full("local/app@1/main/main").unwrap(),
+            &options,
+        )
+        .unwrap();
     let output = Command::new(&built.executable).output().unwrap();
-    (std::fs::read(&built.executable).unwrap(), (output.status.code(), output.stderr))
+    (
+        std::fs::read(&built.executable).unwrap(),
+        (output.status.code(), output.stderr),
+    )
 }
 
 /// A link's source places (each reached item's file and offset) are the
@@ -632,281 +824,76 @@ fn reach_source_places_are_the_current_sources() {
     let shifted = format!("pub fn g() -> u8 {{\n    2u8\n}}\n{OTHER}");
     let blank = format!("\n\n\n{OTHER}");
     let steps: [&[(&str, &str)]; 6] = [
-        &[("main.hirsel", MAIN), ("other.hirsel", OTHER), ("spare.hirsel", SPARE)],
-        &[("main.hirsel", MAIN), ("other.hirsel", &blank), ("spare.hirsel", SPARE)],
-        &[("main.hirsel", MAIN), ("other.hirsel", OTHER), ("spare.hirsel", "\n\npub fn unused() -> u8 { 2u8 }\n")],
-        &[("aaa.hirsel", SPARE), ("main.hirsel", MAIN), ("other.hirsel", OTHER), ("spare.hirsel", SPARE)],
-        &[("aaa.hirsel", SPARE), ("main.hirsel", MAIN), ("other.hirsel", &shifted), ("spare.hirsel", SPARE)],
-        &[("aaa.hirsel", SPARE), ("main.hirsel", moved_main), ("other.hirsel", SPARE), ("spare.hirsel", SPARE)],
+        &[
+            ("main.hirsel", MAIN),
+            ("other.hirsel", OTHER),
+            ("spare.hirsel", SPARE),
+        ],
+        &[
+            ("main.hirsel", MAIN),
+            ("other.hirsel", &blank),
+            ("spare.hirsel", SPARE),
+        ],
+        &[
+            ("main.hirsel", MAIN),
+            ("other.hirsel", OTHER),
+            ("spare.hirsel", "\n\npub fn unused() -> u8 { 2u8 }\n"),
+        ],
+        &[
+            ("aaa.hirsel", SPARE),
+            ("main.hirsel", MAIN),
+            ("other.hirsel", OTHER),
+            ("spare.hirsel", SPARE),
+        ],
+        &[
+            ("aaa.hirsel", SPARE),
+            ("main.hirsel", MAIN),
+            ("other.hirsel", &shifted),
+            ("spare.hirsel", SPARE),
+        ],
+        &[
+            ("aaa.hirsel", SPARE),
+            ("main.hirsel", moved_main),
+            ("other.hirsel", SPARE),
+            ("spare.hirsel", SPARE),
+        ],
     ];
-    let lines = ["local/app@1/other.hirsel:2", "local/app@1/other.hirsel:5", "local/app@1/other.hirsel:2", "local/app@1/other.hirsel:2", "local/app@1/other.hirsel:5", "local/app@1/main.hirsel:5"];
+    let lines = [
+        "local/app@1/other.hirsel:2",
+        "local/app@1/other.hirsel:5",
+        "local/app@1/other.hirsel:2",
+        "local/app@1/other.hirsel:2",
+        "local/app@1/other.hirsel:5",
+        "local/app@1/main.hirsel:5",
+    ];
     let dir = tempfile::tempdir().unwrap();
     for (n, files) in steps.iter().enumerate() {
-        let (primed, ran) = reach_files_build(dir.path(), "app", files, "primed", Backend::Cranelift);
-        let (fresh, expected) = reach_files_build(dir.path(), "app", files, &format!("fresh{n}"), Backend::Cranelift);
-        assert_eq!(ran.0, Some(101), "step {n}: {:?}", String::from_utf8_lossy(&ran.1));
-        assert!(String::from_utf8_lossy(&ran.1).contains(lines[n]), "step {n}: {}", String::from_utf8_lossy(&ran.1));
+        let (primed, ran) =
+            reach_files_build(dir.path(), "app", files, "primed", Backend::Cranelift);
+        let (fresh, expected) = reach_files_build(
+            dir.path(),
+            "app",
+            files,
+            &format!("fresh{n}"),
+            Backend::Cranelift,
+        );
+        assert_eq!(
+            ran.0,
+            Some(101),
+            "step {n}: {:?}",
+            String::from_utf8_lossy(&ran.1)
+        );
+        assert!(
+            String::from_utf8_lossy(&ran.1).contains(lines[n]),
+            "step {n}: {}",
+            String::from_utf8_lossy(&ran.1)
+        );
         assert_eq!(ran, expected, "step {n}: what the program reports");
-        assert!(primed == fresh, "step {n}: the primed store's executable is a fresh store's");
+        assert!(
+            primed == fresh,
+            "step {n}: the primed store's executable is a fresh store's"
+        );
     }
 }
 
-/// A generic body that reads `code.identity` reads it from the StaticFn's
-/// descriptor, so its record holds no program's function list and a store
-/// serves it to any program: a build in the primed store is the build of the
-/// same files into an empty one. Steps over one store: a program with a spare
-/// module; the spare module dropped; a new module whose function the entry
-/// describes, so its descriptor is reached only through the entry's
-/// `describe`. Oracle: the empty store's executable, and exit 0 (the identity
-/// matches). This is the case of the fault where a store served a body that
-/// dispatched over another program's function table (reuse-history-fault-1031);
-/// its mutant, the table left out of the key, went with the table. The
-/// descriptor's own mutant is `reach_code_descriptor_is_one_per_function`'s.
-#[test]
-#[ignore = "explicit native integration target"]
-fn reach_code_identity_follows_the_program() {
-    const NAMED: &str = "fn named[F](s: StaticFn[F], want: Bytes) -> bool {\n    code.identity(s) == want\n}\nfn double(x: u64) -> u64 {\n    x * 2\n}\n";
-    let local = format!("{NAMED}pub fn main() -> Result[(), Exit] {{\n    if named(code.describe(double), code.identity(code.describe(double))) {{ Ok(()) }} else {{ Error(Exit(status: 3)) }}\n}}\n");
-    let other = format!("{NAMED}pub fn main() -> Result[(), Exit] {{\n    if named(code.describe(other.pick), code.identity(code.describe(other.pick))) {{ Ok(()) }} else {{ Error(Exit(status: 3)) }}\n}}\n");
-    let steps: [&[(&str, &str)]; 3] = [
-        &[("main.hirsel", &local), ("spare.hirsel", "pub fn spare(x: u64) -> u64 { x }\n")],
-        &[("main.hirsel", &local)],
-        &[("main.hirsel", &other), ("other.hirsel", "pub fn pick(x: u64) -> u64 { x + 1 }\n")],
-    ];
-    for backend in [Backend::Cranelift, Backend::Llvm] {
-        let dir = tempfile::tempdir().unwrap();
-        for (n, files) in steps.iter().enumerate() {
-            let case = format!("{backend:?} step {n}");
-            let (primed, ran) = reach_files_build(dir.path(), "app", files, "primed", backend);
-            let (fresh, expected) = reach_files_build(dir.path(), "app", files, &format!("fresh{n}"), backend);
-            assert_eq!(expected.0, Some(0), "{case}: {}", String::from_utf8_lossy(&expected.1));
-            assert_eq!(ran, expected, "{case}: what the program reports");
-            assert!(primed == fresh, "{case}: the primed store's executable is a fresh store's");
-        }
-    }
-}
-
-/// A flipped byte in any section of the reach record is a miss: the build
-/// walks again, equals the first, and writes the record afresh. A section
-/// with no bytes has its head length flipped. Buck target: core-driver-native.
-#[test]
-#[ignore = "explicit native integration target"]
-fn reach_flipped_section_byte_is_a_miss() {
-    let core = core_sources();
-    let dir = tempfile::tempdir().unwrap();
-    let options = native_options(Backend::Cranelift, dir.path());
-    let product = record_check(REACH_APP, &core, dir.path(), "store");
-    let (_, first, _) = reach_build(&product, &options);
-    let [(path, record)] = &reach_records(&options.cas)[..] else {
-        panic!("one reach record");
-    };
-    let sections = crate::reach::Reach::read(record.clone()).unwrap().sections();
-    for (i, (offset, len)) in sections.into_iter().enumerate() {
-        let at = match len {
-            0 => crate::reach::HEAD_SECTIONS + i * 8 + 4,
-            _ => offset + len / 2,
-        };
-        let mut file = std::fs::read(path).unwrap();
-        file[crate::store::HEADER + at] ^= 0x10;
-        std::fs::write(path, &file).unwrap();
-        let (built, bytes, status) = reach_build(&product, &options);
-        assert_eq!(status, Some(6), "section {i}");
-        assert!(bytes == first, "section {i}: the first build's executable");
-        assert!(built.reach.instance_path > 0, "section {i}: the flipped record is not used");
-        assert!(reach_records(&options.cas) == [(path.clone(), record.clone())], "section {i}: the record afresh");
-    }
-}
-
-/// A record exists only for an accepted, complete walk whose executable is
-/// stored: a walk refused at its instance limit publishes none, and an
-/// output that cannot be written after the link leaves the record, which the
-/// next build then uses as a hit. Oracle: a fresh store's record bytes.
-/// Buck target: core-driver-native.
-#[test]
-#[ignore = "explicit native integration target"]
-fn reach_record_only_for_a_complete_walk_and_kept_past_an_output_failure() {
-    let core = core_sources();
-    let dir = tempfile::tempdir().unwrap();
-    let entry = DefPath::from_full("app@1/main/main").unwrap();
-    let product = record_check(REACH_APP, &core, dir.path(), "store");
-    let options = native_options(Backend::Cranelift, dir.path());
-    let refused = NativeOptions { instance_limit: 0, ..native_options(Backend::Cranelift, dir.path()) };
-    assert!(product.build(&entry, &refused).is_err(), "the walk is refused at its limit");
-    assert!(reach_records(&options.cas).is_empty(), "a refused walk publishes no record");
-    let blocked = dir.path().join("not-a-directory");
-    std::fs::write(&blocked, b"").unwrap();
-    let unwritable = NativeOptions { output: blocked.join("program"), ..native_options(Backend::Cranelift, dir.path()) };
-    assert!(product.build(&entry, &unwritable).is_err(), "the output cannot be written");
-    let fresh_store = dir.path().join("fresh-native");
-    let (_, fresh, _) = reach_build(
-        &record_check(REACH_APP, &core, dir.path(), "fresh"),
-        &NativeOptions {
-            cas: fresh_store.join("cas"),
-            output: dir.path().join("fresh-program"),
-            ..native_options(Backend::Cranelift, dir.path())
-        },
-    );
-    assert!(same_records(&options.cas, &fresh_store.join("cas")), "the output failure kept the fresh record");
-    let (built, bytes, status) = reach_build(&product, &options);
-    assert_eq!(status, Some(6));
-    assert!(bytes == fresh, "a fresh store's executable");
-    assert_eq!(
-        (built.reach.instance_path, built.compiled, built.linked),
-        (0, 0, false),
-        "the kept record and executable are a hit"
-    );
-}
-
-/// Copy a content store's files, its temporaries excluded.
-fn copy_store(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_file() {
-            std::fs::copy(&path, to.join(path.file_name().unwrap())).unwrap();
-        } else if path.file_name().unwrap() != "tmp" {
-            copy_store(&path, &to.join(path.file_name().unwrap()));
-        }
-    }
-}
-
-/// An edit's writer dies after each of its renames in turn: whatever it left
-/// (objects, debug rows, instance records, the reach record), the next build
-/// is a fresh store's and writes the fresh record. Buck target:
-/// core-driver-native.
-#[test]
-#[ignore = "explicit native integration target"]
-fn reach_writer_crash_after_each_rename_then_builds_fresh() {
-    let core = core_sources();
-    let edited = REACH_APP.replace("5u8", "6u8");
-    let dir = tempfile::tempdir().unwrap();
-    let base = native_options(Backend::Cranelift, dir.path());
-    reach_build(&record_check(REACH_APP, &core, dir.path(), "store"), &base);
-    let fresh_store = dir.path().join("fresh-native");
-    let (_, fresh, _) = reach_build(
-        &record_check(&edited, &core, dir.path(), "fresh"),
-        &NativeOptions {
-            cas: fresh_store.join("cas"),
-            output: dir.path().join("fresh-program"),
-            ..native_options(Backend::Cranelift, dir.path())
-        },
-    );
-    let product = record_check(&edited, &core, dir.path(), "store");
-    let entry = DefPath::from_full("app@1/main/main").unwrap();
-    for k in 0.. {
-        let options = NativeOptions {
-            cas: dir.path().join(format!("crash-{k}-cas")),
-            output: dir.path().join(format!("crash-program-{k}")),
-            ..native_options(Backend::Cranelift, dir.path())
-        };
-        copy_store(&base.cas, &options.cas);
-        crate::store::CRASH.lock().unwrap().push((options.cas.clone(), k));
-        let crashed = product.build(&entry, &options).is_err();
-        let left = {
-            let mut crash = crate::store::CRASH.lock().unwrap();
-            let at = crash.iter().position(|(r, _)| *r == options.cas).unwrap();
-            crash.remove(at).1
-        };
-        assert!(!crashed || left == 0, "crash after {k} renames: only the crash fails the build");
-        let (_, bytes, status) = reach_build(&product, &options);
-        assert_eq!(status, Some(7), "crash after {k} renames");
-        assert!(bytes == fresh, "crash after {k} renames: a fresh store's executable");
-        assert!(same_records(&options.cas, &fresh_store.join("cas")), "crash after {k} renames: the fresh record");
-        if left > 0 {
-            assert!(k > 0, "the edit renames something");
-            break;
-        }
-    }
-}
-
-/// Build `files` as project `app` into `store`, like [`reach_files_build`],
-/// with the app's sources listed in reverse when `reversed`: the executable's
-/// bytes and its run's exit and stderr.
-fn descriptor_build(dir: &Path, files: &[(&str, &str)], store: &str, backend: Backend, optimize: bool, reversed: bool) -> (Vec<u8>, (Option<i32>, Vec<u8>)) {
-    let libraries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core");
-    let project = dir.join("app");
-    if project.exists() {
-        std::fs::remove_dir_all(&project).unwrap();
-    }
-    std::fs::create_dir_all(&project).unwrap();
-    std::fs::create_dir_all(dir.join("cache")).unwrap();
-    for (name, source) in files {
-        std::fs::write(project.join(name), source).unwrap();
-    }
-    let mut request = CheckRequest::program(&project, &libraries, &dir.join(store).join("check")).unwrap();
-    if reversed {
-        request.inputs.packages.last_mut().unwrap().sources.reverse();
-    }
-    let product = Driver::default()
-        .check_reachable_with_product(request, &dir.join("cache"), &mut Meter::new(false))
-        .unwrap();
-    assert!(product.accepted(), "{:?} {:?}", product.diagnostics, product.incomplete);
-    let mut options = native_options(backend, dir);
-    options.optimize = optimize;
-    options.cas = dir.join(store).join("native");
-    options.output = dir.join(store).join("program");
-    let built = product.build(&DefPath::from_full("local/app@1/main/main").unwrap(), &options).unwrap();
-    let output = Command::new(&built.executable).output().unwrap();
-    (std::fs::read(&built.executable).unwrap(), (output.status.code(), output.stderr))
-}
-
-/// One descriptor per function per program, and nothing observable depends
-/// on where it lies or in which order it was emitted. One function is
-/// described in two modules, in two instances of a generic body and through a
-/// record, each its own unit; the entry checks that every such StaticFn is one
-/// word, names one identity and calls one function, and that another
-/// function's StaticFn differs (exit 0 when all hold, else the number of the
-/// first that fails). Shapes: Cranelift dev, LLVM dev and LLVM release. Steps
-/// over one primed store: the program, then one module edited (mixed: its
-/// records rebuilt, the others served). Each step is built again in an empty
-/// store, and once more with the app's sources listed in reverse. Oracle: the
-/// empty store's executable and exit 0; the reversed build's executable is
-/// byte for byte the same. Mutant: the descriptor defined local to each unit
-/// (Cranelift `Linkage::Local`), red (exit 1: two words for one function).
-#[test]
-#[ignore = "explicit native integration target"]
-fn reach_code_descriptor_is_one_per_function() {
-    const A: &str = "pub fn f(x: u64) -> u64 {\n    x + 1\n}\npub fn g(x: u64) -> u64 {\n    x + 2\n}\npub fn here() -> StaticFn[fn(u64) -> u64] {\n    code.describe(f)\n}\n";
-    const B: &str = "pub type Held {\n    s: StaticFn[fn(u64) -> u64]\n}\npub fn there() -> StaticFn[fn(u64) -> u64] {\n    code.describe(a.f)\n}\npub fn held() -> Held {\n    Held(s: code.describe(a.f))\n}\npub fn inside[F](s: StaticFn[F]) -> StaticFn[fn(u64) -> u64] {\n    code.describe(a.f)\n}\npub fn same[F](s: StaticFn[F], t: StaticFn[F]) -> bool {\n    s == t\n}\npub fn named[F](s: StaticFn[F], t: StaticFn[F]) -> bool {\n    code.identity(s) == code.identity(t)\n}\n";
-    const MAIN: &str = "fn h(x: u8) -> u8 {\n    x\n}\nfn call(s: StaticFn[fn(u64) -> u64]) -> u64 {\n    let c = code.callable(s)\n    c(1)\n}\npub fn main() -> Result[(), Exit] {\n    let s = code.describe(a.f)\n    let g = code.describe(a.g)\n    if !(b.same(s, a.here())) {\n        return Error(Exit(status: 1u8))\n    }\n    if !(b.same(a.here(), b.there())) {\n        return Error(Exit(status: 2u8))\n    }\n    if !(b.same(s, b.inside(g))) {\n        return Error(Exit(status: 3u8))\n    }\n    if !(b.same(b.there(), b.inside(code.describe(h)))) {\n        return Error(Exit(status: 4u8))\n    }\n    if !(b.same(s, b.held().s)) {\n        return Error(Exit(status: 5u8))\n    }\n    if !(b.named(s, b.inside(code.describe(h)))) {\n        return Error(Exit(status: 6u8))\n    }\n    if !(!b.same(s, g) && !b.named(s, g)) {\n        return Error(Exit(status: 7u8))\n    }\n    if !(call(b.inside(g)) == 2 && call(g) == 3) {\n        return Error(Exit(status: 8u8))\n    }\n    if !(b.same(code.describe(h), code.describe(h))) {\n        return Error(Exit(status: 9u8))\n    }\n    Ok(())\n}\n";
-    let edited = format!("{B}pub fn spare() -> u64 {{\n    7\n}}\n");
-    let steps: [&[(&str, &str)]; 2] = [
-        &[("a.hirsel", A), ("b.hirsel", B), ("main.hirsel", MAIN)],
-        &[("a.hirsel", A), ("b.hirsel", &edited), ("main.hirsel", MAIN)],
-    ];
-    for (backend, optimize) in [(Backend::Cranelift, false), (Backend::Llvm, false), (Backend::Llvm, true)] {
-        let dir = tempfile::tempdir().unwrap();
-        for (n, files) in steps.iter().enumerate() {
-            let case = format!("{backend:?} release={optimize} step {n}");
-            let (primed, ran) = descriptor_build(dir.path(), files, "primed", backend, optimize, false);
-            let (fresh, expected) = descriptor_build(dir.path(), files, &format!("fresh{n}"), backend, optimize, false);
-            let (reversed, reversed_ran) = descriptor_build(dir.path(), files, &format!("reversed{n}"), backend, optimize, true);
-            assert_eq!(expected.0, Some(0), "{case}: {}", String::from_utf8_lossy(&expected.1));
-            assert_eq!(ran, expected, "{case}: what the primed build reports");
-            assert_eq!(reversed_ran, expected, "{case}: what the reversed build reports");
-            assert!(primed == fresh, "{case}: the primed store's executable is a fresh store's");
-            assert!(reversed == fresh, "{case}: the reversed sources' executable is the listed sources'");
-        }
-    }
-}
-
-/// L41: a missing runtime row propagates through an ordinary direct call,
-/// even when the consumer lists every grant.
-#[test]
-fn package_authority_unresolved() {
-    use crate::reachability::authority::{Graph, Node};
-    use hirsel_core_ir::{Identity, RtOp};
-    let export = Identity::plain(DefPath::from_full("fixture.test/m@1/mod/export").unwrap());
-    let helper = Identity::plain(DefPath::from_full("fixture.test/m@1/mod/helper").unwrap());
-    let package = export.definition.0.package.clone();
-    let mut graph = Graph::default();
-    let mut root = Node::default();
-    root.children.insert(helper.clone());
-    graph.insert(export.clone(), root);
-    let mut missing = Node::default();
-    missing.runtime(RtOp::Closed(u8::MAX));
-    graph.insert(helper, missing);
-    let error = crate::reachability::authority::test_check(&graph, &package, export, 0x7fff).unwrap_err().to_string();
-    assert!(error.contains("what fixture.test/m@1/mod/helper reaches cannot be resolved"), "{error}");
-    assert!(error.contains("runtime"), "{error}");
-}
+include!("reach_code_records_native.rs");

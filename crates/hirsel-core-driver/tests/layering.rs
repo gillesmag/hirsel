@@ -36,6 +36,7 @@ const CRATES: &[(&str, Class)] = &[
     ("hirsel-reviewed-corpus", Class::TestFixture),
     ("hirsel-driver-fixtures", Class::TestFixture),
     ("hirsel-test-platform", Class::TestFixture),
+    ("hirsel-native-fixtures", Class::TestFixture),
     ("hirsel-driver-tests", Class::TestFixture),
     ("hirsel-rt-crash-model", Class::TestFixture),
     ("hirsel-build-inputs", Class::Data),
@@ -79,6 +80,8 @@ const CRATES: &[(&str, Class)] = &[
     // Native profiles: samples, symbolization and the profile store.
     ("hirsel-prof", Class::Implementation),
     ("hirsel-cli-args", Class::Implementation),
+    ("hirsel-compiler-id", Class::Data),
+    ("hirsel-cli", Class::Wiring),
     ("hirsel-core-driver", Class::Wiring),
     // The shipped Exec helper is a composition root for the runtime.
     ("hirsel-exec-helper", Class::Wiring),
@@ -120,14 +123,70 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
     let (Some(source), Some(target)) = (class(from), class(to)) else {
         return Err(format!("unclassified crate in {from} -> {to}"));
     };
+    if from == "hirsel-core-driver" && to == "hirsel-cli" {
+        return Err(format!(
+            "{kind:?} edge from the compiler driver to the installed CLI"
+        ));
+    }
     if kind == Kind::Dev {
         return Ok(());
     }
     let allowed = match (source, target) {
+        _ if from == "hirsel-cli" => {
+            kind == Kind::Production
+                && matches!(
+                    to,
+                    "hirsel-bundled"
+                        | "hirsel-cli-args"
+                        | "hirsel-compiler"
+                        | "hirsel-compiler-id"
+                        | "hirsel-config-schema"
+                        | "hirsel-core-contained"
+                        | "hirsel-core-diag"
+                        | "hirsel-core-driver"
+                        | "hirsel-core-eval"
+                        | "hirsel-core-front"
+                        | "hirsel-core-ids"
+                        | "hirsel-core-ir"
+                        | "hirsel-core-layout"
+                        | "hirsel-core-materialize"
+                        | "hirsel-core-net"
+                        | "hirsel-core-resolve"
+                        | "hirsel-core-syntax"
+                        | "hirsel-data"
+                        | "hirsel-distribution"
+                        | "hirsel-guard"
+                        | "hirsel-host-tools"
+                        | "hirsel-intern"
+                        | "hirsel-llvm-lazy"
+                        | "hirsel-native-link"
+                        | "hirsel-pkg"
+                        | "hirsel-prof"
+                        | "hirsel-sdk"
+                        | "hirsel-tape-format"
+                )
+                || kind == Kind::Build && to == "hirsel-build-inputs"
+        }
+        _ if to == "hirsel-cli" => from == "hirsel-core-contract-eval" && kind == Kind::Production,
+        _ if from == "hirsel-compiler-id" => {
+            kind == Kind::Production && to == "hirsel-core-ids"
+                || kind == Kind::Build && matches!(to, "hirsel-build-inputs" | "hirsel-bundled")
+        }
+        _ if from == "hirsel-native-fixtures" => {
+            kind == Kind::Production
+                && matches!(to, "hirsel-driver-fixtures" | "hirsel-native-link")
+        }
+        _ if to == "hirsel-compiler-id" => {
+            kind == Kind::Production
+                && matches!(
+                    from,
+                    "hirsel-core-contract-eval" | "hirsel-core-program-tests"
+                )
+        }
         _ if from == "hirsel-cli-args" => {
             matches!(to, "hirsel-core-ids" | "hirsel-prof") && kind == Kind::Production
         }
-        _ if to == "hirsel-cli-args" => from == "hirsel-core-driver" && kind == Kind::Production,
+        _ if to == "hirsel-cli-args" => false,
         _ if from == "hirsel-host-tools" => to == "hirsel-bundled" && kind == Kind::Production,
         _ if from == "hirsel-native-link" => {
             matches!(
@@ -407,6 +466,10 @@ fn workspace_edges_respect_the_crate_layering() {
 
 #[test]
 fn layering_controls() {
+    for kind in [Kind::Production, Kind::Build, Kind::Dev] {
+        assert!(check_edge("hirsel-core-driver", "hirsel-cli", kind).is_err());
+    }
+    assert!(check_edge("hirsel-cli", "hirsel-core-driver", Kind::Production).is_ok());
     assert!(check_edge("hirsel-core-driver", "hirsel-core-front", Kind::Production).is_ok());
     assert!(check_edge("hirsel-core-driver", "hirsel-llvm-lazy", Kind::Production).is_ok());
     // The driver reaches LLVM only through the lazily loaded component.

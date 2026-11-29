@@ -7,44 +7,44 @@ use hirsel_pkg::grant::GRANT_NAMES;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) type Cards = BTreeMap<PackageId, Card>;
+pub type Cards = BTreeMap<PackageId, Card>;
 
 #[derive(Clone, Default, Eq, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Card {
-    pub(crate) exports: BTreeMap<String, Export>,
-    pub(crate) reached: Reached,
+pub struct Card {
+    pub exports: BTreeMap<String, Export>,
+    pub reached: Reached,
 }
 
 #[derive(Clone, Default, Eq, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Export {
-    pub(crate) carried: Carried,
-    pub(crate) reached: Reached,
+pub struct Export {
+    pub carried: Carried,
+    pub reached: Reached,
 }
 
 #[derive(Clone, Copy, Default, Eq, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Carried {
-    pub(crate) takes: u32,
-    pub(crate) returns: u32,
+pub struct Carried {
+    pub takes: u32,
+    pub returns: u32,
 }
 
 const FUNCTION: u32 = 1 << 31;
 
 #[derive(Clone, Default, Eq, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Reached {
-    pub(crate) kinds: u32,
-    pub(crate) provided: u32,
-    pub(crate) contained: BTreeSet<String>,
-    pub(crate) unresolved: Option<String>,
+pub struct Reached {
+    pub kinds: u32,
+    pub provided: u32,
+    pub contained: BTreeSet<String>,
+    pub unresolved: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(untagged)]
-pub(crate) enum Verdict {
+pub enum Verdict {
     Status(&'static str),
     Kinds(Vec<&'static str>),
 }
 
-pub(crate) fn names(mask: u32) -> Vec<&'static str> {
+pub fn names(mask: u32) -> Vec<&'static str> {
     GRANT_NAMES
         .iter()
         .copied()
@@ -53,7 +53,7 @@ pub(crate) fn names(mask: u32) -> Vec<&'static str> {
         .collect()
 }
 
-pub(crate) fn carried_names(mask: u32) -> Vec<&'static str> {
+pub fn carried_names(mask: u32) -> Vec<&'static str> {
     let mut result = names(mask);
     if mask & FUNCTION != 0 {
         result.push("function");
@@ -102,7 +102,7 @@ impl Card {
         self.reached.unresolved = facts.as_ref().err().cloned();
     }
 
-    pub(crate) fn verdict(&self) -> Verdict {
+    pub fn verdict(&self) -> Verdict {
         if self.reached.unresolved.is_some() {
             Verdict::Status("unknown")
         } else if self.reached.kinds != 0 {
@@ -118,7 +118,7 @@ impl Card {
         }
     }
 
-    pub(crate) fn merge(&mut self, other: &Self) {
+    pub fn merge(&mut self, other: &Self) {
         self.reached.merge(&other.reached);
         for (name, export) in &other.exports {
             let here = self.exports.entry(name.clone()).or_default();

@@ -407,7 +407,7 @@ fn bindings(
     Ok(bound)
 }
 
-pub(crate) fn display_grants(recipe: &Recipe) -> Vec<String> {
+pub fn display_grants(recipe: &Recipe) -> Vec<String> {
     let mut grants = Vec::new();
     for grant in &recipe.launch.grants {
         match grant.kind {
@@ -440,10 +440,7 @@ pub(crate) fn display_grants(recipe: &Recipe) -> Vec<String> {
     grants
 }
 
-pub(crate) fn foreign_grant_refusal(
-    recipe: &Recipe,
-    approved: &BTreeSet<String>,
-) -> Option<String> {
+pub fn foreign_grant_refusal(recipe: &Recipe, approved: &BTreeSet<String>) -> Option<String> {
     let interface = crate::foreign_archive::native_bindings(recipe)
         .filter_map(|grant| grant.values.first())
         .find(|interface| !approved.contains(*interface))?;
@@ -452,7 +449,7 @@ pub(crate) fn foreign_grant_refusal(
     ))
 }
 
-pub(crate) fn foreign_grant_lines(
+pub fn foreign_grant_lines(
     recipe: &Recipe,
     root: ContentHash,
 ) -> impl Iterator<Item = String> + '_ {

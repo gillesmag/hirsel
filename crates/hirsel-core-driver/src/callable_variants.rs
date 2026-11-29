@@ -834,7 +834,7 @@ mod source_tests {
     #[test]
     fn scoped_source_forwarding_binds_code_without_binding_capture_values() {
         let dir = tempfile::tempdir().unwrap();
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(
                 crate::tests::request(
                     r#"
@@ -881,7 +881,7 @@ fn root() -> u64 { let delta:u64=1; forward(41u64, fn(x:u64)->u64 {x+delta}) }
     #[test]
     fn known_source_callables_get_private_bodies_unknown_parameters_keep_the_shared_body() {
         let dir = tempfile::tempdir().unwrap();
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(
                 crate::tests::request(
                     r#"
@@ -945,7 +945,7 @@ fn unknown(f: fn(u64) -> u64) -> u64 { forward(41u64, f) }
     /// `entry` reaches: the definition of a direct callee, None if indirect.
     fn reached_calls(source: &str, entry: &str, name: &str) -> Vec<Vec<Option<String>>> {
         let dir = tempfile::tempdir().unwrap();
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(
                 crate::tests::request(source, dir.path()),
                 &mut Meter::new(false),

@@ -4,7 +4,7 @@ fn entry_parameter_names_survive_disk_reuse() {
     let dir = tempfile::tempdir().unwrap();
     let source = "pub fn main(argv: Args, output: Stdout) -> Result[(), Exit] { Ok(()) }";
     for warm in [false, true] {
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(source_request(source, dir.path()), &mut Meter::new(false))
             .unwrap();
         assert!(product.accepted());
@@ -54,7 +54,7 @@ fn prog3_recipe_build_writes_the_error_line() {
         let mut request = source_request(source, dir.path());
         request.inputs.packages[1] =
             PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request, &mut Meter::new(false))
             .unwrap();
         assert!(product.accepted());
@@ -141,7 +141,7 @@ fn place_words_are_plain_arguments_to_a_program() {
         let mut request = source_request(source, dir.path());
         request.inputs.packages[1] =
             PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request, &mut Meter::new(false))
             .unwrap();
         assert!(product.accepted());
@@ -185,7 +185,7 @@ fn dry_run_refuses_a_plain_program_without_running_it() {
     let mut request = source_request(source, dir.path());
     request.inputs.packages[1] =
         PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     assert!(product.accepted());
@@ -201,7 +201,7 @@ fn dry_run_refuses_a_plain_program_without_running_it() {
     assert!(direct.status.success(), "{direct:?}");
     assert_eq!(direct.stderr, b"plain program entered\n");
 
-    let (status, stdout, stderr) = process::tape_request(
+    let (status, stdout, stderr) = hirsel_native_fixtures::process::tape_request(
         &[
             "store".into(),
             "rehearse".into(),
@@ -266,7 +266,7 @@ fn a_user_package_named_runner_is_not_a_place() {
             dependencies: vec![package("core")],
             toolchain,
         });
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request, &mut Meter::new(false))
             .unwrap();
         assert!(product.accepted(), "{:?}", product.diagnostics);
@@ -290,7 +290,7 @@ fn a_user_package_named_runner_is_not_a_place() {
         let recipe = crate::native::recipe_build::Publication::open(
             &code,
             published.root,
-            &crate::request::local_admission_limits(),
+            &crate::code_admission::limits::local_admission_limits(),
         )
         .unwrap()
         .assemble_with(&options, reached.counters, None)
@@ -307,7 +307,7 @@ fn a_user_package_named_runner_is_not_a_place() {
             if toolchain {
                 continue;
             }
-            let (status, stdout, stderr) = process::tape_request(
+            let (status, stdout, stderr) = hirsel_native_fixtures::process::tape_request(
                 &[
                     "store".into(),
                     "rehearse".into(),
@@ -371,7 +371,7 @@ fn a_user_package_named_runner_is_not_a_place() {
             .all(|package| !package.toolchain)
     );
     let entry = request.entry.clone().unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     assert!(product.accepted(), "{:?}", product.diagnostics);
@@ -459,7 +459,7 @@ fn exec_startup_binds_the_policy_and_pins_the_image() {
     let mut check = source_request(app, dir.path());
     check.inputs.packages[1] =
         PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(check, &mut Meter::new(false))
         .unwrap();
     assert!(

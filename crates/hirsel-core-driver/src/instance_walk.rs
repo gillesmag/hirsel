@@ -119,7 +119,7 @@ fn grow[T](take x: T, n: u64) -> u64 {
 fn probe(n: u64) -> u64 { grow(n, n) }
 ";
         let entry = DefPath::from_full("app@1/main/probe").unwrap();
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request(source, dir.path()), &mut Meter::new(false))
             .unwrap();
         let reached = product

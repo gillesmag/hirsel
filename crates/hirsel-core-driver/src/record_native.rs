@@ -2,7 +2,7 @@ fn record_inputs(backend: Backend) {
     let dir = tempfile::tempdir().unwrap();
     let entry = DefPath::from_full("app@1/main/main").unwrap();
     let mut options = native_options(backend, dir.path());
-    let mut driver = Driver::default();
+    let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
     let source = "pub fn main() -> Result[(), Exit] { Error(Exit(status: value())) }\nfn value() -> u8 { 7 }\n";
     let product = driver
         .check(source_request(source, dir.path()), &mut Meter::new(false))
@@ -11,7 +11,7 @@ fn record_inputs(backend: Backend) {
     assert_eq!(cold.compiled, 2);
     assert!(cold.linked);
     run_clean(&cold.executable, 7);
-    let warm = Driver::default()
+    let warm = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(source_request(source, dir.path()), &mut Meter::new(false))
         .unwrap();
     assert!(warm.rechecked.is_empty());

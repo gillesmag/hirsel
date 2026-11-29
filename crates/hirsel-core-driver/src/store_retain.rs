@@ -2,7 +2,7 @@
 //! Store open or guest argument construction.
 #![doc(hidden)]
 pub(crate) mod layout;
-pub(crate) mod protocol;
+pub mod protocol;
 use crate::code_admission::{AdmittedPublication, admit_publication};
 use hirsel_core_layout::{abi_layout::NATIVE_PLAIN, charge};
 use hirsel_core_rt::entry::CLOCK;

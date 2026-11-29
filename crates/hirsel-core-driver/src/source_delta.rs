@@ -483,8 +483,8 @@ impl State {
 }
 
 /// Each resident working set's last recipe map.
-pub(super) static STATE: crate::resident::WorkingMemo<(), Arc<Mutex<Option<State>>>> =
-    crate::resident::WorkingMemo::new();
+pub(super) static STATE: crate::working_sets::WorkingMemo<(), Arc<Mutex<Option<State>>>> =
+    crate::working_sets::WorkingMemo::new();
 
 /// How a recipe's map was made.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -504,7 +504,7 @@ pub(crate) fn map<E>(
     contributions: &[Contribution<'_>],
     full: impl FnOnce() -> Result<SourceMap, E>,
 ) -> Result<(Arc<SourceMap>, Made), E> {
-    let Some(key) = key.filter(|_| crate::resident::serving()) else {
+    let Some(key) = key.filter(|_| crate::working_sets::serving()) else {
         return Ok((Arc::new(full()?), Made::Full));
     };
     let slot = STATE.previous_or_default();

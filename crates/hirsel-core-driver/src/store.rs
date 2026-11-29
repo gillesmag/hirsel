@@ -33,11 +33,11 @@ mod blob;
 #[path = "check_records.rs"]
 mod check_records;
 #[path = "collect.rs"]
-pub(crate) mod collect;
+pub mod collect;
 #[path = "layer.rs"]
 mod layer;
 #[path = "remote.rs"]
-pub(crate) mod remote;
+pub mod remote;
 #[path = "signed.rs"]
 pub(crate) mod signed;
 #[path = "store_head.rs"]
@@ -310,7 +310,7 @@ pub struct Store {
     origin: [u8; 32],
 }
 
-pub(crate) fn default_path(directory: &Path) -> PathBuf {
+pub fn default_path(directory: &Path) -> PathBuf {
     directory.join(".hirsel-core")
 }
 
@@ -348,7 +348,7 @@ fn still_named(path: &Path, file: &File) -> io::Result<bool> {
 }
 /// A scratch directory in `<store>/tmp`, locked like a `Temporary` and
 /// removed with everything in it when dropped.
-pub(crate) struct Scratch {
+pub struct Scratch {
     path: PathBuf,
     _lock: File,
 }
@@ -358,12 +358,12 @@ impl Scratch {
     }
     /// The descriptor of its lock, which a resident compiler's next image
     /// inherits with the path ([`Self::inherited`]).
-    pub(crate) fn lock_fd(&self) -> std::os::fd::RawFd {
+    pub fn lock_fd(&self) -> std::os::fd::RawFd {
         self._lock.as_raw_fd()
     }
     /// The scratch directory a previous image of this process held at
     /// `path` under the lock descriptor `lock` it left open.
-    pub(crate) fn inherited(path: PathBuf, lock: std::os::fd::OwnedFd) -> Self {
+    pub fn inherited(path: PathBuf, lock: std::os::fd::OwnedFd) -> Self {
         Self {
             path,
             _lock: File::from(lock),
@@ -492,7 +492,7 @@ impl Store {
         Ok(Temporary { path, file })
     }
     /// A locked scratch directory under `tmp`, removed when dropped.
-    pub(crate) fn scratch(&self) -> io::Result<Scratch> {
+    pub fn scratch(&self) -> io::Result<Scratch> {
         let (path, (), lock) =
             self.locked(|path| fs::create_dir(path), |path, ()| File::open(path))?;
         Ok(Scratch { path, _lock: lock })
@@ -614,7 +614,7 @@ impl Store {
     /// key's payload is a function of its inputs, so a rewrite replaces the
     /// file by a rename and a reader sees one whole frame or none. The
     /// frame is written around the borrowed payload without copying it.
-    pub(crate) fn put_keyed(&self, key: ContentHash, payload: &[u8]) -> io::Result<()> {
+    pub fn put_keyed(&self, key: ContentHash, payload: &[u8]) -> io::Result<()> {
         let header = header(self.origin);
         let mut trailer = [0; TRAILER];
         trailer[..8].copy_from_slice(&(payload.len() as u64).to_le_bytes());

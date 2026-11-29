@@ -19,8 +19,8 @@
 use super::signed::{self, Builder, Kind, Signed};
 use super::{Bare, Store};
 use crate::instances::{Location, Records};
-use crate::launch_settings::{self as settings, Assignments, Number};
 use crate::native_object::{self, Instance};
+use hirsel_config_schema::launch::{self as settings, Assignments, Number};
 use hirsel_config_schema::user_v1::Remote as Config;
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::source::NativeObject;
@@ -126,7 +126,7 @@ enum Offer {
 }
 
 /// A remote cache, as one request reads and writes it.
-pub(crate) struct Remote {
+pub struct Remote {
     url: String,
     trusted: Vec<Builder>,
     signer: Option<Signer>,
@@ -138,7 +138,7 @@ pub(crate) struct Remote {
 }
 
 /// Open this request's remote cache when it has transport permission.
-pub(crate) fn for_request(
+pub fn for_request(
     transport: &Transport,
     config: Option<Config>,
     cli: Assignments,
@@ -387,7 +387,7 @@ impl Remote {
         self.send(Offer::Side(side.clone(), key));
     }
 
-    pub(crate) fn finish_uploads(&self) {
+    pub fn finish_uploads(&self) {
         if let Some((offers, worker)) = self.uploads.lock().unwrap().take() {
             drop(offers);
             let _ = worker.join();

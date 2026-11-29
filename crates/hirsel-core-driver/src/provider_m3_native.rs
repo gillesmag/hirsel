@@ -33,21 +33,39 @@ mod provider_m3 {
         let mut request = source_request(include_str!("provider_m3.hirsel"), dir.path());
         request.inputs.packages[1] =
             PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request, &mut Meter::new(false))
             .unwrap();
         let cc = PathBuf::from(std::env::var_os("LLVM_SYS_231_PREFIX").unwrap()).join("bin/clang");
         let c = dir.path().join("provider.c");
         std::fs::write(&c, include_str!("provider_m3.c")).unwrap();
         let object = dir.path().join("provider.o");
-        command(Command::new(&cc).args(["-c", "-I"]).arg(root.join("crates/hirsel-core-rt/include"))
-            .arg(&c).arg("-o").arg(&object)).unwrap();
+        command(
+            Command::new(&cc)
+                .args(["-c", "-I"])
+                .arg(root.join("crates/hirsel-core-rt/include"))
+                .arg(&c)
+                .arg("-o")
+                .arg(&object),
+        )
+        .unwrap();
         let mut options = native_options(backend, dir.path());
-        let (runtime, linker) = with_link_wrappers(dir.path(), "cc", &options.runtime, &object, &[
-            "hirsel_core_os_run_with_sources", "hirsel_core_spawn", "hirsel_core_receive",
-            "hirsel_core_send", "hirsel_core_cancel", "hirsel_core_host_io",
-            "hirsel_core_host_clock", "hirsel_core_host_op",
-        ]);
+        let (runtime, linker) = with_link_wrappers(
+            dir.path(),
+            "cc",
+            &options.runtime,
+            &object,
+            &[
+                "hirsel_core_os_run_with_sources",
+                "hirsel_core_spawn",
+                "hirsel_core_receive",
+                "hirsel_core_send",
+                "hirsel_core_cancel",
+                "hirsel_core_host_io",
+                "hirsel_core_host_clock",
+                "hirsel_core_host_op",
+            ],
+        );
         options.runtime = runtime;
         options.link = crate::native::Link::Driver(linker);
         options.root_limit = 1 << 20;
@@ -132,7 +150,7 @@ pub fn main(out: Stdout, err: Stderr) -> Result[(), WriteError] waits {
         let mut request = source_request(source, dir.path());
         request.inputs.packages[1] =
             PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request, &mut Meter::new(false))
             .unwrap();
         let mut options = native_options(backend, dir.path());

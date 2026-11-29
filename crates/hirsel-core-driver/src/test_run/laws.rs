@@ -9,7 +9,7 @@ pub(super) use sites::Sites;
 const MODEL_FAILURE_KINDS: [&str; 4] = ["Violated", "Stuck", "Unwitnessed", "Handler"];
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub(crate) struct LawRow {
+pub struct LawRow {
     pub callee: String,
     pub site: String,
     pub class: String,
@@ -92,7 +92,7 @@ pub(crate) fn class_rank(class: &str) -> u8 {
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-pub(crate) enum LawReport {
+pub enum LawReport {
     #[default]
     Unobserved,
     Foreign,

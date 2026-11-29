@@ -142,7 +142,7 @@ impl Checked {
     }
     fn check(inputs: CorpusManifest, files: tempfile::TempDir, entry: Option<DefPath>) -> Self {
         let corpus = inputs.clone().load().unwrap();
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(
                 CheckRequest {
                     manifest: None,

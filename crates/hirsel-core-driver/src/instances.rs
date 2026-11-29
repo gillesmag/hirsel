@@ -74,7 +74,7 @@ pub enum InstanceStop {
     Unsupported(Box<crate::unsupported_reach::Unsupported>),
 }
 impl InstanceStop {
-    pub(crate) fn resource_instance(&self) -> Option<&Identity> {
+    pub fn resource_instance(&self) -> Option<&Identity> {
         match self {
             Self::Resource { next, .. } | Self::RecursiveInstantiation { next } => Some(next),
             _ => None,
@@ -845,7 +845,7 @@ impl CheckProduct {
             // A resident compiler retains both code and its representation.
             let memo_key = (own != Some(ContentHash::default()))
                 .then(|| (key.clone(), own, target, instances.compact_recipe));
-            let made = crate::resident::MATERIALISED.get_or(memo_key, || {
+            let made = crate::working_sets::MATERIALISED.get_or(memo_key, || {
                 materialise(
                     key,
                     product.as_deref(),

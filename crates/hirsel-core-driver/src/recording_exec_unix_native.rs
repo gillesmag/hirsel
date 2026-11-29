@@ -62,7 +62,7 @@ fn exec_unix_recording_replays_without_host_resources() {
     let mut inputs = source_request(&source, dir.path());
     inputs.inputs.packages[1] =
         PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-    let checked = Driver::default()
+    let checked = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(inputs, &mut Meter::new(false))
         .unwrap();
     assert!(

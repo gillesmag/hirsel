@@ -45,11 +45,11 @@ fn run(inputs: CorpusManifest, entry: Option<DefPath>, dir: &Path, cache: &Path)
         library: LibraryInput::Sources,
         entry: entry.clone(),
     };
-    let source = Driver::default()
+    let source = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request.clone(), &mut Meter::new(false))
         .unwrap();
     request.store = dir.join("product");
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check_with_product(request, cache, &mut Meter::new(false))
         .unwrap();
     compare(&source, &product);

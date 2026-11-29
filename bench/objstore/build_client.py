@@ -17,7 +17,7 @@ from omap_bench import inputs
 
 PLATFORM = "x86_64-unknown-linux-gnu"
 TARGETS = (
-    "//:hirsel-core-driver-bin-hirsel",
+    "//:hirsel-cli-bin-hirsel",
     "//:hirsel-core-rt-archives",
     "//:hirsel-core-rt-allocation-count-archives",
 )

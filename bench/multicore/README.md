@@ -9,7 +9,7 @@ benchmark crate's pinned Rust 1.99.0 and its lockfile.
 ```sh
 taskset -c 0-11,16-27 .buck2/bin/buck2 build \
   --target-platforms //tools/buck2:release --show-full-output \
-  //:hirsel-core-driver-bin-hirsel //:hirsel-core-rt-archives
+  //:hirsel-cli-bin-hirsel //:hirsel-core-rt-archives
 
 git clone https://salsa.debian.org/benchmarksgame-team/benchmarksgame.git /tmp/benchmarks-game
 taskset -c 0-1 ./bench/multicore/build.py --out "$benchmark_bins" \
@@ -200,7 +200,7 @@ one owned unit with its original unit-local store and WebSocket tasks.
 taskset -c "$build_cpus" python3 tools/buck2/prepare.py
 taskset -c "$build_cpus" .buck2/bin/buck2 build -j2 \
   --target-platforms //tools/buck2:release --show-full-output \
-  //:hirsel-core-driver-bin-hirsel //:hirsel-core-rt-archives
+  //:hirsel-cli-bin-hirsel //:hirsel-core-rt-archives
 taskset -c "$build_cpus" ./bench/multicore/build.py --regimes \
   --out "$benchmark_bins" --hirsel "$release_driver" --runtime "$shipping_archive" --go "$go"
 

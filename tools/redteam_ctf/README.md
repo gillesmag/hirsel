@@ -21,7 +21,7 @@ tools/redteam_ctf/ctf.py --build --only ports_bound_churn --engine cranelift --v
 tools/redteam_ctf/ctf.py --build --receipt out.json --write-scoreboard
 ```
 
-`--build` builds `//:hirsel-pack-example-ctf_host` and `//:hirsel-core-driver-bin-hirsel`
+`--build` builds `//:hirsel-pack-example-ctf_host` and `//:hirsel-cli-bin-hirsel`
 with Buck2; `--host` and `--hirsel` name ones already built. Exit status: 0 when every
 case is `DEFENDED`, 1 on any `BREACH` or `UNEXPECTED`, 2 on a harness error or no case.
 A full run is 68 cases and takes a few minutes. It needs Linux (`/proc`).

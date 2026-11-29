@@ -143,7 +143,7 @@ fn replay(
         .iter()
         .map(|name| DefPath::from_full(&format!("std@1/{module}/{name}")).unwrap())
         .collect();
-    let (desc, module) = Driver::default().compile_compute(
+    let (desc, module) = Driver::new(hirsel_compiler_id::IDENTITY).compile_compute(
         request,
         &roots[0].0.package,
         &roots,
@@ -187,7 +187,7 @@ fn accounting(libraries: &Path, kit: &ComputeKit) -> Result<(), Box<dyn Error>> 
     )?;
     request.entry = None;
     let root = DefPath::from_full("hirsel.ai/wasm_laws@1/compute/digest_accounting").unwrap();
-    let mut driver = Driver::default();
+    let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
     let mut meter = Meter::new(false);
     let (_, wasm) = driver.compile_compute(
         request.clone(),

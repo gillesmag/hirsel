@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Deserialize, Serialize)]
-pub(crate) struct LaunchSpec {
+pub struct LaunchSpec {
     program: OsString,
     args: Vec<OsString>,
     /// Set (Some) or removed (None) over the runner's own environment.
@@ -35,7 +35,7 @@ pub(crate) struct LaunchSpec {
 
 /// A test run as its runner collected it.
 #[derive(Debug, Deserialize, Serialize)]
-pub(crate) struct Ran {
+pub struct Ran {
     /// The raw wait status.
     status: i32,
     stdout: Vec<u8>,
@@ -169,7 +169,7 @@ impl LaunchSpec {
 /// How a test request's launches may overlap: at most `jobs` at once, and an
 /// exclusive unit runs alone.
 #[derive(Clone, Debug, Deserialize, Serialize)]
-pub(crate) struct Plan {
+pub struct Plan {
     pub jobs: usize,
     pub exclusive: Vec<bool>,
 }
@@ -177,7 +177,7 @@ pub(crate) struct Plan {
 /// The driver side of a test session: the launch a unit needs next, given
 /// the run of its previous launch (None to start it); None once the unit is
 /// done.
-pub(crate) trait Steps {
+pub trait Steps {
     fn step(
         &mut self,
         unit: usize,
@@ -187,7 +187,7 @@ pub(crate) trait Steps {
 
 /// Run every unit of `plan` to its end, launching here what `steps` asks for.
 /// One-shot and resident requests share this scheduler.
-pub(crate) fn drive(plan: &Plan, steps: &mut impl Steps) -> io::Result<()> {
+pub fn drive(plan: &Plan, steps: &mut impl Steps) -> io::Result<()> {
     type Done = (usize, Result<Ran, String>);
     let (completed, results) = std::sync::mpsc::channel::<Done>();
     let run = |spec: LaunchSpec| spec.run().map_err(|error| error.to_string());

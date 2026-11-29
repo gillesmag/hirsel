@@ -25,11 +25,11 @@ mod assembly;
 #[path = "publication_dispatch.rs"]
 mod dispatch;
 use assembly::launch_options;
-pub(crate) use assembly::{LIBRARY_OBJECTS, parse_root};
-pub(crate) use dispatch::run_publication_worker;
+pub use assembly::{LIBRARY_OBJECTS, parse_root};
+pub use dispatch::run_publication_worker;
 #[path = "release_recipe_foreign.rs"]
 mod foreign;
-pub(crate) use foreign::{display_grants, foreign_grant_lines, foreign_grant_refusal};
+pub use foreign::{display_grants, foreign_grant_lines, foreign_grant_refusal};
 #[path = "recipe_binding.rs"]
 mod binding;
 pub(super) use binding::bind_annexes;
@@ -48,12 +48,7 @@ pub struct AssemblyRecord {
 }
 
 impl AssemblyRecord {
-    pub(crate) fn new(
-        recipe: ContentHash,
-        toolchain: ContentHash,
-        bytes: &[u8],
-        recording: bool,
-    ) -> Self {
+    pub fn new(recipe: ContentHash, toolchain: ContentHash, bytes: &[u8], recording: bool) -> Self {
         let digest = hirsel_native_link::native_debug::ImageDigest::Assembly.hash(bytes);
         let mut record = Self {
             identity: ContentHash([0; 32]),
@@ -66,7 +61,7 @@ impl AssemblyRecord {
         record
     }
 
-    pub(crate) fn encode(&self) -> [u8; 97] {
+    pub fn encode(&self) -> [u8; 97] {
         let mut bytes = [0; 97];
         bytes[..32].copy_from_slice(&self.recipe.0);
         bytes[32..64].copy_from_slice(&self.toolchain.0);
@@ -75,7 +70,7 @@ impl AssemblyRecord {
         bytes
     }
 
-    pub(crate) fn decode(identity: ContentHash, bytes: &[u8; 97]) -> Option<Self> {
+    pub fn decode(identity: ContentHash, bytes: &[u8; 97]) -> Option<Self> {
         let recording = match bytes[96] {
             0 => false,
             1 => true,
@@ -193,6 +188,11 @@ pub struct Publication {
     /// The entry's parameters the recipe leaves ungranted, in order (R3).
     pub(crate) ungranted: Vec<String>,
 }
+impl Publication {
+    pub fn ungranted(&self) -> &[String] {
+        &self.ungranted
+    }
+}
 
 pub(super) enum RootAnnex<'a> {
     Serve(&'a [EntryParameter], Option<Vec<u8>>),
@@ -241,10 +241,10 @@ impl CheckProduct {
             addresses.keys().map(|identity| &identity.definition),
             |package| self.index.supplied_by_toolchain(package),
         ) {
-            crate::launch_settings::PLACE_BYTES
+            hirsel_config_schema::launch::PLACE_BYTES
                 .check(n_place)
                 .map_err(NativeStop::Entry)?;
-            crate::launch_settings::check_place_budget(n_place, options.root_limit)
+            hirsel_config_schema::launch::check_place_budget(n_place, options.root_limit)
                 .map_err(NativeStop::Entry)?;
         }
         let mut bodies: BTreeMap<_, _> = units
@@ -403,7 +403,7 @@ impl CheckProduct {
         let map = self.native_sources(&items)?;
         let sources = map.positions();
         let files = index.map(|_| file_digests(&map)).transpose()?;
-        let local = index.filter(|_| store.is_cache() && crate::resident::serving());
+        let local = index.filter(|_| store.is_cache() && crate::working_sets::serving());
         let mut units = BTreeMap::new();
         let mut memos = BTreeMap::new();
         for (identity, anchored) in instances.iter().zip(&anchored) {
@@ -474,7 +474,7 @@ impl CheckProduct {
         }
         let invalid = || NativeStop::Entry("incomplete or inconsistent recipe closure".into());
         let (mut groups, addresses) = if let Some(index) = local {
-            let remembered = crate::resident::RECIPE_GROUPS
+            let remembered = crate::working_sets::RECIPE_GROUPS
                 .get_or(Some(index.key), || Ok::<_, io::Error>(Arc::default()))?;
             let mut remembered = remembered.lock().unwrap();
             if !remembered
@@ -701,10 +701,7 @@ impl Memos {
         {
             return Ok(None);
         }
-        let key = key(
-            "hirsel.recipe-unit-index.v2",
-            &(crate::reuse::compiler_identity(), entry),
-        )?;
+        let key = key("hirsel.recipe-unit-index.v2", &(options.compiler.0, entry))?;
         let read = cached(&Store::cas(&options.cas)?, key)?
             .and_then(|bytes| crate::decode::<UnitIndex>(&bytes))
             .filter(|index| index.schema == UNIT_INDEX_SCHEMA)

@@ -67,7 +67,7 @@ fn map_churn(backend: Backend) {
         dir.path(),
     );
     request.inputs.packages[1] = PackageManifest::directory(&core, package("core"), true).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     let entry = DefPath::from_full("app@1/main/main").unwrap();
@@ -169,7 +169,7 @@ fn capture_families(backend: Backend) {
     let mut request = source_request(source, dir.path());
     request.inputs.packages[1] =
         PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     let mut options = native_options(backend, dir.path());
@@ -297,7 +297,7 @@ fn scoped_callback_mutation(backend: Backend) {
         let mut request = source_request(&source, dir.path());
         request.inputs.packages[1] =
             PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request, &mut Meter::new(false))
             .unwrap();
         assert_eq!(
@@ -349,7 +349,7 @@ fn slots_needs_drop(backend: Backend) {
         dir.path(),
     );
     request.inputs.packages[1] = PackageManifest::directory(&core, package("core"), true).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     let built = product
@@ -435,7 +435,7 @@ fn dynamic_plain_callable_fits(backend: Backend) {
     );
     request.inputs.packages[1] =
         PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     let mut options = native_options(backend, dir.path());
@@ -478,7 +478,7 @@ fn scoped_callable_returns(backend: Backend) {
         let mut request = source_request(&source, dir.path());
         request.inputs.packages[1] =
             PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request, &mut Meter::new(false))
             .unwrap();
         assert_eq!(
@@ -556,7 +556,7 @@ fn current_callback_descriptors(backend: Backend) {
         let mut request = source_request(&source, dir.path());
         request.inputs.packages[1] =
             PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request, &mut Meter::new(false))
             .unwrap();
         assert_eq!(
@@ -616,7 +616,7 @@ fn marked_scoped_parameters(backend: Backend) {
         let mut request = source_request(&source, dir.path());
         request.inputs.packages[1] =
             PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request, &mut Meter::new(false))
             .unwrap();
         assert_eq!(

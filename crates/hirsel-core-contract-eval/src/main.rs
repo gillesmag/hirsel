@@ -305,11 +305,11 @@ fn main() {
                 | hirsel_compiler::read_source::WORKER_ARG
         )
     {
-        hirsel_core_driver::request::main(args);
+        hirsel_cli::request::main(args);
     }
     std::panic::set_hook(Box::new(|_| {}));
     let store = tempfile::tempdir().expect("evaluator store");
-    let mut driver = Driver::default();
+    let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
     if args.len() == 2 {
         let report = request(
             &mut driver,

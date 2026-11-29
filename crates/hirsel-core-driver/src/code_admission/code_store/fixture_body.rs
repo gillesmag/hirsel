@@ -1,87 +1,4 @@
 use super::*;
-use hirsel_core_ir::normal::EntryParameter;
-
-const U8_ERROR_DESCRIPTION: &[u8] = &[0, 0, 0, 0, 1, 6];
-
-impl Fixture {
-    pub(super) fn body(&mut self, name: &str, params: &str, externs: &str, code: &str) -> BodyRef {
-        self.body_with_entry_parameters(name, params, externs, code, vec![])
-    }
-
-    pub(super) fn body_with_entry_parameters(
-        &mut self,
-        name: &str,
-        params: &str,
-        externs: &str,
-        code: &str,
-        entry_parameters: Vec<EntryParameter>,
-    ) -> BodyRef {
-        let block_params = if params == "(u64)" { "(v0: u64)" } else { "" };
-        let module = hirsel_core_ir::text::parse(&format!(
-            "core v1\nsig g0 = {params} -> ()\ninst n0 = app@1/main/{name} [] []\n             fn f0 = n0 g0 {{\nb0{block_params}:\n{code}\n}}\n{externs}"
-        ))
-        .unwrap();
-        let sources = hirsel_core_ir::source::SourceMap::default();
-        let (body, mut annex) = normal::encode_with_annex(&module, FuncId(0), &sources.positions());
-        if identity(name) == self.recipe.exports[0].identity {
-            self.recipe.exports[0].signature = normal::signature(&module, FuncId(0));
-            annex.1 = Some(entry_parameters);
-            annex.2 = Some(U8_ERROR_DESCRIPTION.to_vec());
-        }
-        let row = BodyRef {
-            body: self.object(ObjectKind::Body, body.bytes),
-            annex: self.object(ObjectKind::Annex, annex.encode()),
-        };
-        self.recipe.bodies.push(row);
-        self.recipe.bodies.sort_by_key(|row| row.body.hash);
-        row
-    }
-
-    pub(super) fn add_factory(
-        &mut self,
-        role: hirsel_core_ir::release_recipe::Role,
-        declaration: normal::ExportDeclaration,
-        grants: bool,
-    ) {
-        let module = hirsel_core_ir::text::parse(
-            r#"core v1
-type t0 = own "runner@1/runner/ReplayEntry[(), ()]" { bytes: u64 }
-sig g0 = () -> () dest t0
-inst n0 = app@1/main/factory [] []
-fn f0 = n0 g0 {
-b0(v0: ptr):
-  return
-}
-"#,
-        )
-        .unwrap();
-        let sources = hirsel_core_ir::source::SourceMap::default();
-        let (body, mut annex) = normal::encode_with_annex(&module, FuncId(0), &sources.positions());
-        let signature =
-            Export::signature(normal::signature(&module, FuncId(0)), Some(&declaration));
-        annex.3 = Some(declaration);
-        annex.1 = grants.then(Vec::new);
-        let row = BodyRef {
-            body: self.object(ObjectKind::Body, body.bytes),
-            annex: self.object(ObjectKind::Annex, annex.encode()),
-        };
-        self.recipe.bodies.push(row);
-        self.recipe.bodies.sort_unstable_by_key(|row| row.body.hash);
-        let address = self.group(&[(row, vec![])], 0);
-        self.recipe.exports.insert(
-            0,
-            Export {
-                name: "factory".into(),
-                role,
-                identity: identity("factory"),
-                address,
-                signature,
-            },
-        );
-        self.recipe.toolchain.push(crate::package("runner"));
-    }
-}
-
 pub(super) fn replay_declaration() -> normal::ExportDeclaration {
     normal::ExportDeclaration {
         public: true,
@@ -271,7 +188,7 @@ fn assert_retired_frames(harness: &Harness) {
     assert!(matches!(error, AdmissionError::Unsupported(reason) if reason.contains("Republish")));
     let store = CodeStore::new(harness.root());
     let stored = store.put(ObjectKind::Recipe, &prior).unwrap();
-    let restore = crate::launcher::read_recipe(&store, stored.hash, None).unwrap_err();
+    let restore = crate::code_admission::read_stored_recipe(&store, stored.hash, None).unwrap_err();
     assert!(matches!(
         restore.get_ref().and_then(|error| error.downcast_ref::<hirsel_core_ir::decode::DecodeError>()),
         Some(hirsel_core_ir::decode::DecodeError::Unsupported(reason)) if reason.contains("Republish")

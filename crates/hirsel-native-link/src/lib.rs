@@ -9,3 +9,5 @@ pub mod native_debug;
 
 #[cfg(test)]
 hirsel_guard::install!();
+
+pub mod link_identity;

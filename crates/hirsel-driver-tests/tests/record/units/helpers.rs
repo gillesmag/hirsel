@@ -62,7 +62,7 @@ fn u4_root_replays_its_helper_takes() {
     let mut request = source_request(U4_UNITS, dir.path());
     request.inputs.packages[1] =
         PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     assert!(product.accepted(), "{:?}", product.diagnostics);
@@ -246,7 +246,7 @@ fn u5_failed_and_cancelled_helper_ends_replay() {
     let mut request = source_request(U5_ENDS, dir.path());
     request.inputs.packages[1] =
         PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     assert!(product.accepted(), "{:?}", product.diagnostics);
@@ -402,7 +402,7 @@ fn u5_items_replay_from_their_takes() {
     let mut request = source_request(U5_ITEMS, dir.path());
     request.inputs.packages[1] =
         PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     assert!(product.accepted(), "{:?}", product.diagnostics);
@@ -543,7 +543,7 @@ fn u5_secrets_cross_in_items_entries_and_results() {
     let mut request = source_request(U5_SECRETS, dir.path());
     request.inputs.packages[1] =
         PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     assert!(product.accepted(), "{:?}", product.diagnostics);
@@ -686,7 +686,7 @@ fn u5_key_shares_cross_and_agree() {
     let mut request = source_request(U5_KEY_SHARES, dir.path());
     request.inputs.packages[1] =
         PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     assert!(product.accepted(), "{:?}", product.diagnostics);

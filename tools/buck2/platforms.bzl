@@ -113,7 +113,7 @@ def pool_budget_name(cpu, memory_kb, cpu_class = ""):
 DIST_LINK_REQUEST = [1, 4194304, ""]
 
 def dist_compile_request(name):
-    if name == "hirsel-core-driver-bin-hirsel":
+    if name == "hirsel-cli-bin-hirsel":
         return DIST_LINK_REQUEST
     return compile_request("release", name)
 

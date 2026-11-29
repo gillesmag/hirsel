@@ -4,7 +4,7 @@ use super::*;
 fn rendered_edits_follow_the_current_index_on_warm_and_cold_checks() {
     let dir = tempfile::tempdir().unwrap();
     let warm_store = dir.path().join("warm");
-    let mut driver = Driver::default();
+    let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
     let main = "type Other = Reedy()\n\
                 fn member() -> u64 { helpers.carth }\n\
                 fn field(p: helpers.Record) -> u64 { p.grein }\n\
@@ -47,11 +47,11 @@ fn rendered_edits_follow_the_current_index_on_warm_and_cold_checks() {
             let member = DefPath::from_full("app@1/main/member").unwrap();
             assert!(!warm.rechecked.contains(&member));
         }
-        let disk = Driver::default()
+        let disk = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(warm_request.clone(), &mut Meter::new(false))
             .unwrap();
         assert!(disk.rechecked.is_empty());
-        let cold = Driver::default()
+        let cold = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(
                 CheckRequest {
                     store: dir.path().join(format!("cold-{step}")),
@@ -134,7 +134,7 @@ fn unresolved_library_path_edits_name_existing_public_declarations() {
     app.dependencies.extend([package("core"), package("std")]);
     let mut request = CheckRequest::library_request(None, &dir.path().join("store")).unwrap();
     request.inputs.packages.push(app);
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     let diagnostics = product.machine_diagnostics().unwrap();
@@ -169,7 +169,7 @@ fn unresolved_library_path_edits_name_existing_public_declarations() {
 #[test]
 fn installed_library_candidate_carries_its_signature() {
     let lib = tempfile::tempdir().unwrap();
-    let (_, image) = Driver::default()
+    let (_, image) = Driver::new(hirsel_compiler_id::IDENTITY)
         .produce_image(
             library_request(
                 "pkg fn asnwer2() -> u64 { 42 }\npub fn answer() -> u64 { asnwer2() }\n",
@@ -185,7 +185,7 @@ fn installed_library_candidate_carries_its_signature() {
     let app = tempfile::tempdir().unwrap();
     let mut request = request("fn caller() -> u64 { lib.asnwer() }\n", app.path());
     request.library = LibraryInput::Image(image.clone());
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     let rows = product.machine_diagnostics().unwrap();
@@ -241,7 +241,7 @@ fn core_image() -> Arc<CoreImage> {
             library: LibraryInput::Sources,
             entry: None,
         };
-        let (_, image) = Driver::default()
+        let (_, image) = Driver::new(hirsel_compiler_id::IDENTITY)
             .produce_image(req, &mut Meter::new(false))
             .unwrap();
         image.expect("core image")
@@ -257,7 +257,7 @@ fn core_request(source: &str, dir: &Path) -> CheckRequest {
 
 fn check_single_source(source: &str) -> (Arc<CheckProduct>, Vec<serde_json::Value>) {
     let dir = tempfile::tempdir().unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(core_request(source, dir.path()), &mut Meter::new(false))
         .unwrap();
     let diagnostics = product.machine_diagnostics().unwrap();
@@ -687,7 +687,7 @@ fn twice(x: u64) -> u64 waits { x * 2 }
 ";
     let dir = tempfile::tempdir().unwrap();
     let req = core_request(source, dir.path());
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(req.clone(), &mut Meter::new(false))
         .unwrap();
     let rows = product.machine_diagnostics().unwrap();
@@ -715,7 +715,7 @@ fn twice(x: u64) -> u64 waits { x * 2 }
         .is_some(),
         "refusals without unresolved names are cacheable"
     );
-    let disk = Driver::default()
+    let disk = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(req, &mut Meter::new(false))
         .unwrap();
     assert!(disk.rechecked.is_empty());

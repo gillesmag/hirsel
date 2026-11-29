@@ -11,7 +11,7 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 BUCK = ROOT / ".buck2/bin/buck2"
-DRIVER = "root//:hirsel-core-driver-bin-hirsel"
+DRIVER = "root//:hirsel-cli-bin-hirsel"
 MAC_RUNTIME = "root//:hirsel-core-rt-archives[aarch64-apple-darwin]"
 MAC_EMBED = "root//:hirsel-core-rt-embed-archives[aarch64-apple-darwin]"
 IOS_EMBED = "root//:hirsel-core-rt-ios-embed-archives"

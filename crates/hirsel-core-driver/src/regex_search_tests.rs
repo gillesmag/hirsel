@@ -5,7 +5,7 @@ fn regex_rx3_search_reachability_admits_nothing() {
     let directory = tempfile::tempdir().unwrap();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core");
     let inputs = CheckRequest::libraries(&root, &directory.path().join("requests")).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(inputs, &mut Meter::new(false))
         .unwrap();
     let entries = [

@@ -305,7 +305,7 @@ fn postgres_scripted_peer_laws() {
     std.dependencies.push(package("core"));
     request.inputs.packages.push(std);
     request.inputs.packages[0].dependencies.push(package("std"));
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     assert!(

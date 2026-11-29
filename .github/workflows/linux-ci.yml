@@ -59,7 +59,7 @@ jobs:
           cargo fetch --locked
           python3 tools/buck2/prepare.py --local
       - name: Build the compiler and runtime
-        run: .buck2/bin/buck2 build -j4 //:hirsel-core-driver-bin-hirsel //:core-driver-runtime-pic
+        run: .buck2/bin/buck2 build -j4 //:hirsel-cli-bin-hirsel //:core-driver-runtime-pic
       - name: Run compiler, runtime, driver and standard library laws
         run: |
           .buck2/bin/buck2 test -j4 \
@@ -101,7 +101,7 @@ jobs:
           cargo fetch --locked
           python3 tools/buck2/bootstrap_llvm.py
       - name: Build the release compiler with Cargo
-        run: cargo build --release -p hirsel-core-driver --locked
+        run: cargo build --release -p hirsel-cli --locked
       - name: Run CoreIR laws with Cargo
         run: cargo test --release -p hirsel-core-ir --lib --locked
       - name: Check a package with the Cargo-built compiler and std

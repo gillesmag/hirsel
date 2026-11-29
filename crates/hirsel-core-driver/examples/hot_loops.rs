@@ -19,7 +19,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         library: LibraryInput::Sources,
         entry: None,
     };
-    let checked = Driver::default().check_with_product(
+    let checked = Driver::new(hirsel_compiler_id::IDENTITY).check_with_product(
         request,
         &out.join("core-product"),
         &mut Meter::new(false),
@@ -42,6 +42,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for name in roots {
         let entry = DefPath::from_full(&format!("hot@1/loops/{name}")).unwrap();
         let mut options = NativeOptions::development(
+            hirsel_compiler_id::IDENTITY,
             "x86_64-unknown-linux-gnu".into(),
             PathBuf::from(&args[2]),
             hirsel_core_driver::Link::Driver(PathBuf::from(&args[3])),

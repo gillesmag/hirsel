@@ -1,0 +1,1275 @@
+//! One compiler request, from its arguments to its output and exit status:
+//! the `hirsel` executable's whole behaviour after process setup. It lives in
+//! the library so that a test process can run a request exactly as the
+//! executable does (request_sequences.rs compares their outputs).
+use crate::operator_cli;
+use hirsel_cli_args::{CompilerOption as Opt, Request};
+use hirsel_core_driver::code_store::CodeStore;
+use hirsel_core_driver::installation::installed_packages;
+use hirsel_core_driver::native::recipe_build::Publication;
+use hirsel_core_driver::product::ProductLibraries;
+use hirsel_core_driver::store::remote::Remote;
+use hirsel_core_driver::{
+    Backend, CheckRequest, CoreImage, Driver, LibraryInput, Link, Meter, NativeOptions,
+};
+use hirsel_core_layout::OutputKind;
+use hirsel_core_resolve::CorpusManifest;
+use hirsel_pkg::package_lock::{Lock, Mode};
+use hirsel_pkg::package_manifest::name;
+use packages::{PackageInput, PackageStages};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+mod dispatch;
+mod environment;
+mod flags;
+pub(crate) use dispatch::build_for_dev;
+pub use dispatch::main;
+mod lean;
+mod module;
+mod output;
+use output::{Output, ReachableOutput, admit_target, output_kind};
+mod packages;
+mod release;
+mod test_command;
+mod test_revision;
+mod toolchain;
+use flags::CompilerFlags;
+use hirsel_core_driver::code_admission::limits::local_admission_limits;
+
+#[allow(clippy::too_many_arguments)]
+fn run_compiler_request(
+    mut invocation: Request<Opt>,
+    command: &str,
+    output_kind: OutputKind,
+    emit_recipe: bool,
+    profile: Option<crate::prof_command::Run>,
+    streams: Option<[std::fs::File; 2]>,
+    package_input: PackageInput,
+    remote: Option<Arc<Remote>>,
+    capture: Option<&mut Option<hirsel_core_driver::test_run::Snapshot>>,
+    dev: Option<&mut hirsel_core_driver::dev_build::Build<'_>>,
+) -> Result<Outcome, Box<dyn std::error::Error>> {
+    let historical = capture.is_some();
+    let conclude = |outcome| {
+        if historical {
+            Ok(outcome)
+        } else {
+            launch::conclude_with_remote(outcome, remote.as_deref())
+        }
+    };
+    let comparison = (!historical
+        && invocation
+            .options
+            .iter()
+            .any(|opt| matches!(opt, Opt::TestSince(_))))
+    .then(|| test_revision::Inputs::of(&invocation, &package_input));
+    let replay_command = command == "tape replay";
+    let inspection = (command == "inspect")
+        .then(|| crate::inspect::Inspection::read(&mut invocation))
+        .transpose()?;
+    let mut inspect_library = inspection.as_ref().and_then(|option| option.source_library);
+    let link_only = crate::link_only::requested(&invocation)?;
+    let inspect_foreign = inspection
+        .as_ref()
+        .and_then(crate::inspect::Inspection::foreign_module);
+    let dir = invocation
+        .positional
+        .map(PathBuf::from)
+        .or_else(|| inspect_foreign.map(|_| PathBuf::from(".")));
+    let test_command = command == "test";
+    let static_laws = matches!(command, "laws check" | "laws write");
+    let recipe_command = command == "build";
+    let native_command = recipe_command || command == "run" || replay_command || test_command;
+    let mut run_args = invocation.arguments;
+    let flags = CompilerFlags::read(
+        invocation.options,
+        inspect_library.is_some(),
+        hirsel_core_driver::TestCache::default_root(),
+        command,
+    )?;
+    output::validate_target_and_flags(command, module::admitted_kind(output_kind), &flags)?;
+    let CompilerFlags {
+        compiler_args,
+        libraries,
+        store,
+        manifest,
+        metrics,
+        profile_front,
+        image_path,
+        install_root,
+        exec_helper,
+        link_kit,
+        mut core_product,
+        mut source_core,
+        source_std,
+        product_name,
+        entry,
+        recipe_root,
+        code_store,
+        release_manifest,
+        mut n_place,
+        place_timeout,
+        schema_limits,
+        test_filter,
+        test_exact,
+        test_jobs,
+        test_timeout,
+        test_sim,
+        corpus_path,
+        test_seeds,
+        test_seed,
+        backend,
+        release,
+        debug_lines,
+        mut runtime,
+        explicit_runtime,
+        explicit_target,
+        mut logical_charge_report,
+        output_path,
+        mut root_limit,
+        stack_reserve,
+        emulator,
+        sysroot,
+        mut target,
+        cc,
+        mut recording_build,
+        mut additional_runtimes,
+        mut record_path,
+        replay_outputs,
+        replay_tape,
+        test_replay,
+        mut test_laws,
+        test_write_laws,
+        law_baseline,
+        test_rerun,
+        test_explain,
+        test_since,
+        test_cache,
+        coverage,
+        seed_base,
+        expect_verdict,
+        diagnose,
+        mut grants,
+        json,
+    } = flags;
+    use hirsel_core_driver::installation::{Flavour, Observation};
+    let law_baseline = law_baseline
+        .as_deref()
+        .map(hirsel_core_driver::law_lock::Baseline::read)
+        .transpose()?;
+    test_laws |= test_write_laws || law_baseline.is_some();
+    let test_coverage = coverage.on();
+    if test_write_laws && manifest.is_some() {
+        return Err("test: --write-laws requires a package directory".into());
+    }
+    if expect_verdict.is_some() && !test_replay {
+        return Err("--expect-verdict requires --replay".into());
+    }
+    if corpus_path.is_some() && (test_replay || test_seeds.is_some()) {
+        return Err("--property-corpus requires ordinary tests or a single simulation seed".into());
+    }
+    let (test_sim, seed_base) =
+        test_command::rounds(test_sim, test_seed, test_seeds, seed_base, test_replay)?;
+    let archive = dir.as_deref().filter(|path| {
+        inspection.is_some() && path.extension().is_some_and(|ext| ext == "hpkg") && !path.is_dir()
+    });
+    let dependency = dir
+        .as_deref()
+        .filter(|_| inspection.is_some())
+        .and_then(Path::to_str)
+        .filter(|name| name::alias(name) && !Path::new(name).exists());
+    let vector = dir
+        .as_deref()
+        .filter(|dir| (static_laws || test_explain) && dir.join("test.hcfg").is_file());
+    let app_directory = if let Some(archive) = archive {
+        archive
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .map(Path::to_owned)
+    } else if let Some(vector) = vector {
+        vector.parent().map(Path::to_owned)
+    } else if dependency.is_some() {
+        Some(PathBuf::from("."))
+    } else {
+        dir.clone()
+    }
+    .or_else(|| {
+        (manifest.is_none()
+            && recipe_root.is_none()
+            && (static_laws || matches!(command, "check" | "build" | "run" | "test")))
+        .then(|| PathBuf::from("."))
+    });
+    let (package_mode, package_store, mut workspace_app) = match package_input {
+        PackageInput::Discover(mode, store) => (mode, Some(store), None),
+        PackageInput::Captured(app) => (Default::default(), None, Some(app)),
+    };
+    let pack_check = workspace_app.is_some();
+    let mut package_stages = PackageStages::new(metrics.is_some());
+    let mut foreign_symbols = None;
+    if manifest.is_some() {
+        package_mode.require_workspace("--inputs")?;
+    } else if recipe_root.is_some() {
+        package_mode.require_workspace("--recipe")?;
+    } else if let Some(name) = inspect_library {
+        package_mode.require_workspace(if name == "core" { "--core" } else { "--std" })?;
+    } else if let Some(path) = archive {
+        package_mode.require_workspace("an archive path")?;
+        let archive = hirsel_pkg::package_content::PackageArchive::open(path, false)?;
+        if let Some((module, _)) = inspect_foreign {
+            foreign_symbols = Some(hirsel_core_driver::foreign_header::symbol_prefix(
+                archive.entries.values().map(|library| &library.content),
+                module,
+            )?);
+        }
+        workspace_app = Some(hirsel_pkg::package_dir::PackageDir::from_archive(
+            &archive,
+            installed_packages,
+        )?);
+    } else if let Some(package_store) = package_store
+        && (static_laws
+            || matches!(
+                command,
+                "check" | "build" | "run" | "test" | "inspect" | "tape replay"
+            ))
+    {
+        if let Some(directory) = &app_directory {
+            if let Some(workspace) = package_stages.measure("workspace", || {
+                if let Some(vector) = vector {
+                    hirsel_pkg::package_workspace::Workspace::discover_vector(directory, vector)
+                } else {
+                    hirsel_pkg::package_workspace::Workspace::discover(directory)
+                }
+            })? {
+                let member = workspace.selected()?;
+                let selected = if let Some(name) = dependency {
+                    workspace.members[member]
+                        .aliases
+                        .get(name)
+                        .ok_or_else(|| format!("{member} has no dependency named {name}"))?
+                } else {
+                    member
+                }
+                .clone();
+                let resolved = package_stages.measure("resolution", || {
+                    hirsel_pkg::package_resolve::Resolution::resolve(
+                        workspace,
+                        package_store,
+                        historical || package_mode == Mode::Frozen,
+                    )
+                })?;
+                if let Some((path, _)) = inspect_foreign {
+                    foreign_symbols = Some(hirsel_core_driver::foreign_header::symbol_prefix(
+                        resolved
+                            .workspace
+                            .members
+                            .values()
+                            .map(|member| &member.content)
+                            .chain(resolved.libraries.values().map(|library| &library.content)),
+                        path,
+                    )?);
+                }
+                if historical && vector.is_none() {
+                    Lock::compare(&resolved, Mode::Frozen)?;
+                } else if vector.is_none()
+                    && ((!static_laws && !test_explain) || package_mode.flag().is_some())
+                {
+                    package_stages.measure("lock", || {
+                        Lock::compare(&resolved, package_mode)?.commit(&resolved.workspace)?;
+                        Ok::<(), Box<dyn std::error::Error>>(())
+                    })?;
+                }
+                let include_tests = static_laws
+                    || matches!(command, "check" | "test")
+                    || inspection
+                        .as_ref()
+                        .is_some_and(|option| option.includes_tests());
+                if dependency == Some("std") {
+                    inspect_library = Some("std");
+                    source_core = true;
+                } else {
+                    workspace_app = Some(package_stages.measure("package inputs", || {
+                        let app =
+                            resolved.package_dir(&selected, include_tests, installed_packages);
+                        drop(resolved);
+                        app
+                    })?);
+                }
+            } else {
+                if let Some(name) = dependency {
+                    return Err(format!("cannot resolve dependency {name} without a package manifest in the current directory").into());
+                }
+                package_mode.require_workspace("the directory convention")?;
+            }
+        } else {
+            package_mode.require_workspace("the request")?;
+        }
+    }
+    use crate::launch_settings as settings;
+    if let Some(app) = &workspace_app
+        && matches!(command, "build" | "run")
+    {
+        root_limit = settings::merge(settings::BUILD_ROOT.key, root_limit, app.launch.root_limit)?;
+        n_place = settings::merge(settings::PLACE_BYTES.key, n_place, app.launch.n_place)?;
+        recording_build =
+            settings::merge(settings::RECORDING, recording_build, app.launch.recording)?;
+    }
+    flags::refuse_for_recipes(emit_recipe, output_kind, recording_build, stack_reserve)?;
+    if let Some(bytes) = n_place {
+        settings::check_place_budget(bytes, root_limit.unwrap_or(settings::DEVELOPMENT_ROOT))?;
+    }
+    let replay_plan = replay_command
+        .then(|| flags::replay_plan(replay_tape, diagnose, &grants, &run_args))
+        .transpose()?;
+    record_path = record_path.map(flags::tape_path).transpose()?;
+    let needs_recording = recording_build.unwrap_or(false)
+        || record_path.is_some()
+        || replay_command
+        || test_replay
+        || test_laws;
+    let stored_recipe = if let Some(root) = recipe_root {
+        if dir.is_some()
+            || manifest.is_some()
+            || entry.is_some()
+            || image_path.is_some()
+            || libraries.is_some()
+            || source_core
+            || source_std
+            || core_product.is_some()
+            || explicit_target
+            || root_limit.is_some()
+            || n_place.is_some()
+            || recording_build.is_some()
+            || !grants.is_empty()
+        {
+            return Err("--recipe supplies source, target, limits and grants".into());
+        }
+        let path = code_store
+            .clone()
+            .ok_or("--recipe requires --code-store DIR")?;
+        let publication =
+            Publication::open(&CodeStore::new(path), root, &local_admission_limits())?;
+        target = publication.recipe().launch.target.clone();
+        admit_target(&target, output_kind)?;
+        Some(publication)
+    } else {
+        None
+    };
+    let dir = app_directory;
+    let runner = flags::runner(emulator, sysroot, &target, profile.is_some())?;
+    if test_command && entry.is_some() {
+        return Err("test selects marked functions with --filter or --exact, not --entry".into());
+    }
+    let executable = hirsel_host_tools::compiler_executable()?;
+    let installed = hirsel_core_driver::installation::Installed::discover(&executable)?;
+    let observe = profile
+        .as_ref()
+        .is_some_and(crate::prof_command::Run::observes);
+    let charge_observation = logical_charge_report.is_some();
+    let flavour = Flavour {
+        observation: if observe {
+            Observation::Prof
+        } else if charge_observation {
+            Observation::Observed
+        } else {
+            Observation::None
+        },
+        record: needs_recording,
+        embedded: output_kind == OutputKind::StaticLibrary,
+    };
+    let env_recording_runtime = installed
+        .as_ref()
+        .and_then(|installed| installed.runtime(&target, Flavour::RECORDING));
+    let source_tree = libraries.is_some();
+    let source_libraries = source_core || source_std || source_tree;
+    if let Some(installed) = &installed {
+        if core_product.is_none() && !source_tree {
+            core_product = Some(installed.cache());
+        }
+        // A combined archive can only be supplied explicitly.
+        if runtime.is_none() && !(observe && charge_observation) {
+            runtime = installed.runtime(&target, flavour);
+        }
+    }
+    if command == "env" {
+        let cache = core_product.unwrap_or_else(hirsel_pkg::user_config::default_cache);
+        let report = hirsel_core_driver::installation::environment(
+            hirsel_compiler_id::IDENTITY,
+            &executable,
+            installed.as_ref(),
+            &cache,
+            &target,
+            runtime.as_deref(),
+            env_recording_runtime.as_deref(),
+        )?;
+        if json {
+            println!("{}", serde_json::to_string(&report)?);
+        } else {
+            crate::request::environment::print_environment(&report);
+        }
+        return conclude(Outcome::Exit(0));
+    }
+    if install_root.is_some() && (store.is_some() || image_path.is_some()) {
+        return Err("--install cannot be combined with --store or --image".into());
+    }
+    if install_root.is_none()
+        && ((command == "core-product" && (explicit_runtime || explicit_target))
+            || (command == "std-product" && explicit_runtime)
+            || !additional_runtimes.is_empty())
+    {
+        return Err("product --runtime, core-product --target and runtime variant options require --install".into());
+    }
+    if profile_front && !hirsel_core_ids::published::FRONT_OBSERVER_AVAILABLE {
+        return Err("--profile-front needs the front-observer release compiler".into());
+    }
+    if profile_front && metrics.is_none() {
+        return Err("--profile-front requires --metrics".into());
+    }
+    let mut meter = Meter::new(metrics.is_some());
+    meter.result.package_layer = package_stages.into_stages();
+    if profile_front {
+        meter.profile_image_index();
+    }
+    let installed_std = output::installed_std_image(
+        &mut meter,
+        source_libraries,
+        image_path.as_deref(),
+        workspace_app.as_ref(),
+        installed.as_ref(),
+    )?;
+    // A checkout supplies sources when requested. Default native builds
+    // use the bundled libraries even when invoked from the checkout.
+    let libraries = libraries.as_deref().or_else(|| {
+        ((source_libraries || installed.is_none()) && Path::new("core/std").is_dir())
+            .then_some(Path::new("core"))
+    });
+    let directory = dir.as_deref().unwrap_or(Path::new("."));
+    let store = store
+        .or_else(|| install_root.as_ref().map(|root| root.join("core-packages")))
+        .unwrap_or_else(|| hirsel_core_driver::store::default_path(directory));
+    let code_store = CodeStore::for_request(command, emit_recipe, code_store, &store)?;
+    let select_link = |cc| toolchain::link(cc, installed.as_ref(), &target);
+    let select_runtime = || {
+        toolchain::runtime(
+            runtime.as_deref(),
+            &target,
+            flavour,
+            charge_observation,
+            explicit_runtime,
+        )
+    };
+    if let Some(publication) = stored_recipe {
+        use hirsel_core_ir::release_recipe::Backend as RecipeBackend;
+        let root = publication.root();
+        let recipe = publication.recipe();
+        let mut options = NativeOptions::development(
+            hirsel_compiler_id::IDENTITY,
+            target.clone(),
+            select_runtime()?,
+            select_link(cc)?,
+            output_path.unwrap_or_else(|| output::default_path(output_kind)),
+        );
+        options.output_kind = output_kind;
+        options.remote = remote.clone();
+        options.backend = match recipe.launch.backend {
+            RecipeBackend::Cranelift => Backend::Cranelift,
+            RecipeBackend::Llvm => Backend::Llvm,
+        };
+        if backend.is_some_and(|backend| backend != options.backend) {
+            return Err("--backend differs from the recipe".into());
+        }
+        options.optimize =
+            release || (matches!(options.backend, Backend::Llvm) && backend.is_none());
+        options.debug_lines = debug_lines.unwrap_or(options.debug_lines);
+        options.logical_charge_report = logical_charge_report;
+        options.recording = needs_recording;
+        let recipe = release_manifest.as_ref().map(|_| recipe.clone());
+        let library = installed_std
+            .as_ref()
+            .map(|image| image.store_root().to_owned());
+        let product =
+            publication.assemble_with(&options, Default::default(), library.as_deref())?;
+        if let (Some(path), Some(recipe)) = (release_manifest, recipe) {
+            crate::release_manifest::write(
+                &path,
+                &product.executable,
+                root,
+                &recipe,
+                place_timeout,
+            )?;
+        }
+        if json {
+            println!(
+                "{}",
+                serde_json::json!({ "accepted": true, "native": product })
+            );
+        } else {
+            println!("built {}", product.executable.display());
+        }
+        return conclude(Outcome::Exit(0));
+    }
+    if command == "core-product" || command == "std-product" {
+        meter.finish("startup/discovery");
+        let (image, rebuilt) = if let Some(path) = image_path {
+            (
+                CoreImage::open(hirsel_compiler_id::IDENTITY, &path)?
+                    .ok_or("core image cache miss; rebuild the image")?,
+                false,
+            )
+        } else {
+            let package = if let Some(root) = &install_root {
+                if let Some(path) = runtime {
+                    additional_runtimes.insert(Flavour::PLAIN, path);
+                }
+                hirsel_core_driver::installation::publish_product(
+                    hirsel_compiler_id::IDENTITY,
+                    root,
+                    command == "std-product",
+                    additional_runtimes
+                        .iter()
+                        .map(|(flavour, path)| (*flavour, (path.as_path(), target.as_str())))
+                        .collect(),
+                    link_kit.as_deref(),
+                    exec_helper.as_deref(),
+                    &mut meter,
+                )?
+            } else if command == "std-product" {
+                hirsel_core_driver::PackageProduct::bundled_std(
+                    hirsel_compiler_id::IDENTITY,
+                    &store,
+                    &mut meter,
+                )?
+            } else {
+                hirsel_core_driver::PackageProduct::bundled(
+                    hirsel_compiler_id::IDENTITY,
+                    &store,
+                    &mut meter,
+                )?
+            };
+            (package.image, package.rebuilt)
+        };
+        // An explicit target asks for the image's prebuilt release std, which
+        // an install prebuilds for its own target.
+        if command == "std-product" && explicit_target && install_root.is_none() {
+            hirsel_core_driver::installation::prebuild_release(
+                hirsel_compiler_id::IDENTITY,
+                &image,
+                &target,
+                &mut meter,
+            )?;
+        }
+        let name = if let Some(name) = product_name {
+            let found = image.resolve_name(&name)?.is_some();
+            meter.finish("package name resolution");
+            let declaration = if found {
+                image.demand_declaration(&name)?
+            } else {
+                false
+            };
+            meter.finish("package signature demand");
+            Some(
+                serde_json::json!({"path":name.to_string(),"found":found,"declaration":declaration}),
+            )
+        } else {
+            None
+        };
+        println!(
+            "{}",
+            serde_json::json!({"image":image.identity.to_string(),"rebuilt":rebuilt,"name":name,"index_pages":image.checked_index_pages(),"index_rows":image.decoded_index_rows()})
+        );
+        drop(image);
+        meter.finish("package handle teardown");
+        if let Some(path) = metrics {
+            meter.write_metrics(path)?;
+        }
+        return conclude(Outcome::Exit(0));
+    }
+    if !emit_recipe
+        && native_command
+        && (matches!(backend, Some(Backend::Llvm)) || (backend.is_none() && release))
+    {
+        hirsel_llvm_lazy::llvm_library()?;
+    }
+    let image = image_path
+        .as_ref()
+        .map(|path| {
+            CoreImage::open(hirsel_compiler_id::IDENTITY, path)?
+                .ok_or_else(|| std::io::Error::other("core image cache miss; rebuild the image"))
+        })
+        .transpose()?;
+    if command == "image" && image.is_some() {
+        return Err("image production takes sources, not an image".into());
+    }
+    let mut manifest_runs = None;
+    let (mut test_owner, mut package_root) = (None, None);
+    let mut request = if let Some(manifest) = manifest {
+        CheckRequest {
+            inputs: serde_json::from_slice::<CorpusManifest>(&std::fs::read(&manifest)?)?,
+            manifest: Some(match manifest.parent() {
+                Some(dir) if !dir.as_os_str().is_empty() => dir.to_owned(),
+                _ => PathBuf::from("."),
+            }),
+            store,
+            library: image
+                .clone()
+                .map_or(LibraryInput::Sources, LibraryInput::Image),
+            entry: None,
+        }
+    } else if inspect_library.is_some() {
+        CheckRequest::library_request(libraries, &store)?
+    } else if command == "image" {
+        CheckRequest::library_request(dir.as_deref().or(libraries), &store)?
+    } else {
+        let mut app = match workspace_app {
+            Some(app) => app,
+            None => hirsel_pkg::package_dir::PackageDir::convention(
+                dir.as_deref().ok_or("missing package directory")?,
+            )?,
+        };
+        (test_owner, package_root) = (Some(app.package.package.clone()), app.manifest.clone());
+        manifest_runs = app.tests.take();
+        app.program_grants(command, &mut grants)?;
+        if let Some(root) = libraries {
+            app.trust_library_root(root);
+        }
+        let program =
+            native_command || installed.is_some() || inspection.is_some() || image.is_some();
+        let libraries = if source_libraries || !program {
+            libraries
+        } else {
+            None
+        };
+        CheckRequest::from_app(app, libraries, &store)?
+    };
+    if entry.is_some() {
+        request.entry = entry;
+    }
+    if let Some((module, print)) = inspect_foreign {
+        let manifested =
+            foreign_symbols.ok_or("inspect --foreign-header requires a foreign manifest")?;
+        let text =
+            hirsel_core_driver::foreign_header::header(request.inputs, module, &manifested, print)?;
+        print!("{text}");
+        return conclude(Outcome::Exit(0));
+    }
+    // PROG-4: each test's run configuration, from the package's manifest
+    // when it declares one, else from the command line.
+    let test_runs = if test_command || static_laws {
+        request.entry = None;
+        Some(match manifest_runs {
+            Some(runs) => {
+                let mut configured = grants.clone();
+                configured.foreign.clear();
+                configured.exec.clear();
+                if root_limit.is_some() || !configured.is_empty() {
+                    return Err("this package declares tests in hirsel.hcfg. Set tests.root_limit, dirs and grants there".into());
+                }
+                runs
+            }
+            None => {
+                if test_command && root_limit.is_none() {
+                    settings::root_limit(root_limit, settings::RootLimit::AdHocTest)?;
+                }
+                // A test runs in a working directory of its own; a directory
+                // the command line names is the invoker's.
+                for directory in &mut grants.directories {
+                    if hirsel_core_ids::launch::xdg_slot(directory.as_bytes()).is_some() {
+                        continue;
+                    }
+                    *directory = std::path::absolute(&*directory)?
+                        .to_str()
+                        .ok_or("directory path is not UTF-8")?
+                        .to_owned();
+                }
+                hirsel_pkg::package_dir::TestRuns::given(
+                    root_limit.unwrap_or(settings::TEST_DEFAULT_ROOT),
+                    grants.clone(),
+                )
+            }
+        })
+    } else {
+        None
+    };
+    flags::run_grants(command, &grants, compiler_args, &mut run_args)?;
+    if test_command && let Some(path) = &mut logical_charge_report {
+        *path = std::path::absolute(&*path)?;
+    }
+    let selected_entry = request.entry.clone();
+    request.capture_sources()?;
+    let law_files = (static_laws || test_write_laws)
+        .then(|| hirsel_core_driver::law_lock::test_files(&request));
+    let law_directory = &vector
+        .map(Path::to_owned)
+        .or(package_root)
+        .or_else(|| dir.clone())
+        .unwrap_or_default();
+    let static_check = (command == "laws check")
+        .then(|| {
+            hirsel_core_driver::law_lock::StaticCheck::read(
+                hirsel_compiler_id::IDENTITY,
+                &request,
+                law_directory,
+                &test_cache,
+                test_runs.as_ref().unwrap(),
+                image
+                    .as_ref()
+                    .or(installed_std.as_ref())
+                    .map(|image| image.identity),
+            )
+        })
+        .transpose()?;
+    if let Some(exit) = static_check
+        .as_ref()
+        .and_then(hirsel_core_driver::law_lock::StaticCheck::answer_cached)
+    {
+        return conclude(Outcome::Exit(exit));
+    }
+    let sources = hirsel_core_driver::SourceFiles::of(&request);
+    if let Some(owner) = &test_owner {
+        if let Some(image) = image {
+            if !request.use_image(image)? {
+                return Err(format!(
+                    "--image {} does not hold exactly this request's packages",
+                    image_path.unwrap().display()
+                )
+                .into());
+            }
+        } else if let Some(image) = installed_std {
+            if !request.use_image(image)? {
+                return Err("installed std product does not match the bundled libraries".into());
+            }
+        } else if request.manifest.is_some()
+            && !source_core
+            && !source_std
+            && let Some(image) = hirsel_core_driver::image::closure_image(
+                hirsel_compiler_id::IDENTITY,
+                &request,
+                owner,
+                command == "check",
+                &mut meter,
+            )?
+            && request.use_image(image)?
+        {
+            meter.result.image_selection = Some("image used: workspace dependencies".into());
+        }
+    }
+    // The request's store keeps scratch; executables and request records live
+    // in the content store, and the old flat `native` store is removed.
+    let request_store = hirsel_core_driver::Store::new(&request.store)?;
+    request_store.retire(&request.store.join("native"))?;
+    let foreign_replay = replay_command
+        && request
+            .inputs
+            .packages
+            .iter()
+            .any(|package| package.sources.iter().any(|s| s.foreign.is_some()));
+    if let Some(replay) = &replay_plan
+        && !foreign_replay
+    {
+        let header = crate::tape_cli::header(Path::new(&replay.path))?;
+        root_limit.get_or_insert(header.limit);
+    }
+    meter.finish("startup/discovery");
+    // Concurrent requests share keyed artifacts. Their launch paths are private.
+    let temporary_output =
+        (matches!(command, "run" | "test") && output_path.is_none() && !test_explain)
+            .then(|| request_store.scratch())
+            .transpose()?;
+    // The Cranelift reach walks records keyed by these options. Report option
+    // errors only after check accepts the request.
+    let mut prepared = if native_command {
+        let prepare = || -> Result<_, Box<dyn std::error::Error>> {
+            if release && matches!(command, "build" | "run") && root_limit.is_none() {
+                settings::root_limit(root_limit, settings::RootLimit::Release)?;
+            }
+            let default_output = temporary_output.as_ref().map_or_else(
+                || output::default_path(output_kind),
+                |scratch| scratch.path().join("program"),
+            );
+            let (link, archive) = if emit_recipe || output_kind == OutputKind::Module {
+                (Link::Driver(PathBuf::new()), PathBuf::new())
+            } else {
+                (select_link(cc)?, select_runtime()?)
+            };
+            let mut options = NativeOptions::development(
+                hirsel_compiler_id::IDENTITY,
+                target.clone(),
+                archive,
+                link,
+                output_path.unwrap_or(default_output),
+            );
+            options.output_kind = output_kind;
+            options.remote = remote.clone();
+            if release {
+                options.backend = Backend::Llvm;
+                options.optimize = true;
+            }
+            options.backend = backend.unwrap_or(options.backend);
+            options.debug_lines = debug_lines.unwrap_or(options.debug_lines);
+            options.root_limit =
+                settings::root_limit(root_limit, settings::RootLimit::Development)?;
+            options.place_allowance = n_place;
+            options.stack_reserve = stack_reserve.unwrap_or(options.stack_reserve);
+            options.apply_grants(&grants);
+            if !test_command {
+                options.bind_exec()?;
+            }
+            options.logical_charge_report = logical_charge_report;
+            options.recording = needs_recording;
+            options.replay = replay_plan;
+            Ok(options)
+        };
+        Some(prepare())
+    } else {
+        None
+    };
+    let variant = (source_core, source_std, core_product.is_some());
+    let recordable = command != "image"
+        && !pack_check
+        && !test_command
+        && !static_laws
+        && (!recipe_command || dev.is_some())
+        && grants.foreign.is_empty()
+        && inspection.is_none()
+        && !foreign_replay
+        && !charge_observation;
+    // Dev also compares the candidate key with the serving image when the
+    // build is ineligible for request records.
+    let request_key = match &mut prepared {
+        Some(Ok(options)) if dev.is_some() || recordable => {
+            hirsel_core_driver::request_record::Request::new(command, variant, Some(options)).ok()
+        }
+        None if recordable => Some(hirsel_core_driver::request_record::Request::new(
+            command, variant, None,
+        )?),
+        _ => None,
+    };
+    let record = request_key.as_ref().filter(|_| recordable);
+    let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
+    driver.schema_limits = schema_limits.unwrap_or_default();
+    let (checked, image) = if command == "image" {
+        let (product, image) = driver.produce_image(request, &mut meter)?;
+        (
+            hirsel_core_driver::checked::Checked::Product(product, None),
+            image,
+        )
+    } else {
+        let libraries = ProductLibraries::for_request(source_tree, source_std);
+        let use_product = !source_core
+            && !(source_tree && source_std)
+            && (native_command || core_product.is_some());
+        let roots = if output_kind == OutputKind::Module {
+            module::exports()?
+        } else {
+            module::Roots::default()
+        };
+        let request = if use_product {
+            let root = core_product.unwrap_or_else(hirsel_pkg::user_config::default_cache);
+            Driver::prepare_package_product(
+                hirsel_compiler_id::IDENTITY,
+                request,
+                &root,
+                &mut meter,
+                (native_command && roots.exports.is_empty(), libraries),
+            )
+        } else {
+            Ok(request)
+        };
+        if !roots.exports.is_empty() {
+            let options = prepared.expect("module worker has native options")?;
+            return module::build(
+                &mut driver,
+                request?,
+                &roots,
+                &mut meter,
+                &options,
+                &sources,
+            );
+        }
+        meter.trace_build = recipe_command && hirsel_core_driver::meter::trace::enabled();
+        let checked = request.and_then(|request| match dev {
+            Some(build) => {
+                driver.check_for_dev(request, &mut meter, build, request_key.as_ref(), record)
+            }
+            None => driver.check_recorded(request, &mut meter, record),
+        });
+        let checked = output::check_result(checked, &sources, command, json)?;
+        (checked, None)
+    };
+    let (product, key) = match checked {
+        hirsel_core_driver::checked::Checked::Product(product, key) => (product, key),
+        hirsel_core_driver::checked::Checked::Unchanged => return conclude(Outcome::Exit(0)),
+        hirsel_core_driver::checked::Checked::Hit(hit) => {
+            let native = prepared.as_ref().and_then(|p| p.as_ref().ok());
+            return output::answer_hit(
+                &hit,
+                command,
+                json,
+                &sources,
+                native,
+                &runner,
+                run_args,
+                record_path.as_deref(),
+                replay_outputs.as_deref(),
+                profile.as_ref(),
+                streams.as_ref(),
+                temporary_output,
+                &mut meter,
+                metrics,
+                remote.as_deref(),
+            );
+        }
+    };
+    if pack_check {
+        return packages::answer_check(&product, &sources);
+    }
+    let grant_lines = command == "run" && !grants.foreign.is_empty();
+    let use_recipe = output_kind != OutputKind::Module
+        && (recipe_command
+            || grant_lines
+            || matches!(&prepared, Some(Ok(options)) if options.llvm_release()));
+    let mut reach = None;
+    if foreign_replay {
+        let entry = selected_entry.as_ref().ok_or("replay requires an entry")?;
+        let reached = match &prepared {
+            Some(Ok(options)) if use_recipe => product.reachable_recipe(entry, options)?,
+            Some(Ok(options)) => product.reachable(entry, options.instance_limit)?,
+            _ => product.reachable(entry, hirsel_core_driver::native::DEFAULT_INSTANCE_LIMIT)?,
+        };
+        if let Some(hirsel_core_driver::NativeStop::ForeignRecording { reason, site }) =
+            reached.recording_stop(&product, entry)?
+        {
+            eprintln!("{site}: recording refusal site");
+            eprintln!("replay: refused: {reason}");
+            if let Some(profile) = &profile {
+                profile.cleanup();
+            }
+            return conclude(Outcome::Exit(2));
+        }
+        if use_recipe {
+            reach = Some(reached);
+        }
+        if let Some(Ok(options)) = &mut prepared {
+            let header =
+                crate::tape_cli::header(Path::new(&options.replay.as_ref().unwrap().path))?;
+            if root_limit.is_none() {
+                options.root_limit = header.limit;
+            }
+        }
+    }
+    if reach.is_none() && native_command && !test_command {
+        let entry = selected_entry
+            .as_ref()
+            .ok_or("build/run requires an entry")?;
+        reach = Some(match &prepared {
+            Some(Ok(options)) if use_recipe => product.reachable_recipe(entry, options)?,
+            Some(Ok(options)) => product.reachable_objects(entry, options)?,
+            _ => product.reachable(entry, hirsel_core_driver::native::DEFAULT_INSTANCE_LIMIT)?,
+        });
+    }
+    let accepted = reach
+        .as_ref()
+        .map_or_else(|| product.accepted(), |r| r.accepted());
+    if static_laws && accepted {
+        let exit = hirsel_core_driver::law_lock::answer_static(
+            &product,
+            test_owner.as_ref(),
+            law_files.as_ref().unwrap(),
+            test_runs.as_ref().unwrap(),
+            law_directory,
+            static_check,
+        )?;
+        return conclude(Outcome::Exit(exit));
+    }
+    if accepted && let Some(inspection) = inspection {
+        inspection.write(&product, selected_entry.as_ref(), json)?;
+        return conclude(Outcome::Exit(0));
+    }
+    let native_options = if native_command && accepted {
+        let mut options = prepared.expect("a native command prepares its options")?;
+        if test_coverage {
+            options.coverage = Some(hirsel_core_driver::test_run::Session::scope(&product));
+        }
+        if options.logical_charge_report.is_some() {
+            eprintln!(
+                "observation build: root peak reservation includes bound, task and grant reservations (MEM-19); timings are not performance samples"
+            );
+        }
+        Some(options)
+    } else {
+        None
+    };
+    if test_command && accepted {
+        let request = test_command::Request {
+            product,
+            runs: test_runs.expect("test run configuration"),
+            owner: test_owner,
+            filter: test_filter,
+            exact: test_exact,
+            options: native_options.expect("native test options"),
+            link_only,
+            test_explain,
+            test_since,
+            comparison,
+            law_files,
+            law_directory: law_directory.clone(),
+            law_baseline,
+            corpus_path,
+            test_cache,
+            test_sim,
+            test_replay,
+            test_laws,
+            test_write_laws,
+            test_rerun,
+            test_coverage,
+            coverage,
+            test_jobs,
+            test_timeout,
+            test_seeds,
+            test_seed,
+            seed_base,
+            installed,
+            charge_observation,
+            target,
+            runner,
+            expect_verdict,
+            json,
+            meter,
+            metrics,
+            temporary_output,
+            capture,
+        };
+        return conclude(request.prepare()?);
+    }
+    let mut stopped = None;
+    let mut module_unsupported = None;
+    // A stored build whose output write failed (D3).
+    let mut undelivered = None;
+    let native = if native_command && accepted {
+        let options = native_options.as_ref().unwrap();
+        let entry = selected_entry
+            .as_ref()
+            .ok_or("build/run requires an entry")?;
+        let reached = reach.as_mut().unwrap();
+        let assembled = if use_recipe {
+            let local_code = (!recipe_command && !grant_lines)
+                .then(|| CodeStore::cache(&options.cas, "code"))
+                .transpose()?;
+            match product.publish_release(
+                entry,
+                reached,
+                options,
+                local_code.as_ref().unwrap_or(&code_store),
+                n_place.unwrap_or(settings::PLACE_DEFAULT_BYTES),
+            ) {
+                Ok(publication) => {
+                    if command == "build" && !emit_recipe && output_kind == OutputKind::Executable {
+                        release::warn_ungranted(&publication.ungranted());
+                    }
+                    let root = publication.root();
+                    if emit_recipe {
+                        if let Some(path) = metrics {
+                            meter.write_metrics(path)?;
+                        }
+                        if json {
+                            use crate::operator_cli::finite::Envelope;
+                            let mut env = Envelope::read("build");
+                            env.contract = "execute";
+                            env.result = serde_json::json!({"recipe":root.to_string()});
+                            env.outcome =
+                                serde_json::json!({"kind":"Published","effect":"committed"});
+                            env.render(true);
+                        } else {
+                            println!("{root}");
+                        }
+                        return conclude(Outcome::Exit(0));
+                    }
+                    if options.llvm_release() {
+                        let mut report = release::Report::new(&product, reached, key, json);
+                        let counters = reached.counters;
+                        let library = product.image.as_ref().map(|image| image.store_root());
+                        drop(reach);
+                        drop(product);
+                        let output = report.assemble(
+                            publication,
+                            options,
+                            counters,
+                            library.as_deref(),
+                            release_manifest.as_deref(),
+                            grant_lines,
+                            place_timeout,
+                            &mut meter,
+                        )?;
+                        return finish(
+                            &output,
+                            command,
+                            json,
+                            &sources,
+                            &runner,
+                            options.compiler_worker(),
+                            run_args,
+                            record_path.as_deref(),
+                            replay_outputs.as_deref(),
+                            profile.as_ref(),
+                            streams.as_ref(),
+                            temporary_output,
+                            &mut meter,
+                            metrics,
+                            remote.as_deref(),
+                        );
+                    }
+                    let recipe = (release_manifest.is_some() || grant_lines)
+                        .then(|| publication.recipe().clone());
+                    let library = product.image.as_ref().map(|image| image.store_root());
+                    let built =
+                        publication.assemble_with(options, reached.finish(), library.as_deref());
+                    if let (Ok(built), Some(path), Some(recipe)) =
+                        (&built, &release_manifest, &recipe)
+                    {
+                        crate::release_manifest::write(
+                            path,
+                            &built.executable,
+                            root,
+                            recipe,
+                            place_timeout,
+                        )?;
+                    }
+                    if let (true, Ok(_), Some(recipe)) = (grant_lines, &built, &recipe) {
+                        for line in hirsel_core_driver::native::recipe_build::foreign_grant_lines(
+                            recipe, root,
+                        ) {
+                            eprintln!("{line}");
+                        }
+                    }
+                    built
+                }
+                Err(error) => Err(error),
+            }
+        } else {
+            product.build_objects(entry, reached, options)
+        };
+        match assembled {
+            Ok(native) => Some(native),
+            Err(hirsel_core_driver::NativeStop::Output { product, error }) => {
+                stopped = Some(hirsel_core_driver::executable::output_stop(&error));
+                undelivered = Some(*product);
+                None
+            }
+            Err(e) => {
+                if let hirsel_core_driver::NativeStop::ForeignRecording { site, .. } = &e {
+                    eprintln!("{site}: recording refusal site");
+                }
+                if let hirsel_core_driver::NativeStop::Module(reason) = &e {
+                    module_unsupported = Some(reason.clone());
+                }
+                stopped = Some(e.to_string());
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let output = Output {
+        accepted,
+        root: if json {
+            product.root.to_string()
+        } else {
+            String::new()
+        },
+        files: product.files.len(),
+        checked_definitions: product.checked_definitions(),
+        rechecked: product.rechecked.len(),
+        source_bytes: product.bytes,
+        diagnostics: if let Some(r) = &reach {
+            product.diagnostics_for(r.diagnostics.iter().copied())?
+        } else {
+            product.machine_diagnostics()?
+        },
+        incomplete: if let Some(r) = &reach {
+            product.incomplete_for(r.incomplete.iter().copied())?
+        } else {
+            product.machine_incomplete()?
+        },
+        resources: if let Some(r) = &reach {
+            product.resources_for(&r.resources)?
+        } else {
+            product.machine_resources()?
+        },
+        image: image.map(|i| i.identity.to_string()),
+        native,
+        module_unsupported,
+        stopped: stopped.or_else(|| {
+            reach
+                .as_ref()
+                .and_then(|r| r.instances.as_ref().err())
+                .filter(|e| e.resource_instance().is_none())
+                .map(|e| match e {
+                    // A PROG-6 refusal is its own line (`target.unsupported`).
+                    hirsel_core_driver::InstanceStop::Unsupported(_) => e.to_string(),
+                    _ => format!("instances: {e}"),
+                })
+        }),
+        reachable: reach.as_ref().map(|r| ReachableOutput {
+            bodies: r.bodies,
+            declarations: r.declarations,
+            census: r.census(),
+            first_stops: &r.first_stops,
+        }),
+    };
+    if command == "build"
+        && let Some(build) = output.native.as_ref().or(undelivered.as_ref())
+    {
+        meter.finish(
+            if build.compiled == 0 && !build.linked && build.reach.std_lowered == 0 {
+                "build store/hit"
+            } else {
+                "build store/miss"
+            },
+        );
+    }
+    // A request that stopped is never recorded, except for the output
+    // write after a stored build.
+    if let Some(key) = key
+        && let Some(record) = record
+        && (output.stopped.is_none() || undelivered.is_some())
+        && let Some(value) = hirsel_core_driver::request_record::Value::of(
+            hirsel_core_driver::request_record::Answer {
+                product: &product,
+                diagnostics: &output.diagnostics,
+                incomplete: &output.incomplete,
+                resources: &output.resources,
+                reach: reach.as_ref(),
+                native: output.native.as_ref().or(undelivered.as_ref()),
+            },
+        )
+    {
+        hirsel_core_driver::request_record::publish(record.cas(), key, &value)?;
+        meter.finish("request record/publish");
+    }
+    finish(
+        &output,
+        command,
+        json,
+        &sources,
+        &runner,
+        native_options
+            .as_ref()
+            .and_then(NativeOptions::compiler_worker),
+        run_args,
+        record_path.as_deref(),
+        replay_outputs.as_deref(),
+        profile.as_ref(),
+        streams.as_ref(),
+        temporary_output,
+        &mut meter,
+        metrics,
+        remote.as_deref(),
+    )
+}
+#[path = "request_launch.rs"]
+pub(crate) mod launch;
+pub use launch::{Launch, Outcome};
+use launch::{conclude, finish};
+pub(crate) use launch::{report_request_error, serve};
+
+#[cfg(test)]
+mod net_grant_tests;

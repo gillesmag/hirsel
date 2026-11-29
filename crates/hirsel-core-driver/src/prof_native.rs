@@ -24,7 +24,7 @@ fn capture_native_profile(
             kernel: false,
             stack_bytes: None,
         },
-        |path, bytes| crate::prof_command::symbol_source(path, bytes, None),
+        |path, bytes| crate::native_debug::symbol_source(path, bytes, None),
     )
     .unwrap();
     assert!(status.success(), "{status}");
@@ -98,7 +98,7 @@ int main(void) {
         |path, bytes| {
             // Keep the target executing while attach resolves the image.
             std::thread::sleep(Duration::from_millis(75));
-            crate::prof_command::symbol_source(path, bytes, None)
+            crate::native_debug::symbol_source(path, bytes, None)
         },
     );
     assert!(child.wait().unwrap().success());
@@ -165,7 +165,7 @@ pub fn main(tasks: Tasks) -> Result[(), Exit] waits {
         let mut request = source_request(SOURCE, dir.path());
         request.inputs.packages[1] =
             PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request, &mut Meter::new(false))
             .unwrap();
         assert!(
@@ -304,7 +304,7 @@ pub fn main() -> Result[(), Exit] {
         let mut request = source_request(SOURCE, dir.path());
         request.inputs.packages[1] =
             PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request, &mut Meter::new(false))
             .unwrap();
         assert!(product.accepted(), "{backend:?}");
@@ -353,7 +353,7 @@ fn profiler_times_provider_callbacks_separately_from_pending() {
     let mut request = source_request(source, dir.path());
     request.inputs.packages[1] =
         PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     assert!(product.accepted());
@@ -450,34 +450,38 @@ fn profiler_replays_an_explicit_inputs_entry_and_checks_its_identity() {
             .collect::<Vec<_>>()
     };
     let recorded = "app@1/main/recorded";
-    let (code, _, error) = process::tape_request_output(process::tape_request_command(
-        &args(
-            &["run"],
-            &env_record_runtime(),
-            recorded,
-            &["--record", tape.to_str().unwrap()],
+    let (code, _, error) = hirsel_native_fixtures::process::tape_request_output(
+        hirsel_native_fixtures::process::tape_request_command(
+            &args(
+                &["run"],
+                &env_record_runtime(),
+                recorded,
+                &["--record", tape.to_str().unwrap()],
+            ),
+            dir.path(),
         ),
-        dir.path(),
-    ));
+    );
     assert_eq!(code, Some(0), "{error}");
     let original = std::fs::read(&tape).unwrap();
 
     let replay = |entry, output: &Path| {
-        process::tape_request_output(process::tape_request_command(
-            &args(
-                &["prof", "replay"],
-                &env_observe_runtime(),
-                entry,
-                &[
-                    "--tape",
-                    tape.to_str().unwrap(),
-                    "--tasks",
-                    "--out",
-                    output.to_str().unwrap(),
-                ],
+        hirsel_native_fixtures::process::tape_request_output(
+            hirsel_native_fixtures::process::tape_request_command(
+                &args(
+                    &["prof", "replay"],
+                    &env_observe_runtime(),
+                    entry,
+                    &[
+                        "--tape",
+                        tape.to_str().unwrap(),
+                        "--tasks",
+                        "--out",
+                        output.to_str().unwrap(),
+                    ],
+                ),
+                dir.path(),
             ),
-            dir.path(),
-        ))
+        )
     };
     let profile = dir.path().join("replay.hprof");
     let (code, _, error) = replay(recorded, &profile);
@@ -513,9 +517,12 @@ fn run_logical_charge_report_selects_the_installed_observer() {
         "pub fn main() -> Result[(), Exit] { Ok(()) }\n",
     )
     .unwrap();
-    let product =
-        crate::PackageProduct::bundled(&prefix.join("core-packages"), &mut Meter::new(false))
-            .unwrap();
+    let product = crate::PackageProduct::bundled(
+        hirsel_compiler_id::IDENTITY,
+        &prefix.join("core-packages"),
+        &mut Meter::new(false),
+    )
+    .unwrap();
     let runtime = |name| std::fs::read(root.join(std::env::var_os(name).unwrap())).unwrap();
     let ordinary = runtime("HIRSEL_CORE_RT_ARCHIVE");
     let observed = runtime("HIRSEL_CORE_RT_OBSERVED_ARCHIVE");
@@ -532,7 +539,7 @@ fn run_logical_charge_report_selects_the_installed_observer() {
     )
     .unwrap();
     let compiler = prefix.join("hirsel");
-    std::fs::copy(std::env::current_exe().unwrap(), &compiler).unwrap();
+    std::fs::copy(hirsel_native_fixtures::process::harness(), &compiler).unwrap();
     let clang = PathBuf::from(std::env::var_os("LLVM_SYS_231_PREFIX").unwrap()).join("bin/clang");
     let report = dir.path().join("charges.json");
     let args = [
@@ -547,8 +554,8 @@ fn run_logical_charge_report_selects_the_installed_observer() {
         report.to_str().unwrap(),
     ]
     .map(str::to_owned);
-    let command = process::request_command_at(&compiler, &args, dir.path());
-    let (code, _, error) = process::tape_request_output(command);
+    let command = hirsel_native_fixtures::process::request_command_at(&compiler, &args, dir.path());
+    let (code, _, error) = hirsel_native_fixtures::process::tape_request_output(command);
     assert_eq!(code, Some(0), "{error}");
     let report: serde_json::Value =
         serde_json::from_slice(&std::fs::read(report).unwrap()).unwrap();
@@ -572,8 +579,12 @@ fn run_logical_charge_report_selects_the_installed_observer() {
         }"#,
     )
     .unwrap();
-    let command = process::request_command_at(&compiler, &["--version".into()], dir.path());
-    let (code, _, error) = process::tape_request_output(command);
+    let command = hirsel_native_fixtures::process::request_command_at(
+        &compiler,
+        &["--version".into()],
+        dir.path(),
+    );
+    let (code, _, error) = hirsel_native_fixtures::process::tape_request_output(command);
     assert_eq!(code, Some(2), "{error}");
     assert!(error.contains("unsupported core toolchain registration version 4"));
     assert!(error.contains("reinstall the toolchain in a fresh prefix"));
@@ -700,7 +711,7 @@ pub fn main(tasks: Tasks, c: Clock) -> Result[(), Exit] waits {
         profile.to_str().unwrap(),
     ]
     .map(str::to_owned);
-    let out = process::tape_request_command(&args, dir.path())
+    let out = hirsel_native_fixtures::process::tape_request_command(&args, dir.path())
         .env("HIRSEL_UNTIED", "4")
         .env("HIRSEL_PROFILE_CHUNK_BYTES", "4194304")
         .output()

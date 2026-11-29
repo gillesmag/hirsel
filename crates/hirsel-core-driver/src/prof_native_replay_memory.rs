@@ -71,29 +71,33 @@ pub fn main() -> Result[(), Exit] {
             .map(str::to_owned)
             .collect::<Vec<_>>()
     };
-    let (code, _, err) = process::tape_request_output(process::tape_request_command(
-        &args(&["run"], &recording, &["--record", tape.to_str().unwrap()]),
-        dir.path(),
-    ));
+    let (code, _, err) = hirsel_native_fixtures::process::tape_request_output(
+        hirsel_native_fixtures::process::tape_request_command(
+            &args(&["run"], &recording, &["--record", tape.to_str().unwrap()]),
+            dir.path(),
+        ),
+    );
     assert_eq!(code, Some(0), "record: {err}");
     let before = std::fs::read(&tape).unwrap();
-    let (code, _, err) = process::tape_request_output(process::tape_request_command(
-        &args(
-            &["tape", "replay"],
-            &observed,
-            &[
-                "--tape",
-                tape.to_str().unwrap(),
-                "--logical-charge-report",
-                charges.to_str().unwrap(),
-            ],
+    let (code, _, err) = hirsel_native_fixtures::process::tape_request_output(
+        hirsel_native_fixtures::process::tape_request_command(
+            &args(
+                &["tape", "replay"],
+                &observed,
+                &[
+                    "--tape",
+                    tape.to_str().unwrap(),
+                    "--logical-charge-report",
+                    charges.to_str().unwrap(),
+                ],
+            ),
+            dir.path(),
         ),
-        dir.path(),
-    ));
+    );
     assert_eq!(code, Some(0), "runtime metrics replay: {err}");
     let report: serde_json::Value =
         serde_json::from_slice(&std::fs::read(charges).unwrap()).unwrap();
-    let out = process::tape_request_command(
+    let out = hirsel_native_fixtures::process::tape_request_command(
         &args(
             &["prof", "replay"],
             &profiling,

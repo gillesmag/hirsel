@@ -475,7 +475,7 @@ def build(output, work, release_tag, archives):
     llvm = work / 'llvm'
     run([sys.executable, ROOT / 'tools/buck2/bootstrap_llvm.py', '--output', llvm], cwd=ROOT)
     env = dict(cargo_env(work, llvm), HIRSEL_RELEASE_VERSION=release_tag)
-    driver = ['--locked', '--profile', 'dist', '-p', 'hirsel-core-driver', '--bin', 'hirsel']
+    driver = ['--locked', '--profile', 'dist', '-p', 'hirsel-cli', '--bin', 'hirsel']
     relink_dir = (work / 'relink').resolve()
     rustc_tmp = (work / 'rustc-tmp').resolve()
     for path in (relink_dir, rustc_tmp):

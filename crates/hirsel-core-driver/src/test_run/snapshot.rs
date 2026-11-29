@@ -56,7 +56,7 @@ impl TestPlan {
 }
 
 #[derive(Deserialize, Serialize)]
-pub(crate) struct Snapshot {
+pub struct Snapshot {
     format: u32,
     owner: Option<PackageId>,
     seed: Option<u64>,
@@ -93,7 +93,7 @@ impl Snapshot {
         }
     }
 
-    pub(crate) fn load(cache: &TestCache, digest: ContentHash) -> Option<Self> {
+    pub fn load(cache: &TestCache, digest: ContentHash) -> Option<Self> {
         let bytes = cache.snapshot(digest)?;
         if Self::digest(&bytes) != digest {
             return None;

@@ -57,7 +57,7 @@ fn check_reached_closures(part: usize) {
     for (name, request) in requests.into_iter().skip(part).step_by(CLOSURE_PARTS) {
         let mut carried = crate::carried_law::Carried::default();
         let mut added = std::collections::HashSet::new();
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request, &mut Meter::new(false))
             .unwrap();
         let roots: Vec<_> = product

@@ -4,7 +4,7 @@
 // One session runs at a time on the launcher's control socket. Each frame is a u32
 // little-endian length (at most 16 MiB, `MAX_FRAME`), then one value-codec `Request` (host to launcher) or `Event`
 // (launcher to host). Declared variant order fixes the u32 wire tags; the Rust launcher
-// (crates/hirsel-core-driver/src/launcher/session.rs) mirrors these types, and
+// (crates/hirsel-cli/src/launcher/session.rs) mirrors these types, and
 // launcher_wire.hirsel holds the byte vectors both sides check.
 //
 // `Fake` is the launcher's session rules without processes, for the platform host's

@@ -5,7 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::time::Instant;
 
-pub(crate) mod trace;
+pub mod trace;
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Stage {
     pub name: &'static str,
@@ -356,7 +356,7 @@ pub struct Meter {
     last_overhead: u64,
     clock: Instant,
     counted: [u64; COUNTS],
-    pub(crate) trace_build: bool,
+    pub trace_build: bool,
     pub result: Measurements,
 }
 impl Meter {
@@ -370,14 +370,7 @@ impl Meter {
         self.finish("parse");
         if trace_work {
             let parsed_bytes: usize = parsed_files.iter().map(|&(_, bytes)| bytes).sum();
-            eprintln!(
-                "hirsel-build-work {}",
-                serde_json::json!({
-                    "parsed_bytes": parsed_bytes,
-                    "parse_misses": parsed_files.len(),
-                    "parse_hits": files - parsed_files.len(),
-                })
-            );
+            trace::parse_work(parsed_bytes, parsed_files.len(), files - parsed_files.len());
         }
         if MEASURE {
             for &(file, bytes) in parsed_files {

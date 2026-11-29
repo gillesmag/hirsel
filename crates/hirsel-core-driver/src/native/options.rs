@@ -30,6 +30,7 @@ pub struct ReplayPlan {
 /// Runtime and linker inputs are explicit, independently produced artifacts.
 #[derive(Clone)]
 pub struct NativeOptions {
+    pub compiler: hirsel_core_ids::CompilerIdentity,
     /// Recording runtime (`build --set build.recording=true`, `run --record`, `replay`, `test --replay`).
     pub recording: bool,
     pub store_teardown: bool,
@@ -50,7 +51,7 @@ pub struct NativeOptions {
     pub root_limit: u64,
     /// `build.stack.reserve_bytes`: the bytes each task stack maps above its guard.
     pub stack_reserve: u64,
-    pub(crate) place_allowance: Option<u64>,
+    pub place_allowance: Option<u64>,
     pub instance_limit: usize,
     pub directories: Vec<String>,
     pub grant_mask: u64,
@@ -66,7 +67,7 @@ pub struct NativeOptions {
     /// Diagnostic build: exact root reservation peak, unsuitable for timing samples.
     pub logical_charge_report: Option<PathBuf>,
     /// The remote cache authorized for this request.
-    pub(crate) remote: Option<Arc<crate::store::remote::Remote>>,
+    pub remote: Option<Arc<crate::store::remote::Remote>>,
     /// The toolchain this request already observed for its request record's
     /// key: the build links with it rather than observing again, so the
     /// executable is the one the key names.
@@ -91,7 +92,7 @@ impl NativeOptions {
         options
     }
 
-    pub(crate) fn apply_grants(&mut self, grants: &hirsel_pkg::package_dir::Grants) {
+    pub fn apply_grants(&mut self, grants: &hirsel_pkg::package_dir::Grants) {
         self.directories.clone_from(&grants.directories);
         self.grant_mask = grants.mask;
         self.net_rules.clone_from(&grants.net_rules);
@@ -104,18 +105,18 @@ impl NativeOptions {
         self.env_patterns.clone_from(&grants.env);
     }
 
-    pub(crate) fn compiler_worker(&self) -> Option<PathBuf> {
+    pub fn compiler_worker(&self) -> Option<PathBuf> {
         if self.grant_mask & (1 << hirsel_core_ir::release_recipe::GrantKind::Compiler as u8) == 0 {
             return None;
         }
         hirsel_host_tools::compiler_executable().ok()
     }
 
-    pub(crate) fn llvm_release(&self) -> bool {
+    pub fn llvm_release(&self) -> bool {
         matches!(self.backend, Backend::Llvm) && self.optimize
     }
 
-    pub(crate) fn bind_exec(&mut self) -> Result<(), NativeStop> {
+    pub fn bind_exec(&mut self) -> Result<(), NativeStop> {
         self.exec_grants
             .iter_mut()
             .try_for_each(hirsel_pkg::exec_binding::ExecBinding::seal_policy)
@@ -124,8 +125,15 @@ impl NativeOptions {
 
     /// Development defaults use Cranelift without optimizations, line tables,
     /// or a charge report. An installation prebuilds with these options.
-    pub fn development(target: String, runtime: PathBuf, link: Link, output: PathBuf) -> Self {
+    pub fn development(
+        compiler: hirsel_core_ids::CompilerIdentity,
+        target: String,
+        runtime: PathBuf,
+        link: Link,
+        output: PathBuf,
+    ) -> Self {
         Self {
+            compiler,
             backend: Backend::Cranelift,
             optimize: false,
             debug_lines: false,
@@ -136,7 +144,7 @@ impl NativeOptions {
             output,
             output_kind: OutputKind::Executable,
             module_exports: vec![],
-            root_limit: crate::launch_settings::DEVELOPMENT_ROOT,
+            root_limit: hirsel_config_schema::launch::DEVELOPMENT_ROOT,
             stack_reserve: hirsel_core_layout::stack::RESERVATION,
             place_allowance: None,
             instance_limit: DEFAULT_INSTANCE_LIMIT,
@@ -237,7 +245,7 @@ fn admission_hooks() -> bool {
 pub(crate) fn environment(options: &NativeOptions, runtime: ContentHash) -> io::Result<Vec<u8>> {
     let mut environment = encode(&(
         crate::native_object::SCHEMA,
-        compiler_identity(),
+        options.compiler.0,
         runtime,
         engine_library(options.backend)?,
         &options.target,

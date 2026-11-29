@@ -49,7 +49,7 @@ PERF_TEST_CASES = {
 
 # L42 uses strace inside Linux user and network namespaces.
 NAMESPACE_TEST_CASES = {
-    "hirsel-core-driver-unittest": [
+    "hirsel-cli-unittest": [
         "native::tests::package_l42_frozen_makes_no_connection",
     ],
 }
@@ -176,12 +176,14 @@ OPENAT2_TEST_CASES = {
         "tape::tests::filesystem_observations_survive_removing_the_recorded_directory",
         "host::linux::file::tests::device_reader_reports_support_and_reads_unaligned_eof",
     ] + [case for case in NATIVE_EXEC_TEST_CASES if case.startswith("provider_tests::")],
-    "hirsel-core-driver-unittest": [
+    "hirsel-cli-unittest": [
         "launcher::source_laws::publication_laws::restored_publication_keeps_its_member_and_refuses_private_hashes",
         "operator_cli::laws::slice1_resolve_identify_read",
         "operator_cli::laws::slice1_ready_age_survives_backward_wall_step",
         "native::tests::foreign_deploy_and_recording_registration_refuse_before_payloads",
         "native::tests::exec_test_and_deploy_require_the_exact_profile_approval",
+    ] + DEV_TEST_CASES + ["native::tests::exec_child_records_its_own_replayable_output"],
+    "hirsel-core-driver-unittest": [
         "native::tests::profiler_replay_memory_peaks_match_the_runtime_metrics",
         "native::tests::profiler_replays_an_explicit_inputs_entry_and_checks_its_identity",
         "native::tests::two_dir_grants_pass_relative_and_inherited_directories",
@@ -198,7 +200,10 @@ OPENAT2_TEST_CASES = {
         "terminal_fixture::terminal_bits_follow_each_granted_descriptor",
         "terminal_fixture::terminal_size_follows_each_granted_descriptor",
         "terminal_fixture::terminal_size_replays_from_the_tape_and_a_pipe_records_none",
-    ] + DEV_TEST_CASES + [case for case in NATIVE_EXEC_TEST_CASES if case.startswith("native::tests::")],
+    ] + ["native::tests::exec_unix_recording_replays_without_host_resources"],
+    "cli-native": [
+        "native::tests::desk_replays_retained_http_release",
+    ] + DEV_TEST_CASES + ["native::tests::exec_child_records_its_own_replayable_output"],
     "core-driver-native": [
         "native::tests::rl9_narrowed_exec_crosses",
         "native::tests::xdg_directory_is_resolved_created_and_granted",
@@ -236,7 +241,6 @@ OPENAT2_TEST_CASES = {
         "native::tests::served_scram_replays_with_the_same_send_calls",
         "native::tests::host_ready_wait_replays_exactly",
         "native::tests::recording_cli_replays",
-        "native::tests::desk_replays_retained_http_release",
         "native::tests::parallel_test_cli_preserves_rows_and_isolates_shared_directory",
         "native::tests::sqlite_directory_recovery_locking_and_sync",
         "native::tests::recording_switch_preserves_native_observations",
@@ -246,6 +250,6 @@ OPENAT2_TEST_CASES = {
         "native::tests::build_identity::test_binaries_take_no_place",
         "native::tests::cli_replays_resolution_without_resolver",
         "native::tests::cli_replays_public_reach",
-    ] + DEV_TEST_CASES + [case for case in NATIVE_EXEC_TEST_CASES if case.startswith("native::tests::")] + [
+    ] + ["native::tests::exec_unix_recording_replays_without_host_resources"] + [
     ],
 }

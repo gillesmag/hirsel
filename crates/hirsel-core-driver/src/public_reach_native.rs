@@ -47,10 +47,13 @@ fn cli_replays_public_reach() {
             dir.path().join("cache").display().to_string(),
         ];
         let invoke = |command: &str, args: &[&str]| {
-            let mut call = command.split_ascii_whitespace().map(str::to_owned).collect::<Vec<_>>();
+            let mut call = command
+                .split_ascii_whitespace()
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
             call.extend(common.iter().cloned());
             call.extend(args.iter().map(|&arg| arg.to_owned()));
-            process::tape_request_command(&call, dir.path())
+            hirsel_native_fixtures::process::tape_request_command(&call, dir.path())
         };
         let tape = dir.path().join("public.tape");
         let path = tape.to_str().unwrap();

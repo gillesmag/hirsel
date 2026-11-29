@@ -14,13 +14,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.len() == 3 && args[0] == "produce" {
         let cache = Path::new(&args[1]);
         let mut meter = Meter::new(false);
-        PackageProduct::bundled(cache, &mut meter)?;
+        PackageProduct::bundled(hirsel_compiler_id::IDENTITY, cache, &mut meter)?;
         let mut inputs: hirsel_core_resolve::CorpusManifest =
             serde_json::from_slice(&std::fs::read(&args[2])?)?;
         inputs
             .packages
             .retain(|p| ["core", "std"].contains(&p.package.name.as_str()));
-        Driver::default().check_reachable_with_product(
+        Driver::new(hirsel_compiler_id::IDENTITY).check_reachable_with_product(
             CheckRequest {
                 manifest: None,
                 inputs,
@@ -56,13 +56,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let mut meter = Meter::new(true);
     let product = if let Some(at) = args.iter().position(|a| a == "--product") {
-        Driver::default().check_reachable_with_product(
+        Driver::new(hirsel_compiler_id::IDENTITY).check_reachable_with_product(
             request,
             Path::new(args.get(at + 1).ok_or("missing product cache")?),
             &mut meter,
         )?
     } else {
-        Driver::default().check(request, &mut meter)?
+        Driver::new(hirsel_compiler_id::IDENTITY).check(request, &mut meter)?
     };
     let instances = if let Some(at) = args.iter().position(|a| a == "--instances") {
         let entry =

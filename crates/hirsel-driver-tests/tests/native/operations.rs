@@ -33,7 +33,7 @@ fn generic_runtime_operations(backend: Backend) {
         let mut request = source_request(&source, dir.path());
         request.inputs.packages[1] =
             PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request, &mut Meter::new(false))
             .unwrap();
         let entry = DefPath::from_full("app@1/main/main").unwrap();
@@ -118,7 +118,7 @@ fn generic_counted_operations(backend: Backend) {
         let mut request = source_request(&source, dir.path());
         request.inputs.packages[1] =
             PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request, &mut Meter::new(false))
             .unwrap();
         let entry = DefPath::from_full("app@1/main/main").unwrap();
@@ -163,7 +163,7 @@ fn returned_argument_views(backend: Backend) {
     let mut request = source_request(&source, dir.path());
     request.inputs.packages[1] =
         PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     let entry = DefPath::from_full("app@1/main/main").unwrap();
@@ -208,7 +208,7 @@ fn string_growth_operations(backend: Backend) {
         let mut request = source_request(&source, dir.path());
         request.inputs.packages[1] =
             PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request, &mut Meter::new(false))
             .unwrap();
         let entry = DefPath::from_full("app@1/main/main").unwrap();
@@ -247,7 +247,7 @@ fn string_shorten_operations(backend: Backend) {
     let mut request = source_request(&source, dir.path());
     request.inputs.packages[1] =
         PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     let entry = DefPath::from_full("app@1/main/main").unwrap();
@@ -283,7 +283,7 @@ fn resource_grant(backend: Backend) {
     let mut request = source_request(source, dir.path());
     request.inputs.packages[1] =
         PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     let entry = DefPath::from_full("app@1/main/main").unwrap();
@@ -309,7 +309,7 @@ fn ordered_generic(backend: Backend) {
     let mut request = source_request(source, dir.path());
     request.inputs.packages[1] =
         PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     let entry = DefPath::from_full("app@1/main/main").unwrap();
@@ -356,7 +356,7 @@ pub fn main() -> Result[(), Exit] {
     let mut request = source_request(source, dir.path());
     request.inputs.packages[1] =
         PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     let entry = DefPath::from_full("app@1/main/main").unwrap();
@@ -403,7 +403,7 @@ pub fn main() -> Result[(), Exit] {
     .unwrap();
     let request =
         CheckRequest::directory(&app, &root.join("core"), &dir.path().join("store")).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     let entry = DefPath::from_full("local/app@1/main/main").unwrap();
@@ -442,7 +442,7 @@ pub fn main(out:Stdout)->Result[(),Exit] waits {
     let mut request = source_request(source, dir.path());
     request.inputs.packages[1] =
         PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     let entry = DefPath::from_full("app@1/main/main").unwrap();

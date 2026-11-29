@@ -64,7 +64,7 @@ fn overflow_cast() -> u8 { numbers.cast(256u64) }
         let mut request = source_request(&main, dir.path());
         request.inputs.packages[1] =
             PackageManifest::directory(&core, package("core"), true).unwrap();
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request, &mut Meter::new(false))
             .unwrap();
         let built = product
@@ -144,7 +144,7 @@ fn numeric_generic_integer_controls() {
         }
         source.push_str("_ => Error(Exit(status: 3)),\n}\n}\n");
         let dir = tempfile::tempdir().unwrap();
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(case_request(&source, dir.path()), &mut Meter::new(false))
             .unwrap();
         assert!(

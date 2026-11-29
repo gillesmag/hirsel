@@ -29,7 +29,7 @@ pub(super) fn run_lines_native(backend: Backend, case: &str) {
             let source =
                 format!("{case}\npub fn main() -> Result[(), Exit] {{ let _ = {call}; Ok(()) }}\n");
             let request = case_request(&source, dir.path());
-            let product = Driver::default()
+            let product = Driver::new(hirsel_compiler_id::IDENTITY)
                 .check(request, &mut Meter::new(false))
                 .unwrap();
             let entry = DefPath::from_full("app@1/main/main").unwrap();
@@ -83,7 +83,7 @@ pub(super) fn case_request(source: &str, dir: &Path) -> CheckRequest {
 pub(super) fn ordered_case(backend: Backend, source: &str) {
     let dir = tempfile::tempdir().unwrap();
     let request = case_request(source, dir.path());
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     let entry = DefPath::from_full("app@1/main/main").unwrap();

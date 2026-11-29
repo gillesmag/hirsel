@@ -39,7 +39,7 @@ impl CoreImage {
 }
 
 impl CheckRequest {
-    pub(crate) fn use_image(&mut self, image: Arc<CoreImage>) -> io::Result<bool> {
+    pub fn use_image(&mut self, image: Arc<CoreImage>) -> io::Result<bool> {
         self.capture_sources()?;
         self.inputs.normalise(self.manifest.as_deref());
         let directory = image.directory()?;
@@ -236,7 +236,8 @@ impl ImageInput {
 }
 
 /// The workspace image supplies this member's checked dependency packages.
-pub(crate) fn closure_image(
+pub fn closure_image(
+    compiler: hirsel_core_ids::CompilerIdentity,
     request: &CheckRequest,
     member: &PackageId,
     produce: bool,
@@ -266,18 +267,18 @@ pub(crate) fn closure_image(
     let mut input = ImageInput::prepare(input, false)?;
     let digest = ContentHash::of_parts(
         "hirsel.workspace-dependency-image.v2",
-        [&compiler_identity().0[..], &input.digest()?.0[..]],
+        [&compiler.0.0[..], &input.digest()?.0[..]],
     );
     let store = request
         .store
         .join("package-images")
         .join(digest.to_string());
-    if let Some(image) = CoreImage::open(&store)? {
+    if let Some(image) = CoreImage::open(compiler, &store)? {
         return Ok(Some(image));
     }
     if produce {
         input.set_store(store);
-        return Driver::default()
+        return Driver::new(compiler)
             .produce_package(input, meter, true, ContentHash::default())
             .map(|(_, image)| image);
     }
@@ -308,7 +309,7 @@ pub struct CoreImage {
     reader: Arc<Reader>,
 }
 impl CoreImage {
-    pub(crate) fn store_root(&self) -> PathBuf {
+    pub fn store_root(&self) -> PathBuf {
         self.store
             .path(ContentHash::default())
             .parent()
@@ -316,7 +317,10 @@ impl CoreImage {
             .to_owned()
     }
     /// O(1) in the package size: one selection and a fixed-size root.
-    pub fn open(path: &Path) -> io::Result<Option<Arc<Self>>> {
+    pub fn open(
+        compiler: hirsel_core_ids::CompilerIdentity,
+        path: &Path,
+    ) -> io::Result<Option<Arc<Self>>> {
         let store = Store::image(path)?;
         let Some(identity) = store.selection("image-root")? else {
             return Ok(None);
@@ -327,7 +331,7 @@ impl CoreImage {
         let Some(root) = decode::<ImageRoot>(&bytes) else {
             return Ok(None);
         };
-        if root.compiler != compiler_identity() {
+        if root.compiler != compiler.0 {
             return Ok(None);
         }
         let indexed = Arc::new(crate::image_index::DiskIndex::new(path)?);
@@ -357,6 +361,31 @@ impl CoreImage {
         )?);
         let _ = self.directory.set(Arc::clone(&directory));
         Ok(directory)
+    }
+    pub fn overlay_index(&self, inputs: &CorpusManifest) -> io::Result<NameIndex> {
+        let directory = self.directory()?;
+        // Keep the image's headers and the current module topology. Rename
+        // reindexes the writable overlay against that same immutable base.
+        let mut index = directory.index.as_ref().clone();
+        let mut symbols = index.symbols.as_ref().clone();
+        for package in &inputs.packages {
+            package.intern(&mut symbols);
+        }
+        index.symbols = Arc::new(symbols);
+        let mut manifests = inputs.packages.clone();
+        manifests.extend(
+            directory
+                .inputs
+                .packages
+                .iter()
+                .cloned()
+                .map(|mut package| {
+                    package.sources.clear();
+                    package
+                }),
+        );
+        index.add_manifests(&manifests)?;
+        Ok(index)
     }
     /// Resolve one fully qualified name through the package's immutable indexes.
     pub fn resolve_name(&self, path: &DefPath) -> io::Result<Option<Definition>> {
@@ -401,7 +430,7 @@ impl CoreImage {
         hirsel_core_ids::published::catch_io(|| self.file_inner(index).cloned())
     }
     /// One library file's manifest-relative name, if it had one.
-    pub(crate) fn source_name(&self, source: SourceId) -> io::Result<Option<String>> {
+    pub fn source_name(&self, source: SourceId) -> io::Result<Option<String>> {
         hirsel_core_ids::published::catch_io(|| {
             Ok(self
                 .directory()?
@@ -412,7 +441,7 @@ impl CoreImage {
     }
     /// One library file's manifest-relative name, if it had one, and its text
     /// for an executable's source table; never its installed path.
-    pub(crate) fn source_file(&self, source: SourceId) -> io::Result<(Option<String>, String)> {
+    pub fn source_file(&self, source: SourceId) -> io::Result<(Option<String>, String)> {
         let _image = crate::meter::ImageIndex::start(crate::meter::ImageIndexKind::Access);
         hirsel_core_ids::published::catch_io(|| {
             let directory = self.directory()?;
@@ -425,7 +454,7 @@ impl CoreImage {
             ))
         })
     }
-    pub(crate) fn declaration_file(&self, source: SourceId) -> io::Result<Arc<FileProduct>> {
+    pub fn declaration_file(&self, source: SourceId) -> io::Result<Arc<FileProduct>> {
         let index = self
             .directory()?
             .files
@@ -588,9 +617,14 @@ fn source_package_image_uses_the_captured_text_and_name() {
                 toolchain: false,
             }],
         };
-        let product =
-            PackageProduct::sources(inputs, directory.path(), &mut Meter::new(false)).unwrap();
-        let image = CoreImage::open(&product.image.store_root())
+        let product = PackageProduct::sources(
+            hirsel_compiler_id::IDENTITY,
+            inputs,
+            directory.path(),
+            &mut Meter::new(false),
+        )
+        .unwrap();
+        let image = CoreImage::open(hirsel_compiler_id::IDENTITY, &product.image.store_root())
             .unwrap()
             .unwrap();
         assert_eq!(image.file(0).unwrap().name.as_deref(), Some(name));
@@ -714,7 +748,7 @@ impl Driver {
                 .filter(|f| f.test_source)
                 .map(|f| f.file)
                 .collect(),
-            compiler: compiler_identity(),
+            compiler: self.compiler.0,
             inputs,
             stamps,
             index: Arc::new(product.index.publish(&mut writer)?),
@@ -739,7 +773,7 @@ impl Driver {
         let (sections, pages) = writer.finish(&store)?;
         let sections_hash = store.put(&sections.encode()?)?;
         let identity = store.put(&encode(&ImageRoot {
-            compiler: compiler_identity(),
+            compiler: self.compiler.0,
             directory: directory_hash,
             namespace,
             source_stamp,

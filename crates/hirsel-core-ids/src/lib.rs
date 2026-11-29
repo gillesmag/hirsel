@@ -518,3 +518,7 @@ mod tests {
         }
     }
 }
+
+/// Identity of the compiler source closure, toolchain pins and bundled inputs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CompilerIdentity(pub ContentHash);

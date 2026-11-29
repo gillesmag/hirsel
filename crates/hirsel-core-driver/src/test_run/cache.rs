@@ -100,7 +100,7 @@ impl TestCache {
     }
 
     /// Explanation may consult an existing store without creating one.
-    pub(crate) fn read_only(root: &Path) -> Option<Self> {
+    pub fn read_only(root: &Path) -> Option<Self> {
         let cache = Self::at(root)?;
         private_directory(&cache.root).then_some(cache)
     }

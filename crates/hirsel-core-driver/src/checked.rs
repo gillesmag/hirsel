@@ -1,5 +1,5 @@
+use crate::dev_build::Build as DevBuild;
 use crate::product::ProductLibraries;
-use crate::request::launch::dev::compiler::Build as DevBuild;
 use crate::{
     CheckProduct, CheckRequest, ContentHash, CorpusManifest, Meter, ModuleInput, Site,
     reachability, request_record,
@@ -11,8 +11,8 @@ use std::sync::Arc;
 pub(super) enum CheckReuse<'a, 'cache> {
     Ordinary,
     Editor(
-        &'a mut crate::lsp::cache::Cache,
-        &'a mut crate::lsp::cache::Check,
+        &'a mut crate::editor_cache::Cache,
+        &'a mut crate::editor_cache::Check,
     ),
     Dev(
         &'a mut DevBuild<'cache>,
@@ -22,13 +22,13 @@ pub(super) enum CheckReuse<'a, 'cache> {
 
 /// A request's check: its product with the key of its request record, or
 /// the record's answer.
-pub(crate) enum Checked {
+pub enum Checked {
     Product(Arc<CheckProduct>, Option<ContentHash>),
     Hit(request_record::Hit),
     Unchanged,
 }
 impl Checked {
-    pub(super) fn product(self) -> io::Result<Arc<CheckProduct>> {
+    pub fn product(self) -> io::Result<Arc<CheckProduct>> {
         match self {
             Self::Product(product, _) => Ok(product),
             Self::Hit(_) | Self::Unchanged => Err(io::Error::other(
@@ -39,8 +39,8 @@ impl Checked {
 }
 
 /// A check that refused after producing ordinary source diagnostics.
-pub(crate) struct RejectedCheck {
-    pub(crate) product: Arc<CheckProduct>,
+pub struct RejectedCheck {
+    pub product: Arc<CheckProduct>,
     error: io::Error,
 }
 
@@ -81,7 +81,7 @@ impl std::error::Error for RejectedCheck {
 }
 
 impl ProductLibraries {
-    pub(crate) fn for_request(source_tree: bool, source_std: bool) -> Self {
+    pub fn for_request(source_tree: bool, source_std: bool) -> Self {
         if source_tree {
             Self::SourceTree
         } else if source_std {
@@ -95,7 +95,7 @@ impl ProductLibraries {
 impl Driver {
     /// Check over the selected library product. Core and a std checked from
     /// source share one image so core templates see std's codec declarations.
-    pub(crate) fn check_package_product(
+    pub fn check_package_product(
         &mut self,
         request: CheckRequest,
         root: &std::path::Path,
@@ -103,7 +103,7 @@ impl Driver {
         mode: (bool, ProductLibraries),
         record: Option<&crate::request_record::Request>,
     ) -> io::Result<crate::Checked> {
-        let request = Self::prepare_package_product(request, root, meter, mode)?;
+        let request = Self::prepare_package_product(self.compiler, request, root, meter, mode)?;
         self.check_recorded(request, meter, record)
     }
 
@@ -124,7 +124,7 @@ impl Driver {
         self.check_packed(request, exports, None, meter)
     }
 
-    pub(crate) fn check_packed(
+    pub fn check_packed(
         &mut self,
         request: CheckRequest,
         exports: &[crate::ExportSelection],
@@ -146,7 +146,7 @@ impl Driver {
     }
     /// Check `request`, answered from its request record when `record` names
     /// one that holds its answer.
-    pub(crate) fn check_recorded(
+    pub fn check_recorded(
         &mut self,
         request: CheckRequest,
         meter: &mut Meter,
@@ -155,7 +155,7 @@ impl Driver {
         self.check_reusing(request, meter, record, CheckReuse::Ordinary)
     }
 
-    pub(crate) fn check_for_dev(
+    pub fn check_for_dev(
         &mut self,
         request: CheckRequest,
         meter: &mut Meter,
@@ -183,10 +183,7 @@ impl Driver {
             })
         }
     }
-    pub(crate) fn check_for_authority(
-        &mut self,
-        request: CheckRequest,
-    ) -> io::Result<Arc<CheckProduct>> {
+    pub fn check_for_authority(&mut self, request: CheckRequest) -> io::Result<Arc<CheckProduct>> {
         hirsel_core_ids::published::catch_io(|| {
             self.check_inner::<false>(
                 request,
@@ -201,11 +198,11 @@ impl Driver {
         })
     }
 
-    pub(crate) fn check_for_editor(
+    pub fn check_for_editor(
         &mut self,
         request: CheckRequest,
-        cache: &mut crate::lsp::cache::Cache,
-        editor: &mut crate::lsp::cache::Check,
+        cache: &mut crate::editor_cache::Cache,
+        editor: &mut crate::editor_cache::Check,
     ) -> io::Result<Arc<CheckProduct>> {
         hirsel_core_ids::published::catch_io(|| {
             self.check_inner::<false>(
@@ -382,8 +379,8 @@ impl Driver {
     }
 }
 
-#[derive(Default)]
 pub struct Driver {
+    pub compiler: hirsel_core_ids::CompilerIdentity,
     pub schema_limits: hirsel_data::SchemaLimits,
     pub(crate) package_check: bool,
     #[cfg(test)]
@@ -394,10 +391,21 @@ pub struct Driver {
 }
 
 impl Driver {
-    pub(crate) fn with_schema_limits(schema_limits: hirsel_data::SchemaLimits) -> Self {
+    pub fn for_package_check(compiler: hirsel_core_ids::CompilerIdentity) -> Self {
         Self {
-            schema_limits,
-            ..Default::default()
+            package_check: true,
+            ..Self::new(compiler)
+        }
+    }
+    pub fn new(compiler: hirsel_core_ids::CompilerIdentity) -> Self {
+        Self {
+            compiler,
+            schema_limits: Default::default(),
+            package_check: false,
+            #[cfg(test)]
+            layers: Default::default(),
+            #[cfg(test)]
+            fresh_rows: false,
         }
     }
 }

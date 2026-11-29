@@ -65,7 +65,7 @@ const USER: &str = "cas";
 
 /// The user's content store: every build's objects and records, beside the
 /// package cache in the user's hirsel cache directory.
-pub(crate) fn user() -> PathBuf {
+pub fn user() -> PathBuf {
     hirsel_pkg::user_config::default_cache().with_file_name(USER)
 }
 /// The byte cap: sccache's default size.
@@ -83,7 +83,7 @@ pub(crate) struct Cas {
 
 impl Store {
     /// The content store at `root`.
-    pub(crate) fn cas(root: &Path) -> io::Result<Self> {
+    pub fn cas(root: &Path) -> io::Result<Self> {
         Self::content_store(root, true)
     }
 
@@ -131,7 +131,7 @@ impl Store {
 
     /// Remove `path`, a directory or file, by renaming it into a scratch
     /// directory first, so a crash leaves a temporary, never half of it.
-    pub(crate) fn retire(&self, path: &Path) -> io::Result<()> {
+    pub fn retire(&self, path: &Path) -> io::Result<()> {
         if present(fs::symlink_metadata(path))?.is_none() {
             return Ok(());
         }

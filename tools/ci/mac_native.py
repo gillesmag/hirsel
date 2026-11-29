@@ -46,6 +46,8 @@ SUITES = {
 ROOT = Path(__file__).resolve().parents[2]
 DRIVER = "hirsel-core-driver"
 DRIVER_DIR = ROOT / "crates" / DRIVER
+CLI_DIR = ROOT / "crates/hirsel-cli"
+ARGS_DIR = ROOT / "crates/hirsel-cli-args"
 DRIVER_WORKERS = 2
 COMMAND = "hirsel-driver-tests"
 COMMAND_DIR = ROOT / "crates" / COMMAND
@@ -135,8 +137,14 @@ def build_driver(destination, inputs):
     options = ["--locked", "--profile", "checked", "-p", DRIVER]
     env = os.environ.copy()
     harness = cargo_executable(["cargo", "test", *options, "--lib", "--no-run"], env, test=True)
+    cli = ["--locked", "--profile", "checked", "-p", "hirsel-cli"]
+    cli_harness = cargo_executable(["cargo", "test", *cli, "--lib", "--no-run"], env, test=True)
+    grammar = cargo_executable(
+        ["cargo", "test", "--locked", "--profile", "checked", "-p", "hirsel-cli-args", "--lib", "--no-run"],
+        env, test=True,
+    )
     identity = cargo_executable(
-        ["cargo", "test", *options, "--test", "compiler_identity", "--no-run"], env, test=True,
+        ["cargo", "test", *cli, "--test", "compiler_identity", "--no-run"], env, test=True,
     )
     commands = cargo_executable(
         ["cargo", "test", "--locked", "--profile", "checked", "-p", COMMAND, "--test", "command", "--no-run"],
@@ -150,7 +158,7 @@ def build_driver(destination, inputs):
         ["cargo", "test", "--locked", "--profile", "checked", "-p", COMMAND, "--test", "native", "--no-run"],
         env, test=True,
     )
-    compiler = cargo_executable(["cargo", "build", *options, "--bin", "hirsel"], env, test=False)
+    compiler = cargo_executable(["cargo", "build", *cli, "--bin", "hirsel"], env, test=False)
     subprocess.run(
         ["cargo", "rustc", "--locked", "--profile", "checked", "-p", "hirsel-core-rt", "--lib",
          "--features", "testing,memcheck,charge-observation,record", "--crate-type", "staticlib"],
@@ -161,8 +169,7 @@ def build_driver(destination, inputs):
     checked = Path(compiler).parent
     destination.mkdir(parents=True)
     files = {
-        "harness": harness, "command": commands, "record": record, "native": native,
-        "compiler_identity": identity, "compiler": compiler,
+        "harness": harness, "cli": cli_harness, "grammar": grammar, "command": commands, "record": record, "native": native, "compiler_identity": identity, "compiler": compiler,
         "scripted_record": checked / "libhirsel_core_rt.a",
     }
     for name, path in files.items():
@@ -183,7 +190,7 @@ def build_driver(destination, inputs):
 
 
 def seed_dev_cache(compiler, cache, env):
-    testdata = DRIVER_DIR / "src/testdata"
+    testdata = ROOT / "crates/hirsel-cli/src/testdata"
     with tempfile.TemporaryDirectory(prefix="hirsel-ci-dev-") as directory:
         work = Path(directory)
         subprocess.run(["/bin/sh", testdata / "dev_fixture.sh", ROOT / "core", testdata, work],
@@ -262,6 +269,7 @@ def run_driver(source, inputs, shard=0, shards=1):
         raise SystemExit("The place starter law requires Node")
     env = dict(os.environ, HIRSEL_JOBS="1", HIRSEL_LINK_KIT=str(kit),
                HIRSEL_DEV_TEST_DRIVER=str(source / "compiler"),
+               HIRSEL_REQUEST_TEST_HARNESS=str(source / "cli"),
                HIRSEL_CORE_RT_SCRIPTED_RECORD_ARCHIVE=str(scripted_record),
                HIRSEL_STORE_RETAIN=str((source / "store-retain").resolve(strict=True)),
                HIRSEL_PLACE_TEST_NODE=node,
@@ -269,10 +277,11 @@ def run_driver(source, inputs, shard=0, shards=1):
                HIRSEL_PLACE_TEST_TYPESCRIPT=str((inputs / "typescript.tgz").resolve(strict=True)))
     for variable, name in DRIVER_RUNTIMES.items():
         env[variable] = str((inputs / f"{name}.a").resolve(strict=True))
+    suites = [(source / "harness", DRIVER_DIR), (source / "cli", CLI_DIR),
+              (source / "grammar", ARGS_DIR), (source / "command", COMMAND_DIR), (source / "record", COMMAND_DIR), (source / "native", COMMAND_DIR)]
     all_cases = sorted(
         (case, executable, cwd)
-        for executable, cwd in ((source / "harness", DRIVER_DIR), (source / "command", COMMAND_DIR),
-                                (source / "record", COMMAND_DIR), (source / "native", COMMAND_DIR))
+        for executable, cwd in suites
         for case in driver_cases(executable, env, cwd=cwd)
     )
     cases = all_cases[shard::shards]
@@ -302,7 +311,7 @@ def run_driver(source, inputs, shard=0, shards=1):
           f"(shard {shard + 1}/{shards}, inventory {len(all_cases)}).")
     if shard != 0:
         return bool(failures)
-    failure = run_driver_case(source / "compiler_identity", env, COMPILER_IDENTITY_LAW)
+    failure = run_driver_case(source / "compiler_identity", env, COMPILER_IDENTITY_LAW, cwd=CLI_DIR)
     if failure:
         print(f"FAIL {failure}", flush=True)
     else:

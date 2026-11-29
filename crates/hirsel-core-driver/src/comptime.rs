@@ -161,7 +161,7 @@ impl CheckProduct {
             })
         });
         let value = known.unwrap_or_else(|| {
-            let value = crate::resident::CONSTANTS
+            let value = crate::working_sets::CONSTANTS
                 .get_or(address, || {
                     Ok::<_, std::convert::Infallible>(run(&Units::new(reached, set), &root))
                 })

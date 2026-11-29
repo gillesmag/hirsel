@@ -1,0 +1,626 @@
+use super::*;
+use hirsel_cli_args::{ExplainOption, FmtOption, Invocation, NewOption};
+#[path = "compute.rs"]
+mod compute;
+use launch::dev::compiler;
+
+#[path = "../check_library.rs"]
+mod check_library;
+#[path = "../compile_module.rs"]
+mod compile_module;
+use hirsel_pkg::read_source;
+
+fn compiler_worker(args: &[String]) -> Option<fn() -> i32> {
+    let [arg] = args else { return None };
+    match arg.as_str() {
+        compiler::WORKER => Some(compiler::run_worker),
+        hirsel_compiler::grant::module::WORKER => Some(compile_module::run_worker),
+        check_library::WORKER_ARG => Some(check_library::run_worker),
+        hirsel_compiler::read_source::WORKER_ARG => Some(read_source::run_worker),
+        hirsel_compiler::PUBLICATION_WORKER => Some(|| {
+            hirsel_core_driver::native::recipe_build::run_publication_worker(
+                hirsel_compiler_id::IDENTITY,
+            )
+        }),
+        _ => None,
+    }
+}
+
+pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::Error>> {
+    if let Some(worker) = compiler_worker(&args) {
+        return conclude(Outcome::Exit(worker()));
+    }
+    if let [worker, directory, libraries @ ..] = args.as_slice()
+        && worker == "--stage-toolchain-package"
+        && libraries.len() <= 1
+    {
+        crate::package_add::edit::stage(Path::new(directory), libraries.first().map(Path::new))?;
+        return conclude(Outcome::Exit(0));
+    }
+    let json = args
+        .iter()
+        .take_while(|arg| *arg != "--")
+        .any(|arg| arg == "--json");
+    if args.first().is_some_and(|arg| arg == "--json") {
+        let end = args
+            .iter()
+            .position(|arg| arg == "--")
+            .unwrap_or(args.len());
+        args[..end].rotate_left(1);
+    }
+    let parsed = hirsel_cli_args::parse_detailed(args.iter().cloned());
+    let action = match parsed {
+        Ok(action) => action,
+        Err(error) => {
+            use hirsel_cli_args::ParseError;
+            let name = hirsel_cli_args::command_path(&args);
+            if matches!(name, "version" | "upgrade") {
+                return conclude(Outcome::Exit(crate::operator_cli::upgrade::invalid_parse(
+                    name, &args, error, json,
+                )));
+            }
+            if matches!(name, "add" | "update") {
+                let plan = args
+                    .iter()
+                    .skip(1)
+                    .take_while(|arg| *arg != "--")
+                    .any(|arg| arg == "--plan");
+                return conclude(Outcome::Exit(operator_cli::package::invalid(
+                    name,
+                    plan,
+                    json,
+                    error.into_detail(),
+                )));
+            }
+            if name == "logs" {
+                let duplicate = matches!(error, ParseError::Duplicate { .. });
+                return conclude(Outcome::Exit(operator_cli::observe::invalid_logs(
+                    duplicate,
+                )));
+            }
+            if let ParseError::Duplicate { option, .. } = &error
+                && name.starts_with("lean ")
+            {
+                let label = match *option {
+                    "--inputs" => "Inputs",
+                    "--store" => "Store",
+                    "-o" => "Output",
+                    "--target" => "Target",
+                    _ => return Err(format!("invalid option for {name}").into()),
+                };
+                return Err(format!("option {label} must be given only once").into());
+            }
+            return conclude(Outcome::Exit(operator_cli::finite::invalid_parse(
+                name, error, json,
+            )));
+        }
+    };
+    let invocation = match action {
+        hirsel_cli_args::Action::Help(help) => {
+            return conclude(Outcome::Exit(operator_cli::finite::schema_help(help, json)));
+        }
+        hirsel_cli_args::Action::Version => {
+            crate::request::environment::print_version(hirsel_compiler_id::IDENTITY)?;
+            return conclude(Outcome::Exit(0));
+        }
+        hirsel_cli_args::Action::Invoke(invocation) => invocation,
+    };
+    match invocation {
+        Invocation::Version(request) => conclude(Outcome::Exit(
+            crate::operator_cli::upgrade::version(request),
+        )),
+        Invocation::Upgrade(request) => conclude(Outcome::Exit(
+            crate::operator_cli::upgrade::upgrade(request),
+        )),
+        Invocation::SettingsDescribe(request) => {
+            match request.positional.as_deref() {
+                None => {
+                    print!("{}", include_str!("../../../../docs/operator-settings.md"));
+                    print!("\n{}", crate::launch_settings::reference());
+                }
+                Some("launch") => print!("{}", crate::launch_settings::reference()),
+                Some(other) => return Err(format!("unknown settings owner: {other}").into()),
+            }
+            conclude(Outcome::Exit(0))
+        }
+        Invocation::OpInspect(request) => conclude(Outcome::Exit(operator_cli::inspect(request))),
+        Invocation::OpGet(request) => conclude(Outcome::Exit(operator_cli::finite::get(request))),
+        Invocation::Help(request) => conclude(Outcome::Exit(operator_cli::finite::help(request))),
+        Invocation::Attach(request) => {
+            conclude(crate::prof_command::attach(request).map(|()| Outcome::Exit(0))?)
+        }
+        Invocation::ProfileExport(request) => {
+            conclude(crate::prof_command::export(request).map(|()| Outcome::Exit(0))?)
+        }
+        Invocation::ProfileQuery(request) => {
+            conclude(crate::prof_command::query(request).map(|()| Outcome::Exit(0))?)
+        }
+        Invocation::Coverage(request) => conclude(crate::coverage::run(request)?),
+        Invocation::Lean(request) => conclude(lean::run(request).map(|()| Outcome::Exit(0))?),
+        Invocation::RegistryPublish(request) => {
+            crate::registry_publish::run(request, check_registry_member)?;
+            conclude(Outcome::Exit(0))
+        }
+        Invocation::RegistryRebind(request) => {
+            crate::registry_publish::rebind(request)?;
+            conclude(Outcome::Exit(0))
+        }
+        Invocation::Add(request) => conclude(Outcome::Exit(crate::package_add::run(request)?)),
+        Invocation::Update(request) => {
+            conclude(Outcome::Exit(crate::package_update::run(request)?))
+        }
+        Invocation::Audit(request) => conclude(Outcome::Exit(crate::package_audit::run(request)?)),
+        Invocation::Launcher(request) => match crate::launcher::run(request)? {},
+        Invocation::Serve(request) => {
+            if hirsel_core_driver::working_sets::serving() {
+                return Err("a resident compiler serves build and run requests only".into());
+            }
+            let serve = crate::resident::Serve::read(request)?;
+            conclude(Outcome::Exit(crate::resident::run(serve)?))
+        }
+        Invocation::Adopt(request) => conclude(Outcome::Exit(operator_cli::adopt::run(request))),
+        Invocation::Retire(request) => conclude(Outcome::Exit(operator_cli::retire::run(request))),
+        Invocation::Host(request) => match operator_cli::host(request)? {},
+        Invocation::Observe(request) => {
+            conclude(Outcome::Exit(operator_cli::observe::run(request)))
+        }
+        Invocation::Deploy(request) => conclude(Outcome::Exit(operator_cli::deploy(request))),
+        Invocation::Decide(request) => conclude(Outcome::Exit(operator_cli::decide(request))),
+        Invocation::Call(request) => conclude(Outcome::Exit(crate::call::run(
+            crate::call::Options::read(request)?,
+        )?)),
+        Invocation::Mcp(request) => conclude(Outcome::Exit(crate::call::mcp::run(request)?)),
+        Invocation::Dev(request) => conclude(Outcome::Exit(launch::dev::run(request)?)),
+        Invocation::DevControl(request) => {
+            conclude(Outcome::Exit(launch::dev::control::run(request)))
+        }
+        Invocation::DevToken(request) => {
+            crate::cli_tools::place_starter::print_token(request)?;
+            conclude(Outcome::Exit(0))
+        }
+        Invocation::Store(request) => launch::store_tool(request),
+        Invocation::Sdk(mut request) => {
+            use hirsel_cli_args::SdkOption;
+            if request.command.name == "sdk ts-protocol" {
+                crate::sdk_command::write_ts_protocol(request)?;
+                return conclude(Outcome::Exit(0));
+            }
+            if request.command.name == "sdk ts"
+                && request
+                    .options
+                    .iter()
+                    .any(|opt| matches!(opt,SdkOption::Target(t) if t == compute::TARGET))
+            {
+                compute::sdk(request)?;
+                return conclude(Outcome::Exit(0));
+            }
+            let emit = request
+                .options
+                .extract_if(.., |option| matches!(option, SdkOption::Emit(_)))
+                .filter_map(|option| match option {
+                    SdkOption::Emit(value) => Some(value),
+                    _ => None,
+                })
+                .last();
+            let kind = output_kind(request.command.name, emit.as_deref())?;
+            if request.command.name == "sdk swift" {
+                crate::sdk_command::swift::run(request)?;
+                return conclude(Outcome::Exit(0));
+            }
+            for option in &request.options {
+                if let SdkOption::Target(target) = option {
+                    admit_target(target, kind)?;
+                }
+            }
+            crate::sdk_command::run(crate::sdk_command::Options::read(request)?)?;
+            conclude(Outcome::Exit(0))
+        }
+        Invocation::Tape(request) => {
+            conclude(Outcome::Exit(operator_cli::finite::tape_export(request)))
+        }
+        Invocation::Simple(request) if request.command.name == "manifest show" => {
+            crate::release_manifest::show(Path::new(
+                request
+                    .positional
+                    .as_deref()
+                    .ok_or("manifest show requires a path")?,
+            ))?;
+            conclude(Outcome::Exit(0))
+        }
+        Invocation::Simple(request) => conclude(Outcome::Exit(operator_cli::finite::schema_help(
+            Some(request.command),
+            json,
+        ))),
+        Invocation::New(request) => {
+            let directory = request
+                .positional
+                .as_deref()
+                .ok_or("new requires a package directory")?;
+            let template = match request.options.as_slice() {
+                [] => crate::cli_tools::Scaffold::Application,
+                [NewOption::Lib] => crate::cli_tools::Scaffold::Library,
+                [NewOption::Place] => crate::cli_tools::Scaffold::Place,
+                _ => return Err("--lib and --place are mutually exclusive".into()),
+            };
+            crate::cli_tools::scaffold(Path::new(directory), template)?;
+            let dependencies: &[_] = if template == crate::cli_tools::Scaffold::Place {
+                &["jwtbind", "runner", "std", "store"]
+            } else {
+                &["std"]
+            };
+            hirsel_pkg::fs::atomic_write(
+                &Path::new(directory).join("hirsel.lock"),
+                hirsel_pkg::package_lock::scaffold(dependencies).as_bytes(),
+            )?;
+            crate::cli_tools::print_scaffold_summary(directory, template);
+            conclude(Outcome::Exit(0))
+        }
+        Invocation::Fmt(request) => {
+            use hirsel_core_syntax::{FormatAction, ParseMode};
+            let action = if request.options.contains(&FmtOption::FmtCheck) {
+                FormatAction::Check
+            } else {
+                FormatAction::Write
+            };
+            let explicit_data = request.options.contains(&FmtOption::FmtData);
+            let data_file = request
+                .positional
+                .as_deref()
+                .is_some_and(|p| Path::new(p).extension().is_some_and(|ext| ext == "hcfg"));
+            let mode = if explicit_data || data_file {
+                if request.options.contains(&FmtOption::Signatures) {
+                    return Err("data and signature modes are mutually exclusive".into());
+                }
+                if request
+                    .positional
+                    .as_deref()
+                    .is_some_and(|p| Path::new(p).is_dir())
+                {
+                    return Err("data formatting requires a file or --stdin".into());
+                }
+                ParseMode::Data
+            } else if request.options.contains(&FmtOption::Signatures) {
+                ParseMode::Signatures
+            } else {
+                ParseMode::Source
+            };
+            let stdin = request.options.contains(&FmtOption::FmtStdin);
+            let status = match (stdin, request.positional.as_deref()) {
+                (true, None) => crate::cli_tools::format_stdin(action, mode)?,
+                (false, Some(path)) => crate::cli_tools::format(Path::new(path), action, mode)?,
+                _ => return Err("fmt requires one of FILE, DIR, or --stdin".into()),
+            };
+            conclude(Outcome::Exit(status))
+        }
+        Invocation::Explain(request) => {
+            crate::cli_tools::explain(
+                request.positional.as_deref(),
+                request.options.contains(&ExplainOption::ListRules),
+                request.options.contains(&ExplainOption::Json),
+            )?;
+            conclude(Outcome::Exit(0))
+        }
+        Invocation::ConfigExport(request) => {
+            let path = request.positional.ok_or("config export requires FILE")?;
+            if request.options.is_empty() {
+                return Err("config export requires --json".into());
+            }
+            hirsel_config_schema::export(
+                Path::new(&path),
+                &hirsel_config_schema::catalog(),
+                std::io::stdout().lock(),
+            )?;
+            conclude(Outcome::Exit(0))
+        }
+        Invocation::ConfigVectorPackage(request) => {
+            let (Some(package), [vector, directory]) =
+                (request.positional.as_deref(), request.arguments.as_slice())
+            else {
+                return Err(
+                    "config vector-package requires PACKAGE.hcfg VECTOR.hcfg ABSOLUTE_FIXTURE_DIR"
+                        .into(),
+                );
+            };
+            let composed = hirsel_config_schema::vector_package(
+                Path::new(package),
+                Path::new(vector),
+                Path::new(directory),
+            )?;
+            std::io::Write::write_all(&mut std::io::stdout().lock(), composed.as_bytes())?;
+            conclude(Outcome::Exit(0))
+        }
+        Invocation::Lsp(_) => conclude(Outcome::Exit(crate::lsp::run()?)),
+        Invocation::Compiler(request) => run_compiler(request, None),
+    }
+}
+
+/// Run the request `args` names (the arguments after the program name) and
+/// exit with its status, through a resident compiler when one serves the
+/// request's store (`crate::resident`). Process setup (allocator guard,
+/// signal dispositions, inherited descriptors) is the caller's.
+pub fn main(mut args: Vec<String>) -> ! {
+    if args
+        .first()
+        .is_some_and(|arg| arg == module::STORE_RETAIN_WORKER)
+    {
+        args[0] = "build".into();
+        let error = run(args)
+            .err()
+            .expect("a one-shot worker exits in conclude");
+        std::process::exit(report_request_error(error.as_ref()));
+    }
+    if args
+        .first()
+        .is_some_and(|arg| arg == hirsel_core_ids::module_build::WORKER)
+    {
+        args[0] = "build".into();
+        let error = run(args)
+            .err()
+            .expect("a one-shot worker exits in conclude");
+        use hirsel_core_ids::module_build::ModuleBuild;
+        let rejected = error
+            .downcast_ref::<std::io::Error>()
+            .and_then(std::io::Error::get_ref)
+            .and_then(|cause| cause.downcast_ref::<hirsel_core_driver::checked::RejectedCheck>())
+            .is_some_and(|r| {
+                r.product.resources.is_empty()
+                    && r.product.incomplete.is_empty()
+                    && !r.product.diagnostics.is_empty()
+            });
+        let reply = if rejected {
+            ModuleBuild::Rejected
+        } else {
+            ModuleBuild::ToolRefusal
+        };
+        println!("{}", serde_json::to_string(&reply).unwrap());
+        std::process::exit(report_request_error(error.as_ref()));
+    }
+    if let Some(worker) = compiler_worker(&args) {
+        std::process::exit(worker());
+    }
+    let structured = structured_execution(&args);
+    if structured.is_none()
+        && let Some(code) = crate::resident::submit(&args)
+    {
+        std::process::exit(code);
+    }
+    let error = match run(args) {
+        Ok(outcome) => match conclude(outcome) {
+            Ok(_) => unreachable!("a one-shot request exits in conclude"),
+            Err(e) => e,
+        },
+        Err(e) => e,
+    };
+    if let Some(command) = structured {
+        use operator_cli::finite::{Envelope, Failure};
+        let mut env = Envelope::read(command);
+        env.contract = "execute";
+        env.fail(Failure::input("execution", error));
+        std::process::exit(env.render(true));
+    }
+    std::process::exit(report_request_error(error.as_ref()))
+}
+
+fn structured_execution(args: &[String]) -> Option<&'static str> {
+    let mut before = args.iter().take_while(|arg| arg.as_str() != "--");
+    if !before.clone().any(|arg| arg == "--json") {
+        return None;
+    }
+    let mut action = before.by_ref().filter(|arg| arg.as_str() != "--json");
+    match action.next().map(String::as_str) {
+        Some("run") => Some("run"),
+        Some("prof") if action.next().is_some_and(|arg| arg == "run") => Some("prof run"),
+        Some("tape") if action.next().is_some_and(|arg| arg == "replay") => Some("tape replay"),
+        Some("build") if args.windows(2).any(|w| w == ["--emit", "recipe"]) => Some("build"),
+        _ => None,
+    }
+}
+
+fn check_registry_member(
+    resolution: &hirsel_pkg::package_resolve::Resolution,
+    id: &hirsel_pkg::package_content::Id,
+    libraries: Option<&str>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let manifest = &resolution.workspace.members[id].manifest_path;
+    let check = hirsel_cli_args::COMMANDS
+        .iter()
+        .find(|spec| spec.name == "check")
+        .unwrap();
+    let invocation = Request {
+        command: check,
+        positional: Some(manifest.parent().unwrap().to_string_lossy().into_owned()),
+        options: libraries
+            .map(|path| Opt::Libraries(path.to_owned()))
+            .into_iter()
+            .collect(),
+        arguments: Vec::new(),
+    };
+    let app = resolution.package_dir(
+        id,
+        true,
+        hirsel_core_driver::installation::installed_packages,
+    )?;
+    match run_compiler_request(
+        invocation,
+        check.name,
+        OutputKind::Executable,
+        false,
+        None,
+        None,
+        PackageInput::Captured(app),
+        None,
+        None,
+        None,
+    ) {
+        Ok(Outcome::Exit(0)) => Ok(()),
+        other => {
+            if let Err(error) = other {
+                report_request_error(error.as_ref());
+            }
+            Err(format!("registry publish: {} does not check", manifest.display()).into())
+        }
+    }
+}
+
+pub(crate) fn build_for_dev(
+    args: Vec<String>,
+    build: &mut hirsel_core_driver::dev_build::Build<'_>,
+) -> Result<Outcome, Box<dyn std::error::Error>> {
+    match hirsel_cli_args::parse(args)? {
+        hirsel_cli_args::Action::Invoke(Invocation::Compiler(request))
+            if request.command.name == "build" =>
+        {
+            run_compiler(request, Some(build))
+        }
+        _ => Err("the dev compiler expects a build request".into()),
+    }
+}
+
+fn run_compiler(
+    mut invocation: Request<Opt>,
+    dev: Option<&mut hirsel_core_driver::dev_build::Build<'_>>,
+) -> Result<Outcome, Box<dyn std::error::Error>> {
+    if invocation.command.name == "build"
+        && invocation
+            .options
+            .iter()
+            .any(|opt| matches!(opt,Opt::Target(t) if t == compute::TARGET))
+    {
+        compute::build(invocation.positional, invocation.options, false)?;
+        return conclude(Outcome::Exit(0));
+    }
+    if invocation.command.name == "tape replay"
+        && !invocation.options.iter().any(|o| matches!(o, Opt::Tape(_)))
+    {
+        return conclude(Outcome::Exit(operator_cli::desk::replay(invocation)));
+    }
+    let structured = matches!(invocation.command.name, "run" | "prof run")
+        && invocation.options.contains(&Opt::Json);
+    let streams = if structured {
+        if invocation.options.contains(&Opt::Resident) {
+            return Err("structured execution requires the caller's guest descriptors and refuses --resident".into());
+        }
+        match launch::guest_streams() {
+            Ok(streams) => Some(streams),
+            Err(error) => {
+                use operator_cli::finite::{Envelope, Failure};
+                let mut env = Envelope::read(invocation.command.name);
+                env.contract = "execute";
+                env.fail(Failure::input("guest_streams", error));
+                return conclude(Outcome::Exit(env.render(true)));
+            }
+        }
+    } else {
+        None
+    };
+    let emit = invocation
+        .options
+        .extract_if(.., |option| matches!(option, Opt::Emit(_)))
+        .filter_map(|option| match option {
+            Opt::Emit(value) => Some(value),
+            _ => None,
+        })
+        .last();
+    let emit_recipe = emit.as_deref() == Some("recipe");
+    if emit_recipe
+        && (invocation.command.name != "build"
+            || !invocation
+                .options
+                .iter()
+                .any(|o| matches!(o, Opt::CodeStore(_)))
+            || invocation.options.iter().any(|o| {
+                matches!(
+                    o,
+                    Opt::Recipe(_)
+                        | Opt::Output(_)
+                        | Opt::ReleaseManifest(_)
+                        | Opt::LogicalChargeReport(_)
+                )
+            }))
+    {
+        return conclude(Outcome::Exit(operator_cli::finite::invalid(
+            invocation.command.name,
+            "--emit recipe requires build --code-store DIR and refuses executable output options"
+                .into(),
+            invocation.options.contains(&Opt::Json),
+        )));
+    }
+    let output_kind = output_kind(
+        invocation.command.name,
+        emit.as_deref().filter(|_| !emit_recipe),
+    )?;
+    let profile = matches!(invocation.command.name, "prof run" | "prof replay")
+        .then(|| crate::prof_command::Run::read(&mut invocation))
+        .transpose()?;
+    let command = launch::fleet_cli::prepare(&mut invocation)?;
+    if command == "tape replay"
+        && invocation
+            .options
+            .iter()
+            .any(|option| matches!(option, Opt::HostState(_)))
+    {
+        return conclude(Outcome::Exit(operator_cli::replay(invocation)?));
+    }
+    let (package_mode, package_store, pack_out) = packages::options(&mut invocation, command);
+    let transport = package_mode.transport();
+    let mut remote_settings = crate::launch_settings::Assignments::default();
+    for setting in invocation.options.extract_if(
+        ..,
+        |opt| matches!(opt, Opt::Setting(value) if value.starts_with("host.remote.")),
+    ) {
+        if let Opt::Setting(value) = setting {
+            remote_settings.insert(&value)?;
+        }
+    }
+    let checks_source = matches!(command, "check" | "build" | "run");
+    let config = if transport.is_offline() && !checks_source {
+        None
+    } else {
+        hirsel_pkg::user_config::load()?
+    };
+    if checks_source
+        && let Some(data) = config
+            .as_ref()
+            .and_then(|c| c.host.as_ref())
+            .and_then(|h| h.data.as_ref())
+    {
+        use crate::launch_settings::{SCHEMA_DEPTH, SCHEMA_NODES};
+        for (field, value) in [
+            (SCHEMA_NODES, data.schema_nodes),
+            (SCHEMA_DEPTH, data.schema_depth),
+        ] {
+            if let Some(n) = value {
+                invocation
+                    .options
+                    .push(Opt::Setting(format!("{}={n}", field.key)));
+            }
+        }
+    }
+    if command == "run" {
+        flags::foreign_arguments(
+            &mut invocation,
+            config.as_ref().and_then(|c| c.foreign.as_ref()),
+        )?;
+    }
+    let cache = config
+        .and_then(|c| c.cache)
+        .filter(|_| !transport.is_offline());
+    let remote =
+        hirsel_core_driver::store::remote::for_request(&transport, cache, remote_settings)?;
+    let store = hirsel_pkg::package_store::PackageStore::with_transport(package_store, transport);
+    if matches!(command, "lock" | "fetch" | "pack") {
+        return packages::run(invocation, store, package_mode, pack_out, remote);
+    }
+    run_compiler_request(
+        invocation,
+        command,
+        output_kind,
+        emit_recipe,
+        profile,
+        streams,
+        PackageInput::Discover(package_mode, store),
+        remote,
+        None,
+        dev,
+    )
+}

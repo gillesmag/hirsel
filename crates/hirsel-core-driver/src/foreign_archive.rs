@@ -31,7 +31,7 @@ pub(crate) fn archive_ref(row: &ForeignArchiveCapture) -> ObjectRef {
 /// The recipe's `Foreign` bindings that carry FFI-1's launch rules: a
 /// binding whose pin is a contained module's gives no process authority, so
 /// it needs no `--grant` approval and writes no `foreign:` line (FFI-14).
-pub(crate) fn native_bindings(
+pub fn native_bindings(
     recipe: &hirsel_core_ir::release_recipe::Recipe,
 ) -> impl Iterator<Item = &hirsel_core_ir::release_recipe::GrantBinding> {
     let contained = |pin: ObjectRef| {

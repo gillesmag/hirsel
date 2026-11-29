@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 
-pub(crate) struct Baseline(BTreeMap<String, Expected>);
+pub struct Baseline(BTreeMap<String, Expected>);
 
 #[derive(Default)]
 struct Expected {
@@ -89,7 +89,7 @@ impl Row {
 }
 
 impl Baseline {
-    pub(crate) fn read(path: &Path) -> io::Result<Self> {
+    pub fn read(path: &Path) -> io::Result<Self> {
         let text = std::fs::read_to_string(path)?;
         Self::parse(&text)
             .ok_or_else(|| io::Error::other(format!("{}: invalid law baseline", path.display())))

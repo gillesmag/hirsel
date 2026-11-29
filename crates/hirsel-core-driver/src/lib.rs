@@ -1,37 +1,30 @@
 //! Compile explicit source and signature snapshots into published products.
-pub mod call;
-mod checked;
+pub mod checked;
 pub use checked::Driver;
 pub use hirsel_core_ids::module_build::ExportSelection;
-pub mod cli_tools;
 pub mod code_admission;
 pub mod code_store;
-pub mod describe;
-mod launch_settings;
+#[cfg(any(test, feature = "native-test-fixtures"))]
+#[path = "../tests/support/mod.rs"]
+pub mod test_fixtures;
 use checked::{Checked, RejectedCheck};
-mod diagnostics;
+pub mod diagnostics;
 mod entry_show;
-mod exec_launch;
-mod foreign_archive;
-mod foreign_header;
-mod image;
+pub mod exec_launch;
+pub mod foreign_archive;
+pub mod foreign_header;
+pub mod image;
 mod image_index;
 mod image_unit;
-mod inspect;
 pub mod installation;
-pub(crate) mod launcher;
 #[cfg(test)]
 use hirsel_test_platform::loopback;
-mod operator;
-mod operator_cli;
-mod product;
-mod property_corpus;
+pub mod product;
+pub mod property_corpus;
 mod resident_link;
-pub mod sdk_command;
 #[cfg(test)]
 mod secret_prompt_fixture;
 pub mod store_retain;
-mod tape_cli;
 #[cfg(test)]
 mod terminal_fixture;
 pub use product::PackageProduct;
@@ -42,39 +35,29 @@ mod check_index;
 mod check_request;
 pub use check_request::CheckRequest;
 mod comptime;
-mod coverage;
-mod executable;
+pub mod coverage;
+pub mod executable;
 mod flow;
-mod host;
+pub mod host;
 mod instance_walk;
 mod instances;
-mod law_lock;
-mod lsp;
-mod native;
-mod native_debug;
-mod native_entry;
+pub mod law_lock;
+pub mod native;
+pub mod native_debug;
+pub mod native_entry;
 mod native_facts;
 mod native_object;
 mod native_sources;
-mod package_add;
-mod package_audit;
-mod package_update;
-mod parse_cache;
+pub mod parse_cache;
 mod prebuild;
-mod prof_command;
-#[cfg(test)]
-mod registry_laws;
-mod registry_publish;
-mod release_manifest;
 mod unsupported_reach;
 pub use prebuild::Prebuilt;
 mod core_inventory;
 mod layers;
-mod reach;
-mod reachability;
-pub mod request;
-mod request_record;
-mod test_run;
+pub mod reach;
+pub mod reachability;
+pub mod request_record;
+pub mod test_run;
 mod tool_inputs;
 pub use core_inventory::{allowlist, core_declarations, core_inventory};
 pub use hirsel_core_layout::OutputKind;
@@ -85,17 +68,16 @@ pub use native::{
 pub use reach::ReachCounters;
 pub use reachability::{GapStop, Reachable, default_target};
 pub use test_run::{Runner, Source, TestCache, TestOutcome, TestSession};
-mod meter;
+pub mod meter;
 pub use diagnostics::{
     Applicability, AvailableMember, Diagnostic, DiagnosticCause, Edit, Fix, IncompleteDiagnostic,
     ResourceDiagnostic, SourceFiles, SourceSite, line_column,
 };
 pub use image::{CoreImage, LibraryInput};
 pub use instances::{InstanceStop, Units, collect_instances};
-mod resident;
 mod reuse;
 mod source_delta;
-mod store;
+pub mod store;
 use hirsel_core_front::{CoreCheck, DataDeclarations, Emitter, ModuleInput, Program};
 use hirsel_core_ids::{ContentHash, DefPath, PackageId, encoding};
 use hirsel_core_ir::Module;
@@ -106,7 +88,7 @@ use hirsel_core_resolve::{
 use hirsel_core_syntax::{Symbols, SyntaxFile};
 pub use meter::{Measurements, Meter, Stage};
 pub use reuse::DefinitionKey;
-use reuse::{Keys, compiler_identity};
+use reuse::Keys;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -157,6 +139,7 @@ pub use program_exports::PackExportDecl;
 use program_exports::{ProgramExport, ProgramExportRole};
 #[derive(Clone)]
 pub struct CheckProduct {
+    pub compiler: hirsel_core_ids::CompilerIdentity,
     authority: reachability::authority::Facts,
     authority_cards: reachability::authority::Cards,
     authority_refusal: Option<String>,
@@ -190,8 +173,25 @@ pub struct CheckProduct {
     constant_values: Arc<comptime::Values>,
 }
 impl CheckProduct {
-    fn empty(index: Arc<NameIndex>) -> Self {
+    pub fn authority_cards(&self) -> &reachability::authority::card::Cards {
+        &self.authority_cards
+    }
+    pub fn authority_facts(&self) -> &reachability::authority::Facts {
+        &self.authority
+    }
+    pub fn authority_refusal(&self) -> Option<&str> {
+        self.authority_refusal.as_deref()
+    }
+    pub fn definition_reads(&self, id: DefinitionId) -> impl Iterator<Item = DefinitionId> + '_ {
+        self.headers
+            .row(id)
+            .into_iter()
+            .flat_map(|row| row.reads.iter().chain(&row.body_reads).copied())
+    }
+
+    fn empty(compiler: hirsel_core_ids::CompilerIdentity, index: Arc<NameIndex>) -> Self {
         Self {
+            compiler,
             index,
             authority: BTreeMap::new(),
             authority_cards: BTreeMap::new(),
@@ -225,7 +225,7 @@ impl CheckProduct {
         self.diagnostics.is_empty() && self.incomplete.is_empty() && self.resources.is_empty()
     }
     /// Definitions in the request's sources, including those with reused check results.
-    pub(crate) fn checked_definitions(&self) -> usize {
+    pub fn checked_definitions(&self) -> usize {
         self.index.definitions.len() - self.index.definitions.base_len()
     }
     /// The identities of the rechecked bodies, independent of traversal order.
@@ -309,7 +309,7 @@ impl Driver {
                 };
                 let hash = {
                     hirsel_core_front::cost_scope!("non-check", "source byte hashing");
-                    crate::resident::source_hash(&s.file, &bytes)
+                    crate::working_sets::source_hash(&s.file, &bytes)
                 };
                 bytes_total += bytes.len();
                 let name = s.name(request.manifest.as_deref())?;
@@ -327,7 +327,7 @@ impl Driver {
             }
         }
         meter.finish("load/source files and hashes");
-        let compiler = compiler_identity();
+        let compiler = self.compiler.0;
         meter.finish("load/compiler identity");
         let image = match &request.library {
             LibraryInput::Image(i) | LibraryInput::ReachableImage(i) => Some(Arc::clone(i)),
@@ -377,6 +377,10 @@ impl Driver {
                         &resolution_inputs,
                     )? =>
                 {
+                    if trace_work && dev.is_some() {
+                        // The exact record bypassed both parsing and the dev parse cache.
+                        meter::trace::parse_work(0, 0, 0);
+                    }
                     meter.finish("request record/hit");
                     return Ok(Checked::Hit(hit));
                 }
@@ -395,13 +399,13 @@ impl Driver {
         for p in &request.inputs.packages {
             p.intern(&mut symbols);
         }
-        let mut symbol_prefix = crate::resident::serving()
+        let mut symbol_prefix = crate::working_sets::serving()
             .then(|| {
                 native::key(
                     "hirsel.resident-symbols-base.v1",
                     &(
                         image.as_ref().map(|i| i.identity),
-                        crate::resident::symbol_suffix(&symbols, base_symbols),
+                        crate::working_sets::symbol_suffix(&symbols, base_symbols),
                     ),
                 )
             })
@@ -412,7 +416,7 @@ impl Driver {
                     "hirsel.parse-cache-symbols-base.v1",
                     &(
                         image.as_ref().map(|i| i.identity),
-                        crate::resident::symbol_suffix(&symbols, base_symbols),
+                        crate::working_sets::symbol_suffix(&symbols, base_symbols),
                     ),
                 )
             })
@@ -445,7 +449,7 @@ impl Driver {
                     derive.as_ref(),
                 )?
             } else if let Some(prefix) = &mut symbol_prefix {
-                let (key, output, parsed) = resident::parse_file(
+                let (key, output, parsed) = working_sets::parse_file(
                     prefix,
                     &mut symbols,
                     *hash,
@@ -503,7 +507,7 @@ impl Driver {
             index.configure_core(core);
         }
         let index = Arc::new(index);
-        let mut result = CheckProduct::empty(Arc::clone(&index));
+        let mut result = CheckProduct::empty(self.compiler, Arc::clone(&index));
         result.bytes = bytes_total;
         result.image = image.clone();
         if let Some(directory) = &image_directory
@@ -584,7 +588,7 @@ impl Driver {
                         Ok(rows)
                     }
                 };
-                resident::RESOLVED
+                working_sets::RESOLVED
                     .get_or(key, resolve)
                     .unwrap_or_else(|rows| rows)
             })
@@ -734,7 +738,7 @@ impl Driver {
                 let module = &modules[fd.at.module as usize];
                 let recorded = if same_shape && !duplicated.contains(&fd.path) {
                     let source = keys.body_source(&index, &fd.path, module, fd.at.item, item)?;
-                    recorded_definition(&store, &prior, &fd.path)?
+                    body::recorded_definition(&store, &prior, &fd.path)?
                         .filter(|product| product.key.body == source)
                 } else {
                     None
@@ -781,7 +785,7 @@ impl Driver {
                 } else if let Some(product) = recorded {
                     Some(Arc::new(product))
                 } else {
-                    prior_definition(&store, &prior, &fd.path, &key, key_hash, &mut pointer)?
+                    body::prior_definition(&store, &prior, &fd.path, &key, key_hash, &mut pointer)?
                         .map(Arc::new)
                 };
                 let cached = cached.filter(|_| match &mut editor {
@@ -1020,70 +1024,14 @@ impl Driver {
         Ok(Checked::Product(result, record.map(|(_, key)| key)))
     }
 }
-fn encode<T: Serialize>(value: &T) -> io::Result<Vec<u8>> {
+pub fn encode<T: Serialize>(value: &T) -> io::Result<Vec<u8>> {
     hirsel_core_front::cost_scope!("encoding", "canonical key encoding");
     let mut bytes = Vec::with_capacity(64);
     encoding::write_fixed(&mut bytes, value)?;
     Ok(bytes)
 }
-fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Option<T> {
+pub fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Option<T> {
     encoding::read_fixed(bytes).ok()
-}
-/// A body record checked under the current key: the one the prior
-/// publication's live row names when the row carries the key, else the one
-/// the key's pointer names, which an earlier request of another shape wrote.
-/// The record's own path and key must match; anything else is a miss. Only
-/// its head is read; its IR is read on demand. A key pointer hashed for the
-/// lookup is left in `pointer`.
-fn prior_definition(
-    store: &Store,
-    prior: &check_index::ProgramIndex,
-    path: &DefPath,
-    key: &DefinitionKey,
-    key_hash: ContentHash,
-    pointer: &mut Option<ContentHash>,
-) -> io::Result<Option<DefinitionProduct>> {
-    let record = match prior.live(path) {
-        Some((row_key, record)) if row_key == key_hash => Some(record),
-        _ => {
-            let at = check_index::key_pointer(path, key_hash)?;
-            *pointer = Some(at);
-            check_index::keyed_record(store, at)?
-        }
-    };
-    let Some(record) = record else {
-        return Ok(None);
-    };
-    Ok(body_record(store, record, path)?.filter(|product| product.key == *key))
-}
-/// The body record a live row of the prior publication names, when it is
-/// the record of `path`. Its key is the key under the prior shape.
-fn recorded_definition(
-    store: &Store,
-    prior: &check_index::ProgramIndex,
-    path: &DefPath,
-) -> io::Result<Option<DefinitionProduct>> {
-    let Some((_, record)) = prior.live(path) else {
-        return Ok(None);
-    };
-    body_record(store, record, path)
-}
-/// The body record `record`, when it is the record of `path`.
-fn body_record(
-    store: &Store,
-    record: ContentHash,
-    path: &DefPath,
-) -> io::Result<Option<DefinitionProduct>> {
-    hirsel_core_front::cost_scope!("non-check", "prior body record read");
-    let Some(head) = store.get_body_head(record)? else {
-        return Ok(None);
-    };
-    let source = body::IrSource {
-        store: store.clone(),
-        reader: None,
-    };
-    let product = DefinitionProduct::from_head(&head, record, body::decode_head, source);
-    Ok(product.filter(|product| product.definition == *path))
 }
 /// A record's sites are canonical. An image body is reported as it stands, so
 /// bind its sites and anchors to the image's items once, when it is decoded;
@@ -1123,3 +1071,7 @@ fn bind_record_sites(product: &mut DefinitionProduct, headers: &reuse::Headers) 
 }
 #[cfg(test)]
 use hirsel_test_platform::openat2_required;
+
+pub mod dev_build;
+pub mod editor_cache;
+pub mod working_sets;

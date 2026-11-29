@@ -15,17 +15,32 @@ fn core_product_under_source_std_builds_core_templates_at_std_rows() {
         ..build(vec![
             core(vec![]),
             std_pkg(),
-            pkg("app", &["core", "std"], vec![src("main", "main.hirsel", false, lit(MAIN))]),
+            pkg(
+                "app",
+                &["core", "std"],
+                vec![src("main", "main.hirsel", false, lit(MAIN))],
+            ),
         ])
     };
     let dir = tempfile::tempdir().unwrap();
-    let inputs = materialize(&req, false, &dir.path().join("checkout"), &mut BTreeSet::new());
+    let inputs = materialize(
+        &req,
+        false,
+        &dir.path().join("checkout"),
+        &mut BTreeSet::new(),
+    );
     let options = NativeOptions {
         cas: dir.path().join("cas"),
         output: dir.path().join("program"),
         ..native_options(Backend::Cranelift, dir.path())
     };
-    let answer = request(&mut Driver::default(), &req, inputs, dir.path().join("store"), Some(options));
+    let answer = request(
+        &mut Driver::new(hirsel_compiler_id::IDENTITY),
+        &req,
+        inputs,
+        dir.path().join("store"),
+        Some(options),
+    );
     assert_eq!(
         answer.native.as_ref().and_then(|native| native.get("exit")),
         Some(&serde_json::json!(7)),

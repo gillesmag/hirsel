@@ -7,6 +7,7 @@ use std::io::{BufRead, Read, Write};
 /// Resolve a Store export under ordinary admission, then check the exact file-declared
 /// Publish row before compiling its adapter.
 fn prepare_publication_call(
+    compiler: hirsel_core_ids::CompilerIdentity,
     bundle: &[u8],
     request: &PublishRequest,
     limits: &AdmissionLimits,
@@ -38,7 +39,7 @@ fn prepare_publication_call(
         wire::Backend::Cranelift => Backend::Cranelift,
         wire::Backend::Llvm => Backend::Llvm,
     };
-    let options = module_options(backend, publication.recipe.launch.target.clone());
+    let options = module_options(compiler, backend, publication.recipe.launch.target.clone());
     let target = hirsel_core_layout::Target::from_triple(&options.target)
         .ok_or_else(|| NativeStop::Entry(format!("unsupported target {}", options.target)))?;
     let sources = bind_annexes(
@@ -100,7 +101,7 @@ fn prepare_publication_call(
         },
         policy: 0,
         abi: hirsel_mod::abi(),
-        compiler: crate::reuse::compiler_identity(),
+        compiler: compiler.0,
         coreir: request.module_root(),
         text_align: 64,
         data_align: 64,
@@ -113,9 +114,9 @@ fn prepare_publication_call(
     Ok(image.encode())
 }
 
-pub(crate) fn run_publication_worker() -> i32 {
+pub fn run_publication_worker(compiler: hirsel_core_ids::CompilerIdentity) -> i32 {
     let run = || -> Result<(), Box<dyn std::error::Error>> {
-        let limits = crate::launcher::admit::limits();
+        let limits = crate::code_admission::limits::control_limits();
         let input = io::stdin().lock();
         let mut input =
             input.take(crate::code_admission::publication_bundle_limit(&limits)? as u64 + 1);
@@ -127,7 +128,7 @@ pub(crate) fn run_publication_worker() -> i32 {
         if input.limit() == 0 {
             return Err("publication compiler input exceeds its limit".into());
         }
-        let image = prepare_publication_call(&bundle, &request, &limits)?;
+        let image = prepare_publication_call(compiler, &bundle, &request, &limits)?;
         io::stdout().lock().write_all(&image)?;
         Ok(())
     };
@@ -140,8 +141,13 @@ pub(crate) fn run_publication_worker() -> i32 {
     }
 }
 
-fn module_options(backend: Backend, target: String) -> NativeOptions {
+fn module_options(
+    compiler: hirsel_core_ids::CompilerIdentity,
+    backend: Backend,
+    target: String,
+) -> NativeOptions {
     NativeOptions {
+        compiler,
         backend,
         target,
         output_kind: OutputKind::Module,

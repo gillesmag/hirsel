@@ -57,10 +57,7 @@ fn runner_describe_launch_is_bounded_and_precedes_serve() {
     for allowance in [0, 1] {
         let report = run_runner_launch(&product, "law_main", allowance, true);
         assert_eq!(report.outcome, eval::Outcome::Returned(vec![2]));
-        assert_eq!(
-            report.stdout.len(),
-            crate::describe::PLACE_CAPACITY_ERR_LEN as usize
-        );
+        assert_eq!(report.stdout.len(), size_of::<u32>() + 2 * size_of::<u64>());
         assert_eq!(&report.stdout[..4], &0u32.to_le_bytes());
         let requested = u64::from_le_bytes(report.stdout[4..12].try_into().unwrap());
         let available = u64::from_le_bytes(report.stdout[12..20].try_into().unwrap());
@@ -142,7 +139,7 @@ fn joined_units_preserve_calls_and_refuse_conflicting_variants() {
     use hirsel_core_materialize::{Unit, join};
     let dir = tempfile::tempdir().unwrap();
     let source = "type Pair { x: u64, y: u64 }\nfn id[T](take x: T) -> T { x }\nfn later() -> u64 { let p = id(Pair(x: 20, y: 21)); p.x + p.y }\nfn answer() -> u64 { let f = fn() -> u64 { later() }; id(f()) + 1 }\n";
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request(source, dir.path()), &mut Meter::new(false))
         .unwrap();
     assert!(
@@ -201,7 +198,7 @@ fn publishes_a_checked_body_record_that_runs_like_the_checked_body() {
     let dir = tempfile::tempdir().unwrap();
     let source = "fn answer() -> u64 { 6 * 7 }\nfn wider(a: u64, b: u64) -> u64 { if a > b { a * b } else { a + b + 1 } }\n";
     let check = || {
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request(source, dir.path()), &mut Meter::new(false))
             .unwrap();
         assert!(product.accepted(), "{:?}", product.diagnostics);
@@ -245,13 +242,13 @@ fn publishes_a_checked_body_record_that_runs_like_the_checked_body() {
         );
     }
     let image_dir = tempfile::tempdir().unwrap();
-    let (_, image) = Driver::default()
+    let (_, image) = Driver::new(hirsel_compiler_id::IDENTITY)
         .produce_image(
             library_request("pub fn answer() -> u64 { 7u64 }", image_dir.path()),
             &mut Meter::new(false),
         )
         .unwrap();
-    let image = CoreImage::open(&image.unwrap().store_root())
+    let image = CoreImage::open(hirsel_compiler_id::IDENTITY, &image.unwrap().store_root())
         .unwrap()
         .unwrap();
     let demanded = image
@@ -354,7 +351,7 @@ fn a_body_record_reads_back_only_whole() {
 #[test]
 fn refused_body_is_published_and_unreached_demand_is_explicit() {
     let dir = tempfile::tempdir().unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(
             request("fn bad() -> bool { let x = 7; true }\n", dir.path()),
             &mut Meter::new(false),
@@ -398,7 +395,7 @@ fn prog8_unrelated_parse_failure_does_not_suppress_other_results() {
             modules: vec!["broken".into()],
             signatures: false,
         });
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(req, &mut Meter::new(false))
         .unwrap();
     assert!(!product.accepted());
@@ -441,7 +438,7 @@ fn names(product: &CheckProduct) -> Vec<&str> {
 #[test]
 fn warm_and_body_edits_reuse_signature_readers_on_disk() {
     let dir = tempfile::tempdir().unwrap();
-    let mut driver = Driver::default();
+    let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
     let a = "fn callee() -> u64 { 1 }\nfn caller() -> u64 { callee() }\nfn independent() -> u64 { 42 }\n";
     let first = driver
         .check(request(a, dir.path()), &mut Meter::new(false))
@@ -471,13 +468,13 @@ fn warm_and_body_edits_reuse_signature_readers_on_disk() {
         .outcome,
         eval::Outcome::Returned(vec![2])
     );
-    let disk_warm = Driver::default()
+    let disk_warm = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request(&b, dir.path()), &mut Meter::new(false))
         .unwrap();
     assert!(disk_warm.rechecked.is_empty());
     // Back to `a`: its `callee` was checked under this key, so the store
     // answers by key though the index holds `b`'s row, and the record is `a`'s.
-    let disk_edit = Driver::default()
+    let disk_edit = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request(a, dir.path()), &mut Meter::new(false))
         .unwrap();
     assert!(disk_edit.rechecked.is_empty(), "{:?}", disk_edit.rechecked);
@@ -500,7 +497,7 @@ fn warm_and_body_edits_reuse_signature_readers_on_disk() {
 #[test]
 fn signature_edits_recheck_readers_and_leave_independent_bodies() {
     let dir = tempfile::tempdir().unwrap();
-    let mut driver = Driver::default();
+    let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
     // `outer` reads only `caller`'s signature, which a body name of `caller`
     // does not enter, wherever `caller` sits in the file.
     let a = "fn callee() -> u64 { 1 }\nfn caller() -> u64 { callee() }\nfn independent() -> u64 { 42 }\nfn outer() -> u64 { caller() }\n";
@@ -516,7 +513,7 @@ fn signature_edits_recheck_readers_and_leave_independent_bodies() {
     assert_eq!(names(&edited), ["callee", "caller"]);
     assert!(!edited.accepted());
     assert!(edited.diagnostics.iter().any(|r| r.primary.item == 1));
-    let reused = Driver::default()
+    let reused = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request(&b, dir.path()), &mut Meter::new(false))
         .unwrap();
     assert!(reused.rechecked.is_empty());
@@ -552,14 +549,14 @@ fn a_duplicate_definition_over_a_stored_copy_reports_as_fresh() {
         ),
     ] {
         let primed = tempfile::tempdir().unwrap();
-        Driver::default()
+        Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request(stored, primed.path()), &mut Meter::new(false))
             .unwrap();
-        let over = Driver::default()
+        let over = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request(duplicate, primed.path()), &mut Meter::new(false))
             .unwrap();
         let empty = tempfile::tempdir().unwrap();
-        let fresh = Driver::default()
+        let fresh = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request(duplicate, empty.path()), &mut Meter::new(false))
             .unwrap();
         assert!(
@@ -571,7 +568,7 @@ fn a_duplicate_definition_over_a_stored_copy_reports_as_fresh() {
             encode(&fresh.diagnostics).unwrap(),
             "{duplicate}"
         );
-        let again = Driver::default()
+        let again = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request(duplicate, primed.path()), &mut Meter::new(false))
             .unwrap();
         assert_eq!(
@@ -584,7 +581,7 @@ fn a_duplicate_definition_over_a_stored_copy_reports_as_fresh() {
 #[test]
 fn negative_and_shadowed_name_reads_invalidate_on_new_names() {
     let dir = tempfile::tempdir().unwrap();
-    let mut driver = Driver::default();
+    let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
     let a = "fn local() -> u64 { let invented = 42u64; invented }\nfn missing() -> u64 { future() }\nfn bad() -> u64 { let n = 7; 0 }\n";
     let old = driver
         .check(request(a, dir.path()), &mut Meter::new(false))
@@ -621,7 +618,7 @@ fn negative_and_shadowed_name_reads_invalidate_on_new_names() {
 #[test]
 fn prog1_prog6_transitive_type_reads_and_discovery_order_have_stable_results() {
     let dir = tempfile::tempdir().unwrap();
-    let mut driver = Driver::default();
+    let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
     let other = dir.path().join("other.hirsel");
     std::fs::write(&other, "fn extra() -> u64 { 3 }\n").unwrap();
     let configured = |text: &str| {
@@ -649,7 +646,7 @@ fn prog1_prog6_transitive_type_reads_and_discovery_order_have_stable_results() {
     req.inputs.packages.reverse();
     req.inputs.packages[0].sources.reverse();
     req.store = dir.path().join("reverse-store");
-    let reversed = Driver::default()
+    let reversed = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(req, &mut Meter::new(false))
         .unwrap();
     assert_eq!(
@@ -666,7 +663,7 @@ fn prog1_prog6_transitive_type_reads_and_discovery_order_have_stable_results() {
 fn damaged_disk_results_recompute() {
     let dir = tempfile::tempdir().unwrap();
     let source = "fn answer() -> u64 { 42 }\n";
-    let first = Driver::default()
+    let first = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request(source, dir.path()), &mut Meter::new(false))
         .unwrap();
     let store = Store::new(&dir.path().join("store")).unwrap();
@@ -676,7 +673,7 @@ fn damaged_disk_results_recompute() {
     let record = index.rows().next().unwrap().1.body;
     std::fs::write(store.path(record), b"damaged").unwrap();
     std::fs::write(store.path(first.root), b"damaged").unwrap();
-    let disk = Driver::default()
+    let disk = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request(source, dir.path()), &mut Meter::new(false))
         .unwrap();
     assert!(disk.accepted());
@@ -686,7 +683,7 @@ fn damaged_disk_results_recompute() {
 #[test]
 fn adding_a_definition_rebinds_cached_refusal_sites_without_checking_again() {
     let dir = tempfile::tempdir().unwrap();
-    let mut driver = Driver::default();
+    let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
     let old = "fn first() -> u64 { 1 }\nfn bad() -> u64 { let n = 7; 0 }\n";
     driver
         .check(request(old, dir.path()), &mut Meter::new(false))
@@ -760,11 +757,11 @@ fn native_ir_tables_round_trip_without_text_reconstruction() {
     }
     let dir = tempfile::tempdir().unwrap();
     let source = "fn f(x: u64) -> u64 { let mut n: u64 = 0; while n < x { n += 1 }; if n == x { n } else { 0 } }\n";
-    let first = Driver::default()
+    let first = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request(source, dir.path()), &mut Meter::new(false))
         .unwrap();
     assert!(first.accepted(), "{:?}", first.diagnostics);
-    let second = Driver::default()
+    let second = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request(source, dir.path()), &mut Meter::new(false))
         .unwrap();
     assert!(second.rechecked.is_empty());
@@ -786,7 +783,7 @@ pub(crate) fn library_request(source: &str, dir: &Path) -> CheckRequest {
 #[test]
 fn image_signature_use_skips_source_and_body_decoding() {
     let dir = tempfile::tempdir().unwrap();
-    let (_, image) = Driver::default()
+    let (_, image) = Driver::new(hirsel_compiler_id::IDENTITY)
         .produce_image(
             library_request(
                 "pub type Number = u64\npub fn answer() -> Number { 42 }\n",
@@ -796,7 +793,9 @@ fn image_signature_use_skips_source_and_body_decoding() {
         )
         .unwrap();
     let produced = image.unwrap();
-    let opened = CoreImage::open(&dir.path().join("store")).unwrap().unwrap();
+    let opened = CoreImage::open(hirsel_compiler_id::IDENTITY, &dir.path().join("store"))
+        .unwrap()
+        .unwrap();
     assert_eq!(opened.identity, produced.identity);
     assert_eq!((opened.decoded_files(), opened.decoded_bodies()), (0, 0));
     std::fs::remove_file(dir.path().join("main.hirsel")).unwrap();
@@ -806,7 +805,7 @@ fn image_signature_use_skips_source_and_body_decoding() {
         app.path(),
     );
     req.library = LibraryInput::Image(Arc::clone(&opened));
-    let checked = Driver::default()
+    let checked = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(req, &mut Meter::new(false))
         .unwrap();
     assert!(
@@ -821,7 +820,7 @@ fn image_signature_use_skips_source_and_body_decoding() {
     // header edit changes it and an image body edit does not.
     let caller_signatures = |library: &str| {
         let lib = tempfile::tempdir().unwrap();
-        let (_, image) = Driver::default()
+        let (_, image) = Driver::new(hirsel_compiler_id::IDENTITY)
             .produce_image(library_request(library, lib.path()), &mut Meter::new(false))
             .unwrap();
         let app = tempfile::tempdir().unwrap();
@@ -830,7 +829,7 @@ fn image_signature_use_skips_source_and_body_decoding() {
             app.path(),
         );
         req.library = LibraryInput::Image(image.unwrap());
-        let checked = Driver::default()
+        let checked = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(req, &mut Meter::new(false))
             .unwrap();
         checked.definitions.values().next().unwrap().key.signatures
@@ -891,7 +890,7 @@ fn corrupt_unused_image_body_is_a_miss_on_demand_only() {
     // The whole record, then only its module part under a valid address.
     for damage in ["record", "module part"] {
         let dir = tempfile::tempdir().unwrap();
-        let (_, image) = Driver::default()
+        let (_, image) = Driver::new(hirsel_compiler_id::IDENTITY)
             .produce_image(
                 library_request("pub fn answer() -> u64 { 42 }\n", dir.path()),
                 &mut Meter::new(false),
@@ -909,11 +908,13 @@ fn corrupt_unused_image_body_is_a_miss_on_demand_only() {
             bytes[last] ^= 1;
             std::fs::write(store.path(hash), bytes).unwrap();
         }
-        let opened = CoreImage::open(&dir.path().join("store")).unwrap().unwrap();
+        let opened = CoreImage::open(hirsel_compiler_id::IDENTITY, &dir.path().join("store"))
+            .unwrap()
+            .unwrap();
         let app = tempfile::tempdir().unwrap();
         let mut req = request("fn caller() -> u64 { 42 }\n", app.path());
         req.library = LibraryInput::Image(Arc::clone(&opened));
-        let checked = Driver::default()
+        let checked = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(req, &mut Meter::new(false))
             .unwrap();
         assert!(checked.accepted(), "{:?}", checked.diagnostics);
@@ -950,7 +951,7 @@ fn corrupt_unused_image_body_is_a_miss_on_demand_only() {
 #[test]
 fn refused_library_never_publishes_an_image() {
     let dir = tempfile::tempdir().unwrap();
-    let (product, image) = Driver::default()
+    let (product, image) = Driver::new(hirsel_compiler_id::IDENTITY)
         .produce_image(
             library_request("pub fn bad() -> u64 { true }\n", dir.path()),
             &mut Meter::new(false),
@@ -959,7 +960,7 @@ fn refused_library_never_publishes_an_image() {
     assert!(!product.diagnostics.is_empty());
     assert!(image.is_none());
     assert!(
-        CoreImage::open(&dir.path().join("store"))
+        CoreImage::open(hirsel_compiler_id::IDENTITY, &dir.path().join("store"))
             .unwrap()
             .is_none()
     );
@@ -972,7 +973,7 @@ fn prog7_machine_refusal_spans_point_into_current_file_bytes() {
     // the machine form carries both facts, found as declared and expected as required.
     let source =
         "// leading comment\nfn good() -> u64 { 42 }\nfn bad() -> u64 { let n: u16 = 7; n }\n";
-    let result = Driver::default()
+    let result = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request(source, dir.path()), &mut Meter::new(false))
         .unwrap();
     let diagnostics = result.machine_diagnostics().unwrap();
@@ -998,7 +999,7 @@ fn prog7_terminal_sites_count_scalar_columns_and_crlf_lines() {
     req.capture_sources().unwrap();
     let files = crate::SourceFiles::of(&req);
     let path = req.inputs.packages[0].sources[0].file.clone();
-    let result = Driver::default()
+    let result = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(req, &mut Meter::new(false))
         .unwrap();
     let diagnostics = result.machine_diagnostics().unwrap();
@@ -1049,7 +1050,7 @@ fn instance_collection_is_finite_deduplicated_and_order_independent() {
 fn entry_waits_policy_is_an_explicit_cached_request_input() {
     let dir = tempfile::tempdir().unwrap();
     let source = "pub fn main() waits {}\n";
-    let mut driver = Driver::default();
+    let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
     let mut req = request(source, dir.path());
     req.entry = Some(DefPath::from_full("app@1/main/main").unwrap());
     let entry = driver.check(req, &mut Meter::new(false)).unwrap();
@@ -1071,7 +1072,7 @@ fn entry_waits_policy_is_an_explicit_cached_request_input() {
 #[test]
 fn a_damaged_image_declaration_section_refuses_every_request_given_the_image() {
     let dir = tempfile::tempdir().unwrap();
-    let (_, image) = Driver::default()
+    let (_, image) = Driver::new(hirsel_compiler_id::IDENTITY)
         .produce_image(
             library_request("pub fn answer() -> u64 { 42 }\n", dir.path()),
             &mut Meter::new(false),
@@ -1084,7 +1085,9 @@ fn a_damaged_image_declaration_section_refuses_every_request_given_the_image() {
         b"damaged",
     )
     .unwrap();
-    let opened = CoreImage::open(&dir.path().join("store")).unwrap().unwrap();
+    let opened = CoreImage::open(hirsel_compiler_id::IDENTITY, &dir.path().join("store"))
+        .unwrap()
+        .unwrap();
     for source in [
         "fn scalar() -> u64 { 42 }\n",
         "fn caller() -> u64 { lib.answer() }\n",
@@ -1092,7 +1095,9 @@ fn a_damaged_image_declaration_section_refuses_every_request_given_the_image() {
         let app = tempfile::tempdir().unwrap();
         let mut req = request(source, app.path());
         req.library = LibraryInput::Image(Arc::clone(&opened));
-        let refused = Driver::default().check(req, &mut Meter::new(false)).err();
+        let refused = Driver::new(hirsel_compiler_id::IDENTITY)
+            .check(req, &mut Meter::new(false))
+            .err();
         assert!(
             refused.is_some_and(|e| e.to_string().contains("cache miss")),
             "{source}"
@@ -1103,7 +1108,7 @@ fn a_damaged_image_declaration_section_refuses_every_request_given_the_image() {
 #[test]
 fn a_damaged_section_page_refuses_the_request_and_names_the_image() {
     let dir = tempfile::tempdir().unwrap();
-    let (_, image) = Driver::default()
+    let (_, image) = Driver::new(hirsel_compiler_id::IDENTITY)
         .produce_image(
             library_request("pub fn answer() -> u64 { 42 }\n", dir.path()),
             &mut Meter::new(false),
@@ -1123,11 +1128,13 @@ fn a_damaged_section_page_refuses_the_request_and_names_the_image() {
         bytes[at] ^= 1;
         std::fs::write(store.path(*page), bytes).unwrap();
     }
-    let opened = CoreImage::open(&dir.path().join("store")).unwrap().unwrap();
+    let opened = CoreImage::open(hirsel_compiler_id::IDENTITY, &dir.path().join("store"))
+        .unwrap()
+        .unwrap();
     let app = tempfile::tempdir().unwrap();
     let mut req = request("fn caller() -> u64 { lib.answer() }\n", app.path());
     req.library = LibraryInput::Image(opened);
-    let error = Driver::default()
+    let error = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(req, &mut Meter::new(false))
         .err()
         .expect("a damaged page has no other path to its rows")
@@ -1152,7 +1159,7 @@ fn directory_source_file_symlinks_are_checked_instead_of_skipped() {
         core: package("core"),
         packages: vec![PackageManifest::directory(&package_dir, package("app"), false).unwrap()],
     };
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(
             CheckRequest {
                 manifest: None,
@@ -1181,17 +1188,19 @@ fn directory_source_file_symlinks_are_checked_instead_of_skipped() {
 #[test]
 fn installed_image_instances_are_demanded_without_source_rechecks() {
     let lib = tempfile::tempdir().unwrap();
-    Driver::default()
+    Driver::new(hirsel_compiler_id::IDENTITY)
         .produce_image(
             library_request("pub fn answer() -> u64 { 42 }\n", lib.path()),
             &mut Meter::new(false),
         )
         .unwrap();
-    let image = CoreImage::open(&lib.path().join("store")).unwrap().unwrap();
+    let image = CoreImage::open(hirsel_compiler_id::IDENTITY, &lib.path().join("store"))
+        .unwrap()
+        .unwrap();
     let app = tempfile::tempdir().unwrap();
     let mut req = request("fn caller() -> u64 { lib.answer() }\n", app.path());
     req.library = LibraryInput::Image(Arc::clone(&image));
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(req, &mut Meter::new(false))
         .unwrap();
     assert!(product.accepted(), "{:?}", product.diagnostics);
@@ -1208,7 +1217,7 @@ fn prog7_invalid_utf8_diagnostics_keep_raw_byte_spans() {
     let dir = tempfile::tempdir().unwrap();
     let req = request("", dir.path());
     std::fs::write(dir.path().join("main.hirsel"), [0xf0, 0x28, 0x8c, 0x28]).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(req, &mut Meter::new(false))
         .unwrap();
     let diagnostics = product.machine_diagnostics().unwrap();
@@ -1224,7 +1233,7 @@ fn prog7_invalid_utf8_diagnostics_keep_raw_byte_spans() {
 fn session_id_changes_reuse_and_rebind_cached_refusals() {
     let dir = tempfile::tempdir().unwrap();
     let source = "fn bad() -> u64 { let n = 7; 0 }\n";
-    let mut driver = Driver::default();
+    let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
     let old = driver
         .check(request(source, dir.path()), &mut Meter::new(false))
         .unwrap();
@@ -1249,7 +1258,7 @@ fn session_id_changes_reuse_and_rebind_cached_refusals() {
         old.diagnostics[0].primary.module,
         edited.diagnostics[0].primary.module
     );
-    let disk = Driver::default()
+    let disk = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(configured(), &mut Meter::new(false))
         .unwrap();
     assert!(disk.rechecked.is_empty());
@@ -1265,7 +1274,7 @@ fn session_id_changes_reuse_and_rebind_cached_refusals() {
 #[test]
 fn incomplete_source_is_not_an_emittable_instance() {
     let dir = tempfile::tempdir().unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(
             request("fn root() -> u64 { let _ = b\"bytes\"; 42 }\n", dir.path()),
             &mut Meter::new(false),
@@ -1284,7 +1293,7 @@ fn reachable_build_ignores_unreached_bodies_and_declarations_after_disk_reuse() 
     let dir = tempfile::tempdir().unwrap();
     let source = "fn helper() -> u8 { 7u8 }\nfn answer() -> u8 { helper() }\nfn unused[T](take x: T) -> T { x }\ntype Broken = Missing\n";
     let entry = DefPath::from_full("app@1/main/answer").unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request(source, dir.path()), &mut Meter::new(false))
         .unwrap();
     assert!(
@@ -1296,7 +1305,7 @@ fn reachable_build_ignores_unreached_bodies_and_declarations_after_disk_reuse() 
     assert_eq!(reachable.instances.as_ref().unwrap().len(), 2);
     assert_eq!(reachable.bodies, 2);
     assert!(reachable.first_stops.is_empty());
-    let cached = Driver::default()
+    let cached = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request(source, dir.path()), &mut Meter::new(false))
         .unwrap();
     assert!(cached.rechecked.is_empty());
@@ -1314,7 +1323,7 @@ fn instance_limit_refusal_is_per_build_and_never_served_from_the_store() {
     let dir = tempfile::tempdir().unwrap();
     let source = "fn helper() -> u8 { 7u8 }\nfn answer() -> u8 { helper() }\n";
     let entry = DefPath::from_full("app@1/main/answer").unwrap();
-    let first = Driver::default()
+    let first = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request(source, dir.path()), &mut Meter::new(false))
         .unwrap();
     assert!(first.resources.is_empty());
@@ -1331,7 +1340,7 @@ fn instance_limit_refusal_is_per_build_and_never_served_from_the_store() {
             .message
             .contains("needs instance 2 past the limit of 1")
     );
-    let stored = Driver::default()
+    let stored = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request(source, dir.path()), &mut Meter::new(false))
         .unwrap();
     assert!(stored.rechecked.is_empty());
@@ -1345,7 +1354,7 @@ fn reachable_build_refuses_and_censuses_the_incomplete_callee() {
     let dir = tempfile::tempdir().unwrap();
     let source = "fn answer() -> u8 { unfinished() }\nfn unfinished() -> u8 { let _ = b\"bytes\"; 7u8 }\nfn unused[T](take x: T) -> T { x }\n";
     let entry = DefPath::from_full("app@1/main/answer").unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request(source, dir.path()), &mut Meter::new(false))
         .unwrap();
     let reachable = product.reachable(&entry, 64).unwrap();
@@ -1374,7 +1383,7 @@ fn reachable_build_refuses_and_censuses_the_incomplete_callee() {
 fn reachable_build_reports_the_refusal_ahead_of_the_instance_stop_it_causes() {
     let dir = tempfile::tempdir().unwrap();
     let source = "fn answer() -> u8 { zeta(7u8) }\nfn zeta(x: Missing) -> u8 { 7u8 }\n";
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request(source, dir.path()), &mut Meter::new(false))
         .unwrap();
     let reachable = product
@@ -1400,7 +1409,7 @@ fn reachable_build_keeps_refusals_in_named_signature_declarations() {
 fn reachable_build_keeps_the_declaration_refusal(source: &str) {
     let dir = tempfile::tempdir().unwrap();
     let entry = DefPath::from_full("app@1/main/answer").unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request(source, dir.path()), &mut Meter::new(false))
         .unwrap();
     let reachable = product.reachable(&entry, 64).unwrap();
@@ -1419,7 +1428,7 @@ fn reachable_build_keeps_the_declaration_refusal(source: &str) {
 fn reachable_census_follows_names_beyond_an_incomplete_entry() {
     let dir = tempfile::tempdir().unwrap();
     let source = "fn answer() -> u8 { let _ = b\"bytes\"; unfinished() }\nfn unfinished() -> u8 { let _ = b\"bytes\"; 7u8 }\n";
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request(source, dir.path()), &mut Meter::new(false))
         .unwrap();
     let reachable = product
@@ -1451,7 +1460,7 @@ fn reachable_census_retains_a_named_function_without_a_native_body() {
         dependencies: vec![],
         toolchain: false,
     });
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(req, &mut Meter::new(false))
         .unwrap();
     let reachable = product
@@ -1477,7 +1486,7 @@ fn reachable_census_retains_a_named_function_without_a_native_body() {
 #[test]
 fn indirect_instances_follow_the_values_function_references() {
     let dir = tempfile::tempdir().unwrap();
-    let product = Driver::default().check(request(
+    let product = Driver::new(hirsel_compiler_id::IDENTITY).check(request(
         "fn leaf(x: u64) -> u64 { x + 1 }\nfn apply(cb: fn(u64) -> u64, x: u64) -> u64 { cb(x) }\nfn root() -> u64 { let cb: fn(u64) -> u64 = leaf; apply(cb, 41) }\n",
         dir.path()), &mut Meter::new(false)).unwrap();
     assert!(product.accepted());
@@ -1496,7 +1505,7 @@ fn indirect_instances_follow_the_values_function_references() {
 fn generic_templates_survive_disk_reuse_and_materialize_the_call_closure() {
     let dir = tempfile::tempdir().unwrap();
     let source = "fn id[T](take x: T) -> T { x }\nfn forward[T](take x: T) -> T { id(take x) }\nfn discard[T](take x: T) {}\nfn byte() -> u8 { forward(7u8) }\nfn root() -> u64 { forward(72623859790382856u64) }\n";
-    let fresh = Driver::default()
+    let fresh = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request(source, dir.path()), &mut Meter::new(false))
         .unwrap();
     assert!(
@@ -1505,7 +1514,7 @@ fn generic_templates_survive_disk_reuse_and_materialize_the_call_closure() {
         fresh.diagnostics,
         fresh.incomplete
     );
-    let cached = Driver::default()
+    let cached = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request(source, dir.path()), &mut Meter::new(false))
         .unwrap();
     assert!(cached.rechecked.is_empty());
@@ -1557,7 +1566,7 @@ fn generic_templates_survive_disk_reuse_and_materialize_the_call_closure() {
 #[test]
 fn installed_generic_template_needs_no_source_or_body_recheck() {
     let lib = tempfile::tempdir().unwrap();
-    let (_, image) = Driver::default()
+    let (_, image) = Driver::new(hirsel_compiler_id::IDENTITY)
         .produce_image(
             library_request(
                 "pub fn identity[T](take value: T) -> T { value }\n",
@@ -1567,7 +1576,9 @@ fn installed_generic_template_needs_no_source_or_body_recheck() {
         )
         .unwrap();
     assert!(image.is_some());
-    let image = CoreImage::open(&lib.path().join("store")).unwrap().unwrap();
+    let image = CoreImage::open(hirsel_compiler_id::IDENTITY, &lib.path().join("store"))
+        .unwrap()
+        .unwrap();
     std::fs::remove_file(lib.path().join("main.hirsel")).unwrap();
     let app = tempfile::tempdir().unwrap();
     let mut req = request(
@@ -1575,7 +1586,7 @@ fn installed_generic_template_needs_no_source_or_body_recheck() {
         app.path(),
     );
     req.library = LibraryInput::Image(Arc::clone(&image));
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(req, &mut Meter::new(false))
         .unwrap();
     assert!(
@@ -1596,7 +1607,7 @@ fn installed_generic_template_needs_no_source_or_body_recheck() {
 #[test]
 fn closure_instances_include_calls_inside_the_generated_body() {
     let dir = tempfile::tempdir().unwrap();
-    let product=Driver::default().check(request("fn leaf(x: u64) -> u64 {x + 1}\nfn root() -> u64 {let cb: fn(u64) -> u64 = fn(x: u64) {leaf(x)}; cb(41)}\n",dir.path()),&mut Meter::new(false)).unwrap();
+    let product=Driver::new(hirsel_compiler_id::IDENTITY).check(request("fn leaf(x: u64) -> u64 {x + 1}\nfn root() -> u64 {let cb: fn(u64) -> u64 = fn(x: u64) {leaf(x)}; cb(41)}\n",dir.path()),&mut Meter::new(false)).unwrap();
     assert!(product.accepted());
     let root = hirsel_core_ir::Identity::plain(DefPath::from_full("app@1/main/root").unwrap());
     let instances = product.instances([root], 8).unwrap();
@@ -1612,7 +1623,7 @@ fn closure_instances_include_calls_inside_the_generated_body() {
 #[test]
 fn scalar_constants_survive_installed_images_and_invalidate_body_reuse() {
     let lib = tempfile::tempdir().unwrap();
-    let (_, image) = Driver::default()
+    let (_, image) = Driver::new(hirsel_compiler_id::IDENTITY)
         .produce_image(
             library_request(
                 "pub const ANSWER: u64 = BASE + 2\nconst BASE: u64 = 40\n",
@@ -1622,12 +1633,14 @@ fn scalar_constants_survive_installed_images_and_invalidate_body_reuse() {
         )
         .unwrap();
     assert!(image.is_some());
-    let image = CoreImage::open(&lib.path().join("store")).unwrap().unwrap();
+    let image = CoreImage::open(hirsel_compiler_id::IDENTITY, &lib.path().join("store"))
+        .unwrap()
+        .unwrap();
     std::fs::remove_file(lib.path().join("main.hirsel")).unwrap();
     let app = tempfile::tempdir().unwrap();
     let mut req = request("fn answer() -> u64 { lib.ANSWER }\n", app.path());
     req.library = LibraryInput::Image(image);
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(req, &mut Meter::new(false))
         .unwrap();
     assert!(
@@ -1644,10 +1657,10 @@ fn scalar_constants_survive_installed_images_and_invalidate_body_reuse() {
 
     let local = tempfile::tempdir().unwrap();
     let before = "const N: u8 = 7\nfn answer() -> u8 { N }\n";
-    Driver::default()
+    Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request(before, local.path()), &mut Meter::new(false))
         .unwrap();
-    let after = Driver::default()
+    let after = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(
             request(&before.replace("= 7", "= 9"), local.path()),
             &mut Meter::new(false),
@@ -1667,7 +1680,7 @@ fn unused_failed_constants_block_entry_build_acceptance_after_disk_reuse() {
     let source = "const OVERFLOW: u8 = 200 + 100\nfn answer() -> u8 { 42 }\n";
     let root = DefPath::from_full("app@1/main/answer").unwrap();
     for _ in 0..2 {
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request(source, dir.path()), &mut Meter::new(false))
             .unwrap();
         let reached = product.reachable(&root, 16).unwrap();
@@ -1699,7 +1712,7 @@ fn lowered_runtime_operation_needs_no_outside_body() {
         dependencies: vec![],
         toolchain: false,
     });
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(req, &mut Meter::new(false))
         .unwrap();
     let entry = DefPath::from_full("app@1/main/answer").unwrap();
@@ -1750,9 +1763,11 @@ fn nested_cost_views_exclude_bookkeeping_without_double_counting() {
 #[test]
 fn aggregate_constants_in_an_image_need_no_source_or_body_decode() {
     let dir = tempfile::tempdir().unwrap();
-    let (_, image) = Driver::default().produce_image(library_request("pub type Point { x: u8, y: u64 }\npub const ORIGIN: Point = Point(x: 2, y: 40)\npub const TABLE: Inline[(u8,u64),2] = [(1,7),(2,11)]\n", dir.path()), &mut Meter::new(false)).unwrap();
+    let (_, image) = Driver::new(hirsel_compiler_id::IDENTITY).produce_image(library_request("pub type Point { x: u8, y: u64 }\npub const ORIGIN: Point = Point(x: 2, y: 40)\npub const TABLE: Inline[(u8,u64),2] = [(1,7),(2,11)]\n", dir.path()), &mut Meter::new(false)).unwrap();
     assert!(image.is_some());
-    let opened = CoreImage::open(&dir.path().join("store")).unwrap().unwrap();
+    let opened = CoreImage::open(hirsel_compiler_id::IDENTITY, &dir.path().join("store"))
+        .unwrap()
+        .unwrap();
     std::fs::remove_file(dir.path().join("main.hirsel")).unwrap();
     let app = tempfile::tempdir().unwrap();
     let mut req = request(
@@ -1760,7 +1775,7 @@ fn aggregate_constants_in_an_image_need_no_source_or_body_decode() {
         app.path(),
     );
     req.library = LibraryInput::Image(Arc::clone(&opened));
-    let checked = Driver::default()
+    let checked = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(req, &mut Meter::new(false))
         .unwrap();
     assert!(
@@ -1824,7 +1839,7 @@ fn indexed_combined_libraries_keep_existing_module_extensions() {
         "pub fn extra() -> u64 { 11u64 }",
         vec![package("core")],
     );
-    let (_, image) = Driver::default()
+    let (_, image) = Driver::new(hirsel_compiler_id::IDENTITY)
         .produce_image(
             CheckRequest {
                 manifest: None,
@@ -1839,7 +1854,7 @@ fn indexed_combined_libraries_keep_existing_module_extensions() {
             &mut Meter::new(false),
         )
         .unwrap();
-    let opened = CoreImage::open(&image.unwrap().store_root())
+    let opened = CoreImage::open(hirsel_compiler_id::IDENTITY, &image.unwrap().store_root())
         .unwrap()
         .unwrap();
     let mut app = input(
@@ -1857,7 +1872,7 @@ fn indexed_combined_libraries_keep_existing_module_extensions() {
         vec![],
     );
     app.sources.append(&mut main.sources);
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(
             CheckRequest {
                 manifest: None,
@@ -1905,7 +1920,7 @@ fn indexed_combined_libraries_keep_existing_module_extensions() {
 #[test]
 fn copied_indexed_image_reads_its_live_store() {
     let dir = tempfile::tempdir().unwrap();
-    let (_, image) = Driver::default()
+    let (_, image) = Driver::new(hirsel_compiler_id::IDENTITY)
         .produce_image(
             library_request("pub fn answer() -> u64 { 7u64 }", dir.path()),
             &mut Meter::new(false),
@@ -1927,7 +1942,11 @@ fn copied_indexed_image_reads_its_live_store() {
     let reads = |image: &CoreImage| {
         image.resolve_name(&answer).unwrap().is_some() && image.demand_declaration(&answer).unwrap()
     };
-    let open = |root: &std::path::Path| CoreImage::open(root).unwrap().unwrap();
+    let open = |root: &std::path::Path| {
+        CoreImage::open(hirsel_compiler_id::IDENTITY, root)
+            .unwrap()
+            .unwrap()
+    };
     // Another open of the same image, dropped or left without its store, never
     // reaches a cold open's reads.
     let (first, spare) = (open(&original.store_root()), copy("spare"));
@@ -1953,7 +1972,7 @@ fn parser_nesting_exhaustion_keeps_its_file_site_and_limit() {
         "]".repeat(limit)
     );
     let at = source.find("u64").unwrap() as u32;
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request(&source, dir.path()), &mut Meter::new(false))
         .unwrap();
     assert!(!product.accepted());
@@ -2043,7 +2062,7 @@ fn prog4_source_std_excludes_contract_directory() {
             .map(|s| s.modules.join("/"))
             .collect();
         assert_eq!(modules, ["probe"]);
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request, &mut Meter::new(false))
             .unwrap();
         assert!(
@@ -2065,7 +2084,7 @@ fn prog4_source_std_excludes_contract_directory() {
     .unwrap();
     let mut request = CheckRequest::directory(&app, &libraries, &store).unwrap();
     request.entry = None;
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     assert!(!product.accepted());
@@ -2167,7 +2186,7 @@ fn edit_kinds_publish_the_fresh_build() {
     ] {
         let dir = tempfile::tempdir().unwrap();
         let incremental = dir.path().join("incremental");
-        let base = Driver::default()
+        let base = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(
                 program_request("base", dir.path(), &incremental),
                 &mut Meter::new(false),
@@ -2175,11 +2194,11 @@ fn edit_kinds_publish_the_fresh_build() {
             .unwrap();
         let request = program_request(kind, dir.path(), &incremental);
         store::WRITES.take();
-        let built = Driver::default()
+        let built = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request, &mut Meter::new(false))
             .unwrap();
         let writes = store::WRITES.take();
-        let fresh = Driver::default()
+        let fresh = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(
                 program_request(kind, dir.path(), &dir.path().join("fresh")),
                 &mut Meter::new(false),
@@ -2284,7 +2303,7 @@ fn under_old_address(old: &[u8], payload: &[u8]) -> Vec<u8> {
 #[test]
 fn damaged_and_foreign_records_rebuild_the_fresh_publication() {
     let fresh_dir = tempfile::tempdir().unwrap();
-    let fresh = Driver::default()
+    let fresh = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(
             program_request("base", fresh_dir.path(), &fresh_dir.path().join("store")),
             &mut Meter::new(false),
@@ -2311,16 +2330,17 @@ fn damaged_and_foreign_records_rebuild_the_fresh_publication() {
     ] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("store");
-        if case == "another toolchain" {
-            reuse::TOOLCHAIN.set(Some(ContentHash::of_bytes(b"another compiler build")));
-        }
-        let base = Driver::default()
+        let compiler = if case == "another toolchain" {
+            hirsel_core_ids::CompilerIdentity(ContentHash::of_bytes(b"another compiler build"))
+        } else {
+            hirsel_compiler_id::IDENTITY
+        };
+        let base = Driver::new(compiler)
             .check(
                 program_request("base", dir.path(), &path),
                 &mut Meter::new(false),
             )
             .unwrap();
-        reuse::TOOLCHAIN.set(None);
         let store = Store::new(&path).unwrap();
         let index = check_index::ProgramIndex::open(&store).unwrap();
         let body = |p: &DefPath| store.path(index.live(p).unwrap().1);
@@ -2444,7 +2464,7 @@ fn damaged_and_foreign_records_rebuild_the_fresh_publication() {
             }
             _ => unreachable!(),
         };
-        let rebuilt = Driver::default()
+        let rebuilt = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(
                 program_request("base", dir.path(), &path),
                 &mut Meter::new(false),
@@ -2472,7 +2492,7 @@ fn damaged_and_foreign_records_rebuild_the_fresh_publication() {
             rows(&fresh_index),
             "{case}: the rebuild repaired the index"
         );
-        let again = Driver::default()
+        let again = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(
                 program_request("base", dir.path(), &path),
                 &mut Meter::new(false),
@@ -2570,7 +2590,7 @@ fn legal() -> u64 {
     req.inputs
         .packages
         .push(PackageManifest::directory(&core_dir, package("core"), true).unwrap());
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(req, &mut Meter::new(false))
         .unwrap();
     let diagnostics: Vec<_> = product
@@ -2753,19 +2773,19 @@ fn resolution_edges_rebuild_like_fresh() {
     for (case, base, edit) in cases {
         let dir = tempfile::tempdir().unwrap();
         let incremental = dir.path().join("incremental");
-        Driver::default()
+        Driver::new(hirsel_compiler_id::IDENTITY)
             .check(
                 modules_request(base, dir.path(), &incremental),
                 &mut Meter::new(false),
             )
             .unwrap();
-        let built = Driver::default()
+        let built = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(
                 modules_request(edit, dir.path(), &incremental),
                 &mut Meter::new(false),
             )
             .unwrap();
-        let fresh = Driver::default()
+        let fresh = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(
                 modules_request(edit, dir.path(), &dir.path().join("fresh")),
                 &mut Meter::new(false),
@@ -2851,7 +2871,7 @@ fn program_inputs_rebuild_bodies_like_fresh() {
             std::fs::write(app.join("main.hirsel"), source).unwrap();
             let mut request = CheckRequest::program(&app, root, &dir.path().join(store)).unwrap();
             request.entry = None;
-            Driver::default()
+            Driver::new(hirsel_compiler_id::IDENTITY)
                 .check(request, &mut Meter::new(false))
                 .unwrap()
         };
@@ -2964,7 +2984,7 @@ fn insert_map(mut m: Map[u64, (u64, u64)]) { map.insert(mut m, 1u64, (2u64, 3u64
     let check = || {
         let mut request = CheckRequest::program(&app, &root, &dir.path().join("store")).unwrap();
         request.entry = None;
-        Driver::default()
+        Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request, &mut Meter::new(false))
             .unwrap()
     };
@@ -3014,67 +3034,7 @@ fn insert_map(mut m: Map[u64, (u64, u64)]) { map.insert(mut m, 1u64, (2u64, 3u64
 
 /// The `.hirsel` files under `dir` as modules named by their relative path;
 /// `tests/` modules only when `tests`. Core sources are signatures.
-fn corpus_files(dir: &Path, tests: bool) -> Vec<hirsel_core_resolve::ModuleSource> {
-    let mut paths = Vec::new();
-    let mut pending = vec![dir.to_path_buf()];
-    while let Some(d) = pending.pop() {
-        for e in std::fs::read_dir(&d).unwrap() {
-            let p = e.unwrap().path();
-            if p.is_dir() {
-                pending.push(p);
-            } else if p.extension().is_some_and(|x| x == "hirsel") {
-                paths.push(p);
-            }
-        }
-    }
-    paths.sort();
-    paths
-        .into_iter()
-        .filter_map(|p| {
-            let rel = p.strip_prefix(dir).unwrap().with_extension("");
-            let modules: Vec<String> = rel.iter().map(|m| m.to_string_lossy().into()).collect();
-            (tests || modules[0] != "tests").then_some(hirsel_core_resolve::ModuleSource {
-                foreign: None,
-                captured: None,
-                file: p,
-                modules,
-                signatures: dir.ends_with("core"),
-            })
-        })
-        .collect()
-}
-
-/// The suite program: core from `core`, std from `root`, langarena from
-/// `langarena`, tests included.
-pub(crate) fn langarena_inputs(root: &Path, core: &Path, langarena: &Path) -> CorpusManifest {
-    CorpusManifest {
-        core: package("core"),
-        packages: vec![
-            PackageManifest {
-                namespace: None,
-                package: package("core"),
-                sources: corpus_files(core, false),
-                dependencies: vec![],
-                toolchain: false,
-            },
-            PackageManifest {
-                namespace: None,
-                package: package("std"),
-                sources: corpus_files(&root.join("core/std"), false),
-                dependencies: vec![package("core")],
-                toolchain: false,
-            },
-            PackageManifest {
-                namespace: None,
-                package: package("langarena"),
-                sources: corpus_files(langarena, true),
-                dependencies: vec![package("core"), package("std")],
-                toolchain: false,
-            },
-        ],
-    }
-}
-
+use hirsel_driver_fixtures::{corpus_files, langarena_inputs};
 /// The edit-kind gate on the suite program. Law: after each edit, an
 /// incremental build reports the diagnostics, holds the products and
 /// publishes the fresh build's file records and live rows, tombstones the
@@ -3314,7 +3274,7 @@ fn suite_edit_kinds_recheck_their_fan_out_and_publish_the_fresh_build() {
         }
     };
     let build = |store: &Path| {
-        Driver::default()
+        Driver::new(hirsel_compiler_id::IDENTITY)
             .check(
                 CheckRequest {
                     manifest: None,
@@ -3402,7 +3362,7 @@ fn growth_calls_are_cold_and_len_reads_ranged_in_emitted_ir() {
     .unwrap();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core");
     let request = CheckRequest::program(&app, &root, &dir.path().join("store")).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     assert!(product.accepted(), "{:?}", product.diagnostics);
@@ -3458,7 +3418,7 @@ fn codec_of_without_the_bound_is_refused_at_the_call() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core");
     let mut request = CheckRequest::program(&app, &root, &dir.path().join("store")).unwrap();
     request.entry = None;
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     let mut sites: Vec<_> = product
@@ -3504,7 +3464,7 @@ fn derived_codec_refusals_point_at_the_declaration() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core");
     let mut request = CheckRequest::program(&app, &root, &dir.path().join("store")).unwrap();
     request.entry = None;
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     let span = |text: &str| {

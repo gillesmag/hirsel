@@ -3,21 +3,6 @@ use super::*;
 use hirsel_core_ir::normal::EntryParameter;
 use hirsel_core_ir::release_recipe::{GrantBinding, GrantKind};
 
-impl Fixture {
-    fn foreign_entry(&mut self, interface: &str, externs: &str, code: &str) -> BodyRef {
-        self.body_with_entry_parameters(
-            "entry",
-            "(u64)",
-            externs,
-            code,
-            vec![EntryParameter {
-                ty: format!("core@1/core/Foreign[{interface}]"),
-                name: "f".into(),
-            }],
-        )
-    }
-}
-
 // launch.md, Admission step 7: the grant must match the checked parameter
 // kind and, for Foreign, its interface.
 #[test]

@@ -198,7 +198,8 @@ fn contained_calls_run_in_the_tasks_own_instance() {
         .chain(execution.link_args(&execution.runtime))
         .map(str::to_owned)
         .collect::<Vec<_>>();
-        let (status, output, error) = process::tape_request(&request, law.dir.path());
+        let (status, output, error) =
+            hirsel_native_fixtures::process::tape_request(&request, law.dir.path());
         assert_eq!(status, Some(0), "{engine}: build\n{output}\n{error}");
         let run = |mode: &str, threads: &str| {
             let command = execution.runner.command(&image);
@@ -357,7 +358,8 @@ pub fn main(f: Foreign[laws.Box], tasks: Tasks, argv: Args, out: Stdout) -> Resu
             "tests.root_limit=268435456",
         ]
         .map(str::to_owned);
-        let (status, output, error) = process::tape_request(&request, law.dir.path());
+        let (status, output, error) =
+            hirsel_native_fixtures::process::tape_request(&request, law.dir.path());
         assert_eq!(status, Some(0), "{engine}: build\n{output}\n{error}");
         for (mode, resource, bytes, lines) in [
             ("reserve", libc::RLIMIT_AS, 2u64 << 30, "FW30 before\n"),
@@ -495,9 +497,10 @@ fn contained_tests_record_and_replay() {
             );
         }
         argv.extend(args.iter().map(|s| (*s).to_owned()));
-        let mut command = process::tape_request_command(&argv, law.dir.path());
+        let mut command =
+            hirsel_native_fixtures::process::tape_request_command(&argv, law.dir.path());
         command.env("HIRSEL_UNTIED", "2");
-        process::tape_request_output(command)
+        hirsel_native_fixtures::process::tape_request_output(command)
     };
     let replay = ["--replay", "--expect-verdict", "Sealed"];
     let engine = ContainedExecution::engines()[0];
@@ -666,9 +669,10 @@ fn contained_recipes_pin_their_module() {
             .chain(execution.link_args(&execution.runtime))
             .map(str::to_owned)
             .collect::<Vec<_>>();
-            let mut command = process::tape_request_command(&request, law.dir.path());
+            let mut command =
+                hirsel_native_fixtures::process::tape_request_command(&request, law.dir.path());
             command.env("XDG_CACHE_HOME", law.path("cache"));
-            process::tape_request_output(command)
+            hirsel_native_fixtures::process::tape_request_output(command)
         };
         let mut runs = Vec::new();
         for module in [&original, &changed] {

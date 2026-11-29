@@ -22,9 +22,9 @@ pub(super) mod module;
 #[path = "object_product.rs"]
 mod object_product;
 #[path = "release_publication.rs"]
-pub(crate) mod recipe_build;
+pub mod recipe_build;
 #[path = "recipe_grants.rs"]
-pub(crate) mod recipe_grants;
+pub mod recipe_grants;
 #[path = "recipe_groups.rs"]
 pub(crate) mod recipe_groups;
 #[path = "release_native.rs"]
@@ -75,7 +75,7 @@ impl std::str::FromStr for Backend {
         }
     }
 }
-pub(crate) const DEFAULT_INSTANCE_LIMIT: usize = 65_536;
+pub const DEFAULT_INSTANCE_LIMIT: usize = 65_536;
 
 pub use stop::NativeStop;
 /// The libLLVM an LLVM object's key takes (`tool_inputs::llvm_library`):
@@ -97,7 +97,7 @@ pub(crate) fn key(domain: &str, value: &impl Serialize) -> io::Result<ContentHas
 pub(crate) fn debug_alias(content: &[u8]) -> ContentHash {
     ContentHash::of_parts("hirsel.core-debug-alias.v1", [content])
 }
-pub(super) fn selection(hash: ContentHash) -> String {
+pub fn selection(hash: ContentHash) -> String {
     hash.to_string()
 }
 /// A keyed record, an executable or an entry record, is stored framed under
@@ -566,7 +566,7 @@ impl CheckProduct {
     /// build walks again with the instances refused by that link rebuilt; an
     /// instance rebuilt by an earlier pass is reused like any other, and the
     /// link checks it again. The product's work counters are every pass's.
-    pub(crate) fn build_objects(
+    pub fn build_objects(
         &self,
         entry: &DefPath,
         reached: &Reachable<'_>,
@@ -1464,7 +1464,7 @@ fn link_objects(
         let incremental = !options.optimize
             && !options.debug_lines
             && options.coverage.is_none()
-            && crate::resident::serving();
+            && crate::working_sets::serving();
         let patched = std::cell::Cell::new(false);
         let link = |recipe: &crate::tool_inputs::LinkRecipe| {
             let run = |live_sites: Option<&BTreeSet<u64>>, emit_relocations| {
@@ -1609,56 +1609,30 @@ use hirsel_pkg::grant::kind as grant_kind;
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    pub(crate) mod fixtures;
-    use fixtures::{native_options, test_link};
+    pub(crate) mod inputs;
+    use crate::test_fixtures::test_link;
     use hirsel_driver_fixtures::recording::{
         RL7_UNITS, rl8_root_frames, u4_patched, u4_replay, u4_take_to_99, unit_streams,
     };
     use hirsel_driver_fixtures::{
         PACKAGE_D, PACKAGE_MAIN, PACKAGE_W, PACKAGE_X, PACKAGE_X_SOURCE, PACKAGE_Y,
-        PACKAGE_Y_SOURCE, PROP_LAW_PACKAGE, PackageCommand, appending_driver, observed_tape_run,
-        package_bundle, package_entry, record_runtime, tape_run,
+        PACKAGE_Y_SOURCE, PROP_LAW_PACKAGE, PackageCommand, appending_driver, http_reply_bytes,
+        observed_tape_run, package_bundle, package_entry, record_runtime, tape_run,
     };
+    use inputs::{env_record_runtime, native_options, source_request};
+
     use hirsel_driver_fixtures::{assert_not_started, run_clean};
+    use hirsel_native_fixtures::{
+        PackageLaw,
+        process::{start_resident, stop_resident},
+    };
 
-    struct RequestChild;
-
-    impl PackageCommand for RequestChild {
-        fn workspace() -> PathBuf {
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-        }
-
-        fn command(args: &[String], directory: &Path) -> Command {
-            process::tape_request_command(args, directory)
-        }
-
-        fn capture(command: Command) -> (Option<i32>, String, String) {
-            process::tape_request_output(command)
-        }
-    }
-
-    type PackageLaw = hirsel_driver_fixtures::PackageLaw<RequestChild>;
-
-    fn env_record_runtime() -> PathBuf {
-        record_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
-    }
-
-    pub(crate) fn source_request(source: &str, dir: &Path) -> CheckRequest {
-        CheckRequest {
-            manifest: None,
-            inputs: hirsel_driver_fixtures::native_source_inputs(source, dir),
-            store: dir.join("store"),
-            library: LibraryInput::Sources,
-            entry: Some(DefPath::from_full("app@1/main/main").unwrap()),
-        }
-    }
     include!("prof_native.rs");
     include!("foreign_thunk_native.rs");
     include!("provider_m3_native.rs");
     include!("instance_ir_native.rs");
     include!("startup_native.rs");
     include!("test_run_suite.rs");
-    mod dev_laws;
     mod store_recovery;
     include!("clone_native.rs");
     include!("record_native.rs");

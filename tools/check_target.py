@@ -30,6 +30,7 @@ HOST_SEAMS = (
     'crates/hirsel-core-rt/src/host/',
     'crates/hirsel-rt-kernel/src/host/',
     'crates/hirsel-core-driver/src/host/',
+    'crates/hirsel-cli/src/host/',
     'crates/hirsel-distribution/src/host/',
     'crates/hirsel-host-tools/src/host/',
     'crates/hirsel-test-platform/src/host/',

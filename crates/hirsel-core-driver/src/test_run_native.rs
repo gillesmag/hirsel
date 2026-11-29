@@ -42,10 +42,10 @@ fn prog4_runs(backend: Backend) {
     let request = prog4_request(PROG4_SOURCE, dir.path());
     // Fresh and disk-reused products must discover the same tests, without
     // retaining a live Program or checking their source a second time.
-    Driver::default()
+    Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request.clone(), &mut Meter::new(false))
         .unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     assert!(
@@ -161,7 +161,7 @@ fn prog4_pass_cache(backend: Backend) {
 
     let dir = tempfile::tempdir().unwrap();
     let check = |source: &str| {
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(prog4_request(source, dir.path()), &mut Meter::new(false))
             .unwrap();
         assert!(
@@ -324,9 +324,11 @@ fn prog4_pass_cache(backend: Backend) {
             Source::Executed,
         ),
     ] {
-        let old = crate::reuse::TOOLCHAIN.replace(identity);
+        let mut options = options;
+        if let Some(hash) = identity {
+            options.compiler = hirsel_core_ids::CompilerIdentity(hash);
+        }
         let (outcome, source) = run(&product, "good", &options, false);
-        crate::reuse::TOOLCHAIN.set(old);
         assert_eq!(source, expected, "{label}");
         assert!(outcome.passed(), "{label}: {outcome:?}");
     }
@@ -516,7 +518,7 @@ fn arms() -> Result[(), ()] { if known(0u64, PickA) + known(2u64, PickB) + gener
 fn coverage_off_and_known_arms(backend: Backend, optimize: bool) -> BTreeMap<String, bool> {
     use object::{Object, ObjectSection};
     let dir = tempfile::tempdir().unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(
             prog4_request(KNOWN_ARMS, dir.path()),
             &mut Meter::new(false),
@@ -753,7 +755,8 @@ fn g_second_writer(dir: Dir, clock: Clock) -> Result[(), ()] waits { write_share
             .chain([jobs])
             .map(str::to_owned)
             .collect::<Vec<_>>();
-        let (status, stdout, stderr) = process::tape_request(&args, dir.path());
+        let (status, stdout, stderr) =
+            hirsel_native_fixtures::process::tape_request(&args, dir.path());
         assert_eq!(status, Some(1), "{stdout}\n{stderr}");
         let mut result: serde_json::Value = serde_json::from_str(&stdout).unwrap();
         assert_eq!(result["passed"], false, "{result} {stderr}");
@@ -836,7 +839,7 @@ fn allocation() -> Result[(), Capacity] {
         .canonicalize()
         .expect("test runtime archive");
     let kit = PathBuf::from(std::env::var_os("HIRSEL_LINK_KIT").unwrap());
-    let driver = fixtures::install_test_driver(dir.path(), &runtime, &kit);
+    let driver = hirsel_native_fixtures::install_test_driver(dir.path(), &runtime, &kit);
     let store = dir.path().join("store");
     let libraries = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../core")
@@ -1121,7 +1124,7 @@ pub fn free(f: Foreign[main.I], take p: foreign.Ptr[main.Obj]) waits\n",
     admit_local(
         &store,
         root,
-        &crate::request::local_admission_limits(),
+        &crate::code_admission::limits::local_admission_limits(),
         &NativeSemantics,
     )
     .unwrap();
@@ -1140,7 +1143,7 @@ pub fn free(f: Foreign[main.I], take p: foreign.Ptr[main.Obj]) waits\n",
     admit_local(
         &store,
         root,
-        &crate::request::local_admission_limits(),
+        &crate::code_admission::limits::local_admission_limits(),
         &NativeSemantics,
     )
     .unwrap();
@@ -1635,7 +1638,7 @@ fn same_site() -> Result[(), ()] {
         let mut request =
             CheckRequest::from_app(app, Some(&law.libraries), &law.path("address-store")).unwrap();
         request.entry = None;
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request, &mut Meter::new(false))
             .unwrap();
         let path = DefPath::from_full("local/app@1/tests/same_site").unwrap();
@@ -2123,7 +2126,7 @@ fn granted(f: Foreign[laws.Laws]) -> Result[(), ()] {
         .map(str::to_owned)
         .collect::<Vec<_>>();
         request.extend(args.iter().map(|arg| (*arg).to_owned()));
-        process::tape_request(&request, law.dir.path())
+        hirsel_native_fixtures::process::tape_request(&request, law.dir.path())
     };
     let fail_build = |engine, target, expected: &str| {
         let (status, output, error) =
@@ -2326,54 +2329,4 @@ __attribute__((constructor)) static void init(void) { write(2, "ctor\n", 5); }
     }
 }
 
-/// Bug: `hirsel run` of a `main` that returns `Error(e)` exited 1 with no
-/// output, and then with only the driver's outcome line, so the value that
-/// said what went wrong was lost. PROG-3: the run writes `error: ` and `e` as
-/// Hirsel source, a `Secret` as `[secret]`, on both engines' entry glue.
-#[test]
-fn run_writes_main_error_value_then_names_the_outcome() {
-    let law = PackageLaw::new();
-    law.manifest(
-        "app",
-        "local/app",
-        "1.0.0",
-        "sources: [(\"main.hirsel\", \"main\")], dependencies: [],",
-    );
-    let types = "type ServeError = Configuration | Bind(port: u16)\n\
-        type AppError = Serve(ServeError) | Config(file: String, key: Secret)\n";
-    let cases = [
-        (
-            r#"pub fn main() -> Result[(), AppError] {
-    let b = string.into_bytes(string.from("pencil"))
-    let key = result.unwrap(secret.seal(take b, string.from("tls_send(beta.test)")))
-    Error(Config(file: "a\tb.conf", key: key))
-}
-"#,
-            r#"error: Config(file: "a\tb.conf", key: [secret])"#,
-        ),
-        (
-            "pub fn main() -> Result[(), AppError] { Error(Serve(Configuration)) }\n",
-            "error: Serve(Configuration)",
-        ),
-    ];
-    for (main, line) in cases {
-        law.write("app/main.hirsel", &format!("{types}{main}"));
-        for engine in ["cranelift", "llvm"] {
-            let (status, stdout, stderr) = law.run(&["run", "app", "--backend", engine]);
-            assert_eq!(status, Some(1), "{engine}: {stdout}\n{stderr}");
-            let stderr: Vec<_> = stderr
-                .lines()
-                .filter(|line| !line.starts_with("hirsel: created hirsel.lock"))
-                .collect();
-            assert_eq!(
-                stderr,
-                [line, "hirsel: main returned an error, exit status 1"],
-                "{engine}"
-            );
-        }
-    }
-}
-
-include!("test_run_pass_native.rs");
-
-include!("test_run_simulation_native.rs");
+include!("test_run_main_error_native.rs");

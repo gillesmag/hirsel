@@ -468,3 +468,130 @@ pub fn assert_not_started(output: &std::process::Output, line: &str) {
     assert!(output.stdout.is_empty(), "{output:?}");
     assert_eq!(output.stderr, line.as_bytes());
 }
+
+pub fn corpus_files(dir: &Path, tests: bool) -> Vec<hirsel_core_resolve::ModuleSource> {
+    let mut paths = Vec::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(d) = pending.pop() {
+        for e in std::fs::read_dir(&d).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                pending.push(p);
+            } else if p.extension().is_some_and(|x| x == "hirsel") {
+                paths.push(p);
+            }
+        }
+    }
+    paths.sort();
+    paths
+        .into_iter()
+        .filter_map(|p| {
+            let rel = p.strip_prefix(dir).unwrap().with_extension("");
+            let modules: Vec<String> = rel.iter().map(|m| m.to_string_lossy().into()).collect();
+            (tests || modules[0] != "tests").then_some(hirsel_core_resolve::ModuleSource {
+                foreign: None,
+                captured: None,
+                file: p,
+                modules,
+                signatures: dir.ends_with("core"),
+            })
+        })
+        .collect()
+}
+
+/// The suite program: core from `core`, std from `root`, langarena from
+/// `langarena`, tests included.
+pub fn langarena_inputs(root: &Path, core: &Path, langarena: &Path) -> CorpusManifest {
+    CorpusManifest {
+        core: PackageId::v1("core"),
+        packages: vec![
+            PackageManifest {
+                namespace: None,
+                package: PackageId::v1("core"),
+                sources: corpus_files(core, false),
+                dependencies: vec![],
+                toolchain: false,
+            },
+            PackageManifest {
+                namespace: None,
+                package: PackageId::v1("std"),
+                sources: corpus_files(&root.join("core/std"), false),
+                dependencies: vec![PackageId::v1("core")],
+                toolchain: false,
+            },
+            PackageManifest {
+                namespace: None,
+                package: PackageId::v1("langarena"),
+                sources: corpus_files(langarena, true),
+                dependencies: vec![PackageId::v1("core"), PackageId::v1("std")],
+                toolchain: false,
+            },
+        ],
+    }
+}
+
+pub fn pty() -> (std::os::fd::OwnedFd, std::os::fd::OwnedFd) {
+    use std::os::fd::FromRawFd;
+    let mut master = -1;
+    let mut slave = -1;
+    // SAFETY: the two result slots are distinct and live. Null selects
+    // the default terminal settings and skips the device name.
+    unsafe {
+        assert_eq!(
+            libc::openpty(
+                &mut master,
+                &mut slave,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            ),
+            0,
+            "{}",
+            std::io::Error::last_os_error(),
+        );
+        (
+            std::os::fd::OwnedFd::from_raw_fd(master),
+            std::os::fd::OwnedFd::from_raw_fd(slave),
+        )
+    }
+}
+
+pub fn http_reply_bytes(
+    connection: &mut std::io::BufReader<std::net::TcpStream>,
+    status: &str,
+    body: &[u8],
+) -> Vec<u8> {
+    use std::io::{BufRead, Read};
+
+    let mut reply = String::new();
+    connection.read_line(&mut reply).unwrap();
+    assert_eq!(reply, status);
+    let mut length = None;
+    let mut date = None;
+    loop {
+        let mut line = String::new();
+        assert_ne!(connection.read_line(&mut line).unwrap(), 0, "{reply}");
+        reply.push_str(&line);
+        if line == "\r\n" {
+            break;
+        }
+        if let Some(value) = line.strip_prefix("Content-Length: ") {
+            length = Some(value.trim_end().parse::<usize>().unwrap());
+        }
+        if let Some(value) = line.strip_prefix("Date: ") {
+            date = Some(value.trim_end().to_owned());
+        }
+    }
+    assert_eq!(length, Some(body.len()), "{reply}");
+    if status.starts_with("HTTP/1.1 200 ") {
+        let date = date.expect("a successful response carries Date");
+        assert_eq!(date.len(), 29, "{date}");
+        assert!(date.ends_with(" GMT"), "{date}");
+    }
+    let mut got = vec![0; body.len()];
+    connection.read_exact(&mut got).unwrap();
+    assert_eq!(got, body);
+    let mut bytes = reply.into_bytes();
+    bytes.extend(got);
+    bytes
+}

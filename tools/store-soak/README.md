@@ -4,7 +4,7 @@ Build a native Store workload against the same checkout's glibc runtime. Use an 
 
 ```sh
 python3 tools/buck2/prepare.py
-.buck2/bin/buck2 build -j 6 --show-output //:hirsel-core-driver-bin-hirsel //:core-driver-runtime-pic //:hirsel-toolchain
+.buck2/bin/buck2 build -j 6 --show-output //:hirsel-cli-bin-hirsel //:core-driver-runtime-pic //:hirsel-toolchain
 python3 tools/store-soak/build.py "$DRIVER" "$RUNTIME" "$BIN/soak-place" --cc tools/buck2/toolchains/llvm-files/bin/hirsel-clang
 python3 tools/store-soak/gates.py positive "$RUN_PARENT/positive"
 ```

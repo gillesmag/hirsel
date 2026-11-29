@@ -1,3 +1,4 @@
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 /// TLS-9's server laws TL18 to TL23 against the OS provider. One build of
 /// core/front/fixtures/recording/tls-serve.hirsel serves each case;
 /// `openssl s_client` is the independent client, so the two ends are not
@@ -105,7 +106,7 @@ mod tls_serve_laws {
         )
         .unwrap();
         // s_server's -cert_chain reads PEM only.
-        let base64 = crate::call::base64(file("pad-over.der"));
+        let base64 = BASE64.encode(file("pad-over.der"));
         let mut pem = String::from("-----BEGIN CERTIFICATE-----\n");
         for line in base64.as_bytes().chunks(64) {
             pem.push_str(std::str::from_utf8(line).unwrap());
@@ -130,7 +131,7 @@ mod tls_serve_laws {
         let mut request = source_request(source, dir);
         request.inputs.packages[1] =
             PackageManifest::directory(&root.join("core"), package("core"), true).unwrap();
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request, &mut Meter::new(false))
             .unwrap();
         assert!(
@@ -852,7 +853,7 @@ mod tls_serve_laws {
             let lines = server.finish().join("\n");
             for secret in [document, &scalar[..]] {
                 let hex = hirsel_core_ids::hex::encode(secret);
-                for form in [hex.clone(), hex.to_uppercase(), crate::call::base64(secret)] {
+                for form in [hex.clone(), hex.to_uppercase(), BASE64.encode(secret)] {
                     assert!(!lines.contains(&form), "{mode}: {lines}");
                 }
                 assert!(!lines.as_bytes().windows(secret.len()).any(|w| w == secret));
@@ -904,7 +905,7 @@ mod tls_serve_laws {
                     secret,
                     hex.as_bytes(),
                     hex.to_uppercase().as_bytes(),
-                    crate::call::base64(secret).as_bytes(),
+                    BASE64.encode(secret).as_bytes(),
                 ] {
                     assert!(!holds(form), "the tape holds {p8} as {form:?}");
                 }

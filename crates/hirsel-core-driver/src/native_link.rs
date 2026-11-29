@@ -37,7 +37,7 @@ pub(super) fn build_key(
     key(
         "hirsel.core-build.v2",
         &(
-            crate::compiler_identity(),
+            options.compiler.0,
             toolchain,
             recipe,
             objects,

@@ -14,7 +14,7 @@ pub(super) fn grant_name(kind: GrantKind) -> &'static str {
 /// value of a Dir, Net, Env or Foreign grant, a whole Exec, Secret or Cred binding with
 /// its policy, and each other capability by name. Two recipes give the same authority
 /// exactly when their sets are equal.
-pub(crate) fn grant_units(recipe: &Recipe) -> BTreeSet<String> {
+pub fn grant_units(recipe: &Recipe) -> BTreeSet<String> {
     let mut units = BTreeSet::new();
     for grant in &recipe.launch.grants {
         let name = grant_name(grant.kind);
@@ -44,27 +44,6 @@ pub(crate) fn grant_units(recipe: &Recipe) -> BTreeSet<String> {
         }
     }
     units
-}
-
-/// R3: the names of the entry's parameters that a recipe's grant bindings leave
-/// ungranted, in parameter order. A binding gives a parameter no values exactly
-/// when the launch would refuse it (CAP-4); `Args` is always present.
-pub(crate) fn ungranted(bindings: &[GrantBinding], parameters: &[EntryParameter]) -> Vec<String> {
-    bindings
-        .iter()
-        .filter(|binding| binding.kind != GrantKind::Args && binding.values.is_empty())
-        .map(|binding| parameters[binding.ordinal as usize].name.clone())
-        .collect()
-}
-
-/// R3: one warning line per `main` parameter the build leaves ungranted, in
-/// parameter order. The build is still accepted.
-pub(crate) fn warn_ungranted(names: &[String]) {
-    for name in names {
-        eprintln!(
-            "hirsel: warning: grant `{name}` is not in the build's configuration; the executable will not start"
-        );
-    }
 }
 
 /// CAP-4: a grant with no matching parameter of the entry, then FFI-4's
@@ -223,4 +202,15 @@ pub(super) fn net_rule(rule: &hirsel_core_net::GrantRule) -> String {
             format!("{} {root} {path}", rule.direction.word())
         }
     }
+}
+
+/// R3: the names of the entry's parameters that a recipe's grant bindings leave
+/// ungranted, in parameter order. A binding gives a parameter no values exactly
+/// when the launch would refuse it (CAP-4); `Args` is always present.
+pub(crate) fn ungranted(bindings: &[GrantBinding], parameters: &[EntryParameter]) -> Vec<String> {
+    bindings
+        .iter()
+        .filter(|binding| binding.kind != GrantKind::Args && binding.values.is_empty())
+        .map(|binding| parameters[binding.ordinal as usize].name.clone())
+        .collect()
 }

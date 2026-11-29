@@ -57,8 +57,13 @@ impl PackageProduct {
         ContentHash(hirsel_bundled::STD_DIGEST)
     }
     /// Selected directory for the compiled toolchain and bundled source identity.
-    pub fn cache_directory(root: &Path, std: bool) -> io::Result<PathBuf> {
+    pub fn cache_directory(
+        compiler: hirsel_core_ids::CompilerIdentity,
+        root: &Path,
+        std: bool,
+    ) -> io::Result<PathBuf> {
         cache_path(
+            compiler,
             root,
             if std {
                 Self::bundled_std_digest()
@@ -67,13 +72,22 @@ impl PackageProduct {
             },
         )
     }
-    pub fn bundled(root: &Path, meter: &mut Meter) -> io::Result<Self> {
-        Self::bundled_libraries(root, meter, None)
+    pub fn bundled(
+        compiler: hirsel_core_ids::CompilerIdentity,
+        root: &Path,
+        meter: &mut Meter,
+    ) -> io::Result<Self> {
+        Self::bundled_libraries(compiler, root, meter, None)
     }
-    pub fn bundled_std(root: &Path, meter: &mut Meter) -> io::Result<Self> {
-        Self::bundled_libraries(root, meter, Some(hirsel_bundled::STD_SOURCES))
+    pub fn bundled_std(
+        compiler: hirsel_core_ids::CompilerIdentity,
+        root: &Path,
+        meter: &mut Meter,
+    ) -> io::Result<Self> {
+        Self::bundled_libraries(compiler, root, meter, Some(hirsel_bundled::STD_SOURCES))
     }
     fn bundled_libraries(
+        compiler: hirsel_core_ids::CompilerIdentity,
         root: &Path,
         meter: &mut Meter,
         std: Option<&[(&str, &str)]>,
@@ -91,8 +105,8 @@ impl PackageProduct {
                 ],
             ),
         };
-        let directory = cache_path(root, digest)?;
-        if let Some(image) = CoreImage::open(&directory)?
+        let directory = cache_path(compiler, root, digest)?;
+        if let Some(image) = CoreImage::open(compiler, &directory)?
             && image.source_stamp == digest
         {
             meter.finish("package product load");
@@ -123,6 +137,7 @@ impl PackageProduct {
             packages.push(Self::manifest(&sources, name, texts, dependencies));
         }
         Self::produce(
+            compiler,
             ImageInput::prepare(
                 Self::request(
                     CorpusManifest {
@@ -139,14 +154,29 @@ impl PackageProduct {
     }
     /// Source-owned package producers use this explicit identity once per package
     /// revision. The installed consumer passes only the resulting cache key/image.
-    pub fn sources(inputs: CorpusManifest, root: &Path, meter: &mut Meter) -> io::Result<Self> {
-        Self::source_request(Self::request(inputs, root.to_owned()), root, meter)
+    pub fn sources(
+        compiler: hirsel_core_ids::CompilerIdentity,
+        inputs: CorpusManifest,
+        root: &Path,
+        meter: &mut Meter,
+    ) -> io::Result<Self> {
+        Self::source_request(
+            compiler,
+            Self::request(inputs, root.to_owned()),
+            root,
+            meter,
+        )
     }
-    fn source_request(request: CheckRequest, root: &Path, meter: &mut Meter) -> io::Result<Self> {
+    fn source_request(
+        compiler: hirsel_core_ids::CompilerIdentity,
+        request: CheckRequest,
+        root: &Path,
+        meter: &mut Meter,
+    ) -> io::Result<Self> {
         let mut input = ImageInput::prepare(request, false)?;
         let digest = input.digest()?;
-        let directory = cache_path(root, digest)?;
-        if let Some(image) = CoreImage::open(&directory)?
+        let directory = cache_path(compiler, root, digest)?;
+        if let Some(image) = CoreImage::open(compiler, &directory)?
             && image.source_stamp == digest
         {
             meter.finish("package product load");
@@ -157,7 +187,7 @@ impl PackageProduct {
         }
         meter.finish("package product lookup");
         input.set_store(directory);
-        Self::produce(input, meter, digest)
+        Self::produce(compiler, input, meter, digest)
     }
     fn request(inputs: CorpusManifest, store: PathBuf) -> CheckRequest {
         CheckRequest {
@@ -169,12 +199,13 @@ impl PackageProduct {
         }
     }
     fn produce(
+        compiler: hirsel_core_ids::CompilerIdentity,
         input: ImageInput,
         meter: &mut Meter,
         source_stamp: ContentHash,
     ) -> io::Result<Self> {
         let (checked, image) =
-            Driver::default().produce_package(input, meter, false, source_stamp)?;
+            Driver::new(compiler).produce_package(input, meter, false, source_stamp)?;
         let image = image.ok_or_else(|| {
             io::Error::other(format!(
                 "package product incomplete: {} refusals, {} gaps; first: {}",
@@ -194,14 +225,16 @@ impl PackageProduct {
         })
     }
 }
-fn cache_path(root: &Path, sources: ContentHash) -> io::Result<PathBuf> {
-    let identity = ContentHash::of_parts(
-        "hirsel.package-product.v1",
-        [&compiler_identity().0[..], &sources.0],
-    );
+fn cache_path(
+    compiler: hirsel_core_ids::CompilerIdentity,
+    root: &Path,
+    sources: ContentHash,
+) -> io::Result<PathBuf> {
+    let identity =
+        ContentHash::of_parts("hirsel.package-product.v1", [&compiler.0.0[..], &sources.0]);
     Ok(root.join(identity.to_string()))
 }
-pub(crate) enum ProductLibraries {
+pub enum ProductLibraries {
     Core,
     BundledStd,
     SourceTree,
@@ -257,7 +290,8 @@ impl Driver {
             .product()
     }
     /// Prepare the compiler's library input for an ordinary or multi-export check.
-    pub(crate) fn prepare_package_product(
+    pub fn prepare_package_product(
+        compiler: hirsel_core_ids::CompilerIdentity,
         mut request: CheckRequest,
         root: &Path,
         meter: &mut Meter,
@@ -294,9 +328,9 @@ impl Driver {
         let source_std = std.filter(|_| standard.is_none());
         let image_has_std = standard.is_some() || source_std.is_some();
         let product = if let Some(texts) = standard {
-            PackageProduct::bundled_libraries(root, meter, Some(&texts))?
+            PackageProduct::bundled_libraries(compiler, root, meter, Some(&texts))?
         } else if is_bundled && source_std.is_none() {
-            PackageProduct::bundled(root, meter)?
+            PackageProduct::bundled(compiler, root, meter)?
         } else {
             let mut packages = vec![core.clone()];
             packages.extend(source_std.cloned());
@@ -306,7 +340,7 @@ impl Driver {
             };
             let mut library = PackageProduct::request(inputs, root.to_owned());
             library.manifest.clone_from(&request.manifest);
-            PackageProduct::source_request(library, root, meter)?
+            PackageProduct::source_request(compiler, library, root, meter)?
         };
         request.inputs.packages.retain(|p| {
             p.package != request.inputs.core && !(image_has_std && p.package == std_package)
@@ -513,12 +547,13 @@ mod tests {
             )
             .unwrap();
             request.inputs = manifest(rival);
-            let checked = Driver::default()
+            let checked = Driver::new(hirsel_compiler_id::IDENTITY)
                 .check(request, &mut Meter::new(false))
                 .unwrap();
             assert_eq!(checked.accepted(), !rival, "{:?}", checked.diagnostics);
             let diagnostics = encode(&checked.diagnostics).unwrap();
             let image = PackageProduct::sources(
+                hirsel_compiler_id::IDENTITY,
                 manifest(rival),
                 &dir.path().join(cache).join("images"),
                 &mut Meter::new(false),
@@ -546,6 +581,7 @@ mod tests {
             let checkout = dir.path().join(checkout);
             std::fs::create_dir_all(&checkout).unwrap();
             let product = PackageProduct::sources(
+                hirsel_compiler_id::IDENTITY,
                 library(source, &checkout),
                 &checkout.join("products"),
                 &mut Meter::new(false),
@@ -580,6 +616,7 @@ mod tests {
             source.push_str(&format!("pub fn unused{i}() -> u64 {{ {i}u64 }}\n"));
         }
         let built = PackageProduct::sources(
+            hirsel_compiler_id::IDENTITY,
             library(&source, dir.path()),
             &dir.path().join("products"),
             &mut Meter::new(false),
@@ -587,11 +624,13 @@ mod tests {
         .unwrap();
         let path = built.image.store_root();
         drop(built);
-        let image = CoreImage::open(&path).unwrap().unwrap();
+        let image = CoreImage::open(hirsel_compiler_id::IDENTITY, &path)
+            .unwrap()
+            .unwrap();
         let app = tempfile::tempdir().unwrap();
         let mut request = crate::tests::request("fn use_answer() -> u64 { answer() }", app.path());
         request.library = LibraryInput::ReachableImage(Arc::clone(&image));
-        let checked = Driver::default()
+        let checked = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request, &mut Meter::new(false))
             .unwrap();
         assert!(
@@ -641,6 +680,7 @@ mod tests {
             2
         );
         let product = PackageProduct::sources(
+            hirsel_compiler_id::IDENTITY,
             manifest(),
             &dir.path().join("products"),
             &mut Meter::new(false),
@@ -664,6 +704,7 @@ mod tests {
         std::fs::write(&source, "pub fn answer(x: Missing) -> u64 { 7u64 }\n").unwrap();
         assert!(
             PackageProduct::sources(
+                hirsel_compiler_id::IDENTITY,
                 manifest(),
                 &dir.path().join("products"),
                 &mut Meter::new(false)
@@ -696,8 +737,13 @@ mod tests {
             "pub fn identity[T](take x: T) -> T { x }\npub fn answer() -> u64 { 7 }\n",
             dir.path(),
         );
-        let first =
-            PackageProduct::sources(inputs.clone(), &cache, &mut Meter::new(false)).unwrap();
+        let first = PackageProduct::sources(
+            hirsel_compiler_id::IDENTITY,
+            inputs.clone(),
+            &cache,
+            &mut Meter::new(false),
+        )
+        .unwrap();
         assert!(first.rebuilt);
         assert!(
             first
@@ -708,26 +754,45 @@ mod tests {
                 .template
                 .is_some()
         );
-        let warm = PackageProduct::sources(inputs.clone(), &cache, &mut Meter::new(false)).unwrap();
+        let warm = PackageProduct::sources(
+            hirsel_compiler_id::IDENTITY,
+            inputs.clone(),
+            &cache,
+            &mut Meter::new(false),
+        )
+        .unwrap();
         assert!(!warm.rebuilt);
         assert_eq!(first.image.identity, warm.image.identity);
         // A valid store envelope carrying a different compiler is a miss, not data.
-        let mut wrong = CoreImage::open(&first.image.store_root()).unwrap().unwrap();
+        let mut wrong = CoreImage::open(hirsel_compiler_id::IDENTITY, &first.image.store_root())
+            .unwrap()
+            .unwrap();
         let image = Arc::get_mut(&mut wrong).unwrap();
         let mut root: crate::image::ImageRoot =
             decode(&image.store.get(image.identity).unwrap().unwrap()).unwrap();
         root.compiler = ContentHash::of_bytes(b"foreign compiler");
         let identity = image.store.put(&encode(&root).unwrap()).unwrap();
         image.store.select("image-root", identity).unwrap();
-        let rebuilt =
-            PackageProduct::sources(inputs.clone(), &cache, &mut Meter::new(false)).unwrap();
+        let rebuilt = PackageProduct::sources(
+            hirsel_compiler_id::IDENTITY,
+            inputs.clone(),
+            &cache,
+            &mut Meter::new(false),
+        )
+        .unwrap();
         assert!(rebuilt.rebuilt);
         assert_eq!(rebuilt.image.identity, first.image.identity);
         let inputs = library(
             "pub fn identity[T](take x: T) -> T { x }\npub fn answer() -> u64 { 9 }\n",
             dir.path(),
         );
-        let changed = PackageProduct::sources(inputs, &cache, &mut Meter::new(false)).unwrap();
+        let changed = PackageProduct::sources(
+            hirsel_compiler_id::IDENTITY,
+            inputs,
+            &cache,
+            &mut Meter::new(false),
+        )
+        .unwrap();
         assert!(changed.rebuilt);
         assert_ne!(changed.image.identity, first.image.identity);
         let answer = DefPath::from_full("core@1/core/answer").unwrap();
@@ -744,7 +809,13 @@ mod tests {
             "pub fn identity[T](take x: T) -> T { x }\npub fn answer() -> u64 { 7 }\n",
             dir.path(),
         );
-        let repaired = PackageProduct::sources(original, &cache, &mut Meter::new(false)).unwrap();
+        let repaired = PackageProduct::sources(
+            hirsel_compiler_id::IDENTITY,
+            original,
+            &cache,
+            &mut Meter::new(false),
+        )
+        .unwrap();
         assert!(repaired.rebuilt);
         assert_eq!(repaired.image.identity, first.image.identity);
         let body = changed.image.demand(&answer).unwrap();
@@ -762,10 +833,20 @@ mod tests {
     #[test]
     fn bundled_product_reopens_without_reading_extracted_core_source() {
         let dir = tempfile::tempdir().unwrap();
-        let first = PackageProduct::bundled(dir.path(), &mut Meter::new(false)).unwrap();
+        let first = PackageProduct::bundled(
+            hirsel_compiler_id::IDENTITY,
+            dir.path(),
+            &mut Meter::new(false),
+        )
+        .unwrap();
         assert!(first.rebuilt);
         std::fs::remove_dir_all(first.image.store_root().join("sources")).unwrap();
-        let warm = PackageProduct::bundled(dir.path(), &mut Meter::new(false)).unwrap();
+        let warm = PackageProduct::bundled(
+            hirsel_compiler_id::IDENTITY,
+            dir.path(),
+            &mut Meter::new(false),
+        )
+        .unwrap();
         assert!(!warm.rebuilt);
         assert_eq!(first.image.identity, warm.image.identity);
         assert_eq!(
@@ -776,11 +857,21 @@ mod tests {
     #[test]
     fn bundled_std_skips_sources_and_rebuilds_stale_or_foreign_products() {
         let dir = tempfile::tempdir().unwrap();
-        let first = PackageProduct::bundled_std(dir.path(), &mut Meter::new(false)).unwrap();
+        let first = PackageProduct::bundled_std(
+            hirsel_compiler_id::IDENTITY,
+            dir.path(),
+            &mut Meter::new(false),
+        )
+        .unwrap();
         assert!(first.rebuilt);
         let path = first.image.store_root();
         std::fs::remove_dir_all(path.join("sources")).unwrap();
-        let warm = PackageProduct::bundled_std(dir.path(), &mut Meter::new(false)).unwrap();
+        let warm = PackageProduct::bundled_std(
+            hirsel_compiler_id::IDENTITY,
+            dir.path(),
+            &mut Meter::new(false),
+        )
+        .unwrap();
         assert!(!warm.rebuilt);
         assert_eq!(
             (warm.image.decoded_files(), warm.image.decoded_bodies()),
@@ -803,7 +894,12 @@ mod tests {
             }
             let changed = first.image.store.put(&encode(&root).unwrap()).unwrap();
             first.image.store.select("image-root", changed).unwrap();
-            let rebuilt = PackageProduct::bundled_std(dir.path(), &mut Meter::new(false)).unwrap();
+            let rebuilt = PackageProduct::bundled_std(
+                hirsel_compiler_id::IDENTITY,
+                dir.path(),
+                &mut Meter::new(false),
+            )
+            .unwrap();
             assert!(rebuilt.rebuilt);
             assert_eq!(rebuilt.image.identity, first.image.identity);
         }
@@ -833,7 +929,7 @@ mod tests {
             toolchain: false,
         });
         request.inputs.packages[0].dependencies = vec![package("core"), package("std")];
-        let custom = Driver::default()
+        let custom = Driver::new(hirsel_compiler_id::IDENTITY)
             .check_with_product(request, dir.path(), &mut Meter::new(false))
             .unwrap();
         assert!(
@@ -863,7 +959,12 @@ mod open_tests {
     #[test]
     fn open_reads_only_the_fixed_root_and_not_the_package_index() {
         let dir = tempfile::tempdir().unwrap();
-        let product = PackageProduct::bundled(dir.path(), &mut Meter::new(false)).unwrap();
+        let product = PackageProduct::bundled(
+            hirsel_compiler_id::IDENTITY,
+            dir.path(),
+            &mut Meter::new(false),
+        )
+        .unwrap();
         let root_path = product.image.store_root();
         let root: crate::image::ImageRoot = decode(
             &product
@@ -880,7 +981,9 @@ mod open_tests {
             b"damaged unused directory",
         )
         .unwrap();
-        let opened = CoreImage::open(&root_path).unwrap().unwrap();
+        let opened = CoreImage::open(hirsel_compiler_id::IDENTITY, &root_path)
+            .unwrap()
+            .unwrap();
         assert_eq!(opened.decoded_files(), 0);
         assert_eq!(opened.decoded_bodies(), 0);
         assert!(opened.directory().is_err());
@@ -888,68 +991,4 @@ mod open_tests {
 }
 
 #[cfg(test)]
-mod indexed_tests {
-    use super::*;
-    #[test]
-    fn one_name_does_not_walk_unrelated_library_rows() {
-        let mut demanded = vec![];
-        for count in [8, 2048] {
-            let dir = tempfile::tempdir().unwrap();
-            let file = dir.path().join("core.hirsel");
-            let mut source = "pub fn answer() -> u64 { 7u64 }\n".to_owned();
-            for i in 0..count {
-                source.push_str(&format!("pub fn unused{i}() -> u64 {{ {i}u64 }}\n"));
-            }
-            std::fs::write(&file, source).unwrap();
-            let inputs = CorpusManifest {
-                core: package("core"),
-                packages: vec![PackageManifest {
-                    namespace: None,
-                    package: package("core"),
-                    dependencies: vec![],
-                    sources: vec![hirsel_core_resolve::ModuleSource {
-                        foreign: None,
-                        captured: None,
-                        file,
-                        modules: vec!["core".into()],
-                        signatures: true,
-                    }],
-                    toolchain: false,
-                }],
-            };
-            let product = PackageProduct::sources(
-                inputs,
-                &dir.path().join("products"),
-                &mut Meter::new(false),
-            )
-            .unwrap();
-            let path = product.image.store_root();
-            drop(product);
-            let image = CoreImage::open(&path).unwrap().unwrap();
-            assert_eq!(
-                (image.checked_index_pages(), image.decoded_index_rows()),
-                (0, 0)
-            );
-            let name = DefPath::from_full("core@1/core/answer").unwrap();
-            assert!(image.resolve_name(&name).unwrap().is_some());
-            assert!(image.demand_declaration(&name).unwrap());
-            let rows = image.decoded_index_rows();
-            assert!(
-                rows < 16,
-                "{count} unrelated bodies demanded {rows} index rows"
-            );
-            // A keyed row reads its slot, its two offsets and its bytes: each may
-            // straddle a page boundary, and none depends on the table's size.
-            assert!(image.checked_index_pages() <= rows * 6);
-            assert_eq!((image.decoded_bodies(), image.decoded_files()), (0, 0));
-            assert!(
-                image
-                    .resolve_name(&DefPath::from_full("core@1/core/missing").unwrap())
-                    .unwrap()
-                    .is_none()
-            );
-            demanded.push(rows);
-        }
-        assert_eq!(demanded[0], demanded[1]);
-    }
-}
+mod indexed_tests;

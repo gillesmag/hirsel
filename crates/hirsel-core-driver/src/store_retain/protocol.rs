@@ -9,12 +9,7 @@ pub(crate) struct Request {
     pub create: bool,
 }
 
-pub(crate) fn arguments(
-    root: Key,
-    room: u64,
-    limits: &AdmissionLimits,
-    create: bool,
-) -> [String; 11] {
+pub fn arguments(root: Key, room: u64, limits: &AdmissionLimits, create: bool) -> [String; 11] {
     [
         root.kind.to_string(),
         ContentHash(root.digest).to_string(),

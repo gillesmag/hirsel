@@ -387,6 +387,7 @@ impl CheckProduct {
             .ok_or_else(|| NativeStop::Entry(format!("`target` names no target {target}")))?;
         let (units, modules) = self.image_side(build)?;
         Ok(PrebuiltStd {
+            compiler: self.compiler,
             target: target.to_owned(),
             store: Store::cas_artifact(&image.store_root().join(PREBUILT))?,
             units,
@@ -398,6 +399,7 @@ impl CheckProduct {
 /// A library image's release std, prepared to lower and generate for one
 /// target.
 pub(crate) struct PrebuiltStd {
+    compiler: hirsel_core_ids::CompilerIdentity,
     target: String,
     store: Store,
     units: SideUnits,
@@ -409,6 +411,7 @@ impl PrebuiltStd {
     pub(crate) fn lower(self) -> Result<(), NativeStop> {
         // The shipping release builds, which observe no logical charges.
         let generator = Generator {
+            compiler: self.compiler,
             target: &self.target,
             observe_charge: false,
             recording: false,
@@ -702,6 +705,7 @@ fn lower_module(
 /// variant its key names. A side is lowered under `SIDE_INSTANCE_LIMIT`,
 /// whatever a program's own limit.
 struct Generator<'a> {
+    compiler: hirsel_core_ids::CompilerIdentity,
     target: &'a str,
     observe_charge: bool,
     recording: bool,
@@ -715,6 +719,7 @@ const SIDE_INSTANCE_LIMIT: usize = crate::native::DEFAULT_INSTANCE_LIMIT;
 impl<'a> Generator<'a> {
     fn of(options: &'a NativeOptions) -> Self {
         Self {
+            compiler: options.compiler,
             target: &options.target,
             observe_charge: options.logical_charge_report.is_some(),
             recording: options.recording,
@@ -726,7 +731,7 @@ impl<'a> Generator<'a> {
     /// units: every side of one kin is lowered by the same generator. The
     /// runtime a program links is not one: the side's code reads none of it.
     fn kin(&self) -> io::Result<ContentHash> {
-        let compiler = crate::reuse::compiler_identity();
+        let compiler = self.compiler.0;
         let llvm = crate::tool_inputs::llvm_library()?;
         crate::native::key(
             "hirsel.core-std-kin.v1",
@@ -744,15 +749,7 @@ impl<'a> Generator<'a> {
     }
 }
 
-/// A side's key: its kin's, its roots', and its own units' content.
-fn side_key(
-    kin: ContentHash,
-    prebuilt: bool,
-    roots: &[Identity],
-    units: &[(Identity, ContentHash)],
-) -> io::Result<ContentHash> {
-    crate::native::key("hirsel.core-std-side.v3", &(kin, prebuilt, roots, units))
-}
+use stored::side_key;
 
 /// Load the side's lent bodies and hold the store through object generation.
 fn side(

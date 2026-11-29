@@ -1,6 +1,6 @@
 // Byte vectors for the operator wire (module operator). The expected bytes were derived from
 // core/std/api/codec.md's format by an encoder written apart from std.codec;
-// crates/hirsel-core-driver/src/operator.rs checks the same bytes in Rust.
+// crates/hirsel-cli/src/operator.rs checks the same bytes in Rust.
 fn one[T](take x: T) -> List[T] {
     let mut xs: List[T] = list.new()
     list.push(mut xs, take x)

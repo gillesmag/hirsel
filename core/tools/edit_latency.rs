@@ -5,11 +5,11 @@
 mod dev;
 #[path = "edit_latency/editor.rs"]
 mod editor;
-#[path = "../../crates/hirsel-core-driver/src/lsp/file_uri.rs"]
+#[path = "../../crates/hirsel-cli/src/lsp/file_uri.rs"]
 mod file_uri;
 #[path = "edit_latency/resources.rs"]
 mod resources;
-#[path = "../../crates/hirsel-core-driver/src/lsp/stdio_client.rs"]
+#[path = "../../crates/hirsel-cli/src/lsp/stdio_client.rs"]
 mod stdio_client;
 
 use serde_json::{Value, json};

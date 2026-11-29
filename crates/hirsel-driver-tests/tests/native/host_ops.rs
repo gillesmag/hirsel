@@ -49,7 +49,7 @@ fn host_operations(backend: Backend) {
             module.file = dir.path().join("string.hirsel");
             std::fs::write(&module.file, text).unwrap();
         }
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request, &mut Meter::new(false))
             .unwrap();
         let entry = DefPath::from_full("app@1/main/main").unwrap();

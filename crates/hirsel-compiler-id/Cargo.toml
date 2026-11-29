@@ -1,0 +1,18 @@
+[package]
+name = "hirsel-compiler-id"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+[dependencies]
+hirsel-core-ids = { path = "../hirsel-core-ids" }
+
+[build-dependencies]
+hirsel-build-inputs = { path = "../hirsel-build-inputs" }
+hirsel-bundled = { path = "../hirsel-bundled" }
+sha2 = "0.11"
+
+[dev-dependencies]
+hirsel-guard = { path = "../hirsel-guard" }

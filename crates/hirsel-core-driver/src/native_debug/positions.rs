@@ -36,11 +36,12 @@ impl<'a> Positions<'a> {
     fn new(product: &'a Arc<NativeDebug>, map: Option<ContentHash>) -> Self {
         let key = map.map(|map| (map, Arc::as_ptr(product) as usize));
         let prior = key.and_then(|key| {
-            crate::resident::DEBUG_POSITIONS
+            crate::working_sets::DEBUG_POSITIONS
                 .get(&key)
                 .or_else(|| {
                     let transition = crate::source_delta::transition(key.0)?;
-                    let prior = crate::resident::DEBUG_POSITIONS.get(&(transition.from, key.1))?;
+                    let prior =
+                        crate::working_sets::DEBUG_POSITIONS.get(&(transition.from, key.1))?;
                     transition.keeps(&prior.1.1).then_some(prior)
                 })
                 .map(|(_, positions)| positions)
@@ -92,6 +93,6 @@ impl ProductLocations for Positions<'_> {
             Arc::new((self.located, self.uses))
         };
         // Holding the rows prevents another product from acquiring their address.
-        crate::resident::DEBUG_POSITIONS.insert(key, (Arc::clone(self.product), locations));
+        crate::working_sets::DEBUG_POSITIONS.insert(key, (Arc::clone(self.product), locations));
     }
 }

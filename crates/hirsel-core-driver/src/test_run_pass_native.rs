@@ -185,7 +185,7 @@ fn rejected() -> Result[(), ()] { Error(()) }
     let run = |args: &[&str], code| {
         let mut invocation = base.to_vec();
         invocation.extend(args.iter().map(|s| (*s).to_owned()));
-        let output = process::tape_request_command(&invocation, dir.path())
+        let output = hirsel_native_fixtures::process::tape_request_command(&invocation, dir.path())
             .env("XDG_CACHE_HOME", dir.path().join("cache"))
             .env_remove("LD_LIBRARY_PATH")
             .env("HIRSEL_HOST_PID", "invalid")
@@ -200,7 +200,10 @@ fn rejected() -> Result[(), ()] { Error(()) }
             "{out}\n{}",
             String::from_utf8_lossy(&output.stderr)
         );
-        let out = out.split_once(process::CHILD_MARK).unwrap().1;
+        let out = out
+            .split_once(hirsel_native_fixtures::process::CHILD_MARK)
+            .unwrap()
+            .1;
         if args.contains(&"--json") {
             return out.to_owned();
         }
@@ -374,7 +377,8 @@ fn closed_test_scheduler_visits_both_mailbox_orders() {
     let law = PackageLaw::new();
     let options = native_options(Backend::Cranelift, law.dir.path());
     let kit = PathBuf::from(std::env::var_os("HIRSEL_LINK_KIT").unwrap());
-    let driver = fixtures::install_test_driver(law.dir.path(), &options.runtime, &kit);
+    let driver =
+        hirsel_native_fixtures::install_test_driver(law.dir.path(), &options.runtime, &kit);
     law.manifest(
         "app",
         "local/app",

@@ -72,7 +72,7 @@ class Sweep(unittest.TestCase):
                                          [(target, result(PYTHON if target in SWEEP['UNITTEST_SUITES'] else RUST))])
                 row = execute(suite, Path(directory) / 'result', logger)
                 self.assertEqual(row['errors'], [])
-                self.assertEqual('--test-arg=--test-threads=1' in row['command'], target in ('core-driver-native', 'core-llvm-aarch64-runtime'))
+                self.assertEqual('--test-arg=--test-threads=1' in row['command'], target in ('core-driver-native', 'cli-native', 'core-llvm-aarch64-runtime'))
                 self.assertIn('//:' + target, row['command'])
 
     def test_a_red_does_not_prevent_the_other_suite_and_the_dated_report(self):

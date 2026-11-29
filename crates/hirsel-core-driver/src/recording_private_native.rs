@@ -86,7 +86,7 @@ fn u4d_helper_streams_replay_as_units() {
     let mut request = source_request(U4D_UNITS, dir.path());
     request.inputs.packages[1] =
         PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     assert!(product.accepted(), "{:?}", product.diagnostics);
@@ -244,7 +244,7 @@ fn u5_replays_at_another_worker_count() {
     let mut request = source_request(U5_WORKERS, dir.path());
     request.inputs.packages[1] =
         PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     assert!(product.accepted(), "{:?}", product.diagnostics);
@@ -381,7 +381,7 @@ fn rl9_narrowed_exec_crosses() {
         source.inputs.packages[1] =
             PackageManifest::directory(&workspace.join("core/core"), package("core"), true)
                 .unwrap();
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(source, &mut Meter::new(false))
             .unwrap();
         assert!(product.accepted(), "exec: {:?}", product.diagnostics);

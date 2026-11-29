@@ -1,5 +1,5 @@
 //! Build acceptance uses demanded definitions; package check keeps every diagnostic.
-pub(crate) mod authority;
+pub mod authority;
 use super::*;
 use crate::reach::Graph;
 use hirsel_core_ir::Identity;
@@ -82,7 +82,7 @@ impl RecipeGraph {
 impl Reachable<'_> {
     /// A published recipe owns the units it will assemble. Release the
     /// instance bodies while keeping the request's reach report.
-    pub(crate) fn finish(&mut self) -> crate::reach::ReachCounters {
+    pub fn finish(&mut self) -> crate::reach::ReachCounters {
         self.materialized = crate::instances::InstanceSet::default();
         self.counters
     }
@@ -105,7 +105,7 @@ impl Reachable<'_> {
             .filter(|function| !product.is_contained(function))
     }
 
-    pub(crate) fn recording_stop(
+    pub fn recording_stop(
         &self,
         product: &CheckProduct,
         entry: &DefPath,
@@ -321,7 +321,7 @@ impl CheckProduct {
         })
     }
 
-    pub(crate) fn reachable_recipe(
+    pub fn reachable_recipe(
         &self,
         entry: &DefPath,
         options: &NativeOptions,
@@ -332,7 +332,7 @@ impl CheckProduct {
             build_target(options)?,
             options.store_teardown,
         );
-        if !crate::resident::serving() {
+        if !crate::working_sets::serving() {
             return hirsel_core_ids::published::catch_io(|| {
                 self.reachable_inner(entry, limit, None, None, true, Some(target), td)
             });
@@ -348,7 +348,7 @@ impl CheckProduct {
                 td,
             ),
         )?;
-        let record = crate::resident::RECIPE_REACH
+        let record = crate::working_sets::RECIPE_REACH
             .get_or(Some(key), || Ok::<_, io::Error>(Arc::default()))?;
         self.reachable_recipe_record(
             entry,
@@ -385,7 +385,7 @@ impl CheckProduct {
     /// reads its reach record: if every row it holds is live, the walk's result
     /// is the record's; otherwise unchanged instances expand from its table and
     /// the rest walk their instance records, so a hit materialises nothing.
-    pub(crate) fn reachable_objects(
+    pub fn reachable_objects(
         &self,
         entry: &DefPath,
         options: &NativeOptions,
@@ -951,7 +951,7 @@ pub(crate) fn build_target(options: &NativeOptions) -> io::Result<hirsel_core_la
 }
 
 /// FFI-8 for a recipe: its least native foreign function, if any.
-pub(crate) fn foreign_recording_refusal(
+pub fn foreign_recording_refusal(
     recipe: &hirsel_core_ir::release_recipe::Recipe,
 ) -> Option<String> {
     let native = recipe

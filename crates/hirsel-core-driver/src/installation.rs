@@ -36,7 +36,6 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 mod exec_helper;
-pub mod link_identity;
 
 const FILE: &str = "hirsel-core-toolchain.json";
 const VERSION: u32 = 8;
@@ -96,20 +95,6 @@ impl Flavour {
         record: true,
         ..Self::OBSERVED
     };
-
-    fn label(self) -> &'static str {
-        if self.embedded {
-            return "embed runtime";
-        }
-        match (self.observation, self.record) {
-            (Observation::None, false) => "runtime",
-            (Observation::None, true) => "recording runtime",
-            (Observation::Prof, false) => "profiling runtime",
-            (Observation::Prof, true) => "profiling recording runtime",
-            (Observation::Observed, false) => "charge observation runtime",
-            (Observation::Observed, true) => "charge observation recording runtime",
-        }
-    }
 }
 
 #[derive(Default)]
@@ -127,7 +112,7 @@ pub struct Installed {
     pub root: PathBuf,
     registration: Registration,
 }
-pub(crate) fn installed_packages() -> io::Result<Option<hirsel_pkg::installed::InstalledPackages>> {
+pub fn installed_packages() -> io::Result<Option<hirsel_pkg::installed::InstalledPackages>> {
     Ok(Installed::discover(&compiler_executable()?)?
         .map(|install| hirsel_pkg::installed::InstalledPackages(install.cache())))
 }
@@ -152,11 +137,18 @@ impl Installed {
         Ok(installed)
     }
     /// An installed helper program under `libexec/hirsel`.
-    pub(crate) fn libexec(&self, name: &str) -> PathBuf {
+    pub fn libexec(&self, name: &str) -> PathBuf {
         self.root.join("libexec/hirsel").join(name)
     }
     pub fn cache(&self) -> PathBuf {
         self.root.join("core-packages")
+    }
+
+    pub fn runtimes(&self) -> impl Iterator<Item = (Flavour, &str, &Path)> {
+        self.registration
+            .runtimes
+            .iter()
+            .map(|((flavour, target), path)| (*flavour, target.as_str(), path.as_path()))
     }
 
     pub fn runtime(&self, target: &str, flavour: Flavour) -> Option<PathBuf> {
@@ -183,12 +175,16 @@ impl Installed {
     /// Open a registered library product by its package identity. A registered
     /// path that is missing or damaged is an installation error; callers must
     /// not silently fall back to source for a named installed product.
-    pub fn product(&self, name: &str) -> io::Result<Option<std::sync::Arc<CoreImage>>> {
+    pub fn product(
+        &self,
+        compiler: hirsel_core_ids::CompilerIdentity,
+        name: &str,
+    ) -> io::Result<Option<std::sync::Arc<CoreImage>>> {
         let Some(path) = self.registration.products.get(name) else {
             return Ok(None);
         };
         let directory = self.root.join(path);
-        let image = CoreImage::open(&directory)?.ok_or_else(|| {
+        let image = CoreImage::open(compiler, &directory)?.ok_or_else(|| {
             io::Error::other(format!(
                 "installed {name} product is missing or damaged: {}",
                 directory.display()
@@ -300,25 +296,6 @@ pub(crate) fn spec_url_for(release: Option<&str>, spec_file: &str, anchor: &str)
     format!("{REPOSITORY_URL}/blob/{git_ref}/{spec_file}#{anchor}")
 }
 
-pub(crate) fn print_version() -> io::Result<()> {
-    let executable = compiler_executable()?;
-    let installed = Installed::discover(&executable)?;
-    let compiler = crate::reuse::compiler_identity();
-    println!("hirsel {}", version());
-    println!("compiler {compiler}");
-    println!("docs {DOCS_URL}");
-    if let Some(installed) = installed {
-        for ((flavour, target), archive) in &installed.registration.runtimes {
-            let identity = archive
-                .parent()
-                .and_then(Path::file_name)
-                .and_then(|name| name.to_str())
-                .ok_or_else(|| io::Error::other("installed runtime path has no identity"))?;
-            println!("{} {target} {identity}", flavour.label());
-        }
-    }
-    Ok(())
-}
 #[derive(Serialize)]
 pub struct ProductEnvironment {
     pub directory: PathBuf,
@@ -342,54 +319,8 @@ pub struct Environment {
     pub observed_recording_runtime: Option<PathBuf>,
     pub exec_helper: Option<PathBuf>,
 }
-pub(crate) fn print_environment(report: &Environment) {
-    println!("version: {}", report.version);
-    println!("docs: {}", report.docs);
-    println!("compiler: {}", report.executable.display());
-    println!(
-        "installed root: {}",
-        report
-            .installed_root
-            .as_ref()
-            .map_or_else(|| "none".to_owned(), |p| p.display().to_string())
-    );
-    println!("package cache: {}", report.package_cache.display());
-    println!("target: {}", report.target);
-    println!(
-        "runtime: {}",
-        report.runtime.as_ref().map_or_else(
-            || "none; select --runtime".to_owned(),
-            |p| p.display().to_string()
-        )
-    );
-    println!(
-        "recording runtime: {}",
-        report.recording_runtime.as_ref().map_or_else(
-            || "none; select --runtime".to_owned(),
-            |p| p.display().to_string()
-        )
-    );
-    for (label, archive) in [
-        ("profiling runtime", &report.prof_runtime),
-        (
-            "profiling recording runtime",
-            &report.prof_recording_runtime,
-        ),
-        ("charge observation runtime", &report.observed_runtime),
-        (
-            "charge observation recording runtime",
-            &report.observed_recording_runtime,
-        ),
-    ] {
-        println!(
-            "{label}: {}",
-            archive
-                .as_ref()
-                .map_or_else(|| "none".to_owned(), |p| p.display().to_string())
-        );
-    }
-}
 pub fn environment(
+    compiler: hirsel_core_ids::CompilerIdentity,
     executable: &Path,
     installed: Option<&Installed>,
     cache: &Path,
@@ -399,9 +330,9 @@ pub fn environment(
 ) -> io::Result<Environment> {
     let mut products = BTreeMap::new();
     for name in ["core", "std"] {
-        let directory = PackageProduct::cache_directory(cache, name == "std")?;
+        let directory = PackageProduct::cache_directory(compiler, cache, name == "std")?;
         let image = if directory.is_dir() {
-            CoreImage::open(&directory)?.map(|image| image.identity.to_string())
+            CoreImage::open(compiler, &directory)?.map(|image| image.identity.to_string())
         } else {
             None
         };
@@ -445,7 +376,7 @@ pub fn environment(
     })
 }
 
-pub(crate) fn read_runtime_archive(path: &Path) -> io::Result<Vec<u8>> {
+pub fn read_runtime_archive(path: &Path) -> io::Result<Vec<u8>> {
     std::fs::read(path).map_err(|error| {
         io::Error::other(format!(
             "failed to read runtime archive {}: {error}",
@@ -455,7 +386,7 @@ pub(crate) fn read_runtime_archive(path: &Path) -> io::Result<Vec<u8>> {
 }
 
 /// Keep user-supplied archives in the runtime slot they implement.
-pub(crate) fn check_runtime(path: &Path, bytes: &[u8], recording: bool) -> io::Result<()> {
+pub fn check_runtime(path: &Path, bytes: &[u8], recording: bool) -> io::Result<()> {
     let defines_recording = archive_defines_symbol(bytes, b"hirsel_core_os_run_recording");
     if defines_recording == recording {
         return Ok(());
@@ -474,7 +405,7 @@ pub(crate) fn check_runtime(path: &Path, bytes: &[u8], recording: bool) -> io::R
 /// Check whether a Unix static archive (`.a`) defines `symbol` in its symbol
 /// table: the GNU `/` or `/SYM64/` member, or a BSD (Darwin) `__.SYMDEF`
 /// member, whose names carry Mach-O's leading underscore.
-pub(crate) fn archive_defines_symbol(bytes: &[u8], symbol: &[u8]) -> bool {
+pub fn archive_defines_symbol(bytes: &[u8], symbol: &[u8]) -> bool {
     if !bytes.starts_with(b"!<arch>\n") {
         return false;
     }
@@ -604,16 +535,18 @@ fn read_runtime(path: &Path, target: &str, flavour: Flavour) -> io::Result<Vec<u
 /// LLVM engine and linker run on the host. The target selects the link kit's
 /// startup objects and libraries.
 pub fn publish(
+    compiler: hirsel_core_ids::CompilerIdentity,
     root: &Path,
     std: bool,
     runtimes: BTreeMap<Flavour, (&Path, &str)>,
     link_kit: Option<&Path>,
     meter: &mut Meter,
 ) -> io::Result<PackageProduct> {
-    publish_product(root, std, runtimes, link_kit, None, meter)
+    publish_product(compiler, root, std, runtimes, link_kit, None, meter)
 }
 
-pub(crate) fn publish_product(
+pub fn publish_product(
+    compiler: hirsel_core_ids::CompilerIdentity,
     root: &Path,
     std: bool,
     runtimes: BTreeMap<Flavour, (&Path, &str)>,
@@ -665,9 +598,9 @@ pub(crate) fn publish_product(
     install_executable(&root)?;
     let cache = root.join("core-packages");
     let product = if std {
-        PackageProduct::bundled_std(&cache, meter)?
+        PackageProduct::bundled_std(compiler, &cache, meter)?
     } else {
-        PackageProduct::bundled(&cache, meter)?
+        PackageProduct::bundled(compiler, &cache, meter)?
     };
     let link = match kit {
         Some((target, kit)) => {
@@ -720,11 +653,11 @@ pub(crate) fn publish_product(
         );
         meter.finish("install/tool input sighting");
         if std {
-            prebuild(&installed, target, &archive, recipe, meter)?;
+            prebuild(compiler, &installed, target, &archive, recipe, meter)?;
         }
     }
     if std && let Some(target) = executable {
-        prebuild_release(&product.image, target, meter)?;
+        prebuild_release(compiler, &product.image, target, meter)?;
     }
     Ok(product)
 }
@@ -732,14 +665,15 @@ pub(crate) fn publish_product(
 /// Lower the release std of a std product's image for release builds on
 /// `target`, with every part's machine code, into the image's store, where
 /// every release build over the image finds it.
-pub(crate) fn prebuild_release(
+pub fn prebuild_release(
+    compiler: hirsel_core_ids::CompilerIdentity,
     image: &CoreImage,
     target: &str,
     meter: &mut Meter,
 ) -> io::Result<()> {
     // The walk decodes every std body into the image it reads. An image of
     // the prebuild's own leaves with the check, before the optimiser runs.
-    let image = CoreImage::open(&image.store_root())?
+    let image = CoreImage::open(compiler, &image.store_root())?
         .ok_or_else(|| io::Error::other("the std product's image cannot be reopened"))?;
     let scratch = tempfile::tempdir()?;
     let request = crate::CheckRequest {
@@ -752,7 +686,7 @@ pub(crate) fn prebuild_release(
         library: crate::LibraryInput::Image(image),
         entry: None,
     };
-    let product = crate::Driver::default().check(request, meter)?;
+    let product = crate::Driver::new(compiler).check(request, meter)?;
     let prebuild = |stop| io::Error::other(format!("prebuilding the release std: {stop}"));
     let side = product.prebuilt_std(target).map_err(prebuild)?;
     drop(product);
@@ -765,13 +699,14 @@ pub(crate) fn prebuild_release(
 /// request on `target`, through the check and emission that request
 /// runs, into the image's store.
 fn prebuild(
+    compiler: hirsel_core_ids::CompilerIdentity,
     installed: &Installed,
     target: &str,
     archive: &Path,
     recipe: PathBuf,
     meter: &mut Meter,
 ) -> io::Result<()> {
-    let Some(image) = installed.product("std")? else {
+    let Some(image) = installed.product(compiler, "std")? else {
         return Ok(());
     };
     let scratch = tempfile::tempdir()?;
@@ -785,7 +720,7 @@ fn prebuild(
         library: crate::LibraryInput::Image(image),
         entry: None,
     };
-    let product = crate::Driver::default().check(request, meter)?;
+    let product = crate::Driver::new(compiler).check(request, meter)?;
     product
         .prebuild(
             target.to_owned(),
@@ -889,4 +824,29 @@ fn ios_installation_has_only_embed_runtime_slots() {
             "iOS targets have only an embed runtime slot"
         );
     }
+}
+
+#[cfg(test)]
+#[test]
+fn version_and_spec_url_resolution_handles_release_tags_and_prereleases() {
+    assert_eq!(resolve_version(None, "0.2.0-pre"), "0.2.0-pre");
+    assert_eq!(resolve_version(Some(""), "0.2.0-pre"), "0.2.0-pre");
+    assert_eq!(
+        resolve_version(Some("v0.2.0-pre.2"), "0.2.0-pre"),
+        "0.2.0-pre.2"
+    );
+    assert_eq!(resolve_version(Some("0.2.0"), "0.2.0-pre"), "0.2.0");
+
+    assert_eq!(
+        spec_url_for(None, "docs/spec/resolution.md", "lang-7"),
+        "https://github.com/hirsel-lang/hirsel/blob/main/docs/spec/resolution.md#lang-7"
+    );
+    assert_eq!(
+        spec_url_for(Some("v0.2.0-pre"), "docs/spec/resolution.md", "lang-7"),
+        "https://github.com/hirsel-lang/hirsel/blob/v0.2.0-pre/docs/spec/resolution.md#lang-7"
+    );
+    assert_eq!(
+        spec_url_for(Some("0.2.0"), "docs/spec/programs.md", "prog-2"),
+        "https://github.com/hirsel-lang/hirsel/blob/v0.2.0/docs/spec/programs.md#prog-2"
+    );
 }

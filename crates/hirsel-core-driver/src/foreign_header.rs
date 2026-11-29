@@ -246,18 +246,18 @@ fn definition_path(text: &str) -> Option<&str> {
 /// What `inspect` prints for a foreign module: its C header, or the ABI text
 /// a contained module's build adds as its `hirsel_abi` section (FFI-10).
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Print {
+pub enum Print {
     Header,
     Abi,
 }
 
 /// A foreign module's symbol prefix, and whether it is contained (FFI-10).
-pub(crate) struct Manifested {
+pub struct Manifested {
     pub prefix: String,
     pub contained: bool,
 }
 
-pub(crate) fn symbol_prefix<'a>(
+pub fn symbol_prefix<'a>(
     content: impl Iterator<Item = &'a hirsel_pkg::package_content::Content>,
     module: &DefPath,
 ) -> io::Result<Manifested> {
@@ -279,7 +279,7 @@ fn module_parts(module: &DefPath) -> Vec<String> {
     parts
 }
 
-pub(crate) fn header(
+pub fn header(
     inputs: CorpusManifest,
     module: &DefPath,
     manifested: &Manifested,

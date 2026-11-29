@@ -21,7 +21,7 @@ pub struct CheckRequest {
     pub manifest: Option<PathBuf>,
 }
 impl CheckRequest {
-    pub(crate) fn capture_sources(&mut self) -> io::Result<()> {
+    pub fn capture_sources(&mut self) -> io::Result<()> {
         for package in &mut self.inputs.packages {
             for source in &mut package.sources {
                 if source.captured.is_none() {
@@ -35,7 +35,7 @@ impl CheckRequest {
         }
         Ok(())
     }
-    pub(crate) fn source_std(root: &Path) -> io::Result<PackageManifest> {
+    pub fn source_std(root: &Path) -> io::Result<PackageManifest> {
         let mut manifest = PackageManifest::directory(root, package("std"), true)?;
         manifest.dependencies.push(package("core"));
         Ok(manifest)
@@ -63,7 +63,7 @@ impl CheckRequest {
         Self::library_request(Some(libraries), store)
     }
 
-    pub(crate) fn library_request(libraries: Option<&Path>, store: &Path) -> io::Result<Self> {
+    pub fn library_request(libraries: Option<&Path>, store: &Path) -> io::Result<Self> {
         Ok(Self {
             manifest: None,
             inputs: CorpusManifest {
@@ -91,7 +91,7 @@ impl CheckRequest {
         )
     }
 
-    pub(crate) fn from_app(
+    pub fn from_app(
         mut app: hirsel_pkg::package_dir::PackageDir,
         libraries: Option<&Path>,
         store: &Path,

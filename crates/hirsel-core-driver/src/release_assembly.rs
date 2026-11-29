@@ -314,7 +314,7 @@ fn object<'m>(
 
 /// Where a library image's store holds the objects an installation
 /// prebuilt, under the keys a program's build computes.
-pub(crate) const LIBRARY_OBJECTS: &str = "native";
+pub const LIBRARY_OBJECTS: &str = "native";
 
 /// The identity of the emitter a recipe's objects are made by under
 /// `options`, linking the runtime whose identity is `runtime`.
@@ -413,7 +413,7 @@ impl Publication {
     }
 
     /// Assemble with prebuilt objects from the library image's store.
-    pub(crate) fn assemble_with(
+    pub fn assemble_with(
         self,
         options: &NativeOptions,
         counters: crate::reach::ReachCounters,
@@ -426,7 +426,7 @@ impl Publication {
 
     /// Link with the caller's image allowance. The host leaves it unset and
     /// passes each assembly record's allowance when it launches the shared image.
-    pub(crate) fn assemble_image(
+    pub fn assemble_image(
         self,
         options: &NativeOptions,
         counters: crate::reach::ReachCounters,
@@ -696,10 +696,10 @@ impl Publication {
             |package| self.recipe.toolchain.contains(package),
         );
         if is_place {
-            crate::launch_settings::PLACE_BYTES
+            hirsel_config_schema::launch::PLACE_BYTES
                 .check(self.recipe.launch.n_place)
                 .map_err(NativeStop::Entry)?;
-            crate::launch_settings::check_place_budget(
+            hirsel_config_schema::launch::check_place_budget(
                 self.recipe.launch.n_place,
                 options.root_limit,
             )
@@ -753,7 +753,7 @@ impl Publication {
     }
 }
 
-pub(crate) fn parse_root(text: &str) -> Result<ContentHash, &'static str> {
+pub fn parse_root(text: &str) -> Result<ContentHash, &'static str> {
     const ERROR: &str = "recipe hash must contain 64 lowercase hexadecimal digits";
     if text.len() != 64
         || !text

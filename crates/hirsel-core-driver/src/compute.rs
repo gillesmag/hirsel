@@ -412,7 +412,7 @@ impl Selection<'_> {
                 .iter()
                 .map(|feature| (*feature).into())
                 .collect(),
-            compiler: crate::compiler_identity(),
+            compiler: product.compiler.0,
             exports,
             indirect,
             bodies,

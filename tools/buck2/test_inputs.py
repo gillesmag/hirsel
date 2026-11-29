@@ -4,7 +4,7 @@ REVIEWED_HTTP1 = {"HIRSEL_REVIEWED_HTTP1": "//tools/decoder-fuzz:http1"}
 
 TEST_FILES_ENV = {
     "hirsel-driver-tests-test-command": {
-        "HIRSEL_DEV_TEST_DRIVER": "//:hirsel-core-driver-bin-hirsel",
+        "HIRSEL_DEV_TEST_DRIVER": "//:hirsel-cli-bin-hirsel",
         "HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
         "HIRSEL_CORE_RT_RECORD_ARCHIVE": "//:core-driver-record-runtime-pic",
     },
@@ -14,7 +14,7 @@ TEST_FILES_ENV = {
     },
     "hirsel-driver-tests-test-record": {
         "HIRSEL_CORE_RT_SCRIPTED_RECORD_ARCHIVE": "//:core-scripted-record-runtime-pic",
-        "HIRSEL_DEV_TEST_DRIVER": "//:hirsel-core-driver-bin-hirsel",
+        "HIRSEL_DEV_TEST_DRIVER": "//:hirsel-cli-bin-hirsel",
         "HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
         "HIRSEL_CORE_RT_RECORD_ARCHIVE": "//:core-driver-record-runtime-pic",
         "HIRSEL_CORE_RT_PROF_RECORD_ARCHIVE": "//:hirsel-core-rt-prof-record-archives[x86_64]",
@@ -24,22 +24,30 @@ TEST_FILES_ENV = {
         "HIRSEL_SDK_TYPESCRIPT": "//tools/buck2:sdk-typescript",
     },
     "hirsel-core-driver-unittest": {
+        "HIRSEL_REQUEST_TEST_HARNESS": "//:hirsel-cli-unittest-harness",
+        "HIRSEL_CORE_RT_SCRIPTED_ARCHIVE": "//:core-scripted-runtime-pic",
+        "HIRSEL_PLACE_TEST_NODE": "//tools/buck2:sdk-node[bin/node]",
+        "HIRSEL_PLACE_TEST_PACKAGES": "//:place-starter-packages",
+        "HIRSEL_PLACE_TEST_TYPESCRIPT": "//tools/buck2:sdk-typescript",
+    },
+    "hirsel-cli-unittest": {
+        "HIRSEL_REQUEST_TEST_HARNESS": "//:hirsel-cli-unittest-harness",
         "HIRSEL_CORE_RT_SCRIPTED_ARCHIVE": "//:core-scripted-runtime-pic",
         "HIRSEL_PLACE_TEST_NODE": "//tools/buck2:sdk-node[bin/node]",
         "HIRSEL_PLACE_TEST_PACKAGES": "//:place-starter-packages",
         "HIRSEL_PLACE_TEST_TYPESCRIPT": "//tools/buck2:sdk-typescript",
     },
     "hirsel-pack-test-pack_export_abi": {
-        "HIRSEL_COMPILER_WORKER": "//:hirsel-core-driver-bin-hirsel",
+        "HIRSEL_COMPILER_WORKER": "//:hirsel-cli-bin-hirsel",
         "HIRSEL_PLACE_TEST_PACKAGES": "//:place-starter-packages",
         "HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
         "HIRSEL_LINK_KIT": "//tools/buck2/native-toolchain:kit",
     },
     "hirsel-compiler-unittest": {
         "HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
-        "HIRSEL_COMPILER_WORKER": "//:hirsel-core-driver-bin-hirsel",
+        "HIRSEL_COMPILER_WORKER": "//:hirsel-cli-bin-hirsel",
     },
-    "hirsel-core-driver-test-sdk_manifest": {
+    "hirsel-cli-test-sdk_manifest": {
         "HIRSEL_SWIFT_LINK_KIT": "//tools/buck2/native-toolchain:kit",
         "HIRSEL_SWIFT_MAC_RUNTIME": "//:hirsel-core-rt-archives[aarch64-apple-darwin]",
         "HIRSEL_SWIFT_MAC_EMBED": "//:hirsel-core-rt-embed-archives[aarch64-apple-darwin]",
@@ -111,8 +119,11 @@ TEST_DATA = {
     "hirsel-core-driver-unittest": ["sdk/client/*.ts", "sdk/client/*.js", "sdk/client/protocol/**", "sdk/client/package.json", "core/programs/platform/*.hirsel", "core/programs/platform/hirsel.hcfg",
         "core/tools/store_tests.py", "core/tools/case_progress.py", "core/tools/std_native.py",
         "core/tools/contract_exec.py", "core/tools/std_contracts.py", "tools/loopback_peer.py", "core/core/**", "core/programs/ffi_laws/**", "core/programs/wasm_laws/**", "core/programs/sqlite/**", "core/front/**", "core/std/**", "core/programs/m1/**", "core/programs/m2b/**", "core/programs/store/*.hirsel", "core/programs/runner/*.hirsel", "core/programs/runner/observe/*.hirsel", "core/programs/runner/tests/*.hirsel", "core/programs/store/hirsel.hcfg", "core/programs/runner/hirsel.hcfg", "core/langarena/**/*.hirsel", "core/HOOK-ALLOWLIST", "crates/hirsel-core-rt/include/**"],
+    "hirsel-cli-unittest": [ "core/programs/platform/*.hirsel", "core/programs/platform/hirsel.hcfg",
+        "core/tools/store_tests.py", "core/tools/case_progress.py", "core/tools/std_native.py",
+        "core/tools/contract_exec.py", "core/tools/std_contracts.py", "tools/loopback_peer.py", "core/core/**", "core/programs/ffi_laws/**", "core/programs/wasm_laws/**", "core/programs/sqlite/**", "core/front/**", "core/std/**", "core/programs/m1/**", "core/programs/m2b/**", "core/programs/store/*.hirsel", "core/programs/runner/*.hirsel", "core/programs/runner/observe/*.hirsel", "core/programs/runner/tests/*.hirsel", "core/programs/store/hirsel.hcfg", "core/programs/runner/hirsel.hcfg", "core/langarena/**/*.hirsel", "core/HOOK-ALLOWLIST", "crates/hirsel-core-rt/include/**"],
     "hirsel-core-driver-test-compute_admission": ["core/core/**", "core/std/**", "core/programs/wasm_laws/**"],
-    "hirsel-core-driver-test-sdk_manifest": ["core/core/**", "core/std/**", "core/programs/store/*.hirsel", "core/programs/store/hirsel.hcfg", "core/programs/runner/*.hirsel", "core/programs/runner/observe/*.hirsel", "core/programs/runner/hirsel.hcfg", "core/programs/runner/tests/*.hirsel", "sdk/client/tests/packed_consumer.hirsel", "sdk/client/tests/packed_consumer.hcfg"],
+    "hirsel-cli-test-sdk_manifest": ["core/core/**", "core/std/**", "core/programs/store/*.hirsel", "core/programs/store/hirsel.hcfg", "core/programs/runner/*.hirsel", "core/programs/runner/observe/*.hirsel", "core/programs/runner/hirsel.hcfg", "core/programs/runner/tests/*.hirsel", "sdk/client/tests/packed_consumer.hirsel", "sdk/client/tests/packed_consumer.hcfg"],
     "hirsel-cranelift-test-core_native": ["core/front/**", "core/core/**"],
     "hirsel-cranelift-test-core_aarch64": ["core/front/**", "core/core/**"],
 }

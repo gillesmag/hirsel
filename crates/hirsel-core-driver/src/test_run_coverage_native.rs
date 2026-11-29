@@ -24,7 +24,7 @@ fn waits(tasks: Tasks) -> Result[(), ()] waits {
 /// `got > 5` only `yes` (got is 12), and `waits`'s `== 12u64` only `yes`.
 fn coverage_across_waits(backend: Backend, optimize: bool) -> BTreeMap<String, bool> {
     let dir = tempfile::tempdir().unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(
             prog4_request(KNOWN_WAITS, dir.path()),
             &mut Meter::new(false),
@@ -111,7 +111,7 @@ fn leaves() -> Result[(), ()] {
 /// generic `map.insert` and `map.get` of one key.
 fn core_leaves_coverage(backend: Backend, optimize: bool) -> BTreeMap<String, bool> {
     let dir = tempfile::tempdir().unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(
             prog4_request(CORE_LEAVES, dir.path()),
             &mut Meter::new(false),
@@ -192,7 +192,7 @@ fn warm_matches_fresh(backend: Backend, optimize: bool) {
     use std::io::{Read as _, Write as _};
     use std::process::{Command, Stdio};
     let dir = tempfile::tempdir().unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(prog4_request(WARM_LAW, dir.path()), &mut Meter::new(false))
         .unwrap();
     assert!(
@@ -414,7 +414,7 @@ fn reordered_blocks_refused() {
         panic!("coverage fixture has no movable decision");
     }
     let dir = tempfile::tempdir().unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(
             prog4_request(KNOWN_ARMS, dir.path()),
             &mut Meter::new(false),

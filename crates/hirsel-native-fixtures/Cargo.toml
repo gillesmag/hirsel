@@ -1,0 +1,18 @@
+[package]
+name = "hirsel-native-fixtures"
+version = "0.2.0-pre"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+publish = false
+
+[lib]
+test = false
+doctest = false
+
+[dependencies]
+hirsel-native-link = { path = "../hirsel-native-link" }
+hirsel-driver-fixtures = { path = "../hirsel-driver-fixtures" }
+serde_json = "1"

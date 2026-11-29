@@ -3,7 +3,7 @@
 //! compares the pty's modes after the run with the modes before it.
 use crate::{
     Backend, NativeOptions,
-    terminal_fixture::{options, product_of, pty},
+    terminal_fixture::{options, product_of},
 };
 use std::{
     ffi::CString,
@@ -408,7 +408,7 @@ pub fn main(d: Dir, i: Stdin, e: Stderr) -> Result[(), Exit] waits {
     request.inputs.packages.extend([cli, app]);
     let entry = crate::DefPath::from_full(ENTRY).unwrap();
     request.entry = Some(entry.clone());
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     assert!(
@@ -876,3 +876,5 @@ fn g_not_a_terminal_reads_nothing() {
     assert!(status.success(), "{status} {err}");
     assert_eq!(built.out(), b"\x01abc");
 }
+
+use hirsel_driver_fixtures::pty;

@@ -25,11 +25,11 @@ mod pack;
 
 /// Each cache store's packs as a resident compiler has read them, by its
 /// content store and name.
-pub(crate) static PACKS: crate::resident::Memo<PathBuf, Arc<Mutex<pack::Packs>>> =
-    crate::resident::Memo::new();
+pub(crate) static PACKS: crate::working_sets::Memo<PathBuf, Arc<Mutex<pack::Packs>>> =
+    crate::working_sets::Memo::new();
 
 /// A launcher publish writes its recipe here until the compiling process exits.
-pub(crate) const PUBLISH_RECIPE_STAGE: &str = "HIRSEL_PUBLISH_RECIPE_STAGE";
+pub const PUBLISH_RECIPE_STAGE: &str = "HIRSEL_PUBLISH_RECIPE_STAGE";
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum ObjectKind {
@@ -55,7 +55,7 @@ impl ObjectKind {
     }
 
     /// The kind's code in a pack index.
-    pub(crate) fn code(self) -> u8 {
+    pub fn code(self) -> u8 {
         match self {
             Self::Body => 0,
             Self::Annex => 1,
@@ -179,7 +179,7 @@ impl CodeStore {
     /// The cache store `name` in the content store at `cas`. A resident
     /// compiler is one process: its requests share the store's packs, so a
     /// row is checked once per process, as `pack` states.
-    pub(crate) fn cache(cas: &Path, name: &str) -> io::Result<Self> {
+    pub fn cache(cas: &Path, name: &str) -> io::Result<Self> {
         let root = cas.join(name);
         let store = Store::cas(cas)?;
         let packs = PACKS.get_or(Some(root.clone()), || {
@@ -198,7 +198,7 @@ impl CodeStore {
         })
     }
 
-    pub(crate) fn for_request(
+    pub fn for_request(
         command: &str,
         emit_recipe: bool,
         path: Option<PathBuf>,
@@ -301,7 +301,7 @@ impl CodeStore {
     /// Remove every object `keep` refuses that was not published within `fresh`; answer
     /// how many. `put` refreshes an object it finds present, so a publication's whole
     /// closure stays at least `fresh` after it was published, until an admission roots it.
-    pub(crate) fn collect(
+    pub fn collect(
         &self,
         keep: impl Fn(ObjectKind, ContentHash) -> bool,
         fresh: std::time::Duration,

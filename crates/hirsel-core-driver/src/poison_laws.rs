@@ -16,7 +16,7 @@ fn refused_callee_results_stop_emission_on_cold_cached_and_edited_requests() {
         );
         let good = bad.replace("Chioce", "Choice");
         for source in [&bad, &bad, &good, &good, &bad, &good] {
-            let product = Driver::default()
+            let product = Driver::new(hirsel_compiler_id::IDENTITY)
                 .check(request(source, dir.path()), &mut Meter::new(false))
                 .unwrap();
             let refused = source == &bad;
@@ -44,7 +44,7 @@ fn unresolved_closure_patterns_do_not_emit_or_use_undeclared_binders() {
     let dir = tempfile::tempdir().unwrap();
     let source = "fn nested() { let f = scoped fn(o: Option[(u64, u64)]) -> u64 { match o { Some((x, _)) => x } } }\nfn captured(x: Missing) -> u64 { match x { Some(y) => { let f = scoped fn() -> u64 { y }; f() } } }\nfn flags(a: bool) -> u64 { 0u64 }\nfn missing_args(a: List[u64], b: List[u64]) -> u64 { flags(a == b) }\nfn peek(h: Missing) -> u64 { flags(h) }\n";
     for _ in 0..2 {
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request(source, dir.path()), &mut Meter::new(false))
             .unwrap();
         assert!(!product.accepted());
@@ -75,7 +75,7 @@ fn unresolved_bodies_suppress_cascades_without_hiding_independent_errors() {
         (1, "bool", &[("LANG-11", 2), ("LANG-7", 2)][..]),
         (2, "u64", &[("LANG-7", 2)][..]),
     ] {
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request(&source(other), dir.path()), &mut Meter::new(false))
             .unwrap();
         assert!(!product.accepted());

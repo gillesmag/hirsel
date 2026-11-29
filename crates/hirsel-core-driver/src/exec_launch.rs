@@ -33,11 +33,11 @@ fn configured(recipe: &Recipe) -> impl Iterator<Item = (String, [u8; 32])> + '_ 
         })
 }
 
-pub(crate) fn arguments(recipe: &Recipe) -> impl Iterator<Item = String> + '_ {
+pub fn arguments(recipe: &Recipe) -> impl Iterator<Item = String> + '_ {
     configured(recipe).map(|(request, _)| format!("--hirsel-exec={request}"))
 }
 
-pub(crate) fn refuse_missing(recipe: &Recipe, approved: &BTreeSet<String>) -> Option<String> {
+pub fn refuse_missing(recipe: &Recipe, approved: &BTreeSet<String>) -> Option<String> {
     let (request, _) = configured(recipe).find(|(request, _)| !approved.contains(request))?;
     Some(format!(
         "the recipe grants Exec={request}; pass --grant 'Exec={request}'"

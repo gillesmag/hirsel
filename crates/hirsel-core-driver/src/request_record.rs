@@ -25,7 +25,7 @@ use hirsel_core_resolve::CausalRole;
 use hirsel_core_syntax::Span;
 
 /// What one request adds to its snapshot to make the record's key.
-pub(crate) struct Request {
+pub struct Request {
     tuple: Vec<u8>,
     /// The content store the record and a build's executable live in; a
     /// build's value is a hit only while its executable there passes its
@@ -35,12 +35,12 @@ pub(crate) struct Request {
 }
 /// The memory limits a request runs under.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
-pub(crate) struct Limits {
+pub struct Limits {
     data: u64,
     host: u64,
 }
 impl Limits {
-    pub(crate) fn current() -> Self {
+    pub fn current() -> Self {
         Self {
             data: hirsel_guard::limit().unwrap_or(u64::MAX),
             host: hirsel_guard::admission::host_budget().1,
@@ -55,7 +55,7 @@ impl Request {
     /// `command` with its check variant; `native`, the options of a build,
     /// whose toolchain this observes once for the whole request (the build
     /// links with what the key names).
-    pub(crate) fn new(
+    pub fn new(
         command: &str,
         variant: (bool, bool, bool),
         native: Option<&mut NativeOptions>,
@@ -79,7 +79,7 @@ impl Request {
         })
     }
     /// The content store the record lives in.
-    pub(crate) fn cas(&self) -> &Path {
+    pub fn cas(&self) -> &Path {
         &self.cas
     }
     pub(crate) fn key(&self, snapshot: ContentHash) -> ContentHash {
@@ -90,6 +90,7 @@ impl Request {
 /// key, and those that do not say why.
 fn native_tuple(options: &NativeOptions) -> io::Result<Vec<u8>> {
     let NativeOptions {
+        compiler,
         recording,
         store_teardown,
         coverage,
@@ -137,7 +138,7 @@ fn native_tuple(options: &NativeOptions) -> io::Result<Vec<u8>> {
         backend,
         optimize,
         debug_lines,
-        (target, output_kind, module_exports),
+        (compiler.0, target, output_kind, module_exports),
         root_limit,
         instance_limit,
         directories,
@@ -245,7 +246,7 @@ pub(crate) struct Native {
     debug_lines: bool,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-pub(crate) struct Value {
+pub struct Value {
     pub(crate) authority: crate::reachability::authority::Facts,
     limits: Limits,
     root: ContentHash,
@@ -262,10 +263,10 @@ pub(crate) struct Value {
 }
 /// A request the record answers: its value, the current names of the
 /// request's files, and a build's executable bytes, already checked.
-pub(crate) struct Hit {
+pub struct Hit {
     pub(crate) value: Value,
     names: Vec<String>,
-    pub(crate) executable: Option<crate::native_debug::detached::NativeImage>,
+    executable: Option<crate::native_debug::detached::NativeImage>,
 }
 
 /// The value stored under `key`, when the current limits cover its own and a
@@ -318,7 +319,7 @@ pub(crate) fn lookup(
     }))
 }
 /// Publish `value` under `key` by one atomic rename.
-pub(crate) fn publish(cas: &Path, key: ContentHash, value: &Value) -> io::Result<()> {
+pub fn publish(cas: &Path, key: ContentHash, value: &Value) -> io::Result<()> {
     Store::cas(cas)?.put_keyed(key, &encode(value)?)
 }
 
@@ -329,16 +330,16 @@ pub(crate) fn file_name(name: Option<&str>, module: &ModulePath) -> String {
 }
 
 /// What a missed request answered, for its value.
-pub(crate) struct Answer<'a> {
-    pub(crate) product: &'a CheckProduct,
-    pub(crate) diagnostics: &'a [Diagnostic<'a>],
-    pub(crate) incomplete: &'a [IncompleteDiagnostic<'a>],
-    pub(crate) resources: &'a [ResourceDiagnostic<'a>],
-    pub(crate) reach: Option<&'a Reachable<'a>>,
-    pub(crate) native: Option<&'a BuildProduct>,
+pub struct Answer<'a> {
+    pub product: &'a CheckProduct,
+    pub diagnostics: &'a [Diagnostic<'a>],
+    pub incomplete: &'a [IncompleteDiagnostic<'a>],
+    pub resources: &'a [ResourceDiagnostic<'a>],
+    pub reach: Option<&'a Reachable<'a>>,
+    pub native: Option<&'a BuildProduct>,
 }
 impl Value {
-    pub(crate) fn of(answer: Answer<'_>) -> Option<Self> {
+    pub fn of(answer: Answer<'_>) -> Option<Self> {
         let product = answer.product;
         // This shortcut has no index. Even a lookup that yielded no edit
         // needs to go through the render path.
@@ -464,7 +465,7 @@ impl Value {
         Some(value.with_native(answer.native))
     }
 
-    pub(crate) fn with_native(mut self, native: Option<&BuildProduct>) -> Self {
+    pub fn with_native(mut self, native: Option<&BuildProduct>) -> Self {
         self.native = native.map(|n| Native {
             private_variants: n.private_variants,
             identity: n.identity,
@@ -477,16 +478,16 @@ impl Value {
 }
 
 /// A hit's answer, rendered for the current request.
-pub(crate) struct Rendered<'a> {
-    pub(crate) accepted: bool,
-    pub(crate) root: ContentHash,
-    pub(crate) files: usize,
-    pub(crate) checked_definitions: usize,
-    pub(crate) source_bytes: usize,
-    pub(crate) diagnostics: Vec<Diagnostic<'a>>,
-    pub(crate) incomplete: Vec<IncompleteDiagnostic<'a>>,
-    pub(crate) resources: Vec<ResourceDiagnostic<'a>>,
-    pub(crate) reach: Option<(usize, usize, BTreeMap<&'a str, usize>, Vec<GapStop>)>,
+pub struct Rendered<'a> {
+    pub accepted: bool,
+    pub root: ContentHash,
+    pub files: usize,
+    pub checked_definitions: usize,
+    pub source_bytes: usize,
+    pub diagnostics: Vec<Diagnostic<'a>>,
+    pub incomplete: Vec<IncompleteDiagnostic<'a>>,
+    pub resources: Vec<ResourceDiagnostic<'a>>,
+    pub reach: Option<(usize, usize, BTreeMap<&'a str, usize>, Vec<GapStop>)>,
 }
 impl Hit {
     fn name(&self, file: &File) -> String {
@@ -504,7 +505,7 @@ impl Hit {
             line_text: site.line_text.clone(),
         }
     }
-    pub(crate) fn render(&self) -> Rendered<'_> {
+    pub fn render(&self) -> Rendered<'_> {
         let value = &self.value;
         Rendered {
             accepted: value
@@ -595,8 +596,16 @@ impl Hit {
             }),
         }
     }
+    pub fn deliver(&self, output: &Path) -> Option<io::Result<BuildProduct>> {
+        let image = self.executable.as_ref()?;
+        let build = self
+            .build(output)
+            .expect("a stored executable has its build");
+        Some(image.deliver(output).map(|()| build))
+    }
+
     /// The build this hit answers, its executable at `output`.
-    pub(crate) fn build(&self, output: &Path) -> Option<BuildProduct> {
+    pub fn build(&self, output: &Path) -> Option<BuildProduct> {
         self.value.native.as_ref().map(|n| BuildProduct {
             private_variants: n.private_variants,
             executable: output.to_owned(),

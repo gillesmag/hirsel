@@ -2,7 +2,7 @@
 use super::*;
 use hirsel_core_ir::{Callee, FuncId, HostOp, Inst, Module, RtOp, release_recipe::GrantKind};
 
-mod card;
+pub mod card;
 pub(crate) use card::{
     Card, Cards, Verdict, carried, carried_names, held_capabilities, holds_function, names,
 };
@@ -167,7 +167,7 @@ impl Node {
 }
 
 pub(crate) type Graph = BTreeMap<Identity, Node>;
-pub(crate) type Facts = BTreeMap<PackageId, Result<BTreeMap<u8, String>, String>>;
+pub type Facts = BTreeMap<PackageId, Result<BTreeMap<u8, String>, String>>;
 
 fn reached(
     graph: &Graph,
@@ -227,7 +227,7 @@ fn reached(
 
 /// Check the current consumer rows against policy-independent facts. An older record
 /// without a bound package's facts must fall through to the ordinary body walk.
-pub(crate) fn enforce(facts: &Facts, inputs: &CorpusManifest) -> io::Result<bool> {
+pub fn enforce(facts: &Facts, inputs: &CorpusManifest) -> io::Result<bool> {
     let mut errors = Vec::new();
     for package in &inputs.packages {
         let Some(ns) = &package.namespace else {

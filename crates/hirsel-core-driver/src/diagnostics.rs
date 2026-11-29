@@ -94,7 +94,7 @@ pub struct Fix {
     pub signature: Option<String>,
 }
 
-pub(crate) fn render_suggestions(
+pub fn render_suggestions(
     fixes: &[Fix],
     members: &[AvailableMember],
 ) -> impl Iterator<Item = String> {
@@ -127,7 +127,7 @@ pub struct Edit {
     pub text: String,
 }
 impl Edit {
-    pub(crate) fn description(&self) -> String {
+    pub fn description(&self) -> String {
         if self.text.is_empty() {
             format!(
                 "delete {} bytes {}..{}",
@@ -160,7 +160,7 @@ pub struct ResourceDiagnostic<'a> {
     pub message: &'a str,
 }
 impl CheckProduct {
-    pub(crate) fn source_site(&self, site: &Site) -> io::Result<SourceSite> {
+    pub fn source_site(&self, site: &Site) -> io::Result<SourceSite> {
         hirsel_core_ids::published::catch_io(|| self.source_site_inner(site))
     }
     fn source_site_inner(&self, site: &Site) -> io::Result<SourceSite> {
@@ -209,7 +209,7 @@ impl CheckProduct {
     pub fn machine_diagnostics(&self) -> io::Result<Vec<Diagnostic<'_>>> {
         self.diagnostics_for(self.diagnostics.iter())
     }
-    pub(crate) fn render_refusal(&self, refusal: &Refusal) -> io::Result<String> {
+    pub fn render_refusal(&self, refusal: &Refusal) -> io::Result<String> {
         use std::fmt::Write;
 
         let mut text = format!(
@@ -233,7 +233,7 @@ impl CheckProduct {
         }
         Ok(text)
     }
-    pub(crate) fn render_site(&self, site: &Site) -> io::Result<String> {
+    pub fn render_site(&self, site: &Site) -> io::Result<String> {
         let location = self.source_site(site)?;
         let file = site
             .source
@@ -473,7 +473,7 @@ impl CheckProduct {
     }
 }
 
-pub(crate) fn source_name(name: Option<&str>, module: &ModulePath) -> String {
+pub fn source_name(name: Option<&str>, module: &ModulePath) -> String {
     name.map_or_else(
         || {
             format!(
@@ -627,7 +627,7 @@ impl SourceFiles {
     }
 }
 
-pub(crate) fn render_span(path: &Path, text: &[u8], span: Span) -> String {
+pub fn render_span(path: &Path, text: &[u8], span: Span) -> String {
     let (line, column) = line_column(text, span.start as usize);
     let (end_line, end_column) = line_column(text, span.end as usize);
     let path = path.display();
@@ -659,3 +659,5 @@ pub fn line_column(text: &[u8], offset: usize) -> (usize, usize) {
     let column = 1 + columns.iter().filter(|&&b| b & 0xc0 != 0x80).count();
     (line, column)
 }
+
+pub mod interface;

@@ -107,7 +107,7 @@ impl NativeImage {
         Ok(())
     }
 
-    pub(crate) fn deliver(&self, path: &Path) -> io::Result<()> {
+    pub fn deliver(&self, path: &Path) -> io::Result<()> {
         let _phase = crate::meter::trace::span("output delivery");
         let [image, detached] = match &self.blobs {
             Some([image, detached]) => [Some(image), Some(detached)],

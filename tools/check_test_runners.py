@@ -187,11 +187,13 @@ def ignored_buck_runners(root, rules):
                 args.extend(['--skip', excluded])
             if literal(attrs, 'delegated_cgroup', False):
                 args.append('--exact')
-            runners[literal(attrs, 'harness', 'hirsel-core-driver-unittest')].append(args)
+            owner = literal(attrs, 'owner', 'hirsel-core-driver')
+            runners[literal(attrs, 'harness', f'{owner}-unittest')].append(args)
         if rule == 'hirsel_core_llvm_native_test':
             runners[literal(attrs, 'binary', 'hirsel-llvm-unittest')].append(literal(attrs, 'selection') or [])
         if rule == 'hirsel_driver_archive_test':
-            runners['hirsel-core-driver-unittest'].append(literal(attrs, 'selection'))
+            owner = literal(attrs, 'owner', 'hirsel-core-driver')
+            runners[f'{owner}-unittest'].append(literal(attrs, 'selection'))
     return runners
 
 

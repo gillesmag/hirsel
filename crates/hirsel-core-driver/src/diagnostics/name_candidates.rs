@@ -205,7 +205,10 @@ impl CheckProduct {
                 "candidate member is absent from its declaration",
             ));
         }
-        Ok(crate::inspect::signature(item, definition.kind, definition.opaque).into())
+        Ok(
+            crate::diagnostics::interface::signature(item, definition.kind, definition.opaque)
+                .into(),
+        )
     }
 }
 

@@ -46,8 +46,8 @@ fn visit_outside(
 }
 
 /// The resident compiler's incremental link.
-pub(crate) static RESIDENT: crate::resident::WorkingMemo<(), Arc<Mutex<Incremental>>> =
-    crate::resident::WorkingMemo::new();
+pub(crate) static RESIDENT: crate::working_sets::WorkingMemo<(), Arc<Mutex<Incremental>>> =
+    crate::working_sets::WorkingMemo::new();
 
 pub(crate) fn patch(
     frame: ContentHash,

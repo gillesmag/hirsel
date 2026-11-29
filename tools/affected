@@ -24,8 +24,8 @@ PACKAGE_GATE = '//:toolchain-packages'
 PACK_INPUTS = {
     PACKAGE_LIST, 'tools/toolchain-dist/toolchain_programs.py', 'tools/toolchain-dist/BUCK',
     'tools/buck2/compiler_source.py', 'tools/buck2/defs.bzl', 'tools/buck2/distribution_gates.py',
-    'crates/hirsel-host-tools/src/host/linux/install.rs', 'crates/hirsel-core-driver/src/request.rs',
-    'crates/hirsel-core-driver/src/request/packages.rs', 'crates/hirsel-core-driver/src/std_release.rs',
+    'crates/hirsel-host-tools/src/host/linux/install.rs', 'crates/hirsel-cli/src/request.rs',
+    'crates/hirsel-cli/src/request/packages.rs', 'crates/hirsel-core-driver/src/std_release.rs',
 }
 
 
@@ -42,7 +42,7 @@ def changed(base):
 def packages_changed(paths):
     if PACK_INPUTS.intersection(paths) or any(path.startswith((
             'crates/hirsel-core-driver/src/installation',
-            'crates/hirsel-core-driver/src/package_',
+            'crates/hirsel-cli/src/package_',
             'crates/hirsel-pkg/src/',
     )) for path in paths):
         return True

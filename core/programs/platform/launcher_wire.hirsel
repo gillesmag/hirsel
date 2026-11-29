@@ -1,6 +1,6 @@
 // Byte vectors for the launcher session (module launcher). The expected bytes were
 // derived from core/std/api/codec.md's format by an encoder written apart from std.codec;
-// crates/hirsel-core-driver/src/launcher/session.rs checks the same bytes in Rust.
+// crates/hirsel-cli/src/launcher/session.rs checks the same bytes in Rust.
 fn pair(a: String, b: String) -> List[String] {
     let mut l: List[String] = list.new()
     list.push(mut l, string.from(a))

@@ -6,29 +6,21 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
-[[bin]]
-name = "hirsel"
-path = "src/main.rs"
-
 [[bench]]
 name = "comptime_g1"
 harness = false
 required-features = ["comptime-g1"]
 
-[[bench]]
-name = "package_layer"
-harness = false
-
 [features]
 default = ["mimalloc"]
 mimalloc = ["dep:mimalloc"]
 # The opt-in comptime G1 measurement.
+native-test-fixtures = []
 comptime-g1 = ["hirsel-core-eval/host-instructions"]
 
 [dependencies]
+mimalloc = { version = "=0.1.52", default-features = false, features = ["override"], optional = true }
 base64 = "=0.23.1"
-hirsel-cli-args = { path = "../hirsel-cli-args" }
-hirsel-distribution = { path = "../hirsel-distribution" }
 hirsel-native-link = { path = "../hirsel-native-link" }
 hirsel-pkg = { path = "../hirsel-pkg" }
 hirsel-host-tools = { path = "../hirsel-host-tools" }
@@ -39,7 +31,6 @@ hirsel-data = { path = "../hirsel-data" }
 hirsel-config-schema = { path = "../hirsel-config-schema" }
 hirsel-compiler = { path = "../hirsel-compiler" }
 bytes = "1"
-ring = "=0.17.14"
 hirsel-prof = { path = "../hirsel-prof" }
 hirsel-tape-format = { path = "../hirsel-tape-format" }
 hirsel-core-net = { path = "../hirsel-core-net" }
@@ -47,11 +38,8 @@ cranelift-codegen = { version = "=0.136.3", default-features = false, features =
 cranelift-frontend = { version = "=0.136.3", default-features = false, features = ["std"] }
 cranelift-module = { version = "=0.136.3", default-features = false, features = ["std"] }
 cranelift-object = { version = "=0.136.3", default-features = false }
-mimalloc = { version = "=0.1.52", default-features = false, features = ["override"], optional = true }
 rustc-hash = "2"
-rustix = { version = "1.1.6", features = ["fs"] }
 hirsel-core-ids = { path = "../hirsel-core-ids" }
-hirsel-core-diag = { path = "../hirsel-core-diag" }
 hirsel-core-syntax = { path = "../hirsel-core-syntax" }
 hirsel-core-resolve = { path = "../hirsel-core-resolve" }
 hirsel-core-front = { path = "../hirsel-core-front" }
@@ -71,17 +59,18 @@ libc = { version = "0.2", default-features = false }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 ureq = { version = "=3.5.2", default-features = false, features = ["rustls-no-provider"] }
-rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
-rustls-native-certs = "=0.8.5"
 object = { version = "=0.40.0", default-features = false, features = ["archive", "elf", "macho", "names", "read_core", "std", "write"] }
 sha2 = "0.11"
 tempfile = "3"
-zstd-safe = { version = "=7.2.4", default-features = false, features = ["std"] }
 twox-hash = { version = "=2.1.5", default-features = false, features = ["std", "xxhash3_64"] }
 
 [dev-dependencies]
 hirsel-test-platform = { path = "../hirsel-test-platform" }
+rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+ring = "=0.17.14"
+hirsel-native-fixtures = { path = "../hirsel-native-fixtures" }
 hirsel-driver-fixtures = { path = "../hirsel-driver-fixtures" }
+hirsel-compiler-id = { path = "../hirsel-compiler-id" }
 toml = { version = "0.8.23", default-features = false, features = ["parse"] }
 gimli = { version = "=0.33.0", default-features = false, features = ["read", "write", "std"] }
 hirsel-native-link = { path = "../hirsel-native-link", features = ["test-dwarf"] }
@@ -96,7 +85,4 @@ hirsel-pack = { path = "../hirsel-pack" }
 hirsel-core-front = { path = "../hirsel-core-front", features = ["cost-profile"] }
 
 [build-dependencies]
-hirsel-build-inputs = { path = "../hirsel-build-inputs" }
-hirsel-bundled = { path = "../hirsel-bundled" }
-sha2 = "0.11"
 object = { version = "=0.40.0", default-features = false, features = ["archive", "elf", "macho", "names", "read_core", "std", "write"] }

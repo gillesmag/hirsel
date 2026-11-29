@@ -10,7 +10,7 @@ use std::fmt::Write as _;
 const TEXT_ROWS: usize = 20;
 
 /// The report of a profile.
-pub(crate) struct Report {
+pub struct Report {
     /// The profile document with the fields derived from it: what
     /// `--coverage-out` and `hirsel coverage -o` write, the `--json`
     /// document's top-level `coverage`, and what `hirsel coverage --json`
@@ -22,10 +22,10 @@ pub(crate) struct Report {
 /// `--coverage-targets` ranges: one `{"file", "begin_line", "end_line"}`
 /// object on each line, inclusive and 1-based; other fields are ignored.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Targets(Vec<(String, u64, u64)>);
+pub struct Targets(Vec<(String, u64, u64)>);
 
 impl Targets {
-    pub(crate) fn read(text: &str) -> Result<Self, String> {
+    pub fn read(text: &str) -> Result<Self, String> {
         let mut targets = Vec::new();
         for (index, line) in text.lines().enumerate() {
             if line.trim().is_empty() {
@@ -67,7 +67,7 @@ impl Targets {
 }
 
 /// The diff of two profiles by site key ("Diff").
-pub(crate) struct Diff {
+pub struct Diff {
     pub base: String,
     pub selection_changed: bool,
     pub before: usize,
@@ -80,7 +80,7 @@ pub(crate) struct Diff {
 impl Diff {
     /// `new` against `base`. A function whose `src` differs between them is
     /// changed, and its sites are left out of every other field.
-    pub(crate) fn of(base: &Profile, new: &Profile) -> Self {
+    pub fn of(base: &Profile, new: &Profile) -> Self {
         let changed_functions: Vec<String> = new
             .functions
             .iter()
@@ -111,7 +111,7 @@ impl Diff {
         }
     }
 
-    pub(crate) fn json(&self) -> Value {
+    pub fn json(&self) -> Value {
         json!({
             "base": self.base, "selection_changed": self.selection_changed,
             "reached": {"before": self.before, "after": self.after},
@@ -121,7 +121,7 @@ impl Diff {
 
     /// `since base  +G sites, -L   N functions changed`, and `selection
     /// differs` when the selections differ.
-    pub(crate) fn line(&self) -> String {
+    pub fn line(&self) -> String {
         let mut line = format!(
             "since base  +{} sites, -{}   {} functions changed",
             self.gained.len(),
@@ -138,7 +138,7 @@ impl Diff {
 /// One test against the rest of its profile ("Reached only by other
 /// tests"): the sites every other test together reached and it did not, and
 /// those it alone reached.
-pub(crate) struct Others {
+pub struct Others {
     pub test: String,
     pub others_only: Vec<String>,
     pub test_only: Vec<String>,
@@ -147,7 +147,7 @@ pub(crate) struct Others {
 impl Others {
     /// `test` against every other test of `profile`, over every build; none
     /// when the profile holds no run of `test`.
-    pub(crate) fn of(profile: &Profile, test: &str) -> Option<Self> {
+    pub fn of(profile: &Profile, test: &str) -> Option<Self> {
         let tests = profile.reached_by_test();
         let own = tests.get(test)?;
         let others: BTreeSet<&str> = tests
@@ -165,12 +165,12 @@ impl Others {
         })
     }
 
-    pub(crate) fn json(&self) -> Value {
+    pub fn json(&self) -> Value {
         json!({"test": self.test, "others_only": self.others_only, "test_only": self.test_only})
     }
 
     /// `others against TEST  +O sites, -T`.
-    pub(crate) fn line(&self) -> String {
+    pub fn line(&self) -> String {
         format!(
             "others against {}  +{} sites, -{}",
             self.test,
@@ -183,7 +183,7 @@ impl Others {
 impl Profile {
     /// The report: the document with its derived fields, and its text.
     /// `targets` narrows and marks the uncovered list; `base` adds a diff.
-    pub(crate) fn report(&self, targets: Option<&Targets>, base: Option<&Profile>) -> Report {
+    pub fn report(&self, targets: Option<&Targets>, base: Option<&Profile>) -> Report {
         let entered = |function: &str| {
             self.sites
                 .get(&format!("{function}#e"))

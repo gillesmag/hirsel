@@ -101,7 +101,7 @@ fn product(dir: &Path) -> Arc<CheckProduct> {
             dependencies: vec![package("core"), package("std")],
             toolchain: false,
         });
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     assert!(

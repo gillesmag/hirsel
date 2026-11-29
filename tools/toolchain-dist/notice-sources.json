@@ -3,8 +3,8 @@
   "scope": "Linux installation prefix (//:hirsel-toolchain): every shipped file is classified by `files`. Crate inventories are link inputs (Rust and bundled C/assembly, before dead-code elimination) of the compiler, runtime archive and Exec helper. Build scripts and proc-macro executables are build tools, not linked libraries. Native libraries are the llvm-23.lock pins, with the notices of the source tree they are built from and of the C and C++ runtimes they link statically. Upstream library notices can conservatively cover other targets.",
   "files": {
     "hirsel": {
-      "crates": "root//:hirsel-core-driver-bin-hirsel",
-      "package": "hirsel-core-driver",
+      "crates": "root//:hirsel-cli-bin-hirsel",
+      "package": "hirsel-cli",
       "contents": "the compiler, launcher and embedded platform host"
     },
     "runtime/*/*/libhirsel_core_rt.a": {

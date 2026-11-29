@@ -35,7 +35,7 @@ fn bounded_numeric_package_artifacts() {
         r
     };
     let check = |r| {
-        Driver::default()
+        Driver::new(hirsel_compiler_id::IDENTITY)
             .check(r, &mut Meter::new(false))
             .unwrap_or_else(|error| {
                 error
@@ -115,9 +115,15 @@ fn bounded_numeric_package_artifacts() {
         .clone();
     let dependency_image = |store: &str| {
         let request = request("consumer", store);
-        crate::image::closure_image(&request, &member, true, &mut Meter::new(false))
-            .unwrap()
-            .expect("checked dependency image")
+        crate::image::closure_image(
+            hirsel_compiler_id::IDENTITY,
+            &request,
+            &member,
+            true,
+            &mut Meter::new(false),
+        )
+        .unwrap()
+        .expect("checked dependency image")
     };
     let image = dependency_image("image");
     let demand = image.demand(&helper).unwrap();

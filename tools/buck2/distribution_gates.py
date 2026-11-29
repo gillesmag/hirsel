@@ -112,7 +112,7 @@ def fixture_gate(out, call, Raw, reads):
     inputs += [f"core/tests/decoder-corpus/{fixture['corpus']}.json" for fixture in members.values() if 'corpus' in fixture]
     out.append("\n" + call("hirsel_script_test", name="test-external-fixtures", script="tools/tests/external_fixtures.py",
                             host=True, data=Raw(f'glob({sources!r}) + {inputs!r}'),
-                            files_env={"HIRSEL_FIXTURE_COMPILER": "//:hirsel-core-driver-bin-hirsel",
+                            files_env={"HIRSEL_FIXTURE_COMPILER": "//:hirsel-cli-bin-hirsel",
                                        "HIRSEL_FIXTURE_LINK_KIT": "//tools/buck2/native-toolchain:kit",
                                        "HIRSEL_FIXTURE_RUNTIMES": "//:hirsel-core-rt-archives-host",
                                        "HIRSEL_FIXTURE_EMBED_RUNTIMES": "//:hirsel-core-rt-embed-archives-host",
@@ -131,7 +131,7 @@ def distribution_gates(out, call, Raw, reads, slots):
     for package in packages:
         archive, deps = toolchain_package(reads, package, packages)
         out.append("\n" + call("hirsel_toolchain_package", name=f"toolchain-package-{package}",
-                                hirsel="//:hirsel-core-driver-bin-hirsel", package=package, archive=archive,
+                                hirsel="//:hirsel-cli-bin-hirsel", package=package, archive=archive,
                                 deps=[f":toolchain-package-{dep}" for dep in deps]))
     out.append("\n" + call("hirsel_toolchain_packages", name="toolchain-packages",
                             packages=[f":toolchain-package-{package}" for package in packages]))
@@ -145,14 +145,14 @@ def distribution_gates(out, call, Raw, reads, slots):
     inputs = ["//tools/toolchain-dist:hcfg.py", "core/programs/webrtc_sfu/service/run.py"]
     out.append("\n" + call("hirsel_script_test", name="test-toolchain-packages", script="tools/tests/toolchain_packages.py",
                             data=Raw(f'glob({sources!r}, exclude = ["core/std/tests/**"]) + {inputs!r}'),
-                            files_env={"HIRSEL_PACK_COMPILER": "//:hirsel-core-driver-bin-hirsel",
+                            files_env={"HIRSEL_PACK_COMPILER": "//:hirsel-cli-bin-hirsel",
                                        "HIRSEL_PACK_PROGRAMS": "//tools/toolchain-dist:toolchain_programs.py",
                                        "HIRSEL_CONFIG_EXPORTER": "//:hirsel-config-export-bin-hirsel-config-export",
                                        "HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic"},
                             extra_env={"HIRSEL_JOBS": "1"}))
     out.append("\n" + call("hirsel_script_test", name="test-package-visibility", script="tools/tests/package_visibility.py",
                             data=Raw('glob(["core/core/**/*.hirsel", "core/std/**/*.hirsel"])'),
-                            files_env={"HIRSEL_PACK_COMPILER": "//:hirsel-core-driver-bin-hirsel",
+                            files_env={"HIRSEL_PACK_COMPILER": "//:hirsel-cli-bin-hirsel",
                                        "HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic"},
                             extra_env={"HIRSEL_JOBS": "1"}))
     runtimes = {flag: "//:hirsel-core-rt" + slot["buck_suffix"] + "-archives"
@@ -163,7 +163,7 @@ def distribution_gates(out, call, Raw, reads, slots):
         for package in ("platform", "runner", "store") for ext in ("hirsel", "hcfg")
     ]
     retain_sources = Raw(f'glob({retain_patterns!r}, exclude = ["core/std/tests/**"])')
-    out.append("\n" + call("hirsel_store_retain", name="store-retain", hirsel="//:hirsel-core-driver-bin-hirsel",
+    out.append("\n" + call("hirsel_store_retain", name="store-retain", hirsel="//:hirsel-cli-bin-hirsel",
                             receiver="//:hirsel-store-retain", sources=retain_sources, visibility=["PUBLIC"]))
     out.append("\n" + call("hirsel_darwin_foreign_kit", name="darwin-foreign-kit",
                             llvm_lock="tools/native-toolchain/llvm-23.lock",
@@ -171,14 +171,14 @@ def distribution_gates(out, call, Raw, reads, slots):
                                 "foreign-alloc.h", "foreign-archive.sh", "foreign-cc.sh", "foreign-env.sh",
                                 "foreign-lto.cmake", "prepare-inputs.py", "zig-headers.lock.json",
                             )]))
-    out.append("\n" + call("hirsel_std_release", name="std-release", hirsel="//:hirsel-core-driver-bin-hirsel"))
-    out.append("\n" + call("hirsel_toolchain_base", name="hirsel-toolchain-base", hirsel="//:hirsel-core-driver-bin-hirsel",
+    out.append("\n" + call("hirsel_std_release", name="std-release", hirsel="//:hirsel-cli-bin-hirsel"))
+    out.append("\n" + call("hirsel_toolchain_base", name="hirsel-toolchain-base", hirsel="//:hirsel-cli-bin-hirsel",
                             runtimes=runtimes,
                             embed_runtime="//:hirsel-core-rt-ios-embed-archives",
                             foreign_kit="//:darwin-foreign-kit",
                             exec_helpers="//:hirsel-exec-helpers",
                             std_release="//:std-release"))
-    out.append("\n" + call("hirsel_toolchain_base", name="hirsel-toolchain-host-base", hirsel="//:hirsel-core-driver-bin-hirsel",
+    out.append("\n" + call("hirsel_toolchain_base", name="hirsel-toolchain-host-base", hirsel="//:hirsel-cli-bin-hirsel",
                             runtimes={flag: archive + "-host" for flag, archive in runtimes.items()},
                             exec_helpers="//:hirsel-exec-helpers-host",
                             host_only=True,

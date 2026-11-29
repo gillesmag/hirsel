@@ -184,7 +184,7 @@ pub(crate) type Shared = (
 /// each record it read with its object's bytes, which are a function of the
 /// record's key alone, whichever store held them, and reads neither again.
 pub(crate) fn load_shared(store: &Store, key: ContentHash) -> io::Result<Option<Shared>> {
-    let shared = crate::resident::OBJECT_RECORDS.get_or(Some(key), || {
+    let shared = crate::working_sets::OBJECT_RECORDS.get_or(Some(key), || {
         let (object, debug) = match record(store, key) {
             Ok(Some(found)) => found,
             Ok(None) => return Err(None),

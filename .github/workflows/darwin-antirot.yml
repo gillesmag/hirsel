@@ -81,7 +81,7 @@ jobs:
           cargo fetch --locked
           python3 tools/buck2/prepare.py --local
 
-          driver=//:hirsel-core-driver-bin-hirsel
+          driver=//:hirsel-cli-bin-hirsel
           runtime='//:hirsel-core-rt-archives[aarch64-apple-darwin]'
           kit=//tools/buck2/native-toolchain:kit
           outputs=$(.buck2/bin/buck2 build -j4 --show-json-output "$driver" "$runtime" "$kit")

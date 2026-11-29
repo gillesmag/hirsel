@@ -14,7 +14,7 @@ ROOT = HERE.parents[1]
 MICRO = ROOT / "bench/micro/http"
 PINNED_CC = ROOT / "tools/buck2/toolchains/llvm-files/bin/hirsel-clang"
 CAPPED = ROOT / "tools/capped"
-COMPILER = "//:hirsel-core-driver-bin-hirsel"
+COMPILER = "//:hirsel-cli-bin-hirsel"
 RUNTIME = "//:core-driver-runtime-pic"
 
 

@@ -64,9 +64,9 @@ fn constant_call_unrelated_body_is_fast_without_evaluations() {
         let manifest = materialize(req, pad, &root.join("src"), &mut written);
         std::fs::write(&inputs, serde_json::to_vec(&manifest).unwrap()).unwrap();
         let _ = std::fs::remove_file(&metrics);
-        let mut command = process::tape_request_command(&args, root);
+        let mut command = hirsel_native_fixtures::process::tape_request_command(&args, root);
         shared(&mut command);
-        let answer = process::tape_request_output(command);
+        let answer = hirsel_native_fixtures::process::tape_request_output(command);
         (answer, std::fs::read(&metrics))
     });
     stop_resident(&runtime, root, server);

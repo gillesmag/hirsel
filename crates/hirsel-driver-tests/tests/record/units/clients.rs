@@ -71,7 +71,7 @@ fn u5_clients_cross_and_drop_in_another_unit() {
         let mut request = source_request(source, dir.path());
         request.inputs.packages[1] =
             PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request, &mut Meter::new(false))
             .unwrap();
         assert!(product.accepted(), "{:?}", product.diagnostics);

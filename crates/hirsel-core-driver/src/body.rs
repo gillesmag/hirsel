@@ -321,3 +321,60 @@ impl DefinitionProduct {
         self.ir_hash
     }
 }
+
+/// A body record checked under the current key: the one the prior
+/// publication's live row names when the row carries the key, else the one
+/// the key's pointer names, which an earlier request of another shape wrote.
+/// The record's own path and key must match; anything else is a miss. Only
+/// its head is read; its IR is read on demand. A key pointer hashed for the
+/// lookup is left in `pointer`.
+pub(super) fn prior_definition(
+    store: &Store,
+    prior: &check_index::ProgramIndex,
+    path: &DefPath,
+    key: &DefinitionKey,
+    key_hash: ContentHash,
+    pointer: &mut Option<ContentHash>,
+) -> io::Result<Option<DefinitionProduct>> {
+    let record = match prior.live(path) {
+        Some((row_key, record)) if row_key == key_hash => Some(record),
+        _ => {
+            let at = check_index::key_pointer(path, key_hash)?;
+            *pointer = Some(at);
+            check_index::keyed_record(store, at)?
+        }
+    };
+    let Some(record) = record else {
+        return Ok(None);
+    };
+    Ok(body_record(store, record, path)?.filter(|product| product.key == *key))
+}
+/// The body record a live row of the prior publication names, when it is
+/// the record of `path`. Its key is the key under the prior shape.
+pub(super) fn recorded_definition(
+    store: &Store,
+    prior: &check_index::ProgramIndex,
+    path: &DefPath,
+) -> io::Result<Option<DefinitionProduct>> {
+    let Some((_, record)) = prior.live(path) else {
+        return Ok(None);
+    };
+    body_record(store, record, path)
+}
+/// The body record `record`, when it is the record of `path`.
+fn body_record(
+    store: &Store,
+    record: ContentHash,
+    path: &DefPath,
+) -> io::Result<Option<DefinitionProduct>> {
+    hirsel_core_front::cost_scope!("non-check", "prior body record read");
+    let Some(head) = store.get_body_head(record)? else {
+        return Ok(None);
+    };
+    let source = IrSource {
+        store: store.clone(),
+        reader: None,
+    };
+    let product = DefinitionProduct::from_head(&head, record, decode_head, source);
+    Ok(product.filter(|product| product.definition == *path))
+}

@@ -102,7 +102,7 @@ pub fn main(c: Cred, clock: Clock, out: Stdout) -> Result[(), Exit] waits {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core/core");
     let mut request = source_request(source, dir.path());
     request.inputs.packages[1] = PackageManifest::directory(&root, package("core"), true).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     assert!(

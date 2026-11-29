@@ -14,7 +14,7 @@ use std::path::Path;
 /// Publish `bytes` at `path` with `mode`, atomically, from a private
 /// descriptor table: no process other than this writer ever holds the file
 /// open for writing.
-pub(crate) fn write(path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
+pub fn write(path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
     write_from(path, bytes, None, mode)
 }
 
@@ -58,7 +58,7 @@ pub(crate) fn write_from(
 }
 
 /// How a request reports that writing its executable to the output failed.
-pub(crate) fn output_stop(error: &io::Error) -> String {
+pub fn output_stop(error: &io::Error) -> String {
     format!("output: {error}")
 }
 /// Write a checked executable's `bytes` to `output`, its directory made,

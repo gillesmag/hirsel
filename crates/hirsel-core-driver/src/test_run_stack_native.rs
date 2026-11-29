@@ -119,7 +119,7 @@ fn sends(tasks: Tasks) -> Result[(), Exit] waits {
 }
 "#
     .replace("WIDTH", &(2304 * 1024).to_string());
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(prog4_request(&source, dir.path()), &mut Meter::new(false))
         .unwrap();
     assert!(
@@ -176,7 +176,7 @@ fn fail17_stack_laws(backend: Backend) {
     // The corpus's refused frame is the build-time law; these runs exclude it.
     let laws = &laws[..laws.find("// A frame of two 2 MiB locals").unwrap()];
     let source = format!("{laws}{FAIL17_TESTS}");
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(prog4_request(&source, dir.path()), &mut Meter::new(false))
         .unwrap();
     assert!(

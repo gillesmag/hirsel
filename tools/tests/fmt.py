@@ -69,7 +69,7 @@ elif sys.argv[1] == 'test':
 else:
  target = sys.argv[-1]
  executables = {'root//:hirsel-core-syntax-bin-hirsel-core-syntax': FORMATTER,
-                'root//:hirsel-core-driver-bin-hirsel': COMPILER}
+                'root//:hirsel-cli-bin-hirsel': COMPILER}
  print(json.dumps({target: executables[target]}))
 '''.replace('FORMATTER', repr(str(wrapper))).replace('COMPILER', repr(str(compiler))))
         self.write('tools/buck2/sync.py', '')
@@ -259,7 +259,7 @@ sys.exit(index.read_text() != 'current')
 
     def test_law_selection_compiler_and_std_edits_select_every_package(self):
         index = self.law_index()
-        for path in ['crates/hirsel-core-driver/src/request.rs', 'core/std/int.hirsel']:
+        for path in ['crates/hirsel-cli/src/request.rs', 'core/std/int.hirsel']:
             with self.subTest(path=path):
                 self.write(path, 'changed\n')
                 selected, reason = self.law_selection(index)

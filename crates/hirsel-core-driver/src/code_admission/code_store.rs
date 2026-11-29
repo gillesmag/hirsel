@@ -16,22 +16,9 @@ use tempfile::TempDir;
 mod fixture_body;
 mod foreign;
 
-const TARGET: &str = "x86_64-unknown-linux-gnu";
-const LARGE: u64 = 1 << 20;
-
-pub(crate) fn limits() -> AdmissionLimits {
-    AdmissionLimits {
-        recipe_bytes: LARGE as usize,
-        closure_objects: 64,
-        object_bytes: LARGE,
-        decoded_bytes: LARGE as usize,
-        members: 64,
-        edges: 64,
-        nesting: 32,
-        outstanding: 64,
-        timeout: Some(Duration::from_secs(10)),
-    }
-}
+use crate::test_fixtures::admission::{
+    Fixture, LARGE, TARGET, identity, limits, object_header, read_need, request, send_object,
+};
 
 struct Harness {
     root: TempDir,
@@ -100,180 +87,8 @@ fn assert_staging_empty(root: &Path) {
     );
 }
 
-pub(crate) struct Fixture {
-    pub(crate) recipe: Recipe,
-    objects: BTreeMap<ObjectKey, Vec<u8>>,
-}
-
-impl Fixture {
-    fn new(entry: &str) -> Self {
-        Self {
-            recipe: Recipe {
-                exports: vec![Export::serve(
-                    identity(entry),
-                    ContentHash::default(),
-                    ContentHash::default(),
-                )],
-                groups: vec![],
-                bodies: vec![],
-                foreign_modules: vec![],
-                foreign_archives: vec![],
-                toolchain: vec![],
-                values: vec![],
-                launch: Launch {
-                    backend: Backend::Cranelift,
-                    target: TARGET.into(),
-                    root_limit: 1024,
-                    n_place: 0,
-                    exit_status: false,
-                    grants: vec![],
-                },
-            },
-            objects: BTreeMap::new(),
-        }
-    }
-
-    pub(crate) fn leaf() -> Self {
-        let mut fixture = Self::new("entry");
-        let entry = fixture.body("entry", "()", "", "return");
-        fixture.recipe.exports[0].address = fixture.group(&[(entry, vec![])], 0);
-        fixture
-    }
-
-    fn object(&mut self, kind: ObjectKind, bytes: Vec<u8>) -> ObjectRef {
-        let hash = kind.hash(&bytes);
-        let len = bytes.len() as u64;
-        self.objects.insert(ObjectKey { kind, hash }, bytes);
-        ObjectRef { hash, len }
-    }
-
-    fn group(&mut self, rows: &[(BodyRef, Vec<Binding>)], ordinal: u32) -> ContentHash {
-        let group = Group {
-            members: rows
-                .iter()
-                .map(|(body, slots)| Member {
-                    body: body.body.hash,
-                    slots: slots.clone(),
-                })
-                .collect(),
-        };
-        let object = self.object(ObjectKind::Group, group.encode());
-        self.recipe.groups.push(object);
-        self.recipe.groups.sort_by_key(|row| row.hash);
-        Group::member_address(object.hash, ordinal)
-    }
-
-    pub(crate) fn publish_object(&self, code: &CodeStore, kind: ObjectKind, object: ObjectRef) {
-        let key = ObjectKey {
-            kind,
-            hash: object.hash,
-        };
-        assert_eq!(code.put(kind, &self.objects[&key]).unwrap(), object);
-    }
-
-    fn send(&self, peer: &mut UnixStream) {
-        let bytes = self.recipe.encode();
-        request(peer, Recipe::hash(&bytes), &bytes);
-        if let Some(need) = read_need(peer) {
-            self.send_objects(peer, &need);
-        }
-    }
-
-    /// The admission request for this recipe: its root and the request frame.
-    pub(crate) fn request(&self) -> (ContentHash, Vec<u8>) {
-        let bytes = self.recipe.encode();
-        let root = Recipe::hash(&bytes);
-        let mut frame = root.0.to_vec();
-        frame.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
-        frame.extend_from_slice(&bytes);
-        (root, frame)
-    }
-
-    /// The object frames answering `need`, ending with the final tag.
-    pub(crate) fn objects(&self, need: &[ObjectKey]) -> Vec<u8> {
-        let mut frames = Vec::new();
-        for key in need {
-            frames.extend(object_header(*key));
-            frames.extend_from_slice(&(self.objects[key].len() as u64).to_le_bytes());
-            frames.extend_from_slice(&self.objects[key]);
-        }
-        frames.push(0);
-        frames
-    }
-
-    fn send_objects(&self, peer: &mut UnixStream, need: &[ObjectKey]) {
-        for key in need {
-            send_object(peer, *key, &self.objects[key]);
-        }
-        peer.write_all(&[0]).unwrap();
-    }
-}
-
-fn identity(name: &str) -> Identity {
-    Identity::plain(DefPath::from_full(&format!("app@1/main/{name}")).unwrap())
-}
-
 fn uses(name: &str) -> String {
     format!("inst n1 = app@1/main/{name} [] []\nfn f1 = n1 g0 extern\n")
-}
-
-fn request(peer: &mut UnixStream, root: ContentHash, recipe: &[u8]) {
-    let mut frame = root.0.to_vec();
-    frame.extend_from_slice(&(recipe.len() as u64).to_le_bytes());
-    frame.extend_from_slice(recipe);
-    peer.write_all(&frame).unwrap();
-}
-
-fn read_need(peer: &mut UnixStream) -> Option<Vec<ObjectKey>> {
-    fn read<const N: usize>(peer: &mut UnixStream) -> [u8; N] {
-        let mut bytes = [0; N];
-        peer.read_exact(&mut bytes).unwrap();
-        bytes
-    }
-    let mut count = [0; 8];
-    match peer.read(&mut count[..1]) {
-        Ok(0) => return None,
-        Err(error) if error.kind() == io::ErrorKind::ConnectionReset => return None,
-        result => {
-            result.unwrap();
-        }
-    }
-    peer.read_exact(&mut count[1..]).unwrap();
-    Some(
-        (0..u64::from_le_bytes(count))
-            .map(|_| ObjectKey {
-                kind: match read::<1>(peer)[0] {
-                    1 => ObjectKind::Group,
-                    2 => ObjectKind::Body,
-                    3 => ObjectKind::Annex,
-                    4 => ObjectKind::ForeignArchive,
-                    5 => ObjectKind::Value,
-                    tag => panic!("unexpected Need tag {tag}"),
-                },
-                hash: ContentHash(read(peer)),
-            })
-            .collect(),
-    )
-}
-
-fn object_header(key: ObjectKey) -> Vec<u8> {
-    let mut bytes = vec![match key.kind {
-        ObjectKind::Group => 1,
-        ObjectKind::Body => 2,
-        ObjectKind::Annex => 3,
-        ObjectKind::ForeignArchive => 4,
-        ObjectKind::Value => 5,
-        ObjectKind::Recipe => panic!("recipe object frame"),
-    }];
-    bytes.extend_from_slice(&key.hash.0);
-    bytes
-}
-
-fn send_object(peer: &mut UnixStream, key: ObjectKey, bytes: &[u8]) {
-    let mut frame = object_header(key);
-    frame.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
-    frame.extend_from_slice(bytes);
-    peer.write_all(&frame).unwrap();
 }
 
 fn start(peer: &mut UnixStream, fixture: &Fixture) -> Vec<ObjectKey> {
@@ -289,7 +104,7 @@ fn failure(result: Result<AdmittedRelease<'_>, AdmissionError>) -> AdmissionErro
 
 #[test]
 fn release_requires_a_root_limit_and_development_defaults() {
-    use crate::native::tests::process::{request_command_at, tape_request_output};
+    use hirsel_native_fixtures::process::{request_command_at, tape_request_output};
     let dir = tempfile::tempdir().unwrap();
     let libraries = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../core")
@@ -317,7 +132,11 @@ fn release_requires_a_root_limit_and_development_defaults() {
         .chain(extra.iter().copied())
         .map(str::to_owned)
         .collect::<Vec<_>>();
-        let mut request = request_command_at(&std::env::current_exe().unwrap(), &args, dir.path());
+        let mut request = request_command_at(
+            &hirsel_native_fixtures::process::harness(),
+            &args,
+            dir.path(),
+        );
         request.env("XDG_CACHE_HOME", dir.path().join("cache"));
         tape_request_output(request)
     };
@@ -1030,7 +849,7 @@ fn sender_streams_only_need_in_dependency_order() {
     let local = admit_local(
         &store,
         root,
-        &crate::request::local_admission_limits(),
+        &crate::code_admission::limits::local_admission_limits(),
         &NativeSemantics,
     )
     .unwrap();

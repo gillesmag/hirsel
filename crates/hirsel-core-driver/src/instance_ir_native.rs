@@ -61,7 +61,7 @@ fn scalar_core_instances_match_closed_bodies() {
     );
     request.entry = None;
     request.inputs.packages[1] = PackageManifest::directory(&core, package("core"), true).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     let reached = product

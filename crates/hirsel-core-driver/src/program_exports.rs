@@ -30,6 +30,12 @@ pub struct PackExportDecl {
     pub(crate) activation: Option<hirsel_core_front::PackActivation>,
 }
 
+impl PackExportDecl {
+    pub fn is_callable(&self) -> bool {
+        self.activation.is_none()
+    }
+}
+
 pub(crate) fn bind_entries(
     result: &mut CheckProduct,
     p: &mut Program,

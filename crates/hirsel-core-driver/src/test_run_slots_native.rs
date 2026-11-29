@@ -28,7 +28,7 @@ fn two_dirs(private: Dir, outside: Dir) -> Result[(), ()] waits {
     Ok(())
 }
 "#;
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(prog4_request(source, dir.path()), &mut Meter::new(false))
         .unwrap();
     assert!(

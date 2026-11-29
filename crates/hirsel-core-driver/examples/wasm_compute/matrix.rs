@@ -232,7 +232,8 @@ pub(super) fn eval(libraries: &Path, path: &str, expected: u64) -> Result<()> {
     request.entry = None;
     let root = DefPath::from_full(path).ok_or("expected a full fixture path")?;
     let identity = Identity::plain(root);
-    let product = Driver::default().check(request, &mut Meter::new(false))?;
+    let product =
+        Driver::new(hirsel_compiler_id::IDENTITY).check(request, &mut Meter::new(false))?;
     let units = product
         .units([identity.clone()], 8192)
         .map_err(|e| e.to_string())?;

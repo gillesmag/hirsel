@@ -1,0 +1,182 @@
+/// Each corpus program, built for development and over the separate std, under each
+/// of `modes` (the options a mode changes from the base); the number of runs
+/// whose tape both builds replayed.
+fn std_differential(modes: &[&str]) -> usize {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = |name: &str| {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(std::env::var_os(name).unwrap_or_else(|| panic!("{name}")))
+    };
+    let mut taped = 0;
+    let mut prebuilt = false;
+    for (name, source) in
+        UNIT_PROGRAMS
+            .into_iter()
+            .chain([STD_FAILS, STD_WAITS, STD_RECEIVES, STD_CALLBACKS])
+    {
+        let product = std_checked(dir.path(), name, source, "cache");
+        if !std::mem::replace(&mut prebuilt, true) {
+            // The std product's prebuild into the library image every
+            // program here is checked over.
+            let target = native_options(Backend::Llvm, dir.path()).target;
+            product.prebuilt_std(&target).unwrap().lower().unwrap();
+        }
+        let project = dir.path().join(name);
+        let mut base = native_options(Backend::Llvm, &dir.path().join("shared"));
+        base.optimize = true;
+        base.instance_limit = crate::native::DEFAULT_INSTANCE_LIMIT;
+        base.debug_lines = true;
+        // The grants the program's main takes.
+        base.grant_mask = [
+            ("out: Stdout", "Stdout"),
+            ("n: Net", "Net"),
+            ("tasks: Tasks", "Tasks"),
+        ]
+        .into_iter()
+        .filter(|(param, _)| source.contains(param))
+        .fold(0, |mask, (_, kind)| {
+            mask | 1 << crate::native::grant_kind(kind).unwrap()
+        });
+        if source.contains("n: Net") {
+            base.net_rules = ["Connect 127.0.0.0/8 1-65535", "Listen 127.0.0.0/8 0-65535"]
+                .map(|r| hirsel_core_net::GrantRule::parse(r).unwrap())
+                .to_vec();
+        }
+        for &mode in modes {
+            let options = match mode {
+                "plain" => base.clone(),
+                "charges" => NativeOptions {
+                    logical_charge_report: Some(project.join("charges")),
+                    runtime: runtime("HIRSEL_CORE_RT_OBSERVED_ARCHIVE"),
+                    ..base.clone()
+                },
+                "limited" => NativeOptions {
+                    root_limit: 40,
+                    ..base.clone()
+                },
+                // The release unit, whose failures name their site rows.
+                "release" => NativeOptions {
+                    debug_lines: false,
+                    ..base.clone()
+                },
+                "recorded" => NativeOptions {
+                    recording: true,
+                    runtime: runtime("HIRSEL_CORE_RT_RECORD_ARCHIVE"),
+                    ..base.clone()
+                },
+                _ => unreachable!("{mode}"),
+            };
+            // The development build is the oracle: a call to the std's part,
+            // and an inlined copy of a std body, does and reports what the
+            // program's own copy of the std body does.
+            let parts = std_run(&product, &options, StdBuild::Dev, &project);
+            if (name, mode) == ("receives", "plain") {
+                assert_eq!(
+                    (parts.0, String::from_utf8_lossy(&parts.1)),
+                    (Some(0), "231 Cancelled 30 0 1 2 42".into()),
+                    "receives: {}",
+                    String::from_utf8_lossy(&parts.2)
+                );
+            }
+            if (name, mode) == ("waits", "plain") {
+                assert_eq!(
+                    (parts.0, String::from_utf8_lossy(&parts.1)),
+                    (Some(0), "1000 OutOfTime".into()),
+                    "waits: each task keeps its step context: {}",
+                    String::from_utf8_lossy(&parts.2)
+                );
+            }
+            let mut tapes = vec![(StdBuild::Dev, parts.4.clone())];
+            for build in [StdBuild::Parts, StdBuild::Imported, StdBuild::Prebuilt] {
+                let shown = std_run(&product, &options, build, &project);
+                assert_eq!(
+                    (parts.0, &parts.1, &parts.2),
+                    (shown.0, &shown.1, &shown.2),
+                    "{name} {mode} {build:?}: what the program does and reports"
+                );
+                assert_eq!(
+                    parts.3, shown.3,
+                    "{name} {mode} {build:?}: the charge report"
+                );
+                assert_eq!(
+                    parts.4.is_some(),
+                    shown.4.is_some(),
+                    "{name} {mode} {build:?}: a tape"
+                );
+                tapes.push((build, shown.4));
+            }
+            if options.recording {
+                taped += std_replay_matrix(&product, &options, &project, &tapes);
+            }
+        }
+    }
+    taped
+}
+
+#[test]
+#[ignore = "explicit native integration target"]
+fn a_program_over_a_separate_std_does_what_it_does_whole() {
+    std_differential(&["plain", "release", "charges", "limited"]);
+}
+
+include!("std_replay_native.rs");
+
+/// Recording opens the tape's directory through the OS Dir provider (openat2),
+/// so this body runs on the host.
+#[test]
+#[ignore = "explicit native integration target"]
+fn a_program_over_a_separate_std_records_what_it_records_whole() {
+    assert!(
+        std_differential(&["recorded"]) > 0,
+        "a recorded run wrote a tape"
+    );
+}
+
+/// A published release carries the values of its computed constants (PROG-10),
+/// and admission binds them before the bodies lower: a program whose std reach
+/// holds base64's alphabet table and the float printer's power tables, opened
+/// from its recipe alone, decodes and prints what RFC 4648 and the shortest
+/// round-trip spelling say. Red before 2845, where `Publication::open` stopped
+/// on "computed constant std@1/base64/VALUES reached emission unbound".
+#[test]
+#[ignore = "explicit native integration target"]
+fn a_published_release_binds_its_computed_constants() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"pub fn main(out: Stdout) -> Result[(), Exit] {
+    let decoded = match std.base64.decode(string.as_bytes("aGVsbG8sIEhpcnNlbA==")) {
+        Some(take decoded) => take decoded,
+        None => return Error(Exit(status: 2u8)),
+    }
+    let mut line = match string.from_utf8(take decoded) {
+        Ok(take line) => take line,
+        Error(_) => return Error(Exit(status: 3u8)),
+    }
+    string.push(mut line, " ")
+    std.float.push_f64(mut line, 0.1)
+    string.push(mut line, " ")
+    std.float.push_f64(mut line, 1000000000000000000000.0)
+    result.unwrap(stdout.write(out, line));
+    Ok(())
+}
+"#;
+    let product = std_checked(dir.path(), "constants", source, "cache");
+    let mut options = native_options(Backend::Cranelift, &dir.path().join("constants"));
+    options.instance_limit = crate::native::DEFAULT_INSTANCE_LIMIT;
+    options.grant_mask = 1 << 4;
+    let (status, stdout, stderr, _, _) = std_run(
+        &product,
+        &options,
+        StdBuild::Dev,
+        &dir.path().join("constants"),
+    );
+    assert_eq!(
+        (status, String::from_utf8_lossy(&stdout).into_owned()),
+        (
+            Some(0),
+            "hello, Hirsel 0.1 1000000000000000000000".to_owned()
+        ),
+        "{}",
+        String::from_utf8_lossy(&stderr)
+    );
+}

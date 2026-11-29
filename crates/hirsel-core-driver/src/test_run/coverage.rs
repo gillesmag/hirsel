@@ -23,7 +23,7 @@ const END_MARK: u32 = 0x4544_4F4E;
 /// run set. Positions stay item-relative, so a cached pass is placed against
 /// the request's current sources.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-pub(crate) enum RunCoverage {
+pub enum RunCoverage {
     #[default]
     Off,
     Unobserved(String),
@@ -97,14 +97,14 @@ pub(crate) fn read(bytes: &[u8], map: &Fragment) -> RunCoverage {
 
 /// A finished raw file's seed (none when the run had no `--sim` seed) and
 /// whether it recorded a pass; outcome 0, not recorded, reads as failed.
-pub(crate) fn header(bytes: &[u8]) -> Result<(Option<u64>, bool), String> {
+pub fn header(bytes: &[u8]) -> Result<(Option<u64>, bool), String> {
     records(bytes)?;
     let seed = (word(bytes, 32) == Some(1)).then(|| long(bytes, 40).unwrap());
     Ok((seed, word(bytes, 36) == Some(1)))
 }
 
 /// The OR-ed flags of each id a raw file holds.
-pub(crate) fn records(bytes: &[u8]) -> Result<BTreeMap<ContentHash, Vec<u8>>, String> {
+pub fn records(bytes: &[u8]) -> Result<BTreeMap<ContentHash, Vec<u8>>, String> {
     if bytes.get(..8) != Some(b"HIRSELCV") || word(bytes, 8) != Some(1) {
         return Err("not a version 1 raw file".into());
     }
@@ -261,7 +261,7 @@ pub(super) fn write_map(
 
 /// What `hirsel test` was asked to do with coverage.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Flags {
+pub struct Flags {
     pub on: bool,
     pub out: Option<PathBuf>,
     pub base: Option<PathBuf>,
@@ -271,7 +271,7 @@ pub(crate) struct Flags {
 
 impl Flags {
     /// Coverage is on: asked for, or implied by another coverage option.
-    pub(crate) fn on(&self) -> bool {
+    pub fn on(&self) -> bool {
         self.on || self.out.is_some() || self.base.is_some() || self.targets.is_some() || self.runs
     }
 }
@@ -279,7 +279,7 @@ impl Flags {
 /// The coverage of one `hirsel test --coverage`: its runs folded as each
 /// reports, the map record of each id they hold, and the counts of each
 /// JSON row's run.
-pub(crate) struct Session {
+pub struct Session {
     build: Build,
     keep_runs: bool,
     profile: Profile,
@@ -289,7 +289,7 @@ pub(crate) struct Session {
 
 impl Session {
     /// The packages given as source in the request ("Scope").
-    pub(crate) fn scope(product: &CheckProduct) -> Scope {
+    pub fn scope(product: &CheckProduct) -> Scope {
         product
             .files
             .iter()

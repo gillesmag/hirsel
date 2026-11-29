@@ -141,9 +141,9 @@ static const char abi[sizeof(ABI) - 1] = ABI;
         "--json",
     ]
     .map(str::to_owned);
-    let mut command = process::tape_request_command(&args, law.dir.path());
+    let mut command = hirsel_native_fixtures::process::tape_request_command(&args, law.dir.path());
     command.env("HIRSEL_TEST_ADMISSION_EMISSION", "1");
-    let (status, stdout, stderr) = process::tape_request_output(command);
+    let (status, stdout, stderr) = hirsel_native_fixtures::process::tape_request_output(command);
     assert_eq!(status, Some(0), "{stdout}\n{stderr}");
     let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
     let tests = report["tests"].as_array().unwrap();

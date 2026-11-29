@@ -12,6 +12,8 @@ path = "src/main.rs"
 test = false
 
 [dependencies]
+hirsel-cli = { path = "../hirsel-cli" }
+hirsel-compiler-id = { path = "../hirsel-compiler-id" }
 hirsel-bundled = { path = "../hirsel-bundled" }
 hirsel-sdk = { path = "../hirsel-sdk" }
 hirsel-compiler = { path = "../hirsel-compiler" }

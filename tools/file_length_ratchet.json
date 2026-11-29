@@ -80,7 +80,7 @@
   "core/twins/json/matched_float.rs": {
     "lines": 1263
   },
-  "crates/hirsel-core-driver/src/call.rs": {
+  "crates/hirsel-cli/src/call.rs": {
     "lines": 1334
   },
   "crates/hirsel-core-driver/src/callable_variants.rs": {
@@ -93,12 +93,12 @@
     "raise_revision": 4,
     "reason": "hardcoded-a30-root-limit-3088"
   },
-  "crates/hirsel-core-driver/src/launcher/laws.rs": {
+  "crates/hirsel-cli/src/launcher/laws.rs": {
     "lines": 1243,
     "raise_revision": 2,
     "reason": "fixfwd-place-comptime-unbound-2845"
   },
-  "crates/hirsel-core-driver/src/launcher/mod.rs": {
+  "crates/hirsel-cli/src/launcher/mod.rs": {
     "lines": 1478,
     "reason": "h-release-1895"
   },
@@ -130,7 +130,7 @@
     "raise_revision": 5,
     "reason": "coverage-c3-2578"
   },
-  "crates/hirsel-core-driver/src/request.rs": {
+  "crates/hirsel-cli/src/request.rs": {
     "lines": 1796,
     "raise_revision": 17,
     "reason": "self-edit-begin-source-2849: --source and --package-root"

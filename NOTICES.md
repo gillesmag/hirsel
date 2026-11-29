@@ -2469,7 +2469,7 @@ LLVM compiler-rt and libunwind 23.1.5. The locked LLVM source archive supplies t
  "files": [
   {
    "contents": "the compiler, launcher and embedded platform host",
-   "crates": "root//:hirsel-core-driver-bin-hirsel",
+   "crates": "root//:hirsel-cli-bin-hirsel",
    "package": "hirsel-core-driver",
    "path": "hirsel"
   },

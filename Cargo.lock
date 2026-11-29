@@ -936,6 +936,67 @@ dependencies = [
 ]
 
 [[package]]
+name = "hirsel-cli"
+version = "0.2.0-pre"
+dependencies = [
+ "base64",
+ "bytes",
+ "hirsel-build-inputs",
+ "hirsel-bundled",
+ "hirsel-cli-args",
+ "hirsel-code",
+ "hirsel-compiler",
+ "hirsel-compiler-id",
+ "hirsel-config-schema",
+ "hirsel-core-contained",
+ "hirsel-core-diag",
+ "hirsel-core-driver",
+ "hirsel-core-eval",
+ "hirsel-core-front",
+ "hirsel-core-ids",
+ "hirsel-core-ir",
+ "hirsel-core-layout",
+ "hirsel-core-materialize",
+ "hirsel-core-net",
+ "hirsel-core-resolve",
+ "hirsel-core-rt",
+ "hirsel-core-syntax",
+ "hirsel-data",
+ "hirsel-distribution",
+ "hirsel-driver-fixtures",
+ "hirsel-guard",
+ "hirsel-host-tools",
+ "hirsel-intern",
+ "hirsel-llvm-lazy",
+ "hirsel-mod",
+ "hirsel-native-fixtures",
+ "hirsel-native-link",
+ "hirsel-pack",
+ "hirsel-pkg",
+ "hirsel-prof",
+ "hirsel-rt-kernel",
+ "hirsel-sdk",
+ "hirsel-tape-format",
+ "hirsel-test-platform",
+ "libc",
+ "mimalloc",
+ "miniz_oxide",
+ "object 0.40.0",
+ "ring",
+ "rustc-hash",
+ "rustix",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha1-checked",
+ "sha2 0.11.1",
+ "tempfile",
+ "toml",
+ "ureq",
+ "zstd-safe",
+]
+
+[[package]]
 name = "hirsel-cli-args"
 version = "0.1.0"
 dependencies = [
@@ -974,6 +1035,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "hirsel-compiler-id"
+version = "0.1.0"
+dependencies = [
+ "hirsel-build-inputs",
+ "hirsel-bundled",
+ "hirsel-core-ids",
+ "hirsel-guard",
+ "sha2 0.11.1",
+]
+
+[[package]]
 name = "hirsel-config-export"
 version = "0.1.0"
 dependencies = [
@@ -1009,7 +1081,9 @@ name = "hirsel-core-contract-eval"
 version = "0.1.0"
 dependencies = [
  "hirsel-bundled",
+ "hirsel-cli",
  "hirsel-compiler",
+ "hirsel-compiler-id",
  "hirsel-core-driver",
  "hirsel-core-eval",
  "hirsel-core-ids",
@@ -1045,14 +1119,12 @@ dependencies = [
  "cranelift-module",
  "cranelift-object",
  "gimli",
- "hirsel-build-inputs",
  "hirsel-bundled",
- "hirsel-cli-args",
  "hirsel-code",
  "hirsel-compiler",
+ "hirsel-compiler-id",
  "hirsel-config-schema",
  "hirsel-core-contained",
- "hirsel-core-diag",
  "hirsel-core-eval",
  "hirsel-core-front",
  "hirsel-core-ids",
@@ -1065,13 +1137,13 @@ dependencies = [
  "hirsel-core-syntax",
  "hirsel-cranelift",
  "hirsel-data",
- "hirsel-distribution",
  "hirsel-driver-fixtures",
  "hirsel-guard",
  "hirsel-host-tools",
  "hirsel-intern",
  "hirsel-llvm-lazy",
  "hirsel-mod",
+ "hirsel-native-fixtures",
  "hirsel-native-link",
  "hirsel-pack",
  "hirsel-pkg",
@@ -1087,9 +1159,7 @@ dependencies = [
  "object 0.40.0",
  "ring",
  "rustc-hash",
- "rustix",
  "rustls",
- "rustls-native-certs",
  "serde",
  "serde_json",
  "sha1-checked",
@@ -1098,7 +1168,6 @@ dependencies = [
  "toml",
  "twox-hash",
  "ureq",
- "zstd-safe",
 ]
 
 [[package]]
@@ -1214,6 +1283,7 @@ dependencies = [
  "cranelift-module",
  "cranelift-object",
  "gimli",
+ "hirsel-compiler-id",
  "hirsel-config-schema",
  "hirsel-core-driver",
  "hirsel-core-eval",
@@ -1347,6 +1417,7 @@ dependencies = [
  "hirsel-core-ids",
  "hirsel-core-resolve",
  "hirsel-tape-format",
+ "libc",
  "tempfile",
 ]
 
@@ -1354,6 +1425,7 @@ dependencies = [
 name = "hirsel-driver-tests"
 version = "0.2.0-pre"
 dependencies = [
+ "hirsel-compiler-id",
  "hirsel-core-driver",
  "hirsel-core-eval",
  "hirsel-core-ids",
@@ -1461,6 +1533,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hirsel-native-fixtures"
+version = "0.2.0-pre"
+dependencies = [
+ "hirsel-driver-fixtures",
+ "hirsel-native-link",
+ "serde_json",
+]
+
+[[package]]
 name = "hirsel-native-link"
 version = "0.2.0-pre"
 dependencies = [
@@ -1494,6 +1575,7 @@ version = "0.1.0"
 dependencies = [
  "hirsel-code",
  "hirsel-compiler",
+ "hirsel-compiler-id",
  "hirsel-core-driver",
  "hirsel-core-ids",
  "hirsel-core-layout",

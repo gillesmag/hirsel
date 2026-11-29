@@ -3,13 +3,13 @@
 //! the site map (`.covmap`) a coverage test build writes beside each
 //! executable. Both hold placed rows, so nothing here reads source: the
 //! offline tool merges, reports and diffs with no compiler state.
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) mod cli;
-pub(crate) mod report;
+pub mod report;
 
-pub(crate) use report::{Report, Targets};
+pub use report::{Report, Targets};
 
 /// The profile format this hirsel writes and reads ("The profile").
 pub(crate) const PROFILE_VERSION: u64 = 3;
@@ -19,7 +19,7 @@ pub(crate) const MAP_VERSION: u64 = 2;
 /// An input `hirsel coverage` or a merge refuses: unreadable, of another
 /// format version, or in conflict with another input. It names the conflict.
 #[derive(Debug, Eq, PartialEq)]
-pub(crate) struct Refusal(pub String);
+pub struct Refusal(pub String);
 
 impl std::fmt::Display for Refusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -29,7 +29,7 @@ impl std::fmt::Display for Refusal {
 
 impl std::error::Error for Refusal {}
 
-pub(crate) type Result<T> = std::result::Result<T, Refusal>;
+pub type Result<T> = std::result::Result<T, Refusal>;
 
 fn refuse<T>(message: impl Into<String>) -> Result<T> {
     Err(Refusal(message.into()))
@@ -37,7 +37,7 @@ fn refuse<T>(message: impl Into<String>) -> Result<T> {
 
 /// The build a run ran on.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub(crate) struct Build {
+pub struct Build {
     pub engine: String,
     pub optimize: bool,
     pub target: String,
@@ -74,7 +74,7 @@ impl Build {
 /// Where a row sits in source: `file` relative to its package root, 1-based
 /// lines and columns. Each part is absent when the row has none.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub(crate) struct Place {
+pub struct Place {
     pub file: Option<String>,
     pub line: Option<u64>,
     pub col: Option<u64>,
@@ -127,7 +127,7 @@ impl Place {
 /// tell fault paths from logic no input has driven yet. An ordinary arm has
 /// none.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) enum Shape {
+pub enum Shape {
     /// The error arm of a `?` or `?=>`.
     Error,
     /// An arm whose first source code is inside a `fail(...)` call or a
@@ -140,7 +140,7 @@ pub(crate) enum Shape {
 impl Shape {
     pub(crate) const ALL: [Self; 3] = [Self::Error, Self::Fail, Self::Guard];
 
-    pub(crate) fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::Error => "error",
             Self::Fail => "fail",
@@ -157,7 +157,7 @@ impl Shape {
 /// names it, the function whose body holds it, its place, its shape, and the
 /// observed runs that reached it.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct Site {
+pub struct Site {
     pub arm: Option<String>,
     pub definition: String,
     pub function: String,
@@ -258,7 +258,7 @@ impl Site {
 /// A function that holds sites: the hash of its source (as `hirsel.laws`
 /// hashes it) and its place.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub(crate) struct Function {
+pub struct Function {
     pub src: Option<String>,
     pub place: Place,
 }
@@ -303,7 +303,7 @@ pub(crate) type RunKey = (String, Option<u64>, Build);
 
 /// What one run reached, for its test row.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct RunCounts {
+pub struct RunCounts {
     pub functions: usize,
     pub arms: usize,
 }
@@ -313,7 +313,7 @@ pub(crate) struct RunCounts {
 /// observed run. Every field is in the document, so [`Profile::from_json`]
 /// gives back the profile [`Profile::json`] wrote.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub(crate) struct Profile {
+pub struct Profile {
     pub scope: BTreeSet<String>,
     pub functions: BTreeMap<String, Function>,
     pub sites: BTreeMap<String, Site>,
@@ -330,7 +330,7 @@ impl Profile {
     /// map holds, with whether the run set its flag, or none for an
     /// unobserved run. A key held twice (two ids that share a site) is
     /// reached when either flag is set.
-    pub(crate) fn of_run(
+    pub fn of_run(
         build: &Build,
         test: &str,
         seed: Option<u64>,
@@ -387,7 +387,7 @@ impl Profile {
     }
 
     /// The builds of the profile's runs, in order.
-    pub(crate) fn builds(&self) -> BTreeSet<&Build> {
+    pub fn builds(&self) -> BTreeSet<&Build> {
         self.tests.keys().map(|(_, build)| build).collect()
     }
 
@@ -397,7 +397,7 @@ impl Profile {
     /// or when one site is placed differently: the inputs come from builds
     /// of different sources. Of the arm positions for one source, keep the
     /// earliest with its shape. Run rows are kept only when both sides kept them.
-    pub(crate) fn merge(&mut self, other: Self) -> Result<()> {
+    pub fn merge(&mut self, other: Self) -> Result<()> {
         for (definition, function) in &other.functions {
             if let Some(held) = self.functions.get(definition)
                 && held.src != function.src
@@ -528,7 +528,7 @@ impl Profile {
 
     /// The profile's own fields of the document. A report adds the fields it
     /// derives from them ([`report`]); [`Profile::from_json`] reads only these.
-    pub(crate) fn json(&self) -> Value {
+    pub fn json(&self) -> Value {
         let builds: Vec<&Build> = self.builds().into_iter().collect();
         let index = |build: &Build| builds.iter().position(|b| *b == build).unwrap();
         let keys: Vec<&String> = self.sites.keys().collect();
@@ -555,7 +555,7 @@ impl Profile {
                 "build": index(build),
                 "seeds": seeds(&row.seeds),
                 "runs": row.runs, "failed_runs": row.failed_runs,
-                "reached": crate::call::base64(&bitset(&keys, &row.reached)),
+                "reached": BASE64.encode(&bitset(&keys, &row.reached)),
             })).collect::<Vec<_>>(),
         });
         if let Some(rows) = &self.run_rows {
@@ -565,7 +565,7 @@ impl Profile {
                     json!({
                         "definition": test, "seed": seed, "build": index(build),
                         "passed": row.passed,
-                        "reached": crate::call::base64(&bitset(&keys, &row.reached)),
+                        "reached": BASE64.encode(&bitset(&keys, &row.reached)),
                     })
                 })
                 .collect();
@@ -577,7 +577,7 @@ impl Profile {
     /// `--coverage-out` files, the `--json` report's `coverage` object and
     /// `hirsel coverage` input alike. Fields a report derives are ignored.
     /// A document of another format version is refused.
-    pub(crate) fn from_json(document: &Value) -> Result<Self> {
+    pub fn from_json(document: &Value) -> Result<Self> {
         match document.get("hirsel_coverage").and_then(Value::as_u64) {
             Some(PROFILE_VERSION) => {}
             Some(version) => {
@@ -664,7 +664,7 @@ impl Profile {
 /// A coverage executable's site map ("The site map"): each record id with
 /// its sites in `coverage::sites` order, placed.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct SiteMap {
+pub struct SiteMap {
     pub test: String,
     pub build: Build,
     pub scope: BTreeSet<String>,
@@ -674,7 +674,7 @@ pub(crate) struct SiteMap {
 }
 
 impl SiteMap {
-    pub(crate) fn json(&self) -> Value {
+    pub fn json(&self) -> Value {
         json!({
             "hirsel_covmap": MAP_VERSION,
             "test": self.test,
@@ -693,7 +693,7 @@ impl SiteMap {
         })
     }
 
-    pub(crate) fn from_json(document: &Value) -> Result<Self> {
+    pub fn from_json(document: &Value) -> Result<Self> {
         match document.get("hirsel_covmap").and_then(Value::as_u64) {
             Some(MAP_VERSION) => {}
             Some(version) => {
@@ -735,7 +735,7 @@ impl SiteMap {
     /// A run of this map's executable: the profile its raw file gives, with
     /// `flags` the OR-ed flags of each id the file holds. A raw id the map
     /// does not hold, or one with another count of flags, is refused.
-    pub(crate) fn run(
+    pub fn run(
         &self,
         mut flags: BTreeMap<String, Vec<u8>>,
         seed: Option<u64>,
@@ -895,7 +895,7 @@ fn unbitset(keys: &[&String], text: &str) -> Result<BTreeSet<String>> {
         .collect())
 }
 
-/// Standard base64 with padding, as [`crate::call::base64`] writes it.
+/// Standard base64 with padding, using the standard alphabet.
 fn unbase64(text: &str) -> Option<Vec<u8>> {
     let digit = |c: u8| match c {
         b'A'..=b'Z' => Some(c - b'A'),

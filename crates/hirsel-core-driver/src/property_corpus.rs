@@ -14,7 +14,7 @@ const MAX_FILE: usize = MAX_INPUT + 4096;
 const VERSION: u32 = 2;
 const MARKER: &str = "Fail(\"prop-corpus-v2 ";
 
-pub(crate) struct Corpus {
+pub struct Corpus {
     root: PathBuf,
     _lock: File,
 }
@@ -64,7 +64,7 @@ fn owned(metadata: &fs::Metadata) -> bool {
 }
 
 impl Corpus {
-    pub(crate) fn open(path: &Path) -> io::Result<Self> {
+    pub fn open(path: &Path) -> io::Result<Self> {
         match DirBuilder::new().mode(0o700).create(path) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}

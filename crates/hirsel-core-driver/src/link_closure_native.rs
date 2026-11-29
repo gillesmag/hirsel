@@ -60,7 +60,7 @@ fn a_file_the_link_reads_keys_the_executable() {
     let dir = tempfile::tempdir().unwrap();
     let entry = DefPath::from_full("app@1/main/main").unwrap();
     let source = "pub fn main() -> Result[(), Exit] { Error(Exit(status: 7)) }\n";
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(source_request(source, dir.path()), &mut Meter::new(false))
         .unwrap();
     let first = dir.path().join("first");
@@ -177,7 +177,7 @@ fn a_driver_copy_is_the_same_toolchain() {
     let dir = tempfile::tempdir().unwrap();
     let entry = DefPath::from_full("app@1/main/main").unwrap();
     let source = "pub fn main() -> Result[(), Exit] { Error(Exit(status: 7)) }\n";
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(source_request(source, dir.path()), &mut Meter::new(false))
         .unwrap();
     let mut options = native_options(Backend::Cranelift, dir.path());

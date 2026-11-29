@@ -114,3 +114,13 @@ pub(crate) const PREBUILT: &str = "release-std";
 pub(super) fn prebuilt_name(kin: ContentHash) -> io::Result<ContentHash> {
     crate::native::key("hirsel.core-std-prebuilt.v1", &kin)
 }
+
+/// A side's key: its kin's, its roots', and its own units' content.
+pub(super) fn side_key(
+    kin: ContentHash,
+    prebuilt: bool,
+    roots: &[Identity],
+    units: &[(Identity, ContentHash)],
+) -> io::Result<ContentHash> {
+    crate::native::key("hirsel.core-std-side.v3", &(kin, prebuilt, roots, units))
+}

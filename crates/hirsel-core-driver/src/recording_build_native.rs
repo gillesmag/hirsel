@@ -38,7 +38,7 @@ fn profile_fixture_replay(common: &[String], cwd: &Path, tape: &Path) {
         "--out".into(),
         out.display().to_string(),
     ]);
-    let (status, stdout, stderr) = process::tape_request(&args, cwd);
+    let (status, stdout, stderr) = hirsel_native_fixtures::process::tape_request(&args, cwd);
     assert_eq!(status, Some(0), "{tape:?}: {stderr}");
     assert!(
         stdout.is_empty(),
@@ -168,7 +168,7 @@ pub fn main(a: Args, out: Stdout) -> Result[(), Exit] waits {
     let invoke = |args: &[&str]| {
         let mut call = args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
         call.extend(["--store".into(), store.display().to_string()]);
-        process::tape_request(&call, dir.path())
+        hirsel_native_fixtures::process::tape_request(&call, dir.path())
     };
     let mut expected = [None, None];
     for engine in ["cranelift", "llvm"] {
@@ -361,7 +361,7 @@ fn tape_code_revision_is_the_entry_revision() {
         let mut request = source_request(source, dir.path());
         request.inputs.packages[1] =
             PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request, &mut Meter::new(false))
             .unwrap();
         assert!(product.accepted());
@@ -381,46 +381,6 @@ fn tape_code_revision_is_the_entry_revision() {
 
 /// Applies a source edit and builds the recording or replay fixture.
 include!("recording_cli_native.rs");
-
-fn http_reply_bytes(
-    connection: &mut std::io::BufReader<std::net::TcpStream>,
-    status: &str,
-    body: &[u8],
-) -> Vec<u8> {
-    use std::io::{BufRead, Read};
-
-    let mut reply = String::new();
-    connection.read_line(&mut reply).unwrap();
-    assert_eq!(reply, status);
-    let mut length = None;
-    let mut date = None;
-    loop {
-        let mut line = String::new();
-        assert_ne!(connection.read_line(&mut line).unwrap(), 0, "{reply}");
-        reply.push_str(&line);
-        if line == "\r\n" {
-            break;
-        }
-        if let Some(value) = line.strip_prefix("Content-Length: ") {
-            length = Some(value.trim_end().parse::<usize>().unwrap());
-        }
-        if let Some(value) = line.strip_prefix("Date: ") {
-            date = Some(value.trim_end().to_owned());
-        }
-    }
-    assert_eq!(length, Some(body.len()), "{reply}");
-    if status.starts_with("HTTP/1.1 200 ") {
-        let date = date.expect("a successful response carries Date");
-        assert_eq!(date.len(), 29, "{date}");
-        assert!(date.ends_with(" GMT"), "{date}");
-    }
-    let mut got = vec![0; body.len()];
-    connection.read_exact(&mut got).unwrap();
-    assert_eq!(got, body);
-    let mut bytes = reply.into_bytes();
-    bytes.extend(got);
-    bytes
-}
 
 /// Record a real loopback server, including a head timeout, then replay with
 /// no grants at one worker. The client checks the HTTP responses independently.
@@ -510,7 +470,7 @@ fn tape_http_replays_both_native_engines() {
                 tape.to_str().unwrap(),
             ],
         );
-        let mut child = process::tape_request_command(&record, dir.path())
+        let mut child = hirsel_native_fixtures::process::tape_request_command(&record, dir.path())
             .env("HIRSEL_NETWORK_SETTINGS", settings(recorded_on))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -520,7 +480,7 @@ fn tape_http_replays_both_native_engines() {
         let mut ports = String::new();
         loop {
             assert_ne!(output.read_line(&mut ports).unwrap(), 0, "{engine}");
-            if ports.ends_with(process::CHILD_MARK) {
+            if ports.ends_with(hirsel_native_fixtures::process::CHILD_MARK) {
                 break;
             }
             ports.clear();
@@ -577,7 +537,10 @@ fn tape_http_replays_both_native_engines() {
 
         let recorded = child.wait_with_output().unwrap();
         let stderr = String::from_utf8(recorded.stderr).unwrap();
-        let observed = stderr.split_once(process::CHILD_MARK).unwrap().1;
+        let observed = stderr
+            .split_once(hirsel_native_fixtures::process::CHILD_MARK)
+            .unwrap()
+            .1;
         assert_eq!(recorded.status.code(), Some(0), "{engine}: {observed}");
         assert_eq!(
             observed.as_bytes(),
@@ -587,9 +550,10 @@ fn tape_http_replays_both_native_engines() {
         let sealed = std::fs::read(&tape).unwrap();
 
         let replay = invoke("tape replay", &["--tape", tape.to_str().unwrap()]);
-        let mut replaying = process::tape_request_command(&replay, dir.path());
+        let mut replaying =
+            hirsel_native_fixtures::process::tape_request_command(&replay, dir.path());
         replaying.env("HIRSEL_NETWORK_SETTINGS", settings(replayed_on));
-        let (code, stdout, sent) = process::tape_request_output(replaying);
+        let (code, stdout, sent) = hirsel_native_fixtures::process::tape_request_output(replaying);
         assert_eq!(code, Some(0), "{engine} replay: {sent}");
         assert!(stdout.is_empty(), "{engine}: {stdout}");
         assert_eq!(sent.as_bytes(), wire, "{engine} replay compared to wire");
@@ -603,7 +567,7 @@ fn tape_http_replays_both_native_engines() {
                 export.to_str().unwrap(),
             ],
         );
-        let (code, _, err) = process::tape_request(&args, dir.path());
+        let (code, _, err) = hirsel_native_fixtures::process::tape_request(&args, dir.path());
         assert_eq!(code, Some(0), "{engine}: {err}");
         let mut connections: Vec<_> = std::fs::read_dir(&export)
             .unwrap()
@@ -629,7 +593,7 @@ fn tape_http_replays_both_native_engines() {
         std::fs::write(&main, changed).unwrap();
         let mut diagnose = replay;
         diagnose.push("--diagnose".into());
-        let (code, _, error) = process::tape_request(&diagnose, dir.path());
+        let (code, _, error) = hirsel_native_fixtures::process::tape_request(&diagnose, dir.path());
         assert_eq!(code, Some(1), "{engine}: {error}");
         assert!(error.contains("replay: Diverged(Arg)"), "{engine}: {error}");
     }
@@ -808,7 +772,7 @@ fn cli_tls_replay(with_secret: bool) {
             .collect::<Vec<_>>();
         call.extend(common.iter().cloned());
         call.extend(args.iter().map(|&arg| arg.to_owned()));
-        process::tape_request_command(&call, dir.path())
+        hirsel_native_fixtures::process::tape_request_command(&call, dir.path())
     };
     let net = format!(
         "Net=Connect 127.0.0.1/32 {port}-{port};Tls *.test {port}-{port} System;Tls alpha.test {port}-{port} Roots=sha256:{}",
@@ -839,7 +803,7 @@ fn cli_tls_replay(with_secret: bool) {
         .unwrap();
     let after = |bytes: &[u8]| {
         String::from_utf8_lossy(bytes)
-            .split_once(process::CHILD_MARK)
+            .split_once(hirsel_native_fixtures::process::CHILD_MARK)
             .expect("request child started")
             .1
             .to_owned()
@@ -895,7 +859,7 @@ fn cli_tls_replay(with_secret: bool) {
             for form in [
                 bytes,
                 hirsel_core_ids::hex::encode(bytes).as_bytes(),
-                crate::call::base64(bytes).as_bytes(),
+                BASE64.encode(bytes).as_bytes(),
             ] {
                 for output in outputs {
                     assert!(
@@ -958,12 +922,12 @@ fn cli_tls_replay(with_secret: bool) {
         "--out".into(),
         destination.display().to_string(),
     ];
-    let (code, _, error) = process::tape_request(&arguments, dir.path());
+    let (code, _, error) = hirsel_native_fixtures::process::tape_request(&arguments, dir.path());
     assert_eq!(code, Some(2));
     assert!(!destination.exists());
     assert!(error.contains("--include-credentials"), "{error}");
     arguments.push("--include-credentials".into());
-    let (code, _, error) = process::tape_request(&arguments, dir.path());
+    let (code, _, error) = hirsel_native_fixtures::process::tape_request(&arguments, dir.path());
     assert_eq!(code, Some(0), "{error}");
     let export = std::fs::read_to_string(destination).unwrap();
     assert!(export.contains("op=22"), "{export}");
@@ -1014,7 +978,7 @@ fn simd_versions_preserve_run_tape_and_revision() {
     let mut request = source_request(source, dir.path());
     request.inputs.packages[1] =
         PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     assert!(product.accepted());
@@ -1135,7 +1099,7 @@ pub fn main(n: Net) -> Result[(), Exit] waits {
             .collect::<Vec<_>>();
         call.extend(common.iter().cloned());
         call.extend(args.iter().map(|&arg| arg.to_owned()));
-        process::tape_request_command(&call, dir.path())
+        hirsel_native_fixtures::process::tape_request_command(&call, dir.path())
     };
     let tape = dir.path().join("resolve.tape");
     let path = tape.to_str().unwrap();
@@ -1282,7 +1246,7 @@ pub fn main(out: Stdout) -> Result[(), Exit] {
             let mut request = source_request(source, dir.path());
             request.inputs.packages[1] =
                 PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-            let product = Driver::default()
+            let product = Driver::new(hirsel_compiler_id::IDENTITY)
                 .check(request, &mut Meter::new(false))
                 .unwrap();
             assert!(
@@ -1399,7 +1363,7 @@ pub fn main(out: Stdout) -> Result[(), Exit] {
         "-o".into(),
         refused_output.display().to_string(),
     ];
-    let (code, _, err) = process::tape_request(&args, dir.path());
+    let (code, _, err) = hirsel_native_fixtures::process::tape_request(&args, dir.path());
     assert_ne!(code, Some(0), "expected refusal with release archive");
     assert!(
         err.contains("requires a recording runtime archive"),
@@ -1488,7 +1452,7 @@ fn coverage_changes_nothing(dir: &Path, root: &Path, release_rt: &Path, record_r
     let mut request = source_request(STOP_POINTS, dir);
     request.inputs.packages[1] =
         PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     assert!(product.accepted(), "{:?}", product.diagnostics);
@@ -1588,12 +1552,12 @@ fn writes_and_replays(out: Stdout) -> Result[(), ()] {
         "--store".into(),
         dir.path().join("store").display().to_string(),
     ];
-    let (code, out, err) = process::tape_request(&base, dir.path());
+    let (code, out, err) = hirsel_native_fixtures::process::tape_request(&base, dir.path());
     assert_eq!(code, Some(0), "test --replay: {out}\n{err}");
 
     let mut sealed = base.clone();
     sealed.extend(["--expect-verdict".into(), "Sealed".into(), "--rerun".into()]);
-    let (code, out, err) = process::tape_request(&sealed, dir.path());
+    let (code, out, err) = hirsel_native_fixtures::process::tape_request(&sealed, dir.path());
     assert_eq!(
         code,
         Some(0),
@@ -1604,7 +1568,7 @@ fn writes_and_replays(out: Stdout) -> Result[(), ()] {
     // run that entered the test; the sealed replay adds none.
     let mut covered = base.clone();
     covered.extend(["--coverage".into(), "--json".into()]);
-    let (code, out, err) = process::tape_request(&covered, dir.path());
+    let (code, out, err) = hirsel_native_fixtures::process::tape_request(&covered, dir.path());
     assert_eq!(code, Some(0), "test --replay --coverage: {out}\n{err}");
     let coverage = &serde_json::from_str::<serde_json::Value>(&out).unwrap()["coverage"];
     assert_eq!(
@@ -1625,7 +1589,7 @@ fn writes_and_replays(out: Stdout) -> Result[(), ()] {
 
     let mut wrong_verdict = base;
     wrong_verdict.extend(["--expect-verdict".into(), "Diverged(Arg)".into()]);
-    let (code, _, _) = process::tape_request(&wrong_verdict, dir.path());
+    let (code, _, _) = hirsel_native_fixtures::process::tape_request(&wrong_verdict, dir.path());
     assert_ne!(code, Some(0), "mismatched --expect-verdict must fail");
 
     test_pass_cache_cli();
@@ -1653,7 +1617,7 @@ fn scram_partial_send(tasks: Tasks) -> Result[(), ()] waits {
     std::fs::write(app.join("main.hirsel"), source).unwrap();
     let runtime = env_record_runtime().canonicalize().unwrap();
     let llvm = PathBuf::from(std::env::var_os("LLVM_SYS_231_PREFIX").unwrap());
-    let (code, out, err) = process::tape_request(
+    let (code, out, err) = hirsel_native_fixtures::process::tape_request(
         &[
             "test".into(),
             app.display().to_string(),
@@ -1722,7 +1686,7 @@ fn host_ready_wait_replays_exactly() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core/core");
     let mut request = source_request(&source, dir.path());
     request.inputs.packages[1] = PackageManifest::directory(&root, package("core"), true).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     assert!(
@@ -1857,7 +1821,7 @@ pub fn main(c: Cred, i: Stdin, out: Stdout) -> Result[(), Exit] waits {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core/core");
     let mut request = source_request(source, dir.path());
     request.inputs.packages[1] = PackageManifest::directory(&root, package("core"), true).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     assert!(
@@ -1981,7 +1945,7 @@ pub fn main(c: Cred, out: Stdout) -> Result[(), Exit] waits {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core/core");
     let mut request = source_request(source, dir.path());
     request.inputs.packages[1] = PackageManifest::directory(&root, package("core"), true).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     assert!(
@@ -2028,7 +1992,7 @@ pub fn main(c: Cred, out: Stdout) -> Result[(), Exit] waits {
     for form in [
         KEY,
         hirsel_core_ids::hex::encode(KEY).as_bytes(),
-        crate::call::base64(KEY).as_bytes(),
+        BASE64.encode(KEY).as_bytes(),
     ] {
         assert!(
             !holds(form),
@@ -2254,7 +2218,7 @@ pub fn main(c: Cred, out: Stdout) -> Result[(), Exit] waits {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core/core");
     let mut request = source_request(source, dir.path());
     request.inputs.packages[1] = PackageManifest::directory(&root, package("core"), true).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     assert!(
@@ -2368,7 +2332,7 @@ pub fn main(
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core/core");
     let mut request = source_request(source, dir.path());
     request.inputs.packages[1] = PackageManifest::directory(&root, package("core"), true).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     assert!(
@@ -2465,7 +2429,7 @@ pub fn main(c: Cred, out: Stdout) -> Result[(), Exit] waits {
         .inputs
         .packages
         .push(CheckRequest::source_std(&root.join("core/std")).unwrap());
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     assert!(
@@ -2565,7 +2529,7 @@ pub fn main(n: Net, password: Secret, out: Stdout) -> Result[(), Exit] waits {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core/core");
     let mut request = source_request(&source, dir.path());
     request.inputs.packages[1] = PackageManifest::directory(&root, package("core"), true).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     assert!(
@@ -2632,7 +2596,7 @@ pub fn main(n: Net, password: Secret, out: Stdout) -> Result[(), Exit] waits {
         for form in [
             bytes,
             hirsel_core_ids::hex::encode(bytes).as_bytes(),
-            crate::call::base64(bytes).as_bytes(),
+            BASE64.encode(bytes).as_bytes(),
         ] {
             assert!(
                 !sealed.windows(form.len()).any(|window| window == form),

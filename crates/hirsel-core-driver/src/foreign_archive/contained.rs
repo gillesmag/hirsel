@@ -81,7 +81,7 @@ impl PartCache {
         let store = crate::store::Store::cas(&options.cas)?;
         Ok(Self {
             store,
-            image: [crate::reuse::compiler_identity(), image],
+            image: [options.compiler.0, image],
         })
     }
 

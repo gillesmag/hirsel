@@ -13,8 +13,8 @@ trap 'rm -rf -- "$run/bundle" "$run/store" "$run/frames.hirsel" "$run/inputs.jso
 
 python3 tools/buck2/prepare.py
 outputs=$(.buck2/bin/buck2 build -j4 --show-json-output \
-  //:hirsel-core-driver-bin-hirsel //:core-driver-runtime-pic)
-driver=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["root//:hirsel-core-driver-bin-hirsel"])' <<<"$outputs")
+  //:hirsel-cli-bin-hirsel //:core-driver-runtime-pic)
+driver=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["root//:hirsel-cli-bin-hirsel"])' <<<"$outputs")
 runtime=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["root//:core-driver-runtime-pic"])' <<<"$outputs")
 
 runner=core/programs/webrtc_sfu/nightly/run.py

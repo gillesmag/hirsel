@@ -420,7 +420,7 @@ def finished_failures(progress):
 
 def check_compiler_metadata(changed_only=False, deadline=float('inf')):
     """Status, the laws path taken, and the packages a spent budget left unchecked."""
-    compiler = build_executable('root//:hirsel-core-driver-bin-hirsel')
+    compiler = build_executable('root//:hirsel-cli-bin-hirsel')
     with tempfile.TemporaryDirectory(prefix='hirsel-api-index-') as work:
         index = subprocess.run([sys.executable, str(ROOT / 'core/tools/std_api_index.py'), '--check'],
                                cwd=work, env=dict(os.environ, HIRSEL=str(compiler)))

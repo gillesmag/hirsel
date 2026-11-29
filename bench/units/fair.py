@@ -88,12 +88,12 @@ def toolchain(cache):
     build_command([sys.executable, "tools/buck2/prepare.py"], local=True)
     result = build_command(
         [".buck2/bin/buck2", "build", "--remote-only", "-j4", "--target-platforms",
-         "//tools/buck2:release", "//:hirsel-core-driver-bin-hirsel",
+         "//tools/buck2:release", "//:hirsel-cli-bin-hirsel",
          "//:hirsel-core-rt-archives", "--show-json-output"],
         stdout=subprocess.PIPE,
     )
     outputs = json.loads(result.stdout)
-    compiler = ROOT / outputs["root//:hirsel-core-driver-bin-hirsel"]
+    compiler = ROOT / outputs["root//:hirsel-cli-bin-hirsel"]
     runtime = ROOT / outputs["root//:hirsel-core-rt-archives"] / "x86_64-unknown-linux-gnu/libhirsel_core_rt.a"
     result = build_command(
         [sys.executable, "core/tools/measurement_artifacts.py", "--compiler", compiler,

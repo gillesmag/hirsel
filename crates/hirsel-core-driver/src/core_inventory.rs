@@ -166,7 +166,7 @@ mod tests {
             library: LibraryInput::Sources,
             entry: None,
         };
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request, &mut Meter::new(false))
             .unwrap();
         assert!(product.accepted(), "{:?}", product.diagnostics);

@@ -46,7 +46,7 @@ fn unit_build(
     std::fs::create_dir_all(dir.join(cache)).unwrap();
     std::fs::write(project.join("main.hirsel"), source).unwrap();
     let request = CheckRequest::program(&project, &libraries, &project.join("store")).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check_reachable_with_product(request, &dir.join(cache), &mut Meter::new(false))
         .unwrap();
     assert!(
@@ -304,7 +304,7 @@ fn tool_environment_child() {
     std::fs::create_dir_all(&project).unwrap();
     std::fs::write(project.join("main.hirsel"), UNIT_PROGRAMS[2].1).unwrap();
     let request = CheckRequest::program(&project, &libraries, &project.join("store")).unwrap();
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check_reachable_with_product(request, &dir.join("cache"), &mut Meter::new(false))
         .unwrap();
     assert!(product.accepted(), "{:?}", product.diagnostics);
@@ -550,9 +550,10 @@ fn run_and_build_share_the_release_unit() {
             metrics.to_str().unwrap(),
         ]
         .map(str::to_owned);
-        let mut request = process::tape_request_command(&arguments, dir.path());
+        let mut request =
+            hirsel_native_fixtures::process::tape_request_command(&arguments, dir.path());
         request.env("XDG_CACHE_HOME", &cache);
-        let (status, _, stderr) = process::tape_request_output(request);
+        let (status, _, stderr) = hirsel_native_fixtures::process::tape_request_output(request);
         assert_eq!(status, Some(expected_exit), "{command}: {stderr}");
         let report: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&metrics).unwrap()).unwrap();

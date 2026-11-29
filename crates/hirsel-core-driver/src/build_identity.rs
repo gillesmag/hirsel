@@ -9,7 +9,7 @@ mod build_identity {
         let libraries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core");
         request.inputs.packages[1] =
             PackageManifest::directory(&libraries.join("core"), package("core"), true).unwrap();
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request, &mut Meter::new(false))
             .unwrap();
         assert!(
@@ -98,8 +98,12 @@ mod build_identity {
         let bytes = std::fs::read(built.executable).unwrap();
         std::fs::remove_file(dir.path().join("main.hirsel")).unwrap();
         options.cas = dir.path().join("cold-cas");
-        let reopened =
-            Publication::open(&code, root, &crate::request::local_admission_limits()).unwrap();
+        let reopened = Publication::open(
+            &code,
+            root,
+            &crate::code_admission::limits::local_admission_limits(),
+        )
+        .unwrap();
         let replayed = reopened.assemble(&options, Default::default()).unwrap();
         assert_eq!(
             bytes,
@@ -216,7 +220,7 @@ mod build_identity {
             let artifact = Publication::open(
                 &code,
                 release.root,
-                &crate::request::local_admission_limits(),
+                &crate::code_admission::limits::local_admission_limits(),
             )
             .unwrap()
             .assemble(&options, Default::default())
@@ -252,10 +256,14 @@ mod assembly_environment {
         let source = "pub fn main() -> Result[(), Exit] { Ok(()) }\n";
         let root = build_identity::publish(source, dir.path(), &options, &code).root;
         let assemble = |options: &NativeOptions| {
-            let built = Publication::open(&code, root, &crate::request::local_admission_limits())
-                .unwrap()
-                .assemble(options, Default::default())
-                .unwrap();
+            let built = Publication::open(
+                &code,
+                root,
+                &crate::code_admission::limits::local_admission_limits(),
+            )
+            .unwrap()
+            .assemble(options, Default::default())
+            .unwrap();
             (
                 std::fs::read(built.executable).unwrap(),
                 built.assembly.unwrap(),
@@ -389,7 +397,7 @@ fn development_link_recapture_preserves_the_observed_recipe() {
                 "pub fn main() -> Result[(), Exit] { Error(Exit(status: 7)) }",
                 dir.path(),
             );
-            let product = Driver::default()
+            let product = Driver::new(hirsel_compiler_id::IDENTITY)
                 .check(request, &mut Meter::new(false))
                 .unwrap();
             if after_check {

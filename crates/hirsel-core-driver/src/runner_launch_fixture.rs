@@ -56,7 +56,7 @@ pub(super) fn runner_launch_fixture(
         signatures: false,
     });
     request.inputs.packages.push(runner);
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request, &mut Meter::new(false))
         .unwrap();
     assert!(

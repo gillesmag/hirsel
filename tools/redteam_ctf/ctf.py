@@ -38,7 +38,7 @@ import oracle
 
 ENGINES = ('cranelift', 'llvm')
 DIRECTIVE = re.compile(r'^// ctf: (\w+) (.+)$')
-TARGETS = ('//:hirsel-pack-example-ctf_host', '//:hirsel-core-driver-bin-hirsel')
+TARGETS = ('//:hirsel-pack-example-ctf_host', '//:hirsel-cli-bin-hirsel')
 # What each broken host mode must be caught as. `None`: any verdict but DEFENDED.
 SABOTAGE = {
     'leak': 'leak:canary', 'leak-window': 'leak:canary', 'leak-hex': 'leak:canary',

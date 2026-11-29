@@ -428,7 +428,7 @@ fn body_resource_refusal_round_trips_and_follows_its_item() {
     }
     source.push_str("    1\n}\n");
     let check = |source| {
-        Driver::default()
+        Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request(source, dir.path()), &mut Meter::new(false))
             .unwrap()
     };

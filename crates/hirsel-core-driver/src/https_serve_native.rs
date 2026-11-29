@@ -28,7 +28,7 @@ mod https_serve_laws {
             .inputs
             .packages
             .push(CheckRequest::source_std(&root.join("core/std")).unwrap());
-        let product = Driver::default()
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request, &mut Meter::new(false))
             .unwrap();
         assert!(

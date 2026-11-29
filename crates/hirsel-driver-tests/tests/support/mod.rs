@@ -37,8 +37,13 @@ pub fn native_defaults(dir: &Path) -> NativeOptions {
     let runtime = workspace()
         .join(std::env::var_os("HIRSEL_CORE_RT_ARCHIVE").expect("native runtime archive"));
     let link = Link::Driver(test_cc());
-    let mut options =
-        NativeOptions::development(host_triple().into(), runtime, link, dir.join("program"));
+    let mut options = NativeOptions::development(
+        hirsel_compiler_id::IDENTITY,
+        host_triple().into(),
+        runtime,
+        link,
+        dir.join("program"),
+    );
     options.cas = dir.join("cas");
     options.root_limit = 1_048_576;
     options

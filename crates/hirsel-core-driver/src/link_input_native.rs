@@ -1,4 +1,3 @@
-
 /// A release build's link holds no descriptor on any part it links: the
 /// linker reads them as members of one bundle (`link_input::bundle_objects`).
 /// Bug caught: a build that holds a descriptor per part from its check or
@@ -28,7 +27,10 @@ fn release_link_holds_no_descriptor_on_its_parts() {
             );
         }));
     });
-    let (_, _, status) = reach_build(&record_check(APP, &core_sources(), dir.path(), "store"), &options);
+    let (_, _, status) = reach_build(
+        &record_check(APP, &core_sources(), dir.path(), "store"),
+        &options,
+    );
     AFTER_CHECK.with(|hook| *hook.borrow_mut() = None);
     assert_eq!(status, Some(7));
     let held = held.take();
@@ -67,7 +69,7 @@ fn missing_explicit_runtime_names_archive() {
         "--store".into(),
         dir.path().join("store").display().to_string(),
     ];
-    let (code, stdout, stderr) = process::tape_request(&args, dir.path());
+    let (code, stdout, stderr) = hirsel_native_fixtures::process::tape_request(&args, dir.path());
     assert_eq!(code, Some(2), "{stdout}\n{stderr}");
     assert!(stderr.contains(&missing.display().to_string()), "{stderr}");
     assert!(stderr.contains("No such file or directory"), "{stderr}");

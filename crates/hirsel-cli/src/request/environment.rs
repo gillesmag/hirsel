@@ -1,0 +1,86 @@
+use hirsel_core_driver::installation::{
+    DOCS_URL, Environment, Flavour, Installed, Observation, version,
+};
+use hirsel_host_tools::compiler_executable;
+use std::{io, path::Path};
+
+fn label(flavour: Flavour) -> &'static str {
+    if flavour.embedded {
+        return "embed runtime";
+    }
+    match (flavour.observation, flavour.record) {
+        (Observation::None, false) => "runtime",
+        (Observation::None, true) => "recording runtime",
+        (Observation::Prof, false) => "profiling runtime",
+        (Observation::Prof, true) => "profiling recording runtime",
+        (Observation::Observed, false) => "charge observation runtime",
+        (Observation::Observed, true) => "charge observation recording runtime",
+    }
+}
+
+pub(super) fn print_version(compiler: hirsel_core_ids::CompilerIdentity) -> io::Result<()> {
+    let executable = compiler_executable()?;
+    let installed = Installed::discover(&executable)?;
+    let compiler = compiler.0;
+    println!("hirsel {}", version());
+    println!("compiler {compiler}");
+    println!("docs {DOCS_URL}");
+    if let Some(installed) = installed {
+        for (flavour, target, archive) in installed.runtimes() {
+            let identity = archive
+                .parent()
+                .and_then(Path::file_name)
+                .and_then(|name| name.to_str())
+                .ok_or_else(|| io::Error::other("installed runtime path has no identity"))?;
+            println!("{} {target} {identity}", label(flavour));
+        }
+    }
+    Ok(())
+}
+pub(super) fn print_environment(report: &Environment) {
+    println!("version: {}", report.version);
+    println!("docs: {}", report.docs);
+    println!("compiler: {}", report.executable.display());
+    println!(
+        "installed root: {}",
+        report
+            .installed_root
+            .as_ref()
+            .map_or_else(|| "none".to_owned(), |p| p.display().to_string())
+    );
+    println!("package cache: {}", report.package_cache.display());
+    println!("target: {}", report.target);
+    println!(
+        "runtime: {}",
+        report.runtime.as_ref().map_or_else(
+            || "none; select --runtime".to_owned(),
+            |p| p.display().to_string()
+        )
+    );
+    println!(
+        "recording runtime: {}",
+        report.recording_runtime.as_ref().map_or_else(
+            || "none; select --runtime".to_owned(),
+            |p| p.display().to_string()
+        )
+    );
+    for (label, archive) in [
+        ("profiling runtime", &report.prof_runtime),
+        (
+            "profiling recording runtime",
+            &report.prof_recording_runtime,
+        ),
+        ("charge observation runtime", &report.observed_runtime),
+        (
+            "charge observation recording runtime",
+            &report.observed_recording_runtime,
+        ),
+    ] {
+        println!(
+            "{label}: {}",
+            archive
+                .as_ref()
+                .map_or_else(|| "none".to_owned(), |p| p.display().to_string())
+        );
+    }
+}

@@ -13,14 +13,14 @@ use std::io;
 use std::path::Path;
 
 mod comparison;
-pub(crate) use comparison::Baseline;
+pub use comparison::Baseline;
 
 const NAME: &str = "hirsel.laws";
 const HEADER: &str = "hirsel.laws 1";
 
-pub(crate) type TestFiles = BTreeSet<(PackageId, String)>;
+pub type TestFiles = BTreeSet<(PackageId, String)>;
 
-pub(crate) fn test_files(request: &crate::CheckRequest) -> TestFiles {
+pub fn test_files(request: &crate::CheckRequest) -> TestFiles {
     request
         .inputs
         .packages
@@ -54,18 +54,19 @@ struct Line {
 }
 
 #[derive(Default)]
-pub(crate) struct Lock(BTreeMap<String, Line>);
+pub struct Lock(BTreeMap<String, Line>);
 
-pub(crate) struct Inventory(BTreeMap<String, Columns>);
+pub struct Inventory(BTreeMap<String, Columns>);
 
 impl Inventory {
-    pub(crate) fn of(
+    pub fn of(
         product: &CheckProduct,
         tests: &[DefPath],
         files: &TestFiles,
         runs: &TestRuns,
     ) -> io::Result<Self> {
         let options = NativeOptions::development(
+            product.compiler,
             String::new(),
             Default::default(),
             crate::Link::Driver(Default::default()),
@@ -277,7 +278,7 @@ fn bytes(text: &str) -> String {
 }
 
 impl Lock {
-    pub(crate) fn read(path: &Path) -> io::Result<Self> {
+    pub fn read(path: &Path) -> io::Result<Self> {
         let text = match std::fs::read_to_string(path) {
             Ok(text) => text,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
@@ -400,6 +401,7 @@ impl Lock {
 }
 
 fn check_key(
+    compiler: hirsel_core_ids::CompilerIdentity,
     request: &crate::CheckRequest,
     library: Option<ContentHash>,
     runs: &TestRuns,
@@ -448,7 +450,7 @@ fn check_key(
     crate::native::key(
         "hirsel.law-static-check.v2",
         &(
-            crate::reuse::compiler_identity(),
+            compiler.0,
             library,
             &request.inputs.core,
             packages,
@@ -465,13 +467,14 @@ fn report_differences(differences: &[String]) -> i32 {
     i32::from(!differences.is_empty())
 }
 
-pub(crate) struct StaticCheck {
+pub struct StaticCheck {
     lock: Lock,
     memo: Option<(crate::TestCache, ContentHash)>,
 }
 
 impl StaticCheck {
-    pub(crate) fn read(
+    pub fn read(
+        compiler: hirsel_core_ids::CompilerIdentity,
         request: &crate::CheckRequest,
         directory: &Path,
         pass_store: &Path,
@@ -480,13 +483,13 @@ impl StaticCheck {
     ) -> io::Result<Self> {
         let lock = read(directory)?;
         let memo = crate::TestCache::open(pass_store).and_then(|cache| {
-            let key = check_key(request, library, runs, &lock).ok()?;
+            let key = check_key(compiler, request, library, runs, &lock).ok()?;
             Some((cache, key))
         });
         Ok(Self { lock, memo })
     }
 
-    pub(crate) fn answer_cached(&self) -> Option<i32> {
+    pub fn answer_cached(&self) -> Option<i32> {
         let (cache, key) = self.memo.as_ref()?;
         cache
             .static_check(*key)
@@ -502,7 +505,7 @@ impl StaticCheck {
     }
 }
 
-pub(crate) fn answer_static(
+pub fn answer_static(
     product: &CheckProduct,
     owner: Option<&PackageId>,
     files: &TestFiles,
@@ -520,7 +523,7 @@ pub(crate) fn answer_static(
     }
 }
 
-pub(crate) fn read(directory: &Path) -> io::Result<Lock> {
+pub fn read(directory: &Path) -> io::Result<Lock> {
     Lock::read(&directory.join(NAME))
 }
 

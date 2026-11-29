@@ -56,7 +56,7 @@ fn core_image() -> Arc<CoreImage> {
             library: LibraryInput::Sources,
             entry: None,
         };
-        let (_, image) = Driver::default()
+        let (_, image) = Driver::new(hirsel_compiler_id::IDENTITY)
             .produce_image(req, &mut Meter::new(false))
             .expect("build bundled core image");
         (dir, image.expect("bundled core image"))
@@ -103,7 +103,7 @@ fn check_app(
         library: LibraryInput::Image(core_image()),
         entry: None,
     };
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check_pack_exports(req, exports, &mut Meter::new(false))
         .expect("check app source");
     assert!(
@@ -170,6 +170,7 @@ fn compile_pack_target(
         .collect();
     let product = check_app(source, dir.path(), &exports);
     let mut opts = NativeOptions::development(
+        hirsel_compiler_id::IDENTITY,
         target.triple().to_owned(),
         PathBuf::new(),
         Link::Driver(PathBuf::new()),

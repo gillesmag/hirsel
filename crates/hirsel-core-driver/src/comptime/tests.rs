@@ -15,16 +15,18 @@ fn path(full: &str) -> DefPath {
 fn image_values_answer_library_constants_without_a_run() {
     let lib = tempfile::tempdir().unwrap();
     let source = "fn square(n: u64) -> u64 { n * n }\npub const AREA: u64 = square(12)\nfn holds() {}\nconst _: () = holds()\n";
-    let (_, image) = Driver::default()
+    let (_, image) = Driver::new(hirsel_compiler_id::IDENTITY)
         .produce_image(library_request(source, lib.path()), &mut Meter::new(false))
         .unwrap();
     assert!(image.is_some());
-    let image = CoreImage::open(&lib.path().join("store")).unwrap().unwrap();
+    let image = CoreImage::open(hirsel_compiler_id::IDENTITY, &lib.path().join("store"))
+        .unwrap()
+        .unwrap();
     std::fs::remove_file(lib.path().join("main.hirsel")).unwrap();
     let app = tempfile::tempdir().unwrap();
     let mut req = request("fn area() -> u64 { lib.AREA }\n", app.path());
     req.library = LibraryInput::Image(image);
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(req, &mut Meter::new(false))
         .unwrap();
     assert!(
@@ -61,7 +63,7 @@ fn assertions_are_numbered_across_a_module_files_in_index_order() {
     let mut source = req.inputs.packages[0].sources[0].clone();
     source.file = second;
     req.inputs.packages[0].sources.push(source);
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(req, &mut Meter::new(false))
         .unwrap();
     let messages: Vec<&str> = product
@@ -91,7 +93,7 @@ fn package_budget_refuses_the_constant_past_it() {
     for k in 1..=11 {
         source.push_str(&format!("const K{k}: u64 = count(3100000)\n"));
     }
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request(&source, dir.path()), &mut Meter::new(false))
         .unwrap();
     let messages: Vec<&str> = product
@@ -118,7 +120,7 @@ fn closed_kernel_called_through_a_value_refuses_the_constant() {
     req.inputs
         .packages
         .push(PackageManifest::directory(&core, package("core"), true).unwrap());
-    let product = Driver::default()
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(req, &mut Meter::new(false))
         .unwrap();
     let messages: Vec<&str> = product

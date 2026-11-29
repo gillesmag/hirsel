@@ -231,6 +231,11 @@ def _rust(rule, name, **attrs):
 def hirsel_library(name, crate, crate_root, srcs, features, deps, manifest_dir, package_name, version, edition, build_script = None, staticlib = False, doctests = False):
     """A workspace library. With `doctests` it is also the test of its
     documentation examples, as `cargo test` runs them (label `doctest`)."""
+    if package_name == "hirsel-core-driver":
+        driver_srcs = srcs
+        srcs = selects.apply(features, lambda enabled: driver_srcs if "native-test-fixtures" in enabled else [
+            path for path in driver_srcs if not path.startswith("crates/hirsel-core-driver/tests/support/")
+        ])
     _rust(
         native.rust_library,
         name = name,
@@ -257,7 +262,7 @@ def hirsel_binary(name, bin_name, crate, crate_root, srcs, features, deps, manif
             "-Clink-arg=-Wl,-z,nodynamic-undefined-weak",
         ] + (["-Clink-arg=-Wl,--emit-relocs"] if DIST_BOLT != "off" else []),
         "DEFAULT": [],
-    }) if name == "hirsel-core-driver-bin-hirsel" else []
+    }) if name == "hirsel-cli-bin-hirsel" else []
     env = selects.apply(
         _compile_env(package_name, crate, version, build_script),
         lambda env: env | {"CARGO_BIN_NAME": bin_name},
@@ -636,7 +641,7 @@ _core_image = rule(
 
 def hirsel_core_image(name, **kwargs):
     compiler = name + "-compiler"
-    native.configured_alias(name = compiler, actual = "//:hirsel-core-driver-bin-hirsel", platform = "root//tools/buck2:checked")
+    native.configured_alias(name = compiler, actual = "//:hirsel-cli-bin-hirsel", platform = "root//tools/buck2:checked")
     _core_image(name = name, compiler = ":" + compiler,
                 exec_compatible_with = [budget_constraint(pool_budget_name(*PRECHECK_REQUEST))],
                 visibility = ["PUBLIC"], **kwargs)
@@ -776,7 +781,7 @@ def hirsel_dev_fixture_cache(name, hirsel, runtime):
         libraries += native.glob(["core/programs/{}/*.hirsel".format(package)]) + ["core/programs/{}/hirsel.hcfg".format(package)]
     libraries += native.glob(["core/programs/runner/tests/*.hirsel"])
     libraries += native.glob(["core/programs/runner/observe/*.hirsel"])
-    testdata = ["crates/hirsel-core-driver/src/testdata/" + file for file in ["dev_fixture.sh", "dev_place.hirsel"]]
+    testdata = ["crates/hirsel-cli/src/testdata/" + file for file in ["dev_fixture.sh", "dev_place.hirsel"]]
     _dev_fixture_cache(name = name, hirsel = hirsel, runtime = runtime, libraries = libraries, testdata = testdata, visibility = ["PUBLIC"])
 
 def _darwin_foreign_kit_impl(ctx):
@@ -1318,9 +1323,12 @@ def _hirsel_exec_helpers(archive):
     _exec_helpers(name = "hirsel-exec-helpers", archives = archives, visibility = ["PUBLIC"])
     _exec_helpers(name = "hirsel-exec-helpers-host", archives = {HOST_TRIPLE: archives[HOST_TRIPLE]})
 
-def hirsel_core_driver_native_test(name, data, case_filter = "native::tests::", delegated_cgroup = False, harness = "hirsel-core-driver-unittest", cwd = "crates/hirsel-core-driver", included = [], files_env = None, exclude = []):
+def hirsel_core_driver_native_test(name, data, case_filter = "native::tests::", delegated_cgroup = False, harness = None, cwd = None, owner = "hirsel-core-driver", included = [], files_env = None, exclude = []):
+    harness = harness or owner + "-unittest"
+    cwd = cwd or "crates/" + owner
     if files_env == None:
         files_env = {
+            "HIRSEL_REQUEST_TEST_HARNESS": "//:hirsel-cli-unittest-harness",
             "HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
             "HIRSEL_CORE_RT_RECORD_ARCHIVE": "//:core-driver-record-runtime-pic",
             # A runtime that writes the logical charge report.
@@ -1335,8 +1343,12 @@ def hirsel_core_driver_native_test(name, data, case_filter = "native::tests::", 
             files_env["HIRSEL_TEST_TAIL_CONTEXT"] = "//crates/hirsel-llvm-lazy/bridge:tail-context-test"
             # The dev laws (native::tests::dev_laws) run the driver over the prebuilt fixture
             # cache, as the unit-test suite's files_env gives them.
-            files_env["HIRSEL_DEV_TEST_DRIVER"] = "//:hirsel-core-driver-bin-hirsel"
+            files_env["HIRSEL_DEV_TEST_DRIVER"] = "//:hirsel-cli-bin-hirsel"
             files_env["HIRSEL_DEV_TEST_CACHE"] = "//:dev-fixture-cache"
+    if owner == "hirsel-cli" and not delegated_cgroup:
+        files_env["HIRSEL_PLACE_TEST_NODE"] = "//tools/buck2:sdk-node[bin/node]"
+        files_env["HIRSEL_PLACE_TEST_PACKAGES"] = "//:place-starter-packages"
+        files_env["HIRSEL_PLACE_TEST_TYPESCRIPT"] = "//tools/buck2:sdk-typescript"
     cases = OPENAT2_TEST_CASES.get(name, [])
     common = dict(
         harness = "//:" + harness + "-harness",
@@ -1398,14 +1410,14 @@ def hirsel_core_driver_native_test(name, data, case_filter = "native::tests::", 
                labels = ["local-execution", "requires-openat2"])
     _suite(name = name, tests = [":" + name + "-shard-1"] + host_targets + included)
 
-def hirsel_driver_archive_test(name, data, selection, ios = False, installed_exec = None):
+def hirsel_driver_archive_test(name, data, selection, ios = False, installed_exec = None, owner = "hirsel-core-driver"):
     common = dict(
-        harness = "//:hirsel-core-driver-unittest-harness",
-        cwd = "crates/hirsel-core-driver",
+        harness = "//:" + owner + "-unittest-harness",
+        cwd = "crates/" + owner,
         llvm = "root//tools/buck2/native-toolchain:llvm",
         llvm_libraries = "toolchains//:llvm-libraries",
         exec_compatible_with = [budget_constraint("host")],
-        request = _request("hirsel-core-driver-unittest"),
+        request = _request(owner + "-unittest"),
     )
     if installed_exec:
         _rust_test(name = name + "-inventory", args = ["--list"], **common)
@@ -1415,7 +1427,7 @@ def hirsel_driver_archive_test(name, data, selection, ios = False, installed_exe
         data = data,
         files_env = {
             "HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
-            "HIRSEL_DEV_TEST_DRIVER": "//:hirsel-core-driver-bin-hirsel",
+            "HIRSEL_DEV_TEST_DRIVER": "//:hirsel-cli-bin-hirsel",
             "HIRSEL_ARCHIVE_RUST": "toolchains//:test-rustc",
             "HIRSEL_LINK_KIT": "//tools/buck2/native-toolchain:kit",
             "HIRSEL_TOOLCHAIN_QEMU": "//tools/buck2/native-toolchain:qemu",

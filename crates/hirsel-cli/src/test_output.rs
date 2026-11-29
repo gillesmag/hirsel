@@ -1,0 +1,110 @@
+use hirsel_core_driver::{
+    NativeStop, TestOutcome,
+    coverage::Report,
+    test_run::session::{Reporter, Summary},
+};
+use std::io::{self, Write};
+
+pub(crate) struct Output;
+
+impl Reporter for Output {
+    fn outcome(
+        &self,
+        outcome: &TestOutcome,
+        passed: bool,
+        wall_ms: Option<f64>,
+        source: &str,
+        label: &str,
+        corpus_note: &str,
+        laws_note: &str,
+    ) {
+        let Some(wall_ms) = wall_ms else {
+            println!("pass {source} {label}{laws_note}");
+            return;
+        };
+        if passed {
+            println!("pass {source} {label}{corpus_note}{laws_note} ({wall_ms:.3} ms)");
+            return;
+        }
+        let mut reason = if outcome.timed_out {
+            "execution timed out".to_owned()
+        } else {
+            hirsel_core_driver::test_run::outcome_text(outcome.output.status)
+        };
+        if !outcome.output.stderr.is_empty() {
+            reason.push_str(": ");
+            reason.push_str(
+                &String::from_utf8_lossy(&outcome.output.stderr)
+                    .lines()
+                    .collect::<Vec<_>>()
+                    .join(" | "),
+            );
+        }
+        println!("fail {source} {label}{corpus_note}{laws_note}: {reason} ({wall_ms:.3} ms)");
+        for line in String::from_utf8_lossy(&outcome.output.stdout).lines() {
+            println!("  stdout: {line}");
+        }
+    }
+
+    fn stopped(&self, label: &str, error: &NativeStop) {
+        if let NativeStop::ForeignRecording { site, .. } = error {
+            eprintln!("{site}: recording refusal site");
+            println!("fail executed {label}: {error}");
+        } else {
+            println!("fail executed {label}: {error} (time unavailable)");
+        }
+    }
+
+    fn finish(
+        &self,
+        json: bool,
+        passed: bool,
+        summary: &Summary,
+        rows: &[serde_json::Value],
+        coverage: Option<&Report>,
+        regressions: Option<Vec<String>>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        if json {
+            let mut report =
+                serde_json::json!({"passed": passed, "tests": rows, "summary": summary});
+            if let Some(coverage) = coverage {
+                report["coverage"] = coverage.document.clone();
+            }
+            if let Some(regressions) = regressions {
+                report["law_regressions"] = serde_json::json!(regressions);
+            }
+            writeln!(io::stdout().lock(), "{report}")
+                .map_err(|error| format!("write test report: {error}"))?;
+        } else {
+            for red in regressions.into_iter().flatten() {
+                println!("{red}");
+            }
+            if let Some(coverage) = coverage {
+                print!("{}", coverage.text);
+            }
+            write_terminal(summary, &mut io::stdout().lock(), rows)
+                .map_err(|error| format!("write test summary: {error}"))?;
+        }
+        Ok(())
+    }
+}
+fn write_terminal(
+    summary: &Summary,
+    out: &mut impl Write,
+    rows: &[serde_json::Value],
+) -> io::Result<()> {
+    writeln!(
+        out,
+        "test result: {} passed, {} failed, {} timed out, {} cached",
+        summary.passed, summary.failed, summary.timed_out, summary.cached
+    )?;
+    for row in rows.iter().filter(|row| row["passed"] == false) {
+        let definition = row["definition"].as_str().unwrap();
+        write!(out, "  --exact {definition}")?;
+        if let Some(seed) = row["seed"].as_u64() {
+            write!(out, " --seed {seed}")?;
+        }
+        writeln!(out)?;
+    }
+    Ok(())
+}

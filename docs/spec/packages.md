@@ -1414,7 +1414,7 @@ status 2, so `audit` and `check` refuse the same workspaces.
 
 ## 13. Verification
 
-The [fixture oracles](../../crates/hirsel-core-driver/src/package_add/VERIFICATION.md)
+The [fixture oracles](../../crates/hirsel-cli/src/package_add/VERIFICATION.md)
 give the input bytes and expected results. Each law links to its fixture owner.
 
 | Law | Rule | Fixture |
@@ -1463,14 +1463,14 @@ give the input bytes and expected results. Each law links to its fixture owner.
 | L41 | §11 | [Per-binding authority and witness paths][package_command_laws] |
 | L42 | §8 | [Frozen network and DNS isolation][test_run_namespace_native] |
 
-[laws]: ../../crates/hirsel-core-driver/src/package_add/laws.rs
-[laws_git_add]: ../../crates/hirsel-core-driver/src/package_add/laws_git_add.rs
-[laws_git_bounds]: ../../crates/hirsel-core-driver/src/package_add/laws_git_bounds.rs
-[laws_git_fetch]: ../../crates/hirsel-core-driver/src/package_add/laws_git_fetch.rs
-[laws_git_locked]: ../../crates/hirsel-core-driver/src/package_add/laws_git_locked.rs
-[laws_selection]: ../../crates/hirsel-core-driver/src/package_add/laws_selection.rs
-[laws_update_audit]: ../../crates/hirsel-core-driver/src/package_add/laws_update_audit.rs
-[laws_workspace]: ../../crates/hirsel-core-driver/src/package_add/laws_workspace.rs
+[laws]: ../../crates/hirsel-cli/src/package_add/laws.rs
+[laws_git_add]: ../../crates/hirsel-cli/src/package_add/laws_git_add.rs
+[laws_git_bounds]: ../../crates/hirsel-cli/src/package_add/laws_git_bounds.rs
+[laws_git_fetch]: ../../crates/hirsel-cli/src/package_add/laws_git_fetch.rs
+[laws_git_locked]: ../../crates/hirsel-cli/src/package_add/laws_git_locked.rs
+[laws_selection]: ../../crates/hirsel-cli/src/package_add/laws_selection.rs
+[laws_update_audit]: ../../crates/hirsel-cli/src/package_add/laws_update_audit.rs
+[laws_workspace]: ../../crates/hirsel-cli/src/package_add/laws_workspace.rs
 [test_run_native]: ../../crates/hirsel-core-driver/src/test_run_native.rs
 [package_command_laws]: ../../crates/hirsel-driver-tests/tests/command/packages.rs
-[test_run_namespace_native]: ../../crates/hirsel-core-driver/src/test_run_namespace_native.rs
+[test_run_namespace_native]: ../../crates/hirsel-cli/src/test_run_namespace_native.rs

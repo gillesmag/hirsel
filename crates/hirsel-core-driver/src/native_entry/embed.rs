@@ -2,7 +2,7 @@
 use super::*;
 use cranelift_codegen::ir::InstBuilder;
 
-pub(crate) const APPLE_MANIFEST_SECTION: &str = "__hirsel_sdk";
+pub const APPLE_MANIFEST_SECTION: &str = "__hirsel_sdk";
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn emit(

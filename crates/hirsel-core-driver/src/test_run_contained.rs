@@ -222,7 +222,7 @@ pub fn main(f: Foreign[laws.Box]) -> Result[(), Exit] {
         .chain(execution.link_args(&execution.runtime))
         .map(str::to_owned)
         .collect::<Vec<_>>();
-        process::tape_request(&request, law.dir.path())
+        hirsel_native_fixtures::process::tape_request(&request, law.dir.path())
     };
     let refused = |engine: &str, expected: &dyn Fn(&str) -> bool, what: &str| {
         let (status, output, error) = build(engine);

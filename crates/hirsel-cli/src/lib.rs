@@ -1,0 +1,39 @@
+//! Installed Hirsel commands and their resident, editor and dev servers.
+pub mod call;
+pub mod cli_tools;
+mod coverage;
+pub mod describe;
+mod host;
+pub mod incident;
+mod inspect;
+mod launch_settings;
+mod launcher;
+mod link_only;
+mod lsp;
+mod operator;
+mod operator_cli;
+pub mod owner_publications;
+mod package_add;
+mod package_audit;
+mod package_update;
+mod prof_command;
+#[cfg(test)]
+mod registry_laws;
+mod registry_publish;
+mod release_manifest;
+pub mod request;
+mod resident;
+pub mod sdk_command;
+mod tape_cli;
+mod test_output;
+
+#[cfg(test)]
+hirsel_guard::install!();
+
+#[cfg(test)]
+mod native {
+    pub(crate) mod tests;
+}
+
+#[cfg(test)]
+use hirsel_test_platform::openat2_required;

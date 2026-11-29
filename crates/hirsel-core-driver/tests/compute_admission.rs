@@ -76,7 +76,7 @@ fn only_selected_closed_compute_roots_are_admitted() {
     assert_eq!(BuildTarget::Wasm32.index(), 5);
     assert!(Target::from_triple("wasm32-unknown-unknown").is_none());
     let dir = tempfile::tempdir().unwrap();
-    let mut driver = Driver::default();
+    let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
     let mut meter = Meter::new(false);
     let libraries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core");
     let library = CheckRequest::libraries(&libraries, &dir.path().join("image")).unwrap();

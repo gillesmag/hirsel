@@ -3,7 +3,7 @@ use hirsel_core_syntax::{Derive, ParseMode, ParseOutput, Symbols};
 use std::{collections::HashMap, io};
 
 /// Retained clean parses and the symbol additions they made to their prefix.
-pub(crate) struct ParseCache {
+pub struct ParseCache {
     parsed: HashMap<ContentHash, Parsed>,
     bytes: usize,
     budget: usize,
@@ -16,7 +16,7 @@ struct Parsed {
 }
 
 impl ParseCache {
-    pub(crate) fn new(budget: usize) -> Self {
+    pub fn new(budget: usize) -> Self {
         Self {
             parsed: HashMap::new(),
             bytes: 0,
@@ -48,7 +48,7 @@ impl ParseCache {
         }
         let start = symbols.len();
         let output = hirsel_core_resolve::parse_module(bytes, mode, symbols, derive);
-        let added = crate::resident::symbol_suffix(symbols, start);
+        let added = crate::working_sets::symbol_suffix(symbols, start);
         if !added.is_empty() {
             *prefix = crate::native::key("hirsel.parse-cache-symbols.v1", &(*prefix, &added))?;
         }

@@ -14,7 +14,7 @@ use crate::property_corpus::{self, Corpus, SavedEntry};
 use crate::{CheckProduct, NativeOptions, NativeStop};
 use hirsel_core_ids::{ContentHash, DefPath, PackageId};
 use std::collections::BTreeMap;
-use std::io::{self, Write};
+use std::io;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -355,7 +355,8 @@ fn corpus_launch(
 }
 
 /// What `hirsel test` decided before its session starts.
-pub(crate) struct Prepare {
+pub struct Prepare {
+    pub reporter: &'static dyn Reporter,
     pub product: Arc<CheckProduct>,
     pub options: NativeOptions,
     pub runs: hirsel_pkg::package_dir::TestRuns,
@@ -390,6 +391,7 @@ pub(crate) struct Prepare {
 
 /// A `hirsel test` request between its check and its exit status.
 pub struct TestSession {
+    reporter: &'static dyn Reporter,
     product: Arc<CheckProduct>,
     options: NativeOptions,
     runner: Runner,
@@ -423,7 +425,7 @@ pub struct TestSession {
 }
 
 impl TestSession {
-    pub(crate) fn prepare(mut prepare: Prepare) -> Self {
+    pub fn prepare(mut prepare: Prepare) -> Self {
         let Prepare {
             product,
             options,
@@ -523,6 +525,7 @@ impl TestSession {
             law_inventory: prepare.law_inventory,
             law_directory: prepare.law_directory,
             law_baseline: prepare.law_baseline,
+            reporter: prepare.reporter,
             json: prepare.json,
             meter: prepare.meter,
             metrics: prepare.metrics,
@@ -530,15 +533,15 @@ impl TestSession {
         }
     }
 
-    pub(crate) fn plan(&self) -> &Plan {
+    pub fn plan(&self) -> &Plan {
         &self.plan
     }
 
-    pub(crate) fn into_snapshot(self) -> Snapshot {
+    pub fn into_snapshot(self) -> Snapshot {
         self.snapshot.expect("an explained session has a snapshot")
     }
 
-    pub(crate) fn explain(&self, base: Option<&Snapshot>) -> io::Result<i32> {
+    pub fn explain(&self, base: Option<&Snapshot>) -> io::Result<i32> {
         self.snapshot
             .as_ref()
             .expect("an explained session has a snapshot")
@@ -547,11 +550,7 @@ impl TestSession {
 
     /// The launch `unit` needs after `ran` (None to start it); None once it
     /// ended, its row reported as soon as every earlier unit's is.
-    pub(crate) fn step(
-        &mut self,
-        unit: usize,
-        ran: Option<Result<Ran, String>>,
-    ) -> Option<LaunchSpec> {
+    pub fn step(&mut self, unit: usize, ran: Option<Result<Ran, String>>) -> Option<LaunchSpec> {
         let cx = Context {
             runner: &self.runner,
             timeout: self.timeout,
@@ -580,7 +579,7 @@ impl TestSession {
     }
 
     /// Drive every unit here, then finish.
-    pub(crate) fn conclude(mut self) -> i32 {
+    pub fn conclude(mut self) -> Result<i32, Box<dyn std::error::Error>> {
         let plan = std::mem::replace(
             &mut self.plan,
             Plan {
@@ -588,20 +587,13 @@ impl TestSession {
                 exclusive: Vec::new(),
             },
         );
-        if let Err(error) = super::launch::drive(&plan, &mut self) {
-            return crate::request::report_request_error(&error);
-        }
+        super::launch::drive(&plan, &mut self)?;
         self.finish()
     }
 
     /// Fold the law lock, baseline and coverage, print the report, and give
     /// the request's exit status.
-    pub(crate) fn finish(self) -> i32 {
-        self.fold()
-            .unwrap_or_else(|error| crate::request::report_request_error(error.as_ref()))
-    }
-
-    fn fold(mut self) -> Result<i32, Box<dyn std::error::Error>> {
+    pub fn finish(mut self) -> Result<i32, Box<dyn std::error::Error>> {
         if let Some(current) = &self.law_inventory {
             crate::law_lock::update(&self.law_directory, |lock| {
                 lock.record(current, &self.observations)
@@ -619,28 +611,14 @@ impl TestSession {
         let summary = Summary::from_rows(&self.rows);
         let failed = law_red || summary.failed != 0 || summary.timed_out != 0;
         let passed = !self.no_tests && !failed;
-        if self.json {
-            let mut report =
-                serde_json::json!({"passed": passed, "tests": self.rows, "summary": summary});
-            if let Some(coverage) = &coverage {
-                report["coverage"] = coverage.document.clone();
-            }
-            if let Some(regressions) = regressions {
-                report["law_regressions"] = serde_json::json!(regressions);
-            }
-            writeln!(io::stdout().lock(), "{report}")
-                .map_err(|error| format!("write test report: {error}"))?;
-        } else {
-            for red in regressions.into_iter().flatten() {
-                println!("{red}");
-            }
-            if let Some(coverage) = &coverage {
-                print!("{}", coverage.text);
-            }
-            summary
-                .write_terminal(&mut io::stdout().lock(), &self.rows)
-                .map_err(|error| format!("write test summary: {error}"))?;
-        }
+        self.reporter.finish(
+            self.json,
+            passed,
+            &summary,
+            &self.rows,
+            coverage.as_ref(),
+            regressions,
+        )?;
         self.meter.finish("test execution/output");
         if let Some(path) = &self.metrics {
             self.meter.write_metrics(path.clone())?;
@@ -678,7 +656,7 @@ impl TestSession {
                     ));
                 }
                 if !json {
-                    print_outcome(
+                    self.reporter.outcome(
                         &outcome,
                         passed,
                         wall_ms,
@@ -733,12 +711,9 @@ impl TestSession {
                 }
                 if let NativeStop::ForeignRecording { site, .. } = &error {
                     row["site"] = site.as_str().into();
-                    if !json {
-                        eprintln!("{site}: recording refusal site");
-                        println!("fail executed {label}: {error}");
-                    }
-                } else if !json {
-                    println!("fail executed {label}: {error} (time unavailable)");
+                }
+                if !json {
+                    self.reporter.stopped(&label, &error);
                 }
                 row
             }
@@ -751,11 +726,11 @@ impl TestSession {
 }
 
 #[derive(Default, serde::Serialize)]
-struct Summary {
-    passed: usize,
-    failed: usize,
-    timed_out: usize,
-    cached: usize,
+pub struct Summary {
+    pub passed: usize,
+    pub failed: usize,
+    pub timed_out: usize,
+    pub cached: usize,
 }
 
 impl Summary {
@@ -774,23 +749,6 @@ impl Summary {
         }
         summary
     }
-
-    fn write_terminal(&self, out: &mut impl Write, rows: &[serde_json::Value]) -> io::Result<()> {
-        writeln!(
-            out,
-            "test result: {} passed, {} failed, {} timed out, {} cached",
-            self.passed, self.failed, self.timed_out, self.cached
-        )?;
-        for row in rows.iter().filter(|row| row["passed"] == false) {
-            let definition = row["definition"].as_str().unwrap();
-            write!(out, "  --exact {definition}")?;
-            if let Some(seed) = row["seed"].as_u64() {
-                write!(out, " --seed {seed}")?;
-            }
-            writeln!(out)?;
-        }
-        Ok(())
-    }
 }
 
 impl Steps for TestSession {
@@ -803,44 +761,7 @@ impl Steps for TestSession {
     }
 }
 
-fn print_outcome(
-    outcome: &TestOutcome,
-    passed: bool,
-    wall_ms: Option<f64>,
-    source: &str,
-    label: &str,
-    corpus_note: &str,
-    laws_note: &str,
-) {
-    let Some(wall_ms) = wall_ms else {
-        println!("pass {source} {label}{laws_note}");
-        return;
-    };
-    if passed {
-        println!("pass {source} {label}{corpus_note}{laws_note} ({wall_ms:.3} ms)");
-        return;
-    }
-    let mut reason = if outcome.timed_out {
-        "execution timed out".to_owned()
-    } else {
-        super::outcome_text(outcome.output.status)
-    };
-    if !outcome.output.stderr.is_empty() {
-        reason.push_str(": ");
-        reason.push_str(
-            &String::from_utf8_lossy(&outcome.output.stderr)
-                .lines()
-                .collect::<Vec<_>>()
-                .join(" | "),
-        );
-    }
-    println!("fail {source} {label}{corpus_note}{laws_note}: {reason} ({wall_ms:.3} ms)");
-    for line in String::from_utf8_lossy(&outcome.output.stdout).lines() {
-        println!("  stdout: {line}");
-    }
-}
-
-pub(crate) fn select_tests(
+pub fn select_tests(
     product: &CheckProduct,
     runs: &hirsel_pkg::package_dir::TestRuns,
     owner: Option<&PackageId>,
@@ -933,4 +854,28 @@ pub(super) fn configure(
         .output
         .join(ContentHash::of_bytes(test.to_string().as_bytes()).to_string());
     Ok(test_options)
+}
+
+/// Receives test results in their original selection order.
+pub trait Reporter: Sync {
+    fn outcome(
+        &self,
+        outcome: &TestOutcome,
+        passed: bool,
+        wall_ms: Option<f64>,
+        source: &str,
+        label: &str,
+        corpus_note: &str,
+        laws_note: &str,
+    );
+    fn stopped(&self, label: &str, error: &NativeStop);
+    fn finish(
+        &self,
+        json: bool,
+        passed: bool,
+        summary: &Summary,
+        rows: &[serde_json::Value],
+        coverage: Option<&crate::coverage::Report>,
+        regressions: Option<Vec<String>>,
+    ) -> Result<(), Box<dyn std::error::Error>>;
 }

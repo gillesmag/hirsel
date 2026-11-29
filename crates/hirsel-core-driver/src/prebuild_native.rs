@@ -2,20 +2,25 @@
 // program built over a std image nothing was prebuilt into, and the objects a
 // build reports compiling.
 fn prebuild_std(dir: &Path) -> Arc<CoreImage> {
-    PackageProduct::bundled_std(dir, &mut Meter::new(false))
+    PackageProduct::bundled_std(hirsel_compiler_id::IDENTITY, dir, &mut Meter::new(false))
         .unwrap()
         .image
 }
 fn prebuild_libraries(image: &CoreImage) -> Vec<PackageId> {
     let directory = image.directory().unwrap();
-    directory.inputs.packages.iter().map(|p| p.package.clone()).collect()
+    directory
+        .inputs
+        .packages
+        .iter()
+        .map(|p| p.package.clone())
+        .collect()
 }
 /// The corpus's bfs-matched, as the M1 harness lists it.
 fn prebuild_corpus(image: &Arc<CoreImage>, store: &Path) -> (Arc<CheckProduct>, Option<DefPath>) {
     let m1 = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core/programs/m1");
     let source = |file: PathBuf, module: &str| hirsel_core_resolve::ModuleSource {
-                    foreign: None,
-                    captured: None,
+        foreign: None,
+        captured: None,
         file,
         modules: vec![module.into()],
         signatures: false,
@@ -23,7 +28,7 @@ fn prebuild_corpus(image: &Arc<CoreImage>, store: &Path) -> (Arc<CheckProduct>, 
     let libraries = prebuild_libraries(image);
     let packages = vec![
         PackageManifest {
-                    namespace: None,
+            namespace: None,
             package: package("bfs"),
             sources: vec![
                 source(m1.join("bfs/main.hirsel"), "main"),
@@ -33,7 +38,7 @@ fn prebuild_corpus(image: &Arc<CoreImage>, store: &Path) -> (Arc<CheckProduct>, 
             toolchain: false,
         },
         PackageManifest {
-                    namespace: None,
+            namespace: None,
             package: package("m1"),
             sources: vec![source(m1.join("support.hirsel"), "support")],
             dependencies: libraries,
@@ -73,12 +78,23 @@ fn prebuild_check(
         library: LibraryInput::Image(Arc::clone(image)),
         entry: entry.clone(),
     };
-    let product = Driver::default().check(request, &mut Meter::new(false)).unwrap();
-    assert!(product.accepted(), "{:?} {:?}", product.diagnostics, product.incomplete);
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
+        .check(request, &mut Meter::new(false))
+        .unwrap();
+    assert!(
+        product.accepted(),
+        "{:?} {:?}",
+        product.diagnostics,
+        product.incomplete
+    );
     (product, entry)
 }
 /// The plain library instances a build reaches, and how many it compiled.
-fn plain_library_objects(product: &CheckProduct, entry: &Option<DefPath>, options: &NativeOptions) -> (usize, usize) {
+fn plain_library_objects(
+    product: &CheckProduct,
+    entry: &Option<DefPath>,
+    options: &NativeOptions,
+) -> (usize, usize) {
     let entry = entry.as_ref().unwrap();
     let plain: Vec<_> = product
         .emit_reachable(entry, options)
@@ -145,9 +161,17 @@ fn a_prebuilt_image_compiles_no_plain_library_object() {
     let (empty, _) = prebuild_check(&prebuilt, &dir.path().join("prebuild"), vec![], None);
     let host = options("prebuild");
     let report = empty
-        .prebuild(host.target, host.runtime, host.link, &dir.path().join("prebuild"))
+        .prebuild(
+            host.target,
+            host.runtime,
+            host.link,
+            &dir.path().join("prebuild"),
+        )
         .unwrap();
-    assert!(report.compiled > 0 && report.compiled == report.instances, "{report:?}");
+    assert!(
+        report.compiled > 0 && report.compiled == report.instances,
+        "{report:?}"
+    );
     for (name, program) in [
         ("corpus", prebuild_corpus as fn(&Arc<CoreImage>, &Path) -> _),
         ("outside", prebuild_outside),
@@ -155,15 +179,33 @@ fn a_prebuilt_image_compiles_no_plain_library_object() {
         let mut first = options(&format!("{name}-first"));
         let (product, entry) = program(&prebuilt, &dir.path().join(format!("{name}-first")));
         let (reached, compiled) = plain_library_objects(&product, &entry, &first);
-        assert!(reached > 0, "{name}: the program reaches plain library code");
+        assert!(
+            reached > 0,
+            "{name}: the program reaches plain library code"
+        );
         assert_eq!(compiled, 0, "{name}: the first build after a prebuild");
         first.output = dir.path().join(format!("{name}-prebuilt"));
-        let built = std::fs::read(product.build(entry.as_ref().unwrap(), &first).unwrap().executable).unwrap();
+        let built = std::fs::read(
+            product
+                .build(entry.as_ref().unwrap(), &first)
+                .unwrap()
+                .executable,
+        )
+        .unwrap();
         let mut without = options(&format!("{name}-fresh"));
         let (product, entry) = program(&fresh, &dir.path().join(format!("{name}-fresh")));
         without.output = dir.path().join(format!("{name}-without"));
-        let expected = std::fs::read(product.build(entry.as_ref().unwrap(), &without).unwrap().executable).unwrap();
-        assert!(built == expected, "{name}: the executable a build without the prebuild links");
+        let expected = std::fs::read(
+            product
+                .build(entry.as_ref().unwrap(), &without)
+                .unwrap()
+                .executable,
+        )
+        .unwrap();
+        assert!(
+            built == expected,
+            "{name}: the executable a build without the prebuild links"
+        );
     }
     // The charge report's observation mode is in every object's key; debug
     // lines are a link option only (ddf2a345).
