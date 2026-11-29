@@ -214,8 +214,14 @@ class Notices(unittest.TestCase):
     def test_stale_notices_refuse(self):
         self.write_notices()
         self.package['license'] = 'MIT'
-        with self.assertRaisesRegex(ValueError, 'NOTICES.md is stale'):
+        with self.assertRaises(ValueError) as caught:
             notices.generate(self.bundle, self.graph, self.metadata, self.root, self.home, self.sources)
+        message = str(caught.exception)
+        self.assertIn('NOTICES.md is stale', message)
+        self.assertIn('--- committed NOTICES.md', message)
+        self.assertIn('+++ rendered NOTICES.md', message)
+        self.assertIn('-| example-1.0 | MIT OR Apache-2.0 |', message)
+        self.assertIn('+| example-1.0 | MIT |', message)
 
     def fallback_fixture(self):
         data = b'actual upstream terms at this revision'

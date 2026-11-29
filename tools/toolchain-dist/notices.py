@@ -2,11 +2,12 @@
 """Collect release notices from the configured link graph, pinned crate archives and native pins.
 
     notices.py --write [--bundle DIR]   rewrite NOTICES.md
-    notices.py --check-crates           check Linux and Darwin crate texts
+    notices.py --check-crates           check crate texts and the bundle-free inventory
 
 No SPDX-to-text substitution: retain the actual upstream texts, including nested
 C/assembly notices. Paths in the result are relative and timestamps are absent.
 """
+import difflib
 import fnmatch
 from functools import lru_cache
 import hashlib
@@ -414,6 +415,15 @@ def recorded(root):
     return json.loads(match[1]), text
 
 
+def stale_diff(current, written, text):
+    """The unified diff from committed NOTICES.md to a current inventory, or None when fresh."""
+    if current == written and render(written) == text:
+        return None
+    return ''.join(difflib.unified_diff(
+        text.splitlines(keepends=True), render(current).splitlines(keepends=True),
+        fromfile='committed ' + NOTICES, tofile='rendered ' + NOTICES))
+
+
 ADAPTED = 'third-party/NOTICES.md'
 
 
@@ -491,8 +501,10 @@ def generate(bundle, graph, metadata, root=ROOT, cargo_home=None, sources=None, 
     if llvm_tree is not None:
         current['crates'] = [crate for crate in current['crates'] if crate['linked']]
         text = render(current, darwin_scope=sources['scope'])
-    elif current != written or render(written) != text:
-        raise ValueError(f'{NOTICES} is stale: run tools/toolchain-dist/notices.py --write')
+    else:
+        stale = stale_diff(current, written, text)
+        if stale:
+            raise ValueError(f'{NOTICES} is stale: run tools/toolchain-dist/notices.py --write\n{stale}')
     destination = bundle / 'notices'
     if destination.exists():
         raise ValueError('notices already exists; use a fresh bundle')
@@ -580,6 +592,18 @@ def facts(mode='off'):
     return graph, metadata
 
 
+def bundle_free_inventory(sources=None):
+    """NOTICES.md's current inventory without an installation bundle."""
+    sources = sources or notice_sources()[0]
+    graph, metadata = facts('off')
+    linked = {pattern: linked_crates(graph, entry['crates'])
+              for pattern, entry in sources['files'].items() if 'crates' in entry}
+    pins = lock_records(ROOT / sources['llvm_lock'])
+    current = inventory(ROOT, sources, linked=linked, metadata=metadata,
+                        texts=native_texts(llvm_archive(pins), sources))
+    return metadata, linked, current
+
+
 def collect(bundle, mode):
     return generate(bundle, *facts(mode))
 
@@ -621,27 +645,28 @@ def collect_darwin(bundle, llvm_tree):
 
 
 def check_crates():
-    """Run the packaging crate scan for both hosts without building a bundle."""
+    """Run the packaging crate scan for both hosts and check the inventory without building a bundle."""
     sources, _ = notice_sources()
     entries = {pattern: entry for pattern, entry in sources['files'].items() if 'crates' in entry}
-    graph, metadata = facts()
-    linux = {pattern: linked_crates(graph, entry['crates']) for pattern, entry in entries.items()}
+    metadata, linux, current = bundle_free_inventory(sources=sources)
     mac_metadata = darwin_metadata()
     darwin = {pattern: cargo_linked_crates(mac_metadata, entry['package']) for pattern, entry in entries.items()}
     for host, links, meta in [('Linux', linux, metadata), ('Darwin', darwin, mac_metadata)]:
         counts = [bool(record.get('archive_omission')) for _, record, _ in crate_notices(links, meta, sources)]
         print(f'{host}: verified {len(counts)} crate archives, {sum(counts)} upstream license fallbacks')
+    written, text = recorded(ROOT)
+    stale = stale_diff(current, written, text)
+    if stale:
+        print(stale, end='')
+        raise SystemExit(1)
 
 
-def write(bundle):
-    """Rewrite NOTICES.md from the lock files, Buck, Cargo, the source archive and an installation."""
+def write(bundle=None):
+    """Rewrite NOTICES.md from the lock files, Buck, Cargo and the source archive."""
     sources, _ = notice_sources()
-    graph, metadata = facts()
-    linked = {pattern: linked_crates(graph, entry['crates']) for pattern, entry in sources['files'].items() if 'crates' in entry}
-    pins = lock_records(ROOT / sources['llvm_lock'])
-    current = inventory(ROOT, sources, linked=linked, metadata=metadata,
-                        texts=native_texts(llvm_archive(pins), sources))
-    check_bundle(bundle, sources, current)
+    _, _, current = bundle_free_inventory(sources=sources)
+    if bundle is not None:
+        check_bundle(bundle, sources, current)
     (ROOT / NOTICES).write_text(render(current))
 
 
@@ -651,15 +676,11 @@ if __name__ == '__main__':
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument('--write', action='store_true')
     action.add_argument('--check-crates', action='store_true')
-    parser.add_argument('--bundle', type=Path, help='an installation (default: build //:hirsel-toolchain)')
+    parser.add_argument('--bundle', type=Path, help='check this installation before writing')
     args = parser.parse_args()
     if args.check_crates:
         if args.bundle is not None:
             parser.error('--bundle requires --write')
         check_crates()
     else:
-        if args.bundle is None:
-            built = subprocess.check_output([str(ROOT / '.buck2/bin/buck2'), 'build', '//:hirsel-toolchain',
-                                             '--show-full-simple-output'], cwd=ROOT, text=True)
-            args.bundle = Path(built.strip())
         write(args.bundle)

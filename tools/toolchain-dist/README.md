@@ -81,8 +81,8 @@ verify bit-for-bit reproducibility. A `workflow_dispatch` run builds a
 `NOTICES.md` at the repository root is the distribution's notice inventory. It is
 generated, never edited: `tools/toolchain-dist/notices.py --write [--bundle DIR]`
 derives it from Cargo.lock, Cargo metadata, the Buck link graph,
-`tools/native-toolchain/llvm-23.lock`, the locked LLVM source archive and an
-installation (by default it builds `//:hirsel-toolchain`). The archive is
+`tools/native-toolchain/llvm-23.lock` and the locked LLVM source archive.
+`--bundle DIR` additionally checks an installation before writing. The archive is
 `HIRSEL_LLVM_SOURCE_ARCHIVE`, or the copy under `$XDG_CACHE_HOME/hirsel/llvm-source`,
 downloaded from `source_url` and checked against `source_sha256` when absent.
 `notice-sources.json` classifies shipped files in `files`. The compiler,
@@ -129,7 +129,7 @@ the upstream root license at the exact Git revision recorded in the locked
 archive. It checks the crate's source path and declared license, then verifies
 the license bytes against the pinned SHA-256. Run
 `python3 tools/toolchain-dist/notices.py --check-crates` after Buck preparation
-to check both release link graphs without building the bundles.
+to check both release link graphs and the inventory without building the bundles.
 
 The manifest records the pinned archive provenance, license expressions,
 upstream text paths and hashes, source/build-input hashes, and every bundled
