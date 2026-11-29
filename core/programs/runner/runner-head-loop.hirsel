@@ -1,30 +1,63 @@
+type HeadLoop {
+    closed: bool,
+    settled: bool,
+    live_sessions: u64,
+    pause: Option[WritePause],
+    held_write: bool,
+    resuming: bool,
+    idle: bool,
+    // The forwarded request channel closed (InboxEnded); the head ends once idle.
+    ended: bool,
+    reported: Option[((u64, u64, bool), (u64, u64, u64, u64, u64, u64))],
+    waiting: Deque[List[Req]],
+    take_waiter: bool,
+    group_limit: Option[u64],
+}
+
+type HeadWait = AwaitInput | AwaitHeld | HeadDone(bool)
+
 fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take inbox: Receiver[
     HeadInput], take drain: Option[HeadDrain], mut tables: Option[triggers.Tables],
     mut failed_cleanup: Option[(SessionId, CloseCause)]) -> Result[bool, store.Error] waits {
-    let mut closed = false
-    let mut settled = false
-    let mut live_sessions = 0u64
+    let mut state = HeadLoop(closed: false, settled: false, live_sessions: 0u64, pause: None,
+        held_write: false, resuming: false, idle: false, ended: false, reported: None,
+        waiting: deque.new(), take_waiter: false, group_limit: store.manage_journal_groups(
+        mut head.db))
     let mut input: Option[HeadInput] = None
-    let mut pause: Option[WritePause] = None
-    let mut held_write = false
-    let mut resuming = false
-    let mut idle = false
-    // The forwarded request channel closed (InboxEnded); the head ends once idle.
-    let mut ended = false
-    let mut reported: Option[((u64, u64, bool), (u64, u64, u64, u64, u64, u64))] = None
-    let mut waiting: Deque[List[Req]] = deque.new()
-    let mut take_waiter = false
-    let group_limit = store.manage_journal_groups(mut head.db)
     if head.upkeep.project_enabled {
         head.upkeep.project_checked = store.main_commit_version(head.db)
     }
     loop {
-        check_store_health(head.db)?
-        report_attention(head.db, head.upkeep, drain, mut reported)
-        if head.cut {
-            return Ok(false)
+        let wait = head_until_wait(mut head, inbox, drain, mut tables, mut failed_cleanup,
+            mut state, mut input)?
+        match wait {
+            HeadDone(done) => return Ok(done),
+            _ => match head_next(inbox, true) {
+                Some(take message) => {
+                    input = Some(take message)
+                },
+                None => {
+                    if let AwaitHeld = wait {
+                        release_held(mut head, true)?
+                    }
+                    return Ok(false)
+                },
+            },
         }
-        if let Some(limit) = group_limit {
+    }
+}
+
+fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], inbox: Receiver[
+    HeadInput], drain: Option[HeadDrain], mut tables: Option[triggers.Tables],
+    mut failed_cleanup: Option[(SessionId, CloseCause)], mut state: HeadLoop, mut input: Option[
+    HeadInput]) -> Result[HeadWait, store.Error] waits {
+    loop {
+        check_store_health(head.db)?
+        report_attention(head.db, head.upkeep, drain, mut state.reported)
+        if head.cut {
+            return Ok(HeadDone(false))
+        }
+        if let Some(limit) = state.group_limit {
             if list.len(head.group) >= limit {
                 close_group(mut head)?
                 release_held(mut head, false)?
@@ -33,63 +66,63 @@ fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take i
         if let Some(control) = drain {
             if let Ok(()) = channel.try_receive(control.finish) {
                 gate(mut head)?;
-                return Ok(false)
+                return Ok(HeadDone(false))
             }
             if let Some(_) = drain_window(latest.read(control.window)) {
-                end_write_pause(mut head.db, mut pause, control, AttemptBusy)
+                end_write_pause(mut head.db, mut state.pause, control, AttemptBusy)
                 // A drain cuts running attempts. Their current rows stay until
                 // the next open, which starts a higher attempt.
                 if let Some(take scheduled) = replace(mut head.trigger_drive, None) {
                     tables = Some(stop_triggers(take scheduled))
                 }
             } else if let Some(ms) = control.idle {
-                let eligible = none(pause) && head_is_idle(head, ms)?
-                if eligible != idle {
-                    idle = eligible
-                    let _ = channel.send(control.events, HeadIdle(idle))
+                let eligible = none(state.pause) && head_is_idle(head, ms)?
+                if eligible != state.idle {
+                    state.idle = eligible
+                    let _ = channel.send(control.events, HeadIdle(state.idle))
                 }
             }
-            if !none(pause) && pause_expires(pause, host.mono_ns(control.clock)) {
-                end_write_pause(mut head.db, mut pause, control, Expired)
+            if !none(state.pause) && pause_expires(state.pause, host.mono_ns(control.clock)) {
+                end_write_pause(mut head.db, mut state.pause, control, Expired)
                 refresh_waiting(mut head, true)
-                resuming = true
+                state.resuming = true
             }
-            if !closed && closing_at(control.window, control.clock) {
-                closed = true
+            if !state.closed && closing_at(control.window, control.clock) {
+                state.closed = true
                 close_head_admission(mut head)?
             }
-            if closed && !settled && live_sessions == 0u64 && list.len(head.group) == 0u64 &&
-                list.len(head.held) == 0u64 {
+            if state.closed && !state.settled && state.live_sessions == 0u64 && list.len(
+                head.group) == 0u64 && list.len(head.held) == 0u64 {
                 let _ = channel.send(control.events, Settled)
-                settled = true
+                state.settled = true
             }
         }
-        if none(pause) && !closed {
-            if !ended && interleave_projector(mut head)? {
+        if none(state.pause) && !state.closed {
+            if !state.ended && interleave_projector(mut head)? {
                 continue
             }
-            if resuming {
+            if state.resuming {
                 if next_waiting(mut head, drain)? {
                     continue
                 }
-                resuming = list.len(head.waiting) != 0u64
+                state.resuming = list.len(head.waiting) != 0u64
             }
             if advance_triggers(mut head)? {
                 continue
             }
         }
-        let next = if take_waiter && deque.len(waiting) != 0u64 {
-            head_batch_item(mut waiting)
+        let next = if state.take_waiter && deque.len(state.waiting) != 0u64 {
+            head_batch_item(mut state.waiting)
         } else {
             match replace(mut input, None) {
                 Some(take next) => Some(take next),
                 None => match head_next(inbox, false) {
                     Some(take next) => Some(take next),
-                    None => head_batch_item(mut waiting),
+                    None => head_batch_item(mut state.waiting),
                 },
             }
         }
-        take_waiter = !take_waiter
+        state.take_waiter = !state.take_waiter
         if head.r.event_width != 0u64 && held_events(head.held) != 0u64 {
             match next {
                 Some(RunRequest(_)) => (),
@@ -99,7 +132,7 @@ fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take i
                 _ => {
                     gate(mut head)?
                     if head.cut {
-                        return Ok(false)
+                        return Ok(HeadDone(false))
                     }
                 },
             }
@@ -111,12 +144,12 @@ fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take i
                     failed_cleanup = Some(closing)
                     return Error(take problem)
                 }
-                live_sessions -= 1u64
+                state.live_sessions -= 1u64
                 continue
             },
             Some(OpenSession(take request)) => {
-                if open_session(mut head, take request, closed || !none(pause))? {
-                    live_sessions += 1u64
+                if open_session(mut head, take request, state.closed || !none(state.pause))? {
+                    state.live_sessions += 1u64
                 }
                 continue
             },
@@ -127,11 +160,12 @@ fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take i
                 continue
             },
             Some(RunRequest(take req)) => {
-                head_arrival(mut head, take req, closed, !none(pause) || resuming)?
-                if none(pause) {
+                head_arrival(mut head, take req, state.closed, !none(state.pause) ||
+                    state.resuming)?
+                if none(state.pause) {
                     continue
                 }
-                held_write = held_write || list.len(head.waiting) != 0u64
+                state.held_write = state.held_write || list.len(head.waiting) != 0u64
             },
             Some(RunRequests(take requests)) => {
                 let mut batch = take requests
@@ -141,23 +175,23 @@ fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take i
                     for i in 0u64 .. count / 2u64 {
                         list.swap(mut batch, i, count - 1u64 - i)
                     }
-                    deque.push_back(mut waiting, take batch)
+                    deque.push_back(mut state.waiting, take batch)
                 }
                 continue
             },
             Some(StartCutover(take boxed)) => {
-                let starting = none(pause)
+                let starting = none(state.pause)
                 let work = box.unbox(take boxed)
                 let host_result = channel.sender(work.result_to)
                 if let Some(control) = drain {
-                    if closed || !none(drain_window(latest.read(control.window))) {
+                    if state.closed || !none(drain_window(latest.read(control.window))) {
                         let _ = channel.try_send(host_result, Error(AttemptBusy))
-                    } else if let Error(take why) = start_write_pause(mut pause, take work,
+                    } else if let Error(take why) = start_write_pause(mut state.pause, take work,
                         control) {
                         let _ = channel.try_send(host_result, Error(take why))
                     } else {
                         if starting {
-                            held_write = list.len(head.waiting) != 0u64
+                            state.held_write = list.len(head.waiting) != 0u64
                         }
                         for i in 0u64 .. list.len(head.waiting) {
                             head.waiting[i].held_by_pause = true
@@ -174,14 +208,14 @@ fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take i
                     store.release_export(mut head.db, previous)
                 }
                 if let Some(control) = drain {
-                    let current = match pause {
+                    let current = match state.pause {
                         Some(active) => abort_matches(active.attempt, attempt, retry_of),
                         None => false,
                     }
                     if current {
-                        end_write_pause(mut head.db, mut pause, control, AttemptBusy)
+                        end_write_pause(mut head.db, mut state.pause, control, AttemptBusy)
                         refresh_waiting(mut head, true)
-                        resuming = true
+                        state.resuming = true
                     }
                 }
                 let _ = channel.try_send(done, ())
@@ -190,11 +224,11 @@ fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take i
             Some(ExportCommand(take command)) => {
                 let ExportCommand(scratch: scratch, attempt: take attempt, retry: retry,
                     answer: take host_result) = box.unbox(take command)
-                let allowed: Result[(), store.DeployError] = if none(drain) || closed {
+                let allowed: Result[(), store.DeployError] = if none(drain) || state.closed {
                     Error(AttemptBusy)
                 } else if retry {
-                    retry_export(mut pause, attempt)
-                } else if !none(pause) {
+                    retry_export(mut state.pause, attempt)
+                } else if !none(state.pause) {
                     Error(AttemptBusy)
                 } else {
                     Ok(())
@@ -216,8 +250,8 @@ fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take i
             Some(BackupCommand(take command)) => {
                 let BackupCommand(target: target, attempt: take attempt, answer: take host_result) =
                     box.unbox(take command)
-                let backed: Result[store.ExportCopy, store.DeployError] = if closed || !none(
-                    pause) {
+                let backed: Result[store.ExportCopy, store.DeployError] = if state.closed || !none(
+                    state.pause) {
                     Error(AttemptBusy)
                 } else {
                     store.begin_backup(mut head.db, target, take attempt)
@@ -260,28 +294,28 @@ fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take i
                 continue
             },
             Some(HeadClose) => {
-                if !closed {
-                    closed = true;
+                if !state.closed {
+                    state.closed = true;
                     close_head_admission(mut head)?
                 };
                 continue
             },
             Some(HeadFinish) => {
                 gate(mut head)?;
-                return Ok(false)
+                return Ok(HeadDone(false))
             },
             Some(SyncWake) => {
                 release_held(mut head, false)?;
                 continue
             },
             Some(ParkWake) => {
-                if !closed && none(pause) {
+                if !state.closed && none(state.pause) {
                     let _ = resume_recovery(mut head)?
                 }
                 continue
             },
             Some(RecoveryTick) => {
-                if !closed && none(pause) {
+                if !state.closed && none(state.pause) {
                     let _ = resume_recovery(mut head)?
                     advance_recovery(mut head)?
                 }
@@ -289,13 +323,13 @@ fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take i
             },
             Some(StoreUnhealthy) => continue,
             Some(InboxEnded) => {
-                ended = true;
+                state.ended = true;
                 continue
             },
             Some(CheckHeadIdle) => {
                 if let Some(control) = drain {
                     let eligible = match control.idle {
-                        Some(ms) => !closed && none(pause) && head_is_idle(head, ms)?,
+                        Some(ms) => !state.closed && none(state.pause) && head_is_idle(head, ms)?,
                         None => false,
                     }
                     idle_vote(control.events, true, eligible)
@@ -307,11 +341,11 @@ fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take i
                 continue
             },
             Some(TriggerMessage(take message)) => {
-                trigger_message(mut head, take message, closed)?;
+                trigger_message(mut head, take message, state.closed)?;
                 continue
             },
             Some(TriggerDone(a, take outcome)) => {
-                trigger_done(mut head, a, take outcome, closed)?;
+                trigger_done(mut head, a, take outcome, state.closed)?;
                 continue
             },
             Some(_) => continue,
@@ -322,21 +356,21 @@ fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take i
             continue
         }
         if let Some(control) = drain {
-            if pause_has_work(pause) {
-                if pause_progress(mut head, mut pause, control, held_write)? {
+            if pause_has_work(state.pause) {
+                if pause_progress(mut head, mut state.pause, control, state.held_write)? {
                     let _ = send_input(head.out, Halt)
                     let _ = channel.send(control.events, RetirePlace)
                     let _ = channel.receive(control.finish)
-                    return Ok(true)
+                    return Ok(HeadDone(true))
                 }
-                if none(pause) {
+                if none(state.pause) {
                     refresh_waiting(mut head, true);
-                    resuming = true
+                    state.resuming = true
                 }
                 continue
             }
         }
-        if none(pause) && !closed && next_waiting(mut head, drain)? {
+        if none(state.pause) && !state.closed && next_waiting(mut head, drain)? {
             continue
         }
         if head.r.event_width != 0u64 && held_events(head.held) != 0u64 {
@@ -350,7 +384,7 @@ fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take i
             close_group(mut head)?
             let blocking = !head.wakes
             release_held(mut head, blocking)?
-            if !closed && none(pause) {
+            if !state.closed && none(state.pause) {
                 advance_recovery(mut head)?
             }
             continue
@@ -358,33 +392,20 @@ fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take i
         if list.len(head.held) != 0u64 {
             release_held(mut head, false)?
             if list.len(head.held) != 0u64 {
-                match head_next(inbox, true) {
-                    Some(take message) => {
-                        input = Some(take message)
-                    },
-                    None => {
-                        release_held(mut head, true)?;
-                        return Ok(false)
-                    }
-                }
+                return Ok(AwaitHeld)
             }
             continue
         }
-        if none(pause) && advance_stream_retirement(mut head)? {
+        if none(state.pause) && advance_stream_retirement(mut head)? {
             continue
         }
-        if none(pause) && !closed && !ended && advance_maintenance(mut head)? {
+        if none(state.pause) && !state.closed && !state.ended && advance_maintenance(mut head)? {
             continue
         }
-        if ended && list.len(head.parked) == 0u64 {
-            return Ok(false)
+        if state.ended && list.len(head.parked) == 0u64 {
+            return Ok(HeadDone(false))
         }
-        match head_next(inbox, true) {
-            Some(take message) => {
-                input = Some(take message)
-            },
-            None => return Ok(false)
-        }
+        return Ok(AwaitInput)
     }
 }
 

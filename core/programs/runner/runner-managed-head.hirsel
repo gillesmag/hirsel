@@ -69,7 +69,22 @@ fn head_advance(to: Sender[LifeEvent], inbox: Receiver[HeadInput], take progress
 fn head_ended[G: send, H: shareable + inert + send, S: send](take job: ManagedHead[G, H, S]) ->
     () waits {
     let to = channel.sender(job.to)
-    let ended = managed_head(take job)
+    let ended: Result[Option[u64], StartError] = match open_managed_head(take job) {
+        Error(take problem) => Error(take problem),
+        Ok(None) => Ok(None),
+        Ok(Some(ServingHead(head: take hd, publishing: take publishing, inbox: take inbox,
+            drain: take drain, tasks: tasks, grants: take grants, temporary: take temporary))) => {
+            let mut head = take hd
+            let exit = drive_started_head(mut head, take inbox, tasks, take drain)
+            let ended = finish_started_head(take head, take publishing, take exit)
+            stop_grants(take grants)
+            let _ = take temporary
+            match take ended {
+                Ok(due) => Ok(due),
+                Error(take problem) => Error(managed_head_error(take problem)),
+            }
+        },
+    }
     let _ = channel.send(to, HeadEnded(take ended))
 }
 
@@ -176,8 +191,25 @@ fn backing_open_options(options: store.Opening, take backing_auth: Option[store.
     open_opts
 }
 
-fn managed_head[G: send, H: shareable + inert + send, S: send](take job: ManagedHead[G, H, S]) ->
-    Result[Option[u64], StartError] waits {
+type ServingHead[G: send, H: shareable + inert + send] {
+    head: Head[G, H],
+    publishing: Task[()],
+    inbox: Receiver[HeadInput],
+    drain: Option[HeadDrain],
+    tasks: Tasks,
+    grants: Option[PlaceGrants[G]],
+    temporary: Option[TemporaryBacking],
+}
+
+fn managed_head_error(take problem: OpenError) -> StartError {
+    match take problem {
+        Store(Full(cap)) => Full(store_capacity(cap)),
+        take other => Open(take other),
+    }
+}
+
+fn open_managed_head[G: send, H: shareable + inert + send, S: send](take job: ManagedHead[G, H,
+    S]) -> Result[Option[ServingHead[G, H]], StartError] waits {
     let ManagedHead(backing: take backing, options: take options, follower_plan: take follower_plan,
         selection: selection, tasks: tasks, clock: clock, random: random, placing: take placing,
         on_migrate: on_migrate, schema: schema, n_place: n_place, n_publisher: n_publisher,
@@ -240,7 +272,8 @@ fn managed_head[G: send, H: shareable + inert + send, S: send](take job: Managed
         }
     }
     if !head_advance(to, inbox, Recovered) {
-        return head_closed(take db)
+        close_store(take db) ?=> Open
+        return Ok(None)
     }
     let prepared = match take registration {
         Some((take reg, take description, take record)) => head_prepare_registered(mut db,
@@ -281,7 +314,8 @@ fn managed_head[G: send, H: shareable + inert + send, S: send](take job: Managed
     }
     if !head_advance(to, inbox, Activated(clone(release), version, store.identity_words(db),
         take read)) {
-        return head_closed(take db)
+        close_store(take db) ?=> Open
+        return Ok(None)
     }
     let running_grants = match take granting {
         Some(take starting) => Some(start_grants(tasks, local, take starting)),
@@ -308,29 +342,41 @@ fn managed_head[G: send, H: shareable + inert + send, S: send](take job: Managed
             return Error(Full(cap))
         },
     }
-    let closing = HeadDrain(finish: take finish_from, events: take to, window: take drain,
+    let closing = Some(HeadDrain(finish: take finish_from, events: take to, window: take drain,
         clock: clock, tasks: tasks, head_to: take head_to, n_place: n_place, cut: take cut,
-        idle: idle)
-    let ended = run_head(take db, take reg, take local, placing, n_place, take inbox, take mail,
-        tasks, n_publisher, Some(take closing), take trigger_drive)
-    stop_grants(take running_grants)
-    let _ = take temporary
-    match take ended {
-        Ok(due) => Ok(due),
-        Error(Store(Full(cap))) => Error(Full(store_capacity(cap))),
-        Error(take problem) => Error(Open(take problem)),
+        idle: idle))
+    match publish_head(take db, take reg, take local, placing, n_place, inbox, take mail, tasks,
+        n_publisher, closing, take trigger_drive) {
+        Ok(Some((take hd, take publishing))) => Ok(Some(ServingHead(head: take hd,
+            publishing: take publishing, inbox: take inbox, drain: take closing, tasks: tasks,
+            grants: take running_grants, temporary: take temporary))),
+        Ok(None) => {
+            stop_grants(take running_grants)
+            Ok(None)
+        },
+        Error(take problem) => {
+            stop_grants(take running_grants)
+            Error(managed_head_error(take problem))
+        },
     }
-}
-
-fn head_closed(take db: store.Db) -> Result[Option[u64], StartError] waits {
-    close_store(take db) ?=> Open
-    Ok(None)
 }
 
 fn run_head[G: send, H: shareable + inert + send](take db: store.Db, take r: Registry[G, H],
     take h: H, placing: Placing[G, H], n_place: u64, take inbox: Receiver[HeadInput],
     take mail: Mailbox, tasks: Tasks, n_publisher: u64, take drain: Option[HeadDrain],
     take trigger_drive: Option[Box[TriggerDrive[G]]]) -> Result[Option[u64], OpenError] waits {
+    match publish_head(take db, take r, take h, placing, n_place, inbox, take mail, tasks,
+        n_publisher, drain, take trigger_drive)? {
+        Some((take hd, take publisher_task)) => serve_started_head(take hd, take publisher_task,
+            take inbox, tasks, take drain),
+        None => Ok(None),
+    }
+}
+
+fn publish_head[G: send, H: shareable + inert + send](take db: store.Db, take r: Registry[G, H],
+    take h: H, placing: Placing[G, H], n_place: u64, inbox: Receiver[HeadInput], take mail: Mailbox,
+    tasks: Tasks, n_publisher: u64, drain: Option[HeadDrain], take trigger_drive: Option[Box[
+    TriggerDrive[G]]]) -> Result[Option[(Head[G, H], Task[()])], OpenError] waits {
     let (take hd, take publisher_task) = start_head(take db, take r, take h, placing, n_place,
         take mail, tasks, n_publisher, take trigger_drive)?
     if let Some(control) = drain {
@@ -341,7 +387,7 @@ fn run_head[G: send, H: shareable + inert + send](take db: store.Db, take r: Reg
             return Ok(None)
         }
     }
-    serve_started_head(take hd, take publisher_task, take inbox, tasks, take drain)
+    Ok(Some((take hd, take publisher_task)))
 }
 
 fn start_head[G: send, H: shareable + inert + send](take db: store.Db, take r: Registry[G, H],
@@ -404,6 +450,19 @@ fn serve_started_head[G: send, H: shareable + inert + send](take head: Head[G, H
     take publisher_task: Task[()], take inbox: Receiver[HeadInput], tasks: Tasks,
     take drain: Option[HeadDrain]) -> Result[Option[u64], OpenError] waits {
     let mut hd = take head
+    let exit = drive_started_head(mut hd, take inbox, tasks, take drain)
+    finish_started_head(take hd, take publisher_task, take exit)
+}
+
+type HeadExit {
+    served: Result[bool, store.Error],
+    tables: Option[triggers.Tables],
+    failed_cleanup: Option[(SessionId, CloseCause)],
+}
+
+fn drive_started_head[G: send, H: shareable + inert + send](mut hd: Head[G, H],
+    take inbox: Receiver[HeadInput], tasks: Tasks, take drain: Option[HeadDrain]) ->
+    HeadExit waits {
     let mut tables: Option[triggers.Tables] = None
     let (take woken, take helpers, take health_setup) = head_wakes(mut hd, take inbox, drain, tasks)
     let mut failed_cleanup: Option[(SessionId, CloseCause)] = None
@@ -421,6 +480,13 @@ fn serve_started_head[G: send, H: shareable + inert + send](take head: Head[G, H
         task.cancel(mut stopping)
         let _ = task.join(take stopping)
     }
+    HeadExit(served: take served, tables: take tables, failed_cleanup: take failed_cleanup)
+}
+
+fn finish_started_head[G: send, H: shareable + inert + send](take hd: Head[G, H],
+    take publisher_task: Task[()], take exit: HeadExit) -> Result[Option[u64], OpenError] waits {
+    let HeadExit(served: take served, tables: take tables, failed_cleanup: take failed_cleanup) =
+        take exit
     let finished = finish_head(take hd, take publisher_task, take served, take tables)
     match (failed_cleanup, take finished) {
         (Some((id, cause)), Error(Store(take problem))) => Error(SessionCleanup(id, cause,
