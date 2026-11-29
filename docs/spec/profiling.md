@@ -325,10 +325,20 @@ and `prof callees` follow sampled stacks up to the depth selected with
 
 `prof diff` uses the same cost and grouping defaults as `prof top`. The two
 captures must share the same target, clock, primary event and primary unit,
-and must both be live or both be replay captures. The result identifies
-functions found in only one capture. `--min-delta-pct` defaults to 1.0 and
-filters matched functions by absolute percent change. For events other than
-`instructions`, the result flags possible sampling noise.
+and must both be live or both be replay captures. A default `cycles`
+capture and its `cpu-clock` fallback have different primary events.
+
+The achieved kernel scope must also match. Both `user_only` and
+`unavailable` mean the capture sampled user execution only. Captures with
+`enabled` included kernel execution. A missing `kernel_capture` entry means
+the scope is unknown and compares only with another unknown scope.
+
+Each row reports base and head sums of raw sample periods and their
+difference, head minus base. The result identifies functions found in only
+one capture. `--min-delta-pct` defaults to 1.0 and filters matched functions
+by absolute percent change. `statistical_noise` flags possible sampling
+noise for all events, including `instructions`. The result includes
+`head_quality` alongside the outer `quality` for the base capture.
 
 ### Annotate
 

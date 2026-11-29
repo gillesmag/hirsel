@@ -560,6 +560,17 @@ fn related(
     )
 }
 
+fn achieved_kernel_scope(quality: &Value) -> Result<&'static str> {
+    let Some(scope) = quality.get("kernel_capture") else {
+        return Ok("unknown");
+    };
+    match scope.as_str() {
+        Some("enabled") => Ok("enabled"),
+        Some("user_only" | "unavailable") => Ok("user_only"),
+        _ => Err(format!("invalid kernel_capture metadata: {scope}").into()),
+    }
+}
+
 fn diff(
     db: &Connection,
     base_quality: &Value,
@@ -581,6 +592,14 @@ fn diff(
     }
     if (base_quality["capture_mode"] == "replay") != (rhs["capture_mode"] == "replay") {
         return Err("incompatible live and replay captures".into());
+    }
+    let base_scope = achieved_kernel_scope(base_quality)?;
+    let head_scope = achieved_kernel_scope(&rhs)?;
+    if base_scope != head_scope {
+        return Err(format!(
+            "incompatible captures have different achieved kernel scope (base {base_scope}, head {head_scope})"
+        )
+        .into());
     }
     let event = base_quality["primary_event"]
         .as_str()
@@ -627,7 +646,7 @@ fn diff(
         .map(|(_, row)| row)
         .collect::<Vec<_>>();
     Ok(
-        json!({"head_quality": rhs, "event": event, "statistical_noise": event != "instructions",
+        json!({"head_quality": rhs, "event": event, "statistical_noise": true,
         "rows": rows, "truncated": truncated}),
     )
 }
@@ -707,6 +726,9 @@ fn sql_row(row: &Row<'_>, columns: usize) -> Result<Vec<Value>> {
         .map(|column| value(row.get_ref(column)?))
         .collect()
 }
+
+#[cfg(test)]
+mod diff_tests;
 
 #[cfg(test)]
 mod tests {
@@ -828,36 +850,61 @@ mod tests {
         assert_eq!(by_line["rows"][0]["cpu"][0]["sample_count"], 12);
     }
 
-    fn fixture(path: &Path) {
+    pub(super) const FIXTURE_META: RunMeta<'static> = RunMeta {
+        capture_mode: "attach",
+        target: "x86_64-unknown-linux-gnu",
+        cmdline: "[\"fixture\"]",
+        build_id: "",
+        image_digest: "",
+        symbol_tier: "full_dwarf",
+        clock: "CLOCK_MONOTONIC",
+        primary_event: "instructions",
+        primary_unit: "instructions",
+        freq_hz: 997,
+        fallback_reason: "",
+        start_ns: 0,
+        duration_ns: u64::MAX,
+        samples_lost: 0,
+    };
+
+    pub(super) fn write_fixture(
+        path: &Path,
+        meta: &RunMeta<'_>,
+        scope: Option<&str>,
+        samples: &[(i64, u64)],
+    ) {
         let writer = ProfileWriter::create(path).unwrap();
-        writer.connection().execute_batch(
+        let db = writer.connection();
+        db.execute_batch(
             "INSERT INTO thread VALUES (1,1,1,'main',0,NULL);
              INSERT INTO function VALUES (1,'app/math/recur','recur@u64','recur','hirsel'),
                                          (2,'app/math/recur','recur@u8','recur','hirsel');
              INSERT INTO frame VALUES (1,NULL,NULL,1,'math.hirsel',1,1,0),
                                       (2,NULL,NULL,2,'math.hirsel',2,1,1);
              INSERT INTO callsite VALUES (1,NULL,1,0), (2,1,2,1);
-             INSERT INTO cpu_sample VALUES (1,1,1,NULL,NULL,0,2,'0x10','instructions',9007199254740993,'fiber','fiber_root');
              INSERT INTO source_snippet VALUES ('math.hirsel',1,2,'fn recur() {\n}\n');",
-        ).unwrap();
-        writer
-            .finish(&RunMeta {
-                capture_mode: "attach",
-                target: "x86_64-unknown-linux-gnu",
-                cmdline: "[\"fixture\"]",
-                build_id: "",
-                image_digest: "",
-                symbol_tier: "full_dwarf",
-                clock: "CLOCK_MONOTONIC",
-                primary_event: "instructions",
-                primary_unit: "instructions",
-                freq_hz: 997,
-                fallback_reason: "",
-                start_ns: 0,
-                duration_ns: u64::MAX,
-                samples_lost: 0,
-            })
+        )
+        .unwrap();
+        if let Some(scope) = scope {
+            db.execute(
+                "INSERT INTO run_meta VALUES ('kernel_capture', ?1)",
+                [scope],
+            )
             .unwrap();
+        }
+        for &(site, period) in samples {
+            db.execute(
+                "INSERT INTO cpu_sample VALUES
+                 (NULL,1,1,NULL,NULL,0,?1,'0x10',?2,?3,'fiber','fiber_root')",
+                (site, meta.primary_event, Unsigned(period)),
+            )
+            .unwrap();
+        }
+        writer.finish(meta).unwrap();
+    }
+
+    fn fixture(path: &Path) {
+        write_fixture(path, &FIXTURE_META, None, &[(2, 9_007_199_254_740_993)]);
     }
 
     #[test]
