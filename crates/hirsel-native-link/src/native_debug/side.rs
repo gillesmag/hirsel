@@ -1,5 +1,6 @@
 //! One link-time compilation unit built from source-neutral side products.
 //! No code object is opened or changed here.
+mod lines;
 use super::elf::{self, error};
 use gimli::write::{self, Address, AttributeValue, FileId, LineProgram, LineString, UnitEntryId};
 use hirsel_core_ids::DefPath;
@@ -373,7 +374,7 @@ pub fn bind<'a>(
     let mut object = debug_object(architecture);
     let mut symbols = Vec::new();
     let products = products.into_iter().map(|product| (product, ()));
-    let mut dwarf = unit(products, sources, release, |section| {
+    let (mut dwarf, rows) = unit(products, sources, release, |section| {
         let index = symbols.len();
         symbols.push(object.add_symbol(object::write::Symbol {
             name: section.symbol.as_bytes().to_vec(),
@@ -389,7 +390,8 @@ pub fn bind<'a>(
             symbol: index,
             addend: 0,
         })
-    });
+    })
+    .map_err(error)?;
     let mut sections = write::Sections::new(elf::Section::default());
     write_remarks(
         &mut object,
@@ -399,6 +401,7 @@ pub fn bind<'a>(
         remarks,
     )?;
     dwarf.write(&mut sections).map_err(error)?;
+    rows.append(&mut sections.debug_line).map_err(error)?;
     elf::write_sections(&mut object, &sections, &symbols)?;
     object.write().map_err(error)
 }
@@ -452,12 +455,13 @@ pub fn bind_linked<'a, L: ProductLocations>(
                 .collect()
         }
     };
-    let mut dwarf = unit(products, sources, release, |section| {
+    let (mut dwarf, rows) = unit(products, sources, release, |section| {
         symbols
             .get(section.symbol.as_str())
             .copied()
             .map(Address::Constant)
-    });
+    })
+    .map_err(error)?;
     let mut object = debug_object(file.architecture());
     write_remarks(
         &mut object,
@@ -468,6 +472,7 @@ pub fn bind_linked<'a, L: ProductLocations>(
     )?;
     let mut sections = write::Sections::new(write::EndianVec::new(gimli::LittleEndian));
     dwarf.write(&mut sections).map_err(error)?;
+    rows.append(&mut sections.debug_line).map_err(error)?;
     sections.for_each(|id, section| {
         if !section.slice().is_empty() {
             let index = object.add_section(
@@ -490,7 +495,7 @@ fn unit<'a, L: ProductLocations>(
     sources: &SourceMap,
     release: &[ReleaseSite],
     mut section_address: impl FnMut(&CodeSection) -> Option<Address>,
-) -> write::DwarfUnit {
+) -> write::Result<(write::DwarfUnit, lines::Rows)> {
     let encoding = gimli::Encoding {
         format: gimli::Format::Dwarf32,
         version: 5,
@@ -514,6 +519,7 @@ fn unit<'a, L: ProductLocations>(
         LineString::String(b"Hirsel".to_vec()),
         None,
     );
+    let mut row_program = lines::Rows::new();
     let mut sources = Sources::new(sources, release);
     let mut unit_ranges = Vec::new();
     let mut abstracts = FxHashMap::default();
@@ -552,24 +558,7 @@ fn unit<'a, L: ProductLocations>(
         for sequence in &product.sequences {
             let r = sequence.range;
             let Some(begin) = address(r) else { continue };
-            lines.begin_sequence(Some(begin));
-            for row in &sequence.rows {
-                let p = position(row.source, &mut lines);
-                let target = lines.row();
-                target.address_offset = row.offset - r.begin;
-                if let Some(p) = p {
-                    target.file = p.file;
-                    target.line = p.line;
-                    target.column = p.column;
-                    target.is_statement = true;
-                } else {
-                    target.line = 0;
-                    target.column = 0;
-                    target.is_statement = false;
-                }
-                lines.generate_row();
-            }
-            lines.end_sequence(r.end - r.begin);
+            row_program.sequence(&mut lines, begin, sequence, &mut position)?;
         }
         let mut scopes = Vec::with_capacity(product.scopes.len());
         for scope in &product.scopes {
@@ -632,7 +621,7 @@ fn unit<'a, L: ProductLocations>(
             .set(gimli::DW_AT_ranges, AttributeValue::RangeListRef(ranges));
     }
     dwarf.unit.line_program = lines;
-    dwarf
+    Ok((dwarf, row_program))
 }
 
 #[cfg(test)]

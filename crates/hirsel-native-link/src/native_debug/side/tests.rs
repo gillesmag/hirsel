@@ -8,7 +8,7 @@ fn product() -> NativeDebug {
     NativeDebug {
         items: vec![DefPath::from_full("app@1/main/f").unwrap()],
         sections: vec![CodeSection {
-            symbol: "__test_code_1".into(),
+            symbol: "__hirsel_debug_1".into(),
             size: 8,
         }],
         sequences: vec![LineSequence {
@@ -87,11 +87,30 @@ fn product() -> NativeDebug {
     }
 }
 
+fn linked_image(architecture: object::Architecture, products: [&NativeDebug; 2]) -> Vec<u8> {
+    let mut image = debug_object(architecture);
+    let text = image.section_id(object::write::StandardSection::Text);
+    image.append_section_data(text, &[0; 0x110], 1);
+    for (i, product) in products.into_iter().enumerate() {
+        image.add_symbol(object::write::Symbol {
+            name: product.sections[0].symbol.as_bytes().to_vec(),
+            value: (i as u64 + 1) * 0x80,
+            size: 8,
+            kind: object::SymbolKind::Text,
+            scope: object::SymbolScope::Linkage,
+            weak: false,
+            section: object::write::SymbolSection::Section(text),
+            flags: object::SymbolFlags::None,
+        });
+    }
+    image.write().unwrap()
+}
+
 #[test]
 fn link_rebinds_rows_and_inline_calls_without_changing_native_code() {
     let first = product();
     let mut second = first.clone();
-    second.sections[0].symbol = "__test_code_2".into();
+    second.sections[0].symbol = "__hirsel_debug_2".into();
     second.scopes[2].kind = ScopeKind::Function {
         linkage: "hworker2".into(),
     };
@@ -128,19 +147,38 @@ fn link_rebinds_rows_and_inline_calls_without_changing_native_code() {
             },
         )]),
     };
-    for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
+    for (target, detached) in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
+        .into_iter()
+        .flat_map(|target| [(target, false), (target, true)])
+    {
         for moved in [false, true] {
             if moved {
                 sources.files[0].text.insert_str(0, "\n\n");
                 sources.items.values_mut().next().unwrap().file_offset += 2;
             }
-            let bytes = bind(
-                [&first, &second],
-                &sources,
-                &release,
-                std::slice::from_ref(&remark),
-                target,
-            )
+            let bytes = if detached {
+                let architecture = if target.starts_with("x86_64") {
+                    object::Architecture::X86_64
+                } else {
+                    object::Architecture::Aarch64
+                };
+                let image = linked_image(architecture, [&first, &second]);
+                bind_linked(
+                    [(&first, ()), (&second, ())],
+                    &sources,
+                    &release,
+                    std::slice::from_ref(&remark),
+                    &image,
+                )
+            } else {
+                bind(
+                    [&first, &second],
+                    &sources,
+                    &release,
+                    std::slice::from_ref(&remark),
+                    target,
+                )
+            }
             .unwrap();
             let file = object::File::parse(bytes.as_slice()).unwrap();
             assert!(file.section_by_name(".text").is_none());
@@ -179,7 +217,12 @@ fn link_rebinds_rows_and_inline_calls_without_changing_native_code() {
                 for (offset, relocation) in section.relocations() {
                     let value = match relocation.target() {
                         object::RelocationTarget::Symbol(id) => {
-                            file.symbol_by_index(id).unwrap().address()
+                            let symbol = file.symbol_by_index(id).unwrap();
+                            match symbol.name().unwrap() {
+                                "__hirsel_debug_1" => 0x80,
+                                "__hirsel_debug_2" => 0x100,
+                                _ => symbol.address(),
+                            }
                         }
                         object::RelocationTarget::Section(_) => 0,
                         _ => panic!("unexpected debug relocation target"),
@@ -199,6 +242,34 @@ fn link_rebinds_rows_and_inline_calls_without_changing_native_code() {
                 units.next().unwrap().is_none(),
                 "one CU across all body units"
             );
+            let mut rows = unit.line_program.clone().unwrap().rows();
+            for base in [0x80, 0x100] {
+                for (offset, expected_line, expected_col, statement) in
+                    [(0, line, 2, true), (2, 0, 0, false), (4, line, 4, true)]
+                {
+                    let (header, row) = rows.next_row().unwrap().unwrap();
+                    let path = dwarf
+                        .attr_string(&unit, row.file(header).unwrap().path_name())
+                        .unwrap();
+                    assert_eq!(path.to_string_lossy(), "/a/source.hirsel");
+                    assert!(!row.end_sequence());
+                    assert_eq!(row.address(), base + offset);
+                    assert_eq!(
+                        row.line().map_or(0, |line| line.get()),
+                        u64::from(expected_line)
+                    );
+                    assert_eq!(
+                        row.column(),
+                        std::num::NonZeroU64::new(expected_col)
+                            .map_or(gimli::ColumnType::LeftEdge, gimli::ColumnType::Column)
+                    );
+                    assert_eq!(row.is_stmt(), statement);
+                }
+                let (_, end) = rows.next_row().unwrap().unwrap();
+                assert!(end.end_sequence());
+                assert_eq!(end.address(), base + 8);
+            }
+            assert!(rows.next_row().unwrap().is_none());
             let mut entries = unit.entries();
             let mut abstracts = 0;
             let mut inlines = 0;
@@ -294,4 +365,97 @@ fn indexed_scalar_positions_match_the_source_map() {
         );
     }
     assert_eq!(sources.files.len(), 1);
+}
+
+#[test]
+fn streamed_rows_match_the_complete_gimli_line_program() {
+    use gimli::write::{DebugLine, EndianVec, LineStringTable, StringTable};
+    let encoding = gimli::Encoding {
+        format: gimli::Format::Dwarf32,
+        version: 5,
+        address_size: 8,
+    };
+    let mut header = LineProgram::new(
+        encoding,
+        gimli::LineEncoding::default(),
+        LineString::String(vec![]),
+        None,
+        LineString::String(b"Hirsel".to_vec()),
+        None,
+    );
+    let files: Vec<_> = (0..140)
+        .map(|i| {
+            header.add_file(
+                LineString::String(format!("file{i}").into_bytes()),
+                header.default_directory(),
+                None,
+            )
+        })
+        .collect();
+    let mut oracle = header.clone();
+    let mut rows = lines::Rows::new();
+    for n in 0..3 {
+        let mut offset = 5;
+        let sequence = LineSequence {
+            rows: (0..2400)
+                .map(|i| {
+                    offset += [0, 1, 15, 17, 18, 33, 35, 513][i % 8];
+                    LineRow {
+                        offset,
+                        source: (i % 5 != 0).then_some(NativeLocation {
+                            item: (i % files.len()) as u32,
+                            start: i as u32,
+                        }),
+                    }
+                })
+                .collect(),
+            range: CodeRange {
+                section: 0,
+                begin: 5,
+                end: offset + 40,
+            },
+        };
+        let begin = Address::Constant(0x500000 + n * 0x100000);
+        let locate = |loc: Option<NativeLocation>| {
+            loc.map(|loc| Position {
+                file: files[loc.item as usize],
+                line: 1000 + u64::from((loc.start % 19) * (1 + loc.start % 9)),
+                column: u64::from(loc.start % 80),
+            })
+        };
+        rows.sequence(&mut header, begin, &sequence, |loc, _| locate(loc))
+            .unwrap();
+        oracle.begin_sequence(Some(begin));
+        for row in &sequence.rows {
+            let target = oracle.row();
+            target.address_offset = row.offset - sequence.range.begin;
+            if let Some(p) = locate(row.source) {
+                target.file = p.file;
+                target.line = p.line;
+                target.column = p.column;
+                target.is_statement = true;
+            } else {
+                target.line = 0;
+                target.column = 0;
+                target.is_statement = false;
+            }
+            oracle.generate_row();
+        }
+        oracle.end_sequence(sequence.range.end - sequence.range.begin);
+    }
+    let write = |program: LineProgram| {
+        let mut section = DebugLine(EndianVec::new(gimli::LittleEndian));
+        program
+            .write(
+                &mut section,
+                encoding,
+                &mut LineStringTable::default(),
+                &mut StringTable::default(),
+            )
+            .unwrap();
+        section
+    };
+    let mut streamed = write(header);
+    rows.append(&mut streamed).unwrap();
+    assert_eq!(streamed.slice(), write(oracle).slice());
 }
