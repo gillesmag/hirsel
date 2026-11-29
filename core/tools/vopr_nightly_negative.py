@@ -91,8 +91,10 @@ def wrong_outcome(tape):
 
 
 def replay_control(args):
-    canary, = (row for row in json.loads(args.manifest.read_text()) if row["law"] == CANARY)
-    executable = canary["recording"]
+    canaries = [row for row in json.loads(args.manifest.read_text()) if row["law"] == CANARY]
+    if len(canaries) != 1:
+        raise ValueError(f"expected one prepared {CANARY} in {args.manifest}, found {len(canaries)}")
+    executable = canaries[0]["recording"]
     tape = args.work / "clean.tape"
     recorded = run([executable], cwd=args.work, env={SEED: "2", "HIRSEL_RECORD": str(tape)})
     if recorded.returncode or recorded.stdout or recorded.stderr:
