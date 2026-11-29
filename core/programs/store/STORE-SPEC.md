@@ -2009,6 +2009,7 @@ A failure is `Corrupt(Checksum)`. A pack not listed, or an offset at which no fr
 
 **AP6. A stamp names a subtree's logical content.**
 - Stamps come from the one writer counter that node ids use today (§2.5): shared by every branch, never rolled back, and reserved before a map operation.
+- A transaction reserves `6h + 2` stamps for a resident table put, where `h` counts the levels on the collection-map path and the row-tree path together. The whole reservation advances the counter. A cut's sorted pack-list edits draw one stamp for each new or edited list page. The next live-head FORK records the counter after both kinds of advance (§13.1).
 - **A published page never changes its logical content under its stamp.** Logical content means its entries, its values and its edges' stamps (children, collection roots and blobs).
 - A page takes a new stamp when a Tx first copies it (AP9). While it is private to that Tx, its in-place edits keep that stamp: no one else can see it, and no cut has written it.
 - **An in-place edit of a published page across commits (AP10) draws a new stamp for the page and for every ancestor on its path, up to the root, including the collection-map leaf and map path above a collection's root.** Otherwise the cut, which writes only stamps that have no record (AP16), would skip the edited page, and the edit would be lost once its journal segment retires.
