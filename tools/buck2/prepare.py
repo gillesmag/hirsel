@@ -17,6 +17,9 @@ fails. A changed `.buckconfig.local` stops the checkout's running Buck2 daemon:
 a daemon builds its remote-execution client once, at start, so one started
 before the file was written would send every action to no engine. Running
 everything on this host requires `--local`.
+
+Buck2 itself is installed at `.buck2/bin/buck2`, not on PATH; on success
+prepare.py prints that path and an example invocation.
 """
 from pathlib import Path
 import os
@@ -78,6 +81,9 @@ def main():
         # The daemon launches executors outside the project root. The shared
         # timeout stays in .buckconfig; only this checkout's path is local.
         configure_test_executor(ROOT)
+        buck = ROOT / '.buck2/bin/buck2'
+        print(f'prepare: ready; Buck2 is {buck} (not on PATH), e.g. `{buck.relative_to(ROOT)} build //:hirsel-toolchain`',
+              file=sys.stderr)
     if (local.read_bytes() if local.is_file() else None) != before:
         subprocess.run([str(ROOT / '.buck2/bin/buck2'), 'kill'], cwd=ROOT, capture_output=True)
     return status
