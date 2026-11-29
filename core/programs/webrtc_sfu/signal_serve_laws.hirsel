@@ -52,13 +52,14 @@ type Browser: send {
 fn browse(take b: Browser) -> Option[Bytes] waits {
     let Browser(tasks: tasks, net: net, clock: clock, random: random, address: address,
         until: until) = take b
-    let entry: Result[runner.room_client.Room[signal.Signal], runner.room_client.RoomError] =
-        runner.room_client.join(sfu_dial(tasks, net, clock, random, address))
+    let entry: Result[runner.room_client.Membership[List[Bytes], signal.Signal],
+        runner.room_client.RoomError] = runner.room_client.join(sfu_dial(tasks, net, clock, random,
+        address))
     let mut room = match take entry {
         Ok(take r) => take r,
         Error(_) => return None,
     }
-    let mut into: List[runner.room_client.RoomIn[signal.Signal]] = list.new()
+    let mut into: List[runner.room_client.RoomIn[List[Bytes], signal.Signal]] = list.new()
     let mut offered = false
     let mut answer: Option[Bytes] = None
     let mut answered = false
@@ -74,7 +75,7 @@ fn browse(take b: Browser) -> Option[Bytes] waits {
             offered = true
         }
         for take e in replace(mut into, list.new()) {
-            if let Message(_, Answer(1, take text)) = take e {
+            if let Message(_, _, Answer(1, take text)) = take e {
                 answer = Some(take text)
                 answered = true
             }

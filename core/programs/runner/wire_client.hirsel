@@ -1,6 +1,11 @@
 // Fixture client over the same wsock machines as the server. The HTTP challenge,
 // response checks, read-ahead tail and fresh client masks belong to std.wsock.
-pub type Command: send = Send(runner.Frame) | Control(u8, std.websocket.Control) | Close
+pub type RoomState: shareable + send {
+    value: Option[Bytes]
+}
+
+pub type Command: send = Send(runner.Frame) | RoomSet(u32, Latest[RoomState], Sender[()]) | Control(
+    u8, std.websocket.Control) | Close
 
 // The reader posts each frame, then Gone when it ends. A bounded wait posts Woke into the
 // same queue through `alarm`, so one receive sees a frame, the end or the bound in order.
@@ -157,17 +162,24 @@ fn read_frames(take seed: Read) -> () waits {
     }
 }
 
+fn frame_bytes(f: runner.Frame) -> Bytes {
+    let codec: std.codec.Codec[runner.Frame] = std.codec.of()
+    let mut b: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, f, mut b))
+    take b
+}
+
 fn write(take seed: Write) -> () waits {
     let Write(writer: take output, outgoing: take outgoing, from: take from, clock: c) = take seed
     let mut w = take output
     let mut out = take outgoing
     loop {
         let (opcode, take b) = match channel.receive(from) {
-            Ok(Send(take f)) => {
-                let codec: std.codec.Codec[runner.Frame] = std.codec.of()
-                let mut b: Bytes = list.new()
-                result.unwrap(std.codec.encode(codec, f, mut b))
-                (2u8, take b)
+            Ok(Send(take f)) => (2u8, frame_bytes(f)),
+            Ok(RoomSet(sub, take state, take done)) => {
+                let _ = channel.try_send(done, ())
+                let f: runner.Frame = Set(sub, clone(latest.read(state).value))
+                (2u8, frame_bytes(f))
             },
             Ok(Control(op, p)) => {
                 let mut b: Bytes = list.new();

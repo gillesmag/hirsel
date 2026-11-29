@@ -149,6 +149,13 @@ once after the server's `Ended`. The SDK applies each Part's `joined`, then
 `states`, then `msgs`, then `left`, so a message's sender is in `peers()` when
 `onMessage` runs. There is no order between `Live` and `Batch`.
 
+In Hirsel, `runner.room_client.Membership[S, M]` takes the registered state and message
+types. `Room[M]` uses `Bytes` for state. `set(mut room, Some(value))` publishes state
+and `set(mut room, None)` clears it. The writer reads the newest pending value when it
+takes its turn. Admission after a join or rejoin publishes the last local value.
+After `next` or `try_next`, `peers(room)` borrows the current peer ids, callers and
+optional decoded states. A `Message` event carries the sender, direct flag and message.
+
 A Part whose incarnation differs from the room's replaces the roster, never
 merges with it: every earlier peer is in `left`, with `renewed` set, even
 on a `Delta`. A `Complete` Part on the same incarnation starts a new
@@ -156,14 +163,10 @@ membership's image, which may span several Parts. A peer it shows continues
 with its caller and the state the image carries, and is not reported as
 joined. A peer it has not shown by the Part with `snapshot` set has left, and
 is in that Part's `left`. A `full` Part's zero head changes neither the
-incarnation nor the revision. When a session ends, `self` clears and
-`onSeat(undefined, previous)` fires if the room held a seat, while `peers()`,
-`incarnation` and `revision` stay as last told; the room resubscribes under a
-fresh sub id with the other subscriptions. The next membership's first image
-then continues or replaces the roster. If it admits this client under a
-different peer id on the same incarnation, `onSeat` fires for the new seat and
-`selfChanged` is set even though `renewed` is not. This client's own peer id
-from an old membership is dead. Parts for a room this client left are
+incarnation nor the revision. When a session ends, the client clears the seat, peers, incarnation and
+revision. `onSeat(undefined, previous)` fires if the room held a seat. The SDK
+resubscribes under a fresh sub id. Its next membership starts with the roster
+and current states the relay supplies on admission. Parts for a room this client left are
 ignored.
 
 ### L3 reconciliation

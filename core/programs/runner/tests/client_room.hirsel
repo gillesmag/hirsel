@@ -1,0 +1,123 @@
+// A generated SDK joins this Place over loopback. The native publisher waits for the
+// first SDK reader before consuming its admission, so ten pending sets must become one.
+fn room_sample(value: u8) -> List[Bytes] {
+    let mut payload: Bytes = list.new()
+    list.push(mut payload, value)
+    let mut state: List[Bytes] = list.new()
+    list.push(mut state, take payload)
+    take state
+}
+
+fn publish_samples(clock: Clock, mut membership: room_client.Membership[List[Bytes], Bytes],
+    first: u8) waits {
+    for i in 0u8 .. 10u8 {
+        result.unwrap(room_client.set(mut membership, Some(room_sample(first + i))))
+        std.clock.sleep_ns(clock, 100000000u64)
+    }
+}
+
+fn room_exchange(clock: Clock, mut membership: room_client.Membership[List[Bytes], Bytes]) waits {
+    publish_samples(clock, mut membership, 0u8)
+    loop {
+        let mut events: List[room_client.RoomIn[List[Bytes], Bytes]] = list.new()
+        if !result.unwrap(room_client.next(mut membership, mut events)) {
+            fail("membership ended before the exchange")
+        }
+        for take incoming in events {
+            match take incoming {
+                Part(_, _, _, _) => (),
+                PartEnd => (),
+                Joined(_, _) => (),
+                Left(_) => result.unwrap(room_client.send(mut membership, ToRoom(b"left"))),
+                State(id, Some(take state)) => {
+                    if state == room_sample(42u8) {
+                        let mut known = false
+                        for peer in room_client.peers(membership) {
+                            if peer.id == id && peer.state == Some(room_sample(42u8)) {
+                                known = true
+                                break
+                            }
+                        }
+                        if known {
+                            result.unwrap(room_client.send(mut membership, ToPeer(id, b"read")))
+                        }
+                    }
+                },
+                State(_, None) => (),
+                Message(id, direct, take value) => {
+                    if direct && value == b"publish" {
+                        publish_samples(clock, mut membership, 10u8)
+                        result.unwrap(room_client.send(mut membership, ToRoom(b"published")))
+                    } else if !direct && value == b"clear" {
+                        result.unwrap(room_client.send(mut membership, Set(None)))
+                    } else if direct && value == b"finish" {
+                        return
+                    } else {
+                        fail("unexpected message or destination")
+                    }
+                },
+                Full => fail("membership full"),
+                Gap(_) => fail("inbound message gap"),
+                Dropped(_) => fail("outbound message dropped"),
+                Lost => fail("membership ended"),
+            }
+        }
+    }
+}
+
+// These legal Parts exercise both loss counters and a full room without depending on
+// socket pressure. Send the very same bytes to the TypeScript reader.
+fn room_status_parts(out: Stdout) waits {
+    let mut parts: List[Part] = list.new()
+    list.push(mut parts, Part(sub: 0, kind: Complete(Some(1)), incarnation: (1, 0), revision: 2,
+        snapshot: true, joined: list.new(), states: list.new(), msgs: list.new(), left: list.new(),
+        gap: 2, lost: 3))
+    list.push(mut parts, Part(sub: 0, kind: Delta(true), incarnation: (0, 0), revision: 0,
+        snapshot: false, joined: list.new(), states: list.new(), msgs: list.new(), left: list.new(),
+        gap: 0, lost: 0))
+    let mut m: room_client.Member[u32] = room_client.new_member()
+    let mut items: List[room_client.RoomIn[u32, u32]] = list.new()
+    for part in parts {
+        result.unwrap(room_client.take_part(mut m, std.codec.of_u32(), std.codec.of_u32(), part,
+            mut items))
+    }
+    if list.len(items) != 5 || !m.full || m.you != None || m.roster.revision != Some(2u64) {
+        fail("loss or full changed the image")
+    }
+    match (items[0], items[1], items[2], items[3], items[4]) {
+        (Gap(2), Dropped(3), Part(_, 2, Complete(Some(1)), true), PartEnd, Full) => (),
+        _ => fail("wrong room notices"),
+    }
+    let frame: Frame = Live(take parts)
+    let mut wire_bytes: Bytes = list.new()
+    let frame_codec: std.codec.Codec[Frame] = std.codec.of()
+    result.unwrap(std.codec.encode(frame_codec, frame, mut wire_bytes))
+    let mut line = std.base64.encode_string(wire_bytes)
+    string.push(mut line, "\n")
+    result.unwrap(stdout.write(out, line))
+}
+
+pub fn room_sdk_main(args: Args, clock: Clock, random: Random, tasks: Tasks, net: Net, input: Stdin,
+    out: Stdout) -> Result[(), Exit] waits {
+    launch_server(args, clock, code.describe(room_law_large_entries), code.describe(empty_schema),
+        scoped fn() -> Result[(), Exit] waits {
+        let running = result.unwrap(fixture.start(room_law_settings(clock, random, tasks, net,
+            true), 5000u64))
+        let dial = client_dial(tasks, net, clock, random, running)
+        let mut port = string.with_capacity(8u64)
+        string.push_u64(mut port, int.widen(dial.address.port))
+        string.push(mut port, "\n")
+        let mut membership: room_client.Membership[List[Bytes], Bytes] = result.unwrap(
+            room_client.join(take dial))
+        result.unwrap(stdout.write(out, port))
+        room_status_parts(out)
+        let mut ready: Bytes = list.with_capacity(1u64)
+        if result.unwrap(stdin.read(input, mut ready, Never)) != 1u64 {
+            return Error(Exit(status: 1u8))
+        }
+        room_exchange(clock, mut membership)
+        let _ = room_client.leave(take membership)
+        let _ = result.unwrap(fixture.end(take running, 5000u64))
+        Ok(())
+    })
+}

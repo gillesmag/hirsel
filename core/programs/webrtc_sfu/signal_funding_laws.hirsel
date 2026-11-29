@@ -78,7 +78,7 @@ fn funded_room_client() -> Result[(), ()] {
     let message: Option[u8] = None
     let client = result.unwrap(client_reservation(f, message))
     let expected = 288 + 4096 + 128 + 2 * bytes[Entry[u8]] + 2 * bytes[Outgoing[u8]] +
-        option.unwrap(charge.seq(bytes[runner.room_client.RoomOut[u8]], 2))
+        option.unwrap(charge.seq(bytes[runner.room_client.RoomOut[List[Bytes], u8]], 2))
     if client.price != expected {
         fail("wrong room task and channel reservation")
     }

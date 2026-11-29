@@ -38,6 +38,7 @@ fn pool_outs(mut t: PoolSig, room: peer.RoomId) {
     }
     for take o in outs {
         match take o {
+            Set(_) => fail("unexpected signaling state"),
             ToRoom(take s) => match take s {
                 Published(p, id, _, _) => list.push(mut t.pubs, (room, int.narrow(p), id)),
                 Fenced(p, _) => list.push(mut t.fenced, (room, p)),
@@ -103,7 +104,7 @@ fn pool_tick(mut t: PoolSig) waits {
 }
 
 fn pool_say(mut t: PoolSig, room: peer.RoomId, p: u32, take s: signal.Signal) {
-    let e: runner.room_client.RoomIn[signal.Signal] = Message(p, take s)
+    let e: runner.room_client.RoomIn[List[Bytes], signal.Signal] = Message(p, true, take s)
     signal.enter(mut t.p, room, take e)
 }
 

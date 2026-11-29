@@ -983,18 +983,18 @@ pub type Built: cross { answer: Bytes, recvs: List[u8], sends: List[(u8, sdp.Med
 
 pub fn adapter[M: codec](room: peer.RoomId, limits: router.RoomLimits, take embed: Embed[M]) -> Adapter[M]
 pub fn you[M](mut a: Adapter[M], peer: Option[u32])
-pub fn room_in[M: codec](mut a: Adapter[M], take input: runner.room_client.RoomIn[M], mut out: List[runner.room_client.RoomOut[M]])
-pub fn step[M: codec](mut a: Adapter[M], mut l: Ledger, mut u: units.Unit, now: u64, mut out: List[runner.room_client.RoomOut[M]]) -> Result[(), router.RouterError]
-pub fn home_builds[M](mut a: Adapter[M], mut l: Ledger, mut out: List[runner.room_client.RoomOut[M]]) -> List[Build]
-pub fn built[M](mut a: Adapter[M], who: peer.Participant, take result: Result[Built, router.RouterError], mut out: List[runner.room_client.RoomOut[M]])
+pub fn room_in[M: codec](mut a: Adapter[M], take input: runner.room_client.RoomIn[List[Bytes], M], mut out: List[runner.room_client.RoomOut[List[Bytes], M]])
+pub fn step[M: codec](mut a: Adapter[M], mut l: Ledger, mut u: units.Unit, now: u64, mut out: List[runner.room_client.RoomOut[List[Bytes], M]]) -> Result[(), router.RouterError]
+pub fn home_builds[M](mut a: Adapter[M], mut l: Ledger, mut out: List[runner.room_client.RoomOut[List[Bytes], M]]) -> List[Build]
+pub fn built[M](mut a: Adapter[M], who: peer.Participant, take result: Result[Built, router.RouterError], mut out: List[runner.room_client.RoomOut[List[Bytes], M]])
 pub fn peers[M](a: Adapter[M]) -> u64
 pub fn rights[M](a: Adapter[M], number: u32) -> Option[PeerRights]
 ```
 
 ```hirsel signatures runner/room_client
 pub type Incarnation: key + send = Incarnation(Inline[u8, 16])
-pub type RoomIn[M]: send = Part(Incarnation, u64, runner.PartKind, bool) | PartEnd | Joined(u32, store.Caller) | Left(u32) | Message(u32, M) | Lost
-pub type RoomOut[M]: send = ToPeer(u32, M) | ToRoom(M)
+pub type RoomIn[S, M]: send = Part(Incarnation, u64, runner.PartKind, bool) | PartEnd | Joined(u32, store.Caller) | State(u32, Option[S]) | Left(u32) | Message(u32, bool, M) | Gap(u32) | Dropped(u32) | Full | Lost
+pub type RoomOut[S, M]: send = ToPeer(u32, M) | ToRoom(M) | Set(Option[S])
 ```
 
 ### Membership and authority
@@ -1014,8 +1014,8 @@ identity, roster revision and relay permissions. A roster incarnation is a fresh
 16-byte identity for the room lifetime, including after an empty interval. Peer
 numbers are unique within it. Revision starts at one and counts admissions and
 removals. `room_client.next` delivers a `Part(incarnation, revision, kind,
-snapshot)` head, then `Joined`, `Message`, `Left` entries, then `PartEnd`. A gap
-produces `Lost` before the head. Session or membership end also produces `Lost`.
+snapshot)` head, then `Joined`, `State`, `Message`, `Left` entries, then `PartEnd`. A gap
+produces `Gap(count)` before the head. Session or membership end also produces `Lost`.
 `Complete` starts a full roster image. `snapshot` means all members at the revision
 have been delivered when the Part ends. `room_client.send` accepts one `RoomOut`.
 

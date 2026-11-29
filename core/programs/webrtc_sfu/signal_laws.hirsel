@@ -83,6 +83,7 @@ fn read_room_out(mut r: Sig) {
     let at = list.len(r.h.seen)
     for take o in signal.take_messages(mut r.out) {
         match take o {
+            Set(_) => fail("unexpected signaling state"),
             ToRoom(take s) => match take s {
                 Fenced(p, e) => list.push(mut r.fenced, (int.narrow(p), e, at)),
                 Published(p, id, _, _) => list.push(mut r.pubs, (int.narrow(p), id)),
@@ -106,13 +107,13 @@ fn read_room_out(mut r: Sig) {
     }
 }
 
-fn enter_room(mut r: Sig, take e: runner.room_client.RoomIn[signal.Signal]) {
+fn enter_room(mut r: Sig, take e: runner.room_client.RoomIn[List[Bytes], signal.Signal]) {
     signal.room_in(mut r.a, take e, mut r.out)
     read_room_out(mut r)
 }
 
 fn say_as(mut r: Sig, p: u32, take s: signal.Signal) {
-    let e: runner.room_client.RoomIn[signal.Signal] = Message(p, take s)
+    let e: runner.room_client.RoomIn[List[Bytes], signal.Signal] = Message(p, true, take s)
     enter_room(mut r, take e)
 }
 

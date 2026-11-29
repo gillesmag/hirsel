@@ -67,13 +67,17 @@ fn settle[M](mut a: Adapter[M], mut out: Output[M]) {
 }
 
 /// Take one entry of the room (RTC-8), in the order the room client appended them.
-pub fn room_in[M: codec](mut a: Adapter[M], take input: runner.room_client.RoomIn[M],
+pub fn room_in[M: codec](mut a: Adapter[M], take input: runner.room_client.RoomIn[List[Bytes], M],
     mut out: Output[M]) {
     if a.life != Serving {
         return
     }
     match take input {
         Lost => lose(mut a),
+        Gap(_) => lose(mut a),
+        Dropped(_) => (),
+        Full => (),
+        State(_, _) => (),
         Part(inc, revision, kind, snapshot) => {
             let starts_image = match kind {
                 Complete(_) => true,
@@ -126,7 +130,7 @@ pub fn room_in[M: codec](mut a: Adapter[M], take input: runner.room_client.RoomI
                 scratch_remove(mut r.scratch, p)
             }
         },
-        Message(p, take m) => {
+        Message(p, _, take m) => {
             let message = (a.embed.unwrap)(take m)
             if unheaded(mut a) {
                 let req = match message {

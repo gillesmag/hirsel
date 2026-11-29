@@ -17,7 +17,7 @@ fn relay_words(raw: Inline[u8, 16]) -> (u64, u64) {
     (low, high)
 }
 
-fn client_agrees(relay: RoomRelay, m: room_client.Member) -> bool {
+fn client_agrees(relay: RoomRelay, m: room_client.Member[u32]) -> bool {
     let roster = relay.rooms[0u64]
     if m.roster.incarnation != Some(relay_words(roster.incarnation)) || m.roster.revision != Some(
         roster.revision) {
@@ -35,8 +35,8 @@ fn client_agrees(relay: RoomRelay, m: room_client.Member) -> bool {
     if list.len(relay_peers) != list.len(m.roster.peers) {
         return false
     }
-    for (peer, _) in m.roster.peers {
-        if !list.contains(relay_peers, peer) {
+    for p in m.roster.peers {
+        if !list.contains(relay_peers, p.id) {
             return false
         }
     }
@@ -47,8 +47,8 @@ fn client_agrees(relay: RoomRelay, m: room_client.Member) -> bool {
 // After a Part without `snapshot`, the revision is None while a new image is partial (a
 // `Complete` Part, or a new incarnation) and otherwise stays at the last snapshot, as in F2.
 fn client_take(mut relay: RoomRelay, rounds: Latest[RoundAt], mut watcher: RoomOwner,
-    mut m: room_client.Member, mut into: List[room_client.RoomIn[u32]], code: u64) -> Result[Part,
-    u64] {
+    mut m: room_client.Member[u32], mut into: List[room_client.RoomIn[u32, u32]], code: u64) ->
+    Result[Part, u64] {
     let Some(part) = room_law_part(mut relay, rounds, mut watcher, None) else {
         return Error(code)
     }
@@ -57,7 +57,8 @@ fn client_take(mut relay: RoomRelay, rounds: Latest[RoundAt], mut watcher: RoomO
         Complete(_) => true,
         Delta(_) => m.roster.incarnation != Some(part.incarnation),
     }
-    if let Error(_) = room_client.take_part(mut m, std.codec.of_u32(), part, mut into) {
+    if let Error(_) = room_client.take_part(mut m, std.codec.of_u32(), std.codec.of_u32(), part,
+        mut into) {
         return Error(code + 1u64)
     }
     if part.snapshot {
@@ -77,7 +78,7 @@ fn client_member_leaves(mut relay: RoomRelay, rounds: Latest[RoundAt], inbox: Re
     room_law_disconnect(mut relay, rounds, inbox, mut owner)
 }
 
-fn heads_incarnation(into: List[room_client.RoomIn[u32]], words: (u64, u64)) -> bool {
+fn heads_incarnation(into: List[room_client.RoomIn[u32, u32]], words: (u64, u64)) -> bool {
     let sought = room_client.incarnation_of(words)
     for entry in into {
         if let Part(seen, _, _, _) = entry {
@@ -97,8 +98,8 @@ fn room_client_follows_relay_roster() -> Result[(), u64] {
     let (to, inbox): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(64u64)
     let (owner, _events): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(16u64)
     let seat: (u32, u64, Grant) = (8u32, 65536u64, Join)
-    let mut m = room_client.new_member()
-    let mut into: List[room_client.RoomIn[u32]] = list.new()
+    let mut m: room_client.Member[u32] = room_client.new_member()
+    let mut into: List[room_client.RoomIn[u32, u32]] = list.new()
     // Joins: the watcher (peer 1, revision 2), then A (2, 3) and B (3, 4).
     let mut watcher = room_law_seed_desk(mut relay, rounds, RoomSession(low: 1u64, high: 0u64), to,
         inbox, owner, seat)
@@ -136,8 +137,8 @@ fn room_client_follows_relay_roster() -> Result[(), u64] {
         return Error(3u64)
     }
     // A Part replayed from before the gap is out of order and changes nothing.
-    if let Error(Disorder(9u64, 4u64)) = room_client.take_part(mut m, std.codec.of_u32(), stale,
-        mut into) {} else {
+    if let Error(Disorder(9u64, 4u64)) = room_client.take_part(mut m, std.codec.of_u32(),
+        std.codec.of_u32(), stale, mut into) {} else {
         return Error(4u64)
     }
     if !client_agrees(relay, m) {
@@ -192,17 +193,17 @@ fn client_dial(tasks: Tasks, net: Net, c: Clock, random: Random, running: fixtur
         socket: session.socket, entry: 0u32, arg: list.new(), within_ms: 5000u64, idle_ms: 3000u64)
 }
 
-fn client_peers(m: room_client.Member) -> List[u32] {
+fn client_peers(m: room_client.Member[List[Bytes]]) -> List[u32] {
     let mut peers: List[u32] = list.new()
-    for (peer, _) in m.roster.peers {
-        list.push(mut peers, peer)
+    for p in m.roster.peers {
+        list.push(mut peers, p.id)
     }
     peers
 }
 
 // Reads until the client's roster image is complete at `revision` and holds exactly `peers`.
-fn client_until(mut joined_room: room_client.Room[Bytes], mut into: List[room_client.RoomIn[Bytes]],
-    peers: List[u32], revision: u64) -> bool waits {
+fn client_until(mut joined_room: room_client.Membership[List[Bytes], Bytes], mut into: List[
+    room_client.RoomIn[List[Bytes], Bytes]], peers: List[u32], revision: u64) -> bool waits {
     for _ in 0u64 .. 12u64 {
         let m = room_client.member(joined_room)
         if m.roster.revision == Some(revision) && client_peers(m) == peers {
@@ -217,7 +218,8 @@ fn client_until(mut joined_room: room_client.Room[Bytes], mut into: List[room_cl
 }
 
 // Whether the client appended a Joined, Left or Message equal to `sought`.
-fn saw(into: List[room_client.RoomIn[Bytes]], sought: room_client.RoomIn[Bytes]) -> bool {
+fn saw(into: List[room_client.RoomIn[List[Bytes], Bytes]], sought: room_client.RoomIn[List[Bytes],
+    Bytes]) -> bool {
     for entry in into {
         let same = match sought {
             Joined(b, _) => match entry {
@@ -228,8 +230,8 @@ fn saw(into: List[room_client.RoomIn[Bytes]], sought: room_client.RoomIn[Bytes])
                 Left(a) => a == b,
                 _ => false,
             },
-            Message(b, y) => match entry {
-                Message(a, x) => a == b && x == y,
+            Message(b, direct, y) => match entry {
+                Message(a, d, x) => a == b && d == direct && x == y,
                 _ => false,
             },
             _ => false,
@@ -252,9 +254,9 @@ fn room_client_over_socket(c: Clock, random: Random, tasks: Tasks, net: Net) -> 
     u64] waits {
     let running = fixture.start(room_law_settings(c, random, tasks, net, true),
         5000u64) ?=> |_| 1u64
-    let mut joined_room: room_client.Room[Bytes] = room_client.join(client_dial(tasks, net, c,
-        random, running)) ?=> |_| 2u64
-    let mut into: List[room_client.RoomIn[Bytes]] = list.new()
+    let mut joined_room: room_client.Membership[List[Bytes], Bytes] = room_client.join(client_dial(
+        tasks, net, c, random, running)) ?=> |_| 2u64
+    let mut into: List[room_client.RoomIn[List[Bytes], Bytes]] = list.new()
     // Revisions by hand: the roster is made at 1, the client's admission is 2, the raw
     // peer's is 3 and its removal 4.
     if !client_until(mut joined_room, mut into, one_peer(1u32), 2u64) || room_client.member(
@@ -281,12 +283,15 @@ fn room_client_over_socket(c: Clock, random: Random, tasks: Tasks, net: Net) -> 
     wire_client.send_frame(other, Send(0u32, Some(1u32), room_law_bytes(3u64, 0x43u8)))
     wire_client.send_frame(other, Unsubscribe(0u32))
     if !client_until(mut joined_room, mut into, one_peer(1u32), 4u64) || !saw(into, Message(2u32,
-        b"CCC")) || !saw(into, Left(2u32)) {
+        true, b"CCC")) || !saw(into, Left(2u32)) {
         return Error(9u64)
     }
     // A new session: whichever of the old seat's removal and the new admission the relay
     // takes first, the settled roster holds only the client's new peer.
     room_client.rejoin(mut joined_room) ?=> |_| 10u64
+    if list.len(room_client.peers(joined_room)) != 0 {
+        return Error(12u64)
+    }
     let mut settled = false
     for _ in 0u64 .. 12u64 {
         let m = room_client.member(joined_room)
@@ -321,8 +326,9 @@ fn room_client_keeps_quiet_link(c: Clock, random: Random, tasks: Tasks, net: Net
         5000u64) ?=> |_| 1u64
     let mut dial = client_dial(tasks, net, c, random, running)
     dial.idle_ms = 200u64
-    let mut joined_room: room_client.Room[Bytes] = room_client.join(take dial) ?=> |_| 2u64
-    let mut into: List[room_client.RoomIn[Bytes]] = list.new()
+    let mut joined_room: room_client.Membership[List[Bytes], Bytes] = room_client.join(
+        take dial) ?=> |_| 2u64
+    let mut into: List[room_client.RoomIn[List[Bytes], Bytes]] = list.new()
     if !client_until(mut joined_room, mut into, one_peer(1u32), 2u64) {
         return Error(3u64)
     }
@@ -346,10 +352,12 @@ fn room_client_keeps_quiet_link(c: Clock, random: Random, tasks: Tasks, net: Net
     Ok(())
 }
 
-fn saw_lost(into: List[room_client.RoomIn[Bytes]]) -> bool {
+fn saw_lost(into: List[room_client.RoomIn[List[Bytes], Bytes]]) -> bool {
     for entry in into {
-        if let Lost = entry {
-            return true
+        match entry {
+            Lost => return true,
+            Gap(_) => return true,
+            _ => (),
         }
     }
     false

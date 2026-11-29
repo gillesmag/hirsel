@@ -15,6 +15,15 @@ def runner_gates(out, call, Raw):
                                       "node": "//tools/buck2:sdk-node[bin/node]"},
                             files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic"},
                             data=Raw('glob(["core/core/**", "core/std/**", "core/programs/store/*.hirsel", "core/programs/runner/*.hirsel", "core/programs/runner/observe/*.hirsel", "core/programs/runner/tests/client*.mjs", "core/programs/runner/tests/client_recovery_place.hirsel", "sdk/client/*.ts", "sdk/client/*.js", "sdk/client/protocol/**"]) + ["sdk/client/package.json", "core/programs/store/hirsel.hcfg", "core/programs/runner/hirsel.hcfg", "core/tools/store_tests.py", "core/tools/std_native.py", "core/tools/contract_exec.py", "core/tools/std_contracts.py", "core/tools/case_progress.py", "tools/loopback_peer.py"]')))
+    out.append("\n" + call("hirsel_script_test", name="core-room-client-parity", script="core/tools/sdk_room.py",
+                            host=True, native_tools=True,
+                            args=["--compiler", "buck-out/tmp/cargo-bin-exe/core-room-client-parity/hirsel",
+                                  "--node", "buck-out/tmp/cargo-bin-exe/core-room-client-parity/node"],
+                            bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel",
+                                      "node": "//tools/buck2:sdk-node[bin/node]"},
+                            files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
+                                       "HIRSEL_SDK_TYPESCRIPT": "//tools/buck2:sdk-typescript"},
+                            data=Raw('glob(["core/core/**", "core/std/**", "core/programs/store/*.hirsel", "core/programs/runner/**/*.hirsel"]) + ["core/programs/store/hirsel.hcfg", "core/programs/runner/hirsel.hcfg", "core/programs/runner/tests/client_room.mjs", "core/programs/runner/tests/client_room.ts", "core/tools/store_tests.py", "core/tools/std_native.py", "core/tools/contract_exec.py", "core/tools/std_contracts.py", "core/tools/case_progress.py", "tools/loopback_peer.py", "sdk/client/package.json"]')))
     # The client conformance corpus: Runner sessions checked against the Store, replayed into
     # the TypeScript client, then each recovery control, which the corpus must reject.
     out.append("\n" + call("hirsel_script_test", name="core-client-corpus", script="core/tools/client_corpus.py",

@@ -50,7 +50,7 @@ pub type CloseWhy: send = Asked | Fault(router.RouterError)
 
 /// A room retains at most the number of output messages its admission paid for.
 pub opaque type Output[M] {
-    messages: List[runner.room_client.RoomOut[M]],
+    messages: List[runner.room_client.RoomOut[List[Bytes], M]],
     width: u64,
     dropped: u64
 }
@@ -59,7 +59,7 @@ pub fn output[M](client: ClientReservation[M]) -> Output[M] {
     Output(messages: list.new(), width: client.width, dropped: 0)
 }
 
-fn emit[M](mut out: Output[M], take message: runner.room_client.RoomOut[M]) {
+fn emit[M](mut out: Output[M], take message: runner.room_client.RoomOut[List[Bytes], M]) {
     if list.len(out.messages) == out.width {
         out.dropped += 1
         return
@@ -70,7 +70,7 @@ fn emit[M](mut out: Output[M], take message: runner.room_client.RoomOut[M]) {
     list.push(mut out.messages, take message)
 }
 
-pub fn take_messages[M](mut out: Output[M]) -> List[runner.room_client.RoomOut[M]] {
+pub fn take_messages[M](mut out: Output[M]) -> List[runner.room_client.RoomOut[List[Bytes], M]] {
     replace(mut out.messages, list.new())
 }
 
@@ -189,7 +189,8 @@ pub fn you_in[M](mut p: Rooms[M], room: peer.RoomId, you_are: Option[u32]) {
 }
 
 /// One entry of `room`'s room client, in its order.
-pub fn enter[M: codec](mut p: Rooms[M], room: peer.RoomId, take e: runner.room_client.RoomIn[M]) {
+pub fn enter[M: codec](mut p: Rooms[M], room: peer.RoomId, take e: runner.room_client.RoomIn[List[
+    Bytes], M]) {
     let Some(i) = served_at(p, room) else {
         return
     }
@@ -327,7 +328,8 @@ pub fn ledgers[M](p: Rooms[M]) -> View[Ledger[M]] in p {
 }
 
 /// Take `room`'s messages for its room client.
-pub fn take_out[M](mut p: Rooms[M], room: peer.RoomId) -> List[runner.room_client.RoomOut[M]] {
+pub fn take_out[M](mut p: Rooms[M], room: peer.RoomId) -> List[runner.room_client.RoomOut[List[
+    Bytes], M]] {
     let Some(i) = served_at(p, room) else {
         return list.new()
     }

@@ -5,27 +5,33 @@
 // One life of a room's roster: the 16 bytes the relay drew, in order.
 pub type Incarnation: key + send = Incarnation(Inline[u8, 16])
 
-// Each room Part is its head, then its Joined, Message and Left entries in that order, then
-// PartEnd. Lost says messages were dropped: before a Part's head when the relay reports a gap,
-// or alone when the session or membership ended, after which nothing more of it arrives.
-pub type RoomIn[M]: send = Part(Incarnation, u64, runner.PartKind, bool) | PartEnd | Joined(u32,
-    store.Caller) | Left(u32) | Message(u32, M) | Lost
+// Gap counts missed inbound messages and Dropped counts refused outbound messages. Both
+// precede the Part head. Lost ends the membership. Message retains the wire's direct flag.
+pub type RoomIn[S, M]: send = Part(Incarnation, u64, runner.PartKind, bool) | PartEnd | Joined(u32,
+    store.Caller) | State(u32, Option[S]) | Left(u32) | Message(u32, bool, M) | Gap(u32) | Dropped(
+    u32) | Full | Lost
 
-pub type RoomOut[M]: send = ToPeer(u32, M) | ToRoom(M)
+pub type RoomOut[S, M]: send = ToPeer(u32, M) | ToRoom(M) | Set(Option[S])
 
 pub type RoomError: send = Connect(std.wsock.Error) | Encode(std.codec.EncodeError) | Decode(
     std.codec.DecodeError) | Disorder(u64, u64) | Closed
+
+pub type Peer[S]: send {
+    id: u32,
+    caller: store.Caller,
+    state: Option[S],
+}
 
 // The roster as the relay has told it. A Part from another incarnation replaces it. A
 // `Complete` Part on the same incarnation starts a new membership's image: each peer it shows
 // continues, and a peer it has not shown by the Part with `snapshot` set has left. `revision`
 // is the membership revision at which `peers` is complete, None while an image is partial;
 // `at` is the newest revision told in this incarnation, which a later Part never lowers.
-pub type Roster: send {
+pub type Roster[S]: send {
     incarnation: Option[(u64, u64)],
     revision: Option[u64],
     at: u64,
-    peers: List[(u32, store.Caller)],
+    peers: List[Peer[S]],
     unconfirmed: Option[List[u32]],
 }
 
@@ -54,27 +60,34 @@ pub type Dial: send {
 
 // One membership as the client sees it: the roster, its own peer number while admitted,
 // and whether the room was full when it asked.
-pub type Member: send {
-    roster: Roster,
+pub type Member[S]: send {
+    roster: Roster[S],
     you: Option[u32],
     full: bool,
 }
 
-pub opaque type Room[M] {
+// The byte-state room used by native service peers. Membership also supports a distinct
+// registered state type, such as a record shared with a generated SDK.
+pub type Room[M] = Membership[Bytes, M]
+
+pub opaque type Membership[S, M] {
     conn: Option[wire_client.Conn],
     dial: Dial,
     message: std.codec.Codec[M],
-    member: Member,
+    state: std.codec.Codec[S],
+    member: Member[S],
+    stored: Option[Latest[wire_client.RoomState]],
+    pending: Option[Receiver[()]],
 }
 
 // The client's one room subscription on its session.
 const ROOM_SUB: u32 = 0u32
 
-pub fn empty_roster() -> Roster {
+pub fn empty_roster[S]() -> Roster[S] {
     Roster(incarnation: None, revision: None, at: 0u64, peers: list.new(), unconfirmed: None)
 }
 
-pub fn new_member() -> Member {
+pub fn new_member[S]() -> Member[S] {
     Member(roster: empty_roster(), you: None, full: false)
 }
 
@@ -88,9 +101,9 @@ pub fn incarnation_of(words: (u64, u64)) -> Incarnation {
     Incarnation(raw)
 }
 
-fn peer_at(peers: List[(u32, store.Caller)], peer: u32) -> Option[u64] {
-    list.position(peers, scoped fn(entry: (u32, store.Caller)) -> bool {
-        entry.0 == peer
+fn peer_at[S](entries: List[Peer[S]], peer: u32) -> Option[u64] {
+    list.position(entries, scoped fn(entry: Peer[S]) -> bool {
+        entry.id == peer
     })
 }
 
@@ -102,18 +115,19 @@ fn forget(mut pending: Option[List[u32]], peer: u32) {
     }
 }
 
-// Applies one Part's roster: head, joined, left, then the snapshot. A full Part's zero head
+// Applies one Part's roster: head, joined, states, left, then the snapshot. A full Part's zero head
 // says nothing about the roster. A Part on the same incarnation whose revision is below one
 // already told is out of order, and nothing of it is applied.
-pub fn apply(mut r: Roster, part: runner.Part) -> Result[Change, RoomError] {
+fn apply_decoded[S: codec](mut r: Roster[S], part: runner.Part, states: List[(u32, Option[S])]) ->
+    Result[Change, RoomError] {
     let mut change = Change(renewed: false, joined: list.new(), left: list.new())
     if part.kind == Delta(true) {
         return Ok(take change)
     }
     if r.incarnation != Some(part.incarnation) {
         change.renewed = true
-        for (peer, _) in r.peers {
-            list.push(mut change.left, peer)
+        for p in r.peers {
+            list.push(mut change.left, p.id)
         }
         list.clear(mut r.peers)
         r.unconfirmed = None
@@ -125,8 +139,8 @@ pub fn apply(mut r: Roster, part: runner.Part) -> Result[Change, RoomError] {
         }
         if let Complete(_) = part.kind {
             let mut shown: List[u32] = list.with_capacity(list.len(r.peers))
-            for (peer, _) in r.peers {
-                list.push(mut shown, peer)
+            for p in r.peers {
+                list.push(mut shown, p.id)
             }
             r.unconfirmed = Some(take shown)
             r.revision = None
@@ -136,10 +150,15 @@ pub fn apply(mut r: Roster, part: runner.Part) -> Result[Change, RoomError] {
     for (peer, caller) in part.joined {
         forget(mut r.unconfirmed, peer)
         if let Some(i) = peer_at(r.peers, peer) {
-            r.peers[i] = (peer, clone(caller))
+            r.peers[i] = Peer(id: peer, caller: clone(caller), state: None)
         } else {
-            list.push(mut r.peers, (peer, clone(caller)))
+            list.push(mut r.peers, Peer(id: peer, caller: clone(caller), state: None))
             list.push(mut change.joined, peer)
+        }
+    }
+    for (peer, state) in states {
+        if let Some(i) = peer_at(r.peers, peer) {
+            r.peers[i].state = clone(state)
         }
     }
     for peer in part.left {
@@ -162,35 +181,60 @@ pub fn apply(mut r: Roster, part: runner.Part) -> Result[Change, RoomError] {
     Ok(take change)
 }
 
-// Takes one room Part: applies it to the member and appends what it says, in the order the
-// relay wrote it: Lost first when the relay dropped messages for this member (`gap`), then the
-// head, Joined, Message and Left entries, and PartEnd. A full Part (the room had no seat)
-// carries no roster and appends nothing. Every message is decoded before anything is applied,
-// so a Part that fails applies nothing.
-pub fn take_part[M: codec](mut m: Member, message: std.codec.Codec[M], part: runner.Part,
-    mut into: List[RoomIn[M]]) -> Result[(), RoomError] {
+fn decode_states[S: codec](state: std.codec.Codec[S], part: runner.Part) -> Result[List[(u32,
+    Option[S])], RoomError] {
+    let mut states: List[(u32, Option[S])] = list.with_capacity(list.len(part.states))
+    for (peer, raw) in part.states {
+        let value = match raw {
+            Some(bytes_value) => Some(std.codec.decode(state, bytes_value) ?=> |e| Decode(e)),
+            None => None,
+        }
+        list.push(mut states, (peer, take value))
+    }
+    Ok(take states)
+}
+
+// Apply roster changes without consuming messages.
+pub fn apply[S: codec](mut r: Roster[S], part: runner.Part) -> Result[Change, RoomError] {
+    let state: std.codec.Codec[S] = std.codec.of()
+    let states = decode_states(state, part)?
+    apply_decoded(mut r, part, states)
+}
+
+// Decode the entire Part before changing the roster or exposing any events.
+pub fn take_part[S: codec, M: codec](mut m: Member[S], state: std.codec.Codec[S],
+    message: std.codec.Codec[M], part: runner.Part, mut into: List[RoomIn[S, M]]) -> Result[(),
+    RoomError] {
     if part.kind == Delta(true) {
         m.full = true
         m.you = None
+        list.push(mut into, Full)
         return Ok(())
     }
-    let mut messages: List[RoomIn[M]] = list.with_capacity(list.len(part.msgs))
-    for (from, _, raw) in part.msgs {
+    let states = decode_states(state, part)?
+    let mut messages: List[RoomIn[S, M]] = list.with_capacity(list.len(part.msgs))
+    for (from, direct, raw) in part.msgs {
         let value = std.codec.decode(message, raw) ?=> |e| Decode(e)
-        list.push(mut messages, Message(from, take value))
+        list.push(mut messages, Message(from, direct, take value))
     }
-    let _ = apply(mut m.roster, part)?
+    let _ = apply_decoded(mut m.roster, part, states)?
     if let Complete(you) = part.kind {
         m.you = you
         m.full = false
     }
     if part.gap != 0u32 {
-        list.push(mut into, Lost)
+        list.push(mut into, Gap(part.gap))
+    }
+    if part.lost != 0u32 {
+        list.push(mut into, Dropped(part.lost))
     }
     list.push(mut into, Part(incarnation_of(part.incarnation), part.revision, part.kind,
         part.snapshot))
     for (peer, caller) in part.joined {
         list.push(mut into, Joined(peer, clone(caller)))
+    }
+    for take (peer, take value) in states {
+        list.push(mut into, State(peer, take value))
     }
     list.reverse(mut messages)
     while let Some(take entry) = list.pop(mut messages) {
@@ -215,29 +259,31 @@ fn connect(d: Dial) -> Result[wire_client.Conn, RoomError] waits {
 }
 
 // Opens a session and asks to join the room. The admission arrives as the first Part.
-pub fn join[M: codec](take dial: Dial) -> Result[Room[M], RoomError] waits {
+pub fn join[S: codec, M: codec](take dial: Dial) -> Result[Membership[S, M], RoomError] waits {
     let conn = connect(dial)?
-    Ok(Room(conn: Some(take conn), dial: take dial, message: std.codec.of(), member: new_member()))
+    Ok(Membership(conn: Some(take conn), dial: take dial, message: std.codec.of(),
+        state: std.codec.of(), member: new_member(), stored: None, pending: None))
 }
 
-// A new session and membership, after Lost. The roster is kept, so the new membership's image
-// continues it or, from another incarnation, replaces it.
-pub fn rejoin[M: codec](mut room: Room[M]) -> Result[(), RoomError] waits {
+// A new session starts without a roster. The stored local state survives the reconnect.
+pub fn rejoin[S: codec, M: codec](mut room: Membership[S, M]) -> Result[(), RoomError] waits {
     if let Some(old) = replace(mut room.conn, None) {
         let _ = wire_client.close(take old)
     }
-    room.member.you = None
-    room.member.full = false
+    room.member = new_member()
+    room.pending = None
     let conn = connect(room.dial)?
     room.conn = Some(take conn)
     Ok(())
 }
 
 // Sends one message. Closed when the session has ended; the next `next` then says Lost.
-pub fn send[M: codec](mut room: Room[M], take out: RoomOut[M]) -> Result[(), RoomError] waits {
+pub fn send[S: codec, M: codec](mut room: Membership[S, M], take out: RoomOut[S, M]) -> Result[(),
+    RoomError] waits {
     let (to, take value) = match take out {
         ToPeer(peer, take m) => (Some(peer), take m),
         ToRoom(take m) => (None, take m),
+        Set(take state) => return set(mut room, take state),
     }
     let mut raw: Bytes = list.new()
     std.codec.encode(room.message, value, mut raw) ?=> |e| Encode(e)
@@ -252,7 +298,59 @@ pub fn send[M: codec](mut room: Room[M], take out: RoomOut[M]) -> Result[(), Roo
     Ok(())
 }
 
-fn ended[M](mut room: Room[M], mut into: List[RoomIn[M]]) waits {
+// Retain the newest encoded value through admission and rejoin. While the writer owns a
+// wake, later calls replace its value without putting another frame on the command queue.
+pub fn set[S: codec, M](mut room: Membership[S, M], take state: Option[S]) -> Result[(),
+    RoomError] waits {
+    let value: Option[Bytes] = match take state {
+        Some(take v) => {
+            let mut raw: Bytes = list.new()
+            std.codec.encode(room.state, v, mut raw) ?=> |e| Encode(e)
+            Some(take raw)
+        },
+        None => None,
+    }
+    let next_value = arc.new(wire_client.RoomState(value: take value))
+    if let Some(stored) = room.stored {
+        latest.publish(stored, take next_value)
+    } else {
+        room.stored = Some(latest.new(take next_value))
+    }
+    flush_state(mut room)
+}
+
+fn flush_state[S, M](mut room: Membership[S, M]) -> Result[(), RoomError] waits {
+    if room.member.you == None {
+        return Ok(())
+    }
+    if let Some(take pending) = replace(mut room.pending, None) {
+        if let Error(Empty) = channel.try_receive(pending) {
+            room.pending = Some(take pending)
+            return Ok(())
+        }
+    }
+    let value = match room.stored {
+        Some(stored) => latest.handle(stored),
+        None => return Ok(()),
+    }
+    let Some(conn) = replace(mut room.conn, None) else {
+        return Error(Closed)
+    }
+    let (done, pending): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let sent = channel.send(conn.to, RoomSet(ROOM_SUB, take value, take done))
+    room.conn = Some(take conn)
+    if let Error(_) = sent {
+        return Error(Closed)
+    }
+    room.pending = Some(take pending)
+    Ok(())
+}
+
+pub fn peers[S, M](room: Membership[S, M]) -> View[List[Peer[S]]] in room {
+    view room.member.roster.peers
+}
+
+fn ended[S, M](mut room: Membership[S, M], mut into: List[RoomIn[S, M]]) waits {
     if let Some(old) = replace(mut room.conn, None) {
         let _ = wire_client.close(take old)
     }
@@ -264,8 +362,8 @@ fn ended[M](mut room: Room[M], mut into: List[RoomIn[M]]) waits {
 // Reads the session's next frame and appends what it says of the room (take_part). Returns
 // false once the session or the membership has ended, after appending Lost. A Part out of
 // order, or a message that does not decode, ends the session and returns the error after Lost.
-pub fn next[M: codec](mut room: Room[M], mut into: List[RoomIn[M]]) -> Result[bool,
-    RoomError] waits {
+pub fn next[S: codec, M: codec](mut room: Membership[S, M], mut into: List[RoomIn[S, M]]) -> Result[
+    bool, RoomError] waits {
     let Some(conn) = replace(mut room.conn, None) else {
         return Ok(false)
     }
@@ -276,8 +374,8 @@ pub fn next[M: codec](mut room: Room[M], mut into: List[RoomIn[M]]) -> Result[bo
 
 // `next` without waiting for a frame: true with nothing appended when none has come. A
 // service that drives the room from a media loop polls it once a turn (RTC-8, S7).
-pub fn try_next[M: codec](mut room: Room[M], mut into: List[RoomIn[M]]) -> Result[bool,
-    RoomError] waits {
+pub fn try_next[S: codec, M: codec](mut room: Membership[S, M], mut into: List[RoomIn[S, M]]) ->
+    Result[bool, RoomError] waits {
     let Some(conn) = replace(mut room.conn, None) else {
         return Ok(false)
     }
@@ -289,8 +387,8 @@ pub fn try_next[M: codec](mut room: Room[M], mut into: List[RoomIn[M]]) -> Resul
     took(mut room, take frame, mut into)
 }
 
-fn took[M: codec](mut room: Room[M], take frame: Result[runner.Frame, ReceiveError], mut into: List[
-    RoomIn[M]]) -> Result[bool, RoomError] waits {
+fn took[S: codec, M: codec](mut room: Membership[S, M], take frame: Result[runner.Frame,
+    ReceiveError], mut into: List[RoomIn[S, M]]) -> Result[bool, RoomError] waits {
     let parts = match take frame {
         Ok(Live(take parts)) => take parts,
         Ok(Ended(sub, _)) => {
@@ -302,6 +400,7 @@ fn took[M: codec](mut room: Room[M], take frame: Result[runner.Frame, ReceiveErr
         },
         Ok(_) => return Ok(true),
         Error(_) => {
+            room.member.roster = empty_roster()
             ended(mut room, mut into)
             return Ok(false)
         },
@@ -310,17 +409,21 @@ fn took[M: codec](mut room: Room[M], take frame: Result[runner.Frame, ReceiveErr
         if part.sub != ROOM_SUB {
             continue
         }
-        if let Error(e) = take_part(mut room.member, room.message, part, mut into) {
+        if let Error(e) = take_part(mut room.member, room.state, room.message, part, mut into) {
+            room.member.roster = empty_roster()
             ended(mut room, mut into)
             return Error(e)
+        }
+        if let Complete(Some(_)) = part.kind {
+            flush_state(mut room)?
         }
     }
     Ok(true)
 }
 
 // Leaves the room and ends the session.
-pub fn leave[M](take room: Room[M]) -> bool waits {
-    let Room(conn: take conn, ..) = take room
+pub fn leave[S, M](take room: Membership[S, M]) -> bool waits {
+    let Membership(conn: take conn, ..) = take room
     let Some(open) = take conn else {
         return true
     }
@@ -328,6 +431,6 @@ pub fn leave[M](take room: Room[M]) -> bool waits {
     wire_client.close(take open)
 }
 
-pub fn member[M](room: Room[M]) -> Member {
+pub fn member[S: codec, M](room: Membership[S, M]) -> Member[S] {
     clone(room.member)
 }

@@ -229,10 +229,10 @@ fn unit_task(take s: Start) -> Result[(), ServeError] waits {
 // ---- Room clients (RTC-10 The control plane) ----
 // What a room client's task posts to unit 0, in its order: the service's own peer number
 // when it changes, then the room's entries.
-type Entry[M: send]: send = In(runner.room_client.RoomIn[M]) | You(Option[u32])
+type Entry[M: send]: send = In(runner.room_client.RoomIn[List[Bytes], M]) | You(Option[u32])
 
 // What unit 0 hands a room client: a message for the room, or the end of the room.
-type Outgoing[M: send]: send = Say(runner.room_client.RoomOut[M]) | Quit
+type Outgoing[M: send]: send = Say(runner.room_client.RoomOut[List[Bytes], M]) | Quit
 
 type ClientStart[M: send]: send {
     room: peer.RoomId,
@@ -275,7 +275,7 @@ fn room_client_task[M: codec + send](tasks: Tasks, room: peer.RoomId,
 fn run_room_client[M: codec + send](take s: ClientStart[M]) waits {
     let ClientStart(room: room, dial: take dial, entries: take entries, ready: take ready,
         outs: take outs, clock: clock, timing: timing, until: until) = take s
-    let mut joined: Option[runner.room_client.Room[M]] = None
+    let mut joined: Option[runner.room_client.Membership[List[Bytes], M]] = None
     let mut down = true
     let mut retry_at = 0u64
     let mut retry_ns = timing.rejoin_initial_ns
@@ -295,8 +295,8 @@ fn run_room_client[M: codec + send](take s: ClientStart[M]) waits {
                 joined = Some(take c)
             } else {
                 let first: runner.room_client.Dial = clone(dial)
-                let entry: Result[runner.room_client.Room[M], runner.room_client.RoomError] =
-                    runner.room_client.join(take first)
+                let entry: Result[runner.room_client.Membership[List[Bytes], M],
+                    runner.room_client.RoomError] = runner.room_client.join(take first)
                 match take entry {
                     Ok(take r) => {
                         joined = Some(take r)
@@ -314,7 +314,7 @@ fn run_room_client[M: codec + send](take s: ClientStart[M]) waits {
         }
         if let Some(take r) = replace(mut joined, None) {
             let mut c = take r
-            let mut into: List[runner.room_client.RoomIn[M]] = list.new()
+            let mut into: List[runner.room_client.RoomIn[List[Bytes], M]] = list.new()
             if !down {
                 match runner.room_client.try_next(mut c, mut into) {
                     Ok(true) => (),

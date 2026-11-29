@@ -134,7 +134,7 @@ pub fn client_reservation[M: send](f: Funding, message: Option[M]) -> Result[Cli
     let Some(outs) = charge.channel(bytes[Outgoing[M]], n) else {
         return Error(FundingBound("place.sfu.room_out"))
     }
-    let Some(buffer) = charge.seq(bytes[runner.room_client.RoomOut[M]], n) else {
+    let Some(buffer) = charge.seq(bytes[runner.room_client.RoomOut[List[Bytes], M]], n) else {
         return Error(FundingBound("place.sfu.room_out"))
     }
     let total = int.saturating_add(task_bytes, int.saturating_add(entries, int.saturating_add(outs,
