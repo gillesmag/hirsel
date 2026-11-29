@@ -16,6 +16,10 @@ KEYS["writer"] = b"writer-fixture-secret"
 
 
 class SinkHandler(ArchiveHandler):
+    # Headers and body are separate writes. A delayed ACK on a small range
+    # response otherwise costs a TCP timer tick during a serial graph walk.
+    disable_nagle_algorithm = True
+
     def request(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         self.role = self.principal(body)
