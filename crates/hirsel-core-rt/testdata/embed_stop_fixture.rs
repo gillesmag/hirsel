@@ -6,14 +6,14 @@ use hirsel_core_rt::{
     allocator::try_allocate_raw,
     block::Block,
     channel::{hirsel_core_channel_new, hirsel_core_receive},
-    counted,
-    fiber::{self, RUNTIME_ROOM},
-    isa,
+    counted, fiber, isa,
     process::Config,
-    run_stop::{EndReason, Execution, run_contained_worker},
+    run_stop::{Execution, run_contained_worker},
     steps::{self, EMBED_QUANTUM},
     tasks::ValueLayout,
 };
+use hirsel_rt_kernel::run_stop::EndReason;
+use hirsel_rt_kernel::worker_fault::{RUNTIME_ROOM, room};
 use hirsel_rt_kernel::{process::MainResult, tasks::SchedulerProvider};
 use std::{
     alloc::Layout,
@@ -184,7 +184,7 @@ pub unsafe extern "C" fn embed_fixture_refused_growth_fault(name_buf: *mut u8, c
     }
 }
 
-/// Refused stack growth during `fiber::room` pre-commit before a locked op ->
+/// Refused stack growth during `room` pre-commit before a locked op ->
 /// fail-closed "HostMemory", lock never stranded, whole-region munmap observed,
 /// clean restart reusing the lock.
 #[unsafe(no_mangle)]
@@ -208,8 +208,8 @@ pub unsafe extern "C" fn embed_fixture_refused_growth_room(name_buf: *mut u8, ca
                 wrap_reset_munmap_log();
                 wrap_arm_fail_next_mprotect(base, len);
             }
-            if let Err(stop) = fiber::room(RUNTIME_ROOM) {
-                hirsel_core_rt::run_stop::raise(stop);
+            if let Err(stop) = room(RUNTIME_ROOM) {
+                hirsel_rt_kernel::run_stop::raise(stop);
             }
             let mut g = ROOM_LOCK.lock().unwrap();
             *g += 1;
@@ -269,7 +269,7 @@ pub unsafe extern "C" fn embed_fixture_lock_held_malloc_refusal(
         unsafe { wrap_disarm_fail_malloc() };
         drop(g);
         if let Err(stop) = res {
-            hirsel_core_rt::run_stop::raise(stop);
+            hirsel_rt_kernel::run_stop::raise(stop);
         }
         0
     }

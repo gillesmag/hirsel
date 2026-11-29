@@ -84,7 +84,7 @@ impl Helpers {
         p: &'static Pool,
         class: HostCall,
         job: HostJob,
-    ) -> Result<(), crate::run_stop::Stop> {
+    ) -> Result<(), hirsel_rt_kernel::run_stop::Stop> {
         let pool = &p.helpers;
         let mut s = pool.state.lock().unwrap();
         let reserve = p.plan.reserved_system_threads;
@@ -94,7 +94,9 @@ impl Helpers {
             // A peer cannot borrow an unused system seat.
             let spare = s.unoccupied_system(reserve);
             if s.live() >= total.saturating_sub(spare) {
-                return Err(crate::run_stop::Stop::from_static(b"HostThreads"));
+                return Err(hirsel_rt_kernel::run_stop::Stop::from_static(
+                    b"HostThreads",
+                ));
             }
             s.peers += 1;
             s.update_peaks();
@@ -108,7 +110,7 @@ impl Helpers {
                 })
                 .map_err(|_| {
                     s.peers -= 1;
-                    crate::run_stop::Stop::from_static(b"HostThreads")
+                    hirsel_rt_kernel::run_stop::Stop::from_static(b"HostThreads")
                 })?;
             return Ok(());
         }
@@ -130,7 +132,9 @@ impl Helpers {
             // The host envelope is full of peer calls and has no thread
             // that could drain this lane.
             lane.jobs.pop_back();
-            return Err(crate::run_stop::Stop::from_static(b"HostThreads"));
+            return Err(hirsel_rt_kernel::run_stop::Stop::from_static(
+                b"HostThreads",
+            ));
         }
         if lane.jobs.len() > lane.idle && lane.live < lane_cap && headroom {
             match thread::Builder::new()
@@ -149,7 +153,9 @@ impl Helpers {
                 }
                 Err(_) => {
                     lane.jobs.pop_back();
-                    return Err(crate::run_stop::Stop::from_static(b"HostThreads"));
+                    return Err(hirsel_rt_kernel::run_stop::Stop::from_static(
+                        b"HostThreads",
+                    ));
                 }
             }
         }
@@ -159,7 +165,7 @@ impl Helpers {
 
     fn enqueue(p: &'static Pool, class: HostCall, job: HostJob) {
         if let Err(stop) = Self::try_enqueue(p, class, job) {
-            crate::run_stop::raise(stop);
+            hirsel_rt_kernel::run_stop::raise(stop);
         }
     }
 

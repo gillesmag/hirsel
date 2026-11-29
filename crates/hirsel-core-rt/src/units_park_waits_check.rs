@@ -100,9 +100,11 @@ const WAITS: usize = 11;
 /// The waits a hand-off can land on: each one's wake comes from the helper.
 
 /// The furthest wait the client has reached (see the module docs).
-static REACHED: super::seam::AtomicU64 = super::seam::AtomicU64::new(0);
+static REACHED: hirsel_rt_kernel::unit::atomics::AtomicU64 =
+    hirsel_rt_kernel::unit::atomics::AtomicU64::new(0);
 /// The wait the client last parked at with its stack given back.
-static PARKED: super::seam::AtomicU64 = super::seam::AtomicU64::new(0);
+static PARKED: hirsel_rt_kernel::unit::atomics::AtomicU64 =
+    hirsel_rt_kernel::unit::atomics::AtomicU64::new(0);
 /// What the client observed, in order.
 static LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// Per wait: returned stacks.

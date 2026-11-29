@@ -56,7 +56,8 @@ pub(super) fn launch_planned(
     let run: &'static (dyn Fn(&crate::entry::OsConfig) -> u8 + Sync) =
         unsafe { std::mem::transmute(run) };
     LIVE.store(k, Ordering::SeqCst);
-    enable_pool();
+    // SAFETY: the pool has been installed before workers can enter it.
+    unsafe { hirsel_rt_kernel::unit::enable_pool() };
     let p = pool();
     let memory_thread = p
         .memory
@@ -101,7 +102,7 @@ pub(super) fn launch_planned(
     drop(memory_thread);
     // A stop recorded after the root unit returned still ends the run.
     if let Some(stop) = generation.stop() {
-        crate::process::uncontained_stop(stop);
+        hirsel_rt_kernel::process::uncontained_stop(stop);
     }
     // Every recording block is in its file before the run reports.
     #[cfg(feature = "record")]

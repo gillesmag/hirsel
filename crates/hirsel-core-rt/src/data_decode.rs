@@ -172,9 +172,7 @@ pub unsafe extern "C" fn hirsel_core_data_decode(
 
 fn refusal(cx: &mut Context, kind: ErrorKind, site: u64) -> u8 {
     match kind {
-        ErrorKind::HostMemory => {
-            crate::run_stop::raise(crate::run_stop::Stop::from_static(b"HostMemory"))
-        }
+        ErrorKind::HostMemory => hirsel_rt_kernel::run_stop::stop_static(b"HostMemory"),
         ErrorKind::Capacity {
             requested,
             available,
@@ -183,7 +181,7 @@ fn refusal(cx: &mut Context, kind: ErrorKind, site: u64) -> u8 {
             unsafe {
                 causes::record_capacity(
                     cx,
-                    crate::Capacity {
+                    hirsel_rt_kernel::limit::Capacity {
                         requested,
                         available,
                     },

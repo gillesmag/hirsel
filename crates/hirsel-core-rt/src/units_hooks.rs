@@ -2,17 +2,12 @@
 //! these, so an executable that never enables the pool keeps none of it.
 use super::host_calls::{HostCall, run_off_slot};
 use super::{
-    POOL, Pool, Ready, SharedMemory, cur, park_unit, pool_memory, reply, sync::AtomicBool,
-    wake_unit_by_id, yield_unit_if_needed,
+    POOL, Pool, Ready, SharedMemory, cur, park_unit, pool_memory, reply, wake_unit_by_id,
+    yield_unit_if_needed,
 };
 use crate::fiber::Stack;
-use std::sync::{OnceLock, atomic::Ordering};
-
-pub(super) static UNTIED_ON: AtomicBool = AtomicBool::new(false);
-#[inline]
-pub(crate) fn untied() -> bool {
-    UNTIED_ON.load(Ordering::Relaxed)
-}
+use hirsel_rt_kernel::unit::untied;
+use std::sync::OnceLock;
 
 pub(super) struct PoolHooks {
     pub(super) memory: fn() -> Option<&'static dyn SharedMemory>,
@@ -20,10 +15,8 @@ pub(super) struct PoolHooks {
     pub(super) return_root_stack: fn(Stack) -> Result<(), Stack>,
     pub(super) park: fn(Option<u64>),
     pub(super) maybe_yield: fn(),
-    pub(super) wake: fn(u32),
     pub(super) off_slot: fn(HostCall, &mut (dyn FnMut() + Send)) -> bool,
     pub(super) take_ready: fn(&mut dyn FnMut(u64, Ready)),
-    stop: fn(),
     pub(super) file_poller: fn() -> Option<&'static hirsel_core_net::Poller>,
     pub(super) file_request: unsafe fn(hirsel_core_net::FileEntry) -> std::io::Result<i32>,
 }
@@ -37,31 +30,26 @@ pub(super) fn install_pool(pool: Pool) {
         return_root_stack: return_unit_root_stack,
         park: park_unit,
         maybe_yield: yield_unit_if_needed,
-        wake: wake_unit_by_id,
         off_slot: run_off_slot,
         take_ready: super::poll::take_ready,
-        stop: super::host_calls::stop_installed_pool,
         file_poller: reply::current_file_poller,
         file_request: reply::file_request_pool,
     });
+    hirsel_rt_kernel::extent::install_stock(|| {
+        pool_memory().map(|memory| memory as &dyn hirsel_rt_kernel::extent::HeapStock)
+    });
+    hirsel_rt_kernel::unit::install_wake(hirsel_rt_kernel::unit::Wake {
+        unit: wake_unit_by_id,
+        stop: super::host_calls::stop_installed_pool,
+    });
     // Publish the stop callback before the pool can be observed by another thread.
     let _ = POOL.set(pool);
-}
-
-pub(super) fn enable_pool() {
-    UNTIED_ON.store(true, Ordering::SeqCst);
 }
 
 // A launcher installs these callbacks before any worker starts. A tied
 // scheduler does not name the pool's records or queues through its wait path.
 pub(super) fn pool_hooks() -> &'static PoolHooks {
     POOL_HOOKS.get().unwrap()
-}
-
-pub(crate) fn wake_all_for_stop() {
-    if let Some(hooks) = POOL_HOOKS.get() {
-        (hooks.stop)();
-    }
 }
 
 pub(crate) fn take_xready(mut each: impl FnMut(u64, Ready)) {

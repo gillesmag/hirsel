@@ -9,6 +9,7 @@
 //! (`relink`) or a union (`unite`) therefore moves whole lists in O(1), and
 //! never walks another root's slots.
 use super::{Domain, Funding, Payer, Slot};
+use crate::mailbox::{Batch, Refund};
 use std::{
     cell::{Cell, UnsafeCell},
     collections::HashMap,
@@ -39,7 +40,7 @@ impl Queue {
     pub(super) fn is_empty(&self) -> bool {
         self.head.is_none()
     }
-    #[cfg(test)]
+    #[cfg(feature = "unit-check")]
     pub(super) fn debug_state(&self) -> (Option<usize>, Option<usize>, Option<u64>, Option<usize>) {
         let id = |p: Option<NonNull<Slot>>| p.map(|p| unsafe { p.as_ref().id });
         (
@@ -60,7 +61,7 @@ pub(super) struct Inbox {
     // Only the owner's Remote reads or writes the root list.
     head: UnsafeCell<Option<NonNull<Slot>>>,
 }
-#[cfg(test)]
+#[cfg(feature = "unit-check")]
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct InboxSnapshot {
     owner: u64,
@@ -73,7 +74,7 @@ pub(super) struct InboxSnapshot {
 impl Inbox {
     // Only the table lease changes these counts: one per initialized live record
     // (including forwarding records) and one for the domain's bound inbox cache.
-    #[cfg(test)]
+    #[cfg(feature = "unit-check")]
     pub(super) fn debug_state(&self) -> InboxSnapshot {
         InboxSnapshot {
             owner: self.owner,
@@ -118,22 +119,13 @@ pub(super) struct Remote {
     unassigned: Option<NonNull<Slot>>,
     queued: usize,
     #[cfg(feature = "record")]
-    retirements: HashMap<NonNull<Slot>, Vec<crate::tape::Retirement>>,
+    retirements: HashMap<NonNull<Slot>, Vec<crate::recording::Retirement>>,
     /// Folded posts from other recorded units, in posting order: each one's
     /// payer, bytes and poster, for their refund `TAKE`s.
     #[cfg(feature = "record")]
     taken: Vec<(Payer, u64, usize)>,
-    /// Real refund posts from other units held during replay until a refund
-    /// `TAKE` credits their limit ordinal (or the domain retires).
     #[cfg(feature = "record")]
-    held_foreign: HashMap<NonNull<Slot>, u64>,
-    #[cfg(feature = "record")]
-    held_foreign_zeros: HashMap<NonNull<Slot>, usize>,
-    /// Bytes credited by replayed refund `TAKE`s ahead of any real foreign post.
-    #[cfg(feature = "record")]
-    replayed_refunds: HashMap<NonNull<Slot>, u64>,
-    #[cfg(feature = "record")]
-    replayed_zeros: HashMap<NonNull<Slot>, usize>,
+    replay: crate::recording::Refunds,
 }
 impl Remote {
     pub(super) fn new() -> Self {
@@ -146,13 +138,7 @@ impl Remote {
             #[cfg(feature = "record")]
             taken: Vec::new(),
             #[cfg(feature = "record")]
-            held_foreign: HashMap::default(),
-            #[cfg(feature = "record")]
-            held_foreign_zeros: HashMap::default(),
-            #[cfg(feature = "record")]
-            replayed_refunds: HashMap::default(),
-            #[cfg(feature = "record")]
-            replayed_zeros: HashMap::default(),
+            replay: Default::default(),
         }
     }
     pub(super) fn inbox(&mut self, owner: u64) -> NonNull<Inbox> {
@@ -183,11 +169,11 @@ impl Remote {
             }
         }
     }
-    #[cfg(test)]
+    #[cfg(feature = "unit-check")]
     pub(super) fn inbox_count(&self) -> usize {
         self.inboxes.len()
     }
-    #[cfg(test)]
+    #[cfg(feature = "unit-check")]
     pub(super) fn debug_state(&self) -> (usize, Option<usize>, Vec<InboxSnapshot>) {
         let mut inboxes: Vec<_> = self.inboxes.values().map(|v| v.debug_state()).collect();
         inboxes.sort();
@@ -424,7 +410,7 @@ impl Remote {
         }
     }
     /// Each inbox's queued slot ids by root, for routing laws.
-    #[cfg(test)]
+    #[cfg(feature = "unit-check")]
     pub(super) fn routed(&self) -> Vec<(u64, Vec<(usize, Vec<usize>)>)> {
         let mut out: Vec<_> = self
             .inboxes
@@ -475,97 +461,14 @@ impl Remote {
         out.sort();
         out
     }
-    #[cfg(test)]
+    #[cfg(feature = "unit-check")]
     pub(super) fn pending_for(&self, owner: u64) -> bool {
         self.inboxes
             .get(&owner)
             .is_some_and(|inbox| inbox.pending())
     }
-    #[cfg(feature = "record")]
-    fn hold_foreign(&mut self, payer: Payer, bytes: u64) {
-        if bytes == 0 {
-            if let Some(count) = self.replayed_zeros.get_mut(&payer.0) {
-                *count -= 1;
-                if *count == 0 {
-                    self.replayed_zeros.remove(&payer.0);
-                }
-                return;
-            }
-            *self.held_foreign_zeros.entry(payer.0).or_default() += 1;
-            return;
-        }
-        let mut rem = bytes;
-        if let Some(credited) = self.replayed_refunds.get_mut(&payer.0) {
-            let cover = (*credited).min(rem);
-            *credited -= cover;
-            rem -= cover;
-            if *credited == 0 {
-                self.replayed_refunds.remove(&payer.0);
-            }
-        }
-        if rem != 0 {
-            *self.held_foreign.entry(payer.0).or_default() += rem;
-        }
-    }
-
-    #[cfg(feature = "record")]
-    fn take_replayed_refund(&mut self, payer: Payer, bytes: u64) {
-        if bytes == 0 {
-            if let Some(count) = self.held_foreign_zeros.get_mut(&payer.0) {
-                *count -= 1;
-                if *count == 0 {
-                    self.held_foreign_zeros.remove(&payer.0);
-                }
-            } else {
-                *self.replayed_zeros.entry(payer.0).or_default() += 1;
-            }
-            self.enqueue(payer, 0, None);
-            return;
-        }
-        let mut rem = bytes;
-        if let Some(held) = self.held_foreign.get_mut(&payer.0) {
-            let cover = (*held).min(rem);
-            *held -= cover;
-            rem -= cover;
-            if *held == 0 {
-                self.held_foreign.remove(&payer.0);
-            }
-        }
-        if rem != 0 {
-            *self.replayed_refunds.entry(payer.0).or_default() += rem;
-        }
-        self.enqueue(payer, bytes, None);
-    }
-
-    #[cfg(feature = "record")]
-    pub(super) fn flush_held_foreign(&mut self) {
-        for (slot, bytes) in std::mem::take(&mut self.held_foreign) {
-            self.enqueue(Payer(slot), bytes, None);
-        }
-        for (slot, count) in std::mem::take(&mut self.held_foreign_zeros) {
-            for _ in 0..count {
-                self.enqueue(Payer(slot), 0, None);
-            }
-        }
-    }
 }
 
-/// One refund posted from another Unit: `bytes` (or a zero pin when 0) for `payer`.
-pub(super) struct Post {
-    payer: Payer,
-    bytes: u64,
-    reserved: bool,
-    next: *mut Post,
-    #[cfg(feature = "record")]
-    retirement: Option<crate::tape::Retirement>,
-    /// The posting unit's recording, if it records.
-    #[cfg(feature = "record")]
-    from: Option<usize>,
-}
-/// The mailbox head after retirement. Never a node address (Post is 8-aligned).
-pub(super) fn closed() -> *mut Post {
-    std::ptr::without_provenance_mut(1)
-}
 impl Domain {
     /// The owner's routing. Single-consumer invariant: only the owner Unit
     /// dereferences this pointer (Law 1 keeps one worker inside it at a time),
@@ -577,13 +480,13 @@ impl Domain {
     pub(super) fn remote(&self) -> *mut Remote {
         self.remote.get()
     }
-    #[cfg(test)]
+    #[cfg(feature = "unit-check")]
     pub(super) fn remote_for_test(&self) -> &Remote {
         // SAFETY: tests read routing on the owner's thread, between operations.
         unsafe { &*self.remote() }
     }
     /// Fold the final batch at retirement, flushing any held foreign posts.
-    pub(super) fn fold_retired(remote: &mut Remote, batch: *mut Post) {
+    pub(super) fn fold_retired(remote: &mut Remote, batch: Batch) {
         Self::fold(
             remote,
             batch,
@@ -592,79 +495,55 @@ impl Domain {
             None,
         );
         #[cfg(feature = "record")]
-        remote.flush_held_foreign();
+        std::mem::take(&mut remote.replay).finish(|record, bytes| {
+            // Held posts pin the original Slot whose ABI prefix is this record.
+            remote.enqueue(Payer(record.cast()), bytes, None);
+        });
     }
 
     /// Feed a mailbox batch, newest first, into the owner's unassigned list in
     /// posting order. The owner Unit only.
     pub(super) fn fold(
         remote: &mut Remote,
-        mut batch: *mut Post,
+        batch: Batch,
         mut reserved: Option<&mut Vec<(Payer, u64)>>,
         #[cfg(feature = "record")] hold_foreign: Option<usize>,
     ) {
-        let mut fifo: *mut Post = std::ptr::null_mut();
-        while !batch.is_null() {
-            // SAFETY: the swap gave this Unit sole custody of the batch.
-            unsafe {
-                let next = (*batch).next;
-                (*batch).next = fifo;
-                fifo = batch;
-                batch = next;
-            }
-        }
-        while !fifo.is_null() {
-            // SAFETY: as above; each node was boxed by its poster.
-            let post = unsafe { Box::from_raw(fifo) };
-            fifo = post.next;
+        batch.fold(|post| {
+            // An unapplied post retains its slot, whose local ABI record is at offset zero.
+            let payer = Payer(post.payer.cast());
             if post.reserved
                 && let Some(out) = reserved.as_deref_mut()
             {
-                out.push((post.payer, post.bytes));
-                continue;
+                out.push((payer, post.bytes));
+                return;
             }
             #[cfg(feature = "record")]
             if let Some(own) = hold_foreign
                 && post.retirement.is_none()
                 && post.from.is_some_and(|from| from != own)
             {
-                remote.hold_foreign(post.payer, post.bytes);
-                continue;
+                remote.replay.post(post.payer, post.bytes);
+                return;
             }
-            remote.enqueue(post.payer, post.bytes, None);
+            remote.enqueue(payer, post.bytes, None);
             #[cfg(feature = "record")]
             if let Some(retirement) = post.retirement {
                 remote
                     .retirements
-                    .entry(post.payer.0)
+                    .entry(payer.0)
                     .or_default()
                     .push(retirement);
             } else if let Some(from) = post.from {
                 // A UDP retirement is its `RETIRED` frame, not a refund take.
-                remote.taken.push((post.payer, post.bytes, from));
+                remote.taken.push((payer, post.bytes, from));
             }
-        }
+        });
     }
     /// Whether a bound owner has refunds to fold: its inbox's, or any mail.
     #[inline(always)]
     pub(super) fn bound_pending(&self, inbox: &Inbox) -> bool {
-        inbox.pending() || !self.mail.load(Ordering::Acquire).is_null()
-    }
-    /// Close the mailbox at retirement and take its last batch. Later posts
-    /// find CLOSED and wait for `retire`, which the caller holds. Returns once
-    /// no poster whose push made the batch can still touch this Domain.
-    pub(super) fn close_mail(&self) -> *mut Post {
-        let batch = self.mail.swap(closed(), Ordering::AcqRel);
-        let mut spins = 0u32;
-        while self.posters.load(Ordering::Acquire) != 0 {
-            spins += 1;
-            if spins < 64 {
-                std::hint::spin_loop();
-            } else {
-                std::thread::yield_now();
-            }
-        }
-        batch
+        inbox.pending() || self.mail.pending()
     }
 }
 
@@ -693,13 +572,13 @@ impl Payer {
     }
 
     #[cfg(feature = "record")]
-    pub(crate) fn is_current_owner(self, local: Payer) -> bool {
+    pub fn is_current_owner(self, local: Payer) -> bool {
         self.same_domain(local)
-            && self.forest().record(self.root()).live.owner == crate::tasks::current_id()
+            && self.forest().record(self.root()).live.owner == crate::tasks::running::current_id()
     }
 
     #[cfg(feature = "record")]
-    pub(crate) fn post_retirement(self, bytes: u64, retirement: crate::tape::Retirement) {
+    pub fn post_retirement(self, bytes: u64, retirement: crate::recording::Retirement) {
         self.post_refund(bytes, false, Some(retirement));
     }
 
@@ -707,41 +586,24 @@ impl Payer {
         self,
         bytes: u64,
         reserved: bool,
-        #[cfg(feature = "record")] retirement: Option<crate::tape::Retirement>,
+        #[cfg(feature = "record")] retirement: Option<crate::recording::Retirement>,
     ) {
         let d = self.domain();
-        d.posters.fetch_add(1, Ordering::SeqCst);
-        let post = Box::into_raw(Box::new(Post {
-            payer: self,
-            bytes,
-            reserved,
-            next: std::ptr::null_mut(),
-            #[cfg(feature = "record")]
-            retirement,
-            #[cfg(feature = "record")]
-            from: crate::tape::units::poster(),
-        }));
-        let mut head = d.mail.load(Ordering::Acquire);
-        loop {
-            if head == closed() {
-                // SAFETY: never published.
-                drop(unsafe { Box::from_raw(post) });
-                d.posters.fetch_sub(1, Ordering::Release);
-                return self.retired_refund(bytes);
-            }
-            // SAFETY: the node is unpublished until the exchange succeeds.
-            unsafe { (*post).next = head };
-            match d
-                .mail
-                .compare_exchange_weak(head, post, Ordering::SeqCst, Ordering::Acquire)
-            {
-                Ok(_) => break,
-                Err(now) => head = now,
-            }
+        let posted = d.mail.post(
+            &d.pending,
+            Refund {
+                payer: self.0.cast(),
+                bytes,
+                reserved,
+                #[cfg(feature = "record")]
+                retirement,
+                #[cfg(feature = "record")]
+                from: crate::tasks::running::current_group().map(|group| group.poster_address()),
+            },
+        );
+        if !posted {
+            self.retired_refund(bytes);
         }
-        // After the push: the owner lowers `pending` before rechecking `mail`.
-        d.pending.store(true, Ordering::SeqCst);
-        d.posters.fetch_sub(1, Ordering::Release);
     }
     /// A refund after the last handle dropped: no owner remains to fold it.
     #[cold]
@@ -765,7 +627,7 @@ impl Payer {
 
 impl Funding {
     #[cfg(feature = "record")]
-    pub(crate) fn apply_replayed_refund(
+    pub(super) fn apply_replayed_refund(
         &self,
         credit: hirsel_tape_format::Credit,
     ) -> Result<(), &'static str> {
@@ -799,27 +661,29 @@ impl Funding {
         }
         // SAFETY: drains run on the owner Unit.
         let remote = unsafe { &mut *domain.remote() };
-        remote.take_replayed_refund(payer, amount);
+        remote.replay.take(payer.0.cast(), amount);
+        remote.enqueue(payer, amount, None);
         self.drain_locked(remote, false);
-        domain.pending.store(remote.pending(), Ordering::SeqCst);
-        if !domain.mail.load(Ordering::SeqCst).is_null() {
-            domain.pending.store(true, Ordering::Relaxed);
-        }
+        domain
+            .mail
+            .publish_pending(&domain.pending, remote.pending());
         remote.reap(domain);
         self.normalize();
         Ok(())
     }
     #[cold]
-    pub(crate) fn drain_pending(&self) {
+    pub fn drain_pending(&self) {
         let domain = self.payer.get().domain();
         let mut reserved = Vec::new();
         {
             // SAFETY: drains run on the owner Unit.
             let remote = unsafe { &mut *domain.remote() };
-            let batch = domain.mail.swap(std::ptr::null_mut(), Ordering::Acquire);
-            debug_assert!(batch != closed(), "a drain after retirement");
+            // SAFETY: drains run on the live domain owner.
+            let batch = unsafe { domain.mail.take() };
             #[cfg(feature = "record")]
-            let hold_foreign = crate::host_input::replaying_refund_owner();
+            let hold_foreign = crate::tasks::running::current_group()
+                .filter(|group| group.replaying())
+                .map(|group| group.poster_address());
             Domain::fold(
                 remote,
                 batch,
@@ -830,10 +694,9 @@ impl Funding {
             self.drain_locked(remote, false);
             // Lower, then recheck the mailbox: a post pushed after the swap either
             // shows here or raises `pending` after this store (both SeqCst).
-            domain.pending.store(remote.pending(), Ordering::SeqCst);
-            if !domain.mail.load(Ordering::SeqCst).is_null() {
-                domain.pending.store(true, Ordering::Relaxed);
-            }
+            domain
+                .mail
+                .publish_pending(&domain.pending, remote.pending());
             remote.reap(domain);
         }
         for (payer, bytes) in reserved {
@@ -848,11 +711,19 @@ impl Funding {
             if !retired {
                 // SAFETY: the unapplied post pins its slot; the owner reads it.
                 let ordinal = unsafe { (*payer.links()).ordinal };
-                crate::host_input::receive_credit(from, ordinal, bytes);
+                if let Some(group) = crate::tasks::running::current_group() {
+                    group.receive_credit(
+                        from,
+                        hirsel_tape_format::Credit {
+                            limit: ordinal,
+                            amount: bytes,
+                        },
+                    );
+                }
             }
         }
         remote.route_unassigned();
-        let owner = (!retired).then(crate::tasks::current_id);
+        let owner = (!retired).then(crate::tasks::running::current_id);
         let f = self.payer.get().forest();
         while let Some(slot) = remote.pop(owner) {
             // SAFETY: the dirty node retains a charge/zero pin until delivery;
@@ -881,7 +752,9 @@ impl Funding {
                 && !retired
             {
                 for event in events {
-                    event.record();
+                    if let Some(owner) = crate::tasks::running::current_group() {
+                        owner.record_retirement(event);
+                    }
                 }
             }
         }
@@ -890,11 +763,11 @@ impl Funding {
 
 impl Payer {
     /// The record's identity, which keys the cells charged to it.
-    pub(crate) fn address(self) -> usize {
+    pub fn address(self) -> usize {
         self.0.as_ptr().addr()
     }
     /// Refund a run-owned charge that is freed before the run ends.
-    pub(crate) fn refund_run_owned(self, bytes: u64) {
+    pub fn refund_run_owned(self, bytes: u64) {
         self.domain().run_owned.fetch_sub(bytes, Ordering::Relaxed);
         self.refund(bytes);
     }
@@ -906,7 +779,7 @@ impl Funding {
     #[cold]
     pub(super) fn withdraw_cells(&mut self) -> bool {
         let payer = self.payer.get();
-        if !crate::provide::withdraw_limit(payer) {
+        if !crate::cell::withdraw_limit(payer.address()) {
             return false;
         }
         // SAFETY: the active context pins its canonical record exclusively.

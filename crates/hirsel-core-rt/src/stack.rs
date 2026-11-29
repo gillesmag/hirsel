@@ -44,8 +44,8 @@ pub fn restore(context: &mut Context, saved: usize) {
 pub unsafe extern "C" fn hirsel_core_stack_out(context: *mut Context, site: u64) -> u8 {
     // SAFETY: the engine supplies the exclusively running task's context.
     let ctx = unsafe { &mut *context };
-    if crate::run_stop::is_ended() {
-        crate::run_stop::leave_on_ended();
+    if hirsel_rt_kernel::run_stop::is_ended() {
+        hirsel_rt_kernel::run_stop::leave_on_ended();
     }
     if ctx.stack_limit != 0 && ctx.stack_limit >= ctx.stack_floor {
         ctx.stack_limit = ctx.stack_floor - MARGIN as usize;

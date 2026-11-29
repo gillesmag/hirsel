@@ -60,7 +60,7 @@ pub(crate) fn reach<R>(
     let result = call(Frozen::NAME.to_bytes());
     // SAFETY: returns this thread to the process working directory.
     if unsafe { pthread_fchdir_np(-1) } < 0 {
-        crate::run_stop::raise(crate::run_stop::Stop::from_static(b"UnixThreadDirectory"));
+        hirsel_rt_kernel::run_stop::stop_static(b"UnixThreadDirectory");
     }
     result
 }

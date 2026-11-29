@@ -8,7 +8,11 @@ mod precedence;
 mod timeline_laws;
 use crate::{Context, causes, channel::*, schedule_script::ScheduleScript, tasks::*};
 use channel_deadline::{layout, value};
-use hirsel_rt_kernel::tasks::{Event, SchedulerProvider};
+use hirsel_rt_kernel::{
+    readiness::hirsel_core_ready,
+    recording::group::Turn,
+    tasks::{Event, SchedulerProvider},
+};
 use std::{collections::BTreeSet, ptr::NonNull, sync::Arc};
 use timeline_laws::{
     arc_switch, clean_arc, closed_sites, latest_pair, live_index_ignores_parks, positioned_wait,
@@ -267,35 +271,8 @@ fn run_case(bytes: Option<&[u8]>, chooser: u8, pending: bool, fault_case: bool) 
     assert_eq!(status, 0);
     run
 }
-fn frames(mut bytes: &[u8]) -> (Header, Vec<Frame>) {
-    use std::io::Read;
-
-    let (mut blocks, header) = Blocks::open(|buf| bytes.read(buf)).unwrap();
-    let mut decoder = Decoder::default();
-    let mut frames = Vec::new();
-    while let Some((flags, payload)) = blocks.next(|buf| bytes.read(buf)).unwrap() {
-        frames.extend(decoder.block(payload, flags & format::END != 0).unwrap());
-    }
-    (header, frames)
-}
-
-fn encode(header: &Header, frames: &[Frame]) -> Vec<u8> {
-    let mut out = block(
-        &header.tape_id,
-        0,
-        0,
-        &header.encode(header.revision).unwrap(),
-    );
-    let mut encoder = Encoder::default();
-    let mut payload = Vec::new();
-    for frame in frames {
-        let (head, rest) = encoder.frame(frame);
-        payload.extend(head);
-        assert!(rest.is_empty());
-    }
-    out.extend(block(&header.tape_id, format::END, 1, &payload));
-    out
-}
+mod frame_codec;
+use frame_codec::{encode, frames};
 pub(super) fn run() {
     grant_gap_vector();
     positioned_wait();
@@ -481,7 +458,7 @@ fn grant_gap_vector() {
     unsafe {
         assert_eq!((p.wait)(p.state, &mut r, 2).kind, WAIT_PARK);
     }
-    assert!(matches!(group.turn(), schedule::Turn::Wake(0, _)));
+    assert!(matches!(group.turn(), Turn::Wake(0, _)));
     group.consume_input();
     unsafe {
         let step = (p.issue)(p.state, &mut r, 2);

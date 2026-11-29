@@ -93,7 +93,7 @@ impl UnitDirectory {
             )
             .is_err()
         {
-            crate::run_stop::raise(crate::run_stop::Stop::from_static(b"UnitIdTaken"));
+            hirsel_rt_kernel::run_stop::stop_static(b"UnitIdTaken");
         }
     }
 
@@ -102,7 +102,7 @@ impl UnitDirectory {
         let live = LIVE.load(Ordering::SeqCst);
         if live == 0 {
             drop(claims);
-            crate::run_stop::raise(crate::run_stop::Stop::from_static(b"UnitAfterStop"));
+            hirsel_rt_kernel::run_stop::stop_static(b"UnitAfterStop");
         }
         let claim = if let Some(spare) = claims.spare.pop() {
             Claim::Reuse(spare)
@@ -196,15 +196,17 @@ pub(crate) fn spawn_language_job(job: Job) {
         }) => {
             if !crate::run_stop::is_contained() {
                 crate::os::write_all(
-                    crate::fiber::stop_fd(),
+                    hirsel_rt_kernel::process::stop_fd(),
                     format!("untied unit limit: live={live} max_units={max_units}\n").as_bytes(),
                 );
             }
-            crate::run_stop::raise(crate::run_stop::Stop::from_static(if physical {
-                b"HostMemory"
-            } else {
-                b"UnitIdSpace"
-            }));
+            hirsel_rt_kernel::run_stop::raise(hirsel_rt_kernel::run_stop::Stop::from_static(
+                if physical {
+                    b"HostMemory"
+                } else {
+                    b"UnitIdSpace"
+                },
+            ));
         }
     }
 }

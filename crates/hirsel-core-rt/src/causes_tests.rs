@@ -1,8 +1,9 @@
 use crate::{
-    Capacity, Context,
+    Context,
     block::Block,
     causes::{self, Cause, Causes},
 };
+use hirsel_rt_kernel::limit::Capacity;
 use std::ptr::{self, NonNull};
 
 fn cause(site: u64, kind: u8) -> Cause {

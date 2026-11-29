@@ -1,4 +1,5 @@
-use super::{Ordering, Pool, sync::AtomicU64, worker_ix, xstats_enabled};
+use super::{Ordering, Pool, worker_ix, xstats_enabled};
+use hirsel_rt_kernel::unit::atomics::AtomicU64;
 use std::cell::Cell;
 
 /// Counts from outside the worker pool and from workers that have exited.

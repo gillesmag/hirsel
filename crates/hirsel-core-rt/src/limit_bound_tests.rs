@@ -1,60 +1,17 @@
-use super::*;
 use crate::{Context, block::Block};
+use hirsel_rt_kernel::funding::Payer;
+use hirsel_rt_kernel::limit::Capacity;
+use std::cell::Cell;
+use std::ptr::NonNull;
 
 fn snapshot(context: &Context) -> Vec<String> {
-    let payer = context.current.payer.get();
-    let d = payer.domain();
-    let f = payer.forest();
-    let slot_id = |p: Option<NonNull<Slot>>| p.map(|p| unsafe { p.as_ref().id });
-    let mut rows = vec![format!(
-        "current={} depth={} handles={} length={} free={:?} retired={} zeros={} pending={} attempts={} fail={:?}",
-        payer.slot().id,
-        context.bound_depth,
-        d.handles.get(),
-        f.length,
-        slot_id(f.free),
-        f.retired_bytes,
-        f.zeros,
-        d.pending.load(Ordering::Acquire),
-        f.attempts,
-        f.fail
-    )];
-    for (id, s) in f.slots().enumerate() {
-        let r = f.record(Payer(NonNull::from(s)));
-        let balance = unsafe { &*s.local.get() };
-        rows.push(format!(
-            "{id}: available={} outstanding={} refs={} parent={:?} rank={} owner={} capacity={} lexical={:?} inbox={:?} free={:?} occupied={} pending={} zeros={} next={:?}",
-            balance.available, balance.outstanding, r.refs, r.parent.map(|p| p.slot().id), r.rank, r.live.owner, r.live.capacity,
-            r.live.parent.map(|p| p.slot().id),
-            r.occupied.then(|| unsafe { r.live.inbox.as_ref().debug_state() }),
-            slot_id(r.next_free), r.occupied, s.pending.load(Ordering::Relaxed),
-            s.pending_zeros.load(Ordering::Relaxed), slot_id(unsafe { *s.next_pending.get() })
-        ));
-    }
-    rows.push(format!(
-        "active={:?} reap={:?} remote={:?}",
-        BOUND
-            .get()
-            .filter(|binding| std::ptr::eq(binding.domain.as_ptr(), d))
-            .map(|binding| unsafe { binding.inbox.as_ref().debug_state() }),
-        d.reap_inboxes
-            .get()
-            .map(|p| unsafe { p.as_ref().debug_state() }),
-        d.remote_for_test().debug_state()
-    ));
-    rows
+    context.current.snapshot(context.bound_depth)
 }
 
 fn exit(context: &mut Context, general: bool) {
     if general {
         context.bound_depth -= 1;
-        let balance = unsafe { &*context.current.raw_local() };
-        let r = unsafe { &*context.current.payer.get().links() };
-        if r.refs == 1 && balance.available == r.live.capacity {
-            context.current.exit();
-        } else {
-            context.current.exit_general();
-        }
+        context.current.exit_for_comparison();
     } else {
         context.limit_exit();
     }
@@ -179,10 +136,11 @@ fn settlement_resolves_again_after_owner_event_and_outer_rank_handover() {
 #[test]
 fn forwarded_lexical_parent_uses_the_unchanged_general_union() {
     fn run(general: bool) -> Vec<Vec<String>> {
-        let root = Funding::root(1024);
+        let root = crate::limit::Scheduler::root(1024);
         let outer = root.reserve(512).unwrap();
         let child = outer.reserve(256).unwrap();
-        outer.end();
+        // SAFETY: this owner is closing its live reservation.
+        unsafe { outer.end() };
         let mut ctx = Context::with_funding(child);
         ctx.bound_depth = 1;
         let kept = Block::new(&ctx, Some(8), 8, 8).unwrap();
@@ -404,26 +362,27 @@ fn a_frame_charge_returns_to_its_limit_after_a_scope_outranks_the_body_record() 
     // any of them: each record holds exactly what its live blocks hold.
     let mut ctx = Context::new(8192);
     let full = ctx.available();
-    let body = ctx.current.payer.get();
-    let held = unsafe { (*body.local()).outstanding };
+    let body = unsafe { ctx.current.payer() };
+    let held = unsafe { (*body.record_pointer()).outstanding };
     // SAFETY: the fixture owns its live context.
     let admitted = unsafe { crate::abi::hirsel_core_frame_admit(&ctx, 48, false) };
     assert!(!admitted.pointer.is_null());
     ctx.limit_enter(4096).unwrap();
-    let scope = ctx.current.payer.get();
+    let scope = unsafe { ctx.current.payer() };
     let result = Block::new(&ctx, Some(16), 16, 8).unwrap();
     ctx.current.isolate_reserve().unwrap().refund(&ctx.current);
     ctx.limit_exit();
-    assert!(ctx.current.payer.get() == scope, "the scope's record leads");
+    assert!(
+        unsafe { ctx.current.payer() } == scope,
+        "the scope's record leads"
+    );
     // SAFETY: the same body returns the 48 bytes it admitted.
     unsafe { crate::abi::hirsel_core_frame_refund(&ctx, 48) };
     drop(result);
     assert_eq!(ctx.available(), full);
-    let f = body.forest();
-    for slot in f.slots() {
-        let p = Payer(NonNull::from(slot));
-        let expected = if p == body { held } else { 0 };
-        assert_eq!(unsafe { (*p.local()).outstanding }, expected);
+    for (is_body, outstanding) in body.outstanding_by_slot() {
+        let expected = if is_body { held } else { 0 };
+        assert_eq!(outstanding, expected);
     }
 }
 
@@ -434,7 +393,7 @@ fn payer_record_pointer_preserves_full_slot_provenance() {
     // Round-trip through `record_pointer` -> `from_current` (the path used by
     // `Region::refund` and C-ABI limit record callers) and dereference fields
     // beyond `LimitRecord` (`slot.domain`, `slot.links`) under Stacked Borrows.
-    let round_tripped = Payer::from_current(payer.record_pointer());
+    let round_tripped = unsafe { Payer::from_current(payer.record_pointer()) };
     round_tripped.admit(Some(64)).unwrap();
     assert_eq!(round_tripped.usage(), (64, 4096));
     round_tripped.refund(64);

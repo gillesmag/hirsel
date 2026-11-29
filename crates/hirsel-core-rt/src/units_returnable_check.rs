@@ -25,6 +25,7 @@ use crate::tasks::*;
 use hirsel_rt_kernel::provider::{
     Buffer, IoError, Outcome, Provider, Request, STEP_DONE, STEP_PENDING, Step, WAIT_READY, Wait,
 };
+use hirsel_rt_kernel::readiness::hirsel_core_ready;
 use hirsel_rt_kernel::tasks::*;
 use std::ptr;
 use std::sync::Mutex;
@@ -38,7 +39,8 @@ const CAP: usize = 16;
 /// Everything the provider observed, in order, for one run.
 static LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// The pending token the producer is to ready (0: none).
-static PENDING: super::seam::AtomicU64 = super::seam::AtomicU64::new(0);
+static PENDING: hirsel_rt_kernel::unit::atomics::AtomicU64 =
+    hirsel_rt_kernel::unit::atomics::AtomicU64::new(0);
 /// Operations issued in this run, so each finds its scripted answers.
 static OPS: Mutex<Vec<Script>> = Mutex::new(Vec::new());
 
@@ -606,7 +608,8 @@ mod receiving {
     /// The setup record's area while its block may be reused, and how many
     /// transfers were taken.
     static SETUP: Mutex<Option<usize>> = Mutex::new(None);
-    static TRANSFERS: super::super::seam::AtomicU64 = super::super::seam::AtomicU64::new(0);
+    static TRANSFERS: hirsel_rt_kernel::unit::atomics::AtomicU64 =
+        hirsel_rt_kernel::unit::atomics::AtomicU64::new(0);
 
     /// The transfer glue: the code word, then the job (`input_offset` 8).
     unsafe extern "C" fn glue(context: *mut Context, result: *mut u8, input: *mut u8) -> u8 {
@@ -879,7 +882,8 @@ pub(super) use receiving::body as receive_body;
 pub(super) use receiving::transfer_body as receive_transfer_body;
 
 /// Held while one of the case's threads is inside `hirsel_core_ready`.
-static READYING: super::seam::AtomicBool = super::seam::AtomicBool::new(false);
+static READYING: hirsel_rt_kernel::unit::atomics::AtomicBool =
+    hirsel_rt_kernel::unit::atomics::AtomicBool::new(false);
 /// `hirsel_core_ready` from either of the case's threads. The runtime holds
 /// its waiter list's mutex across the unit wake, so two readies never
 /// overlap; a thread that meets the other's on that real mutex would block

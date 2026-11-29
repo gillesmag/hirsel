@@ -14,8 +14,6 @@ pub mod abi;
 pub mod abi_host;
 use hirsel_core_layout::abi_layout;
 pub mod abi_tasks;
-#[cfg(feature = "allocation-count")]
-mod allocation_count;
 pub mod allocator;
 mod argon2id;
 mod backing_observation;
@@ -115,19 +113,14 @@ pub use units::ledger::bench::conn_pingpong as units_conn_pingpong;
 pub use units_lang::bench::pingpong as units_lang_pingpong;
 mod xxh3;
 
+#[cfg(feature = "allocation-count")]
+mod allocation_count;
 mod frame_list;
 mod split_bytes;
 
-use limit::Funding;
+use hirsel_rt_kernel::funding::Funding;
+use hirsel_rt_kernel::limit::Capacity;
 use std::sync::atomic::AtomicBool;
-
-/// MEM-22. Also used for the error portion of C allocation results.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Capacity {
-    pub requested: u64,
-    pub available: u64,
-}
 
 /// The hidden first argument of native functions. A task owns its context;
 /// custody can carry funding records beyond this context's lifetime.
@@ -188,10 +181,10 @@ pub struct Context {
     pub(crate) step_observation: Option<steps::Observation>,
     pub(crate) step_slice_tail: u64,
     pub(crate) regions: region::RegionCache,
-    pub(crate) heap: std::cell::OnceCell<std::sync::Arc<task_heap::Heap>>,
-    pub(crate) frame_lists: frame_list::FrameLists,
+    pub(crate) heap: std::cell::OnceCell<std::sync::Arc<hirsel_rt_kernel::task_heap::Heap>>,
+    pub(crate) frame_lists: hirsel_rt_kernel::frame_list::FrameLists,
     // A contained charge admitted for a slot the allocator has not yet returned.
-    admitting: std::cell::Cell<Option<(limit::Payer, u64)>>,
+    admitting: std::cell::Cell<Option<(hirsel_rt_kernel::funding::Payer, u64)>>,
     pub(crate) spare_isolate_cell: Option<causes::ReservedStorage>,
     pub(crate) foreign: *const foreign::Run,
     /// The task's contained instances (FFI-13), dropped at its end.
@@ -246,7 +239,7 @@ impl Context {
     /// The task provider admits its task record and primary cell separately.
     #[inline]
     pub fn new(bytes: u64) -> Self {
-        Self::with_funding(Funding::root(bytes))
+        Self::with_funding(crate::limit::Scheduler::root(bytes))
     }
 
     pub(crate) fn with_unit_heap(bytes: u64) -> Self {
@@ -263,11 +256,11 @@ impl Context {
         // SAFETY: a run's record outlives every task context made under it.
         match unsafe { self.execution.as_ref() } {
             Some(execution) => execution.is_ended(),
-            None => run_stop::is_ended(),
+            None => hirsel_rt_kernel::run_stop::is_ended(),
         }
     }
 
-    pub(crate) fn share_heap(&mut self, heap: std::sync::Arc<task_heap::Heap>) {
+    pub(crate) fn share_heap(&mut self, heap: std::sync::Arc<hirsel_rt_kernel::task_heap::Heap>) {
         self.heap = std::cell::OnceCell::from(heap);
         self.owns_heap = false;
     }
@@ -311,7 +304,7 @@ impl Context {
             active_resource: std::ptr::null_mut(),
             host_files: std::ptr::null_mut(),
             isolates: Vec::new(),
-            frame_lists: frame_list::FrameLists::new(
+            frame_lists: hirsel_rt_kernel::frame_list::FrameLists::new(
                 execution.and_then(run_stop::Execution::frame_charges),
             ),
             admitting: std::cell::Cell::new(None),
@@ -327,7 +320,7 @@ impl Context {
 
     #[cfg(feature = "testing")]
     pub fn reset_test_limit(&mut self, bytes: u64) {
-        self.current = Funding::root(bytes);
+        self.current = crate::limit::Scheduler::root(bytes);
         self.root_limit = bytes;
         self.current.bind();
     }
@@ -340,7 +333,7 @@ impl Context {
             (*self.host_files)
                 .sockets
                 .insert(fd)
-                .unwrap_or_else(|| run_stop::raise(run_stop::Stop::from_static(b"HostHandles")))
+                .unwrap_or_else(|| hirsel_rt_kernel::run_stop::stop_static(b"HostHandles"))
         }
     }
     /// Sets a fixture's program allowance, excluding its original primary
@@ -371,7 +364,7 @@ impl Context {
     /// Native emitter pointer to the frozen current-limit prefix. Dereferencing
     /// requires the task-exclusive discipline of the C ABI.
     #[inline(always)]
-    pub fn limit_record(&self) -> *mut limit::LimitRecord {
+    pub fn limit_record(&self) -> *mut hirsel_rt_kernel::limit::LimitRecord {
         self.current.raw_local()
     }
 
@@ -401,8 +394,8 @@ impl Context {
     }
 
     #[inline]
-    pub(crate) fn payer(&self) -> limit::Payer {
-        limit::Payer::from_current(self.limit_record())
+    pub(crate) fn payer(&self) -> hirsel_rt_kernel::funding::Payer {
+        unsafe { hirsel_rt_kernel::funding::Payer::from_current(self.limit_record()) }
     }
 
     /// Run the physical allocation for `charge`, already admitted against
@@ -411,7 +404,7 @@ impl Context {
     #[inline(always)]
     pub(crate) fn admitted<T>(
         &self,
-        payer: limit::Payer,
+        payer: hirsel_rt_kernel::funding::Payer,
         charge: u64,
         allocate: impl FnOnce() -> T,
     ) -> T {

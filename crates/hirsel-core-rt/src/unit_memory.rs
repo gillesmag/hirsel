@@ -2,14 +2,12 @@
 //! guarded unit-stack and root-task-stack pairs, refilled in batches on the
 //! memory thread. Reclamation runs under its own bounded budget so releases
 //! never stall cold-start refills.
-use crate::{
-    fiber::Stack,
-    task_heap::slabs::{Extent, Slab},
-};
+use crate::fiber::Stack;
 use hirsel_core_ids::launch::Metadata;
+use hirsel_rt_kernel::extent::Extent;
+use hirsel_rt_kernel::shards::Slab;
 use std::{
     collections::VecDeque,
-    ptr::NonNull,
     sync::{
         Condvar, Mutex, OnceLock,
         atomic::{AtomicUsize, Ordering},
@@ -60,7 +58,9 @@ impl Reclaim {
             Self::UnitStack(stack) => drop(stack),
             Self::TaskStack(stack) => drop(stack),
             Self::StackPair(pair) => drop(pair),
-            Self::Slab(slab) => slab.dispose(),
+            Self::Slab(slab) => slab
+                .dispose()
+                .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"HostMemory")),
             Self::Page(page) => drop(page),
             #[cfg(feature = "record")]
             Self::Tape(bytes) => drop(bytes),
@@ -104,7 +104,7 @@ pub(crate) struct Memory {
 }
 
 /// The storage operations a running task can request from its unit pool.
-pub(crate) trait SharedMemory: Sync {
+pub(crate) trait SharedMemory: hirsel_rt_kernel::extent::HeapStock {
     fn ready_scratch_bytes(&self) -> usize;
     #[cfg(feature = "record")]
     fn take_tape_buffer(&self) -> Vec<u8>;
@@ -113,12 +113,6 @@ pub(crate) trait SharedMemory: Sync {
     fn native_metadata(&self, target: &str, n_place: u64, describe: bool) -> Metadata;
     fn take_task_stack(&self) -> Stack;
     fn put_task_stack(&self, stack: Stack);
-    fn take_slab(&self) -> Option<Slab>;
-    fn put_slab(&self, slab: Slab);
-    fn dispose_slab(&self, slab: Slab);
-    fn take_page(&self, granules: usize, align: usize, prefix: usize) -> Option<Extent>;
-    fn put_page(&self, page: Extent);
-    fn map_range(&self, len: usize, align: usize, prefix: usize) -> Option<NonNull<u8>>;
 }
 
 impl Memory {
@@ -186,7 +180,7 @@ impl Memory {
     }
 
     fn pair_retained_bytes(&self) -> usize {
-        let page = crate::task_heap::page_bytes();
+        let page = hirsel_rt_kernel::extent::page_bytes();
         (self.plan.unit_stack_bytes + page) + (crate::fiber::commit_for_page(page) + page)
     }
 
@@ -794,7 +788,7 @@ impl Memory {
                     work.pending_slots -= disposed_slots;
                 }
                 Next::Purge => {
-                    crate::task_heap::purge();
+                    hirsel_rt_kernel::task_heap::purge();
                     self.purge_stocks(true);
                 }
                 Next::Stop => break,
@@ -901,7 +895,7 @@ impl SharedMemory for Memory {
     }
 
     fn put_task_stack(&self, stack: Stack) {
-        if stack.is_retired() || crate::run_stop::is_ended() {
+        if stack.is_retired() || hirsel_rt_kernel::run_stop::is_ended() {
             drop(stack);
             return;
         }
@@ -913,7 +907,10 @@ impl SharedMemory for Memory {
             Reclaim::TaskStack,
         );
     }
-
+}
+// SAFETY: stock releases only detached, empty claims. take_page checks the
+// exact granule count, alignment and prefix before transferring the extent.
+unsafe impl hirsel_rt_kernel::extent::HeapStock for Memory {
     fn take_slab(&self) -> Option<Slab> {
         self.take(|stock| &mut stock.slabs, |_| true)
     }
@@ -922,13 +919,13 @@ impl SharedMemory for Memory {
         self.keep(
             |stock| &mut stock.slabs,
             slab,
-            crate::task_heap::SLAB,
+            hirsel_rt_kernel::heap::SLAB,
             Reclaim::Slab,
         );
     }
 
     fn dispose_slab(&self, slab: Slab) {
-        self.release(crate::task_heap::SLAB, Reclaim::Slab(slab));
+        self.release(hirsel_rt_kernel::heap::SLAB, Reclaim::Slab(slab));
     }
 
     fn take_page(&self, granules: usize, align: usize, prefix: usize) -> Option<Extent> {
@@ -947,12 +944,13 @@ impl SharedMemory for Memory {
         self.keep(|stock| &mut stock.pages, page, bytes, Reclaim::Page);
     }
 
-    fn map_range(&self, len: usize, align: usize, prefix: usize) -> Option<NonNull<u8>> {
-        struct Mapped(Option<NonNull<u8>>);
-        // SAFETY: the newly mapped base address has no references yet.
-        unsafe impl Send for Mapped {}
-        self.map(move || Mapped(crate::task_heap::slabs::map_raw_range(len, align, prefix)))
-            .0
+    fn map_range(
+        &self,
+        granules: usize,
+        align: usize,
+        prefix: usize,
+    ) -> Option<hirsel_rt_kernel::heap::Mapping> {
+        self.map(move || hirsel_rt_kernel::extent::reserve_range(granules, align, prefix))
     }
 }
 

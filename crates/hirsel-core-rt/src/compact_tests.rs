@@ -1,8 +1,9 @@
 //! ABI fixtures for FORM v1b's ordinary producer code. Writers and compact
 //! checks are emitted code; this runtime owns identity, storage and refunds.
 
-use crate::{Capacity, Context, abi::*};
+use crate::{Context, abi::*};
 use hirsel_core_layout::charge;
+use hirsel_rt_kernel::limit::Capacity;
 use std::ptr::NonNull;
 
 struct OpenRegion(*mut crate::region::Region);

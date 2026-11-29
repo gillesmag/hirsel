@@ -6,11 +6,11 @@
 //! arrives it takes a new object ordinal and the receiving unit's registry
 //! designates its word on the receiver's own cell, so its operations there
 //! reach the receiver's stream.
-use super::super::schedule::Group;
 use super::super::*;
 use crate::host_file::{DYNAMIC_GRANT, Registry};
 use hirsel_core_layout::cross;
 use hirsel_core_net::{CredGrant, exec::ExecRules};
+use hirsel_rt_kernel::recording::group::Group;
 use std::sync::Arc;
 
 /// One capability word's grant as the cell that recorded it holds it, or a
@@ -349,6 +349,6 @@ pub(in crate::tape) fn designate(
     designations: &[Designation],
 ) {
     for d in designations {
-        d.apply(&group.cell.provider, registry);
+        d.apply(&group.cell().provider, registry);
     }
 }

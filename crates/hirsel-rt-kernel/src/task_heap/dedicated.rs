@@ -1,8 +1,10 @@
 //! The empty dedicated-page cache: emptied mappings kept resident for reuse,
 //! indexed so a request finds its page without scanning the whole cache.
 
-use super::{Class, DEDICATED_REUSE_MARGIN, DEDICATED_REUSE_WASTE, Page, PagePointer, page_bytes};
+use super::{DEDICATED_REUSE_MARGIN, DEDICATED_REUSE_WASTE, Page, PagePointer};
 use crate::block::own_prefix;
+use crate::extent::page_bytes;
+use crate::size_class::Class;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
@@ -143,12 +145,8 @@ impl DedicatedCache {
             (page.backing.dedicated(), (*page.slots.get()).first)
         };
         let shape = usize::from(backing.headroom(payload) != 0);
-        (
-            backing.born.get(),
-            shape,
-            backing.used.get(),
-            backing.grown.get(),
-        )
+        let (born, used, grown) = backing.retention_key();
+        (born, shape, used, grown)
     }
 
     pub(super) fn remove_oldest(&mut self) -> Option<PagePointer> {

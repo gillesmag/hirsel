@@ -1,0 +1,102 @@
+//! Allocation records for live frame storage lent to a call. Records live in
+//! the same stack slots as the elements and leave the list on spill or drop.
+use crate::limit::LimitRecord;
+use hirsel_core_layout::FRAME_LIST_LINK_BYTES;
+use std::{
+    cell::{Cell, OnceCell},
+    ptr::NonNull,
+};
+
+struct Entry {
+    next: Cell<Option<NonNull<Entry>>>,
+    data: NonNull<u8>,
+    payer: NonNull<LimitRecord>,
+}
+
+const _: () = assert!(std::mem::size_of::<Entry>() as u64 == FRAME_LIST_LINK_BYTES);
+
+/// Contained workers can leave frames behind. The generation supplies this
+/// journal's constructor; each task owns and settles its own outstanding charges.
+pub trait Charges {
+    /// # Safety
+    /// The admitted charge retains this exact payer until removal or journal teardown.
+    unsafe fn record(&self, address: usize, payer: NonNull<LimitRecord>, charge: u64);
+    fn remove(&self, address: usize) -> Option<u64>;
+}
+
+pub type MakeCharges = fn() -> Box<dyn Charges>;
+#[derive(Default)]
+pub struct FrameLists {
+    first: Cell<Option<NonNull<Entry>>>,
+    make_charges: Option<MakeCharges>,
+    charges: OnceCell<Box<dyn Charges>>,
+}
+
+impl FrameLists {
+    pub fn new(make_charges: Option<MakeCharges>) -> Self {
+        Self {
+            make_charges,
+            ..Default::default()
+        }
+    }
+
+    /// # Safety
+    /// `data` is a live, word-aligned list frame slot with room for the link.
+    /// The caller has admitted the charge against `payer`. The frame link stays
+    /// initialized and exclusively owned by this list until removal or abandonment.
+    pub unsafe fn insert(
+        &self,
+        data: NonNull<u8>,
+        bytes: usize,
+        payer: NonNull<LimitRecord>,
+        charge: u64,
+    ) {
+        if let Some(make) = self.make_charges {
+            // SAFETY: the admitted charge pins the payer for the journal.
+            unsafe {
+                self.charges
+                    .get_or_init(make)
+                    .record(data.addr().get(), payer, charge)
+            };
+        }
+        // SAFETY: the frame slot holds the payload followed by this aligned link.
+        let entry = unsafe { data.add(bytes.next_multiple_of(8)).cast::<Entry>() };
+        unsafe {
+            entry.as_ptr().write(Entry {
+                next: Cell::new(self.first.get()),
+                data,
+                payer,
+            });
+        }
+        self.first.set(Some(entry));
+    }
+
+    /// Remove the allocation record if this carrier owns frame storage.
+    pub fn remove(&self, data: NonNull<u8>) -> Option<(NonNull<LimitRecord>, Option<u64>)> {
+        let (link, entry) = self.find(data)?;
+        link.set(entry.next.get());
+        let charge = self
+            .charges
+            .get()
+            .and_then(|charges| charges.remove(data.addr().get()));
+        Some((entry.payer, charge))
+    }
+
+    pub fn contains(&self, data: NonNull<u8>) -> bool {
+        self.find(data).is_some()
+    }
+
+    fn find(&self, data: NonNull<u8>) -> Option<(&Cell<Option<NonNull<Entry>>>, &Entry)> {
+        let mut link = &self.first;
+        while let Some(entry) = link.get() {
+            // SAFETY: the task owns the chain. A registered allocation's frame
+            // stays live until this path consumes the allocation.
+            let current = unsafe { entry.as_ref() };
+            if current.data == data {
+                return Some((link, current));
+            }
+            link = &current.next;
+        }
+        None
+    }
+}

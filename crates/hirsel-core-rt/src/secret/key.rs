@@ -61,9 +61,9 @@ pub(super) fn key_failure(failure: hirsel_core_net::key_wrap::KeyFailure) -> Out
         KeyFailure::Denied => KEY_DENIED,
         KeyFailure::Invalid => KEY_INVALID,
         KeyFailure::Tampered => KEY_TAMPERED,
-        KeyFailure::Provider(reason) => {
-            crate::run_stop::raise(crate::run_stop::Stop::from_bytes(reason.as_bytes()))
-        }
+        KeyFailure::Provider(reason) => hirsel_rt_kernel::run_stop::raise(
+            hirsel_rt_kernel::run_stop::Stop::from_bytes(reason.as_bytes()),
+        ),
     })
 }
 
@@ -316,13 +316,13 @@ pub unsafe extern "C" fn hirsel_core_secret_sign(
         crate::process::deny_describe_capability(context);
         let key = resolve(context, key);
         let Some(alg) = SignAlg::from_case(alg) else {
-            crate::run_stop::raise(crate::run_stop::Stop::from_static(b"SignAlg"))
+            hirsel_rt_kernel::run_stop::stop_static(b"SignAlg")
         };
         if !key.policy.uses().permits(alg.needed()) {
             return key_error(KEY_DENIED);
         }
         let provider = crate::entry::hirsel_core_capability_provider(context, random);
-        let source = if crate::provide::owns(&*provider) {
+        let source = if hirsel_rt_kernel::cell::owns(&*provider) {
             SigningRandom::Virtual
         } else {
             SigningRandom::Host
@@ -369,7 +369,7 @@ unsafe fn secret_aead(
         crate::process::deny_describe_capability(context);
         let key = resolve(context, key);
         let Some(alg) = AeadAlg::from_case(alg) else {
-            crate::run_stop::raise(crate::run_stop::Stop::from_static(b"AeadAlg"))
+            hirsel_rt_kernel::run_stop::stop_static(b"AeadAlg")
         };
         let [nonce, aad, bytes] = inputs;
         let spare = (*out).capacity - (*out).len;

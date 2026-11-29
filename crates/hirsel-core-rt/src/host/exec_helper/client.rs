@@ -3,8 +3,9 @@
 use super::spawn::{self, Started};
 use super::wire::{self, Fields, Frame, Inbox};
 use crate::host::exec::{Signal, SpawnError, SpawnInput, Termination};
-use crate::run_stop::{Execution, Stop};
+use crate::run_stop::Execution;
 use crate::tasks::Outside;
+use hirsel_rt_kernel::run_stop::Stop;
 use std::collections::HashMap;
 use std::ffi::CStr;
 use std::io;
@@ -270,8 +271,8 @@ fn read(shared: &Shared, mut inbox: Inbox, closing: &AtomicBool, generation: &Ex
     if !closing.load(Ordering::SeqCst) {
         // This reader runs no part of the generation, so it wakes its workers.
         generation.record_stop(Stop::from_static(b"ExecSupervisor"));
-        crate::tasks::wake_all_waiters();
-        crate::units::wake_all_for_stop();
+        hirsel_rt_kernel::readiness::wake_all_waiters();
+        hirsel_rt_kernel::unit::wake_all_for_stop();
     }
 }
 

@@ -2,7 +2,7 @@
 //! designations before its slot can serve another generation. A port slot
 //! keeps its vocabulary so parked callers can retire their typed deadlines.
 use super::*;
-use crate::limit::Payer;
+use hirsel_rt_kernel::funding::Payer;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
@@ -29,16 +29,16 @@ pub(crate) struct Table {
 /// The run's cell slots, each charged cell's payer and amount (`cells`).
 /// Boxed so each provider's state pointer stays put.
 #[derive(Default)]
-pub(crate) struct Cells(pub(super) Mutex<ManuallyDrop<Table>>);
+pub(crate) struct Cells(pub(super) Mutex<Table>);
 // SAFETY: a payer designates a limit record the run pins until teardown,
 // which refunds it under the run's ownership.
 unsafe impl Send for Cells {}
 // SAFETY: as Send; every access goes through the mutex.
 unsafe impl Sync for Cells {}
 
-impl Drop for Cells {
-    fn drop(&mut self) {
-        hooks::drop_cells(self);
+impl hirsel_rt_kernel::cell::CellState for Cells {
+    fn forget(&mut self) {
+        forget_cells(self);
     }
 }
 
@@ -93,16 +93,23 @@ pub(crate) const WITHDRAWN: Outcome = Outcome {
 };
 
 impl Cells {
+    pub(super) fn for_run(run: &crate::host_file::RunGrants) -> &Self {
+        let state: &dyn std::any::Any = &**run.cells.get_or_init(|| Box::<Self>::default());
+        state
+            .downcast_ref()
+            .expect("cell table installed by its owner")
+    }
+
     /// Admit a cell's charge to the current limit and place the cell, reusing
     /// a withdrawn slot of its kind; answers its provider and the generation
     /// its designations carry. A refusal answers value 0 and the available
     /// bytes in `written`, from which the caller raises Capacity.
     pub(super) unsafe fn add(
-        &self,
+        run: &crate::host_file::RunGrants,
         context: *mut Context,
         make: impl FnOnce() -> Cell,
         charge: u64,
-    ) -> Result<(Provider, u64), Outcome> {
+    ) -> Result<(&Self, (Provider, u64)), Outcome> {
         // SAFETY: a running context has a current payer.
         let payer = unsafe { (*context).payer() };
         if let Err(capacity) = payer.admit_run_owned(Some(charge)) {
@@ -111,15 +118,16 @@ impl Cells {
                 ..Outcome::default()
             });
         }
-        hooks::install_hooks();
+        install_hooks();
+        let cells = Self::for_run(run);
         let cell = make();
         let kind = kind(&cell);
-        let mut table = lock(&self.0);
+        let mut table = lock(&cells.0);
         if table.next == PORT_ROOT - 1 {
             drop(table);
             drop(cell);
             payer.refund_run_owned(charge);
-            crate::run_stop::raise(crate::run_stop::Stop::from_static(b"HostHandles"));
+            hirsel_rt_kernel::run_stop::stop_static(b"HostHandles");
         }
         table.next += 1;
         let generation = if let Cell::Port(p) = &cell {
@@ -155,14 +163,17 @@ impl Cells {
         lock(&BY_LIMIT)
             .entry(payer.address())
             .or_default()
-            .push((address, std::ptr::from_ref(self) as usize));
+            .push((address, std::ptr::from_ref(cells) as usize));
         WITHDRAWABLE.fetch_add(1, Ordering::Relaxed);
         Ok((
-            Provider {
-                state: address as *mut u8,
-                ..PROVIDER
-            },
-            generation,
+            cells,
+            (
+                Provider {
+                    state: address as *mut u8,
+                    ..PROVIDER
+                },
+                generation,
+            ),
         ))
     }
 
@@ -383,11 +394,11 @@ fn refill(slot: &Slot, cell: Cell, generation: u64) {
 /// The limit whose record is `payer` ends (MEM-20): withdraw the cells
 /// charged to it before its unused bytes are counted. Returns whether it
 /// refunded any.
-pub(crate) fn withdraw_limit(payer: Payer) -> bool {
+pub(crate) fn withdraw_limit(payer_address: usize) -> bool {
     if WITHDRAWABLE.load(Ordering::Relaxed) == 0 {
         return false;
     }
-    let Some(cells) = lock(&BY_LIMIT).remove(&payer.address()) else {
+    let Some(cells) = lock(&BY_LIMIT).remove(&payer_address) else {
         return false;
     };
     for (address, table) in cells {
@@ -399,7 +410,7 @@ pub(crate) fn withdraw_limit(payer: Payer) -> bool {
 
 /// Run teardown: forget the run's idle and server waits, refund every charge
 /// still held and drop its withdrawable entries.
-pub(super) fn forget_cells(cells: &mut Cells) {
+fn forget_cells(cells: &mut Cells) {
     let own = std::ptr::from_ref(&*cells) as usize;
     let table = cells.0.get_mut().unwrap_or_else(|e| e.into_inner());
     let states: Vec<usize> = table
@@ -420,12 +431,6 @@ pub(super) fn forget_cells(cells: &mut Cells) {
     for (_, (payer, charge)) in table.charged.drain() {
         payer.refund(charge);
     }
-}
-
-pub(super) fn drop_cells(cells: &mut Cells) {
-    // SAFETY: Cells owns the table. Its Drop runs once, and its constructor
-    // installs this callback before putting any cell in the table.
-    unsafe { ManuallyDrop::drop(cells.0.get_mut().unwrap_or_else(|e| e.into_inner())) };
 }
 
 #[cfg(test)]
@@ -470,8 +475,9 @@ pub(super) unsafe fn provide_port(
     }
     let charge = PROVIDE_CELL.saturating_add(n);
     // SAFETY: forwarded.
-    let provider = match unsafe {
-        files.registry.run_grants().cells.add(
+    let (cells, provider) = match unsafe {
+        Cells::add(
+            files.registry.run_grants(),
             context,
             || Cell::Port(Box::new(Mutex::new(port))),
             charge,
@@ -480,10 +486,16 @@ pub(super) unsafe fn provide_port(
         Ok(provider) => provider,
         Err(refused) => return refused,
     };
-    files.registry.run_grants().cells.designate_with_terminal(
-        files,
-        provider,
-        Some(CLOSE_SERVED),
-        terminal,
-    )
+    cells.designate_with_terminal(files, provider, Some(CLOSE_SERVED), terminal)
+}
+
+fn install_hooks() {
+    // SAFETY: the cell owner installs these callbacks before publishing the first slot.
+    unsafe {
+        hirsel_rt_kernel::cell::install(hirsel_rt_kernel::cell::SchedulerHooks {
+            wait: PROVIDER.wait,
+            quiesce: quiet::wake_quiescent,
+            withdraw_limit,
+        })
+    };
 }

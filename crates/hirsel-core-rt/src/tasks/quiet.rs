@@ -1,10 +1,10 @@
-use super::{Readies, Scheduler};
-use crate::host_input::{Decision, RunView};
+use super::Scheduler;
+use hirsel_rt_kernel::readiness::quiescence::{Decision, RunView};
 use std::sync::Arc;
 
 /// The running task's run view, if a task runs.
 pub(crate) fn current_run_view() -> Option<Arc<RunView>> {
-    let mut task = super::CURRENT.get();
+    let mut task = crate::tasks::current_task();
     if task.is_null() {
         task = super::CALLBACK_TASK.get();
     }
@@ -12,22 +12,14 @@ pub(crate) fn current_run_view() -> Option<Arc<RunView>> {
     unsafe { task.as_ref().and_then(|t| (&(*t.run).readies).run.clone()) }
 }
 
-impl Readies {
-    /// A scheduler's waiter in `view`, whose activity its `Member` counts:
-    /// the helper's, or one its root run holds.
-    pub(super) fn in_run(view: Arc<RunView>) -> Arc<Self> {
-        let mut readies = Self::for_unit(crate::units::current());
-        Arc::get_mut(&mut readies).expect("new waiter").run = Some(view);
-        readies
-    }
-
-    /// After a ready is published: a quiet member is active again.
-    #[inline]
-    pub(super) fn wake_member(&self) {
-        if let Some(view) = &self.run {
-            self.quiet.wake(view);
-        }
-    }
+pub(crate) fn current_member() -> hirsel_rt_kernel::readiness::quiescence::Member {
+    hirsel_rt_kernel::readiness::quiescence::Member::of(
+        current_run_view()
+            .unwrap_or_else(|| hirsel_rt_kernel::run_stop::stop_static(b"UnitOutsideTask")),
+    )
+}
+pub(crate) fn run_tag() -> usize {
+    current_run_view().map_or(0, |view| view.tag())
 }
 
 impl Scheduler {

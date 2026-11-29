@@ -46,8 +46,9 @@ pub(crate) mod ledger;
 pub(crate) use launch::launch;
 #[path = "units_plan.rs"]
 mod plan;
-use hooks::{UNTIED_ON, enable_pool, install_pool, pool_hooks};
-pub(crate) use hooks::{return_root_stack, take_root_stack, untied};
+use hirsel_rt_kernel::unit::untied;
+use hooks::{install_pool, pool_hooks};
+pub(crate) use hooks::{return_root_stack, take_root_stack};
 use plan::UntiedPlan;
 #[path = "units_reply.rs"]
 mod reply;
@@ -68,13 +69,14 @@ use timers::{add_timer, clear_timer, fire_timers};
 #[path = "units_sync.rs"]
 pub(crate) mod sync;
 use hirsel_core_net::{ready::Ready, xstats_enabled};
+use hirsel_rt_kernel::unit::atomics::AtomicU64;
 use std::{
     cell::Cell,
     collections::VecDeque,
     ptr,
     sync::{Arc, OnceLock, atomic::Ordering},
 };
-use sync::{AtomicU64, Mutex};
+use sync::Mutex;
 
 /// The running pool unit's id, or NONE outside the pool.
 #[inline(never)]
@@ -126,84 +128,11 @@ pub(crate) fn spin() -> bool {
 // Idle workers: a searcher watches the queued count for a few microseconds,
 // then parks on its own handle. A wake hands one parked worker the searching
 // role, so a burst of newly runnable units wakes one worker at a time.
+use hirsel_rt_kernel::unit::atomics::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize};
 use std::cell::UnsafeCell;
-use sync::{AtomicBool, AtomicPtr, AtomicU8, AtomicU32, AtomicUsize};
+use sync::AtomicPtr;
 
-/// mc-units-untied: a thread-local Cell whose every access computes the slot
-/// address inside a call that is never inlined, so no per-thread address
-/// computed before a unit moves to another worker is used after it. Each
-/// static has its own key type, so each gets its own accessors with a direct
-/// thread-local read (no shared accessor called through `LocalKey`).
-pub(crate) trait MovedKey: 'static {
-    type T: 'static;
-    fn key() -> &'static std::thread::LocalKey<Cell<Self::T>>;
-}
-pub(crate) struct Moved<K>(pub(crate) std::marker::PhantomData<K>);
-impl<K: MovedKey<T: Copy>> Moved<K> {
-    #[inline(never)]
-    pub(crate) fn get(&'static self) -> K::T {
-        K::key().get()
-    }
-    /// A read on code that cannot cross a stack switch before using it.
-    #[inline(always)]
-    pub(crate) fn get_here(&'static self) -> K::T {
-        K::key().get()
-    }
-}
-impl<K: MovedKey> Moved<K> {
-    #[inline(never)]
-    pub(crate) fn set(&'static self, v: K::T) {
-        K::key().set(v)
-    }
-    #[inline(never)]
-    pub(crate) fn replace(&'static self, v: K::T) -> K::T {
-        K::key().replace(v)
-    }
-    /// `set` and `replace` on code that cannot cross a stack switch
-    /// between computing the slot and writing it.
-    #[inline(always)]
-    pub(crate) fn set_here(&'static self, v: K::T) {
-        K::key().set(v)
-    }
-    #[inline(always)]
-    pub(crate) fn replace_here(&'static self, v: K::T) -> K::T {
-        K::key().replace(v)
-    }
-}
-impl<K: MovedKey<T: Default>> Moved<K> {
-    #[inline(never)]
-    pub(crate) fn take(&'static self) -> K::T {
-        K::key().take()
-    }
-}
-macro_rules! moved_tls {
-    (pub(crate) static $name:ident: $t:ty = $init:expr;) => {
-        $crate::units::moved_tls!(@ (pub(crate)) (pub(crate)) $name: $t = $init);
-    };
-    (static $name:ident: $t:ty = $init:expr;) => {
-        $crate::units::moved_tls!(@ () (pub(super)) $name: $t = $init);
-    };
-    (@ ($($vis:tt)*) ($($key:tt)*) $name:ident: $t:ty = $init:expr) => {
-        #[allow(non_snake_case)]
-        $($vis)* mod $name {
-            #[allow(unused_imports)]
-            use super::*;
-            thread_local! { static INNER: std::cell::Cell<$t> = const { std::cell::Cell::new($init) }; }
-            $($key)* struct Key;
-            impl $crate::units::MovedKey for Key {
-                type T = $t;
-                #[inline(always)]
-                fn key() -> &'static std::thread::LocalKey<std::cell::Cell<$t>> {
-                    &INNER
-                }
-            }
-        }
-        $($vis)* static $name: $crate::units::Moved<$name::Key> = $crate::units::Moved(std::marker::PhantomData);
-    };
-}
-pub(crate) use moved_tls;
-
-pub(crate) const NONE: u32 = u32::MAX;
+use hirsel_rt_kernel::unit::{NONE, wake_id};
 const WAKE_TAG: u64 = u64::MAX;
 const CONNECTION_SPINS: u64 = 16;
 const SLICE_NS: u64 = 500_000;
@@ -234,7 +163,7 @@ pub(crate) struct Unit {
     host: UnsafeCell<*mut *mut u8>,
     pub(super) stack: UnsafeCell<AdmittedStacks>,
     /// Only the running unit reads or changes this heap owner.
-    heap: UnsafeCell<std::cell::OnceCell<Arc<crate::task_heap::Heap>>>,
+    heap: UnsafeCell<std::cell::OnceCell<Arc<hirsel_rt_kernel::task_heap::Heap>>>,
     state: AtomicU8,
     inside: AtomicBool,
     after: Cell<After>,
@@ -261,7 +190,7 @@ pub(crate) struct Unit {
     /// The next unit in the slot's list, under that slot's timer lock.
     timer_next: AtomicU32,
     /// The unit's scheduler-less waiter (replaces the thread's ALONE).
-    pub(crate) alone: std::sync::OnceLock<Arc<crate::tasks::Readies>>,
+    pub(crate) alone: std::sync::OnceLock<Arc<hirsel_rt_kernel::readiness::Readies>>,
     pub(crate) alone_depth: Cell<usize>,
     #[cfg(any(test, feature = "charge-observation"))]
     pub(crate) observations: crate::peak::Stack,
@@ -285,27 +214,20 @@ fn unit_ref(id: u32) -> Option<&'static Unit> {
 }
 
 thread_local! {
-    static CUR: Cell<*mut Unit> = const { Cell::new(std::ptr::null_mut()) };
     static WORKER_IX: Cell<usize> = const { Cell::new(usize::MAX) };
     // Turns this worker has taken since it last looked at the injector first.
     static TURNS: Cell<u32> = const { Cell::new(0) };
 }
 /// The unit running on this worker. Never inlined: a unit resumes on any
 /// worker, so no caller may keep this thread's slot address across a park.
-#[inline(never)]
+#[inline(always)]
 pub(crate) fn cur() -> *mut Unit {
-    CUR.get()
+    hirsel_rt_kernel::unit::current().cast()
 }
 #[inline(never)]
 fn worker_ix() -> usize {
     WORKER_IX.get()
 }
-/// A per-unit identity for code that asks "is this my own domain" by thread.
-#[inline(never)]
-pub(crate) fn identity() -> usize {
-    cur().addr()
-}
-
 #[derive(Clone, Copy)]
 pub(super) struct UP(*const Unit);
 // SAFETY: unit records are leaked and shared by design.
@@ -490,11 +412,11 @@ pub(crate) fn running() -> Option<&'static Unit> {
     (!u.is_null()).then(|| unsafe { &*u })
 }
 /// Attach a root context to its running unit's heap.
-pub(crate) fn heap_for_context() -> Option<Arc<crate::task_heap::Heap>> {
+pub(crate) fn heap_for_context() -> Option<Arc<hirsel_rt_kernel::task_heap::Heap>> {
     let unit = running()?;
     // SAFETY: the caller is inside the unit, whose dispatcher is exclusive.
     let heap = unsafe { &*unit.heap.get() };
-    Some(heap.get_or_init(Arc::default).clone())
+    Some(heap.get_or_init(crate::task_heap::new_heap).clone())
 }
 
 pub(crate) fn unit_id(u: &Unit) -> u32 {
@@ -588,9 +510,6 @@ pub(crate) fn wake(u: &Unit) {
     if mark_ready(u) {
         enqueue(pool(), u);
     }
-}
-pub(crate) fn wake_id(id: u32) {
-    (pool_hooks().wake)(id);
 }
 
 fn wake_unit_by_id(id: u32) {
@@ -820,15 +739,16 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UP, host: &mut *mut u8) {
         }
         // Any park this entry ends is over: its deadline no longer applies.
         clear_timer(p, u);
-        CUR.set(up.0.cast_mut());
+        hirsel_rt_kernel::unit::bind(up.0.cast_mut().cast());
         // The worker's host stack does not move threads.
-        let prev_fd = crate::fiber::set_stop_fd_here(u.stop_fd.get());
+        let prev_fd = hirsel_rt_kernel::process::set_stop_fd_here(u.stop_fd.get());
         *u.host.get() = host as *mut *mut u8;
         let timed = has_poll_sources(p, ix) || work_waiting(p, ix);
         u.slice_start.set(timed.then(now));
         (*u.stack.get()).switch_in(&u.sanitizer, host as *mut *mut u8, *u.sp.get());
-        u.stop_fd.set(crate::fiber::set_stop_fd_here(prev_fd));
-        CUR.set(std::ptr::null_mut());
+        u.stop_fd
+            .set(hirsel_rt_kernel::process::set_stop_fd_here(prev_fd));
+        hirsel_rt_kernel::unit::bind(std::ptr::null_mut());
         let after = u.after.replace(After::Run);
         u.inside.store(false, Ordering::Release);
         match after {
@@ -868,10 +788,8 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UP, host: &mut *mut u8) {
                     publish(p, &p.locals[ix], up);
                 }
             }
-            After::Run if crate::run_stop::is_ended() => return,
-            After::Run => {
-                crate::run_stop::raise(crate::run_stop::Stop::from_static(b"UnitLeftWithoutReason"))
-            }
+            After::Run if hirsel_rt_kernel::run_stop::is_ended() => return,
+            After::Run => hirsel_rt_kernel::run_stop::stop_static(b"UnitLeftWithoutReason"),
         }
         // Between units the slot's own thread takes its readiness and fires
         // its timers: nobody else waits in its poller.
@@ -880,7 +798,7 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UP, host: &mut *mut u8) {
 }
 
 fn pool_done(p: &Pool) -> bool {
-    crate::run_stop::is_ended()
+    hirsel_rt_kernel::run_stop::is_ended()
         || (p.stop.load(Ordering::SeqCst) && p.queued.load(Ordering::SeqCst) == 0)
 }
 
@@ -891,7 +809,7 @@ fn run_slot(p: &'static Pool, ix: usize) {
     // A wake handed this worker the search role (already counted).
     let mut handed = false;
     loop {
-        if !crate::run_stop::is_ended()
+        if !hirsel_rt_kernel::run_stop::is_ended()
             && !handed
             && let Some(u) = find(p, ix)
         {
@@ -922,7 +840,7 @@ fn run_slot(p: &'static Pool, ix: usize) {
                 if i % 64 == 0 {
                     if now() - t0 > p.spin_ns
                         || p.stop.load(Ordering::Relaxed)
-                        || crate::run_stop::is_ended()
+                        || hirsel_rt_kernel::run_stop::is_ended()
                     {
                         break;
                     }
@@ -949,13 +867,12 @@ fn run_slot(p: &'static Pool, ix: usize) {
     }
 }
 
-pub(crate) use hooks::wake_all_for_stop;
-
 fn worker_main(p: &'static Pool, ix: usize) {
     #[cfg(feature = "prof")]
     let _worker_profile = crate::prof::Worker::enter();
     crate::fiber::arm();
-    let _alt = crate::fiber::Alternate::install().unwrap_or_else(|s| crate::run_stop::raise(s));
+    let _alt =
+        crate::fiber::Alternate::install().unwrap_or_else(|s| hirsel_rt_kernel::run_stop::raise(s));
     run_slot(p, ix);
     if p.slots[ix].poller.drain_files().is_err() {
         std::process::abort();

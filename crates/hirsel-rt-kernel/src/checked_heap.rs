@@ -1,6 +1,6 @@
 //! Native test allocator diagnostics. The registry owns no Hirsel allocations
 //! and keeps the last allocation site for each retired address.
-use crate::task_heap::{Page, release_quarantined};
+use crate::task_heap::{Page, release::release_quarantined};
 use std::backtrace::Backtrace;
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, Write};
@@ -35,8 +35,8 @@ struct Record {
     live_bytes: Option<usize>,
 }
 
-pub(crate) enum Storage {
-    Raw,
+pub enum Storage {
+    Raw(unsafe fn(NonNull<u8>)),
     Task(NonNull<Page>),
 }
 
@@ -50,11 +50,13 @@ struct Held {
 // A task slot is returned through the heap's thread-safe inbox.
 unsafe impl Send for Held {}
 
-pub(crate) fn enabled() -> bool {
+pub fn enabled() -> bool {
     STATE.is_some()
 }
 
-pub(crate) fn allocated(pointer: NonNull<u8>, bytes: usize) {
+/// # Safety
+/// The fresh allocation owns at least `bytes` writable bytes at `pointer`.
+pub unsafe fn allocated(pointer: NonNull<u8>, bytes: usize) {
     if let Some(state) = &*STATE {
         let record = Record {
             site: Backtrace::force_capture(),
@@ -68,14 +70,16 @@ pub(crate) fn allocated(pointer: NonNull<u8>, bytes: usize) {
     }
 }
 
-pub(crate) fn require_live(pointer: NonNull<u8>) {
+pub fn require_live(pointer: NonNull<u8>) {
     if let Some(state) = &*STATE {
         let mut state = state.lock().unwrap();
         state.live(pointer, "access");
     }
 }
 
-pub(crate) fn resized(pointer: NonNull<u8>, bytes: usize) {
+/// # Safety
+/// The caller owns the live allocation and it now covers `bytes` writable bytes.
+pub(crate) unsafe fn resized(pointer: NonNull<u8>, bytes: usize) {
     if let Some(state) = &*STATE {
         let mut state = state.lock().unwrap();
         state.live(pointer, "resize").live_bytes = Some(bytes);
@@ -85,7 +89,7 @@ pub(crate) fn resized(pointer: NonNull<u8>, bytes: usize) {
 /// # Safety
 /// For a live address, the caller transfers exclusive custody of the payload
 /// with its original provenance and the matching physical storage.
-pub(crate) unsafe fn retire(pointer: NonNull<u8>, storage: Storage) {
+pub unsafe fn retire(pointer: NonNull<u8>, storage: Storage) {
     let mut state = STATE.as_ref().expect("checked mode").lock().unwrap();
     let bytes = state.live(pointer, "free").live_bytes.take().unwrap();
     // SAFETY: the live record gives the exact writable payload, and the
@@ -141,7 +145,7 @@ impl Held {
         // SAFETY: the FIFO transferred sole custody of this retired storage.
         unsafe {
             match self.storage {
-                Storage::Raw => super::deallocate_untracked(self.pointer),
+                Storage::Raw(release) => release(self.pointer),
                 Storage::Task(page) => release_quarantined(page, self.pointer),
             }
         }

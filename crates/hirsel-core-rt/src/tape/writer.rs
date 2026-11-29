@@ -215,7 +215,7 @@ pub(crate) fn start() {
             .stack_size(256 << 10)
             .spawn(run);
         if spawned.is_err() {
-            crate::run_stop::raise(crate::run_stop::Stop::from_static(b"TapeWriter"));
+            hirsel_rt_kernel::run_stop::stop_static(b"TapeWriter");
         }
     }
 }

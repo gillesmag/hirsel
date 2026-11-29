@@ -9,7 +9,6 @@
 //! An entry holding what this slice does not write (a handle other than a
 //! capability, a closure, a capability without a snapshot) gives the helper
 //! a stream truncated at 0 and the reason in the launcher's report.
-use super::schedule::Group;
 use super::*;
 use crate::causes::{CANCELLED, CAPACITY, Cause, FAIL};
 use crate::net::CrossingSockets;
@@ -19,6 +18,7 @@ use hirsel_core_layout::cross::{
     CAPABILITY, CLIENT, ELEMENT, FUNCTION, MEDIA, OTHER, PADDING, SECRET, SEQ, SHARED, SOCKET,
     elements, held_guards, inside, live, width_mask,
 };
+use hirsel_rt_kernel::recording::group::Group;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 /// Stream numbers: unique in the process, so in each recording's file.
@@ -56,24 +56,25 @@ impl Helper {
         self.group
     }
 
-    pub(crate) fn stream(&self) -> u32 {
-        self.stream
-    }
-
-    pub(crate) fn spawn_args(&self) -> Option<&[u8]> {
-        self.spawn_args.as_deref()
+    pub(crate) fn record_spawn(&self, key: usize) {
+        super::units::spawn(
+            hirsel_rt_kernel::tasks::running::current_group(),
+            key,
+            self.stream,
+            self.spawn_args.as_deref(),
+        );
     }
 
     /// The helper's taped sockets: carriers of its own stream's objects, as
     /// the root's are of its stream's. None when its stream is cut.
     pub(crate) fn net_tape(&self) -> Option<crate::net::SocketTape> {
         self.group
-            .map(|g| crate::net::SocketTape::new(g.cell.provider, handle(g.generation, 0)))
+            .map(|g| crate::net::SocketTape::new(g.cell().provider, handle(g.generation, 0)))
     }
 
     pub(crate) fn secret_tape(&self) -> Option<crate::host_input::MacTape> {
         self.group
-            .map(|g| crate::host_input::MacTape::new(g.cell.provider, handle(g.generation, 0)))
+            .map(|g| crate::host_input::MacTape::new(g.cell().provider, handle(g.generation, 0)))
     }
 
     /// Designate the entry's capabilities in the helper's registry: on its
@@ -81,7 +82,7 @@ impl Helper {
     pub(crate) fn designate(&self, registry: &mut crate::host_file::Registry) {
         if let Some(group) = self.group {
             for d in &self.grants {
-                d.apply(&group.cell.provider, registry);
+                d.apply(&group.cell().provider, registry);
             }
         }
         for (word, provider, handle) in &self.sources {
@@ -176,7 +177,7 @@ impl Helper {
         let Some(group) = self.group else {
             return body.map(|(ending, written)| take(ending, written));
         };
-        let mut state = group.cell.state.lock().unwrap();
+        let mut state = group.cell().state.lock().unwrap();
         if state.generation != group.generation {
             return body.map(|(ending, written)| take(ending, written));
         }
@@ -210,7 +211,7 @@ impl Helper {
             };
             let (unit, launcher) = (live.unit().to_owned(), live.replay_abort.is_some());
             drop(state);
-            let _ = finish(group.cell, group.generation, Seal::Unsealed);
+            let _ = finish(group.cell(), group.generation, Seal::Unsealed);
             if launcher && out.is_ok() {
                 units::verdicts::ended(&unit, None);
             }
@@ -233,7 +234,7 @@ impl Helper {
             }
         };
         drop(state);
-        let _ = finish(group.cell, group.generation, Seal::Unsealed);
+        let _ = finish(group.cell(), group.generation, Seal::Unsealed);
         out
     }
 }
@@ -292,7 +293,7 @@ pub(crate) unsafe fn spawn(
     spawned: &SpawnEntry,
     sockets: Option<&CrossingSockets>,
 ) -> Option<Helper> {
-    let spawner = crate::tasks::current_group()?;
+    let spawner = hirsel_rt_kernel::tasks::running::current_group()?;
     let x = &spawned.x;
     // Resolve each capability word before any cell is locked: the registry's
     // resolution may itself reach the spawner's cell.
@@ -331,9 +332,9 @@ pub(crate) unsafe fn spawn(
     let mut fresh = cell.state.lock().unwrap();
     let Some(generation) = fresh.generation.checked_add(1) else {
         drop(fresh);
-        crate::run_stop::raise(crate::run_stop::Stop::from_static(b"TapeSlots"));
+        hirsel_rt_kernel::run_stop::stop_static(b"TapeSlots");
     };
-    let mut state = spawner.cell.state.lock().unwrap();
+    let mut state = spawner.cell().state.lock().unwrap();
     let current = state.generation == spawner.generation;
     let parent = state
         .live

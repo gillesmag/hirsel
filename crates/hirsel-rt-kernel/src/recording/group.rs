@@ -1,0 +1,190 @@
+//! The scheduler's recording coordinate and per-recording operations.
+use super::{RecordingId, Retirement, fault::Fault};
+use crate::{
+    limit::LimitRecord,
+    provider::{Provider, Request},
+};
+use std::{any::Any, ptr::NonNull};
+
+pub type ApplyCredit<'a> = dyn FnMut(hirsel_tape_format::Credit) -> Result<(), &'static str> + 'a;
+
+type Deadlock = (String, Fault);
+
+/// The pinned owner checks its generation before accessing a live recording.
+pub trait Operations: Any + Sync {
+    fn reach(&self, group: Group);
+    fn receive_credit(&self, group: Group, credit: hirsel_tape_format::Credit);
+    fn replay_credits(&self, group: Group, apply: &mut ApplyCredit<'_>);
+    fn provider_state(&self) -> *mut u8;
+    fn fifo(&self, group: Group) -> bool;
+    fn abort_corrupt(&self, group: Group);
+    fn seal_deadlock(&self, group: Group) -> Result<(), Deadlock>;
+    fn check(&self, group: Group) -> Result<(), Fault>;
+    fn cancel_wait(&self, group: Group, request: *mut Request);
+    fn child(&self, group: Group) -> Group;
+    fn event(&self, group: Group, index: &dyn Fn() -> u64, ended: bool);
+    fn turn(&self, group: Group) -> Turn;
+    fn dispatch(&self, group: Group);
+    fn replaying(&self, group: Group) -> bool;
+    fn fail(&self, group: Group, ready: Option<usize>);
+    fn wake(&self, group: Group, request: *mut Request, reason: hirsel_tape_format::WakeReason);
+    fn wake_local(&self, group: Group, reason: hirsel_tape_format::WakeReason);
+    fn cancel(&self, group: Group, source: Option<Group>) -> bool;
+    fn consume_input(&self, group: Group);
+    fn record_retirement(&self, group: Group, stream: u32, pool: u64);
+    /// # Safety
+    /// The running owner pins its canonical payer record through this operation.
+    unsafe fn replay_retirements(&self, group: Group, payer: NonNull<LimitRecord>);
+}
+
+#[derive(Clone, Copy)]
+pub struct Group {
+    owner: &'static dyn Operations,
+    pub generation: u32,
+    pub task: u64,
+}
+
+impl Group {
+    pub fn root(owner: &'static dyn Operations, generation: u32) -> Self {
+        Self {
+            owner,
+            generation,
+            task: 0,
+        }
+    }
+
+    pub fn owner<T: Any>(self) -> Option<&'static T> {
+        (self.owner as &dyn Any).downcast_ref()
+    }
+
+    pub fn with_task(self, task: u64) -> Self {
+        Self { task, ..self }
+    }
+
+    pub fn fifo(self) -> bool {
+        self.owner.fifo(self)
+    }
+
+    pub fn abort_corrupt(self) {
+        self.owner.abort_corrupt(self);
+    }
+
+    pub fn poster_address(self) -> usize {
+        std::ptr::from_ref(self.owner).cast::<()>().addr()
+    }
+
+    pub fn reach(group: Option<Self>) {
+        if let Some(group) = group {
+            group.owner.reach(group);
+        }
+    }
+
+    pub fn receive_credit(self, from: usize, credit: hirsel_tape_format::Credit) {
+        if self.poster_address() != from {
+            self.owner.receive_credit(self, credit);
+        }
+    }
+
+    pub fn replay_credits(self, apply: &mut ApplyCredit<'_>) {
+        self.owner.replay_credits(self, apply);
+    }
+
+    pub fn recording(self) -> RecordingId {
+        RecordingId::new(self.owner, self.generation)
+    }
+
+    pub fn same(self, other: Self) -> bool {
+        self.recording() == other.recording()
+    }
+
+    pub fn drives_replay(self, provider: Provider) -> bool {
+        provider.state == self.owner.provider_state() && self.replaying()
+    }
+
+    pub fn seal_deadlock(self) -> Result<(), Deadlock> {
+        self.owner.seal_deadlock(self)
+    }
+    pub fn check(self) -> Result<(), Fault> {
+        self.owner.check(self)
+    }
+    pub fn cancel_wait(self, request: *mut Request) {
+        self.owner.cancel_wait(self, request);
+    }
+    pub fn child(self) -> Self {
+        self.owner.child(self)
+    }
+    pub fn event(self, index: impl Fn() -> u64, ended: bool) {
+        self.owner.event(self, &index, ended);
+    }
+    pub fn turn(self) -> Turn {
+        self.owner.turn(self)
+    }
+    /// Record the dispatch of this task.
+    pub fn dispatch(self) {
+        self.owner.dispatch(self);
+    }
+    pub fn replaying(self) -> bool {
+        self.owner.replaying(self)
+    }
+    pub fn fail(self) {
+        self.owner.fail(self, None);
+    }
+    pub fn wake(self, request: *mut Request, reason: hirsel_tape_format::WakeReason) {
+        self.owner.wake(self, request, reason);
+    }
+    pub fn wake_local(self, reason: hirsel_tape_format::WakeReason) {
+        self.owner.wake_local(self, reason);
+    }
+    pub fn cancel(self, source: Option<Self>) -> bool {
+        self.owner.cancel(self, source)
+    }
+    pub fn record_retirement(self, event: Retirement) {
+        if self.recording() == event.owner {
+            self.owner.record_retirement(self, event.stream, event.pool);
+        }
+    }
+    /// # Safety
+    /// The caller pins the running owner's canonical payer until delivery finishes.
+    pub unsafe fn replay_retirements(self, payer: NonNull<LimitRecord>) {
+        unsafe { self.owner.replay_retirements(self, payer) };
+    }
+    pub fn consume_input(self) {
+        self.owner.consume_input(self);
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum Turn {
+    Fifo,
+    Event(Option<u64>),
+    Wait(u64),
+    Grant,
+    Finish,
+    Deadlock,
+    Wake(u64, hirsel_tape_format::WakeReason),
+    Cancel(u64),
+    Retired(u64),
+    Done(u64),
+    Observe(u64, hirsel_tape_format::Phase),
+    /// A unit's `TAKE` at a scheduler pump (point kind 1) is due: the
+    /// scheduler pumps the unit instead of waiting.
+    Take,
+    /// The next dispatch selects this task.
+    Dispatch(u64),
+}
+
+thread_local! {
+    /// Set while the scheduler binds a task: its drain is a pump's (kind 1).
+    static BINDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Run the scheduler's drain at a task's bind, whose takes are kind 1.
+pub fn at_bind(drain: impl FnOnce()) {
+    BINDING.set(true);
+    drain();
+    BINDING.set(false);
+}
+
+pub fn binding() -> bool {
+    BINDING.get()
+}

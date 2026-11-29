@@ -203,7 +203,7 @@ impl CauseData {
         // SAFETY: caller keeps `ptr` pinned for this increment.
         let prev = unsafe { (*ptr).refs.fetch_add(1, Ordering::Relaxed) };
         if prev == usize::MAX {
-            crate::run_stop::raise(crate::run_stop::Stop::from_static(b"CountOverflow"));
+            hirsel_rt_kernel::run_stop::stop_static(b"CountOverflow");
         }
     }
 

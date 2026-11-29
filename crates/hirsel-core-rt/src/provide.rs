@@ -6,14 +6,13 @@
 //! Ending that limit withdraws its cells.
 mod cells;
 mod clock;
-mod hooks;
-pub(crate) use hooks::{forget, owns, quiesce, withdraw_limit};
+use hirsel_rt_kernel::cell::owns;
 mod net;
 mod payload;
 mod quiet;
-pub(crate) use cells::{Cells, RETIRED, pinned};
+use cells::Cells;
+pub(crate) use cells::{RETIRED, pinned};
 use cells::{WITHDRAWN, cell, live};
-pub(crate) use quiet::Scope;
 use quiet::{IDLE, SERVERS, register};
 pub(crate) mod random;
 mod replies;
@@ -45,7 +44,6 @@ pub(crate) use net::{
 use replies::{answer, unix_reply};
 use std::{
     collections::BTreeMap,
-    mem::ManuallyDrop,
     ptr,
     sync::{Mutex, MutexGuard, OnceLock},
 };
@@ -823,7 +821,7 @@ unsafe fn collect(
 
 fn ready_all(tokens: Vec<u64>) {
     for token in tokens {
-        crate::tasks::hirsel_core_ready(token);
+        hirsel_rt_kernel::readiness::hirsel_core_ready(token);
     }
 }
 
@@ -1131,8 +1129,9 @@ pub unsafe extern "C" fn hirsel_core_provide_clock(
     // SAFETY: forwarded.
     let files = unsafe { files(context) };
     // SAFETY: forwarded.
-    let provider = match unsafe {
-        files.registry.run_grants().cells.add(
+    let (cells, provider) = match unsafe {
+        Cells::add(
+            files.registry.run_grants(),
             context,
             || {
                 Cell::Clock(Mutex::new(ClockCell {
@@ -1148,11 +1147,7 @@ pub unsafe extern "C" fn hirsel_core_provide_clock(
         Ok(provider) => provider,
         Err(refused) => return refused,
     };
-    files
-        .registry
-        .run_grants()
-        .cells
-        .designate(files, provider, Some(CLOSE_CELL))
+    cells.designate(files, provider, Some(CLOSE_CELL))
 }
 
 /// `provide.random(seed) -> Random`.
@@ -1167,8 +1162,9 @@ pub unsafe extern "C" fn hirsel_core_provide_random(
     // SAFETY: forwarded.
     let files = unsafe { files(context) };
     // SAFETY: forwarded.
-    let provider = match unsafe {
-        files.registry.run_grants().cells.add(
+    let (cells, provider) = match unsafe {
+        Cells::add(
+            files.registry.run_grants(),
             context,
             || Cell::Random(Mutex::new(RandomStream::Seeded(seed))),
             PROVIDE_CELL,
@@ -1177,11 +1173,7 @@ pub unsafe extern "C" fn hirsel_core_provide_random(
         Ok(provider) => provider,
         Err(refused) => return refused,
     };
-    files
-        .registry
-        .run_grants()
-        .cells
-        .designate(files, provider, None)
+    cells.designate(files, provider, None)
 }
 
 /// `provide.process() -> (Process, StopTrigger)`.
@@ -1192,8 +1184,9 @@ pub unsafe extern "C" fn hirsel_core_provide_process(context: *mut Context, _sit
     // SAFETY: forwarded.
     let files = unsafe { files(context) };
     // SAFETY: forwarded.
-    let provider = match unsafe {
-        files.registry.run_grants().cells.add(
+    let (cells, provider) = match unsafe {
+        Cells::add(
+            files.registry.run_grants(),
             context,
             || Cell::Process(Mutex::new(ProcessCell::default())),
             PROVIDE_CELL,
@@ -1202,11 +1195,7 @@ pub unsafe extern "C" fn hirsel_core_provide_process(context: *mut Context, _sit
         Ok(provider) => provider,
         Err(refused) => return refused,
     };
-    files
-        .registry
-        .run_grants()
-        .cells
-        .designate(files, provider, Some(CLOSE_CELL))
+    cells.designate(files, provider, Some(CLOSE_CELL))
 }
 
 /// `clock.idle(mut h) -> Option[u64] waits`: parks until the run is quiescent,
@@ -1270,7 +1259,7 @@ pub unsafe extern "C" fn hirsel_core_process_trigger(
         std::mem::take(&mut process.waiters)
     };
     for token in waiters {
-        crate::tasks::hirsel_core_ready(token);
+        hirsel_rt_kernel::readiness::hirsel_core_ready(token);
     }
     Outcome::default()
 }
@@ -1641,7 +1630,7 @@ pub unsafe extern "C" fn hirsel_core_port_reply(
         });
         let Ok(start) = reserved else {
             drop(p);
-            crate::run_stop::raise(crate::run_stop::Stop::from_static(b"HostHandles"));
+            hirsel_rt_kernel::run_stop::stop_static(b"HostHandles");
         };
         sequence = start..start + count;
         p.used += needed;

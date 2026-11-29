@@ -16,11 +16,11 @@ required-features = ["record"]
 [features]
 # Only a standalone program owns the process allocator. Rust embeddings keep theirs.
 standalone = []
-record = ["dep:hirsel-tape-format"]
-prof = ["dep:hirsel-observation-format"]
-testing = ["dep:hirsel-rt-crash-model"]
-memcheck = []
-charge-observation = []
+record = ["dep:hirsel-tape-format", "hirsel-rt-kernel/record"]
+prof = ["dep:hirsel-observation-format", "hirsel-rt-kernel/prof"]
+testing = ["dep:hirsel-rt-crash-model", "hirsel-rt-kernel/testing"]
+memcheck = ["hirsel-rt-kernel/memcheck"]
+charge-observation = ["hirsel-rt-kernel/charge-observation"]
 allocation-count = []
 mimalloc = ["dep:libmimalloc-sys"]
 sanitizer-asan = ["hirsel-stack/sanitizer-asan"]
@@ -57,6 +57,7 @@ hirsel-core-contained = { path = "../hirsel-core-contained", features = ["load"]
 io-uring = { version = "=0.7.16", default-features = false }
 
 [dev-dependencies]
+hirsel-rt-kernel = { path = "../hirsel-rt-kernel", features = ["unit-check"] }
 tempfile = "3"
 hirsel-guard = { path = "../hirsel-guard" }
 bumpalo = "=3.20.3"

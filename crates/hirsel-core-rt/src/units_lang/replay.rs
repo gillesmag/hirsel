@@ -4,9 +4,9 @@
 //! publishes the recorded result to the unit's port, where the take, the
 //! join and the charges run as they do for a helper that ran.
 use super::*;
-use crate::tape::schedule::Turn;
 use crate::tape::units::replay as tape;
 use crate::units::ledger::Body as LBody;
+use hirsel_rt_kernel::recording::group::Turn;
 
 /// A replayed spawn's `UNIT_SPAWN` arguments, or why it is not replayed;
 /// None when the spawning unit does not replay.
@@ -20,7 +20,7 @@ pub(super) unsafe fn spawn_args(
     spawned: &SpawnEntry,
     sockets: Option<&CrossingSockets>,
 ) -> Option<Result<Vec<u8>, &'static str>> {
-    tasks::current_group()
+    hirsel_rt_kernel::tasks::running::current_group()
         .filter(|group| group.replaying())
         // SAFETY: forwarded.
         .map(|_| unsafe {
@@ -41,7 +41,7 @@ pub(super) unsafe fn spawn(
 ) {
     // SAFETY: by the contract.
     unsafe { departed(u, x.0, x.1) };
-    tape::spawn(tasks::current_group(), k, args);
+    tape::spawn(hirsel_rt_kernel::tasks::running::current_group(), k, args);
     u.unstarted.insert(k, hctx);
 }
 
@@ -75,7 +75,7 @@ pub(super) unsafe fn bind_helper_files(
 /// # Safety
 /// `files` is null or points to the unit's live host files.
 pub(super) unsafe fn install_arrived_sockets(
-    group: Option<crate::tape::schedule::Group>,
+    group: Option<hirsel_rt_kernel::recording::group::Group>,
     files: *mut crate::host_file::Files,
 ) {
     if files.is_null() {
@@ -275,9 +275,10 @@ pub(crate) unsafe fn take_one(u: &mut LangUnit) -> bool {
         tape::diverged_take(Some(group), "helper end survivors exceed reservation");
         return false;
     }
-    let hctx = u.unstarted.remove(&key).unwrap_or_else(|| {
-        crate::run_stop::raise(crate::run_stop::Stop::from_static(b"UnitLedger"))
-    });
+    let hctx = u
+        .unstarted
+        .remove(&key)
+        .unwrap_or_else(|| hirsel_rt_kernel::run_stop::stop_static(b"UnitLedger"));
     // SAFETY: as above.
     let port = unsafe { Arc::as_ptr(&(*h).port) as usize };
     RESULTS.lock().unwrap().insert(port, ended);
@@ -346,7 +347,11 @@ pub(crate) unsafe fn start_helper(
             entry.layout,
             n,
             steps,
-            Arc::new(HelperShared(tasks::Member::of(tasks::RunView::new()))),
+            Arc::new(HelperShared(
+                hirsel_rt_kernel::readiness::quiescence::Member::of(
+                    hirsel_rt_kernel::readiness::quiescence::RunView::new(),
+                ),
+            )),
             Some(helper),
         );
     };

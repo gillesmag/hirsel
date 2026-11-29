@@ -7,6 +7,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+hirsel-rt-kernel = { path = "../hirsel-rt-kernel" }
 hirsel-compiler = { path = "../hirsel-compiler" }
 hirsel-code = { path = "../hirsel-code" }
 hirsel-core-ids = { path = "../hirsel-core-ids" }
@@ -14,7 +15,6 @@ hirsel-core-rt = { path = "../hirsel-core-rt", features = ["record"] }
 hirsel-mod = { path = "../hirsel-mod" }
 
 [dev-dependencies]
-hirsel-rt-kernel = { path = "../hirsel-rt-kernel" }
 hirsel-core-driver = { path = "../hirsel-core-driver", default-features = false }
 hirsel-core-layout = { path = "../hirsel-core-layout" }
 hirsel-core-resolve = { path = "../hirsel-core-resolve" }

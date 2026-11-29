@@ -67,17 +67,19 @@ pub(super) struct ClockCell {
 }
 
 impl ClockCell {
-    pub(super) fn try_next_registration(&mut self) -> Result<u64, crate::run_stop::Stop> {
+    pub(super) fn try_next_registration(
+        &mut self,
+    ) -> Result<u64, hirsel_rt_kernel::run_stop::Stop> {
         self.registration = self
             .registration
             .checked_add(1)
-            .ok_or_else(|| crate::run_stop::Stop::from_static(b"TimerArms"))?;
+            .ok_or_else(|| hirsel_rt_kernel::run_stop::Stop::from_static(b"TimerArms"))?;
         Ok(self.registration)
     }
 
     pub(super) fn next_registration(&mut self) -> u64 {
         self.try_next_registration()
-            .unwrap_or_else(|stop| crate::run_stop::raise(stop))
+            .unwrap_or_else(|stop| hirsel_rt_kernel::run_stop::raise(stop))
     }
 
     pub(super) fn next_deadline(&self) -> Option<u64> {
@@ -123,7 +125,7 @@ impl ChannelClock {
                         Ok(seq) => seq,
                         Err(stop) => {
                             drop(clock);
-                            crate::run_stop::raise(stop);
+                            hirsel_rt_kernel::run_stop::raise(stop);
                         }
                     };
                     clock.channel_timers.insert(arm, sequence);
@@ -135,7 +137,7 @@ impl ChannelClock {
                 Ok(seq) => seq,
                 Err(stop) => {
                     drop(clock);
-                    crate::run_stop::raise(stop);
+                    hirsel_rt_kernel::run_stop::raise(stop);
                 }
             };
             clock.channel_timers.insert(arm, sequence);
@@ -232,7 +234,7 @@ unsafe fn advance(
             // SAFETY: the clock mutex pins the nonempty arm list until publication.
             unsafe { clock.channel_timers.fire_first() };
         }
-        crate::tasks::hirsel_core_ready(token);
+        hirsel_rt_kernel::readiness::hirsel_core_ready(token);
     }
     while clock
         .channel_timers
@@ -281,7 +283,7 @@ pub unsafe extern "C" fn hirsel_core_clock_set_wall(
     }
     due.sort_by_key(|&(at, _)| at);
     for (_, token) in due {
-        crate::tasks::hirsel_core_ready(token);
+        hirsel_rt_kernel::readiness::hirsel_core_ready(token);
     }
     Outcome::default()
 }

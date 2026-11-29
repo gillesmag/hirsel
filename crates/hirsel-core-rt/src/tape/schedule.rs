@@ -1,32 +1,100 @@
 //! Semantic event coordinates, independent of task pointers and host time.
 //! Like rr's Frame ticks, gaps locate inputs; Hirsel counts CONC-10 events
 //! instead of instructions so both native engines use the same coordinates.
-pub(crate) use super::dispatch::{Group, Turn};
 use super::{dispatch::Hooks, *};
+use hirsel_rt_kernel::recording::group::{Group, Operations, Turn};
 
-impl Group {
-    pub(super) fn with<R>(self, f: impl FnOnce(&mut Live) -> R) -> Option<R> {
-        let mut state = self.cell.state.lock().unwrap();
-        if state.generation != self.generation {
+impl Tape {
+    pub(crate) fn group(&self) -> Group {
+        Group::root(self.cell, self.generation)
+    }
+}
+
+pub(super) trait TapeState {
+    fn cell(self) -> &'static Cell;
+    fn with<R>(self, f: impl FnOnce(&mut Live) -> R) -> Option<R>;
+}
+
+impl TapeState for Group {
+    fn cell(self) -> &'static Cell {
+        self.owner::<Cell>()
+            .expect("tape group came from a recording cell")
+    }
+
+    fn with<R>(self, f: impl FnOnce(&mut Live) -> R) -> Option<R> {
+        self.cell().with(self.generation, f)
+    }
+}
+
+impl Cell {
+    fn with<R>(&self, generation: u32, f: impl FnOnce(&mut Live) -> R) -> Option<R> {
+        let mut state = self.state.lock().unwrap();
+        if state.generation != generation {
             return None;
         }
         state.live.as_mut().map(f)
-    }
-    pub fn fifo(self) -> bool {
-        self.with(|live| live.schedule.chooser == format::CHOOSER_FIFO)
-            .unwrap_or(false)
-    }
-
-    pub(crate) fn abort_corrupt(self) {
-        self.with(|live| live.abort_replay(Fault::Corrupt, 0));
     }
 }
 
 pub(super) struct TapeHooks;
 
-impl Hooks for TapeHooks {
+impl Operations for Cell {
+    fn reach(&self, group: Group) {
+        self.with(group.generation, |live| {
+            if live.replaying() || live.recording() {
+                live.fresh_takes();
+                live.takes.count += 1;
+            }
+        });
+    }
+
+    fn receive_credit(&self, group: Group, credit: format::Credit) {
+        self.with(group.generation, |live| {
+            if live.recording() {
+                let body = format::TakeBody::encode(&format::Arrival::Refund(credit));
+                live.take(
+                    units::point(hirsel_rt_kernel::recording::group::binding()),
+                    body,
+                );
+            }
+        });
+    }
+
+    fn replay_credits(
+        &self,
+        group: Group,
+        apply: &mut hirsel_rt_kernel::recording::group::ApplyCredit<'_>,
+    ) {
+        if !group.replaying() {
+            return;
+        }
+        while let Some((limit, amount, frame)) = units::replay::refund_due(group) {
+            if let Err(why) = apply(format::Credit { limit, amount }) {
+                units::replay::refund_mismatch(group, &frame, why);
+                return;
+            }
+        }
+    }
+
+    fn provider_state(&self) -> *mut u8 {
+        self.provider.state
+    }
+
+    fn fifo(&self, group: Group) -> bool {
+        self.with(group.generation, |live| {
+            live.schedule.chooser == format::CHOOSER_FIFO
+        })
+        .unwrap_or(false)
+    }
+
+    fn abort_corrupt(&self, group: Group) {
+        self.with(group.generation, |live| {
+            live.abort_replay(Fault::Corrupt, 0)
+        });
+    }
+
     fn record_retirement(&self, group: Group, stream: u32, pool: u64) {
-        group.with(|live| {
+        self.with(group.generation, |live| {
             if live.mode == Mode::Record {
                 live.fresh_takes();
                 live.write_input(Frame::Retired {
@@ -34,16 +102,24 @@ impl Hooks for TapeHooks {
                     task: group.task,
                     stream,
                     pool,
-                    point: units::point(units::binding()),
+                    point: units::point(hirsel_rt_kernel::recording::group::binding()),
                     count: live.takes.count,
                 });
             }
         });
     }
 
-    fn replay_retirements(&self, group: Group, payer: crate::limit::Payer) {
-        let refunds = group
-            .with(|live| live.replay_retirements(group.task, payer))
+    unsafe fn replay_retirements(
+        &self,
+        group: Group,
+        payer: std::ptr::NonNull<hirsel_rt_kernel::limit::LimitRecord>,
+    ) {
+        // SAFETY: the owner pins this canonical limit until the refunds are delivered.
+        let payer = unsafe { hirsel_rt_kernel::funding::Payer::from_current(payer.as_ptr()) };
+        let refunds = self
+            .with(group.generation, |live| {
+                live.replay_retirements(group.task, payer)
+            })
             .unwrap_or_default();
         for (surv_payer, bytes) in refunds {
             surv_payer.refund(bytes);
@@ -51,34 +127,35 @@ impl Hooks for TapeHooks {
     }
 
     fn seal_deadlock(&self, group: Group) -> Result<(), (String, Fault)> {
-        let unit = group.with(|live| live.unit().to_owned()).unwrap();
-        finish(group.cell, group.generation, Seal::Deadlock)
+        let unit = self
+            .with(group.generation, |live| live.unit().to_owned())
+            .unwrap();
+        finish(group.cell(), group.generation, Seal::Deadlock)
             .map(|_| ())
             .map_err(|fault| (unit, fault))
     }
 
     fn check(&self, group: Group) -> Result<(), Fault> {
-        group
-            .with(|live| live.fault.map_or(Ok(()), Err))
+        self.with(group.generation, |live| live.fault.map_or(Ok(()), Err))
             .unwrap_or(Err(Fault::Ended))
     }
     fn cancel_wait(&self, group: Group, request: *mut Request) {
-        group.with(|live| {
+        self.with(group.generation, |live| {
             live.waiting.remove(&(request as usize));
         });
     }
     fn child(&self, group: Group) -> Group {
-        let task = group
-            .with(|live| {
+        let task = self
+            .with(group.generation, |live| {
                 let task = live.schedule.next_task;
                 live.schedule.next_task += 1;
                 task
             })
             .unwrap_or(0);
-        Group { task, ..group }
+        group.with_task(task)
     }
     fn event(&self, group: Group, index: &dyn Fn() -> u64, ended: bool) {
-        group.with(|live| {
+        self.with(group.generation, |live| {
             live.commit(group.task, index);
             if ended {
                 live.schedule.previous = None;
@@ -88,10 +165,11 @@ impl Hooks for TapeHooks {
     /// Only the active replay dispatcher asks for a turn. WAIT and GRANT
     /// are consumed at their own call sites, after the named fiber reaches them.
     fn turn(&self, group: Group) -> Turn {
-        group.with(Live::turn).unwrap_or(Turn::Fifo)
+        self.with(group.generation, Live::turn)
+            .unwrap_or(Turn::Fifo)
     }
     fn dispatch(&self, group: Group) {
-        group.with(|live| {
+        self.with(group.generation, |live| {
             if live.mode == Mode::Record {
                 live.write_input(Frame::Turn {
                     gap: 0,
@@ -101,15 +179,14 @@ impl Hooks for TapeHooks {
         });
     }
     fn replaying(&self, group: Group) -> bool {
-        group
-            .with(|live| live.mode == Mode::Replay)
+        self.with(group.generation, |live| live.mode == Mode::Replay)
             .unwrap_or(false)
     }
     fn fail(&self, group: Group, ready: Option<usize>) {
-        group.with(|live| live.schedule_fault(ready));
+        self.with(group.generation, |live| live.schedule_fault(ready));
     }
     fn wake(&self, group: Group, request: *mut Request, reason: format::WakeReason) {
-        group.with(|live| {
+        self.with(group.generation, |live| {
             if live.mode == Mode::Record && live.waiting.remove(&(request as usize)).is_some() {
                 live.write_input(Frame::Wake {
                     gap: 0,
@@ -120,7 +197,7 @@ impl Hooks for TapeHooks {
         });
     }
     fn wake_local(&self, group: Group, reason: format::WakeReason) {
-        group.with(|live| {
+        self.with(group.generation, |live| {
             if live.mode == Mode::Record {
                 live.write_input(Frame::Wake {
                     gap: 0,
@@ -140,25 +217,27 @@ impl Hooks for TapeHooks {
         if source.is_some_and(|s| s.same(group)) {
             return true;
         }
-        group
-            .with(|live| {
-                if live.mode == Mode::Replay {
-                    return false;
-                }
-                live.write_input(Frame::Cancel {
-                    gap: 0,
-                    task: group.task,
-                });
-                true
-            })
-            .unwrap_or(true)
+        self.with(group.generation, |live| {
+            if live.mode == Mode::Replay {
+                return false;
+            }
+            live.write_input(Frame::Cancel {
+                gap: 0,
+                task: group.task,
+            });
+            true
+        })
+        .unwrap_or(true)
     }
     fn consume_input(&self, group: Group) {
-        group.with(|live| {
+        self.with(group.generation, |live| {
             live.replayer.as_mut().unwrap().next().unwrap();
             live.schedule.last = live.schedule.events;
         });
     }
+}
+
+impl Hooks for TapeHooks {
     fn source(&self, cell: &Cell, handle: u64) -> Option<(Provider, u64)> {
         let state = cell.state.lock().unwrap();
         if state.generation != generation_of(handle) {
@@ -439,7 +518,7 @@ impl Live {
 
 pub(super) fn task(cell: &Cell) -> u64 {
     crate::tasks::provider_group()
-        .filter(|g| ptr::eq(g.cell, cell))
+        .filter(|g| ptr::eq(g.cell(), cell))
         .map_or(0, |g| g.task)
 }
 pub(super) fn task_from_live() -> u64 {
@@ -448,7 +527,7 @@ pub(super) fn task_from_live() -> u64 {
 
 pub(super) fn member(cell: &Cell, generation: u32) -> bool {
     match crate::tasks::provider_group() {
-        Some(group) => ptr::eq(group.cell, cell) && group.generation == generation,
+        Some(group) => ptr::eq(group.cell(), cell) && group.generation == generation,
         None => !crate::tasks::has_provider_task(),
     }
 }

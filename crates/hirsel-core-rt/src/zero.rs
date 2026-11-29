@@ -14,7 +14,8 @@ use std::os::unix::fs::FileExt;
 use std::ptr::NonNull;
 use std::sync::OnceLock;
 
-use crate::task_heap::{is_dedicated, page_bytes};
+use hirsel_rt_kernel::extent::page_bytes;
+use hirsel_rt_kernel::task_heap::is_dedicated;
 
 const PRESENT: u64 = 1 << 63;
 const SWAPPED: u64 = 1 << 62;

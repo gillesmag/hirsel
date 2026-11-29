@@ -12,9 +12,10 @@ use crate::{
     os::{OsProvider, hirsel_core_os_directory_ops},
     process::Config,
     provider::{CANCELLED, deliver},
-    run_stop::{EndReason, Execution, ExecutionScope},
+    run_stop::{Execution, ExecutionScope},
 };
 use hirsel_core_ids::launch::Metadata;
+use hirsel_rt_kernel::run_stop::EndReason;
 use hirsel_rt_kernel::{
     entry::Grant,
     process::View,
@@ -82,7 +83,7 @@ impl EmbedStopProvider {
             std::mem::take(&mut g.tokens)
         };
         for token in tokens {
-            crate::tasks::hirsel_core_ready(token);
+            hirsel_rt_kernel::readiness::hirsel_core_ready(token);
         }
     }
 }
@@ -730,7 +731,7 @@ impl LaunchedPlace {
                 std::mem::take(&mut g.tokens)
             };
             for token in tokens {
-                crate::tasks::hirsel_core_ready(token);
+                hirsel_rt_kernel::readiness::hirsel_core_ready(token);
             }
         }
         if let Some(join) = self.worker.lock().unwrap().take() {
@@ -750,10 +751,10 @@ impl LaunchedPlace {
                 std::mem::take(&mut g.tokens)
             };
             for token in tokens {
-                crate::tasks::hirsel_core_ready(token);
+                hirsel_rt_kernel::readiness::hirsel_core_ready(token);
             }
         }
-        crate::tasks::wake_all_waiters();
+        hirsel_rt_kernel::readiness::wake_all_waiters();
         if let Some(join) = self.worker.lock().unwrap().take() {
             let _ = join.join();
         }

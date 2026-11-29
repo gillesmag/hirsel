@@ -10,12 +10,15 @@ use hirsel_rt_kernel::{
         ABORT_CANCEL, ABORT_DEADLINE, Buffer, Outcome, Provider, Request, STEP_DONE, STEP_PENDING,
         Step, WAIT_PARK, WAIT_UNTIL, Wait,
     },
+    readiness::hirsel_core_ready,
     tasks::*,
 };
-use std::sync::Arc;
 use std::{
     ptr,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 #[test]
@@ -119,32 +122,8 @@ struct Rec {
 }
 const ABORTED: u64 = 0xab07;
 const TIMED_OUT: u64 = 0x7173;
-fn ready(_: &mut Rec, _: u64, _: u64, _: usize) -> Wait {
-    Wait::default()
-}
-fn done(value: u64) -> Step {
-    Step {
-        kind: STEP_DONE,
-        outcome: Outcome {
-            value,
-            ..Outcome::default()
-        },
-        deadline_ns: 0,
-    }
-}
-fn done0(_: &mut Rec, site: u64, _: u64, _: usize) -> Step {
-    done(site)
-}
-fn pending(deadline_ns: u64) -> Step {
-    Step {
-        kind: STEP_PENDING,
-        outcome: Outcome::default(),
-        deadline_ns,
-    }
-}
-fn never(_: &mut Rec, _: u64, _: u64, _: usize) -> Step {
-    unreachable!("this provider never answers Pending")
-}
+mod answers;
+use answers::{done, done0, never, pending, ready};
 impl Rec {
     fn new(wait: Answer<Wait>, issue: Answer<Step>, resume: Answer<Step>) -> Self {
         Self {

@@ -135,10 +135,12 @@ impl<T> LazyMap<T> {
     }
 }
 
-fn next_id(next: &mut u64) -> Result<u64, crate::run_stop::Stop> {
+fn next_id(next: &mut u64) -> Result<u64, hirsel_rt_kernel::run_stop::Stop> {
     *next += 1;
     if *next == hirsel_core_ids::host_op::DIR_READ_ONLY {
-        return Err(crate::run_stop::Stop::from_static(b"HostHandles"));
+        return Err(hirsel_rt_kernel::run_stop::Stop::from_static(
+            b"HostHandles",
+        ));
     }
     Ok(*next)
 }
@@ -251,7 +253,7 @@ pub(crate) struct RunGrants {
     /// Live media charges and key-share agreements, built by the run's first
     /// media resource (`media::run_state`).
     pub(crate) media: OnceLock<Box<dyn RunPart>>,
-    pub(crate) cells: crate::provide::Cells,
+    pub(crate) cells: OnceLock<Box<dyn hirsel_rt_kernel::cell::CellState>>,
     pub(crate) next_port_key: std::sync::atomic::AtomicU64,
     /// NET-18's `not_public` refusals per provider (its `state` address).
     pub(crate) not_public: crate::net::Denials,
@@ -276,7 +278,10 @@ impl RunGrants {
         run_part(&self.secrets)
     }
 
-    pub(crate) fn hand_over(&self, payer: crate::limit::Payer) -> crate::secret::HandedOver {
+    pub(crate) fn hand_over(
+        &self,
+        payer: hirsel_rt_kernel::funding::Payer,
+    ) -> crate::secret::HandedOver {
         let mut charges = self
             .secrets
             .get()
@@ -294,7 +299,7 @@ impl RunGrants {
 /// vtable, which only the code that builds it names.
 pub(crate) trait RunPart: std::any::Any + Send + Sync {
     /// Hand the payer's outstanding charges over (TLS-5) and refund them.
-    fn hand_over(&self, payer: crate::limit::Payer) -> crate::secret::HandedOver;
+    fn hand_over(&self, payer: hirsel_rt_kernel::funding::Payer) -> crate::secret::HandedOver;
 }
 
 /// The run part in `slot`, built on first use.
@@ -367,15 +372,17 @@ impl Registry {
                 capacity: 0,
             })
             .collect();
-        if let Err(stop) = crate::fiber::room(crate::fiber::RUNTIME_ROOM) {
-            crate::run_stop::raise(stop);
+        if let Err(stop) =
+            hirsel_rt_kernel::worker_fault::room(hirsel_rt_kernel::worker_fault::RUNTIME_ROOM)
+        {
+            hirsel_rt_kernel::run_stop::raise(stop);
         }
         let mut registry = self.run.designations.publish();
         let id = match next_id(&mut registry.next) {
             Ok(id) => DYNAMIC_GRANT | id,
             Err(stop) => {
                 drop(registry);
-                crate::run_stop::raise(stop);
+                hirsel_rt_kernel::run_stop::raise(stop);
             }
         };
         registry.vectors.insert(
@@ -395,15 +402,17 @@ impl Registry {
         unsafe { &*views }
     }
     fn insert(&self, file: File) -> u64 {
-        if let Err(stop) = crate::fiber::room(crate::fiber::RUNTIME_ROOM) {
-            crate::run_stop::raise(stop);
+        if let Err(stop) =
+            hirsel_rt_kernel::worker_fault::room(hirsel_rt_kernel::worker_fault::RUNTIME_ROOM)
+        {
+            hirsel_rt_kernel::run_stop::raise(stop);
         }
         let mut registry = self.owned.publish();
         let id = match next_id(&mut registry.next) {
             Ok(id) => id,
             Err(stop) => {
                 drop(registry);
-                crate::run_stop::raise(stop);
+                hirsel_rt_kernel::run_stop::raise(stop);
             }
         };
         registry
@@ -460,15 +469,17 @@ impl Registry {
         handle: u64,
         terminal: Terminal,
     ) -> u64 {
-        if let Err(stop) = crate::fiber::room(crate::fiber::RUNTIME_ROOM) {
-            crate::run_stop::raise(stop);
+        if let Err(stop) =
+            hirsel_rt_kernel::worker_fault::room(hirsel_rt_kernel::worker_fault::RUNTIME_ROOM)
+        {
+            hirsel_rt_kernel::run_stop::raise(stop);
         }
         let mut registry = self.run.designations.publish();
         let id = match next_id(&mut registry.next) {
             Ok(id) => DYNAMIC_GRANT | id,
             Err(stop) => {
                 drop(registry);
-                crate::run_stop::raise(stop);
+                hirsel_rt_kernel::run_stop::raise(stop);
             }
         };
         registry.grants.insert(
@@ -596,7 +607,9 @@ impl Files {
             run.env_grants.clear();
             run.exec_grants.clear();
             run.secrets.take();
-            crate::provide::forget(&mut run.cells);
+            if let Some(cells) = run.cells.get_mut() {
+                cells.forget();
+            }
         }
     }
 }
@@ -665,7 +678,7 @@ pub(crate) unsafe fn open_file(
         let mode = (*request).mode;
         // A port's file or listing is a handle its server issued: dropping it
         // is a RELEASE the server learns of, never a Close it must answer.
-        let close_op = if crate::provide::owns(&*provider) {
+        let close_op = if hirsel_rt_kernel::cell::owns(&*provider) {
             RELEASE
         } else if (*request).operation == ENTRIES {
             CLOSE_ENTRIES

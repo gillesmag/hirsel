@@ -26,7 +26,7 @@ fn file_issuer_writes_and_reaps() {
             );
         }
         Ok("tied" | "epoll") => {
-            assert!(!crate::units::untied());
+            assert!(!hirsel_rt_kernel::unit::untied());
             write_law();
         }
         _ => {

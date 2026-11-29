@@ -308,7 +308,7 @@ impl Drop for Process {
         }
         drop(registry);
         if let Some(s) = stop {
-            crate::run_stop::record(s);
+            hirsel_rt_kernel::run_stop::record(s);
         }
     }
 }
@@ -376,7 +376,9 @@ impl Shared {
                 Ok(count) => count,
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
                 Err(_) => {
-                    crate::run_stop::record(crate::run_stop::Stop::from_static(b"ExecSupervisor"));
+                    hirsel_rt_kernel::run_stop::record(
+                        hirsel_rt_kernel::run_stop::Stop::from_static(b"ExecSupervisor"),
+                    );
                     return;
                 }
             };
@@ -425,7 +427,7 @@ impl Shared {
                 }
                 if let Some(s) = stop {
                     drop(registry);
-                    crate::run_stop::record(s);
+                    hirsel_rt_kernel::run_stop::record(s);
                     return;
                 }
             }
@@ -437,7 +439,8 @@ impl Shared {
                 Disposition::Released => match wait(child.fd.as_raw_fd(), libc::WNOHANG) {
                     Ok(done) => done.is_none(),
                     Err(_) => {
-                        reap_stop = Some(crate::run_stop::Stop::from_static(b"ExecReap"));
+                        reap_stop =
+                            Some(hirsel_rt_kernel::run_stop::Stop::from_static(b"ExecReap"));
                         false
                     }
                 },
@@ -447,7 +450,7 @@ impl Shared {
             });
             if let Some(s) = reap_stop {
                 drop(registry);
-                crate::run_stop::record(s);
+                hirsel_rt_kernel::run_stop::record(s);
                 return;
             }
             self.adopt_orphans(&mut registry);
@@ -549,7 +552,9 @@ impl Shared {
         };
         // No Process was issued. Only this thread can reap this child.
         if wait(pidfd, 0).is_err() {
-            crate::run_stop::record(crate::run_stop::Stop::from_static(b"ExecReap"));
+            hirsel_rt_kernel::run_stop::record(hirsel_rt_kernel::run_stop::Stop::from_static(
+                b"ExecReap",
+            ));
         }
         self.registry
             .lock()
@@ -719,12 +724,12 @@ struct Starting {
     monitored: io::Result<()>,
 }
 
-fn release(child: &mut Child) -> Result<(), crate::run_stop::Stop> {
+fn release(child: &mut Child) -> Result<(), hirsel_rt_kernel::run_stop::Stop> {
     child.waiter = None;
     if let Err(error) = send(child.fd.as_raw_fd(), Signal::Kill)
         && error.raw_os_error() != Some(libc::ESRCH)
     {
-        return Err(crate::run_stop::Stop::from_static(b"ExecKill"));
+        return Err(hirsel_rt_kernel::run_stop::Stop::from_static(b"ExecKill"));
     }
     child.disposition = Disposition::Released;
     Ok(())

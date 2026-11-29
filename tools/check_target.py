@@ -28,6 +28,7 @@ CRATES = 'crates/'
 # Directories whose whole purpose is one host OS (one file or directory per host).
 HOST_SEAMS = (
     'crates/hirsel-core-rt/src/host/',
+    'crates/hirsel-rt-kernel/src/host/',
     'crates/hirsel-core-driver/src/host/',
     'crates/hirsel-host-tools/src/host/',
     'crates/hirsel-guard/src/host/',

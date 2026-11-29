@@ -4,8 +4,8 @@ use crate::{
     Context,
     causes::{self, Cause},
 };
+use hirsel_rt_kernel::process::stop;
 use hirsel_rt_kernel::provider::Provider;
-use std::sync::atomic::{AtomicPtr, Ordering};
 
 use hirsel_rt_kernel::process::{MainResult, View};
 
@@ -179,7 +179,7 @@ pub(crate) unsafe fn deny_describe_capability(context: *const Context) {
     unsafe {
         let run = (*context).run;
         if !run.is_null() && !(*run).launch.is_null() && (*(*run).launch).describe() {
-            crate::run_stop::raise(crate::run_stop::Stop::from_static(b"DescribeCapability"));
+            hirsel_rt_kernel::run_stop::stop_static(b"DescribeCapability");
         }
     }
 }
@@ -309,12 +309,13 @@ pub unsafe extern "C" fn hirsel_core_run(config: *const Config, entry: Entry) ->
     unsafe { run_config(&*config, entry, run_plain) }
 }
 
-type RunMain<'a> = dyn FnMut(&mut Context) -> Result<(u8, i32), crate::run_stop::EndReason> + 'a;
+type RunMain<'a> =
+    dyn FnMut(&mut Context) -> Result<(u8, i32), hirsel_rt_kernel::run_stop::EndReason> + 'a;
 
 fn run_plain(
     context: &mut Context,
     main: &mut RunMain<'_>,
-) -> std::io::Result<Result<(u8, i32), crate::run_stop::EndReason>> {
+) -> std::io::Result<Result<(u8, i32), hirsel_rt_kernel::run_stop::EndReason>> {
     Ok(main(context))
 }
 
@@ -341,7 +342,7 @@ unsafe fn with_foreign(
     context: &mut Context,
     main: &mut RunMain<'_>,
     waits: bool,
-) -> std::io::Result<Result<(u8, i32), crate::run_stop::EndReason>> {
+) -> std::io::Result<Result<(u8, i32), hirsel_rt_kernel::run_stop::EndReason>> {
     // SAFETY: the run pins its optional launch metadata until cleanup.
     let settings = unsafe {
         context
@@ -394,7 +395,7 @@ unsafe fn run_config(
     run: impl FnOnce(
         &mut Context,
         &mut RunMain<'_>,
-    ) -> std::io::Result<Result<(u8, i32), crate::run_stop::EndReason>>,
+    ) -> std::io::Result<Result<(u8, i32), hirsel_rt_kernel::run_stop::EndReason>>,
 ) -> u8 {
     let standalone_gen = crate::run_stop::Execution::standalone();
     // An untied pool attaches its run's generation to every worker thread
@@ -409,14 +410,14 @@ unsafe fn run_config(
     // SAFETY: forwarded caller contract.
     match unsafe { run_config_inner(config, entry, run) } {
         Ok(status) => status,
-        Err(crate::run_stop::EndReason::RunStop(reason)) => {
+        Err(hirsel_rt_kernel::run_stop::EndReason::RunStop(reason)) => {
             if crate::run_stop::is_contained() {
                 NOT_STARTED
             } else {
                 stop(reason.as_bytes())
             }
         }
-        Err(crate::run_stop::EndReason::HostStop) => 0,
+        Err(hirsel_rt_kernel::run_stop::EndReason::HostStop) => 0,
     }
 }
 
@@ -426,7 +427,7 @@ pub(crate) unsafe fn run_config_contained(
     config: &Config,
     entry: Entry,
     _generation: &crate::run_stop::Execution,
-) -> Result<u8, crate::run_stop::EndReason> {
+) -> Result<u8, hirsel_rt_kernel::run_stop::EndReason> {
     // SAFETY: caller pinned config, entry, and entered ExecutionScope.
     unsafe { run_config_inner(config, entry, run_plain) }
 }
@@ -441,7 +442,7 @@ pub(crate) unsafe fn run_config_contained_with_foreign(
     entry: Entry,
     waits: bool,
     _generation: &crate::run_stop::Execution,
-) -> Result<u8, crate::run_stop::EndReason> {
+) -> Result<u8, hirsel_rt_kernel::run_stop::EndReason> {
     // SAFETY: caller pinned config, entry, and entered ExecutionScope.
     unsafe {
         run_config_inner(config, entry, |context, main| {
@@ -456,8 +457,8 @@ unsafe fn run_config_inner(
     run: impl FnOnce(
         &mut Context,
         &mut RunMain<'_>,
-    ) -> std::io::Result<Result<(u8, i32), crate::run_stop::EndReason>>,
-) -> Result<u8, crate::run_stop::EndReason> {
+    ) -> std::io::Result<Result<(u8, i32), hirsel_rt_kernel::run_stop::EndReason>>,
+) -> Result<u8, hirsel_rt_kernel::run_stop::EndReason> {
     #[cfg(not(feature = "standalone"))]
     let measured = if crate::run_stop::is_contained() && config.scheduler.event.is_none() {
         crate::embed::measure::provider().map(|scheduler| Config {
@@ -544,7 +545,7 @@ unsafe fn run_config_inner(
         let mut main = |context: &mut Context| {
             #[cfg(feature = "charge-observation")]
             crate::peak::checkpoint("startup");
-            let previous_fd = crate::fiber::set_stop_fd(if config.stop_fd == 0 {
+            let previous_fd = hirsel_rt_kernel::process::set_stop_fd(if config.stop_fd == 0 {
                 2
             } else {
                 config.stop_fd
@@ -553,7 +554,7 @@ unsafe fn run_config_inner(
             match failed {
                 Ok(failed) => Ok((failed, previous_fd)),
                 Err(end) => {
-                    crate::fiber::set_stop_fd(previous_fd);
+                    hirsel_rt_kernel::process::set_stop_fd(previous_fd);
                     Err(end)
                 }
             }
@@ -588,7 +589,7 @@ unsafe fn run_config_inner(
         };
         #[cfg(feature = "charge-observation")]
         crate::peak::checkpoint("main");
-        crate::fiber::set_stop_fd(previous_fd);
+        hirsel_rt_kernel::process::set_stop_fd(previous_fd);
         let text = take_text(&mut result);
         let status = if failed != 0 {
             for cell in context.causes.iter_cells() {
@@ -691,45 +692,6 @@ pub unsafe extern "C" fn hirsel_core_args_get(
             .get(index as usize)
             .map_or(std::ptr::null(), |b| b as *const _)
     }
-}
-
-// Only secret input installs this callback. The terminating signal paths
-// must read it without a lock and may run on a different thread.
-static INPUT_RESTORE: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
-
-pub(crate) fn install_input_restore(restore: fn()) {
-    INPUT_RESTORE.store(restore as *mut (), Ordering::Release);
-}
-
-pub(crate) fn restore_input_now() {
-    let callback = INPUT_RESTORE.load(Ordering::Acquire);
-    if !callback.is_null() {
-        // SAFETY: only installation publishes non-null values, cast from fn().
-        let restore: fn() = unsafe { std::mem::transmute(callback) };
-        restore();
-    }
-}
-
-/// FAIL-15/PROG-3: `run stop: <Name>\n`, status 102, skipping cleanup.
-/// Only async-signal-safe writes and _exit are used so
-/// the stack overflow handler can take the same path from its alternate stack.
-pub fn stop(name: &[u8]) -> ! {
-    // A secret read's terminal modes go back before the process ends.
-    restore_input_now();
-    // SAFETY: static/borrowed bytes remain live until _exit, no Rust unwinding.
-    unsafe {
-        let fd = crate::fiber::stop_fd();
-        libc::write(fd, b"run stop: ".as_ptr().cast(), 10);
-        libc::write(fd, name.as_ptr().cast(), name.len());
-        libc::write(fd, b"\n".as_ptr().cast(), 1);
-        libc::_exit(102)
-    }
-}
-
-/// Standalone fallback when a stop occurs outside any contained generation
-/// (e.g. a standalone direct unit test calling an internal helper directly).
-pub(crate) fn uncontained_stop(reason: crate::run_stop::Stop) -> ! {
-    stop(reason.as_bytes())
 }
 
 // Rust std's Unix startup ignores SIGPIPE so write returns EPIPE. Generated C

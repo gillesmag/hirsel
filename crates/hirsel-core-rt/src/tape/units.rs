@@ -1,12 +1,12 @@
 //! Unit recordings: take points and their `TAKE` frames, the unit operation
 //! frames, and the object ordinals of connections, clients, helper handles
 //! and `Shared` nodes (docs/recording.md, "Unit recordings").
-use super::schedule::Group;
 use super::*;
 use crate::net::CrossingSockets;
 use crate::units_lang::Cross;
 use format::{TakeBody, TakePoint};
 use hirsel_core_layout::cross::{CAPABILITY, CLIENT, MEDIA, SECRET, SHARED, SOCKET};
+use hirsel_rt_kernel::recording::group::Group;
 use item_grants::Granted;
 use std::collections::HashMap;
 
@@ -38,7 +38,8 @@ pub(super) struct Takes {
     made: u64,
     /// Replay: helper-end survivors kept by this owner until their release
     /// take (`LastRelease`, `SharedRelease` or `RETIRED`).
-    pub(in super::super) survivors: BTreeMap<format::SurvivorName, (crate::limit::Payer, u64)>,
+    pub(in super::super) survivors:
+        BTreeMap<format::SurvivorName, (hirsel_rt_kernel::funding::Payer, u64)>,
     /// Replay: waiting sends indexed by their `ISSUE` frame position, holding
     /// `(synthetic_send_id, canonical_item)`.
     pub(super) replay_sends: HashMap<u64, (u32, Vec<u8>)>,
@@ -169,7 +170,7 @@ fn conns<R>(f: impl FnOnce(&mut HashMap<usize, Conn>) -> R) -> R {
 }
 
 impl Live {
-    fn recording(&self) -> bool {
+    pub(in crate::tape) fn recording(&self) -> bool {
         self.mode == Mode::Record && self.fault.is_none() && self.recorder.is_some()
     }
 
@@ -190,7 +191,7 @@ impl Live {
         self.objects.len() as u64
     }
 
-    fn take(&mut self, point: TakePoint, body: TakeBody) {
+    pub(in crate::tape) fn take(&mut self, point: TakePoint, body: TakeBody) {
         self.fresh_takes();
         let gap = self.schedule.events - self.schedule.last;
         self.schedule.last = self.schedule.events;
@@ -259,7 +260,7 @@ pub(super) fn stream(live: &Live) -> u32 {
 
 /// The running unit's stream: 0 for the root or no tape.
 pub(crate) fn current_stream() -> u32 {
-    crate::tasks::current_group()
+    hirsel_rt_kernel::tasks::running::current_group()
         .and_then(|group| group.with(|live| stream(live)))
         .unwrap_or(0)
 }
@@ -287,39 +288,10 @@ pub(crate) fn next_designation(unwrap: bool) -> (u32, u64) {
 /// or registry entry charge, counted in record and replay alike: the name
 /// of its helper-end survivor (recording.md, "Unit stream format").
 pub(crate) fn next_made() -> Option<(u32, u64)> {
-    crate::tasks::current_group()?.with(|live| {
+    hirsel_rt_kernel::tasks::running::current_group()?.with(|live| {
         live.takes.made += 1;
         (stream(live), live.takes.made - 1)
     })
-}
-
-/// The unit's code reached an in-operation take point, counted in record
-/// and replay alike.
-pub(crate) fn reach(group: Option<Group>) {
-    let _ = replay::replaying(group, |live| {
-        live.fresh_takes();
-        live.takes.count += 1;
-    });
-    recording(group, |live| {
-        live.fresh_takes();
-        live.takes.count += 1;
-    });
-}
-
-thread_local! {
-    /// Set while the scheduler binds a task: its drain is a pump's (kind 1).
-    static BINDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// Run the scheduler's drain at a task's bind, whose takes are kind 1.
-pub(crate) fn at_bind(drain: impl FnOnce()) {
-    BINDING.set(true);
-    drain();
-    BINDING.set(false);
-}
-
-pub(super) fn binding() -> bool {
-    BINDING.get()
 }
 
 /// If `conn` is a replay stand-in connection, the `(stream, ordinal)` it stands for.
@@ -329,30 +301,6 @@ pub(crate) fn stand_in_of(conn: usize) -> Option<(u32, u64)> {
             .filter(|e| e.stand_in)
             .map(|e| (e.stream, e.ordinal))
     })
-}
-
-/// The unit posting a refund now: its recording cell, if it has one.
-pub(crate) fn poster() -> Option<usize> {
-    crate::tasks::current_group().map(|g| ptr::from_ref(g.cell) as usize)
-}
-
-/// A refund another unit posted, taken at this unit's drain: the drained
-/// limit's ordinal and the amount (tag 9). Kind 0 at an in-operation drain,
-/// whose position the drain site reached; kind 1 at a task's bind.
-pub(crate) fn refund(from: usize, ordinal: u64, bytes: u64) {
-    let group = crate::tasks::current_group();
-    if group.is_some_and(|g| ptr::from_ref(g.cell) as usize == from) {
-        // Another task's post in this unit: the replay recomputes it.
-        return;
-    }
-    recording(group, |live| {
-        let credit = format::Credit {
-            limit: ordinal,
-            amount: bytes,
-        };
-        let body = TakeBody::encode(&format::Arrival::Refund(credit));
-        live.take(point(BINDING.get()), body);
-    });
 }
 
 pub(super) fn point(pump: bool) -> TakePoint {
@@ -745,7 +693,7 @@ pub(crate) enum Arrival<'a> {
 
 /// A unit's cell as a socket's arrival names it.
 fn cell_at(group: Option<Group>) -> usize {
-    group.map_or(0, |g| g.cell.provider.state as usize)
+    group.map_or(0, |g| g.cell().provider.state as usize)
 }
 
 /// One `TAKE`, at a scheduler pump or the in-operation point last reached.

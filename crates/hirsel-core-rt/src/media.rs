@@ -1,6 +1,7 @@
 //! Owned media state is pinned independently of the one-word resource carrier.
 mod agreement;
 use crate::Context;
+use hirsel_rt_kernel::funding::Payer;
 #[cfg(feature = "record")]
 use hirsel_tape_format::media::Operand;
 
@@ -16,10 +17,7 @@ mod snapshot;
 pub(crate) use snapshot::{restore, snapshot};
 mod transitions;
 // The tape laws drive SFrame imports and seals through the host ops (TLS-8 PC9).
-use crate::{
-    limit::Payer,
-    secret::{Charge, ChargeCell, HandedOver},
-};
+use crate::secret::{Charge, ChargeCell, HandedOver};
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex, Weak},
@@ -276,10 +274,10 @@ unsafe fn take<T: Resource>(handle: u64) -> T {
 #[cfg(feature = "record")]
 unsafe fn check_snapshot_type<T: Resource>(handle: u64) {
     if unsafe { (*(handle as *const Head)).tag } != T::TAG {
-        if let Some(group) = crate::tasks::current_group() {
+        if let Some(group) = hirsel_rt_kernel::tasks::running::current_group() {
             group.abort_corrupt();
         }
-        crate::run_stop::raise(crate::run_stop::Stop::from_static(b"MediaType"));
+        hirsel_rt_kernel::run_stop::stop_static(b"MediaType");
     }
 }
 

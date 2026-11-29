@@ -1,25 +1,27 @@
 //! A private reservation record cannot acquire children or receive remote posts.
 use super::{Capacity, Cell, Funding, Payer};
-use crate::isolate::ISOLATE_CELL;
+pub const ISOLATE_CELL: u64 = 32;
 
 /// The isolate owns this prepaid record until it installs a replacement cell.
-pub(crate) struct ReservedPayer(Payer);
+pub struct ReservedPayer(Payer);
 
 impl ReservedPayer {
-    pub(crate) fn into_cell(self) -> Payer {
+    /// # Safety
+    /// Install the transferred pin in one cell that finishes the reservation exactly once.
+    pub unsafe fn into_cell(self) -> Payer {
         let payer = self.0;
         std::mem::forget(self);
         payer
     }
 
-    pub(crate) fn refund(self, current: &Funding) {
+    pub fn refund(self, current: &Funding) {
         let child = self.0;
         let parent = current.payer.get();
         // The returning context pins its canonical limit. A forwarded parent
         // or a different owner still needs the usual handover at this position.
         let f = child.forest();
         if f.record(child).live.parent != Some(parent)
-            || f.record(parent).live.owner != crate::tasks::current_id()
+            || f.record(parent).live.owner != crate::tasks::running::current_id()
         {
             return; // Drop follows the live destination.
         }
@@ -36,7 +38,10 @@ impl ReservedPayer {
             #[cfg(feature = "prof")]
             {
                 parent.observe(r.available);
-                crate::mem_prof::forward(parent.local().addr(), parent.local().addr());
+                parent
+                    .domain()
+                    .operations
+                    .forward(parent.local().addr(), parent.local().addr());
             }
             r.available = r.available.wrapping_add(ISOLATE_CELL);
         }
@@ -61,12 +66,13 @@ impl Payer {
     /// balance and the merge hands it to the live limit together with the unused
     /// bytes (MEM-20), whichever task drops the cell: never to the inbox of the
     /// task that reserved it, which may have ended.
-    pub(crate) fn finish_reserved(self, charge: u64) {
+    #[inline(never)]
+    pub fn finish_reserved(self, charge: u64) {
         let d = self.domain();
         let local = super::BOUND
             .get()
             .is_some_and(|binding| binding.domain == self.slot().domain)
-            || d.owner == Some(super::thread());
+            || d.owner == Some(crate::unit::funding_owner());
         if local && d.handles.get() != 0 {
             self.finish_reserved_local(charge);
         } else {
@@ -87,7 +93,8 @@ impl Payer {
         };
         // The hand-over merges the record or leaves a prepaid queue pin for
         // the recipient. The reservation cell releases its own pin in either case.
-        funding.end();
+        // SAFETY: this cell owns the private reservation through the handover.
+        unsafe { funding.end() };
         funding.payer.get().forest().release(self);
         std::mem::forget(funding);
     }
@@ -102,7 +109,7 @@ impl Funding {
     /// record's parent edge takes a pin of its own: the cell may outlive the
     /// scope (a caught failure's replacement cell lives until the task's
     /// Context drops), and the merge releases that edge when the cell finishes.
-    pub(crate) fn isolate_reserve(&mut self) -> Result<ReservedPayer, Capacity> {
+    pub fn isolate_reserve(&mut self) -> Result<ReservedPayer, Capacity> {
         let live = self.reserve_scope(ISOLATE_CELL)?;
         let domain = unsafe { self.payer.get().0.as_ref().domain };
         let forest = unsafe { &mut *domain.as_ref().forest.get() };

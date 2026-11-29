@@ -1,7 +1,9 @@
 //! Fault handler installation, per-worker alternate signal stacks, signal
 //! chaining with flags, and async-signal-safe `ucontext` redirection (EMB-3).
-use super::{GROW, HEADER, Stack, commit_for_page, low_word, retired_word, try_page};
-use crate::run_stop::{StackKind, Stop, find_current_slot_signal_safe};
+use super::{GROW, HEADER, Stack, commit_for_page, try_page};
+use hirsel_rt_kernel::run_stop::Stop;
+use hirsel_rt_kernel::stack_guard::{StackKind, low_word, retired_word};
+use hirsel_rt_kernel::worker_fault::find_current_slot_signal_safe;
 use std::{
     cell::UnsafeCell,
     ptr,
@@ -291,26 +293,27 @@ unsafe fn rewrite_ucontext(context: *mut libc::c_void, resume_sp: usize) -> bool
 #[cold]
 #[inline(never)]
 unsafe fn redirect_recoverable_stop(
-    slot: &crate::run_stop::WorkerFaultSlot,
+    slot: &hirsel_rt_kernel::worker_fault::WorkerFaultSlot,
     context: *mut libc::c_void,
     name: &'static [u8],
 ) {
-    let generation = slot.generation.load(Ordering::Acquire);
-    let idle_ptr = slot.idle_ptr.load(Ordering::Relaxed);
+    let generation = slot.generation();
+    let idle_ptr = slot.idle_ptr();
     if !generation.is_null() && !idle_ptr.is_null() {
         // SAFETY: ExecutionScope pins `generation` and `dispatch_serial` pins `idle_ptr`.
         unsafe {
             let resume_sp = (*idle_ptr).addr();
             if resume_sp != 0 && rewrite_ucontext(context, resume_sp) {
                 (*generation).record_stop_bytes(name);
-                slot.set_guard(0, 0, 0, StackKind::None);
+                // SAFETY: the current worker is clearing its own stack registration.
+                unsafe { slot.clear_guard() };
                 return;
             }
         }
     }
     // No active worker stop entry (e.g. standalone direct unit test):
     // standalone process stop via process.rs.
-    crate::process::uncontained_stop(Stop::from_static(name));
+    hirsel_rt_kernel::process::uncontained_stop(Stop::from_static(name));
 }
 
 #[cold]
@@ -322,12 +325,12 @@ unsafe fn chain_previous(
     hardware_fault: bool,
 ) {
     let Some(idx) = fault_index(signal) else {
-        crate::process::uncontained_stop(Stop::from_static(b"Signal"));
+        hirsel_rt_kernel::process::uncontained_stop(Stop::from_static(b"Signal"));
     };
     let prev_slot = &PREVIOUS_SLOT[idx];
     let mut prev_ptr = prev_slot.load(Ordering::Acquire);
     if prev_ptr.is_null() {
-        crate::process::uncontained_stop(Stop::from_static(b"Signal"));
+        hirsel_rt_kernel::process::uncontained_stop(Stop::from_static(b"Signal"));
     }
 
     // SAFETY: every published pointer in PREVIOUS_SLOT points to a static
@@ -412,7 +415,7 @@ pub(super) unsafe extern "C" fn fault(
 ) {
     let hardware_fault = is_hardware_fault(signal, info);
     if hardware_fault && let Some(slot) = find_current_slot_signal_safe() {
-        let (lo, hi, top, kind) = slot.get_guard();
+        let (lo, hi, top, kind) = slot.bounds();
         if kind != StackKind::None && hi != 0 {
             // SAFETY: SA_SIGINFO receives a live kernel siginfo for this fault.
             let address = unsafe { (*info).si_addr() as usize };
@@ -469,13 +472,15 @@ pub(super) unsafe extern "C" fn fault(
         if kind == StackKind::Recoverable
             && let Some(pc) = unsafe { crate::host::sys::fault_pc(signal, context) }
         {
-            let generation = slot.generation.load(Ordering::Acquire);
+            let generation = slot.generation();
             if let Some(hit) = crate::code::locate(pc)
                 && !generation.is_null()
             {
                 // SAFETY: ExecutionScope pins `generation` while its slot names it.
                 unsafe {
-                    (*generation).code_fault.set(crate::code::Fault { pc, hit });
+                    (*generation.cast::<crate::run_stop::Execution>())
+                        .code_fault
+                        .set(crate::code::Fault { pc, hit });
                     redirect_recoverable_stop(slot, context, b"Code");
                 }
                 return;

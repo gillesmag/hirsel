@@ -6,7 +6,7 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::{io, os::fd::RawFd};
 
-pub(crate) use crate::task_heap::file_buffers::allocate as allocate_buffer;
+pub(crate) use crate::task_heap::allocate_buffer;
 
 thread_local! {
     static TIED: io::Result<Option<FileRing>> = hirsel_core_net::reactor().and_then(|backend| {
@@ -19,7 +19,7 @@ thread_local! {
 }
 
 pub(crate) fn write_ring() -> io::Result<bool> {
-    if crate::units::untied() {
+    if hirsel_rt_kernel::unit::untied() {
         return Ok(crate::units::uses_file_ring());
     }
     TIED.with(|r| r.as_ref().map(Option::is_some).map_err(copy_error))
@@ -33,7 +33,7 @@ fn copy_error(e: &io::Error) -> io::Error {
 }
 
 fn with_ring<T>(f: impl FnOnce(&FileRing) -> io::Result<T>) -> io::Result<T> {
-    if crate::units::untied() {
+    if hirsel_rt_kernel::unit::untied() {
         let poller = crate::units::file_poller().ok_or(io::ErrorKind::Unsupported)?;
         // SAFETY: only the running pool unit can obtain its slot poller here.
         return f(unsafe { poller.file_ring() }?);
@@ -112,7 +112,7 @@ pub(crate) fn write_part(
     if ring {
         return with_ring(|issuer| {
             if align == crate::provider::DIRECT_ALIGNMENT
-                && let Some(pair) = crate::task_heap::file_buffers::registration(bytes)
+                && let Some(pair) = hirsel_rt_kernel::host::file_buffers::registration(bytes)
             {
                 // Registration is an optimization. A busy issuer or a pin
                 // limit leaves the ordinary Direct write available.

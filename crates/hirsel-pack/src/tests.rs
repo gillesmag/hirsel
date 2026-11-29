@@ -7,9 +7,10 @@ use hirsel_code::{Code, Loader, Refusal, Signature};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_rt::{
     process,
-    run_stop::{EndReason, Execution, run_contained_worker},
+    run_stop::{Execution, run_contained_worker},
 };
 use hirsel_mod::{Backend, Entry, Fixup, Header, Import, Kind, Mask, NO_DESCRIPTOR, Span};
+use hirsel_rt_kernel::run_stop::EndReason;
 use hirsel_rt_kernel::tasks::SchedulerProvider;
 
 use super::*;

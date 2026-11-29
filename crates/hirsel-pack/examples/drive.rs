@@ -9,9 +9,10 @@ use hirsel_core_ids::ContentHash;
 use hirsel_core_rt::{
     Context,
     process::Config,
-    run_stop::{ContainedWorker, EndReason, Execution},
+    run_stop::{ContainedWorker, Execution},
 };
 use hirsel_mod::Mask;
+use hirsel_rt_kernel::run_stop::EndReason;
 use hirsel_rt_kernel::{process::MainResult, tasks::SchedulerProvider};
 
 hirsel_guard::install!();

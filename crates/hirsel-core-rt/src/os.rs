@@ -171,7 +171,8 @@ impl OsProvider {
         self.issue_file = directory.map(|ops| ops.issue);
         self.compiler_ops = compiler;
         self.stdin_secret_ops = stdin_secret.map(|operations| {
-            crate::process::install_input_restore(operations.restore);
+            // SAFETY: the installed terminal restore operation is signal-safe.
+            unsafe { hirsel_rt_kernel::process::install_input_restore(operations.restore) };
             &operations.request
         });
         Provider {
@@ -493,8 +494,8 @@ const CLOCK_ROOM: usize = 4096;
 /// State is the run's live OsProvider; request is a pinned clock request.
 #[inline(always)]
 pub(crate) unsafe fn clock(state: *mut u8, request: *mut Request) -> Outcome {
-    if let Err(stop) = crate::fiber::room(CLOCK_ROOM) {
-        crate::run_stop::raise(stop);
+    if let Err(stop) = hirsel_rt_kernel::worker_fault::room(CLOCK_ROOM) {
+        hirsel_rt_kernel::run_stop::raise(stop);
     }
     // SAFETY: forwarded; `fiber::room(CLOCK_ROOM)` guaranteed writable room.
     unsafe {
@@ -510,7 +511,9 @@ unsafe extern "C" fn clock_on_stack(state: *mut u8, request: *mut Request) -> Ou
     match unsafe { read_clock(state, (*request).operation) } {
         Some(outcome) => outcome,
         None => {
-            crate::run_stop::record(crate::run_stop::Stop::from_static(b"Clock"));
+            hirsel_rt_kernel::run_stop::record(hirsel_rt_kernel::run_stop::Stop::from_static(
+                b"Clock",
+            ));
             Outcome::default()
         }
     }
@@ -600,7 +603,7 @@ unsafe fn wall_wait(request: &Request) -> Wait {
     // SAFETY: the caller checked the eight-byte buffer.
     let at = unsafe { request.buffer.data.cast::<u64>().read_unaligned() };
     let Some(now) = clock::wall_ms() else {
-        crate::run_stop::record(crate::run_stop::Stop::from_static(b"Clock"));
+        hirsel_rt_kernel::run_stop::record(hirsel_rt_kernel::run_stop::Stop::from_static(b"Clock"));
         return Wait::default();
     };
     if at <= now {
@@ -882,7 +885,7 @@ unsafe extern "C" fn issue_file(state: *mut u8, request: *mut Request) -> Outcom
         // Exclusive creation cannot open a pre-existing FIFO or device.
         OPEN if r.mode != 3 => HostCall::PeerWait,
         CLOSE | READ | READ_AT | WRITE | WRITE_AT | ZERO_AT | SYNC
-            if crate::units::untied() && os.peer_file(r.handle) =>
+            if hirsel_rt_kernel::unit::untied() && os.peer_file(r.handle) =>
         {
             HostCall::PeerWait
         }

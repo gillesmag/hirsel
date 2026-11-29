@@ -14,11 +14,12 @@ pub use owner::{
 };
 
 use crate::{
-    Capacity, Context,
+    Context,
     block::{self, Block},
-    limit::{Funding, Payer},
 };
 use hirsel_core_layout::charge;
+use hirsel_rt_kernel::funding::{Funding, Payer};
+use hirsel_rt_kernel::limit::Capacity;
 use std::{
     mem::{ManuallyDrop, MaybeUninit},
     ptr::{self, NonNull},
@@ -112,7 +113,11 @@ unsafe fn take_message_storage(cause: &Cause) {
     if let Some(message) = cause.message()
         && message.capacity != 0
     {
-        unsafe { crate::task_heap::Page::take_raw(std::ptr::NonNull::new_unchecked(message.data)) };
+        unsafe {
+            hirsel_rt_kernel::task_heap::Page::take_raw(std::ptr::NonNull::new_unchecked(
+                message.data,
+            ))
+        };
     }
 }
 
@@ -188,6 +193,7 @@ impl std::ops::DerefMut for OwnedCell {
 }
 
 impl Drop for OwnedCell {
+    #[inline(never)]
     fn drop(&mut self) {
         // SAFETY: `self` owns this `Box`-allocated `Cell` exclusively.
         unsafe { drop(Box::from_raw(self.0.as_ptr())) };
@@ -732,7 +738,7 @@ pub unsafe fn resource_new(
     let state = Box::new(Resource {
         cell: Some(Cell::prepaid(payer)),
         grant: Some(payer.prepaid(grant)),
-        creator: crate::tasks::current_id(),
+        creator: hirsel_rt_kernel::tasks::running::current_id(),
         previous: None,
         previous_resource: ptr::null_mut(),
         holder: std::mem::MaybeUninit::uninit(),
@@ -770,7 +776,9 @@ pub unsafe fn finalizer_begin(context: &mut Context, pointer: std::ptr::NonNull<
     ));
     // SAFETY: the state stays alive through finalizer_end and field cleanup.
     context.active_resource = unsafe { block::resource(pointer) };
-    context.current.task_owner(crate::tasks::current_id());
+    context
+        .current
+        .task_owner(hirsel_rt_kernel::tasks::running::current_id());
     context.current.bind();
     context.finalizing += 1;
 }
@@ -802,7 +810,8 @@ pub unsafe fn resource_free(pointer: std::ptr::NonNull<u8>, storage: u64) {
     // SAFETY: take ownership of the resource's native metadata exactly once.
     let resource = unsafe { Box::from_raw(block::resource(pointer)) };
     if let Some(grant) = &resource.grant {
-        grant.end();
+        // SAFETY: this owner is closing its live reservation.
+        unsafe { grant.end() };
     }
     drop(resource); // unused cell refunds here; a used cell belongs to Causes.
     // SAFETY: grant/cell charges are settled separately; refund all container storage.
@@ -880,8 +889,8 @@ pub(crate) unsafe fn resource_step(
 pub unsafe fn free_value(context: &Context, pointer: std::ptr::NonNull<u8>, charge: u64) {
     // SAFETY: the caller owns the block and its initialized allocation metadata.
     unsafe {
-        let page = crate::task_heap::page_of(pointer);
-        if crate::task_heap::Page::kind(page) == block::RESOURCE {
+        let page = hirsel_rt_kernel::task_heap::release::page_of(pointer);
+        if hirsel_rt_kernel::task_heap::Page::kind(page) == block::RESOURCE {
             let resource = block::resource_state(pointer);
             if !resource.is_null() {
                 free_unused_resource(pointer, resource, charge);

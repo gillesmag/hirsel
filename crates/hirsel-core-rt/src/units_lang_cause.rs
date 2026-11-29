@@ -89,7 +89,7 @@ impl CrossedCause {
                 )
             }
             causes::CAPACITY => Cause::capacity(
-                crate::Capacity {
+                hirsel_rt_kernel::limit::Capacity {
                     requested: c.bytes.0,
                     available: c.bytes.1,
                 },

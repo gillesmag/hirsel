@@ -10,15 +10,16 @@
 //! The connection lock is taken only on the slow paths: a send that has to
 //! wait, the service of waiting sends, a withdrawal, the seal, the last client
 //! and the cleaning's end.
-use super::super::sync::{AtomicU64, Mutex};
+use super::super::sync::Mutex;
 use super::{
     Account, Arrival, ArrivalRef, Body, Cap, Credit, CrossRoom, Released, Settle, UnitCtx, Value,
     repay,
 };
-use crate::limit::Payer;
 pub(crate) use hirsel_core_layout::charge::{
     CONNECTION_MAX_CAPACITY as MAX_CAP, CONNECTION_MAX_ROOM as MAX_ROOM,
 };
+use hirsel_rt_kernel::funding::Payer;
+use hirsel_rt_kernel::unit::atomics::AtomicU64;
 use std::{
     cell::{Cell, UnsafeCell},
     collections::VecDeque,
@@ -491,9 +492,8 @@ impl UnitCtx {
     ) -> Result<(Inbox, Client), Cap> {
         assert!(cap > 0 && cap <= MAX_CAP && b <= MAX_ROOM);
         let h = 64 + cap * elem;
-        let payer = self
-            .funding()
-            .unit_charge(h + b)
+        // SAFETY: the assembled connection retains the admitted charge until teardown.
+        let payer = unsafe { self.funding().unit_charge(h + b) }
             .map_err(|avail| Cap { req: h + b, avail })?;
         let (inbox, client) = self.make_conn(cap, elem, b, stride, owners, Some(payer));
         #[cfg(test)]

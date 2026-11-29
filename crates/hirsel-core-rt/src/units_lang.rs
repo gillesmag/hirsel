@@ -20,10 +20,10 @@
 //! (a `List` of plain elements or a `String`) occupies the room at length
 //! capacity. Clients move as handles. Sockets move with their registrations detached.
 use crate::{
-    Capacity, Context, block,
+    Context, block,
     causes::{self, Cause, Causes, Cell},
     net::{CrossedSocket, CrossingSockets, SocketCrossing},
-    tasks::{self, Body, Readies, TaskLayout, Waiters},
+    tasks::{self, Body, TaskLayout, Waiters},
     units::ledger::conn::{Client, Inbox, MAX_CAP, MAX_ROOM},
     units::ledger::{Released, Took, UnitCtx, Value},
 };
@@ -31,6 +31,7 @@ use hirsel_core_layout::{
     charge,
     cross::{CLIENT, MEDIA, SEQ, SHARED, SOCKET},
 };
+use hirsel_rt_kernel::{limit::Capacity, readiness::Readies, run_stop::stop_static};
 use std::{
     collections::HashMap,
     mem::MaybeUninit,
@@ -109,7 +110,7 @@ pub(crate) struct LangUnit {
     helper: Option<Arc<HelperShared>>,
     /// The unit's recording: its run's, or its helper stream's.
     #[cfg(feature = "record")]
-    tape: Option<crate::tape::schedule::Group>,
+    tape: Option<hirsel_rt_kernel::recording::group::Group>,
     /// Takes now are at a scheduler pump (point kind 1).
     #[cfg(feature = "record")]
     pumping: bool,
@@ -131,7 +132,7 @@ impl LangUnit {
         self.retained.remove(&id);
     }
 
-    pub(crate) fn run_view(&self) -> Option<Arc<tasks::RunView>> {
+    pub(crate) fn run_view(&self) -> Option<Arc<hirsel_rt_kernel::readiness::quiescence::RunView>> {
         self.helper.as_ref().map(|h| h.0.view())
     }
 
@@ -639,7 +640,7 @@ unsafe fn conn_send<const REC: bool>(
 // ---------------------------------------------------------------------------
 
 /// What a helper's owner and its thread share.
-struct HelperShared(tasks::Member); // active in its run until its end is published
+struct HelperShared(hirsel_rt_kernel::readiness::quiescence::Member); // active in its run until its end is published
 
 pub struct HelperH {
     k: usize,
@@ -770,7 +771,7 @@ pub unsafe extern "C" fn hirsel_core_spawn_unit(
         let tape = ();
         let data = pack(input, x.bytes, &xl);
         free_owners(None, input, &xl);
-        let shared = Arc::new(HelperShared(tasks::Member::of_current()));
+        let shared = Arc::new(HelperShared(tasks::current_member()));
         let h = Box::into_raw(Box::new(HelperH {
             k,
             waiters: Waiters::default(),
@@ -801,7 +802,7 @@ pub unsafe extern "C" fn hirsel_core_spawn_unit(
         }
         #[cfg(feature = "record")]
         if let Some(t) = &tape {
-            crate::tape::units::spawn(tasks::current_group(), k, t.stream(), t.spawn_args());
+            t.record_spawn(k);
         }
         u.waits += 1;
         let run = (*context).run;
@@ -919,13 +920,13 @@ fn helper_main(
         replay::bind_helper_files(&tape, &mut files);
         context.host_files = &mut files;
         if causes::task_start(&mut context).is_err() {
-            crate::run_stop::raise(crate::run_stop::Stop::from_static(b"UnitLedger"));
+            stop_static(b"UnitLedger");
         }
         let mut input = vec![0u8; (xb as usize).max(layout.input.bytes)];
         let payer = context.payer();
         let xs = live_charge(data.as_ptr(), &xo);
         if xs > 0 && block::admit_storage(payer, Some(xs)).is_err() {
-            crate::run_stop::raise(crate::run_stop::Stop::from_static(b"UnitLedger"));
+            stop_static(b"UnitLedger");
         }
         unpack(
             &mut context,
@@ -965,8 +966,8 @@ fn helper_main(
         let failed = match outcome {
             Ok(failed) => failed,
             Err(end) => {
-                if let crate::run_stop::EndReason::RunStop(stop) = end {
-                    crate::run_stop::record(stop);
+                if let hirsel_rt_kernel::run_stop::EndReason::RunStop(stop) = end {
+                    hirsel_rt_kernel::run_stop::record(stop);
                 }
                 files.close_all(&mut context);
                 return;
@@ -1051,9 +1052,7 @@ unsafe fn consume(context: *mut Context, h: *mut HelperH, dest: Option<*mut u8>)
         u.waits -= 1;
         let mut hb = Box::from_raw(h);
         let ended = { RESULTS.lock().unwrap().take(Arc::as_ptr(&hb.port) as usize) }
-            .unwrap_or_else(|| {
-                crate::run_stop::raise(crate::run_stop::Stop::from_static(b"UnitLedger"))
-            });
+            .unwrap_or_else(|| stop_static(b"UnitLedger"));
         let ret = u.ctx.consume_helper(hb.k, false);
         if let Some((donor, _)) = hb.steps.take() {
             crate::steps::settle(donor, ended.residual);

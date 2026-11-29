@@ -1,9 +1,9 @@
-use crate::units::sync::AtomicBool;
+use crate::unit::atomics::AtomicBool;
 use std::sync::{Mutex, MutexGuard, atomic::Ordering};
 
 /// Publishers can wake the owner from any worker. Only the owner detaches the
 /// ready tokens or consumes a token at a scheduler-less wait.
-pub(crate) struct PostedReadiness {
+pub struct PostedReadiness {
     tokens: Mutex<Vec<u64>>,
     pending: AtomicBool,
     port: AtomicBool,
@@ -24,36 +24,37 @@ impl PostedReadiness {
         self.tokens.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub(crate) fn reserve(&self, outside: usize) {
+    pub fn reserve(&self, outside: usize) {
         self.lock().reserve(outside);
     }
 
-    pub(crate) fn enqueue(&self, token: u64) {
+    #[inline(never)]
+    pub fn enqueue(&self, token: u64) {
         self.lock().push(token);
         self.pending.store(true, Ordering::Release);
     }
 
-    pub(crate) fn withdraw(&self, token: u64) {
+    pub fn withdraw(&self, token: u64) {
         self.lock().retain(|&posted| posted != token);
     }
 
-    pub(crate) fn post_port(&self) {
+    pub fn post_port(&self) {
         self.port.store(true, Ordering::Release);
     }
 
-    pub(crate) fn begin_port_drain(&self) {
+    pub fn begin_port_drain(&self) {
         self.port.store(false, Ordering::Relaxed);
     }
 
-    pub(crate) fn has_pending(&self) -> bool {
+    pub fn has_pending(&self) -> bool {
         self.tokens_pending() || self.port.load(Ordering::Acquire)
     }
 
-    pub(crate) fn tokens_pending(&self) -> bool {
+    pub fn tokens_pending(&self) -> bool {
         self.pending.load(Ordering::Acquire)
     }
 
-    pub(crate) fn capture_into(&self, batch: &mut Vec<u64>) -> bool {
+    pub fn capture_into(&self, batch: &mut Vec<u64>) -> bool {
         if !self.pending.swap(false, Ordering::Acquire) {
             return false;
         }
@@ -61,11 +62,11 @@ impl PostedReadiness {
         true
     }
 
-    pub(crate) fn take_if_pending(&self, token: u64) -> bool {
+    pub fn take_if_pending(&self, token: u64) -> bool {
         self.tokens_pending() && self.take(token)
     }
 
-    pub(crate) fn take(&self, token: u64) -> bool {
+    pub fn take(&self, token: u64) -> bool {
         self.pending.store(false, Ordering::Release);
         let mut tokens = self.lock();
         let found = tokens.contains(&token);
@@ -73,7 +74,7 @@ impl PostedReadiness {
         found
     }
 
-    pub(crate) fn clear_alone(&self) {
+    pub fn clear_alone(&self) {
         self.lock().clear();
         self.pending.store(false, Ordering::Release);
     }

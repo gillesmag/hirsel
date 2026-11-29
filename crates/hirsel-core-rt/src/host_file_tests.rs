@@ -122,7 +122,7 @@ unsafe extern "C" fn entry(ctx: *mut Context, cfg: *const Config, _: *mut MainRe
         if mode == "stop" {
             assert_eq!((*track).closes, 0);
             libc::write(2, b"open; cleanup skipped\n".as_ptr().cast(), 22);
-            crate::process::stop(b"HostFileFixture");
+            hirsel_rt_kernel::process::stop(b"HostFileFixture");
         }
         if mode == "failure" {
             crate::causes::record(

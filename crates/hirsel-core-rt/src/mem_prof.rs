@@ -234,7 +234,7 @@ impl Run {
             return false;
         }
         let mut changed = self.peaks[metric].sample(bytes, self.epoch);
-        let task = crate::tasks::current_id();
+        let task = hirsel_rt_kernel::tasks::running::current_id();
         for scope in self
             .scopes
             .iter_mut()
@@ -485,17 +485,21 @@ pub(crate) fn region_close(region: *const crate::region::Region) {
 
 pub(crate) fn capacity_raise(requested: u64, available: u64) {
     with_run(|run| {
-        let task = crate::tasks::current_id();
+        let task = hirsel_rt_kernel::tasks::running::current_id();
         if run.scope_refusals.remove(&task) != Some((requested, available)) {
             open_scope(run, 2, 0, 0, true);
         }
     });
 }
 
-pub(crate) fn byte_scope(slot: usize, bytes: u64, error: Option<&crate::Capacity>) {
+pub(crate) fn byte_scope(
+    slot: usize,
+    bytes: u64,
+    error: Option<&hirsel_rt_kernel::limit::Capacity>,
+) {
     with_run(|run| {
         if let Some(error) = error {
-            let task = crate::tasks::current_id();
+            let task = hirsel_rt_kernel::tasks::running::current_id();
             if run.scope_refusals.len() < run.capacity {
                 run.scope_refusals
                     .insert(task, (error.requested, error.available));
@@ -513,7 +517,7 @@ pub(crate) fn scope_enter(kind: u64, slot: usize, limit: u64, refused: bool) {
 
 fn open_scope(run: &mut Run, kind: u64, slot: usize, limit: u64, refused: bool) {
     let id = run.id();
-    let task = crate::tasks::current_id();
+    let task = hirsel_rt_kernel::tasks::running::current_id();
     let parent = if kind == 2 { 0 } else { run.parent(task) };
     let scope = Scope {
         id,
@@ -548,7 +552,7 @@ fn open_scope(run: &mut Run, kind: u64, slot: usize, limit: u64, refused: bool) 
 
 pub(crate) fn step_remaining(left: u64) {
     with_run(|run| {
-        let task = crate::tasks::current_id();
+        let task = hirsel_rt_kernel::tasks::running::current_id();
         if let Some(scope) = run
             .scopes
             .iter_mut()
@@ -564,7 +568,7 @@ pub(crate) fn step_remaining(left: u64) {
 
 pub(crate) fn step_refused() {
     with_run(|run| {
-        let task = crate::tasks::current_id();
+        let task = hirsel_rt_kernel::tasks::running::current_id();
         if let Some(scope) = run
             .scopes
             .iter_mut()
@@ -579,7 +583,7 @@ pub(crate) fn step_refused() {
 
 pub(crate) fn scope_exit(kind: u64) {
     with_run(|run| {
-        let task = crate::tasks::current_id();
+        let task = hirsel_rt_kernel::tasks::running::current_id();
         let Some(index) = run
             .scopes
             .iter()
@@ -744,7 +748,7 @@ pub(crate) struct Residency {
 
 pub(crate) fn residency() -> Option<Residency> {
     let live = LIVE.get()?;
-    let page = crate::task_heap::page_bytes();
+    let page = hirsel_rt_kernel::extent::page_bytes();
     let samples = live.samples.lock().unwrap();
     let timestamp = prof::now_ns();
     let rss = crate::host::sys::resident_bytes()?;

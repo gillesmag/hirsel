@@ -8,7 +8,7 @@ use hirsel_rt_kernel::provider::{Buffer, IoError, Outcome};
 
 pub(crate) struct NarrowedGrant {
     _grant: Option<Box<super::Grant>>,
-    payer: crate::limit::Payer,
+    payer: hirsel_rt_kernel::funding::Payer,
     charge: u64,
 }
 

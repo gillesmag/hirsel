@@ -367,7 +367,7 @@ fn rl8_refund_from_another_unit() {
             let child = (*context).current.reserve(64).unwrap();
             let block = crate::block::Block::paid(
                 &*context,
-                child.payer.get(),
+                unsafe { child.payer() },
                 Some(16),
                 16,
                 8,
@@ -430,7 +430,7 @@ fn rl8_refund_take_replays_and_holds_foreign_posts() {
             let child = (*context).current.reserve(64).unwrap();
             let block = crate::block::Block::paid(
                 &*context,
-                child.payer.get(),
+                unsafe { child.payer() },
                 Some(16),
                 16,
                 8,
@@ -470,7 +470,7 @@ fn rl8_refund_take_replays_and_holds_foreign_posts() {
             let child = (*context).current.reserve(64).unwrap();
             let block = crate::block::Block::paid(
                 &*context,
-                child.payer.get(),
+                unsafe { child.payer() },
                 Some(16),
                 16,
                 8,
@@ -516,7 +516,7 @@ fn rl8_refund_take_replays_and_holds_foreign_posts() {
             let child = (*context).current.reserve(64).unwrap();
             let block = crate::block::Block::paid(
                 &*context,
-                child.payer.get(),
+                unsafe { child.payer() },
                 Some(16),
                 16,
                 8,
@@ -570,7 +570,7 @@ fn rl8_credit_at_either_fold_preserves_capacity() {
                     let child = (*context).current.reserve(64).unwrap();
                     let block = crate::block::Block::paid(
                         &*context,
-                        child.payer.get(),
+                        unsafe { child.payer() },
                         Some(16),
                         16,
                         8,

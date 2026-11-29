@@ -126,11 +126,8 @@ fn prelinked_pools_keep_distinct_held_domains() {
 
 #[test]
 fn stop_returns_loaded_code_slot_and_literal_owners() {
-    use hirsel_core_rt::{
-        causes::CauseDataRef,
-        code,
-        run_stop::{self, Stop},
-    };
+    use hirsel_core_rt::{causes::CauseDataRef, code, run_stop};
+    use hirsel_rt_kernel::run_stop::Stop;
 
     let _alone = alone();
     let (loader, pool) = primary_loader();
@@ -156,7 +153,7 @@ fn stop_returns_loaded_code_slot_and_literal_owners() {
         let slot = code::hirsel_core_code_slot_new(pool);
         assert_eq!(code::hirsel_core_code_activate(slot, 0, shared, &mut 0), 0);
         drop(raw);
-        run_stop::raise(Stop::from_static(b"CustodyStop"));
+        hirsel_rt_kernel::run_stop::raise(Stop::from_static(b"CustodyStop"));
     });
     assert_eq!(
         status,

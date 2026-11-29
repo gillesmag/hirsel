@@ -109,18 +109,21 @@ impl Reply {
     /// The task's thread-locals and binding are put aside across the park, as
     /// at any other park, and restored on whichever thread resumed the unit.
     pub(crate) fn wait(&self) {
-        use crate::tasks::{CALLBACK_TASK, CURRENT};
-        let task = CURRENT.replace(ptr::null_mut());
+        use crate::tasks::CALLBACK_TASK;
+        let task = hirsel_rt_kernel::tasks::running::unbind();
         let callback = CALLBACK_TASK.replace(ptr::null_mut());
         let guard = crate::fiber::guarded();
         crate::fiber::guard((0, 0, 0));
-        crate::limit::preserve_binding(|| {
-            while !self.done.load(Ordering::Acquire) {
-                park_unit(None);
-            }
-        });
+        // SAFETY: the parked owner retains its funding handle until this wait returns.
+        unsafe {
+            hirsel_rt_kernel::funding::preserve_binding(|| {
+                while !self.done.load(Ordering::Acquire) {
+                    park_unit(None);
+                }
+            })
+        };
         crate::fiber::guard(guard);
         CALLBACK_TASK.set(callback);
-        CURRENT.set(task);
+        unsafe { hirsel_rt_kernel::tasks::running::bind(task.cast()) };
     }
 }

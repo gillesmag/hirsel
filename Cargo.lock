@@ -1468,7 +1468,11 @@ dependencies = [
 name = "hirsel-rt-kernel"
 version = "0.1.0"
 dependencies = [
+ "foldhash",
  "hirsel-core-layout",
+ "hirsel-core-net",
+ "hirsel-stack",
+ "hirsel-tape-format",
  "libc",
 ]
 

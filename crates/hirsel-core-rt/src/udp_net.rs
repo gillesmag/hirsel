@@ -11,7 +11,6 @@ use crate::{
     entry::{hirsel_core_capability_handle, hirsel_core_capability_provider},
     host_file::{Files, RunGrants, RunPart},
     host_input::{DeadlineSite, Due},
-    limit::Payer,
     net::{Address, AddressOutcome, DENIED, Rules},
     os_net::{error, signal},
     provider::*,
@@ -19,6 +18,7 @@ use crate::{
 };
 use hirsel_core_net::UdpMember;
 use hirsel_core_net::udp::{self, Options, ReceivePool, Socket, Steer, TxPacket, UdpRules, Window};
+use hirsel_rt_kernel::funding::Payer;
 use hirsel_rt_kernel::provider::*;
 use native::Received;
 use std::{
@@ -51,8 +51,7 @@ pub(crate) struct Allowance {
 
 impl Default for Allowance {
     fn default() -> Self {
-        let stop_allowance =
-            || crate::run_stop::raise(crate::run_stop::Stop::from_static(b"UdpAllowance"));
+        let stop_allowance = || hirsel_rt_kernel::run_stop::stop_static(b"UdpAllowance");
         let bytes = if crate::run_stop::is_contained() {
             64 * 1024 * 1024
         } else {
@@ -133,7 +132,7 @@ pub(crate) struct SocketCharge {
 
 impl SocketCharge {
     #[cfg(feature = "record")]
-    pub(crate) fn record_retirement(&self, retirement: crate::tape::Retirement) {
+    pub(crate) fn record_retirement(&self, retirement: hirsel_rt_kernel::recording::Retirement) {
         self._cell.record_retirement(retirement);
     }
 
@@ -284,9 +283,12 @@ impl Transfer {
     pub(crate) fn detach(files: &mut Files, key: u64) -> Self {
         let resource = files.udp_sockets.remove(&key).unwrap();
         let watch = if let Carrier::Standalone(socket) = &resource.carrier {
-            Some(files.sockets.detach(socket.readiness).unwrap_or_else(|_| {
-                crate::run_stop::raise(crate::run_stop::Stop::from_static(b"HostPoll"))
-            }))
+            Some(
+                files
+                    .sockets
+                    .detach(socket.readiness)
+                    .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"HostPoll")),
+            )
         } else {
             None
         };
@@ -302,9 +304,7 @@ impl Transfer {
             socket.readiness = files
                 .sockets
                 .attach(self.watch.take().unwrap())
-                .unwrap_or_else(|_| {
-                    crate::run_stop::raise(crate::run_stop::Stop::from_static(b"HostPoll"))
-                });
+                .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"HostPoll"));
         }
         files.udp_sockets.insert(self.key, self.resource);
         self.key
@@ -755,7 +755,7 @@ unsafe fn create(
         if !crate::provide::grant_live(&provider, handle) {
             return fail(crate::provide::withdrawn(context, site));
         }
-        let served = crate::provide::owns(&provider);
+        let served = hirsel_rt_kernel::cell::owns(&provider);
         #[cfg(feature = "record")]
         let taped = crate::tape::owns(&provider);
         #[cfg(not(feature = "record"))]

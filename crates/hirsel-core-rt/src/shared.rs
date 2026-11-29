@@ -137,7 +137,11 @@ pub unsafe extern "C" fn hirsel_core_shared_new(
         let node = header.cast::<u8>().add(COUNT);
         unit.homed.insert(node.addr(), held);
         #[cfg(feature = "record")]
-        crate::tape::units::shared_new(tasks::current_group(), node.addr(), &*cross);
+        crate::tape::units::shared_new(
+            hirsel_rt_kernel::tasks::running::current_group(),
+            node.addr(),
+            &*cross,
+        );
         New { node, available: 0 }
     }
 }
@@ -160,7 +164,7 @@ pub unsafe extern "C" fn hirsel_core_shared_share(node: *mut u8) -> *mut u8 {
     // Relaxed suffices: the new holder reaches another thread only through a
     // crossing, which synchronizes.
     if count.fetch_add(1, Ordering::Relaxed) == u64::MAX {
-        crate::run_stop::raise(crate::run_stop::Stop::from_static(b"CountOverflow"));
+        hirsel_rt_kernel::run_stop::stop_static(b"CountOverflow");
     }
     node
 }

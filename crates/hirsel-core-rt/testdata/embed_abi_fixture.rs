@@ -135,7 +135,9 @@ unsafe extern "C" fn fixture_entry(
 
     if mode == 1 {
         thread::sleep(Duration::from_millis(40));
-        run_stop::raise(run_stop::Stop::from_static(b"AsanFault"));
+        hirsel_rt_kernel::run_stop::raise(hirsel_rt_kernel::run_stop::Stop::from_static(
+            b"AsanFault",
+        ));
     }
 
     let mut bufs: HashMap<usize, Vec<u8>> = HashMap::new();

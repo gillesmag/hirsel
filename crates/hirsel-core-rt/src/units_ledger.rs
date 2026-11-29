@@ -52,10 +52,13 @@ mod law;
 #[cfg(test)]
 #[path = "units_ledger_model.rs"]
 mod model;
+#[path = "units_ledger/root.rs"]
+mod root;
 
-use super::sync::{AtomicPtr, AtomicU64};
-use crate::limit::{Funding, Payer};
+use super::sync::AtomicPtr;
 use conn::{ConnCore, Taken};
+use hirsel_rt_kernel::funding::{Funding, Payer};
+use hirsel_rt_kernel::unit::atomics::AtomicU64;
 use std::{
     cell::UnsafeCell,
     collections::{HashMap, VecDeque},
@@ -103,7 +106,7 @@ impl Account {
             // SAFETY: by the contract.
             Payee::Room(unsafe { &*p.map_addr(|a| a & !1).cast::<ConnCore>() })
         } else {
-            Payee::Limit(Payer::from_current(p.cast()))
+            Payee::Limit(unsafe { Payer::from_current(p.cast()) })
         }
     }
 }
@@ -415,7 +418,7 @@ pub(crate) struct Port {
     /// The pool unit to wake when a publish replaces `WAITING`.
     // A tagged unit id for a ledger port, or one Arc count of the
     // language scheduler's waiter. Null means no wake target.
-    wake: AtomicPtr<crate::tasks::Readies>,
+    wake: AtomicPtr<hirsel_rt_kernel::readiness::Readies>,
     /// The last publisher that woke this port, a hint for waits with many
     /// possible senders. Pool unit records outlive their port references.
     last_waker: AtomicPtr<super::Unit>,
@@ -437,7 +440,7 @@ impl Port {
 
     /// Ready this scheduler waiter (one count of it moves into the port)
     /// when a publish replaces `WAITING`. Set once, before the port is armed.
-    pub(crate) fn set_waker(&self, waker: &Arc<crate::tasks::Readies>) {
+    pub(crate) fn set_waker(&self, waker: &Arc<hirsel_rt_kernel::readiness::Readies>) {
         let waker = Arc::into_raw(waker.clone()).cast_mut();
         debug_assert_eq!(waker.addr() & 1, 0);
         let old = self.wake.swap(waker, Ordering::AcqRel);
@@ -1074,25 +1077,6 @@ impl UnitCtx {
         UnitCtx::blank(String::new())
     }
 
-    /// A model run root with `limit` bytes.
-    pub(crate) fn root(limit: u64) -> UnitCtx {
-        Self::root_as(limit, "U0")
-    }
-
-    /// A model run root labelled `label` (labels name balances and arrivals
-    /// in test builds; elsewhere they are dropped).
-    pub(crate) fn root_as(limit: u64, #[allow(unused)] label: &str) -> UnitCtx {
-        #[cfg(test)]
-        let mut u = UnitCtx::blank(label.into());
-        #[cfg(not(test))]
-        let mut u = UnitCtx::blank(String::new());
-        let f = Funding::root(limit);
-        #[cfg(test)]
-        u.books.push((label.into(), Book::Root(f.payer.get())));
-        u.funding = Some(f);
-        u
-    }
-
     /// Bind the unit to the pool unit `id`: a publish to a parked port wakes it.
     pub(crate) fn bind(&self, id: u32) {
         self.port.set_wake(id);
@@ -1144,8 +1128,8 @@ impl UnitCtx {
     /// Admit `n` bytes into the current scope. A refusal raises no capacity
     /// event: the caller reports it.
     fn admit(&self, n: u64) -> Result<Account, Cap> {
-        self.funding()
-            .unit_charge(n)
+        // SAFETY: the account follows the charge. Zero-byte refunds never read it.
+        unsafe { self.funding().unit_charge(n) }
             .map(Account::limit)
             .map_err(|avail| Cap { req: n, avail })
     }
@@ -1330,10 +1314,12 @@ impl UnitCtx {
         // and its charges are paid there from now on. The union may move
         // the owner's own record, so its handle is brought up to date.
         if let Some(cell) = info.cell_res {
-            cell.end();
+            // SAFETY: this owner is closing its live reservation.
+            unsafe { cell.end() };
         }
         if let Some(root) = h.funding.take() {
-            root.end();
+            // SAFETY: this owner is closing its live reservation.
+            unsafe { root.end() };
         }
         if let Some(f) = &self.funding {
             f.normalize();

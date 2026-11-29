@@ -78,7 +78,7 @@ pub unsafe extern "C" fn hirsel_core_host_io(
         let result = drive(context, provider, &mut request, None);
         if op == crate::provider::RANDOM && result.status == 0 {
             if result.error != IoError::OK || request.buffer.len != buffer.capacity {
-                crate::run_stop::raise(crate::run_stop::Stop::from_static(
+                hirsel_rt_kernel::run_stop::raise(hirsel_rt_kernel::run_stop::Stop::from_static(
                     b"host.random: provider did not fill the requested buffer",
                 ));
             }

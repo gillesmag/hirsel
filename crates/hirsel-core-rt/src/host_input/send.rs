@@ -112,7 +112,7 @@ pub(crate) fn withdraw_send(unit: &mut LangUnit, client: &Client, id: u32) -> bo
 /// moves it, written once its outcome is known.
 #[cfg(feature = "record")]
 struct SendNote {
-    group: Option<crate::tape::schedule::Group>,
+    group: Option<hirsel_rt_kernel::recording::group::Group>,
     op: u8,
     item: Option<Result<(u64, Vec<u8>), &'static str>>,
     value: *const u8,
@@ -131,7 +131,7 @@ impl SendNote {
         wait: bool,
         sockets: Option<&crate::net::CrossingSockets>,
     ) -> Self {
-        let group = tasks::current_group();
+        let group = hirsel_rt_kernel::tasks::running::current_group();
         // SAFETY: by the contract; the sender's handle pins the client, and
         // its context's registry resolves its own capability words.
         let item = unsafe {

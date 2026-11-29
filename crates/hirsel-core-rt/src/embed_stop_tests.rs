@@ -2,12 +2,13 @@
 //! with flags, guard rule (already-writable room), embed-safe pipes, and busy
 //! pure-code peer worker teardown (EMB-3).
 use crate::{
-    Context,
-    fiber::{self, RUNTIME_ROOM},
+    Context, fiber,
     process::Config,
-    run_stop::{EndReason, Execution, run_contained_worker},
+    run_stop::{Execution, run_contained_worker},
     steps::{self, EMBED_QUANTUM},
 };
+use hirsel_rt_kernel::run_stop::EndReason;
+use hirsel_rt_kernel::worker_fault::{RUNTIME_ROOM, room};
 use hirsel_rt_kernel::{process::MainResult, tasks::SchedulerProvider};
 use std::{
     os::unix::{io::AsRawFd, process::ExitStatusExt},
@@ -482,7 +483,7 @@ fn run_restarts(worker: &mut crate::run_stop::ContainedWorker) {
         let res = crate::allocator::try_allocate_raw(huge);
         drop(guard);
         if let Err(stop) = res {
-            crate::run_stop::raise(stop);
+            hirsel_rt_kernel::run_stop::raise(stop);
         }
         0
     }
@@ -558,7 +559,7 @@ fn room_check_prevents_guard_hit_and_growth_fault_in_lock() {
     ) {
         return;
     }
-    // (a) Near hard guard: fiber::room(RUNTIME_ROOM) raises Stack with 0 guard hits.
+    // (a) Near hard guard: room(RUNTIME_ROOM) raises Stack with 0 guard hits.
     #[inline(never)]
     fn recurse_near_guard(guard_end: usize) {
         let mut buf = [0u8; 4096];
@@ -566,8 +567,8 @@ fn room_check_prevents_guard_hit_and_growth_fault_in_lock() {
         let sp = (&raw const buf).addr();
         if sp.saturating_sub(guard_end) < RUNTIME_ROOM {
             // Must fail via room check without touching the hard guard page!
-            if let Err(stop) = fiber::room(RUNTIME_ROOM) {
-                crate::run_stop::raise(stop);
+            if let Err(stop) = room(RUNTIME_ROOM) {
+                hirsel_rt_kernel::run_stop::raise(stop);
             }
             panic!("room check should have failed near hard guard");
         }
@@ -620,8 +621,8 @@ fn room_check_prevents_guard_hit_and_growth_fault_in_lock() {
         assert_ne!(low, 0);
         if sp.saturating_sub(low) < 8192 {
             // We are within 8 KiB of the uncommitted growth boundary.
-            // Pre-commit via fiber::room BEFORE acquiring the lock!
-            fiber::room(RUNTIME_ROOM).unwrap();
+            // Pre-commit via room BEFORE acquiring the lock!
+            room(RUNTIME_ROOM).unwrap();
             let _g = LOCK.lock().unwrap();
             let before = fiber::growth_faults();
             use_stack_under_lock();
@@ -648,7 +649,7 @@ fn room_check_prevents_guard_hit_and_growth_fault_in_lock() {
     assert_eq!(
         FAULTS_IN_LOCK.load(Ordering::SeqCst),
         0,
-        "fiber::room must pre-commit before lock so zero growth faults occur under lock"
+        "room must pre-commit before lock so zero growth faults occur under lock"
     );
 }
 
@@ -753,7 +754,7 @@ fn busy_pure_code_peer_worker_exits_on_run_stop_and_host_stop() {
 #[test]
 fn stopped_worker_leaves_peer_pin_with_generation() {
     unsafe extern "C" fn stop(_: *mut Context, _: *const Config, _: *mut MainResult) -> u8 {
-        crate::run_stop::raise(crate::run_stop::Stop::from_static(b"PeerStop"));
+        hirsel_rt_kernel::run_stop::stop_static(b"PeerStop");
     }
     unsafe fn release(data: *const ()) {
         unsafe { drop(Arc::from_raw(data.cast::<()>())) };

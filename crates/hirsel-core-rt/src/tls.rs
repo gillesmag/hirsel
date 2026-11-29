@@ -198,7 +198,7 @@ unsafe fn connect(
             }
         };
         // A served socket's handshake is its port's, never a tape's carrier.
-        let served = crate::provide::owns(&provider);
+        let served = hirsel_rt_kernel::cell::owns(&provider);
         #[cfg(feature = "record")]
         let tape = (*files).net_tape.filter(|_| !served);
         #[cfg(feature = "record")]
@@ -342,7 +342,7 @@ unsafe fn prepare(
         {
             return Err(crate::provide::withdrawn(context, site));
         }
-        if (crate::provide::owns(&provider) || crate::provide::owns(net_provider))
+        if (hirsel_rt_kernel::cell::owns(&provider) || hirsel_rt_kernel::cell::owns(net_provider))
             && provider.state != net_provider.state
         {
             return Err(DENIED);

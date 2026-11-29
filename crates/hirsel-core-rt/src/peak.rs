@@ -1,7 +1,8 @@
 //! Optional MEM-19 balances and native backing observations. Shipping builds
 //! omit the module and all hooks. An active observer follows its running unit across workers.
-use crate::{Context, limit::Funding};
+use crate::Context;
 use hirsel_core_layout::abi_layout;
+use hirsel_rt_kernel::funding::Funding;
 use std::{
     cell::{Cell, RefCell},
     collections::BTreeMap,
@@ -350,10 +351,10 @@ mod tests {
         let run = Run::start(&context);
         context.limit_enter(600).unwrap();
         context.current.admit(Some(40)).unwrap();
-        let survivor = context.current.payer.get();
+        let survivor = unsafe { context.current.payer() };
         context.limit_enter(100).unwrap();
         context.current.admit(Some(10)).unwrap();
-        let nested = context.current.payer.get();
+        let nested = unsafe { context.current.payer() };
         context.limit_exit();
         context.limit_exit();
         assert_eq!(context.available(), 950);

@@ -117,7 +117,7 @@ unsafe fn channel_deadline(
             }
             hirsel_rt_kernel::provider::WAIT_READY => None,
             hirsel_rt_kernel::provider::WAIT_UNTIL => Some(ChannelDeadline::Host(wait.deadline_ns)),
-            _ => crate::run_stop::raise(crate::run_stop::Stop::from_static(b"UnsupportedClock")),
+            _ => hirsel_rt_kernel::run_stop::stop_static(b"UnsupportedClock"),
         }
     }
 }

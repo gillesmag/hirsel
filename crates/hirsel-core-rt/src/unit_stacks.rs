@@ -13,7 +13,7 @@ unsafe impl Send for UnitStack {}
 
 impl UnitStack {
     pub(super) fn new(usable_bytes: usize) -> Self {
-        let guard = crate::task_heap::page_bytes();
+        let guard = hirsel_rt_kernel::extent::page_bytes();
         let len = usable_bytes + guard;
         // SAFETY: allocate a private stack and make its lowest page inaccessible.
         unsafe {
@@ -29,7 +29,7 @@ impl UnitStack {
                 if raw != libc::MAP_FAILED {
                     libc::munmap(raw, len);
                 }
-                crate::run_stop::raise(crate::run_stop::Stop::from_static(b"UnitStack"));
+                hirsel_rt_kernel::run_stop::stop_static(b"UnitStack");
             }
             Self {
                 base: NonNull::new_unchecked(raw.cast()),
@@ -42,7 +42,7 @@ impl UnitStack {
         if count <= 1 {
             return (0..count).map(|_| Self::new(usable_bytes)).collect();
         }
-        let guard = crate::task_heap::page_bytes();
+        let guard = hirsel_rt_kernel::extent::page_bytes();
         let len = usable_bytes + guard;
         let Some(total) = len.checked_mul(count) else {
             return (0..count).map(|_| Self::new(usable_bytes)).collect();
@@ -67,7 +67,7 @@ impl UnitStack {
                 let base = raw.cast::<u8>().add(i * len);
                 if libc::mprotect(base.cast(), guard, libc::PROT_NONE) != 0 {
                     libc::munmap(base.cast(), (count - i) * len);
-                    crate::run_stop::raise(crate::run_stop::Stop::from_static(b"UnitStack"));
+                    hirsel_rt_kernel::run_stop::stop_static(b"UnitStack");
                 }
                 out.push(Self {
                     base: NonNull::new_unchecked(base),
@@ -84,7 +84,7 @@ impl UnitStack {
     }
 
     pub(crate) fn sanitizer_bounds(&self) -> hirsel_stack::sanitizer::StackBounds {
-        let guard = crate::task_heap::page_bytes();
+        let guard = hirsel_rt_kernel::extent::page_bytes();
         // SAFETY: `guard` lies within this unit stack's mapping.
         let bottom = unsafe { self.base.as_ptr().add(guard) };
         hirsel_stack::sanitizer::StackBounds::from_raw(bottom, self.len - guard - 16)
@@ -108,7 +108,7 @@ impl UnitStack {
     #[cfg(test)]
     pub(super) fn guard_bounds(&self) -> (usize, usize) {
         let base = self.base.as_ptr().addr();
-        (base, base + crate::task_heap::page_bytes())
+        (base, base + hirsel_rt_kernel::extent::page_bytes())
     }
 }
 

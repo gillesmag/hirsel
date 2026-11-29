@@ -7,7 +7,6 @@ fn bounded_ports_reuse_twenty_slots_and_retire_their_words() {
     context.host_files = &raw mut files;
     context.limit_enter(1 << 20).unwrap();
     let registry = &files.registry;
-    let cells = &registry.run_grants().cells;
     let mut previous = Vec::new();
     for _ in 0..128 {
         context.limit_enter(65536).unwrap();
@@ -34,6 +33,7 @@ fn bounded_ports_reuse_twenty_slots_and_retire_their_words() {
                 ));
             }
         }
+        let cells = Cells::for_run(registry.run_grants());
         assert_eq!(lock(&cells.0).slots.len(), 20);
         for (word, served, provider, generation) in previous.drain(..) {
             assert!(retired(unsafe { &*registry.grant_provider(word) }));

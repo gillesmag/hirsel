@@ -48,14 +48,16 @@ pub(crate) unsafe fn issue(provider: &Provider, request: *mut Request, token: u6
 /// # Safety
 /// A non-null provider points at six readable pointer-sized words.
 #[cfg_attr(hirsel_runtime_size, optimize(size))]
-pub(crate) unsafe fn try_install(provider: *const Provider) -> Result<(), crate::run_stop::Stop> {
+pub(crate) unsafe fn try_install(
+    provider: *const Provider,
+) -> Result<(), hirsel_rt_kernel::run_stop::Stop> {
     if provider.is_null() {
         return Ok(());
     }
     // SAFETY: read as plain words, so a NULL never becomes a Rust fn value.
     let words = unsafe { provider.cast::<[usize; 6]>().read() };
     if words[1..].contains(&0) {
-        return Err(crate::run_stop::Stop::from_static(b"Provider"));
+        return Err(hirsel_rt_kernel::run_stop::Stop::from_static(b"Provider"));
     }
     Ok(())
 }
@@ -63,7 +65,7 @@ pub(crate) unsafe fn try_install(provider: *const Provider) -> Result<(), crate:
 #[cfg_attr(hirsel_runtime_size, optimize(size))]
 pub(crate) unsafe fn install(provider: *const Provider) {
     if let Err(stop) = unsafe { try_install(provider) } {
-        crate::run_stop::raise(stop);
+        hirsel_rt_kernel::run_stop::raise(stop);
     }
 }
 

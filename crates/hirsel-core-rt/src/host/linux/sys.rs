@@ -402,53 +402,6 @@ pub(crate) fn running_image(fd: RawFd) -> io::Result<bool> {
     Ok((image.dev(), image.ino()) == (running.dev(), running.ino()))
 }
 
-/// Return the whole anonymous private writable pages of `[start, start + bytes)`
-/// to the host and keep the range mapped: its next reads are zero. False if
-/// the host kept the pages as they were.
-/// # Safety
-/// The caller owns the range, which holds no live data.
-#[inline]
-pub(crate) unsafe fn discard(start: usize, bytes: usize) -> bool {
-    #[cfg(miri)]
-    {
-        let _ = (start, bytes);
-        true
-    }
-    #[cfg(not(miri))]
-    // SAFETY: per the contract.
-    unsafe {
-        libc::madvise(
-            std::ptr::without_provenance_mut(start),
-            bytes,
-            libc::MADV_DONTNEED,
-        ) == 0
-    }
-}
-
-/// Make the whole anonymous pages of `[start, start + bytes)` inaccessible
-/// (`PROT_NONE`) so they no longer count against `RLIMIT_DATA` (`VmData`).
-/// Callers discard resident pages first so RSS drops too. False if the host
-/// refused the protection change, leaving the range safely mapped as before.
-/// # Safety
-/// The caller owns the range, which holds no live data.
-#[inline]
-pub(crate) unsafe fn decommit(start: usize, bytes: usize) -> bool {
-    #[cfg(miri)]
-    {
-        let _ = (start, bytes);
-        true
-    }
-    #[cfg(not(miri))]
-    // SAFETY: per the contract.
-    unsafe {
-        libc::mprotect(
-            std::ptr::without_provenance_mut(start),
-            bytes,
-            libc::PROT_NONE,
-        ) == 0
-    }
-}
-
 /// The path that opens the store directory a launcher passed on descriptor 5.
 pub(crate) const INHERITED_STORE: &[u8] = b"/proc/self/fd/5";
 
@@ -465,7 +418,7 @@ pub(crate) fn page_map() -> Option<std::fs::File> {
 pub(crate) fn resident_bytes() -> Option<u64> {
     let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
     let pages = statm.split_ascii_whitespace().nth(1)?.parse::<u64>().ok()?;
-    Some(pages * crate::task_heap::page_bytes() as u64)
+    Some(pages * hirsel_rt_kernel::extent::page_bytes() as u64)
 }
 
 /// This process's mappings as `/proc/self/maps` lists them, for a profile's

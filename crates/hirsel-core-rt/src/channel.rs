@@ -77,15 +77,14 @@ pub unsafe extern "C" fn hirsel_core_channel_new(
                 };
             }
         };
-        let count = usize::try_from(capacity).unwrap_or_else(|_| {
-            crate::run_stop::raise(crate::run_stop::Stop::from_static(b"HostMemory"))
-        });
-        let bytes = count.checked_mul(item.bytes).unwrap_or_else(|| {
-            crate::run_stop::raise(crate::run_stop::Stop::from_static(b"HostMemory"))
-        });
+        let count = usize::try_from(capacity)
+            .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"HostMemory"));
+        let bytes = count
+            .checked_mul(item.bytes)
+            .unwrap_or_else(|| hirsel_rt_kernel::run_stop::stop_static(b"HostMemory"));
         tasks::before_commit();
         let id = tasks::identity();
-        let channel = crate::task_heap::custody::RawStorage::into_guest(Box::new(Channel {
+        let channel = crate::task_heap::custody::into_guest(Box::new(Channel {
             holder: std::mem::MaybeUninit::uninit(),
             cursor: 0,
             id,
@@ -124,9 +123,10 @@ pub unsafe extern "C" fn hirsel_core_channel_sender(channel: *mut Channel) -> *m
     // SAFETY: the live sender pins the exact counter through its event.
     unsafe {
         tasks::before_commit();
-        (*channel).senders = (*channel).senders.checked_add(1).unwrap_or_else(|| {
-            crate::run_stop::raise(crate::run_stop::Stop::from_static(b"ChannelSenders"))
-        });
+        (*channel).senders = (*channel)
+            .senders
+            .checked_add(1)
+            .unwrap_or_else(|| hirsel_rt_kernel::run_stop::stop_static(b"ChannelSenders"));
         tasks::event(tasks::SENDERS, (*channel).id, (*channel).senders);
         channel
     }
@@ -490,7 +490,7 @@ pub unsafe extern "C" fn hirsel_core_sender_drop(channel: *mut Channel) {
             );
             (*channel).closing_sender = false;
             if (*channel).receiver == Receiver::Gone {
-                drop(crate::task_heap::custody::RawStorage::from_guest(channel));
+                drop(crate::task_heap::custody::from_guest(channel));
             }
         }
     }
@@ -543,7 +543,7 @@ unsafe fn receiver_step(context: *mut Context, holder: *mut Holder, list: *mut W
         (*channel).head = 0;
         (*channel).receiver = Receiver::Gone;
         if (*channel).senders == 0 && !(*channel).closing_sender {
-            drop(crate::task_heap::custody::RawStorage::from_guest(channel));
+            drop(crate::task_heap::custody::from_guest(channel));
         }
         (*context).cancel_shield -= 1;
         true

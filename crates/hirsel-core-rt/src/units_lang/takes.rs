@@ -12,16 +12,16 @@ use std::sync::Arc;
 impl LangUnit {
     /// The unit's recording: its helper stream's, or that of the run whose
     /// task first reaches it.
-    pub(crate) fn tape(&mut self) -> Option<crate::tape::schedule::Group> {
+    pub(crate) fn tape(&mut self) -> Option<hirsel_rt_kernel::recording::group::Group> {
         if self.tape.is_none() {
-            self.set_tape(tasks::current_group());
+            self.set_tape(hirsel_rt_kernel::tasks::running::current_group());
         }
         self.tape
     }
 
     /// The unit's recording is `group`: a replaying unit parks what is
     /// published to it from now on, and takes only what its `TAKE`s name.
-    pub(super) fn set_tape(&mut self, group: Option<crate::tape::schedule::Group>) {
+    pub(super) fn set_tape(&mut self, group: Option<hirsel_rt_kernel::recording::group::Group>) {
         self.tape = group;
         let context = tasks::current_context();
         if self.files.is_null() && !context.is_null() {
@@ -35,7 +35,7 @@ impl LangUnit {
 
     /// The unit's code reached an in-operation take point.
     pub(crate) fn reach(&mut self) {
-        tape::reach(self.tape());
+        hirsel_rt_kernel::recording::group::Group::reach(self.tape());
     }
 
     /// The home's own drop of a node's last holder: its `shared release`

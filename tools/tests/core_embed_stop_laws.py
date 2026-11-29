@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Slice 2s native link-wrapped fault harness (-Wl,--wrap=exit,_exit,mprotect,munmap,malloc)."""
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -11,15 +12,19 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class EmbedStopWrapLaws(unittest.TestCase):
     def test_grep_law_forbids_process_stop_outside_standalone_entry(self):
-        src_root = ROOT / 'crates/hirsel-core-rt/src'
-        files = sorted(src_root.rglob('*.rs'))
-        self.assertTrue(files, f'no .rs files found under {src_root}')
+        files = []
+        for crate in ('hirsel-core-rt', 'hirsel-rt-kernel'):
+            src_root = ROOT / 'crates' / crate / 'src'
+            sources = sorted(src_root.rglob('*.rs'))
+            self.assertTrue(sources, f'no .rs files found under {src_root}')
+            files.extend(sources)
         offenders = []
         for path in files:
-            rel = path.relative_to(src_root).as_posix()
+            rel = path.relative_to(ROOT / "crates").as_posix()
             name = path.name
             if (
-                rel in ('process.rs', 'standalone_allocator.rs')
+                rel in ('hirsel-core-rt/src/process.rs', 'hirsel-core-rt/src/standalone_allocator.rs',
+                        'hirsel-rt-kernel/src/process.rs')
                 or name.endswith('_tests.rs')
                 or name == 'tests.rs'
             ):
@@ -29,7 +34,7 @@ class EmbedStopWrapLaws(unittest.TestCase):
                 code = raw.split('//', 1)[0]
                 if '#[cfg(test)]' in code:
                     in_cfg_test = True
-                if not in_cfg_test and 'process::stop' in code:
+                if not in_cfg_test and re.search(r'\bprocess::stop\b', code):
                     offenders.append(f'{rel}:{line_no}: {raw.strip()}')
         self.assertEqual(
             offenders,

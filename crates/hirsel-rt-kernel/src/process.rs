@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicPtr, Ordering};
+
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct View {
@@ -24,4 +26,59 @@ impl Default for MainResult {
             text_len: 0,
         }
     }
+}
+
+crate::moved_tls! { static STOP_FD: i32 = 2; }
+
+pub fn stop_fd() -> i32 {
+    STOP_FD.get()
+}
+pub fn set_stop_fd(fd: i32) -> i32 {
+    STOP_FD.replace(fd)
+}
+/// `set_stop_fd` on a stack that does not move threads (a worker's host stack).
+#[inline(always)]
+pub fn set_stop_fd_here(fd: i32) -> i32 {
+    STOP_FD.replace_here(fd)
+}
+
+// Only secret input installs this callback. The terminating signal paths
+// must read it without a lock and may run on a different thread.
+static INPUT_RESTORE: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
+
+/// # Safety
+/// The callback can run on any thread, including inside a terminating signal handler.
+pub unsafe fn install_input_restore(restore: fn()) {
+    INPUT_RESTORE.store(restore as *mut (), Ordering::Release);
+}
+
+pub fn restore_input_now() {
+    let callback = INPUT_RESTORE.load(Ordering::Acquire);
+    if !callback.is_null() {
+        // SAFETY: only installation publishes non-null values, cast from fn().
+        let restore: fn() = unsafe { std::mem::transmute(callback) };
+        restore();
+    }
+}
+
+/// FAIL-15/PROG-3: `run stop: <Name>\n`, status 102, skipping cleanup.
+/// Only async-signal-safe writes and _exit are used so
+/// the stack overflow handler can take the same path from its alternate stack.
+pub fn stop(name: &[u8]) -> ! {
+    // A secret read's terminal modes go back before the process ends.
+    restore_input_now();
+    // SAFETY: static/borrowed bytes remain live until _exit, no Rust unwinding.
+    unsafe {
+        let fd = stop_fd();
+        libc::write(fd, b"run stop: ".as_ptr().cast(), 10);
+        libc::write(fd, name.as_ptr().cast(), name.len());
+        libc::write(fd, b"\n".as_ptr().cast(), 1);
+        libc::_exit(102)
+    }
+}
+
+/// Standalone fallback when a stop occurs outside any contained generation
+/// (e.g. a standalone direct unit test calling an internal helper directly).
+pub fn uncontained_stop(reason: crate::run_stop::Stop) -> ! {
+    stop(reason.as_bytes())
 }

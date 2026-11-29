@@ -2,13 +2,14 @@
 //! the calling task's instances.
 use crate::foreign::contained::{Call, Module, Operations, TaskInstances};
 use crate::foreign::handles::{Argument, Operands};
-use crate::limit::Payer;
-use crate::{Capacity, Context, causes, steps, tasks};
+use crate::{Context, causes, steps, tasks};
 use hirsel_core_contained::load::{ImageEngine, is_host_memory};
 use hirsel_core_contained::wasmtime::{
     Caller, Error, Extern, Instance, InstancePre, Linker, Memory, ResourceLimiter, Store, Trap, Val,
 };
 use hirsel_core_layout::abi_layout as abi;
+use hirsel_rt_kernel::funding::Payer;
+use hirsel_rt_kernel::limit::Capacity;
 use std::any::Any;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -117,7 +118,7 @@ impl ResourceLimiter for State {
     /// nondeterministic −1 to the guest.
     fn memory_grow_failed(&mut self, error: Error) -> Result<(), Error> {
         if is_host_memory(&error) {
-            crate::run_stop::raise(crate::run_stop::Stop::from_static(b"HostMemory"));
+            hirsel_rt_kernel::run_stop::stop_static(b"HostMemory");
         }
         Ok(())
     }
@@ -135,7 +136,7 @@ impl ResourceLimiter for State {
 
     fn table_grow_failed(&mut self, error: Error) -> Result<(), Error> {
         if is_host_memory(&error) {
-            crate::run_stop::raise(crate::run_stop::Stop::from_static(b"HostMemory"));
+            hirsel_rt_kernel::run_stop::stop_static(b"HostMemory");
         }
         Ok(())
     }
@@ -144,7 +145,7 @@ impl ResourceLimiter for State {
 fn unwrap_host<T>(result: Result<T, Error>) -> T {
     result.unwrap_or_else(|error| {
         if is_host_memory(&error) {
-            crate::run_stop::raise(crate::run_stop::Stop::from_static(b"HostMemory"));
+            hirsel_rt_kernel::run_stop::stop_static(b"HostMemory");
         }
         std::process::abort()
     })
@@ -345,7 +346,7 @@ unsafe fn settle<T>(
             // table/instance allocation) is a `HostMemory` run stop, never a
             // catchable trap or process abort.
             if is_host_memory(&error) {
-                crate::run_stop::raise(crate::run_stop::Stop::from_static(b"HostMemory"));
+                hirsel_rt_kernel::run_stop::stop_static(b"HostMemory");
             }
             let trap = error.downcast_ref::<Trap>();
             if bounded && (left == 0 || trap == Some(&Trap::OutOfFuel)) {

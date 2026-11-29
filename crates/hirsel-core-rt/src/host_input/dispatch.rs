@@ -48,7 +48,7 @@ impl Scheduler {
                 && tape.replaying()
                 && tape.check().is_ok()
             {
-                use crate::tape::schedule::Turn;
+                use hirsel_rt_kernel::recording::group::Turn;
                 if let Turn::Dispatch(id) = tape.turn() {
                     let selected = if tape.fifo() {
                         self.head
@@ -57,7 +57,7 @@ impl Scheduler {
                     };
                     if selected.as_ref().is_some_and(|task| {
                         task.state == State::Ready
-                            && task.group.is_some_and(|owner| owner.task == id)
+                            && task.running.group.is_some_and(|owner| owner.task == id)
                     }) {
                         tape.consume_input();
                         return self.unlink_ready(selected);
@@ -143,7 +143,7 @@ impl Scheduler {
         // SAFETY: pop holds the dispatcher and head is ready.
         unsafe {
             #[cfg(feature = "record")]
-            if let Some(group) = (*self.head).group {
+            if let Some(group) = (*self.head).running.group {
                 if group.replaying() || group.fifo() {
                     return self.head;
                 }
@@ -162,7 +162,7 @@ impl Scheduler {
             let mut task = self.head;
             while !task.is_null() {
                 #[cfg(feature = "record")]
-                let untaped = (*task).group.is_none();
+                let untaped = (*task).running.group.is_none();
                 #[cfg(not(feature = "record"))]
                 let untaped = true;
                 if untaped {

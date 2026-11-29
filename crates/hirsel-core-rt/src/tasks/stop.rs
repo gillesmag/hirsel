@@ -1,9 +1,7 @@
 //! Generation-end wakeup and host-resource teardown for `tasks.rs` (EMB-3).
-use super::{Body, CURRENT, Scheduler, SchedulerProvider, State, Task, WAITERS};
-use crate::{
-    Context,
-    run_stop::{EndReason, Stop},
-};
+use super::{Body, Scheduler, SchedulerProvider, State, Task};
+use crate::Context;
+use hirsel_rt_kernel::run_stop::{EndReason, Stop};
 
 /// Execute a root on the same guarded stack discipline as its children.
 /// # Safety
@@ -30,7 +28,7 @@ pub unsafe fn run_root(
         )
     } {
         Ok(failed) => failed,
-        Err(EndReason::RunStop(stop)) => crate::run_stop::raise(stop),
+        Err(EndReason::RunStop(stop)) => hirsel_rt_kernel::run_stop::raise(stop),
         Err(EndReason::HostStop) => 0,
     }
 }
@@ -82,7 +80,7 @@ pub(crate) unsafe fn run_root_with_unit_contained(
     unit: Option<&mut crate::units_lang::LangUnit>,
     group: UnitGroup,
     #[cfg(feature = "record")] after_dispatch: Option<&mut dyn FnMut(u8) -> u8>,
-) -> Result<u8, crate::run_stop::EndReason> {
+) -> Result<u8, hirsel_rt_kernel::run_stop::EndReason> {
     let _children = crate::units::running().is_none().then(UnitThreads::enter);
     // SAFETY: forwarded caller contract.
     let ended = unsafe {
@@ -153,7 +151,7 @@ pub(crate) fn spawn_unit_thread(job: crate::units::Job) {
             let _scope = generation.map(|g| unsafe { crate::run_stop::ExecutionScope::enter(g) });
             job();
         })
-        .unwrap_or_else(|_| crate::run_stop::raise(Stop::from_static(b"HostThreads")));
+        .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::raise(Stop::from_static(b"HostThreads")));
     UNIT_THREADS.with_borrow_mut(|threads| {
         let children = threads.get_or_insert_with(|| Children {
             workers: hirsel_rt_kernel::installed::Installed::new(Vec::new()),
@@ -167,7 +165,7 @@ pub(crate) fn spawn_unit_thread(job: crate::units::Job) {
 fn join_workers(workers: impl Iterator<Item = Worker>) {
     for worker in workers {
         if worker.join().is_err() {
-            crate::run_stop::record(Stop::from_static(b"WorkerPanic"));
+            hirsel_rt_kernel::run_stop::record(Stop::from_static(b"WorkerPanic"));
         }
     }
 }
@@ -202,7 +200,7 @@ pub(crate) unsafe fn on_host_stack<T>(
     #[cfg(feature = "prof")] site: u64,
     call: impl FnOnce() -> T,
 ) -> T {
-    let task = CURRENT.get();
+    let task = crate::tasks::current_task();
     if task.is_null() {
         #[cfg(feature = "prof")]
         let _interval = crate::prof::HostInterval::begin(super::prof_current_task(), site);
@@ -213,8 +211,10 @@ pub(crate) unsafe fn on_host_stack<T>(
         // SAFETY: this fresh stack belongs to this call alone.
         return unsafe { crate::fiber::Stack::new().call(call) };
     }
-    if let Err(stop) = crate::fiber::room(crate::fiber::RUNTIME_ROOM) {
-        crate::run_stop::raise(stop);
+    if let Err(stop) =
+        hirsel_rt_kernel::worker_fault::room(hirsel_rt_kernel::worker_fault::RUNTIME_ROOM)
+    {
+        hirsel_rt_kernel::run_stop::raise(stop);
     }
     // SAFETY: the current task pins the worker's stock and no other task can
     // take this stack until the synchronous call returns.
@@ -227,8 +227,8 @@ pub(crate) unsafe fn on_host_stack<T>(
         #[cfg(feature = "prof")]
         drop(interval);
         (*stock).recycle(host);
-        if crate::run_stop::is_ended() {
-            crate::run_stop::leave_on_ended();
+        if hirsel_rt_kernel::run_stop::is_ended() {
+            hirsel_rt_kernel::run_stop::leave_on_ended();
         }
         result
     }
@@ -236,13 +236,6 @@ pub(crate) unsafe fn on_host_stack<T>(
 
 /// Wake every registered scheduler/alone waiter so peer workers observe
 /// generation end immediately without waiting for timers or network I/O.
-pub(crate) fn wake_all_waiters() {
-    let waiters: Vec<_> = WAITERS.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    for waiter in waiters {
-        waiter.notify();
-    }
-}
-
 /// Drop every stack held by tasks and stock in an ended scheduler without
 /// trimming or recycling any stack (every mapping is unmapped whole via
 /// `munmap`, including retired stacks).
@@ -250,8 +243,8 @@ pub(crate) fn wake_all_waiters() {
 /// # Safety
 /// The dispatcher has exited and no task of `run` is running.
 pub(super) unsafe fn teardown_ended(run: &mut Scheduler, root: *mut Task) -> EndReason {
-    wake_all_waiters();
-    crate::units::wake_all_for_stop();
+    hirsel_rt_kernel::readiness::wake_all_waiters();
+    hirsel_rt_kernel::unit::wake_all_for_stop();
     // SAFETY: exclusive ownership after dispatch_serial exited.
     unsafe {
         let mut task = run.all;
@@ -282,13 +275,8 @@ pub(super) unsafe fn teardown_ended(run: &mut Scheduler, root: *mut Task) -> End
 }
 
 #[inline(always)]
-pub(super) fn stop_static(name: &'static [u8]) -> ! {
-    crate::run_stop::raise(Stop::from_static(name))
-}
-
-#[inline(always)]
 pub(super) fn record_static(name: &'static [u8]) {
-    crate::run_stop::record(Stop::from_static(name))
+    hirsel_rt_kernel::run_stop::record(Stop::from_static(name))
 }
 
 pub(super) unsafe fn switch_to_idle(task: *mut Task) {
@@ -300,7 +288,7 @@ pub(super) unsafe fn switch_to_idle(task: *mut Task) {
         let (asan, tsan) = (*task)
             .sanitizer
             .switch_out(&raw mut (*task).sp, (*(*task).run).idle);
-        crate::run_stop::set_idle_sanitizer(asan, tsan);
+        hirsel_rt_kernel::worker_fault::set_idle_sanitizer(asan, tsan);
     }
 }
 
@@ -338,7 +326,7 @@ pub(super) unsafe fn recycle_ended(run: *mut Scheduler, root: *mut Task, task: *
 /// Return what ended tasks left resident: retained task-heap pages and this
 /// run's surplus stacks.
 pub(super) fn release_idle(run: *mut Scheduler) {
-    crate::task_heap::purge();
+    hirsel_rt_kernel::task_heap::purge();
     // SAFETY: the run pins its stock and only this OS thread uses it.
     unsafe { (*run).stacks.release() };
 }

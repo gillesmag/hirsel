@@ -11,7 +11,7 @@ impl Page {
         let slab = class.fits_slab();
         let data = Self {
             heap: Arc::clone(heap),
-            returned: returns::Inbox::new(),
+            returned: Inbox::new(),
             backing,
             dedicated_payer: dedicated_payer
                 .map_or_else(MaybeUninit::uninit, MaybeUninit::new)

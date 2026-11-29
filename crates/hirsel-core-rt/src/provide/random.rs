@@ -37,13 +37,14 @@ pub unsafe extern "C" fn hirsel_core_provide_random_tape(
     let charge = PROVIDE_CELL + bytes.len() as u64;
     // SAFETY: the running context has a current payer.
     match unsafe {
-        files.registry.run_grants().cells.add(
+        super::Cells::add(
+            files.registry.run_grants(),
             context,
             || Cell::Random(Mutex::new(RandomStream::tape(bytes.to_vec()))),
             charge,
         )
     } {
-        Ok((provider, generation)) => Outcome {
+        Ok((_, (provider, generation))) => Outcome {
             value: files.registry.grant(provider, generation),
             ..Outcome::default()
         },

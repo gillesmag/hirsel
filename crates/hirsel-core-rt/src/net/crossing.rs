@@ -29,10 +29,10 @@ impl CrossedSocket {
             || files
                 .tcp_routes
                 .get(&key)
-                .is_some_and(|route| crate::provide::owns(&route.provider))
+                .is_some_and(|route| hirsel_rt_kernel::cell::owns(&route.provider))
         {
             // A port owns its served keys. TLS halves own separate stream state.
-            crate::run_stop::raise(crate::run_stop::Stop::from_static(b"UnitSocket"));
+            hirsel_rt_kernel::run_stop::stop_static(b"UnitSocket");
         }
     }
 
@@ -58,25 +58,31 @@ impl CrossedSocket {
                 match source {
                     Some(source) => (
                         Some(files.sockets.detach(source).unwrap_or_else(|_| {
-                            crate::run_stop::raise(crate::run_stop::Stop::from_static(b"HostPoll"))
+                            hirsel_rt_kernel::run_stop::stop_static(b"HostPoll")
                         })),
                         taped,
                     ),
                     None if taped.is_some() => (None, taped),
-                    None => crate::run_stop::raise(crate::run_stop::Stop::from_static(b"HostPoll")),
+                    None => hirsel_rt_kernel::run_stop::stop_static(b"HostPoll"),
                 }
             }
             None => (
-                Some(files.sockets.detach(key).unwrap_or_else(|_| {
-                    crate::run_stop::raise(crate::run_stop::Stop::from_static(b"HostPoll"))
-                })),
+                Some(
+                    files
+                        .sockets
+                        .detach(key)
+                        .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"HostPoll")),
+                ),
                 None,
             ),
         };
         #[cfg(not(feature = "record"))]
-        let carrier = Some(files.sockets.detach(key).unwrap_or_else(|_| {
-            crate::run_stop::raise(crate::run_stop::Stop::from_static(b"HostPoll"))
-        }));
+        let carrier = Some(
+            files
+                .sockets
+                .detach(key)
+                .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"HostPoll")),
+        );
         Self {
             carrier,
             udp: None,
@@ -94,9 +100,10 @@ impl CrossedSocket {
         #[cfg(feature = "record")]
         let key = match self.carrier.take() {
             Some(carrier) => {
-                let reactor = files.sockets.attach(carrier).unwrap_or_else(|_| {
-                    crate::run_stop::raise(crate::run_stop::Stop::from_static(b"HostPoll"))
-                });
+                let reactor = files
+                    .sockets
+                    .attach(carrier)
+                    .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"HostPoll"));
                 self.carrier_in(files, reactor)
             }
             None => self
@@ -109,9 +116,7 @@ impl CrossedSocket {
         let key = files
             .sockets
             .attach(self.carrier.take().unwrap())
-            .unwrap_or_else(|_| {
-                crate::run_stop::raise(crate::run_stop::Stop::from_static(b"HostPoll"))
-            });
+            .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"HostPoll"));
         if let Some(route) = self.route.take() {
             files.tcp_routes.insert(key, route);
         }
@@ -141,9 +146,8 @@ impl CrossedSocket {
             return reactor;
         };
         // A listener a unit without a recording sends has no source to name.
-        let source = source.unwrap_or_else(|| {
-            crate::run_stop::raise(crate::run_stop::Stop::from_static(b"UnitRecording"))
-        });
+        let source =
+            source.unwrap_or_else(|| hirsel_rt_kernel::run_stop::stop_static(b"UnitRecording"));
         match crate::tape::units::crossing::settle(
             &tape.provider,
             tape.handle(0),

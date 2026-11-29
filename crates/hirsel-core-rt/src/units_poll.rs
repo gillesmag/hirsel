@@ -32,7 +32,9 @@ fn poll_slot_into(p: &Pool, ix: usize, timeout_ns: Option<u64>, evs: &mut [Event
         match slot.poller.wait_slot(evs, timeout_ns) {
             Ok(n) => n,
             Err(_) => {
-                crate::run_stop::record(crate::run_stop::Stop::from_static(b"HostPoll"));
+                hirsel_rt_kernel::run_stop::record(hirsel_rt_kernel::run_stop::Stop::from_static(
+                    b"HostPoll",
+                ));
                 return SlotPoll {
                     published: 0,
                     events: 0,
@@ -92,8 +94,9 @@ pub(super) fn park_slot(p: &Pool, ix: usize) -> bool {
         sleepers == p.w
     };
     let nt = p.slots[ix].next_timer.load(Ordering::SeqCst);
-    let purge_at = (last && (p.memory.has_retained() || crate::task_heap::has_retaining()))
-        .then(|| now().saturating_add(p.plan.idle_release_ms * 1_000_000));
+    let purge_at = (last
+        && (p.memory.has_retained() || hirsel_rt_kernel::task_heap::has_retaining()))
+    .then(|| now().saturating_add(p.plan.idle_release_ms * 1_000_000));
     let deadline = purge_at.map_or(nt, |at| at.min(nt));
     let timeout = (deadline != u64::MAX).then(|| deadline.saturating_sub(now()));
     let polled = poll_slot(p, ix, timeout);

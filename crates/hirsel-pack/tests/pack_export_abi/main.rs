@@ -351,7 +351,7 @@ fn returned_code_owns_the_callback_after_factory_retirement() {
             }
             loader.reclaim().unwrap();
             if loader.resolve(origin).is_none() {
-                hirsel_core_rt::run_stop::raise(hirsel_core_rt::run_stop::Stop::from_static(
+                hirsel_rt_kernel::run_stop::raise(hirsel_rt_kernel::run_stop::Stop::from_static(
                     b"MissingCallbackOwner",
                 ));
             }

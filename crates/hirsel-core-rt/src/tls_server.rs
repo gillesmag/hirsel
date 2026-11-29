@@ -170,7 +170,7 @@ pub unsafe extern "C" fn hirsel_core_host_tls_hello(
         #[cfg(feature = "record")]
         let tape = (*files)
             .net_tape
-            .filter(|_| !crate::provide::owns(&provider));
+            .filter(|_| !hirsel_rt_kernel::cell::owns(&provider));
         let mut name = [0u8; 253];
         let mut name_out = Buffer {
             data: name.as_mut_ptr(),
@@ -354,7 +354,7 @@ unsafe fn accept(
         #[cfg(feature = "record")]
         let tape = (*files)
             .net_tape
-            .filter(|_| !crate::provide::owns(&provider));
+            .filter(|_| !hirsel_rt_kernel::cell::owns(&provider));
         let mut state = AcceptState {
             accepted: record.and_then(|record| record.accepted),
             key: key_secret,

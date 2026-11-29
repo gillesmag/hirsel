@@ -1,24 +1,15 @@
 //! Own blocks keep funding in their allocation page. Graph nodes reserve a
 //! resumable drop frame. Physical layout is separate from logical charge.
-use crate::{Capacity, Context, limit::Payer, task_heap};
+use crate::{Context, task_heap};
 use hirsel_core_layout::abi_layout;
+use hirsel_rt_kernel::funding::Payer;
+use hirsel_rt_kernel::limit::Capacity;
 use std::ptr::NonNull;
 
 pub const PLAIN: u8 = abi_layout::NATIVE_PLAIN;
 pub const GRAPH: u8 = abi_layout::NATIVE_GRAPH;
 pub const RESOURCE: u8 = abi_layout::NATIVE_RESOURCE;
 pub(crate) const SPLIT_BYTES: u8 = abi_layout::NATIVE_SPLIT_BYTES;
-
-#[inline(always)]
-pub(crate) const fn own_prefix(kind: u8) -> usize {
-    match kind {
-        PLAIN => 0,
-        GRAPH => abi_layout::GRAPH_PREFIX_BYTES,
-        RESOURCE => abi_layout::RESOURCE_PREFIX_BYTES,
-        SPLIT_BYTES => abi_layout::SPLIT_BYTES_PREFIX,
-        _ => panic!("native block kind"),
-    }
-}
 
 /// Immutable generated metadata for one concrete fixed owning shape, followed
 /// inline by its suspension [`Point`](hirsel_rt_kernel::block::Point)s (abi_layout::fixed_point).
@@ -61,7 +52,7 @@ pub(crate) unsafe fn set_resource(payload: NonNull<u8>, resource: *mut crate::ca
 pub(crate) unsafe fn resource(payload: NonNull<u8>) -> *mut crate::causes::Resource {
     // SAFETY: a live block pins its kind. Only resources have a state slot.
     unsafe {
-        if task_heap::kind(payload) == RESOURCE {
+        if hirsel_rt_kernel::task_heap::release::kind(payload) == RESOURCE {
             resource_state(payload)
         } else {
             std::ptr::null_mut()
@@ -140,7 +131,7 @@ pub(crate) fn allocate_admitted(
     kind: u8,
 ) -> NonNull<u8> {
     context.admitted(payer, charge, || {
-        task_heap::Heap::allocate(context, payer, bytes, align, kind, false)
+        crate::task_heap::allocate(context, payer, bytes, align, kind, false)
     })
 }
 pub(crate) fn allocate_guest(
@@ -152,7 +143,7 @@ pub(crate) fn allocate_guest(
     kind: u8,
 ) -> NonNull<u8> {
     let payload = allocate_admitted(context, payer, charge, bytes, align, kind);
-    unsafe { task_heap::Page::own_raw(payload, charge, free) };
+    unsafe { hirsel_rt_kernel::task_heap::Page::own_raw(payload, charge, free) };
     payload
 }
 
@@ -162,11 +153,11 @@ pub(crate) fn allocate_guest(
 pub(crate) unsafe fn funding(payload: NonNull<u8>) -> Payer {
     // SAFETY: the live block pins its page and original payer.
     unsafe {
-        let page = task_heap::page_of(payload);
-        if task_heap::Page::kind(page) == SPLIT_BYTES {
+        let page = hirsel_rt_kernel::task_heap::release::page_of(payload);
+        if hirsel_rt_kernel::task_heap::Page::kind(page) == SPLIT_BYTES {
             crate::split_bytes::payer(page, payload)
         } else {
-            task_heap::Page::funding(page, payload)
+            hirsel_rt_kernel::task_heap::Page::funding(page, payload)
         }
     }
 }
@@ -186,21 +177,28 @@ pub(crate) unsafe fn free(payload: NonNull<u8>, charge: u64) {
 #[inline(always)]
 pub(crate) unsafe fn free_with(payload: NonNull<u8>, charge: u64, context: Option<&Context>) {
     // SAFETY: the live block pins this page. The caller owns the slot.
-    unsafe { free_on_page(task_heap::page_of(payload), payload, charge, context) }
+    unsafe {
+        free_on_page(
+            hirsel_rt_kernel::task_heap::release::page_of(payload),
+            payload,
+            charge,
+            context,
+        )
+    }
 }
 
 /// # Safety
 /// As `free_with`. The page is the one that holds the live block.
 #[inline(always)]
 pub(crate) unsafe fn free_on_page(
-    page: NonNull<task_heap::Page>,
+    page: NonNull<hirsel_rt_kernel::task_heap::Page>,
     payload: NonNull<u8>,
     charge: u64,
     context: Option<&Context>,
 ) {
     // SAFETY: the caller owns the live slot and pins its allocation page.
     unsafe {
-        if task_heap::Page::kind(page) == SPLIT_BYTES {
+        if hirsel_rt_kernel::task_heap::Page::kind(page) == SPLIT_BYTES {
             crate::split_bytes::free(page, payload, charge, context);
         } else {
             free_unsplit_on_page(page, payload, charge, context);
@@ -210,9 +208,9 @@ pub(crate) unsafe fn free_on_page(
 
 /// # Safety
 /// As `free_on_page`, with an unsplit allocation.
-#[inline(always)]
+#[inline(never)]
 unsafe fn free_unsplit_on_page(
-    page: NonNull<task_heap::Page>,
+    page: NonNull<hirsel_rt_kernel::task_heap::Page>,
     payload: NonNull<u8>,
     charge: u64,
     context: Option<&Context>,
@@ -221,16 +219,18 @@ unsafe fn free_unsplit_on_page(
     // keeps the page after settlement and through physical return.
     unsafe {
         if charge != 0 {
-            let payer = task_heap::Page::funding(page, payload);
+            let payer = hirsel_rt_kernel::task_heap::Page::funding(page, payload);
             if let Some(context) = context {
-                payer.settle_in(context, charge);
+                payer.settle_in(context.limit_record(), charge);
             } else {
                 payer.settle(charge);
             }
-        } else if task_heap::Page::kind(page) != RESOURCE {
-            task_heap::Page::funding(page, payload).settle(0);
+        } else if hirsel_rt_kernel::task_heap::Page::kind(page) != RESOURCE {
+            hirsel_rt_kernel::task_heap::Page::funding(page, payload).settle(0);
         }
-        task_heap::release_page(page, payload, context);
+        hirsel_rt_kernel::task_heap::release::release_page(page, payload, |heap| {
+            crate::task_heap::owns_heap(context, heap)
+        });
     }
 }
 /// # Safety
@@ -239,7 +239,14 @@ unsafe fn free_unsplit_on_page(
 #[inline(always)]
 pub(crate) unsafe fn free_dead_in(context: &Context, payload: NonNull<u8>, charge: u64) {
     // SAFETY: the exclusive slot is unsplit and pins its page and payer.
-    unsafe { free_unsplit_on_page(task_heap::page_of(payload), payload, charge, Some(context)) }
+    unsafe {
+        free_unsplit_on_page(
+            hirsel_rt_kernel::task_heap::release::page_of(payload),
+            payload,
+            charge,
+            Some(context),
+        )
+    }
 }
 /// Raw-byte Rust owner. Native layout operands correspond to emitter constants
 /// or storage lengths; payload cleanup belongs to the emitter.
@@ -311,7 +318,7 @@ impl Block {
             bytes,
             align,
             // SAFETY: self retains the original allocation.
-            unsafe { task_heap::kind(self.pointer) },
+            unsafe { hirsel_rt_kernel::task_heap::release::kind(self.pointer) },
         )
     }
     pub(crate) fn refund_at_unit(self) {
@@ -320,10 +327,12 @@ impl Block {
         std::mem::forget(self);
         // SAFETY: the live block pins its payer and its page through the refund.
         unsafe {
-            let page = task_heap::page_of(pointer);
-            let payer = task_heap::Page::funding(page, pointer);
+            let page = hirsel_rt_kernel::task_heap::release::page_of(pointer);
+            let payer = hirsel_rt_kernel::task_heap::Page::funding(page, pointer);
             payer.settle_at_unit(charge);
-            task_heap::release_page(page, pointer, None);
+            hirsel_rt_kernel::task_heap::release::release_page(page, pointer, |heap| {
+                crate::task_heap::owns_heap(None, heap)
+            });
         }
     }
 
@@ -339,7 +348,7 @@ impl Block {
     ) -> NonNull<u8> {
         let pointer = self.pointer;
         // SAFETY: the caller transfers this live slot to its raw owner.
-        unsafe { task_heap::Page::own_raw(pointer, charge, release) };
+        unsafe { hirsel_rt_kernel::task_heap::Page::own_raw(pointer, charge, release) };
         std::mem::forget(self);
         pointer
     }
@@ -347,7 +356,11 @@ impl Block {
     /// Exclusive live block from into_raw; every layout and charge operand is exact.
     pub unsafe fn from_raw(pointer: NonNull<u8>, charge: u64) -> Self {
         // SAFETY: caller transfers the live guest slot into native RAII custody.
-        unsafe { task_heap::page_of(pointer).as_ref().forget_raw(pointer) };
+        unsafe {
+            hirsel_rt_kernel::task_heap::release::page_of(pointer)
+                .as_ref()
+                .forget_raw(pointer)
+        };
         Self { pointer, charge }
     }
 }

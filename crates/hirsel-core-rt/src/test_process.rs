@@ -42,3 +42,20 @@ pub(crate) fn run_isolated(test: &str) -> bool {
     );
     true
 }
+
+pub(crate) fn run_with_child_flag(name: &str, child_flag: &str) -> bool {
+    if std::env::var_os(child_flag).is_some() {
+        return false;
+    }
+    let output = command()
+        .args(["--exact", name])
+        .env(child_flag, "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "child output: {:?}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    true
+}

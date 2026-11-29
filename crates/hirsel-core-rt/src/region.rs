@@ -1,6 +1,8 @@
 //! Nonmoving bump pools and one logical charge accumulator per payer run.
+use crate::Context;
 use crate::allocator::{allocate_raw, deallocate_raw};
-use crate::{Capacity, Context, limit::Payer};
+use hirsel_rt_kernel::funding::Payer;
+use hirsel_rt_kernel::limit::Capacity;
 use std::alloc::Layout;
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
@@ -73,7 +75,7 @@ pub struct Region {
     pub(crate) cursor: *mut u8,
     pub(crate) end: *mut u8,
     pub(crate) entry: usize,
-    pub(crate) payer: *mut crate::limit::LimitRecord,
+    pub(crate) payer: *mut hirsel_rt_kernel::limit::LimitRecord,
     pub(crate) charge: u64,
     pub(crate) size: usize,
     pub(crate) alignment: usize,
@@ -169,7 +171,7 @@ impl Region {
     fn change_payer(&mut self, payer: Payer, charge: u64) {
         if !self.payer.is_null() {
             let last = Entry {
-                payer: Payer::from_current(self.payer),
+                payer: unsafe { Payer::from_current(self.payer) },
                 charge: self.charge,
             };
             if self.entry < 4 {
@@ -235,9 +237,7 @@ impl Region {
     #[cold]
     pub(crate) fn refill(&mut self, bytes: usize, align: usize) -> NonNull<u8> {
         let slot = Layout::from_size_align(bytes.max(1), align)
-            .unwrap_or_else(|_| {
-                crate::run_stop::raise(crate::run_stop::Stop::from_static(b"HostMemory"))
-            })
+            .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"HostMemory"))
             .pad_to_align();
         let stride = slot.size();
         let key = (bytes, align);
@@ -265,20 +265,20 @@ impl Region {
         }
         // Adapt bumpalo's geometric refill to a region-wide ceiling. A pool
         // miss may leave a tail in another pool, so doubling alone can overshoot.
-        let occupied = self.occupied.checked_add(stride).unwrap_or_else(|| {
-            crate::run_stop::raise(crate::run_stop::Stop::from_static(b"HostMemory"))
-        });
+        let occupied = self
+            .occupied
+            .checked_add(stride)
+            .unwrap_or_else(|| hirsel_rt_kernel::run_stop::stop_static(b"HostMemory"));
         let room = occupied.saturating_mul(2).saturating_add(GRANULE) - self.reserved;
         let desired = if self.reserved == 0 {
-            stride.checked_next_multiple_of(GRANULE).unwrap_or_else(|| {
-                crate::run_stop::raise(crate::run_stop::Stop::from_static(b"HostMemory"))
-            })
+            stride
+                .checked_next_multiple_of(GRANULE)
+                .unwrap_or_else(|| hirsel_rt_kernel::run_stop::stop_static(b"HostMemory"))
         } else {
             self.capacity.saturating_mul(2).max(stride)
         };
-        let layout = Layout::from_size_align(desired.min(room), align).unwrap_or_else(|_| {
-            crate::run_stop::raise(crate::run_stop::Stop::from_static(b"HostMemory"))
-        });
+        let layout = Layout::from_size_align(desired.min(room), align)
+            .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"HostMemory"));
         let pointer = self.chunk(layout);
         self.capacity = layout.size();
         self.reserved += layout.size();
@@ -328,7 +328,7 @@ impl Region {
         #[cfg(feature = "prof")]
         let _borrow = crate::mem_prof::region_borrow(self);
         if entry == self.entry {
-            Payer::from_current(self.payer).refund(refund);
+            unsafe { Payer::from_current(self.payer) }.refund(refund);
             self.charge = self.charge.wrapping_sub(refund);
         } else {
             let record = self.entry_mut(entry);
@@ -342,7 +342,7 @@ impl Region {
 
     fn refund(&mut self) {
         if self.charge != 0 {
-            Payer::from_current(self.payer).refund(self.charge);
+            unsafe { Payer::from_current(self.payer) }.refund(self.charge);
         }
         for entry in self.inline.iter().flatten().chain(self.extra.iter()) {
             entry.payer.refund(entry.charge);

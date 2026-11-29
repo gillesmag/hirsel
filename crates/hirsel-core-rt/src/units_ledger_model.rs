@@ -47,7 +47,9 @@ impl UnitCtx {
 
     /// The bytes charged to the scope that admits now.
     pub(crate) fn current_used(&self) -> u64 {
-        self.funding.as_ref().map_or(0, |f| f.payer.get().usage().0)
+        self.funding
+            .as_ref()
+            .map_or(0, |f| unsafe { f.payer() }.usage().0)
     }
 
     pub(crate) fn probe(&self) -> u64 {
@@ -124,7 +126,7 @@ impl UnitCtx {
         f.enter(size).expect("a bound within the available bytes");
         let k = self.next_bound;
         self.next_bound += 1;
-        let b = Book::Bound(f.payer.get());
+        let b = Book::Bound(unsafe { f.payer() });
         self.books.push((format!("{}/b{k}", self.label), b));
         let _ = k;
         Ok(())
@@ -180,7 +182,7 @@ impl UnitCtx {
         if ab > n {
             return Err((Cap { req: ab, avail: n }, arg));
         }
-        let Ok(payer) = self.funding().unit_charge(t) else {
+        let Ok(payer) = (unsafe { self.funding().unit_charge(t) }) else {
             unreachable!()
         };
         let charge = |size| Charge {
@@ -190,7 +192,7 @@ impl UnitCtx {
         let (k, mut h) = self.new_helper(Some([charge(TASK_FIXED), charge(r)]));
         let root = payer.prepaid(n);
         let cell_res = payer.prepaid(CELL);
-        let Ok(cell) = cell_res.unit_charge(CELL) else {
+        let Ok(cell) = (unsafe { cell_res.unit_charge(CELL) }) else {
             unreachable!()
         };
         h.cell = Some(Charge {
@@ -198,13 +200,16 @@ impl UnitCtx {
             payer: Account::limit(cell),
         });
         let label = h.label.clone();
-        h.books.push((label.clone(), Book::Scope(root.payer.get())));
         h.books
-            .push((format!("{label}/cell"), Book::Scope(cell_res.payer.get())));
+            .push((label.clone(), Book::Scope(unsafe { root.payer() })));
+        h.books.push((
+            format!("{label}/cell"),
+            Book::Scope(unsafe { cell_res.payer() }),
+        ));
         let arg = arg.map(|mut v| {
             for c in v.charges_mut().iter_mut() {
                 repay(c.payer, c.size);
-                let Ok(p) = root.unit_charge(c.size) else {
+                let Ok(p) = (unsafe { root.unit_charge(c.size) }) else {
                     unreachable!()
                 };
                 c.payer = Account::limit(p);

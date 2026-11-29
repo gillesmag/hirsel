@@ -18,8 +18,8 @@
 use super::{FLAG, PARAM, compute_until, draw, now, param, served, this_unit, wait_flag};
 use crate::units::ledger::conn::{Client, Inbox, Received, Sent};
 use crate::units::ledger::{NAMING, Released, Shared, TakeInfo, Took, UnitCtx, Value};
-use crate::units::wake_id;
 use crate::units_lang::CrossSend;
+use hirsel_rt_kernel::unit::wake_id;
 use std::sync::atomic::Ordering;
 
 /// Each unit's stream of inputs (`I`) and observations (`O`), by unit index.

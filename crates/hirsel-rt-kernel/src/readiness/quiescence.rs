@@ -15,13 +15,13 @@
 //!
 //! A replayed helper stream is a run of its own (units_lang::replay): each
 //! unit replays from its own stream, where another unit's arrivals are takes.
-use super::PostedReadiness;
+use super::posted::PostedReadiness;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicU8, AtomicUsize, Ordering::SeqCst, fence},
 };
 
-pub(crate) struct RunView {
+pub struct RunView {
     /// Members not quiet.
     active: AtomicUsize,
     /// Quiet members with a task waiting on a connection.
@@ -32,12 +32,12 @@ pub(crate) struct RunView {
 
 /// A member's state, on its `Readies`.
 #[derive(Default)]
-pub(crate) struct Quiet(AtomicU8);
+pub struct Quiet(AtomicU8);
 const ACTIVE: u8 = 0;
 const QUIET: u8 = 1;
 const QUIET_CONN: u8 = 2;
 
-pub(crate) enum Decision {
+pub enum Decision {
     /// Something woke or arrived: run on.
     Run,
     Park,
@@ -45,7 +45,7 @@ pub(crate) enum Decision {
 }
 
 impl RunView {
-    pub(crate) fn new() -> Arc<Self> {
+    pub fn new() -> Arc<Self> {
         Arc::new(Self {
             active: AtomicUsize::new(0),
             conn: AtomicUsize::new(0),
@@ -53,7 +53,7 @@ impl RunView {
         })
     }
 
-    fn tag(&self) -> usize {
+    pub fn tag(&self) -> usize {
         std::ptr::from_ref(self).addr()
     }
 
@@ -61,26 +61,20 @@ impl RunView {
         // The last active member leaves while the rest are quiet: wake them
         // all, so the last to quiet again decides (token 0 is no operation's).
         if self.active.fetch_sub(1, SeqCst) == 1 {
-            crate::tasks::hirsel_core_ready(0);
+            super::hirsel_core_ready(0);
         }
     }
 }
 
 /// An active member of a run that is not a scheduler: a helper from its
 /// spawn until its end is published.
-pub(crate) struct Member(Arc<RunView>);
+pub struct Member(Arc<RunView>);
 impl Member {
-    /// A member of the running task's run.
-    pub(crate) fn of_current() -> Self {
-        Self::of(crate::tasks::current_run_view().unwrap_or_else(|| {
-            crate::run_stop::raise(crate::run_stop::Stop::from_static(b"UnitOutsideTask"))
-        }))
-    }
-    pub(crate) fn of(view: Arc<RunView>) -> Self {
+    pub fn of(view: Arc<RunView>) -> Self {
         view.active.fetch_add(1, SeqCst);
         Self(view)
     }
-    pub(crate) fn view(&self) -> Arc<RunView> {
+    pub fn view(&self) -> Arc<RunView> {
         self.0.clone()
     }
 }
@@ -90,20 +84,16 @@ impl Drop for Member {
     }
 }
 
-pub(crate) fn run_tag() -> usize {
-    crate::tasks::current_run_view().map_or(0, |view| view.tag())
-}
-
 impl Quiet {
     #[inline]
-    pub(crate) fn wake(&self, view: &RunView) {
+    pub fn wake(&self, view: &RunView) {
         fence(SeqCst);
         if self.0.load(SeqCst) != ACTIVE {
             self.unquiet(view);
         }
     }
 
-    pub(crate) fn unquiet(&self, view: &RunView) {
+    pub fn unquiet(&self, view: &RunView) {
         match self.0.swap(ACTIVE, SeqCst) {
             ACTIVE => {}
             was => {
@@ -117,7 +107,7 @@ impl Quiet {
 
     /// Decide while this scheduler has only inside waits. Check for a posted
     /// arrival after publishing quiet, before letting the last member decide.
-    pub(crate) fn decide(&self, view: &RunView, conn: bool, posted: &PostedReadiness) -> Decision {
+    pub fn decide(&self, view: &RunView, conn: bool, posted: &PostedReadiness) -> Decision {
         if conn {
             view.conn.fetch_add(1, SeqCst);
         }
@@ -134,7 +124,7 @@ impl Quiet {
         if self.0.load(SeqCst) == ACTIVE || view.active.load(SeqCst) != 0 {
             return Decision::Run;
         }
-        if crate::provide::quiesce(crate::provide::Scope::Run(view.tag())) {
+        if crate::cell::quiesce(crate::cell::Scope::Run(view.tag())) {
             Decision::Run
         } else if view.conn.load(SeqCst) == 0 {
             Decision::Deadlock

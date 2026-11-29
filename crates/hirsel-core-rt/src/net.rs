@@ -90,7 +90,7 @@ impl RulesStorage {
 
 pub(crate) struct Grant {
     _rules: RulesStorage,
-    payer: crate::limit::Payer,
+    payer: hirsel_rt_kernel::funding::Payer,
     charge: u64,
 }
 impl Drop for Grant {
@@ -401,7 +401,7 @@ unsafe fn address_op(
         #[cfg_attr(not(feature = "record"), allow(unused_mut))]
         let mut outcome = hirsel_core_host(context, provider, &mut request);
         // A served Net's keys are its own, never a tape's carriers.
-        let served = crate::provide::owns(&*provider);
+        let served = hirsel_rt_kernel::cell::owns(&*provider);
         #[cfg(feature = "record")]
         if let Some(tape) = (*files).net_tape
             && !served
@@ -932,7 +932,7 @@ pub(crate) unsafe fn served_socket(context: *mut Context, key: u64) -> Option<Pr
                     .get(&(key & !3))
                     .map(|route| route.provider)
             })
-            .filter(crate::provide::owns)
+            .filter(hirsel_rt_kernel::cell::owns)
     }
 }
 
@@ -1109,7 +1109,7 @@ pub(crate) unsafe fn send_sink(context: *mut Context, mut request: Request) -> O
         let key = request.handle;
         let provider = socket_provider(context, key);
         // A served stream's results are the run's own: never taped (CAP-8).
-        let served = crate::provide::owns(&provider);
+        let served = hirsel_rt_kernel::cell::owns(&provider);
         #[cfg(feature = "record")]
         let provider = if let Some(tape) = (*files).net_tape.filter(|_| !served) {
             request.handle = tape.handle(key);

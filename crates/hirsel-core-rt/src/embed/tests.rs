@@ -176,7 +176,7 @@ unsafe extern "C" fn mock_place_entry(
             // Simulate a pure Hirsel loop hitting `hirsel_core_step_out` every quantum.
             loop {
                 if crate::run_stop::current_execution().is_some_and(|g| g.is_ended()) {
-                    crate::run_stop::leave_on_ended();
+                    hirsel_rt_kernel::run_stop::leave_on_ended();
                 }
                 std::hint::spin_loop();
             }
@@ -186,7 +186,7 @@ unsafe extern "C" fn mock_place_entry(
             while !crate::run_stop::current_execution().is_some_and(|g| g.is_ended()) {
                 thread::sleep(Duration::from_millis(5));
             }
-            crate::run_stop::leave_on_ended();
+            hirsel_rt_kernel::run_stop::leave_on_ended();
         }
         _ => {}
     }
@@ -194,7 +194,7 @@ unsafe extern "C" fn mock_place_entry(
     // Arm dialer capture and open `Inbox[Dial]` on a local UnitCtx, capturing its Client.
     emit_bytes(ctx, &[1u8]);
     let mut unit = UnitCtx::unfunded();
-    let _readies = crate::tasks::Readies::for_unit(crate::units::NONE);
+    let _readies = hirsel_rt_kernel::readiness::Readies::for_unit(hirsel_rt_kernel::unit::NONE);
     unit.port.set_waker(&_readies);
     let (dial_inbox, dial_client) = unit.conn_open(16, 16, 0, 16, &DIAL_ROWS);
     super::maybe_capture_dialer(&dial_client);
@@ -205,7 +205,7 @@ unsafe extern "C" fn mock_place_entry(
 
     if matches!(mode, MockMode::SpontaneousRunStopAfterReady) {
         thread::sleep(Duration::from_millis(40));
-        crate::run_stop::raise(crate::run_stop::Stop::from_static(b"TestFault"));
+        hirsel_rt_kernel::run_stop::stop_static(b"TestFault");
     }
 
     // Serve dials until dial_inbox closes (when `stop` shuts down `Transport` and drops `Dialer`).

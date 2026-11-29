@@ -11,7 +11,7 @@ mod arrive;
 pub(in crate::tape) use arrive::{Receiver, set_across, word as arrived};
 
 impl Live {
-    pub(super) fn replaying(&self) -> bool {
+    pub(in crate::tape) fn replaying(&self) -> bool {
         self.mode == Mode::Replay && self.fault.is_none() && self.replayer.is_some()
     }
 
@@ -314,7 +314,7 @@ pub(crate) enum Due {
     SharedRelease(usize),
     /// A kept survivor charge from an ended helper, to refund now.
     ReleaseSurvivor {
-        payer: crate::limit::Payer,
+        payer: hirsel_rt_kernel::funding::Payer,
         bytes: u64,
     },
     /// A waiting send's recorded settlement: its synthetic id and outcome.
@@ -394,7 +394,7 @@ pub(crate) fn due(
 ) -> Option<Due> {
     let into = group.map(|g| Receiver {
         registry,
-        provider: g.cell.provider,
+        provider: g.cell().provider,
         generation: g.generation,
     });
     replaying(group, |live| {
@@ -703,7 +703,7 @@ pub(crate) fn diverged_take(group: Option<Group>, why: &'static str) {
 /// Keep a helper end's named survivor charges in the owner's replay state.
 pub(crate) fn keep_survivors(
     group: Option<Group>,
-    survivors: Vec<(format::SurvivorName, crate::limit::Payer, u64)>,
+    survivors: Vec<(format::SurvivorName, hirsel_rt_kernel::funding::Payer, u64)>,
 ) {
     replaying(group, |live| {
         for (name, payer, bytes) in survivors {
@@ -790,7 +790,7 @@ pub(crate) fn is_last_release_due(group: Option<Group>, stream: u32, ordinal: u6
 
 /// The next refund `TAKE` due at this mailbox drain, if any: `(limit, amount, frame)`.
 pub(crate) fn refund_due(group: Group) -> Option<(u64, u64, Frame)> {
-    let pump = super::binding();
+    let pump = hirsel_rt_kernel::recording::group::binding();
     replaying(Some(group), |live| {
         if !take_at(live, pump) {
             return None;

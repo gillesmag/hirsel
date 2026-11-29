@@ -111,13 +111,6 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
         let mut tasks: Vec<_> = (0..n)
             .map(|i| {
                 Box::new(Task {
-                    arc_runtime: false,
-                    arc_hooks: true,
-                    #[cfg(feature = "record")]
-                    replay: false,
-                    #[cfg(feature = "record")]
-                    latest_pair: false,
-                    polls_left: POLLS_PER_TURN,
                     context: &mut context,
                     owned_context: None,
                     run: &mut run,
@@ -136,9 +129,10 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
                     #[cfg(feature = "record")]
                     channel_tape: ChannelTape::None,
                     state: State::Provider,
-                    id: i as u64,
-                    #[cfg(feature = "record")]
-                    group: None,
+                    running: hirsel_rt_kernel::tasks::running::RunningTask::new(
+                        i as u64,
+                        POLLS_PER_TURN,
+                    ),
                     stack: Some(Stack::new()),
                     sp: ptr::null_mut(),
                     body: no_body,

@@ -26,8 +26,8 @@ mod record_delivery;
 pub(crate) use observations::{observe_deadline, observe_handles};
 mod recorder;
 mod replayer;
-mod retirement;
-pub(crate) use retirement::{Retirement, ServedPool, register_udp_retirements, served_udp_pools};
+pub(crate) mod retirement;
+pub(crate) use retirement::{ServedPool, register_udp_retirements, served_udp_pools};
 mod replay_delivery;
 pub mod run;
 pub(crate) mod schedule;
@@ -45,8 +45,11 @@ pub(crate) use verdict::format_verdict;
 use verdict::{FrameEvidence, IssueEvidence};
 pub(crate) mod writer;
 pub(crate) use dispatch::{exec_rules, narrow_exec, narrow_net, net_rules, owns, source};
-pub use error::{Divergence, Fault, Mismatch, OpenError, Refusal};
+pub use error::{OpenError, Refusal};
+use hirsel_rt_kernel::recording::fault::{Divergence, Fault, Mismatch};
+use hirsel_rt_kernel::run_stop::stop_static;
 pub use hirsel_tape_format as format;
+use schedule::TapeState;
 #[cfg(test)]
 pub(crate) mod schedule_cases;
 #[cfg(test)]
@@ -432,7 +435,7 @@ unsafe fn sink(p: Inner, mut r: Request) -> Outcome {
         }
         let step = (p.provider.issue)(p.provider.state, &mut r, 0);
         if step.kind != STEP_DONE {
-            crate::run_stop::raise(crate::run_stop::Stop::from_static(b"TapePending"));
+            stop_static(b"TapePending");
         }
         (p.provider.deliver)(p.provider.state, &mut r, step.outcome)
     }
@@ -662,9 +665,6 @@ fn clock(op: u8) -> bool {
 }
 
 impl Tape {
-    pub(crate) fn group(&self) -> schedule::Group {
-        schedule::Group::root(self.cell, self.generation)
-    }
     fn secret_mac(&self) -> crate::host_input::MacTape {
         // Object zero is the run-owned sink. Each request names its Secret in the arguments.
         crate::host_input::MacTape::new(self.cell.provider, handle(self.generation, 0))
@@ -847,7 +847,7 @@ impl Tape {
         let mut s = cell.state.lock().unwrap();
         let Some(generation) = s.generation.checked_add(1) else {
             drop(s);
-            crate::run_stop::raise(crate::run_stop::Stop::from_static(b"TapeSlots"));
+            stop_static(b"TapeSlots");
         };
         (s.generation, s.live) = (generation, Some(live));
         drop(s);
@@ -1054,7 +1054,7 @@ fn finish(
     let (generation, mut live) = (s.generation, s.live.take().unwrap());
     let Some(next) = generation.checked_add(1) else {
         drop(s);
-        crate::run_stop::raise(crate::run_stop::Stop::from_static(b"TapeSlots"));
+        stop_static(b"TapeSlots");
     };
     s.generation = next;
     for (i, o) in live.objects.iter().enumerate() {
@@ -1481,7 +1481,7 @@ unsafe fn replay(
                 ));
                 return Err(rep.diverged(Mismatch::Schedule));
             }
-            crate::tasks::hirsel_core_ready(token);
+            hirsel_rt_kernel::readiness::hirsel_core_ready(token);
         }
         return Ok(pending());
     };

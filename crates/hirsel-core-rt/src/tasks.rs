@@ -4,13 +4,14 @@ use crate::host_input::{HostDeadline, TimerSample};
 #[cfg(feature = "prof")]
 use crate::prof::{self, Kind as ProfKind, Reason, WakeSource};
 use crate::{
-    Capacity, Context, abi_tasks as abi,
+    Context, abi_tasks as abi,
     block::Block,
     causes::{self, Cause, Causes, Cell},
     fiber::{Stack, Stock},
 };
 use hirsel_core_layout::abi_layout;
 use hirsel_core_layout::charge;
+use hirsel_rt_kernel::limit::Capacity;
 #[cfg(test)]
 use std::cell::Cell as Local;
 use std::{
@@ -32,16 +33,18 @@ mod timers;
 pub use stop::run_root;
 pub(crate) use stop::{
     UnitGroup, host_operation, on_host_stack, run_root_contained, run_root_with_unit_contained,
-    spawn_unit_thread, wake_all_waiters,
+    spawn_unit_thread,
 };
 use timers::{Timer, TimerHeap};
 mod transfer;
-pub(crate) use crate::host_input::{Member, RunView, run_tag};
 use frame::FrameRecord;
 pub(crate) use frame::held_wait;
 #[cfg(test)]
 pub(crate) use frame::{FRAME_HEADER, hirsel_core_frame_record};
+use hirsel_rt_kernel::readiness::quiescence::{Member, RunView};
+use hirsel_rt_kernel::readiness::{Readies, Registered};
 pub(crate) use quiet::current_run_view;
+pub(crate) use quiet::{current_member, run_tag};
 use storage::MAX_SPARE_TASK_BYTES;
 pub(crate) use storage::Storage;
 pub use transfer::hirsel_core_transfer;
@@ -64,18 +67,19 @@ pub(crate) const POLLS_PER_TURN: u32 = 64;
 /// in the poll. Tokio's current-thread `event_interval` default.
 const LIVE_PROBE_INTERVAL: u32 = 61;
 use hirsel_rt_kernel::tasks::{Event, SchedulerProvider};
-crate::units::moved_tls! { pub(crate) static CALLBACK_TASK: *mut Task = ptr::null_mut(); }
-crate::units::moved_tls! { pub(crate) static CURRENT: *mut Task = ptr::null_mut(); }
+hirsel_rt_kernel::moved_tls! { pub(crate) static CALLBACK_TASK: *mut Task = ptr::null_mut(); }
 
 pub(crate) fn private_flow_step<R>(run: impl FnOnce() -> R) -> R {
-    struct Restore(*mut Task);
+    struct Restore(*mut hirsel_rt_kernel::tasks::running::RunningTask);
     impl Drop for Restore {
         fn drop(&mut self) {
-            CURRENT.set(self.0);
+            // SAFETY: the private flow retained the suspended binding.
+            unsafe { hirsel_rt_kernel::tasks::running::bind(self.0) };
         }
     }
-    let _restore = Restore(CURRENT.replace(ptr::null_mut()));
-    crate::limit::preserve_binding(run)
+    let _restore = Restore(hirsel_rt_kernel::tasks::running::unbind());
+    // SAFETY: the outer task keeps its Context throughout this private step.
+    unsafe { hirsel_rt_kernel::funding::preserve_binding(run) }
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum State {
@@ -118,16 +122,7 @@ enum ChannelTape {
 /// while the second byte is clear and its payer's domain has no posted credit.
 #[repr(C)]
 pub struct Task {
-    pub(crate) arc_runtime: bool,
-    /// Frozen at TASK_ARC_HOOKS: the inline init/share/release hooks must run
-    /// whatever the payer's credit (`Scheduler::arc_hooks`). Every writer of
-    /// an input recomputes it; the constructors start it set.
-    pub(crate) arc_hooks: bool,
-    #[cfg(feature = "record")]
-    replay: bool,
-    #[cfg(feature = "record")]
-    latest_pair: bool,
-    polls_left: u32,
+    pub(crate) running: hirsel_rt_kernel::tasks::running::RunningTask,
     context: *mut Context,
     owned_context: Option<Context>,
     run: *mut Scheduler,
@@ -150,9 +145,6 @@ pub struct Task {
     #[cfg(feature = "record")]
     channel_tape: ChannelTape,
     state: State,
-    id: u64,
-    #[cfg(feature = "record")]
-    group: Option<crate::tape::schedule::Group>,
     stack: Option<Stack>,
     sp: *mut u8,
     body: Body,
@@ -238,7 +230,7 @@ impl<T> WaitArms<T> {
         let identity = self.next_identity;
         self.next_identity = identity
             .checked_add(1)
-            .unwrap_or_else(|| stop::stop_static(b"HostHandles"));
+            .unwrap_or_else(|| hirsel_rt_kernel::run_stop::stop_static(b"HostHandles"));
         self.live.insert(
             ReadyToken(token),
             Arm {
@@ -257,7 +249,7 @@ impl<T> WaitArms<T> {
         self.turn = self
             .turn
             .checked_add(1)
-            .unwrap_or_else(|| stop::stop_static(b"HostHandles"));
+            .unwrap_or_else(|| hirsel_rt_kernel::run_stop::stop_static(b"HostHandles"));
         captured.extend(tokens.into_iter().filter_map(|token| {
             if token & channel_clock::TOKEN_TAG != 0 {
                 return Some(ReadyArm { token, identity: 0 });
@@ -367,7 +359,7 @@ impl Waiters {
 }
 
 #[cfg(feature = "record")]
-use crate::tape::schedule::Group;
+use hirsel_rt_kernel::recording::group::Group;
 
 /// # Safety
 /// The idle serial dispatcher has exclusive custody of the root and its heap.
@@ -425,8 +417,9 @@ struct Scheduler {
     lang: *mut crate::units_lang::LangUnit,
     lang_owned: bool,
 }
-const _: () = assert!(std::mem::offset_of!(Task, arc_runtime) == abi_layout::TASK_ARC_REPLAY);
-const _: () = assert!(std::mem::offset_of!(Task, arc_hooks) == abi_layout::TASK_ARC_HOOKS);
+const _: () =
+    assert!(std::mem::offset_of!(Task, running.arc_runtime) == abi_layout::TASK_ARC_REPLAY);
+const _: () = assert!(std::mem::offset_of!(Task, running.arc_hooks) == abi_layout::TASK_ARC_HOOKS);
 
 #[cfg(test)]
 pub(crate) unsafe fn task_stack(task: *const Task) -> Option<usize> {
@@ -453,7 +446,7 @@ pub struct ReadyWaitBacking {
 #[cfg(feature = "testing")]
 #[unsafe(no_mangle)]
 pub extern "C" fn hirsel_core_test_ready_wait_backing() -> ReadyWaitBacking {
-    let current = CURRENT.get();
+    let current = crate::tasks::current_task();
     // SAFETY: CURRENT pins this scheduler. The serial dispatcher cannot
     // change any task or operation while the caller is running.
     unsafe {
@@ -508,7 +501,7 @@ impl Scheduler {
         #[cfg_attr(not(feature = "record"), allow(unused_variables))] task: &Task,
     ) -> bool {
         #[cfg(feature = "record")]
-        if task.group.is_some() || task.latest_pair {
+        if task.running.group.is_some() || task.running.latest_pair {
             return true;
         }
         self.arc_observed()
@@ -519,7 +512,7 @@ impl Scheduler {
         self.next = self
             .next
             .checked_add(1)
-            .unwrap_or_else(|| stop::stop_static(b"TaskIds"));
+            .unwrap_or_else(|| hirsel_rt_kernel::run_stop::stop_static(b"TaskIds"));
         next
     }
     unsafe fn ready(&mut self, task: *mut Task) {
@@ -631,7 +624,7 @@ impl Scheduler {
             #[cfg(feature = "record")]
             if (*task).channel_tape == ChannelTape::Parked {
                 (*task).channel_tape = ChannelTape::Expired;
-                if let Some(group) = (*task).group {
+                if let Some(group) = (*task).running.group {
                     group.wake_local(hirsel_tape_format::WakeReason::Deadline);
                 }
             }
@@ -690,8 +683,7 @@ impl Scheduler {
                     let task = arm.task;
                     let provider = &(*(*task).operation).provider;
                     !provider.is_served()
-                        && !(*task)
-                            .group
+                        && !(*task).running.group
                             .is_some_and(|group| provider.driven_by(group))
                 })
         }
@@ -805,21 +797,24 @@ impl Scheduler {
     }
 
     fn idle(&mut self) {
-        if crate::run_stop::is_ended() || self.readies.has_pending() || !self.cancels.is_empty() {
+        if hirsel_rt_kernel::run_stop::is_ended()
+            || self.readies.has_pending()
+            || !self.cancels.is_empty()
+        {
             return;
         }
         let deadline = self.timers.deadline();
         if deadline.is_none() && !self.has_outside_wait() {
             match self.quiet() {
-                crate::host_input::Decision::Run => return self.active(),
-                crate::host_input::Decision::Deadlock => {
+                hirsel_rt_kernel::readiness::quiescence::Decision::Run => return self.active(),
+                hirsel_rt_kernel::readiness::quiescence::Decision::Deadlock => {
                     self.stop_quiescent();
                     return;
                 }
-                crate::host_input::Decision::Park => {}
+                hirsel_rt_kernel::readiness::quiescence::Decision::Park => {}
             }
         }
-        if crate::units::untied() {
+        if hirsel_rt_kernel::unit::untied() {
             crate::units::park(deadline);
             self.active();
             if !self.net.is_null() {
@@ -904,7 +899,7 @@ impl Scheduler {
         // SAFETY: called only by the idle scheduler with no current task; the
         // operation frame lives on the parked task's stack until it delivers.
         unsafe {
-            debug_assert!(CURRENT.get().is_null());
+            debug_assert!(crate::tasks::current_task().is_null());
             #[cfg(test)]
             if wake == Wake::Ready {
                 ROUTE_WAKES.set(ROUTE_WAKES.get() + 1);
@@ -946,7 +941,7 @@ impl Scheduler {
                             provider_callback!(token, Abort, p.abort(request, token, ABORT_CANCEL));
                         }
                         #[cfg(feature = "record")]
-                        if let Some(group) = (*task).group {
+                        if let Some(group) = (*task).running.group {
                             group.cancel_wait(request);
                         }
                         self.runnable(
@@ -964,7 +959,7 @@ impl Scheduler {
                         }
                         WAIT_READY => {
                             #[cfg(feature = "record")]
-                            if let Some(group) = (*task).group {
+                            if let Some(group) = (*task).running.group {
                                 let reason = if wake == Wake::Timer {
                                     hirsel_tape_format::WakeReason::Deadline
                                 } else {
@@ -1012,7 +1007,7 @@ impl Scheduler {
                             #[cfg(feature = "record")]
                             if step.kind == STEP_DONE
                                 && p.is_served()
-                                && let Some(group) = (*task).group
+                                && let Some(group) = (*task).running.group
                             {
                                 group.wake_local(hirsel_tape_format::WakeReason::Ready);
                             }
@@ -1027,7 +1022,7 @@ impl Scheduler {
                             #[cfg(feature = "record")]
                             if wake == Wake::Timer
                                 && p.is_served()
-                                && let Some(group) = (*task).group
+                                && let Some(group) = (*task).running.group
                             {
                                 group.wake_local(hirsel_tape_format::WakeReason::Deadline);
                             }
@@ -1146,7 +1141,7 @@ unsafe fn cancel_flag<'a>(task: *const Task) -> &'a AtomicBool {
 /// served port's reply loses to it (CONC-7; provide NOTES 16), so the outcome
 /// does not depend on whether the server yielded after `task.cancel`.
 pub(crate) fn call_cancelled(token: u64) -> bool {
-    let task = CURRENT.get();
+    let task = crate::tasks::current_task();
     if task.is_null() {
         return false;
     }
@@ -1163,7 +1158,7 @@ pub(crate) fn call_cancelled(token: u64) -> bool {
 
 /// The running task's context, for a provider's `deliver`.
 pub(crate) fn current_context() -> *mut Context {
-    let task = CURRENT.get();
+    let task = crate::tasks::current_task();
     if task.is_null() {
         return ptr::null_mut();
     }
@@ -1181,104 +1176,19 @@ fn cancel_takes_effect(context: &Context, requested: &AtomicBool) -> bool {
     requested.load(Ordering::Acquire) && context.finalizing == 0 && context.cancel_shield == 0
 }
 
-/// Readiness tokens from `hirsel_core_ready`, which may run on any thread.
-pub(crate) struct Readies {
-    posted: crate::host_input::PostedReadiness,
-    worker: std::thread::Thread,
-    net: Mutex<Option<Arc<hirsel_core_net::Poller>>>,
-    /// Host work this waiter depends on whose ready is still to come (a
-    /// queued or running sync). It drops only after that ready is pushed, so
-    /// a waiter that reads zero and then no pending ready is quiescent. The
-    /// drop to zero notifies the waiter, which may have taken the ready and
-    /// parked while the count was still one. Through the pool's seam, so the
-    /// pool checker schedules that drop against the waiter's park.
-    outside: crate::units::sync::AtomicUsize,
-    /// mc-units-untied: the unit this waiter belongs to, or units::NONE.
-    unit: u32,
-    /// A scheduler's run (tasks/quiet.rs), and whether it idles quiet.
-    run: Option<Arc<RunView>>,
-    quiet: crate::host_input::Quiet,
-}
-impl Readies {
-    pub(crate) fn for_unit(unit: u32) -> Arc<Self> {
-        Arc::new(Self {
-            posted: Default::default(),
-            worker: std::thread::current(),
-            net: Mutex::new(None),
-            outside: crate::units::sync::AtomicUsize::new(0),
-            unit,
-            run: None,
-            quiet: crate::host_input::Quiet::default(),
-        })
-    }
-    fn outside(&self) -> bool {
-        self.outside.load(Ordering::SeqCst) != 0
-    }
-    pub(crate) fn unit_id(&self) -> u32 {
-        self.unit
-    }
-    /// The port head carries its own arrivals. There is no operation token
-    /// to enqueue or capture when the port readies the scheduler.
-    pub(crate) fn ready_port(&self) {
-        self.posted.post_port();
-        self.notify();
-    }
-    fn has_pending(&self) -> bool {
-        self.posted.has_pending()
-    }
-    fn push(&self, token: u64) {
-        self.posted.enqueue(token);
-        self.notify();
-    }
-    fn notify(&self) {
-        self.wake_member();
-        if self.unit != crate::units::NONE && crate::units::untied() {
-            crate::units::wake_id(self.unit);
-            return;
-        }
-        self.worker.unpark();
-        self.wake_poller();
-    }
-    fn wake_poller(&self) {
-        if let Some(net) = self.net.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-            net.wake();
-        }
-    }
-    #[cfg(test)]
-    pub(crate) fn has_outside(&self) -> bool {
-        self.outside()
-    }
-    #[cfg(test)]
-    pub(crate) fn take_for_test(&self, token: u64) -> bool {
-        self.posted.take(token)
-    }
-}
-/// Every live waiter: each run's scheduler, and a scheduler-less operation
-/// while it waits. A token is unique in the process, so a ready reaches every
-/// waiter and only the one holding that operation acts on it.
-static WAITERS: Mutex<Vec<Arc<Readies>>> = Mutex::new(Vec::new());
-struct Registered(Arc<Readies>);
-impl Drop for Registered {
-    fn drop(&mut self) {
-        WAITERS
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .retain(|r| !Arc::ptr_eq(r, &self.0));
-    }
-}
 static TOKENS: AtomicU64 = AtomicU64::new(1);
 
 pub(crate) fn operation_token() -> u64 {
     let token = TOKENS.fetch_add(1, Ordering::Relaxed);
     if token >= channel_clock::TOKEN_TAG {
-        stop::stop_static(b"HostHandles");
+        hirsel_rt_kernel::run_stop::stop_static(b"HostHandles");
     }
     token
 }
 thread_local! {
     /// This thread's scheduler-less waiter, in WAITERS only while an
     /// operation alone waits (`alone`; depth counts nested callers).
-    static ALONE: (Arc<Readies>, std::cell::Cell<usize>) = (Readies::for_unit(crate::units::NONE), std::cell::Cell::new(0));
+    static ALONE: (Arc<Readies>, std::cell::Cell<usize>) = (Readies::for_unit(hirsel_rt_kernel::unit::NONE), std::cell::Cell::new(0));
 }
 /// The scheduler-less waiter's registration for one `alone` operation.
 struct AloneWait(Arc<Readies>);
@@ -1287,20 +1197,14 @@ impl AloneWait {
         if let Some(u) = crate::units::running() {
             let readies = alone_waiter();
             if u.alone_depth.get() == 0 {
-                WAITERS
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .push(readies.clone());
+                hirsel_rt_kernel::readiness::register(&readies);
             }
             u.alone_depth.set(u.alone_depth.get() + 1);
             return Self(readies);
         }
         let readies = ALONE.with(|(readies, depth)| {
             if depth.get() == 0 {
-                WAITERS
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .push(readies.clone());
+                hirsel_rt_kernel::readiness::register(&readies);
             }
             depth.set(depth.get() + 1);
             readies.clone()
@@ -1313,20 +1217,14 @@ impl Drop for AloneWait {
         if let Some(u) = crate::units::running() {
             u.alone_depth.set(u.alone_depth.get() - 1);
             if u.alone_depth.get() == 0 {
-                WAITERS
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .retain(|r| !Arc::ptr_eq(r, &self.0));
+                hirsel_rt_kernel::readiness::unregister(&self.0);
             }
             return;
         }
         ALONE.with(|(readies, depth)| {
             depth.set(depth.get() - 1);
             if depth.get() == 0 {
-                WAITERS
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .retain(|r| !Arc::ptr_eq(r, readies));
+                hirsel_rt_kernel::readiness::unregister(readies);
             }
         });
     }
@@ -1351,7 +1249,7 @@ fn alone_waiter() -> Arc<Readies> {
 pub(crate) struct Outside(Arc<Readies>);
 impl Outside {
     pub(crate) fn begin() -> Self {
-        let mut task = CURRENT.get();
+        let mut task = crate::tasks::current_task();
         if task.is_null() {
             task = CALLBACK_TASK.get();
         }
@@ -1361,10 +1259,7 @@ impl Outside {
             // SAFETY: the issuing task pins its run for this call.
             unsafe { (*(*task).run).readies.clone() }
         };
-        let outside = readies.outside.fetch_add(1, Ordering::SeqCst) + 1;
-        // Room for each outstanding ready, so the helper's push to this
-        // waiter does not allocate on its thread.
-        readies.posted.reserve(outside);
+        readies.begin_outside();
         Self(readies)
     }
 
@@ -1379,8 +1274,7 @@ impl Outside {
 
     #[cfg(test)]
     pub(crate) fn for_readies(readies: Arc<Readies>) -> Self {
-        let outside = readies.outside.fetch_add(1, Ordering::SeqCst) + 1;
-        readies.posted.reserve(outside);
+        readies.begin_outside();
         Self(readies)
     }
 }
@@ -1389,36 +1283,22 @@ impl Drop for Outside {
         // The waiter may have taken this work's ready and parked while the
         // count was still one: with no other wake to come it would wait for
         // ever instead of deciding quiescence (FAIL-15).
-        if self.0.outside.fetch_sub(1, Ordering::SeqCst) == 1 {
-            self.0.notify();
-        }
+        self.0.finish_outside();
     }
 }
 
-/// A provider readies the Park or Pending operation `token`. It may be called on
-/// any thread, from inside a callback or a task: it only records the token, and
-/// the operation's scheduler takes it at its next turn, after that turn's
-/// cancellation requests and before any task is popped. Taken in W it calls `wait`; in I it calls `resume`. Readies of one
-/// token in one turn are one wake. A token that is unknown, whose operation has
-/// delivered, or whose operation is queued or running (between parks) is
-/// dropped; a ready given while `issue` runs is taken after the operation parks
-/// in I, so `resume` follows it. `resume` may answer Pending again.
-#[unsafe(no_mangle)]
-pub extern "C" fn hirsel_core_ready(token: u64) {
-    for waiter in WAITERS.lock().unwrap_or_else(|e| e.into_inner()).iter() {
-        waiter.push(token);
-    }
-}
 /// mc-units-untied: at a park, this worker's thread-locals hold the idle
 /// values every unit sees at its park point, so none is carried across. One
 /// call reads each in place: nothing in it crosses a stack switch, so it
 /// needs no `Moved` accessor.
 #[inline(never)]
 pub(crate) fn check_idle_tls() {
-    if !CURRENT.get_here().is_null() || !CALLBACK_TASK.get_here().is_null() {
-        stop::stop_static(b"UntiedParkWithTask");
+    if !hirsel_rt_kernel::tasks::running::current_here().is_null()
+        || !CALLBACK_TASK.get_here().is_null()
+    {
+        hirsel_rt_kernel::run_stop::stop_static(b"UntiedParkWithTask");
     }
-    crate::limit::check_unbound();
+    hirsel_rt_kernel::funding::check_unbound();
 }
 
 /// The end of operation `token`'s profile span.
@@ -1512,9 +1392,9 @@ unsafe fn provider_operation_in<const RETURNABLE: bool>(
     let provider = ProviderPort::borrow(provider);
     let token = operation_token();
     if token == u64::MAX {
-        stop::stop_static(b"HostHandles");
+        hirsel_rt_kernel::run_stop::stop_static(b"HostHandles");
     }
-    let task = CURRENT.get();
+    let task = crate::tasks::current_task();
     // SAFETY: provider contract; request pinned by the caller through delivery.
     unsafe {
         #[cfg(feature = "prof")]
@@ -1610,9 +1490,9 @@ unsafe fn operation<const OS_CALLBACKS: bool, const RETURNABLE: bool>(
     // SAFETY: provider contract; request pinned by the caller through delivery.
     unsafe {
         CALLBACK_TASK.set(task);
-        CURRENT.set(ptr::null_mut());
+        unsafe { hirsel_rt_kernel::tasks::running::bind(ptr::null_mut()) };
         let wait = provider_callback!(token, Wait, provider.wait::<OS_CALLBACKS>(request, token));
-        CURRENT.set(task);
+        unsafe { hirsel_rt_kernel::tasks::running::bind(task.cast()) };
         CALLBACK_TASK.set(ptr::null_mut());
         if wait.kind != WAIT_READY {
             let start = Start::Entry(Some(wait));
@@ -1721,7 +1601,7 @@ unsafe fn returnable(
         let op = (*task)
             .frame
             .as_ref()
-            .unwrap_or_else(|| stop::stop_static(b"FrameRecord"))
+            .unwrap_or_else(|| hirsel_rt_kernel::run_stop::stop_static(b"FrameRecord"))
             .operation();
         op.write(Operation::new(task, provider, request, token));
         match (*op).begin(start) {
@@ -1750,7 +1630,7 @@ pub(crate) unsafe fn resume_returnable(
     // The stackful form holds this commit from its resume through delivery.
     // SAFETY: by the contract.
     unsafe {
-        let task = CURRENT.get();
+        let task = crate::tasks::current_task();
         let op = (*task).operation;
         debug_assert!(op == (*task).frame.as_ref().unwrap().operation().cast());
         match (*op).advance(None) {
@@ -1919,7 +1799,7 @@ impl Operation {
                     };
                     Next::Park
                 }
-                _ => stop::stop_static(b"Provider"),
+                _ => hirsel_rt_kernel::run_stop::stop_static(b"Provider"),
             }
         }
     }
@@ -2023,13 +1903,15 @@ unsafe fn alone(
                 WAIT_PARK => {
                     // Only the program readies a cell's wait, and no other task runs.
                     if p.is_served()
-                        && !crate::provide::quiesce(crate::provide::Scope::Token(token))
+                        && !hirsel_rt_kernel::cell::quiesce(hirsel_rt_kernel::cell::Scope::Token(
+                            token,
+                        ))
                     {
-                        stop::stop_static(b"Deadlock");
+                        hirsel_rt_kernel::run_stop::stop_static(b"Deadlock");
                     }
                     wait(None);
                 }
-                _ => stop::stop_static(b"Provider"),
+                _ => hirsel_rt_kernel::run_stop::stop_static(b"Provider"),
             }
         }
         let mut step = provider_callback!(token, Issue, p.issue(request, token));
@@ -2040,7 +1922,7 @@ unsafe fn alone(
                     // A call on a served port waits on its server, and no
                     // other task runs to serve it (FAIL-15).
                     if p.is_served() {
-                        stop::stop_static(b"Deadlock");
+                        hirsel_rt_kernel::run_stop::stop_static(b"Deadlock");
                     }
                     let deadline = (step.deadline_ns != 0).then_some(step.deadline_ns);
                     if wait(deadline) {
@@ -2053,7 +1935,7 @@ unsafe fn alone(
                         ));
                     }
                 }
-                _ => stop::stop_static(b"Provider"),
+                _ => hirsel_rt_kernel::run_stop::stop_static(b"Provider"),
             }
         }
     }
@@ -2079,9 +1961,9 @@ pub(crate) fn before_commit_for(_task: *mut Task) {
 pub(crate) fn before_provider_entry() {
     #[cfg(feature = "record")]
     {
-        let task = CURRENT.get();
+        let task = crate::tasks::current_task();
         // SAFETY: CURRENT pins this task.
-        if !task.is_null() && unsafe { (*task).replay } {
+        if !task.is_null() && unsafe { (*task).running.replay } {
             replay_boundary(true);
         }
     }
@@ -2092,8 +1974,7 @@ pub(crate) fn before_provider_entry() {
 mod tape_tasks;
 #[cfg(feature = "record")]
 pub(crate) use tape_tasks::{
-    attach_tape, before_tape_frame, current_group, detach_tape, group_index, provider_group,
-    provider_pump,
+    attach_tape, before_tape_frame, detach_tape, group_index, provider_group, provider_pump,
 };
 #[cfg(feature = "record")]
 use tape_tasks::{live_index, replay_boundary, replay_boundary_for};
@@ -2101,7 +1982,7 @@ use tape_tasks::{live_index, replay_boundary, replay_boundary_for};
 /// `event` for a caller already inside its commit.
 #[inline(always)]
 pub(crate) fn event_committed(kind: u8, object: u64, value: u64) {
-    let task = CURRENT.get();
+    let task = crate::tasks::current_task();
     if !task.is_null() {
         // SAFETY: the running task pins its scheduler; the caller holds the token.
         unsafe {
@@ -2115,7 +1996,7 @@ pub(crate) fn event_committed(kind: u8, object: u64, value: u64) {
 /// by their event stream; zero denotes the operation's implicit current object.
 #[inline(always)]
 pub(crate) fn event(kind: u8, object: u64, value: u64) {
-    let task_pointer = CURRENT.get();
+    let task_pointer = crate::tasks::current_task();
     if task_pointer.is_null() {
         return;
     }
@@ -2141,7 +2022,7 @@ unsafe fn record_event(task_pointer: *mut Task, kind: u8, object: u64, value: u6
     unsafe {
         // The event commit's mailbox drain: a take-point position (kind 0).
         #[cfg(feature = "record")]
-        crate::tape::units::reach((*task_pointer).group);
+        hirsel_rt_kernel::recording::group::Group::reach((*task_pointer).running.group);
         (*(*task_pointer).context).current.drain();
         record_folded(task_pointer, kind, object, value);
     }
@@ -2159,7 +2040,7 @@ unsafe fn record_folded(task_pointer: *mut Task, kind: u8, object: u64, value: u
                 run.provider.state,
                 Event {
                     kind,
-                    task: task.id,
+                    task: task.running.id,
                     object,
                     value,
                 },
@@ -2168,39 +2049,39 @@ unsafe fn record_folded(task_pointer: *mut Task, kind: u8, object: u64, value: u
         #[cfg(feature = "record")]
         {
             let opens_pair = matches!(kind, LATEST_READ | LATEST_PUBLISH);
-            let was_pair = task.latest_pair;
-            if let Some(group) = task.group {
+            let was_pair = task.running.latest_pair;
+            if let Some(group) = task.running.group {
                 if was_pair
-                    && task.replay
+                    && task.running.replay
                     && !matches!(
                         group.turn(),
-                        crate::tape::schedule::Turn::Fifo
-                            | crate::tape::schedule::Turn::Event(Some(_))
+                        hirsel_rt_kernel::recording::group::Turn::Fifo
+                            | hirsel_rt_kernel::recording::group::Turn::Event(Some(_))
                     )
                 {
                     group.fail();
                 }
                 group.event(|| live_index(task_pointer, group), kind == END);
             }
-            if (*task_pointer).latest_pair != opens_pair {
-                (*task_pointer).latest_pair = opens_pair;
-                (*task_pointer).arc_hooks = (*(*task_pointer).run).arc_hooks(&*task_pointer);
+            if (*task_pointer).running.latest_pair != opens_pair {
+                (*task_pointer).running.latest_pair = opens_pair;
+                (*task_pointer).running.arc_hooks =
+                    (*(*task_pointer).run).arc_hooks(&*task_pointer);
             }
         }
     }
 }
 /// Publish the accounting change before a scheduler poll can switch tasks.
-pub(crate) fn commit_refund(owner: u64, bytes: u64, publish: impl FnOnce()) {
-    let task = CURRENT.get();
+pub(crate) fn record_refund(owner: u64, bytes: u64) {
+    let task = crate::tasks::current_task();
     if !task.is_null() {
         // SAFETY: the running task pins the scheduler. Recording cannot switch.
         unsafe { record_event(task, REFUND, owner, bytes) };
     }
-    publish();
 }
 
 pub(crate) fn poll_after_refund() {
-    let task = CURRENT.get();
+    let task = crate::tasks::current_task();
     if !task.is_null() {
         // SAFETY: the running task pins its scheduler; the refund is published.
         unsafe { poll_event(task, REFUND, 0) };
@@ -2220,7 +2101,7 @@ pub(crate) unsafe fn arc_unobserved(context: *const Context) -> bool {
     // task alone writes its tape and pair state while it runs.
     unsafe {
         let task = &*((*context).events as *const Task);
-        !task.arc_runtime && !task.arc_hooks && !(*context).current.pending()
+        !task.running.arc_runtime && !task.running.arc_hooks && !(*context).current.pending()
     }
 }
 pub(crate) unsafe fn event_in(context: *const Context, kind: u8, object: u64, value: u64) {
@@ -2240,7 +2121,7 @@ unsafe fn poll_event(task: *mut Task, kind: u8, value: u64) {
         // leaves the processor by its own logic (park, provider wait, poll
         // turn, slice end, end), which replay reaches by itself.
         #[cfg(feature = "record")]
-        let preemptible = || !(*task).group.is_some_and(|group| group.fifo());
+        let preemptible = || !(*task).running.group.is_some_and(|group| group.fifo());
         #[cfg(not(feature = "record"))]
         let preemptible = || true;
         if !(*run).net.is_null() && preemptible() {
@@ -2261,8 +2142,8 @@ unsafe fn poll_event(task: *mut Task, kind: u8, value: u64) {
             let state = NonNull::new_unchecked(task).as_mut();
             // The scheduler initializes/reset this private counter to 64 and
             // reaches this operation only while it is nonzero.
-            state.polls_left = state.polls_left.wrapping_sub(1);
-            if state.polls_left == 0 {
+            state.running.polls_left = state.running.polls_left.wrapping_sub(1);
+            if state.running.polls_left == 0 {
                 poll_turn(task);
             }
         }
@@ -2274,7 +2155,7 @@ unsafe fn poll_turn(task: *mut Task) {
     // SAFETY: the active task owns the queue until switching to idle. Reset the
     // allowance even without a peer; effectful events never reach this path.
     unsafe {
-        (*task).polls_left = POLLS_PER_TURN;
+        (*task).running.polls_left = POLLS_PER_TURN;
         let run = (*task).run;
         if !(*run).head.is_null() || !(*run).deferred.is_null() {
             (*task).state = State::Ready;
@@ -2309,12 +2190,12 @@ unsafe fn prof_key(task: *mut Task) -> [u64; 2] {
         return [0, 0];
     }
     // SAFETY: caller pins the task and its scheduler. Both keys are immutable.
-    unsafe { [(*(*task).run).prof_id, (*task).id] }
+    unsafe { [(*(*task).run).prof_id, (*task).running.id] }
 }
 
 #[cfg(feature = "prof")]
 pub(crate) fn prof_current_task() -> [u64; 2] {
-    let task = CURRENT.get();
+    let task = crate::tasks::current_task();
     // SAFETY: either binding pins the task through the active callback or dispatch.
     unsafe {
         prof_key(if task.is_null() {
@@ -2380,7 +2261,7 @@ impl Drop for CallbackTask {
 pub(crate) fn recorded_chooser() -> u8 {
     #[cfg(any(test, feature = "testing"))]
     {
-        let task = CURRENT.get();
+        let task = crate::tasks::current_task();
         // SAFETY: CURRENT pins the scheduler while the tape opens.
         if unsafe { !task.is_null() && (*(*task).run).script.is_some() } {
             return hirsel_tape_format::CHOOSER_COMMIT;
@@ -2389,11 +2270,11 @@ pub(crate) fn recorded_chooser() -> u8 {
     hirsel_tape_format::CHOOSER_FIFO
 }
 pub(crate) fn has_provider_task() -> bool {
-    !CURRENT.get().is_null() || !CALLBACK_TASK.get().is_null()
+    !crate::tasks::current_task().is_null() || !CALLBACK_TASK.get().is_null()
 }
 /// Whether the running task has exclusive custody of this heap.
-pub(crate) fn owns_current_heap(heap: &Arc<crate::task_heap::Heap>) -> bool {
-    let task = CURRENT.get();
+pub(crate) fn owns_current_heap(heap: &Arc<hirsel_rt_kernel::task_heap::Heap>) -> bool {
+    let task = crate::tasks::current_task();
     // SAFETY: CURRENT pins its task and context, or is null outside a task.
     unsafe {
         task.as_ref()
@@ -2407,7 +2288,7 @@ pub(crate) fn attach_net(
     sockets: *mut hirsel_core_net::Sockets,
     poller: Arc<hirsel_core_net::Poller>,
 ) {
-    let mut task = CURRENT.get();
+    let mut task = crate::tasks::current_task();
     if task.is_null() {
         task = CALLBACK_TASK.get();
     }
@@ -2419,19 +2300,10 @@ pub(crate) fn attach_net(
     }
 }
 
-pub(crate) fn current_id() -> u64 {
-    let task = CURRENT.get();
-    if task.is_null() {
-        return 0;
-    }
-    // SAFETY: TLS pins the live currently running task.
-    unsafe { (*task).id }
-}
-
 #[cfg(any(test, feature = "testing"))]
 pub(crate) fn flow_script() -> Option<(Arc<crate::schedule_script::ScheduleScript>, u64)> {
     use crate::schedule_script::{UNTAPED, installed};
-    let task = CURRENT.get();
+    let task = crate::tasks::current_task();
     // SAFETY: CURRENT pins the running owner. The test control is read at an
     // owner's operation boundary, outside the dispatcher.
     let Some(task) = (unsafe { task.as_ref() }) else {
@@ -2439,7 +2311,7 @@ pub(crate) fn flow_script() -> Option<(Arc<crate::schedule_script::ScheduleScrip
     };
     let script = unsafe { (*task.run).script.clone()? };
     #[cfg(feature = "record")]
-    if task.group.is_some() {
+    if task.running.group.is_some() {
         return Some((script, 0));
     }
     Some((script, UNTAPED))
@@ -2448,15 +2320,15 @@ pub(crate) fn flow_script() -> Option<(Arc<crate::schedule_script::ScheduleScrip
 #[cfg(test)]
 pub(crate) fn request_flow_fixture_cancel() {
     // SAFETY: the test hook is on the owner's active stack.
-    unsafe { cancel_flag(CURRENT.get()).store(true, Ordering::Release) };
+    unsafe { cancel_flag(crate::tasks::current_task()).store(true, Ordering::Release) };
 }
 
 pub(crate) fn in_task() -> bool {
-    !CURRENT.get().is_null()
+    !crate::tasks::current_task().is_null()
 }
 pub(crate) fn identity() -> u64 {
     // SAFETY: channel/task creation occurs in an active run.
-    let task = CURRENT.get();
+    let task = crate::tasks::current_task();
     if task.is_null() {
         return 0;
     }
@@ -2488,7 +2360,7 @@ pub(crate) unsafe fn step_checkpoint() {
 
 #[inline(always)]
 unsafe fn checkpoint_inner(#[cfg(feature = "prof")] reason: Reason) {
-    let task = CURRENT.get();
+    let task = crate::tasks::current_task();
     // SAFETY: saving exactly this fiber; idle and task stacks stay mapped.
     unsafe {
         if !task.is_null() {
@@ -2514,7 +2386,7 @@ pub(crate) unsafe fn checkpoint_at(now: u64) {
 /// one call each: both run on the unit's stack between switches.
 #[inline(never)]
 fn leave_task_tls() {
-    let task = CURRENT.get();
+    let task = crate::tasks::current_task();
     // PACK-14: promote any borrowed worker rows into owning continuation pins
     // before the task leaves worker custody.
     // SAFETY: CURRENT pins the outgoing task.
@@ -2524,7 +2396,7 @@ fn leave_task_tls() {
         // SAFETY: CURRENT pins the outgoing task.
         unsafe { prof_dispatch(task, false) };
     }
-    CURRENT.set_here(ptr::null_mut());
+    unsafe { hirsel_rt_kernel::tasks::running::bind_here(ptr::null_mut()) };
     crate::fiber::guard_here((0, 0, 0));
 }
 /// # Safety
@@ -2536,7 +2408,7 @@ unsafe fn enter_task_tls(task: *mut Task) {
     unsafe {
         prof_dispatch(task, true)
     };
-    CURRENT.set_here(task);
+    unsafe { hirsel_rt_kernel::tasks::running::bind_here(task.cast()) };
     // SAFETY: by the contract.
     crate::fiber::guard_here(unsafe { (*task).stack.as_ref().unwrap().bounds() });
 }
@@ -2546,7 +2418,7 @@ mod beside;
 pub(crate) use beside::run_beside;
 
 pub(crate) fn current_task() -> *mut Task {
-    CURRENT.get()
+    hirsel_rt_kernel::tasks::running::current().cast()
 }
 
 /// The running task's unit (units_lang), made at its run's first unit
@@ -2555,7 +2427,7 @@ pub(crate) fn current_task() -> *mut Task {
 /// A task is running and holds the commit.
 pub(crate) unsafe fn lang_unit() -> *mut crate::units_lang::LangUnit {
     // SAFETY: forwarded from the active task or callback.
-    unsafe { lang_unit_for(CURRENT.get()) }
+    unsafe { lang_unit_for(crate::tasks::current_task()) }
 }
 
 /// # Safety
@@ -2579,7 +2451,7 @@ unsafe fn lang_unit_slow(mut task: *mut Task) -> *mut crate::units_lang::LangUni
         task = CALLBACK_TASK.get();
     }
     if task.is_null() {
-        stop::stop_static(b"UnitOutsideTask");
+        hirsel_rt_kernel::run_stop::stop_static(b"UnitOutsideTask");
     }
     // SAFETY: the running task pins its run.
     unsafe {
@@ -2601,7 +2473,7 @@ unsafe fn lang_unit_slow(mut task: *mut Task) -> *mut crate::units_lang::LangUni
 /// # Safety
 /// The caller holds no commit and pins its condition across the park.
 pub(crate) unsafe fn park_unit_alone(task: *mut Task, spin: impl FnOnce() -> bool) -> bool {
-    if task.is_null() || !crate::units::untied() || !CALLBACK_TASK.get().is_null() {
+    if task.is_null() || !hirsel_rt_kernel::unit::untied() || !CALLBACK_TASK.get().is_null() {
         return false;
     }
     // SAFETY: the running task pins its run; only this thread uses it.
@@ -2626,7 +2498,7 @@ pub(crate) unsafe fn park_unit_alone(task: *mut Task, spin: impl FnOnce() -> boo
             return true;
         }
         leave_task_tls();
-        crate::limit::Funding::unbind();
+        hirsel_rt_kernel::funding::Funding::unbind();
         crate::units::park(None);
         // The caller takes its arrivals after resuming. Clear their flag
         // independently of the scheduler's ready tokens.
@@ -2645,7 +2517,7 @@ pub(crate) unsafe fn park(queue: *mut Waiters, #[cfg(feature = "prof")] wait: (R
     // SAFETY: the active task and queue meet the contract.
     unsafe {
         park_for(
-            CURRENT.get(),
+            crate::tasks::current_task(),
             queue,
             #[cfg(feature = "prof")]
             wait,
@@ -2676,7 +2548,7 @@ pub(crate) unsafe fn park_channel(
     // SAFETY: the active task owns its wait state and the channel belongs to
     // this unit. The cell's lock owns its timer links while registered.
     unsafe {
-        let task = CURRENT.get();
+        let task = crate::tasks::current_task();
         let run = (*task).run;
         if let ChannelDeadline::Cell(clock, at) = deadline {
             let arm = channel_clock::Arms::initialize(task, at);
@@ -2720,7 +2592,7 @@ pub(crate) unsafe fn park_channel(
 
 #[cfg(test)]
 pub(crate) fn channel_deadline_registered() -> bool {
-    let task = CURRENT.get();
+    let task = crate::tasks::current_task();
     // SAFETY: the running task owns its detached timer slot.
     unsafe { (*(*task).timer.get()).arm != 0 }
 }
@@ -2768,14 +2640,14 @@ pub(crate) unsafe fn park_for(
 /// runs a returnable root (`FrameRecord`) and is not replaying a tape, whose
 /// boundaries a park that returns has not been audited against.
 pub(crate) fn returnable_waits() -> bool {
-    let task = CURRENT.get();
+    let task = crate::tasks::current_task();
     // SAFETY: CURRENT pins the task while this fiber is executing.
     unsafe {
         let Some(task) = task.as_ref() else {
             return false;
         };
         #[cfg(feature = "record")]
-        if task.replay {
+        if task.running.replay {
             return false;
         }
         task.frame.is_some()
@@ -2786,7 +2658,7 @@ pub(crate) fn returnable_waits() -> bool {
 /// # Safety
 /// The caller holds the condition's owner alive through the event.
 pub(crate) unsafe fn event_wake_waiters(kind: u8, object: u64, value: u64, queue: *mut Waiters) {
-    let task = CURRENT.get();
+    let task = crate::tasks::current_task();
     // SAFETY: recording and waking happen before any switch.
     unsafe {
         if !task.is_null() {
@@ -2825,7 +2697,7 @@ pub(crate) unsafe fn foreign_cancel_flag(context: *const Context) -> *const Atom
         if (*context).cancel_shield != 0 || (*context).finalizing != 0 {
             ptr::null()
         } else {
-            cancel_flag(CURRENT.get())
+            cancel_flag(crate::tasks::current_task())
         }
     }
 }
@@ -2835,7 +2707,7 @@ pub(crate) unsafe fn foreign_cancel_flag(context: *const Context) -> *const Atom
 #[inline(always)]
 pub unsafe fn check_cancel(context: *mut Context, site: u64) -> u8 {
     // SAFETY: the operation pins the current task and its context.
-    unsafe { check_cancel_for(context, site, CURRENT.get()) }
+    unsafe { check_cancel_for(context, site, crate::tasks::current_task()) }
 }
 
 /// # Safety
@@ -2944,7 +2816,7 @@ unsafe extern "C" fn start(first: *mut u8, _: *mut u8) -> ! {
     // its result is initialized only on status zero.
     unsafe {
         let (asan, tsan) = (*task).sanitizer.entered();
-        crate::run_stop::set_idle_sanitizer(asan, tsan);
+        hirsel_rt_kernel::worker_fault::set_idle_sanitizer(asan, tsan);
         // FAIL-17: the limit is committed before the body first runs on this stack.
         crate::stack::commit(&mut *(*task).context, (*task).stack.as_ref().unwrap().top());
         loop {
@@ -3010,14 +2882,14 @@ unsafe extern "C" fn start(first: *mut u8, _: *mut u8) -> ! {
             abi::task_handover((*task).context);
         }
         before_commit();
-        record_event(task, END, (*task).id, (*task).failed as u64);
+        record_event(task, END, (*task).running.id, (*task).failed as u64);
         #[cfg(feature = "prof")]
         prof_state(task, State::Ended, Reason::None, 0);
         (*task).state = State::Ended;
         Waiters::wake_all(
             &raw mut (*task).waiters,
             #[cfg(feature = "prof")]
-            (WakeSource::Task, task, (*task).id),
+            (WakeSource::Task, task, (*task).running.id),
         );
         switch_to_idle_exit(task);
         std::hint::unreachable_unchecked();
@@ -3038,8 +2910,8 @@ unsafe fn run_root_scheduler(
     provider: SchedulerProvider,
     unit: Option<&mut crate::units_lang::LangUnit>,
     group: UnitGroup,
-) -> Result<u8, crate::run_stop::EndReason> {
-    use crate::run_stop::EndReason;
+) -> Result<u8, hirsel_rt_kernel::run_stop::EndReason> {
+    use hirsel_rt_kernel::run_stop::EndReason;
     #[cfg(feature = "prof")]
     let _worker_profile = prof::Worker::enter();
     crate::fiber::arm_embedded().map_err(|e| EndReason::RunStop(e.into()))?;
@@ -3074,6 +2946,7 @@ unsafe fn run_root_scheduler(
         #[cfg(any(test, feature = "testing"))]
         script: crate::schedule_script::installed(),
         readies: Readies::in_run(
+            crate::units::current(),
             view.or_else(|| root_member.as_ref().map(Member::view))
                 .unwrap(),
         ),
@@ -3102,11 +2975,7 @@ unsafe fn run_root_scheduler(
         run.net = &raw mut files.sockets;
         *run.readies.net.lock().unwrap() = Some(poller);
     }
-    let registered = Registered(run.readies.clone());
-    WAITERS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .push(run.readies.clone());
+    let registered = Registered::new(run.readies.clone());
     let descriptor = ValueLayout {
         bytes: input_bytes,
         align: 16,
@@ -3120,13 +2989,6 @@ unsafe fn run_root_scheduler(
         None => run.stacks.try_take().map_err(EndReason::RunStop)?,
     };
     let mut root = Box::new(Task {
-        arc_runtime: false,
-        arc_hooks: true,
-        #[cfg(feature = "record")]
-        replay: false,
-        #[cfg(feature = "record")]
-        latest_pair: false,
-        polls_left: POLLS_PER_TURN,
         context,
         owned_context: None,
         run: &mut run,
@@ -3145,9 +3007,7 @@ unsafe fn run_root_scheduler(
         #[cfg(feature = "record")]
         channel_tape: ChannelTape::None,
         state: State::Ready,
-        id: 0,
-        #[cfg(feature = "record")]
-        group: None,
+        running: hirsel_rt_kernel::tasks::running::RunningTask::new(0, POLLS_PER_TURN),
         stack: Some(root_stack),
         sp: ptr::null_mut(),
         body,
@@ -3200,10 +3060,10 @@ unsafe fn run_root_scheduler(
         #[cfg(feature = "prof")]
         prof_created(root_pointer, ptr::null_mut());
         run.all = root_pointer;
-        root.arc_hooks = run.arc_hooks(&root);
+        root.running.arc_hooks = run.arc_hooks(&root);
         run.ready(root_pointer);
         RunPtr(&mut run).dispatch_serial(root_pointer);
-        if crate::run_stop::is_ended() {
+        if hirsel_rt_kernel::run_stop::is_ended() {
             let end = stop::teardown_ended(&mut run, root_pointer);
             (*context).events = 0;
             if run.lang_owned {
@@ -3243,10 +3103,10 @@ impl RunPtr {
         unsafe {
             let run = self.0;
             let idle = &raw mut (*run).idle;
-            let previous = CURRENT.get();
+            let previous = crate::tasks::current_task();
             let mut direct = ptr::null_mut::<Task>();
             loop {
-                if (*root).state == State::Ended || crate::run_stop::is_ended() {
+                if (*root).state == State::Ended || hirsel_rt_kernel::run_stop::is_ended() {
                     break;
                 }
                 #[cfg(feature = "record")]
@@ -3266,7 +3126,7 @@ impl RunPtr {
                         && run.cancels.is_empty()
                         && !run.readies.has_pending()
                         && (run.has_outside_wait() || run.lang_waits());
-                    let untied = crate::units::untied();
+                    let untied = hirsel_rt_kernel::unit::untied();
                     if wait_for_net {
                         trim_run_heap(root);
                     }
@@ -3310,7 +3170,7 @@ impl RunPtr {
                     match (*self.0).stacks.try_take() {
                         Ok(stack) => mount(task, stack),
                         Err(stop) => {
-                            crate::run_stop::record(stop);
+                            hirsel_rt_kernel::run_stop::record(stop);
                             break;
                         }
                     }
@@ -3319,13 +3179,13 @@ impl RunPtr {
                 if popped {
                     (*run).record_turn(task);
                 }
-                CURRENT.set(task);
+                unsafe { hirsel_rt_kernel::tasks::running::bind(task.cast()) };
                 (*task).state = State::Running;
                 (*run).mark_warm(task);
                 #[cfg(feature = "prof")]
                 prof_dispatch(task, true);
                 abi::task_resume((*task).context);
-                let prev_idle = crate::run_stop::set_idle_ptr(idle);
+                let prev_idle = hirsel_rt_kernel::worker_fault::set_idle_ptr(idle);
                 switch_to_task(task, idle);
                 if (*task).state != State::Ended {
                     crate::code::promote_worker_borrows(task);
@@ -3333,10 +3193,10 @@ impl RunPtr {
                 #[cfg(feature = "prof")]
                 prof_dispatch(task, false);
                 crate::fiber::guard((0, 0, 0));
-                crate::run_stop::set_idle_ptr(prev_idle);
-                crate::limit::Funding::unbind();
-                CURRENT.set(previous);
-                if crate::run_stop::is_ended() {
+                hirsel_rt_kernel::worker_fault::set_idle_ptr(prev_idle);
+                hirsel_rt_kernel::funding::Funding::unbind();
+                unsafe { hirsel_rt_kernel::tasks::running::bind(previous.cast()) };
+                if hirsel_rt_kernel::run_stop::is_ended() {
                     break;
                 }
                 match (*task).state {
@@ -3374,7 +3234,7 @@ unsafe fn spawn_in(
     input: *mut u8,
     body: Body,
     layout: TaskLayout,
-    #[cfg(feature = "record")] group: Option<crate::tape::schedule::Group>,
+    #[cfg(feature = "record")] group: Option<hirsel_rt_kernel::recording::group::Group>,
 ) -> Spawned {
     // SAFETY: spawn is invoked by the current parent in its exclusive context.
     unsafe {
@@ -3390,20 +3250,13 @@ unsafe fn spawn_in(
                     };
                 }
             };
-        let parent = CURRENT.get();
+        let parent = crate::tasks::current_task();
         let run = (*parent).run;
         let id = (*run).id();
         let child_context = abi::task_child(context, &mut record, bytes, id, (*run).share_heap);
         let (storage, input_slot, result_slot) = Storage::for_task(&mut (*run).spare_task, layout);
         let task = storage.as_ptr().cast::<Task>();
         task.write(Task {
-            arc_runtime: false,
-            arc_hooks: true,
-            #[cfg(feature = "record")]
-            replay: false,
-            #[cfg(feature = "record")]
-            latest_pair: false,
-            polls_left: POLLS_PER_TURN,
             context: ptr::null_mut(),
             owned_context: Some(child_context),
             run,
@@ -3422,9 +3275,16 @@ unsafe fn spawn_in(
             #[cfg(feature = "record")]
             channel_tape: ChannelTape::None,
             state: State::Ready,
-            id,
-            #[cfg(feature = "record")]
-            group: group.map(|group| group.child()),
+            running: {
+                let running =
+                    hirsel_rt_kernel::tasks::running::RunningTask::new(id, POLLS_PER_TURN);
+                #[cfg(feature = "record")]
+                let running = hirsel_rt_kernel::tasks::running::RunningTask {
+                    group: group.map(|group| group.child()),
+                    ..running
+                };
+                running
+            },
             stack: stack.take(),
             sp: ptr::null_mut(),
             body,
@@ -3447,11 +3307,11 @@ unsafe fn spawn_in(
         // The scheduler's published task now owns the allocation until retire.
         std::mem::forget(storage);
         #[cfg(feature = "record")]
-        if let Some(group) = (*task).group {
-            (*task).replay = group.replaying();
-            (*task).arc_runtime = (*task).replay;
+        if let Some(group) = (*task).running.group {
+            (*task).running.replay = group.replaying();
+            (*task).running.arc_runtime = (*task).running.replay;
         }
-        (*task).arc_hooks = (*run).arc_hooks(&*task);
+        (*task).running.arc_hooks = (*run).arc_hooks(&*task);
         (*task).context = (*task).owned_context.as_mut().unwrap();
         (*(*task).context).events = if (*(*task).context).events != 0 {
             task.expose_provenance()
@@ -3470,9 +3330,9 @@ unsafe fn spawn_in(
         }
         (*run).all = task;
         #[cfg(feature = "prof")]
-        prof_created(task, CURRENT.get());
+        prof_created(task, crate::tasks::current_task());
         (*run).ready(task);
-        event(SPAWN, (*task).id, bytes);
+        event(SPAWN, (*task).running.id, bytes);
         Spawned { task, available: 0 }
     }
 }
@@ -3499,7 +3359,7 @@ pub unsafe extern "C" fn hirsel_core_spawn(
     // SAFETY: generated operands belong to the active parent and run.
     unsafe {
         // A refused spawn returns its fresh stack to the run's stock.
-        let stock = &raw mut (*(*CURRENT.get()).run).stacks;
+        let stock = &raw mut (*(*crate::tasks::current_task()).run).stacks;
         let mut stack = Some((*stock).take());
         let spawn = spawn_committed(context, tasks, bytes, input, body, layout, site, &mut stack);
         if let Some(stack) = stack {
@@ -3525,7 +3385,15 @@ unsafe fn spawn_committed(
     // SAFETY: the caller passes its generated operands through unchanged.
     unsafe {
         #[cfg(feature = "record")]
-        let spawned = spawn_in(stack, context, bytes, input, body, layout, current_group());
+        let spawned = spawn_in(
+            stack,
+            context,
+            bytes,
+            input,
+            body,
+            layout,
+            hirsel_rt_kernel::tasks::running::current_group(),
+        );
         #[cfg(not(feature = "record"))]
         let spawned = spawn_in(stack, context, bytes, input, body, layout);
         Spawn {
@@ -3548,22 +3416,23 @@ pub unsafe extern "C" fn hirsel_core_cancel(_: *mut Context, task: *mut Task) {
     unsafe {
         before_commit();
         #[cfg(feature = "record")]
-        if let Some(group) = (*task).group
-            && !current_group().is_some_and(|source| source.same(group))
+        if let Some(group) = (*task).running.group
+            && !hirsel_rt_kernel::tasks::running::current_group()
+                .is_some_and(|source| source.same(group))
         {
             if (*task).state != State::Ended {
                 (*(*task).run).outside_cancels.push(task);
             }
-            event(CANCEL, (*task).id, 0);
+            event(CANCEL, (*task).running.id, 0);
             return;
         }
         cancel_flag(task).store(true, Ordering::Release);
         if (*task).state == State::Provider {
             (*(*task).run).cancels.push(task);
         }
-        let source = CURRENT.get();
+        let source = crate::tasks::current_task();
         if !source.is_null() {
-            record_event(source, CANCEL, (*task).id, 0);
+            record_event(source, CANCEL, (*task).running.id, 0);
         }
         (*(*task).run).wake_cancelled(task);
         if !source.is_null() {
@@ -3674,17 +3543,17 @@ unsafe fn join<const REC: bool>(
             }
             if REC {
                 park_returning(
-                    CURRENT.get(),
+                    crate::tasks::current_task(),
                     &raw mut (*task).waiters,
                     #[cfg(feature = "prof")]
-                    (Reason::Join, (*task).id),
+                    (Reason::Join, (*task).running.id),
                 );
                 return None;
             }
             park(
                 &raw mut (*task).waiters,
                 #[cfg(feature = "prof")]
-                (Reason::Join, (*task).id),
+                (Reason::Join, (*task).running.id),
             );
         }
         let failed = (*task).failed != 0;
@@ -3696,7 +3565,7 @@ unsafe fn join<const REC: bool>(
         if !failed {
             ptr::copy_nonoverlapping((*task).result, result, (*task).layout.result.bytes);
         }
-        event(JOIN, (*task).id, u64::from(failed));
+        event(JOIN, (*task).running.id, u64::from(failed));
         retire(task);
         Some(Join {
             kind: if cancelled { 2 } else { u8::from(failed) },
@@ -3720,10 +3589,10 @@ unsafe fn abandon_begin(context: *mut Context, task: *mut Task) -> *mut crate::c
             park(
                 &raw mut (*task).waiters,
                 #[cfg(feature = "prof")]
-                (Reason::Join, (*task).id),
+                (Reason::Join, (*task).running.id),
             );
         }
-        event(JOIN, (*task).id, 2);
+        event(JOIN, (*task).running.id, 2);
         (*task).cursor = 0;
         (*task).holder.as_mut_ptr()
     }

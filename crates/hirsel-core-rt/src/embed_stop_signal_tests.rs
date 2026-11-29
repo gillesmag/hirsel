@@ -4,9 +4,10 @@ use crate::{
     Context,
     fiber::{self, ArmError},
     process::Config,
-    run_stop::{EndReason, Execution, run_contained_worker},
+    run_stop::{Execution, run_contained_worker},
 };
 use hirsel_rt_kernel::process::MainResult;
+use hirsel_rt_kernel::run_stop::EndReason;
 use std::{
     os::unix::process::ExitStatusExt,
     ptr,

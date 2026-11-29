@@ -96,7 +96,10 @@ unsafe extern "C" fn drop_message(context: *mut Context, value: *mut u8) -> u8 {
         let m = value.cast::<Message>().read();
         let s = m.session;
         (*s).dropped[m.index as usize] += 1;
-        (*s).drop_order.push((current_id(), 100 + m.index));
+        (*s).drop_order.push((
+            hirsel_rt_kernel::tasks::running::current_id(),
+            100 + m.index,
+        ));
         assert_eq!((*s).dropped[m.index as usize], 1, "double drop");
         let fail = (*s).plan.mask & (1 << m.index) != 0;
         let cell = std::ptr::NonNull::new(m.cell).unwrap();

@@ -105,7 +105,7 @@ fn spawn_admits_once_join_admits_nothing_and_refusal_returns_input() {
 #[test]
 fn vacant_slot_hits_and_misses_preserve_charges_events_and_refusal_site() {
     unsafe extern "C" fn root(context: *mut Context, _: *mut u8, input: *mut u8) -> u8 {
-        use crate::Capacity;
+        use hirsel_rt_kernel::limit::Capacity;
         // SAFETY: the root owns its scopes and reads the copied warm-up flag.
         unsafe {
             const REFUSAL_SITE: u64 = 18;

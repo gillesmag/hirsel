@@ -207,7 +207,7 @@ impl UntiedPlan {
         let reclaim_slots = if reclaim == 0 {
             0
         } else {
-            (reclaim / crate::task_heap::SLAB).clamp(64, 4096)
+            (reclaim / hirsel_rt_kernel::heap::SLAB).clamp(64, 4096)
         };
         Ok(Self {
             initial_units: k,

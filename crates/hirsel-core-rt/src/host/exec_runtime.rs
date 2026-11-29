@@ -52,7 +52,7 @@ struct ProcessHandle {
     _charge: HandleCharge,
 }
 
-pub(crate) struct HandleCharge(crate::limit::Payer);
+pub(crate) struct HandleCharge(hirsel_rt_kernel::funding::Payer);
 
 impl Drop for HandleCharge {
     fn drop(&mut self) {
@@ -373,7 +373,7 @@ pub unsafe extern "C" fn hirsel_core_exec_spawn(
         if outcome.error == IoError::OK && outcome.status == 0 {
             {
                 let files = (*context).host_files;
-                let served = crate::provide::owns(&provider);
+                let served = hirsel_rt_kernel::cell::owns(&provider);
                 for key in call.data.pipes.into_iter().filter(|&key| key != 0) {
                     (*files).exec_pipes.insert(key, HandleCharge(payer));
                     if served {

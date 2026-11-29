@@ -1,4 +1,6 @@
-use crate::{Capacity, Context, limit::Payer};
+use crate::Context;
+use hirsel_rt_kernel::funding::Payer;
+use hirsel_rt_kernel::limit::Capacity;
 
 /// Bytes admitted from `payer` and held for the unit runtime; the limit
 /// record stays live while they are outstanding. Dropping a part refunds it

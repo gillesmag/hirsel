@@ -46,23 +46,26 @@ pub(crate) struct Storage {
     pub(super) layout: Layout,
 }
 impl Storage {
-    pub(crate) fn try_new(bytes: usize, align: usize) -> Result<Self, crate::run_stop::Stop> {
+    pub(crate) fn try_new(
+        bytes: usize,
+        align: usize,
+    ) -> Result<Self, hirsel_rt_kernel::run_stop::Stop> {
         let layout = Layout::from_size_align(bytes, align)
-            .map_err(|_| crate::run_stop::Stop::from_static(b"HostMemory"))?;
+            .map_err(|_| hirsel_rt_kernel::run_stop::Stop::from_static(b"HostMemory"))?;
         Self::try_with_layout(layout)
     }
     pub(crate) fn new(bytes: usize, align: usize) -> Self {
-        Self::try_new(bytes, align).unwrap_or_else(|stop| crate::run_stop::raise(stop))
+        Self::try_new(bytes, align).unwrap_or_else(|stop| hirsel_rt_kernel::run_stop::raise(stop))
     }
-    fn try_with_layout(layout: Layout) -> Result<Self, crate::run_stop::Stop> {
-        crate::fiber::room(crate::fiber::RUNTIME_ROOM)?;
+    fn try_with_layout(layout: Layout) -> Result<Self, hirsel_rt_kernel::run_stop::Stop> {
+        hirsel_rt_kernel::worker_fault::room(hirsel_rt_kernel::worker_fault::RUNTIME_ROOM)?;
         let bytes = layout.size();
         let pointer = if bytes == 0 {
             layout.dangling_ptr()
         } else {
             // SAFETY: alloc receives a valid nonzero layout.
             unsafe { NonNull::new(alloc(layout)) }
-                .ok_or_else(|| crate::run_stop::Stop::from_static(b"HostMemory"))?
+                .ok_or_else(|| hirsel_rt_kernel::run_stop::Stop::from_static(b"HostMemory"))?
         };
         #[cfg(any(test, feature = "charge-observation", feature = "prof"))]
         if bytes != 0 {
@@ -71,7 +74,7 @@ impl Storage {
         Ok(Self { pointer, layout })
     }
     fn with_layout(layout: Layout) -> Self {
-        Self::try_with_layout(layout).unwrap_or_else(|stop| crate::run_stop::raise(stop))
+        Self::try_with_layout(layout).unwrap_or_else(|stop| hirsel_rt_kernel::run_stop::raise(stop))
     }
     pub(crate) fn as_ptr(&self) -> *mut u8 {
         self.pointer.as_ptr()
@@ -82,15 +85,14 @@ impl Storage {
         payload: TaskLayout,
     ) -> (Self, *mut u8, *mut u8) {
         fn extend(base: Layout, part: ValueLayout) -> (Layout, Option<usize>) {
-            let part = Layout::from_size_align(part.bytes, part.align).unwrap_or_else(|_| {
-                crate::run_stop::raise(crate::run_stop::Stop::from_static(b"HostMemory"))
-            });
+            let part = Layout::from_size_align(part.bytes, part.align)
+                .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"HostMemory"));
             if part.size() == 0 {
                 return (base, None);
             }
-            let (combined, offset) = base.extend(part).unwrap_or_else(|_| {
-                crate::run_stop::raise(crate::run_stop::Stop::from_static(b"HostMemory"))
-            });
+            let (combined, offset) = base
+                .extend(part)
+                .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"HostMemory"));
             (combined, Some(offset))
         }
 

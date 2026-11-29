@@ -16,7 +16,7 @@
 
 use super::conn::{Client, Inbox, Received, Sent};
 use super::{Cap, Took, UnitCtx, Value};
-use crate::Capacity;
+use hirsel_rt_kernel::limit::Capacity;
 use std::mem::MaybeUninit;
 
 pub(crate) type ValueSlot = MaybeUninit<Value>;

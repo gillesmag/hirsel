@@ -1,58 +1,29 @@
 //! UDP pool refunds are tape inputs of the owner that folds the payer's mailbox.
-use super::{schedule::Group, *};
-use crate::{limit::Payer, udp_net::SocketCharge};
+use super::*;
+use crate::udp_net::SocketCharge;
+use hirsel_rt_kernel::funding::Payer;
+use hirsel_rt_kernel::recording::Retirement;
+use hirsel_rt_kernel::recording::group::Group;
 use std::sync::Arc;
 
-/// A pool's `RETIRED`: the unit that records it, and the pool's name, which
-/// is fixed where the pool was made.
-#[derive(Clone, Copy)]
-pub(crate) struct Retirement {
-    group: Group,
-    /// A socket's pool (a group's intake included) or a group member's queue.
-    kind: hirsel_tape_format::SurvivorKind,
-    /// The pool's home stream, whose object ordinal it is.
-    stream: u32,
-    pool: u64,
-}
-
-impl Retirement {
-    /// A pool of the unit whose provider made `handle`; `queue` for a group
-    /// member's queue. Taken before any host lock: it reads the unit's cell.
-    pub(crate) fn new(provider: Provider, handle: u64, intake: bool, queue: bool) -> Self {
-        let group = Group::root(cell_of(provider.state), generation_of(handle));
-        Self {
-            group,
-            kind: if queue && !intake {
-                hirsel_tape_format::SurvivorKind::GroupQueue
-            } else {
-                hirsel_tape_format::SurvivorKind::UdpPool
-            },
-            stream: group.with(|live| units::stream(live)).unwrap_or(0),
-            pool: pool_id(handle, intake),
-        }
-    }
-
-    pub(crate) fn record(self) {
-        if let Some(owner) = crate::tasks::current_group().filter(|g| g.same(self.group)) {
-            owner.record_retirement(self.stream, self.pool);
-        }
-    }
-
-    /// An owner adopts the pool at a helper's end take: its `RETIRED` is the
-    /// owner's from then on, and still names the pool's home.
-    pub(crate) fn adopt(&mut self) {
-        if let Some(owner) = crate::tasks::current_group() {
-            self.group = owner;
-        }
-    }
-
-    /// Its name in a helper end's survivor list.
-    pub(crate) fn survivor(self) -> hirsel_tape_format::SurvivorName {
-        hirsel_tape_format::SurvivorName {
-            kind: self.kind,
-            stream: self.stream,
-            ordinal: self.pool >> 1,
-        }
+/// A pool of the unit whose provider made `handle`; `queue` for a group
+/// member's queue. Taken before any host lock: it reads the unit's cell.
+pub(crate) fn pool_retirement(
+    provider: Provider,
+    handle: u64,
+    intake: bool,
+    queue: bool,
+) -> Retirement {
+    let group = Group::root(cell_of(provider.state), generation_of(handle));
+    Retirement {
+        owner: group.recording(),
+        kind: if queue && !intake {
+            hirsel_tape_format::SurvivorKind::GroupQueue
+        } else {
+            hirsel_tape_format::SurvivorKind::UdpPool
+        },
+        stream: group.with(|live| units::stream(live)).unwrap_or(0),
+        pool: pool_id(handle, intake),
     }
 }
 
@@ -107,7 +78,7 @@ pub(crate) fn served_udp_pools(
     members: &[Arc<SocketCharge>],
     intake: Option<Arc<SocketCharge>>,
 ) -> Option<ServedPoolSet> {
-    let owner = crate::tasks::current_group()?;
+    let owner = hirsel_rt_kernel::tasks::running::current_group()?;
     owner
         .with(|live| {
             let first = handle(owner.generation, live.objects.len() + 1);
@@ -130,7 +101,7 @@ pub(crate) fn served_udp_pools(
             };
             for (index, member) in members.iter().enumerate() {
                 member.record_retirement(Retirement {
-                    group: owner,
+                    owner: owner.recording(),
                     kind,
                     stream,
                     pool: pool_id(first + index as u64, false),
@@ -138,7 +109,7 @@ pub(crate) fn served_udp_pools(
             }
             if let Some(intake) = intake {
                 intake.record_retirement(Retirement {
-                    group: owner,
+                    owner: owner.recording(),
                     kind: UdpPool,
                     stream,
                     pool: pool_id(first, true),
@@ -213,7 +184,7 @@ impl Live {
         {
             if gap.checked_add(self.schedule.last) != Some(self.schedule.events)
                 || task != owner
-                || point != units::point(units::binding())
+                || point != units::point(hirsel_rt_kernel::recording::group::binding())
                 || count != self.takes.count
             {
                 break;

@@ -36,7 +36,7 @@ unsafe extern "C" fn issue(_: *mut u8, request: *mut Request, _: u64) -> Step {
     let point = &mut point[..call.group.public_len()];
     call.key = match KeyShare::host(call.group, point) {
         Ok(key) => Some(key),
-        Err(_) => crate::run_stop::raise(crate::run_stop::Stop::from_static(
+        Err(_) => hirsel_rt_kernel::run_stop::raise(hirsel_rt_kernel::run_stop::Stop::from_static(
             b"secret.key_share: OS key generation: ring Unspecified",
         )),
     };
@@ -101,7 +101,7 @@ pub unsafe extern "C" fn hirsel_core_secret_key_share(
             group,
             key: None,
         };
-        let (origin, buffer) = if crate::provide::owns(provider) {
+        let (origin, buffer) = if hirsel_rt_kernel::cell::owns(provider) {
             let mut point = [0; 65];
             let point = &mut point[..group.public_len()];
             call.key = match KeyShare::from_draws(
@@ -141,7 +141,7 @@ pub unsafe extern "C" fn hirsel_core_secret_key_share(
         };
         let registry = &crate::media::run_state(grants).agreements;
         let ticket = registry.new_share().unwrap_or_else(|| {
-            crate::run_stop::raise(crate::run_stop::Stop::from_static(
+            hirsel_rt_kernel::run_stop::raise(hirsel_rt_kernel::run_stop::Stop::from_static(
                 b"key share count overflow",
             ))
         });

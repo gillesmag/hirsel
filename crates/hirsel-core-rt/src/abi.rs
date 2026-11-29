@@ -104,9 +104,10 @@ pub use crate::peak::{
 };
 
 use crate::{
-    Capacity, Context,
+    Context,
     block::{allocate, free},
 };
+use hirsel_rt_kernel::limit::Capacity;
 
 /// Open an empty explicit region. Opening admits nothing.
 /// # Safety
@@ -582,7 +583,9 @@ pub unsafe extern "C" fn hirsel_core_arc_shared(context: *const Context, node: *
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_arc_released(context: *const Context, last: bool) {
     // The outlined release has already recorded its event.
-    if unsafe { (*((*context).events as *const crate::tasks::Task)).arc_runtime } {
+    if unsafe {
+        (*((*context).events as *const hirsel_rt_kernel::tasks::running::RunningTask)).arc_runtime
+    } {
         return;
     }
     count_arc_hook();
@@ -628,7 +631,7 @@ pub unsafe extern "C" fn hirsel_core_share(node: NonNull<u8>, atomic: bool) {
 /// An inline share wrapped a count past `2^64 - 1`: the FAIL-15 run stop.
 #[unsafe(no_mangle)]
 pub extern "C" fn hirsel_core_count_overflow() -> ! {
-    crate::run_stop::raise(crate::run_stop::Stop::from_static(b"CountOverflow"))
+    hirsel_rt_kernel::run_stop::stop_static(b"CountOverflow")
 }
 /// # Safety
 /// A live holder pins node, under the same count/event discipline as share.
@@ -751,26 +754,12 @@ pub unsafe extern "C" fn hirsel_core_free(pointer: NonNull<u8>, charge: u64) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_limit_enter(context: *mut Context, bytes: u64) -> Allocation {
     // SAFETY: the running task owns this context.
-    scope_allocation(context, limit_enter(unsafe { &mut *context }, bytes))
+    scope_allocation(
+        context,
+        crate::limit::limit_enter(unsafe { &mut *context }, bytes),
+    )
 }
 
-#[inline]
-pub(crate) fn limit_enter(task: &mut Context, bytes: u64) -> Result<(), Capacity> {
-    let result = if let Some(slot) = task.current.reusable_slot() {
-        // No operation between selecting and consuming the slot can suspend
-        // on success. A refused admission does not consume the selected slot.
-        let result = task.current.enter_reused(bytes, slot);
-        if result.is_ok() {
-            task.bound_depth = task.bound_depth.wrapping_add(1);
-        }
-        result
-    } else {
-        task.limit_enter(bytes)
-    };
-    #[cfg(feature = "prof")]
-    crate::mem_prof::byte_scope(task.limit_record().addr(), bytes, result.as_ref().err());
-    result
-}
 #[inline(always)]
 fn scope_allocation(context: *mut Context, result: Result<(), Capacity>) -> Allocation {
     match result {
@@ -879,7 +868,10 @@ pub unsafe extern "C" fn hirsel_core_admit_lent_frame(
     let payer = task.payer();
     match crate::block::admit_storage(payer, (!overflow).then_some(charge)) {
         Ok(()) => {
-            unsafe { task.frame_lists.insert(frame, bytes, payer, charge) };
+            unsafe {
+                task.frame_lists
+                    .insert(frame, bytes, payer.record(), charge)
+            };
             Allocation {
                 pointer: frame.as_ptr(),
                 capacity: Capacity {
@@ -902,8 +894,11 @@ pub use crate::frame_list::hirsel_core_promote_frame_list;
 /// # Safety
 /// Payer is pinned by these nonzero outstanding bytes, settled exactly once.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_core_refund(payer: *mut crate::limit::LimitRecord, bytes: u64) {
-    crate::limit::Payer::from_current(payer).refund(bytes);
+pub unsafe extern "C" fn hirsel_core_refund(
+    payer: *mut hirsel_rt_kernel::limit::LimitRecord,
+    bytes: u64,
+) {
+    unsafe { hirsel_rt_kernel::funding::Payer::from_current(payer) }.refund(bytes);
 }
 
 /// Return a frame charge that `hirsel_core_frame_admit` or an inline frame
@@ -925,7 +920,7 @@ pub unsafe extern "C" fn hirsel_core_frame_refund(context: *const Context, bytes
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_task_bind(context: *const Context) {
     if context.is_null() {
-        crate::limit::Funding::unbind();
+        hirsel_rt_kernel::funding::Funding::unbind();
     } else {
         // SAFETY: exclusive scheduler custody permits this worker to run the task.
         unsafe {
@@ -942,16 +937,14 @@ pub unsafe extern "C" fn hirsel_core_task_bind(context: *const Context) {
 /// alignment and kind are the trusted native operands.
 pub unsafe extern "C" fn hirsel_core_alloc_admitted(
     context: *const Context,
-    payer: *mut crate::limit::LimitRecord,
+    payer: *mut hirsel_rt_kernel::limit::LimitRecord,
     bytes: usize,
     align: usize,
     kind: u8,
 ) -> *mut u8 {
-    let payer = crate::limit::Payer::from_current(payer);
+    let payer = unsafe { hirsel_rt_kernel::funding::Payer::from_current(payer) };
     // SAFETY: caller owns the task and the positive admission pins the payer.
-    unsafe {
-        crate::task_heap::Heap::allocate(&*context, payer, bytes, align, kind, false).as_ptr()
-    }
+    unsafe { crate::task_heap::allocate(&*context, payer, bytes, align, kind, false).as_ptr() }
 }
 
 /// # Safety
@@ -959,7 +952,7 @@ pub unsafe extern "C" fn hirsel_core_alloc_admitted(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_block_payer(
     block: NonNull<u8>,
-) -> *mut crate::limit::LimitRecord {
+) -> *mut hirsel_rt_kernel::limit::LimitRecord {
     // SAFETY: the block owns a live slot in its allocation page.
     unsafe { crate::block::funding(block).record_pointer() }
 }
@@ -1005,7 +998,8 @@ pub unsafe extern "C" fn hirsel_core_free_value(
     unsafe {
         let context = &*context;
         if let Some((payer, _)) = context.frame_lists.remove(pointer) {
-            payer.settle_in(context, charge);
+            unsafe { hirsel_rt_kernel::funding::Payer::from_current(payer.as_ptr()) }
+                .settle_in(context.limit_record(), charge);
         } else {
             causes::free_value(context, pointer, charge);
         }
@@ -1095,7 +1089,11 @@ pub unsafe fn inline_own_free_current(
             (*context.limit_record()).available.wrapping_add(charge);
         (*context.limit_record()).outstanding =
             (*context.limit_record()).outstanding.wrapping_sub(charge);
-        crate::task_heap::release(context, pointer);
+        hirsel_rt_kernel::task_heap::release::release_page(
+            hirsel_rt_kernel::task_heap::release::page_of(pointer),
+            pointer,
+            |heap| crate::task_heap::owns_heap(Some(context), heap),
+        );
     }
 }
 

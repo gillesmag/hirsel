@@ -1,0 +1,82 @@
+//! Execution identity for funding domains on tied and migrating unit stacks.
+#[cfg(feature = "unit-check")]
+pub mod atomics;
+#[cfg(not(feature = "unit-check"))]
+pub use std::sync::atomic as atomics;
+
+use std::{
+    cell::Cell,
+    ptr,
+    sync::atomic::{AtomicBool, Ordering},
+};
+
+static UNTIED: AtomicBool = AtomicBool::new(false);
+
+thread_local! {
+    static CURRENT: Cell<*mut ()> = const { Cell::new(ptr::null_mut()) };
+    static THREAD: u8 = const { 0 };
+}
+
+#[inline]
+pub fn untied() -> bool {
+    UNTIED.load(Ordering::Relaxed)
+}
+
+/// The scheduler enables the pool after installing its operations.
+pub unsafe fn enable_pool() {
+    UNTIED.store(true, Ordering::SeqCst);
+}
+
+/// The schedule checker excludes the pool-mode word from its memory comparisons.
+pub fn mode_address() -> usize {
+    ptr::from_ref(&UNTIED).addr()
+}
+
+/// Resolve the worker's binding after each migration.
+#[inline(never)]
+pub fn current() -> *mut () {
+    CURRENT.get()
+}
+
+/// # Safety
+/// The scheduler pins the unit at this address until it clears the binding.
+/// It changes the binding only on the worker stack around a switch.
+#[inline(always)]
+pub unsafe fn bind(unit: *mut ()) {
+    CURRENT.set(unit);
+}
+
+/// A domain follows its unit across workers. Tied domains belong to a thread.
+#[inline(always)]
+pub fn funding_owner() -> usize {
+    if untied() {
+        return identity();
+    }
+    THREAD.with(|v| ptr::from_ref(v).addr())
+}
+
+#[inline(never)]
+pub fn identity() -> usize {
+    current().addr()
+}
+
+/// Wake operations installed once, before the first pool becomes visible.
+pub struct Wake {
+    pub unit: fn(u32),
+    pub stop: fn(),
+}
+static WAKE: std::sync::OnceLock<Wake> = std::sync::OnceLock::new();
+
+pub fn install_wake(ops: Wake) {
+    let _ = WAKE.set(ops);
+}
+pub fn wake_id(id: u32) {
+    (WAKE.get().unwrap().unit)(id);
+}
+pub fn wake_all_for_stop() {
+    if let Some(wake) = WAKE.get() {
+        (wake.stop)();
+    }
+}
+
+pub const NONE: u32 = u32::MAX;

@@ -144,9 +144,17 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
             from == "hirsel-core-driver" && matches!(kind, Kind::Production | Kind::Build)
                 || from == "hirsel-core-contract-eval" && kind == Kind::Production
         }
-        _ if from == "hirsel-rt-kernel" => to == "hirsel-core-layout" && kind == Kind::Production,
+        _ if from == "hirsel-rt-kernel" => {
+            matches!(
+                to,
+                "hirsel-core-layout" | "hirsel-core-net" | "hirsel-stack" | "hirsel-tape-format"
+            ) && kind == Kind::Production
+        }
         _ if to == "hirsel-rt-kernel" => {
-            matches!(from, "hirsel-core-rt" | "hirsel-core-driver") && kind == Kind::Production
+            matches!(
+                from,
+                "hirsel-core-rt" | "hirsel-core-driver" | "hirsel-pack"
+            ) && kind == Kind::Production
         }
         _ if to == "hirsel-sdk" => {
             matches!(from, "hirsel-core-driver" | "hirsel-core-contract-eval")

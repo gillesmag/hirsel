@@ -66,9 +66,7 @@ impl Ids {
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| {
                 id.checked_add(ID_RANGE)
             })
-            .unwrap_or_else(|_| {
-                crate::run_stop::raise(crate::run_stop::Stop::from_static(b"StepIds"))
-            });
+            .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"StepIds"));
         self.end = self.next + ID_RANGE;
     }
 }
@@ -498,13 +496,13 @@ pub unsafe extern "C" fn hirsel_core_step_out(context: *mut Context, site: u64) 
         // EMB-3: unbound tasks in the embed slot check generation end here and
         // reload 65,536 without emitting any scheduling event or ending a slice.
         if ctx.execution_ended() {
-            crate::run_stop::leave_on_ended();
+            hirsel_rt_kernel::run_stop::leave_on_ended();
         }
         ctx.steps = initial_unbounded_steps();
         return 0;
     }
     if ctx.execution_ended() {
-        crate::run_stop::leave_on_ended();
+        hirsel_rt_kernel::run_stop::leave_on_ended();
     }
     // The window is spent (0) or a step outran it (< 0): end a full slice,
     // then draw for any unpaid step and the rest of the slice.

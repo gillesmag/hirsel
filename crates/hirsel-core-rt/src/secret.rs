@@ -5,8 +5,8 @@ use crate::{
     Context,
     entry::{SecretOperations, hirsel_core_capability_handle},
     host_file::DYNAMIC_GRANT,
-    limit::Payer,
 };
+use hirsel_rt_kernel::funding::Payer;
 use hirsel_rt_kernel::provider::{Buffer, IoError, Outcome, Provider, Request, STEP_DONE, Step};
 #[doc(hidden)]
 pub mod agreement;
@@ -229,7 +229,7 @@ pub(crate) struct ChargeCell {
     /// A UDP pool's `RETIRED`, reached under `charge`'s lock: the end take
     /// that adopts the charge makes it the owner's.
     #[cfg(feature = "record")]
-    retirement: Mutex<Option<crate::tape::Retirement>>,
+    retirement: Mutex<Option<hirsel_rt_kernel::recording::Retirement>>,
     #[cfg(feature = "record")]
     retired: std::sync::atomic::AtomicBool,
     /// A key object's or registry entry's survivor name: its stream and its
@@ -289,7 +289,7 @@ impl ChargeCell {
     }
 
     #[cfg(feature = "record")]
-    pub(crate) fn record_retirement(&self, retirement: crate::tape::Retirement) {
+    pub(crate) fn record_retirement(&self, retirement: hirsel_rt_kernel::recording::Retirement) {
         let _charge = self.charge.lock().unwrap();
         assert!(
             self.retirement
@@ -343,7 +343,7 @@ impl Charge {
     }
 
     #[cfg(feature = "record")]
-    fn retire(self, retirement: crate::tape::Retirement) {
+    fn retire(self, retirement: hirsel_rt_kernel::recording::Retirement) {
         let charge = std::mem::ManuallyDrop::new(self);
         charge.0.post_retirement(charge.1, retirement);
     }
@@ -416,7 +416,9 @@ pub(crate) fn take_over(handed: &HandedOver, mut payer: impl FnMut(u64) -> Payer
                 if handed.retiring.is_some() {
                     let mut retirement = cell.retirement.lock().unwrap();
                     let retirement = retirement.as_mut().unwrap();
-                    retirement.adopt();
+                    if let Some(owner) = hirsel_rt_kernel::tasks::running::current_group() {
+                        retirement.owner = owner.recording();
+                    }
                     if cell.retired.load(std::sync::atomic::Ordering::Relaxed) {
                         let retirement = *retirement;
                         drop(charge);
@@ -502,10 +504,10 @@ impl Secrets {
         DYNAMIC_GRANT | index as u64
     }
 
-    fn try_entry(&mut self, handle: u64) -> Result<&mut Entry, crate::run_stop::Stop> {
+    fn try_entry(&mut self, handle: u64) -> Result<&mut Entry, hirsel_rt_kernel::run_stop::Stop> {
         self.entries[(handle & !DYNAMIC_GRANT) as usize]
             .as_mut()
-            .ok_or_else(|| crate::run_stop::Stop::from_static(b"SecretSlot"))
+            .ok_or_else(|| hirsel_rt_kernel::run_stop::Stop::from_static(b"SecretSlot"))
     }
 
     #[cfg(test)]
@@ -515,7 +517,10 @@ impl Secrets {
 
     /// Remove one holder; the last one's entry comes back to be dropped
     /// outside the table's lock.
-    fn try_release(&mut self, handle: u64) -> Result<Option<Entry>, crate::run_stop::Stop> {
+    fn try_release(
+        &mut self,
+        handle: u64,
+    ) -> Result<Option<Entry>, hirsel_rt_kernel::run_stop::Stop> {
         let entry = self.try_entry(handle)?;
         let Some(holders) = entry.holders.as_mut() else {
             return Ok(None);
@@ -596,7 +601,7 @@ pub unsafe extern "C" fn hirsel_core_secret_drop(context: *mut Context, handle: 
     };
     match result {
         Ok(entry) => drop(entry),
-        Err(stop) => crate::run_stop::raise(stop),
+        Err(stop) => hirsel_rt_kernel::run_stop::raise(stop),
     }
 }
 
@@ -623,7 +628,7 @@ pub unsafe extern "C" fn hirsel_core_secret_share(context: *mut Context, handle:
             }
             Err(stop) => {
                 drop(secrets);
-                crate::run_stop::raise(stop);
+                hirsel_rt_kernel::run_stop::raise(stop);
             }
         }
     }
@@ -643,7 +648,7 @@ pub(crate) unsafe fn resolve(context: *const Context, handle: u64) -> Secret {
                 Ok(entry) => entry.secret.clone(),
                 Err(stop) => {
                     drop(secrets);
-                    crate::run_stop::raise(stop);
+                    hirsel_rt_kernel::run_stop::raise(stop);
                 }
             }
         } else {

@@ -26,7 +26,7 @@ const SYNC_RELEASED: u64 = u64::MAX;
 fn release_parked_sync() {
     let held = PARKED_SYNC.swap(SYNC_RELEASED, SeqCst);
     if held != 0 && held != SYNC_RELEASED {
-        crate::tasks::hirsel_core_ready(held);
+        hirsel_rt_kernel::readiness::hirsel_core_ready(held);
     }
 }
 
@@ -53,7 +53,7 @@ impl SyncHost {
             let parked = *syncs == Syncs::Parked && matches!(operation, SYNC | SYNC_DIR);
             if parked || (*syncs == Syncs::Failing && operation == SYNC) {
                 if !parked || PARKED_SYNC.compare_exchange(0, t, SeqCst, SeqCst).is_err() {
-                    crate::tasks::hirsel_core_ready(t);
+                    hirsel_rt_kernel::readiness::hirsel_core_ready(t);
                 }
                 return Step {
                     kind: STEP_PENDING,

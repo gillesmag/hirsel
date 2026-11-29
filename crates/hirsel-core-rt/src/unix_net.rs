@@ -168,7 +168,7 @@ unsafe fn call(
                 (rules, provider, key, true)
             }
         };
-        let served = crate::provide::owns(&provider);
+        let served = hirsel_rt_kernel::cell::owns(&provider);
         if matches!(target, Some(UnixField::Listener | UnixField::Datagram))
             && !crate::provide::socket_live(&provider, key)
         {

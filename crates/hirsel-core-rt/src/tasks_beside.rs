@@ -62,13 +62,16 @@ pub(crate) unsafe fn run_beside(jobs: &mut [&mut (dyn FnMut() + '_)]) -> bool {
     if left.count.load(Ordering::Acquire) == 0 {
         return true;
     }
-    let task = CURRENT.get();
+    let task = crate::tasks::current_task();
     leave_task_tls();
-    crate::limit::preserve_binding(|| {
-        while left.count.load(Ordering::Acquire) != 0 {
-            crate::units::park(None);
-        }
-    });
+    // SAFETY: the parked owner retains its funding handle until this wait returns.
+    unsafe {
+        hirsel_rt_kernel::funding::preserve_binding(|| {
+            while left.count.load(Ordering::Acquire) != 0 {
+                crate::units::park(None);
+            }
+        })
+    };
     if !task.is_null() {
         // SAFETY: the running task pins itself across the park.
         unsafe { enter_task_tls(task) };

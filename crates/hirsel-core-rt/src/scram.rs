@@ -2,13 +2,13 @@
 use crate::{
     Context,
     host_file::Files,
-    limit::Payer,
     net::{self, NetworkRequest},
     provider::*,
     secret::{Secret, SendRequest},
     tls::bytes,
 };
 use hirsel_core_net::scram::{self, Binding, Transcript};
+use hirsel_rt_kernel::funding::Payer;
 use hirsel_rt_kernel::provider::*;
 
 pub(crate) const CLOSE_SCRAM: u8 = u8::MAX;
@@ -162,7 +162,7 @@ pub unsafe extern "C" fn hirsel_core_scram_sha256(
     unsafe {
         crate::process::deny_describe_capability(context);
         let files = (*context).host_files;
-        let served = crate::provide::owns(&net::socket_provider(context, key));
+        let served = hirsel_rt_kernel::cell::owns(&net::socket_provider(context, key));
         let secret = crate::secret::resolve(context, secret);
         // A served stream never satisfies a granted Secret (TLS-6).
         if served && secret.origin.opaque() {

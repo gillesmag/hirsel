@@ -2,40 +2,35 @@
 //! link slots in their page's inbox. The first producer links the page into
 //! the heap's notification queue. Neither publication allocates.
 
-use super::{Page, PagePointer};
-use std::cell::UnsafeCell;
-use std::ptr::{self, NonNull};
-use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
+use std::{
+    cell::UnsafeCell,
+    ptr::{self, NonNull},
+    sync::atomic::{AtomicPtr, Ordering},
+};
 
-const CLOSED: *mut Page = ptr::without_provenance_mut(1);
-const _: () = assert!(align_of::<*mut Page>() >= align_of::<AtomicPtr<Page>>());
+const CLOSED: usize = 1;
 
-#[cfg(test)]
-thread_local! {
-    pub(super) static BEFORE_PUBLISH: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
-        const { std::cell::RefCell::new(None) };
+/// # Safety
+/// Each page owns exactly one inbox at a stable address. Its returned slots pin
+/// the page until the detached batch consumer releases their live counts.
+/// A page address must be distinct from the closed sentinel.
+pub unsafe trait Page: Sized {
+    fn inbox(&self) -> &Inbox<Self>;
 }
 
-/// Arrivals after the heap seals go here. Many workers may take batches;
-/// only their atomic live-count decrements touch a sealed page.
-static ORPHANED: Queue = Queue::new();
-
-pub(super) fn orphaned_pending() -> bool {
-    ORPHANED.pending()
-}
-
-pub(super) fn purge() {
-    // SAFETY: the orphan inbox stays open and serves sealed heaps.
-    unsafe { ORPHANED.take().retire() };
-}
-
-pub(super) struct Inbox {
+pub struct Inbox<P> {
     slots: AtomicPtr<u8>,
-    next: UnsafeCell<*mut Page>,
+    next: UnsafeCell<*mut P>,
 }
 
-impl Inbox {
-    pub(super) const fn new() -> Self {
+impl<P: Page> Default for Inbox<P> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<P: Page> Inbox<P> {
+    pub const fn new() -> Self {
         Self {
             slots: AtomicPtr::new(ptr::null_mut()),
             next: UnsafeCell::new(ptr::null_mut()),
@@ -43,26 +38,32 @@ impl Inbox {
     }
 
     /// # Safety
-    /// The caller exclusively owns this cleaned slot, which pins its page.
-    /// The heap queue is the one retained by the page.
+    /// The caller transfers an exclusive, pointer-aligned slot with room for
+    /// a pointer. Its storage and page remain live until the consumer pops it.
+    /// `self` is the inbox embedded in `page`; the heap owns its queue.
+    /// The orphan queue remains open after heap closure and outlives every publisher.
     #[cold]
     #[inline(never)]
-    pub(super) unsafe fn publish(&self, heap: &Queue, page: PagePointer, payload: NonNull<u8>) {
+    pub unsafe fn publish(
+        &self,
+        heap: &Queue<P>,
+        orphaned: &Queue<P>,
+        page: NonNull<P>,
+        payload: NonNull<u8>,
+        before_publish: impl FnOnce(),
+    ) {
         let address = payload.as_ptr();
         let mut head = self.slots.load(Ordering::Acquire);
-        #[cfg(test)]
-        if let Some(pause) = BEFORE_PUBLISH.take() {
-            pause();
-        }
+        before_publish();
         loop {
             // SAFETY: until the CAS succeeds, only this producer can access
             // the returned slot's link. It never dereferences the previous link.
             unsafe {
                 #[cfg(feature = "memcheck")]
-                super::allocation_check::link_access(payload, true);
+                crate::allocation_check::link_access(payload, true);
                 payload.cast::<*mut u8>().write(head);
                 #[cfg(feature = "memcheck")]
-                super::allocation_check::link_access(payload, false);
+                crate::allocation_check::link_access(payload, false);
             }
             match self.slots.compare_exchange_weak(
                 head,
@@ -73,7 +74,7 @@ impl Inbox {
                 Ok(prev) if prev.is_null() => {
                     // SAFETY: the first slot owns publication of the page.
                     // It pins the page until a notification consumer takes it.
-                    unsafe { heap.notify(page, self.next.get()) };
+                    unsafe { heap.notify(orphaned, page, self.next.get()) };
                     return;
                 }
                 Ok(_) => return,
@@ -83,28 +84,34 @@ impl Inbox {
     }
 }
 
-pub(super) struct Queue(AtomicPtr<Page>);
+pub struct Queue<P>(AtomicPtr<P>);
 
-impl Queue {
-    pub(super) const fn new() -> Self {
+impl<P: Page> Default for Queue<P> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<P: Page> Queue<P> {
+    pub const fn new() -> Self {
         Self(AtomicPtr::new(ptr::null_mut()))
     }
 
-    pub(super) fn pending(&self) -> bool {
+    pub fn pending(&self) -> bool {
         !self.0.load(Ordering::Relaxed).is_null()
     }
 
     /// # Safety
     /// This producer owns the page's notification link, which is embedded
     /// in the page and pinned by its nonempty slot list.
-    unsafe fn notify(&self, page: PagePointer, next: *mut *mut Page) {
+    unsafe fn notify(&self, orphaned: &Queue<P>, page: NonNull<P>, next: *mut *mut P) {
         let address = page.as_ptr();
         let mut head = self.0.load(Ordering::Acquire);
         loop {
-            if ptr::eq(head, CLOSED) {
+            if head.addr() == CLOSED {
                 // SAFETY: this acquire sees the custodian's final slot counts.
                 // The producer still owns the link and the orphan queue is open.
-                unsafe { ORPHANED.notify(page, next) };
+                unsafe { orphaned.notify(orphaned, page, next) };
                 return;
             }
             // SAFETY: the previous consumer reads the link before it releases
@@ -122,7 +129,7 @@ impl Queue {
 
     /// # Safety
     /// The queue stays open throughout this call.
-    pub(super) unsafe fn take(&self) -> Batch {
+    pub unsafe fn take(&self) -> Batch<P> {
         if self.pending() {
             Batch(self.0.swap(ptr::null_mut(), Ordering::Acquire))
         } else {
@@ -132,60 +139,45 @@ impl Queue {
 
     /// # Safety
     /// The custodian calls this once after its last plain access to any live count.
-    pub(super) unsafe fn close(&self) -> Batch {
-        Batch(self.0.swap(CLOSED, Ordering::AcqRel))
+    pub unsafe fn close(&self) -> Batch<P> {
+        Batch(
+            self.0
+                .swap(ptr::without_provenance_mut(CLOSED), Ordering::AcqRel),
+        )
     }
 }
 
-pub(super) struct Batch(*mut Page);
+pub struct Batch<P>(*mut P);
 
-impl Batch {
-    pub(super) fn pop(&mut self) -> Option<(PagePointer, Slots)> {
+impl<P: Page> Batch<P> {
+    pub fn pop(&mut self) -> Option<(NonNull<P>, Slots)> {
         // The detached notification pins the descriptor until this consumer
         // takes its outstanding slots.
         let page = NonNull::new(self.0)?;
         // SAFETY: only this consumer can read the page link while its slots
         // list stays nonempty. Clearing the list allows a new notification.
         let slots = unsafe {
-            let inbox = &page.as_ref().returned;
+            let inbox = page.as_ref().inbox();
             self.0 = inbox.next.get().read();
             inbox.slots.swap(ptr::null_mut(), Ordering::AcqRel)
         };
         Some((page, Slots(slots)))
     }
-
-    /// # Safety
-    /// The batch belongs to sealed heaps whose former custodians no longer
-    /// access their slot counts or page links.
-    pub(super) unsafe fn retire(mut self) {
-        while let Some((page, mut slots)) = self.pop() {
-            while slots.pop().is_some() {
-                // SAFETY: each slot owns one count. The seal precedes atomic
-                // access. The final decrement acquires all previous returns.
-                unsafe {
-                    let live = &raw mut (*page.as_ref().slots.get()).live;
-                    if AtomicUsize::from_ptr(live).fetch_sub(1, Ordering::AcqRel) == 1 {
-                        Page::destroy(page);
-                    }
-                }
-            }
-        }
-    }
 }
 
-pub(super) struct Slots(*mut u8);
+pub struct Slots(*mut u8);
 
 impl Slots {
-    pub(super) fn pop(&mut self) -> Option<NonNull<u8>> {
+    pub fn pop(&mut self) -> Option<NonNull<u8>> {
         let payload = NonNull::new(self.0)?;
         // SAFETY: the acquire detach gave this consumer the slot and its link.
         // The original payer may have retired. Only the physical link is read.
         unsafe {
             #[cfg(feature = "memcheck")]
-            super::allocation_check::link_access(payload, true);
+            crate::allocation_check::link_access(payload, true);
             self.0 = payload.cast::<*mut u8>().read();
             #[cfg(feature = "memcheck")]
-            super::allocation_check::link_access(payload, false);
+            crate::allocation_check::link_access(payload, false);
         }
         Some(payload)
     }

@@ -1,7 +1,9 @@
 //! One native growth boundary shared by all emitted sequence sites. Physical
 //! reuse changes neither full-new admission nor install-before-original-refund.
-use crate::{Capacity, Context, block, limit::Payer, task_heap};
+use crate::{Context, block, task_heap};
 use hirsel_core_layout::abi_layout;
+use hirsel_rt_kernel::funding::Payer;
+use hirsel_rt_kernel::limit::Capacity;
 use std::ptr::NonNull;
 
 /// # Safety
@@ -64,14 +66,15 @@ pub(crate) unsafe fn replace(
     if kind == block::PLAIN
         && bytes <= abi_layout::GROW_SLAB_MAX_PAYLOAD_BYTES as usize
         && !framed
-        && let Some(original) =
-            unsafe { task_heap::try_reassign_plain_slab(old, payer, bytes, align) }
+        && let Some(original) = unsafe {
+            hirsel_rt_kernel::task_heap::release::try_reassign_plain_slab(old, payer, bytes, align)
+        }
     {
         unsafe {
-            task_heap::Page::own_raw(old, charge, block::free);
+            hirsel_rt_kernel::task_heap::Page::own_raw(old, charge, block::free);
             carrier.add(16).cast::<u64>().write(capacity);
         }
-        original.settle_in(context, refund);
+        original.settle_in(context.limit_record(), refund);
         return Ok(old);
     }
     // SAFETY: the caller owns the carrier and the full charge was admitted.
@@ -105,30 +108,33 @@ unsafe fn replace_backing(
     if reuse
         && !framed
         && unsafe {
-            let heap = context.heap.get_or_init(std::sync::Arc::default);
-            task_heap::try_grow_in_place(heap, old, payer, bytes, align, kind)
+            let heap = context.heap.get_or_init(crate::task_heap::new_heap);
+            hirsel_rt_kernel::task_heap::release::try_grow_in_place(
+                heap, old, payer, bytes, align, kind,
+            )
         }
     {
         unsafe {
-            task_heap::Page::own_raw(old, charge, block::free);
+            hirsel_rt_kernel::task_heap::Page::own_raw(old, charge, block::free);
             carrier.add(16).cast::<u64>().write(capacity);
         }
-        payer.settle_in(context, refund);
+        payer.settle_in(context.limit_record(), refund);
         return old;
     }
     let replacement = context.admitted(payer, charge, || {
-        task_heap::Heap::allocate(context, payer, bytes, align, kind, reuse)
+        crate::task_heap::allocate(context, payer, bytes, align, kind, reuse)
     });
     // SAFETY: the new slot is disjoint and large enough for the retained
     // elements. Install the carrier before publishing the old payer's refund.
     unsafe {
-        task_heap::Page::own_raw(replacement, charge, block::free);
+        hirsel_rt_kernel::task_heap::Page::own_raw(replacement, charge, block::free);
         std::ptr::copy_nonoverlapping(old.as_ptr(), replacement.as_ptr(), moved);
         carrier.cast::<*mut u8>().write(replacement.as_ptr());
         carrier.add(16).cast::<u64>().write(capacity);
         if framed {
             let (payer, _) = context.frame_lists.remove(old).unwrap();
-            payer.settle_in(context, refund);
+            unsafe { hirsel_rt_kernel::funding::Payer::from_current(payer.as_ptr()) }
+                .settle_in(context.limit_record(), refund);
         } else {
             block::free_in(context, old, refund);
         }

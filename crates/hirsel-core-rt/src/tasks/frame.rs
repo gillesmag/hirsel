@@ -1,7 +1,6 @@
 //! The frame record that a returnable task keeps between parks.
 
-use super::{CURRENT, Context, Operation, zero_block};
-use std::ptr::NonNull;
+use super::{Context, Operation, transfer::ZeroBlock, zero_block};
 
 /// A task's frame record for the returnable form (DESIGN "Eager records"):
 /// one block of the task's unit heap, funded by the task's payer at zero
@@ -13,7 +12,7 @@ use std::ptr::NonNull;
 /// owned operation state; the area after it holds the represented frames the
 /// compiler lays out.
 pub(super) struct FrameRecord {
-    base: NonNull<u8>,
+    block: ZeroBlock,
     #[cfg(debug_assertions)]
     size: usize,
 }
@@ -38,9 +37,9 @@ impl FrameRecord {
     /// read (a caller zeroes its callee's word before each fresh call), so
     /// testing builds fill the rest to catch a word read before it is set.
     fn new(context: &Context, size: usize, header_bytes: usize) -> Self {
-        let bytes = header_bytes.checked_add(size.max(8)).unwrap_or_else(|| {
-            crate::run_stop::raise(crate::run_stop::Stop::from_static(b"FrameRecord"))
-        });
+        let bytes = header_bytes
+            .checked_add(size.max(8))
+            .unwrap_or_else(|| hirsel_rt_kernel::run_stop::stop_static(b"FrameRecord"));
         let base = zero_block(context, bytes);
         // SAFETY: the block holds `bytes` writable bytes, the word in bounds.
         unsafe {
@@ -49,7 +48,7 @@ impl FrameRecord {
             base.as_ptr().add(header_bytes).cast::<u64>().write(0);
         }
         Self {
-            base,
+            block: ZeroBlock { base },
             #[cfg(debug_assertions)]
             size,
         }
@@ -58,25 +57,15 @@ impl FrameRecord {
     /// # Safety
     /// `context` is the running task's; nothing borrows the record now.
     pub(super) unsafe fn release(self, context: &Context) {
-        let base = self.base;
-        std::mem::forget(self);
-        // SAFETY: a zero-charge block of this context's heap.
-        unsafe { crate::block::free_with(base, 0, Some(context)) }
+        // SAFETY: the record retains its plain zero-charge block until this release.
+        unsafe { self.block.release(context) }
     }
     fn header(&self) -> *mut FrameHeader {
-        self.base.as_ptr().cast()
+        self.block.base.as_ptr().cast()
     }
     pub(super) fn operation(&self) -> *mut Operation {
         // SAFETY: the header is in bounds; MaybeUninit is repr(transparent).
         unsafe { (&raw mut (*self.header()).operation).cast() }
-    }
-}
-impl Drop for FrameRecord {
-    /// A task torn down without ending its body gives the block back with no
-    /// context: the heap takes it as any other foreign return.
-    fn drop(&mut self) {
-        // SAFETY: a zero-charge block; nothing borrows it now.
-        unsafe { crate::block::free(self.base, 0) }
     }
 }
 /// The current task's frame record of `size` area bytes: made at the root's
@@ -94,13 +83,12 @@ pub unsafe extern "C" fn hirsel_core_frame_record(
     net: u8,
     send: u8,
 ) -> *mut u8 {
-    let task = CURRENT.get();
+    let task = crate::tasks::current_task();
     if task.is_null() {
-        crate::run_stop::raise(crate::run_stop::Stop::from_static(b"FrameRecord"));
+        hirsel_rt_kernel::run_stop::stop_static(b"FrameRecord");
     }
-    let size = usize::try_from(size).unwrap_or_else(|_| {
-        crate::run_stop::raise(crate::run_stop::Stop::from_static(b"FrameRecord"))
-    });
+    let size = usize::try_from(size)
+        .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"FrameRecord"));
     let held_bytes = if net != 0 {
         size_of::<crate::net::OwnedNet>()
     } else if send != 0 {
@@ -117,7 +105,7 @@ pub unsafe extern "C" fn hirsel_core_frame_record(
             .get_or_insert_with(|| FrameRecord::new(&*context, size, header_bytes));
         #[cfg(debug_assertions)]
         debug_assert_eq!(record.size, size);
-        record.base.as_ptr().add(header_bytes)
+        record.block.base.as_ptr().add(header_bytes)
     }
 }
 
@@ -150,7 +138,7 @@ fn frame_record_reserves_only_the_wait_state_its_root_needs() {
 
 /// The current task's frame-record header, when it runs a returnable root.
 fn frame_header() -> Option<*mut FrameHeader> {
-    let task = CURRENT.get();
+    let task = crate::tasks::current_task();
     // SAFETY: CURRENT pins the task.
     unsafe { task.as_ref()?.frame.as_ref().map(FrameRecord::header) }
 }
@@ -162,6 +150,6 @@ pub(crate) unsafe fn held_wait<T>() -> *mut T {
     match frame_header() {
         // SAFETY: the reserved, 8-aligned state follows the fixed prefix.
         Some(header) => unsafe { header.add(1).cast() },
-        None => crate::run_stop::raise(crate::run_stop::Stop::from_static(b"FrameRecord")),
+        None => hirsel_rt_kernel::run_stop::stop_static(b"FrameRecord"),
     }
 }

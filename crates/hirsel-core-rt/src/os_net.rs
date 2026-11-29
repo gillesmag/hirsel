@@ -108,9 +108,9 @@ pub(crate) unsafe fn adopt_socket(
     unsafe {
         let poller = (*sockets).poller()?;
         crate::tasks::attach_net(sockets, poller);
-        Ok((*sockets).insert(owned).unwrap_or_else(|| {
-            crate::run_stop::raise(crate::run_stop::Stop::from_static(b"HostHandles"))
-        }))
+        Ok((*sockets)
+            .insert(owned)
+            .unwrap_or_else(|| hirsel_rt_kernel::run_stop::stop_static(b"HostHandles")))
     }
 }
 
@@ -378,9 +378,7 @@ unsafe fn attempt(request: &mut Request, n: &mut NetworkRequest, first: bool) ->
                         match options(fd as i32, n.address.family, false, true) {
                             Ok(()) => Ok(Outcome {
                                 value: sockets.insert(owned).unwrap_or_else(|| {
-                                    crate::run_stop::raise(crate::run_stop::Stop::from_static(
-                                        b"HostHandles",
-                                    ))
+                                    hirsel_rt_kernel::run_stop::stop_static(b"HostHandles")
                                 }),
                                 ..Outcome::default()
                             }),

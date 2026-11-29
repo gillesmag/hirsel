@@ -1,7 +1,7 @@
 //! PACK-12 fused scope rows: one call that makes two enters, and one that makes
 //! a run of leaves. Each performs exactly the rows it stands for, in their
 //! order, through those rows' own entries.
-use crate::{Context, abi, isolate, steps};
+use crate::{Context, abi, isolate, limit, steps};
 
 /// The number of enters made (the second is tried only when the first is
 /// admitted) and the byte bound's `available` result, when its enter ran.
@@ -27,7 +27,7 @@ pub unsafe extern "C" fn hirsel_core_contain_enter(
     // SAFETY: each entry is called under the contract of its own row.
     unsafe {
         if order == 0 {
-            if let Err(capacity) = abi::limit_enter(&mut *context, bytes) {
+            if let Err(capacity) = limit::limit_enter(&mut *context, bytes) {
                 return Entered {
                     layers: 0,
                     room: capacity.available,
@@ -39,7 +39,7 @@ pub unsafe extern "C" fn hirsel_core_contain_enter(
             if !steps::hirsel_core_step_enter_at(context, steps, site) {
                 return Entered { layers: 0, room: 0 };
             }
-            match abi::limit_enter(&mut *context, bytes) {
+            match limit::limit_enter(&mut *context, bytes) {
                 Ok(()) => Entered { layers: 2, room: 0 },
                 Err(capacity) => Entered {
                     layers: 1,

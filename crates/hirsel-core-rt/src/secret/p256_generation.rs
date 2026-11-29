@@ -77,7 +77,7 @@ pub unsafe extern "C" fn hirsel_core_secret_p256_key(
             Err(error) => return key_capacity(error.value as usize, error.written as usize),
         };
         let provider = &*crate::entry::hirsel_core_capability_provider(context, random);
-        if crate::provide::owns(provider) {
+        if hirsel_rt_kernel::cell::owns(provider) {
             let mut point = [0; PUBLIC_LEN];
             let document = p256_key::generate_virtual(
                 |draw| {

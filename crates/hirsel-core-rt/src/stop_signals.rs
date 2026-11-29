@@ -169,7 +169,7 @@ extern "C" fn handle(signal: i32) {
             }
             NOTIFYING | RECEIVED => {
                 // A secret read's terminal modes go back first.
-                crate::process::restore_input_now();
+                hirsel_rt_kernel::process::restore_input_now();
                 // SAFETY: only async-signal-safe POSIX calls. Unblock this
                 // signal on this thread and take its default crash action.
                 unsafe {
@@ -214,7 +214,9 @@ fn relay(fd: i32, state: &Mutex<State>) {
             break;
         }
         if io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) {
-            crate::run_stop::record(crate::run_stop::Stop::from_static(b"Signal"));
+            hirsel_rt_kernel::run_stop::record(hirsel_rt_kernel::run_stop::Stop::from_static(
+                b"Signal",
+            ));
             return;
         }
     }
@@ -224,7 +226,7 @@ fn relay(fd: i32, state: &Mutex<State>) {
         std::mem::take(&mut state.tokens)
     };
     for token in tokens {
-        crate::tasks::hirsel_core_ready(token);
+        hirsel_rt_kernel::readiness::hirsel_core_ready(token);
     }
 }
 

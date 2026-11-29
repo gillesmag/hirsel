@@ -4,6 +4,7 @@ use crate::units::{
     launch::launch_planned,
     plan::{HostEnvelope, ReactorChoice, UntiedPlan},
 };
+use hirsel_rt_kernel::extent::HeapStock;
 
 const MIB: usize = 1 << 20;
 
@@ -68,14 +69,14 @@ fn shared_retention_cross_stock_eviction_and_idle_purge() {
         fibers.recycle(stack);
         assert_eq!(
             memory.retention.lock().unwrap().used,
-            crate::fiber::COMMIT + crate::task_heap::page_bytes()
+            crate::fiber::COMMIT + hirsel_rt_kernel::extent::page_bytes()
         );
 
         for _ in 0..3 {
             memory.put_unit_stack(UnitStack::new(plan.unit_stack_bytes));
         }
         let slabs = (0..64)
-            .map(|_| crate::task_heap::slabs::Slab::allocate(0).0)
+            .map(|_| hirsel_rt_kernel::extent::allocate_slab(0).0)
             .collect::<Vec<_>>();
         for slab in slabs {
             memory.put_slab(slab);
@@ -88,12 +89,12 @@ fn shared_retention_cross_stock_eviction_and_idle_purge() {
         assert_eq!(memory.retention.lock().unwrap().peak, 4 * MIB);
 
         // An emptied dedicated extent is shared stock as well.
-        use crate::{Context, block, task_heap::Heap};
+        use crate::{Context, block};
         let context = Context::with_unit_heap(MIB as u64);
         let bytes = 128 * 1024;
         let payer = context.payer();
         block::admit_storage(payer, Some(bytes as u64)).unwrap();
-        let ptr = Heap::allocate(&context, payer, bytes, 8, block::PLAIN, true);
+        let ptr = crate::task_heap::allocate(&context, payer, bytes, 8, block::PLAIN, true);
         // SAFETY: this context owns the live allocation.
         unsafe { block::free_in(&context, ptr, bytes as u64) };
         assert!(memory.has_retained());
@@ -102,7 +103,7 @@ fn shared_retention_cross_stock_eviction_and_idle_purge() {
         // is asleep with no runnable unit until this timer fires.
         super::super::park(Some(super::super::now() + 200_000_000));
         assert!(!memory.has_retained());
-        assert!(!crate::task_heap::has_retaining());
+        assert!(!hirsel_rt_kernel::task_heap::has_retaining());
     });
 }
 
@@ -113,7 +114,7 @@ fn reclaim_queue_byte_bound_and_sync_fallback() {
     plan.reclaim_slots = 128;
     let memory = Memory::new(plan);
     for _ in 0..4 {
-        let stack = UnitStack::new(MIB - crate::task_heap::page_bytes());
+        let stack = UnitStack::new(MIB - hirsel_rt_kernel::extent::page_bytes());
         assert_eq!(stack.len, MIB);
         memory.release(stack.len, Reclaim::UnitStack(stack));
     }
@@ -129,7 +130,7 @@ fn reclaim_queue_byte_bound_and_sync_fallback() {
     plan.reclaim_slots = 1;
     let memory = Memory::new(plan);
     for _ in 0..2 {
-        let stack = UnitStack::new(MIB - crate::task_heap::page_bytes());
+        let stack = UnitStack::new(MIB - hirsel_rt_kernel::extent::page_bytes());
         memory.release(stack.len, Reclaim::UnitStack(stack));
     }
     let work = memory.work.lock().unwrap();
@@ -209,7 +210,7 @@ fn stack_pair_admission_charging_and_guard_pages() {
         &|_| {
             let pool = super::super::pool();
             let memory = &pool.memory;
-            let page = crate::task_heap::page_bytes();
+            let page = hirsel_rt_kernel::extent::page_bytes();
             let pair_bytes = memory.pair_retained_bytes();
 
             // The initial root unit already has both guarded stacks admitted
@@ -345,8 +346,9 @@ fn batched_refill_coalescing_and_cross_unit_stack_scrub() {
             let memory = &pool.memory;
             let owner = super::super::running().unwrap();
             let pair_bytes = memory.pair_retained_bytes();
-            let committed_fresh = crate::fiber::commit_for_page(crate::task_heap::page_bytes())
-                + crate::task_heap::page_bytes();
+            let committed_fresh =
+                crate::fiber::commit_for_page(hirsel_rt_kernel::extent::page_bytes())
+                    + hirsel_rt_kernel::extent::page_bytes();
 
             // Wave 1: 16 cold helpers grow their root task stacks deep and exit.
             let done1 = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -458,7 +460,7 @@ fn reclamation_budget_prioritizes_maps_without_starvation() {
     let order = std::sync::Arc::new(Mutex::new(Vec::<u8>::new()));
     // Pre-fill reclamation queue to full budget BEFORE starting memory thread.
     for _ in 0..4 {
-        let stack = UnitStack::new(MIB - crate::task_heap::page_bytes());
+        let stack = UnitStack::new(MIB - hirsel_rt_kernel::extent::page_bytes());
         memory.release(stack.len, Reclaim::UnitStack(stack));
     }
     // Queue 4 urgent map jobs while releases are already pending.

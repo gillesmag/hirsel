@@ -16,7 +16,7 @@ impl ProviderPort {
     }
 
     pub(crate) fn is_served(&self) -> bool {
-        crate::provide::owns(&self.0)
+        hirsel_rt_kernel::cell::owns(&self.0)
     }
 
     #[cfg(feature = "prof")]
@@ -25,7 +25,7 @@ impl ProviderPort {
     }
 
     #[cfg(feature = "record")]
-    pub(crate) fn driven_by(&self, group: crate::tape::schedule::Group) -> bool {
+    pub(crate) fn driven_by(&self, group: hirsel_rt_kernel::recording::group::Group) -> bool {
         group.drives_replay(self.0)
     }
 

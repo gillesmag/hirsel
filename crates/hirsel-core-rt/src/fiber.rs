@@ -10,12 +10,11 @@
 //! retained stock. Recycling returns a stack that grew to its first `COMMIT`.
 //! The top 16 bytes hold two words: the low-water address (`top - 8`) and the
 //! async-signal-safe retired flag (`top - 16`).
-use crate::{
-    retention::{Budget, RETENTION, Retained},
-    run_stop::{
-        StackKind, Stop, current_slot, current_slot_here, current_slot_or_acquire,
-        maybe_release_slot,
-    },
+use crate::retention::{Budget, RETENTION, Retained};
+use hirsel_rt_kernel::run_stop::Stop;
+use hirsel_rt_kernel::stack_guard::{StackKind, low_word, retired_word};
+use hirsel_rt_kernel::worker_fault::{
+    current_slot, current_slot_here, current_slot_or_acquire, maybe_release_slot,
 };
 use std::{
     ptr::NonNull,
@@ -40,27 +39,9 @@ pub(crate) fn commit_for_page(page: usize) -> usize {
 const GROW: usize = 256 << 10;
 /// Bytes kept at the top for the low-water and retired words; a multiple of 16.
 const HEADER: usize = 16;
-/// Stack room checked before taking a lock or entering libc/allocator on a
-/// fiber stack (EMB-3 "The guard rule").
-pub const RUNTIME_ROOM: usize = 16 << 10;
-
-crate::units::moved_tls! { static STOP_FD: i32 = 2; }
-
 #[cfg(test)]
 #[path = "fiber_stop_tests.rs"]
 mod stop_tests;
-
-pub(crate) fn stop_fd() -> i32 {
-    STOP_FD.get()
-}
-pub(crate) fn set_stop_fd(fd: i32) -> i32 {
-    STOP_FD.replace(fd)
-}
-/// `set_stop_fd` on a stack that does not move threads (a worker's host stack).
-#[inline(always)]
-pub(crate) fn set_stop_fd_here(fd: i32) -> i32 {
-    STOP_FD.replace_here(fd)
-}
 
 #[cfg(feature = "prof")]
 pub(crate) fn profile_stack_top(sp: usize) -> Option<usize> {
@@ -89,13 +70,15 @@ pub(crate) fn guard(bounds: (usize, usize, usize)) {
 pub(crate) fn guard_full((bounds, kind): ((usize, usize, usize), StackKind)) {
     if kind == StackKind::None {
         if let Some(slot) = current_slot() {
-            slot.set_guard(0, 0, 0, StackKind::None);
+            // SAFETY: the current worker is clearing its own stack registration.
+            unsafe { slot.clear_guard() };
             maybe_release_slot();
         }
         return;
     }
     let slot = current_slot_or_acquire();
-    slot.set_guard(bounds.0, bounds.1, bounds.2, kind);
+    // SAFETY: the caller pins these bounds while the worker is on the stack.
+    unsafe { slot.set_guard(bounds.0, bounds.1, bounds.2, kind) };
 }
 
 /// The bounds `guard` last set: `(base, guard_end, top)`.
@@ -121,7 +104,7 @@ pub(crate) fn guarded_full() -> ((usize, usize, usize), StackKind) {
 
 fn guarded_full_raw() -> (usize, usize, usize, StackKind) {
     match current_slot() {
-        Some(slot) => slot.get_guard(),
+        Some(slot) => slot.bounds(),
         None => (0, 0, 0, StackKind::None),
     }
 }
@@ -136,87 +119,22 @@ pub(crate) fn guard_here(bounds: (usize, usize, usize)) {
     };
     if kind == StackKind::None {
         if let Some(slot) = current_slot_here() {
-            slot.set_guard(0, 0, 0, StackKind::None);
+            // SAFETY: the current worker is clearing its own stack registration.
+            unsafe { slot.clear_guard() };
             maybe_release_slot();
         }
         return;
     }
     let slot = current_slot_or_acquire();
-    slot.set_guard(bounds.0, bounds.1, bounds.2, kind);
-}
-
-/// Ensure at least `bytes` of **already-writable** stack below the current
-/// stack pointer (EMB-3 "The guard rule").
-///
-/// - Outside a guarded stack: returns `Ok(())`.
-/// - If `bytes` fits above `*low_word(top)`: fast-path `Ok(())` (zero syscalls).
-/// - If `bytes` would cross the hard guard page: returns `Err(Stop("Stack"))`
-///   without hitting the guard page.
-/// - If `bytes` fits above the hard guard but crosses `low_word`: pre-commits
-///   the intervening pages with `mprotect` before any lock/libc entry; on
-///   `mprotect` failure, marks the stack retired and returns `Err(Stop("HostMemory"))`.
-#[inline(always)]
-pub fn room(bytes: usize) -> Result<(), Stop> {
-    let Some(slot) = current_slot() else {
-        return Ok(());
-    };
-    let (base, guard_end, top, kind) = slot.get_guard();
-    if kind == StackKind::None || guard_end == 0 {
-        return Ok(());
-    }
-    let here = 0u8;
-    let sp = std::hint::black_box(&here as *const u8).addr();
-    // SAFETY: active guarded stack's top header page is always writable.
-    let low = unsafe { *low_word(top) };
-    if sp >= low && sp - low >= bytes {
-        return Ok(());
-    }
-    room_slow(base, guard_end, top, sp, low, bytes)
-}
-
-#[cold]
-#[inline(never)]
-fn room_slow(
-    base: usize,
-    guard_end: usize,
-    top: usize,
-    sp: usize,
-    low: usize,
-    bytes: usize,
-) -> Result<(), Stop> {
-    if sp < guard_end || sp - guard_end < bytes {
-        return Err(Stop::from_static(b"Stack"));
-    }
-    let page_bytes = guard_end - base;
-    let target = (sp - bytes) & !(page_bytes - 1);
-    let from = target.max(guard_end);
-    if from < low {
-        // SAFETY: `[from, low)` lies strictly inside this stack's private
-        // mapping above its guard page and below its current low-water mark.
-        let rc = unsafe {
-            libc::mprotect(
-                std::ptr::with_exposed_provenance_mut(from),
-                low - from,
-                libc::PROT_READ | libc::PROT_WRITE,
-            )
-        };
-        if rc != 0 {
-            // Fail closed: do not advance low_word; retire this stack whole.
-            // SAFETY: header page is always writable.
-            unsafe { (*retired_word(top)).store(1, Release) };
-            return Err(Stop::from_static(b"HostMemory"));
-        }
-        // SAFETY: `mprotect` succeeded, so `[from, top)` is writable.
-        unsafe { *low_word(top) = from };
-    }
-    Ok(())
+    // SAFETY: the caller pins these bounds while the worker is on the stack.
+    unsafe { slot.set_guard(bounds.0, bounds.1, bounds.2, kind) };
 }
 
 /// Install the process fault handler if not yet installed (never touches the
 /// calling thread's alternate signal stack).
 pub(crate) fn arm() {
     if let Err(stop) = fault::arm() {
-        crate::run_stop::raise(stop);
+        hirsel_rt_kernel::run_stop::raise(stop);
     }
 }
 
@@ -227,7 +145,7 @@ pub(crate) fn try_page() -> Result<usize, Stop> {
 
 #[cfg(test)]
 fn page() -> usize {
-    try_page().unwrap_or_else(|stop| crate::run_stop::raise(stop))
+    try_page().unwrap_or_else(|stop| hirsel_rt_kernel::run_stop::raise(stop))
 }
 
 pub(crate) fn try_page_bytes(value: libc::c_long) -> Result<usize, Stop> {
@@ -239,7 +157,7 @@ pub(crate) fn try_page_bytes(value: libc::c_long) -> Result<usize, Stop> {
 
 #[cfg(test)]
 fn page_bytes(value: libc::c_long) -> usize {
-    try_page_bytes(value).unwrap_or_else(|stop| crate::run_stop::raise(stop))
+    try_page_bytes(value).unwrap_or_else(|stop| hirsel_rt_kernel::run_stop::raise(stop))
 }
 
 pub(crate) struct Stack {
@@ -252,7 +170,7 @@ pub(crate) struct Stack {
 
 impl Stack {
     pub(crate) fn new() -> Self {
-        Self::try_new().unwrap_or_else(|stop| crate::run_stop::raise(stop))
+        Self::try_new().unwrap_or_else(|stop| hirsel_rt_kernel::run_stop::raise(stop))
     }
 
     pub(crate) fn try_new() -> Result<Self, Stop> {
@@ -367,7 +285,7 @@ impl Stack {
     }
 
     pub(crate) fn new_batch(count: usize) -> Vec<Self> {
-        Self::try_new_batch(count).unwrap_or_else(|stop| crate::run_stop::raise(stop))
+        Self::try_new_batch(count).unwrap_or_else(|stop| hirsel_rt_kernel::run_stop::raise(stop))
     }
 
     pub(crate) fn bounds(&self) -> (usize, usize, usize) {
@@ -534,7 +452,7 @@ impl Stack {
 
     pub(crate) fn trim(&self) {
         if let Err(stop) = self.try_trim() {
-            crate::run_stop::raise(stop);
+            hirsel_rt_kernel::run_stop::raise(stop);
         }
     }
 
@@ -554,7 +472,10 @@ impl Stack {
         if low < end {
             // SAFETY: the caller owns these complete writable pages, none of
             // which contains the cut point or the stack header.
-            unsafe { crate::host::sys::discard(low, end - low) };
+            unsafe {
+                hirsel_rt_kernel::host::discard(low, end - low)
+                    .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"HostMemory"))
+            };
         }
     }
 }
@@ -583,16 +504,6 @@ fn release(guard_end: usize, top: usize, committed: usize) -> Result<(), Stop> {
         *low_word(top) = committed;
         Ok(())
     }
-}
-
-/// The low-water word of the stack whose reservation ends at `top`.
-fn low_word(top: usize) -> *mut usize {
-    std::ptr::with_exposed_provenance_mut::<usize>(top - size_of::<usize>())
-}
-
-/// Async-signal-safe retired flag stored in the unused half of `HEADER`.
-fn retired_word(top: usize) -> *const AtomicUsize {
-    std::ptr::with_exposed_provenance::<AtomicUsize>(top - 2 * size_of::<usize>())
 }
 
 impl Drop for Stack {
@@ -659,11 +570,11 @@ impl Stock {
 
     pub(crate) fn take(&mut self) -> Stack {
         self.try_take()
-            .unwrap_or_else(|stop| crate::run_stop::raise(stop))
+            .unwrap_or_else(|stop| hirsel_rt_kernel::run_stop::raise(stop))
     }
 
     pub(crate) fn recycle(&mut self, stack: Stack) {
-        if stack.is_retired() || crate::run_stop::is_ended() {
+        if stack.is_retired() || hirsel_rt_kernel::run_stop::is_ended() {
             // Retired stacks or ended-generation stacks are never trimmed or
             // recycled: Drop unmaps the entire reservation whole with munmap.
             drop(stack);
@@ -671,7 +582,7 @@ impl Stock {
         }
         if let Err(stop) = stack.try_trim() {
             drop(stack);
-            crate::run_stop::raise(stop);
+            hirsel_rt_kernel::run_stop::raise(stop);
         }
         self.recycle_trimmed(stack);
     }
@@ -679,13 +590,13 @@ impl Stock {
     /// Recycle a finished task's stack. A root task returns its trimmed stack
     /// to its owning unit so the unit can recycle the guarded pair together.
     pub(crate) fn recycle_ended(&mut self, is_root: bool, stack: Stack) {
-        if stack.is_retired() || crate::run_stop::is_ended() {
+        if stack.is_retired() || hirsel_rt_kernel::run_stop::is_ended() {
             drop(stack);
             return;
         }
         if let Err(stop) = stack.try_trim() {
             drop(stack);
-            crate::run_stop::raise(stop);
+            hirsel_rt_kernel::run_stop::raise(stop);
         }
         let stack = if is_root {
             match crate::units::return_root_stack(stack) {

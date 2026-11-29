@@ -1,6 +1,6 @@
 //! The checker's seam: the pool's atomics, locks, thread parks, clock and
 //! epoll/eventfd calls as scheduling points (see `units_check.rs`).
-use super::{Wait, lock, me, note, point, quiet, shown};
+use super::{Wait, lock, me, note, point, quiet, t0};
 use std::panic::Location;
 use std::sync::atomic::Ordering;
 
@@ -14,154 +14,8 @@ fn at_point(addr: usize, op: &'static str, at: &'static Location<'static>) {
     }
 }
 
-macro_rules! int_atomic {
-    ($name:ident, $t:ty) => {
-        #[repr(transparent)]
-        pub(crate) struct $name(std::sync::atomic::$name);
-        impl $name {
-            pub(crate) const fn new(v: $t) -> Self {
-                Self(std::sync::atomic::$name::new(v))
-            }
-            fn a(&self) -> usize {
-                self as *const Self as usize
-            }
-            pub(crate) fn raw(&self) -> $t {
-                self.0.load(Ordering::SeqCst)
-            }
-            #[track_caller]
-            pub(crate) fn load(&self, o: Ordering) -> $t {
-                at_point(self.a(), "load", Location::caller());
-                let v = self.0.load(o);
-                note(|| format!("{}", shown(v as u64)));
-                v
-            }
-            #[track_caller]
-            pub(crate) fn store(&self, v: $t, o: Ordering) {
-                at_point(self.a(), "store", Location::caller());
-                self.0.store(v, o);
-                note(|| format!("{}", shown(v as u64)));
-            }
-            #[track_caller]
-            pub(crate) fn swap(&self, v: $t, o: Ordering) -> $t {
-                at_point(self.a(), "swap", Location::caller());
-                let r = self.0.swap(v, o);
-                note(|| format!("{} => {}", shown(r as u64), shown(v as u64)));
-                r
-            }
-            #[track_caller]
-            pub(crate) fn compare_exchange(
-                &self,
-                c: $t,
-                n: $t,
-                s: Ordering,
-                f: Ordering,
-            ) -> Result<$t, $t> {
-                at_point(self.a(), "compare_exchange", Location::caller());
-                let r = self.0.compare_exchange(c, n, s, f);
-                note(|| format!("{c}=>{n}: {r:?}"));
-                r
-            }
-            #[track_caller]
-            pub(crate) fn fetch_update<F: FnMut($t) -> Option<$t>>(
-                &self,
-                s: Ordering,
-                f: Ordering,
-                g: F,
-            ) -> Result<$t, $t> {
-                at_point(self.a(), "fetch_update", Location::caller());
-                let r = self.0.fetch_update(s, f, g);
-                let now = self.0.load(Ordering::SeqCst);
-                note(|| format!("{r:?} => {now}"));
-                r
-            }
-            #[track_caller]
-            pub(crate) fn try_update<F: FnMut($t) -> Option<$t>>(
-                &self,
-                s: Ordering,
-                f: Ordering,
-                g: F,
-            ) -> Result<$t, $t> {
-                at_point(self.a(), "try_update", Location::caller());
-                let r = self.0.try_update(s, f, g);
-                let now = self.0.load(Ordering::SeqCst);
-                note(|| format!("{r:?} => {now}"));
-                r
-            }
-            #[track_caller]
-            pub(crate) fn fetch_add(&self, v: $t, o: Ordering) -> $t {
-                at_point(self.a(), "fetch_add", Location::caller());
-                let r = self.0.fetch_add(v, o);
-                note(|| format!("{} +{}", shown(r as u64), shown(v as u64)));
-                r
-            }
-            #[track_caller]
-            pub(crate) fn fetch_sub(&self, v: $t, o: Ordering) -> $t {
-                at_point(self.a(), "fetch_sub", Location::caller());
-                let r = self.0.fetch_sub(v, o);
-                note(|| format!("{} -{}", shown(r as u64), shown(v as u64)));
-                r
-            }
-            #[track_caller]
-            pub(crate) fn fetch_min(&self, v: $t, o: Ordering) -> $t {
-                at_point(self.a(), "fetch_min", Location::caller());
-                let r = self.0.fetch_min(v, o);
-                note(|| format!("{} min {}", shown(r as u64), shown(v as u64)));
-                r
-            }
-            #[track_caller]
-            pub(crate) fn fetch_max(&self, v: $t, o: Ordering) -> $t {
-                at_point(self.a(), "fetch_max", Location::caller());
-                let r = self.0.fetch_max(v, o);
-                note(|| format!("{} max {}", shown(r as u64), shown(v as u64)));
-                r
-            }
-            #[track_caller]
-            pub(crate) fn fetch_or(&self, v: $t, o: Ordering) -> $t {
-                at_point(self.a(), "fetch_or", Location::caller());
-                let r = self.0.fetch_or(v, o);
-                note(|| format!("{} or {}", shown(r as u64), shown(v as u64)));
-                r
-            }
-        }
-    };
-}
-int_atomic!(AtomicU8, u8);
-int_atomic!(AtomicU32, u32);
-int_atomic!(AtomicU64, u64);
-int_atomic!(AtomicUsize, usize);
-
-#[repr(transparent)]
-pub(crate) struct AtomicBool(std::sync::atomic::AtomicBool);
-impl AtomicBool {
-    pub(crate) const fn new(v: bool) -> Self {
-        Self(std::sync::atomic::AtomicBool::new(v))
-    }
-    fn a(&self) -> usize {
-        self as *const Self as usize
-    }
-    pub(crate) fn raw(&self) -> bool {
-        self.0.load(Ordering::SeqCst)
-    }
-    #[track_caller]
-    pub(crate) fn load(&self, o: Ordering) -> bool {
-        at_point(self.a(), "load", Location::caller());
-        let v = self.0.load(o);
-        note(|| format!("{v}"));
-        v
-    }
-    #[track_caller]
-    pub(crate) fn store(&self, v: bool, o: Ordering) {
-        at_point(self.a(), "store", Location::caller());
-        self.0.store(v, o);
-        note(|| format!("{v}"));
-    }
-    #[track_caller]
-    pub(crate) fn swap(&self, v: bool, o: Ordering) -> bool {
-        at_point(self.a(), "swap", Location::caller());
-        let r = self.0.swap(v, o);
-        note(|| format!("{r} => {v}"));
-        r
-    }
+pub(super) fn observe_atomics() {
+    hirsel_rt_kernel::unit::atomics::observe(at_point, |text| note(text), shown);
 }
 
 #[repr(transparent)]
@@ -435,4 +289,25 @@ pub(crate) fn wake(waker: hirsel_core_net::ready::Waker) {
         .expect("write on an unmodelled descriptor");
     st.kernel.slots[k].wake = true;
     st.wake_epoll(k);
+}
+
+/// An integer as the trace shows it: a value near modelled time as an
+/// instant since the start, so traces do not depend on the real clock.
+pub(super) fn shown(v: u64) -> String {
+    let t = t0();
+    if v == u64::MAX {
+        "MAX".into()
+    } else if v > t.saturating_sub(20_000_000_000) && v < t + 1_000_000_000_000 {
+        format!("t{}", rel(v))
+    } else {
+        v.to_string()
+    }
+}
+/// A modelled instant as microseconds since the start, or "none".
+pub(super) fn rel(t: u64) -> String {
+    if t == u64::MAX {
+        "none".into()
+    } else {
+        format!("{:.3}us", t.saturating_sub(t0()) as f64 / 1000.0)
+    }
 }

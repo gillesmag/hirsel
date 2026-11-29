@@ -1,10 +1,10 @@
 use crate::{
-    Capacity, Context,
+    Context,
     abi::*,
     block::{Block, PLAIN},
-    limit::Funding,
 };
 use hirsel_core_layout::{abi_layout::*, charge};
+use hirsel_rt_kernel::limit::Capacity;
 
 #[test]
 fn limits_reserve_then_handover_survivors_and_reclaim_records() {
@@ -53,14 +53,17 @@ fn empty_scope_fast_path_refunds_unused_bytes() {
 
 #[test]
 fn ended_parent_with_live_child_forwards_reservations_and_compresses() {
-    let root = Funding::root(1024);
+    let root = crate::limit::Scheduler::root(1024);
     let outer = root.reserve(800).unwrap();
     let inner = outer.reserve(600).unwrap();
     let leaf = inner.reserve(400).unwrap();
     leaf.admit(Some(100)).unwrap();
-    outer.end();
-    inner.end();
-    leaf.end();
+    // SAFETY: each live reservation closes once in ancestor-first order.
+    unsafe {
+        outer.end();
+        inner.end();
+        leaf.end();
+    }
     assert_eq!(root.available(), 924);
     leaf.refund(100);
     assert_eq!(root.available(), 1024);
@@ -68,7 +71,8 @@ fn ended_parent_with_live_child_forwards_reservations_and_compresses() {
     assert_eq!(root.records(), 1);
     for _ in 0..1000 {
         let r = root.reserve(1).unwrap();
-        r.end();
+        // SAFETY: this reservation was just opened.
+        unsafe { r.end() };
     }
     assert_eq!(root.records(), 1);
 }
@@ -212,15 +216,15 @@ fn frozen_prefixes_match_the_emitter_contract() {
     );
     assert_eq!(std::mem::offset_of!(Context, events), CONTEXT_EVENTS);
     assert_eq!(
-        std::mem::offset_of!(crate::tasks::Task, arc_runtime),
+        std::mem::offset_of!(crate::tasks::Task, running.arc_runtime),
         TASK_ARC_REPLAY
     );
     assert_eq!(
-        std::mem::offset_of!(crate::limit::LimitRecord, available),
+        std::mem::offset_of!(hirsel_rt_kernel::limit::LimitRecord, available),
         LIMIT_AVAILABLE
     );
     assert_eq!(
-        std::mem::offset_of!(crate::limit::LimitRecord, outstanding),
+        std::mem::offset_of!(hirsel_rt_kernel::limit::LimitRecord, outstanding),
         LIMIT_OUTSTANDING
     );
     assert_eq!(std::mem::offset_of!(Region, cursor), REGION_CURSOR);
@@ -467,7 +471,7 @@ fn page_funding_and_balances_match_the_inline_contract() {
                 );
                 let pointer = std::ptr::NonNull::new(allocation.pointer).unwrap();
                 assert_eq!(hirsel_core_block_payer(pointer), ctx.limit_record());
-                assert_eq!(crate::task_heap::kind(pointer), kind);
+                assert_eq!(hirsel_rt_kernel::task_heap::release::kind(pointer), kind);
                 assert_eq!(ctx.available(), 4096 - charge);
                 hirsel_core_free_value(&ctx, pointer, charge);
                 assert_eq!(ctx.available(), 4096);
@@ -490,9 +494,12 @@ fn leaf_buffer_growth_preserves_plain_kind_and_installs_current_payer() {
             hirsel_core_block_payer(grown.pointer()),
             context.limit_record()
         );
-        assert_eq!(crate::task_heap::kind(grown.pointer()), crate::block::PLAIN);
         assert_eq!(
-            crate::task_heap::kind(original.pointer()),
+            hirsel_rt_kernel::task_heap::release::kind(grown.pointer()),
+            crate::block::PLAIN
+        );
+        assert_eq!(
+            hirsel_rt_kernel::task_heap::release::kind(original.pointer()),
             crate::block::PLAIN
         );
         std::ptr::copy_nonoverlapping(original.pointer().as_ptr(), grown.pointer().as_ptr(), 8);
@@ -530,27 +537,10 @@ fn the_header_numbers_every_event_kind_as_the_table_does() {
     assert_eq!(published, table);
 }
 
-fn reexecute_heap_test(name: &str, child_flag: &str) -> bool {
-    if std::env::var_os(child_flag).is_some() {
-        return false;
-    }
-    let output = crate::test_process::command()
-        .args(["--exact", name])
-        .env(child_flag, "1")
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "child output: {:?}",
-        String::from_utf8_lossy(&output.stdout)
-    );
-    true
-}
-
 #[cfg(target_os = "linux")]
 #[test]
 fn shared_heap_keeps_other_tasks_live_after_a_foreign_return() {
-    if reexecute_heap_test(
+    if crate::test_process::run_with_child_flag(
         "tests::shared_heap_keeps_other_tasks_live_after_a_foreign_return",
         "HIRSEL_SHARED_PAGE_TEST_CHILD",
     ) {
@@ -558,9 +548,10 @@ fn shared_heap_keeps_other_tasks_live_after_a_foreign_return() {
     }
 
     const LIMIT: u64 = 17;
-    use crate::task_heap::{page_bytes, purge};
+    use hirsel_rt_kernel::extent::page_bytes;
+    use hirsel_rt_kernel::task_heap::purge;
     let native_page = |block: &Block| block.pointer().addr().get() / page_bytes();
-    let heap = std::sync::Arc::<crate::task_heap::Heap>::default();
+    let heap = crate::task_heap::new_heap();
     let mut first = Context::new(LIMIT);
     first.share_heap(heap.clone());
     let mut second = Context::new(LIMIT);
@@ -623,7 +614,7 @@ fn pause_foreign_return(
     let gate = std::sync::Arc::new(std::sync::Barrier::new(2));
     let peer = gate.clone();
     let foreign = std::thread::spawn(move || {
-        crate::task_heap::before_foreign_return(move || {
+        hirsel_rt_kernel::task_heap::before_foreign_return(move || {
             peer.wait();
             peer.wait();
         });
@@ -696,7 +687,7 @@ fn migrated_context_keeps_the_slot_of_an_in_flight_foreign_return() {
 #[cfg(target_os = "linux")]
 #[test]
 fn close_hands_an_in_flight_foreign_return_to_idle_purge() {
-    if reexecute_heap_test(
+    if crate::test_process::run_with_child_flag(
         "tests::close_hands_an_in_flight_foreign_return_to_idle_purge",
         "HIRSEL_FOREIGN_CLOSE_TEST_CHILD",
     ) {
@@ -709,7 +700,13 @@ fn close_hands_an_in_flight_foreign_return_to_idle_purge() {
     let mapped = || {
         let mut flag = 0;
         // SAFETY: mincore checks the mapping without accessing the payload.
-        unsafe { libc::mincore(address as *mut _, crate::task_heap::page_bytes(), &mut flag) == 0 }
+        unsafe {
+            libc::mincore(
+                address as *mut _,
+                hirsel_rt_kernel::extent::page_bytes(),
+                &mut flag,
+            ) == 0
+        }
     };
     let (gate, foreign) = pause_foreign_return(block);
     context.current.drain();
@@ -726,7 +723,7 @@ fn close_hands_an_in_flight_foreign_return_to_idle_purge() {
         mapped_while_publishing,
         "close unmapped the publisher's slot"
     );
-    crate::task_heap::purge();
+    hirsel_rt_kernel::task_heap::purge();
     assert!(!mapped(), "the return to a closed heap escaped reclamation");
 }
 
@@ -734,13 +731,13 @@ fn close_hands_an_in_flight_foreign_return_to_idle_purge() {
 fn same_size_own_blocks_reuse_mappings_and_pack_small_slots() {
     // This law observes a cold mapping before measuring reuse. Run it apart
     // from other tests whose heaps can share a mapped slab range.
-    if reexecute_heap_test(
+    if crate::test_process::run_with_child_flag(
         "tests::same_size_own_blocks_reuse_mappings_and_pack_small_slots",
         "HIRSEL_COLD_SLAB_TEST_CHILD",
     ) {
         return;
     }
-    use crate::task_heap::MAP_REQUESTS;
+    use hirsel_rt_kernel::extent::MAP_REQUESTS;
     let mut context = Context::new(1_000_000);
     let before = MAP_REQUESTS.with(std::cell::Cell::get);
     let mut requests_after_first = 0;
@@ -790,7 +787,7 @@ fn same_size_own_blocks_reuse_mappings_and_pack_small_slots() {
 
 #[test]
 fn cross_task_slots_return_to_the_allocating_heap_and_survive_its_exit() {
-    use crate::task_heap::MAP_REQUESTS;
+    use hirsel_rt_kernel::extent::MAP_REQUESTS;
     let context = Context::new(4096);
     let block = Block::new(&context, Some(24), 24, 8).unwrap();
     let original = block.pointer().as_ptr().expose_provenance();
@@ -833,7 +830,7 @@ fn cross_task_slots_return_to_the_allocating_heap_and_survive_its_exit() {
 fn trimmed_slab_pages_keep_survivors_and_hand_each_slot_out_once() {
     const WORDS: usize = 5;
     let context = Context::new(10_000_000);
-    let page = crate::task_heap::page_bytes();
+    let page = hirsel_rt_kernel::extent::page_bytes();
     let write = |block: &Block, value: u64| {
         for word in 0..WORDS {
             // SAFETY: a live 40-byte block has five aligned writable words.
@@ -900,13 +897,13 @@ fn trimmed_slab_pages_keep_survivors_and_hand_each_slot_out_once() {
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
 fn closed_task_heaps_unmap_their_emptied_pages() {
-    if reexecute_heap_test(
+    if crate::test_process::run_with_child_flag(
         "tests::closed_task_heaps_unmap_their_emptied_pages",
         "CLOSED_TASK_HEAPS_TEST_CHILD",
     ) {
         return;
     }
-    use crate::task_heap::MAP_REQUESTS;
+    use hirsel_rt_kernel::extent::MAP_REQUESTS;
     {
         let before = MAP_REQUESTS.with(std::cell::Cell::get);
         let context = Context::new(4096);
@@ -949,7 +946,7 @@ fn closed_task_heaps_unmap_their_emptied_pages() {
         assert_eq!(context.available(), 64);
     };
     // Heaps take shards in turn; one task each reserves every shard's first range.
-    (0..crate::task_heap::slabs::SHARD_COUNT).for_each(|_| task());
+    (0..hirsel_rt_kernel::shards::SHARD_COUNT).for_each(|_| task());
     let before = mapped_kib();
     for _ in 0..1000 {
         task();
@@ -1005,8 +1002,8 @@ fn repeated_sequence_growth_keeps_peak_rss_bounded() {
     let document = || {
         let payer = context.payer();
         crate::block::admit_storage(payer, Some(START as u64)).unwrap();
-        let heap = context.heap.get_or_init(std::sync::Arc::default);
-        let initial = crate::task_heap::Heap::allocate(&context, payer, START, 8, PLAIN, true);
+        let heap = context.heap.get_or_init(crate::task_heap::new_heap);
+        let initial = crate::task_heap::allocate(&context, payer, START, 8, PLAIN, true);
         let mut carrier = Carrier {
             data: initial.as_ptr(),
             len: 0,

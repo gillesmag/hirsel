@@ -126,7 +126,7 @@ fn recycled_stacks_come_back_trimmed_whether_kept_or_surplus() {
     let shape = |stack: &super::Stack| {
         let (base, guard_end, _) = stack.bounds();
         // SAFETY: an idle stack's top word is always writable.
-        let low = unsafe { *super::low_word(stack.top()) };
+        let low = unsafe { *hirsel_rt_kernel::stack_guard::low_word(stack.top()) };
         (stack.len, guard_end - base, stack.top() - low)
     };
     let fresh = (page + super::RESERVE, page, super::COMMIT);
@@ -213,7 +213,10 @@ fn network_idle_returns_cached_stack_pages_and_keeps_the_reservations() {
     unsafe {
         assert_eq!(bottom.read_volatile(), 0);
         assert_eq!(other_bottom.read_volatile(), 0);
-        assert_eq!(super::low_word(stack.top()).read(), bottom.addr());
+        assert_eq!(
+            hirsel_rt_kernel::stack_guard::low_word(stack.top()).read(),
+            bottom.addr()
+        );
         bottom.write_volatile(11);
     }
     stock.recycle(stack);

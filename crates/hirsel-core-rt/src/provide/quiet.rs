@@ -18,23 +18,7 @@ pub(super) fn register(waits: &Waits, token: u64, state: *mut u8) {
     lock(waits).insert(token, (state.addr(), crate::tasks::run_tag()));
 }
 
-/// Which waits a quiescence answers.
-#[derive(Clone, Copy)]
-pub(crate) enum Scope {
-    /// Those of one run, by its tag.
-    Run(usize),
-    /// The one wait of an operation with no scheduler.
-    Token(u64),
-}
-
-impl Scope {
-    fn has(self, token: u64, run: usize) -> bool {
-        match self {
-            Scope::Run(r) => r == run,
-            Scope::Token(t) => t == token,
-        }
-    }
-}
+use hirsel_rt_kernel::cell::Scope;
 
 /// The scope is quiescent (FAIL-15): wake its `clock.idle` waits, and if none
 /// of them advances time, answer `None` to each `next` with no queued call.

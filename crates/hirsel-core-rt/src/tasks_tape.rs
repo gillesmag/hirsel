@@ -1,19 +1,19 @@
 use super::*;
 
 #[cfg(feature = "record")]
-pub(crate) fn provider_group() -> Option<crate::tape::schedule::Group> {
-    let task = if CURRENT.get().is_null() {
+pub(crate) fn provider_group() -> Option<hirsel_rt_kernel::recording::group::Group> {
+    let task = if crate::tasks::current_task().is_null() {
         CALLBACK_TASK.get()
     } else {
-        CURRENT.get()
+        crate::tasks::current_task()
     };
     // SAFETY: the callback's task is pinned for the synchronous callback.
-    unsafe { task.as_ref().and_then(|t| t.group) }
+    unsafe { task.as_ref().and_then(|t| t.running.group) }
 }
 
 #[cfg(feature = "record")]
 pub(crate) fn provider_pump() -> bool {
-    if !CURRENT.get().is_null() {
+    if !crate::tasks::current_task().is_null() {
         return false;
     }
     // SAFETY: CALLBACK_TASK pins its task during the callback.
@@ -26,14 +26,10 @@ pub(crate) fn provider_pump() -> bool {
 }
 
 #[cfg(feature = "record")]
-pub(crate) fn current_group() -> Option<crate::tape::schedule::Group> {
-    let task = CURRENT.get();
-    // SAFETY: CURRENT pins its task, or is null outside a task.
-    unsafe { task.as_ref().and_then(|t| t.group) }
-}
-
-#[cfg(feature = "record")]
-pub(super) unsafe fn live_index(task: *mut Task, group: crate::tape::schedule::Group) -> u64 {
+pub(super) unsafe fn live_index(
+    task: *mut Task,
+    group: hirsel_rt_kernel::recording::group::Group,
+) -> u64 {
     if group.task == 0 {
         return 0;
     }
@@ -44,7 +40,9 @@ pub(super) unsafe fn live_index(task: *mut Task, group: crate::tape::schedule::G
         // child ordinals in creation order, so only older tasks can rank lower.
         let mut at = (*task).all;
         while !at.is_null() {
-            if (*at).state != State::Ended && (*at).group.is_some_and(|g| g.task < group.task) {
+            if (*at).state != State::Ended
+                && (*at).running.group.is_some_and(|g| g.task < group.task)
+            {
                 index += 1;
             }
             at = (*at).all;
@@ -55,11 +53,11 @@ pub(super) unsafe fn live_index(task: *mut Task, group: crate::tape::schedule::G
 
 #[cfg(feature = "record")]
 pub(crate) fn group_index() -> u64 {
-    let task = CURRENT.get();
+    let task = crate::tasks::current_task();
     // SAFETY: CURRENT pins the task while a provider issues synchronously.
     unsafe {
         task.as_ref()
-            .and_then(|t| t.group)
+            .and_then(|t| t.running.group)
             .map_or(0, |g| live_index(task, g))
     }
 }
@@ -67,7 +65,7 @@ pub(crate) fn group_index() -> u64 {
 #[cfg(feature = "record")]
 #[inline(never)]
 pub(super) fn replay_boundary(provider_entry: bool) {
-    replay_boundary_for(CURRENT.get(), provider_entry);
+    replay_boundary_for(crate::tasks::current_task(), provider_entry);
 }
 
 #[cfg(feature = "record")]
@@ -75,12 +73,12 @@ pub(super) fn replay_boundary(provider_entry: bool) {
 pub(super) fn replay_boundary_for(task: *mut Task, provider_entry: bool) {
     // SAFETY: called with the active task. No scheduler reference survives a switch.
     unsafe {
-        if task.is_null() || !(*task).replay {
+        if task.is_null() || !(*task).running.replay {
             return;
         }
-        let group = (*task).group.unwrap();
-        use crate::tape::schedule::Turn;
-        if (*task).latest_pair {
+        let group = (*task).running.group.unwrap();
+        use hirsel_rt_kernel::recording::group::Turn;
+        if (*task).running.latest_pair {
             if !matches!(group.turn(), Turn::Fifo | Turn::Event(Some(_))) {
                 group.fail();
             }
@@ -132,13 +130,13 @@ pub(crate) fn before_tape_frame(group: Group, ending: bool) {
 
 #[cfg(feature = "record")]
 fn tape_boundary(group: Group, ending: bool) {
-    let task = CURRENT.get();
+    let task = crate::tasks::current_task();
     // SAFETY: CURRENT pins the live opener; checkpoint borrows no task fields.
     unsafe {
-        if task.is_null() || !(*task).replay || (*task).group.is_none() {
+        if task.is_null() || !(*task).running.replay || (*task).running.group.is_none() {
             return;
         }
-        use crate::tape::schedule::Turn;
+        use hirsel_rt_kernel::recording::group::Turn;
         loop {
             match group.turn() {
                 Turn::Fifo | Turn::Event(None | Some(0)) | Turn::Take => return,
@@ -160,7 +158,7 @@ fn tape_boundary(group: Group, ending: bool) {
 
 #[cfg(feature = "record")]
 pub(crate) fn attach_tape(group: Group) {
-    let task = CURRENT.get();
+    let task = crate::tasks::current_task();
     if !task.is_null() {
         // SAFETY: the entry fixture owns the running task and its scheduler.
         unsafe {
@@ -172,15 +170,15 @@ pub(crate) fn attach_tape(group: Group) {
 
 #[cfg(feature = "record")]
 pub(super) fn join(task: &mut Task, group: Group) {
-    task.group = Some(group);
-    task.replay = group.replaying();
-    task.arc_runtime |= task.replay;
-    task.arc_hooks = true;
+    task.running.group = Some(group);
+    task.running.replay = group.replaying();
+    task.running.arc_runtime |= task.running.replay;
+    task.running.arc_hooks = true;
 }
 
 #[cfg(feature = "record")]
 pub(crate) fn detach_tape(group: Group) {
-    let task = CURRENT.get();
+    let task = crate::tasks::current_task();
     if !task.is_null() {
         // SAFETY: the active task owns the scheduler through the seal.
         unsafe {
@@ -188,9 +186,9 @@ pub(crate) fn detach_tape(group: Group) {
             if tape.is_some_and(|open| open.same(group)) {
                 *tape = None;
             }
-            if (*task).group.is_some_and(|open| open.same(group)) {
-                (*task).group = None;
-                (*task).replay = false;
+            if (*task).running.group.is_some_and(|open| open.same(group)) {
+                (*task).running.group = None;
+                (*task).running.replay = false;
             }
         }
     }
@@ -204,7 +202,7 @@ impl Scheduler {
         unsafe {
             while !task.is_null() {
                 if (*task).state != State::Ended
-                    && let Some(member) = (*task).group
+                    && let Some(member) = (*task).running.group
                 {
                     live.push((member.task, task));
                 }
@@ -220,7 +218,7 @@ impl Scheduler {
         // SAFETY: scheduler owns the creation list; retired tasks are unlinked.
         unsafe {
             while !task.is_null() {
-                if (*task).group.is_some_and(|g| g.task == id) {
+                if (*task).running.group.is_some_and(|g| g.task == id) {
                     return task;
                 }
                 task = (*task).all;
@@ -233,8 +231,8 @@ impl Scheduler {
     pub(super) unsafe fn record_turn(&self, task: *mut Task) {
         // SAFETY: the dispatcher owns the task until it switches to it.
         unsafe {
-            if !(*task).replay
-                && let Some(group) = (*task).group
+            if !(*task).running.replay
+                && let Some(group) = (*task).running.group
             {
                 group.dispatch();
             }
@@ -251,7 +249,7 @@ impl Scheduler {
         // SAFETY: idle owns tasks; retirement removes queued requests.
         unsafe {
             for task in std::mem::take(&mut self.outside_cancels) {
-                if let Some(group) = (*task).group
+                if let Some(group) = (*task).running.group
                     && group.cancel(None)
                 {
                     cancel_flag(task).store(true, Ordering::Release);
@@ -262,7 +260,7 @@ impl Scheduler {
                 }
             }
             if let Some(group) = self.tape {
-                use crate::tape::schedule::Turn;
+                use hirsel_rt_kernel::recording::group::Turn;
                 loop {
                     let turn = group.turn();
                     if phase == crate::host_input::WakePhase::Cancellation

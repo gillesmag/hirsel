@@ -1,0 +1,102 @@
+//! Task heap operations that depend on the host kernel.
+use crate::heap::HostMemory;
+pub(crate) mod page_backing;
+
+#[cfg(target_os = "linux")]
+pub mod file_buffers;
+
+/// Make the whole anonymous pages of `[start, start + bytes)` inaccessible
+/// (`PROT_NONE`) so they no longer count against `RLIMIT_DATA` (`VmData`).
+/// Callers discard resident pages first so RSS drops too. False if the host
+/// refused the protection change, leaving the range safely mapped as before.
+/// # Safety
+/// The caller owns the range, which holds no live data.
+#[cfg(target_os = "linux")]
+#[inline]
+pub(crate) unsafe fn decommit(start: usize, bytes: usize) -> bool {
+    #[cfg(miri)]
+    {
+        let _ = (start, bytes);
+        true
+    }
+    #[cfg(not(miri))]
+    // SAFETY: per the contract.
+    unsafe {
+        libc::mprotect(
+            std::ptr::without_provenance_mut(start),
+            bytes,
+            libc::PROT_NONE,
+        ) == 0
+    }
+}
+
+/// Replace `[start, start + bytes)` with a fresh `PROT_NONE` anonymous mapping,
+/// releasing both physical pages and writable commitment.
+/// # Safety
+/// The caller owns the range, which holds no live data.
+#[cfg(target_vendor = "apple")]
+#[inline]
+pub(crate) unsafe fn decommit(start: usize, bytes: usize) -> bool {
+    // SAFETY: per the contract; the fixed mapping replaces only the caller's range.
+    unsafe {
+        libc::mmap(
+            std::ptr::without_provenance_mut(start),
+            bytes,
+            libc::PROT_NONE,
+            libc::MAP_PRIVATE | libc::MAP_ANON | libc::MAP_FIXED,
+            -1,
+            0,
+        ) != libc::MAP_FAILED
+    }
+}
+
+#[cfg(target_os = "linux")]
+/// Return the whole anonymous private writable pages of `[start, start + bytes)`
+/// to the host and keep the range mapped: its next reads are zero. False if
+/// the host kept the pages as they were.
+/// # Safety
+/// The caller owns the range, which holds no live data.
+#[inline]
+pub unsafe fn discard(start: usize, bytes: usize) -> Result<bool, HostMemory> {
+    #[cfg(miri)]
+    {
+        let _ = (start, bytes);
+        Ok(true)
+    }
+    #[cfg(not(miri))]
+    // SAFETY: per the contract.
+    unsafe {
+        Ok(libc::madvise(
+            std::ptr::without_provenance_mut(start),
+            bytes,
+            libc::MADV_DONTNEED,
+        ) == 0)
+    }
+}
+
+#[cfg(target_vendor = "apple")]
+/// Return the whole anonymous private writable pages of `[start, start + bytes)`
+/// to the host and keep the range mapped: its next reads are zero. Darwin's
+/// `MADV_DONTNEED` and `MADV_FREE` keep the pages resident and charged to the
+/// process, so the range gets a fresh mapping in place. A refused mapping can
+/// leave the range unmapped, so it stops the run.
+/// # Safety
+/// The caller owns the range, which holds no live data.
+#[inline]
+pub unsafe fn discard(start: usize, bytes: usize) -> Result<bool, HostMemory> {
+    // SAFETY: per the contract; the fixed mapping replaces only the caller's range.
+    let fresh = unsafe {
+        libc::mmap(
+            std::ptr::without_provenance_mut(start),
+            bytes,
+            libc::PROT_READ | libc::PROT_WRITE,
+            libc::MAP_PRIVATE | libc::MAP_ANON | libc::MAP_FIXED,
+            -1,
+            0,
+        )
+    };
+    if fresh == libc::MAP_FAILED {
+        return Err(HostMemory);
+    }
+    Ok(true)
+}

@@ -319,10 +319,17 @@ impl Call {
             // the allowance's lock.
             let queue = self.group.is_some();
             let retirements = (self.served.ids.iter())
-                .map(|&id| crate::tape::Retirement::new(self.provider, id, false, queue))
+                .map(|&id| {
+                    crate::tape::retirement::pool_retirement(self.provider, id, false, queue)
+                })
                 .collect::<Vec<_>>();
             let intake = queue.then(|| {
-                crate::tape::Retirement::new(self.provider, self.served.ids[0], true, true)
+                crate::tape::retirement::pool_retirement(
+                    self.provider,
+                    self.served.ids[0],
+                    true,
+                    true,
+                )
             });
             let cells = allowance.charges.lock().unwrap();
             let mut first = 0;

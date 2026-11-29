@@ -503,12 +503,14 @@ pub fn make() -> Held {
         if status != 0 {
             return status;
         }
-        hirsel_core_rt::run_stop::raise(hirsel_core_rt::run_stop::Stop::from_static(b"HeldStop"));
+        hirsel_rt_kernel::run_stop::raise(hirsel_rt_kernel::run_stop::Stop::from_static(
+            b"HeldStop",
+        ));
     });
     assert_eq!(
         status,
         Err(EndReason::RunStop(
-            hirsel_core_rt::run_stop::Stop::from_static(b"HeldStop")
+            hirsel_rt_kernel::run_stop::Stop::from_static(b"HeldStop")
         ))
     );
     drop(make);
@@ -677,7 +679,7 @@ fn recipe_lifetime(make_source: &str, finish_source: &str) {
         loader.reclaim().unwrap();
         if loader.resolve(producer_pc).is_none() {
             // Leave the worker before running a recipe from the retired producer.
-            hirsel_core_rt::run_stop::raise(hirsel_core_rt::run_stop::Stop::from_static(
+            hirsel_rt_kernel::run_stop::raise(hirsel_rt_kernel::run_stop::Stop::from_static(
                 b"MissingRecipePin",
             ));
         }

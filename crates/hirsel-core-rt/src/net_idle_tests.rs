@@ -111,11 +111,11 @@ unsafe fn short_wake_law(context: *mut Context) {
                 std::thread::sleep(Duration::from_millis(2));
                 peer.write_all(&[1]).unwrap();
                 std::thread::sleep(Duration::from_millis(1));
-                crate::tasks::hirsel_core_ready(u64::MAX - 1);
+                hirsel_rt_kernel::readiness::hirsel_core_ready(u64::MAX - 1);
             }
             // A quiet spell past the release delay: the stack goes back.
             std::thread::sleep(Duration::from_millis(
-                3 * crate::task_heap::RELEASE_DELAY_MS as u64,
+                3 * hirsel_rt_kernel::task_heap::RELEASE_DELAY_MS as u64,
             ));
             peer.write_all(&[1]).unwrap();
             peer

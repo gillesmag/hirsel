@@ -33,7 +33,7 @@ pub(super) unsafe fn end_take(u: &mut LangUnit, h: &mut HelperH) {
         .and_then(|m| m.get(&(Arc::as_ptr(&h.port) as usize)))
     else {
         drop(results);
-        crate::run_stop::raise(crate::run_stop::Stop::from_static(b"UnitLedger"));
+        hirsel_rt_kernel::run_stop::stop_static(b"UnitLedger");
     };
     let held = h.charge.as_mut().unwrap();
     // The charges taken over are the survivors the take lists: one still held
@@ -81,7 +81,10 @@ pub(crate) unsafe fn cancel(task: *mut tasks::Task) {
     #[cfg(feature = "record")]
     // SAFETY: the owner's handle pins the helper.
     unsafe {
-        let (group, k) = (tasks::current_group(), (*helper_of(task)).k);
+        let (group, k) = (
+            hirsel_rt_kernel::tasks::running::current_group(),
+            (*helper_of(task)).k,
+        );
         crate::tape::units::cancel(group, k);
         crate::tape::units::replay::cancel(group, k);
     }

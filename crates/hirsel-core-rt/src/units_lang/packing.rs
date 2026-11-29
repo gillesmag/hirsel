@@ -336,7 +336,7 @@ pub(super) unsafe fn free_owners(context: Option<&Context>, value: *const u8, ow
 /// length capacity from `payer`, whose charge was admitted by the caller.
 pub(super) unsafe fn unpack(
     context: *mut Context,
-    payer: crate::limit::Payer,
+    payer: hirsel_rt_kernel::funding::Payer,
     data: &[u8],
     sockets: Option<&CrossingSockets>,
     dest: *mut u8,
@@ -361,7 +361,7 @@ pub(super) unsafe fn unpack(
 /// Rebuild the sequence owners after the item's flat bytes have been copied.
 pub(super) unsafe fn unpack_owners(
     context: *mut Context,
-    payer: crate::limit::Payer,
+    payer: hirsel_rt_kernel::funding::Payer,
     content: *const u8,
     dest: *mut u8,
     owners: &[[u64; 4]],

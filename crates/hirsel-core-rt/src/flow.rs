@@ -285,7 +285,7 @@ pub enum WireError {
     Started,
     Zero,
     Foreign,
-    Refused(crate::Capacity),
+    Refused(hirsel_rt_kernel::limit::Capacity),
 }
 
 #[derive(Clone, Copy)]
@@ -297,7 +297,7 @@ static NEXT_ENDPOINT: AtomicU64 = AtomicU64::new(1);
 fn endpoint_id() -> u64 {
     NEXT_ENDPOINT
         .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
-        .unwrap_or_else(|_| crate::run_stop::raise(crate::run_stop::Stop::from_static(b"FlowIds")))
+        .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"FlowIds"))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

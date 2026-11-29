@@ -1,7 +1,7 @@
 //! A transfer's moved task input (`hirsel_core_transfer`): where a task's
 //! body reads its job once a transfer has handed the task to a new root.
 
-use super::{Body, CURRENT, Context, returnable_waits, zero_block};
+use super::{Body, Context, returnable_waits, zero_block};
 use std::ptr::{self, NonNull};
 
 /// The input a task's body reads, by where its job is.
@@ -28,11 +28,12 @@ pub(crate) struct ZeroBlock {
 impl ZeroBlock {
     /// # Safety
     /// `context` is the running task's; nothing reads the block now.
+    #[inline(never)]
     pub(super) unsafe fn release(self, context: &Context) {
         let base = self.base;
         std::mem::forget(self);
         // SAFETY: a zero-charge block of this context's heap.
-        unsafe { crate::block::free_with(base, 0, Some(context)) }
+        unsafe { crate::block::free_dead_in(context, base, 0) }
     }
 }
 impl Drop for ZeroBlock {
@@ -68,10 +69,9 @@ pub unsafe extern "C" fn hirsel_core_transfer(
     if !returnable_waits() {
         return 0;
     }
-    let task = CURRENT.get();
-    let bytes = usize::try_from(bytes).unwrap_or_else(|_| {
-        crate::run_stop::raise(crate::run_stop::Stop::from_static(b"Transfer"))
-    });
+    let task = crate::tasks::current_task();
+    let bytes = usize::try_from(bytes)
+        .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"Transfer"));
     // SAFETY: CURRENT pins the task, and only its own fiber touches it; the
     // block holds `bytes` writable bytes.
     unsafe {

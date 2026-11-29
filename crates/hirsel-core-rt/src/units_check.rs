@@ -31,7 +31,7 @@
 //! `poll_slot`, with units that switch onto their own stacks and call
 //! `park`, `wake_id`, `maybe_yield` and `take_xready` as the task scheduler
 //! does. An outside completion goes through its real `Outside` and the
-//! unit's waiter (`tasks::Readies`), whose state also passes the seam. Every
+//! unit's waiter (`hirsel_rt_kernel::readiness::Readies`), whose state also passes the seam. Every
 //! worker is a real OS thread, but only one runs at a time: each call
 //! through the seam is a scheduling point where a seeded scheduler (uniform,
 //! or PCT where a case asks for it) picks the next thread. A schedule is
@@ -67,8 +67,8 @@
 //! every thread waits with no timeout pending while a goal is unmet (stuck
 //! for ever), or when the bound passes.
 use super::{
-    UNTIED_ON, USTATS, create_unit, cur, enable_pool, install_pool, maybe_yield, park as unit_park,
-    pool, take_xready, wake_id, worker_main,
+    USTATS, create_unit, cur, install_pool, maybe_yield, park as unit_park, pool, take_xready,
+    wake_id, worker_main,
 };
 use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
@@ -80,14 +80,14 @@ mod park_waits;
 mod returnable;
 use std::fmt::Write as _;
 use std::panic::Location;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 // ------------------------------------------------------------ scheduler
 
 /// Modelled time starts 10 s after the real monotonic clock read when the run
 /// begins, so stamps the pool took while being set up (unit creation) are
 /// never ahead of it. Trace times are printed relative to it.
-static T0V: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static T0V: AtomicU64 = AtomicU64::new(0);
 fn t0() -> u64 {
     T0V.load(Ordering::Relaxed)
 }
@@ -506,39 +506,18 @@ fn pool_state() -> String {
     }
     s
 }
-/// An integer as the trace shows it: a value near modelled time as an
-/// instant since the start, so traces do not depend on the real clock.
-fn shown(v: u64) -> String {
-    let t = t0();
-    if v == u64::MAX {
-        "MAX".into()
-    } else if v > t.saturating_sub(20_000_000_000) && v < t + 1_000_000_000_000 {
-        format!("t{}", rel(v))
-    } else {
-        v.to_string()
-    }
-}
-/// A modelled instant as microseconds since the start, or "none".
-fn rel(t: u64) -> String {
-    if t == u64::MAX {
-        "none".into()
-    } else {
-        format!("{:.3}us", t.saturating_sub(t0()) as f64 / 1000.0)
-    }
-}
+use seam::{rel, shown};
 
 // ------------------------------------------------- unit bodies and cases
 
 /// Case parameters drawn from the seed before the run starts.
-static PARAM: [std::sync::atomic::AtomicU64; 8] =
-    [const { std::sync::atomic::AtomicU64::new(0) }; 8];
+static PARAM: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
 fn param(i: usize) -> u64 {
     PARAM[i].load(Ordering::Relaxed)
 }
 /// Goals: set by a unit body when it has been served.
-static GOAL: [std::sync::atomic::AtomicBool; 8] =
-    [const { std::sync::atomic::AtomicBool::new(false) }; 8];
-static NEEDED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static GOAL: [AtomicBool; 8] = [const { AtomicBool::new(false) }; 8];
+static NEEDED: AtomicU32 = AtomicU32::new(0);
 fn goals_met() -> bool {
     let need = NEEDED.load(Ordering::Relaxed);
     (0..8).all(|i| need & (1 << i) == 0 || GOAL[i].load(Ordering::Relaxed))
@@ -548,7 +527,8 @@ fn served(i: usize, what: &str) {
     say(format!("goal {i} met: {what}"));
 }
 /// Flags between units and producers; their loads are scheduling points.
-static FLAG: [seam::AtomicBool; 4] = [const { seam::AtomicBool::new(false) }; 4];
+static FLAG: [hirsel_rt_kernel::unit::atomics::AtomicBool; 4] =
+    [const { hirsel_rt_kernel::unit::atomics::AtomicBool::new(false) }; 4];
 
 fn now() -> u64 {
     seam::monotonic_ns()
@@ -831,7 +811,7 @@ pub(super) static CASES: &[Case] = &[
                     FLAG[0].store(true, Ordering::SeqCst);
                     wake_id(1);
                     // Hand over the unit's outside-work count.
-                    let readies = crate::tasks::Readies::for_unit(0);
+                    let readies = hirsel_rt_kernel::readiness::Readies::for_unit(0);
                     let outside = crate::tasks::Outside::for_readies(readies.clone());
                     name_object(std::sync::Arc::as_ptr(&readies), "unit 0 waiter");
                     SYNC_OUTSIDE.store(Box::into_raw(Box::new(outside)), Ordering::SeqCst);
@@ -877,7 +857,7 @@ pub(super) static CASES: &[Case] = &[
         workers: 1,
         units: 1,
         body: |_| {
-            let readies = crate::tasks::Readies::for_unit(0);
+            let readies = hirsel_rt_kernel::readiness::Readies::for_unit(0);
             let outside = crate::tasks::Outside::for_readies(readies.clone());
             name_object(std::sync::Arc::as_ptr(&readies), "unit 0 waiter");
             SYNC_OUTSIDE.store(Box::into_raw(Box::new(outside)), Ordering::SeqCst);
@@ -1183,7 +1163,8 @@ pub(super) fn run_one(case: &Case, seed: u64, out: &str) -> ! {
         // SAFETY: an all-zero configuration has no arguments, grants or operations.
         crate::run_stop::Execution::for_units(&DISPATCH, unsafe { std::mem::zeroed() })
     });
-    enable_pool();
+    // SAFETY: the pool has been installed before workers can enter it.
+    unsafe { hirsel_rt_kernel::unit::enable_pool() };
     let p = pool();
     std::mem::forget(p.memory.start(p.plan.memory_stack_bytes).unwrap());
     for id in 0..case.units {
@@ -1227,7 +1208,8 @@ pub(super) fn run_one(case: &Case, seed: u64, out: &str) -> ! {
     // Statistics counters and the untied switch are not protocol state.
     st.quiet
         .push((addr(&USTATS), addr(&USTATS) + size_of_val(&USTATS)));
-    st.quiet.push((addr(&UNTIED_ON), addr(&UNTIED_ON) + 1));
+    let mode = hirsel_rt_kernel::unit::mode_address();
+    st.quiet.push((mode, mode + 1));
     let base_threads = w + case.producers.len();
     let nthreads = base_threads;
     for i in 0..nthreads {
@@ -1267,6 +1249,7 @@ pub(super) fn run_one(case: &Case, seed: u64, out: &str) -> ! {
         let until = st.pct_until;
         st.changes = (0..d).map(|_| 1 + st.rand() % until).collect();
     }
+    seam::observe_atomics();
     let _ = SCHED.set(Sched {
         st: std::sync::Mutex::new(st),
     });

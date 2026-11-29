@@ -1,5 +1,9 @@
-use super::*;
 use crate::{Context, block::Block};
+use hirsel_rt_kernel::funding::Funding;
+use hirsel_rt_kernel::limit::Capacity;
+use std::cell::Cell;
+use std::ptr::NonNull;
+use std::sync::atomic::Ordering;
 
 #[test]
 fn flow_charges_follow_their_record_through_bound_exit() {
@@ -41,7 +45,7 @@ fn flow_charges_follow_their_record_through_bound_exit() {
     let sink = flow.sink().unwrap();
     assert!(matches!(
         flow.port(&context, sink, 1_000_000, 0),
-        Err(WireError::Refused(crate::Capacity {
+        Err(WireError::Refused(hirsel_rt_kernel::limit::Capacity {
             requested: 16_000_064,
             available: 16_000_063
         }))
@@ -55,7 +59,7 @@ fn flow_charges_follow_their_record_through_bound_exit() {
     let too_small = Context::new(1423);
     assert!(matches!(
         flow.stage(&too_small, sink, 1, large, |_, _, _| Ok(None)),
-        Err(WireError::Refused(crate::Capacity {
+        Err(WireError::Refused(hirsel_rt_kernel::limit::Capacity {
             requested: 1424,
             available: 1423
         }))
@@ -68,7 +72,7 @@ fn flow_charges_follow_their_record_through_bound_exit() {
     };
     assert!(matches!(
         flow.stage(&context, sink, 1, overflow, |_, _, _| Ok(None)),
-        Err(WireError::Refused(crate::Capacity {
+        Err(WireError::Refused(hirsel_rt_kernel::limit::Capacity {
             requested: u64::MAX,
             available: 16_000_063
         }))
@@ -132,7 +136,7 @@ fn nested_limits_keep_their_charges_through_growth_and_exit() {
         let available = context.available();
         assert_eq!(
             context.limit_enter(available + 1),
-            Err(crate::Capacity {
+            Err(hirsel_rt_kernel::limit::Capacity {
                 requested: available + 1,
                 available,
             })
@@ -165,18 +169,17 @@ fn dirty_inbox_aggregates_bytes_and_zero_pins_among_many_clean_records() {
         .join()
         .unwrap();
     assert_eq!(context.available(), 48);
-    let domain = context.current.payer.get().domain();
     context.current.drain();
     assert_eq!(context.available(), 64);
-    assert!(!domain.remote_for_test().pending());
-    assert_eq!(context.current.payer.get().forest().zeros, 0);
+    assert!(!context.current.remote_pending());
+    assert_eq!(context.current.zero_pins(), 0);
     drop(clean);
 }
 
 #[test]
 fn many_handed_over_limits_refund_only_at_the_recipient_event() {
     const CHILDREN: u64 = 96;
-    let root = Funding::root(CHILDREN * 32);
+    let root = crate::limit::Scheduler::root(CHILDREN * 32);
     let mut children = Vec::new();
     let mut early = Vec::new();
     let mut late = Vec::new();
@@ -210,17 +213,11 @@ fn many_handed_over_limits_refund_only_at_the_recipient_event() {
 
 #[test]
 fn owner_inboxes_and_handover_preserve_the_next_owner_event() {
-    let root = Funding::root(64);
+    let root = crate::limit::Scheduler::root(64);
     let child = root.reserve(32).unwrap();
     child.task_owner(1);
     let mut context = Context::with_funding(child);
-    let pending = |owner| {
-        root.payer
-            .get()
-            .domain()
-            .remote_for_test()
-            .pending_for(owner)
-    };
+    let pending = |owner| root.pending_for(owner);
     drop(Block::new(&context, Some(8), 8, 8).unwrap());
     assert!(!pending(0));
     assert!(pending(1));
@@ -237,17 +234,11 @@ fn owner_inboxes_and_handover_preserve_the_next_owner_event() {
 
 #[test]
 fn foreign_thread_routing_and_owner_reassignment_leave_no_stale_post() {
-    let root = Funding::root(64);
+    let root = crate::limit::Scheduler::root(64);
     let child = root.reserve(32).unwrap();
     child.task_owner(1);
     let context = Context::with_funding(child);
-    let pending = |owner| {
-        root.payer
-            .get()
-            .domain()
-            .remote_for_test()
-            .pending_for(owner)
-    };
+    let pending = |owner| root.pending_for(owner);
     let foreign = Foreign(vec![Block::new(&context, Some(8), 8, 8).unwrap()]);
     std::thread::spawn(move || foreign.release())
         .join()
@@ -263,13 +254,14 @@ fn foreign_thread_routing_and_owner_reassignment_leave_no_stale_post() {
     root.drain();
     assert_eq!(context.available(), 32);
     assert!(!pending(0));
-    context.current.end();
+    // SAFETY: this owner is closing its live reservation.
+    unsafe { context.current.end() };
     assert_eq!(root.available(), 64);
 }
 
 #[test]
 fn finished_owner_inboxes_are_reclaimed_under_task_churn() {
-    let root = Funding::root(64);
+    let root = crate::limit::Scheduler::root(64);
     for owner in 1..1000 {
         let mut child = root.reserve(0).unwrap();
         child.task_owner(owner);
@@ -277,7 +269,7 @@ fn finished_owner_inboxes_are_reclaimed_under_task_churn() {
         drop(child);
         root.drain_notified();
         assert_eq!(root.available(), 64);
-        assert_eq!(root.payer.get().domain().remote_for_test().inbox_count(), 1);
+        assert_eq!(root.inbox_count(), 1);
     }
 }
 
@@ -396,9 +388,7 @@ enum HandoverOrder {
 fn handover_order(order: HandoverOrder) -> (u64, Vec<hirsel_rt_kernel::tasks::Event>) {
     use crate::{
         abi::*,
-        tasks::{
-            checkpoint, current_id, hirsel_core_check_cancel, hirsel_core_join, hirsel_core_spawn,
-        },
+        tasks::{checkpoint, hirsel_core_check_cancel, hirsel_core_join, hirsel_core_spawn},
         tasks_tests::{layout, run},
     };
     use std::ptr;
@@ -413,11 +403,11 @@ fn handover_order(order: HandoverOrder) -> (u64, Vec<hirsel_rt_kernel::tasks::Ev
         unsafe {
             let input = input.cast::<ChildInput>().read();
             let mut reservation = Box::from_raw(input.reservation);
-            reservation.task_owner(current_id());
+            reservation.task_owner(hirsel_rt_kernel::tasks::running::current_id());
             if !input.charged.is_null() {
                 let block = Block::paid(
                     &*context,
-                    reservation.payer.get(),
+                    unsafe { reservation.payer() },
                     Some(8),
                     8,
                     8,
@@ -427,7 +417,7 @@ fn handover_order(order: HandoverOrder) -> (u64, Vec<hirsel_rt_kernel::tasks::Ev
                 .into_raw();
                 (*input.charged).set(Some(block));
             }
-            reservation.handover(current_id());
+            reservation.handover(hirsel_rt_kernel::tasks::running::current_id());
             checkpoint();
         }
         0
@@ -629,15 +619,15 @@ fn a_refund_after_handover_and_before_end_goes_to_the_next_owner_event() {
 /// hand-over that leaves the joined record's slots behind.
 #[test]
 fn reassignment_and_handover_move_exactly_the_moved_roots_queued_slots() {
-    let root = Funding::root(96);
-    let routed = || root.payer.get().domain().remote_for_test().routed();
+    let root = crate::limit::Scheduler::root(96);
+    let routed = || root.routed();
     let a = root.reserve(32).unwrap();
     a.task_owner(1);
     let b = root.reserve(32).unwrap();
     b.task_owner(1);
     let mut ca = Context::with_funding(a);
     let mut cb = Context::with_funding(b);
-    let id = |f: &Funding| f.payer.get().slot().id;
+    let id = |f: &Funding| f.slot_id();
     let (r0, ra, rb) = (id(&root), id(&ca.current), id(&cb.current));
     // c is queued before it joins a; d joins a before it is queued.
     ca.limit_enter(16).unwrap();
@@ -674,7 +664,8 @@ fn reassignment_and_handover_move_exactly_the_moved_roots_queued_slots() {
     assert_eq!(routed(), []);
     // No refund was lost or doubled: every byte is back at its limit.
     assert_eq!((root.available(), ca.available()), (64, 32));
-    ca.current.end();
+    // SAFETY: this owner is closing its live reservation.
+    unsafe { ca.current.end() };
     assert_eq!(root.available(), 96);
 }
 
@@ -685,8 +676,8 @@ fn reassignment_and_handover_move_exactly_the_moved_roots_queued_slots() {
 /// then rewrites the inbox head and drops the newest root's queued slot.
 #[test]
 fn moving_a_middle_root_keeps_the_roots_queued_before_it() {
-    let root = Funding::root(96);
-    let routed = || root.payer.get().domain().remote_for_test().routed();
+    let root = crate::limit::Scheduler::root(96);
+    let routed = || root.routed();
     let contexts: Vec<Context> = (0..3)
         .map(|_| {
             let f = root.reserve(32).unwrap();
@@ -694,7 +685,7 @@ fn moving_a_middle_root_keeps_the_roots_queued_before_it() {
             Context::with_funding(f)
         })
         .collect();
-    let id = |c: &Context| c.current.payer.get().slot().id;
+    let id = |c: &Context| c.current.slot_id();
     for c in &contexts {
         drop(Block::new(c, Some(8), 8, 8).unwrap());
     }
@@ -712,7 +703,8 @@ fn moving_a_middle_root_keeps_the_roots_queued_before_it() {
     // No refund was lost or doubled: every byte is back at its limit.
     assert!(contexts.iter().all(|c| c.available() == 32));
     for c in contexts {
-        c.current.end();
+        // SAFETY: this owner is closing its live reservation.
+        unsafe { c.current.end() };
     }
     assert_eq!(root.available(), 96);
 }
@@ -801,5 +793,5 @@ fn concurrent_foreign_posts_leave_exactly_the_kept_charges_outstanding() {
     assert_eq!(context.available(), CAPACITY - kept_bytes);
     drop(kept);
     assert_eq!(context.available(), CAPACITY);
-    assert_eq!(context.current.payer.get().forest().zeros, 0);
+    assert_eq!(context.current.zero_pins(), 0);
 }

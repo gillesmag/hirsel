@@ -4,12 +4,12 @@
 //! code is the link's spawn-table row for the entry's identity and its input
 //! is the entry's value. Its takes come only from its own `TAKE` frames, and
 //! its `END` is checked against the outcome it reaches.
-use super::schedule::Group;
 use super::units::replay::{Receiver, Unpacked, arrived, packed};
 use super::units::verdicts;
 use super::*;
 use crate::units_lang::SpawnEntry;
 use hirsel_core_layout::cross::FUNCTION;
+use hirsel_rt_kernel::recording::group::Group;
 
 /// One helper stream of the tape, read through its own file.
 pub(super) struct Stream {
@@ -151,10 +151,8 @@ unsafe fn open(
     let mut live = fresh(run.tape_id, run.chooser, Mode::Replay);
     live.replay_abort = Some(abort);
     let cell = cell();
-    let generation =
-        { cell.state.lock().unwrap().generation.checked_add(1) }.unwrap_or_else(|| {
-            crate::run_stop::raise(crate::run_stop::Stop::from_static(b"TapeSlots"))
-        });
+    let generation = { cell.state.lock().unwrap().generation.checked_add(1) }
+        .unwrap_or_else(|| hirsel_rt_kernel::run_stop::stop_static(b"TapeSlots"));
     // The wrapped input: the adapter's code word first, which the bridge
     // reads, `f`'s code word at its row, then `x` from the entry's value. Each capability it holds takes the helper's ordinal and
     // a word of the run designating it on the helper's cell.

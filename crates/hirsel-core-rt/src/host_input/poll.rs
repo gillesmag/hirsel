@@ -6,7 +6,7 @@ use crate::{
 
 impl Scheduler {
     pub(in crate::tasks) fn poll_net(&mut self, timeout: i32) {
-        if !self.net.is_null() && crate::units::untied() {
+        if !self.net.is_null() && hirsel_rt_kernel::unit::untied() {
             let readies = &self.readies;
             let net = self.net;
             // SAFETY: the run pins its registry; no task runs during polling.
@@ -47,7 +47,7 @@ pub(in crate::tasks) unsafe fn wait_alone(
                     let sockets = &mut (*(*context).host_files).sockets;
                     sockets
                         .poll(0, |token| readies.push(token))
-                        .unwrap_or_else(|_| stop::stop_static(b"HostPoll"));
+                        .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"HostPoll"));
                     crate::units::take_xready(|id, flags| {
                         sockets.dispatch(id, flags, |token| readies.push(token))
                     });
@@ -69,7 +69,7 @@ pub(in crate::tasks) unsafe fn wait_alone(
                     .sockets
                     .poll(0, |token| readies.push(token))
             }
-            .unwrap_or_else(|_| stop::stop_static(b"HostPoll"));
+            .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"HostPoll"));
         }
         if readies.posted.take_if_pending(token) {
             return true;
@@ -90,7 +90,7 @@ pub(in crate::tasks) unsafe fn wait_alone(
                         readies.push(token)
                     })
             }
-            .unwrap_or_else(|_| stop::stop_static(b"HostPoll"));
+            .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"HostPoll"));
             continue;
         }
         match deadline {

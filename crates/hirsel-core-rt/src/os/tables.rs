@@ -40,7 +40,7 @@ impl OsProvider {
     pub(super) fn id(&self) -> u64 {
         let id = self.next.fetch_add(1, Relaxed);
         if id == u64::MAX {
-            crate::run_stop::raise(crate::run_stop::Stop::from_static(b"HostHandles"));
+            hirsel_rt_kernel::run_stop::stop_static(b"HostHandles");
         }
         id
     }
@@ -75,7 +75,7 @@ impl OsProvider {
 
     pub(super) fn insert_file(&self, fd: OwnedFd) -> u64 {
         let id = self.id();
-        let peer_wait = (crate::host::TIED_FILE_WRITES || crate::units::untied())
+        let peer_wait = (crate::host::TIED_FILE_WRITES || hirsel_rt_kernel::unit::untied())
             && super::metadata::file_stat(fd.as_fd())
                 .map_or(true, |stat| stat.st_mode & libc::S_IFMT != libc::S_IFREG);
         self.tables().files.insert(id, OpenFile { fd, peer_wait });

@@ -82,7 +82,7 @@ impl Env {
 
 pub(crate) struct Grant {
     _env: Box<Env>,
-    payer: crate::limit::Payer,
+    payer: hirsel_rt_kernel::funding::Payer,
     charge: u64,
 }
 

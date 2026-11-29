@@ -10,9 +10,10 @@ use hirsel_core_ids::{ContentHash, DefPath, PackageId};
 use hirsel_core_resolve::{CorpusManifest, ModuleSource, PackageManifest};
 use hirsel_core_rt::{
     Context, process,
-    run_stop::{EndReason, Execution, run_contained_worker},
+    run_stop::{Execution, run_contained_worker},
 };
 use hirsel_mod::{Mask, Module};
+use hirsel_rt_kernel::run_stop::EndReason;
 use hirsel_rt_kernel::{process::MainResult, tasks::SchedulerProvider};
 
 const BACKENDS: [Backend; 2] = [Backend::Cranelift, Backend::Llvm];

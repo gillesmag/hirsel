@@ -45,7 +45,7 @@ fn take_position_wins_before_receiver_and_later_corruption() {
         .unwrap();
         let owner = Some(tape.group());
         if passed {
-            crate::tape::units::reach(owner);
+            hirsel_rt_kernel::recording::group::Group::reach(owner);
         }
         let take = || crate::tape::units::replay::due(owner, false, |_| None, None);
         if let Some(kind) = verdict {

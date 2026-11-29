@@ -4,10 +4,8 @@ use crate::{
     causes::{self, Causes, Cell},
 };
 
-pub const ISOLATE_CELL: u64 = 32;
-
 pub struct Reservation {
-    payer: crate::limit::ReservedPayer,
+    payer: hirsel_rt_kernel::funding::ReservedPayer,
     storage: causes::ReservedStorage,
     pub(crate) saved: Causes,
     pub(crate) obligation: *mut causes::Resource,
@@ -33,7 +31,7 @@ pub struct IsolateCatch {
 
 fn release_unused(
     context: &mut Context,
-    payer: crate::limit::ReservedPayer,
+    payer: hirsel_rt_kernel::funding::ReservedPayer,
     storage: causes::ReservedStorage,
 ) {
     payer.refund(&context.current);

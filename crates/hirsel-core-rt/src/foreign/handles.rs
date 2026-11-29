@@ -116,8 +116,10 @@ impl Operands {
     /// # Safety
     /// As for_handles. Caller owns the frame until delivery.
     pub(crate) unsafe fn prepare(self, context: *mut Context, site: u64) -> u8 {
-        if let Err(stop) = crate::fiber::room(crate::fiber::RUNTIME_ROOM) {
-            crate::run_stop::raise(stop);
+        if let Err(stop) =
+            hirsel_rt_kernel::worker_fault::room(hirsel_rt_kernel::worker_fault::RUNTIME_ROOM)
+        {
+            hirsel_rt_kernel::run_stop::raise(stop);
         }
         // SAFETY: the pinned run owns the handle table.
         let table = unsafe { &*self.table };
@@ -135,7 +137,7 @@ impl Operands {
                 Preflight::Refused(status) => return status,
                 Preflight::Stop(stop) => {
                     drop(state);
-                    crate::run_stop::raise(stop);
+                    hirsel_rt_kernel::run_stop::raise(stop);
                 }
                 Preflight::Wait => {}
             }
@@ -229,7 +231,7 @@ enum Preflight {
     Ready,
     Refused(u8),
     Wait,
-    Stop(crate::run_stop::Stop),
+    Stop(hirsel_rt_kernel::run_stop::Stop),
 }
 
 impl Handle {
@@ -311,16 +313,18 @@ impl Table {
         Preflight::Ready
     }
 
-    fn reserve(&mut self) -> Result<(), crate::run_stop::Stop> {
+    fn reserve(&mut self) -> Result<(), hirsel_rt_kernel::run_stop::Stop> {
         let needed = self
             .reserved
             .checked_add(1)
-            .ok_or_else(|| crate::run_stop::Stop::from_static(b"HostHandles"))?;
+            .ok_or_else(|| hirsel_rt_kernel::run_stop::Stop::from_static(b"HostHandles"))?;
         if self.last_ordinal.checked_add(needed as u64).is_none() {
-            return Err(crate::run_stop::Stop::from_static(b"HostHandles"));
+            return Err(hirsel_rt_kernel::run_stop::Stop::from_static(
+                b"HostHandles",
+            ));
         }
         if self.entries.try_reserve(needed).is_err() || self.pointers.try_reserve(needed).is_err() {
-            return Err(crate::run_stop::Stop::from_static(b"HostMemory"));
+            return Err(hirsel_rt_kernel::run_stop::Stop::from_static(b"HostMemory"));
         }
         self.reserved = needed;
         Ok(())
@@ -472,7 +476,7 @@ unsafe fn wait_for_use(context: *mut Context, operands: Operands, site: u64) -> 
                 }
                 Preflight::Stop(stop) => {
                     drop(state);
-                    crate::run_stop::record(stop);
+                    hirsel_rt_kernel::run_stop::record(stop);
                     Wait::default()
                 }
                 Preflight::Wait => {
