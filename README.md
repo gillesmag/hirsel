@@ -3,12 +3,14 @@
 </p>
 
 <p align="center">
-  A native systems language with explicit authority, logical byte budgets, and recorded replay.<br>
-  Unbounded generation, bounded execution.
+  Collapse your backend and database into one native binary.<br>
+  Durable tables, explicit capabilities, deterministic tests, and S3-only durability beyond local disk.
 </p>
 
 <p align="center">
   <a href="https://hirsel.ai"><b>hirsel.ai</b></a>
+  &nbsp;·&nbsp;
+  <a href="https://pkg.hirsel.ai">Packages</a>
   &nbsp;·&nbsp;
   <a href="docs/PRIMER.md">Primer</a>
   &nbsp;·&nbsp;
@@ -54,19 +56,11 @@ pub fn main(out: Stdout) -> Result[(), WriteError] waits {
 
 </details>
 
-Host access requires explicit capabilities such as `Stdout`, `Dir`, `Clock`, `Net`, and
-`Tasks`. Logical byte budgets limit charged program allocations. The compiler checks
-function bodies against the signatures they use. No imports, no methods, no garbage
-collector, no lifetime annotations. Hirsel enforces capabilities through the compiler and
-runtime rather than an OS kernel sandbox: uncontained in-process `Foreign` C code runs
-outside the checker and must be trusted or sandboxed by the operator, while contained
-`Foreign` code runs isolated.
+Collapse your backend and database into one native binary. Write durable tables, typed endpoints, live queries, scheduled jobs, and authority checks in one compiled program, test the full stack deterministically in milliseconds, and back durability beyond local disk with S3 alone.
+
+Host access enters only through explicit capability parameters such as `Stdout`, `Dir`, `Clock`, `Net`, `Secret`, and `Tasks`. Logical byte and step budgets bound memory and loops at runtime, turning runaway inputs into catchable `Capacity` or `OutOfTime` errors. Type checking reads only a function's body and the signatures it calls, with no imports, no methods, no garbage collector, and no lifetime annotations. These rules hold across checked Hirsel code; uncontained in-process `Foreign` C code runs outside the checker and must be trusted or isolated with OS controls, while contained `Foreign` code runs isolated.
 
 ## Install
-
-```sh
-curl -fsSL https://hirsel.ai/install.sh | sh
-```
 
 The installer runs on **Linux x86_64** (glibc 2.28+) and **macOS arm64** (Apple Silicon,
 macOS 26+). Linux aarch64 is a build target. Re-run the installer to upgrade, or set
@@ -74,13 +68,8 @@ macOS 26+). Linux aarch64 is a build target. Re-run the installer to upgrade, or
 bundle. If you download the tarball in a browser, run
 `xattr -dr com.apple.quarantine <dir>` after unpacking.
 
-Start a project with the installed binary:
-
 ```sh
-hirsel new app && cd app
-hirsel check
-hirsel test
-hirsel run
+curl -fsSL https://hirsel.ai/install.sh | sh
 ```
 
 ### Start a Runner Place
@@ -112,12 +101,21 @@ Keep `.dev-issuer.jwk` private and local. The starter's listener and issuer are
 for local development. Configure your own issuer and object storage before
 using the Place publicly.
 
+### Start a project with the installed binary
+
+```sh
+hirsel new app && cd app
+hirsel check
+hirsel test
+hirsel run
+```
+
 See [docs/PRIMER.md](docs/PRIMER.md) for the language in one page,
 [docs/COOKBOOK.md](docs/COOKBOOK.md) for tested recipes, and
 [docs/building.md](docs/building.md) for CLI options, capabilities, recording/replay, and
 installed-toolchain details.
 
-## For Coding Agents
+## For agents
 
 > **Authority rule:** Always run `hirsel explain primer` from your installed binary as the exact
 > authority for your installed version.
@@ -171,11 +169,7 @@ Store, runner, platform, search, and registry have dedicated correctness suites 
 
 ## Secondary workspace packages
 
-These packages live under `core/programs/` with scoped names (`hirsel.ai/<name>`).
-Bind members of the same workspace with `{ package = "...", major = 1, path = "..." }`.
-Use `hirsel pack` to create an archive and `hirsel add` to verify and bind it by its SHA-256
-content root. The compiler checks dependency `authority` ceilings declared in `hirsel.hcfg`,
-and `hirsel.lock` v2 records the resolved dependencies.
+These libraries live under `core/programs/` with scoped names such as `hirsel.ai/<name>`. Bind members of the same workspace in `hirsel.hcfg` using `Path(package: "...", major: 1, path: "...", authority: [])`. Run `hirsel pack` to build an archive and `hirsel add` to verify and bind it by its SHA-256 content root. The compiler checks dependency `authority` ceilings declared in `hirsel.hcfg`, and `hirsel.lock` v2 records the resolved graph.
 
 ### Libraries
 
@@ -202,6 +196,17 @@ and `hirsel.lock` v2 records the resolved dependencies.
 Internal verification harnesses and benchmarks (`m1`, `m2b`, `ffi_laws`, `store-crash`,
 `wire`, `omap`, `sha256`) also live under [core/programs/](core/programs/) for compiler
 and runtime testing.
+
+## Packages and registry
+
+Public libraries live at [`https://pkg.hirsel.ai`](https://pkg.hirsel.ai), a signed catalog written in Hirsel. Every release records its SHA-256 content root, its checked public API, and the exact host kinds it reaches.
+
+```sh
+hirsel add hirsel.ai/archive@1
+hirsel audit
+```
+
+You add dependencies by scoped name with `hirsel add`, check the full dependency graph and authority ceilings with `hirsel audit`, and publish enrolled scopes with `hirsel registry publish`. Read the [registry specification](docs/spec/registry.md) and [packages specification](docs/spec/packages.md) for route pins, scope enrollment, and log verification.
 
 ## Separate repositories
 

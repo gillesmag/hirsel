@@ -34,8 +34,8 @@ and repeat each `mut` and `take` mode at the call site.
    example, or `hirsel explain --list` to list all rules.
    Fix to the rule, not to the message's wording.
 5. Repeat from step 2 until it prints `accepted`.
-6. Run `hirsel test`. It runs every `@test` in its own process under the `[tests]`
-   limit in `hirsel.hcfg`, and prints one row per test (use `--filter TEXT` to select
+6. Run `hirsel test`. It runs every `@test` in its own process under the `tests`
+   `root_limit` in `hirsel.hcfg`, and prints one row per test (use `--filter TEXT` to select
    tests, or `--sim --seeds N` for deterministic simulation runs).
 7. Run `hirsel run --grant Stdout` (one `--grant KIND` or `--dir PATH` per
    capability parameter of `main`). A missing grant exits 103 before the program starts.

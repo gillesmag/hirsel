@@ -368,9 +368,7 @@ fn twice(x: u64) -> u64 waits { x * 2 }                   // refused: waits with
 
 ## 9. Tests and packages
 
-A `@test` function takes only capabilities and returns `Result[(), E]`. Each test runs in
-its own process; add `grants = ["Stdout"]` to `[tests]` in `hirsel.hcfg` when a test takes
-`Stdout` (such as `greets` below):
+A `@test` function takes only capabilities and returns `Result[(), E]`. Each test runs in its own process, so add `Stdout` to `tests`'s `grants` list in `hirsel.hcfg` when your test takes `Stdout` such as `greets` below.
 
 ```hirsel
 fn twice(n: u64) -> u64 { n + n }
@@ -393,12 +391,7 @@ pkg_v1.Package(
 )
 ```
 
-`local/*` names are workspace-only; published packages use scoped names (`HOST/NAME` or
-`HOST/TENANT/NAME`, such as `hirsel.ai/sqlite`) with SemVer versions, SHA-256 content roots
-pinned in `hirsel.lock` (v2), and per-dependency `authority` ceilings checked by
-`hirsel audit`. Each `[sources]` entry maps a file to a module, and `[tests]` gives every
-test its root limit and grants. Definitions are private to their module unless marked `pub`,
-and test sources call the package's `pub` definitions by module path (e.g. `main.twice(21)`).
+`local/*` names are workspace-only; published libraries use scoped names such as `hirsel.ai/sqlite` with SemVer versions, SHA-256 content roots pinned in `hirsel.lock` v2, and per-dependency `authority` ceilings checked by `hirsel audit`. Each `sources` entry maps a file to a namespace, and `tests` gives every test its `root_limit` and `grants`. Definitions stay private to their file unless marked `pub`, and test files call your public definitions by path such as `main.twice(21)`.
 
 ## 10. The loop
 
@@ -452,8 +445,7 @@ fn reads_utf8(files: Dir, out: Stdout) -> Result[(), ()] waits {
 }
 ```
 
-In `hirsel.hcfg`, set these keys in the existing `[tests]` table. Each test starts in an
-empty temporary directory, so `dirs = ["."]` grants that scratch directory:
+In `hirsel.hcfg`, update the `tests` block. Each test starts in an empty temporary directory, so putting `Dir(".")` in `grants` gives your test access to that scratch directory.
 
 ```hcfg
 tests: Some(Tests(sources: [], root_limit: Some(67108864), grants: [Stdout, Dir(".")], runs: [])),
@@ -571,5 +563,5 @@ fn wakes_at_the_deadline(tasks: Tasks) -> Result[(), ()] waits {
 }
 ```
 
-Save this as `tests.hirsel` in the package from `hirsel new`, add `grants = ["Tasks"]` to
-`[tests]`, and run `hirsel test`. The test creates its own `Clock` with `provide.clock`.
+Save this as `tests.hirsel` in the package from `hirsel new`, add `Tasks` to `tests`'s
+`grants` in `hirsel.hcfg`, and run `hirsel test`. The test creates its own `Clock` with `provide.clock`.

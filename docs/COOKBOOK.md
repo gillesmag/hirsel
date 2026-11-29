@@ -116,7 +116,7 @@ fn directory_round_trip(files: Dir) -> Result[(), ()] waits {
 }
 ```
 
-Add `dirs = ["."]` in `[tests]` in `hirsel.hcfg`, then run `hirsel test`.
+Put `Dir(".")` in the `tests` `grants` list of `hirsel.hcfg`, then run `hirsel test`. Each test starts in an empty temporary folder so file writes stay isolated.
 
 ### Decode a request inside `isolate`
 
@@ -225,7 +225,7 @@ fn routes_user_json(n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
 }
 ```
 
-Grant loopback listen/connect in `[tests]` in `hirsel.hcfg`:
+Configure loopback listen and connect permissions in the `tests` block of `hirsel.hcfg`. That gives your test server and client a local socket pair without opening external network access.
 
 ```hcfg
 tests: Some(Tests(
@@ -243,11 +243,7 @@ tests: Some(Tests(
 
 ## 4. Store: typed table, secondary index, and transactions
 
-Bind `store` in `hirsel.hcfg` with `store = { major = 1 }` (toolchain package). Declare
-tables and secondary indexes inside a `store.declare` block, seal the schema, write rows
-atomically inside `store.run`, and query immutable snapshots with `store.get` and
-`store.find`. For durable on-disk storage, pass a directory capability to
-`store.open(tasks, dir, clock, random, opts)`.
+Bind `store@1` in `hirsel.hcfg` by adding `("store", Toolchain(package: "store", major: 1, authority: []))` to `dependencies`. Declare tables and secondary indexes in a `store.declare` block, seal the schema, write rows atomically through `store.run`, and query snapshots with `store.get` and `store.find`. For durable on-disk storage, pass a `Dir` capability to `store.open(tasks, dir, clock, random, opts)`.
 
 ```hirsel
 type Account: send {
@@ -332,8 +328,7 @@ fn store_table_and_index(clock: Clock, random: Random) -> Result[(), store.Error
 }
 ```
 
-Add `store = { major = 1 }` under `[dependencies]` and `grants = ["Clock", "Random"]`
-under `[tests]` in `hirsel.hcfg`.
+Include `("store", Toolchain(package: "store", major: 1, authority: []))` in `dependencies` and put `Clock` and `Random` in `tests`'s `grants` in `hirsel.hcfg`.
 
 ## 5. Task fan-out over channels and isolated units
 
@@ -391,7 +386,7 @@ fn fan_out_and_unit(tasks: Tasks) -> Result[(), ()] waits {
 }
 ```
 
-Add `grants = ["Tasks"]` under `[tests]` in `hirsel.hcfg`, then run `hirsel test`.
+For the channel fan-out recipe, list `Tasks` in `tests`'s `grants` in `hirsel.hcfg`, then run `hirsel test`.
 
 ## 6. Deterministic `sim` clock/network testing and property laws
 
@@ -512,8 +507,7 @@ fn law_addition_commutes() -> Result[(), ()] {
 }
 ```
 
-Add `grants = ["Tasks", "Env=HIRSEL_TEST_SIM_SEED"]` under `[tests]` in `hirsel.hcfg`, then
-sweep seeds or inspect law strength:
+For the simulation recipe, include `Tasks` and `Env(["HIRSEL_TEST_SIM_SEED"])` in `tests`'s `grants`, then run `hirsel test --sim --seeds 100`.
 
 ```sh
 hirsel test --sim --seeds 10 --filter simulated_network_round_trip

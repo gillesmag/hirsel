@@ -1,14 +1,13 @@
 # Building and running Hirsel programs
 
-Hirsel is a systems-level, general-purpose language whose primary user is a
-coding agent. Its fixed goals:
+Hirsel is a compiled language built to collapse backend services and durable storage into one fast, auditable executable. Its design rests on six goals:
 
-- native performance;
-- every definition checked only against the signatures it uses;
-- one way per job;
-- all authority passed as parameters (capabilities);
-- value semantics with optional reference counting and no lifetime variables;
-- deterministic behaviour outside capabilities.
+- Compile to native code through Cranelift in dev and LLVM in release.
+- Check each function locally against only the signatures it calls.
+- Offer one clear construct per job.
+- Pass every host authority explicitly as a parameter.
+- Use value semantics with optional reference counting and no lifetime annotations.
+- Keep execution deterministic outside host capabilities, with offline replay.
 
 The [specification](spec/index.md) defines the language, its tasks and its
 capabilities. The driver's internals are in
@@ -41,11 +40,11 @@ and `runner@1`, and the WebRTC stack, `webrtc_sfu@1` with `turn@1`, `dtls@1`, `s
 (end-to-end media encryption, [SFrame](spec/sframe.md)), `media_container@1` (Ogg, WebM and
 MP4 framing) and `media_record@1` (the [room recorder](spec/webrtc.md#rtc-9-recording)); and
 `platform@1`, `search@1`, `mcp@1` and `cli@1` (command-line parsing, help, errors and bash
-completion, [its README](../core/programs/cli/README.md)). A program binds one by major alone,
-for example `webrtc_sfu = { major = 1 }` in its `[dependencies]`. The toolchain supplies it with
-every toolchain package it binds, so a program outside the repository builds against the WebRTC
-SFU, TURN, SFrame, the recorder, the platform, search, MCP and cli from the installed prefix and
-nothing else ([Packages](spec/packages.md), section 2). `buck2 build //:hirsel-toolchain` packs
+completion, [its README](../core/programs/cli/README.md)).
+
+Your program binds a bundled library by major version in `hirsel.hcfg`, for example `("webrtc_sfu", Toolchain(package: "webrtc_sfu", major: 1, authority: []))` in `dependencies`. The installed prefix supplies every transitive dependency it binds, so projects outside this repository build against `store@1`, `runner@1`, the WebRTC stack, QUIC, platform, search, MCP, and `cli@1` without extra setup.
+
+See section 2 of [Packages](spec/packages.md). `buck2 build //:hirsel-toolchain` packs
 each one from its directory under `core/programs/`, binding its dependencies by major.
 
 `hirsel --version` prints the toolchain version, compiler identity and registered
