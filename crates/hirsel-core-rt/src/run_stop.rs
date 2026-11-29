@@ -112,9 +112,8 @@ pub struct Execution {
     state: AtomicU8,
     /// Fast-path flag checked at scheduling points and `hirsel_core_step_out`.
     ended: AtomicBool,
-    /// True when running in embed/contained mode (disables process-wide SIGPIPE
-    /// mutation, uses 65,536-step cooperative check, never calls `process::stop`).
-    contained: bool,
+    /// Contained workers can abandon guest storage when they stop.
+    make_ledger: Option<fn() -> std::sync::Arc<dyn crate::task_heap::custody::Ledger>>,
     len: AtomicU8,
     bytes: [AtomicU8; MAX_STOP_BYTES],
     /// The first hardware fault in loaded code (PACK-9).
@@ -124,7 +123,7 @@ pub struct Execution {
     pins: std::sync::OnceLock<Box<std::sync::Mutex<PinTable>>>,
     pool: std::sync::OnceLock<u64>,
     pub(crate) raw_storage:
-        std::sync::OnceLock<std::sync::Arc<crate::task_heap::custody::RawStorage>>,
+        std::sync::OnceLock<std::sync::Arc<dyn crate::task_heap::custody::Ledger>>,
     pub(crate) guest_owners: crate::code::custody::GuestOwners,
 }
 
@@ -135,7 +134,11 @@ impl Execution {
             worst: AtomicU8::new(0),
             state: AtomicU8::new(0),
             ended: AtomicBool::new(false),
-            contained,
+            make_ledger: if contained {
+                Some(crate::task_heap::custody::RawStorage::new_ledger)
+            } else {
+                None
+            },
             len: AtomicU8::new(0),
             bytes: [const { AtomicU8::new(0) }; MAX_STOP_BYTES],
             code_fault: crate::code::Record::new(),
@@ -220,6 +223,12 @@ impl Execution {
         *self.pool.get_or_init(crate::code::fresh_pool_id)
     }
 
+    pub(crate) fn raw_storage(
+        &self,
+    ) -> Option<&std::sync::Arc<dyn crate::task_heap::custody::Ledger>> {
+        Some(self.raw_storage.get_or_init(self.make_ledger?))
+    }
+
     pub const fn contained() -> Self {
         Self::new(true)
     }
@@ -239,7 +248,7 @@ impl Execution {
 
     #[inline(always)]
     pub fn is_contained(&self) -> bool {
-        self.contained
+        self.make_ledger.is_some()
     }
 
     #[inline(always)]

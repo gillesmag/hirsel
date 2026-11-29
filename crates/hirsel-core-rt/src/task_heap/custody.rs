@@ -3,26 +3,29 @@
 use super::*;
 use std::{collections::BTreeMap, sync::Weak};
 
-type Release = unsafe fn(NonNull<u8>, u64);
+pub(crate) type Release = unsafe fn(NonNull<u8>, u64);
+
+/// Only a contained execution constructs this ledger. A page keeps a weak
+/// reference so an outstanding slot cannot keep a stopped execution alive.
+pub(crate) trait Ledger: Send + Sync {
+    fn insert(&self, address: usize, charge: u64, release: Release);
+    fn remove(&self, address: usize);
+    fn park(&self) -> bool;
+    fn reclaim(&self);
+}
 
 #[derive(Default)]
 pub(crate) struct RawStorage(Mutex<BTreeMap<usize, (u64, Release)>>);
 
 impl RawStorage {
-    pub(crate) fn park(&self) -> bool {
-        let mut owners = self.0.lock().unwrap();
-        if owners.is_empty() {
-            *owners = BTreeMap::new();
-            return true;
-        }
-        false
+    pub(crate) fn new_ledger() -> Arc<dyn Ledger> {
+        Arc::new(Self::default())
     }
 
-    pub(super) fn current() -> Option<Weak<Self>> {
-        let execution = crate::run_stop::current_execution()?;
-        execution
-            .is_contained()
-            .then(|| Arc::downgrade(execution.raw_storage.get_or_init(Arc::default)))
+    pub(super) fn current() -> Option<Weak<dyn Ledger>> {
+        Some(Arc::downgrade(
+            crate::run_stop::current_execution()?.raw_storage()?,
+        ))
     }
 
     /// Transfer a native box from Rust to an execution-local guest handle.
@@ -33,13 +36,8 @@ impl RawStorage {
             unsafe { drop(Box::from_raw(p.cast::<T>().as_ptr())) };
         }
         let p = Box::into_raw(value);
-        if let Some(g) = crate::run_stop::current_execution().filter(|g| g.is_contained()) {
-            g.raw_storage
-                .get_or_init(Arc::default)
-                .0
-                .lock()
-                .unwrap()
-                .insert(p.expose_provenance(), (0, release_box::<T>));
+        if let Some(ledger) = crate::run_stop::current_execution().and_then(|g| g.raw_storage()) {
+            ledger.insert(p.expose_provenance(), 0, release_box::<T>);
         }
         p
     }
@@ -48,12 +46,31 @@ impl RawStorage {
     pub(crate) unsafe fn from_guest<T>(p: *mut T) -> Box<T> {
         if let Some(ledger) = crate::run_stop::current_execution().and_then(|g| g.raw_storage.get())
         {
-            ledger.0.lock().unwrap().remove(&p.addr());
+            ledger.remove(p.addr());
         }
         unsafe { Box::from_raw(p) }
     }
+}
 
-    pub(crate) fn reclaim(&self) {
+impl Ledger for RawStorage {
+    fn insert(&self, address: usize, charge: u64, release: Release) {
+        self.0.lock().unwrap().insert(address, (charge, release));
+    }
+
+    fn remove(&self, address: usize) {
+        self.0.lock().unwrap().remove(&address);
+    }
+
+    fn park(&self) -> bool {
+        let mut owners = self.0.lock().unwrap();
+        if owners.is_empty() {
+            *owners = BTreeMap::new();
+            return true;
+        }
+        false
+    }
+
+    fn reclaim(&self) {
         loop {
             let entry = self.0.lock().unwrap().pop_first();
             let Some((address, (charge, release))) = entry else {
@@ -73,11 +90,7 @@ impl Page {
         // SAFETY: caller owns live slot storage.
         let page = unsafe { page_of(payload).as_ref() };
         if let Some(ledger) = page.heap.raw_storage.as_ref().and_then(Weak::upgrade) {
-            ledger
-                .0
-                .lock()
-                .unwrap()
-                .insert(payload.as_ptr().expose_provenance(), (charge, release));
+            ledger.insert(payload.as_ptr().expose_provenance(), charge, release);
         }
     }
 
@@ -88,7 +101,7 @@ impl Page {
 
     pub(crate) fn forget_raw(&self, payload: NonNull<u8>) {
         if let Some(ledger) = self.heap.raw_storage.as_ref().and_then(Weak::upgrade) {
-            ledger.0.lock().unwrap().remove(&payload.addr().get());
+            ledger.remove(payload.addr().get());
         }
     }
 }

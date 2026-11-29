@@ -396,7 +396,7 @@ impl Page {
 /// A serial dispatcher owns the local lists. Foreign workers may publish a
 /// page notification while its custodian runs, waits, or changes workers.
 pub(crate) struct Heap {
-    raw_storage: Option<std::sync::Weak<custody::RawStorage>>,
+    raw_storage: Option<std::sync::Weak<dyn custody::Ledger>>,
     shard: usize,
     returned: returns::Queue,
     // An idle worker can purge detached stock while the task runs.
