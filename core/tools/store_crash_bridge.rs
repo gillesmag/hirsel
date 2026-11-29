@@ -239,9 +239,10 @@ impl Bridge {
         if self.phase == 3 {
             self.advance_late_write();
         }
-        // A late case's power cut ends the filesystem, not the entropy source:
-        // the owner's next file operation is the one that fails.
-        if self.crashed && !(op == 18 && self.late.is_some()) {
+        // A cut ends the filesystem, not the clocks: a reading cannot fail and
+        // MonoNs never moves back, so the next file operation is the one that
+        // fails. A late case's power cut leaves the entropy source alone too.
+        if self.crashed && !matches!(op, 10 | 11) && !(op == 18 && self.late.is_some()) {
             return Self::error(5);
         }
         if let Some(outcome) = self.eligible(op, handle, path) {
