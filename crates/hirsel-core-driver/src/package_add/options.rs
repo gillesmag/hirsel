@@ -2,8 +2,8 @@
 
 use super::{Failure, git};
 use crate::cli::{AddOption as Opt, Request};
-use crate::package_content::{Id, Root};
 use crate::package_store::PackageStore;
+use hirsel_pkg::package_content::{Id, Root};
 use std::path::PathBuf;
 
 pub(crate) enum Source {
@@ -90,7 +90,7 @@ impl Options {
                     );
                 }
                 Opt::AddAs(value) => {
-                    if !crate::package_manifest::name::alias(&value) {
+                    if !hirsel_pkg::package_manifest::name::alias(&value) {
                         return Err(format!("{value:?} is not a dependency alias").into());
                     }
                     alias = Some(value);

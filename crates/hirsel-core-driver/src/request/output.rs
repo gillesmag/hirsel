@@ -239,7 +239,7 @@ pub(super) fn installed_std_image(
     meter: &mut crate::Meter,
     source_libraries: bool,
     image_path: Option<&std::path::Path>,
-    workspace_app: Option<&crate::package_dir::PackageDir>,
+    workspace_app: Option<&hirsel_pkg::package_dir::PackageDir>,
     installed: Option<&crate::installation::Installed>,
 ) -> std::io::Result<Option<std::sync::Arc<crate::CoreImage>>> {
     let installed_std = if !source_libraries

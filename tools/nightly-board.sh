@@ -460,12 +460,12 @@ fi
 run_decoder_discovery() (
   local output compiler runtime
   local -a hosts
-  output=$(taskset -c 8-11 .buck2/bin/buck2 build -j4 --show-json-output //:hirsel-core-driver-decoder-fuzz \
+  output=$(taskset -c 8-11 .buck2/bin/buck2 build -j4 --show-json-output //:hirsel-core-driver-decoder-fuzz //:hirsel-pkg-decoder-fuzz \
     //:hirsel-data-decoder-fuzz //:hirsel-mod-decoder-fuzz //:hirsel-core-net-decoder-fuzz \
     //:hirsel-core-driver-bin-hirsel //:core-driver-runtime-pic) || return
   mapfile -t hosts < <(python3 -c 'import json, sys; j = json.load(sys.stdin); print(*(j["root//:" + target] for target in ("hirsel-core-driver-bin-hirsel", "core-driver-runtime-pic")), *(option for target in sorted(j) if target.endswith("-decoder-fuzz") for option in ("--host", j[target])), sep="\n")' <<<"$output") || return
   compiler=${hosts[0]} runtime=${hosts[1]}
-  (( ${#hosts[@]} == 10 )) || return
+  (( ${#hosts[@]} == 12 )) || return
   export LLVM_SYS_231_PREFIX="$checkout/tools/buck2/toolchains/llvm-files"
   export LD_LIBRARY_PATH="$LLVM_SYS_231_PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
   exec taskset -c 8-11 python3 tools/decoder-fuzz/discover.py nightly --seed "$started" \

@@ -3,8 +3,7 @@ use launch::dev::compiler;
 
 #[path = "../check_library.rs"]
 mod check_library;
-#[path = "../read_source.rs"]
-mod read_source;
+use hirsel_pkg::read_source;
 
 fn compiler_worker(args: &[String]) -> Option<fn() -> i32> {
     let [arg] = args else { return None };
@@ -393,7 +392,7 @@ fn structured_execution(args: &[String]) -> Option<&'static str> {
 
 fn check_registry_member(
     resolution: &crate::package_resolve::Resolution,
-    id: &crate::package_content::Id,
+    id: &hirsel_pkg::package_content::Id,
     libraries: Option<&str>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let manifest = &resolution.workspace.members[id].manifest_path;
@@ -410,7 +409,7 @@ fn check_registry_member(
             .collect(),
         arguments: Vec::new(),
     };
-    let app = crate::package_dir::PackageDir::from_resolution(resolution, id, true)?;
+    let app = resolution.package_dir(id, true)?;
     match run_compiler_request(
         invocation,
         check.name,

@@ -307,9 +307,9 @@ pub fn scaffold(directory: &Path, template: Scaffold) -> std::io::Result<()> {
     let sources = ["main.hirsel"]
         .into_iter()
         .chain(library.then_some("lib.hirsel"));
-    let manifest = crate::package_dir::scaffold_manifest(sources);
+    let manifest = hirsel_pkg::package_dir::scaffold_manifest(sources);
     let basic: Vec<(&str, &str)> = [
-        (crate::package_dir::MANIFEST, manifest.as_str()),
+        (hirsel_pkg::package_dir::MANIFEST, manifest.as_str()),
         ("main.hirsel", main),
         ("tests.hirsel", test),
     ]

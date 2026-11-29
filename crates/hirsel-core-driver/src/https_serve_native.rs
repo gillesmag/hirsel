@@ -38,10 +38,12 @@ mod https_serve_laws {
             product.incomplete
         );
         let mut options = native_options(backend, dir);
-        options.grant_mask = ["Net", "Clock", "Tasks", "Dir", "Stdin", "Random", "Stdout", "Args"]
-            .iter()
-            .map(|name| 1 << grant_kind(name).unwrap())
-            .sum();
+        options.grant_mask = [
+            "Net", "Clock", "Tasks", "Dir", "Stdin", "Random", "Stdout", "Args",
+        ]
+        .iter()
+        .map(|name| 1 << grant_kind(name).unwrap())
+        .sum();
         options.instance_limit = crate::native::DEFAULT_INSTANCE_LIMIT;
         options.directories = vec![files.display().to_string()];
         options.net_rules = rules
@@ -107,7 +109,12 @@ mod https_serve_laws {
                 std::thread::sleep(Duration::from_millis(20));
             };
             let mut stderr = String::new();
-            let _ = self.child.stderr.take().unwrap().read_to_string(&mut stderr);
+            let _ = self
+                .child
+                .stderr
+                .take()
+                .unwrap()
+                .read_to_string(&mut stderr);
             assert!(status.success(), "{status}: {stderr}");
         }
     }
@@ -133,7 +140,10 @@ mod https_serve_laws {
             "{name}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
-        String::from_utf8(output.stdout).unwrap().trim_end().to_owned()
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .trim_end()
+            .to_owned()
     }
 
     /// `openssl s_client` with the CA file as its only trust, sending `sni`
@@ -188,7 +198,8 @@ mod https_serve_laws {
             let running = Server::start(&server);
             let pem = std::fs::read(files.join("ca.pem")).unwrap();
             assert!(pem.starts_with(b"-----BEGIN CERTIFICATE-----\n"));
-            let roots = hirsel_core_ids::hex::encode(&crate::package_content::archive_digest(&pem));
+            let roots =
+                hirsel_core_ids::hex::encode(&hirsel_pkg::package_content::archive_digest(&pem));
             let client = program(
                 &dir.path().join("client"),
                 &files,
@@ -201,17 +212,43 @@ mod https_serve_laws {
                 ],
             );
             let port = running.port;
-            assert_eq!(fetch(&client, port, "localhost"), "200 /hello", "{backend:?}");
-            assert_eq!(fetch(&client, port, "api.test"), "200 /hello", "{backend:?}");
-            assert_eq!(fetch(&client, port, "127.0.0.1"), "200 /hello", "{backend:?}");
-            assert_eq!(fetch(&client, port, "wrong.test"), "name-mismatch", "{backend:?}");
+            assert_eq!(
+                fetch(&client, port, "localhost"),
+                "200 /hello",
+                "{backend:?}"
+            );
+            assert_eq!(
+                fetch(&client, port, "api.test"),
+                "200 /hello",
+                "{backend:?}"
+            );
+            assert_eq!(
+                fetch(&client, port, "127.0.0.1"),
+                "200 /hello",
+                "{backend:?}"
+            );
+            assert_eq!(
+                fetch(&client, port, "wrong.test"),
+                "name-mismatch",
+                "{backend:?}"
+            );
 
             let host = |name| ["-verify_hostname", name];
             assert!(openssl(&files, port, Some("localhost"), host("localhost")));
             assert!(openssl(&files, port, Some("api.test"), host("api.test")));
             assert!(openssl(&files, port, None, ["-verify_ip", "127.0.0.1"]));
-            assert!(openssl(&files, port, Some("wrong.test"), host("other.test")));
-            assert!(!openssl(&files, port, Some("wrong.test"), host("wrong.test")));
+            assert!(openssl(
+                &files,
+                port,
+                Some("wrong.test"),
+                host("other.test")
+            ));
+            assert!(!openssl(
+                &files,
+                port,
+                Some("wrong.test"),
+                host("wrong.test")
+            ));
             // The default leaf has no DNS name: localhost without SNI fails.
             assert!(!openssl(&files, port, None, host("localhost")));
             running.finish();

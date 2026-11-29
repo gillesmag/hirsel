@@ -43,6 +43,7 @@ def packages_changed(paths):
     if PACK_INPUTS.intersection(paths) or any(path.startswith((
             'crates/hirsel-core-driver/src/installation',
             'crates/hirsel-core-driver/src/package_',
+            'crates/hirsel-pkg/src/',
     )) for path in paths):
         return True
     packages = set(hcfg.read(ROOT / PACKAGE_LIST, 'toolchain_v1.Packages')['packages'])

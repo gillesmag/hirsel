@@ -146,8 +146,9 @@ mod tls_serve_laws {
             .sum();
         options.instance_limit = crate::native::DEFAULT_INSTANCE_LIMIT;
         options.directories = vec![files.display().to_string()];
-        let roots =
-            hirsel_core_ids::hex::encode(&crate::package_content::archive_digest(file("ca.pem")));
+        let roots = hirsel_core_ids::hex::encode(&hirsel_pkg::package_content::archive_digest(
+            file("ca.pem"),
+        ));
         options.net_rules = [
             "Listen 127.0.0.1/32 0-65535".to_owned(),
             "Connect 127.0.0.1/32 1-65535".to_owned(),
@@ -196,7 +197,8 @@ mod tls_serve_laws {
 
     /// The server built by `backend`, once per test process.
     fn built(backend: Backend) -> &'static Path {
-        static BUILT: [OnceLock<(tempfile::TempDir, PathBuf)>; 2] = [OnceLock::new(), OnceLock::new()];
+        static BUILT: [OnceLock<(tempfile::TempDir, PathBuf)>; 2] =
+            [OnceLock::new(), OnceLock::new()];
         let slot = &BUILT[usize::from(backend == Backend::Llvm)];
         &slot
             .get_or_init(|| {
@@ -394,7 +396,7 @@ mod tls_serve_laws {
     }
 
     fn digest(der: &[u8]) -> String {
-        hirsel_core_ids::hex::encode(&crate::package_content::archive_digest(der))
+        hirsel_core_ids::hex::encode(&hirsel_pkg::package_content::archive_digest(der))
     }
 
     fn verified(output: &str) {
@@ -435,7 +437,14 @@ mod tls_serve_laws {
     fn over_cap_server() -> OverCap {
         let files = files();
         let mut child = Command::new("openssl")
-            .args(["s_server", "-accept", "127.0.0.1:0", "-naccept", "1", "-tls1_3"])
+            .args([
+                "s_server",
+                "-accept",
+                "127.0.0.1:0",
+                "-naccept",
+                "1",
+                "-tls1_3",
+            ])
             .args(["-certform", "DER", "-keyform", "DER", "-cert"])
             .arg(files.join("alpha.der"))
             .arg("-key")
@@ -539,7 +548,10 @@ mod tls_serve_laws {
         // (msgs/deframer/handshake.rs MAX_HANDSHAKE_SIZE), which is RFC 8446's
         // 4 + sum(DER + 5) for [alpha, pad].
         let server = Server::start(backend, &["fixed", "alpha", "--", "alpha.der", "pad.der"]);
-        assert_eq!(connect(backend, server.port, "alpha.test"), peer(ALPHA_SHA256));
+        assert_eq!(
+            connect(backend, server.port, "alpha.test"),
+            peer(ALPHA_SHA256)
+        );
         server.finish();
         // One byte more, sent by openssl since this server refuses it before
         // issue: the client refuses the message.
@@ -562,9 +574,19 @@ mod tls_serve_laws {
             verified(&output);
             assert_eq!(digest(&leaf(&output)), sha256.trim());
             assert!(
-                output.lines().filter_map(|line| line.strip_prefix("Peer signature type: ")).any(|value| {
-                    value.eq_ignore_ascii_case(signature) || (signature == "RSA-PSS" && matches!(value, "rsa_pss_rsae_sha256" | "rsa_pss_rsae_sha384" | "rsa_pss_rsae_sha512"))
-                }),
+                output
+                    .lines()
+                    .filter_map(|line| line.strip_prefix("Peer signature type: "))
+                    .any(|value| {
+                        value.eq_ignore_ascii_case(signature)
+                            || (signature == "RSA-PSS"
+                                && matches!(
+                                    value,
+                                    "rsa_pss_rsae_sha256"
+                                        | "rsa_pss_rsae_sha384"
+                                        | "rsa_pss_rsae_sha512"
+                                ))
+                    }),
                 "{key}: {output}"
             );
             server.finish();
@@ -702,14 +724,20 @@ mod tls_serve_laws {
         // The runtime opens an eventfd at its first wait; the law is about
         // sockets, so the declined one must be gone.
         let sockets = |open: &[String]| -> Vec<String> {
-            open.iter().filter(|fd| fd.contains("socket:")).cloned().collect()
+            open.iter()
+                .filter(|fd| fd.contains("socket:"))
+                .cloned()
+                .collect()
         };
         assert_eq!(sockets(&server.descriptors()), sockets(&before));
         alert(&output, 112);
         server.finish();
 
         let server = Server::start(backend, &["sni", "alpha", "--"]);
-        assert_eq!(connect(backend, server.port, "gamma.test"), "connect protocol 112");
+        assert_eq!(
+            connect(backend, server.port, "gamma.test"),
+            "connect protocol 112"
+        );
         server.finish();
 
         // RFC 8446 §6: TLS 1.2 gets protocol_version.

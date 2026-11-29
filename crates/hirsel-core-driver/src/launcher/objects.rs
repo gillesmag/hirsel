@@ -3,8 +3,8 @@
 //! identity. A writer holds `LOCK`; a reader opened with `read_only` relies on its caller to
 //! exclude writers.
 use crate::AssemblyRecord;
-use crate::package_content::Sha256Writer;
 use hirsel_core_ids::ContentHash;
+use hirsel_pkg::package_content::Sha256Writer;
 use std::collections::BTreeSet;
 use std::fs::{self, File, Permissions};
 use std::io::{self, Read, Write};

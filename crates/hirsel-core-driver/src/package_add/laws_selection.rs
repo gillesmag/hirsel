@@ -224,7 +224,7 @@ fn l39_selection_rechecks_the_reader() {
     );
     let store = crate::package_store::PackageStore::new(Some(law.path("selected-only")));
     for content in [&reader, &good] {
-        let root = crate::package_content::Root::parse(&fixture_root(content)).unwrap();
+        let root = hirsel_pkg::package_content::Root::parse(&fixture_root(content)).unwrap();
         store.install_entry(root, content).unwrap();
     }
     PackageLaw::pass(law.with_store(&["check", "app", "--frozen"], "selected-only"));

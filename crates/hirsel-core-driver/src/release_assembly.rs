@@ -63,22 +63,25 @@ pub(super) fn launch_options(
             GrantKind::Exec => match values.as_slice() {
                 [] => {}
                 [file, names @ ..] if !names.is_empty() && options.exec_grants.len() == index => {
-                    options.exec_grants.push(crate::exec_launch::Binding {
-                        request: hirsel_core_net::exec::Request::parse(&format!(
-                            "{file} {}",
-                            names.join(",")
-                        ))
-                        .map_err(|_| invalid())?,
-                        policy: Some(binding.policy.ok_or_else(invalid)?.0),
-                        workdir: configured_exec
-                            .get(index)
-                            .filter(|configured| {
-                                configured.request.file == *file
-                                    && configured.request.names == names
-                                    && configured.policy == binding.policy.map(|policy| policy.0)
-                            })
-                            .and_then(|configured| configured.workdir.clone()),
-                    });
+                    options
+                        .exec_grants
+                        .push(hirsel_pkg::exec_binding::ExecBinding {
+                            request: hirsel_core_net::exec::Request::parse(&format!(
+                                "{file} {}",
+                                names.join(",")
+                            ))
+                            .map_err(|_| invalid())?,
+                            policy: Some(binding.policy.ok_or_else(invalid)?.0),
+                            workdir: configured_exec
+                                .get(index)
+                                .filter(|configured| {
+                                    configured.request.file == *file
+                                        && configured.request.names == names
+                                        && configured.policy
+                                            == binding.policy.map(|policy| policy.0)
+                                })
+                                .and_then(|configured| configured.workdir.clone()),
+                        });
                 }
                 _ => return Err(invalid()),
             },

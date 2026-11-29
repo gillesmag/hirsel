@@ -66,7 +66,7 @@ pub(super) struct CompilerFlags {
     pub(super) seed_base: Option<u64>,
     pub(super) expect_verdict: Option<String>,
     pub(super) diagnose: bool,
-    pub(super) grants: crate::package_dir::Grants,
+    pub(super) grants: hirsel_pkg::package_dir::Grants,
     pub(super) json: bool,
 }
 
@@ -324,7 +324,7 @@ pub(super) fn tape_path(path: String) -> Result<String, Box<dyn std::error::Erro
 pub(super) fn replay_plan(
     tape: Option<String>,
     diagnose: bool,
-    grants: &crate::package_dir::Grants,
+    grants: &hirsel_pkg::package_dir::Grants,
     args: &[String],
 ) -> Result<crate::ReplayPlan, Box<dyn std::error::Error>> {
     if !grants.is_empty() {

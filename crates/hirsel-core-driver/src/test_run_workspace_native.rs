@@ -169,10 +169,10 @@ fn inspect_reads_a_package_archive_and_a_named_dependency() {
 
 #[test]
 fn package_member_root_enforces_content_file_limit() {
-    use crate::package_content::{Root, Source};
     use crate::package_resolve::Resolution;
     use crate::package_store::PackageStore;
-    use crate::package_workspace::Workspace;
+    use hirsel_pkg::package_content::{Root, Source};
+    use hirsel_pkg::package_workspace::Workspace;
 
     let law = PackageLaw::new();
     law.library("demo", "fixture.test/demo", "1.0.0", "", "");
@@ -268,7 +268,7 @@ fn package_foreign_roots_and_decoder_domain() {
     let x86 = position(b"\x18x86_64-unknown-linux-gnu\x0fnative/aa-x86.a");
     let swapped = [&content[..aa], &content[b..], &content[aa..b]].concat();
     assert_eq!(
-        crate::package_content::Root::of(&swapped).to_string(),
+        hirsel_pkg::package_content::Root::of(&swapped).to_string(),
         "sha256:79ed8428993d879c742ebf264780eb9cdf68d61fa4410ea7b7256d19ae64b43b"
     );
     let rows_swapped = [
@@ -766,8 +766,8 @@ fn package_foreign_sources_are_marked_in_both_origins() {
         std::fs::read(law.path("shim.hpkg")).unwrap(),
     );
 
-    let member = crate::package_dir::PackageDir::open(&law.path("native")).unwrap();
-    let workspace = crate::package_workspace::Workspace::discover(&law.path("app"))
+    let member = crate::package_capture::open_directory(&law.path("native")).unwrap();
+    let workspace = hirsel_pkg::package_workspace::Workspace::discover(&law.path("app"))
         .unwrap()
         .unwrap();
     let selected = workspace.selected().unwrap().clone();
@@ -777,8 +777,7 @@ fn package_foreign_sources_are_marked_in_both_origins() {
         false,
     )
     .unwrap();
-    let consumer =
-        crate::package_dir::PackageDir::from_resolution(&library, &selected, false).unwrap();
+    let consumer = library.package_dir(&selected, false).unwrap();
     for (package, expected_name) in [
         (&member.package, "c.hirsel"),
         (&consumer.dependencies[0], "fixture.test/shim@1/c.hirsel"),

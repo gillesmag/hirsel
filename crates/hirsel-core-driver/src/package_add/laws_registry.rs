@@ -1,10 +1,10 @@
 use crate::native::tests::process::{request_command_at, tape_request_output};
-use crate::package_content::{Binding, Content, Id, Root, Source};
-use crate::package_manifest::name::Version;
 use crate::registry_route::laws::{
     Server, auth, bundle, compress, frame_path, hex, merkle, note, route,
 };
 use crate::registry_verify::notes::Log;
+use hirsel_pkg::package_content::{Binding, Content, Id, Root, Source};
+use hirsel_pkg::package_manifest::name::Version;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;

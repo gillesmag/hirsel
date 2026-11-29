@@ -2,7 +2,9 @@ fn build_copy_filter(image: &Path) {
     // macOS kills relocated system executables. Pin a native copy filter built
     // in the work directory so deleting that directory removes the host image.
     let source = image.with_extension("c");
-    std::fs::write(&source, r#"#include <stdio.h>
+    std::fs::write(
+        &source,
+        r#"#include <stdio.h>
 int main(void) {
     int c;
     while ((c = getchar()) != EOF) {
@@ -10,17 +12,25 @@ int main(void) {
     }
     return ferror(stdin) || fflush(stdout);
 }
-"#).unwrap();
+"#,
+    )
+    .unwrap();
     let options = native_options(Backend::Cranelift, image.parent().unwrap());
-    command(Command::new(options.link.driver()).arg(&source).arg("-o").arg(image)).unwrap();
+    command(
+        Command::new(options.link.driver())
+            .arg(&source)
+            .arg("-o")
+            .arg(image),
+    )
+    .unwrap();
 }
 
 /// The replay has neither the copied executable nor the Unix root used by the
 /// recorded run. It must recover the child, pipes and packet only from tape.
 #[test]
 fn exec_unix_recording_replays_without_host_resources() {
-    use crate::package_content::archive_digest;
     use hirsel_core_net::{GrantRule, UnixDirection, UnixRule};
+    use hirsel_pkg::package_content::archive_digest;
 
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dir = tempfile::tempdir().unwrap();
@@ -67,11 +77,13 @@ fn exec_unix_recording_replays_without_host_resources() {
     options.recording = true;
     options.output = dir.path().join("record");
     options.grant_mask = 1 << grant_kind("Net").unwrap();
-    options.exec_grants.push(crate::exec_launch::Binding {
-        request,
-        policy: Some(digest),
-        workdir: None,
-    });
+    options
+        .exec_grants
+        .push(hirsel_pkg::exec_binding::ExecBinding {
+            request,
+            policy: Some(digest),
+            workdir: None,
+        });
     options
         .unix_roots
         .insert("work".into(), work.to_str().unwrap().into());

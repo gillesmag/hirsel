@@ -3,39 +3,39 @@ use crate::package_content::{
     archive_digest,
 };
 use crate::package_dir::MANIFEST;
+use crate::package_files::{Captured, FileId, WalkError, open_directory, walk};
 use crate::package_manifest::{Dependency, Manifest, Package, SourceLocation};
-use hirsel_pkg::package_files::{Captured, FileId, WalkError, open_directory, walk};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, PartialEq)]
-pub(crate) enum Edge {
+pub enum Edge {
     Toolchain,
     Member,
     Published(Root, Option<SourceLocation>),
 }
 
-pub(crate) struct Member {
-    pub(crate) directory: PathBuf,
-    pub(crate) manifest_path: PathBuf,
-    pub(crate) package: Package,
-    pub(crate) edges: BTreeMap<Id, Edge>,
+pub struct Member {
+    pub directory: PathBuf,
+    pub manifest_path: PathBuf,
+    pub package: Package,
+    pub edges: BTreeMap<Id, Edge>,
     /// Per-consumer policy, outside the content graph and its keys.
-    pub(crate) ceilings: BTreeMap<String, u16>,
+    pub ceilings: BTreeMap<String, u16>,
     /// Each dependency's alias, after inherited declarations are expanded.
-    pub(crate) aliases: BTreeMap<String, Id>,
-    pub(crate) content: Content,
-    pub(crate) tests: BTreeMap<String, Source>,
+    pub aliases: BTreeMap<String, Id>,
+    pub content: Content,
+    pub tests: BTreeMap<String, Source>,
 }
 
-pub(crate) struct Workspace {
-    pub(crate) root: File,
-    pub(crate) directory: PathBuf,
-    pub(crate) member: Option<Id>,
-    pub(crate) members: BTreeMap<Id, Member>,
-    pub(crate) selections: crate::package_manifest::Selections,
+pub struct Workspace {
+    pub root: File,
+    pub directory: PathBuf,
+    pub member: Option<Id>,
+    pub members: BTreeMap<Id, Member>,
+    pub selections: crate::package_manifest::Selections,
     inputs: BTreeSet<FileId>,
     manifests: Manifests,
 }
@@ -51,7 +51,7 @@ fn parent(directory: &File) -> io::Result<File> {
     hirsel_host_tools::open_parent(directory)
 }
 
-pub(crate) fn identity(directory: &File) -> io::Result<FileId> {
+pub fn identity(directory: &File) -> io::Result<FileId> {
     directory.metadata().map(|metadata| FileId::of(&metadata))
 }
 
@@ -90,7 +90,7 @@ fn capture_manifest(
     })
 }
 
-pub(crate) fn read_manifest(dir: &File, path: &Path) -> Result<Option<Captured>, String> {
+pub fn read_manifest(dir: &File, path: &Path) -> Result<Option<Captured>, String> {
     let manifest = path.join(MANIFEST);
     let file = match walk(dir, Path::new(MANIFEST)) {
         Ok(file) => file,
@@ -187,11 +187,11 @@ fn discover(
 }
 
 impl Workspace {
-    pub(crate) fn discover(dir: &Path) -> Result<Option<Self>, Box<dyn std::error::Error>> {
+    pub fn discover(dir: &Path) -> Result<Option<Self>, Box<dyn std::error::Error>> {
         Self::discover_for(dir, true)
     }
 
-    pub(crate) fn discover_vector(
+    pub fn discover_vector(
         member: &Path,
         vector: &Path,
     ) -> Result<Option<Self>, Box<dyn std::error::Error>> {
@@ -229,14 +229,14 @@ impl Workspace {
         Self::discover_with(member, true, false, manifests)
     }
 
-    pub(crate) fn discover_for(
+    pub fn discover_for(
         dir: &Path,
         needs_package: bool,
     ) -> Result<Option<Self>, Box<dyn std::error::Error>> {
         Self::discover_with(dir, needs_package, false, BTreeMap::new())
     }
 
-    pub(crate) fn discover_for_editor(
+    pub fn discover_for_editor(
         dir: &Path,
         overlays: &BTreeMap<FileId, Captured>,
     ) -> Result<Option<Self>, Box<dyn std::error::Error>> {
@@ -248,7 +248,7 @@ impl Workspace {
     }
 
     /// The isolated distribution staging directory with its proposed manifest.
-    pub(crate) fn staged(
+    pub fn staged(
         dir: &Path,
         original: &Captured,
         proposed: &str,
@@ -267,17 +267,17 @@ impl Workspace {
         Ok(workspace)
     }
 
-    pub(crate) fn discover_pack(dir: &Path) -> Result<Option<Self>, Box<dyn std::error::Error>> {
+    pub fn discover_pack(dir: &Path) -> Result<Option<Self>, Box<dyn std::error::Error>> {
         Self::discover_with(dir, true, true, BTreeMap::new())
     }
 
-    pub(crate) fn scope(dir: &Path) -> Result<File, Box<dyn std::error::Error>> {
+    pub fn scope(dir: &Path) -> Result<File, Box<dyn std::error::Error>> {
         let (root, _) = discover(dir, &mut BTreeMap::new())?
             .ok_or("no package manifest here; pass --workspace to declare it for the workspace")?;
         Ok(root.dir)
     }
 
-    pub(crate) fn with_manifests(
+    pub fn with_manifests(
         &self,
         dir: &Path,
         edits: &[(&File, &Captured)],
@@ -688,7 +688,7 @@ impl Workspace {
         }))
     }
 
-    pub(crate) fn input_alias(&self, identity: FileId) -> bool {
+    pub fn input_alias(&self, identity: FileId) -> bool {
         self.inputs.contains(&identity)
             || self
                 .manifests
@@ -697,22 +697,22 @@ impl Workspace {
                 .any(|manifest| manifest.identity == identity)
     }
 
-    pub(crate) fn same_manifests(&self, other: &Self) -> bool {
+    pub fn same_manifests(&self, other: &Self) -> bool {
         self.manifests == other.manifests
     }
 
-    pub(crate) fn captured_manifest(&self, directory: &File) -> io::Result<Option<&Captured>> {
+    pub fn captured_manifest(&self, directory: &File) -> io::Result<Option<&Captured>> {
         Ok(self
             .manifests
             .get(&identity(directory)?)
             .and_then(Option::as_ref))
     }
 
-    pub(crate) fn record_input(&mut self, identity: FileId) {
+    pub fn record_input(&mut self, identity: FileId) {
         self.inputs.insert(identity);
     }
 
-    pub(crate) fn selected(&self) -> Result<&Id, String> {
+    pub fn selected(&self) -> Result<&Id, String> {
         self.member.as_ref().ok_or_else(|| {
             format!(
                 "{} is a workspace root, not a package; name a member directory",
@@ -723,7 +723,7 @@ impl Workspace {
 }
 
 impl Member {
-    pub(crate) fn check_pins(&self) -> Result<(), String> {
+    pub fn check_pins(&self) -> Result<(), String> {
         for (module, foreign) in &self.content.foreign {
             let rows: Vec<(String, &ArchiveRow)> = match &foreign.code {
                 ForeignCode::Native(archives) => archives
@@ -758,7 +758,7 @@ impl Member {
     }
 }
 
-pub(crate) fn archive_path(from: &Path, path: &str) -> Option<String> {
+pub fn archive_path(from: &Path, path: &str) -> Option<String> {
     if path.is_empty() || path.starts_with('/') {
         return None;
     }
@@ -775,7 +775,7 @@ pub(crate) fn archive_path(from: &Path, path: &str) -> Option<String> {
     (!components.is_empty()).then(|| components.join("/"))
 }
 
-pub(crate) fn cycles(edges: &BTreeMap<Id, BTreeMap<Id, Edge>>) -> Result<(), String> {
+pub fn cycles(edges: &BTreeMap<Id, BTreeMap<Id, Edge>>) -> Result<(), String> {
     let mut finished = BTreeSet::new();
     for start in edges.keys() {
         if finished.contains(start) {
@@ -825,7 +825,7 @@ pub(crate) fn cycles(edges: &BTreeMap<Id, BTreeMap<Id, Edge>>) -> Result<(), Str
 }
 
 /// Read the launch choices of the selected package without building it.
-pub(crate) fn launch_settings(
+pub fn launch_settings(
     directory: &Path,
 ) -> Result<crate::package_manifest::ManifestLaunch, Box<dyn std::error::Error>> {
     let Some(workspace) = Workspace::discover(directory)? else {

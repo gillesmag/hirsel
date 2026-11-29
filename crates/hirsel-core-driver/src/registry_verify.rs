@@ -10,8 +10,8 @@ mod tiles;
 #[cfg(test)]
 mod laws;
 
-use crate::package_content::{Id, Root, parse_digest};
-use crate::package_manifest::name::{Version, scoped};
+use hirsel_pkg::package_content::{Id, Root, parse_digest};
+use hirsel_pkg::package_manifest::name::{Version, scoped};
 use notes::{Checkpoint, Log};
 use serde_json::Value;
 use std::fmt;

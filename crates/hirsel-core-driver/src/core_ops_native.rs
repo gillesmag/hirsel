@@ -7,7 +7,7 @@ fn core_ops_options(backend: Backend, root: &Path, dir: &Path) -> NativeOptions 
     let runtime =
         root.join(std::env::var_os("HIRSEL_CORE_RT_ARCHIVE").expect("native runtime archive"));
     let target = crate::host::HOST_TARGET.triple();
-    let link = crate::host::test_link();
+    let link = test_link();
     NativeOptions {
         backend,
         cas: dir.join("cas"),
@@ -403,7 +403,7 @@ fn finalizer_cancel(backend: Backend, optimize: bool) {
         grant_mask: ["Clock", "Stdout", "Tasks"]
             .into_iter()
             .fold(0, |mask, kind| {
-                mask | 1 << crate::native::grant_kind(kind).unwrap()
+                mask | 1 << hirsel_pkg::grant::kind(kind).unwrap()
             }),
         ..core_ops_options(backend, &root, dir.path())
     };
@@ -472,7 +472,7 @@ pub fn proof_clone_run() -> u64 {
     let entry = DefPath::from_full("app@1/main/main").unwrap();
     let options = NativeOptions {
         instance_limit: 64,
-        ..crate::native::tests::native_options(backend, dir.path())
+        ..crate::native::tests::fixtures::native_options(backend, dir.path())
     };
     let built = product.build(&entry, &options).unwrap();
     let output = Command::new(built.executable).output().unwrap();

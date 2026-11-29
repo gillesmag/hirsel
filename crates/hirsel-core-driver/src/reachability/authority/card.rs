@@ -1,9 +1,9 @@
 use super::{Graph, reached};
-use crate::native::recipe_grants::GRANT_NAMES;
 use hirsel_core_front::{DeclBody, Program, TyId, TyKind};
 use hirsel_core_ids::{DefPath, PackageId};
 use hirsel_core_ir::Identity;
 use hirsel_core_resolve::{CorpusManifest, SourceId};
+use hirsel_pkg::grant::GRANT_NAMES;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 

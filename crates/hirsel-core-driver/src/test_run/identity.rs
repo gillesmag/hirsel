@@ -203,7 +203,7 @@ pub(super) fn live_reason(
 }
 
 fn granted(options: &NativeOptions, kind: &str) -> bool {
-    crate::grant_kind(kind).is_some_and(|bit| options.grant_mask & (1 << bit) != 0)
+    hirsel_pkg::grant::kind(kind).is_some_and(|bit| options.grant_mask & (1 << bit) != 0)
 }
 
 pub(super) fn closure(

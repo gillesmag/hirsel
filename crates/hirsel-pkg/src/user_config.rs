@@ -30,3 +30,11 @@ pub fn load() -> Result<Option<user_v1::Config>, String> {
         Err(e) => Err(format!("{}: {e}", path.display())),
     }
 }
+
+pub fn default_cache() -> PathBuf {
+    std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".cache")))
+        .unwrap_or_else(std::env::temp_dir)
+        .join("hirsel/core-packages")
+}

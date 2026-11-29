@@ -1181,11 +1181,6 @@ fn bound_entry_abi(
     binding.map_err(|e: &str| e.to_owned())
 }
 
-/// Runtime CAP-4 kind numbers. Args is always supplied by the process constructor.
-pub fn grant_kind(name: &str) -> Option<u8> {
-    recipe_grants::kind(name)
-}
-
 #[cfg(test)]
 thread_local! {
     /// Runs when the link starts, before it opens or checks any object, with
@@ -1613,8 +1608,13 @@ fn link_objects(
     }
 }
 #[cfg(test)]
+use hirsel_pkg::grant::kind as grant_kind;
+
+#[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    pub(crate) mod fixtures;
+    use fixtures::{native_options, test_link};
     pub(crate) fn source_request(source: &str, dir: &Path) -> CheckRequest {
         let mut request = crate::tests::request(source, dir);
         let core = dir.join("core.hirsel");
@@ -1789,44 +1789,6 @@ pub(crate) mod tests {
         assert!(result.stdout.is_empty());
         assert!(result.stderr.is_empty());
     }
-    pub(crate) fn native_options(backend: Backend, dir: &Path) -> NativeOptions {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let runtime =
-            root.join(std::env::var_os("HIRSEL_CORE_RT_ARCHIVE").expect("native runtime archive"));
-        NativeOptions {
-            recording: false,
-            store_teardown: false,
-            coverage: None,
-            replay: None,
-            backend,
-            optimize: false,
-            debug_lines: false,
-            target: crate::host::HOST_TARGET.triple().into(),
-            link: crate::host::test_link(),
-            runtime,
-            cas: dir.join("cas"),
-            output: dir.join("program"),
-            output_kind: OutputKind::Executable,
-            module_exports: vec![],
-            root_limit: 1_048_576,
-            place_allowance: None,
-            // Glue operations are instances of their own: a program's walk counts each.
-            instance_limit: 256,
-            directories: vec![],
-            grant_mask: 0,
-            net_rules: vec![],
-            unix_roots: Default::default(),
-            secret_grants: vec![],
-            cred_grants: vec![],
-            foreign_grants: BTreeSet::new(),
-            exec_grants: vec![],
-            env_patterns: None,
-            logical_charge_report: None,
-            observed: None,
-            remote: None,
-        }
-    }
-
     fn exercise(backend: Backend) {
         let dir = tempfile::tempdir().unwrap();
         let mut options = native_options(backend, dir.path());

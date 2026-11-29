@@ -12,7 +12,7 @@ const FRAME_HEADER_MAX: usize = 18;
 const NOT_ONE_FRAME: &str = "not one Zstandard frame";
 const FRAME_LIMIT: usize = 65 << 20;
 
-pub(crate) fn frame_encoder() -> Result<CCtx<'static>, String> {
+pub fn frame_encoder() -> Result<CCtx<'static>, String> {
     let mut encoder = CCtx::try_create().ok_or("could not allocate a Zstandard encoder")?;
     for parameter in [
         CParameter::CompressionLevel(COMPRESSION_LEVEL),
@@ -29,7 +29,7 @@ pub(crate) fn frame_encoder() -> Result<CCtx<'static>, String> {
 impl PackageArchive {
     /// Opens the package archive at `path`; `toolchain` admits a toolchain package's own
     /// bare name, as [`Content::decode_as`] does.
-    pub(crate) fn open(
+    pub fn open(
         path: &std::path::Path,
         toolchain: bool,
     ) -> Result<Self, Box<dyn std::error::Error>> {
@@ -53,7 +53,7 @@ impl PackageArchive {
         read().map_err(|error| format!("{}: {error}", path.display()).into())
     }
 
-    pub(crate) fn encode(head: Root, entries: &BTreeMap<Root, Library>) -> Result<Vec<u8>, String> {
+    pub fn encode(head: Root, entries: &BTreeMap<Root, Library>) -> Result<Vec<u8>, String> {
         if entries.len() > PACKAGE_LIMIT {
             return Err(format!("over the limit of {PACKAGE_LIMIT} packages"));
         }
@@ -83,7 +83,7 @@ impl PackageArchive {
         out.finish()
     }
 
-    pub(crate) fn decode_as(bytes: Bytes, toolchain: bool) -> Result<Self, String> {
+    pub fn decode_as(bytes: Bytes, toolchain: bool) -> Result<Self, String> {
         if bytes.len() > ARCHIVE_LIMIT {
             return Err(format!("over the limit of {ARCHIVE_LIMIT} bytes"));
         }
@@ -92,7 +92,7 @@ impl PackageArchive {
 
     /// Decodes a bounded archive from a file or an HTTP response. Each entry's root is
     /// hashed as bytes come out of its decompressor.
-    pub(crate) fn read(reader: impl Read, toolchain: bool) -> Result<(Self, usize), String> {
+    pub fn read(reader: impl Read, toolchain: bool) -> Result<(Self, usize), String> {
         Self::read_bounded(
             BufReader::new(reader),
             toolchain,
@@ -101,7 +101,7 @@ impl PackageArchive {
         )
     }
 
-    pub(crate) fn read_bounded(
+    pub fn read_bounded(
         reader: impl BufRead,
         toolchain: bool,
         canonical_limit: usize,
@@ -150,7 +150,7 @@ impl PackageArchive {
 }
 
 impl Library {
-    pub(crate) fn read_frame(reader: impl Read, len: Option<u64>) -> Result<(Root, Self), String> {
+    pub fn read_frame(reader: impl Read, len: Option<u64>) -> Result<(Root, Self), String> {
         Self::read_frame_observed(reader, len, |_, _, _| {})
     }
 

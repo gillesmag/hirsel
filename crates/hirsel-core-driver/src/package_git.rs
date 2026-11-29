@@ -14,7 +14,7 @@ pub(crate) use hash::Oid;
 pub(crate) use packer::{pack_commit, pack_listed};
 pub(crate) use transport::{Listed, Remote, list_refs};
 
-use crate::package_manifest::GitSource;
+use hirsel_pkg::package_manifest::GitSource;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 

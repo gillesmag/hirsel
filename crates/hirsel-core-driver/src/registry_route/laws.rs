@@ -1,10 +1,10 @@
 use super::*;
-use crate::native::tests::{native_options, process, start_resident, stop_resident};
-use crate::package_content::{Binding, Content, Id, Library, Root, Source};
-use crate::package_manifest::name::Version;
+use crate::native::tests::{fixtures::native_options, process, start_resident, stop_resident};
 use crate::package_store::Transport;
 use crate::registry_fetch::Client;
 use crate::registry_verify::status::Disposition;
+use hirsel_pkg::package_content::{Binding, Content, Id, Library, Root, Source};
+use hirsel_pkg::package_manifest::name::Version;
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
 use serde_json::json;

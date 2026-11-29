@@ -349,7 +349,7 @@ impl State {
                             "method": "workspace/didChangeWatchedFiles",
                             "registerOptions": {"watchers": [
                                 {"globPattern": "**/*.hirsel"},
-                                {"globPattern": format!("**/{}", crate::package_dir::MANIFEST)},
+                                {"globPattern": format!("**/{}", hirsel_pkg::package_dir::MANIFEST)},
                                 {"globPattern": "**/hirsel.lock"}
                             ]}
                         }]}

@@ -2,9 +2,8 @@
 //! the package, the entry that names `main`, and its tests' run
 //! configuration. A directory without a manifest is the directory
 //! convention: package `app`, one module per file, `main` in `main`.
-use crate::NativeOptions;
 use hirsel_config_schema::pkg_v1 as cfg;
-pub(crate) mod grants;
+pub mod grants;
 use crate::package_content::{Content, Id, PackageArchive, Root, Source};
 use hirsel_core_ids::{DefPath, PackageId};
 use hirsel_core_net::{EnvPatterns, GrantRule, NetGrant, RULE_SYNTAX, SecretGrant};
@@ -14,7 +13,7 @@ use std::error::Error;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
-pub(crate) const MANIFEST: &str = "hirsel.hcfg";
+pub const MANIFEST: &str = "hirsel.hcfg";
 
 /// A decoded `C`'s bindings as `(alias, identity, root)`.
 fn content_bindings(content: &Content) -> Vec<(&str, &Id, Option<Root>)> {
@@ -25,7 +24,7 @@ fn content_bindings(content: &Content) -> Vec<(&str, &Id, Option<Root>)> {
         .collect()
 }
 
-pub(crate) fn scaffold_manifest(sources: impl Iterator<Item = &'static str>) -> String {
+pub fn scaffold_manifest(sources: impl Iterator<Item = &'static str>) -> String {
     use std::fmt::Write;
     let mut manifest = String::from(
         "pkg_v1.Package(\n    name: \"local/app\", version: \"1.0.0\", charge: ChargeV1,\n    sources: [\n",
@@ -41,7 +40,7 @@ pub(crate) fn scaffold_manifest(sources: impl Iterator<Item = &'static str>) -> 
 /// One run's grants, as `--dir` and `--grant` give them or a package's
 /// manifest declares them, in the same syntax.
 #[derive(Clone, Default, serde::Serialize)]
-pub(crate) struct Grants {
+pub struct Grants {
     pub directories: Vec<String>,
     pub mask: u64,
     pub net_rules: Vec<GrantRule>,
@@ -49,7 +48,7 @@ pub(crate) struct Grants {
     pub secrets: Vec<SecretGrant>,
     pub creds: Vec<hirsel_core_net::CredGrant>,
     pub foreign: std::collections::BTreeSet<String>,
-    pub exec: Vec<crate::exec_launch::Binding>,
+    pub exec: Vec<crate::exec_binding::ExecBinding>,
     pub env: Option<EnvPatterns>,
 }
 
@@ -58,7 +57,7 @@ impl Grants {
     pub fn grant(&mut self, value: &str) -> Result<(), Box<dyn Error>> {
         if let Some(request) = value.strip_prefix("Exec=") {
             let request = hirsel_core_net::exec::Request::parse(request)?;
-            self.exec.push(crate::exec_launch::Binding {
+            self.exec.push(crate::exec_binding::ExecBinding {
                 request,
                 policy: None,
                 workdir: None,
@@ -115,7 +114,7 @@ impl Grants {
             }
             self.mask |= 1 << 7;
         } else {
-            let kind = crate::grant_kind(value)
+            let kind = crate::grant::kind(value)
                 .filter(|kind| (1..=9).contains(kind) || *kind == hirsel_core_ir::release_recipe::GrantKind::Compiler as u8)
                 .ok_or("expected Net, Clock, Random, Stdout, Stderr, Stdin, Env, Process, Tasks or Compiler; use --dir for Dir; Args is always present")?;
             self.mask |= 1 << kind;
@@ -131,23 +130,11 @@ impl Grants {
             && self.foreign.is_empty()
             && self.exec.is_empty()
     }
-
-    pub fn apply(&self, options: &mut NativeOptions) {
-        options.directories.clone_from(&self.directories);
-        options.grant_mask = self.mask;
-        options.net_rules.clone_from(&self.net_rules);
-        options.unix_roots.clone_from(&self.unix_roots);
-        options.secret_grants.clone_from(&self.secrets);
-        options.cred_grants.clone_from(&self.creds);
-        options.foreign_grants.clone_from(&self.foreign);
-        options.exec_grants.clone_from(&self.exec);
-        options.env_patterns.clone_from(&self.env);
-    }
 }
 
 /// A directory grant that resolves inside the run's own working directory:
 /// relative, never climbing out of it.
-pub(crate) fn private_directory(path: &str) -> bool {
+pub fn private_directory(path: &str) -> bool {
     Path::new(path)
         .components()
         .all(|c| matches!(c, Component::CurDir | Component::Normal(_)))
@@ -163,7 +150,7 @@ struct Run {
 /// tests, any part of which a named test's own run replaces. Of these a
 /// test is granted only what its parameters take; the launch masks the rest.
 #[derive(serde::Serialize)]
-pub(crate) struct TestRuns {
+pub struct TestRuns {
     package: Run,
     named: BTreeMap<DefPath, Run>,
 }
@@ -177,12 +164,9 @@ impl TestRuns {
         }
     }
 
-    pub fn options(&self, test: &DefPath, base: &NativeOptions) -> NativeOptions {
+    pub fn for_test(&self, test: &DefPath) -> (u64, &Grants) {
         let run = self.named.get(test).unwrap_or(&self.package);
-        let mut options = base.clone();
-        options.root_limit = run.limit;
-        run.grants.apply(&mut options);
-        options
+        (run.limit, &run.grants)
     }
 
     /// A configuration naming a test the package does not have is refused.
@@ -196,7 +180,7 @@ impl TestRuns {
     }
 }
 
-pub(crate) fn module_path(module: &str) -> Option<Vec<String>> {
+pub fn module_path(module: &str) -> Option<Vec<String>> {
     let mut symbols = hirsel_core_syntax::Symbols::default();
     let names: Vec<_> = module.split('.').collect();
     names
@@ -235,7 +219,7 @@ pub(crate) fn path_rule(path: &str, suffix: &str) -> Result<(), String> {
 
 /// The selected package's `[program]` run configuration, read only for the
 /// package a command builds: never a dependency's.
-pub(crate) struct ProgramGrants {
+pub struct ProgramGrants {
     grants: Grants,
 }
 
@@ -245,10 +229,10 @@ impl TestRuns {
         let package = Run {
             limit: config
                 .root_limit
-                .map(|value| crate::cli::launch_settings::TEST_ROOT.check(value))
+                .map(|value| hirsel_config_schema::launch::TEST_ROOT.check(value))
                 .transpose()
                 .map_err(refuse)?
-                .unwrap_or(crate::cli::launch_settings::TEST_DEFAULT_ROOT),
+                .unwrap_or(hirsel_config_schema::launch::TEST_DEFAULT_ROOT),
             grants: grants::decode(config.grants.iter().cloned()).map_err(refuse)?,
         };
         let mut named = BTreeMap::new();
@@ -282,7 +266,7 @@ impl TestRuns {
                 Run {
                     limit: run
                         .root_limit
-                        .map(|value| crate::cli::launch_settings::TEST_RUN_ROOT.check(value))
+                        .map(|value| hirsel_config_schema::launch::TEST_RUN_ROOT.check(value))
                         .transpose()
                         .map_err(refuse)?
                         .unwrap_or(package.limit),
@@ -294,40 +278,32 @@ impl TestRuns {
     }
 }
 
-pub(crate) struct PackageDir {
-    pub(crate) package: PackageManifest,
-    pub(crate) dependencies: Vec<PackageManifest>,
-    pub(crate) entry: DefPath,
-    pub(crate) manifest: Option<PathBuf>,
-    pub(crate) tests: Option<TestRuns>,
-    pub(crate) program: Option<ProgramGrants>,
-    pub(crate) launch: crate::package_manifest::ManifestLaunch,
+pub struct ResolvedInputs<'a> {
+    pub workspace: &'a crate::package_workspace::Workspace,
+    pub libraries: &'a BTreeMap<Root, crate::package_content::Library>,
+    pub toolchain: &'a std::collections::BTreeSet<Id>,
+    pub published: &'a BTreeMap<Id, Root>,
+}
+
+pub struct PackageDir {
+    pub package: PackageManifest,
+    pub dependencies: Vec<PackageManifest>,
+    pub entry: DefPath,
+    pub manifest: Option<PathBuf>,
+    pub tests: Option<TestRuns>,
+    pub program: Option<ProgramGrants>,
+    pub launch: crate::package_manifest::ManifestLaunch,
     /// The directory of each workspace member whose identity is a toolchain
     /// package's: `trust_library_root` decides whether the toolchain supplied it.
     toolchain_members: Vec<(PackageId, PathBuf)>,
 }
 
 impl PackageDir {
-    pub(crate) fn open(dir: &Path) -> io::Result<Self> {
-        use crate::{
-            package_resolve::Resolution, package_store::PackageStore, package_workspace::Workspace,
-        };
-        let workspace =
-            Workspace::discover(dir).map_err(|error| io::Error::other(error.to_string()))?;
-        let Some(workspace) = workspace else {
-            return Self::convention(dir);
-        };
-        let selected = workspace.selected().map_err(io::Error::other)?.clone();
-        let resolution = Resolution::resolve(workspace, PackageStore::new(None), false)
-            .map_err(|error| io::Error::other(error.to_string()))?;
-        Self::from_resolution(&resolution, &selected, false)
-    }
-
-    pub(crate) fn convention(dir: &Path) -> io::Result<Self> {
-        let mut package = PackageManifest::directory(dir, crate::package("local/app"), false)?;
+    pub fn convention(dir: &Path) -> io::Result<Self> {
+        let mut package = PackageManifest::directory(dir, PackageId::v1("local/app"), false)?;
         package
             .dependencies
-            .extend([crate::package("core"), crate::package("std")]);
+            .extend([PackageId::v1("core"), PackageId::v1("std")]);
         Ok(Self {
             package,
             dependencies: Vec::new(),
@@ -346,7 +322,7 @@ impl PackageDir {
     /// supplies `core@1` and `std@1`, so this is that same trust; a member
     /// anywhere else is a plain package whatever it is named (launch.md,
     /// "Private prefix").
-    pub(crate) fn trust_library_root(&mut self, root: &Path) {
+    pub fn trust_library_root(&mut self, root: &Path) {
         let Ok(entries) = std::fs::read_dir(root.join("programs")) else {
             return;
         };
@@ -368,10 +344,11 @@ impl PackageDir {
         }
     }
 
-    pub(crate) fn from_resolution(
-        resolution: &crate::package_resolve::Resolution,
+    pub fn from_resolution(
+        resolution: ResolvedInputs<'_>,
         selected: &Id,
         include_tests: bool,
+        installed: impl Fn() -> io::Result<Option<crate::installed::InstalledPackages>>,
     ) -> io::Result<Self> {
         use std::collections::BTreeSet;
 
@@ -413,7 +390,7 @@ impl PackageDir {
                 (&member.content, bindings)
             } else {
                 let content = if resolution.toolchain.contains(&id) {
-                    toolchain_package = crate::installation::Installed::toolchain_package(&id)?;
+                    toolchain_package = crate::installed::InstalledPackages::read(&id, &installed)?;
                     supplied = true;
                     &toolchain_package
                 } else {
@@ -500,7 +477,10 @@ impl PackageDir {
         DefPath::from_full(&format!("{id}/main/main")).expect("a validated package identity")
     }
 
-    pub(crate) fn from_archive(archive: &PackageArchive) -> io::Result<Self> {
+    pub fn from_archive(
+        archive: &PackageArchive,
+        installed: impl Fn() -> io::Result<Option<crate::installed::InstalledPackages>>,
+    ) -> io::Result<Self> {
         let head = &archive.entries[&archive.head].content;
         let manifest = |content: &Content, root| {
             Self::manifest_from_content(
@@ -538,7 +518,7 @@ impl PackageDir {
                     "{id} is bound both to the toolchain and to a published library"
                 )));
             }
-            let supplied = crate::installation::Installed::toolchain_package(&id)?;
+            let supplied = crate::installed::InstalledPackages::read(&id, &installed)?;
             let mut package = Self::manifest_from_content(
                 &supplied,
                 &head.id,
@@ -603,7 +583,7 @@ impl PackageDir {
                 }
             })
             .collect();
-        let mut dependencies = vec![crate::package("core")];
+        let mut dependencies = vec![PackageId::v1("core")];
         let mut published_bindings = BTreeMap::new();
         let mut aliases = BTreeMap::new();
         for (alias, id, pin) in bindings {
@@ -638,11 +618,7 @@ impl PackageDir {
     /// R3: the grants and root limit of a `build`, `publish` or `run`. A package
     /// that declares `[program]` grants takes them from there alone, and the
     /// command line may add only Foreign and Exec grants, as for `[tests]`.
-    pub(crate) fn program_grants(
-        &mut self,
-        command: &str,
-        grants: &mut Grants,
-    ) -> Result<(), String> {
+    pub fn program_grants(&mut self, command: &str, grants: &mut Grants) -> Result<(), String> {
         let Some(program) = self.program.take() else {
             return Ok(());
         };
@@ -665,9 +641,9 @@ impl PackageDir {
         Ok(())
     }
 
-    pub(crate) fn needs_std(&self) -> bool {
+    pub fn needs_std(&self) -> bool {
         std::iter::once(&self.package)
             .chain(&self.dependencies)
-            .any(|package| package.dependencies.contains(&crate::package("std")))
+            .any(|package| package.dependencies.contains(&PackageId::v1("std")))
     }
 }

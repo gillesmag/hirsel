@@ -162,7 +162,7 @@ fn granted(backend: Backend, dir: &Path, grants: &[&str]) -> NativeOptions {
     let mut options = options(backend, dir);
     options.grant_mask = 0;
     for name in ["Stdin"].iter().chain(grants) {
-        options.grant_mask |= 1 << crate::grant_kind(name).unwrap();
+        options.grant_mask |= 1 << hirsel_pkg::grant::kind(name).unwrap();
     }
     options
 }
@@ -389,12 +389,12 @@ pub fn main(d: Dir, i: Stdin, e: Stderr) -> Result[(), Exit] waits {
     Ok(())
 }
 "#;
-    use crate::{CheckRequest, Driver, Meter, package, package_dir::PackageDir};
+    use crate::{CheckRequest, Driver, Meter, package};
 
     let dir = tempfile::tempdir().unwrap();
     let libraries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core");
     let mut request = CheckRequest::libraries(&libraries, &dir.path().join("store")).unwrap();
-    let cli = PackageDir::open(&libraries.join("programs/cli"))
+    let cli = crate::package_capture::open_directory(&libraries.join("programs/cli"))
         .unwrap()
         .package;
     let mut app = crate::tests::request(SOURCE, dir.path())

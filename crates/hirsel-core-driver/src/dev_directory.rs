@@ -197,7 +197,7 @@ impl Directory {
             check_overlap(&supplied, &compiler)?;
             check_overlap(&supplied, &root)?;
             for ancestor in server.ancestors() {
-                check_overlap(&supplied, &ancestor.join(crate::package_dir::MANIFEST))?;
+                check_overlap(&supplied, &ancestor.join(hirsel_pkg::package_dir::MANIFEST))?;
             }
             if let Some(sources) = sources {
                 for source in sources {

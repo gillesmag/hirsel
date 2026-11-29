@@ -258,7 +258,7 @@ pub(crate) struct Manifested {
 }
 
 pub(crate) fn symbol_prefix<'a>(
-    content: impl Iterator<Item = &'a crate::package_content::Content>,
+    content: impl Iterator<Item = &'a hirsel_pkg::package_content::Content>,
     module: &DefPath,
 ) -> io::Result<Manifested> {
     let path = &module.0;

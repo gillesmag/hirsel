@@ -6,7 +6,7 @@ use super::hash::{Format, Oid};
 use super::pack::{self, Incoming, Pack};
 use super::pkt::{self, Packet, Reader};
 use super::{Budget, Failure, quote_text};
-use crate::package_content::{ARCHIVE_LIMIT, ARCHIVE_LIMIT_MIB};
+use hirsel_pkg::package_content::{ARCHIVE_LIMIT, ARCHIVE_LIMIT_MIB};
 use std::io::{self, Read};
 
 const ADVERTISEMENT_LIMIT: u64 = 64 << 10;

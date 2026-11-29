@@ -3,9 +3,9 @@
 use crate::code_admission::{AdmissionError, AdmissionLimits, ObjectKind, send_candidate};
 use crate::code_store::CodeStore;
 use crate::operator_cli::store_process;
-use crate::publication_closure::Key;
 use crate::{CheckProduct, ContentHash, DefPath, NativeOptions};
 use hirsel_core_ir::release_recipe::{Export, Role};
+use hirsel_pkg::publication_closure::Key;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read};
 use std::os::unix::fs::OpenOptionsExt;

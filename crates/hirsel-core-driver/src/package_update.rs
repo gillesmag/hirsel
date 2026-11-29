@@ -2,14 +2,14 @@ use crate::cli::{Request, UpdateOption};
 use crate::operator_cli::{finite::Failure as EditFailure, package::EditReceipt};
 use crate::package_add::registry_select::YoungTrials;
 use crate::package_add::{acquire_any, current_scope, edit, git, lock_scope, options::Source};
-use crate::package_content::{Id, Root};
-use crate::package_dir::MANIFEST;
 use crate::package_lock::{Lock, Mode};
-use crate::package_manifest::{Dependency, Manifest, SourceLocation, name};
 use crate::package_resolve::{Libraries, Resolution, select};
 use crate::package_store::PackageStore;
-use crate::package_workspace::{Workspace, archive_path};
+use hirsel_pkg::package_content::{Id, Root};
+use hirsel_pkg::package_dir::MANIFEST;
 use hirsel_pkg::package_files::{Captured, open_directory, walk};
+use hirsel_pkg::package_manifest::{Dependency, Manifest, SourceLocation, name};
+use hirsel_pkg::package_workspace::{Workspace, archive_path};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
@@ -139,7 +139,7 @@ impl Refresh<'_> {
                 &self.workspace.directory,
             )?;
             let actual = &bundle.entries[&bundle.head].content.id;
-            crate::package_content::check_identity(id, bundle.head, actual)?;
+            hirsel_pkg::package_content::check_identity(id, bundle.head, actual)?;
             let fresh = fresh.ok_or("a refreshed bundle must have a source")?;
             self.store.install(&bundle)?;
             self.fetched.insert(fresh.to_string());
@@ -149,7 +149,7 @@ impl Refresh<'_> {
             self.fetched.extend(fetched);
         }
         let (actual, root, fresh) = &self.captured[source];
-        crate::package_content::check_identity(id, *root, actual)?;
+        hirsel_pkg::package_content::check_identity(id, *root, actual)?;
         Ok(Some((*root, fresh.clone())))
     }
 

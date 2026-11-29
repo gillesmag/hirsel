@@ -1,12 +1,12 @@
 use crate::cli::{AuditOption, Request};
-use crate::package_content::{Id, Root};
-use crate::package_dir::PackageDir;
+use hirsel_pkg::package_content::{Id, Root};
+
 use crate::package_lock::make_rows;
 use crate::package_resolve::Resolution;
 use crate::package_store::PackageStore;
-use crate::package_workspace::Workspace;
 use crate::reachability::authority::{Card, Cards, carried_names, names};
 use crate::{CheckRequest, Driver};
+use hirsel_pkg::package_workspace::Workspace;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -100,7 +100,7 @@ pub(crate) fn check_with_libraries(
         .keys()
         .filter(|id| selected.is_none_or(|selected| *id == selected))
     {
-        let app = PackageDir::from_resolution(resolved, id, true)?;
+        let app = resolved.package_dir(id, true)?;
         let mut request = CheckRequest::from_app(app, libraries, &store)?;
         request.inputs.normalise(request.manifest.as_deref());
         let key = check_key(&request, &verified)?;

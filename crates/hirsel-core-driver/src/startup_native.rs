@@ -119,7 +119,10 @@ fn startup_refusals(backend: Backend) {
             options.grant_mask = 1 << 4;
             let built = product.build(&entry, &options).unwrap();
             assert_not_started(
-                &Command::new(&launcher).arg(built.executable).output().unwrap(),
+                &Command::new(&launcher)
+                    .arg(built.executable)
+                    .output()
+                    .unwrap(),
                 "not started: Dir requires openat2 (Linux 5.6 or later, permitted by the sandbox)\n",
             );
             assert_eq!(std::fs::read_dir(&effects).unwrap().count(), 0);
@@ -158,7 +161,8 @@ fn startup_refusals(backend: Backend) {
     let output = match &launcher {
         Some(launcher) => Command::new(launcher).arg(&built.executable).output(),
         None => Command::new(&built.executable).output(),
-    }.unwrap();
+    }
+    .unwrap();
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert_eq!(output.stdout, b"entered\n");
     assert!(output.stderr.is_empty());
@@ -386,7 +390,11 @@ fn dry_run_refuses_a_plain_program_without_running_it() {
 
     let (status, stdout, stderr) = process::tape_request(
         &[
-            "store".into(), "rehearse".into(), store.display().to_string(), "--release".into(), built.executable.display().to_string(),
+            "store".into(),
+            "rehearse".into(),
+            store.display().to_string(),
+            "--release".into(),
+            built.executable.display().to_string(),
         ],
         dir.path(),
     );
@@ -413,7 +421,11 @@ fn a_user_package_named_runner_is_not_a_place() {
     std::fs::create_dir(&store).unwrap();
     std::fs::write(store.join("LOCK"), []).unwrap();
     let runner = dir.path().join("runner.hirsel");
-    std::fs::write(&runner, "pub fn note() -> String { \"plain program entered\\n\" }\n").unwrap();
+    std::fs::write(
+        &runner,
+        "pub fn note() -> String { \"plain program entered\\n\" }\n",
+    )
+    .unwrap();
     let source = r#"pub fn main(output: Stderr) -> Result[(), Exit] waits {
         result.unwrap(stderr.write(output, runner.note()))
         Ok(())
@@ -425,7 +437,9 @@ fn a_user_package_named_runner_is_not_a_place() {
         let mut request = source_request(source, dir.path());
         request.inputs.packages[1] =
             PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-        request.inputs.packages[0].dependencies.push(package("runner"));
+        request.inputs.packages[0]
+            .dependencies
+            .push(package("runner"));
         request.inputs.packages.push(PackageManifest {
             namespace: None,
             package: package("runner"),
@@ -452,13 +466,23 @@ fn a_user_package_named_runner_is_not_a_place() {
         options.output = dir.path().join(format!("recipe-{toolchain}"));
         let reached = product.reachable(&entry, options.instance_limit).unwrap();
         let published = product
-            .publish_release(&entry, &reached, &options, &code, hirsel_core_ids::launch::DEFAULT_N_PLACE)
+            .publish_release(
+                &entry,
+                &reached,
+                &options,
+                &code,
+                hirsel_core_ids::launch::DEFAULT_N_PLACE,
+            )
             .unwrap();
-        let recipe = crate::native::recipe_build::Publication::open(&code, published.root, &crate::request::local_admission_limits())
-            .unwrap()
-            .assemble_with(&options, reached.counters, None)
-            .unwrap()
-            .executable;
+        let recipe = crate::native::recipe_build::Publication::open(
+            &code,
+            published.root,
+            &crate::request::local_admission_limits(),
+        )
+        .unwrap()
+        .assemble_with(&options, reached.counters, None)
+        .unwrap()
+        .executable;
         for executable in [native, recipe] {
             let file = std::fs::File::open(&executable).unwrap();
             assert_eq!(
@@ -472,7 +496,11 @@ fn a_user_package_named_runner_is_not_a_place() {
             }
             let (status, stdout, stderr) = process::tape_request(
                 &[
-                    "store".into(), "rehearse".into(), store.display().to_string(), "--release".into(), executable.display().to_string(),
+                    "store".into(),
+                    "rehearse".into(),
+                    store.display().to_string(),
+                    "--release".into(),
+                    executable.display().to_string(),
                 ],
                 dir.path(),
             );
@@ -516,10 +544,19 @@ fn a_user_package_named_runner_is_not_a_place() {
         "pkg_v1.Workspace(members: [\"app\", \"runner\"])\n",
     )
     .unwrap();
-    let request =
-        CheckRequest::directory(&workspace.join("app"), &root.join("core"), &dir.path().join("member-store"))
-            .unwrap();
-    assert!(request.inputs.packages.iter().all(|package| !package.toolchain));
+    let request = CheckRequest::directory(
+        &workspace.join("app"),
+        &root.join("core"),
+        &dir.path().join("member-store"),
+    )
+    .unwrap();
+    assert!(
+        request
+            .inputs
+            .packages
+            .iter()
+            .all(|package| !package.toolchain)
+    );
     let entry = request.entry.clone().unwrap();
     let product = Driver::default()
         .check(request, &mut Meter::new(false))
@@ -536,8 +573,8 @@ fn a_user_package_named_runner_is_not_a_place() {
 
 #[test]
 fn exec_startup_binds_the_policy_and_pins_the_image() {
-    use crate::package_content::archive_digest;
     use hirsel_core_net::exec::{PinnedImage, Request};
+    use hirsel_pkg::package_content::archive_digest;
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
 
@@ -624,11 +661,13 @@ fn exec_startup_binds_the_policy_and_pins_the_image() {
     let mut options = native_options(Backend::Cranelift, dir.path());
     options.output = dir.path().join("exec-launch");
     options.grant_mask = 1 << 4;
-    options.exec_grants.push(crate::exec_launch::Binding {
-        request: request.clone(),
-        policy: Some(expected),
-        workdir: None,
-    });
+    options
+        .exec_grants
+        .push(hirsel_pkg::exec_binding::ExecBinding {
+            request: request.clone(),
+            policy: Some(expected),
+            workdir: None,
+        });
     let main = DefPath::from_full("app@1/main/main").unwrap();
     let built = product.build(&main, &options).unwrap();
     std::fs::write(&profile, policy.replace("\"status\"", "\"diff\"")).unwrap();
@@ -642,7 +681,13 @@ fn exec_startup_binds_the_policy_and_pins_the_image() {
 
     let spec = &loaded.profiles["git"];
     let pinned = PinnedImage::open(spec).unwrap();
-    let canonical = CString::new(std::fs::canonicalize(&image).unwrap().as_os_str().as_bytes()).unwrap();
+    let canonical = CString::new(
+        std::fs::canonicalize(&image)
+            .unwrap()
+            .as_os_str()
+            .as_bytes(),
+    )
+    .unwrap();
     assert_eq!(pinned.path.as_ref(), canonical.as_c_str());
     assert!(pinned.pin.verify(&pinned.path).is_ok());
     assert_eq!(pinned.interpreter.as_deref(), interpreter);
@@ -653,7 +698,10 @@ fn exec_startup_binds_the_policy_and_pins_the_image() {
     );
     std::fs::write(
         &profile,
-        policy.replace(&pin, &hirsel_core_ids::hex::encode(&archive_digest(b"#!/bin/sh\n"))),
+        policy.replace(
+            &pin,
+            &hirsel_core_ids::hex::encode(&archive_digest(b"#!/bin/sh\n")),
+        ),
     )
     .unwrap();
     let script = request.load().unwrap();

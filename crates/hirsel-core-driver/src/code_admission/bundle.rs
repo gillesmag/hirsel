@@ -1,6 +1,6 @@
 use super::*;
-use crate::package_content::{PackageArchive, Root};
-use crate::publication_closure::{
+use hirsel_pkg::package_content::{PackageArchive, Root};
+use hirsel_pkg::publication_closure::{
     BundleReader, Key, LIBRARY, write_bundle_prefix, write_member_prefix,
 };
 use std::collections::BTreeMap;
@@ -75,7 +75,7 @@ pub(crate) struct AdmittedPublication {
 
 enum CanonicalRows {
     Recipe(Vec<u8>, Vec<(Key, Range<usize>)>),
-    Library(BTreeMap<Root, crate::package_content::Library>),
+    Library(BTreeMap<Root, hirsel_pkg::package_content::Library>),
 }
 
 impl AdmittedPublication {

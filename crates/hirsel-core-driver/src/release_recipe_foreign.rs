@@ -343,7 +343,7 @@ fn bindings(
         let values = match kind {
             GrantKind::Exec => match options.exec_grants.get(index) {
                 Some(grant) => {
-                    policy = Some(ContentHash(grant.digest()?));
+                    policy = Some(ContentHash(grant.digest().map_err(NativeStop::Entry)?));
                     std::iter::once(grant.request.file.clone())
                         .chain(grant.request.names.iter().cloned())
                         .collect()

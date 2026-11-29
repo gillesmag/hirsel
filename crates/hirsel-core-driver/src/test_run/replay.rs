@@ -106,7 +106,7 @@ impl CheckProduct {
             return Err(NativeStop::Entry(record_stderr.trim().to_owned()));
         }
         let mut replay_options = recording.options.clone();
-        crate::package_dir::Grants::default().apply(&mut replay_options);
+        replay_options.apply_grants(&hirsel_pkg::package_dir::Grants::default());
         // A recorded test reaches only contained code (FFI-8), whose
         // Foreign[I] grant is a marker the tape does not carry (FFI-14).
         replay_options

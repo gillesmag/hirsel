@@ -81,7 +81,7 @@ pub struct TestCache {
 
 impl TestCache {
     pub fn default_root() -> PathBuf {
-        crate::PackageProduct::default_cache().join("test-results")
+        hirsel_pkg::user_config::default_cache().join("test-results")
     }
 
     /// A cache that cannot be opened leaves every test to execute.

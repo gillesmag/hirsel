@@ -7,16 +7,16 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-pub(crate) const CONTENT_LIMIT: usize = 64 << 20;
-pub(crate) const ARCHIVE_LIMIT_MIB: usize = 512;
-pub(crate) const ARCHIVE_LIMIT: usize = ARCHIVE_LIMIT_MIB << 20;
+pub const CONTENT_LIMIT: usize = 64 << 20;
+pub const ARCHIVE_LIMIT_MIB: usize = 512;
+pub const ARCHIVE_LIMIT: usize = ARCHIVE_LIMIT_MIB << 20;
 const FILE_LIMIT: usize = 65_536;
-pub(crate) const PACKAGE_LIMIT: usize = 4096;
+pub const PACKAGE_LIMIT: usize = 4096;
 mod archive;
-pub(crate) use archive::frame_encoder;
-pub(crate) const CHARGE: &str = "charge-v1";
+pub use archive::frame_encoder;
+pub const CHARGE: &str = "charge-v1";
 
-pub(crate) fn toolchain_major(name: &str) -> Option<u32> {
+pub fn toolchain_major(name: &str) -> Option<u32> {
     TOOLCHAIN
         .iter()
         .find(|((supplied, _), _)| *supplied == name)
@@ -25,7 +25,7 @@ pub(crate) fn toolchain_major(name: &str) -> Option<u32> {
 
 /// The bindings of a toolchain package: each to another toolchain package. None for an
 /// identity the toolchain does not supply.
-pub(crate) fn toolchain_bindings(id: &Id) -> Option<BTreeMap<Id, Option<Root>>> {
+pub fn toolchain_bindings(id: &Id) -> Option<BTreeMap<Id, Option<Root>>> {
     let (_, bound) = TOOLCHAIN
         .iter()
         .find(|(package, _)| *package == (id.name.as_str(), id.major))?;
@@ -47,7 +47,7 @@ pub(crate) fn toolchain_bindings(id: &Id) -> Option<BTreeMap<Id, Option<Root>>> 
 
 /// The toolchain packages, other than std, that `bound` reaches through toolchain bindings,
 /// `bound` included.
-pub(crate) fn toolchain_closure<'a>(bound: impl IntoIterator<Item = &'a Id>) -> BTreeSet<Id> {
+pub fn toolchain_closure<'a>(bound: impl IntoIterator<Item = &'a Id>) -> BTreeSet<Id> {
     let mut closure = BTreeSet::new();
     let mut pending: Vec<Id> = bound.into_iter().cloned().collect();
     while let Some(id) = pending.pop() {
@@ -62,13 +62,13 @@ pub(crate) fn toolchain_closure<'a>(bound: impl IntoIterator<Item = &'a Id>) -> 
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Id {
-    pub(crate) name: String,
-    pub(crate) major: u32,
+pub struct Id {
+    pub name: String,
+    pub major: u32,
 }
 
 impl Id {
-    pub(crate) fn compiler_id(&self) -> PackageId {
+    pub fn compiler_id(&self) -> PackageId {
         PackageId {
             name: self.name.clone(),
             version: self.major.to_string(),
@@ -83,10 +83,16 @@ impl fmt::Display for Id {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
-pub(crate) struct Root(pub(crate) [u8; 32]);
+pub struct Root(pub [u8; 32]);
+
+impl From<[u8; 32]> for Root {
+    fn from(value: [u8; 32]) -> Self {
+        Self(value)
+    }
+}
 
 impl Root {
-    pub(crate) fn of(bytes: &[u8]) -> Self {
+    pub fn of(bytes: &[u8]) -> Self {
         let mut hash = Self::hasher(bytes.len());
         hash.update(bytes);
         Self::finish(hash)
@@ -105,7 +111,7 @@ impl Root {
         Self(hash.finish().as_ref().try_into().expect("SHA-256 digest"))
     }
 
-    pub(crate) fn parse(text: &str) -> Option<Self> {
+    pub fn parse(text: &str) -> Option<Self> {
         Some(Self(parse_digest(text.strip_prefix("sha256:")?)?))
     }
 }
@@ -116,7 +122,7 @@ impl fmt::Display for Root {
     }
 }
 
-pub(crate) fn parse_digest(text: &str) -> Option<[u8; 32]> {
+pub fn parse_digest(text: &str) -> Option<[u8; 32]> {
     if text.len() != 64 || text.bytes().any(|byte| byte.is_ascii_uppercase()) {
         return None;
     }
@@ -129,7 +135,7 @@ const CONTENT_VERSION: u64 = 3;
 
 /// How a binding of `C` binds its dependency (packages section 1, item 4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Binding {
+pub enum Binding {
     /// Tag 0: the toolchain supplies the package.
     Toolchain,
     /// Tag 1: exactly this root.
@@ -144,7 +150,7 @@ pub(crate) enum Binding {
 
 impl Binding {
     /// The root the binding was checked against; none for a toolchain package.
-    pub(crate) fn root(&self) -> Option<Root> {
+    pub fn root(&self) -> Option<Root> {
         match *self {
             Self::Toolchain => None,
             Self::Exact(root) | Self::Floor { tested: root, .. } => Some(root),
@@ -153,24 +159,24 @@ impl Binding {
 }
 
 #[derive(Clone)]
-pub(crate) struct Source {
-    pub(crate) module: Vec<String>,
-    pub(crate) bytes: Bytes,
+pub struct Source {
+    pub module: Vec<String>,
+    pub bytes: Bytes,
 }
 
-pub(crate) use hirsel_core_resolve::{
+pub use hirsel_core_resolve::{
     ForeignArchiveCapture as ArchiveRow, ForeignCode, ForeignModuleCapture as ForeignModule,
 };
 
-pub(crate) fn archive_digest(bytes: &[u8]) -> [u8; 32] {
+pub fn archive_digest(bytes: &[u8]) -> [u8; 32] {
     Sha256::digest(bytes).into()
 }
 
 #[derive(Default)]
-pub(crate) struct Sha256Writer(Sha256);
+pub struct Sha256Writer(Sha256);
 
 impl Sha256Writer {
-    pub(crate) fn finish(self) -> [u8; 32] {
+    pub fn finish(self) -> [u8; 32] {
         self.0.finalize().into()
     }
 }
@@ -187,28 +193,28 @@ impl std::io::Write for Sha256Writer {
 }
 
 #[derive(Clone)]
-pub(crate) struct Content {
-    pub(crate) id: Id,
-    pub(crate) version: Version,
+pub struct Content {
+    pub id: Id,
+    pub version: Version,
     /// Each binding by its alias.
-    pub(crate) bindings: BTreeMap<String, (Id, Binding)>,
-    pub(crate) files: BTreeMap<String, Source>,
-    pub(crate) foreign: BTreeMap<Vec<String>, ForeignModule>,
+    pub bindings: BTreeMap<String, (Id, Binding)>,
+    pub files: BTreeMap<String, Source>,
+    pub foreign: BTreeMap<Vec<String>, ForeignModule>,
 }
 
-pub(crate) struct ContentInventory<'a>(&'a Content);
+pub struct ContentInventory<'a>(&'a Content);
 
 impl Content {
     /// The identities the bindings bind, each with the root it was checked against. Two
     /// aliases of one identity are one edge.
-    pub(crate) fn edges(&self) -> BTreeMap<Id, Option<Root>> {
+    pub fn edges(&self) -> BTreeMap<Id, Option<Root>> {
         self.bindings
             .values()
             .map(|(id, binding)| (id.clone(), binding.root()))
             .collect()
     }
 
-    pub(crate) fn inventory(&self) -> Result<ContentInventory<'_>, String> {
+    pub fn inventory(&self) -> Result<ContentInventory<'_>, String> {
         let mut count = source_count(self.files.len())?;
         for module in self.foreign.values() {
             count = add_files(count, module.archives().map_or(1, BTreeMap::len))?;
@@ -216,7 +222,7 @@ impl Content {
         Ok(ContentInventory(self))
     }
 
-    pub(crate) fn foreign_stamp(&self) -> ContentHash {
+    pub fn foreign_stamp(&self) -> ContentHash {
         ContentHash::of_parts_stream("hirsel.foreign-stamp.v1", |hash| {
             let mut part =
                 |bytes: &[u8]| hash.part_with(bytes.len() as u64, |writer| writer.write_all(bytes));
@@ -252,15 +258,11 @@ impl Content {
     }
 
     /// Decodes a published `C` (packages section 1), whose own name is scoped.
-    #[cfg(test)]
-    pub(crate) fn decode(bytes: &[u8]) -> Result<Self, String> {
-        Self::decode_as(&Bytes::copy_from_slice(bytes), false)
-    }
 
     /// Decodes `C`, admitting a toolchain package's own bare name when `toolchain` is set:
     /// the toolchain's installed archives and `hirsel pack` of a toolchain package's
     /// manifest, which section 2 lets carry a bare name.
-    pub(crate) fn decode_as(bytes: &Bytes, toolchain: bool) -> Result<Self, String> {
+    pub fn decode_as(bytes: &Bytes, toolchain: bool) -> Result<Self, String> {
         let mut input = Reader::new(bytes, CONTENT_LIMIT)?;
         let version = input.number(u64::MAX)?;
         if version != CONTENT_VERSION {
@@ -430,7 +432,7 @@ impl Content {
 }
 
 impl ContentInventory<'_> {
-    pub(crate) fn encode(self) -> Result<(Root, Vec<u8>), String> {
+    pub fn encode(self) -> Result<(Root, Vec<u8>), String> {
         let content = self.0;
         let mut out = Writer::new(CONTENT_LIMIT);
         out.number(CONTENT_VERSION as usize);
@@ -509,7 +511,7 @@ fn ordered<T: Ord>(
     Ok(())
 }
 
-pub(crate) fn symbol_prefix(text: &str) -> bool {
+pub fn symbol_prefix(text: &str) -> bool {
     let mut bytes = text.bytes();
     text.len() <= 32
         && bytes.next().is_some_and(|b| b.is_ascii_alphabetic())
@@ -545,7 +547,7 @@ pub(crate) struct PathTree {
 }
 
 impl PathTree {
-    pub(crate) fn insert(&mut self, path: &str) -> Result<(), String> {
+    pub fn insert(&mut self, path: &str) -> Result<(), String> {
         let mut prefix = String::new();
         let mut components = path.split('/').peekable();
         while let Some(component) = components.next() {
@@ -714,18 +716,18 @@ impl<'a> Reader<'a> {
 }
 
 #[derive(Clone)]
-pub(crate) struct Library {
-    pub(crate) content: Content,
-    pub(crate) encoded: Bytes,
+pub struct Library {
+    pub content: Content,
+    pub encoded: Bytes,
 }
 
-pub(crate) struct PackageArchive {
-    pub(crate) head: Root,
-    pub(crate) entries: BTreeMap<Root, Library>,
+pub struct PackageArchive {
+    pub head: Root,
+    pub entries: BTreeMap<Root, Library>,
 }
 
 impl PackageArchive {
-    pub(crate) fn expect_root(&self, expected: &Id, pin: Root, source: &str) -> Result<(), String> {
+    pub fn expect_root(&self, expected: &Id, pin: Root, source: &str) -> Result<(), String> {
         if self.head != pin {
             return Err(format!(
                 "{expected}: {source} holds {}, but the binding pins {pin}",
@@ -737,10 +739,7 @@ impl PackageArchive {
 }
 
 /// Derive the exact closure from the tested bindings, with no cache lookup.
-pub(crate) fn check_library_closure(
-    head: Root,
-    entries: &BTreeMap<Root, Library>,
-) -> Result<(), String> {
+pub fn check_library_closure(head: Root, entries: &BTreeMap<Root, Library>) -> Result<(), String> {
     use crate::publication_closure::ExactClosure;
 
     let head_entry = entries
@@ -779,9 +778,18 @@ pub(crate) fn check_library_closure(
     Ok(())
 }
 
-pub(crate) fn check_identity(expected: &Id, root: Root, found: &Id) -> Result<(), String> {
+pub fn check_identity(expected: &Id, root: Root, found: &Id) -> Result<(), String> {
     if expected != found {
         return Err(format!("{expected}: {root} is {found}"));
     }
     Ok(())
+}
+
+impl Binding {
+    pub fn accepts(self, root: Root, version: &Version) -> bool {
+        self.root() == Some(root)
+            || matches!(self, Binding::Floor { minor, patch, .. }
+            if version.pre.is_empty() && (version.minor, version.patch) >= (minor, patch)
+                && (version.major != 0 || version.minor == minor))
+    }
 }

@@ -1,11 +1,11 @@
 //! The package's generated law lock. The static inventory uses the checked
 //! source graph and the manifest's test launches without executing a test.
 
-use crate::package_dir::TestRuns;
 use crate::test_run::{LawReport, LawRow};
 use crate::{CheckProduct, NativeOptions};
 use hirsel_core_ids::{ContentHash, DefPath, PackageId};
 use hirsel_core_syntax::Item;
+use hirsel_pkg::package_dir::TestRuns;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -74,7 +74,7 @@ impl Inventory {
         let mut result = BTreeMap::new();
         for test in tests {
             let (source, signatures) = definition_inputs(product, test, files)?;
-            let mut run = runs.options(test, &options);
+            let mut run = options.for_test(runs, test);
             if let Some(Ok(entry)) = product.test_entries.get(test) {
                 crate::test_run::grant_parameters(entry, &mut run);
             }

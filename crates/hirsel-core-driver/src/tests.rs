@@ -65,7 +65,7 @@ fn runner_launch_fixture(directory: &Path, runner_override: Option<&Path>) -> Ar
     let mut request =
         CheckRequest::libraries(&root.join("core"), &directory.join("store")).unwrap();
     // Bind only the store and runner members exercised by the launch fixture.
-    let mut store = package_dir::PackageDir::open(&root.join("core/programs/store")).unwrap();
+    let mut store = package_capture::open_directory(&root.join("core/programs/store")).unwrap();
     store.trust_library_root(&root.join("core")); // Installed Store, as the driver binds it.
     let store = store.package;
     let directory = root.join("core/programs/runner");

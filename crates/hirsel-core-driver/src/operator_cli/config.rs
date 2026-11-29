@@ -138,7 +138,7 @@ pub(super) fn group(path: &Path) -> Result<(Registration, Vec<String>), Failure>
             .package_roots
             .iter()
             .map(|v| {
-                crate::package_content::Root::parse(v)
+                hirsel_pkg::package_content::Root::parse(v)
                     .map(|r| r.0)
                     .ok_or("invalid package root")
             })

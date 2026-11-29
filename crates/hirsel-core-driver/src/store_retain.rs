@@ -4,7 +4,6 @@
 pub(crate) mod layout;
 pub(crate) mod protocol;
 use crate::code_admission::{AdmittedPublication, admit_publication};
-use crate::publication_closure::Key;
 use hirsel_core_layout::{abi_layout::NATIVE_PLAIN, charge};
 use hirsel_core_rt::{
     Context,
@@ -17,6 +16,7 @@ use hirsel_rt_kernel::{
     process::{MainResult, View},
     provider::Buffer,
 };
+use hirsel_pkg::publication_closure::Key;
 use protocol::Request;
 use std::io::{self, Write};
 use std::ptr::{self, NonNull};

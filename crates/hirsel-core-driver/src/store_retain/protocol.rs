@@ -1,6 +1,6 @@
 use crate::ContentHash;
 use crate::code_admission::AdmissionLimits;
-use crate::publication_closure::Key;
+use hirsel_pkg::publication_closure::Key;
 
 pub(crate) struct Request {
     pub root: Key,
@@ -51,7 +51,7 @@ impl Request {
         Some(Self {
             root: Key {
                 kind: kind.parse().ok()?,
-                digest: crate::package_content::parse_digest(digest)?,
+                digest: hirsel_pkg::package_content::parse_digest(digest)?,
             },
             room: room.parse().ok()?,
             create: match *create {

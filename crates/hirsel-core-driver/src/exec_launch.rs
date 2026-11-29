@@ -2,8 +2,7 @@
 use crate::{NativeOptions, NativeStop};
 use hirsel_core_net::exec::Request;
 use std::borrow::Cow;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 
 impl NativeOptions {
     pub(crate) fn with_bound_exec(&self) -> Result<Cow<'_, Self>, NativeStop> {
@@ -14,48 +13,6 @@ impl NativeOptions {
         } else {
             Ok(Cow::Borrowed(self))
         }
-    }
-}
-
-#[derive(Clone, serde::Serialize)]
-pub(crate) struct Binding {
-    pub(crate) request: Request,
-    pub(crate) policy: Option<[u8; 32]>,
-    pub(crate) workdir: Option<PathBuf>,
-}
-
-impl Binding {
-    pub(crate) fn digest(&self) -> Result<[u8; 32], NativeStop> {
-        self.policy.map_or_else(
-            || {
-                self.request
-                    .load()
-                    .map(|p| p.digest)
-                    .map_err(NativeStop::Entry)
-            },
-            Ok,
-        )
-    }
-
-    pub(crate) fn seal_policy(&mut self) -> Result<(), NativeStop> {
-        self.policy = Some(self.digest()?);
-        Ok(())
-    }
-
-    pub(crate) fn argument(&self) -> String {
-        format!("--hirsel-exec={}", self.request.text())
-    }
-
-    pub(crate) fn approve(&self, command: &mut Command) {
-        command.arg(self.argument());
-    }
-
-    pub(crate) fn refusal(&self) -> String {
-        format!(
-            "not granted: Exec[{}]: pass --grant 'Exec={}' to hirsel test",
-            self.request.names.join(","),
-            self.request.text()
-        )
     }
 }
 

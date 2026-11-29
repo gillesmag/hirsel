@@ -47,7 +47,7 @@ pub(crate) fn run(request: Request<SdkOption>) -> Result<(), Error> {
             .0
             .package
             .name;
-        if !crate::package_manifest::name::any(&name) {
+        if !hirsel_pkg::package_manifest::name::any(&name) {
             return Err(format!("bad package name {name:?}").into());
         }
         hirsel_core_resolve::short_name(&name).to_owned()
@@ -55,7 +55,7 @@ pub(crate) fn run(request: Request<SdkOption>) -> Result<(), Error> {
         if !options.program.is_dir() {
             return Err("sdk swift requires a program directory".into());
         }
-        match crate::package_workspace::Workspace::discover(&options.program)? {
+        match hirsel_pkg::package_workspace::Workspace::discover(&options.program)? {
             Some(workspace) => {
                 hirsel_core_resolve::short_name(&workspace.selected()?.name).to_owned()
             }

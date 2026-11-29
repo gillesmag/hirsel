@@ -21,13 +21,16 @@ pub(crate) fn publication_dependency(
     let client = Client::new(&routes, routes.for_name(TARGET).unwrap(), &transport, cache);
     let status = client.status_replay(NOW, None).unwrap();
     let library = client.frame(&status, &id, root, |_| Ok(())).unwrap();
-    let archive = crate::package_content::PackageArchive {
+    let archive = hirsel_pkg::package_content::PackageArchive {
         head: root,
         entries: [(root, library)].into(),
     };
-    let dependency = crate::package_dir::PackageDir::from_archive(&archive)
-        .unwrap()
-        .package;
+    let dependency = hirsel_pkg::package_dir::PackageDir::from_archive(
+        &archive,
+        crate::installation::installed_packages,
+    )
+    .unwrap()
+    .package;
     let deny_fresh = move |fresh_cache: &Path| {
         let (row, intent) = signed_takedown(
             ALPHA,

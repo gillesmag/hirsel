@@ -1,7 +1,5 @@
 //! The source and library inputs of a compiler request.
-use crate::{
-    CorpusManifest, DefPath, LibraryInput, PackageManifest, PackageProduct, package, package_dir,
-};
+use crate::{CorpusManifest, DefPath, LibraryInput, PackageManifest, PackageProduct, package};
 use std::{
     io,
     path::{Path, PathBuf},
@@ -83,11 +81,15 @@ impl CheckRequest {
     }
 
     pub fn directory(dir: &Path, libraries: &Path, store: &Path) -> io::Result<Self> {
-        Self::from_app(package_dir::PackageDir::open(dir)?, Some(libraries), store)
+        Self::from_app(
+            crate::package_capture::open_directory(dir)?,
+            Some(libraries),
+            store,
+        )
     }
 
     pub(crate) fn from_app(
-        mut app: package_dir::PackageDir,
+        mut app: hirsel_pkg::package_dir::PackageDir,
         libraries: Option<&Path>,
         store: &Path,
     ) -> io::Result<Self> {

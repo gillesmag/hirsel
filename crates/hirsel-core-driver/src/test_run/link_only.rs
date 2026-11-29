@@ -1,10 +1,10 @@
 //! Build the selected test executables without launching them.
 use super::{ReleaseLaunch, Runner, TestLaunch, session::configure};
 use crate::cli::{CompilerOption as Opt, Request};
-use crate::package_dir::TestRuns;
 use crate::{CheckProduct, NativeOptions, NativeStop};
 use hirsel_core_ids::DefPath;
 use hirsel_core_layout::Target;
+use hirsel_pkg::package_dir::TestRuns;
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;

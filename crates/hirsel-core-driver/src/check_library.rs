@@ -10,14 +10,14 @@
 //! emits RFC 8785 canonical JSON for `CheckedLibrary` on stdout.
 
 use crate::checked::RejectedCheck;
-use crate::package_content::{
-    Binding, CHARGE, Content, Id, Library, PackageArchive, Root, check_library_closure,
-};
-use crate::package_dir::PackageDir;
-use crate::package_manifest::name::{self as names, Version};
 use crate::{CheckProduct, CheckRequest, Driver};
 use bytes::Bytes;
 use hirsel_core_ids::ContentHash;
+use hirsel_pkg::package_content::{
+    Binding, CHARGE, Content, Id, Library, PackageArchive, Root, check_library_closure,
+};
+use hirsel_pkg::package_dir::PackageDir;
+use hirsel_pkg::package_manifest::name::{self as names, Version};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -27,12 +27,6 @@ use std::path::PathBuf;
 pub(crate) use hirsel_compiler::check_library::WORKER_ARG;
 use hirsel_compiler::check_library::{CheckLibraryCaps, canonical_json, wire::*};
 const REPLY_LIMIT: usize = CheckLibraryCaps::REGISTRY.output_bytes as usize;
-
-impl From<[u8; 32]> for Root {
-    fn from(value: [u8; 32]) -> Self {
-        Self(value)
-    }
-}
 
 #[derive(Serialize)]
 struct CheckedHeader<'a> {
@@ -145,7 +139,8 @@ fn check_library(
     let head_id = head_entry.id.clone();
     let head_version = head_entry.version.clone();
     let head_bindings = head_entry.bindings.clone();
-    let app = PackageDir::from_archive(&archive).map_err(classify_archive_error)?;
+    let app = PackageDir::from_archive(&archive, crate::installation::installed_packages)
+        .map_err(classify_archive_error)?;
     drop(archive);
     let needs_std = app.needs_std();
     let store = worker_store_path()?;
@@ -346,7 +341,7 @@ fn history_accepts_canonical_single_label_registry_origin() {
 /// `registry.md` §1: HTTPS origin with lowercase DNS host, no userinfo, path,
 /// query or fragment, and default port (443) omitted.
 fn valid_origin(origin: &str) -> bool {
-    crate::registry_route::Origin::parse(origin).is_ok_and(|parsed| parsed.to_string() == origin)
+    hirsel_pkg::origin::Origin::parse(origin).is_ok_and(|parsed| parsed.to_string() == origin)
 }
 
 fn worker_store_path() -> Result<PathBuf, Failure> {

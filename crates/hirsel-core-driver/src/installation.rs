@@ -126,6 +126,10 @@ pub struct Installed {
     pub root: PathBuf,
     registration: Registration,
 }
+pub(crate) fn installed_packages() -> io::Result<Option<hirsel_pkg::installed::InstalledPackages>> {
+    Ok(Installed::discover(&compiler_executable()?)?
+        .map(|install| hirsel_pkg::installed::InstalledPackages(install.cache())))
+}
 impl Installed {
     fn at(root: &Path) -> io::Result<Option<Self>> {
         Ok(Registration::read(root)?.map(|registration| Self {
@@ -154,34 +158,6 @@ impl Installed {
         self.root.join("core-packages")
     }
 
-    /// A toolchain package other than std, from `core-packages/<name>-<major>.hpkg`. Its
-    /// bindings must be exactly the toolchain bindings the toolchain names for it.
-    pub(crate) fn toolchain_package(
-        id: &crate::package_content::Id,
-    ) -> io::Result<crate::package_content::Content> {
-        use crate::package_content::{PackageArchive, check_identity, toolchain_bindings};
-
-        let expected = toolchain_bindings(id)
-            .ok_or_else(|| io::Error::other(format!("the toolchain supplies no {id}")))?;
-        let executable = compiler_executable()?;
-        let installed = Self::discover(&executable)?
-            .ok_or_else(|| io::Error::other(format!("{id} requires an installed toolchain")))?;
-        let path = installed
-            .cache()
-            .join(format!("{}-{}.hpkg", id.name, id.major));
-        let mut archive = PackageArchive::open(&path, true)
-            .map_err(|error| io::Error::other(format!("installed {id}: {error}")))?;
-        let content = archive.entries.remove(&archive.head).unwrap().content;
-        check_identity(id, archive.head, &content.id).map_err(io::Error::other)?;
-        if content.edges() != expected {
-            let names: Vec<String> = expected.keys().map(ToString::to_string).collect();
-            return Err(io::Error::other(format!(
-                "installed {id} must bind {}",
-                names.join(" and ")
-            )));
-        }
-        Ok(content)
-    }
     pub fn runtime(&self, target: &str, flavour: Flavour) -> Option<PathBuf> {
         self.registration
             .runtimes

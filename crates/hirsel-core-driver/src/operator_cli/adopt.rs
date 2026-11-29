@@ -140,7 +140,7 @@ fn propose(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
             "group store differs from the restored destination",
         ));
     }
-    let mut grants = crate::package_dir::Grants::default();
+    let mut grants = hirsel_pkg::package_dir::Grants::default();
     for line in lines {
         super::grant(&mut grants, &line).map_err(|e| Failure::input("grants", e))?
     }

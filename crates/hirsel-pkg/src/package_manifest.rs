@@ -1,33 +1,33 @@
 use crate::package_content::{Id, PathTree, Root, parse_digest, symbol_prefix, target_name};
 use crate::package_dir::{module_path, path_rule};
 use hirsel_config_schema::{Config, pkg_v1 as cfg};
-pub(crate) mod name;
+pub mod name;
 use hirsel_core_ids::DefPath;
 use name::{self as names, Version};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) enum SourceLocation {
+pub enum SourceLocation {
     Archive(String),
     Url(String),
-    Registry(crate::registry_route::Origin),
+    Registry(crate::origin::Origin),
     Git(GitSource),
 }
 
 /// A commit and the package's directory in it (GIT-1). `reference` is the full ref name
 /// `hirsel add` resolved and `hirsel update` refreshes.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) struct GitSource {
-    pub(crate) url: String,
-    pub(crate) rev: String,
-    pub(crate) dir: Option<String>,
-    pub(crate) reference: Option<String>,
+pub struct GitSource {
+    pub url: String,
+    pub rev: String,
+    pub dir: Option<String>,
+    pub reference: Option<String>,
 }
 
 impl GitSource {
     /// The snapshot path prefix: the source spelling without `/<dir>` (GIT-1).
-    pub(crate) fn commit(&self) -> String {
+    pub fn commit(&self) -> String {
         format!("git:{}#{}", self.url, self.rev)
     }
 }
@@ -51,7 +51,7 @@ impl std::fmt::Display for SourceLocation {
 
 /// GIT-1's `git` rule: an `https://` URL with a lower-case host, no user information, query
 /// or fragment, kept as written.
-pub(crate) fn git_url_rule(url: &str) -> Result<(), String> {
+pub fn git_url_rule(url: &str) -> Result<(), String> {
     let Some(rest) = url.strip_prefix("https://") else {
         return Err(format!("{url:?} is not an https:// URL"));
     };
@@ -78,7 +78,7 @@ pub(crate) fn git_url_rule(url: &str) -> Result<(), String> {
 }
 
 /// GIT-1's `rev` rule: a full commit id in lower-case hex.
-pub(crate) fn git_rev_rule(rev: &str) -> bool {
+pub fn git_rev_rule(rev: &str) -> bool {
     matches!(rev.len(), 40 | 64)
         && rev
             .bytes()
@@ -86,7 +86,7 @@ pub(crate) fn git_rev_rule(rev: &str) -> bool {
 }
 
 /// GIT-1's `dir` rule: section 1's path components, without the `.hirsel` ending.
-pub(crate) fn git_dir_rule(dir: &str) -> Result<(), String> {
+pub fn git_dir_rule(dir: &str) -> Result<(), String> {
     path_rule(dir, "")?;
     if dir.ends_with(".hirsel") {
         return Err("ends in .hirsel".into());
@@ -104,71 +104,71 @@ pub(crate) fn git_ref_rule(reference: &str) -> bool {
 }
 
 #[derive(Clone)]
-pub(crate) enum Dependency {
+pub enum Dependency {
     Toolchain(Id),
     Member(Id, String, u16),
     Published(Id, Root, Option<SourceLocation>, u16),
     Inherited,
 }
 
-pub(crate) struct Archive {
-    pub(crate) file: String,
-    pub(crate) pin: [u8; 32],
+pub struct Archive {
+    pub file: String,
+    pub pin: [u8; 32],
 }
 
 /// A foreign module's pinned code: archives per target, or one contained
 /// WebAssembly module for every target (FFI-10).
-pub(crate) enum Code {
+pub enum Code {
     Native(BTreeMap<String, Archive>),
     Wasm(Archive),
 }
 
-pub(crate) struct Foreign {
-    pub(crate) symbols: String,
-    pub(crate) code: Code,
+pub struct Foreign {
+    pub symbols: String,
+    pub code: Code,
 }
 
-pub(crate) struct Package {
-    pub(crate) id: Id,
-    pub(crate) version: Version,
-    pub(crate) inherit_charge: bool,
-    pub(crate) sources: BTreeMap<String, Vec<String>>,
-    pub(crate) test_sources: BTreeMap<String, Vec<String>>,
-    pub(crate) dependencies: BTreeMap<String, Dependency>,
-    pub(crate) entry: DefPath,
-    pub(crate) exports: BTreeMap<String, crate::ProgramExport>,
-    pub(crate) tests: Option<cfg::Tests>,
+pub struct Package {
+    pub id: Id,
+    pub version: Version,
+    pub inherit_charge: bool,
+    pub sources: BTreeMap<String, Vec<String>>,
+    pub test_sources: BTreeMap<String, Vec<String>>,
+    pub dependencies: BTreeMap<String, Dependency>,
+    pub entry: DefPath,
+    pub exports: BTreeMap<String, hirsel_core_resolve::ProgramExport>,
+    pub tests: Option<cfg::Tests>,
     /// `[program]`'s run configuration, when it declares any of its keys.
-    pub(crate) program: Option<cfg::Program>,
-    pub(crate) launch: ManifestLaunch,
-    pub(crate) foreign: BTreeMap<Vec<String>, Foreign>,
+    pub program: Option<cfg::Program>,
+    pub launch: ManifestLaunch,
+    pub foreign: BTreeMap<Vec<String>, Foreign>,
 }
 
-pub(crate) struct Workspace {
-    pub(crate) members: Vec<String>,
-    pub(crate) charge: Option<String>,
-    pub(crate) dependencies: BTreeMap<String, Dependency>,
+pub struct Workspace {
+    pub members: Vec<String>,
+    pub charge: Option<String>,
+    pub dependencies: BTreeMap<String, Dependency>,
 }
 
-pub(crate) type Selections = BTreeMap<Id, (Root, Option<SourceLocation>)>;
+pub type Selections = BTreeMap<Id, (Root, Option<SourceLocation>)>;
 
-pub(crate) struct Manifest {
-    pub(crate) selections: Option<Selections>,
-    pub(crate) package: Option<Package>,
-    pub(crate) workspace: Option<Workspace>,
+pub struct Manifest {
+    pub selections: Option<Selections>,
+    pub package: Option<Package>,
+    pub workspace: Option<Workspace>,
 }
 
 /// Settings declared by the selected package, outside its content identity.
 #[derive(Clone, Default)]
-pub(crate) struct ManifestLaunch {
-    pub(crate) root_limit: Option<u64>,
-    pub(crate) n_place: Option<u64>,
-    pub(crate) recording: Option<bool>,
+pub struct ManifestLaunch {
+    pub root_limit: Option<u64>,
+    pub n_place: Option<u64>,
+    pub recording: Option<bool>,
 }
 
 impl ManifestLaunch {
     fn read(build: Option<cfg::Build>, place: Option<cfg::Place>) -> Result<Self, String> {
-        use crate::cli::launch_settings::{BUILD_ROOT, PLACE_BYTES};
+        use hirsel_config_schema::launch::{BUILD_ROOT, PLACE_BYTES};
         let root_limit = build
             .as_ref()
             .and_then(|b| b.root_limit)
@@ -187,11 +187,11 @@ impl ManifestLaunch {
 }
 
 impl Manifest {
-    pub(crate) fn parse(bytes: &[u8], path: &Path) -> Result<Self, String> {
+    pub fn parse(bytes: &[u8], path: &Path) -> Result<Self, String> {
         Self::classify(bytes, path).1
     }
 
-    pub(crate) fn classify(bytes: &[u8], path: &Path) -> (bool, Result<Self, String>) {
+    pub fn classify(bytes: &[u8], path: &Path) -> (bool, Result<Self, String>) {
         let mut workspace = false;
         let result = hirsel_config_schema::package_document(bytes, &mut workspace)
             .map_err(|mut error| {
@@ -321,10 +321,13 @@ impl Manifest {
                 let path =
                     DefPath::from_full(&format!("{id}/{}/{function}", modules.join("/"))).unwrap();
                 let role = match export.role {
-                    cfg::Role::Replay => crate::ProgramExportRole::Replay,
-                    cfg::Role::Publish => crate::ProgramExportRole::Publish,
+                    cfg::Role::Replay => hirsel_core_resolve::ProgramExportRole::Replay,
+                    cfg::Role::Publish => hirsel_core_resolve::ProgramExportRole::Publish,
                 };
-                Ok((name.clone(), crate::ProgramExport { path, role }))
+                Ok((
+                    name.clone(),
+                    hirsel_core_resolve::ProgramExport { path, role },
+                ))
             })
             .collect::<Result<BTreeMap<_, _>, String>>()?;
         if package.sources.is_empty() {
@@ -502,8 +505,7 @@ fn published(
             Some(SourceLocation::Url(url))
         }
         cfg::Locator::Registry(url) => Some(SourceLocation::Registry(
-            crate::registry_route::Origin::parse(&url)
-                .map_err(|e| format!("{field}.registry: {e}"))?,
+            crate::origin::Origin::parse(&url).map_err(|e| format!("{field}.registry: {e}"))?,
         )),
         cfg::Locator::Git {
             url,

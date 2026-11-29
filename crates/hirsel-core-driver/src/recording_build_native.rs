@@ -1444,7 +1444,7 @@ fn cli_tls_replay(with_secret: bool) {
     };
     let net = format!(
         "Net=Connect 127.0.0.1/32 {port}-{port};Tls *.test {port}-{port} System;Tls alpha.test {port}-{port} Roots=sha256:{}",
-        hirsel_core_ids::hex::encode(&crate::package_content::archive_digest(CA))
+        hirsel_core_ids::hex::encode(&hirsel_pkg::package_content::archive_digest(CA))
     );
     let mut grants = vec!["--grant", &net, "--grant", "Stdout", "--record", tape_path];
     let file = dir.path().join("local-credential");

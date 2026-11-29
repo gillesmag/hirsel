@@ -1,11 +1,12 @@
-use crate::package_content::{
-    ARCHIVE_LIMIT, CONTENT_LIMIT, Content, Id, Library, PackageArchive, Root,
-};
-use crate::package_manifest::SourceLocation;
-use crate::registry_route::{Origin, Routes};
+use crate::registry_route::Routes;
 use crate::registry_verify::status::StatusReplay;
 use bytes::BytesMut;
+use hirsel_pkg::origin::Origin;
+use hirsel_pkg::package_content::{
+    ARCHIVE_LIMIT, CONTENT_LIMIT, Content, Id, Library, PackageArchive, Root,
+};
 use hirsel_pkg::package_files::{FileId, open_directory, walk};
+use hirsel_pkg::package_manifest::SourceLocation;
 use rustix::fs::{Mode, OFlags, mkdirat, openat};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
@@ -42,7 +43,7 @@ impl PackageStore {
             routes: Arc::new(OnceLock::new()),
             statuses: Default::default(),
             path: path.unwrap_or_else(|| {
-                crate::PackageProduct::default_cache().with_file_name("packages")
+                hirsel_pkg::user_config::default_cache().with_file_name("packages")
             }),
             session: crate::package_git::Session::default(),
         }

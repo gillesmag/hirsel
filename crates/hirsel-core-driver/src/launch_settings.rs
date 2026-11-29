@@ -74,7 +74,7 @@ pub(crate) fn forward_approved(
     approved: &hirsel_core_ir::release_recipe::Launch,
     args: &mut Vec<String>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let declared = crate::package_workspace::launch_settings(package)?;
+    let declared = hirsel_pkg::package_workspace::launch_settings(package)?;
     for (key, explicit, current) in [
         (BUILD_ROOT.key, declared.root_limit, approved.root_limit),
         (PLACE_BYTES.key, declared.n_place, approved.n_place),

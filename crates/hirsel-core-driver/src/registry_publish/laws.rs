@@ -1,7 +1,7 @@
 use crate::native::tests::process::{CHILD_MARK, request_command_at};
-use crate::package_content::{Binding, Content, Root};
 use crate::registry_route::laws::{bundle, merkle, note, route};
 use crate::registry_verify::notes::Log;
+use hirsel_pkg::package_content::{Binding, Content, Root};
 use ring::signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
 use serde_json::{Value, json};
@@ -539,11 +539,12 @@ impl State {
             size as usize
         );
         let (root, library) =
-            crate::package_content::Library::read_frame(frame, Some(frame.len() as u64)).unwrap();
+            hirsel_pkg::package_content::Library::read_frame(frame, Some(frame.len() as u64))
+                .unwrap();
         assert_eq!(library.encoded.as_ref(), expanded);
         assert_eq!(root, Root::of(&expanded));
         let digest = hirsel_core_ids::hex::encode(&root.0);
-        let content = Content::decode(&expanded).unwrap();
+        let content = Content::decode_as(&bytes::Bytes::copy_from_slice(&expanded), false).unwrap();
         assert_eq!(content.id.to_string(), format!("fixture.test/{member}@1"));
         assert_eq!(content.version.to_string(), "1.2.3");
         assert_eq!(frame_roots, json!([digest]));

@@ -6,7 +6,7 @@
 
 use super::Failure;
 use super::hash::{Format, Hasher, Oid, object_id};
-use crate::package_content::{ARCHIVE_LIMIT, ARCHIVE_LIMIT_MIB};
+use hirsel_pkg::package_content::{ARCHIVE_LIMIT, ARCHIVE_LIMIT_MIB};
 use miniz_oxide::inflate::stream::{InflateState, inflate};
 use miniz_oxide::{DataFormat, MZError, MZFlush, MZStatus};
 use std::collections::{HashMap, VecDeque};

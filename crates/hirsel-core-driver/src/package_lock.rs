@@ -1,8 +1,8 @@
-use crate::package_content::{Id, Root};
 use crate::package_resolve::Resolution;
-use crate::package_workspace::Workspace;
 use hirsel_pkg::fs::atomic_write;
+use hirsel_pkg::package_content::{Id, Root};
 use hirsel_pkg::package_files::{Captured, FileId, WalkError, open_directory, walk};
+use hirsel_pkg::package_workspace::Workspace;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -85,7 +85,7 @@ pub(crate) fn make_rows(resolution: &Resolution) -> Rows {
         .values()
         .flat_map(|member| {
             member.edges.iter().filter_map(|(id, edge)| {
-                matches!(edge, crate::package_workspace::Edge::Published(_, _)).then_some(id)
+                matches!(edge, hirsel_pkg::package_workspace::Edge::Published(_, _)).then_some(id)
             })
         })
         .chain(resolution.libraries.values().flat_map(|library| {
@@ -94,7 +94,7 @@ pub(crate) fn make_rows(resolution: &Resolution) -> Rows {
                 .bindings
                 .values()
                 .filter_map(|(id, binding)| {
-                    matches!(binding, crate::package_content::Binding::Exact(_)).then_some(id)
+                    matches!(binding, hirsel_pkg::package_content::Binding::Exact(_)).then_some(id)
                 })
         }))
         .collect();
@@ -151,7 +151,7 @@ pub(crate) fn make_rows(resolution: &Resolution) -> Rows {
                 version: None,
                 root: None,
                 source: "toolchain".into(),
-                edges: crate::package_content::toolchain_bindings(id)
+                edges: hirsel_pkg::package_content::toolchain_bindings(id)
                     .expect("a resolved toolchain package is supplied")
                     .into_keys()
                     .collect(),
@@ -208,7 +208,7 @@ fn encode(rows: &Rows) -> String {
 }
 
 pub(crate) fn scaffold(dependencies: &[&str]) -> String {
-    use crate::package_content::{toolchain_bindings, toolchain_closure};
+    use hirsel_pkg::package_content::{toolchain_bindings, toolchain_closure};
     let edges: Vec<_> = dependencies
         .iter()
         .map(|&name| Id {
@@ -268,7 +268,7 @@ struct OldRow {
 
 fn id(text: &str) -> Option<Id> {
     let (name, major) = text.split_once('@')?;
-    if !crate::package_manifest::name::any(name) || name == "core" {
+    if !hirsel_pkg::package_manifest::name::any(name) || name == "core" {
         return None;
     }
     Some(Id {
@@ -295,12 +295,12 @@ pub(crate) fn old_rows(bytes: &[u8]) -> Option<Rows> {
             .map(|edge| self::id(edge))
             .collect::<Option<Vec<_>>>()?;
         if row.source.strip_prefix("registry:").is_some_and(|origin| {
-            crate::registry_route::Origin::parse(origin).is_err()
-                || !crate::package_manifest::name::scoped(&id.name)
+            hirsel_pkg::origin::Origin::parse(origin).is_err()
+                || !hirsel_pkg::package_manifest::name::scoped(&id.name)
                 || root.is_none()
         }) || row.tested.as_ref().is_some_and(Vec::is_empty)
             || row.version.as_deref().is_some_and(|version| {
-                crate::package_manifest::name::Version::parse(version).is_none()
+                hirsel_pkg::package_manifest::name::Version::parse(version).is_none()
             })
         {
             return None;
@@ -404,7 +404,7 @@ impl Lock {
 
     pub(crate) fn capture(workspace: &Workspace) -> Result<Option<Captured>, String> {
         match walk(&workspace.root, Path::new(NAME))
-            .and_then(|object| object.read(crate::package_content::ARCHIVE_LIMIT))
+            .and_then(|object| object.read(hirsel_pkg::package_content::ARCHIVE_LIMIT))
         {
             Ok(captured) => Ok(Some(captured)),
             Err(WalkError::Missing) => Ok(None),
@@ -489,7 +489,7 @@ impl PackOutput {
 
     pub(crate) fn stage(
         resolution: &Resolution,
-        archive: &crate::package_content::PackageArchive,
+        archive: &hirsel_pkg::package_content::PackageArchive,
         lock: &Lock,
         out: &Path,
     ) -> Result<Self, Box<dyn std::error::Error>> {

@@ -117,7 +117,18 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
     let allowed = match (source, target) {
         _ if from == "hirsel-host-tools" => to == "hirsel-bundled" && kind == Kind::Production,
         _ if from == "hirsel-pkg" => {
-            matches!(to, "hirsel-host-tools" | "hirsel-config-schema") && kind == Kind::Production
+            matches!(
+                to,
+                "hirsel-host-tools"
+                    | "hirsel-config-schema"
+                    | "hirsel-bundled"
+                    | "hirsel-compiler"
+                    | "hirsel-core-ids"
+                    | "hirsel-core-ir"
+                    | "hirsel-core-net"
+                    | "hirsel-core-resolve"
+                    | "hirsel-core-syntax"
+            ) && kind == Kind::Production
         }
         _ if to == "hirsel-host-tools" => {
             matches!(from, "hirsel-core-driver" | "hirsel-llvm-lazy") && kind == Kind::Production

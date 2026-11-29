@@ -4,17 +4,17 @@ use super::diagnostics::{self, Diagnostic, InputOrigins, Origin};
 use super::documents::{Document, SourceOverlay, Text};
 use super::snapshot::{EditorSnapshot, immutable_path};
 use crate::ContentHash;
-use crate::package_content::Id;
-use crate::package_dir::{MANIFEST, PackageDir};
 use crate::package_lock::{self, Lock, Mode};
 use crate::package_resolve::Resolution;
 use crate::package_store::PackageStore;
-use crate::package_workspace::{Member, Workspace, identity};
 use crate::{CheckRequest, CoreImage, Driver, Meter, PackageProduct};
 use hirsel_core_ids::DefPath;
 use hirsel_core_resolve::{CapturedSource, ModuleSource, NameIndex, PackageManifest};
 use hirsel_core_syntax::ParseMode;
+use hirsel_pkg::package_content::Id;
+use hirsel_pkg::package_dir::MANIFEST;
 use hirsel_pkg::package_files::{Captured, FileId, open_directory};
+use hirsel_pkg::package_workspace::{Member, Workspace, identity};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -377,7 +377,7 @@ impl EditorSession {
         wanted: &BTreeSet<PathBuf>,
         snapshot: &mut EditorSnapshot,
     ) -> io::Result<()> {
-        let app = PackageDir::from_resolution(resolved, member, true)?;
+        let app = resolved.package_dir(member, true)?;
         let workspace = &resolved.workspace;
         let scratch = self.scratch(&snapshot.inputs, &workspace.directory)?;
         let store = scratch
@@ -582,7 +582,7 @@ fn member_directory(member: &Member) -> &Path {
 }
 
 fn private_store(inputs: &EditorInputs, workspace: &Path) -> io::Result<tempfile::TempDir> {
-    let cache = crate::PackageProduct::default_cache();
+    let cache = hirsel_pkg::user_config::default_cache();
     let cache = cache.parent().unwrap_or(&cache);
     for candidate in [
         std::env::temp_dir(),

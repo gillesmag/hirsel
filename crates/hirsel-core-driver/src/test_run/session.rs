@@ -358,7 +358,7 @@ fn corpus_launch(
 pub(crate) struct Prepare {
     pub product: Arc<CheckProduct>,
     pub options: NativeOptions,
-    pub runs: crate::package_dir::TestRuns,
+    pub runs: hirsel_pkg::package_dir::TestRuns,
     pub tests: Vec<DefPath>,
     pub owner: Option<PackageId>,
     pub explain: bool,
@@ -842,7 +842,7 @@ fn print_outcome(
 
 pub(crate) fn select_tests(
     product: &CheckProduct,
-    runs: &crate::package_dir::TestRuns,
+    runs: &hirsel_pkg::package_dir::TestRuns,
     owner: Option<&PackageId>,
     filter: Option<&str>,
     exact: &[DefPath],
@@ -865,14 +865,14 @@ pub(crate) fn select_tests(
 /// Each test's own run configuration; one test's never changes another's.
 pub(super) fn configure(
     product: &CheckProduct,
-    runs: &crate::package_dir::TestRuns,
+    runs: &hirsel_pkg::package_dir::TestRuns,
     options: &NativeOptions,
     test: &DefPath,
     seeded: bool,
     corpus: bool,
     replay: bool,
 ) -> Result<NativeOptions, NativeStop> {
-    let mut test_options = runs.options(test, options);
+    let mut test_options = options.for_test(runs, test);
     let mut grant_env = |name| {
         let env = test_options
             .env_patterns
@@ -880,7 +880,7 @@ pub(super) fn configure(
         if !env.covers(name) {
             env.extend(hirsel_core_net::EnvPatterns::parse(name).unwrap());
         }
-        test_options.grant_mask |= 1 << crate::grant_kind("Env").unwrap();
+        test_options.grant_mask |= 1 << hirsel_pkg::grant::kind("Env").unwrap();
     };
     if seeded || corpus {
         grant_env(SEED_ENV);
@@ -925,7 +925,7 @@ pub(super) fn configure(
             }
             for grant in test_options.exec_grants.iter_mut().take(exec) {
                 grant.workdir = Some(std::env::current_dir()?);
-                grant.seal_policy()?;
+                grant.seal_policy().map_err(NativeStop::Entry)?;
             }
         }
     }

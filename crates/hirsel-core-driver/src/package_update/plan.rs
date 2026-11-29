@@ -1,12 +1,12 @@
-use crate::package_content::{Content, Id, Root, archive_digest};
 use crate::package_lock::{Lock, NAME as LOCK, Row, make_rows, old_rows};
-use crate::package_manifest::{Dependency, Manifest};
 use crate::package_resolve::Resolution;
-use crate::package_workspace::Workspace;
 use crate::reachability::authority::{Cards, names};
 use hirsel_core_resolve::DefinitionKind;
 use hirsel_core_syntax::{NodeKind, ParseMode, Symbols, parse_bytes};
+use hirsel_pkg::package_content::{Content, Id, Root, archive_digest};
 use hirsel_pkg::package_files::Captured;
+use hirsel_pkg::package_manifest::{Dependency, Manifest};
+use hirsel_pkg::package_workspace::Workspace;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -212,7 +212,10 @@ impl Plan {
                 let old = before.selections.get(id);
                 let new = proposed.get(id);
                 let selected =
-                    |(root, source): &(Root, Option<crate::package_manifest::SourceLocation>),
+                    |(root, source): &(
+                        Root,
+                        Option<hirsel_pkg::package_manifest::SourceLocation>,
+                    ),
                      resolution: Option<&Resolution>| Selection {
                         root: Some(root.to_string()),
                         version: resolution

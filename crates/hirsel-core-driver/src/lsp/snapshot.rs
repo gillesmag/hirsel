@@ -9,7 +9,6 @@ use super::navigation::{self, Location, absolute};
 use super::references::{Key, References};
 use super::rename::Graph;
 use super::workspace::{EditorInputs, Project};
-use crate::package_dir::MANIFEST;
 use crate::reachability::authority::Cards;
 use crate::{CheckProduct, ContentHash, FileProduct};
 use hirsel_core_ids::{DefPath, PackageId};
@@ -17,6 +16,7 @@ use hirsel_core_resolve::{
     Definition, DefinitionId, DefinitionKind, ResolvedUse, SourceId, Target,
 };
 use hirsel_core_syntax::{Item, NodeKind, ParseMode, Span, TokenId, TokenKind};
+use hirsel_pkg::package_dir::MANIFEST;
 use hirsel_pkg::package_files::{Captured, FileId};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -918,9 +918,10 @@ fn workspace_sources(
         {
             continue;
         }
-        let Ok(Some(workspace)) =
-            crate::package_workspace::Workspace::discover_for_editor(&directory, manifest_overlays)
-        else {
+        let Ok(Some(workspace)) = hirsel_pkg::package_workspace::Workspace::discover_for_editor(
+            &directory,
+            manifest_overlays,
+        ) else {
             continue;
         };
         let mut members = BTreeSet::new();

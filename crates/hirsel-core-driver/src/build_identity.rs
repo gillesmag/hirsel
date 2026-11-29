@@ -113,7 +113,7 @@ mod build_identity {
     /// identical test binaries, and each run still uses its own directory.
     #[test]
     fn test_binaries_take_no_place() {
-        use crate::package_content::archive_digest;
+        use hirsel_pkg::package_content::archive_digest;
         let search = std::env::var_os("PATH").unwrap_or_default();
         let image = hirsel_host_tools::find_program(Path::new("true"), &search).unwrap();
         let profile = format!(

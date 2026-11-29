@@ -11,7 +11,7 @@ pub(crate) fn select(
     named: impl Fn(&Id) -> bool,
 ) -> Result<(Selections, Libraries, YoungTrials), Failure> {
     let (cached, direct_trials) = trial;
-    let manifest = workspace.directory.join(crate::package_dir::MANIFEST);
+    let manifest = workspace.directory.join(hirsel_pkg::package_dir::MANIFEST);
     let mut selections = Selections::new();
     let graph = Graph {
         manifest: &manifest,

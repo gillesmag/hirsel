@@ -1,6 +1,6 @@
 //! The fresh link object: C-ABI startup, entry binding and current source data.
 //! Both program engines use this one Object/Cranelift writer on both targets.
-use crate::native::{Backend, EntryAbi, NativeOptions, NativeStop, grant_kind};
+use crate::native::{Backend, EntryAbi, NativeOptions, NativeStop};
 use cranelift_codegen::{
     ir,
     settings::{self, Configurable},
@@ -11,6 +11,7 @@ use cranelift_object::{ObjectBuilder, ObjectModule};
 use hirsel_core_ir::source::SourceMap;
 use hirsel_core_layout::{Fixed, Layout, Target};
 use hirsel_cranelift::unwind::Unwind;
+use hirsel_pkg::grant::kind as grant_kind;
 use serde::Serialize;
 use std::collections::BTreeSet;
 use std::os::unix::ffi::OsStrExt;
@@ -138,7 +139,7 @@ pub(crate) fn policy(
     Option<&hirsel_core_net::EnvPatterns>,
     &[String],
     &std::collections::BTreeSet<String>,
-    &[crate::exec_launch::Binding],
+    &[hirsel_pkg::exec_binding::ExecBinding],
     Option<&[u8]>,
     bool,
     Option<&crate::native::ReplayPlan>,
@@ -195,7 +196,7 @@ impl<'a> Plan<'a> {
             &binding.parameters,
             options,
         )?;
-        let mut ordinals = [0u64; crate::native::recipe_grants::GRANT_NAMES.len()];
+        let mut ordinals = [0u64; hirsel_pkg::grant::GRANT_NAMES.len()];
         let mut grant_mask = options.grant_mask;
         let parameters = binding
             .parameters
@@ -264,7 +265,7 @@ impl<'a> Plan<'a> {
                         .as_ref()
                         .map(|path| path.as_os_str().as_bytes().to_vec())
                         .unwrap_or_default(),
-                    grant.digest()?,
+                    grant.digest().map_err(NativeStop::Entry)?,
                 ))
             })
             .collect::<std::result::Result<_, NativeStop>>()?;

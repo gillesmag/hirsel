@@ -8,7 +8,7 @@ use std::time::Duration;
 
 pub(super) struct Request<'a> {
     pub product: Arc<CheckProduct>,
-    pub runs: crate::package_dir::TestRuns,
+    pub runs: hirsel_pkg::package_dir::TestRuns,
     pub owner: Option<PackageId>,
     pub filter: Option<String>,
     pub exact: Vec<DefPath>,

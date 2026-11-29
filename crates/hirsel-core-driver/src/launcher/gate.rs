@@ -111,7 +111,7 @@ pub(super) fn authority(tree: &Tree) -> Result<(), Failure> {
     let manifest = package
         .strip_prefix(".")
         .unwrap_or(package)
-        .join(crate::package_dir::MANIFEST);
+        .join(hirsel_pkg::package_dir::MANIFEST);
     let Some((_, bytes)) = tree
         .files
         .iter()
@@ -123,8 +123,8 @@ pub(super) fn authority(tree: &Tree) -> Result<(), Failure> {
         )));
     };
     use hirsel_config_schema::pkg_v1::{Directory, Grant, GrantChange};
-    let parsed =
-        crate::package_manifest::Manifest::parse(bytes, &manifest).map_err(Failure::Invalid)?;
+    let parsed = hirsel_pkg::package_manifest::Manifest::parse(bytes, &manifest)
+        .map_err(Failure::Invalid)?;
     let Some(tests) = parsed.package.and_then(|p| p.tests) else {
         return Ok(());
     };
@@ -182,7 +182,7 @@ pub(super) fn authority(tree: &Tree) -> Result<(), Failure> {
             }
             Some(GrantChange::ReplaceNonDir(values)) => {
                 for grant in values {
-                    check(&test, &crate::package_dir::grants::non_dir(grant))?;
+                    check(&test, &hirsel_pkg::package_dir::grants::non_dir(grant))?;
                 }
             }
         }

@@ -122,7 +122,7 @@ pub(super) fn submission(
     state: &Path,
     saved_digest: Option<&str>,
 ) -> Result<(Input, Option<Upload>, Option<Source>, Approvals), Error> {
-    let mut grants = crate::package_dir::Grants::default();
+    let mut grants = hirsel_pkg::package_dir::Grants::default();
     let Some(dir) = source else {
         for line in &lines {
             grant(&mut grants, line)?;

@@ -9,10 +9,10 @@
 //! unsynced pack, and a lost or damaged object is a miss that the next build
 //! writes again.
 
-use crate::package_content::Sha256Writer;
 use crate::store::Store;
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::release_recipe::ObjectRef;
+use hirsel_pkg::package_content::Sha256Writer;
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions, Permissions},

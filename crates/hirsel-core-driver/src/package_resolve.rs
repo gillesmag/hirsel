@@ -1,9 +1,9 @@
-use crate::package_content::{Binding, Id, Library, PackageArchive, Root, check_identity};
-use crate::package_manifest::{Selections, SourceLocation, name::Version};
 use crate::package_store::{Entry, PackageStore};
-use crate::package_workspace::{Edge, Member, Workspace};
-use crate::registry_route::Origin;
 use bytes::Bytes;
+use hirsel_pkg::origin::Origin;
+use hirsel_pkg::package_content::{Binding, Id, Library, PackageArchive, Root, check_identity};
+use hirsel_pkg::package_manifest::{Selections, SourceLocation, name::Version};
+use hirsel_pkg::package_workspace::{Edge, Member, Workspace};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
 
@@ -438,7 +438,7 @@ fn settle(
                 .filter_map(|(id, binding)| binding.root().is_none().then(|| id.clone()))
         }))
         .collect();
-    let toolchain = crate::package_content::toolchain_closure(&bound);
+    let toolchain = hirsel_pkg::package_content::toolchain_closure(&bound);
     let incoming = incoming(members, libraries);
     if let Some(id) = toolchain
         .iter()
@@ -535,7 +535,7 @@ pub(crate) fn registry_inputs(
     cached: Libraries,
     fetched: &mut BTreeSet<String>,
 ) -> Result<Libraries, Failure> {
-    let manifest = workspace.directory.join(crate::package_dir::MANIFEST);
+    let manifest = workspace.directory.join(hirsel_pkg::package_dir::MANIFEST);
     let graph = Graph {
         manifest: &manifest,
         members: &workspace.members,
@@ -559,15 +559,6 @@ struct Requirement {
     binding: Binding,
     root: Root,
     packed: bool,
-}
-
-impl Binding {
-    pub(crate) fn accepts(self, root: Root, version: &Version) -> bool {
-        self.root() == Some(root)
-            || matches!(self, Binding::Floor { minor, patch, .. }
-            if version.pre.is_empty() && (version.minor, version.patch) >= (minor, patch)
-                && (version.major != 0 || version.minor == minor))
-    }
 }
 
 impl Requirement {
@@ -748,7 +739,7 @@ fn member_root(members: &Members, encoded: &mut Encoded, id: &Id) -> Result<Root
             .map(|(alias, id)| {
                 let binding = match &member.edges[id] {
                     Edge::Toolchain => Binding::Toolchain,
-                    Edge::Member if crate::package_manifest::name::identifier(&id.name) => {
+                    Edge::Member if hirsel_pkg::package_manifest::name::identifier(&id.name) => {
                         Binding::Toolchain
                     }
                     Edge::Member => Binding::Exact(encoded[id].0),
@@ -823,7 +814,7 @@ fn assemble(
     let bytes = Bytes::from(PackageArchive::encode(head, &reached)?);
     // A toolchain package's manifest may carry its bare name (section 2), so its pack
     // decodes as the toolchain's archives do.
-    let toolchain = crate::package_manifest::name::identifier(&id.name);
+    let toolchain = hirsel_pkg::package_manifest::name::identifier(&id.name);
     let decoded = PackageArchive::decode_as(bytes.clone(), toolchain)?;
     Ok((bytes, decoded))
 }
@@ -899,7 +890,7 @@ impl Resolution {
         fetched: &mut BTreeSet<String>,
         packing: Option<&Id>,
     ) -> Result<Self, Failure> {
-        let manifest = workspace.directory.join(crate::package_dir::MANIFEST);
+        let manifest = workspace.directory.join(hirsel_pkg::package_dir::MANIFEST);
         let graph = Graph {
             manifest: &manifest,
             members: &workspace.members,

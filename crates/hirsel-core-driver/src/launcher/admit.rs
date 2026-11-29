@@ -531,11 +531,11 @@ fn source_unit(tree: &Tree) -> String {
     let manifest = package
         .strip_prefix(".")
         .unwrap_or(package)
-        .join(crate::package_dir::MANIFEST);
+        .join(hirsel_pkg::package_dir::MANIFEST);
     tree.files
         .iter()
         .find(|(name, _)| Path::new(name) == manifest)
-        .and_then(|(_, bytes)| crate::package_manifest::Manifest::parse(bytes, &manifest).ok())
+        .and_then(|(_, bytes)| hirsel_pkg::package_manifest::Manifest::parse(bytes, &manifest).ok())
         .and_then(|manifest| manifest.package)
         .map_or_else(
             || format!("package at {:?}", tree.package),

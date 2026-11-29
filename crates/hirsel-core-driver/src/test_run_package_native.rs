@@ -574,7 +574,9 @@ fn package_bad_compressed_entry() {
         "dependencies: [(\"json\", Published(package: \"fixture.test/json\", major: 1, root: \"{PACKAGE_X}\", locator: Archive(\"json.hpkg\"), authority: []))],"
     ));
     let content = law.encoded(PACKAGE_X);
-    let root = crate::package_content::Root::parse(PACKAGE_X).unwrap().0;
+    let root = hirsel_pkg::package_content::Root::parse(PACKAGE_X)
+        .unwrap()
+        .0;
     let frame = package_frame(&content);
     let mut wrong_size = frame.clone();
     wrong_size[5] += 1;

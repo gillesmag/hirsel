@@ -1,15 +1,15 @@
 use crate::cli::{AddOption, Request};
 use crate::operator_cli::{finite::Failure as EditFailure, package::EditReceipt};
-use crate::package_content::{ARCHIVE_LIMIT, Library, PackageArchive, Root, toolchain_major};
-use crate::package_dir::MANIFEST;
 use crate::package_git::{Budget, pack_listed};
 use crate::package_lock::{Lock, Mode, NAME as LOCK};
-use crate::package_manifest::{Dependency, Manifest, SourceLocation};
 use crate::package_resolve::Resolution;
 use crate::package_store::{Entry, PackageStore, fetch_https};
 use crate::package_update::plan::Plan;
-use crate::package_workspace::{Edge, Workspace, archive_path, identity, read_manifest};
+use hirsel_pkg::package_content::{ARCHIVE_LIMIT, Library, PackageArchive, Root, toolchain_major};
+use hirsel_pkg::package_dir::MANIFEST;
 use hirsel_pkg::package_files::{Captured, open_directory, walk};
+use hirsel_pkg::package_manifest::{Dependency, Manifest, SourceLocation};
+use hirsel_pkg::package_workspace::{Edge, Workspace, archive_path, identity, read_manifest};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
@@ -618,7 +618,7 @@ fn add(
     }
 
     // A head with a local name is refused: only a workspace member has one (packages.md section 7).
-    if local.is_none() && crate::package_manifest::name::local(&id.name) {
+    if local.is_none() && hirsel_pkg::package_manifest::name::local(&id.name) {
         return Err(format!("{id} has a local name; only a workspace member can have one").into());
     }
     let alias = options

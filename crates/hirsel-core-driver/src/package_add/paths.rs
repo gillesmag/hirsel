@@ -1,10 +1,10 @@
 //! Spelling and locating the paths `hirsel add` writes.
 
 use super::Failure;
-use crate::package_content::Id;
-use crate::package_manifest::SourceLocation;
-use crate::package_workspace::{Member, Workspace, archive_path, identity};
+use hirsel_pkg::package_content::Id;
 use hirsel_pkg::package_files::walk;
+use hirsel_pkg::package_manifest::SourceLocation;
+use hirsel_pkg::package_workspace::{Member, Workspace, archive_path, identity};
 use std::path::{Path, PathBuf};
 
 /// `to` spelled relative to `from`; both are workspace-relative directories.

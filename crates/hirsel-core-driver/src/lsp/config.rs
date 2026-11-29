@@ -14,7 +14,7 @@ pub(super) fn is_config(path: &Path) -> bool {
 
 pub(super) fn schemas(path: &Path) -> Vec<&'static Descriptor> {
     match path.file_name().and_then(|name| name.to_str()) {
-        Some(crate::package_dir::MANIFEST) => {
+        Some(hirsel_pkg::package_dir::MANIFEST) => {
             vec![pkg_v1::Package::schema(), pkg_v1::Workspace::schema()]
         }
         Some("config.hcfg") => vec![user_v1::Config::schema()],

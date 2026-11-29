@@ -5,7 +5,7 @@ use bytes::Bytes;
 use hirsel_compiler::{check_library, read_source::*};
 use std::io::{self, Write};
 
-pub(super) fn run_worker() -> i32 {
+pub fn run_worker() -> i32 {
     let run = || -> io::Result<i32> {
         check_library::seal_worker()?;
         let (content, path, limit) = read_request(io::stdin().lock())?;

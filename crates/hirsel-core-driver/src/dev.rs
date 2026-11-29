@@ -4,9 +4,9 @@ use crate::{
         dev::{self as launcher, DevChild, Open, StoreId},
         session::{HostReply, InstallRefusal, PlaceReady},
     },
-    package_workspace::Workspace,
 };
 use hirsel_core_ids::ContentHash;
+use hirsel_pkg::package_workspace::Workspace;
 use hirsel_sdk::{Describe, Reader, Schema};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -121,7 +121,7 @@ impl Options {
             options.build.push(flag.into());
             options.build.extend(value.map(OsString::from));
         }
-        let manifest = crate::package_workspace::launch_settings(&options.server)?;
+        let manifest = hirsel_pkg::package_workspace::launch_settings(&options.server)?;
         let place = settings.number(settings::PLACE_BYTES)?;
         options.n_place = settings::merge(settings::PLACE_BYTES.key, place, manifest.n_place)?
             .unwrap_or(settings::PLACE_DEFAULT_BYTES);
@@ -223,7 +223,7 @@ impl Options {
 
 fn sources(server: &Path) -> Result<Vec<PathBuf>, Error> {
     let workspace = Workspace::discover(server)?.ok_or("dev requires a Hirsel package")?;
-    let mut files = vec![workspace.directory.join(crate::package_dir::MANIFEST)];
+    let mut files = vec![workspace.directory.join(hirsel_pkg::package_dir::MANIFEST)];
     for member in workspace.members.values() {
         files.push(member.manifest_path.clone());
         let directory = workspace.directory.join(&member.directory);
@@ -885,7 +885,7 @@ fn supervise(invocation: Request<Opt>) -> Result<i32, Error> {
 fn fallback_sources(server: &Path) -> Vec<PathBuf> {
     server
         .ancestors()
-        .map(|path| path.join(crate::package_dir::MANIFEST))
+        .map(|path| path.join(hirsel_pkg::package_dir::MANIFEST))
         .collect()
 }
 

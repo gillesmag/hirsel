@@ -5,8 +5,8 @@ use super::{
 };
 use crate::launcher::objects::Records;
 use crate::operator_cli::recording_assembly;
-use crate::publication_closure::Key;
 use crate::{AssemblyRecord, ContentHash};
+use hirsel_pkg::publication_closure::Key;
 use hirsel_tape_format::{Index, KIND_RUN, ReadError, Stop};
 use std::fs::{self, File};
 use std::io::{self, Read};
@@ -41,7 +41,7 @@ fn identity(root: &[u8]) -> ContentHash {
 }
 
 fn sha256(bytes: &[u8]) -> ContentHash {
-    ContentHash(crate::package_content::archive_digest(bytes))
+    ContentHash(hirsel_pkg::package_content::archive_digest(bytes))
 }
 
 fn recipe_limits(

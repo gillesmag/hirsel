@@ -126,14 +126,14 @@ impl Approvals {
     }
 }
 
-fn grant(grants: &mut crate::package_dir::Grants, value: &str) -> Result<(), Error> {
+fn grant(grants: &mut hirsel_pkg::package_dir::Grants, value: &str) -> Result<(), Error> {
     if !(value.starts_with("Foreign=") || value.starts_with("Exec=")) {
         return Err("attested recipes fix their own bindings; the group may list only Foreign and Exec approvals".into());
     }
     grants.grant(value)
 }
 
-fn approvals(grants: crate::package_dir::Grants) -> Approvals {
+fn approvals(grants: hirsel_pkg::package_dir::Grants) -> Approvals {
     let exec: BTreeSet<String> = grants
         .exec
         .iter()

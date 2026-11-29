@@ -79,9 +79,9 @@ pub(crate) fn product_of(dir: &Path, source: &str) -> Arc<CheckProduct> {
 }
 
 pub(crate) fn options(backend: Backend, dir: &Path) -> NativeOptions {
-    let mut options = crate::native::tests::native_options(backend, dir);
+    let mut options = crate::native::tests::fixtures::native_options(backend, dir);
     for name in ["Stdin", "Stdout", "Stderr"] {
-        options.grant_mask |= 1 << crate::grant_kind(name).unwrap();
+        options.grant_mask |= 1 << hirsel_pkg::grant::kind(name).unwrap();
     }
     options.directories.push(dir.to_str().unwrap().into());
     options

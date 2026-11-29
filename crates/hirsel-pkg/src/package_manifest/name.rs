@@ -4,7 +4,7 @@ use std::cmp::Ordering;
 use std::fmt;
 
 /// `[a-z][a-z0-9_]*`, at most 64 bytes: a `NAME`, a bare name and an alias.
-pub(crate) fn identifier(name: &str) -> bool {
+pub fn identifier(name: &str) -> bool {
     let mut bytes = name.bytes();
     name.len() <= 64
         && bytes.next().is_some_and(|b| b.is_ascii_lowercase())
@@ -32,7 +32,7 @@ fn host(host: &str) -> bool {
 }
 
 /// `HOST/NAME` or `HOST/TENANT/NAME`.
-pub(crate) fn scoped(name: &str) -> bool {
+pub fn scoped(name: &str) -> bool {
     name.len() <= 255
         && name
             .rsplit_once('/')
@@ -40,7 +40,7 @@ pub(crate) fn scoped(name: &str) -> bool {
 }
 
 /// `HOST` or `HOST/TENANT`.
-pub(crate) fn registry_scope(scope: &str) -> bool {
+pub fn registry_scope(scope: &str) -> bool {
     match scope.split_once('/') {
         Some((h, t)) => host(h) && label(t, 64),
         None => host(scope),
@@ -48,28 +48,28 @@ pub(crate) fn registry_scope(scope: &str) -> bool {
 }
 
 /// `local/NAME`.
-pub(crate) fn local(name: &str) -> bool {
+pub fn local(name: &str) -> bool {
     name.strip_prefix("local/").is_some_and(identifier)
 }
 
 /// A name in one of section 1's three forms: scoped, local or bare.
-pub(crate) fn any(name: &str) -> bool {
+pub fn any(name: &str) -> bool {
     scoped(name) || local(name) || identifier(name)
 }
 
 /// An alias: an identifier other than `core`.
-pub(crate) fn alias(alias: &str) -> bool {
+pub fn alias(alias: &str) -> bool {
     identifier(alias) && alias != "core"
 }
 
 /// `MAJOR.MINOR.PATCH[-PRE]` (section 1).
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
-pub(crate) struct Version {
-    pub(crate) major: u32,
-    pub(crate) minor: u32,
-    pub(crate) patch: u32,
+pub struct Version {
+    pub major: u32,
+    pub minor: u32,
+    pub patch: u32,
     /// Empty for none.
-    pub(crate) pre: String,
+    pub pre: String,
 }
 
 fn number(text: &str) -> Option<u32> {
@@ -93,7 +93,7 @@ pub(crate) fn prerelease(pre: &str) -> bool {
 }
 
 impl Version {
-    pub(crate) fn parse(text: &str) -> Option<Self> {
+    pub fn parse(text: &str) -> Option<Self> {
         let (core, pre) = match text.split_once('-') {
             Some((core, pre)) => (core, pre),
             None => (text, ""),

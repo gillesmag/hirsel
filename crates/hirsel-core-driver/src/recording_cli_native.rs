@@ -161,7 +161,7 @@ fn recording_cli_replays() {
 /// own tape, and replay its committed bytes after its image is gone.
 #[test]
 fn exec_child_records_its_own_replayable_output() {
-    use crate::package_content::archive_digest;
+    use hirsel_pkg::package_content::archive_digest;
     use std::os::unix::fs::PermissionsExt;
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")

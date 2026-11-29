@@ -1,13 +1,13 @@
 //! Submit releases and scope rebinds to the registry's authenticated release log.
 
 use crate::cli::{RegistryPublishOption, Request};
-use crate::package_content::Id;
-use crate::package_manifest::name::scoped;
 use crate::package_resolve::Resolution;
 use crate::package_store::PackageStore;
-use crate::package_workspace::Workspace;
 use crate::registry_fetch::now;
 use crate::registry_verify::{Release, decimal};
+use hirsel_pkg::package_content::Id;
+use hirsel_pkg::package_manifest::name::scoped;
+use hirsel_pkg::package_workspace::Workspace;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

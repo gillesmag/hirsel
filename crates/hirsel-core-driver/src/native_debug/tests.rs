@@ -258,7 +258,7 @@ fn native_symbol_tiers_follow_the_elf_identity() {
 
 #[test]
 fn native_fiber_boundary_has_no_caller() {
-    use crate::{CheckRequest, Driver, Meter, native::tests::native_options};
+    use crate::{CheckRequest, Driver, Meter, native::tests::fixtures::native_options};
     use gimli::{
         BaseAddresses, CfaRule, EhFrame, LittleEndian, Register, RegisterRule, UnwindContext,
         UnwindSection as _,

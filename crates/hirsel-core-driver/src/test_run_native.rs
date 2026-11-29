@@ -1679,7 +1679,7 @@ fn same_site() -> Result[(), ()] {
     bind(&law, "a", initial);
     let test = |law: &PackageLaw| law.run(&["test", "app", "--json"]);
     let address = || {
-        let workspace = crate::package_workspace::Workspace::discover(&law.path("app"))
+        let workspace = hirsel_pkg::package_workspace::Workspace::discover(&law.path("app"))
             .unwrap()
             .unwrap();
         let selected = workspace.selected().unwrap().clone();
@@ -1689,8 +1689,7 @@ fn same_site() -> Result[(), ()] {
             false,
         )
         .unwrap();
-        let app =
-            crate::package_dir::PackageDir::from_resolution(&resolved, &selected, true).unwrap();
+        let app = resolved.package_dir(&selected, true).unwrap();
         let mut request =
             CheckRequest::from_app(app, Some(&law.libraries), &law.path("address-store")).unwrap();
         request.entry = None;
@@ -1864,7 +1863,7 @@ foreign: Some([("native", Native(symbols: "{symbols}", archives: [
     law.write("math/native/x86.a", b"abc");
     write("hm_", "");
     let checked = || {
-        crate::package_dir::PackageDir::open(&law.path("math"))
+        crate::package_capture::open_directory(&law.path("math"))
             .unwrap()
             .package
             .namespace

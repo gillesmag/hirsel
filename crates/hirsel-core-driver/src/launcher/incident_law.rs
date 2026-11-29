@@ -6,7 +6,7 @@ use super::stores::Stores;
 use super::{Launcher, Lifecycle, private_dir};
 use crate::code_admission::{AdmissionError, OwnerPublications};
 use crate::code_store::CodeStore;
-use crate::native::tests::{native_options, source_request};
+use crate::native::tests::{fixtures::native_options, source_request};
 use crate::operator::{Answer, Ask, Resolved};
 use crate::{AssemblyRecord, Backend, DefPath, Driver, Meter};
 use std::fs;

@@ -1,8 +1,8 @@
 use super::Failure;
-use crate::package_content::{Id, Root};
-use crate::package_manifest::{Selections, SourceLocation};
 use PathPart::{Field, Index, Key};
 use hirsel_config_schema::{Document, Edit, Limits, PathPart, package_document, quote};
+use hirsel_pkg::package_content::{Id, Root};
+use hirsel_pkg::package_manifest::{Selections, SourceLocation};
 
 pub(crate) enum Form<'a> {
     Published(Root, Option<&'a SourceLocation>),
@@ -200,14 +200,14 @@ pub(crate) fn stage(
     directory: &std::path::Path,
     libraries: Option<&std::path::Path>,
 ) -> Result<(), Failure> {
-    use crate::package_content::toolchain_major;
-    use crate::package_dir::MANIFEST;
-    use crate::package_manifest::{Dependency, Manifest};
     use crate::package_resolve::Resolution;
     use crate::package_store::{PackageStore, Transport};
-    use crate::package_workspace::{Workspace, read_manifest};
     use hirsel_bundled::{HELPER_PACKAGES, TOOLCHAIN};
+    use hirsel_pkg::package_content::toolchain_major;
+    use hirsel_pkg::package_dir::MANIFEST;
     use hirsel_pkg::package_files::open_directory;
+    use hirsel_pkg::package_manifest::{Dependency, Manifest};
+    use hirsel_pkg::package_workspace::{Workspace, read_manifest};
 
     let original =
         read_manifest(&open_directory(directory)?, directory)?.ok_or("missing staged manifest")?;
@@ -274,7 +274,7 @@ pub(crate) fn stage(
         .ok_or("staged package identity changed")?;
     if member.aliases.len() != expected.len()
         || member.edges.iter().any(|(bound, edge)| {
-            !expected.contains(bound) || *edge != crate::package_workspace::Edge::Toolchain
+            !expected.contains(bound) || *edge != hirsel_pkg::package_workspace::Edge::Toolchain
         })
     {
         return Err("staged graph differs from the installed package inventory".into());
@@ -361,7 +361,7 @@ pub(super) fn check_source(
     workspace: &super::Workspace,
     source: &SourceLocation,
     fetched: Root,
-    selected_id: &crate::package_content::Id,
+    selected_id: &hirsel_pkg::package_content::Id,
 ) -> Result<(), super::Failure> {
     use super::{Dependency, Edge, MANIFEST, Manifest, git, root_relative};
     let check = |alias: &str, root: Root, locator: &SourceLocation| -> Result<(), super::Failure> {
@@ -417,7 +417,7 @@ pub(super) fn form<'a>(
     }
 }
 
-pub(super) fn spelling(id: &crate::package_content::Id, edge: &super::Edge) -> String {
+pub(super) fn spelling(id: &hirsel_pkg::package_content::Id, edge: &super::Edge) -> String {
     match edge {
         super::Edge::Published(root, _) => format!("{id} {root}"),
         super::Edge::Member => format!("{id} member"),
@@ -429,7 +429,7 @@ pub(super) fn alias_taken(
     manifest: &std::path::Path,
     field: &str,
     alias: &str,
-    existing: &crate::package_content::Id,
+    existing: &hirsel_pkg::package_content::Id,
 ) -> super::Failure {
     format!(
         "{}: {field}.{alias} already binds {existing}; pass --as to choose another alias",

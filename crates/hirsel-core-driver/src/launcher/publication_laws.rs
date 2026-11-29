@@ -1,6 +1,6 @@
 use crate::code_admission::{NativeSemantics, OwnerPublications, admit_bundle};
 use crate::launcher::admit::limits;
-use crate::native::tests::native_options;
+use crate::native::tests::fixtures::native_options;
 use crate::{Backend, CheckRequest, Driver, LibraryInput, Meter, PackageProduct};
 use hirsel_compiler::{Caps, PublishRequest, Refusal, Service};
 use hirsel_core_ids::ContentHash;
@@ -107,7 +107,7 @@ fn restored_publication_keeps_its_member_and_refuses_private_hashes() {
             ),
         )
         .unwrap();
-        let mut package = crate::package_dir::PackageDir::open(&directory).unwrap();
+        let mut package = crate::package_capture::open_directory(&directory).unwrap();
         package
             .package
             .dependencies
@@ -158,7 +158,7 @@ fn restored_publication_keeps_its_member_and_refuses_private_hashes() {
     };
     let (old, old_entry, old_key, old_rows) = checked_source("old", 10);
     let (new, new_entry, new_key, new_rows) = checked_source("new", 30);
-    let publish = |checked, entry, create, expected: crate::publication_closure::Key| {
+    let publish = |checked, entry, create, expected: hirsel_pkg::publication_closure::Key| {
         let mut request = None;
         let held = publications
             .publish(
@@ -376,7 +376,7 @@ fn restored_publication_keeps_its_member_and_refuses_private_hashes() {
     assert_eq!(run(&new_hold, &new_request), 43);
 }
 
-type Key = crate::publication_closure::Key;
+type Key = hirsel_pkg::publication_closure::Key;
 type Rows = BTreeMap<Key, Vec<u8>>;
 
 fn original_inventory(
@@ -424,7 +424,7 @@ fn original_inventory(
 }
 
 fn candidate(root: Key, rows: &Rows) -> Vec<u8> {
-    use crate::publication_closure::{write_bundle_prefix, write_member_prefix};
+    use hirsel_pkg::publication_closure::{write_bundle_prefix, write_member_prefix};
     let mut bundle = Vec::new();
     write_bundle_prefix(&mut bundle, root, rows.len()).unwrap();
     for (key, row) in rows {
@@ -435,7 +435,7 @@ fn candidate(root: Key, rows: &Rows) -> Vec<u8> {
 }
 
 fn assert_inventory(bundle: &[u8], root: Key, expected: &Rows) {
-    use crate::publication_closure::BundleReader;
+    use hirsel_pkg::publication_closure::BundleReader;
     let mut reader = BundleReader::open(bundle, bundle.len()).unwrap();
     assert_eq!(reader.key(|_| true).unwrap(), root);
     assert_eq!(reader.number().unwrap(), expected.len());
@@ -527,9 +527,9 @@ pub fn decode(wire: Bytes) -> store.AdmittedPublication {
     )
     .unwrap();
     let mut store =
-        crate::package_dir::PackageDir::open(&libraries.join("programs/store")).unwrap();
+        crate::package_capture::open_directory(&libraries.join("programs/store")).unwrap();
     store.trust_library_root(libraries);
-    let mut app = crate::package_dir::PackageDir::open(&probe).unwrap();
+    let mut app = crate::package_capture::open_directory(&probe).unwrap();
     for name in [crate::package("std"), store.package.package.clone()] {
         app.package.dependencies.push(name.clone());
         app.package

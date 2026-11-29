@@ -1398,11 +1398,26 @@ dependencies = [
 name = "hirsel-pkg"
 version = "0.1.0"
 dependencies = [
+ "bytes",
+ "hirsel-bundled",
+ "hirsel-compiler",
  "hirsel-config-schema",
+ "hirsel-core-ids",
+ "hirsel-core-ir",
+ "hirsel-core-net",
+ "hirsel-core-resolve",
+ "hirsel-core-syntax",
  "hirsel-guard",
  "hirsel-host-tools",
+ "hirsel-reviewed-corpus",
  "libc",
+ "ring",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
  "tempfile",
+ "ureq",
+ "zstd-safe",
 ]
 
 [[package]]

@@ -67,13 +67,6 @@ impl PackageProduct {
             },
         )
     }
-    pub fn default_cache() -> PathBuf {
-        std::env::var_os("XDG_CACHE_HOME")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".cache")))
-            .unwrap_or_else(std::env::temp_dir)
-            .join("hirsel/core-packages")
-    }
     pub fn bundled(root: &Path, meter: &mut Meter) -> io::Result<Self> {
         Self::bundled_libraries(root, meter, None)
     }

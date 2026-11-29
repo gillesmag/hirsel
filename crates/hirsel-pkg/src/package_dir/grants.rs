@@ -21,7 +21,7 @@ pub(super) fn directory(dir: D) -> Result<String, String> {
     }
 }
 
-pub(crate) fn non_dir(g: O) -> G {
+pub fn non_dir(g: O) -> G {
     match g {
         O::Clock => G::Clock,
         O::Random => G::Random,
@@ -181,7 +181,7 @@ pub(super) fn decode(values: impl IntoIterator<Item = G>) -> Result<Grants, Stri
                     return Err("a Foreign interface can be granted only once".into());
                 }
             }
-            G::Exec { policy, profiles } => out.exec.push(crate::exec_launch::Binding {
+            G::Exec { policy, profiles } => out.exec.push(crate::exec_binding::ExecBinding {
                 request: net::exec::Request::new(policy, profiles)?,
                 policy: None,
                 workdir: None,

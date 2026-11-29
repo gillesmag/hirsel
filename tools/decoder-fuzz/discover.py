@@ -153,9 +153,9 @@ def production(path):
 # selector byte before the surface's bytes, so an edited input keeps its parent's.
 HOSTS = {
     "archive": {
-        "crate": "hirsel_core_driver", "test": "package_content::archive::host_target::libfuzzer",
+        "crate": "hirsel_pkg", "test": "package_content::archive::host_target::libfuzzer",
         "bundle": "archive.json", "symbols": "15package_content7archive",
-        "root": "crates/hirsel-core-driver/src/package_content", "sources": ("archive.rs",),
+        "root": "crates/hirsel-pkg/src/package_content", "sources": ("archive.rs",),
         "accepted": ("decoded",), "limit": 1024, "reads": True,
         "tokens": (b"\x28\xb5\x2f\xfd", b"\x00", b"\xff", b"\x01\x00\x00", b"\x20", b"\x60", b"\xe0", b"\x80"),
         "pair": ("block-rle", "truncated-before-block"), "mismatch": ("block-rle", "refused"),

@@ -301,7 +301,7 @@ impl Snapshot {
 
     /// The bytes of `hirsel.hcfg` in `dir`, `None` when it has none.
     pub(crate) fn manifest(&self, dir: &Dir) -> Result<Option<Arc<Vec<u8>>>, Missed> {
-        match self.file(dir, dir, crate::package_dir::MANIFEST) {
+        match self.file(dir, dir, hirsel_pkg::package_dir::MANIFEST) {
             Ok(bytes) => Ok(Some(bytes)),
             Err(Missed::Missing) => Ok(None),
             Err(other) => Err(other),

@@ -266,7 +266,7 @@ fn check_row(
     if extra.is_empty() {
         return Ok(());
     }
-    let names = &crate::native::recipe_grants::GRANT_NAMES;
+    let names = &hirsel_pkg::grant::GRANT_NAMES;
     let denied = extra
         .iter()
         .map(|(kind, _)| names[**kind as usize])

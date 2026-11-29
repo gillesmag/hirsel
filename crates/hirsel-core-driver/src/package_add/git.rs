@@ -3,9 +3,9 @@
 //! it would replace (GIT-11).
 
 use super::Failure;
-use crate::package_content::Root;
 use crate::package_git::{Budget, Listed, Remote, list_refs};
-use crate::package_manifest::{GitSource, git_dir_rule, git_rev_rule, git_url_rule};
+use hirsel_pkg::package_content::Root;
+use hirsel_pkg::package_manifest::{GitSource, git_dir_rule, git_rev_rule, git_url_rule};
 
 const FORMS: &str = "git+https://HOST/PATH[?dir=DIR][#REF] or github:OWNER/REPO[/DIR][@REF]";
 

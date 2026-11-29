@@ -1,12 +1,12 @@
 //! Pinned registry transport and verified local log state.
 
-use crate::package_content::{Id, Library, Root, check_identity};
-use crate::package_manifest::name::Version;
 use crate::package_store::Transport;
 use crate::registry_route::{Route, Routes};
 use crate::registry_verify::notes::{Checkpoint, Log, Trust};
 use crate::registry_verify::status::{Disposition, StatusReplay};
 use crate::registry_verify::{Error, Hash, Release, ReleaseClaim};
+use hirsel_pkg::package_content::{Id, Library, Root, check_identity};
+use hirsel_pkg::package_manifest::name::Version;
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};

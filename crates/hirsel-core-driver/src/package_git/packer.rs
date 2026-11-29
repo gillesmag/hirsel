@@ -5,17 +5,17 @@
 use super::snapshot::{Dir, Missed, Snapshot};
 use super::transport::{self, Remote};
 use super::{Budget, Failure, Session};
-use crate::package_content::{
+use crate::package_resolve::{FetchRequest, Libraries, Members, pack_members};
+use crate::package_store::{PackageStore, decode, fetch_https};
+use hirsel_pkg::package_content::{
     ARCHIVE_LIMIT_MIB, ArchiveRow, Content, ForeignCode, ForeignModule, Id, PackageArchive, Root,
     Source,
 };
-use crate::package_dir::MANIFEST;
-use crate::package_manifest::{
+use hirsel_pkg::package_dir::MANIFEST;
+use hirsel_pkg::package_manifest::{
     Dependency, GitSource, Manifest, Package, Selections, SourceLocation,
 };
-use crate::package_resolve::{FetchRequest, Libraries, Members, pack_members};
-use crate::package_store::{PackageStore, decode, fetch_https};
-use crate::package_workspace::{Edge, Member, archive_path, cycles};
+use hirsel_pkg::package_workspace::{Edge, Member, archive_path, cycles};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -561,7 +561,7 @@ impl Graph<'_> {
             let mut foreign = BTreeMap::new();
             for (module, spec) in &draft.package.foreign {
                 let field = format!("foreign.{}", module.join("."));
-                let mut row = |row: &crate::package_manifest::Archive, what: &str| {
+                let mut row = |row: &hirsel_pkg::package_manifest::Archive, what: &str| {
                     Ok::<_, String>(ArchiveRow {
                         path: row.file.clone(),
                         pin: row.pin,
@@ -569,12 +569,12 @@ impl Graph<'_> {
                     })
                 };
                 let code = match &spec.code {
-                    crate::package_manifest::Code::Native(rows) => ForeignCode::Native(
+                    hirsel_pkg::package_manifest::Code::Native(rows) => ForeignCode::Native(
                         rows.iter()
                             .map(|(target, archive)| Ok((target.clone(), row(archive, "archive")?)))
                             .collect::<Result<_, String>>()?,
                     ),
-                    crate::package_manifest::Code::Wasm(module) => {
+                    hirsel_pkg::package_manifest::Code::Wasm(module) => {
                         ForeignCode::Wasm(row(module, "module")?)
                     }
                 };

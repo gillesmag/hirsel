@@ -216,7 +216,7 @@ fn launch_identity_is_the_verified_image() {
 
     let dir = tempfile::tempdir().unwrap();
     let work = dir.path();
-    let options = crate::native::tests::native_options(crate::Backend::Cranelift, work);
+    let options = crate::native::tests::fixtures::native_options(crate::Backend::Cranelift, work);
     let source = work.join("launch-identity.c");
     fs::write(
         &source,

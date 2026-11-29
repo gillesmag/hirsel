@@ -1,13 +1,13 @@
 //! Named commands share one accepted pair of checkpoints per trust domain.
-use crate::package_content::{Binding, Id, Library, Root};
-use crate::package_manifest::{SourceLocation, name::Version};
 use crate::package_resolve::{Libraries, Resolution};
 use crate::package_store::{Entry, PackageStore, REGISTRY_WORKERS};
-use crate::package_workspace::{Edge, Workspace};
-use crate::registry_route::Origin;
 use crate::registry_verify::Release;
 use crate::registry_verify::notes::Checkpoint;
 use crate::registry_verify::status::{Disposition, Status, StatusReplay};
+use hirsel_pkg::origin::Origin;
+use hirsel_pkg::package_content::{Binding, Id, Library, Root};
+use hirsel_pkg::package_manifest::{SourceLocation, name::Version};
+use hirsel_pkg::package_workspace::{Edge, Workspace};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -36,7 +36,7 @@ impl Query {
         let (name, suffix) = text
             .split_once('@')
             .map_or((text, None), |(n, v)| (n, Some(v)));
-        if !crate::package_manifest::name::scoped(name) {
+        if !hirsel_pkg::package_manifest::name::scoped(name) {
             return Ok(None);
         }
         let (major, exact) = match suffix {
@@ -134,7 +134,7 @@ struct YoungRelease {
 impl YoungRelease {
     fn library(&self) -> Result<Library, Failure> {
         Ok(Library {
-            content: crate::package_content::Content::decode_as(&self.encoded, false)?,
+            content: hirsel_pkg::package_content::Content::decode_as(&self.encoded, false)?,
             encoded: self.encoded.clone(),
         })
     }
@@ -457,7 +457,7 @@ impl Registry {
                     || (shared
                         && matches!(
                             workspace.members[id].package.dependencies.get(a),
-                            Some(crate::package_manifest::Dependency::Inherited)
+                            Some(hirsel_pkg::package_manifest::Dependency::Inherited)
                         )))
         });
         match self.select(query, None, |r, v| {
@@ -481,10 +481,10 @@ impl Registry {
         id: &Id,
         root: Option<Root>,
         locator: Option<&SourceLocation>,
-        shared: Option<&crate::package_manifest::Workspace>,
+        shared: Option<&hirsel_pkg::package_manifest::Workspace>,
         alias: &str,
     ) -> Result<(BTreeMap<String, Finding>, crate::package_audit::Checked), Failure> {
-        use crate::package_manifest::Dependency;
+        use hirsel_pkg::package_manifest::Dependency;
         let mut findings = self.graph(trial, None)?;
         require_active(&findings)?;
         let mut checked = crate::package_audit::check(trial, None)?;
@@ -530,7 +530,7 @@ impl Registry {
             id.major,
             kinds.join(", ")
         );
-        std::fs::write(dir.path().join(crate::package_dir::MANIFEST), manifest)?;
+        std::fs::write(dir.path().join(hirsel_pkg::package_dir::MANIFEST), manifest)?;
         std::fs::write(
             dir.path().join("main.hirsel"),
             "pub fn main() -> Result[(), Exit] { Ok(()) }\n",

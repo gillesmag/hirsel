@@ -78,7 +78,7 @@ impl Options {
         )?;
         let cli_place = settings.number(settings::PLACE_BYTES)?;
         let manifest = if program.is_dir() {
-            crate::package_workspace::launch_settings(&program)?
+            hirsel_pkg::package_workspace::launch_settings(&program)?
         } else {
             Default::default()
         };

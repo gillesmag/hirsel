@@ -3,7 +3,6 @@ use super::{
     charge_rows, require_object,
 };
 use crate::foreign_header::Abi;
-use crate::publication_closure::ExactClosure;
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::address::{Binding, Group, contained_address, foreign_address};
 use hirsel_core_ir::decode::Debit;
@@ -13,6 +12,7 @@ use hirsel_core_ir::release_recipe::{
 };
 use hirsel_core_ir::{Callee, Identity, Param};
 use hirsel_core_layout::{Scalar, Ty};
+use hirsel_pkg::publication_closure::ExactClosure;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -653,7 +653,7 @@ fn check_launch(
             parameter
                 .ty
                 .strip_prefix("core@1/core/")
-                .and_then(crate::grant_kind)
+                .and_then(hirsel_pkg::grant::kind)
                 == Some(grant.kind as u8)
         };
         if !matches || *abi != Param::Value(Ty::Scalar(Scalar::U64)) {

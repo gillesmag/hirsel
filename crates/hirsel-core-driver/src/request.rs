@@ -13,6 +13,7 @@ use crate::{
 };
 use hirsel_core_layout::OutputKind;
 use hirsel_core_resolve::CorpusManifest;
+use hirsel_pkg::package_manifest::name;
 use packages::{PackageInput, PackageStages};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -173,7 +174,7 @@ fn run_compiler_request(
         .as_deref()
         .filter(|_| inspection.is_some())
         .and_then(Path::to_str)
-        .filter(|name| crate::package_manifest::name::alias(name) && !Path::new(name).exists());
+        .filter(|name| name::alias(name) && !Path::new(name).exists());
     let vector = dir
         .as_deref()
         .filter(|dir| (static_laws || test_explain) && dir.join("test.hcfg").is_file());
@@ -210,14 +211,17 @@ fn run_compiler_request(
         package_mode.require_workspace(if name == "core" { "--core" } else { "--std" })?;
     } else if let Some(path) = archive {
         package_mode.require_workspace("an archive path")?;
-        let archive = crate::package_content::PackageArchive::open(path, false)?;
+        let archive = hirsel_pkg::package_content::PackageArchive::open(path, false)?;
         if let Some((module, _)) = inspect_foreign {
             foreign_symbols = Some(crate::foreign_header::symbol_prefix(
                 archive.entries.values().map(|library| &library.content),
                 module,
             )?);
         }
-        workspace_app = Some(crate::package_dir::PackageDir::from_archive(&archive)?);
+        workspace_app = Some(hirsel_pkg::package_dir::PackageDir::from_archive(
+            &archive,
+            crate::installation::installed_packages,
+        )?);
     } else if let Some(package_store) = package_store
         && (static_laws
             || matches!(
@@ -228,9 +232,9 @@ fn run_compiler_request(
         if let Some(directory) = &app_directory {
             if let Some(workspace) = package_stages.measure("workspace", || {
                 if let Some(vector) = vector {
-                    crate::package_workspace::Workspace::discover_vector(directory, vector)
+                    hirsel_pkg::package_workspace::Workspace::discover_vector(directory, vector)
                 } else {
-                    crate::package_workspace::Workspace::discover(directory)
+                    hirsel_pkg::package_workspace::Workspace::discover(directory)
                 }
             })? {
                 let member = workspace.selected()?;
@@ -285,11 +289,7 @@ fn run_compiler_request(
                     source_core = true;
                 } else {
                     workspace_app = Some(package_stages.measure("package inputs", || {
-                        let app = crate::package_dir::PackageDir::from_resolution(
-                            &resolved,
-                            &selected,
-                            include_tests,
-                        );
+                        let app = resolved.package_dir(&selected, include_tests);
                         drop(resolved);
                         app
                     })?);
@@ -400,7 +400,7 @@ fn run_compiler_request(
         }
     }
     if command == "env" {
-        let cache = core_product.unwrap_or_else(crate::PackageProduct::default_cache);
+        let cache = core_product.unwrap_or_else(hirsel_pkg::user_config::default_cache);
         let report = crate::installation::environment(
             &executable,
             installed.as_ref(),
@@ -658,7 +658,7 @@ fn run_compiler_request(
     } else {
         let mut app = match workspace_app {
             Some(app) => app,
-            None => crate::package_dir::PackageDir::convention(
+            None => hirsel_pkg::package_dir::PackageDir::convention(
                 dir.as_deref().ok_or("missing package directory")?,
             )?,
         };
@@ -716,7 +716,7 @@ fn run_compiler_request(
                         .ok_or("directory path is not UTF-8")?
                         .to_owned();
                 }
-                crate::package_dir::TestRuns::given(
+                hirsel_pkg::package_dir::TestRuns::given(
                     root_limit.unwrap_or(settings::TEST_DEFAULT_ROOT),
                     grants.clone(),
                 )
@@ -731,7 +731,7 @@ fn run_compiler_request(
             grants
                 .exec
                 .iter()
-                .map(crate::exec_launch::Binding::argument),
+                .map(hirsel_pkg::exec_binding::ExecBinding::argument),
         );
     }
     if test_command && let Some(path) = &mut logical_charge_report {
@@ -844,7 +844,7 @@ fn run_compiler_request(
             options.root_limit =
                 settings::root_limit(root_limit, settings::RootLimit::Development)?;
             options.place_allowance = n_place;
-            grants.apply(&mut options);
+            options.apply_grants(&grants);
             if !test_command {
                 options.bind_exec()?;
             }
@@ -897,7 +897,7 @@ fn run_compiler_request(
             vec![]
         };
         let request = if use_product {
-            let root = core_product.unwrap_or_else(crate::PackageProduct::default_cache);
+            let root = core_product.unwrap_or_else(hirsel_pkg::user_config::default_cache);
             Driver::prepare_package_product(
                 request,
                 &root,

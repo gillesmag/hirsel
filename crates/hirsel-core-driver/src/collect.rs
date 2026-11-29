@@ -66,7 +66,7 @@ const USER: &str = "cas";
 /// The user's content store: every build's objects and records, beside the
 /// package cache in the user's hirsel cache directory.
 pub(crate) fn user() -> PathBuf {
-    crate::PackageProduct::default_cache().with_file_name(USER)
+    hirsel_pkg::user_config::default_cache().with_file_name(USER)
 }
 /// The byte cap: sccache's default size.
 const CAPACITY: u64 = 10 << 30;

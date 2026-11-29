@@ -58,7 +58,7 @@ pub struct NativeOptions {
     /// `Cred` grants, one per named `main` parameter (TLS-7).
     pub cred_grants: Vec<hirsel_core_net::CredGrant>,
     pub foreign_grants: BTreeSet<String>,
-    pub(crate) exec_grants: Vec<crate::exec_launch::Binding>,
+    pub(crate) exec_grants: Vec<hirsel_pkg::exec_binding::ExecBinding>,
     pub env_patterns: Option<hirsel_core_net::EnvPatterns>,
     /// Diagnostic build: exact root reservation peak, unsuitable for timing samples.
     pub logical_charge_report: Option<PathBuf>,
@@ -76,6 +76,30 @@ pub struct NativeOptions {
 }
 
 impl NativeOptions {
+    pub(crate) fn for_test(
+        &self,
+        runs: &hirsel_pkg::package_dir::TestRuns,
+        test: &DefPath,
+    ) -> Self {
+        let (limit, grants) = runs.for_test(test);
+        let mut options = self.clone();
+        options.root_limit = limit;
+        options.apply_grants(grants);
+        options
+    }
+
+    pub(crate) fn apply_grants(&mut self, grants: &hirsel_pkg::package_dir::Grants) {
+        self.directories.clone_from(&grants.directories);
+        self.grant_mask = grants.mask;
+        self.net_rules.clone_from(&grants.net_rules);
+        self.unix_roots.clone_from(&grants.unix_roots);
+        self.secret_grants.clone_from(&grants.secrets);
+        self.cred_grants.clone_from(&grants.creds);
+        self.foreign_grants.clone_from(&grants.foreign);
+        self.exec_grants.clone_from(&grants.exec);
+        self.env_patterns.clone_from(&grants.env);
+    }
+
     pub(crate) fn compiler_worker(&self) -> Option<PathBuf> {
         if self.grant_mask & (1 << hirsel_core_ir::release_recipe::GrantKind::Compiler as u8) == 0 {
             return None;
@@ -90,7 +114,8 @@ impl NativeOptions {
     pub(crate) fn bind_exec(&mut self) -> Result<(), NativeStop> {
         self.exec_grants
             .iter_mut()
-            .try_for_each(crate::exec_launch::Binding::seal_policy)
+            .try_for_each(hirsel_pkg::exec_binding::ExecBinding::seal_policy)
+            .map_err(NativeStop::Entry)
     }
 
     /// Development defaults use Cranelift without optimizations, line tables,

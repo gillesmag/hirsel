@@ -1,11 +1,11 @@
 use super::{Failure, now, wire::Frames};
-use crate::package_content::{ARCHIVE_LIMIT, Binding, Id, Library, PACKAGE_LIMIT, Root};
-use crate::package_manifest::{SourceLocation, name::Version};
 use crate::package_resolve::{Libraries, Resolution};
 use crate::package_store::PackageStore;
-use crate::package_workspace::{Edge, Workspace};
-use crate::registry_route::Origin;
 use crate::registry_verify::Release;
+use hirsel_pkg::origin::Origin;
+use hirsel_pkg::package_content::{ARCHIVE_LIMIT, Binding, Id, Library, PACKAGE_LIMIT, Root};
+use hirsel_pkg::package_manifest::{SourceLocation, name::Version};
+use hirsel_pkg::package_workspace::{Edge, Workspace};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct Job {
@@ -251,7 +251,7 @@ impl PublicationGraph<'_> {
                     )
                     .into());
                 }
-                crate::package_content::check_identity(id, child, &dependency.content.id)?;
+                hirsel_pkg::package_content::check_identity(id, child, &dependency.content.id)?;
                 if let Binding::Floor { minor, patch, .. } = binding {
                     let v = &dependency.content.version;
                     if !v.pre.is_empty() || (v.minor, v.patch) != (*minor, *patch) {

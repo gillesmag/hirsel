@@ -190,8 +190,11 @@ impl Source {
 /// take, so a test without parameters is granted nothing and a grant one
 /// test needs never reaches another test's launch.
 pub(crate) fn grant_parameters(decl: &EntryDecl, options: &mut NativeOptions) {
-    let kind = |ty: &str| ty.strip_prefix("core@1/core/").and_then(crate::grant_kind);
-    let named = |name: &str| crate::grant_kind(name).unwrap();
+    let kind = |ty: &str| {
+        ty.strip_prefix("core@1/core/")
+            .and_then(hirsel_pkg::grant::kind)
+    };
+    let named = |name: &str| hirsel_pkg::grant::kind(name).unwrap();
     let mut taken = 0u64;
     let mut directories = 0;
     let mut exec = 0;
@@ -557,7 +560,7 @@ impl CheckProduct {
             return false;
         };
         let options = &self.granted(test, options);
-        let grants = |kind| options.grant_mask & (1 << crate::grant_kind(kind).unwrap()) != 0;
+        let grants = |kind| options.grant_mask & (1 << hirsel_pkg::grant::kind(kind).unwrap()) != 0;
         entry
             .parameters
             .iter()
@@ -570,7 +573,7 @@ impl CheckProduct {
                 "core@1/core/Dir" => !options
                     .directories
                     .iter()
-                    .all(|d| crate::package_dir::private_directory(d)),
+                    .all(|d| hirsel_pkg::package_dir::private_directory(d)),
                 "core@1/core/Net" => grants("Net"),
                 "core@1/core/Stdin" => grants("Stdin"),
                 "core@1/core/Secret" => !options.secret_grants.is_empty(),

@@ -65,7 +65,13 @@ fn rl9_net_crosses_in_an_item_and_an_entry() {
     let granted = rule(0, 8);
     let narrowed = rule(1, 32);
     let net = |ordinal: u8, rule: &[u8]| -> Vec<u8> {
-        [vec![8], vec![0; 8], vec![1, 1, 5, ordinal, 1, 24, 1], rule.to_vec()].concat()
+        [
+            vec![8],
+            vec![0; 8],
+            vec![1, 1, 5, ordinal, 1, 24, 1],
+            rule.to_vec(),
+        ]
+        .concat()
     };
     let canonical = |rule: &[u8]| Value::decode(&net(1, rule)).unwrap().canonical();
     let dir = tempfile::tempdir().unwrap();
@@ -83,7 +89,11 @@ fn rl9_net_crosses_in_an_item_and_an_entry() {
         // Replay sends the root-granted Net and the narrowing again: their
         // snapshots read the rules replay pins, as the live sources did.
         let (code, out, err) = u4_replay(&path.with_extension(""), &path, Some("root"));
-        assert_eq!((code, out.as_str(), err.as_str()), (Some(0), "", ""), "{backend:?}: replay");
+        assert_eq!(
+            (code, out.as_str(), err.as_str()),
+            (Some(0), "", ""),
+            "{backend:?}: replay"
+        );
         let root = &streams[0].1;
         let g = root
             .iter()
@@ -206,7 +216,13 @@ fn rl9_env_and_cred_cross_in_an_item_and_an_entry() {
     use hirsel_tape_format::{Arrival, Frame, op};
 
     let field = |text: &str| [vec![text.len() as u8], text.as_bytes().to_vec()].concat();
-    let env = [field("HIRSEL_U3F"), vec![1], field("HIRSEL_U3F"), field("env")].concat();
+    let env = [
+        field("HIRSEL_U3F"),
+        vec![1],
+        field("HIRSEL_U3F"),
+        field("env"),
+    ]
+    .concat();
     assert_eq!(env.len(), 27);
     let granted = [
         field("HIRSEL_U3F,HIRSEL_U3G"),
@@ -240,7 +256,11 @@ fn rl9_env_and_cred_cross_in_an_item_and_an_entry() {
     };
     let dir = tempfile::tempdir().unwrap();
     for backend in [Backend::Cranelift, Backend::Llvm] {
-        let (port, server) = fake_imds(b"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", b"T".to_vec(), 1);
+        let (port, server) = fake_imds(
+            b"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+            b"T".to_vec(),
+            1,
+        );
         let source = format!("imds:127.0.0.1:{port}");
         let cred = [field("c"), field(&source), field("mac")].concat();
         let path = rl9_record_configured(
@@ -282,7 +302,11 @@ fn rl9_env_and_cred_cross_in_an_item_and_an_entry() {
         );
         let entry = streams[1].0.as_ref().expect("a helper entry");
         let handle = |ordinal: u8, kind: u8, stored: &[u8]| -> Vec<u8> {
-            [vec![1, 5, ordinal, kind, stored.len() as u8], stored.to_vec()].concat()
+            [
+                vec![1, 5, ordinal, kind, stored.len() as u8],
+                stored.to_vec(),
+            ]
+            .concat()
         };
         let pair = [
             vec![16],
@@ -292,7 +316,11 @@ fn rl9_env_and_cred_cross_in_an_item_and_an_entry() {
             handle(2, 14, &cred),
         ]
         .concat();
-        assert_eq!(entry.body().value.bytes(), pair.as_slice(), "{backend:?}: entry");
+        assert_eq!(
+            entry.body().value.bytes(),
+            pair.as_slice(),
+            "{backend:?}: entry"
+        );
         assert_eq!(fetches(root), [] as [u64; 0], "{backend:?}: root fetches");
         assert_eq!(fetches(&streams[1].1), [2], "{backend:?}: helper fetch");
     }
@@ -680,7 +708,7 @@ pub fn main(e: Exec, out: Stdout) -> Result[(), Exit] waits {
 #[ignore = "explicit native integration target"]
 fn rl9_narrowed_exec_crosses() {
     crate::openat2_required::require();
-    use crate::package_content::archive_digest;
+    use hirsel_pkg::package_content::archive_digest;
     use hirsel_tape_format::{Arrival, Frame};
 
     let dir = tempfile::tempdir().unwrap();
@@ -708,11 +736,13 @@ fn rl9_narrowed_exec_crosses() {
             (backend, "exec"),
             &["Stdout"],
             |options| {
-                options.exec_grants.push(crate::exec_launch::Binding {
-                    request: request.clone(),
-                    policy: Some(digest),
-                    workdir: None,
-                });
+                options
+                    .exec_grants
+                    .push(hirsel_pkg::exec_binding::ExecBinding {
+                        request: request.clone(),
+                        policy: Some(digest),
+                        workdir: None,
+                    });
             },
             &[],
         );

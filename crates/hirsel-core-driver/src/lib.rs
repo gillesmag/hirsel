@@ -29,7 +29,6 @@ mod operator;
 mod operator_cli;
 mod product;
 mod property_corpus;
-mod publication_closure;
 pub mod sdk_command;
 #[cfg(test)]
 mod secret_prompt_fixture;
@@ -61,15 +60,12 @@ mod native_object;
 mod native_sources;
 mod package_add;
 mod package_audit;
-mod package_content;
-mod package_dir;
+mod package_capture;
 mod package_git;
 mod package_lock;
-mod package_manifest;
 mod package_resolve;
 mod package_store;
 mod package_update;
-mod package_workspace;
 mod parse_cache;
 mod prebuild;
 mod prof_command;
@@ -93,7 +89,7 @@ pub use core_inventory::{allowlist, core_declarations, core_inventory};
 pub use hirsel_core_layout::OutputKind;
 pub use native::recipe_build::{AssemblyRecord, Publication};
 pub use native::{
-    Backend, BuildProduct, Link, NativeOptions, NativeStop, ObjectProduct, ReplayPlan, grant_kind,
+    Backend, BuildProduct, Link, NativeOptions, NativeStop, ObjectProduct, ReplayPlan,
 };
 pub use reach::ReachCounters;
 pub use reachability::{GapStop, Reachable, default_target};
@@ -133,10 +129,7 @@ mod closure_laws;
 #[cfg(test)]
 mod tests;
 pub fn package(name: &str) -> PackageId {
-    PackageId {
-        name: name.into(),
-        version: "1".into(),
-    }
+    PackageId::v1(name)
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct FileProduct {

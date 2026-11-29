@@ -24,19 +24,50 @@ fn waits(tasks: Tasks) -> Result[(), ()] waits {
 /// `got > 5` only `yes` (got is 12), and `waits`'s `== 12u64` only `yes`.
 fn coverage_across_waits(backend: Backend, optimize: bool) -> BTreeMap<String, bool> {
     let dir = tempfile::tempdir().unwrap();
-    let product = Driver::default().check(prog4_request(KNOWN_WAITS, dir.path()), &mut Meter::new(false)).unwrap();
-    assert!(product.accepted(), "{:?} {:?}", product.diagnostics, product.incomplete);
+    let product = Driver::default()
+        .check(
+            prog4_request(KNOWN_WAITS, dir.path()),
+            &mut Meter::new(false),
+        )
+        .unwrap();
+    assert!(
+        product.accepted(),
+        "{:?} {:?}",
+        product.diagnostics,
+        product.incomplete
+    );
     let test = DefPath::from_full("app@1/main/waits").unwrap();
-    let mut options = NativeOptions { optimize, coverage: Some([package("app")].into()), ..native_options(backend, dir.path()) };
-    options.grant_mask = 1 << crate::native::grant_kind("Tasks").unwrap();
+    let mut options = NativeOptions {
+        optimize,
+        coverage: Some([package("app")].into()),
+        ..native_options(backend, dir.path())
+    };
+    options.grant_mask = 1 << hirsel_pkg::grant::kind("Tasks").unwrap();
     options.root_limit = 1 << 22;
-    let outcome = product.run_test(&test, &options).unwrap_or_else(|stop| panic!("{backend:?} {optimize}: {stop}"));
+    let outcome = product
+        .run_test(&test, &options)
+        .unwrap_or_else(|stop| panic!("{backend:?} {optimize}: {stop}"));
     assert!(outcome.passed(), "{outcome:?}");
-    let reached: BTreeMap<_, _> = coverage_reached(&outcome.coverage).into_iter().filter(|(key, _)| key.starts_with("app@1/")).collect();
+    let reached: BTreeMap<_, _> = coverage_reached(&outcome.coverage)
+        .into_iter()
+        .filter(|(key, _)| key.starts_with("app@1/"))
+        .collect();
     let mut expected = BTreeMap::new();
     // An item starts at its attribute; the task entry adapter of each
     // function that spawns has an entry site.
-    let arms = [("leaf", "fn leaf(", &[][..]), ("worker", "fn worker(", &[("job.n == 9u64", false, true), ("got > 5u64", true, false)]), ("waits", "@test", &[("result.unwrap(task.join(take h)) == 12u64", true, false)])];
+    let arms = [
+        ("leaf", "fn leaf(", &[][..]),
+        (
+            "worker",
+            "fn worker(",
+            &[("job.n == 9u64", false, true), ("got > 5u64", true, false)],
+        ),
+        (
+            "waits",
+            "@test",
+            &[("result.unwrap(task.join(take h)) == 12u64", true, false)],
+        ),
+    ];
     for (name, start, arms) in arms {
         let item = &KNOWN_WAITS[KNOWN_WAITS.find(start).unwrap()..];
         expected.insert(format!("app@1/main/{name}#e"), true);
@@ -80,11 +111,27 @@ fn leaves() -> Result[(), ()] {
 /// generic `map.insert` and `map.get` of one key.
 fn core_leaves_coverage(backend: Backend, optimize: bool) -> BTreeMap<String, bool> {
     let dir = tempfile::tempdir().unwrap();
-    let product = Driver::default().check(prog4_request(CORE_LEAVES, dir.path()), &mut Meter::new(false)).unwrap();
-    assert!(product.accepted(), "{:?} {:?}", product.diagnostics, product.incomplete);
+    let product = Driver::default()
+        .check(
+            prog4_request(CORE_LEAVES, dir.path()),
+            &mut Meter::new(false),
+        )
+        .unwrap();
+    assert!(
+        product.accepted(),
+        "{:?} {:?}",
+        product.diagnostics,
+        product.incomplete
+    );
     let test = DefPath::from_full("app@1/main/leaves").unwrap();
-    let options = NativeOptions { optimize, coverage: Some([package("app"), package("core")].into()), ..native_options(backend, dir.path()) };
-    let outcome = product.run_test(&test, &options).unwrap_or_else(|stop| panic!("{backend:?} {optimize}: {stop}"));
+    let options = NativeOptions {
+        optimize,
+        coverage: Some([package("app"), package("core")].into()),
+        ..native_options(backend, dir.path())
+    };
+    let outcome = product
+        .run_test(&test, &options)
+        .unwrap_or_else(|stop| panic!("{backend:?} {optimize}: {stop}"));
     assert!(outcome.passed(), "{outcome:?}");
     coverage_reached(&outcome.coverage)
 }
@@ -94,14 +141,24 @@ fn core_leaves_coverage(backend: Backend, optimize: bool) -> BTreeMap<String, bo
 /// sites Cranelift reaches.
 fn engines_agree_on_core_leaves() {
     let cranelift = core_leaves_coverage(Backend::Cranelift, false);
-    for key in ["core@1/int/ascii_digit#e", "core@1/string/slice#e", "core@1/map/get#e"] {
+    for key in [
+        "core@1/int/ascii_digit#e",
+        "core@1/string/slice#e",
+        "core@1/map/get#e",
+    ] {
         assert_eq!(cranelift.get(key), Some(&true), "{key}");
     }
     let release = core_leaves_coverage(Backend::Llvm, true);
-    let differ: Vec<_> = cranelift.keys().chain(release.keys()).filter(|k| cranelift.get(*k) != release.get(*k)).collect();
-    assert!(differ.is_empty(), "LLVM release differs from Cranelift at {differ:?}");
+    let differ: Vec<_> = cranelift
+        .keys()
+        .chain(release.keys())
+        .filter(|k| cranelift.get(*k) != release.get(*k))
+        .collect();
+    assert!(
+        differ.is_empty(),
+        "LLVM release differs from Cranelift at {differ:?}"
+    );
 }
-
 
 const WARM_LAW: &str = r#"
 fn classify(text: View[String]) -> u8 {
@@ -135,11 +192,22 @@ fn warm_matches_fresh(backend: Backend, optimize: bool) {
     use std::io::{Read as _, Write as _};
     use std::process::{Command, Stdio};
     let dir = tempfile::tempdir().unwrap();
-    let product = Driver::default().check(prog4_request(WARM_LAW, dir.path()), &mut Meter::new(false)).unwrap();
-    assert!(product.accepted(), "{:?} {:?}", product.diagnostics, product.incomplete);
+    let product = Driver::default()
+        .check(prog4_request(WARM_LAW, dir.path()), &mut Meter::new(false))
+        .unwrap();
+    assert!(
+        product.accepted(),
+        "{:?} {:?}",
+        product.diagnostics,
+        product.incomplete
+    );
     let test = DefPath::from_full("app@1/main/law").unwrap();
-    let mut options = NativeOptions { optimize, coverage: Some([package("app")].into()), ..native_options(backend, dir.path()) };
-    options.grant_mask = 1 << crate::native::grant_kind("Env").unwrap();
+    let mut options = NativeOptions {
+        optimize,
+        coverage: Some([package("app")].into()),
+        ..native_options(backend, dir.path())
+    };
+    options.grant_mask = 1 << hirsel_pkg::grant::kind("Env").unwrap();
     options.env_patterns = hirsel_core_net::EnvPatterns::parse("WARM_INPUT");
     let executable = product.build(&test, &options).unwrap().executable;
     let raw = |name: &str| dir.path().join(name);
@@ -175,7 +243,15 @@ fn warm_matches_fresh(backend: Backend, optimize: bool) {
     assert_eq!((&greeting[..8], word(&greeting, 8)), (&b"HIRSELWM"[..], 1));
     let count = word(&greeting, 12) as usize;
     let layout = exchange(&[], 40 * count);
-    let records: Vec<_> = layout.chunks_exact(40).map(|r| (hirsel_core_ids::ContentHash(r[..32].try_into().unwrap()), word(r, 36) as usize)).collect();
+    let records: Vec<_> = layout
+        .chunks_exact(40)
+        .map(|r| {
+            (
+                hirsel_core_ids::ContentHash(r[..32].try_into().unwrap()),
+                word(r, 36) as usize,
+            )
+        })
+        .collect();
     assert!(!records.is_empty(), "a coverage executable has records");
     let mut selection = (count as u32).to_le_bytes().to_vec();
     selection.extend((0..count as u32).flat_map(u32::to_le_bytes));
@@ -193,10 +269,25 @@ fn warm_matches_fresh(backend: Backend, optimize: bool) {
     let heap_held = |exchange: &mut dyn FnMut(&[u8], usize) -> Vec<u8>| {
         let sample = exchange(&2u32.to_le_bytes(), 8 + 48);
         assert_eq!((word(&sample, 0), word(&sample, 4)), (2, 6));
-        assert_eq!(u64::from_le_bytes(sample[48..56].try_into().unwrap()), 1, "threads");
+        assert_eq!(
+            u64::from_le_bytes(sample[48..56].try_into().unwrap()),
+            1,
+            "threads"
+        );
         u64::from_le_bytes(sample[8..16].try_into().unwrap())
     };
-    let inputs = [Some("A"), Some("Bq"), Some("A"), Some("Bq"), Some("A"), Some("Bq"), None, Some(""), Some("B"), Some("A")];
+    let inputs = [
+        Some("A"),
+        Some("Bq"),
+        Some("A"),
+        Some("Bq"),
+        Some("A"),
+        Some("Bq"),
+        None,
+        Some(""),
+        Some("B"),
+        Some("A"),
+    ];
     let mut cumulative = BTreeMap::<hirsel_core_ids::ContentHash, Vec<u8>>::new();
     for (n, input) in inputs.into_iter().enumerate() {
         let entry = match input {
@@ -213,10 +304,16 @@ fn warm_matches_fresh(backend: Backend, optimize: bool) {
             }
             at += n;
         }
-        assert_eq!((status, warm.clone()), fresh(n, input), "{backend:?} {optimize}: case {n} {input:?}");
+        assert_eq!(
+            (status, warm.clone()),
+            fresh(n, input),
+            "{backend:?} {optimize}: case {n} {input:?}"
+        );
         for (id, flags) in warm {
             let held = cumulative.entry(id).or_insert_with(|| vec![0; flags.len()]);
-            held.iter_mut().zip(flags).for_each(|(held, flag)| *held |= flag);
+            held.iter_mut()
+                .zip(flags)
+                .for_each(|(held, flag)| *held |= flag);
         }
     }
     // Distinct inputs hold no memory past their case: a sample answers six
@@ -226,20 +323,32 @@ fn warm_matches_fresh(backend: Backend, optimize: bool) {
     let before = heap_held(&mut exchange);
     (200..2200).for_each(|n| assert_eq!(case(&mut exchange, &distinct(n)).0, 2));
     let after = heap_held(&mut exchange);
-    assert!(after < before + 4096, "{backend:?} {optimize}: 2000 distinct cases held {} bytes", after - before);
+    assert!(
+        after < before + 4096,
+        "{backend:?} {optimize}: 2000 distinct cases held {} bytes",
+        after - before
+    );
     exchange(&3u32.to_le_bytes(), 0);
     drop(exchange);
     drop(requests);
     assert!(worker.wait().unwrap().success());
     let bytes = std::fs::read(raw("warm")).unwrap();
-    assert_eq!(crate::test_run::header(&bytes).unwrap(), (None, false), "a case failed, so the run did");
+    assert_eq!(
+        crate::test_run::header(&bytes).unwrap(),
+        (None, false),
+        "a case failed, so the run did"
+    );
     assert_eq!(flags(&raw("warm")), cumulative);
 }
 
 #[test]
 #[ignore = "explicit native integration target"]
 fn warm_feedback_matches_fresh_children() {
-    for (backend, optimize) in [(Backend::Cranelift, false), (Backend::Llvm, false), (Backend::Llvm, true)] {
+    for (backend, optimize) in [
+        (Backend::Cranelift, false),
+        (Backend::Llvm, false),
+        (Backend::Llvm, true),
+    ] {
         warm_matches_fresh(backend, optimize);
     }
 }
@@ -268,14 +377,16 @@ fn reordered_blocks_refused() {
                         matches!(term, Terminator::Raise { cleanup: Some(target), .. } if *target == id)
                     })
             };
-            let Some(i) = (1..body.blocks.len()).find(|&i| body.blocks[i].decision && available(i)) else {
+            let Some(i) = (1..body.blocks.len()).find(|&i| body.blocks[i].decision && available(i))
+            else {
                 continue;
             };
             let Some(j) = (1..body.terminators.len()).find(|&j| {
-                !matches!(body.terminators[j], Terminator::Branch { .. } | Terminator::Switch { .. })
-                    && available(j)
-            })
-            else {
+                !matches!(
+                    body.terminators[j],
+                    Terminator::Branch { .. } | Terminator::Switch { .. }
+                ) && available(j)
+            }) else {
                 continue;
             };
             body.blocks.swap(i, j);
@@ -286,7 +397,8 @@ fn reordered_blocks_refused() {
                 let range = block.insts;
                 let start = range.start as usize;
                 anchors.extend_from_slice(&body.inst_anchors[start..start + range.len as usize]);
-                block.insts = PoolRange::push(&mut insts, range.get(&body.insts).unwrap().iter().cloned());
+                block.insts =
+                    PoolRange::push(&mut insts, range.get(&body.insts).unwrap().iter().cloned());
             }
             body.insts = insts;
             body.inst_anchors = anchors;

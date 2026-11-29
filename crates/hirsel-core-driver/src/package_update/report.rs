@@ -1,7 +1,7 @@
 use super::{Captured, Id, Rebound, Resolution};
 use crate::package_lock::{make_rows, old_rows};
-use crate::package_manifest::Selections;
 use crate::reachability::authority::{Card, Cards, Verdict, carried_names, names};
+use hirsel_pkg::package_manifest::Selections;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -235,7 +235,7 @@ impl Report {
                     continue;
                 }
                 let version = match edge {
-                    crate::package_content::Binding::Floor { minor, patch, .. } => {
+                    hirsel_pkg::package_content::Binding::Floor { minor, patch, .. } => {
                         Some(format!("{}.{minor}.{patch}", child.major))
                     }
                     _ => trial

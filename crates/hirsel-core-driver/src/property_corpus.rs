@@ -89,7 +89,7 @@ impl Corpus {
 
     pub(crate) fn check_grants(&self, directories: &[String]) -> io::Result<()> {
         for directory in directories {
-            if crate::package_dir::private_directory(directory) {
+            if hirsel_pkg::package_dir::private_directory(directory) {
                 continue;
             }
             let path = Path::new(directory);

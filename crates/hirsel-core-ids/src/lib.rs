@@ -200,6 +200,13 @@ pub struct PackageId {
     pub version: String,
 }
 impl PackageId {
+    pub fn v1(name: &str) -> Self {
+        Self {
+            name: name.into(),
+            version: "1".into(),
+        }
+    }
+
     /// Match only the package name, preserving callers that ignore versions.
     pub fn name_is(&self, name: &str) -> bool {
         self.name == name

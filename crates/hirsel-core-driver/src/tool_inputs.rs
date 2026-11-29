@@ -2,8 +2,8 @@
 //! on every request, so a request whose PATH names another ld.lld (an earlier
 //! candidate installed since, a test's private LLVM copy) never links through
 //! a recipe another request captured with its own.
+use crate::Store;
 use crate::native::Link;
-use crate::{PackageProduct, Store};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_layout::{Arch, ObjectFormat, Os, Target};
 use hirsel_host_tools::find_program;
@@ -197,7 +197,7 @@ fn recorded(path: &Path, store: &Store) -> io::Result<RecipeFile> {
     Ok(seen)
 }
 fn host_tools() -> io::Result<Store> {
-    Store::new(&PackageProduct::default_cache().join("host-tools"))
+    Store::new(&hirsel_pkg::user_config::default_cache().join("host-tools"))
 }
 
 #[cfg(test)]

@@ -521,9 +521,9 @@ pub(super) fn source_manifest(name: &str, file: &str, module: &str) -> String {
     )
 }
 
-fn package_archive(root: &Path, archive: &Path, source: &str) -> crate::package_content::Root {
-    use crate::package_content::{Library, PackageArchive};
-    use crate::package_workspace::Workspace;
+fn package_archive(root: &Path, archive: &Path, source: &str) -> hirsel_pkg::package_content::Root {
+    use hirsel_pkg::package_content::{Library, PackageArchive};
+    use hirsel_pkg::package_workspace::Workspace;
 
     let directory = root.join("archive-source");
     write(&directory.join("main.hirsel"), source);

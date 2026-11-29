@@ -1,5 +1,5 @@
 //! Publish a checked program's typed export directory and code closure.
-use super::recipe_grants::{GRANT_NAMES, grant_name, kind, net_rule};
+use super::recipe_grants::{grant_name, net_rule};
 use super::std_release::{StdSide, std_side};
 use super::*;
 use crate::code_admission::{
@@ -19,6 +19,7 @@ use hirsel_core_ir::{
     source::{SourceMap, anchored_items},
 };
 use hirsel_core_resolve::{ForeignArchiveCapture, ForeignCode, ForeignModuleCapture};
+use hirsel_pkg::grant::{GRANT_NAMES, kind};
 #[path = "release_assembly.rs"]
 mod assembly;
 #[path = "publication_dispatch.rs"]

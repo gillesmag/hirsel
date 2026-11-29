@@ -336,7 +336,7 @@ fn https(
                 }
                 Response::Oversize => {
                     tls.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n").unwrap();
-                    let chunks = crate::package_content::ARCHIVE_LIMIT / 65536 + 1;
+                    let chunks = hirsel_pkg::package_content::ARCHIVE_LIMIT / 65536 + 1;
                     let mut bytes = [0; 65536];
                     bytes[..10].copy_from_slice(b"HIRSCLOS\x01\x06");
                     bytes[42..44].copy_from_slice(&[1, 6]);
@@ -859,7 +859,7 @@ fn s6_add_protocol() {
 /// `jz` is `jy`'s files under version 1.0.0, a second content for one version.
 #[test]
 fn package_l1b_floor_roots() {
-    use crate::package_content::{Binding, Content, Root};
+    use hirsel_pkg::package_content::{Binding, Content, Root};
 
     let wfloor: Vec<u8> =
         "03 11 666978747572652e746573742f77726170 01 00 00 00 09 6368617267652d7631
@@ -879,7 +879,7 @@ fn package_l1b_floor_roots() {
         Root::of(&wfloor).to_string(),
         "sha256:0a8784b0a67e8789914b019e1d8ae502540cd71fb3bd63d7cea77ff7d6084c7a"
     );
-    let content = Content::decode(&wfloor).unwrap();
+    let content = Content::decode_as(&bytes::Bytes::copy_from_slice(&wfloor), false).unwrap();
     let (id, binding) = &content.bindings["json"];
     assert_eq!(id.to_string(), "fixture.test/json@1");
     assert_eq!(

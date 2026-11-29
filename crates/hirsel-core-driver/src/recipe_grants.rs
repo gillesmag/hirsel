@@ -3,19 +3,8 @@
 use super::selection;
 use super::{EntryParameter, NativeOptions, NativeStop};
 use hirsel_core_ir::release_recipe::{GrantBinding, GrantKind, Recipe};
+use hirsel_pkg::grant::{GRANT_NAMES, kind};
 use std::collections::BTreeSet;
-
-pub(crate) const GRANT_NAMES: [&str; 16] = [
-    "Dir", "Net", "Clock", "Random", "Stdout", "Stderr", "Stdin", "Env", "Process", "Tasks",
-    "Args", "Secret", "Foreign", "Exec", "Cred", "Compiler",
-];
-
-pub(super) fn kind(name: &str) -> Option<u8> {
-    GRANT_NAMES
-        .iter()
-        .position(|kind| *kind == name)
-        .map(|i| i as u8)
-}
 
 pub(super) fn grant_name(kind: GrantKind) -> &'static str {
     GRANT_NAMES[kind as usize]
