@@ -424,6 +424,12 @@ to an engine under [SEM-8](semantics.md#sem-8-determinism).
 type Chain = End | Link(u64, Chain)                       // refused: OWN-2, use Box[Chain]
 ```
 
+The freestanding wasm32 layout uses four-byte linear-memory addresses and function-table
+indices. A closure holds a table index and an environment address. A sequence holds its
+address at byte 0, its 64-bit length at byte 8 and its 64-bit capacity at byte 16.
+A null-address variant niche occupies four bytes. Target padding, strides and niche widths
+do not change a value's logical charge under [MEM-24](budgets.md#mem-24-logical-charges).
+
 ### MEM-14: Rc
 
 `rc.new(take x) -> Rc[T]` requires `T: shareable` and moves the

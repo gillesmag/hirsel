@@ -106,6 +106,13 @@ impl BuildTarget {
         }
     }
 
+    pub const fn physical_layout(self) -> crate::PhysicalLayout {
+        match self {
+            Self::Native(_) => crate::PhysicalLayout::Native64,
+            Self::Wasm32 => crate::PhysicalLayout::Wasm32,
+        }
+    }
+
     pub const fn layout_id(self) -> &'static str {
         match self {
             Self::Native(_) => "form-le64-v1",
