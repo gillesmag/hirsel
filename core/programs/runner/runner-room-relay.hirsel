@@ -715,15 +715,19 @@ type RoomRelaySeed: send {
     max_sessions: u64,
 }
 
+fn room_relay_round(mut relay: RoomRelay, rounds: Latest[RoundAt], take input: RoomRelayIn) {
+    room_relay_event(mut relay, rounds, take input)
+    for i in 0u64 .. list.len(relay.owners) {
+        let id = relay.owners[i]
+        room_desk_flush(mut relay, rounds, id)
+    }
+}
+
 fn room_relay_run(take seed: RoomRelaySeed) -> () waits {
     let RoomRelaySeed(inbox: take inbox, rounds: take rounds, random, room_bytes, max_sessions) =
         take seed
     let mut relay = room_relay_state(random, room_bytes, max_sessions)
     while let Ok(take input) = channel.receive(inbox) {
-        room_relay_event(mut relay, rounds, take input)
-        for i in 0u64 .. list.len(relay.owners) {
-            let id = relay.owners[i]
-            room_desk_flush(mut relay, rounds, id)
-        }
+        room_relay_round(mut relay, rounds, take input)
     }
 }

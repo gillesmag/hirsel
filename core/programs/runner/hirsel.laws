@@ -56,6 +56,7 @@ runner@1/runner/http_request_retire_after_forward src=fc6b9d7ddc74c7ee sig=b89a2
 runner@1/runner/http_retire_end_credit_survives_owner_failure src=e21b8a8537ab18f3 sig=957d7510be3b02c9 run=c7b2a52baff70a63 bug=- oracle=- rows=pending
 runner@1/runner/http_stream_route_round_trip src=553ac17afd0900b0 sig=459dd6eac4b44958 run=4c3ef853c7dc0c9d bug=- oracle=- rows=pending
 runner@1/runner/http_trigger_tables_require_drive src=ac0fc4169e4eecea sig=c4ef71c09ef43747 run=4c3ef853c7dc0c9d bug=- oracle=- rows=pending
+runner@1/runner/independent_room_sender_progress src=b763d227f12c3a39 sig=21a73066fcdaff94 run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
 runner@1/runner/journal_test_trigger_cancel src=63990099778b263d sig=50b8dcd483b53067 run=ea720f3846592392 bug=- oracle=- rows=pending
 runner@1/runner/journal_test_trigger_granted src=2e40f3f0b82b56e7 sig=4b5167551e8522a9 run=ea720f3846592392 bug=- oracle=- rows=pending
 runner@1/runner/journal_test_trigger_snapshot src=6af57eb6b334039c sig=f65a69d7b0f2d74e run=ea720f3846592392 bug=- oracle=- rows=pending
