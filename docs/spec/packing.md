@@ -1148,6 +1148,14 @@ The parent receives the unused reservation at join or cleanup and holds the
 survivors until their last release (CONC-15, MEM-20). The helper's cancellation,
 fault and poison state belong to that helper.
 
+The spawner's payer supplies storage pages for helper funding Domains. Each
+helper owns one Domain. Its root balance, pending flag, refund mailbox and root
+task inbox keep stable addresses when its worker changes. A nested limit or
+another recipient task adds routing storage to that Domain. Charges and zero
+pins keep their original slot and its page alive through the owner's last take
+or retirement. The pool can reuse a slot after its last refund and can release
+a page when every slot on it is vacant.
+
 In a Place, clients of one endpoint share its connection state. Each inbox made by
 `conn.new` has a distinct channel identity, room, capacity, waiting sends and
 seal state. Delivery looks up the channel in the receiving Unit's registrations

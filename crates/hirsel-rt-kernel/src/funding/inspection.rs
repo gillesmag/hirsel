@@ -4,10 +4,10 @@ impl Funding {
         let payer = self.payer.get();
         let d = payer.domain();
         let f = payer.forest();
-        let slot_id = |p: Option<NonNull<Slot>>| p.map(|p| unsafe { p.as_ref().id });
+        let slot_id = |p: Option<NonNull<Slot>>| p.map(|p| unsafe { p.as_ref().state().id });
         let mut rows = vec![format!(
             "current={} depth={} handles={} length={} free={:?} retired={} zeros={} pending={} attempts={} fail={:?}",
-            payer.slot().id,
+            payer.slot().state().id,
             depth,
             d.handles.get(),
             1 + f.slots.len(),
@@ -23,11 +23,11 @@ impl Funding {
             let balance = unsafe { &*s.local.get() };
             rows.push(format!(
             "{id}: available={} outstanding={} refs={} parent={:?} rank={} owner={} capacity={} lexical={:?} inbox={:?} free={:?} occupied={} pending={} zeros={} next={:?}",
-            balance.available, balance.outstanding, r.refs, r.parent.map(|p| p.slot().id), r.rank, r.live.owner, r.live.capacity,
-            r.live.parent.map(|p| p.slot().id),
+            balance.available, balance.outstanding, r.refs, r.parent.map(|p| p.slot().state().id), r.rank, r.live.owner, r.live.capacity,
+            r.live.parent.map(|p| p.slot().state().id),
             r.occupied.then(|| unsafe { r.live.inbox.as_ref().debug_state() }),
-            slot_id(r.next_free), r.occupied, s.pending.load(Ordering::Relaxed),
-            s.pending_zeros.load(Ordering::Relaxed), slot_id(unsafe { *s.next_pending.get() })
+            slot_id(r.next_free), r.occupied, s.state().pending.load(Ordering::Relaxed),
+            s.state().pending_zeros.load(Ordering::Relaxed), slot_id(unsafe { *s.state().next_pending.get() })
         ));
         }
         rows.push(format!(
@@ -36,7 +36,8 @@ impl Funding {
                 .get()
                 .filter(|binding| std::ptr::eq(binding.domain.as_ptr(), d))
                 .map(|binding| unsafe { binding.inbox.as_ref().debug_state() }),
-            d.reap_inboxes
+            d.expanded()
+                .reap_inboxes
                 .get()
                 .map(|p| unsafe { p.as_ref().debug_state() }),
             d.remote_for_test().debug_state()
@@ -57,7 +58,7 @@ impl Funding {
         self.payer.get().forest().zeros
     }
     pub fn slot_id(&self) -> usize {
-        self.payer.get().slot().id
+        self.payer.get().slot().state().id
     }
     pub fn inbox_count(&self) -> usize {
         self.payer.get().domain().remote_for_test().inbox_count()

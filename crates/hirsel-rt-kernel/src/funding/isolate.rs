@@ -72,7 +72,7 @@ impl Payer {
         let local = super::BOUND
             .get()
             .is_some_and(|binding| binding.domain == self.slot().domain)
-            || d.owner == Some(crate::unit::funding_owner());
+            || d.owner == crate::unit::funding_owner();
         if local && d.handles.get() != 0 {
             self.finish_reserved_local(charge);
         } else {
@@ -112,7 +112,7 @@ impl Funding {
     pub fn isolate_reserve(&mut self) -> Result<ReservedPayer, Capacity> {
         let live = self.reserve_scope(ISOLATE_CELL)?;
         let domain = unsafe { self.payer.get().0.as_ref().domain };
-        let forest = unsafe { &mut *domain.as_ref().forest.get() };
+        let forest = unsafe { &mut *domain.as_ref().expanded().forest.get() };
         forest.retain(self.payer.get());
         let payer = forest.take(domain, live);
         unsafe {

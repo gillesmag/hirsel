@@ -1,7 +1,24 @@
 use super::*;
 impl Payer {
+    pub(super) fn inbox(self) -> NonNull<Inbox> {
+        if self.domain().compact() {
+            NonNull::from(&self.domain().inbox)
+        } else {
+            unsafe { (*self.links()).live.inbox }
+        }
+    }
+
+    /// Use the slot that paid for the spawn, even after a handover.
+    /// # Safety
+    /// The running Unit owns this payer and the spawn reservation pins it.
+    pub unsafe fn helper_pool(self) -> std::sync::Arc<DomainPool> {
+        // SAFETY: only the owning Unit calls this while the spawn charge pins the slot.
+        unsafe { &mut *self.slot().state().children.get() }
+            .get_or_insert_with(Default::default)
+            .clone()
+    }
     pub fn operations(self) -> &'static dyn super::Operations {
-        self.domain().operations
+        *self.domain().operations
     }
 
     #[inline(always)]
@@ -18,7 +35,7 @@ impl Payer {
     #[allow(clippy::mut_from_ref)] // Live access is sequenced; retired access holds the mailbox.
     pub(super) fn forest(self) -> &'static mut Forest {
         // SAFETY: callers hold the commit, or the retired mailbox mutex.
-        unsafe { &mut *self.domain().forest.get() }
+        unsafe { &mut *self.domain().expanded().forest.get() }
     }
     #[inline(always)]
     pub fn record(self) -> NonNull<LimitRecord> {
@@ -46,10 +63,13 @@ impl Payer {
             .slot(self.local().addr(), available);
     }
     pub(super) fn links(self) -> *mut Links {
-        self.slot().links.get()
+        self.slot().state().links.get()
     }
     #[inline(always)]
     pub fn canonical(self) -> Self {
+        if self.domain().compact() {
+            return self;
+        }
         // SAFETY: local task exclusively owns the local record fields.
         if unsafe { (*self.links()).parent.is_none() } {
             self
@@ -58,6 +78,9 @@ impl Payer {
         }
     }
     pub(super) fn root(self) -> Self {
+        if self.domain().compact() {
+            return self;
+        }
         self.forest().root(self)
     }
 
@@ -72,6 +95,11 @@ impl Payer {
     }
 
     pub fn pin_zero(self) {
+        if self.domain().compact() {
+            let zeros = &self.domain().zeros;
+            zeros.set(zeros.get() + 1);
+            return;
+        }
         let f = self.forest();
         f.retain(self);
         f.zeros += 1;
@@ -106,6 +134,9 @@ impl Payer {
     #[inline]
     pub fn unit_refund(self, bytes: u64) {
         debug_assert!(bytes != 0, "a zero-byte unit refund");
+        if self.domain().compact() {
+            return self.domain().refund_root(bytes);
+        }
         // SAFETY: as above; a root that keeps a pin or other bytes is
         // credited in place, as `refund_rooted` does with `root == id`.
         unsafe {
@@ -124,6 +155,10 @@ impl Payer {
     }
     /// A record's (used, capacity): what its live limit has handed out.
     pub fn usage(self) -> (u64, u64) {
+        if self.domain().compact() {
+            let capacity = self.domain().initial_capacity();
+            return (capacity - unsafe { (*self.local()).available }, capacity);
+        }
         let p = self.canonical();
         // SAFETY: the caller's handle or outstanding bytes pin this record.
         unsafe {
@@ -133,8 +168,13 @@ impl Payer {
     }
     /// Connection charges settle in their owning unit at the release or take.
     pub fn settle_at_unit(self, bytes: u64) {
-        if self.domain().owner == Some(crate::unit::funding_owner()) {
-            self.forest().refund(self, bytes);
+        let domain = self.domain();
+        if domain.owner == crate::unit::funding_owner() && domain.handles.get() != 0 {
+            if domain.compact() {
+                domain.refund_root(bytes);
+            } else {
+                self.forest().refund(self, bytes);
+            }
         } else {
             self.settle(bytes);
         }
@@ -146,8 +186,11 @@ impl Payer {
         let local = BOUND
             .get()
             .is_some_and(|binding| binding.domain == self.slot().domain)
-            || d.owner == Some(crate::unit::funding_owner());
+            || d.owner == crate::unit::funding_owner();
         if local && d.handles.get() != 0 {
+            if d.compact() && d.inbox.owner() == crate::tasks::running::current_id() {
+                return d.refund_root(bytes);
+            }
             let mut root = self.root();
             // SAFETY: scheduler execution serializes reads of live routing.
             let mut live = unsafe { (*root.links()).live };

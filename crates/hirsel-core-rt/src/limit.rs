@@ -1,10 +1,11 @@
 //! Scheduler notifications for each task-local limit table.
 use hirsel_rt_kernel::region;
 pub(crate) struct Scheduler;
+pub(crate) static OPERATIONS: &dyn hirsel_rt_kernel::funding::Operations = &Scheduler;
 impl Scheduler {
     pub(crate) fn root(capacity: u64) -> hirsel_rt_kernel::funding::Funding {
         // SAFETY: the runtime owns dispatch and lends the table only to the active unit.
-        unsafe { hirsel_rt_kernel::funding::Funding::root(capacity, &Self) }
+        unsafe { hirsel_rt_kernel::funding::Funding::root(capacity, &OPERATIONS) }
     }
 }
 
@@ -93,6 +94,9 @@ impl hirsel_rt_kernel::funding::Operations for Scheduler {
 #[path = "limit_inject.rs"]
 mod inject;
 
+#[cfg(test)]
+#[path = "pooled_funding_tests.rs"]
+mod pooled_funding_tests;
 #[cfg(test)]
 #[path = "limit_refund_tests.rs"]
 mod refund_tests;

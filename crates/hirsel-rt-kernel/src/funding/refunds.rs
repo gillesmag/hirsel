@@ -42,7 +42,7 @@ impl Queue {
     }
     #[cfg(feature = "unit-check")]
     pub(super) fn debug_state(&self) -> (Option<usize>, Option<usize>, Option<u64>, Option<usize>) {
-        let id = |p: Option<NonNull<Slot>>| p.map(|p| unsafe { p.as_ref().id });
+        let id = |p: Option<NonNull<Slot>>| p.map(|p| unsafe { p.as_ref().state().id });
         (
             id(self.head),
             id(self.tail),
@@ -72,6 +72,20 @@ pub(super) struct InboxSnapshot {
     next_reap: Option<u64>,
 }
 impl Inbox {
+    pub(super) fn new(owner: u64, references: usize, pending: bool) -> Self {
+        Self {
+            owner,
+            references: Cell::new(references),
+            reaping: Cell::new(false),
+            next_reap: Cell::new(None),
+            pending: AtomicBool::new(pending),
+            head: UnsafeCell::new(None),
+        }
+    }
+    pub(super) fn owner(&self) -> u64 {
+        self.owner
+    }
+
     // Only the table lease changes these counts: one per initialized live record
     // (including forwarding records) and one for the domain's bound inbox cache.
     #[cfg(feature = "unit-check")]
@@ -81,7 +95,7 @@ impl Inbox {
             references: self.references.get(),
             reaping: self.reaping.get(),
             pending: self.pending(),
-            head: unsafe { (*self.head.get()).map(|p| p.as_ref().id) },
+            head: unsafe { (*self.head.get()).map(|p| p.as_ref().state().id) },
             next_reap: self.next_reap.get().map(|p| unsafe { p.as_ref().owner }),
         }
     }
@@ -93,9 +107,13 @@ impl Inbox {
         self.schedule(domain);
     }
     fn schedule(&self, domain: &Domain) {
-        if self.references.get() == 0 && !self.reaping.replace(true) {
-            self.next_reap
-                .set(domain.reap_inboxes.replace(Some(NonNull::from(self))));
+        if self.references.get() == 0 && !domain.compact() && !self.reaping.replace(true) {
+            self.next_reap.set(
+                domain
+                    .expanded()
+                    .reap_inboxes
+                    .replace(Some(NonNull::from(self))),
+            );
         }
     }
 
@@ -110,7 +128,24 @@ impl Inbox {
     }
 }
 
-type Inboxes = HashMap<u64, Box<Inbox>, foldhash::fast::RandomState>;
+// The initial inbox stays at its published address when the Domain expands.
+enum InboxStorage {
+    Root(NonNull<Inbox>),
+    Task(Box<Inbox>),
+}
+
+impl std::ops::Deref for InboxStorage {
+    type Target = Inbox;
+    fn deref(&self) -> &Inbox {
+        match self {
+            // SAFETY: the Domain owns its embedded inbox for this map's lifetime.
+            Self::Root(ptr) => unsafe { ptr.as_ref() },
+            Self::Task(inbox) => inbox,
+        }
+    }
+}
+
+type Inboxes = HashMap<u64, InboxStorage, foldhash::fast::RandomState>;
 
 pub(super) struct Remote {
     inboxes: Inboxes,
@@ -128,9 +163,11 @@ pub(super) struct Remote {
     replay: crate::recording::Refunds,
 }
 impl Remote {
-    pub(super) fn new() -> Self {
+    pub(super) fn with_root(root: &Inbox) -> Self {
+        let mut inboxes = Inboxes::default();
+        inboxes.insert(root.owner, InboxStorage::Root(NonNull::from(root)));
         Self {
-            inboxes: Inboxes::default(),
+            inboxes,
             unassigned: None,
             queued: 0,
             #[cfg(feature = "record")]
@@ -143,21 +180,14 @@ impl Remote {
     }
     pub(super) fn inbox(&mut self, owner: u64) -> NonNull<Inbox> {
         let inbox = self.inboxes.entry(owner).or_insert_with(|| {
-            Box::new(Inbox {
-                owner,
-                references: Cell::new(0),
-                reaping: Cell::new(false),
-                next_reap: Cell::new(None),
-                pending: AtomicBool::new(self.unassigned.is_some()),
-                head: UnsafeCell::new(None),
-            })
+            InboxStorage::Task(Box::new(Inbox::new(owner, 0, self.unassigned.is_some())))
         });
-        NonNull::from(&mut **inbox)
+        NonNull::from(&**inbox)
     }
     // Called only by the owner, with the local table lease. Mailbox posters
     // never inspect the task-local reference counts or reap list.
     pub(super) fn reap(&mut self, domain: &Domain) {
-        let mut head = domain.reap_inboxes.take();
+        let mut head = domain.expanded().reap_inboxes.take();
         while let Some(inbox) = head {
             // SAFETY: the map retains each scheduled inbox through this lock turn.
             let inbox = unsafe { inbox.as_ref() };
@@ -179,7 +209,7 @@ impl Remote {
         inboxes.sort();
         (
             self.queued,
-            unsafe { self.unassigned.map(|p| p.as_ref().id) },
+            unsafe { self.unassigned.map(|p| p.as_ref().state().id) },
             inboxes,
         )
     }
@@ -194,12 +224,12 @@ impl Remote {
     /// # Safety
     /// The record is live.
     unsafe fn queue_of(record: NonNull<Slot>) -> *mut Queue {
-        unsafe { record.as_ref().queue.get() }
+        unsafe { record.as_ref().state().queue.get() }
     }
     /// The live inbox of a union-find root.
     fn live_inbox(root: NonNull<Slot>) -> NonNull<Inbox> {
         // SAFETY: the owner Unit owns routing; a queued root is pinned.
-        unsafe { (*root.as_ref().links.get()).live.inbox }
+        unsafe { (*root.as_ref().state().links.get()).live.inbox }
     }
     fn link(root: NonNull<Slot>, inbox: NonNull<Inbox>) {
         // SAFETY: owner Unit; the root is unlinked and its list nonempty.
@@ -243,7 +273,7 @@ impl Remote {
         unsafe {
             let linked = {
                 let q = &mut *Self::queue_of(root);
-                *slot.as_ref().next_pending.get() = q.head;
+                *slot.as_ref().state().next_pending.get() = q.head;
                 if q.head.replace(slot).is_none() {
                     q.tail = Some(slot);
                     None
@@ -261,24 +291,24 @@ impl Remote {
         self.queue(payer, root);
         let slot = payer.slot();
         if bytes != 0 {
-            slot.pending.fetch_add(bytes, Ordering::Relaxed);
+            slot.state().pending.fetch_add(bytes, Ordering::Relaxed);
         } else {
-            slot.pending_zeros.fetch_add(1, Ordering::Relaxed);
+            slot.state().pending_zeros.fetch_add(1, Ordering::Relaxed);
         }
         Self::notify(payer, root, &self.inboxes);
     }
 
     pub(super) fn enqueue_handover(&mut self, payer: Payer, unused: u64, root: Payer) {
         self.queue(payer, Some(root));
-        payer.slot().handover.set(Some(unused));
+        payer.slot().state().handover.set(Some(unused));
         Self::notify(payer, Some(root), &self.inboxes);
     }
 
     fn queue(&mut self, payer: Payer, root: Option<Payer>) {
         let slot = payer.slot();
-        if slot.pending.load(Ordering::Relaxed) == 0
-            && slot.handover.get().is_none()
-            && slot.pending_zeros.load(Ordering::Relaxed) == 0
+        if slot.state().pending.load(Ordering::Relaxed) == 0
+            && slot.state().handover.get().is_none()
+            && slot.state().pending_zeros.load(Ordering::Relaxed) == 0
         {
             let pointer = NonNull::from(slot);
             self.queued += 1;
@@ -286,7 +316,7 @@ impl Remote {
                 Self::push(root.0, pointer);
             } else {
                 // SAFETY: owner Unit owns this slot's unpublished list link.
-                unsafe { *slot.next_pending.get() = self.unassigned };
+                unsafe { *slot.state().next_pending.get() = self.unassigned };
                 self.unassigned = Some(pointer);
             }
         }
@@ -309,7 +339,7 @@ impl Remote {
             // SAFETY: queued charges/zero pins retain the slot; the caller has
             // the table lease on the owner Unit for links and canonicalization.
             unsafe {
-                head = *slot.as_ref().next_pending.get();
+                head = *slot.as_ref().state().next_pending.get();
                 Self::push(Payer(slot).root().0, slot);
             }
         }
@@ -362,7 +392,7 @@ impl Remote {
                 let w = &mut *Self::queue_of(winner);
                 let linked = w.tail.is_some().then(|| w.inbox.unwrap());
                 match w.tail {
-                    Some(last) => *last.as_ref().next_pending.get() = Some(head),
+                    Some(last) => *last.as_ref().state().next_pending.get() = Some(head),
                     None => w.head = Some(head),
                 }
                 w.tail = Some(tail);
@@ -393,7 +423,7 @@ impl Remote {
             let (slot, emptied) = {
                 let q = &mut *Self::queue_of(root);
                 let slot = q.head.unwrap();
-                q.head = (*slot.as_ref().next_pending.get()).take();
+                q.head = (*slot.as_ref().state().next_pending.get()).take();
                 if q.head.is_none() {
                     q.tail = None;
                 }
@@ -426,18 +456,18 @@ impl Remote {
                         // The routing invariant: a linked list belongs to a
                         // root on its live inbox, and holds only that root's slots.
                         assert_eq!(q.inbox, Some(NonNull::from(inbox)));
-                        assert!((*r.as_ref().links.get()).parent.is_none());
+                        assert!((*r.as_ref().state().links.get()).parent.is_none());
                         assert_eq!(Self::live_inbox(r), NonNull::from(inbox));
                         let mut slots = vec![];
                         let mut slot = q.head;
                         while let Some(s) = slot {
                             assert_eq!(Payer(s).root().0, r);
-                            slots.push(s.as_ref().id);
-                            slot = *s.as_ref().next_pending.get();
+                            slots.push(s.as_ref().state().id);
+                            slot = *s.as_ref().state().next_pending.get();
                         }
-                        assert_eq!(q.tail.map(|t| t.as_ref().id), slots.last().copied());
+                        assert_eq!(q.tail.map(|t| t.as_ref().state().id), slots.last().copied());
                         slots.sort();
-                        roots.push((r.as_ref().id, slots));
+                        roots.push((r.as_ref().state().id, slots));
                         root = q.next;
                     }
                 }
@@ -451,7 +481,7 @@ impl Remote {
         while let Some(s) = slot {
             unassigned += 1;
             // SAFETY: as above.
-            slot = unsafe { *s.as_ref().next_pending.get() };
+            slot = unsafe { *s.as_ref().state().next_pending.get() };
         }
         let listed: usize = out
             .iter()
@@ -478,7 +508,7 @@ impl Domain {
     /// site's can begin, so no two references to the cell are live at once.
     #[inline(always)]
     pub(super) fn remote(&self) -> *mut Remote {
-        self.remote.get()
+        self.expanded().remote.get()
     }
     #[cfg(feature = "unit-check")]
     pub(super) fn remote_for_test(&self) -> &Remote {
@@ -610,16 +640,21 @@ impl Payer {
     fn retired_refund(self, bytes: u64) {
         let d = self.domain();
         let guard = d.retire.lock().unwrap();
-        let f = self.forest();
-        f.refund(self, bytes);
-        f.retired_bytes -= bytes;
-        let empty = f.retired_bytes == 0 && f.zeros == 0;
+        let empty = if d.compact() {
+            d.refund_root(bytes);
+            d.root_settled()
+        } else {
+            let f = self.forest();
+            f.refund(self, bytes);
+            f.retired_bytes -= bytes;
+            f.retired_bytes == 0 && f.zeros == 0
+        };
         let domain = self.slot().domain;
         drop(guard);
         if empty {
             // SAFETY: all handles, zero leases and outstanding bytes are gone.
             unsafe {
-                drop(Box::from_raw(domain.as_ptr()));
+                Domain::dispose(domain);
             }
         }
     }
@@ -638,20 +673,20 @@ impl Funding {
             .slots()
             .find_map(|slot| {
                 // SAFETY: called on the owning unit with exclusive routing custody.
-                let links = unsafe { &*slot.links.get() };
+                let links = unsafe { &*slot.state().links.get() };
                 (links.live.inbox != NonNull::dangling() && links.ordinal == limit)
                     .then(|| Payer(NonNull::from(slot)))
             })
             .ok_or("no limit record with that ordinal")?;
         if amount == 0 {
-            let pending_zeros = payer.slot().pending_zeros.load(Ordering::Relaxed);
+            let pending_zeros = payer.slot().state().pending_zeros.load(Ordering::Relaxed);
             if pending_zeros >= f.zeros {
                 return Err("a zero refund for a limit with no zero pin");
             }
         } else {
             // SAFETY: the owning unit has exclusive custody of local balances.
             let outstanding = unsafe { (*payer.local()).outstanding };
-            let pending = payer.slot().pending.load(Ordering::Relaxed);
+            let pending = payer.slot().state().pending.load(Ordering::Relaxed);
             if pending
                 .checked_add(amount)
                 .is_none_or(|sum| sum > outstanding)
@@ -674,6 +709,21 @@ impl Funding {
     #[cold]
     pub fn drain_pending(&self) {
         let domain = self.payer.get().domain();
+        #[cfg(feature = "record")]
+        let recording = crate::tasks::running::current_group().is_some();
+        #[cfg(not(feature = "record"))]
+        let recording = false;
+        if domain.compact()
+            && !recording
+            && domain.inbox.owner() == crate::tasks::running::current_id()
+        {
+            // One root with no nested scopes cannot have a reserved-cell post
+            // or a forwarded payer. Only this task may apply these credits.
+            let batch = unsafe { domain.mail.take() };
+            batch.fold(|post| domain.refund_root(post.bytes));
+            domain.mail.publish_pending(&domain.pending, false);
+            return;
+        }
         let mut reserved = Vec::new();
         {
             // SAFETY: drains run on the owner Unit.
@@ -730,14 +780,14 @@ impl Funding {
             // pop cleared its intrusive link under the same domain mutex.
             let payer = Payer(slot);
             let slot = payer.slot();
-            if let Some(unused) = slot.handover.take() {
+            if let Some(unused) = slot.state().handover.take() {
                 let original_parent = f.record_mut(payer).parent.take().unwrap();
                 let (winner, loser) = f.merge(payer, original_parent, unused);
                 remote.unite(winner.0, loser.0);
                 f.release(payer);
             }
-            let bytes = slot.pending.swap(0, Ordering::Relaxed);
-            let zeros = slot.pending_zeros.swap(0, Ordering::Relaxed);
+            let bytes = slot.state().pending.swap(0, Ordering::Relaxed);
+            let zeros = slot.state().pending_zeros.swap(0, Ordering::Relaxed);
             if bytes != 0 {
                 f.refund(payer, bytes);
                 if retired {

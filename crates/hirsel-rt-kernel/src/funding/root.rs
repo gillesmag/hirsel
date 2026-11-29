@@ -1,0 +1,188 @@
+//! A Unit keeps the root debit and its mailbox in one stable allocation.
+//! Nested scopes add their routing state without moving any published payer.
+use super::*;
+
+#[repr(C)]
+pub(super) struct FullSlot {
+    pub(super) slot: Slot,
+    state: SlotState,
+}
+
+impl FullSlot {
+    pub(super) unsafe fn bind(full: NonNull<Self>) -> NonNull<Slot> {
+        // SAFETY: slot and state are pinned together through final retirement.
+        let full = unsafe { full.as_ref() };
+        full.slot.detail.set(SlotDetail {
+            state: NonNull::from(&full.state),
+        });
+        NonNull::from(&full.slot)
+    }
+
+    pub(super) fn vacant(domain: NonNull<Domain>, id: usize) -> Self {
+        Self {
+            slot: Slot::new(domain, 0),
+            state: SlotState::vacant(id),
+        }
+    }
+}
+
+impl Slot {
+    fn new(domain: NonNull<Domain>, capacity: u64) -> Self {
+        Self {
+            local: UnsafeCell::new(LimitRecord {
+                available: capacity,
+                outstanding: 0,
+            }),
+            domain,
+            detail: Cell::new(SlotDetail { capacity }),
+        }
+    }
+
+    /// Called under this Unit's custody or the closed mailbox's retirement lock.
+    pub(super) fn state(&self) -> &SlotState {
+        let domain = unsafe { self.domain.as_ref() };
+        if std::ptr::eq(self, domain.first.get()) {
+            &domain.expanded().first
+        } else {
+            // SAFETY: bind installed this pointer before publishing the nested slot.
+            unsafe { self.detail.get().state.as_ref() }
+        }
+    }
+}
+
+pub(super) struct Expanded {
+    pub(super) forest: UnsafeCell<Forest>,
+    pub(super) remote: UnsafeCell<Remote>,
+    first: SlotState,
+    pub(super) reap_inboxes: Cell<Option<NonNull<Inbox>>>,
+    #[cfg(feature = "record")]
+    pub(super) made: Cell<u64>,
+}
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(size_of::<Domain>() == 160);
+
+impl Domain {
+    pub(super) fn initial_capacity(&self) -> u64 {
+        // SAFETY: only a nested slot replaces its capacity with a state pointer.
+        unsafe { (*self.first.get()).detail.get().capacity }
+    }
+
+    /// Only the Unit owner reads the expansion pointer while live. Foreign
+    /// posters use the immutable domain address, mailbox and pending flag.
+    #[inline(always)]
+    pub(super) fn compact(&self) -> bool {
+        self.extra.get().is_none()
+    }
+
+    #[inline(always)]
+    pub(super) fn expanded(&self) -> &Expanded {
+        self.extra.get_or_init(|| self.expand())
+    }
+
+    #[cold]
+    fn expand(&self) -> Box<Expanded> {
+        let root = NonNull::new(self.first.get()).unwrap();
+        let first = SlotState::vacant(0);
+        // With one root, only handles and zero charges hold structural pins.
+        // Every nested record expands before it can add an edge or a queue link.
+        unsafe {
+            let links = &mut *first.links.get();
+            links.refs = self.handles.get() + self.zeros.get();
+            links.live = Live {
+                owner: self.inbox.owner(),
+                capacity: self.initial_capacity(),
+                parent: None,
+                inbox: NonNull::from(&self.inbox),
+            };
+            #[cfg(any(feature = "unit-check", feature = "testing"))]
+            {
+                links.occupied = true;
+            }
+            Box::new(Expanded {
+                forest: UnsafeCell::new(Forest {
+                    first: root,
+                    slots: Default::default(),
+                    free: None,
+                    retired_bytes: 0,
+                    zeros: self.zeros.get(),
+                    #[cfg(any(feature = "unit-check", feature = "testing"))]
+                    attempts: 0,
+                    #[cfg(any(feature = "unit-check", feature = "testing"))]
+                    fail: None,
+                    #[cfg(feature = "testing")]
+                    sweep: None,
+                }),
+                remote: UnsafeCell::new(Remote::with_root(&self.inbox)),
+                first,
+                reap_inboxes: Cell::new(None),
+                #[cfg(feature = "record")]
+                made: Cell::new(1),
+            })
+        }
+    }
+
+    pub(super) fn allocate(
+        capacity: u64,
+        operations: &'static &'static dyn Operations,
+        pool: Option<&std::sync::Arc<DomainPool>>,
+    ) -> Funding {
+        let root = Domain {
+            pending: AtomicBool::new(false),
+            pooled: pool.is_some(),
+            retire: Mutex::new(()),
+            operations,
+            owner: crate::unit::funding_owner(),
+            handles: Cell::new(1),
+            zeros: Cell::new(0),
+            run_owned: AtomicU64::new(0),
+            mail: Mailbox::default(),
+            extra: std::cell::OnceCell::new(),
+            inbox: Inbox::new(crate::tasks::running::current_id(), 1, false),
+            first: UnsafeCell::new(Slot::new(NonNull::dangling(), capacity)),
+        };
+        let domain = match pool {
+            Some(pool) => pool.allocate(root),
+            None => NonNull::from(Box::leak(Box::new(root))),
+        };
+        // SAFETY: install the back pointer in final storage before publication.
+        unsafe {
+            let first = domain.as_ref().first.get();
+            (*first).domain = domain;
+            Funding {
+                payer: Cell::new(Payer(NonNull::new_unchecked(first))),
+            }
+        }
+    }
+
+    /// The last handle and every charge, zero pin and poster have retired.
+    pub(super) unsafe fn dispose(domain: NonNull<Domain>) {
+        unsafe {
+            if domain.as_ref().pooled {
+                DomainPool::release(domain);
+            } else {
+                drop(Box::from_raw(domain.as_ptr()));
+            }
+        }
+    }
+}
+
+impl Domain {
+    // The single live task or the holder of the retirement mutex owns this balance.
+    pub(super) fn refund_root(&self, bytes: u64) {
+        if bytes == 0 {
+            self.zeros.set(self.zeros.get() - 1);
+        } else {
+            unsafe {
+                let local = &mut *(*self.first.get()).local.get();
+                #[cfg(feature = "prof")]
+                Payer(NonNull::new_unchecked(self.first.get())).observe(local.available);
+                local.refund_block(bytes);
+            }
+        }
+    }
+
+    pub(super) fn root_settled(&self) -> bool {
+        self.zeros.get() == 0 && unsafe { (*(*self.first.get()).local.get()).outstanding == 0 }
+    }
+}

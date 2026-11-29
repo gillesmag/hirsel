@@ -283,7 +283,10 @@ pub(crate) unsafe fn start_helper(
             hirsel_rt_kernel::unit::files::grants(context),
         )
     };
+    // The root starts every replay stream and owns its context during launch.
+    let pool = unsafe { (*context).current.payer().helper_pool() };
     let start = helper_job(
+        pool,
         hctx,
         data,
         None,

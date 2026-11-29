@@ -29,6 +29,10 @@ mod drain;
 #[cfg(feature = "unit-check")]
 mod inspection;
 
+mod pool;
+mod root;
+pub use pool::DomainPool;
+use root::{Expanded, FullSlot};
 mod operations;
 pub use operations::Operations;
 
@@ -68,6 +72,19 @@ pub struct Slot {
     /// Frozen at SLOT_DOMAIN. Set before the slot is published and never
     /// changed, so a live payer word always leads to its domain.
     domain: NonNull<Domain>,
+    detail: Cell<SlotDetail>,
+}
+
+// The embedded root stores its capacity. Every other published slot stores
+// the address of its routing state in the same pinned page.
+#[derive(Clone, Copy)]
+union SlotDetail {
+    capacity: u64,
+    state: NonNull<SlotState>,
+}
+
+struct SlotState {
+    children: UnsafeCell<Option<std::sync::Arc<DomainPool>>>,
     links: UnsafeCell<Links>,
     pending: AtomicU64,
     pending_zeros: AtomicUsize,
@@ -82,13 +99,10 @@ const _: () = assert!(std::mem::offset_of!(Slot, local) == abi_layout::LIMIT_AVA
 const _: () = assert!(std::mem::offset_of!(Slot, domain) == abi_layout::SLOT_DOMAIN);
 const _: () = assert!(std::mem::offset_of!(Domain, pending) == abi_layout::DOMAIN_PENDING);
 
-impl Slot {
-    fn vacant(domain: NonNull<Domain>, _id: usize) -> Self {
+impl SlotState {
+    fn vacant(_id: usize) -> Self {
         Self {
-            local: UnsafeCell::new(LimitRecord {
-                available: 0,
-                outstanding: 0,
-            }),
+            children: Default::default(),
             links: UnsafeCell::new(Links {
                 refs: 1,
                 parent: None,
@@ -105,7 +119,6 @@ impl Slot {
             next_pending: UnsafeCell::new(None),
             queue: UnsafeCell::new(Queue::EMPTY),
             handover: Cell::new(None),
-            domain,
             #[cfg(feature = "unit-check")]
             id: _id,
         }
@@ -115,7 +128,7 @@ impl Slot {
 struct Forest {
     // Points to the first slot in the same domain allocation.
     first: NonNull<Slot>,
-    slots: crate::limit::SlotPages<Slot>,
+    slots: crate::limit::SlotPages<FullSlot>,
     free: Option<NonNull<Slot>>,
     // Read/written only after the last local handle retires.
     retired_bytes: u64,
@@ -134,7 +147,7 @@ impl Forest {
     }
 
     fn slots(&self) -> impl Iterator<Item = &Slot> {
-        std::iter::once(self.first()).chain(self.slots.iter())
+        std::iter::once(self.first()).chain(self.slots.iter().map(|full| &full.slot))
     }
 
     fn outstanding(&self) -> u64 {
@@ -172,7 +185,7 @@ impl Forest {
             }
             let parent = r.parent.or(r.live.parent);
             // SAFETY: a queued slot pins its root through its charge or edge.
-            debug_assert!(unsafe { (*payer.slot().queue.get()).is_empty() });
+            debug_assert!(unsafe { (*payer.slot().state().queue.get()).is_empty() });
             // The free list takes over the final slot pin until its next use.
             r.refs = 1;
             r.parent = None;
@@ -184,6 +197,7 @@ impl Forest {
             {
                 r.occupied = false;
             }
+            unsafe { &mut *payer.slot().state().children.get() }.take();
             self.return_vacant(payer.0);
             if let Some(parent) = parent {
                 payer = parent;
@@ -194,19 +208,21 @@ impl Forest {
     }
     #[cold]
     fn fresh(&mut self, domain: NonNull<Domain>) -> NonNull<Slot> {
-        self.slots.fresh(|id| Slot::vacant(domain, id))
+        let full = self.slots.fresh(|id| FullSlot::vacant(domain, id));
+        // SAFETY: fresh installed this unpublished record in its final page.
+        unsafe { FullSlot::bind(full) }
     }
 
     fn pop_vacant(&mut self) -> Option<NonNull<Slot>> {
         let slot = self.free?;
         // SAFETY: the running owner uniquely owns each vacant slot.
-        self.free = unsafe { (*slot.as_ref().links.get()).next_free };
+        self.free = unsafe { (*slot.as_ref().state().links.get()).next_free };
         Some(slot)
     }
 
     fn return_vacant(&mut self, slot: NonNull<Slot>) {
         // SAFETY: the caller transfers this unoccupied slot's lease.
-        unsafe { (*slot.as_ref().links.get()).next_free = self.free };
+        unsafe { (*slot.as_ref().state().links.get()).next_free = self.free };
         self.free = Some(slot);
     }
 
@@ -219,7 +235,7 @@ impl Forest {
     fn initialize(slot: NonNull<Slot>, live: Live) -> Payer {
         // SAFETY: the free list transfers its sole pin; charge and union rank are zero.
         unsafe { (*slot.as_ref().local.get()).available = live.capacity };
-        let r = unsafe { &mut *slot.as_ref().links.get() };
+        let r = unsafe { &mut *slot.as_ref().state().links.get() };
         r.parent = None;
         r.rank = 0;
         r.next_free = None;
@@ -233,7 +249,7 @@ impl Forest {
         #[cfg(feature = "record")]
         {
             // SAFETY: the domain is set before any slot is initialized.
-            let made = unsafe { &slot.as_ref().domain.as_ref().made };
+            let made = unsafe { &slot.as_ref().domain.as_ref().expanded().made };
             r.ordinal = made.replace(made.get() + 1);
         }
         Payer(slot)
@@ -351,22 +367,19 @@ struct Domain {
     /// only when the domain has none queued. Emitted Arc events read it
     /// through the payer's slot and skip their hook while it is clear.
     pending: AtomicBool,
-    operations: &'static dyn Operations,
-    forest: UnsafeCell<Forest>,
-    handles: Cell<usize>,
-    owner: Option<usize>,
-    /// Routing state, touched only on the owner Unit (one worker at a time).
-    remote: UnsafeCell<Remote>,
-    mail: Mailbox,
-    /// Serializes retirement with the posts that find the mailbox CLOSED.
+    pooled: bool,
     retire: Mutex<()>,
-    reap_inboxes: Cell<Option<NonNull<Inbox>>>,
-    /// Admitted bytes whose backing storage stays until run teardown.
+    // The scheduler publishes its trait object once; each Domain holds one word.
+    operations: &'static &'static dyn Operations,
+    /// Zero for native domains, otherwise the same unique Unit or tied thread.
+    owner: usize,
+    handles: Cell<usize>,
+    zeros: Cell<usize>,
     run_owned: AtomicU64,
+    mail: Mailbox,
+    extra: std::cell::OnceCell<Box<Expanded>>,
+    inbox: Inbox,
     first: UnsafeCell<Slot>,
-    /// Limit records made so far: the next one's limit ordinal.
-    #[cfg(feature = "record")]
-    made: Cell<u64>,
 }
 #[derive(Clone, Copy)]
 struct Binding {
@@ -425,64 +438,13 @@ impl Funding {
     /// # Safety
     /// The scheduler serializes access to this domain and its derived handles.
     /// Callbacks may switch tasks only at the indicated commit or poll points.
-    pub unsafe fn root(capacity: u64, operations: &'static dyn Operations) -> Self {
-        let owner = crate::tasks::running::current_id();
-        let mut remote = Remote::new();
-        let inbox = remote.inbox(owner);
-        let domain = Box::new(Domain {
-            operations,
-            forest: UnsafeCell::new(Forest {
-                first: NonNull::dangling(),
-                slots: Default::default(),
-                free: None,
-                retired_bytes: 0,
-                zeros: 0,
-                #[cfg(any(feature = "unit-check", feature = "testing"))]
-                attempts: 0,
-                #[cfg(any(feature = "unit-check", feature = "testing"))]
-                fail: None,
-                #[cfg(feature = "testing")]
-                sweep: None,
-            }),
-            handles: Cell::new(1),
-            owner: Some(crate::unit::funding_owner()),
-            remote: UnsafeCell::new(remote),
-            mail: Mailbox::default(),
-            retire: Mutex::new(()),
-            pending: AtomicBool::new(false),
-            reap_inboxes: Cell::new(None),
-            run_owned: AtomicU64::new(0),
-            first: UnsafeCell::new(Slot::vacant(NonNull::dangling(), 0)),
-            #[cfg(feature = "record")]
-            made: Cell::new(0),
-        });
-        let domain = NonNull::from(Box::leak(domain));
-        // SAFETY: nothing refers to this fresh domain yet. The slot and its
-        // back pointer are initialized in their final locations before use.
-        let first = unsafe {
-            let domain_ref = domain.as_ref();
-            let first = NonNull::new_unchecked(domain_ref.first.get());
-            (*first.as_ptr()).domain = domain;
-            (*domain_ref.forest.get()).first = first;
-            first
-        };
-        let payer = Forest::initialize(
-            first,
-            Live {
-                owner,
-                inbox,
-                capacity,
-                parent: None,
-            },
-        );
-        Self {
-            payer: Cell::new(payer),
-        }
+    pub unsafe fn root(capacity: u64, operations: &'static &'static dyn Operations) -> Self {
+        Domain::allocate(capacity, operations, None)
     }
     pub fn native(&self) {
         // SAFETY: context_new calls this before publishing the fresh native context.
         unsafe {
-            (*self.payer.get().slot().domain.as_ptr()).owner = None;
+            (*self.payer.get().slot().domain.as_ptr()).owner = 0;
         }
         self.bind();
     }
@@ -491,7 +453,7 @@ impl Funding {
         let payer = self.payer.get().canonical();
         let domain = payer.slot().domain;
         // SAFETY: the live record pins its inbox through this dispatch binding.
-        let inbox = unsafe { (*payer.links()).live.inbox };
+        let inbox = payer.inbox();
         let previous = BOUND.get();
         if previous.is_some_and(|old| old.inbox == inbox) {
             return;
@@ -533,11 +495,17 @@ impl Funding {
         unsafe { (*self.fast()).available }
     }
     pub fn capacity(&self) -> u64 {
+        if self.payer.get().domain().compact() {
+            return self.payer.get().domain().initial_capacity();
+        }
         // SAFETY: this handle pins its canonical live limit record.
         unsafe { (*self.payer.get().canonical().links()).live.capacity }
     }
     /// Whether the live limit is a unit's root, reserved from no other (MEM-19).
     pub fn is_root(&self) -> bool {
+        if self.payer.get().domain().compact() {
+            return true;
+        }
         // SAFETY: this handle pins its canonical live limit record.
         let links = unsafe { &*self.payer.get().canonical().links() };
         links.live.parent.is_none()
@@ -572,7 +540,7 @@ impl Funding {
     pub unsafe fn unit_charge(&self, bytes: u64) -> Result<Payer, u64> {
         let payer = self.payer.get();
         // SAFETY: as in `unit_refund`, only this unit reads its links.
-        let payer = if unsafe { (*payer.links()).parent.is_none() } {
+        let payer = if payer.domain().compact() || unsafe { (*payer.links()).parent.is_none() } {
             payer
         } else {
             payer.canonical()
@@ -596,10 +564,16 @@ impl Funding {
     }
     pub fn owner(&self) -> u64 {
         let payer = self.payer.get();
+        if payer.domain().compact() {
+            return payer.domain().inbox.owner();
+        }
         payer.forest().record(payer).live.owner
     }
     pub fn task_owner(&self, owner: u64) {
         let payer = self.payer.get().canonical();
+        if payer.domain().compact() && payer.domain().inbox.owner() == owner {
+            return;
+        }
         let old = payer.forest().record(payer).live;
         if old.owner != owner {
             let domain = payer.domain();
@@ -712,7 +686,9 @@ impl Funding {
     #[inline(always)]
     pub fn normalize(&self) {
         // SAFETY: Funding handles contain untagged slot pointers, unlike block words.
-        if unsafe { (*self.payer.get().links()).parent.is_some() } {
+        if !self.payer.get().domain().compact()
+            && unsafe { (*self.payer.get().links()).parent.is_some() }
+        {
             self.normalize_merged();
         }
     }
@@ -764,7 +740,7 @@ impl Funding {
         // SAFETY: an active Funding handle is untagged and task-exclusive.
         let domain = unsafe { self.payer.get().0.as_ref().domain };
         // SAFETY: that same execution custody owns this domain's local table.
-        let forest = unsafe { &mut *domain.as_ref().forest.get() };
+        let forest = unsafe { &mut *domain.as_ref().expanded().forest.get() };
         self.payer.set(forest.take(domain, live));
         Ok(())
     }
@@ -772,7 +748,13 @@ impl Funding {
     pub fn reusable_slot(&self) -> Option<NonNull<Slot>> {
         let domain = self.payer.get().slot().domain;
         // SAFETY: the running owner has custody of its domain's free list.
-        unsafe { (*domain.as_ref().forest.get()).free }
+        unsafe {
+            if domain.as_ref().compact() {
+                None
+            } else {
+                (*domain.as_ref().expanded().forest.get()).free
+            }
+        }
     }
     #[inline(always)]
     /// # Safety
@@ -781,7 +763,10 @@ impl Funding {
         let live = self.reserve_scope(bytes)?;
         let domain = self.payer.get().slot().domain;
         // SAFETY: the running owner has custody of its domain's free list.
-        unsafe { (*domain.as_ref().forest.get()).free = (*slot.as_ref().links.get()).next_free };
+        unsafe {
+            (*domain.as_ref().expanded().forest.get()).free =
+                (*slot.as_ref().state().links.get()).next_free
+        };
         self.payer.set(Forest::initialize(slot, live));
         Ok(())
     }
@@ -858,7 +843,7 @@ impl Funding {
         unsafe {
             let r = &mut *old.links();
             let unused = (*old.local()).available;
-            let f = &mut *old.0.as_ref().domain.as_ref().forest.get();
+            let f = &mut *old.0.as_ref().domain.as_ref().expanded().forest.get();
             // `Forest::initialize` resets rank before the slot can be observed
             // again. Keeping this free-list path from writing it avoids one
             // redundant store on every empty-scope exit.
@@ -871,6 +856,7 @@ impl Funding {
             {
                 r.occupied = false;
             }
+            (&mut *old.slot().state().children.get()).take();
             f.return_vacant(old.0);
             self.payer.set(parent);
             unused
@@ -940,7 +926,9 @@ impl Clone for Funding {
     fn clone(&self) -> Self {
         let d = self.payer.get().domain();
         d.handles.set(d.handles.get() + 1);
-        self.payer.get().forest().retain(self.payer.get());
+        if !d.compact() {
+            self.payer.get().forest().retain(self.payer.get());
+        }
         Self {
             payer: Cell::new(self.payer.get()),
         }
@@ -952,7 +940,9 @@ impl Drop for Funding {
         let d = self.payer.get().domain();
         d.handles.set(d.handles.get() - 1);
         if d.handles.get() != 0 {
-            self.payer.get().forest().release(self.payer.get());
+            if !d.compact() {
+                self.payer.get().forest().release(self.payer.get());
+            }
             return;
         }
         if BOUND.get().is_some_and(|binding| binding.domain == domain) {
@@ -961,6 +951,17 @@ impl Drop for Funding {
         let guard = d.retire.lock().unwrap();
         // SAFETY: the last handle holds the retirement lock.
         let batch = unsafe { d.mail.close() };
+        if d.compact() {
+            // The only possible target is this root. Retirement has no future task
+            // event, and all pre-close posts are now owned by this thread.
+            batch.fold(|refund| d.refund_root(refund.bytes));
+            let empty = d.root_settled();
+            drop(guard);
+            if empty {
+                unsafe { Domain::dispose(domain) };
+            }
+            return;
+        }
         // SAFETY: the last handle's drop is the owner's final act on Remote.
         let remote = unsafe { &mut *d.remote() };
         Domain::fold_retired(remote, batch);
@@ -974,7 +975,7 @@ impl Drop for Funding {
         if empty {
             // SAFETY: the last handle and all charged values have been settled.
             unsafe {
-                drop(Box::from_raw(domain.as_ptr()));
+                Domain::dispose(domain);
             }
         }
     }

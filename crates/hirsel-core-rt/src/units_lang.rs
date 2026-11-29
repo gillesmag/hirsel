@@ -762,6 +762,7 @@ pub unsafe extern "C" fn hirsel_core_spawn_unit(
         let data = pack(input, x.bytes, &xl);
         free_owners(None, input, &xl);
         let shared = Arc::new(HelperShared(tasks::current_member()));
+        let spawn_payer = held.payer;
         let h = Box::into_raw(Box::new(HelperH {
             k,
             waiters: Waiters::default(),
@@ -812,6 +813,7 @@ pub unsafe extern "C" fn hirsel_core_spawn_unit(
             }
         }
         let mut job = helper_job(
+            spawn_payer.helper_pool(),
             hctx,
             data,
             sockets,

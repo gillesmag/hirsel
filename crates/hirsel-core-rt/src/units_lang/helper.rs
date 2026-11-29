@@ -19,6 +19,7 @@ pub(super) struct Helper {
 /// each turn dispatches it until it ends or waits with no stack held.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn helper_job(
+    pool: Arc<hirsel_rt_kernel::funding::DomainPool>,
     hctx: Box<UnitCtx>,
     data: Vec<u8>,
     sockets: Option<CrossingSockets>,
@@ -39,13 +40,14 @@ pub(super) fn helper_job(
 ) -> impl FnMut() -> tasks::Turn + Send {
     // The launch inputs live only until the first turn copies them into the root.
     let mut start = Some(Box::new(SendPtr((
-        hctx, data, sockets, xb, xo, rb, ro, run, foreign, map_keys, registry, body, layout, n,
-        steps, shared, tape,
+        pool, hctx, data, sockets, xb, xo, rb, ro, run, foreign, map_keys, registry, body, layout,
+        n, steps, shared, tape,
     ))));
     let mut live: Option<SendPtr<Helper>> = None;
     let mut turn = move |vacate, heap: Option<&Arc<hirsel_rt_kernel::task_heap::Heap>>| {
         if let Some(start) = start.take() {
             let SendPtr((
+                pool,
                 hctx,
                 data,
                 sockets,
@@ -65,7 +67,7 @@ pub(super) fn helper_job(
                 tape,
             )) = *start;
             let Some(helper) = helper_begin(
-                hctx, data, sockets, xb, xo, rb, ro, run, foreign, map_keys, registry, body,
+                pool, hctx, data, sockets, xb, xo, rb, ro, run, foreign, map_keys, registry, body,
                 layout, n, steps, shared, tape, heap,
             ) else {
                 return tasks::Turn::Done;
@@ -104,6 +106,7 @@ pub(super) fn helper_job(
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn helper_begin(
+    pool: Arc<hirsel_rt_kernel::funding::DomainPool>,
     hctx: Box<UnitCtx>,
     data: Vec<u8>,
     sockets: Option<CrossingSockets>,
@@ -127,7 +130,7 @@ pub(super) fn helper_begin(
     unsafe {
         // The task record and primary cell are the owner's (outside n).
         let mut context = Box::new(context::with_funding(
-            crate::limit::Scheduler::root(n + 256 + 32),
+            pool.root(n + 256 + 32, &crate::limit::OPERATIONS),
             map_keys,
         ));
         if let Some(heap) = heap {

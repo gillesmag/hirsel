@@ -166,7 +166,7 @@ impl Funding {
     pub fn records(&self) -> usize {
         let f = self.payer.get().forest();
         f.slots()
-            .filter(|slot| unsafe { (*slot.links.get()).occupied })
+            .filter(|slot| unsafe { (*slot.state().links.get()).occupied })
             .count()
     }
 }
