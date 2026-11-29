@@ -4,6 +4,8 @@
 `std.semver.format` returns the complete version, including build metadata.
 `std.semver.ordered` compares precedence and ignores build metadata. Numeric
 components are compared as decimal text, so precedence works beyond u64.
+`std.semver.precedence_key` returns bytes whose lexicographic order matches
+`ordered`, including equal keys for versions that differ only in build metadata.
 
 `std.semver.requirement` accepts `^`, `~`, `=`, `>`, `>=`, `<` and `<=`.
 A bare version is a caret requirement. Caret holds the prefix through the
