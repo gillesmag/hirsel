@@ -274,6 +274,8 @@ jobs:
         run: tools/ci/mac_keychain.sh
       - name: Prepare the runtime toolchain and the test executables
         run: |
+          rustup toolchain install --no-self-update
+          cargo fetch --locked
           python3 tools/buck2/bootstrap_llvm.py
           mkdir "$RUNNER_TEMP/driver-binaries"
           tar -xf "$RUNNER_TEMP/mac-driver-binaries.tar" -C "$RUNNER_TEMP/driver-binaries"
@@ -318,6 +320,8 @@ jobs:
           path: ${{ runner.temp }}
       - name: Build freestanding Wasm with the installed compiler
         run: |
+          rustup toolchain install --no-self-update
+          cargo fetch --locked
           python3 tools/buck2/bootstrap_llvm.py
           mkdir "$RUNNER_TEMP/driver-binaries"
           tar -xf "$RUNNER_TEMP/mac-driver-binaries.tar" -C "$RUNNER_TEMP/driver-binaries"
