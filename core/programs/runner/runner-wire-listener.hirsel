@@ -11,7 +11,7 @@ type WireAccept[C: send]: send {
     wire_slot: std.wsock.Pending,
     proxies: List[std.net.Prefix],
     service: Box[Service[C]],
-    publisher: Sender[PubIn],
+    publisher: PublisherPost,
     c: WireConfig,
     reclaim_ns: u64,
     clock: Clock,
@@ -210,7 +210,7 @@ type ServeTransport {
     room_owner_bytes: u64,
     bind_owner_bytes: u64,
     proxies: List[std.net.Prefix],
-    publisher: Sender[PubIn],
+    publisher: PublisherPost,
     inbox: Receiver[ServeInput],
     to: Sender[ServeInput],
 }
@@ -243,7 +243,7 @@ type ServePlace[G: send, H: shareable + inert + send]: send {
     max_sessions: u64,
     proxies: List[std.net.Prefix],
     target: String,
-    publisher: Sender[PubIn],
+    publisher: PublisherPost,
     placing: Placing[G, H],
     n_place: u64,
     rooms: RoomPlan,
@@ -601,7 +601,7 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
                     _ => None,
                 }
                 let job = WireAccept(arrival: take arrival, accepted: at, wire_slot: take wire_slot,
-                    proxies: take prefixes, service: take boxed, publisher: channel.sender(pub_to),
+                    proxies: take prefixes, service: take boxed, publisher: share_post(pub_to),
                     c: config, reclaim_ns: window.reclaim_ns, clock: time, tasks: tasks,
                     control: take control, completion: take completion, allocation: channel.sender(
                     allocation), credit_returns: channel.sender(returns), report: match lifecycle {
@@ -645,7 +645,7 @@ fn start_socket_refusal(tasks: Tasks, take arrival: Arrival, clock: Clock, at: u
 }
 
 pub fn serve_wire[C: send](take listener: Listener, tasks: Tasks, clock: Clock,
-    to_publisher: Sender[PubIn], c: WireConfig, max_sessions: u64, take proxies: List[
+    to_publisher: PublisherPost, c: WireConfig, max_sessions: u64, take proxies: List[
     std.net.Prefix], bind_term: u64, make: scoped[view] fn() -> Service[C],
     take allocate: own[send] fn(mut C, take ServiceAllocation) -> Result[ServicePlan, u16]) ->
     Result[(), std.wsock.Error] waits {
@@ -666,8 +666,8 @@ pub fn serve_wire[C: send](take listener: Listener, tasks: Tasks, clock: Clock,
             serve_inbox_capacity(max_sessions))
         let transport = ServeTransport(listener: Sockets(take listener), config: c, window,
             tasks: tasks, clock: clock, limit: max_sessions, room_owner_bytes: 0u64,
-            bind_owner_bytes: bind_term, proxies: take proxies, publisher: channel.sender(
-            to_publisher), inbox: take inbox, to: take to)
+            bind_owner_bytes: bind_term, proxies: take proxies, publisher: share_post(to_publisher),
+            inbox: take inbox, to: take to)
         match serve_sockets(take transport, None, make, take allocate, None, wire_accepted) {
             Ok(_) => Ok(()),
             Error(problem) => Error(problem)

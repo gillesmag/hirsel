@@ -52,7 +52,7 @@ fn runner_online_backup_copies_without_stopping_head(d: Dir, c: Clock, r: Random
     let expected_head1 = store.version(snap1)
     let expected_id = store.snapshot_identity(snap1)
     let (to_head, from_head): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(4u64)
-    let Mailbox(to: take out, from: _published, ..) = result.unwrap(mailbox(8u64))
+    let Mailbox(to: take out, from: _published, ..) = result.unwrap(mailbox(8u64, RowsOnly))
     let entries: Registry[(), ()] = registry()
     let mut hd = Head(publisher_funded: store.reader_pins_active(db), db: take db,
         publish_images: true, anonymous: anonymous_streams(), r: take entries, h: arc.new(()),

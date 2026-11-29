@@ -5,14 +5,14 @@ type HttpSlotPlan: shareable + send {
 }
 
 pub opaque resource type HttpReadAccess: send {
-    publisher: Sender[PubIn],
+    publisher: PublisherPost,
     tables: Arc[Map[u32, String]],
     frame_limit: u64,
 } drop(access) {
-    let _ = channel.try_send(access.publisher, PubIn(e: Drained))
+    let _ = try_input(access.publisher, Drained)
 }
 
-pub fn http_read_access(to: Sender[PubIn], declarations: List[store.DeclaredCollection],
+pub fn http_read_access(to: PublisherPost, declarations: List[store.DeclaredCollection],
     frame_limit: u64) -> HttpReadAccess {
     let mut tables: Map[u32, String] = map.new()
     for collection in declarations {
@@ -27,24 +27,24 @@ fn http_table_label(mut tables: Map[u32, String], id: u32, name: String) {
     map.insert(mut tables, id, take label)
 }
 
-fn http_read_labels(to: Sender[PubIn], take tables: Map[u32, String], frame_limit: u64) ->
+fn http_read_labels(to: PublisherPost, take tables: Map[u32, String], frame_limit: u64) ->
     HttpReadAccess {
-    result.unwrap(HttpReadAccess(publisher: channel.sender(to), tables: arc.new(take tables),
+    result.unwrap(HttpReadAccess(publisher: share_post(to), tables: arc.new(take tables),
         frame_limit: frame_limit))
 }
 
 pub fn http_read_endpoint(original: HttpReadAccess) -> HttpReadAccess {
-    result.unwrap(HttpReadAccess(publisher: channel.sender(original.publisher), tables: arc.share(
+    result.unwrap(HttpReadAccess(publisher: share_post(original.publisher), tables: arc.share(
         original.tables), frame_limit: original.frame_limit))
 }
 
 resource type HttpRetirement: send {
     mark: Option[Sender[()]],
-    publisher: Sender[PubIn]
+    publisher: PublisherPost
 } drop(retirement) {
     if let Some(_) = retirement.mark {
         retirement.mark = None
-        let _ = channel.try_send(retirement.publisher, PubIn(e: Drained))
+        let _ = try_input(retirement.publisher, Drained)
     }
 }
 
@@ -57,7 +57,7 @@ type HttpOwner: send {
     round: Option[Latest[RoundAt]],
     progress: Sender[()],
     closing: Sender[()],
-    publisher: Sender[PubIn],
+    publisher: PublisherPost,
 }
 
 type HttpBatchCredit: send {
@@ -74,8 +74,7 @@ fn offer_content(owner: Joiner, take notice: Notice) -> Offered {
     let batch = match notice.e {
         Updated(current) => match current.content {
             Some(content) => match content.body {
-                Content(body) => list.len(body.groups) != 0u64,
-                Exact(_) => true,
+                Content(body) => current.exact || list.len(body.groups) != 0u64,
                 _ => false,
             },
             None => false
@@ -104,7 +103,7 @@ type HttpJoinPorts: send {
     progress: Receiver[()],
 }
 
-fn http_owner(pub_to: Sender[PubIn], inbox_size: u64) -> Result[(HttpOwner, HttpJoinPorts),
+fn http_owner(pub_to: PublisherPost, inbox_size: u64) -> Result[(HttpOwner, HttpJoinPorts),
     Refusal] {
     let (to, from): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(inbox_size)
     let (telling, admit): (Sender[Admit], Receiver[Admit]) = channel.new(1u64)
@@ -112,11 +111,11 @@ fn http_owner(pub_to: Sender[PubIn], inbox_size: u64) -> Result[(HttpOwner, Http
     let (closing, closed): (Sender[()], Receiver[()]) = channel.new(1u64)
     let (token, progress): (Sender[()], Receiver[()]) = channel.new(1u64)
     let fence = latest.new(arc.new(std.http.ReleaseFence(prior: 0u64, latest: 0u64)))
-    let retirement = HttpRetirement(mark: Some(take mark), publisher: channel.sender(pub_to)) ?=> |(
-        c, _)| Budget(capacity_room(c))
+    let retirement = HttpRetirement(mark: Some(take mark), publisher: share_post(pub_to)) ?=> |(c,
+        _)| Budget(capacity_room(c))
     let listening = HttpOwner(retirement: take retirement, from: take from, to: take to,
         admit: take admit, fence: take fence, round: None, progress: take token,
-        closing: take closing, publisher: channel.sender(pub_to))
+        closing: take closing, publisher: share_post(pub_to))
     Ok((take listening, HttpJoinPorts(telling: take telling, marked: take marked,
         closed: take closed, progress: take progress)))
 }
@@ -129,7 +128,7 @@ fn http_join(owner: HttpOwner, take ports: HttpJoinPorts, take input: Subscripti
         closed: Some(take closed), identity: None, fence: Some(latest.handle(owner.fence)),
         progress: Some(take progress), taken: None, first: Some(JoinSubscribe(sub: 0u32,
         generation: 1u64, input: take input)), http_credit: take credit)
-    channel.try_send(owner.publisher, PubIn(e: Joined(take join))) ?=> |_| Overloaded
+    try_input(owner.publisher, Joined(take join)) ?=> |_| Overloaded
     Ok(())
 }
 
@@ -165,8 +164,7 @@ fn http_frame(take notice: Notice) -> Option[HttpFrame] {
     if let Notice(e: Updated(Update(version: version, content: Some(take update_body),
         ..))) = take notice {
         let Owe(body: take update_kind, ..) = take update_body
-        match marking_exact(take update_kind, false) {
-            Exact(_) => fail("runner: event content classification"),
+        match take update_kind {
             Reset(_) => return Some(HttpReset(version)),
             Content(take content) => {
                 let OweContent(groups: take groups, ended: take ended, ..) = take content
@@ -298,7 +296,7 @@ fn http_stream_offer(req: std.http.Request, take seed: HttpStreamSeed, render_by
 
 type HttpStreamSite: send {
     session: Option[SessionStreamOwner],
-    publisher: Sender[PubIn],
+    publisher: PublisherPost,
     tables: Arc[Map[u32, String]],
     frame_limit: u64,
     outcome: Arc[std.json.JsonPlan],
@@ -383,7 +381,7 @@ fn serve_http_planned[G: send, H: shareable + inert + send](take listeners: List
                 }
             }
         }
-        Some(HttpStreamSite(session: take session, publisher: channel.sender(reads.publisher),
+        Some(HttpStreamSite(session: take session, publisher: share_post(reads.publisher),
             tables: arc.share(reads.tables), frame_limit: reads.frame_limit, outcome: arc.share(
             outcome), inbox_size: inbox_size, routes: arc.share(plans)))
     }
@@ -395,7 +393,7 @@ fn serve_http_planned[G: send, H: shareable + inert + send](take listeners: List
         http_connection_plan(take state)
     }
     let retire: scoped[view] fn() = fn() {
-        let _ = channel.try_send(reads.publisher, PubIn(e: Drained))
+        let _ = try_input(reads.publisher, Drained)
     }
     let request_done: fn(HttpConnection[G, H], std.http.RequestEnd) waits = http_request_finished
     Ok(std.http.serve_with_stream_context(take listeners, clock, tasks, take cfg, take routes,
@@ -784,7 +782,7 @@ fn stream_close_cause(latched: Option[CloseCause], observed: CloseCause) -> Clos
 
 fn http_stream_progress(owner: HttpOwner) {
     let _ = channel.try_send(owner.progress, ())
-    let _ = channel.try_send(owner.publisher, PubIn(e: Drained))
+    let _ = try_input(owner.publisher, Drained)
 }
 
 fn http_stream_open(ending: Option[(u64, HttpStreamEnd)]) -> bool {

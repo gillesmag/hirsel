@@ -54,7 +54,7 @@ fn run(n: Net, tasks: Tasks, clock: Clock, out: Stdout, config: runner.WireConfi
         },
         Error(_) => return Error(Exit(status: 1u8)),
     }
-    let mail = result.unwrap(runner.mailbox(64u64))
+    let mail = result.unwrap(runner.mailbox(64u64, RowsOnly))
     let to_publisher = runner.post(mail)
     let result = runner.serve_wire(take listener, tasks, clock, to_publisher, c, 16u64, list.new(),
         0u64, service, fn(mut context: (), take plan: runner.ServiceAllocation) -> Result[

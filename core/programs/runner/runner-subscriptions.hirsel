@@ -836,7 +836,6 @@ fn owe_frame_fits(out: Owe) -> bool {
         Content(content) => {
             int.saturating_add(BATCH_HEADER_BYTES, content.group_bytes) <= content.frame_limit
         },
-        Exact(_) => true,
         Reset(_) => true,
     }
 }

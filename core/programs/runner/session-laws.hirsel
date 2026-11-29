@@ -202,7 +202,7 @@ fn pool_durable_add(mut tx: store.Tx, table: store.Table[u64, u32], author: Call
     Ok(total)
 }
 
-fn pool_retry(mut head: Head[(), store.Table[u64, u32]], inbox: Receiver[PubIn],
+fn pool_retry(mut head: Head[(), store.Table[u64, u32]], inbox: PublisherInbox,
     stream: store.StreamId, take key: Bytes, take arg: Bytes, version: u64) -> bool waits {
     let (to, heard): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
     let request = head_request(store.Caller(issuer: 1, subject: list.new()), stream, 0u64, take key,
@@ -211,7 +211,7 @@ fn pool_retry(mut head: Head[(), store.Table[u64, u32]], inbox: Receiver[PubIn],
     if list.len(head.group) != 0u64 {
         result.unwrap(gate(mut head))
     }
-    let PubIn(e: take message) = result.unwrap(channel.receive(inbox))
+    let Command(take message) = result.unwrap(channel.receive(plain_messages(inbox)))
     let Released(Release(version: _, snapshot: _, answers: take rows)) = take message else {
         return false
     }
@@ -269,7 +269,7 @@ pub fn law_pool_releases_cancelled_reader(tasks: Tasks, clock: Clock, random: Ra
     let mut entries: Registry[(), store.Table[u64, u32]] = registry()
     let add = code.describe(pool_durable_add)
     result.unwrap(transact_recovered(mut entries, add, 65536u64, DEFAULT_STEPS))
-    let (release_to, releases): (Sender[PubIn], Receiver[PubIn]) = channel.new(1u64)
+    let (release_to, releases): (PublisherPost, PublisherInbox) = publisher_channel(1u64, RowsOnly)
     let mut head = Head(publisher_funded: store.reader_pins_active(db), db: take db,
         publish_images: true, anonymous: anonymous_streams(), r: take entries, h: arc.new(
         take table), out: take release_to, busy: map.new(), waiting: list.new(), group: list.new(),
@@ -1069,7 +1069,7 @@ type ReclaimLaw {
     returns: Sender[CreditRelease],
     pending: std.wsock.PendingPool,
     head: Sender[HeadInput],
-    publisher: Sender[PubIn],
+    publisher: PublisherPost,
 }
 
 type ReclaimLawPeer {
@@ -1121,10 +1121,10 @@ fn reclaim_law_connect(law: ReclaimLaw, source: Ip, seed: u64, keys: List[Bytes]
         law.head, law.clock, law.tasks, law.config, string.new())
     let job = WireAccept(arrival: Socket(take socket, remote.ip), accepted: host.mono_ns(law.clock),
         wire_slot: option.unwrap(result.unwrap(std.wsock.acquire(law.pending))),
-        proxies: list.new(), service: box.new(take service), publisher: channel.sender(
-        law.publisher), c: law.config, reclaim_ns: RECLAIM_LAW_DELAY, clock: law.clock,
-        tasks: law.tasks, control: None, completion: take completion, allocation: channel.sender(
-        law.pool), credit_returns: channel.sender(law.returns), report: None)
+        proxies: list.new(), service: box.new(take service), publisher: share_post(law.publisher),
+        c: law.config, reclaim_ns: RECLAIM_LAW_DELAY, clock: law.clock, tasks: law.tasks,
+        control: None, completion: take completion, allocation: channel.sender(law.pool),
+        credit_returns: channel.sender(law.returns), report: None)
     let owner = task.spawn(law.tasks, bytes 1048576u64, take job, wire_accepted)
     let std.wsock.Connected(reader: take reader, writer: take writer, outgoing: take out, ..) =
         result.unwrap(std.wsock.client(take client, b"127.0.0.1", law.config.socket, law.clock,
@@ -1227,7 +1227,7 @@ type ReclaimLawDrive: send {
     clock: Clock,
     hand: ClockHand,
     head: Sender[HeadInput],
-    publisher: Sender[PubIn],
+    publisher: PublisherPost,
     expires: bool,
 }
 
@@ -1348,7 +1348,7 @@ fn test_credit_recovery_two_caller(tasks: Tasks) -> Result[(), String] waits {
         let db = result.unwrap(store.memory(clock, provide.random(21u64), store.writer_opening(
             Memory, 33554432u64, store.default_settings())))
         let (head, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(32u64)
-        let mail = result.unwrap(mailbox(16u64))
+        let mail = result.unwrap(mailbox(16u64, RowsOnly))
         let drive = task.spawn(tasks, bytes 16777216u64, ReclaimLawDrive(tasks, clock,
             hand: take control, head: take head, publisher: post(mail), expires), reclaim_law_drive)
         result.unwrap(place_head(take db, code.describe(reclaim_law_place), 1048576u64, None,

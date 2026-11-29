@@ -1,5 +1,5 @@
 type HandoffObservation: send {
-    inbox: Receiver[PubIn],
+    inbox: PublisherInbox,
     head: Latest[store.Snapshot],
     rows: store.Reader,
     data: store.Table[u64, u64],
@@ -19,7 +19,7 @@ fn observe_event_handoff(take test: HandoffObservation) -> Result[(), String] wa
             "head executed beyond the pending boundary or stopped before filling its inbox")
     }
     for n in 1u64 .. PUBLISHER_INBOX + 3u64 {
-        let Ok(PubIn(e: EventReleased(take boxed))) = channel.receive(test.inbox) else {
+        let Ok(EventReleased(take boxed)) = channel.receive(event_messages(test.inbox)) else {
             return Error("missing event boundary")
         }
         let EventBoundary(image: take image, tail: take tail, answers: take answers) = box.unbox(
@@ -55,7 +55,8 @@ fn event_full_handoff(clock: Clock, random: Random, tasks: Tasks) -> Result[(), 
         return Error("head reserve omits a live boundary")
     }
     let key: Bytes = clone(reg.t.rows[1u64].key)
-    let Mailbox(to: take out, from: take inbox, ..) = result.unwrap(mailbox(PUBLISHER_INBOX))
+    let Mailbox(to: take out, from: take inbox, ..) = result.unwrap(mailbox(PUBLISHER_INBOX,
+        WithEvents))
     let observer = task.spawn(tasks, bytes 2097152u64, HandoffObservation(inbox: take inbox,
         head: take followed, rows: result.unwrap(store.reader(db, 0u64)), data: clone(handles.t),
         base: store.main_commit_version(db)), observe_event_handoff)

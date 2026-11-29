@@ -300,7 +300,7 @@ fn managed_head[G: send, H: shareable + inert + send, S: send](take job: Managed
             return Error(Open(Store(take problem)))
         },
     }
-    let mail = match mailbox(PUBLISHER_INBOX) {
+    let mail = match mailbox(PUBLISHER_INBOX, publication_mode(reg)) {
         Ok(take mail) => take mail,
         Error(cap) => {
             stop_grants(take running_grants);
@@ -334,7 +334,7 @@ fn run_head[G: send, H: shareable + inert + send](take db: store.Db, take r: Reg
     let (take hd, take publisher_task) = start_head(take db, take r, take h, placing, n_place,
         take mail, tasks, n_publisher, take trigger_drive)?
     if let Some(control) = drain {
-        if !head_advance(control.events, inbox, Published(channel.sender(hd.out))) {
+        if !head_advance(control.events, inbox, Published(share_post(hd.out))) {
             let _ = task.cancel_join(take publisher_task)
             let Head(db: take owned, ..) = take hd
             close_store(take owned)?
@@ -429,7 +429,7 @@ fn finish_head[G: send, H: shareable + inert + send](take head: Head[G, H], take
         None => take drained_tables,
     }
     if let Ok(true) = served {} else {
-        let _ = channel.send(last_word, PubIn(e: Halt))
+        let _ = send_input(last_word, Halt)
     }
     let stopped = match task.join(take publishing) {
         Ok(()) => cut,

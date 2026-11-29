@@ -17,7 +17,7 @@ fn drained(take fresh: store.Db, tasks: Tasks, birth: u64) -> bool waits {
     let join = drain_send(to, "held", birth, 0u64, 40u64)
     let fresh_request = drain_send(to, "new", birth, 0u64, 42u64)
     let _ = take to
-    let mail = result.unwrap(runner.mailbox(4u64))
+    let mail = result.unwrap(runner.mailbox(4u64, RowsOnly))
     result.unwrap(runner.place_head(take db, code.describe(place), N_PLACE, None, code.describe(
         schema), take from, take mail, tasks, 1048576u64))
     let admitted = drain_answer(first, "held", birth, 0u64)

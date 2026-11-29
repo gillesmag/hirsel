@@ -59,7 +59,7 @@ fn test_head_builds_demoted_index(random: Random, tasks: Tasks) -> Result[(), st
         fail("a demoted index served a read")
     }
     let (to_head, from_head): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(2u64)
-    let Mailbox(to: take out, from: take published, ..) = result.unwrap(mailbox(8u64))
+    let Mailbox(to: take out, from: take published, ..) = result.unwrap(mailbox(8u64, RowsOnly))
     let entries: Registry[(), ()] = registry()
     let mut hd = Head(publisher_funded: store.reader_pins_active(db), db: take db,
         publish_images: true, anonymous: anonymous_streams(), r: take entries, h: arc.new(()),
@@ -77,7 +77,7 @@ fn test_head_builds_demoted_index(random: Random, tasks: Tasks) -> Result[(), st
     let mut built = take kept
     // The head released the built index; a reader of that release is served.
     let mut served: Option[u64] = None
-    while let Ok(PubIn(e: take message)) = channel.try_receive(published) {
+    while let Ok(Command(take message)) = channel.try_receive(plain_messages(published)) {
         if let Released(Release(snapshot: Some(take at), ..)) = take message {
             served = upkeep_law_count(built, at, ix)?
         }
@@ -112,7 +112,7 @@ fn test_head_sweeps_log_retention(random: Random, tasks: Tasks) -> Result[(), st
         fail("fixture entries did not commit")
     }
     let (to_head, from_head): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(2u64)
-    let Mailbox(to: take out, from: take published, ..) = result.unwrap(mailbox(8u64))
+    let Mailbox(to: take out, from: take published, ..) = result.unwrap(mailbox(8u64, RowsOnly))
     let entries: Registry[(), ()] = registry()
     let policy = result.unwrap(window_settings(
         b"operator.Settings(place_template: Some(Place(upkeep: Some(Upkeep(jobs: Some([Retention]), rows: Some(2))))))",
@@ -134,7 +134,7 @@ fn test_head_sweeps_log_retention(random: Random, tasks: Tasks) -> Result[(), st
     let r = store.reader(swept, 0u64)?
     let mut released: Option[store.LogBounds] = None
     let mut expected_floor = 0u64
-    while let Ok(PubIn(e: take message)) = channel.try_receive(published) {
+    while let Ok(Command(take message)) = channel.try_receive(plain_messages(published)) {
         if let Released(Release(snapshot: Some(take at), ..)) = take message {
             expected_floor = order.min(expected_floor + 2, 7u64)
             let bounds = store.log_bounds(r, at, events)?
@@ -193,7 +193,7 @@ fn test_upkeep_rest_at_max_store_time(d: Dir, random: Random, tasks: Tasks) -> R
     let Some((take pack, take original)) = take damaged else {
         fail("scrub fixture has no sealed pack")
     }
-    let (out, _from): (Sender[PubIn], Receiver[PubIn]) = channel.new(1u64)
+    let (out, _from): (PublisherPost, PublisherInbox) = publisher_channel(1u64, RowsOnly)
     let entries: Registry[(), ()] = registry()
     let mut store_limits = recovery_settings_limits()
     store_limits.collection = 64
@@ -333,7 +333,7 @@ fn test_upkeep_rest_at_max_store_time(d: Dir, random: Random, tasks: Tasks) -> R
 fn upkeep_law_serve(take db: store.Db, take clock_handle: ClockHand, tasks: Tasks) -> Result[(
     store.Db, Option[store.Snapshot]), store.Error] waits {
     let (to_head, from_head): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(2u64)
-    let Mailbox(to: take out, from: take published, ..) = result.unwrap(mailbox(8u64))
+    let Mailbox(to: take out, from: take published, ..) = result.unwrap(mailbox(8u64, RowsOnly))
     let entries: Registry[(), ()] = registry()
     let mut hd = Head(publisher_funded: store.reader_pins_active(db), db: take db,
         publish_images: true, anonymous: anonymous_streams(), r: take entries, h: arc.new(()),
@@ -349,7 +349,7 @@ fn upkeep_law_serve(take db: store.Db, take clock_handle: ClockHand, tasks: Task
     let _ = task.join(take driving)
     let Head(db: take kept, ..) = take hd
     let mut last: Option[store.Snapshot] = None
-    while let Ok(PubIn(e: take message)) = channel.try_receive(published) {
+    while let Ok(Command(take message)) = channel.try_receive(plain_messages(published)) {
         if let Released(Release(snapshot: Some(take at), ..)) = take message {
             last = Some(take at)
         }
@@ -508,7 +508,7 @@ fn projector_under_load(random: Random, take policy: operator.UpkeepPolicy, comm
         result.unwrap(channel.send(to_head, RunRequest(take req)))
     }
     result.unwrap(channel.send(to_head, HeadFinish))
-    let (out, published): (Sender[PubIn], Receiver[PubIn]) = channel.new(128)
+    let (out, published): (PublisherPost, PublisherInbox) = publisher_channel(128, RowsOnly)
     let mut head = Head(publisher_funded: store.reader_pins_active(db), db: take db,
         publish_images: true, anonymous: anonymous_streams(), r: take entries, h: arc.new(
         store.copy_env(rows)), out: take out, busy: map.new(), waiting: list.new(),
@@ -522,7 +522,7 @@ fn projector_under_load(random: Random, take policy: operator.UpkeepPolicy, comm
     let r = store.reader(kept, 0)?
     let mut rebound = false
     let mut published_image = false
-    while let Ok(PubIn(e: take message)) = channel.try_receive(published) {
+    while let Ok(Command(take message)) = channel.try_receive(plain_messages(published)) {
         if let Released(Release(snapshot: Some(take at), ..)) = take message {
             let Seen(store.Seen(value: take read, ..)) = store.look(r, at, None, store.copy_env(
                 decl), store.projection_row)? else {

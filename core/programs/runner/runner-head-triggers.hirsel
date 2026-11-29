@@ -626,7 +626,7 @@ pub fn journal_attempt_gate[H: shareable + inert + send](take db: store.Db,
     take registered: Registry[(), H], take handles: H, t: triggers.Tables, a: triggers.Attempt,
     key: Bytes, arg: Bytes) -> (store.Db, u64, Result[Result[Outcome, TriggerCallError],
     store.Error]) waits {
-    let (to, from): (Sender[PubIn], Receiver[PubIn]) = channel.new(2u64)
+    let (to, from): (PublisherPost, PublisherInbox) = publisher_channel(2u64, RowsOnly)
     let mut head = Head(publisher_funded: store.reader_pins_active(db), db: take db,
         publish_images: true, anonymous: anonymous_streams(), r: take registered, h: arc.new(
         take handles), out: take to, busy: map.new(), waiting: list.new(), group: list.new(),

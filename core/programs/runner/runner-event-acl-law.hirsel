@@ -25,7 +25,7 @@ fn event_revoke_and_regrant(clock: Clock, random: Random) -> Result[(), String] 
     let mut board = Board(r: take reg, h: arc.new(store.copy_env(h)), read_handle: result.unwrap(
         store.reader(db, 0u64)), reads: publisher_reads(), base: RowsAt(store.snapshot(db)),
         newest: None, subs: subscriptions())
-    let Mailbox(rounds: take initial, ..) = result.unwrap(mailbox(8u64))
+    let Mailbox(rounds: take initial, ..) = result.unwrap(mailbox(8u64, RowsOnly))
     let mut rounds = take initial
     let mut joined: List[Joiner] = list.new()
     let owner = failed_read_owner(mut joined, mut rounds, 1u64)

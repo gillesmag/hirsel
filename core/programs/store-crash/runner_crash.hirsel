@@ -275,7 +275,7 @@ type SecretClient: send {
     clock: Clock,
     random: Random,
     head: Sender[runner.HeadInput],
-    post: Sender[runner.PubIn],
+    post: runner.PublisherPost,
     token: Bytes
 }
 
@@ -327,7 +327,7 @@ pub fn no_secret_at_rest(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, 
     let mut db = result.unwrap(store.open(tasks, d, c, r, options()))
     result.unwrap(install_data(mut db))
     let (head, inbox): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(64u64)
-    let mail = result.unwrap(runner.mailbox(4u64))
+    let mail = result.unwrap(runner.mailbox(4u64, RowsOnly))
     let seed = SecretClient(tasks: tasks, net: n, clock: c, random: r, head: take head,
         post: runner.post(mail), token: take token)
     let driving = task.spawn(tasks, bytes 33554432u64, take seed, secret_client)
@@ -527,7 +527,7 @@ type Accept: send {
     clock: Clock,
     random: Random,
     head: Sender[runner.HeadInput],
-    post: Sender[runner.PubIn],
+    post: runner.PublisherPost,
     sessions: u64
 }
 
@@ -579,7 +579,7 @@ fn served(take db: store.Db, selection: runner.Selection, c: Clock, r: Random, t
     string.push_u64(mut port, int.widen(address.port))
     result.unwrap(stdout.write(out, port))
     let (head, inbox): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(64u64)
-    let mail = result.unwrap(runner.mailbox(4u64))
+    let mail = result.unwrap(runner.mailbox(4u64, RowsOnly))
     let seed = Accept(listener: take listener, input: input, tasks: tasks, clock: c, random: r,
         head: take head, post: runner.post(mail), sessions: sessions)
     let mut driving = task.spawn(tasks, bytes 33554432u64, take seed, accept)
@@ -856,7 +856,7 @@ fn refused_open(d: Dir, c: Clock, r: Random, tasks: Tasks, selected: runner.Sele
     allowance: u64, v: u64) -> () waits {
     let db = result.unwrap(store.open(tasks, d, c, r, options()))
     let (_sender, from): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(1u64)
-    let mail = result.unwrap(runner.mailbox(1u64))
+    let mail = result.unwrap(runner.mailbox(1u64, RowsOnly))
     let tried = runner.place_head_selected(take db, selected, code.describe(place), allowance, None,
         code.describe(unreachable_schema), take from, take mail, tasks, 1048576u64)
     match take tried {
@@ -886,8 +886,8 @@ fn unavailable_identity(d: Dir, c: Clock, r: Random, tasks: Tasks, grow: bool, p
         let (_sender, inbox): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(
             1u64)
         let attempted = runner.place_head_selected(take db, chosen, code.describe(place), N_PLACE,
-            None, code.describe(unreachable_schema), take inbox, result.unwrap(runner.mailbox(
-            1u64)), tasks, 1048576u64)
+            None, code.describe(unreachable_schema), take inbox, result.unwrap(runner.mailbox(1u64,
+            RowsOnly)), tasks, 1048576u64)
         match take attempted {
             Error(IdentityUnknown) => result.unwrap(stdout.write(out, "DONE")),
             _ => fail("disk install accepted an unavailable identity"),

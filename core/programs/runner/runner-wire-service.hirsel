@@ -227,7 +227,7 @@ pub opaque type WireSession[G: send]: send {
     target: String,
     n_place: u64,
     me: Option[Sender[WireEvent]],
-    publisher: Option[Sender[PubIn]],
+    publisher: Option[PublisherPost],
     handshake: Handshake,
     launches: List[GrantedLaunch[G]],
     pending: List[BatchCall],
@@ -869,7 +869,7 @@ fn wire_offer_taken[G: send](mut s: WireSession[G], work: WireWork) {
         None => return
     }
     s.told_taken = s.completes
-    let _ = channel.try_send(wire_publisher(s), PubIn(e: Drained))
+    let _ = try_input(wire_publisher(s), Drained)
 }
 
 // A queued Batch holds its groups as tapes until the frame is chosen for sending.
@@ -1075,7 +1075,7 @@ fn wire_step_input[G: send](mut s: WireSession[G], mut work: WireWork, take inpu
                 let _ = channel.try_send(to, ())
             }
             if let Some(_) = work.state.head {
-                let _ = channel.try_send(wire_publisher(s), PubIn(e: Drained))
+                let _ = try_input(wire_publisher(s), Drained)
             }
         },
         WClose(deadline) => {
@@ -1120,9 +1120,9 @@ fn wire_me[G: send](s: WireSession[G]) -> Sender[WireEvent] {
     }
 }
 
-fn wire_publisher[G: send](s: WireSession[G]) -> Sender[PubIn] {
+fn wire_publisher[G: send](s: WireSession[G]) -> PublisherPost {
     match s.publisher {
-        Some(to) => channel.sender(to),
+        Some(to) => share_post(to),
         _ => fail("runner: detached wire service")
     }
 }
@@ -1130,10 +1130,10 @@ fn wire_publisher[G: send](s: WireSession[G]) -> Sender[PubIn] {
 fn wire_finish[G: send](mut s: WireSession[G]) -> Option[PubIn] {
     s.mark = None
     if s.marked {
-        Some(PubIn(e: Drained))
+        Some(Drained)
     } else {
         match s.joined {
-            Some(who) => Some(PubIn(e: Left(who))),
+            Some(who) => Some(Left(who)),
             _ => None
         }
     }
@@ -1170,10 +1170,10 @@ fn wire_allocator[G: send, H: shareable + inert + send](take r: Registry[G, H], 
 
 resource type WireJoinLease: send {
     closing: Sender[()],
-    publisher: Sender[PubIn]
+    publisher: PublisherPost
 } drop(lease) {
     let _ = channel.try_send(lease.closing, ())
-    let _ = channel.try_send(lease.publisher, PubIn(e: Drained))
+    let _ = try_input(lease.publisher, Drained)
 }
 
 // A second digest at a live position closes before preparing another call. Otherwise

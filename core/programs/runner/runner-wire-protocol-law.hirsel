@@ -98,7 +98,7 @@ fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network
     let client = result.unwrap(host.connect(network, address, deadline))
     let (take socket, peer) = result.unwrap(host.accept(mut listener, deadline))
     let (to, inbox): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(1u64)
-    let (pub_input, published): (Sender[PubIn], Receiver[PubIn]) = channel.new(1u64)
+    let (pub_input, published): (PublisherPost, PublisherInbox) = publisher_channel(1u64, RowsOnly)
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
     let time_answers = task.spawn(tasks, bytes 4096u64, ProtocolTimeAnswers(requests: take requests,
         clock: clock), protocol_answer_time)
@@ -301,7 +301,7 @@ fn test_unique_conflict_wire(clock: Clock, random: Random) -> Result[(), String]
     let reply_codec: std.codec.Codec[Result[(), u32]] = std.codec.of()
     let (take key, _) = result.unwrap(describe_transact(code.identity(run), code.revision(run),
         Recovered, std.codec.of_u32(), reply_codec))
-    let (release_to, releases): (Sender[PubIn], Receiver[PubIn]) = channel.new(1u64)
+    let (release_to, releases): (PublisherPost, PublisherInbox) = publisher_channel(1u64, RowsOnly)
     let mut head = Head(publisher_funded: store.reader_pins_active(db), db: take db,
         publish_images: true, anonymous: anonymous_streams(), r: take entries, h: arc.new(clone(
         data)), out: take release_to, busy: map.new(), waiting: list.new(), group: list.new(),
@@ -313,7 +313,7 @@ fn test_unique_conflict_wire(clock: Clock, random: Random) -> Result[(), String]
         t: store.keyed_time(head.db), n: 1u64), 0u64, take key, clone(b"\x07\x00\x00\x00"), take to)
     result.unwrap(head_arrival(mut head, take request, false, false))
     result.unwrap(gate(mut head))
-    let PubIn(e: take message) = result.unwrap(channel.receive(releases))
+    let Command(take message) = result.unwrap(channel.receive(plain_messages(releases)))
     let Released(Release(version: Some(version), snapshot: Some(take snapshot),
         answers: take answers)) = take message else {
         return Error("missing reply-only release")

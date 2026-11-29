@@ -32,7 +32,7 @@ fn event_slow_owner(clock: Clock, random: Random) -> Result[(), String] waits {
     let mut board = Board(r: take reg, h: arc.new(store.copy_env(h)), read_handle: result.unwrap(
         store.reader(db, 0u64)), reads: publisher_reads(), base: RowsAt(store.snapshot(db)),
         newest: None, subs: subscriptions())
-    let Mailbox(rounds: take initial_rounds, ..) = result.unwrap(mailbox(8u64))
+    let Mailbox(rounds: take initial_rounds, ..) = result.unwrap(mailbox(8u64, RowsOnly))
     let mut rounds = take initial_rounds
     let mut joined: List[Joiner] = list.new()
     let slow = failed_read_owner(mut joined, mut rounds, 1u64)
@@ -60,7 +60,7 @@ fn event_slow_owner(clock: Clock, random: Random) -> Result[(), String] waits {
         let Some(content) = view update_fast.content else {
             return Error("fast owner lost event")
         }
-        if !exact_body(content.body) {
+        if !update_fast.exact {
             return Error("fast event not marked indivisible")
         }
         let groups = owe_content_view(content).groups
@@ -76,10 +76,10 @@ fn event_slow_owner(clock: Clock, random: Random) -> Result[(), String] waits {
         }
         if i == 0u64 {
             let prefix = gap_law_receive(slow.from)
-            let Some(content_prefix) = view prefix.content else {
+            let Some(_) = view prefix.content else {
                 return Error("slow content")
             }
-            if !exact_body(content_prefix.body) {
+            if !prefix.exact {
                 return Error("slow prefix")
             }
             for _ in 0u64 .. 8u64 {
@@ -152,7 +152,7 @@ fn event_index_capacity(clock: Clock, random: Random) -> Result[(), String] wait
     let mut board = Board(r: take reg, h: arc.new(store.copy_env(h)), read_handle: result.unwrap(
         store.reader(db, 0u64)), reads: publisher_reads(), base: RowsAt(store.snapshot(db)),
         newest: None, subs: subscriptions())
-    let Mailbox(rounds: take reserve, ..) = result.unwrap(mailbox(8u64))
+    let Mailbox(rounds: take reserve, ..) = result.unwrap(mailbox(8u64, RowsOnly))
     let mut rounds = take reserve
     let mut joined: List[Joiner] = list.new()
     let peer = failed_read_owner(mut joined, mut rounds, 1u64)

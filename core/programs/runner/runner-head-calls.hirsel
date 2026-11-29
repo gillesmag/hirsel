@@ -325,7 +325,7 @@ fn fund_publisher[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> R
     if hd.publish_images && !hd.publisher_funded && store.reader_pins_active(hd.db) {
         let reading = store.reader(hd.db, store.READER_PIN_MIN)?
         let transfer = box.new(take reading)
-        channel.send(hd.out, PubIn(e: RebindReader(take transfer))) ?=> |_| Io(Closed)
+        send_input(hd.out, RebindReader(take transfer)) ?=> |_| Io(Closed)
         hd.publisher_funded = true
     }
     Ok(())
@@ -343,7 +343,7 @@ fn close_group[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Resu
         let group = replace(mut hd.group, list.new())
         if store.is_disk(hd.db) {
             if let RowsAt(image) = at {
-                let _ = channel.try_send(hd.out, PubIn(e: Staged(clone(image))))
+                let _ = try_input(hd.out, Staged(clone(image)))
             }
         }
         list.push(mut hd.held, Sealed(t, take at, take group))

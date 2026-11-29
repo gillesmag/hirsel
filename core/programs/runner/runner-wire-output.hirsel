@@ -488,7 +488,7 @@ fn wire_update[G: send](mut s: WireSession[G], mut work: WireWork, take upd: Upd
 fn wire_stage_update[G: send](mut s: WireSession[G], mut output: List[WireOutput],
     mut completed: List[u64], drain: Option[Latest[Option[DrainWindow]]], take upd: Update) ->
     Result[(), u16] {
-    let Update(version: at, content: take content, outcomes: take answers) = take upd
+    let Update(version: at, content: take content, outcomes: take answers, exact) = take upd
     let mut done: List[Done] = list.new()
     let mut local: List[LocalDone] = list.new()
     let mut marks: List[WireMark] = list.new()
@@ -539,11 +539,10 @@ fn wire_stage_update[G: send](mut s: WireSession[G], mut output: List[WireOutput
     if current {
         let Owe(session: _, version: content_version, body: take body) = option.unwrap(take content)
         computed = content_version
-        if exact_body(body) {
+        if exact {
             source = EventRound
         }
-        match marking_exact(take body, false) {
-            Exact(_) => fail("runner: event content classification"),
+        match take body {
             Reset(reset) => {
                 if reset.reasons == 0u8 && s.reset_seen {
                     return Error(1008u16)

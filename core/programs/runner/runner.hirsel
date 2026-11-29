@@ -79,11 +79,11 @@ pub type Selection: send = Current(u64) | Reopen | Install(fate.Fates) | Install
 
 pub type OpenError: send = Store(store.Error) | Place(RegisterError) | Migrate(store.Error)
     | NotCurrent(FoundActivation) | IdentityUnknown | StoreMismatch((u64, u64), (u64, u64))
-    | PublisherStopped | InstallVersion(u64) | PredecessorChanged(Bytes) | InstallUncertain(
-    store.Error) | KeyedOpDropped(store.DroppedClaimOp) | KeyedOpQuotaChanged(Bytes, u64, u64)
-    | KeyedOpChanged(Bytes, String) | KeyedNoGrant(Bytes) | BindNoGrant | TriggerNoGrant(Bytes)
-    | SessionCleanup(SessionId, CloseCause, store.Error) | CallNotGranted(Bytes) | Unsettled(
-    fate.HeldReport) | Operator(OperatorRefusal)
+    | PublisherStopped | MailboxModeMismatch | InstallVersion(u64) | PredecessorChanged(Bytes)
+    | InstallUncertain(store.Error) | KeyedOpDropped(store.DroppedClaimOp) | KeyedOpQuotaChanged(
+    Bytes, u64, u64) | KeyedOpChanged(Bytes, String) | KeyedNoGrant(Bytes) | BindNoGrant
+    | TriggerNoGrant(Bytes) | SessionCleanup(SessionId, CloseCause, store.Error) | CallNotGranted(
+    Bytes) | Unsettled(fate.HeldReport) | Operator(OperatorRefusal)
 
 pub type Step: send = Recovering | Activating | Publishing | Listening(Addr)
 
@@ -456,7 +456,7 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launc
     }
     let mut serving: Option[Task[()]] = None
     let mut drain_waiter: Option[Task[()]] = None
-    let mut ready: Option[(Intake, Sender[PubIn])] = None
+    let mut ready: Option[(Intake, PublisherPost)] = None
     let mut listening: Option[Listen] = Some(take listen)
     let mut unused_listener_inputs = Some((take proxies, take session_binds, take session_grants,
         take inbox_serve))
@@ -1226,14 +1226,10 @@ pub opaque type Release: send {
 // Releases, a session's join, its Subscribes and Unsubscribes, its leaving and the head's
 // last word arrive here in send order, so a Subscribe is ordered against every Release (G3)
 // without selection, which v1 lacks.
-pub opaque type PubIn: send {
-    e: ToPub
-}
-
-type ToPub: send = Released(Release) | RelayJoined(List[Option[RelayTell]]) | RebindReader(Box[
-    store.Reader]) | Staged(store.Snapshot) | Joined(Join) | Subscribed(u64, u32, Caller, Bytes,
-    Bytes) | WireSubscribed(u64, u32, u64, SubscriptionInput) | Unsubscribed(u64, u32) | Left(u64)
-    | Halt | Drained | RoomRounds(Sender[Latest[RoundAt]]) | EventReleased(Box[EventBoundary])
+pub opaque type PubIn: send = Released(Release) | RelayJoined(List[Option[RelayTell]])
+    | RebindReader(Box[store.Reader]) | Staged(store.Snapshot) | Joined(Join) | Subscribed(u64, u32,
+    Caller, Bytes, Bytes) | WireSubscribed(u64, u32, u64, SubscriptionInput) | Unsubscribed(u64,
+    u32) | Left(u64) | Halt | Drained | RoomRounds(Sender[Latest[RoundAt]])
 
 // A session's join, on its first Subscribe: where its content goes, and where the
 // publisher answers with the id it mints for the session.
@@ -1295,8 +1291,8 @@ const PUBLISHER_INBOX: u64 = 64u64
 // `post` gives each session a sender; place_head then takes the mailbox whole, its head
 // sending Releases on the same channel.
 pub opaque type Mailbox: send {
-    to: Sender[PubIn],
-    from: Receiver[PubIn],
+    to: PublisherPost,
+    from: PublisherInbox,
     rounds: RoundRegister
 }
 
@@ -1320,8 +1316,8 @@ fn round_disarm(take rounds: RoundRegister) {
     let RoundRegister(round: _, halted: _, current: _, spares: _) = take rounds
 }
 
-pub fn mailbox(n: u64) -> Result[Mailbox, Capacity] {
-    let (to, from): (Sender[PubIn], Receiver[PubIn]) = channel.new(n)
+pub fn mailbox(n: u64, mode: PublicationMode) -> Result[Mailbox, Capacity] {
+    let (to, from): (PublisherPost, PublisherInbox) = publisher_channel(n, mode)
     let first = arc.new(std.http.ReleaseRound(at: 0u64))
     let register = latest.new(arc.share(first))
     let halted = arc.new(std.http.ReleaseRound(at: ROUND_HALTED))
@@ -1436,8 +1432,8 @@ fn release_load(register: Latest[RoundAt], fence: Latest[Fence], version: u64) -
     std.http.read_fence(register, fence, version)
 }
 
-pub fn post(m: Mailbox) -> Sender[PubIn] {
-    channel.sender(m.to)
+pub fn post(m: Mailbox) -> PublisherPost {
+    share_post(m.to)
 }
 
 // A stream's worker, from its commit until the gate releases its group.
@@ -1463,7 +1459,7 @@ type Head[G: send, H: shareable + inert + send] {
     anonymous: AnonymousStreams,
     r: Registry[G, H],
     h: Arc[H],
-    out: Sender[PubIn],
+    out: PublisherPost,
     busy: Map[Bytes, Worker],
     waiting: List[Waiting],
     group: List[GroupReply],
@@ -1494,7 +1490,7 @@ type Publish[G: send, H: shareable + inert + send]: send {
     h: Arc[H],
     read_handle: store.Reader,
     base: PublisherBase,
-    from: Receiver[PubIn],
+    from: PublisherInbox,
     rounds: RoundRegister,
     ready: Sender[Option[RegisterError]]
 }
@@ -1539,8 +1535,19 @@ pub fn place_head_selected[G: send, H: shareable + inert + send](take db: store.
     (), OpenError] waits {
     let mut owned = take db
     let persistent = store.is_disk(owned)
-    let prepared = head_prepare(mut owned, selection, persistent, place, on_migrate, schema,
-        n_place, tasks)
+    let registered = placed(place, n_place)
+    if let Ok(reg) = view registered {
+        let expects_events = match mail.from {
+            EventInbox(_) => true,
+            PlainInbox(_) => false,
+        }
+        if expects_events != has_event_entries(reg) {
+            let _ = close_store(take owned)
+            return Error(MailboxModeMismatch)
+        }
+    }
+    let prepared = head_prepare_registered(mut owned, selection, persistent, take registered,
+        on_migrate, schema, n_place, tasks, None)
     let (r, h, _) = match take prepared {
         Ok(take ready) => take ready,
         Error(take problem) => {
@@ -1568,7 +1575,7 @@ fn next_trigger_due(db: store.Db, tables: triggers.Tables) -> Result[Option[u64]
 
 fn start_publisher[G: send, H: shareable + inert + send](owned: store.Db, images: bool,
     placing: Placing[G, H], n_place: u64, take shared: Arc[H], take mail: Mailbox, tasks: Tasks,
-    n_publisher: u64) -> Result[(Sender[PubIn], Task[()]), OpenError] waits {
+    n_publisher: u64) -> Result[(PublisherPost, Task[()]), OpenError] waits {
     let Mailbox(to: take out, from: take from, rounds: take rounds) = take mail
     let (ready, readied): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
         channel.new(1u64)
@@ -1599,7 +1606,7 @@ type DrainWindow: shareable + send {
 }
 
 type LifeEvent: send = StopRequested | Recovered | Activated(Bytes, u64, (u64, u64), Bytes)
-    | StoreAttention(store.Attention, UpkeepCounts) | Published(Sender[PubIn]) | ServePrepared
+    | StoreAttention(store.Attention, UpkeepCounts) | Published(PublisherPost) | ServePrepared
     | StoreAccepted | Settled | HeadEnded(Result[Option[u64], StartError]) | AdmissionClose
     | DrainExpired | ServeEnded(Result[u64, StartError]) | WritesPaused | WritesResumed
     | RetirePlace | IdleDeadline(u64) | HeadIdle(bool) | ServeIdle(bool) | HeadIdleChecked(Option[
@@ -2297,7 +2304,7 @@ type Held = Sealed(store.Ticket, PublisherBase, List[GroupReply]) | Loose(Releas
 
 fn publish_release[G: send, H: shareable + inert + send](mut hd: Head[G, H],
     take release: Release) waits {
-    if let Error(_) = channel.send(hd.out, PubIn(e: Released(take release))) {
+    if let Error(_) = send_input(hd.out, Released(take release)) {
         hd.cut = true
     }
 }
@@ -2559,7 +2566,6 @@ fn settle_retiring[A](mut subs: Subscriptions, mut joined: List[Joiner], mut wai
         }
         let (has_content, handing) = match next.body {
             Reset(_) => (true, 0u64),
-            Exact(_) => fail("runner: round already offered"),
             Content(content) => (list.len(content.rows) > 0u64 || list.len(content.groups) > 0u64 ||
                 list.len(content.ended) > 0u64, list.len(owe_completes(content))),
         }
@@ -2567,16 +2573,13 @@ fn settle_retiring[A](mut subs: Subscriptions, mut joined: List[Joiner], mut wai
             i += 1u64
             continue
         }
+        let indivisible = has_content && !owe_is_reset(next) && exact(audience, who)
         let content = if has_content {
-            if bytes[A] != 0u64 && exact(audience, who) {
-                let ordinary = replace(mut next.body, Reset(OweReset(reasons: 0u8)))
-                next.body = marking_exact(take ordinary, true)
-            }
             Some(take next)
         } else {
             None
         }
-        match offer_content(joined[i], update(at, take content, take rows)) {
+        match offer_content(joined[i], update_delivery(at, take content, take rows, indivisible)) {
             Took => {
                 joined[i].handed += handing
             },
@@ -2595,12 +2598,20 @@ fn settle_retiring[A](mut subs: Subscriptions, mut joined: List[Joiner], mut wai
                 }
             },
             Bounced(Notice(e: Updated(Update(version: _, content: take back,
-                outcomes: take outcomes)))) => {
+                outcomes: take outcomes, exact: was_exact)))) => {
                 if let Some(take r) = take recipient {
                     list.push(mut bounced, Replies(recipient: take r, rows: take outcomes))
                 }
                 if let Some(take o) = take back {
-                    overloaded(mut subs, mut joined[i], take o)
+                    if was_exact {
+                        end_session(mut subs, who)
+                        joined[i].progressed = false
+                        joined[i].due = false
+                        joined[i].ended = list.new()
+                        joined[i].reset = Some(OweReset(reasons: GAP_RESET))
+                    } else {
+                        overloaded(mut subs, mut joined[i], take o)
+                    }
                 }
             },
             _ => (),
@@ -2614,8 +2625,8 @@ fn settle_retiring[A](mut subs: Subscriptions, mut joined: List[Joiner], mut wai
             list.push(mut waiting, Replies(recipient: take recipient, rows: take rows))
             continue
         }
-        if let Bounced(Notice(e: Updated(Update(version: _, content: _,
-            outcomes: take back)))) = offer(recipient.to, update(at, None, take rows)) {
+        if let Bounced(Notice(e: Updated(Update(version: _, content: _, outcomes: take back,
+            ..)))) = offer(recipient.to, update(at, None, take rows)) {
             list.push(mut waiting, Replies(recipient: take recipient, rows: take back))
         }
     }
@@ -2628,12 +2639,6 @@ fn overloaded(mut subs: Subscriptions, mut j: Joiner, take o: Owe) {
     // A token taken before this bounce never counts after it (§3 "Repair").
     j.progressed = false
     match take body {
-        Exact(_) => {
-            end_session(mut subs, who)
-            j.due = false
-            j.ended = list.new()
-            j.reset = Some(OweReset(reasons: GAP_RESET))
-        },
         Reset(reset) => {
             let failed = reset_failed(reset) || joiner_read_failed(j)
             j.reset = Some(reset_reasons(reset_gap(reset) || gap_waiting(j), failed))
@@ -2765,11 +2770,17 @@ fn forget(mut subs: Subscriptions, mut joined: List[Joiner], who: u64) {
 type Update: send {
     version: u64,
     content: Option[Owe],
-    outcomes: List[DeliveryRow]
+    outcomes: List[DeliveryRow],
+    exact: bool
 }
 
 fn update(at: u64, take content: Option[Owe], take outcomes: List[DeliveryRow]) -> Notice {
-    Notice(e: Updated(Update(version: at, content: take content, outcomes: take outcomes)))
+    update_delivery(at, take content, take outcomes, false)
+}
+
+fn update_delivery(at: u64, take content: Option[Owe], take outcomes: List[DeliveryRow],
+    exact: bool) -> Notice {
+    Notice(e: Updated(Update(version: at, content: take content, outcomes: take outcomes, exact)))
 }
 
 pub fn head_request(take author: Caller, stream_id: StreamId, p: u64, take key: Bytes,
@@ -2878,10 +2889,10 @@ pub opaque type Notice: send {
 
 // v2.14: a marked session's joiner. A failed or cancelled session skipped its own end, so
 // whatever the outcome, the joiner offers the publisher one Drained, never waiting.
-pub fn join_marked[R: send](take t: Task[R], to_publisher: Sender[PubIn]) -> Result[R,
+pub fn join_marked[R: send](take t: Task[R], to_publisher: PublisherPost) -> Result[R,
     JoinError] waits {
     let got = task.join(take t)
-    let _ = channel.try_send(to_publisher, PubIn(e: Drained))
+    let _ = try_input(to_publisher, Drained)
     got
 }
 
@@ -2900,8 +2911,7 @@ fn slot_key(stream: Bytes, p: u64) -> Bytes {
 fn hand(to: Sender[Down], take o: Owe, mut dropped: List[u32], take outcomes: List[KeyedDone]) ->
     () waits {
     let Owe(session: _, version: v, body: take body) = take o
-    match marking_exact(take body, false) {
-        Exact(_) => fail("runner: event content classification"),
+    match take body {
         Reset(_) => {
             list.clear(mut dropped)
             let _ = channel.send(to, KeyedReset(v, take outcomes))
@@ -3030,8 +3040,7 @@ fn apply(mut c: Client, take o: Owe) -> bool {
         list.push(mut c.last, (o.session, o.version))
     }
     let Owe(session: who, body: take body, ..) = take o
-    match marking_exact(take body, false) {
-        Exact(_) => fail("runner: event content classification"),
+    match take body {
         Reset(_) => {
             while let Some(j) = first_of(c, who) {
                 let _ = list.remove(mut c.caches, j)
@@ -3112,12 +3121,12 @@ fn step[G: send, H: shareable + inert + send](mut b: Board[G, H], db: store.Db) 
     round(mut b, mut fenced)
 }
 
-fn join_with(to: Sender[PubIn], take ev: Sender[WireEvent], take mark: Option[Receiver[()]],
+fn join_with(to: PublisherPost, take ev: Sender[WireEvent], take mark: Option[Receiver[()]],
     take progress: Option[Receiver[()]]) -> u64 waits {
     let (told, hear): (Sender[Admit], Receiver[Admit]) = channel.new(1u64)
-    if let Error(_) = channel.send(to, PubIn(e: Joined(Join(to: take ev, told: take told,
-        mark: take mark, closed: None, identity: None, fence: None, progress: take progress,
-        taken: None, first: None, http_credit: None)))) {
+    if let Error(_) = send_input(to, Joined(Join(to: take ev, told: take told, mark: take mark,
+        closed: None, identity: None, fence: None, progress: take progress, taken: None,
+        first: None, http_credit: None))) {
         return 0u64
     }
     match channel.receive(hear) {
@@ -3133,19 +3142,6 @@ fn none[T](x: Option[T]) -> bool {
     }
 }
 
-// The Drained messages `from` holds now; any other message counts as many.
-fn drained(from: Receiver[PubIn]) -> u64 {
-    let mut n = 0u64
-    while let Ok(take x) = channel.try_receive(from) {
-        let PubIn(e: take e) = take x
-        n += match take e {
-            Drained => 1u64,
-            _ => 1000u64,
-        }
-    }
-    n
-}
-
 type New: codec {
     balance: u64,
     bonus: u64 = 7u64
@@ -3158,24 +3154,23 @@ pub type FixtureOwner {
     inbox: Receiver[WireEvent],
     out: Sender[Down],
     from: Receiver[Down],
-    post: Sender[PubIn],
+    post: PublisherPost,
     who: u64,
     progress: Sender[()],
     caller: Caller
 }
 
-pub fn fixture_owner(pub_in: Sender[PubIn], take caller: Caller) -> FixtureOwner waits {
+pub fn fixture_owner(pub_in: PublisherPost, take caller: Caller) -> FixtureOwner waits {
     let (to, inbox): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(64u64)
     let (progressed, progress): (Sender[()], Receiver[()]) = channel.new(1u64)
     let who = join_with(pub_in, take to, None, Some(take progress))
     let (out, from): (Sender[Down], Receiver[Down]) = channel.new(64u64)
-    FixtureOwner(inbox: take inbox, out: take out, from: take from, post: channel.sender(pub_in),
+    FixtureOwner(inbox: take inbox, out: take out, from: take from, post: share_post(pub_in),
         who: who, progress: take progressed, caller: take caller)
 }
 
 pub fn fixture_subscribe(owner: FixtureOwner, sub: u32, take key: Bytes, take arg: Bytes) ->
     () waits {
     let copied: Caller = clone(owner.caller)
-    let _ = channel.send(owner.post, PubIn(e: Subscribed(owner.who, sub, take copied, take key,
-        take arg)))
+    let _ = send_input(owner.post, Subscribed(owner.who, sub, take copied, take key, take arg))
 }

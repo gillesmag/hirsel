@@ -46,7 +46,7 @@ pub fn law_repair_coalesced(tasks: Tasks, c: Clock, r: Random) -> bool {
             generations: take generations, rows: take rows, groups: take groups, ended: list.new(),
             group_bytes: 0u64, frame_limit: 18446744073709551615u64)))
         if let Error(_) = wire_update(mut owner, mut work, Update(version: version, content: Some(
-            take owed), outcomes: list.new())) {
+            take owed), outcomes: list.new(), exact: false)) {
             delivered = false
         }
     }
@@ -96,8 +96,8 @@ fn test_repair_coalesced(tasks: Tasks, clock: Clock, random: Random) -> Result[(
     }
 }
 
-fn held_quiet(from: Receiver[PubIn]) -> bool {
-    match channel.try_receive(from) {
+fn held_quiet(from: PublisherInbox) -> bool {
+    match channel.try_receive(plain_messages(from)) {
         Error(_) => true,
         _ => false
     }
@@ -116,20 +116,21 @@ pub fn law_removal_waits_for_writer(tasks: Tasks, c: Clock, r: Random) -> bool w
     let Service(context: take initial, ..) = take service
     let mut owner = take initial
     let mut work = wire_work()
-    let (to, from): (Sender[PubIn], Receiver[PubIn]) = channel.new(8u64)
+    let (to, from): (PublisherPost, PublisherInbox) = publisher_channel(8u64, RowsOnly)
     let (closing, closed): (Sender[()], Receiver[()]) = channel.new(1u64)
-    owner.publisher = Some(channel.sender(to))
+    owner.publisher = Some(share_post(to))
     owner.joined = Some(1u64)
     wire_law_open(mut owner, law_caller(1u64))
     list.reserve(mut owner.leaving, 1u64)
     owner.join_lease = Some(result.unwrap(WireJoinLease(closing: take closing,
-        publisher: channel.sender(to))))
+        publisher: share_post(to))))
     wire_subscribed(mut owner, mut work, 8u32, SubscriptionInput(grants: None, room: None,
         key: query_key(code.describe(q1)), arg: no_arg(), caller: law_caller(1u64)))
     wire_subscribed(mut owner, mut work, 9u32, SubscriptionInput(grants: None, room: None,
         key: query_key(code.describe(q1)), arg: no_arg(), caller: law_caller(1u64)))
-    let idle_sent = match (channel.try_receive(from), channel.try_receive(from)) {
-        (Ok(PubIn(e: WireSubscribed(1u64, 8u32, _, _))), Ok(PubIn(e: WireSubscribed(1u64, 9u32, _,
+    let idle_sent = match (channel.try_receive(plain_messages(from)), channel.try_receive(
+        plain_messages(from))) {
+        (Ok(Command(WireSubscribed(1u64, 8u32, _, _))), Ok(Command(WireSubscribed(1u64, 9u32, _,
             _)))) => true,
         _ => false,
     }
@@ -153,8 +154,9 @@ pub fn law_removal_waits_for_writer(tasks: Tasks, c: Clock, r: Random) -> bool w
         Error(_) => false
     }
     wire_flush_subscriptions(mut owner, mut work)
-    let flushed = sent && match (channel.try_receive(from), channel.try_receive(from)) {
-        (Ok(PubIn(e: Unsubscribed(1u64, 8u32))), Ok(PubIn(e: WireSubscribed(1u64, 10u32, _, _)))) =>
+    let flushed = sent && match (channel.try_receive(plain_messages(from)), channel.try_receive(
+        plain_messages(from))) {
+        (Ok(Command(Unsubscribed(1u64, 8u32))), Ok(Command(WireSubscribed(1u64, 10u32, _, _)))) =>
             true,
         _ => false,
     } && held_quiet(from)
@@ -243,7 +245,7 @@ pub fn law_repair_one_unsent(tasks: Tasks, c: Clock, r: Random) -> bool waits {
     let mut owner = take initial
     let mut work = wire_work()
     let (to_owner, inbox): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(8u64)
-    let (to_pub, from_pub): (Sender[PubIn], Receiver[PubIn]) = channel.new(8u64)
+    let (to_pub, from_pub): (PublisherPost, PublisherInbox) = publisher_channel(8u64, RowsOnly)
     owner.me = Some(channel.sender(to_owner))
     owner.publisher = Some(take to_pub)
     wire_law_open(mut owner, law_caller(1u64))
@@ -281,8 +283,8 @@ pub fn law_repair_one_unsent(tasks: Tasks, c: Clock, r: Random) -> bool waits {
         Ok(_) => true,
         Error(_) => false
     }
-    let woke = match channel.try_receive(from_pub) {
-        Ok(PubIn(e: Drained)) => true,
+    let woke = match channel.try_receive(plain_messages(from_pub)) {
+        Ok(Command(Drained)) => true,
         _ => false
     }
     let second = repair_offer(mut b, mut joined)
@@ -300,15 +302,15 @@ fn test_repair_one_unsent(tasks: Tasks, clock: Clock, random: Random) -> Result[
 }
 
 type BurstDrain: send {
-    from: Receiver[PubIn],
-    back: Sender[Receiver[PubIn]]
+    from: PublisherInbox,
+    back: Sender[PublisherInbox]
 }
 
 // The publisher's side of a full PubIn: it takes the message that filled the inbox, then hands
 // the inbox back to the law.
 fn burst_drain(take d: BurstDrain) -> Result[(), ()] waits {
     let BurstDrain(from: take from, back: take back) = take d
-    let _ = channel.receive(from)
+    let _ = channel.receive(plain_messages(from))
     let _ = channel.send(back, take from)
     Ok(())
 }
@@ -328,13 +330,13 @@ pub fn law_join_waits(tasks: Tasks, c: Clock, r: Random) -> bool waits {
     let mut owner = take initial
     let mut work = wire_work()
     let (to_owner, _inbox): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(8u64)
-    let (to_pub, from_pub): (Sender[PubIn], Receiver[PubIn]) = channel.new(1u64)
-    let (back_to, back): (Sender[Receiver[PubIn]], Receiver[Receiver[PubIn]]) = channel.new(1u64)
+    let (to_pub, from_pub): (PublisherPost, PublisherInbox) = publisher_channel(1u64, RowsOnly)
+    let (back_to, back): (Sender[PublisherInbox], Receiver[PublisherInbox]) = channel.new(1u64)
     owner.me = Some(take to_owner)
-    owner.publisher = Some(channel.sender(to_pub))
+    owner.publisher = Some(share_post(to_pub))
     wire_law_open(mut owner, law_caller(1u64))
     // Another session's message fills PubIn.
-    result.unwrap(channel.try_send(to_pub, PubIn(e: Drained)))
+    result.unwrap(try_input(to_pub, Drained))
     let subscribe: ServicePlan = PlannedSubscribe(1u32, SubscriptionInput(grants: None, room: None,
         key: query_key(code.describe(q1)), arg: no_arg(), caller: law_caller(1u64)))
     let applied = match wire_step(mut owner, mut work, WPrepared(box.new(take subscribe))) {
@@ -353,14 +355,14 @@ pub fn law_join_waits(tasks: Tasks, c: Clock, r: Random) -> bool waits {
     let first: Option[JoinSubscribe] = None
     let mut carried = take first
     let mut told: Option[Sender[Admit]] = None
-    if let Ok(PubIn(e: Joined(take j))) = channel.try_receive(inbox) {
+    if let Ok(Command(Joined(take j))) = channel.try_receive(plain_messages(inbox)) {
         let Join(to: _, told: take answer, mark: _, closed: _, identity: _, fence: _, progress: _,
             taken: _, first: take sub, http_credit: _) = take j
         told = Some(take answer)
         carried = take sub
     }
     // PubIn fills again before the owner sees its Admit.
-    result.unwrap(channel.try_send(to_pub, PubIn(e: Drained)))
+    result.unwrap(try_input(to_pub, Drained))
     let round_at = arc.new(std.http.ReleaseRound(at: 0u64))
     let rounds = latest.new(take round_at)
     let mut admit_sent = false

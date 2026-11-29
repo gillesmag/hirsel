@@ -86,19 +86,19 @@ fn board_packet(packet: Bytes, version: u64, id: u64, value: u64, letters: Bytes
 
 type BoardObservation: send {
     writes: Receiver[StagedSocket],
-    pending: Receiver[PubIn],
+    pending: PublisherInbox,
     latch: Receiver[u32],
     release: Sender[()],
 }
 
-fn board_observe(take observing: BoardObservation) -> (Receiver[StagedSocket], Receiver[
-    PubIn]) waits {
+fn board_observe(take observing: BoardObservation) -> (Receiver[StagedSocket],
+    PublisherInbox) waits {
     let BoardObservation(writes: take writes, pending: take pending, latch: take latch,
         release: take release) = take observing
     if result.unwrap(channel.receive(latch)) != 2u32 {
         fail("predecessor and v did not share a physical group")
     }
-    if let Error(Empty) = channel.try_receive(pending) {} else {
+    if let Error(Empty) = channel.try_receive(event_messages(pending)) {} else {
         fail("head released before sync")
     }
     if let Error(Empty) = channel.try_receive(writes) {} else {
@@ -144,7 +144,7 @@ fn board_socket_trial(d: Dir, clock: Clock, random: Random, tasks: Tasks, poison
     let (take watching_key, take writer_key): (Bytes, Bytes) = (clone(reg.t.rows[0u64].key), clone(
         reg.t.rows[1u64].key))
     let Mailbox(to: take publisher_in, from: take inbox, rounds: take rounds) = result.unwrap(
-        mailbox(8u64))
+        mailbox(8u64, WithEvents))
     let (ready, started): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
         channel.new(1u64)
     let publishing = task.spawn(tasks, bytes 8388608u64, Publish(placing: placing_at(code.describe(
@@ -169,7 +169,7 @@ fn board_socket_trial(d: Dir, clock: Clock, random: Random, tasks: Tasks, poison
         return Error("wrong initial base")
     }
     let _ = result.unwrap(channel.receive(writes))
-    let (hold, pending): (Sender[PubIn], Receiver[PubIn]) = channel.new(3u64)
+    let (hold, pending): (PublisherPost, PublisherInbox) = publisher_channel(3u64, WithEvents)
     let mut hd = Head(publisher_funded: store.reader_pins_active(db), db: take db,
         publish_images: true, anonymous: anonymous_streams(), r: take reg, h: arc.new(take handles),
         out: take hold, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
@@ -188,7 +188,7 @@ fn board_socket_trial(d: Dir, clock: Clock, random: Random, tasks: Tasks, poison
         if let Error(Poisoned(Closed)) = release_events(mut hd, take tail) {} else {
             return Error("event release did not propagate the broken journal handoff")
         }
-        if let Error(Empty) = channel.try_receive(pending) {} else {
+        if let Error(Empty) = channel.try_receive(event_messages(pending)) {} else {
             return Error("poisoned head released a boundary")
         }
         if let Ok(WireEvent(e: FromRunner(take leaked))) = channel.try_receive(peer.inbox) {
@@ -198,7 +198,7 @@ fn board_socket_trial(d: Dir, clock: Clock, random: Random, tasks: Tasks, poison
         if let Error(Empty) = channel.try_receive(writes) {} else {
             return Error("poisoned event wrote socket bytes")
         }
-        result.unwrap(channel.send(publisher_in, PubIn(e: Halt)))
+        result.unwrap(send_input(publisher_in, Halt))
         result.unwrap(task.join(take publishing))
         let _ = take commands
         result.unwrap(task.join(take recorder))
@@ -236,7 +236,8 @@ fn board_socket_trial(d: Dir, clock: Clock, random: Random, tasks: Tasks, poison
         return Error("socket wrote while publisher held")
     }
     for _ in 0u64 .. 3u64 {
-        result.unwrap(channel.send(publisher_in, result.unwrap(channel.try_receive(released))))
+        result.unwrap(channel.send(event_sender(publisher_in), result.unwrap(channel.try_receive(
+            event_messages(released)))))
     }
     // Stage both updates at the owner before allowing its writer to take the first frame.
     for _ in 0u64 .. 2u64 {
@@ -266,7 +267,7 @@ fn board_socket_trial(d: Dir, clock: Clock, random: Random, tasks: Tasks, poison
         }
         board_packet(write.packet, a + i + 2u64, 21u64 + i, 1u64 - i, expected)?
     }
-    result.unwrap(channel.send(publisher_in, PubIn(e: Halt)))
+    result.unwrap(send_input(publisher_in, Halt))
     result.unwrap(task.join(take publishing))
     let _ = take commands
     result.unwrap(task.join(take recorder))
@@ -426,7 +427,7 @@ fn witness_trial(tasks: Tasks, out: Stdout) -> WitnessRows waits {
         }
     }
     let Mailbox(to: take pub_in, from: take waiting, rounds: take rounds) = result.unwrap(mailbox(
-        16u64))
+        16u64, WithEvents))
     let (ready, started): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
         channel.new(1u64)
     let publishing = task.spawn(tasks, bytes 8388608u64, Publish(placing: placing_at(place,
@@ -468,15 +469,15 @@ fn witness_trial(tasks: Tasks, out: Stdout) -> WitnessRows waits {
         fail("witness event commit")
     }
     result.unwrap(store.durable(mut db, saved.ticket))
-    result.unwrap(channel.send(pub_in, PubIn(e: EventReleased(box.new(EventBoundary(
-        image: store.snapshot(db), tail: take tail, answers: list.new()))))))
+    result.unwrap(send_boundary(pub_in, box.new(EventBoundary(image: store.snapshot(db),
+        tail: take tail, answers: list.new()))))
     list.push(mut events, witness_sse(mut sse))
     for _ in 0u64 .. 8u64 {
         if let Ok(WireEvent(e: CreditWake)) = channel.try_receive(peer.inbox) {} else {
             fail("witness writer queue")
         }
     }
-    result.unwrap(channel.send(pub_in, PubIn(e: Drained)))
+    result.unwrap(send_input(pub_in, Drained))
     let Ok(WireEvent(e: FromRunner(take notice))) = channel.receive(peer.inbox) else {
         fail("witness gap")
     }
@@ -502,13 +503,13 @@ fn witness_trial(tasks: Tasks, out: Stdout) -> WitnessRows waits {
         fail("witness revoke")
     }
     result.unwrap(store.durable(mut db, revoked.ticket))
-    result.unwrap(channel.send(pub_in, PubIn(e: Released(Release(version: Some(
-        store.main_commit_version(db)), snapshot: Some(store.snapshot(db)), answers: list.new())))))
+    result.unwrap(send_input(pub_in, Released(Release(version: Some(store.main_commit_version(db)),
+        snapshot: Some(store.snapshot(db)), answers: list.new()))))
     list.push(mut events, witness_sse(mut sse))
     std.http_client.close(take sse)
     result.unwrap(channel.send(stop, std.clock.deadline_after_ms(host.mono_ns(c), 1000u64)))
     result.unwrap(result.unwrap(task.join(take server)))
-    result.unwrap(channel.send(pub_in, PubIn(e: Halt)))
+    result.unwrap(send_input(pub_in, Halt))
     result.unwrap(task.join(take publishing))
     drop(take commands)
     result.unwrap(task.join(take recorder))

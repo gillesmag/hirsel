@@ -1,7 +1,7 @@
 type WireOwner[C: send]: send {
     upgraded: std.wsock.Upgraded,
     service: Box[Service[C]],
-    publisher: Sender[PubIn],
+    publisher: PublisherPost,
     config: WireConfig,
     reclaim_ns: u64,
     clock: Clock,
@@ -77,7 +77,7 @@ type WireLoop[C: send] {
     clock: Clock,
     tasks: Tasks,
     managed: Option[OwnerControl],
-    pub_to: Sender[PubIn],
+    pub_to: PublisherPost,
     to: Sender[WireEvent],
     inbox: Receiver[WireEvent],
     credit: Sender[()],
@@ -204,7 +204,7 @@ fn wire_owner_setup[C: send](take x: WireOwner[C], pool: Sender[WireAllocation[C
         work.state.drain = Some(latest.handle(life.drain))
     }
     if let Error(code) = apply_input(mut service.context, mut work, WAttach(source, channel.sender(
-        to), channel.sender(pub_to))) {
+        to), share_post(pub_to))) {
         wire_join(take rh, None);
         return Error(Error(Protocol(code)))
     }
@@ -564,9 +564,9 @@ fn wire_owner_run[C: send, K: send](take job: WireSteady[C, K]) -> Result[(),
 // publisher never waits on an owner, so the wait is at most one drain; the owner holds no sub
 // and no content of this join until it is admitted. A closed inbox drops the Join, and the
 // next poll refuses its first Subscribe.
-fn wire_join_send(mut work: WireWork, to: Sender[PubIn]) waits {
+fn wire_join_send(mut work: WireWork, to: PublisherPost) waits {
     if let Some(take join) = replace(mut work.state.join, None) {
-        let _ = channel.send(to, take join)
+        let _ = send_input(to, take join)
     }
 }
 
@@ -1342,8 +1342,8 @@ fn wire_taken(mut run: u64, capacity: u64) -> bool {
     }
 }
 
-fn wire_finish_owner[C: send](mut service: Service[C], pub_to: Sender[PubIn]) {
+fn wire_finish_owner[C: send](mut service: Service[C], pub_to: PublisherPost) {
     if let Some(take left) = (service.finish)(mut service.context) {
-        let _ = channel.try_send(pub_to, take left)
+        let _ = try_input(pub_to, take left)
     }
 }

@@ -21,7 +21,7 @@ platform@1/platform/assignment_wake src=af29d723a063c440 sig=967ff8fc8f2f32b8 ru
 platform@1/platform/begin_source_limits src=5e0dfe680fd26f93 sig=e3a400f18ca559e9 run=b1818af2b24835d3 bug=- oracle=- rows=pending
 platform@1/platform/bucket_activation_witness_distinguishes_prepared src=f471ebf3d6854ed7 sig=0d86e5e5956d7a69 run=1fd273d65cab0cd3 bug=- oracle=- rows=pending
 platform@1/platform/bucket_hand_install_adopts_at_12 src=e9e9d58f202db30c sig=cda8db73e59b489b run=2f2681ca48ebe043 bug=- oracle=- rows=pending
-platform@1/platform/bucket_moved_activation_recovery src=3172e686a297729d sig=11be0fe4d409ee57 run=1fd273d65cab0cd3 bug=- oracle=- rows=pending
+platform@1/platform/bucket_moved_activation_recovery src=3172e686a297729d sig=f916b7dacb38dcc1 run=1fd273d65cab0cd3 bug=- oracle=- rows=pending
 platform@1/platform/cutover_survives_host_loss src=4d6b694eac93635c sig=26736677555e8955 run=b1818af2b24835d3 bug=- oracle=- rows=pending
 platform@1/platform/deploy_admission_policy src=e196a8ace1d497cc sig=5be6e01637cc361c run=b1818af2b24835d3 bug=- oracle=- rows=pending
 platform@1/platform/deploy_drift_retry src=880b4912a0ddd4da sig=04edd6d65e3b186e run=b1818af2b24835d3 bug=- oracle=- rows=pending

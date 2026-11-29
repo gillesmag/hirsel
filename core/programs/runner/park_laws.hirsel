@@ -132,7 +132,7 @@ fn promise_resumes_once(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     let drive = result.unwrap(make_trigger_drive(clone(h.triggers), c, tasks, take notify, clone(
         b"v2"), take config, grant_attempts_of(running)))
     let reg = result.unwrap(placed(code.describe(park_law_places), 1048576u64))
-    let (to, from): (Sender[PubIn], Receiver[PubIn]) = channel.new(16u64)
+    let (to, from): (PublisherPost, PublisherInbox) = publisher_channel(16u64, RowsOnly)
     let mut head = Head(publisher_funded: store.reader_pins_active(reopened), db: take reopened,
         publish_images: true, anonymous: anonymous_streams(), r: take reg, h: arc.new(take h),
         out: take to, busy: map.new(), waiting: list.new(), group: list.new(), last: None,

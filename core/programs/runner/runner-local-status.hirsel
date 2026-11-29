@@ -107,11 +107,11 @@ pub fn status_of_image(s: Shared[StatusImage]) -> Status {
 // error with a noncross field is the install report's list of owned groups.
 type OpenImage: shareable + cross = Store(store.Error) | Place(RegisterError) | Migrate(store.Error)
     | NotCurrent(FoundActivation) | IdentityUnknown | StoreMismatch((u64, u64), (u64, u64))
-    | PublisherStopped | InstallVersion(u64) | PredecessorChanged(Bytes) | InstallUncertain(
-    store.Error) | KeyedOpDropped(store.DroppedClaimOp) | KeyedOpQuotaChanged(Bytes, u64, u64)
-    | KeyedOpChanged(Bytes, String) | KeyedNoGrant(Bytes) | BindNoGrant | TriggerNoGrant(Bytes)
-    | SessionCleanup(SessionId, CloseCause, store.Error) | CallNotGranted(Bytes) | Unsettled(Bytes)
-    | Operator(OperatorRefusal)
+    | PublisherStopped | MailboxModeMismatch | InstallVersion(u64) | PredecessorChanged(Bytes)
+    | InstallUncertain(store.Error) | KeyedOpDropped(store.DroppedClaimOp) | KeyedOpQuotaChanged(
+    Bytes, u64, u64) | KeyedOpChanged(Bytes, String) | KeyedNoGrant(Bytes) | BindNoGrant
+    | TriggerNoGrant(Bytes) | SessionCleanup(SessionId, CloseCause, store.Error) | CallNotGranted(
+    Bytes) | Unsettled(Bytes) | Operator(OperatorRefusal)
 
 type StartImage: shareable + cross = Open(OpenImage) | Listen(NetError) | Missing(String)
     | DuplicateSetting(String) | InapplicableSetting(String) | Exceeds(Bound) | Full(Capacity)
@@ -137,6 +137,7 @@ fn open_image(take problem: OpenError) -> OpenImage {
         IdentityUnknown => IdentityUnknown,
         StoreMismatch(expected, found) => StoreMismatch(expected, found),
         PublisherStopped => PublisherStopped,
+        MailboxModeMismatch => MailboxModeMismatch,
         InstallVersion(take first) => InstallVersion(take first),
         PredecessorChanged(take first) => PredecessorChanged(take first),
         InstallUncertain(take first) => InstallUncertain(take first),
@@ -163,6 +164,7 @@ fn open_of_image(problem: OpenImage) -> OpenError {
         IdentityUnknown => IdentityUnknown,
         StoreMismatch(expected, found) => StoreMismatch(expected, found),
         PublisherStopped => PublisherStopped,
+        MailboxModeMismatch => MailboxModeMismatch,
         InstallVersion(first) => InstallVersion(first),
         PredecessorChanged(first) => PredecessorChanged(clone(first)),
         InstallUncertain(first) => InstallUncertain(clone(first)),

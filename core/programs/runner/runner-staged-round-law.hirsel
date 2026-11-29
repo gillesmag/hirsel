@@ -31,8 +31,8 @@ fn staged_round_checks(d: Dir, clock: Clock, random: Random, tasks: Tasks) -> Re
     result.unwrap(bind_query_slots(mut registered, handles))
     let mut b = Board(r: take registered, h: arc.new(take handles), read_handle: take read_handle,
         reads: publisher_reads(), base: RowsAt(take at), newest: None, subs: subscriptions())
-    let Mailbox(to: take out, from: take inbox, rounds: take reserved) = result.unwrap(mailbox(
-        8u64))
+    let Mailbox(to: take out, from: take inbox, rounds: take reserved) = result.unwrap(mailbox(8u64,
+        RowsOnly))
     let mut rounds = take reserved
     let mut joined: List[Joiner] = list.new()
     let owner = failed_read_owner(mut joined, mut rounds, 1u64)
@@ -59,7 +59,7 @@ fn staged_round_checks(d: Dir, clock: Clock, random: Random, tasks: Tasks) -> Re
         parked: list.new(), recovery: None, session: None, upkeep: upkeep(
         operator.upkeep_defaults()))
     result.unwrap(close_group(mut hd))
-    let Ok(PubIn(e: Staged(take next))) = channel.try_receive(inbox) else {
+    let Ok(Command(Staged(take next))) = channel.try_receive(plain_messages(inbox)) else {
         return Error("head did not stage the sealed group")
     }
     let v = store.version(next)
@@ -73,7 +73,7 @@ fn staged_round_checks(d: Dir, clock: Clock, random: Random, tasks: Tasks) -> Re
     if let Error(Empty) = channel.try_receive(owner.from) {} else {
         return Error("owner got bytes before durable")
     }
-    if let Error(Empty) = channel.try_receive(inbox) {} else {
+    if let Error(Empty) = channel.try_receive(plain_messages(inbox)) {} else {
         return Error("head released before durable")
     }
     // Losing the prepared pass leaves the read, fence and output work for Release.
@@ -86,8 +86,8 @@ fn staged_round_checks(d: Dir, clock: Clock, random: Random, tasks: Tasks) -> Re
     }
     b.reads = publisher_reads()
     result.unwrap(release_held(mut hd, true))
-    let Ok(PubIn(e: Released(Release(version: Some(released), snapshot: Some(take snapshot),
-        answers: take answers)))) = channel.try_receive(inbox) else {
+    let Ok(Command(Released(Release(version: Some(released), snapshot: Some(take snapshot),
+        answers: take answers)))) = channel.try_receive(plain_messages(inbox)) else {
         return Error("durable group did not release")
     }
     if released != v {
@@ -184,12 +184,12 @@ type StagedOwner {
     fence: Latest[Fence]
 }
 
-fn staged_subscribe(to: Sender[PubIn], tasks: Tasks, clock: Clock, random: Random) -> Option[
+fn staged_subscribe(to: PublisherPost, tasks: Tasks, clock: Clock, random: Random) -> Option[
     StagedOwner] waits {
     staged_subscribe_to(to, tasks, clock, random, failed_read_sub(), None)
 }
 
-fn staged_subscribe_to(to: Sender[PubIn], tasks: Tasks, clock: Clock, random: Random,
+fn staged_subscribe_to(to: PublisherPost, tasks: Tasks, clock: Clock, random: Random,
     take input: SubscriptionInput, take identity: Option[Latest[OwnerNumber]]) -> Option[
     StagedOwner] waits {
     let (head, unused_head): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
@@ -208,7 +208,7 @@ fn staged_subscribe_to(to: Sender[PubIn], tasks: Tasks, clock: Clock, random: Ra
     let join = Join(to: take events, told: take told, mark: None, closed: Some(take closed),
         identity: take identity, fence: Some(latest.handle(fence)), progress: None, taken: None,
         first: None, http_credit: None)
-    if let Error(_) = channel.send(to, PubIn(e: Joined(take join))) {
+    if let Error(_) = send_input(to, Joined(take join)) {
         return None
     }
     let Ok(Admit(who: who, round: take register)) = channel.receive(admission) else {
@@ -218,7 +218,7 @@ fn staged_subscribe_to(to: Sender[PubIn], tasks: Tasks, clock: Clock, random: Ra
         fail("L61 subscriber did not become ready")
     }
     owner.joined = Some(who)
-    owner.publisher = Some(channel.sender(to))
+    owner.publisher = Some(share_post(to))
     wire_subscribed(mut owner, mut work, 1u32, take input)
     Some(StagedOwner(owner: take owner, work: take work, to: take reply_to, inbox: take inbox,
         closing: take closing, unused_head: take unused_head, round: take register,
@@ -317,8 +317,9 @@ fn staged_socket_trial(take opened: store.Db, random: Random, tasks: Tasks, tria
     result.unwrap(store.durable(mut db, base_ticket))
     let base = store.snapshot(db)
     let a = store.version(base)
-    let Mailbox(to: take out, from: take inbox, rounds: take rounds) = result.unwrap(mailbox(8u64))
-    let to = channel.sender(out)
+    let Mailbox(to: take out, from: take inbox, rounds: take rounds) = result.unwrap(mailbox(8u64,
+        RowsOnly))
+    let to = share_post(out)
     let (ready_to, ready_from): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
         channel.new(1u64)
     let job = Publish(placing: placing_at(code.describe(subs_place), 1048576u64),
@@ -446,7 +447,7 @@ fn staged_socket_trial(take opened: store.Db, random: Random, tasks: Tasks, tria
             let _ = staged_send(mut peer, mut socket, commands, take leaked)
             return Error("L61 failed durable wrote to the previous socket")
         }
-        result.unwrap(channel.send(to, PubIn(e: Halt)))
+        result.unwrap(send_input(to, Halt))
         let _ = take peer
         let _ = take socket
         let mut retry_socket = staged_open_socket(network, commands)
@@ -472,7 +473,7 @@ fn staged_socket_trial(take opened: store.Db, random: Random, tasks: Tasks, tria
         }
         take packed
     }
-    let _ = channel.send(to, PubIn(e: Halt))
+    let _ = send_input(to, Halt)
     result.unwrap(task.join(take publishing))
     let _ = take commands
     result.unwrap(task.join(take recorder))
@@ -617,8 +618,9 @@ fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: T
     let mut history = std.sim.history.new(seed)
     std.sim.history.model(mut history, a, b"1")
     std.sim.history.model(mut history, a + 1u64, b"2")
-    let Mailbox(to: take out, from: take inbox, rounds: take rounds) = result.unwrap(mailbox(8u64))
-    let to = channel.sender(out)
+    let Mailbox(to: take out, from: take inbox, rounds: take rounds) = result.unwrap(mailbox(8u64,
+        RowsOnly))
+    let to = share_post(out)
     let (ready_to, ready_from): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
         channel.new(1u64)
     let job = Publish(placing: placing_at(code.describe(subs_place), 1048576u64),
@@ -790,7 +792,7 @@ fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: T
     }
     std.sim.history.check(std.sim.history.read(mut history, req_b2, v, b"2"))
     std.sim.history.check(std.sim.history.recovered(history, v))
-    let _ = channel.send(to, PubIn(e: Halt))
+    let _ = send_input(to, Halt)
     result.unwrap(task.join(take publishing))
     let _ = take rec_cmds
     result.unwrap(task.join(take recorder))

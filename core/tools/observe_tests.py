@@ -273,7 +273,7 @@ pub fn law_observe_early_then_late(out: Stdout, err: Stderr, c: Clock, tasks: Ta
     let (head, from) = calls_inbox()
     let (held, inbox) = calls_inbox()
     let mut holder = task.spawn(tasks, bytes 65536u64, Holding(from: take from, hold: take held, clock: c), holding)
-    let mail = result.unwrap(runner.mailbox(64u64))
+    let mail = result.unwrap(runner.mailbox(64u64, RowsOnly))
     let d = Drive(out: out, err: err, head: take head, post: runner.post(mail), clock: c,
         tasks: tasks, net: n, random: r,
         token: ingress.credential(r), accepted: None, birth: host.wall_ms(c))

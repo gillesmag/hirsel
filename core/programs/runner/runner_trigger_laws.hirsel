@@ -150,7 +150,7 @@ fn trigger_law_places(mut reg: Registry[TriggerContext, TriggerLawTables]) -> Re
 }
 
 fn trigger_law_head(take db: store.Db, c: Clock, tasks: Tasks, take to: Sender[HeadInput],
-    take allowed: triggers.Entries) -> (Head[TriggerContext, TriggerLawTables], Receiver[PubIn],
+    take allowed: triggers.Entries) -> (Head[TriggerContext, TriggerLawTables], PublisherInbox,
     PlaceGrants[TriggerContext]) waits {
     let revision = result.unwrap(copy_bytes(string.as_bytes("trigger-law-r1")))
     let config = trigger_law_config(take allowed)
@@ -159,7 +159,7 @@ fn trigger_law_head(take db: store.Db, c: Clock, tasks: Tasks, take to: Sender[H
     let drive = result.unwrap(make_trigger_drive(clone(h.triggers), c, tasks, take to, revision,
         take config, trigger_law_attempts(running)))
     let reg = result.unwrap(placed(code.describe(trigger_law_places), 1048576u64))
-    let (out, from): (Sender[PubIn], Receiver[PubIn]) = channel.new(32u64)
+    let (out, from): (PublisherPost, PublisherInbox) = publisher_channel(32u64, RowsOnly)
     let head = Head(publisher_funded: store.reader_pins_active(db), db: take db,
         publish_images: true, anonymous: anonymous_streams(), r: take reg, h: arc.new(take h),
         out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None,

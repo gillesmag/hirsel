@@ -279,7 +279,8 @@ fn operate_http_registered[G: send, H: shareable + inert + send, S: send](
         return Error(PlaceStart(Exceeds(Bound(name: "place.frame_bytes", value: frame_bytes,
             limit: n_publisher / frame_slots))))
     }
-    let mail = mailbox(PUBLISHER_INBOX) ?=> |cap| PlaceStart(Full(cap))
+    let mail = mailbox(PUBLISHER_INBOX, publication_mode(activation)) ?=> |cap| PlaceStart(Full(
+        cap))
     let (take drive_config, take attempt) = match take triggering {
         Some(HttpTriggers(drive: take cfg, attempt: take mint)) => (Some(take cfg), Some(
             take mint)),
@@ -482,7 +483,7 @@ fn http_relay_grant(options: store.Opening, persistent: bool, relay: RelayConfig
 
 fn reserve_open_relay[G: send, H: shareable + inert + send](activation: Registry[G, H],
     prior: Option[Describe], relay: RelayConfig, grant: u64, head: Sender[HeadInput],
-    pub_to: Sender[PubIn], clock: Clock, tasks: Tasks, principal_max: u64) -> Result[(u64, Relay,
+    pub_to: PublisherPost, clock: Clock, tasks: Tasks, principal_max: u64) -> Result[(u64, Relay,
     Task[()]), HttpPlaceError] waits {
     let mut exact_key = relay_key_max(activation.t, list.len(activation.slots))
     if let Some(previous) = prior {
@@ -527,7 +528,7 @@ fn prepare_http_place[G: send, H: shareable + inert + send](mut db: store.Db, se
     Describe], on_migrate: Option[StaticFn[fn(mut store.Migration) -> Result[(),
     store.Error] waits]], schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
     tasks: Tasks, take raw: std.router.Builder[HttpConnection[G, H]], take managed: List[
-    HttpHandlerRoute], pub_to: Sender[PubIn], frame_bytes: u64, policy: operator.HttpPolicy,
+    HttpHandlerRoute], pub_to: PublisherPost, frame_bytes: u64, policy: operator.HttpPolicy,
     managed_bound: u64) -> Result[(Registry[G, H], H, std.router.Router[HttpConnection[G, H]], Arc[
     HttpRoutes], HttpReadAccess), HttpPlaceError] waits {
     let (take registered, take handles, _) = head_prepare_registered(mut db, selection, persistent,

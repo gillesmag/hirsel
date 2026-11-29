@@ -236,10 +236,12 @@ round register once, then offers (one barrier). A query that faults or runs out 
 the view with `Ended(sub, Failed(..))` to every subscriber. A session Reset drops all
 of that session's subscriptions.
 
-The publisher has one inbox, a `Mailbox` made by `mailbox(n)` with room for n
-messages; `place_head` takes the mailbox and `post(mail)` gives the `Sender[PubIn]`
-each session holds. Every message to the publisher goes through it in one order: the
-head's Releases, a session's Join, its Subscribes and Unsubscribes, and its leaving.
+The publisher has one FIFO with room for n messages. For a low-level head, call
+`mailbox(n, RowsOnly)` or, if the place declares event feeds, `mailbox(n, WithEvents)`.
+`place_head` checks the mode against registration before activating the store.
+`post(mail)` returns the session's `PublisherPost`. Use `share_post` to share it.
+The head's Releases and each session's Join, Subscribes, Unsubscribes and departure
+arrive in FIFO order.
 So a Subscribe sent after a session saw version v runs at a base no older than v
 with no other machinery. A session joins the publisher at its first Subscribe and
 leaves when it ends; the publisher drops a session whose client channel is gone. A
@@ -342,7 +344,7 @@ Each send keeps its unit through writer handoff. Calls to removed entries still
 return `Failed(Gone)` on retry; out-of-range
 or unknown slots answer `NoEntry`. The publisher joins lazily on the first Subscribe.
 A close flag plus Drained releases publisher state even if the owner closes before
-the join acknowledgement, or PubIn is full. Unsubscribe drops queued rows locally.
+the join acknowledgement, or the publisher inbox is full. Unsubscribe drops queued rows locally.
 
 DONE_MAX is 8192, leaving 8172 reply bytes. Transact checks before commit and
 records an oversized reply as Failed(OutOfBytes); compute checks without recording.

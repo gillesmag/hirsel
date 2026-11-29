@@ -45,6 +45,7 @@ pkg_v1.Package(
         ("runner-shared-views.hirsel", "runner"),
         ("runner-staged-round.hirsel", "runner"),
         ("runner-publisher.hirsel", "runner"),
+        ("runner-publisher-mailbox.hirsel", "runner"),
         ("runner-publisher-groups.hirsel", "runner"),
         ("runner-wire-protocol.hirsel", "runner"),
         ("runner-budget.hirsel", "runner"),

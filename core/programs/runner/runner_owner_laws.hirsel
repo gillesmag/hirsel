@@ -11,7 +11,7 @@ pub fn law_owner_takes_queued() -> bool {
     let _ = channel.try_send(to, wire_event(Dropped))
     let _ = channel.try_send(to, queued_update(4u64))
     let mut updates: List[Update] = list.new()
-    list.push(mut updates, Update(version: 1u64, content: None, outcomes: list.new()))
+    list.push(mut updates, Update(version: 1u64, content: None, outcomes: list.new(), exact: false))
     let mut held: Option[WireEvent] = None
     let mut run = 3u64
     let wakes = wire_take_queued(inbox, mut run, 5u64, mut updates, mut held)
@@ -28,7 +28,7 @@ pub fn law_owner_takes_queued() -> bool {
         let _ = channel.try_send(to, queued_update(v))
     }
     let mut full: List[Update] = list.new()
-    list.push(mut full, Update(version: 1u64, content: None, outcomes: list.new()))
+    list.push(mut full, Update(version: 1u64, content: None, outcomes: list.new(), exact: false))
     let mut kept: Option[WireEvent] = None
     let mut at = 0u64
     let _ = wire_take_queued(inbox, mut at, 5u64, mut full, mut kept)
@@ -67,7 +67,7 @@ fn wire_service_seed[G: send](random: Random, take session_wire: Option[BindGran
 }
 
 pub fn fixture_unsubscribe(owner: FixtureOwner, sub: u32) -> () waits {
-    let _ = channel.send(owner.post, PubIn(e: Unsubscribed(owner.who, sub)))
+    let _ = send_input(owner.post, Unsubscribed(owner.who, sub))
 }
 
 pub fn fixture_try_receive(owner: FixtureOwner) -> Result[Down, ReceiveError] waits {
@@ -87,8 +87,8 @@ pub fn fixture_try_receive(owner: FixtureOwner) -> Result[Down, ReceiveError] wa
 fn leaving_sub_does_not_block_successor(clock: Clock, random: Random, tasks: Tasks) -> Result[(),
     u64] waits {
     let (head_to, _head_from): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
-    let (pub_to, pub_from): (Sender[PubIn], Receiver[PubIn]) = channel.new(1u64)
-    result.unwrap(channel.try_send(pub_to, PubIn(e: Drained)))
+    let (pub_to, pub_from): (PublisherPost, PublisherInbox) = publisher_channel(1u64, RowsOnly)
+    result.unwrap(try_input(pub_to, Drained))
     let mut config = wire_defaults(1048576u64)
     config.max_subs = 1u64
     let service: Service[WireSession[()]] = wire_service_seed(random, no_wire(), head_to, clock,
@@ -151,7 +151,7 @@ fn leaving_sub_does_not_block_successor(clock: Clock, random: Random, tasks: Tas
     let _ = result.unwrap(wire_step(mut ctx, mut work, WClient(Set(7u32, None), 0u64)))
     let _ = result.unwrap(wire_step(mut ctx, mut work, WClient(Send(6u32, None, b""), 0u64)))
     // With an idle writer there will be no Sent to push a lost unsubscribe.
-    result.unwrap(channel.try_send(wire_publisher(ctx), PubIn(e: Drained)))
+    result.unwrap(try_input(wire_publisher(ctx), Drained))
     let _ = result.unwrap(wire_step(mut ctx, mut work, WClient(Unsubscribe(8u32), 0u64)))
     let idle = task.spawn(tasks, bytes 4096u64, take remaining, owner_receive_idle_unsubscribe)
     wire_flush_subscriptions(mut ctx, mut work)
@@ -161,29 +161,29 @@ fn leaving_sub_does_not_block_successor(clock: Clock, random: Random, tasks: Tas
     Ok(())
 }
 
-fn owner_receive_successor(take from: Receiver[PubIn]) -> (Receiver[PubIn], bool) waits {
-    let first = match channel.receive(from) {
-        Ok(PubIn(e: Drained)) => true,
+fn owner_receive_successor(take from: PublisherInbox) -> (PublisherInbox, bool) waits {
+    let first = match channel.receive(plain_messages(from)) {
+        Ok(Command(Drained)) => true,
         _ => false
     }
-    let retired = match channel.receive(from) {
-        Ok(PubIn(e: Unsubscribed(23u64, 7u32))) => true,
+    let retired = match channel.receive(plain_messages(from)) {
+        Ok(Command(Unsubscribed(23u64, 7u32))) => true,
         _ => false
     }
-    let successor = match channel.receive(from) {
-        Ok(PubIn(e: WireSubscribed(23u64, 8u32, 2u64, _))) => true,
+    let successor = match channel.receive(plain_messages(from)) {
+        Ok(Command(WireSubscribed(23u64, 8u32, 2u64, _))) => true,
         _ => false
     }
     (take from, first && retired && successor)
 }
 
-fn owner_receive_idle_unsubscribe(take from: Receiver[PubIn]) -> bool waits {
-    let first = match channel.receive(from) {
-        Ok(PubIn(e: Drained)) => true,
+fn owner_receive_idle_unsubscribe(take from: PublisherInbox) -> bool waits {
+    let first = match channel.receive(plain_messages(from)) {
+        Ok(Command(Drained)) => true,
         _ => false
     }
-    let retired = match channel.receive(from) {
-        Ok(PubIn(e: Unsubscribed(23u64, 8u32))) => true,
+    let retired = match channel.receive(plain_messages(from)) {
+        Ok(Command(Unsubscribed(23u64, 8u32))) => true,
         _ => false
     }
     first && retired
@@ -576,7 +576,7 @@ fn room_admits_300_funded_peers(random: Random, tasks: Tasks) -> Result[(), u64]
     } else {
         return Error(5u64)
     }
-    let (pub_to, pub_from): (Sender[PubIn], Receiver[PubIn]) = channel.new(1u64)
+    let (pub_to, pub_from): (PublisherPost, PublisherInbox) = publisher_channel(1u64, RowsOnly)
     let _ = take pub_from
     if let Error(Exceeds(Bound(name, ..))) = start_room_relay(short, config, sessions, pub_to,
         tasks, random) {

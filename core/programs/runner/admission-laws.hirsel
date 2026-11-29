@@ -105,7 +105,7 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
             take reply_bytes)), credit: None))
     }
     result.unwrap(wire_update(mut s, mut work, Update(version: 7u64, content: None,
-        outcomes: take answers)))
+        outcomes: take answers, exact: false)))
     if wire_units(s) != 5u64 || list.len(work.state.output) != 1u64 {
         return false
     }
@@ -181,7 +181,7 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
     list.push(mut unfit, DeliveryRow(stream: list.new(), p: 0u64, outcome: Immediate(Returned(
         take legacy)), credit: None))
     let refused_legacy = match wire_update(mut s, mut work, Update(version: 9u64, content: None,
-        outcomes: take unfit)) {
+        outcomes: take unfit, exact: false)) {
         Error(1009u16) => true,
         _ => false
     }
@@ -294,11 +294,10 @@ fn test_wire_admission(tasks: Tasks, clock: Clock, random: Random) -> Result[(),
 
 pub fn law_join_cleanup() -> bool {
     let (to, inbox): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
-    let (pub_to, from): (Sender[PubIn], Receiver[PubIn]) = channel.new(1u64)
-    result.unwrap(channel.try_send(pub_to, PubIn(e: Drained)))
+    let (pub_to, from): (PublisherPost, PublisherInbox) = publisher_channel(1u64, RowsOnly)
+    result.unwrap(try_input(pub_to, Drained))
     let (closing, closed): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let lease = result.unwrap(WireJoinLease(closing: take closing, publisher: channel.sender(
-        pub_to)))
+    let lease = result.unwrap(WireJoinLease(closing: take closing, publisher: share_post(pub_to)))
     let mut joined: List[Joiner] = list.new()
     list.push(mut joined, Joiner(grants: None, who: 7u64, to: take to, closed: Some(take closed),
         ended: list.new(), reset: None, mark: None, identity: None, fence: None, due: false,
@@ -307,8 +306,8 @@ pub fn law_join_cleanup() -> bool {
     let mut subs = subscriptions()
     let mut waiting: List[Replies] = list.new()
     settle(mut subs, mut joined, mut waiting, list.new(), 0u64)
-    list.len(joined) == 0u64 && match channel.try_receive(from) {
-        Ok(PubIn(e: Drained)) => true,
+    list.len(joined) == 0u64 && match channel.try_receive(plain_messages(from)) {
+        Ok(Command(Drained)) => true,
         _ => false
     }
 }
@@ -357,7 +356,7 @@ type W3cRig {
     owner: WireSession[()],
     work: WireWork,
     requests: Receiver[HeadInput],
-    releases: Receiver[PubIn],
+    releases: PublisherInbox,
     inbox: Receiver[WireEvent],
     // The keyed time every rig stream is named at (STORE-SPEC stream retention).
     t: u64
@@ -384,7 +383,7 @@ fn w3c_rig_on(take backing: store.Db, tasks: Tasks, clock: Clock, random: Random
     let _ = result.unwrap(store.admit(mut db, stream, 0u64, store.request_digest(w3c_retired(),
         list.new())))
     let (to_head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(5u64)
-    let (to_pub, releases): (Sender[PubIn], Receiver[PubIn]) = channel.new(5u64)
+    let (to_pub, releases): (PublisherPost, PublisherInbox) = publisher_channel(5u64, RowsOnly)
     let (to_owner, inbox): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(5u64)
     let service: Service[WireSession[()]] = wire_service_seed(random, no_wire(), to_head, clock,
         tasks, wire_defaults(1048576u64), string.new())
@@ -435,8 +434,8 @@ fn w3c_send(mut rig: W3cRig, stream: u32, p: u64, wire_slot: u32, take arg: Byte
     if list.len(rig.head.group) != 0u64 {
         result.unwrap(gate(mut rig.head))
     }
-    let release = result.unwrap(channel.try_receive(rig.releases))
-    let PubIn(e: take released) = take release
+    let release = result.unwrap(channel.try_receive(plain_messages(rig.releases)))
+    let Command(take released) = take release
     let answers = match take released {
         Released(Release(version: _, snapshot: _, answers: take a)) => take a,
         _ => fail("W3c: expected release")
@@ -716,7 +715,8 @@ pub fn law_wire_replacement_generation(tasks: Tasks, c: Clock, r: Random) -> boo
     set(mut db, t, 1u64, 0u64)
     set(mut db, t, 2u64, 0u64)
     let base = store.snapshot(db)
-    let Mailbox(to: take to, from: take from, rounds: take rounds) = result.unwrap(mailbox(8u64))
+    let Mailbox(to: take to, from: take from, rounds: take rounds) = result.unwrap(mailbox(8u64,
+        RowsOnly))
     let (ready_to, ready_from): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
         channel.new(1u64)
     let pub_job = Publish(placing: placing_at(code.describe(subs_place), 1048576u64),
@@ -739,11 +739,11 @@ pub fn law_wire_replacement_generation(tasks: Tasks, c: Clock, r: Random) -> boo
     let (events, inbox): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(5u64)
     let (told, who): (Sender[Admit], Receiver[Admit]) = channel.new(1u64)
     let (closing, closed): (Sender[()], Receiver[()]) = channel.new(1u64)
-    result.unwrap(channel.send(to, PubIn(e: Joined(Join(to: take events, told: take told,
-        mark: None, closed: Some(take closed), identity: None, fence: None, progress: None,
-        taken: None, first: None, http_credit: None)))))
+    result.unwrap(send_input(to, Joined(Join(to: take events, told: take told, mark: None,
+        closed: Some(take closed), identity: None, fence: None, progress: None, taken: None,
+        first: None, http_credit: None))))
     owner.joined = Some(result.unwrap(channel.receive(who)).who)
-    owner.publisher = Some(channel.sender(to))
+    owner.publisher = Some(share_post(to))
     if let Ok(WireEvent(e: JoinReady)) = channel.receive(inbox) {} else {
         return false
     }
@@ -771,8 +771,8 @@ pub fn law_wire_replacement_generation(tasks: Tasks, c: Clock, r: Random) -> boo
     set(mut db, t, 2u64, 2u64)
     let snapshot = store.snapshot(db)
     let version = store.version(snapshot)
-    result.unwrap(channel.send(to, PubIn(e: Released(Release(version: Some(version), snapshot: Some(
-        take snapshot), answers: list.new())))))
+    result.unwrap(send_input(to, Released(Release(version: Some(version), snapshot: Some(
+        take snapshot), answers: list.new()))))
     let stale = result.unwrap(channel.receive(inbox))
     let _ = wire_step(mut owner, mut work, WClient(Unsubscribe(9u32), 0u64))
     wire_flush_subscriptions(mut owner, mut work)
@@ -806,7 +806,7 @@ pub fn law_wire_replacement_generation(tasks: Tasks, c: Clock, r: Random) -> boo
         Some(Ended(13u32, Refused(NoEntry))) => true,
         _ => false,
     }
-    result.unwrap(channel.send(to, PubIn(e: Halt)))
+    result.unwrap(send_input(to, Halt))
     let _ = task.join(take publishing)
     let _ = take closing
     let _ = take requests
@@ -855,7 +855,7 @@ pub fn law_after_publication(d: Dir, tasks: Tasks, clock: Clock, random: Random)
         Error(Poisoned(Closed)) => true,
         _ => false
     }
-    let no_release = match channel.try_receive(rig.releases) {
+    let no_release = match channel.try_receive(plain_messages(rig.releases)) {
         Error(Empty) => true,
         _ => false
     }
@@ -1003,7 +1003,7 @@ fn storm_place(mut reg: Registry[(), HttpLawHandles]) -> Result[(), RegisterErro
 
 type StormFront: send {
     head: Sender[HeadInput],
-    publisher: Sender[PubIn],
+    publisher: PublisherPost,
     limits: Sender[AdmissionAsk],
     tasks: Tasks,
     clock: Clock,
@@ -1022,8 +1022,8 @@ fn storm_wire(take job: (StormFront, Intake, Sender[ServeInput], Receiver[ServeI
     }
     let transport = ServeTransport(listener: take intake, config, window: operator.call_window(
         operator.defaults()), tasks: front.tasks, clock: front.clock, limit: 3u64,
-        room_owner_bytes: 0u64, bind_owner_bytes: term, proxies: list.new(),
-        publisher: channel.sender(front.publisher), inbox: take inbox, to: take to)
+        room_owner_bytes: 0u64, bind_owner_bytes: term, proxies: list.new(), publisher: share_post(
+        front.publisher), inbox: take inbox, to: take to)
     let state = new_session_owners(front.head, front.limits, front.tasks)
     result.unwrap(serve_sockets(take transport, None, make, wire_allocator(take reg,
         HTTP_LAW_PLACE_BYTES), Some(take state), wire_hooked))
@@ -1070,13 +1070,13 @@ fn storm_post(n: Net, c: Clock, addr: Addr, credential: Bytes, birth: u64) -> Ht
         b"{\"request\":\"Unit\"}", 1000u32)
 }
 
-fn storm_drive(take job: (Sender[HeadInput], Sender[PubIn], Tasks, Net, Clock, Random)) waits {
+fn storm_drive(take job: (Sender[HeadInput], PublisherPost, Tasks, Net, Clock, Random)) waits {
     let (take head, take pub_to, tasks, net, time, random) = take job
     let (arrival_time, ticks) = provide.clock(0u64, 0u64)
     let mut refill_hand = take ticks
     let (limits, take limiter) = start_admission_owner(tasks, arrival_time, 3u64)
     let front = scoped fn() -> StormFront {
-        StormFront(head: channel.sender(head), publisher: channel.sender(pub_to),
+        StormFront(head: channel.sender(head), publisher: share_post(pub_to),
             limits: channel.sender(limits), tasks, clock: time, random)
     }
     let address = Addr(ip: V4(0x7f000001u32), port: 0u16)
@@ -1167,7 +1167,7 @@ fn lifecycle_mixed_transport_storm(time: Clock, random: Random, tasks: Tasks, ne
     let info = store.writer_opening(Memory, 33554432u64, store.default_settings())
     let db = result.unwrap(store.memory(time, random, info))
     let (head, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(32u64)
-    let mail = result.unwrap(mailbox(16u64))
+    let mail = result.unwrap(mailbox(16u64, RowsOnly))
     let work = task.spawn(tasks, bytes 201326592u64, (take head, post(mail), tasks, net, time,
         random), storm_drive)
     result.unwrap(place_head(take db, code.describe(storm_place), HTTP_LAW_PLACE_BYTES, None,

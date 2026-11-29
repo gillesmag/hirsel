@@ -222,7 +222,7 @@ fn ordinary_serving_keeps_no_incident(parent: Dir, c: Clock, r: Random, tasks: T
     let (answer, received): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(4u64)
     incident_ordinary_requests(c, to, answer)
     let _ = take to
-    let mail = result.unwrap(mailbox(4u64))
+    let mail = result.unwrap(mailbox(4u64, RowsOnly))
     result.unwrap(place_head(take first, code.describe(incident_ordinary_place), 65536u64, None,
         code.describe(incident_effects), take inbox, take mail, tasks, 1048576u64))
     let _ = take received

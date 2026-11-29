@@ -155,14 +155,14 @@ fn relay_start_bytes(c: RelayConfig, child: u64) -> Option[u64] {
 // The place starts the relay beside the head and publisher. It posts the join in
 // the place task so the relay has no publisher wait to take during dispatch.
 pub fn start_relay[G: send, H: shareable + inert + send](r: Registry[G, H], head: Sender[HeadInput],
-    pub_to: Sender[PubIn], clock: Clock, tasks: Tasks, c: RelayConfig) -> Result[(Relay, Task[()]),
+    pub_to: PublisherPost, clock: Clock, tasks: Tasks, c: RelayConfig) -> Result[(Relay, Task[()]),
     Refusal] waits {
     start_registered_relay(r.t, list.len(r.slots), head, pub_to, clock, tasks, c,
         operator.http_defaults().relay_principal_max)
 }
 
 fn start_registered_relay[G: send](template: Template[G], registered: u64, head: Sender[HeadInput],
-    pub_to: Sender[PubIn], clock: Clock, tasks: Tasks, c: RelayConfig, principal_max: u64) ->
+    pub_to: PublisherPost, clock: Clock, tasks: Tasks, c: RelayConfig, principal_max: u64) ->
     Result[(Relay, Task[()]), Refusal] waits {
     start_http_relay(c, relay_key_max(template, registered), map.len(template.keyed) != 0, head,
         pub_to, clock, tasks, principal_max)
@@ -177,7 +177,7 @@ fn sized_relay(c: RelayConfig, key_max: u64, with_claims: bool) -> Option[(u64, 
 }
 
 fn start_http_relay(c: RelayConfig, key_max: u64, with_claims: bool, head: Sender[HeadInput],
-    pub_to: Sender[PubIn], clock: Clock, tasks: Tasks, principal_max: u64) -> Result[(Relay, Task[
+    pub_to: PublisherPost, clock: Clock, tasks: Tasks, principal_max: u64) -> Result[(Relay, Task[
     ()]), Refusal] waits {
     let Some(sizing) = sized_relay(c, key_max, with_claims) else {
         return Error(Overloaded)
@@ -187,7 +187,7 @@ fn start_http_relay(c: RelayConfig, key_max: u64, with_claims: bool, head: Sende
 }
 
 fn start_sized_relay(c: RelayConfig, key_max: u64, sizing: (u64, u64, u64), head: Sender[HeadInput],
-    pub_to: Sender[PubIn], clock: Clock, tasks: Tasks, principal_max: u64) -> Result[(Relay, Task[
+    pub_to: PublisherPost, clock: Clock, tasks: Tasks, principal_max: u64) -> Result[(Relay, Task[
     ()]), HttpPlaceError] waits {
     let (child_bytes, inbox_size, total) = sizing
     let started: Result[(Relay, Task[()]), Capacity] = bound bytes total {
@@ -198,7 +198,7 @@ fn start_sized_relay(c: RelayConfig, key_max: u64, sizing: (u64, u64, u64), head
             _)| RelayBudget(cap)
         let endpoint = channel.receive(from) ?=> |_| RelayFailure(Overloaded)
         let pending: List[Option[RelayTell]] = list.with_capacity(c.positions_max)
-        channel.send(pub_to, PubIn(e: RelayJoined(take pending))) ?=> |_| RelayFailure(Overloaded)
+        send_input(pub_to, RelayJoined(take pending)) ?=> |_| RelayFailure(Overloaded)
         (take endpoint, take child)
     }
     Ok(started ?=> RelayBudget)

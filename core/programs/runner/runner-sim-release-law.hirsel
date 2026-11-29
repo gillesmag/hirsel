@@ -103,8 +103,8 @@ fn sim_release_round(endpoint: std.sim.s3.Endpoint, time: Clock, tasks: Tasks, r
     result.unwrap(bind_query_slots(mut queries, handles))
     let mut b = Board(r: take queries, h: arc.new(clone(handles)), read_handle: store.reader(db,
         0)?, reads: publisher_reads(), base: RowsAt(take base), newest: None, subs: subscriptions())
-    let Mailbox(to: take out, from: take inbox, rounds: take reserved) = result.unwrap(mailbox(
-        8u64))
+    let Mailbox(to: take out, from: take inbox, rounds: take reserved) = result.unwrap(mailbox(8u64,
+        RowsOnly))
     let mut rounds = take reserved
     let mut joined: List[Joiner] = list.new()
     let owner = failed_read_owner(mut joined, mut rounds, 1)
@@ -141,7 +141,7 @@ fn sim_release_round(endpoint: std.sim.s3.Endpoint, time: Clock, tasks: Tasks, r
     head_arrival(mut hd, take request, false, false)?
     let receipt = option.unwrap(hd.last)
     result.unwrap(close_group(mut hd))
-    let Ok(PubIn(e: Staged(take next))) = channel.try_receive(inbox) else {
+    let Ok(Command(Staged(take next))) = channel.try_receive(plain_messages(inbox)) else {
         fail("L56: the effect did not stage")
     }
     // The call's reservation takes no branch version (STORE-SPEC §1.8 S7), so
@@ -157,7 +157,7 @@ fn sim_release_round(endpoint: std.sim.s3.Endpoint, time: Clock, tasks: Tasks, r
     let mut marks = store.level_sync(mut world)?
     store.level_mark(mut marks, 1)?
     release_held(mut hd, false)?
-    if let Error(Empty) = channel.try_receive(inbox) {} else {
+    if let Error(Empty) = channel.try_receive(plain_messages(inbox)) {} else {
         fail("L56: the head released while only the weak frontier covered it")
     }
     if let Error(Empty) = channel.try_receive(owner.from) {} else {
@@ -170,8 +170,8 @@ fn sim_release_round(endpoint: std.sim.s3.Endpoint, time: Clock, tasks: Tasks, r
         fail("L56: the marker GET did not complete")
     }
     release_held(mut hd, true)?
-    let Ok(PubIn(e: Released(Release(version: Some(6), snapshot: Some(take image),
-        answers: take answers)))) = channel.try_receive(inbox) else {
+    let Ok(Command(Released(Release(version: Some(6), snapshot: Some(take image),
+        answers: take answers)))) = channel.try_receive(plain_messages(inbox)) else {
         fail("L56: the head did not release after the strongest barrier")
     }
     let published = store.position(mut hd.db, receipt)?

@@ -310,7 +310,7 @@ fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take i
         if let Some(control) = drain {
             if pause_has_work(pause) {
                 if pause_progress(mut head, mut pause, control, held_write)? {
-                    let _ = channel.send(head.out, PubIn(e: Halt))
+                    let _ = send_input(head.out, Halt)
                     let _ = channel.send(control.events, RetirePlace)
                     let _ = channel.receive(control.finish)
                     return Ok(true)

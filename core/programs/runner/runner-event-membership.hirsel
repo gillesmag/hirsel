@@ -32,8 +32,8 @@ fn plain_settle[G: send, H: shareable + inert + send](mut _mode: (), mut b: Boar
 
 fn no_event_release[G: send, H: shareable + inert + send](mut _mode: (), mut _board: Board[G, H],
     mut _joined: List[Joiner], mut _waiting: List[Replies], mut _relay: List[Option[RelayTell]],
-    mut _rounds: RoundRegister, take _boundary: Box[EventBoundary], _staging: u64) -> u64 {
-    fail("runner: event on an ordinary publisher")
+    mut _rounds: RoundRegister, take boundary: Never, _staging: u64) -> u64 {
+    take boundary
 }
 
 fn event_leave(mut topics: EventTopics, all: Subscriptions, who: u64, sub: u32) {

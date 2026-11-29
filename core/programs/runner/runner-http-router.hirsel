@@ -290,7 +290,7 @@ fn http_router_with_policy[G: send, H: shareable + inert + send](registered: Reg
 
 fn http_read_finished[G: send, H: shareable + inert + send](state: HttpConnection[G, H]) {
     if let Some(access) = view state.reads {
-        let _ = channel.try_send(access.publisher, PubIn(e: Drained))
+        let _ = try_input(access.publisher, Drained)
     }
 }
 

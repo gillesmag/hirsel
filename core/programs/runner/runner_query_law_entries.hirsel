@@ -1,6 +1,5 @@
 fn owe_content_view(o: Owe) -> OweContent {
     match o.body {
-        Exact(body) => clone(body),
         Content(content) => OweContent(generations: clone(content.generations), rows: clone(
             content.rows), groups: clone(content.groups), ended: clone(content.ended),
             group_bytes: content.group_bytes, frame_limit: content.frame_limit),
@@ -164,4 +163,27 @@ fn install_subs_data(mut db: store.Db) -> Result[Qh, store.Error] waits {
     let ticket = store.seal(mut db, take declaration)?
     store.durable(mut db, ticket)?
     Ok(take handles)
+}
+
+fn plain_messages(inbox: PublisherInbox) -> View[Receiver[PublisherMessage[Never]]] in inbox {
+    let PlainInbox(from) = view inbox else {
+        fail("expected a plain publisher inbox")
+    }
+    from
+}
+
+fn event_messages(inbox: PublisherInbox) -> View[Receiver[PublisherMessage[Box[
+    EventBoundary]]]] in inbox {
+    let EventInbox(from) = view inbox else {
+        fail("expected an event publisher inbox")
+    }
+    from
+}
+
+fn event_sender(address: PublisherPost) -> View[Sender[PublisherMessage[Box[
+    EventBoundary]]]] in address {
+    let EventPost(to) = view address else {
+        fail("expected an event publisher address")
+    }
+    to
 }

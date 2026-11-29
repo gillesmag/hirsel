@@ -28,7 +28,7 @@ type JwtClient: send {
     clock: Clock,
     random: Random,
     head: Sender[runner.HeadInput],
-    post: Sender[runner.PubIn],
+    post: runner.PublisherPost,
     wire: Option[runner.BindGrant[JwtGrant]],
     token: Bytes
 }
@@ -103,7 +103,7 @@ pub fn no_jwt_at_rest(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: 
     let mut db = result.unwrap(store.open(tasks, d, c, r, options()))
     result.unwrap(install_data(mut db))
     let (head, inbox): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(64u64)
-    let mail = result.unwrap(runner.mailbox(4u64))
+    let mail = result.unwrap(runner.mailbox(4u64, RowsOnly))
     let seed = JwtClient(tasks: tasks, net: n, clock: c, random: r, head: take head,
         post: runner.post(mail), wire: take session_wire, token: take token)
     let driving = task.spawn(tasks, bytes 33554432u64, take seed, jwt_client)

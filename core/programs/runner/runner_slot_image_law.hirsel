@@ -405,7 +405,7 @@ fn image_law_bounds_and_cell(clock: Clock, random: Random) -> Result[(), String]
         "empty last query initial image")?
     image_law_expect(image_law_sub(mut board, key, 3u64, EmptyCover), list.new(), Some(0u64), true,
         "empty tail initial image")?
-    let Mailbox(rounds: take reserved, ..) = result.unwrap(mailbox(8u64))
+    let Mailbox(rounds: take reserved, ..) = result.unwrap(mailbox(8u64, RowsOnly))
     let mut rounds = take reserved
     let mut joined: List[Joiner] = list.new()
     let point = failed_read_owner(mut joined, mut rounds, 1u64)

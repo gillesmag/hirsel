@@ -240,6 +240,8 @@ pub fn start_text(problem: StartError) -> String {
         Open(IdentityUnknown) => string.push(mut line, "release identity is unavailable"),
         Open(StoreMismatch(expected, actual)) => string.push(mut line, store_mismatch(expected,
             actual)),
+        Open(MailboxModeMismatch) => string.push(mut line,
+            "publisher mailbox mode differs from registered entries"),
         Open(PublisherStopped) => string.push(mut line, "publisher stopped"),
         Open(KeyedOpDropped(dropped)) => keyed_open_report(mut line, dropped.op,
             "has an unbound live claim"),

@@ -45,7 +45,7 @@ type RoomHooks {
     close: fn(mut RoomPlan, WireConfig),
     shortage: fn(RoomPlan, WireConfig, u64) -> Option[Bound],
     schema: fn(Bytes, List[SlotSchema], RoomEntry) -> Result[Bytes, RegisterError],
-    start: fn(RoomPlan, WireConfig, u64, Sender[PubIn], Tasks, Random) -> Result[Option[(RoomLink,
+    start: fn(RoomPlan, WireConfig, u64, PublisherPost, Tasks, Random) -> Result[Option[(RoomLink,
         Task[()])], StartError] waits,
     open: fn(take RoomLink, RoomSession, Sender[WireEvent]) -> Result[RoomOwner, Capacity],
     join: fn(mut RoomOwner, u32, u64, take RoomRequest, take Caller) -> Result[(), Refusal],
@@ -297,7 +297,7 @@ fn room_membership_charge(bounds: RoomBounds, arg_limit: u64) -> u64 {
         option.unwrap(charge.seq(bytes[u32], peers)) + option.unwrap(charge.seq(bytes[u8], peers))
 }
 
-fn start_room_relay(plan: RoomPlan, c: WireConfig, limit: u64, pub_to: Sender[PubIn], tasks: Tasks,
+fn start_room_relay(plan: RoomPlan, c: WireConfig, limit: u64, pub_to: PublisherPost, tasks: Tasks,
     random: Random) -> Result[Option[(RoomLink, Task[()])], StartError] waits {
     let hooks = match plan.hooks {
         Some(make) => make(),
@@ -326,7 +326,7 @@ fn room_shortage(plan: RoomPlan, c: WireConfig, limit: u64) -> Option[Bound] {
     None
 }
 
-fn spawn_room_relay(plan: RoomPlan, c: WireConfig, limit: u64, pub_to: Sender[PubIn], tasks: Tasks,
+fn spawn_room_relay(plan: RoomPlan, c: WireConfig, limit: u64, pub_to: PublisherPost, tasks: Tasks,
     random: Random) -> Result[Option[(RoomLink, Task[()])], StartError] waits {
     if plan.roster == 0u64 {
         return Ok(None)
@@ -336,7 +336,7 @@ fn spawn_room_relay(plan: RoomPlan, c: WireConfig, limit: u64, pub_to: Sender[Pu
     }
     let relay_fixed = room_relay_fixed_bytes(limit, c.room_policy)
     let (answer, reply): (Sender[Latest[RoundAt]], Receiver[Latest[RoundAt]]) = channel.new(1u64)
-    if let Error(_) = channel.send(pub_to, PubIn(e: RoomRounds(take answer))) {
+    if let Error(_) = send_input(pub_to, RoomRounds(take answer)) {
         return Error(Open(PublisherStopped))
     }
     let Ok(take rounds) = channel.receive(reply) else {

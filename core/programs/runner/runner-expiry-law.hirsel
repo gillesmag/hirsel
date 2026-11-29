@@ -144,7 +144,7 @@ fn served_expiring(r: Random, tasks: Tasks, n: Net, f: fn(take Expiring) -> () w
     let db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 2147483648u64,
         store.default_settings())))
     let (head, inbox) = calls_inbox()
-    let mail = result.unwrap(runner.mailbox(4u64))
+    let mail = result.unwrap(runner.mailbox(4u64, RowsOnly))
     let credential = ingress.credential(r)
     let d = Drive(head: take head, post: runner.post(mail), clock: c, tasks: tasks, net: n,
         random: r, token: take credential, accepted: None, birth: host.wall_ms(c))

@@ -89,7 +89,7 @@ fn recovery_ws_grants(tasks: Tasks) -> PlaceGrants[()] {
 type RecoveryWs: send {
     listener: Listener,
     head: Sender[HeadInput],
-    publisher: Sender[PubIn],
+    publisher: PublisherPost,
     clock: Clock,
     random: Random,
     tasks: Tasks,
@@ -152,7 +152,7 @@ fn recovery_http(take job: RecoveryHttp) waits {
 type RecoveryServers: send {
     net: Net,
     head: Sender[HeadInput],
-    publisher: Sender[PubIn],
+    publisher: PublisherPost,
     clock: Clock,
     random: Random,
     tasks: Tasks,
@@ -235,7 +235,7 @@ pub fn recovery_main(root: Dir, net: Net, clock: Clock, random: Random, tasks: T
         }
         let db = result.unwrap(store.open(tasks, directory, clock, random, options))
         let (head, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(32u64)
-        let mail = result.unwrap(mailbox(16u64))
+        let mail = result.unwrap(mailbox(16u64, RowsOnly))
         let work = task.spawn(tasks, bytes 50331648u64, RecoveryServers(net, head: take head,
             publisher: post(mail), clock, random, tasks, out, input), recovery_servers)
         result.unwrap(place_head_selected(take db, Reopen, code.describe(recovery_place),

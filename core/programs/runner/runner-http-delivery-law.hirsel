@@ -41,21 +41,21 @@ fn l15_timers(tasks: Tasks) waits {
     list.fill(mut maximum, MAX_RETURNED_BYTES, b'x')
     let returned = Returned(take maximum)
     let (head_to, head_from): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(6u64)
-    let (pub_to, pub_from): (Sender[PubIn], Receiver[PubIn]) = channel.new(1u64)
+    let (pub_to, pub_from): (PublisherPost, PublisherInbox) = publisher_channel(1u64, RowsOnly)
     let short_start = bound bytes (expected - 1u64) {
         start_relay(reg, head_to, pub_to, time, tasks, cfg)
     }
     if let Ok(Error(Overloaded)) = short_start {} else {
         fail("L15 relay admitted one byte below its allowance")
     }
-    if let Error(Empty) = channel.try_receive(pub_from) {} else {
+    if let Error(Empty) = channel.try_receive(plain_messages(pub_from)) {} else {
         fail("L15 refused relay joined the publisher")
     }
     let started = bound bytes expected {
         start_relay(reg, head_to, pub_to, time, tasks, cfg)
     }
     let (take endpoint, take owner_task) = result.unwrap(result.unwrap(take started))
-    if let Ok(PubIn(e: RelayJoined(_))) = channel.try_receive(pub_from) {} else {
+    if let Ok(Command(RelayJoined(_))) = channel.try_receive(plain_messages(pub_from)) {} else {
         fail("L15 admitted relay did not join the publisher")
     }
     let _ = std.task.cancel_join(take owner_task)
@@ -451,7 +451,7 @@ fn l15_place(mut r: Registry[(), HttpLawHandles]) -> Result[(), RegisterError] {
 
 type L15Drive: send {
     head: Sender[HeadInput],
-    publisher: Sender[PubIn],
+    publisher: PublisherPost,
     clock: Clock,
     random: Random,
     tasks: Tasks,
@@ -551,8 +551,9 @@ fn l15_relay(take input: L15Relay) waits {
     }
 }
 
-fn l15_start_relay(reg: Registry[(), HttpLawHandles], head: Sender[HeadInput], pub_to: Sender[
-    PubIn], clock: Clock, tasks: Tasks, cfg: RelayConfig) -> (Relay, Task[()], Receiver[()]) waits {
+fn l15_start_relay(reg: Registry[(), HttpLawHandles], head: Sender[HeadInput],
+    pub_to: PublisherPost, clock: Clock, tasks: Tasks, cfg: RelayConfig) -> (Relay, Task[()],
+    Receiver[()]) waits {
     let (ready, from): (Sender[Relay], Receiver[Relay]) = channel.new(1u64)
     let (join_to, joined): (Sender[()], Receiver[()]) = channel.new(1u64)
     let key_max = relay_key_max(reg.t, list.len(reg.slots))
@@ -563,7 +564,7 @@ fn l15_start_relay(reg: Registry[(), HttpLawHandles], head: Sender[HeadInput], p
         L15Relay(seed: take seed, joined: take join_to), l15_relay)
     let endpoint = result.unwrap(channel.receive(from))
     let held: List[Option[RelayTell]] = list.with_capacity(cfg.positions_max)
-    result.unwrap(channel.send(pub_to, PubIn(e: RelayJoined(take held))))
+    result.unwrap(send_input(pub_to, RelayJoined(take held)))
     (take endpoint, take child, take joined)
 }
 
@@ -682,7 +683,7 @@ fn l15_disk(directory: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net
     options.settings.stream_retention_ms = Some(18446744073709551615u64)
     let db = result.unwrap(store.open(tasks, directory, clock, random, options))
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(16u64)
-    let publisher_in = result.unwrap(mailbox(16u64))
+    let publisher_in = result.unwrap(mailbox(16u64, RowsOnly))
     let seed = L15Drive(head: take head, publisher: post(publisher_in), clock, random, tasks, net,
         reopening)
     let work = task.spawn(tasks, bytes 16777216u64, take seed, l15_native)
@@ -834,7 +835,7 @@ fn http_request_retire_after_forward(parent: Dir, clock: Clock, random: Random, 
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(16u64)
     let (retired_to, retired_from): (Sender[List[store.StreamKey]], Receiver[List[
         store.StreamKey]]) = channel.new(1u64)
-    let publisher_in = result.unwrap(mailbox(16u64))
+    let publisher_in = result.unwrap(mailbox(16u64, RowsOnly))
     let drive = L15Drive(head: take head, publisher: post(publisher_in), clock, random, tasks, net,
         reopening: false)
     let caller_task = task.spawn(tasks, bytes 16777216u64, L15RetireDrive(drive: take drive,
@@ -865,7 +866,7 @@ fn http_request_retire_after_forward(parent: Dir, clock: Clock, random: Random, 
 
 type DeliveryCarryDrive: send {
     head: Sender[HeadInput],
-    publisher: Sender[PubIn],
+    publisher: PublisherPost,
     clock: Clock,
     random: Random,
     tasks: Tasks,
@@ -936,7 +937,7 @@ fn delivery_carry_cycle(dir: Dir, time: Clock, random: Random, tasks: Tasks, net
     let (take reg, take handles, _) = result.unwrap(head_prepare(mut db, Install(fate.none()),
         false, definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(16u64)
-    let mail = result.unwrap(mailbox(16u64))
+    let mail = result.unwrap(mailbox(16u64, RowsOnly))
     let seed = DeliveryCarryDrive(head: take head, publisher: post(mail), clock: time, random,
         tasks, net, stage, birth)
     let work = task.spawn(tasks, bytes 16777216u64, take seed, delivery_carry_drive)
@@ -1111,7 +1112,7 @@ fn http_invisible_retry_keeps_one_effect(d: Dir, random: Random, tasks: Tasks, n
     let (take reg, take handles, _) = result.unwrap(head_prepare(mut db, Install(fate.none()),
         false, definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(16u64)
-    let mail = result.unwrap(mailbox(16u64))
+    let mail = result.unwrap(mailbox(16u64, RowsOnly))
     let seed = KeyedHorizonDrive(head: take head, publisher: post(mail), clock: time,
         hand: take wall, random, tasks, net)
     let work = task.spawn(tasks, bytes 16777216u64, take seed, invisible_retry_drive)

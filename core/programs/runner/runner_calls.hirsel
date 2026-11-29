@@ -328,7 +328,7 @@ type Conn = Socket(wire_client.Conn, Task[Result[(), std.wsock.Error]], u64) | H
 
 type Drive: send {
     head: Sender[runner.HeadInput],
-    post: Sender[runner.PubIn],
+    post: runner.PublisherPost,
     clock: Clock,
     tasks: Tasks,
     net: Net,
@@ -480,7 +480,7 @@ fn served_on_with_place(take fresh: store.Db, c: Clock, tasks: Tasks, n: Net, r:
         33554432u64
     }
     let (head, inbox) = calls_inbox()
-    let mail = result.unwrap(runner.mailbox(4u64))
+    let mail = result.unwrap(runner.mailbox(4u64, RowsOnly))
     let credential = ingress.credential(r)
     list.append(mut token, credential)
     let mut forwarding: Option[Task[()]] = None

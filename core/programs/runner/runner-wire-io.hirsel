@@ -66,7 +66,7 @@ const MAX_RETURNED_BYTES: u64 = DONE_MAX - DONE_POSITION_BYTES - RETURNED_OUTCOM
 
 // WIRE W3b. The service owns admission, dedup and outcomes.
 // Each owner holds the one publisher sender. Another transport calls the same dispatch.
-pub type ServiceInput: send = WAttach(Ip, Sender[WireEvent], Sender[PubIn]) | WClient(Frame, u64)
+pub type ServiceInput: send = WAttach(Ip, Sender[WireEvent], PublisherPost) | WClient(Frame, u64)
     | WRunner(Notice) | WGrantedDone(Tick, Outcome) | WPrepared(Box[ServicePlan]) | WDrained | WSent
     | WDropped | WEventPrefix(bool, List[(u32, u64)]) | WPoll(bool) | WClose(u64) | WForce
 

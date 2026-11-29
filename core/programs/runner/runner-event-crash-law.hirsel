@@ -102,7 +102,8 @@ pub fn event_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, o
     let mut reg = result.unwrap(placed(code.describe(board_place), 1048576u64))
     prepare_event_writers(mut reg)
     let key: Bytes = clone(reg.t.rows[0u64].key)
-    let Mailbox(to: take to, from: take inbox, rounds: take rounds) = result.unwrap(mailbox(8u64))
+    let Mailbox(to: take to, from: take inbox, rounds: take rounds) = result.unwrap(mailbox(8u64,
+        WithEvents))
     let (ready, started): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
         channel.new(1u64)
     let job = Publish(placing: placing_at(code.describe(board_place), 1048576u64),
@@ -132,7 +133,7 @@ pub fn event_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, o
             Admitted(_) if !acknowledged => (),
             _ => fail("unexpected recovered call disposition"),
         }
-        result.unwrap(channel.send(to, PubIn(e: Halt)))
+        result.unwrap(send_input(to, Halt))
         result.unwrap(task.join(take publishing))
         result.unwrap(store.close(take db))
         return Ok(())
@@ -156,7 +157,7 @@ pub fn event_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, o
     let CommittedOutput(take saved, Some(take tail)) = take served else {
         fail("missing deciding output")
     }
-    let Mailbox(to: take held_to, from: take held, ..) = result.unwrap(mailbox(1u64))
+    let Mailbox(to: take held_to, from: take held, ..) = result.unwrap(mailbox(1u64, WithEvents))
     let mut hd = Head(publisher_funded: store.reader_pins_active(db), db: take db,
         publish_images: true, anonymous: anonymous_streams(), r: take reg, h: arc.new(take h),
         out: take held_to, busy: map.new(), waiting: list.new(), group: list.new(), last: Some(
@@ -167,10 +168,10 @@ pub fn event_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, o
     if !after_ack {
         fail("head passed the held durability gate")
     }
-    let Ok(PubIn(e: EventReleased(take boundary))) = channel.try_receive(held) else {
+    let Ok(EventReleased(take boundary)) = channel.try_receive(event_messages(held)) else {
         fail("post-ack release missing")
     }
-    result.unwrap(channel.send(to, PubIn(e: EventReleased(take boundary))))
+    result.unwrap(send_boundary(to, take boundary))
     let Ok(WireEvent(e: FromRunner(take delivered))) = channel.receive(peer.inbox) else {
         fail("missing post-ack round")
     }

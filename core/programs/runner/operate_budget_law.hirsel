@@ -426,12 +426,12 @@ fn restored_publisher_rows(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, en
         let at = store.main_commit_version(owned)
         let (take to, take publisher_task) = start_publisher(owned, true, placing_at(code.describe(
             subs_place), 1048576u64), 1048576u64, arc.new(Qh(t: take rows)), result.unwrap(mailbox(
-            8)), tasks, 4194304u64) ?=> |problem| start_text(Open(take problem))
+            8, RowsOnly)), tasks, 4194304u64) ?=> |problem| start_text(Open(take problem))
         let who = fixture_owner(to, law_caller(1))
         fixture_subscribe(who, 1, query_key(code.describe(q1)), no_arg())
         let reply = result.unwrap(fixture_receive(who))
         fixture_close(take who)
-        let _ = channel.send(to, PubIn(e: Halt))
+        let _ = send_input(to, Halt)
         result.unwrap(task.join(take publisher_task))
         result.unwrap(store.close(take owned))
         let Batched(batch) = take reply else {

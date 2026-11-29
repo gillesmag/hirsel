@@ -147,7 +147,7 @@ type Server: send {
     args: Args,
     out: Stdout,
     head: Sender[runner.HeadInput],
-    post: Sender[runner.PubIn]
+    post: runner.PublisherPost
 }
 
 fn bind_test(random: Random, credential: Bytes) -> Result[runner.BoundCaller, runner.BindRefusal] {
@@ -235,7 +235,7 @@ fn fault_listener(n: Net, c: Clock, tasks: Tasks, out: Stdout, reject: bool) -> 
         },
         Error(_) => return Error(Exit(status: 1u8)),
     }
-    let mail = result.unwrap(runner.mailbox(1u64))
+    let mail = result.unwrap(runner.mailbox(1u64, RowsOnly))
     let mut config = runner.wire_defaults(0u64)
     if reject {
         config.budget = 100u64
@@ -305,7 +305,7 @@ fn serve_place(n: Net, c: Clock, random: Random, tasks: Tasks, a: Args, out: Std
     let _ = result.unwrap(store.admit(mut db, stream, 0u64, store.request_digest(retired(),
         list.new())))
     let (head, inbox): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(64u64)
-    let mail = result.unwrap(runner.mailbox(64u64))
+    let mail = result.unwrap(runner.mailbox(64u64, RowsOnly))
     let seed = Server(net: n, clock: c, tasks: tasks, random: random, args: a, out: out,
         head: take head, post: runner.post(mail))
     let h = task.spawn(tasks, bytes 1073741824u64, take seed, server)

@@ -82,8 +82,7 @@ fn wire_subscribed[G: send](mut s: WireSession[G], mut work: WireWork, sub: u32,
             input: take input))
     } else {
         list.reserve(mut s.pub_subs, 1u64)
-        let sent = channel.try_send(wire_publisher(s), PubIn(e: WireSubscribed(who, sub, generation,
-            take input)))
+        let sent = try_input(wire_publisher(s), WireSubscribed(who, sub, generation, take input))
         if let Error(_) = take sent {
             wire_end(mut s, mut work.state.output, sub, Refused(Overloaded));
             return
@@ -219,7 +218,7 @@ fn wire_apply_subscribe[G: send](mut s: WireSession[G], mut work: WireWork, sub:
             taken: Some(latest.handle(taken)), first: take first, http_credit: None)
     }
     // v2.22: the owner's loop sends the Join with a waiting send (§3); it holds no sub yet.
-    work.state.join = Some(PubIn(e: Joined(take join)))
+    work.state.join = Some(Joined(take join))
     work.state.fence = Some(take fence)
     s.progress = Some(take token)
     s.taken = Some(take taken)
@@ -292,7 +291,7 @@ fn wire_flush_subscriptions[G: send](mut s: WireSession[G], mut work: WireWork) 
     while at < list.len(s.pub_subs) {
         let sub = s.pub_subs[at]
         if let None = sub_generation(s.subs, sub) {
-            if let Error(_) = channel.send(to_pub, PubIn(e: Unsubscribed(who, sub))) {
+            if let Error(_) = send_input(to_pub, Unsubscribed(who, sub)) {
                 return
             }
             let _ = list.remove(mut s.pub_subs, at)
@@ -304,8 +303,7 @@ fn wire_flush_subscriptions[G: send](mut s: WireSession[G], mut work: WireWork) 
         let DeferredSub(sub: sub, generation: generation, input: take input) = list.remove(
             mut s.deferred_subs, 0u64)
         list.reserve(mut s.pub_subs, 1u64)
-        if let Error(_) = channel.send(to_pub, PubIn(e: WireSubscribed(who, sub, generation,
-            take input))) {
+        if let Error(_) = send_input(to_pub, WireSubscribed(who, sub, generation, take input)) {
             return
         }
         list.push(mut s.pub_subs, sub)

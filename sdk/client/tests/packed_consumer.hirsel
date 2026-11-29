@@ -77,7 +77,7 @@ fn schema(mut d: store.Declare) -> Result[Handles, store.Error] {
 
 type Publisher: send {
     head: Sender[runner.HeadInput],
-    post: Sender[runner.PubIn]
+    post: runner.PublisherPost
 }
 
 fn first_batch(take publisher: Publisher) -> runner.Frame waits {
@@ -123,7 +123,7 @@ fn payload(out: Stdout, clock: Clock, random: Random, tasks: Tasks) -> Result[()
         _ => fail("expected the fixture row to commit"),
     }
     let (head, inbox): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(64u64)
-    let mail = result.unwrap(runner.mailbox(8u64))
+    let mail = result.unwrap(runner.mailbox(8u64, RowsOnly))
     let job = task.spawn(tasks, bytes 1048576u64, Publisher(head: take head, post: runner.post(
         mail)), first_batch)
     result.unwrap(runner.place_head(take db, code.describe(place), 1048576u64, None, code.describe(

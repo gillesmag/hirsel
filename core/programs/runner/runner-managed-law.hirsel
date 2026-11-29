@@ -121,6 +121,8 @@ fn opened_text(e: runner.OpenError) -> String {
         IdentityUnknown => "calls: place_head: image identity is unavailable",
         Unsettled(_) => "calls: place_head: a held run has no fate",
         SessionCleanup(..) => "calls: place_head: session cleanup failed",
+        MailboxModeMismatch =>
+            "calls: place_head: publisher mailbox mode differs from registered entries",
         PublisherStopped => "calls: place_head: publisher stopped",
         InstallVersion(_) => "calls: place_head: wrong install activation",
         PredecessorChanged(_) => "calls: place_head: install predecessor changed",

@@ -56,7 +56,7 @@ fn arg(n: u64) -> Bytes {
 
 type D: send {
     head: Sender[runner.HeadInput],
-    post: Sender[runner.PubIn],
+    post: runner.PublisherPost,
     clock: Clock,
     tasks: Tasks,
     net: Net,
@@ -144,7 +144,7 @@ pub fn main(clock: Clock, random: Random, tasks: Tasks, net: Net, argv: Args) ->
         k = next
     }
     let (head, inbox): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(64u64)
-    let mail = result.unwrap(runner.mailbox(4u64))
+    let mail = result.unwrap(runner.mailbox(4u64, RowsOnly))
     let d = D(head: take head, post: runner.post(mail), clock: clock, tasks: tasks, net: net,
         random: random, covered: covered)
     let driving = task.spawn(tasks, bytes 33554432u64, take d, drive)

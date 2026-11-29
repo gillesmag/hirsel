@@ -310,12 +310,12 @@ pub fn law_calls_held_head(c: Clock, tasks: Tasks, n: Net, r: Random) -> bool wa
         64u64)
     let mut holder = task.spawn(tasks, bytes 65536u64, Holding(from: take from, hold: take held_to,
         clock: c), holding)
-    let mail = result.unwrap(runner.mailbox(1u64))
+    let mail = result.unwrap(runner.mailbox(1u64, RowsOnly))
     let post = runner.post(mail)
     let credential = ingress.credential(r)
     let db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
         store.default_settings())))
-    let d = Drive(head: channel.sender(head), post: channel.sender(post), clock: c, tasks: tasks,
+    let d = Drive(head: channel.sender(head), post: runner.share_post(post), clock: c, tasks: tasks,
         net: n, random: r, token: clone(credential), accepted: None, birth: host.wall_ms(c))
     let s0 = conn(d, 0u64)
     ask(s0, c, 0u64, 0u64, k_write(), u64_arg(1u64), 2000000u64)
@@ -519,7 +519,7 @@ pub fn law_atomic_migration(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool w
     let options = disk_options()
     let db = result.unwrap(store.open(tasks, d, c, r, options))
     let (_, inbox): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(1)
-    let mail = result.unwrap(runner.mailbox(1))
+    let mail = result.unwrap(runner.mailbox(1, RowsOnly))
     let opened = runner.place_head(take db, code.describe(place), N_PLACE, Some(code.describe(
         migration_second_refuses)), code.describe(schema), take inbox, take mail, tasks, 1048576)
     if let Error(Migrate(Full(_))) = opened {} else {
@@ -647,7 +647,7 @@ pub fn law_duplicate_own_reply(c: Clock, r: Random, tasks: Tasks) -> bool waits 
         return false
     }
     let (head, inbox): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(4u64)
-    let mail = result.unwrap(runner.mailbox(4u64))
+    let mail = result.unwrap(runner.mailbox(4u64, RowsOnly))
     let driving = task.spawn(tasks, bytes 1048576u64, NoteDriver(head: take head,
         birth: store.keyed_time(db)), drive_notes)
     let ended = runner.place_head(take db, code.describe(note_place), N_PLACE, None, code.describe(

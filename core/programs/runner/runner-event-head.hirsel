@@ -66,7 +66,7 @@ fn release_events[G: send, H: shareable + inert + send](mut hd: Head[G, H], take
     }
     let answers = group_answers(mut hd.busy, take group)
     let boundary = EventBoundary(image: take image, tail: take tail, answers: take answers)
-    if let Error(_) = channel.send(hd.out, PubIn(e: EventReleased(box.new(take boundary)))) {
+    if let Error(_) = send_boundary(hd.out, box.new(take boundary)) {
         hd.cut = true
         return Ok(())
     }

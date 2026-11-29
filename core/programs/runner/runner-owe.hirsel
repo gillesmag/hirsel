@@ -44,7 +44,7 @@ fn reset_failed(reason: OweReset) -> bool {
     reason.reasons & READ_RESET != 0u8
 }
 
-type OweBody: send = Content(OweContent) | Reset(OweReset) | Exact(OweContent)
+type OweBody: send = Content(OweContent) | Reset(OweReset)
 
 type Owe: send {
     session: u64,
@@ -108,14 +108,12 @@ fn merge_owe(mut into: Owe, take from: Owe) {
     let Owe(session: _, version: v, body: take incoming) = take from
     let prior = replace(mut into.body, Reset(OweReset(reasons: 0u8)))
     into.body = match take prior {
-        Exact(_) => fail("runner: offered round returned to repair"),
         Reset(reset) => match take incoming {
             Reset(add) => Reset(OweReset(reasons: reset.reasons | add.reasons)),
             _ => Reset(take reset),
         },
         Content(content0) => match take incoming {
             Reset(take reset) => Reset(take reset),
-            Exact(_) => fail("runner: offered round returned to repair"),
             Content(take add0) => {
                 let mut content = content0
                 let OweContent(generations: take add_generations, rows: take add_rows,
@@ -145,29 +143,6 @@ fn merge_owe(mut into: Owe, take from: Owe) {
                 }
                 Content(take content)
             },
-        },
-    }
-}
-
-fn exact_body(content: OweBody) -> bool {
-    if let Exact(_) = content {
-        return true
-    }
-    false
-}
-
-fn marking_exact(take content: OweBody, exact: bool) -> OweBody {
-    match take content {
-        Reset(take reset) => Reset(take reset),
-        Exact(take body) => if exact {
-            Exact(take body)
-        } else {
-            Content(take body)
-        },
-        Content(take body) => if exact {
-            Exact(take body)
-        } else {
-            Content(take body)
         },
     }
 }

@@ -84,7 +84,7 @@ fn corpus_served(tasks: Tasks, f: fn(take Corpus) -> String waits) -> String wai
     let followed = result.unwrap(store.follow(mut db, branch))
     let reader = result.unwrap(store.reader(db, 0u64))
     let (head, inbox) = calls_inbox()
-    let mail = result.unwrap(runner.mailbox(4u64))
+    let mail = result.unwrap(runner.mailbox(4u64, RowsOnly))
     let credential = ingress.credential(r)
     let d = Drive(head: take head, post: runner.post(mail), clock: c, tasks: tasks, net: n,
         random: r, token: clone(credential), accepted: None, birth: host.wall_ms(c))

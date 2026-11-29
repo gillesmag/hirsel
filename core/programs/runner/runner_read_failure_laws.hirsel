@@ -106,7 +106,7 @@ fn read_failure_case(c: Clock, r: Random, problem: FailedRead, phase: ReadPhase)
     let mut b = Board(r: take bound_registry, h: arc.new(store.copy_env(h)),
         read_handle: take reader, reads: publisher_reads(), base: RowsAt(take base), newest: None,
         subs: subscriptions())
-    let Mailbox(rounds: take reserved, ..) = result.unwrap(mailbox(8u64))
+    let Mailbox(rounds: take reserved, ..) = result.unwrap(mailbox(8u64, RowsOnly))
     let mut rounds = take reserved
     let mut joined: List[Joiner] = list.new()
     let owner = failed_read_owner(mut joined, mut rounds, 1u64)

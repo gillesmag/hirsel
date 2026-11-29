@@ -48,7 +48,7 @@ fn string_arg(n: u64, trailing: bool) -> Bytes {
 
 type D: send {
     head: Sender[runner.HeadInput],
-    post: Sender[runner.PubIn],
+    post: runner.PublisherPost,
     clock: Clock,
     tasks: Tasks,
     flood: u64,
@@ -110,7 +110,7 @@ pub fn main(clock: Clock, random: Random, tasks: Tasks, argv: Args, net: Net) ->
         1074790400u64, store.default_settings())))
     let _ = result.unwrap(store.bind_declaration(mut db, Migrate, schema))
     let (head, inbox): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(64u64)
-    let mail = result.unwrap(runner.mailbox(4u64))
+    let mail = result.unwrap(runner.mailbox(4u64, RowsOnly))
     let d = D(head: take head, post: runner.post(mail), clock: clock, tasks: tasks, flood: flood,
         net: net, random: random)
     let driving = task.spawn(tasks, bytes 33554432u64, take d, drive)

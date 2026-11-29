@@ -300,7 +300,7 @@ fn activation_settles_held(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
     let running = trigger_law_grant_task(tasks, h2)
     let drive = result.unwrap(make_trigger_drive(clone(t), c, tasks, take to, r2, take config,
         trigger_law_attempts(running)))
-    let (out, published): (Sender[PubIn], Receiver[PubIn]) = channel.new(32u64)
+    let (out, published): (PublisherPost, PublisherInbox) = publisher_channel(32u64, RowsOnly)
     let mut head = Head(publisher_funded: store.reader_pins_active(db), db: take db,
         publish_images: true, anonymous: anonymous_streams(), r: take reg2, h: arc.new(take h2),
         out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None,

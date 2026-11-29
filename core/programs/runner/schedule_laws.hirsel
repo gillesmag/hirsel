@@ -370,7 +370,7 @@ fn head_sweeps_expired_rows(random: Random, tasks: Tasks) -> Result[(), store.Er
     let (take made, h) = expiry_law_store(time, random,[1100u64, 1200u64, 0u64, 1200u64, 1300u64,
         0u64, 0u64])?
     let (to_head, from_head): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(2u64)
-    let Mailbox(to: take out, from: take published, ..) = result.unwrap(mailbox(8u64))
+    let Mailbox(to: take out, from: take published, ..) = result.unwrap(mailbox(8u64, RowsOnly))
     let entries: Registry[(), ()] = registry()
     let policy = result.unwrap(window_settings(
         b"operator.Settings(place_template: Some(Place(upkeep: Some(Upkeep(jobs: Some([Sweep]), sweep_bytes: Some(1))))))",
@@ -390,7 +390,7 @@ fn head_sweeps_expired_rows(random: Random, tasks: Tasks) -> Result[(), store.Er
     let db = take kept
     // One release per sweep commit, in order, each serving the rows left.
     let mut served: List[u64] = list.new()
-    while let Ok(PubIn(e: take message)) = channel.try_receive(published) {
+    while let Ok(Command(take message)) = channel.try_receive(plain_messages(published)) {
         if let Released(Release(snapshot: Some(take at), ..)) = take message {
             list.push(mut served, expiry_law_keys(db, at, h.rows)?)
         }
