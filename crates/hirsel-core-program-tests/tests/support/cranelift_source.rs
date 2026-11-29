@@ -269,3 +269,42 @@ fn simd_cranelift_matches_evaluator() {
         execute(&module, &runs, false);
     }
 }
+
+#[test]
+fn float_simd_stored_oracle() {
+    if EMULATED {
+        float_simd::verify_fp_controls(|program, _, caller| run_float_simd(program, caller, None));
+    }
+    let support = match NATIVE.arch() {
+        hirsel_core_layout::Arch::X86_64 => {
+            Some(fs::read(input_path("HIRSEL_BASELINE_FMA")).unwrap())
+        }
+        hirsel_core_layout::Arch::Aarch64 => None,
+    };
+    float_simd::replay(NATIVE_TARGET, &[()], |(), program, _, caller| {
+        run_float_simd(program, caller, support.clone())
+    });
+}
+
+fn run_float_simd(
+    program: &hirsel_core_program_tests::SourceProgram,
+    caller: &str,
+    support: Option<Vec<u8>>,
+) -> std::process::Output {
+    let scratch = NativeArtifacts::new();
+    fs::write(
+        scratch.path().join("input.o"),
+        program.verified_cranelift_object(NATIVE, support),
+    )
+    .unwrap();
+    let binary = link_program(&scratch, caller);
+    let mut command = match NATIVE.arch() {
+        hirsel_core_layout::Arch::X86_64 => {
+            let mut command = Command::new(input_path("HIRSEL_QEMU_X86_64"));
+            command.args(["-cpu", "Nehalem"]).arg(binary);
+            command
+        }
+        hirsel_core_layout::Arch::Aarch64 => native_command(&binary, false),
+    };
+    command.output().unwrap()
+}

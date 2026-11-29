@@ -1,16 +1,11 @@
-use super::*;
+use super::{FuncId, Output, SourceProgram};
 
-pub(super) fn verify() {
+pub(crate) fn verify(run: impl FnOnce(&SourceProgram, &[FuncId], &str) -> Output) {
     let source = include_str!("../../../../bench/float-simd/entry/main.hirsel");
     let (program, names) = hirsel_core_program_tests::SourceProgram::lower(source, None);
-    let function = &program.functions[names["fp_checks"].index()];
+    let id = names["fp_checks"];
+    let function = &program.functions[id.index()];
     let symbol = program.identity(function.instance).symbol();
-    let scratch = NativeArtifacts::new();
-    fs::write(
-        scratch.path().join("input.o"),
-        program.verified_cranelift_object(NATIVE, None),
-    )
-    .unwrap();
     let caller = format!(
         r#"
 #include <stdint.h>
@@ -46,8 +41,7 @@ int main(void) {{
 "#,
         sites = program.site_bindings(),
     );
-    let binary = link_program(&scratch, &caller);
-    let output = native_command(&binary, false).output().unwrap();
+    let output = run(&program, &[id], &caller);
     print!("{}", String::from_utf8_lossy(&output.stdout));
     assert!(
         output.status.success(),

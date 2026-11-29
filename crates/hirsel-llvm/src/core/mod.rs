@@ -24,6 +24,7 @@ pub use engine::{
 };
 mod expose;
 mod fast;
+mod float_simd;
 mod flow;
 mod forward;
 mod frame;
@@ -389,11 +390,11 @@ struct EmissionFacts<'a> {
     neutral: Option<&'a BTreeSet<hirsel_core_ids::ContentHash>>,
     prepay_step_trees: bool,
     release_sites: bool,
-    versions: Option<&'a BTreeSet<hirsel_core_ids::ContentHash>>,
+    versions: Option<&'a versions::Program>,
     no_jump_tables: bool,
 }
 #[cfg(hirsel_lazy_core)]
-pub(crate) fn versioned_program(modules: &[&Module]) -> BTreeSet<hirsel_core_ids::ContentHash> {
+pub(crate) fn versioned_program(modules: &[&Module]) -> versions::Program {
     versions::program(modules)
 }
 #[cfg(hirsel_lazy_core)]
@@ -1155,7 +1156,7 @@ pub(crate) fn emit_native_module_in_context(
     observe_charge: bool,
     debug_lines: bool,
     neutral: &BTreeSet<hirsel_core_ids::ContentHash>,
-    versions: Option<&BTreeSet<hirsel_core_ids::ContentHash>>,
+    versions: Option<&versions::Program>,
 ) -> Result<crate::construction::NativeModule> {
     native_module(
         module,
@@ -1884,24 +1885,6 @@ impl FunctionEmitter<'_> {
             &CallAttrs::default(),
         )
     }
-    fn canonical(&mut self, t: Ty, x: &Value) -> Value {
-        if !t.is_float() {
-            return x.clone();
-        }
-        let lt = ty(t);
-        let nan = self.cmp(Predicate::Uno, &lt, x, x);
-        let bits = if size(t) == 4 {
-            2143289344
-        } else {
-            9221120237041090560
-        };
-        let quiet = Value::Bitcast {
-            from: bits_ty(t),
-            bits,
-            to: lt.clone(),
-        };
-        self.select(&lt, &nan, &quiet, x)
-    }
     fn fail_if(&mut self, flag: &Value, fail: Option<BlockId>, cause: u8) -> Result<()> {
         self.branch_failure(flag, fail, Some(cause));
         Ok(())
@@ -2116,24 +2099,31 @@ impl FunctionEmitter<'_> {
                 right,
                 addend,
             } => {
-                let t = self.vty(left);
-                let lt = ty(t);
-                let a = self.numeric(left);
-                let b = self.numeric(right);
-                let c = self.numeric(addend);
-                let x = self.intrinsic(
-                    if size(t) == 4 {
-                        "llvm.fma.f32"
-                    } else {
-                        "llvm.fma.f64"
-                    },
-                    lt.clone(),
-                    &[arg(lt.clone(), a), arg(lt.clone(), b), arg(lt, c)],
-                );
-                self.put(result, &x);
+                self.scalar_fma(result, left, right, addend);
             }
-            Inst::SimdTernary { .. } | Inst::SimdShuffle { .. } | Inst::SimdExtract { .. } => {
-                return Err(Error::Unsupported("float SIMD operation".into()));
+            Inst::SimdTernary {
+                result,
+                op,
+                left,
+                right,
+                third,
+            } => {
+                self.simd_ternary(result, op, left, right, third);
+            }
+            Inst::SimdShuffle {
+                result,
+                left,
+                right,
+                lanes,
+            } => {
+                self.simd_shuffle(result, left, right, lanes);
+            }
+            Inst::SimdExtract {
+                result,
+                operand,
+                index,
+            } => {
+                self.simd_extract(result, operand, index);
             }
             Inst::Simd {
                 result,

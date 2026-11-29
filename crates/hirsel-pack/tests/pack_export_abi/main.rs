@@ -360,3 +360,62 @@ fn returned_code_owns_the_callback_after_factory_retirement() {
         );
     }
 }
+
+#[test]
+fn llvm_float_packets_return_scalar_words_from_packed_exports() {
+    let _alone = alone();
+    let (loader, _) = primary_loader();
+    let source = r#"
+fn packet32(a: Simd[f32, 8], b: Simd[f32, 8], c: Simd[f32, 8], fuse: u64) -> Simd[f32, 8] {
+    if fuse == 0 { simd.add(simd.mul(a, b), c) } else { simd.mul_add(a, b, c) }
+}
+
+fn packet64(a: Simd[f64, 4], b: Simd[f64, 4], c: Simd[f64, 4], fuse: u64) -> Simd[f64, 4] {
+    if fuse == 0 { simd.add(simd.mul(a, b), c) } else { simd.mul_add(a, b, c) }
+}
+
+pub fn observe32(word: u64, fuse: u64) -> u64 {
+    let bits: u32 = int.truncate(word)
+    let a: Simd[f32, 8] = simd.from([0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, float.from_bits32(bits)])
+    let b: Simd[f32, 8] = simd.splat(float.from_bits32(0x3f7ffffeu32))
+    let c: Simd[f32, 8] = simd.splat(-1.0f32)
+    int.widen(float.to_bits32(simd.extract(packet32(a, b, c, fuse), 7)))
+}
+
+pub fn observe64(word: u64, fuse: u64) -> u64 {
+    let a: Simd[f64, 4] = simd.from([0.0f64, 0.0f64, 0.0f64, float.from_bits64(word)])
+    let b: Simd[f64, 4] = simd.splat(float.from_bits64(0x3feffffffffffffeu64))
+    let c: Simd[f64, 4] = simd.splat(-1.0f64)
+    float.to_bits64(simd.extract(packet64(a, b, c, fuse), 3))
+}
+"#;
+    let exports = ["observe32", "observe64"];
+    for target in [
+        hirsel_core_layout::Target::Aarch64Linux,
+        hirsel_core_layout::Target::X86_64Linux,
+    ] {
+        if target != hirsel_code::TARGET {
+            compile_pack_target(source, &exports, Backend::Llvm, target);
+        }
+    }
+    let image = compile_pack_module(source, &exports, Backend::Llvm);
+    loader.admit_module(&image.bytes).unwrap();
+    for (name, input, fused) in [
+        ("observe32", 0x3f80_0001, 0xa880_0000),
+        ("observe64", 0x3ff0_0000_0000_0001, 0xb970_0000_0000_0000),
+    ] {
+        let entry = image.load_raw(loader, name);
+        // SAFETY: both checked exports take two u64 arguments and write a u64 result.
+        let call: unsafe extern "C" fn(*mut Context, *mut u64, u64, u64) -> u8 =
+            unsafe { std::mem::transmute(entry.entry()) };
+        for (fuse, expected) in [(0, 0), (1, fused)] {
+            let mut result = u64::MAX;
+            let status = run_in_worker(1 << 20, |ctx| unsafe {
+                call(ctx, &mut result, input, fuse)
+            });
+            assert_eq!((status, result), (Ok(0), expected), "{name} fuse={fuse}");
+            println!("{name} fuse={fuse}: {result:016x}");
+        }
+    }
+    loader.reclaim().unwrap();
+}

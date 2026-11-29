@@ -478,7 +478,7 @@ pub(super) fn ty(t: Ty) -> Type {
         Ty::Scalar(Scalar::F32) => Type::Float,
         Ty::Scalar(Scalar::F64) => Type::Double,
         Ty::Scalar(s) => Type::Int(s.size() as u32 * 8),
-        Ty::Vector(v) => simd::vector_type(v.lanes(), v.lane().size() as u32 * 8),
+        Ty::Vector(v) => Type::Vector(v.lanes() as u32, Box::new(ty(Ty::Scalar(v.lane())))),
     }
 }
 pub(super) fn bits_ty(t: Ty) -> Type {

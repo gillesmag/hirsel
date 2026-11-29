@@ -7,15 +7,26 @@ mod memory;
 #[path = "../../src/float_simd/replay/transport.rs"]
 mod transport;
 
-use super::*;
 use corpus::{SHAPES, Shape};
-use hirsel_core_layout::Arch;
+use hirsel_core_ir::FuncId;
+use hirsel_core_program_tests::SourceProgram;
 use std::collections::BTreeMap;
+use std::{fmt::Write as _, process::Output};
 
 const WORDS: &str = include_str!("../../../../core/front/fixtures/float-simd/words.jsonl");
 
 fn transport_wrappers(source: &mut String, shape: Shape) {
     let Shape { width, .. } = shape;
+    let words = shape.packet('u');
+    writeln!(
+        source,
+        r#"
+fn return_words(words: {words}, tag: u64) -> {words} {{
+    if tag == 0 {{ simd.splat(0) }} else {{ words }}
+}}
+"#
+    )
+    .unwrap();
     for (name, args) in [
         ("return_packet", "raw"),
         ("transport", "raw, args[1]"),
@@ -38,7 +49,11 @@ fn transport_wrappers(source: &mut String, shape: Shape) {
         }
         let mut words = match name {
             "return_packet" => {
-                writeln!(source, "    let result = simd.to_bits({name}({args}))").unwrap();
+                writeln!(
+                    source,
+                    "    let result = return_words(simd.to_bits({name}({args})), args[0])"
+                )
+                .unwrap();
                 corpus::packet_words(source, shape)
             }
             "prefix" => {
@@ -66,11 +81,13 @@ struct Case {
     want: Option<Vec<u64>>,
 }
 
-#[test]
-fn float_simd_stored_oracle() {
-    if EMULATED {
-        fp_controls::verify();
-    }
+pub(super) use fp_controls::verify as verify_fp_controls;
+
+pub(super) fn replay<Mode: Copy + std::fmt::Debug>(
+    target: &str,
+    modes: &[Mode],
+    mut run: impl FnMut(Mode, &SourceProgram, &[FuncId], &str) -> Output,
+) {
     let values: Vec<_> = WORDS
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
@@ -82,10 +99,13 @@ fn float_simd_stored_oracle() {
         let mut cases: Vec<Case> = cases
             .into_iter()
             .map(|(i, name, row)| {
-                if !name.ends_with("_packet") {
+                let op = if name.ends_with("_packet") {
+                    "from_int_packet"
+                } else {
                     rows += 1;
-                    *operations.entry(row.op).or_insert(0) += 1;
-                }
+                    row.op
+                };
+                *operations.entry(op).or_insert(0) += 1;
                 let want = match row.error {
                     Some("NaN") => vec![1; shape.lanes + 1],
                     Some("OutOfRange") => vec![2; shape.lanes + 1],
@@ -114,16 +134,6 @@ fn float_simd_stored_oracle() {
             });
         });
         let (program, names) = hirsel_core_program_tests::SourceProgram::lower(&source, None);
-        let scratch = NativeArtifacts::new();
-        let support = match NATIVE.arch() {
-            Arch::X86_64 => Some(fs::read(input_path("HIRSEL_BASELINE_FMA")).unwrap()),
-            Arch::Aarch64 => None,
-        };
-        fs::write(
-            scratch.path().join("input.o"),
-            program.verified_cranelift_object(NATIVE, support),
-        )
-        .unwrap();
         let mut caller = String::from(CALLER);
         caller.push_str(&program.site_bindings());
         caller.push_str(&memory::caller(&program, &names, shape));
@@ -151,52 +161,49 @@ fn float_simd_stored_oracle() {
         caller.push_str(
             "};\nint main(void) { check_memory(); return check(cases, sizeof(cases)/sizeof(*cases)); }\n",
         );
-        let binary = link_program(&scratch, &caller);
-        let output = match NATIVE.arch() {
-            Arch::X86_64 => {
-                let qemu = input_path("HIRSEL_QEMU_X86_64");
-                Command::new(qemu)
-                    .args(["-cpu", "Nehalem"])
-                    .arg(binary)
-                    .output()
-                    .unwrap()
-            }
-            Arch::Aarch64 => native_command(&binary, false).output().unwrap(),
-        };
-        assert!(
-            output.status.success(),
-            "{key}: {:?}: {}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let actual: Vec<_> = output
-            .stdout
-            .chunks_exact(8)
-            .map(|part| u64::from_le_bytes(part.try_into().unwrap()))
+        let mut exports: Vec<_> = names
+            .iter()
+            .filter(|(name, _)| name.starts_with("native_") || name.starts_with("memory_"))
+            .map(|(_, &id)| id)
             .collect();
-        assert_eq!(actual.len(), cases.len() * 10, "{key}");
-        for (case, got) in cases.iter().zip(actual.chunks_exact(10)) {
-            if let Some(want) = &case.want {
-                assert_eq!(got[0], 0, "{key} {} status", case.label);
-                assert_eq!(&got[1..1 + want.len()], want, "{key} {}", case.label);
-                assert!(
-                    got[1 + want.len()..].iter().all(|&word| word == 0),
-                    "{key} {} trailing words",
-                    case.label
-                );
-            } else {
-                assert_eq!(got[0], 1, "{key} {} status", case.label);
-                assert!(
-                    got[1..].iter().all(|&word| word == SENTINEL),
-                    "{key} {} destination changed on Bounds",
-                    case.label
-                );
+        exports.sort_unstable();
+        for &mode in modes {
+            let output = run(mode, &program, &exports, &caller);
+            assert!(
+                output.status.success(),
+                "{target} {mode:?} {key}: {:?}: {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let actual: Vec<_> = output
+                .stdout
+                .chunks_exact(8)
+                .map(|part| u64::from_le_bytes(part.try_into().unwrap()))
+                .collect();
+            assert_eq!(actual.len(), cases.len() * 10, "{key}");
+            for (case, got) in cases.iter().zip(actual.chunks_exact(10)) {
+                if let Some(want) = &case.want {
+                    assert_eq!(got[0], 0, "{key} {} status", case.label);
+                    assert_eq!(&got[1..1 + want.len()], want, "{key} {}", case.label);
+                    assert!(
+                        got[1 + want.len()..].iter().all(|&word| word == 0),
+                        "{key} {} trailing words",
+                        case.label
+                    );
+                } else {
+                    assert_eq!(got[0], 1, "{key} {} status", case.label);
+                    assert!(
+                        got[1..].iter().all(|&word| word == SENTINEL),
+                        "{key} {} destination changed on Bounds",
+                        case.label
+                    );
+                }
             }
+            println!(
+                "{target} {mode:?} {key}: {word_runs} word runs, {} transport and bounds runs; {operations:?}",
+                cases.len() - word_runs
+            );
         }
-        println!(
-            "{NATIVE_TARGET} {key}: {word_runs} word runs, {} transport and bounds runs; {operations:?}",
-            cases.len() - word_runs
-        );
     }
     assert_eq!(rows, values.len(), "each stored oracle row must run");
 }

@@ -51,15 +51,8 @@ impl Analyses {
         let mut items = Items::new(module);
         if let Some(known) = provided.versions.filter(|known| !known.is_empty()) {
             items.versioned = Some(
-                module
-                    .functions
-                    .iter()
-                    .enumerate()
-                    .map(|(i, f)| {
-                        !f.pack_export
-                            && (f.versioned
-                                || known.contains(&module.code_identity(FuncId(i as u32))))
-                    })
+                (0..module.functions.len())
+                    .map(|i| known.includes(module, FuncId(i as u32)))
                     .collect(),
             );
         }

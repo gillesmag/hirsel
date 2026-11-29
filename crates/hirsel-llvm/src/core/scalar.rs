@@ -241,6 +241,49 @@ impl FunctionEmitter<'_> {
             _ => unreachable!(),
         })
     }
+    pub(super) fn canonical(&mut self, t: Ty, x: &Value) -> Value {
+        if !t.is_float() {
+            return x.clone();
+        }
+        let lt = ty(t);
+        let nan = self.cmp(Predicate::Uno, &lt, x, x);
+        let bits = if size(t) == 4 {
+            2143289344
+        } else {
+            9221120237041090560
+        };
+        let quiet = Value::Bitcast {
+            from: bits_ty(t),
+            bits,
+            to: lt.clone(),
+        };
+        self.select(&lt, &nan, &quiet, x)
+    }
+
+    pub(super) fn scalar_fma(
+        &mut self,
+        result: ValueId,
+        left: ValueId,
+        right: ValueId,
+        addend: ValueId,
+    ) {
+        let t = self.vty(left);
+        let lt = ty(t);
+        let a = self.numeric(left);
+        let b = self.numeric(right);
+        let c = self.numeric(addend);
+        let name = if size(t) == 4 {
+            "llvm.fma.f32"
+        } else {
+            "llvm.fma.f64"
+        };
+        let value = self.intrinsic(
+            name,
+            lt.clone(),
+            &[arg(lt.clone(), a), arg(lt.clone(), b), arg(lt, c)],
+        );
+        self.put(result, &value);
+    }
     pub(super) fn scalar_unary(&mut self, t: Ty, op: ScalarUnaryOp, x: &Value) -> Value {
         let name = match op {
             ScalarUnaryOp::Sqrt => "sqrt",

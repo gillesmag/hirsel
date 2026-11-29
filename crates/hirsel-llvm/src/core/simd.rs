@@ -45,24 +45,49 @@ impl FunctionEmitter<'_> {
             (Ty::Vector(v), _) | (_, Ty::Vector(v)) => v,
             _ => unreachable!(),
         };
-        if [first_ty, result_ty]
-            .iter()
-            .any(|t| matches!(t, Ty::Vector(v) if !v.is_integer()))
-        {
-            return Err(Error::Unsupported("float SIMD operation".into()));
-        }
+        let float_shape = [first_ty, result_ty].into_iter().find_map(|t| match t {
+            Ty::Vector(v) if !v.is_integer() => Some(v),
+            _ => None,
+        });
+        let packet = ty(Ty::Vector(shape));
+        let lane_ty = ty(Ty::Scalar(shape.lane()));
+        let count = shape.lanes();
+        let value = match op {
+            From | Lanes => {
+                let a = self.numeric(first);
+                let memory = self.lane_load_memory(first, shape.size());
+                self.load_with(&packet, &a, &memory)
+            }
+            Splat => {
+                let a = self.numeric(first);
+                self.splat(&packet, &lane_ty, count, &a)
+            }
+            _ if let Some(float) = float_shape => self.float_simd(op, float, first, second, result),
+            _ => return self.integer_simd(result, op, first, second, fail, shape),
+        };
+        self.put(result, &value);
+        Ok(())
+    }
+
+    fn integer_simd(
+        &mut self,
+        result: ValueId,
+        op: SimdOp,
+        first: ValueId,
+        second: Option<ValueId>,
+        fail: Option<BlockId>,
+        shape: Vector,
+    ) -> Result<()> {
+        use SimdOp::*;
+
+        let first_ty = self.vty(first);
         let ty = ty(Ty::Vector(shape));
-        let lane = Ty::Scalar(shape.lane());
-        let (signed, bits) = lane.int().unwrap();
+        let (signed, bits) = Ty::Scalar(shape.lane()).int().unwrap();
         let lane_ty = Type::Int(bits);
         let count = shape.lanes();
         let a = self.numeric(first);
         let b = second.map(|v| self.numeric(v));
         let value = match op {
-            From | Lanes => {
-                let memory = self.lane_load_memory(first, shape.size());
-                self.load_with(&ty, &a, &memory)
-            }
             Cast => {
                 let from = super::ty(first_ty);
                 if from == ty {
@@ -71,7 +96,6 @@ impl FunctionEmitter<'_> {
                     self.cast(LlvmCast::Bitcast, &from, &a, &ty)
                 }
             }
-            Splat => self.splat(&ty, &lane_ty, count, &a),
             Swizzle => {
                 let Ty::Vector(table) = first_ty else {
                     unreachable!()
@@ -198,7 +222,7 @@ impl FunctionEmitter<'_> {
                 let mask = self.cast(LlvmCast::Bitcast, &vector_type(count, 1), &top, &compact);
                 self.zext(&compact, &mask, &Type::I64)
             }
-            _ => return Err(Error::Unsupported("float SIMD operation".into())),
+            _ => unreachable!("verified integer SIMD operation {op:?}"),
         };
         self.put(result, &value);
         Ok(())
@@ -232,7 +256,7 @@ impl FunctionEmitter<'_> {
         }
     }
 
-    fn splat(&mut self, ty: &Type, lane: &Type, count: u64, value: &Value) -> Value {
+    pub(super) fn splat(&mut self, ty: &Type, lane: &Type, count: u64, value: &Value) -> Value {
         let one = self.emit(Operation::InsertElement(ty, &Value::Poison, lane, value, 0));
         self.emit(Operation::Shuffle(
             ty,

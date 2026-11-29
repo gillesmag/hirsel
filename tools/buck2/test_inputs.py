@@ -24,6 +24,9 @@ TEST_FILES_ENV = {
         "HIRSEL_SWIFT_MAC_EMBED": "//:hirsel-core-rt-embed-archives[aarch64-apple-darwin]",
         "HIRSEL_SWIFT_IOS_EMBED": "//:hirsel-core-rt-ios-embed-archives",
     },
+    "hirsel-core-program-tests-test-llvm_source": {
+        "HIRSEL_BASELINE_FMA": "toolchains//:baseline-fma",
+    },
     "hirsel-core-program-tests-test-cranelift_source": {
         "HIRSEL_BASELINE_FMA": "toolchains//:baseline-fma",
     },
