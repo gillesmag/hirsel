@@ -757,7 +757,9 @@ pub(crate) fn withdraw_wins(group: Option<Group>, id: u32) -> bool {
 }
 
 /// Whether the next fold, just after a stand-in client's `CLOSE`, takes
-/// the last release of that surviving connection.
+/// the last release of that connection. A client sent back to its home
+/// stream also arrives as a stand-in. Its real release has already been
+/// published by the departing client and waits for this operation's fold.
 pub(crate) fn is_last_release_due(group: Option<Group>, stream: u32, ordinal: u64) -> bool {
     replaying(group, |live| {
         let name = format::SurvivorName {
@@ -765,7 +767,7 @@ pub(crate) fn is_last_release_due(group: Option<Group>, stream: u32, ordinal: u6
             stream,
             ordinal,
         };
-        if !live.takes.survivors.contains_key(&name) {
+        if stream != super::stream(live) && !live.takes.survivors.contains_key(&name) {
             return false;
         }
         live.fresh_takes();
