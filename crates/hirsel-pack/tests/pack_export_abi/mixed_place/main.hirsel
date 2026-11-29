@@ -1,30 +1,67 @@
-type Handles: shareable + send { table: store.Table[u64, u64] }
-type Capture: send { pick: fn(u64) -> u64, offset: u64 }
+type Handles: shareable + send {
+    table: store.Table[u64, u64]
+}
 
-fn table(h: Handles) -> store.Table[u64, u64] { clone(h.table) }
-fn compute(take x: u64) -> Result[u64, Capacity] { Ok(x) }
-fn granted(_grant: (), _caller: runner.Caller, take x: u64) -> Result[u64, Capacity] { Ok(x) }
+type Capture: send {
+    pick: fn(u64) -> u64,
+    offset: u64
+}
+
+fn table(h: Handles) -> store.Table[u64, u64] {
+    clone(h.table)
+}
+
+fn compute(take x: u64) -> Result[u64, Capacity] {
+    Ok(x)
+}
+
+fn granted(_grant: (), _caller: runner.Caller, take x: u64) -> Result[u64, Capacity] {
+    Ok(x)
+}
+
 fn query(_tx: store.Tx, _h: Handles, take x: u64) -> Result[runner.Answer[u64], Capacity] {
     Ok(runner.Answer(value: x, covers: runner.covers()))
 }
-fn transact(mut _tx: store.Tx, _h: Handles, _caller: runner.Caller, take x: u64) -> Result[u64, u64] {
+
+fn transact(mut _tx: store.Tx, _h: Handles, _caller: runner.Caller, take x: u64) -> Result[u64,
+    u64] {
     Ok(x)
 }
-fn fenced(mut _tx: store.Tx, _h: Handles, _a: runner.triggers.Attempt, take x: u64) -> Result[u64, store.Error] {
+
+fn fenced(mut _tx: store.Tx, _h: Handles, _a: runner.triggers.Attempt, take x: u64) -> Result[u64,
+    store.Error] {
     Ok(x)
 }
+
 fn place(mut r: runner.Registry[(), Handles]) -> Result[(), runner.RegisterError] {
-    let large = match (bound bytes 1048576u64 { () }) { Ok(()) => true, Error(_) => false }
+    let large = match (bound bytes 1048576u64 {
+        ()
+    }) {
+        Ok(()) => true,
+        Error(_) => false
+    }
     let n = 65536u64
-    let s = if large { 917u64 } else { 719u64 }
-    let name = if large { "large" } else { "small" }
-    let cap = Capture(pick: fn(x: u64) -> u64 { x + x }, offset: s)
+    let s = if large {
+        917u64
+    } else {
+        719u64
+    }
+    let name = if large {
+        "large"
+    } else {
+        "small"
+    }
+    let cap = Capture(pick: fn(x: u64) -> u64 {
+        x + x
+    }, offset: s)
     let wrapper = if large {
-        fn(mut _tx: store.Tx, _h: Handles, _c: runner.Caller, take x: u64, e: Capture) -> Result[u64, u64] {
+        fn(mut _tx: store.Tx, _h: Handles, _c: runner.Caller, take x: u64, e: Capture) -> Result[
+            u64, u64] {
             Ok((e.pick)(x) + e.offset)
         }
     } else {
-        fn(mut _tx: store.Tx, _h: Handles, _c: runner.Caller, take x: u64, e: Capture) -> Result[u64, u64] {
+        fn(mut _tx: store.Tx, _h: Handles, _c: runner.Caller, take x: u64, e: Capture) -> Result[
+            u64, u64] {
             Error((e.pick)(x) + e.offset)
         }
     }
@@ -32,10 +69,10 @@ fn place(mut r: runner.Registry[(), Handles]) -> Result[(), runner.RegisterError
         runner.compute(mut r, code.describe(compute), n, s)?
     }
     runner.transact_via_recovered(mut r, code.describe(transact), cap, wrapper, n, s)?
-    runner.register_attempt(mut r, code.describe(fenced), cap,
-        fn(mut _tx: store.Tx, _h: Handles, _a: runner.triggers.Attempt, take x: u64, e: Capture) -> Result[u64, store.Error] {
-            Ok((e.pick)(x) + e.offset)
-        }, n, s)?
+    runner.register_attempt(mut r, code.describe(fenced), cap, fn(mut _tx: store.Tx, _h: Handles,
+        _a: runner.triggers.Attempt, take x: u64, e: Capture) -> Result[u64, store.Error] {
+        Ok((e.pick)(x) + e.offset)
+    }, n, s)?
     let slots = runner.table_slot(take name, code.describe(table))?
     runner.query(mut r, code.describe(query), take slots, n, s)?
     runner.granted(mut r, code.describe(granted), n, s)?
@@ -44,6 +81,7 @@ fn place(mut r: runner.Registry[(), Handles]) -> Result[(), runner.RegisterError
     }
     Ok(())
 }
+
 fn schema(mut d: store.Declare) -> Result[Handles, store.Error] {
     let codec: std.codec.Codec[u64] = std.codec.of()
     let declaration = store.declare_table(mut d, "items", std.codec.key_u64(), codec)?
@@ -51,8 +89,10 @@ fn schema(mut d: store.Declare) -> Result[Handles, store.Error] {
 }
 
 pub fn main(args: Args, clock: Clock) -> Result[(), Exit] waits {
-    runner.launch_server(args, clock, code.describe(place), code.describe(schema),
-        scoped fn() -> Result[(), Exit] { Ok(()) })
+    runner.launch_server(args, clock, code.describe(place), code.describe(schema), scoped fn() ->
+        Result[(), Exit] {
+        Ok(())
+    })
 }
 
 fn generic_place[G: send](mut r: runner.Registry[G, ()]) -> Result[(), runner.RegisterError] {
