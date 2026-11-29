@@ -29,6 +29,8 @@ enum Class {
 const CRATES: &[(&str, Class)] = &[
     ("hirsel-guard", Class::LeafUtility),
     ("hirsel-stack", Class::LeafUtility),
+    // The one HTTPS client: rustls over native roots.
+    ("hirsel-http", Class::LeafUtility),
     // Wasmtime artifact utility. The driver supplies the target's ISA baseline.
     ("hirsel-core-contained", Class::LeafUtility),
     ("hirsel-reviewed-corpus", Class::TestFixture),
@@ -38,6 +40,8 @@ const CRATES: &[(&str, Class)] = &[
     ("hirsel-host-tools", Class::Implementation),
     ("hirsel-native-link", Class::Implementation),
     ("hirsel-pkg", Class::Implementation),
+    // Toolchain releases: `hirsel version`, `hirsel upgrade` and `hirsel-install`.
+    ("hirsel-distribution", Class::Implementation),
     ("hirsel-sdk", Class::Data),
     ("hirsel-intern", Class::Data),
     ("hirsel-data", Class::Data),
@@ -141,7 +145,14 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
                     | "hirsel-core-resolve"
                     | "hirsel-core-syntax"
                     | "hirsel-guard"
+                    | "hirsel-http"
             ) && kind == Kind::Production
+        }
+        _ if from == "hirsel-distribution" => {
+            matches!(to, "hirsel-guard" | "hirsel-http") && kind == Kind::Production
+        }
+        _ if to == "hirsel-distribution" => {
+            from == "hirsel-core-driver" && kind == Kind::Production
         }
         _ if to == "hirsel-host-tools" => {
             matches!(from, "hirsel-core-driver" | "hirsel-llvm-lazy") && kind == Kind::Production
