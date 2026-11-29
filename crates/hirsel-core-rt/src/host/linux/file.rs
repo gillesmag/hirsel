@@ -134,6 +134,10 @@ pub(crate) fn write_part(
             Ok(count as usize)
         });
     }
+    write_syscall(fd, bytes, offset)
+}
+
+pub(crate) fn write_syscall(fd: RawFd, bytes: &[u8], offset: Option<i64>) -> io::Result<usize> {
     #[cfg(test)]
     SYSCALL_WRITES.fetch_add(1, Ordering::Relaxed);
     // SAFETY: fd and bytes remain live through the syscall.

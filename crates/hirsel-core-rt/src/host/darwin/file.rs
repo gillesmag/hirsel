@@ -39,6 +39,10 @@ pub(crate) fn write_part(
     _ring: bool,
     _align: u64,
 ) -> io::Result<usize> {
+    write_syscall(fd, bytes, offset)
+}
+
+pub(crate) fn write_syscall(fd: RawFd, bytes: &[u8], offset: Option<i64>) -> io::Result<usize> {
     let mut len = bytes.len();
     if offset.is_none()
         && len > WHOLE

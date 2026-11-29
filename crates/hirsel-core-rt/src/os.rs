@@ -890,12 +890,8 @@ unsafe fn issue_now(state: *mut u8, request: *mut Request) -> Outcome {
     let os = unsafe { &*state.cast::<OsProvider>() };
     let request = unsafe { &mut *request };
     match request.operation {
-        STDOUT => write_request(
-            os.stdout.as_ref().map_or(-1, AsRawFd::as_raw_fd),
-            request,
-            false,
-        ),
-        STDERR => write_request(os.stderr_fd(), request, false),
+        STDOUT => write::write_stream(os.stdout.as_ref().map_or(-1, AsRawFd::as_raw_fd), request),
+        STDERR => write::write_stream(os.stderr_fd(), request),
         TERM_SIZE => {
             let fd = if request.mode == 2 {
                 os.stderr_fd()

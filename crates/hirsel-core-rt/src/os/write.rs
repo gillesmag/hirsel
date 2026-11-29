@@ -30,6 +30,23 @@ fn zero_range(fd: i32, offset: u64, len: u64, direct: bool, ring: bool) -> Outco
 }
 
 pub(super) fn write_request(fd: i32, request: &Request, ring: bool) -> Outcome {
+    complete_request(fd, request, ring, |bytes, at| {
+        crate::host::file::write_part(fd, bytes, at, ring, DIRECT_ALIGNMENT)
+    })
+}
+
+pub(super) fn write_stream(fd: i32, request: &Request) -> Outcome {
+    complete_request(fd, request, false, |bytes, at| {
+        crate::host::file::write_syscall(fd, bytes, at)
+    })
+}
+
+fn complete_request(
+    fd: i32,
+    request: &Request,
+    ring: bool,
+    part: impl FnMut(&[u8], Option<i64>) -> io::Result<usize>,
+) -> Outcome {
     let bytes = if request.buffer.len == 0 {
         &[]
     } else {
@@ -37,7 +54,6 @@ pub(super) fn write_request(fd: i32, request: &Request, ring: bool) -> Outcome {
         unsafe { std::slice::from_raw_parts(request.buffer.data, request.buffer.len) }
     };
     let offset = (request.operation == WRITE_AT).then(|| request.offset());
-    let part = |bytes: &[u8], at| write_part(fd, bytes, at, ring);
     let mut out = write_all_from(bytes, offset, ring, request.mode == MODE_DIRECT, part);
     // A Durable or Direct write completes once its bytes are durable.
     crate::host::sync::finish_write(fd, request.mode, &mut out);
@@ -46,7 +62,7 @@ pub(super) fn write_request(fd: i32, request: &Request, ring: bool) -> Outcome {
 
 pub(crate) fn write_all(fd: i32, bytes: &[u8]) -> Outcome {
     write_all_from(bytes, None, false, false, |bytes, at| {
-        write_part(fd, bytes, at, false)
+        crate::host::file::write_syscall(fd, bytes, at)
     })
 }
 
@@ -109,8 +125,4 @@ fn complete(
         error,
         ..Outcome::default()
     }
-}
-
-fn write_part(fd: i32, bytes: &[u8], offset: Option<i64>, ring: bool) -> std::io::Result<usize> {
-    crate::host::file::write_part(fd, bytes, offset, ring, DIRECT_ALIGNMENT)
 }
