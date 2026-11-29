@@ -203,7 +203,8 @@ above, and no program reads it (R28).
 In `hirsel.hcfg`, `Tests.grants` lists the grants for the test run, including
 directory grants. A `TestRun.grant_change` can replace all, only directories,
 or only non-directory grants. The `test` command accepts `--grant` and `--dir`
-when the package has no manifest test configuration.
+when the package has no manifest test configuration. A relative path passed to
+`--dir` resolves against the invoking process's current directory.
 
 ```hirsel
 @test

@@ -715,8 +715,8 @@ fn g_second_writer(dir: Dir, clock: Clock) -> Result[(), ()] waits { write_share
         .canonicalize()
         .expect("test runtime archive");
     let cc = cc.canonicalize().expect("test link driver");
-    let grant = dir.path().join("grant");
-    std::fs::create_dir(&grant).unwrap();
+    let grant = dir.path().join("invoker/grant");
+    std::fs::create_dir_all(&grant).unwrap();
     // Refuse publication of one executable after its source passes checking.
     let output = dir.path().join("executables");
     let blocked = output.join(ContentHash::of_bytes(b"app@1/main/e_build_refused").to_string());
@@ -746,7 +746,7 @@ fn g_second_writer(dir: Dir, clock: Clock) -> Result[(), ()] waits { write_share
         "--grant",
         "Stdout",
         "--dir",
-        grant.to_str().unwrap(),
+        "grant",
         "-j",
     ];
     let run = |jobs| {
@@ -756,7 +756,7 @@ fn g_second_writer(dir: Dir, clock: Clock) -> Result[(), ()] waits { write_share
             .map(str::to_owned)
             .collect::<Vec<_>>();
         let (status, stdout, stderr) =
-            hirsel_native_fixtures::process::tape_request(&args, dir.path());
+            hirsel_native_fixtures::process::tape_request(&args, grant.parent().unwrap());
         assert_eq!(status, Some(1), "{stdout}\n{stderr}");
         let mut result: serde_json::Value = serde_json::from_str(&stdout).unwrap();
         assert_eq!(result["passed"], false, "{result} {stderr}");

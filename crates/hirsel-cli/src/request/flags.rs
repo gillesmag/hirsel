@@ -202,10 +202,18 @@ impl CompilerFlags {
                         Some(DefPath::from_full(&value).ok_or("invalid --name definition path")?)
                 }
                 Opt::CoreProduct(value) => flags.core_product = Some(PathBuf::from(value)),
-                Opt::Dir(value) => flags
-                    .grants
-                    .directories
-                    .push(hirsel_core_ids::launch::dir_slot(&value)?),
+                Opt::Dir(value) => {
+                    let mut slot = hirsel_core_ids::launch::dir_slot(&value)?;
+                    if command == "test"
+                        && hirsel_core_ids::launch::xdg_slot(slot.as_bytes()).is_none()
+                    {
+                        slot = std::path::absolute(slot)?
+                            .into_os_string()
+                            .into_string()
+                            .map_err(|_| "directory path is not UTF-8")?;
+                    }
+                    flags.grants.directories.push(slot);
+                }
                 Opt::Grant(value) => flags.grants.grant(&value)?,
                 Opt::Filter(value) => flags.test_filter = Some(value),
                 Opt::TestExact(value) => flags.test_exact.push(
