@@ -2987,27 +2987,27 @@
     },
     "release": {
       "hirsel-core-driver": {
-        "cpu_count": 1,
-        "mean_cores": 0.9888601772975112,
-        "memory_kb": 3735552,
-        "p95_cores": 0.9888601772975112,
-        "p99_peak_bytes": 3152868352,
+        "cpu_count": 2,
+        "mean_cores": 1.6527426889395838,
+        "memory_kb": 5046272,
+        "p95_cores": 1.6527426889395835,
+        "p99_peak_bytes": 4086444032,
         "phases": {
           "rlib [pic]": {
-            "cpu_seconds": 479.88,
-            "max_wall_seconds": 485.286,
+            "cpu_seconds": 449.182,
+            "max_wall_seconds": 271.895,
             "requested_cpus": [
               1
             ],
             "samples": 1,
-            "wall_seconds": 485.286
+            "wall_seconds": 271.895
           }
         },
-        "pss_peak_bytes": 3152868352,
+        "pss_peak_bytes": 4251718656,
         "samples": 1,
         "window": [
-          1795953326,
-          1795953326
+          1795970254,
+          1795970254
         ]
       },
       "hirsel-cranelift": {
