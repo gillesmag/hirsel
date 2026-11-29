@@ -162,6 +162,23 @@ class Capped(unittest.TestCase):
             self.assertFalse(self.calls.exists(), env)
 
 
+    def test_cargo_on_the_hirsel_workspace_refuses_and_peer_workspaces_run(self):
+        ran = self.root / 'cargo-ran'
+        cargo = self.root / 'bin/cargo'
+        cargo.write_text(f'#!/bin/sh\necho "$@" >> {ran}\n')
+        cargo.chmod(0o755)
+
+        def run(*command, cwd):
+            return subprocess.run([str(CAPPED), *command], cwd=cwd, env=self.env,
+                                  capture_output=True, text=True)
+        refused = run('cargo', 'check', '-p', 'hirsel-core', cwd=ROOT / 'crates')
+        self.assertEqual(refused.returncode, 2, refused.stderr)
+        self.assertIn('only `apple_check.py` touches Cargo', refused.stderr)
+        self.assertFalse(ran.exists())
+        peer = run('cargo', 'build', '--manifest-path', str(ROOT / 'bench/wire/Cargo.toml'), cwd=ROOT)
+        self.assertEqual(peer.returncode, 0, peer.stderr)
+        self.assertTrue(ran.exists())
+
     def test_only_an_oom_kill_during_the_run_reports_the_cap(self):
         cgroup = Path(self.directory.name) / 'cgroup'
         cgroup.mkdir()

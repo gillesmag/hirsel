@@ -19,6 +19,9 @@ served in arrival order, and a checkout holding 3 slots is passed over while
 another checkout waits. Queued runs report holders and their wait. At exit it prints the scope's peak memory, wall time and exit status to stderr. A run that reaches
 the memory cap is a finding: report the program and its peak, never
 raise the cap to make it pass. Many-program runs go through Buck2 test targets.
+A `cargo` command whose workspace is this checkout's root Cargo.toml (the
+Hirsel crates) is refused with the host rule: type-check through Buck2 on Kiln
+RE. Separate peer workspaces (bench/*/Cargo.toml) still build here.
 """
 
 import argparse
@@ -41,6 +44,39 @@ LIMIT = re.compile(r'[1-9][0-9]*[KMGT]?')
 UNITS = {'K': 1 << 10, 'M': 1 << 20, 'G': 1 << 30, 'T': 1 << 40}
 # Processes the fallback lets the command add to the user's current count.
 SPARE_PROCESSES = 1024
+HIRSEL_WORKSPACE = Path(__file__).resolve().parents[1] / 'Cargo.toml'
+CARGO_RULE = ('**Never run bare local `cargo check`/`build`/`test`** '
+              '(use Buck2 on Kiln RE; only `apple_check.py` touches Cargo).')
+
+
+def cargo_workspace(command, cwd):
+    """The workspace manifest a `cargo` command would act on: --manifest-path
+    (after any -C), else the nearest Cargo.toml above the directory, then its
+    nearest enclosing [workspace] manifest."""
+    directory, manifest = Path(cwd), None
+    arguments = command[1:]
+    for index, argument in enumerate(arguments):
+        following = arguments[index + 1] if index + 1 < len(arguments) else None
+        if argument == '-C' and following:
+            directory = directory / following
+        elif argument == '--manifest-path' and following:
+            manifest = directory / following
+        elif argument.startswith('--manifest-path='):
+            manifest = directory / argument.split('=', 1)[1]
+    directory = directory.resolve()
+    if manifest is None:
+        manifest = next((d / 'Cargo.toml' for d in (directory, *directory.parents)
+                         if (d / 'Cargo.toml').is_file()), None)
+        if manifest is None:
+            return None
+    manifest = manifest.resolve()
+    for candidate in (d / 'Cargo.toml' for d in (manifest.parent, *manifest.parent.parents)):
+        try:
+            if re.search(r'^\[workspace\]', candidate.read_text(), re.M):
+                return candidate
+        except OSError:
+            continue
+    return manifest
 
 
 def limit_bytes(text: str) -> int:
@@ -355,7 +391,11 @@ def main() -> int:
     command = args.command[1:] if args.command[:1] == ['--'] else args.command
     if not command:
         parser.error('a command to run is required')
-    limit = os.environ.get('HIRSEL_MEMORY_LIMIT') or DEFAULT_LIMIT
+    if os.path.basename(command[0]) == 'cargo' and cargo_workspace(command, os.getcwd()) == HIRSEL_WORKSPACE:
+        print(f'capped: refusing local cargo on the Hirsel workspace ({HIRSEL_WORKSPACE}). '
+              f'host-rules.md: {CARGO_RULE}', file=sys.stderr)
+        return 2
+    limit =os.environ.get('HIRSEL_MEMORY_LIMIT') or DEFAULT_LIMIT
     if not LIMIT.fullmatch(limit):
         parser.error(f'HIRSEL_MEMORY_LIMIT={limit!r}: expected bytes or a K, M, G or T count, for example 4G')
     jobs = os.environ.get('HIRSEL_JOBS') or DEFAULT_JOBS
