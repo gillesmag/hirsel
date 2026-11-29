@@ -114,33 +114,34 @@ fn cell_edit[Event: inert + shareable + send](tx: TxState[Event], id: u32) -> Op
     lower_cell_edit(tx.below, id)
 }
 
+fn base_cell[Event: inert + shareable + send](tx: TxState[Event], id: u32, key: Bytes) -> Option[
+    View[Bytes]] in tx {
+    let roots = tx_roots(tx)
+    let (root, descriptor) = std.page.collection_entry(roots.collections.root, key)?
+    if let Some(value) = pages.inline_cell(descriptor) {
+        return Some(value)
+    }
+    if let Some(bank) = tx.bank {
+        let (leaf, slot, _) = head_directory.lookup(bank, id, b"")?
+        return std.page.value_at(leaf, slot)
+    }
+    std.page.lookup(root, b"")
+}
+
 pub fn cell_current[Event: inert + shareable + send](tx: TxState[Event], id: u32, key: Bytes) ->
     Option[View[Bytes]] in tx {
     match cell_edit(tx, id) {
         Some(CellPut(value)) => Some(format.staged_bytes(value)),
         Some(CellDelete) => None,
-        _ => cell_page_row(tx_roots(tx).collections, key),
+        _ => base_cell(tx, id, key),
     }
 }
 
-// Return the value and record the same point dependency for staged and
-// historical cells. Only the historical payload is eligible for a witness.
 pub fn fetch_cell[Event: inert + shareable + send](tx: TxState[Event], id: u32, take key: Bytes,
     point: fn(take Bytes) -> Event) -> Option[View[Bytes]] in tx {
-    let (stored, event) = match cell_edit(tx, id) {
-        Some(CellPut(value)) => (Some(format.staged_bytes(value)), point),
-        Some(CellDelete) => (None, point),
-        _ => {
-            let base = cell_page_row(tx_roots(tx).collections, key)
-            let selected = match base {
-                Some(_) => tx.values.point,
-                None => point,
-            }
-            (base, selected)
-        },
-    }
+    let stored = cell_current(tx, id, key)
     if let Some(reads) = tx.reads {
-        log.append(reads, event(take key))
+        log.append(reads, point(take key))
     }
     stored
 }
@@ -162,8 +163,7 @@ pub fn stage_cell[Event: inert + shareable + send](mut tx: TxState[Event], id: u
         } else {
             cell_charge(current)
         }
-        (cell_matches(pages.get_page_row(tx_roots(tx).collections, key), wanted), cell_wire_size(
-            previous), was)
+        (cell_matches(base_cell(tx, id, key), wanted), cell_wire_size(previous), was)
     }
     let (new_width, new_charge) = match view wanted {
         Some(raw) => (17 + list.len(raw), 70 + format.round8(list.len(raw))),

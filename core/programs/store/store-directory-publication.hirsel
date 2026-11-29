@@ -1,0 +1,218 @@
+fn prepare_holder_slot(mut db: Db, delta: HolderDelta) -> Result[Option[pages.HeadSlots], Error] {
+    match delta {
+        AddHead(added, _, _) => prepare_head_slots(mut db, head_directory.reserved(added.bank)),
+        AddPin(_) => {
+            failure_result_from_rep(types.capacity(pages.reserve_pin(mut db.holders)))?
+            Ok(None)
+        },
+        _ => Ok(None),
+    }
+}
+
+fn directory_sum(base: u64, increment: Option[u64]) -> Result[u64, Error] {
+    if let Some(n) = increment {
+        if let Some(total) = int.checked_add(base, n) {
+            return Ok(total)
+        }
+    }
+    Error(Full(Allocation(Capacity(requested: 18446744073709551615u64,
+        available: 18446744073709551615u64 - base))))
+}
+
+fn directory_shape(root: Arc[std.page.Page]) -> Result[head_directory.Shape, Error] {
+    if std.page.count(std.page.image_of(root)) == 0 {
+        return Ok(head_directory.Shape(rows: 0, leaves: 0))
+    }
+    let measured = failure_result_from_rep(types.capacity(bound bytes head_directory.walk_bytes() {
+        head_directory.measure(root)
+    }))?
+    match measured {
+        Some(shape) => Ok(shape),
+        None => Error(Limit(Ids)),
+    }
+}
+
+fn directory_build(root: Arc[std.page.Page], shape: head_directory.Shape) -> Result[
+    head_directory.Bank, Error] {
+    if shape.rows == 0 {
+        return Ok(head_directory.empty())
+    }
+    let room = directory_sum(head_directory.walk_bytes(), head_directory.shape_bytes(shape))?
+    let built = failure_result_from_rep(types.capacity(bound bytes room {
+        head_directory.materialize(root, shape)
+    }))?
+    match take built {
+        Some(take bank) => Ok(take bank),
+        None => Error(Limit(Ids)),
+    }
+}
+
+// The installed registry and distinct bank vectors have already drawn their bytes.
+fn fund_directory(grant: u64, paid: u64) -> Result[(), Error] {
+    let peak = directory_sum(directory_sum(grant, Some(grant))?, Some(head_directory.walk_bytes()))?
+    failure_result_from_rep(types.capacity(bound bytes peak - paid {}))
+}
+
+fn directory_room(db: Db, requested: u64, private_bytes: u64) -> Result[(), Error] {
+    if requested <= order.max(db.directory_default, pages.directory_used(db.holders)) {
+        return Ok(())
+    }
+    let paid = directory_sum(pages.directory_allocated(db.holders), Some(private_bytes))?
+    fund_directory(requested, paid)
+}
+
+fn prepare_root_bank(db: Db, slot: u64, root: Arc[std.page.Page]) -> Result[head_directory.Bank,
+    Error] {
+    let shape = directory_shape(root)?
+    let remaining = pages.directory_used(db.holders) - head_directory.reserved(pages.holder_heads(
+        db.holders)[slot].bank)
+    directory_room(db, directory_sum(remaining, head_directory.credit(shape.rows))?, 0)?
+    directory_build(root, shape)
+}
+
+fn prepare_head_slots(mut db: Db, credit: u64) -> Result[Option[pages.HeadSlots], Error] {
+    let old = list.capacity(pages.holder_heads(db.holders))
+    let grow = old == list.len(pages.holder_heads(db.holders))
+    let slots_needed = if grow {
+        directory_sum(old, Some(old))?
+    } else {
+        old
+    }
+    let used = pages.directory_used(db.holders) - option.unwrap(pages.registry_increment(old))
+    let requested = directory_sum(directory_sum(used, pages.registry_increment(slots_needed))?,
+        Some(credit))?
+    directory_room(db, requested, 0)?
+    let slots = failure_result_from_rep(types.capacity(pages.prepare_slots(db.holders,
+        slots_needed)))?
+    Ok(Some(take slots))
+}
+
+type CutBanks {
+    first: u64,
+    first_bank: Option[head_directory.Bank],
+    banks: List[head_directory.Bank]
+}
+
+fn prepare_cut_banks(db: Db, delta: HolderDelta, sealed: List[pages.Roots], slots: Option[
+    pages.HeadSlots]) -> Result[CutBanks, Error] {
+    disk_allocation(scoped fn() -> Result[CutBanks, Error] {
+        let input = cut_input(db, delta)
+        let capacity = match slots {
+            Some(reserved) => reserved.capacity,
+            None => list.capacity(input.heads)
+        }
+        let registry = directory_sum(0, pages.registry_increment(capacity))?
+        let private_registry = if capacity > list.capacity(input.heads) {
+            registry
+        } else {
+            0u64
+        }
+        let (first, replacements) = if list.len(sealed) != 0 {
+            let heads = list.len(input.heads)
+            let n = match delta {
+                AddHead(_, _, _) => heads + 1,
+                RemoveHead(_) => heads - 1,
+                ReplaceMain(_, Some(_)) => heads - 1,
+                _ => heads
+            }
+            (0u64, n)
+        } else {
+            match delta {
+                ReplaceMain(_, _) => (0u64, 1u64),
+                AddHead(_, _, _) => (list.len(input.heads), 1u64),
+                _ => (0u64, 0u64)
+            }
+        }
+        // On registry growth the old head slots plus these trailing handles fit in
+        // one prospective registry. The reserved new slots occupy the other.
+        let trailing = int.saturating_sub(replacements, 1u64)
+        let bank_slots = option.unwrap(charge.seq(bytes[head_directory.Bank], trailing))
+        let mut prepared = CutBanks(first, first_bank: None, banks: failure_result_from_rep(
+            types.capacity(bound bytes bank_slots {
+            list.with_capacity(trailing)
+        }))?)
+        let mut used = registry
+        let mut paid = directory_sum(private_registry, Some(bank_slots))?
+        let mut slot = 0u64
+        manifest.visit_cut_heads(input, mut prepared, scoped fn(mut out: CutBanks, head: pages.Head,
+            roots: pages.Roots, _version: u64, _at: u64) -> Result[(), Error] {
+            if slot >= first && slot - first < replacements {
+                let tree = if list.len(sealed) != 0 {
+                    view sealed[slot].collections
+                } else {
+                    view roots.collections
+                }
+                let shape = directory_shape(tree.root)?
+                used = directory_sum(used, head_directory.credit(shape.rows))?
+                let bank = directory_build(tree.root, shape)?
+                paid = directory_sum(paid, Some(head_directory.allocated(bank)))?
+                if slot == first {
+                    out.first_bank = Some(take bank)
+                } else {
+                    list.push(mut out.banks, take bank)
+                }
+            } else {
+                used = directory_sum(used, Some(head_directory.reserved(head.bank)))?
+            }
+            slot += 1
+            Ok(())
+        })?
+        directory_room(db, used, paid)?
+        Ok(take prepared)
+    })
+}
+
+fn install_cut_banks(mut db: Db, take prepared: CutBanks) {
+    let CutBanks(first, first_bank: take first_bank, banks: take banks) = take prepared
+    let Some(take initial) = take first_bank else {
+        return ()
+    }
+    for i in 0u64 ..= list.len(banks) {
+        pages.retire_bank(mut db.holders, first + i)
+    }
+    pages.install_bank(mut db.holders, first, take initial)
+    let mut slot = first + 1
+    for take bank in take banks {
+        pages.install_bank(mut db.holders, slot, take bank)
+        slot += 1
+    }
+}
+
+fn open_heads(mut db: Db, take state: pages.State) -> Result[(), Error] {
+    let pages.State(tips: take tips, pins: take pins, next_branch: next_branch, next_table: _) =
+        take state
+    let mut heads: List[pages.Head] = list.new()
+    let mut names: Map[String, u32] = map.new()
+    failure_result_from_rep(types.capacity(list.try_reserve(mut heads, list.len(tips))))?
+    failure_result_from_rep(types.capacity(map.try_reserve(mut names, list.capacity(heads) - 1)))?
+    let registry = option.unwrap(pages.registry_increment(list.capacity(heads)))
+    let mut funding = registry
+    for tip in tips {
+        let shape = directory_shape(tip.roots.collections.root)?
+        funding = directory_sum(funding, head_directory.credit(shape.rows))?
+    }
+    let effective = order.max(db.directory_default, funding)
+    fund_directory(effective, registry)?
+    let mut total = 0u64
+    for take t in take tips {
+        let pages.Tip(id: br, name: take name, parent: parent, forked_at: forked_at,
+            roots: take roots, head: head, at: at) = take t
+        total += manifest.branch_root_bytes(name, roots)
+        if br != 0 {
+            let key = disk_allocation(scoped fn() -> Result[String, Error] {
+                failure_result_from_rep(catalog.named(name))
+            })?
+            map.insert(mut names, take key, br)
+        }
+        let bank = directory_build(roots.collections.root, directory_shape(
+            roots.collections.root)?)?
+        list.push(mut heads, pages.Head(bank: take bank, id: br, name: take name, parent: parent,
+            forked_at: forked_at, roots: take roots, head: head, at: at))
+    }
+    for stored in pins {
+        total += manifest.pin_root_bytes(stored.name, stored.roots)
+    }
+    pages.restore_holders(mut db.holders, take heads, take names, take pins, total, next_branch)
+    list.clear(mut db.followers)
+    Ok(())
+}

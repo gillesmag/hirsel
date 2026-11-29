@@ -10,7 +10,6 @@ fn journal_test_fork_preparation(c: Clock, d: Dir, r: Random, tasks: Tasks) -> R
         let name = failure_result_from_rep(types.capacity(manifest.disk_path("branch-", id, "")))?
         let _ = fork(mut mem, name, saved)?
     }
-    failure_result_from_rep(types.capacity(pages.reserve_branch_name(mut mem.holders)))?
     let saved = snapshot(mem)
     let before = pages.holder_next_branch(mem.holders)
     let refused = bound bytes 0 {

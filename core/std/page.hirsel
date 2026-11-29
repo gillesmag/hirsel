@@ -351,17 +351,10 @@ pub fn restore_cold_slots(take root: Arc[Page], first_stamp: u64, locate: scoped
 }
 
 pub fn value_at(page: Arc[Page], slot: u64) -> Option[View[Bytes]] in page {
-    if level(page.image) != 0 || slot >= count(page.image) {
-        return None
+    match page_inline.read_row(page, slot)? {
+        ResidentValue(data) => Some(data),
+        ExternalValue(_) => fail("page: cold blob requires a resolver"),
     }
-    let at = entry_at(page.image, slot)
-    let value = at + 2 + u16_at(page.image.raw, at)
-    if page.image.raw[value] == 0 {
-        let n = u16_at(page.image.raw, value + 1)
-        return Some(list.slice(page.image.raw, value + 3, value + 3 + n))
-    }
-    let edge = ref_at(page.image.raw, value + 1)
-    Some(hot_bytes(page.blobs[edge.body]))
 }
 
 pub fn lookup(root: Arc[Page], key: Bytes) -> Option[View[Bytes]] in root {
@@ -748,28 +741,6 @@ pub fn descend(image: Image, key: Bytes) -> Option[u64] {
     }
 }
 
-fn compare_leaf_suffixes(a: Bytes, b: Bytes, a_prefix: Bytes, b_prefix: Bytes) -> Order {
-    let shared = order.min(list.len(a_prefix), list.len(b_prefix))
-    let heads = list.compare_bytes(list.slice(a_prefix, 0, shared), list.slice(b_prefix, 0, shared))
-    if heads != Equal {
-        return heads
-    }
-    if list.len(a_prefix) > shared {
-        return order.reverse(compare_leaf_suffixes(b, a, b_prefix, a_prefix))
-    }
-    let extra = list.len(b_prefix) - shared
-    let overlap = order.min(extra, list.len(a))
-    let middle = list.compare_bytes(list.slice(a, 0, overlap), list.slice(b_prefix, shared, shared +
-        overlap))
-    if middle != Equal {
-        return middle
-    }
-    if overlap != extra {
-        return Less
-    }
-    list.compare_bytes(list.slice(a, overlap, list.len(a)), b)
-}
-
 fn leaf_cells_equal(left: Arc[Page], a: u64, right: Arc[Page], b: u64) -> bool {
     let raw_a = view left.image.raw
     let raw_b = view right.image.raw
@@ -825,7 +796,7 @@ pub fn diff_leaves(left: Arc[Page], a: u64, right: Arc[Page], b: u64) -> (u64, u
         let order = if same_prefix {
             list.compare_bytes(ak, bk)
         } else {
-            compare_leaf_suffixes(ak, bk, pa, pb)
+            page_inline.compare_leaf_suffixes(ak, bk, pa, pb)
         }
         if order != Equal || !leaf_cells_equal(left, ac, right, bc) {
             return (i, j, Some(order))
@@ -3103,14 +3074,7 @@ fn batch_children(mut rows: List[PageSlot], domain: Domain, child_level: u8, fir
 
 /// Stored value length plus one at a leaf row. Reads the edge for a Cold BLOB.
 pub fn slot_prior(image: Image, slot: u64) -> u32 {
-    let at = entry_at(image, slot)
-    let cell = at + 2 + u16_at(image.raw, at)
-    let width = if image.raw[cell] == 0 {
-        u16_at(image.raw, cell + 1)
-    } else {
-        list.word_le(image.raw, cell + 9)
-    }
-    int.truncate(1 + width)
+    page_inline.prior_at(image.raw, entry_at(image, slot))
 }
 
 // Give an edited copy the canonical image and exact capacity a rebuild gives it.
@@ -3835,6 +3799,36 @@ pub fn stamp_inline_plan(mut plan: InlinePlan, mut next: u64) -> Result[(), Erro
     Ok(())
 }
 
+/// Count touched leaves if every planned write preserves its key and slot.
+pub fn inline_binding_count(plan: InlinePlan) -> Option[u64] {
+    for write in plan.rows {
+        if !write.1 .hit {
+            return None
+        }
+    }
+    if list.len(plan.rows) != 0 {
+        return Some(1u64)
+    }
+    let mut total = 0u64
+    for node in plan.children {
+        total = int.checked_add(total, inline_binding_count(node)?)?
+    }
+    Some(total)
+}
+
+/// Visit installed leaf images in plan order with their first staged row number.
+pub fn visit_inline_bindings(root: Arc[Page], plan: InlinePlan, visit: scoped fn(Arc[Page], u64)) {
+    if list.len(plan.rows) != 0 {
+        visit(root, plan.rows[0u64].0)
+    }
+    for node in plan.children {
+        let Some(HotPage(kid)) = child_slot(root, node.slot) else {
+            fail("page: inline path is resident")
+        }
+        visit_inline_bindings(kid, node, visit)
+    }
+}
+
 pub fn inline_shadow_pages(plan: InlinePlan) -> u64 {
     let mut copied = if let Some(_) = plan.shadow {
         1u64
@@ -3880,21 +3874,9 @@ pub fn reserve_inline_plan(mut root: Arc[Page], mut plan: InlinePlan) -> Result[
     if let Some(take ready) = take probed {
         return take ready
     }
-    let reserved = isolate(fn() -> Arc[Page] {
+    let mut shadow = (bound bytes inline_copy_charge(root) {
         copy_with_stamp(root, stamp(root.image))
-    })
-    let mut shadow = match take reserved {
-        Ok(Ok(take copied)) => take copied,
-        Error(c) => return Error(c),
-        Ok(Error(causes)) => {
-            for cause in causes {
-                if let Capacity(c) = cause.kind {
-                    return Error(c)
-                }
-            }
-            fail("page: inline copy failed")
-        },
-    }
+    })?
     option.unwrap(arc.with_unique(mut shadow, scoped fn(mut page: Page) -> Result[(), Capacity] {
         reserve_inline_node(mut page, mut plan)
     }))?
@@ -3904,7 +3886,8 @@ pub fn reserve_inline_plan(mut root: Arc[Page], mut plan: InlinePlan) -> Result[
 
 pub type InlineRows = scoped fn(u64, scoped fn(Bytes, Bytes))
 
-pub fn apply_inline_plan(mut root: Arc[Page], mut plan: InlinePlan, source: InlineRows) {
+pub fn apply_inline_plan(mut root: Arc[Page], mut plan: InlinePlan, source: InlineRows,
+    installed: scoped fn(Arc[Page])) {
     if plan.stamp == 0 {
         return ()
     }
@@ -3928,7 +3911,8 @@ pub fn apply_inline_plan(mut root: Arc[Page], mut plan: InlinePlan, source: Inli
         for i in 0u64 .. list.len(plan.children) {
             let slot = plan.children[i].slot
             match page.kids[slot] {
-                HotPage(mut kid) => apply_inline_plan(mut kid, mut plan.children[i], source),
+                HotPage(mut kid) => apply_inline_plan(mut kid, mut plan.children[i], source,
+                    installed),
                 ColdPage(_) => fail("page: inline path is resident"),
             }
             if level(page.image) == 0 {
@@ -3939,6 +3923,9 @@ pub fn apply_inline_plan(mut root: Arc[Page], mut plan: InlinePlan, source: Inli
         }
         list.set_word_le(mut page.image.raw, 8, plan.stamp)
     }))
+    if list.len(plan.rows) != 0 {
+        installed(root)
+    }
 }
 
 /// Install a prepared tree without allocating. Reuse the Arc of each
@@ -4013,24 +4000,7 @@ pub type CursorRow: send {
 
 /// Whether this leaf holds the full encoded key at the given slot.
 pub fn leaf_key_matches(image: Image, slot: u64, key: Bytes) -> bool {
-    level(image) == 0 && slot < count(image) && compare_leaf_key(image, slot, key) == Equal
-}
-
-fn compare_leaf_key(image: Image, slot: u64, key: Bytes) -> Order {
-    let width = u16_at(image.raw, 4)
-    let head = order.min(width, list.len(key))
-    let compared = list.compare_bytes(list.slice(image.raw, HEADER, HEADER + head), list.slice(key,
-        0, head))
-    if compared != Equal {
-        return compared
-    }
-    if head != width {
-        return Greater
-    }
-    let at = entry_at(image, slot)
-    let tail = u16_at(image.raw, at)
-    list.compare_bytes(list.slice(image.raw, at + 2, at + 2 + tail), list.slice(key, width,
-        list.len(key)))
+    page_inline.matches_key(image.raw, slot, key)
 }
 
 // Forward excludes the stop key. Reverse includes it.
@@ -4043,11 +4013,7 @@ fn cursor_leaf_stop(image: Image, n: u64, stop: Option[Bytes], reverse: bool) ->
     match stop {
         None => (edge, false),
         Some(key) => {
-            let compared = compare_leaf_key(image, if reverse {
-                0
-            } else {
-                n - 1
-            }, key)
+            let compared = page_inline.compare_key(image.raw, n, int.saturating_sub(edge, 1), key)
             if (reverse && compared == Greater) || (!reverse && compared == Less) {
                 return (edge, false)
             }

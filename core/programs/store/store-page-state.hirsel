@@ -75,6 +75,7 @@ pub fn share_roots(r: Roots) -> Roots {
 }
 
 pub type Head {
+    bank: head_directory.Bank,
     id: u32,
     name: String,
     parent: u32,
@@ -85,7 +86,8 @@ pub type Head {
 }
 
 fn main_head(take roots: Roots, head: u64, at: u64) -> Head {
-    Head(id: 0, name: "main", parent: 0, forked_at: 0, roots: take roots, head: head, at: at)
+    Head(bank: head_directory.empty(), id: 0, name: "main", parent: 0, forked_at: 0,
+        roots: take roots, head: head, at: at)
 }
 
 // A branch record carried by cuts, opens and replay.

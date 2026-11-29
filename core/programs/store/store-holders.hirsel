@@ -1,6 +1,8 @@
 pub opaque type HolderTable {
     // Main occupies slot zero. Every other head is ordered by id.
     heads: List[Head],
+    bank_credits: u64,
+    allocated_banks: u64,
     branch_names: Map[String, u32],
     pins: List[Pin],
     record_bytes: u64,
@@ -11,9 +13,9 @@ pub opaque type HolderTable {
 }
 
 pub fn empty_holders() -> HolderTable {
-    HolderTable(heads: list.new(), branch_names: map.new(), pins: list.new(),
-        record_bytes: branch_record_bytes("main"), next_pin: 0, next_branch: 1, next_node: 0,
-        bases: no_tail_bases())
+    HolderTable(heads: list.new(), bank_credits: 0, allocated_banks: 0, branch_names: map.new(),
+        pins: list.new(), record_bytes: branch_record_bytes("main"), next_pin: 0, next_branch: 1,
+        next_node: 0, bases: no_tail_bases())
 }
 
 pub fn init_main(mut held: HolderTable) {
@@ -72,13 +74,51 @@ pub fn set_holder_bases(mut held: HolderTable, take bases: TailBases) {
     held.bases = take bases
 }
 
-pub fn reserve_head(mut held: HolderTable) -> Result[(), Capacity] {
-    reserve_branch_name(mut held)?
-    list.try_reserve(mut held.heads, 1)
+pub type HeadSlots {
+    heads: Option[List[Head]],
+    names: Option[Map[String, u32]],
+    capacity: u64
 }
 
-pub fn reserve_branch_name(mut held: HolderTable) -> Result[(), Capacity] {
-    map.try_reserve(mut held.branch_names, 1)
+pub fn prepare_slots(held: HolderTable, capacity: u64) -> Result[HeadSlots, Capacity] {
+    let growing = capacity > list.capacity(held.heads)
+    let heads: Option[List[Head]] = if growing {
+        Some((bound bytes option.unwrap(charge.seq(bytes[Head], capacity)) {
+            list.with_capacity(capacity)
+        })?)
+    } else {
+        None
+    }
+    let names: Option[Map[String, u32]] = if growing || map.len(held.branch_names) == 0 {
+        let mut reserved: Map[String, u32] = map.new()
+        map.try_reserve(mut reserved, capacity - 1)?
+        Some(take reserved)
+    } else {
+        None
+    }
+    Ok(HeadSlots(heads: take heads, names: take names, capacity))
+}
+
+pub fn install_head_slots(mut held: HolderTable, take slots: Option[HeadSlots]) {
+    let Some(HeadSlots(heads: take heads, names: take names, ..)) = take slots else {
+        return ()
+    }
+    if let Some(take allocation) = take heads {
+        let mut reserved = take allocation
+        let original = replace(mut held.heads, list.new())
+        for take head in take original {
+            list.push(mut reserved, take head)
+        }
+        held.heads = take reserved
+    }
+    if let Some(take index) = take names {
+        let mut reserved = take index
+        let original = replace(mut held.branch_names, map.new())
+        for take (take name, id) in take original {
+            map.insert(mut reserved, take name, id)
+        }
+        held.branch_names = take reserved
+    }
 }
 
 pub fn reserve_pin(mut held: HolderTable) -> Result[(), Capacity] {
@@ -89,10 +129,12 @@ pub fn add_head(mut held: HolderTable, take added: Head, take indexed_name: Stri
     count_bytes: u64) {
     held.record_bytes += count_bytes
     map.insert(mut held.branch_names, take indexed_name, added.id)
+    held.bank_credits += head_directory.reserved(added.bank)
     list.push(mut held.heads, take added)
 }
 
 pub fn drop_head(mut held: HolderTable, slot: u64, count_bytes: u64) {
+    retire_bank(mut held, slot)
     let removed = list.remove(mut held.heads, slot)
     held.record_bytes -= count_bytes
     let _ = map.remove(mut held.branch_names, removed.name)
@@ -133,11 +175,14 @@ pub fn replace_head(mut held: HolderTable, slot: u64, take roots: Roots, head: u
     held.heads[slot].at = at
 }
 
-pub fn commit_roots(mut held: HolderTable, slot: u64, take roots: Roots, old_keyed_bytes: u64,
-    keyed_bytes: u64) {
+pub fn commit_roots(mut held: HolderTable, slot: u64, take roots: Roots, take bank: Option[
+    head_directory.Bank], old_keyed_bytes: u64, keyed_bytes: u64) {
     let PageRoots(collections: take collections, streams: take streams, catalog: take catalog,
         keyed: take keyed) = take roots
-    install_page_tree(mut held.heads[slot].roots.collections, take collections)
+    if let Some(take prepared) = take bank {
+        held.heads[slot].roots.collections = take collections
+        install_bank(mut held, slot, take prepared)
+    }
     install_page_tree(mut held.heads[slot].roots.streams, take streams)
     install_page_tree(mut held.heads[slot].roots.catalog, take catalog)
     held.record_bytes -= old_keyed_bytes
@@ -152,12 +197,18 @@ pub fn advance_head(mut held: HolderTable, slot: u64, at: u64) {
 
 pub fn edit_head_collection[R](mut held: HolderTable, slot: u64, edit: scoped fn(mut PageTree) ->
     R) -> R {
-    edit(mut held.heads[slot].roots.collections)
+    let out = edit(mut held.heads[slot].roots.collections)
+    let bank = option.unwrap(head_directory.build(held.heads[slot].roots.collections.root))
+    install_bank(mut held, slot, take bank)
+    take out
 }
 
 pub fn edit_head_collection_with_stamp[R](mut held: HolderTable, slot: u64, edit: scoped fn(
     mut PageTree, mut u64) -> R) -> R {
-    edit(mut held.heads[slot].roots.collections, mut held.next_node)
+    let out = edit(mut held.heads[slot].roots.collections, mut held.next_node)
+    let bank = option.unwrap(head_directory.build(held.heads[slot].roots.collections.root))
+    install_bank(mut held, slot, take bank)
+    take out
 }
 
 pub fn edit_head_streams[R](mut held: HolderTable, slot: u64, edit: scoped fn(mut PageTree) -> R) ->
@@ -165,8 +216,14 @@ pub fn edit_head_streams[R](mut held: HolderTable, slot: u64, edit: scoped fn(mu
     edit(mut held.heads[slot].roots.streams)
 }
 
-pub fn set_head_collection(mut held: HolderTable, slot: u64, take tree: PageTree) {
+pub fn install_sealed_collection(mut held: HolderTable, slot: u64, take tree: PageTree) {
     held.heads[slot].roots.collections = take tree
+}
+
+pub fn set_head_collection(mut held: HolderTable, slot: u64, take tree: PageTree) {
+    let bank = option.unwrap(head_directory.build(tree.root))
+    install_sealed_collection(mut held, slot, take tree)
+    install_bank(mut held, slot, take bank)
 }
 
 pub fn set_head_at(mut held: HolderTable, slot: u64, at: u64) {
@@ -180,10 +237,18 @@ pub fn install_sealed_pin(mut held: HolderTable, slot: u64, take tree: PageTree)
 
 pub fn release_heads(mut held: HolderTable) {
     list.clear(mut held.heads)
+    held.allocated_banks = 0
+    held.bank_credits = 0
 }
 
 pub fn restore_holders(mut held: HolderTable, take heads: List[Head], take names: Map[String, u32],
     take pins: List[Pin], record_bytes: u64, next_branch: u32) {
+    held.allocated_banks = 0
+    held.bank_credits = 0
+    for head in heads {
+        held.allocated_banks += head_directory.allocated(head.bank)
+        held.bank_credits += head_directory.reserved(head.bank)
+    }
     held.heads = take heads
     held.branch_names = take names
     held.record_bytes = record_bytes
@@ -191,4 +256,43 @@ pub fn restore_holders(mut held: HolderTable, take heads: List[Head], take names
     held.pins = take pins
     held.bases = tail_bases(held.pins)
     held.next_branch = next_branch
+}
+
+pub fn registry_increment(capacity: u64) -> Option[u64] {
+    let with_bank = charge.seq(bytes[Head], capacity)?
+    let without_bank = charge.seq(bytes[Head] - bytes[head_directory.Bank], capacity)?
+    int.checked_sub(with_bank, without_bank)
+}
+
+pub fn directory_used(held: HolderTable) -> u64 {
+    held.bank_credits + option.unwrap(registry_increment(list.capacity(held.heads)))
+}
+
+pub fn directory_allocated(held: HolderTable) -> u64 {
+    held.allocated_banks + option.unwrap(registry_increment(list.capacity(held.heads)))
+}
+
+pub fn retire_bank(mut held: HolderTable, slot: u64) {
+    let mut bank = replace(mut held.heads[slot].bank, head_directory.empty())
+    held.bank_credits -= head_directory.reserved(bank)
+    if head_directory.exclusive(mut bank) {
+        held.allocated_banks -= head_directory.allocated(bank)
+    }
+}
+
+pub fn install_bank(mut held: HolderTable, slot: u64, take bank: head_directory.Bank) {
+    retire_bank(mut held, slot)
+    held.allocated_banks += head_directory.allocated(bank)
+    held.bank_credits += head_directory.reserved(bank)
+    held.heads[slot].bank = take bank
+}
+
+pub fn edit_head_bank[R](mut held: HolderTable, slot: u64, edit: scoped fn(mut head_directory.Bank,
+    mut PageTree) -> R) -> R {
+    edit_bank_parts(mut held.heads[slot], edit)
+}
+
+fn edit_bank_parts[R](mut head: Head, edit: scoped fn(mut head_directory.Bank, mut PageTree) ->
+    R) -> R {
+    edit(mut head.bank, mut head.roots.collections)
 }

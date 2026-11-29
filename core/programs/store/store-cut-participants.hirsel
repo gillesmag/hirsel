@@ -1,4 +1,4 @@
-pub scoped type CutChange = CutUnchanged | CutAddHead(View[pages.Head]) | CutRemoveHead(u64)
+pub scoped type CutChange = CutUnchanged | CutAddHead(View[pages.Head], u64) | CutRemoveHead(u64)
     | CutAddPin(View[pages.Pin], bool) | CutRemovePins(View[List[u64]]) | CutReplacePin(u64, View[
     pages.Pin], bool) | CutReplaceMain(View[pages.Roots], u64, u64, u32, Option[u64], Option[u64])
 
@@ -70,7 +70,7 @@ pub fn visit_cut_heads[T, E, in installed, in proposed](input: CutInput[in insta
         }
         visit(mut output, head, head.roots, head.head, head.at)?
     }
-    if let CutAddHead(added) = input.change {
+    if let CutAddHead(added, _) = input.change {
         visit(mut output, added, added.roots, added.head, added.at)?
     }
     Ok(())
@@ -130,7 +130,7 @@ pub fn cut_participants[in installed, in proposed](input: CutInput[in installed,
         types.Failure] {
         // A cut adds a head only for a fork of a Snapshot that is not the
         // live head; `fork_live` journals the other forks.
-        if let CutAddHead(added) = input.change {
+        if let CutAddHead(added, _) = input.change {
             if added.id == head.id {
                 current.promote = Some(list.len(current.roots))
             }
@@ -191,7 +191,7 @@ pub fn fill_cut_manifest[in installed, in proposed](mut raw: Bytes, input: CutIn
     append_page_manifest_fields(mut raw, manifest)?
     let heads = list.len(input.heads)
     let branch_count = match input.change {
-        CutAddHead(_) => heads + 1,
+        CutAddHead(_, _) => heads + 1,
         CutRemoveHead(_) => heads - 1,
         CutReplaceMain(_, _, _, _, Some(_), _) => heads - 1,
         _ => heads,

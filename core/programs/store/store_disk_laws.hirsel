@@ -480,8 +480,8 @@ fn fork_frame_fields(read_fork: format.JournalFork) -> bool {
 }
 
 fn fork_frame_vector(id: StoreId) -> bool {
-    let beta = pages.Head(id: 1, name: "beta", parent: 0, forked_at: 64, roots: pages.empty_roots(),
-        head: 64, at: 100)
+    let beta = pages.Head(bank: head_directory.empty(), id: 1, name: "beta", parent: 0,
+        forked_at: 64, roots: pages.empty_roots(), head: 64, at: 100)
     let journal_ctx = format.DiskContext(store: store_key_to_rep(id), role: 2, seq: 7)
     let encoded = result.unwrap(pages.encode_fork(journal_ctx, 114, beta, 42))
     let expected = fork_frame_bytes()

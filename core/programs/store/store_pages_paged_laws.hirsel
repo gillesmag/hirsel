@@ -89,7 +89,8 @@ fn test_paged_collection_paths() -> Result[(), Error] {
         let Some(bank) = head_directory.build(tree.root) else {
             return Error(Missing("head directory"))
         }
-        let Some((leaf, slot, path)) = head_directory.lookup(bank, 7, types.key_word(100)) else {
+        let Some((leaf, slot, location)) = head_directory.lookup(bank, 7, types.key_word(
+            100)) else {
             return Error(Missing("directory overflow row"))
         }
         if std.page.value_at(leaf, slot) != Some(view large) || std.page.slot_prior(
@@ -104,7 +105,7 @@ fn test_paged_collection_paths() -> Result[(), Error] {
             return Error(Missing("branched collection"))
         }
         let Below(located, _, Some(remaining_path)) = std.page_inline.locate(image, prefix, inner,
-            Some(path)) else {
+            Some(location.path)) else {
             return Error(Missing("directory ancestor route"))
         }
         let AtRow(row, true) = std.page_inline.locate(std.page.image_of(leaf), prefix, inner, Some(
@@ -273,27 +274,52 @@ fn check_head_directory_collisions() -> Result[(), Error] {
     check_head_directory_value(after_delete, 9, a, string.as_bytes("ccc"), 4)
 }
 
-fn check_shrunk_collection(db: Db, rows: Table[u64, Bytes], wide: Bytes, short: Bytes) -> Result[(),
-    Error] waits {
-    let tree = pages.holder_heads(db.holders)[0u64].roots.collections
-    let Some(root) = std.page.collection_child(tree.root, failure_result_from_rep(catalog.prefix(
-        rows.id))?) else {
-        return Error(Missing("collection"))
-    }
-    let image = std.page.image_of(root)
-    if std.page.level(image) != 0 || std.page.count(image) != 5 || std.page.sealed_size(image) !=
-        3758 {
-        return Error(Missing("merged root leaf"))
-    }
-    let s = snapshot(db)
-    let read_source = view rows
-    if get(result.unwrap(reader(db, 0u64)), s, read_source, 0)? != Some(clone(short)) {
-        return Error(Missing("overwritten row"))
-    }
-    for key in 1u64 .. 5 {
-        if get(result.unwrap(reader(db, 0u64)), s, read_source, key)? != Some(clone(wide)) {
-            return Error(Missing("unchanged row"))
+fn check_shrunk_collection(mut db: Db, rows: Table[u64, Bytes], wide: Bytes, short: Bytes) ->
+    Result[(), Error] waits {
+    {
+        let tree = pages.holder_heads(db.holders)[0u64].roots.collections
+        let Some(root) = std.page.collection_child(tree.root, failure_result_from_rep(
+            catalog.prefix(rows.id))?) else {
+            return Error(Missing("collection"))
         }
+        let image = std.page.image_of(root)
+        if std.page.level(image) != 0 || std.page.count(image) != 5 || std.page.sealed_size(
+            image) != 3758 {
+            return Error(Missing("merged root leaf"))
+        }
+        let s = snapshot(db)
+        let read_source = view rows
+        if get(result.unwrap(reader(db, 0u64)), s, read_source, 0)? != Some(clone(short)) {
+            return Error(Missing("overwritten row"))
+        }
+        for key in 1u64 .. 5 {
+            if get(result.unwrap(reader(db, 0u64)), s, read_source, key)? != Some(clone(wide)) {
+                return Error(Missing("unchanged row"))
+            }
+        }
+    }
+    let seen = run(mut db, None, (copy_env(rows), copy_env(wide), copy_env(short)), fn(mut tx: Tx,
+        env: (Table[u64, Bytes], Bytes, Bytes)) -> Result[(), Error] {
+        let values = view env.0
+        let large = view env.1
+        let small = view env.2
+        for k in 0u64 .. 5 {
+            let want = if k == 0 {
+                view small
+            } else {
+                view large
+            }
+            if fetch(tx, values, k)? != Some(clone(want)) {
+                return Error(Missing("writer read after leaf merge"))
+            }
+        }
+        if fetch(tx, values, 5)? != None {
+            return Error(Missing("absent row after leaf merge"))
+        }
+        Ok(())
+    })?
+    if let Committed(_) = seen {} else {
+        return Error(Missing("writer directory after merge"))
     }
     Ok(())
 }
@@ -365,10 +391,10 @@ fn test_paged_shrinking_overwrite(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     if file_seq(db) != seq {
         return Error(Missing("uncovered journal"))
     }
-    check_shrunk_collection(db, rows, wide, short)?
+    check_shrunk_collection(mut db, rows, wide, short)?
     close(take db)?
     let mut reopened = open(tasks, dir, c, r, options)?
     let replayed_rows = table(mut reopened, "rows", std.codec.key_u64(), std.codec.of_bytes())?
-    check_shrunk_collection(reopened, replayed_rows, wide, short)?
+    check_shrunk_collection(mut reopened, replayed_rows, wide, short)?
     close(take reopened)
 }

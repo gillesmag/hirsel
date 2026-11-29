@@ -117,6 +117,7 @@ fn replay_law_lower_resident(root: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
         }
         durable(mut db, written.ticket)?
         if change_mode == 0 {
+            db.directory_default = option.unwrap(directory_default(limit))
             db.accounting.ceiling = limit
             edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
                 state.options.resident_limit = limit
@@ -162,7 +163,12 @@ fn replay_law_lower_resident(root: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
             }
             rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
         }
-        if accounts(db).logical != 12292 {
+        let recovered = accounts(db)
+        if recovered.directory_used != 5928 || recovered.directory_grant !=
+            recovered.directory_used {
+            fail("the lowered resident limit must fund every recovered head slot")
+        }
+        if recovered.logical != 12292 {
             fail("the lowered resident limit changed the recovered account")
         }
         {
@@ -191,6 +197,10 @@ fn replay_law_lower_resident(root: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
             Ok(())
         })? else {
             fail("the new resident ceiling must allow draining admitted rows")
+        }
+        let drained = accounts(db)
+        if drained.directory_grant != 3112 || drained.directory_used >= drained.directory_grant {
+            fail("draining recovered rows must release excess directory funding")
         }
         let Committed(granted) = run(mut db, None, rows, add)? else {
             fail("the new resident ceiling must admit after usage drains")

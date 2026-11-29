@@ -281,6 +281,15 @@ pub fn finish_body[Event: inert + shareable + send, R, A](take state: TxState[Ev
 // A body whose commit the admission bound decides (section 1.11): one that
 // returned Ok, or one that returned Error after a reply, whose commit keeps
 // only its streams writes and its CALL section (F2).
+pub type BindingNumbers {
+    count: u64,
+    first: Inline[u64, 2],
+    more: List[u64]
+}
+
+pub type DirectoryEdit = KeepDirectory | RebuildDirectory(head_directory.Bank) | RebindDirectory(
+    BindingNumbers)
+
 pub type Ran[R, A, Info, Event] {
     value: Result[R, A],
     roots: Option[pages.Roots],
@@ -289,6 +298,7 @@ pub type Ran[R, A, Info, Event] {
     replies: pages.DataRows,
     keyed: Option[format.KeyedDraft],
     first_stamp: u64,
+    directory: DirectoryEdit,
     inline_plan: Option[InlineDraft],
     tiered: Option[u64],
     freed: Option[pager.TieredFreed],
@@ -354,9 +364,9 @@ pub fn finish_stage[R, A, Info, Event, Outcome, Failure](take ci: Info, take fin
     }
     Ran(Ran(value: take outcome, roots: take roots, edits: take operations, order: take order,
         replies: take stream_edits, keyed: take keyed, first_stamp: first_stamp,
-        inline_plan: take inline_plan, tiered: tiered, freed: take freed, live: live_bytes,
-        exact: false, admits_rows: admits_rows, skipped: skipped, frame: take frame, info: take ci,
-        reads: take seen))
+        directory: KeepDirectory, inline_plan: take inline_plan, tiered: tiered, freed: take freed,
+        live: live_bytes, exact: false, admits_rows: admits_rows, skipped: skipped,
+        frame: take frame, info: take ci, reads: take seen))
 }
 
 // Charge page preparation to the existing call scope when the caller

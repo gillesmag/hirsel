@@ -16,10 +16,10 @@ fn writer_law_room() -> u64 {
 // Five empty pages cost 5 × (round8(98 + 8) + 24) = 680 B. The inline
 // Page is 24 + 8 for its image, 2 × 24 for list descriptors, 2 × 8
 // for counters, and 2 for flags. The genesis branch keeps four Head
-// slots at 272 B each: 4 + 24 + 4 + 8 + 3 × 64 + 24 (the keyed tree list)
-// + 8 + 8. Db is inline and HostFile opens have no separate charge.
-// Total: 680 + 4 × 272 = 1,768 B.
-const GENESIS_WRITER_STATE: u64 = 1768
+// slots at 288 B each: 4 + 24 + 4 + 8 + 3 × 64 + 24 (the keyed tree list)
+// + 8 + 8 + 16 for the directory handle. Db is inline and HostFile opens have no separate charge.
+// Total: 680 + 4 × 288 = 1,832 B.
+const GENESIS_WRITER_STATE: u64 = 1832
 
 fn granted_open_commit(take input: GrantedOpen) -> Result[(), Error] waits {
     let before = writer_law_room()
@@ -100,11 +100,12 @@ fn check_directory_sizing_boundary(o: Overrides) {
 //   journal worker and buffers: 67,108,864 + 8,192 + 80 + 32,768 + 288 + 64 = 67,150,256
 //   segment creation block: 4,096
 //   six journal channels: 640
-//   writer state: 1,768
+//   writer state excluding directory handles: 1,768
+//   directory: 2 × (64 + 232 + 44 × 1,024) + 8,192 = 98,896
 //   resident: 1,048,576
 //   cut phase: round8(16,777,726) + 65,536 + 2 × 95,326 + (4,096 + 16,711,680)
 //            = 33,749,692, above the write peak of 2 × 16,777,296
-//   total: 101,955,028
+//   total: 102,053,924
 @test
 fn directory_grant_covers_journal_worker(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
@@ -112,7 +113,7 @@ fn directory_grant_covers_journal_worker(d: Dir, c: Clock, r: Random, tasks: Tas
         fail("§1.1: the six Directory channels cost 640 bytes")
     }
     let o = group_override(67108864)
-    let need = 101955028u64
+    let need = 102053924u64
     match (bound bytes 0u64 {
         directory_writer_need(o)
     }) {
@@ -151,13 +152,14 @@ fn directory_grant_covers_journal_worker(d: Dir, c: Clock, r: Random, tasks: Tas
 //   journal worker and buffers: 65,536 + 8,192 + 80 + 32,768 + 288 + 64 = 106,928
 //   segment creation block: 4,096
 //   six journal channels: 640
-//   writer state: 1,768
+//   writer state excluding directory handles: 1,768
+//   directory: 2 × (64 + 232 + 44 × 1,024) + 8,192 = 98,896
 //   resident: 1,048,576
 //   write peak: 2 × 327,760 = 655,520, above the cut phase
 //     max(65,536, round8(72 + 16 + 236 + 65,536 + 20 + 166)) + 65,536 + 2 × 95,326
 //     + (4,096 + 262,144) = 588,476 and recovery 65,536 + 327,760 = 393,296
-//   total: 1,817,528 <= 2,097,152
-// The same sizes with the ceilings need 34,911,700 (the cut phase,
+//   total: 1,916,424 <= 2,097,152
+// The same sizes with the ceilings need 35,010,596 (the cut phase,
 // 33,749,692, wins there; directory_grant_covers_journal_worker keeps the
 // default figure).
 @test
@@ -167,12 +169,12 @@ fn small_directory_place_need(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     o.pack_bytes = Some(65536)
     o.resident_limit = Some(history.MIB)
     o.limits = Some(small_place_limits())
-    let need = 1817528u64
+    let need = 1916424u64
     if directory_writer_need(o) != need || need > 2 * history.MIB {
         fail("§11.1 AP4a: the small Directory Place need")
     }
     o.limits = None
-    if directory_writer_need(o) != 34911700u64 {
+    if directory_writer_need(o) != 35010596u64 {
         fail("§1.1: the same sizes at the ceilings")
     }
     o.limits = Some(small_place_limits())
@@ -219,8 +221,9 @@ fn granted_bucket_cut(take input: GrantedBucketOpen) -> Result[(), Error] waits 
 //   lane: 1,048,576
 //   history: 2 × round8(65,536 + 112 + 33) + 2 × 65,776 + round8(60) = 262,992
 //   worker: 4 × 65,536 + 524,288 + 1,000 × (1,032 + 8 + 72) + 288 + 64 = 1,898,784
-//   timer: 4,096 + 288 = 4,384 plus its 64-byte channel. Journal channels: 28,763. State: 1,768.
-//   lifetime before resident = 3,245,331. Resident adds 1,048,576.
+//   timer: 4,096 + 288 = 4,384 plus its 64-byte channel. Journal channels: 28,763. State excluding directory handles: 1,768.
+//   Directory and preparation: 2 × 45,352 plus the 8,192-byte walk.
+//   lifetime before resident = 3,344,227. Resident adds 1,048,576.
 // Journal holds two 16,777,296 B frames. Recovery holds an entry and
 // decoded frame (33,554,744 B), or one checkpoint entry and one pack.
 // The cut wins at 68,493,764 B:
@@ -230,7 +233,7 @@ fn granted_bucket_cut(take input: GrantedBucketOpen) -> Result[(), Error] waits 
 //     16,777,728 for the comparison buffer, 2 × 65,776 for heads and 64 for the key
 //   PUT: max(8 MiB + 24 for one multipart part, 16,777,728 for the encoded MANIFEST)
 //   cut work: 65,536 + 2 × ceil(1,048,576 / 11) + (4,096 + 16,711,680)
-// T_floor = 72,787,671. The place needs T_floor + 80 + 1,434 = 72,789,185
+// T_floor = 72,886,567. The place needs T_floor + 80 + 1,434 = 72,888,081
 // (the follower starter's 1,434 is L85's; Options carries its 32-byte limits
 // and its 80-byte claim_auth).
 @test
@@ -239,15 +242,15 @@ fn bucket_place_plan_at_floor(c: Clock, r: Random, tasks: Tasks) -> Result[(), E
     let kind: Kind = Bucket(lanes)
     let mut o = group_override(65536)
     o.pack_bytes = Some(65536)
-    let writer_need = 72787671u64
-    let need = 72789185u64
+    let writer_need = 72886567u64
+    let need = 72888081u64
     let place = result.unwrap(planned(kind, need, o))
     if planned_bytes(place) != need || planned_options(place).resident_limit != history.MIB {
         fail("§1.1: the Bucket place plan at its exact share")
     }
     let capture = option.unwrap(planned_capture(place))
     let writer = result.unwrap(writer_plan(kind, planned_options(place)))
-    if plan_bytes(capture) != writer_bytes(writer) - lanes.lane_bytes {
+    if plan_bytes(capture) != writer_bytes(writer) - lanes.lane_bytes - 98896 {
         fail("§1.1: the capture envelope must use the sized writer grant")
     }
     let Error(refused) = planned(kind, need - 1, o) else {
@@ -279,7 +282,7 @@ fn bucket_place_plan_at_floor(c: Clock, r: Random, tasks: Tasks) -> Result[(), E
 }
 
 // §1.1 and §11.1 AP4a: the same Bucket place with the small limits. The
-// lifetime terms (3,245,331 before resident) do not depend on the limits.
+// lifetime terms (3,344,227 before resident) do not depend on the limits.
 // The cut still wins, at 1,909,212 B:
 //   output: round8(72 + 16 + 236 + 65,536 + 20 + 166) = 66,048 (MANIFEST file bound)
 //   workspace: 1,057,000 for the packet, 66,048 for the comparison
@@ -288,8 +291,8 @@ fn bucket_place_plan_at_floor(c: Clock, r: Random, tasks: Tasks) -> Result[(), E
 //   cut work: 65,536 + 2 × 95,326 + (4,096 + 262,144) = 522,428
 // above the write peak 2 × 327,760 = 655,520 and recovery
 // max(327,912 + 327,760, 1,057,000 + 66,048) = 1,123,048.
-// T_floor = 3,245,331 + 1,048,576 + 1,909,212 = 6,203,119; the place needs
-// 6,203,119 + 80 + 1,434 = 6,204,633 (72,789,185 at the ceilings).
+// T_floor = 3,344,227 + 1,048,576 + 1,909,212 = 6,302,015; the place needs
+// 6,302,015 + 80 + 1,434 = 6,303,529 (72,888,081 at the ceilings).
 @test
 fn small_bucket_place_plan_at_floor(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let lanes = bucket_law_lanes(1)
@@ -297,8 +300,8 @@ fn small_bucket_place_plan_at_floor(c: Clock, r: Random, tasks: Tasks) -> Result
     let mut o = group_override(65536)
     o.pack_bytes = Some(65536)
     o.limits = Some(small_place_limits())
-    let writer_need = 6203119u64
-    let need = 6204633u64
+    let writer_need = 6302015u64
+    let need = 6303529u64
     let place = result.unwrap(planned(kind, need, o))
     if planned_bytes(place) != need || planned_options(place).resident_limit != history.MIB {
         fail("§11.1 AP4a: the small Bucket place plan at its exact share")
@@ -325,9 +328,9 @@ fn small_bucket_place_plan_at_floor(c: Clock, r: Random, tasks: Tasks) -> Result
 @test
 fn staged_row_layout_charge() -> Result[(), Error] {
     // DataOp is 24 + (8 + 8 + 24) + (8 + 16) + (8 + 4) = 100.
-    // DataRows is 8 + 2*100 + 2*(8 + 8) + 24 = 264, including two path hints.
-    // DataOps adds three 24-byte maps. Staged has two DataOps, or 2*336 = 672.
-    if bytes[pages.DataRows] != 264 || bytes[pages.DataOps] != 336 || bytes[pages.Staged] != 672 {
+    // DataRows is 8 + 2*100 + 2*(8 + 16) + 24 = 280, including two leaf numbers and paths.
+    // DataOps adds three 24-byte maps. Staged has two DataOps, or 2*352 = 704.
+    if bytes[pages.DataRows] != 280 || bytes[pages.DataOps] != 352 || bytes[pages.Staged] != 704 {
         return Error(Missing("staged row logical size changed"))
     }
     let mut ops = pages.empty_ops()
@@ -336,14 +339,35 @@ fn staged_row_layout_charge() -> Result[(), Error] {
     let staged = pages.Staged(ops: take ops, stream_ops: pages.empty_ops())
     let before = writer_law_room()
     let frozen = arc.new(take staged)
-    if before - writer_law_room() != 680 {
+    if before - writer_law_room() != 712 {
         return Error(Missing("one-row frozen draft charge changed"))
     }
     let before_list = writer_law_room()
     let mut folded: List[pages.Staged] = list.new()
     list.push(mut folded, result.unwrap(arc.try_unwrap(take frozen)))
-    if before_list + 680 - writer_law_room() != 2688 || list.len(folded) != 1 {
+    if before_list + 712 - writer_law_room() != 2816 || list.len(folded) != 1 {
         return Error(Missing("one-row folded draft charge changed"))
+    }
+    Ok(())
+}
+
+@test
+fn directory_grows_past_default(c: Clock) -> Result[(), Error] {
+    let mut db = raw_test_db(c, 134217728)
+    let initial = accounts(db).directory_grant
+    let seeded = execute(mut db, 0, 20, None, scoped fn(mut tx: Tx) -> Result[(), Error] {
+        for key in 0u64 .. 16385 {
+            put_bytes(mut tx, 1, types.key_word(key), types.key_word(key + 1))?
+        }
+        Ok(())
+    })?
+    if let Committed(_) = seeded {} else {
+        return Error(Missing("ordinary grant must admit the 16385th row"))
+    }
+    let funded = accounts(db)
+    if initial != 721192 || funded.directory_used != 1442088 || funded.directory_grant !=
+        funded.directory_used || value_at(snapshot(db), 16384) != 16385 {
+        return Error(Missing("full head credit after growth"))
     }
     Ok(())
 }

@@ -259,9 +259,10 @@ fn install_tiered_holders(mut db: Db, take holder_delta: HolderDelta,
                 continue
             }
         }
-        pages.set_head_collection(mut db.holders, slot, pager.take_sealed(mut sealed_roots, mut at))
+        pages.install_sealed_collection(mut db.holders, slot, pager.take_sealed(mut sealed_roots,
+            mut at))
     }
-    if let AddHead(mut added, _) = delta {
+    if let AddHead(mut added, _, _) = delta {
         added.roots.collections = pager.take_sealed(mut sealed_roots, mut at)
     }
     let dropped = removed_pins(delta)

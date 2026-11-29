@@ -1,44 +1,56 @@
-// The base prior and write height found by a fetch of a resident table row.
-type FetchedRow {
-    stamp: u64,
-    path: std.page_inline.RowPath,
-    charge: u64,
-    height: u32,
-    prior: u32
-}
-
 fn fetch_base[Event: inert + shareable + send](tx: TxState[Event], key: Bytes) -> Result[Option[
     View[Bytes]], types.Failure] in tx {
-    if let Some(_) = tx.attempt {
-        return tx_page_row(tx, key)
-    }
     let held = tx_roots(tx)
     let tree = view held.collections
     if list.len(key) < 4 {
         return Ok(None)
     }
-    let Some((root, descriptor)) = std.page.collection_entry(tree.root, list.slice(key, 0,
-        4)) else {
+    let Some((edge, descriptor)) = std.page.collection_slot(tree.root, list.slice(key, 0, 4)) else {
         return Ok(None)
     }
-    let kind = pages.collection_descriptor(descriptor).kind
-    if kind == CellCollection {
-        return Ok(pages.get_page_row(tree, key))
+    let fields = pages.collection_descriptor(descriptor)
+    if fields.residency == ResidentTiered {
+        return tx_page_row(tx, key)
+    }
+    if fields.kind == CellCollection {
+        if list.len(key) != 4 {
+            return Ok(None)
+        }
+        if let Some(raw) = pages.inline_cell(descriptor) {
+            return Ok(Some(raw))
+        }
+    }
+    if fields.kind == LogCollection {
+        if list.len(key) != 12 {
+            return Ok(None)
+        }
+        let sequence: u64 = list.word_be(key, 4)
+        let window = pager.descriptor_bounds(descriptor)
+        if sequence < window.first || sequence >= window.next {
+            return Ok(None)
+        }
     }
     let inner = list.slice(key, 4, list.len(key))
-    if let Some(cache) = view tx.fetched {
-        if kind == TableCollection || kind == IndexCollection {
-            let (value, path) = std.page_inline.lookup_with_path(root, inner)
-            let height = tree_height(tree) + int.widen(std.page.level(std.page.image_of(root))) + 1
-            let row = FetchedRow(stamp: pages.tree_stamp(tree), path, charge: match value {
-                Some(raw) => entry(key, raw),
-                None => 0u64,
-            }, height: int.truncate(height), prior: format.stored_prior(value))
-            let mut entries = cell.replace(cache, map.new())
-            map.insert(mut entries, types.copied(key)?, take row)
-            cell.set(cache, take entries)
-            return Ok(value)
+    if let Some(bank) = tx.bank {
+        let Some((leaf, slot, _)) = head_directory.lookup(bank, list.word_be(key, 0), inner) else {
+            return Ok(None)
         }
+        match std.page_inline.read_row(leaf, slot) {
+            None => return Ok(None),
+            Some(ResidentValue(data)) => return Ok(Some(data)),
+            Some(ExternalValue(ptr)) => {
+                let Some(attempt) = tx.attempt else {
+                    return Error(Missed)
+                }
+                pager.tiered_seek(attempt, SeekKey(types.copied(inner)?))
+                let resident = pager.tiered_pinned_blob(attempt, tx.pins, ptr)?
+                pager.tiered_seek(attempt, SeekOperation)
+                return Ok(Some(view resident))
+            },
+        }
+    }
+    let HotPage(root) = edge else {
+        fail("page: cold child requires a resolver")
     }
     Ok(std.page.lookup(root, inner))
 }

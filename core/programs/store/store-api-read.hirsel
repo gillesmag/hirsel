@@ -436,8 +436,8 @@ pub fn next_in[K, V](tx: Tx, mut r: TxRows[K, V]) -> Result[Option[(K, V)], Erro
 fn step_tx_walk[K, V](tx: Tx, reads: Option[View[core.Log[Read]]], decoder: RowDecoder[K, V],
     mut r: TxWalk) -> Result[Option[(K, V)], Error] {
     if let Some(mut cursor) = r.cursor {
-        let found = next_tx_page(mut cursor.walk, cursor.leading, decoder, reads,
-            tx.values.observed, r.low, r.high, r.reverse)
+        let found = next_tx_page(mut cursor.walk, cursor.leading, decoder, reads, r.low, r.high,
+            r.reverse)
         if let Some(take row) = take found {
             let (take boundary, take decoded_row) = take row
             if let Some(take key) = take boundary {
@@ -463,22 +463,13 @@ fn step_tx_walk[K, V](tx: Tx, reads: Option[View[core.Log[Read]]], decoder: RowD
     }
     match take found {
         Some((key, raw)) => {
-            let row_reads = {
-                let edge = if r.reverse {
-                    view r.high
-                } else {
-                    view r.low
-                }
-                log.cursor_reads(reads, tx.values.observed, b"", key, edge, Some(r.reverse))
-            }
-            if let Some(logged) = row_reads {
+            if let Some(logged) = reads {
                 note_tx_row(logged, mut r.low, mut r.high, r.reverse, key)?
             }
             Ok(Some(decode_table_row(decoder, list.slice(key, 4, list.len(key)), raw)?))
         },
         None => {
-            let end_reads = log.cursor_reads(reads, tx.values.observed, b"", r.low, r.high, None)
-            if let Some(logged) = end_reads {
+            if let Some(logged) = reads {
                 if r.low < r.high {
                     let low = replace(mut r.low, list.new())
                     let high = replace(mut r.high, list.new())
@@ -491,15 +482,11 @@ fn step_tx_walk[K, V](tx: Tx, reads: Option[View[core.Log[Read]]], decoder: RowD
 }
 
 fn next_tx_page[K, V](mut walk: std.page.Cursor, leading: Bytes, decoder: RowDecoder[K, V],
-    reads: Option[View[core.Log[Read]]], observed: Option[log.Samples], low: Bytes, high: Bytes,
-    reverse: bool) -> Option[(Option[Bytes], Result[(K, V), Error])] {
+    reads: Option[View[core.Log[Read]]], low: Bytes, high: Bytes, reverse: bool) -> Option[(Option[
+    Bytes], Result[(K, V), Error])] {
     std.page.cursor_read(mut walk, scoped fn(suffix: Bytes, raw: Bytes) -> (Option[Bytes], Result[(
         K, V), Error]) {
-        let boundary = match log.cursor_reads(reads, observed, leading, suffix, if reverse {
-            view high
-        } else {
-            view low
-        }, Some(reverse)) {
+        let boundary = match reads {
             Some(logged) => {
                 let mut key = pages.collection_row_key(leading, suffix)
                 if reverse {

@@ -107,38 +107,6 @@ fn refusal_directory_unchanged(d: Dir, before: List[RefusalFile]) -> bool waits 
     true
 }
 
-fn refusal_descriptor(tiered: bool) -> Bytes {
-    // AP7: empty pointer, rows and bytes, followed by kind and residency.
-    let mut record: Bytes = list.with_capacity(56)
-    list.fill(mut record, 52, 0u8)
-    list.push(mut record, 1u8)
-    list.push(mut record, if tiered {
-        1u8
-    } else {
-        0u8
-    })
-    list.fill(mut record, 2, 0u8)
-    take record
-}
-
-fn refusal_attach_descriptors(mut db: Db, memory_id: u32, tiered_id: u32) -> Result[(), Error] {
-    // Format 4 still rejects Tiered collection pages. Supply the AP7 values in
-    // an ordinary leaf for this admission test. The fixture is never published.
-    let mut rows: List[std.page.Row] = list.new()
-    list.push(mut rows, std.page.Row(key: failure_result_from_rep(catalog.prefix(memory_id))?,
-        value: refusal_descriptor(false), charge: 126))
-    list.push(mut rows, std.page.Row(key: failure_result_from_rep(catalog.prefix(tiered_id))?,
-        value: refusal_descriptor(true), charge: 126))
-    let mut stamp = failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(
-        db.holders)))?
-    let root = failure_result_from_rep(pages.page_result(std.page.bulk(rows, Unprefixed, 1024,
-        mut stamp)))?
-    let mut tree = pages.share_page_tree(pages.holder_heads(db.holders)[0].roots.collections)
-    tree.root = option.unwrap(take root)
-    pages.set_head_collection(mut db.holders, 0, take tree)
-    Ok(())
-}
-
 fn l65_wrong_edge(target: format.TieredTarget, cached: Arc[format.TieredFrame]) -> bool {
     match failure_result_from_rep(format.verify_tiered_edge("p-7", target, cached.identity)) {
         Error(Corrupt(Fault(offset: 72, why: Checksum, ..))) => true,

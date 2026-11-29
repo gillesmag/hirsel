@@ -456,7 +456,8 @@ fn follower_slot_admission(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
     let _ = take second
     close_follower_service(take exact)?
     let directory = disk_test_directory(d)
-    let memory_options = result.unwrap(sized(Memory, 2097152))
+    let mut memory_options: Options = clone(options)
+    memory_options.resident_limit = history.MIB
     let memory_plan = result.unwrap(follower_plan(Memory, memory_options))
     let memory_service = follower_law_service(tasks, memory_plan, 1)?
     let unbindable = follower_slot(follower_owner(memory_service)?, memory_plan)?

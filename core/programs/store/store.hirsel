@@ -37,6 +37,7 @@ pub type Error: shareable + cross = Held | NotFound | Corrupt(Fault) | Unsupport
     StreamLatch) | UnsupportedDescribeVersion(u32, u32)
 
 pub opaque type Db {
+    directory_default: u64,
     store: StoreId,
     pager: pager.PagerState,
     indexes: indexes.IndexOwner,
@@ -101,7 +102,7 @@ fn state_with_delta(db: Db, delta: HolderDelta) -> Result[pages.State, Capacity]
         }
         list.push(mut tips, pages.tip_of(pages.holder_heads(db.holders)[slot]))
     }
-    if let AddHead(added, _) = delta {
+    if let AddHead(added, _, _) = delta {
         list.push(mut tips, pages.tip_of(added))
     }
     let dropped = removed_pins(delta)
@@ -134,15 +135,6 @@ fn current_state(db: Db) -> Result[pages.State, Capacity] {
     state_with_delta(db, NoHolderChange)
 }
 
-fn prepare_holder_slot(mut db: Db, delta: HolderDelta) -> Result[(), Error] {
-    match delta {
-        AddHead(_, _) => failure_result_from_rep(types.capacity(pages.reserve_head(
-            mut db.holders))),
-        AddPin(_) => failure_result_from_rep(types.capacity(pages.reserve_pin(mut db.holders))),
-        _ => Ok(()),
-    }
-}
-
 fn install_head(mut db: Db, take added: pages.Head, take indexed_name: String) {
     let count_bytes = manifest.branch_root_bytes(added.name, added.roots)
     pages.add_head(mut db.holders, take added, take indexed_name, count_bytes)
@@ -161,7 +153,9 @@ fn remove_head(mut db: Db, slot: u64) {
 fn install_holder_delta(mut db: Db, take delta: HolderDelta) {
     match take delta {
         NoHolderChange => return (),
-        AddHead(take added, take name) => install_head(mut db, take added, take name),
+        AddHead(take added, take name, _) => {
+            install_head(mut db, take added, take name)
+        },
         RemoveHead(slot) => remove_head(mut db, slot),
         AddPin(take added) => {
             let count_bytes = manifest.pin_root_bytes(added.name, added.roots)
@@ -346,7 +340,8 @@ fn memory_at(c: Clock, id: StoreId, o: Options) -> Db {
 }
 
 fn empty_db(c: Clock, id: StoreId, o: Options) -> Db {
-    Db(store: id, pager: pager.pager_state(o.writer_pin_bytes),
+    Db(directory_default: history.size_or(directory_default(o.resident_limit),
+        18446744073709551615u64), store: id, pager: pager.pager_state(o.writer_pin_bytes),
         indexes: indexes.empty_index_owner(), schema: catalog.schema_state(0, 1),
         skip_test_teardown: false, disk: None, clock: c, holders: pages.empty_holders(),
         followers: list.new(), limits: limits_from_rep(types.named_limits(optional_limits_to_rep(
@@ -452,12 +447,12 @@ fn cut_install_emitted(mut db: Db, take delta: HolderDelta, mut emitted: Option[
         return disk_cut_with_limit_emitted(mut db, take delta, seal_page_manifest_file, target,
             pack_bytes, limit, mut timing, mut emitted)
     }
-    prepare_holder_slot(mut db, delta)?
+    let slots = prepare_holder_slot(mut db, delta)?
     let proposed = disk_allocation(scoped fn() -> Result[pages.State, Error] {
         failure_result_from_rep(types.capacity(state_with_delta(db, delta)))
     })?
     let admission = match delta {
-        AddHead(_, _) => true,
+        AddHead(_, _, _) => true,
         AddPin(_) => true,
         ReplacePin(_, _) => true,
         _ => false
@@ -467,8 +462,11 @@ fn cut_install_emitted(mut db: Db, take delta: HolderDelta, mut emitted: Option[
         failure_result_from_rep(catalog.over_ceiling(live_bytes, txn.available_resident(
             db.accounting, db.call_streams.keyed_credit)))?
     }
+    let banks = prepare_cut_banks(db, delta, list.new(), slots)?
     let commit_ticket = record_memory_cut(mut db, live_bytes)
+    pages.install_head_slots(mut db.holders, take slots)
     install_holder_delta(mut db, take delta)
+    install_cut_banks(mut db, take banks)
     Ok(commit_ticket)
 }
 
@@ -837,7 +835,7 @@ fn stage_with[R, A](mut db: Db, i: u64, wall: u64, steps: Option[u64], keep_repl
     let caught = isolate(fn() -> Result[Finished[R, A], OutOfTime] {
         let perform = scoped fn() -> Finished[R, A] {
             let mut staged = draft_body(db, indexes.index_registry(db.indexes), pages.holder_heads(
-                db.holders)[i].roots, ci, keep_reply, Some(view reads), issued, attempt, pins, body)
+                db.holders)[i], ci, keep_reply, Some(view reads), issued, attempt, pins, body)
             match prepare_writer_pages(db, pages.holder_heads(db.holders)[i].roots, issued, attempt,
                 pins, mut staged) {
                 Ok(()) => (),
@@ -1539,35 +1537,6 @@ fn healthy(db: Db) -> Result[(), Error] {
     }
 }
 
-fn open_heads(mut db: Db, take state: pages.State) -> Result[(), Error] {
-    let pages.State(tips: take tips, pins: take pins, next_branch: next_branch, next_table: _) =
-        take state
-    let mut heads: List[pages.Head] = list.new()
-    let mut names: Map[String, u32] = map.new()
-    failure_result_from_rep(types.capacity(list.try_reserve(mut heads, list.len(tips))))?
-    failure_result_from_rep(types.capacity(map.try_reserve(mut names, list.len(tips) - 1)))?
-    let mut total = 0u64
-    for take t in take tips {
-        let pages.Tip(id: br, name: take name, parent: parent, forked_at: forked_at,
-            roots: take roots, head: head, at: at) = take t
-        total += manifest.branch_root_bytes(name, roots)
-        if br != 0 {
-            let key = disk_allocation(scoped fn() -> Result[String, Error] {
-                failure_result_from_rep(catalog.named(name))
-            })?
-            map.insert(mut names, take key, br)
-        }
-        list.push(mut heads, pages.Head(id: br, name: take name, parent: parent,
-            forked_at: forked_at, roots: take roots, head: head, at: at))
-    }
-    for stored in pins {
-        total += manifest.pin_root_bytes(stored.name, stored.roots)
-    }
-    pages.restore_holders(mut db.holders, take heads, take names, take pins, total, next_branch)
-    list.clear(mut db.followers)
-    Ok(())
-}
-
 // S3 makes the disk opener public with its journal and final durability path.
 /// Opens a Directory store. An object store opens with `open_authority`.
 pub fn open(tasks: Tasks, d: Dir, c: Clock, r: Random, options: Options) -> Result[Db,
@@ -1654,7 +1623,7 @@ fn disk_cut_with_limit_emitted(mut db: Db, take requested: HolderDelta, write_se
         return Error(Limit(Ids))
     }
     let id = db.store
-    prepare_holder_slot(mut db, delta)?
+    let slots = prepare_holder_slot(mut db, delta)?
     edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
         manifest.prune_pack_scrubs(mut state.packs)
         pager.prune_leases(mut state.tiered)
@@ -1730,6 +1699,7 @@ fn disk_cut_with_limit_emitted(mut db: Db, take requested: HolderDelta, write_se
         take prepared
     let settled_tiered = failure_result_from_rep(history.prepare_tiered_install(mut staged,
         manifest.pack_locations(prepared_pages), None, generation, next_stamp))?
+    let banks = prepare_cut_banks(db, delta, staged.roots, slots)?
     let tail_bases = prepare_sealed_tail_bases(db, delta, staged, heads)?
     // The records name exactly the frames reachable from the participants
     // and the two list roots, so their running charge is the AP15 report.
@@ -1773,7 +1743,9 @@ fn disk_cut_with_limit_emitted(mut db: Db, take requested: HolderDelta, write_se
     }
     let leased_step = build_leased_step(db, delta)
     let held_delta = install_tiered_holders(mut db, take delta, take staged)
+    pages.install_head_slots(mut db.holders, take slots)
     install_holder_delta(mut db, take held_delta)
+    install_cut_banks(mut db, take banks)
     if let Some(take bases) = take tail_bases {
         pages.set_holder_bases(mut db.holders, Some(take bases))
     }
@@ -1915,16 +1887,16 @@ pub fn law_call_reserve(c: Clock) -> bool waits {
         return false
     }
     let small = Plan(n_e: 1024, s_e: plan.s_e, reply_max: plan.reply_max)
-    // MEM-24: log 24, issued cell 8, info flag 8, fetched-row map cell 24, view cell 136.
+    // MEM-24: log 24, issued cell 8, info flag 8, view cell 136.
     // Option[TxView] is 8 + PageTree 64 + four u64s 32 + two options 32.
-    // An 800-byte reply leaves 24 of 1024. Its stored row needs round8(40 + 800) = 840.
+    // An 800-byte reply leaves 48 of 1024. Its stored row needs round8(40 + 800) = 840.
     let kept_inside = match serve(mut db, take complete, small, (), fn(mut tx, unused_env) ->
         Result[Bytes, Bytes] {
         let mut output: Bytes = list.with_capacity(800)
         list.fill(mut output, 800, 7u8)
         Ok(take output)
     }) {
-        Ok(Failed(_, OutOfBytes(problem))) => problem.requested == 840 && problem.available == 24,
+        Ok(Failed(_, OutOfBytes(problem))) => problem.requested == 840 && problem.available == 48,
         _ => false,
     }
     kept_inside && reserve_settles_pin(c, 10, plan) && reserve_settles_pin(c, 100000, plan)

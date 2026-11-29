@@ -453,9 +453,20 @@ fn test_l98_memory_index_cost(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
             memory_steps
         }
         for which in 0u64 .. 6 {
-            if l98_threshold(reading, snap, handles, which, false)? > step_ceiling[which] ||
-                l98_threshold(reading, snap, handles, which, true)? > byte_ceiling[which] {
-                fail("L98(d): Memory index exceeded its step or byte ceiling")
+            let steps = l98_threshold(reading, snap, handles, which, false)?
+            let charged = l98_threshold(reading, snap, handles, which, true)?
+            if steps > step_ceiling[which] || charged > byte_ceiling[which] {
+                let mut message = string.from(if mixed {
+                    "L98(d) mixed case "
+                } else {
+                    "L98(d) memory case "
+                })
+                string.push_u64(mut message, which)
+                string.push(mut message, " steps ")
+                string.push_u64(mut message, steps)
+                string.push(mut message, " bytes ")
+                string.push_u64(mut message, charged)
+                fail(take message)
             }
         }
     }

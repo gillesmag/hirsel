@@ -1,5 +1,7 @@
 // What a working store reports to its operator (§II.3).
 pub type Accounts {
+    directory_grant: u64,
+    directory_used: u64,
     logical: u64,
     tiered: u64,
     exact: bool,
@@ -21,7 +23,9 @@ pub fn accounts(db: Db) -> Accounts {
     } else {
         memory_page_images(db)
     }
-    Accounts(logical: int.saturating_add(int.saturating_add(db.accounting.resident,
+    let used = pages.directory_used(db.holders)
+    Accounts(directory_grant: order.max(db.directory_default, used), directory_used: used,
+        logical: int.saturating_add(int.saturating_add(db.accounting.resident,
         db.accounting.tiered), db.call_streams.keyed_credit.padding), tiered: db.accounting.tiered,
         exact: !retaining(db) || db.accounting.changes == db.accounting.settled, frames: frames,
         journal: journal, resident: resident)

@@ -31,19 +31,21 @@ fn replication_writer(tasks: Tasks, r: Random, sim: BucketSim, seed: u64, expect
 }
 
 fn replication_key(n: u64) -> Bytes {
-    let mut key: Bytes = list.with_capacity(1)
-    let octet: u8 = int.truncate(n)
-    list.push(mut key, octet)
+    // A caller key has an issuer and an empty subject.
+    let issuer: u8 = int.truncate(n)
+    let mut key: Bytes = list.with_capacity(2)
+    list.push(mut key, issuer)
+    list.push(mut key, 0u8)
     take key
 }
 
 fn replication_stream_row(mut raw: Bytes, key: u64, value: u64) {
     list.push(mut raw, 1u8)
-    list.put_word_le(mut raw, 1u32)
-    let octet: u8 = int.truncate(key)
-    list.push(mut raw, octet)
-    list.put_word_le(mut raw, 8u32)
+    list.put_word_le(mut raw, 2u32)
+    list.append(mut raw, replication_key(key))
+    list.put_word_le(mut raw, 9u32)
     list.put_word_le(mut raw, value)
+    list.push(mut raw, 0u8)
 }
 
 fn replication_packet(mut raw: Bytes, head: history.HistoryHead, entry_version: u64, value: u64) ->
@@ -137,14 +139,15 @@ fn replication_check(node: String, seed: u64, tip: pages.Tip, held: u64, expecte
         let Some(marker) = pages.get_page_row(tree, replication_key(128 + n)) else {
             replication_failure(node, seed, n, "missing order marker")
         }
-        if list.len(marker) != 8 || format.read_le(marker, 0, 8) != (if n == held {
+        if list.len(marker) != 9 || marker[8] != 0 || format.read_le(marker, 0, 8) != (if n ==
+            held {
             1u64
         } else {
             0u64
         }) {
             replication_failure(node, seed, n, "entry applied out of order")
         }
-        if list.len(payload) != 8 {
+        if list.len(payload) != 9 || payload[8] != 0 {
             replication_failure(node, seed, n, "wrong payload width")
         }
         hash = replication_mix(hash, n, format.read_le(payload, 0, 8))

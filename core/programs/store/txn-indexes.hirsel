@@ -266,6 +266,16 @@ pub fn delete_impl[Event: inert + shareable + send](mut tx: TxState[Event], tabl
     schema: u16, bound_records: List[(u64, indexes.Catalog)], key: Bytes, point_event: fn(
     take Bytes) -> Event) -> Result[bool, types.Failure] {
     let p = catalog.logical_key(table_id, key)?
+    if list.len(bound_records) == 0 {
+        let Some(refund) = delete_refund(tx, p)? else {
+            return Ok(false)
+        }
+        let frame = indexes.edit_frame(tx.ops, tx.below, tx.extra_bytes, p, None, tx.frame_bytes,
+            types.transaction_limit(tx.limits))?
+        stage_delete(mut tx, take p, refund, false)?
+        tx.frame_bytes = frame
+        return Ok(true)
+    }
     let plan = {
         let Some(old) = transaction_row(tx, p)? else {
             return Ok(false)

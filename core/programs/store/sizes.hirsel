@@ -99,13 +99,14 @@ pub opaque type WriterPlan: send {
 }
 
 type WriterParts: send {
-    terms: Inline[(String, u64), 15],
+    terms: Inline[(String, u64), 18],
     count: u64
 }
 
 fn writer_parts() -> WriterParts {
     WriterParts(terms: [("", 0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0), ("",
-        0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0)], count: 0)
+        0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0)],
+        count: 0)
 }
 
 fn writer_add(mut parts: WriterParts, take name: String, n: u64) {
@@ -168,10 +169,54 @@ fn cut_work(resident: u64) -> u64 {
     2 * blocks + CUT_FIXED_BYTES
 }
 
-fn largest_resident(room: u64) -> u64 {
-    // Each 11 resident bytes use 13 bytes including the two cut working bytes.
-    let tail = history.size_or(int.checked_sub(room % 13, 2), 0)
-    11 * (room / 13) + tail
+// The floor-sized Place funds one head with one slot per KiB of resident allowance.
+const DEFAULT_HEAD_SLOT_BYTES: u64 = 1024
+
+const DEFAULT_HEAD_SLOTS_MAX: u64 = 16384
+
+fn directory_default(resident: u64) -> Option[u64] {
+    let eligible = resident / capture.stored_row_charge(4, 0)
+    let slots = order.max(history.MIB, resident) / DEFAULT_HEAD_SLOT_BYTES
+    let rows = order.min(DEFAULT_HEAD_SLOTS_MAX, order.min(eligible, slots))
+    int.checked_add(pages.registry_increment(4)?, head_directory.credit(rows)?)
+}
+
+fn directory_envelope(resident: u64) -> Option[u64] {
+    int.checked_add(int.checked_mul(directory_default(resident)?, 2u64)?,
+        head_directory.walk_bytes())
+}
+
+fn add_directory_terms(mut parts: WriterParts, resident: u64) {
+    let grant = history.size_or(directory_default(resident), 18446744073709551615u64)
+    writer_add(mut parts, "head_directory", grant)
+    writer_add(mut parts, "head_directory_preparation", grant)
+    writer_add(mut parts, "head_directory_walk", head_directory.walk_bytes())
+}
+
+fn largest_resident(room: u64, fixed_phase: u64, cut: Option[u64]) -> u64 {
+    let mut low = 0u64
+    let mut high = room
+    while low < high {
+        let distance = high - low
+        let r = low + distance / 2 + distance % 2
+        let phase = match cut {
+            Some(fixed) => order.max(fixed_phase, int.saturating_add(fixed, cut_work(r) -
+                CUT_FIXED_BYTES)),
+            None => fixed_phase,
+        }
+        let needed = match directory_envelope(r) {
+            Some(envelope) => int.checked_add(r, envelope),
+            None => None,
+        }
+        if let Some(amount) = needed {
+            if phase <= room && amount <= room - phase {
+                low = r
+                continue
+            }
+        }
+        high = r - 1
+    }
+    low
 }
 
 type TieredSizes {
@@ -293,7 +338,8 @@ pub fn planned(kind: Kind, share: u64, o: Overrides) -> Result[PlacePlan, Shorta
             shortage(share, take parts)
         }
         let transport = option.unwrap(std.object.lane_reservation(lanes))
-        let capture = follower_from_options(kind, clone(options), writer_bytes(writer) - transport)?
+        let capture = follower_from_options(kind, clone(options), writer_bytes(writer) - transport -
+            option.unwrap(directory_envelope(options.resident_limit)))?
         return Ok(PlacePlan(options: take options, writer: take writer, capture: Some(take capture),
             capture_extra: extra))
     }
@@ -313,11 +359,13 @@ pub fn planned_bytes(p: PlacePlan) -> u64 {
 // the writer, and the capture uses the same lanes after the writer refuses.
 pub fn planned_sim_bytes(p: PlacePlan, weak_room: u64) -> Result[u64, Capacity] {
     if let Some(capture) = p.capture {
-        let writer = plan_bytes(capture)
-        let extra = order.max(p.capture_extra, weak_room)
-        match int.checked_add(writer, extra) {
+        let capture_room = plan_bytes(capture)
+        let directory = option.unwrap(directory_envelope(p.options.resident_limit))
+        let extra = order.max(p.capture_extra, int.saturating_add(directory, weak_room))
+        match int.checked_add(capture_room, extra) {
             Some(total) => Ok(total),
-            None => Error(Capacity(requested: extra, available: 18446744073709551615u64 - writer)),
+            None => Error(Capacity(requested: extra, available: 18446744073709551615u64 -
+                capture_room)),
         }
     } else {
         Ok(planned_bytes(p))
@@ -347,9 +395,10 @@ fn writer_reservation(kind: Kind, share: u64, o: Overrides) -> Result[(Options, 
     Shortage] {
     if let Memory = kind {
         let mut parts = writer_parts()
-        let resident = history.size_or(o.resident_limit, order.max(int.saturating_sub(share,
-            history.MIB), history.MIB))
+        let resident = history.size_or(o.resident_limit, order.max(largest_resident(
+            int.saturating_sub(share, history.MIB), 0, None), history.MIB))
         writer_add(mut parts, "memory_keep", history.MIB)
+        add_directory_terms(mut parts, resident)
         writer_add(mut parts, "resident_limit", order.max(resident, history.MIB))
         let Some(total) = writer_total(parts) else {
             return Error(writer_shortage(share, parts))
@@ -522,7 +571,8 @@ fn disk_reservation(kind: Kind, share: u64, o: Overrides) -> Result[(Options, Wr
         journal_channel_bytes()
     }
     writer_add(mut parts, "journal_channels", channels)
-    writer_add(mut parts, "writer_state", writer_state_bytes())
+    writer_add(mut parts, "writer_state", writer_state_bytes() - option.unwrap(
+        pages.registry_increment(4)))
     let write = 2 * frame
     writer_add(mut cut_parts, "checkpoint_task_fixed", CUT_FIXED_BYTES)
     writer_add(mut cut_parts, "cut_step", cut_step_bytes(l))
@@ -530,15 +580,14 @@ fn disk_reservation(kind: Kind, share: u64, o: Overrides) -> Result[(Options, Wr
     let derived = match writer_total(parts) {
         Some(lifetime) => {
             let steady = int.saturating_sub(share, lifetime)
-            let by_write = int.saturating_sub(steady, order.max(write, recovery))
-            let by_cut = largest_resident(int.saturating_sub(steady, cut_fixed))
-            order.min(by_write, by_cut)
+            largest_resident(steady, order.max(write, recovery), Some(cut_fixed))
         },
         None => 0u64,
     }
     let resident = history.size_or(o.resident_limit, order.max(derived, history.MIB))
     let minimum = order.max(resident, history.MIB)
     writer_add(mut parts, "resident_limit", minimum)
+    add_directory_terms(mut parts, minimum)
     let work = cut_work(minimum) - CUT_FIXED_BYTES
     let cut = history.size_or(int.checked_add(cut_fixed, work), unbounded)
     if cut >= write && cut >= recovery {
@@ -596,7 +645,8 @@ pub fn follower_plan(kind: Kind, o: Options) -> Result[FollowerPlan, Shortage] {
     effective_options.stream_retention_ms = o.stream_retention_ms
     effective_options.streams_per_caller_max = o.streams_per_caller_max
     effective_options.streams_max = o.streams_max
-    follower_from_options(kind, take effective_options, writer_bytes(writer) - transport)
+    follower_from_options(kind, take effective_options, writer_bytes(writer) - transport -
+        option.unwrap(directory_envelope(o.resident_limit)))
 }
 
 fn follower_from_options(kind: Kind, take options: Options, envelope: u64) -> Result[FollowerPlan,

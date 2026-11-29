@@ -36,14 +36,18 @@ fn derived_budgets() -> Result[(), String] {
     let mib = 1048576u64
     let o = store.derived_sizes()
     let memory = maximal_plan(Memory, share, o)
-    if memory.resident_limit != share - mib || memory.pack_bytes != 0u64 ||
+    // 16,384 slots at the 128 MiB share. Each grant covers its 232-byte
+    // header, four registry handles and 44 bytes per slot.
+    let envelope = 2 * (232 + 64 + 44 * 16384u64) + 8192
+    let memory_floor = 2 * mib + 98896
+    if memory.resident_limit != share - mib - envelope || memory.pack_bytes != 0u64 ||
         memory.checkpoint_bytes != 0u64 || memory.journal_limit != 0u64 {
         fail("L60: Memory size formula")
     }
-    let _ = result.unwrap(store.planned(Memory, 2 * mib, o))
-    match store.planned(Memory, 2 * mib - 1, o) {
+    let _ = result.unwrap(store.planned(Memory, memory_floor, o))
+    match store.planned(Memory, memory_floor - 1, o) {
         Error(short) => {
-            if short.need != 2 * mib || short.have != 2 * mib - 1 {
+            if short.need != memory_floor || short.have != memory_floor - 1 {
                 fail("L60: Memory floor")
             }
             expect_size_part(short.parts, "resident_limit", mib)

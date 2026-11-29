@@ -724,7 +724,7 @@ pub type DataRows: shareable + send {
     count_word: u64,
     first: Inline[format.DataOp, 2],
     // Fetch locations follow the two inline operations while they keep their slots.
-    paths: Inline[Option[std.page_inline.RowPath], 2],
+    paths: Inline[Option[head_directory.Location], 2],
     rest: List[format.DataOp]
 }
 

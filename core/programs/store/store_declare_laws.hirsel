@@ -83,7 +83,7 @@ fn test_migration_list_collections(c: Clock, tasks: Tasks) -> Result[(), Error] 
     let mut db = test_db(c, 1073741824)
     let _ = law_system_table(mut db, "hirsel.internal", std.codec.key_u64(), std.codec.of_u64())?
     let mut d = declare(db, Migrate)?
-    let (log_id, cell_id) = migration_list_schema(mut d)?
+    let (log_id, _) = migration_list_schema(mut d)?
     let _ = seal(mut db, take d)?
     let before = version(snapshot(db))
     run_migration(mut db, tasks, code.describe(migration_list_baseline))?
@@ -93,7 +93,19 @@ fn test_migration_list_collections(c: Clock, tasks: Tasks) -> Result[(), Error] 
     let _ = stage_migration(db, tasks, code.describe(migration_list_staged))?
     migration_list_retirement(mut db, tasks)?
     // L70 revised: listing lifts on Tiered descriptors (v2.170).
-    refusal_attach_descriptors(mut db, log_id, cell_id)?
+    let key = failure_result_from_rep(catalog.prefix(log_id))?
+    let mut tree = pages.share_page_tree(pages.holder_heads(db.holders)[0].roots.collections)
+    let (take root, take descriptor) = {
+        let (root, desc) = option.unwrap(std.page.collection_entry(tree.root, key))
+        (arc.share(root), failure_result_from_rep(types.copied(desc))?)
+    }
+    let mut record = take descriptor
+    std.page_descriptor.set_collection_residency(mut record, ResidentTiered)
+    let first = failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(db.holders)))?
+    let mut stamp = first
+    failure_result_from_rep(pages.page_result(std.page.insert(mut tree.root, key, take record, Some(
+        take root), tree.inline, first, mut stamp)))?
+    pages.set_head_collection(mut db.holders, 0, take tree)
     let _ = stage_migration(db, tasks, code.describe(migration_list_baseline))?
     Ok(())
 }
@@ -578,7 +590,7 @@ fn test_unique_conflict_atomic(c: Clock) -> Result[(), Error] waits {
         db.holders)[0].roots.collections.root), pager.pin_partition(db.pager), 0)
     let no_pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]] = map.new()
     let staged = draft_body(db, indexes.index_registry(db.indexes), pages.holder_heads(
-        db.holders)[0].roots, next_call_info(db), keep, Some(view reads), issued, attempt, no_pins,
+        db.holders)[0], next_call_info(db), keep, Some(view reads), issued, attempt, no_pins,
         scoped fn(mut tx: Tx) -> Result[(), Error] {
         txn.set_tx_frame_bytes(mut tx.inner, Some(42))
         put_conflict_sequence(mut tx, items)

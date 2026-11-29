@@ -2,7 +2,28 @@
 // A single inline row may also grow or shrink when it fits the same leaf.
 pub type InlineDraft {
     data: std.page.InlinePlan,
-    streams: std.page.InlinePlan
+    streams: StreamPages
+}
+
+pub type StreamPages = InlineStreams(std.page.InlinePlan) | MaterializedStreams(Arc[std.page.Page])
+
+pub fn reserve_stream_pages(mut tree: pages.PageTree, mut streams: StreamPages) -> Result[(),
+    Capacity] {
+    match streams {
+        InlineStreams(mut plan) => reserve_inline_tree(mut tree, mut plan),
+        MaterializedStreams(_) => Ok(()),
+    }
+}
+
+pub fn install_stream_pages(mut tree: pages.PageTree, mut streams: StreamPages,
+    rows: pages.DataRows) {
+    match streams {
+        InlineStreams(mut plan) => install_inline_tree(mut tree, mut plan, rows, InOrder, scoped fn(
+            _leaf) {}),
+        MaterializedStreams(root) => {
+            tree.root = arc.share(root)
+        },
+    }
 }
 
 fn inline_rows(tree: pages.PageTree, rows: pages.DataRows, order: format.DataOrder,
@@ -26,9 +47,13 @@ fn inline_rows(tree: pages.PageTree, rows: pages.DataRows, order: format.DataOrd
         if i == end {
             end = i + 1
             if collection_map {
-                let kind = pages.collection_kind(tree, collection)
-                if kind != Some(TableCollection) && kind != Some(IndexCollection) {
-                    return false
+                // A carried location came from a resident Table or Index descriptor
+                // on this base. Other rows still resolve the descriptor here.
+                if slot >= 2 || rows.paths[slot] == None {
+                    let kind = pages.collection_kind(tree, collection)
+                    if kind != Some(TableCollection) && kind != Some(IndexCollection) {
+                        return false
+                    }
                 }
                 while end < count {
                     if list.slice(pager.ordered_row(rows, order, end).key, 0, 4) != collection {
@@ -43,7 +68,10 @@ fn inline_rows(tree: pages.PageTree, rows: pages.DataRows, order: format.DataOrd
             batch = end > i + 1
         }
         let path = if slot < 2 {
-            rows.paths[slot]
+            match rows.paths[slot] {
+                Some(location) => Some(location.path),
+                None => None,
+            }
         } else {
             None
         }
@@ -70,15 +98,25 @@ fn plan_inline_draft[R, A](prepared: Prepared[R, A], base: pages.Roots, mut next
     if !inline_rows(base.collections, prepared.ops, prepared.order, mut data, mut charge_bytes) {
         return Ok(None)
     }
-    if !inline_rows(base.streams, prepared.stream_ops, InOrder, mut streams, mut charge_bytes) {
-        return Ok(None)
-    }
     pages.page_result(std.page.stamp_inline_plan(mut data, mut next))?
-    pages.page_result(std.page.stamp_inline_plan(mut streams, mut next))?
+    // A first reply can create caller and quota rows. Their tree can change shape
+    // while the account edits still preserve every collection key and slot.
+    let data_charge = charge_bytes
+    let prepared_streams = if inline_rows(base.streams, prepared.stream_ops, InOrder, mut streams,
+        mut charge_bytes) {
+        pages.page_result(std.page.stamp_inline_plan(mut streams, mut next))?
+        InlineStreams(take streams)
+    } else {
+        charge_bytes = data_charge
+        let mut tree = pages.share_page_tree(base.streams)
+        materialize_rows(mut tree, prepared.stream_ops, false, prepared.first_stamp, mut next)?
+        pages.canonical_tree(mut tree)?
+        MaterializedStreams(arc.share(tree.root))
+    }
     types.capacity(bound bytes charge_bytes {
         ()
     })?
-    Ok(Some(InlineDraft(data: take data, streams: take streams)))
+    Ok(Some(InlineDraft(data: take data, streams: take prepared_streams)))
 }
 
 pub fn reserve_inline_tree(mut tree: pages.PageTree, mut node: std.page.InlinePlan) -> Result[(),
@@ -87,7 +125,7 @@ pub fn reserve_inline_tree(mut tree: pages.PageTree, mut node: std.page.InlinePl
 }
 
 pub fn install_inline_tree(mut tree: pages.PageTree, mut node: std.page.InlinePlan,
-    rows: pages.DataRows, order: format.DataOrder) {
+    rows: pages.DataRows, order: format.DataOrder, installed: scoped fn(Arc[std.page.Page])) {
     let prefix = if pages.tree_domain(tree) == CollectionMap {
         4u64
     } else {
@@ -100,5 +138,5 @@ pub fn install_inline_tree(mut tree: pages.PageTree, mut node: std.page.InlinePl
             fail("store: planned inline put has a value")
         }
         visit(list.slice(row.key, prefix, list.len(row.key)), format.staged_bytes(raw))
-    })
+    }, installed)
 }

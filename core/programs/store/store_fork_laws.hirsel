@@ -230,6 +230,43 @@ pub fn law_overwrite_account(c: Clock) -> bool waits {
 // d 3, e 4, never reused. Wrong implementation caught: an adopt that
 // compares versions only, which gives main B at v2.
 pub fn law_branches(c: Clock) -> bool waits {
+    // A 216-byte ceiling admits one 86-byte row and its 126-byte descriptor.
+    // Two one-row credits cost 608 bytes, plus 64 for four registry slots.
+    {
+        let mut limited = raw_test_db(c, 216)
+        if !put_one(mut limited, 1, 10) {
+            fail("fork credit fixture write")
+        }
+        let from = snapshot(limited)
+        let refused = bound bytes 4096 {
+            let Error(before) = (bound bytes 4097 {}) else {
+                fail("probe exceeded fork grant")
+            }
+            match fork(mut limited, "limited", from) {
+                Error(Full(Allocation(room))) if room.requested > room.available &&
+                    room.available == before.available => (),
+                _ => fail("fork must fund its private directory from the caller"),
+            }
+            let Error(after) = (bound bytes 4097 {}) else {
+                fail("probe exceeded returned grant")
+            }
+            after.available == before.available
+        }
+        if let Ok(true) = refused {} else {
+            fail("refused fork did not refund its grant")
+        }
+        if let Some(_) = branch(limited, "limited") {
+            fail("refused fork published a head")
+        }
+        let _ = result.unwrap(fork(mut limited, "funded", from))
+        let funded = accounts(limited)
+        if funded.directory_grant != 672 || funded.directory_used != 672 {
+            fail("shared fork must fund both whole credits")
+        }
+        if value_at(snapshot(limited), 1) != 10 {
+            fail("refused fork changed the parent")
+        }
+    }
     let mut db = test_db(c, 1073741824)
     result.unwrap(law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()))
     let t = result.unwrap(table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()))

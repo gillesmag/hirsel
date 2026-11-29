@@ -160,7 +160,8 @@ fn walk_leaves(root: Arc[std.page.Page], mut stack: List[WalkFrame], visit: scop
         while slot > 0 {
             slot -= 1
             let descriptor = option.unwrap(std.page.value_at(map_leaf, slot))
-            if pages.collection_descriptor(descriptor).residency == ResidentMemory {
+            if result.unwrap(std.page_descriptor.collection_descriptor(descriptor)).residency ==
+                ResidentMemory {
                 let collection = option.unwrap(std.page.child(map_leaf, slot))
                 let id = collection_id(image, slot)
                 let depth = list.len(stack)
@@ -233,8 +234,22 @@ pub fn build(root: Arc[std.page.Page]) -> Option[Bank] {
 
 pub fn build_with_hash(root: Arc[std.page.Page], hash_key: fn(u32, Bytes, Bytes) -> u64) -> Option[
     Bank] {
+    let shape = measure(root)?
+    build_measured(root, shape, hash_key)
+}
+
+pub type Shape {
+    rows: u64,
+    leaves: u64
+}
+
+pub fn shape_bytes(shape: Shape) -> Option[u64] {
+    bank_bytes(capacity_for(shape.rows)?, shape.leaves)
+}
+
+pub fn measure(root: Arc[std.page.Page]) -> Option[Shape] {
     if std.page.count(std.page.image_of(root)) == 0 {
-        return Some(EmptyBank)
+        return Some(Shape(rows: 0, leaves: 0))
     }
     let mut stack: List[WalkFrame] = list.with_capacity(WALK_FRAMES)
     let mut rows = 0u64
@@ -244,9 +259,20 @@ pub fn build_with_hash(root: Arc[std.page.Page], hash_key: fn(u32, Bytes, Bytes)
         leaves = int.checked_add(leaves, 1)?
         Some(())
     })?
+    Some(Shape(rows, leaves))
+}
+
+pub fn materialize(root: Arc[std.page.Page], shape: Shape) -> Option[Bank] {
+    build_measured(root, shape, key_hash)
+}
+
+fn build_measured(root: Arc[std.page.Page], shape: Shape, hash_key: fn(u32, Bytes, Bytes) -> u64) ->
+    Option[Bank] {
+    let Shape(rows, leaves) = shape
     if rows == 0 {
         return Some(EmptyBank)
     }
+    let mut stack: List[WalkFrame] = list.with_capacity(WALK_FRAMES)
     let capacity = capacity_for(rows)?
     let _ = bank_bytes(capacity, leaves)?
     if narrow_capacity(capacity) {
@@ -259,8 +285,7 @@ pub fn build_with_hash(root: Arc[std.page.Page], hash_key: fn(u32, Bytes, Bytes)
 }
 
 fn probe[I: plain + shareable + send](bank: BankColumns[I], collection: u32, key: Bytes, hash: u64,
-    decode: fn(I) -> u64) -> Option[(View[Arc[std.page.Page]], u64,
-    std.page_inline.RowPath)] in bank {
+    decode: fn(I) -> u64) -> Option[(u64, u64)] {
     let bucket = hash & (list.len(bank.buckets) - 1)
     let mark = fingerprint(hash)
     let mut row = decode(bank.buckets[bucket])
@@ -275,8 +300,7 @@ fn probe[I: plain + shareable + send](bank: BankColumns[I], collection: u32, key
                 }
                 let slot: u64 = int.widen(bank.row_slots[index])
                 if std.page.leaf_key_matches(std.page.image_of(leaf), slot, key) {
-                    return Some((leaf, slot, std.page_inline.row_path(bank.routes[leaf_index],
-                        slot)))
+                    return Some((leaf_index, slot))
                 }
             }
         }
@@ -285,16 +309,94 @@ fn probe[I: plain + shareable + send](bank: BankColumns[I], collection: u32, key
     None
 }
 
-pub fn lookup_hashed(bank: Bank, collection: u32, key: Bytes, hash: u64) -> Option[(View[Arc[
-    std.page.Page]], u64, std.page_inline.RowPath)] in bank {
-    match bank {
+pub type Location: key {
+    leaf: u64,
+    path: std.page_inline.RowPath
+}
+
+fn probe_value[I: plain + shareable + send](bank: BankColumns[I], collection: u32, key: Bytes,
+    hash: u64, decode: fn(I) -> u64) -> Option[(View[Arc[std.page.Page]], u64, Location)] in bank {
+    let (number, slot) = probe(bank, collection, key, hash, decode)?
+    let Some(leaf) = view bank.leaves[number] else {
+        fail("head directory vacant leaf")
+    }
+    Some((leaf, slot, Location(leaf: number, path: std.page_inline.row_path(bank.routes[number],
+        slot))))
+}
+
+pub fn binding_number(bank: Bank, collection: u32, key: Bytes) -> Option[u64] {
+    let hash = key_hash(collection, key, list.slice(key, 0, 0))
+    let found: Option[(u64, u64)] = match bank {
         EmptyBank => None,
         NarrowBank(columns) => probe(columns, collection, key, hash, widen_index),
         WideBank(columns) => probe(columns, collection, key, hash, wide_index),
     }
+    let (number, _) = found?
+    Some(number)
+}
+
+pub fn exclusive(mut bank: Bank) -> bool {
+    match bank {
+        EmptyBank => true,
+        NarrowBank(mut columns) => arc.with_unique(mut columns, scoped fn(mut _columns) {}) != None,
+        WideBank(mut columns) => arc.with_unique(mut columns, scoped fn(mut _columns) {}) != None,
+    }
+}
+
+pub type Bindings = List[Option[Arc[std.page.Page]]]
+
+pub fn edit_bindings[T](mut bank: Bank, work: scoped fn(mut Bindings) -> T) -> T {
+    match bank {
+        EmptyBank => fail("head directory has no bindings"),
+        NarrowBank(mut columns) => option.unwrap(arc.with_unique(mut columns, scoped fn(
+            mut c: BankColumns[u32]) -> T {
+            work(mut c.leaves)
+        })),
+        WideBank(mut columns) => option.unwrap(arc.with_unique(mut columns, scoped fn(
+            mut c: BankColumns[u64]) -> T {
+            work(mut c.leaves)
+        })),
+    }
+}
+
+pub fn lookup_hashed(bank: Bank, collection: u32, key: Bytes, hash: u64) -> Option[(View[Arc[
+    std.page.Page]], u64, Location)] in bank {
+    match bank {
+        EmptyBank => None,
+        NarrowBank(columns) => probe_value(columns, collection, key, hash, widen_index),
+        WideBank(columns) => probe_value(columns, collection, key, hash, wide_index),
+    }
 }
 
 pub fn lookup(bank: Bank, collection: u32, key: Bytes) -> Option[(View[Arc[std.page.Page]], u64,
-    std.page_inline.RowPath)] in bank {
+    Location)] in bank {
     lookup_hashed(bank, collection, key, key_hash(collection, key, list.slice(key, 0, 0)))
+}
+
+pub fn empty() -> Bank {
+    EmptyBank
+}
+
+pub fn reserved(bank: Bank) -> u64 {
+    match bank {
+        EmptyBank => 0,
+        NarrowBank(columns) => option.unwrap(bank_bytes(list.len(columns.buckets), list.len(
+            columns.buckets))),
+        WideBank(columns) => option.unwrap(bank_bytes(list.len(columns.buckets), list.len(
+            columns.buckets))),
+    }
+}
+
+pub fn allocated(bank: Bank) -> u64 {
+    match bank {
+        EmptyBank => 0,
+        NarrowBank(columns) => option.unwrap(bank_bytes(list.len(columns.buckets),
+            columns.leaf_count)),
+        WideBank(columns) => option.unwrap(bank_bytes(list.len(columns.buckets),
+            columns.leaf_count)),
+    }
+}
+
+pub fn walk_bytes() -> u64 {
+    option.unwrap(charge.seq(bytes[WalkFrame], WALK_FRAMES))
 }

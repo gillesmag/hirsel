@@ -11,10 +11,10 @@ fn settle_lineage_kills(take settled: manifest.Lineage, db: Db, delta: HolderDel
         pager.dirty_cut(disk_state(db).tiered).replaced, queue, mut packs))
 }
 
-// A fork the next cut is the first to publish: a journaled fork's FORK
-// watermark, or a cut-path fork's capture watermark.
-fn note_fork_row(mut db: Db, fork_row: manifest.LineageFork) -> Result[(), Error] {
-    edit_disk(mut db.disk, scoped fn(mut state: DiskState) -> Result[(), Error] {
-        failure_result_from_rep(manifest.append_pack_fork(mut state.packs, fork_row))
+fn note_fork_row(mut db: Db, fork_row: manifest.LineageFork, take reserved: Option[List[
+    manifest.LineageFork]]) {
+    write_disk(mut db.disk, take reserved, scoped fn(mut state: DiskState, take rows: Option[List[
+        manifest.LineageFork]]) {
+        manifest.append_pack_fork(mut state.packs, fork_row, take rows)
     })
 }

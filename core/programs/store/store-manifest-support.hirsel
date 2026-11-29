@@ -584,11 +584,24 @@ pub fn set_pack_forks(mut state: PackDiskState, take forked: List[LineageFork]) 
     state.forked = take forked
 }
 
-pub fn append_pack_fork(mut state: PackDiskState, fork_row: LineageFork) -> Result[(),
-    types.Failure] {
-    types.capacity(list.try_reserve(mut state.forked, 1))?
+pub fn prepare_pack_fork(state: PackDiskState) -> Result[Option[List[LineageFork]], types.Failure] {
+    let n = list.len(state.forked)
+    if n < list.capacity(state.forked) {
+        return Ok(None)
+    }
+    disk_allocation(scoped fn() -> Result[Option[List[LineageFork]], types.Failure] {
+        let mut rows: List[LineageFork] = list.with_capacity(order.max(4u64, 2 * n))
+        list.append(mut rows, state.forked)
+        Ok(Some(take rows))
+    })
+}
+
+pub fn append_pack_fork(mut state: PackDiskState, fork_row: LineageFork, take reserved: Option[List[
+    LineageFork]]) {
+    if let Some(take rows) = take reserved {
+        state.forked = take rows
+    }
     list.push(mut state.forked, fork_row)
-    Ok(())
 }
 
 pub fn add_pack_scrub(mut state: PackDiskState, take lease: Arc[ScrubLease]) -> Result[(),

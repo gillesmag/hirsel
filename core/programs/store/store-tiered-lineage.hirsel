@@ -472,6 +472,11 @@ pub fn cut_lineage_rows[in installed, in proposed](state: PackDiskState, input: 
     for fork_row in pack_forked(state) {
         map.insert(mut rows.forks, fork_row.child, fork_row)
     }
+    if let CutAddHead(added, watermark) = input.change {
+        types.capacity(map.try_reserve(mut rows.forks, 1))?
+        map.insert(mut rows.forks, added.id, LineageFork(child: added.id, parent: added.parent,
+            watermark, adopted: false))
+    }
     if let CutReplaceMain(_, _, _, _, Some(slot), _) = input.change {
         let _ = map.update(mut rows.forks, input.heads[slot].id, fn(mut fork_row: LineageFork) {
             fork_row.adopted = true

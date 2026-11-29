@@ -182,29 +182,6 @@ pub fn row_path(route: u64, slot: u64) -> RowPath {
     RowPath(slots: (route ^ (1u64 << terminal)) | ((slot + 1) << terminal))
 }
 
-/// Look up a resident row, retaining its descent in one word when it fits.
-/// Each 16-bit digit is one plus a child or leaf slot, root first at the low end.
-pub fn lookup_with_path(root: Arc[page.Page], key: Bytes) -> (Option[View[Bytes]],
-    RowPath) in root {
-    let image = page.image_of(root)
-    if let Some(slot) = page.descend(image, key) {
-        let Some(HotPage(kid)) = page.child_slot(root, slot) else {
-            fail("page: cold child requires a resolver")
-        }
-        let (found, path) = lookup_with_path(kid, key)
-        if path.slots == 0 || path.slots >> 48 != 0 {
-            return (found, RowPath(slots: 0))
-        }
-        return (found, RowPath(slots: (path.slots << 16) | (slot + 1)))
-    }
-    let (slot, hit) = page.search(image, key)
-    if hit {
-        (page.value_at(root, slot), RowPath(slots: slot + 1))
-    } else {
-        (None, RowPath(slots: 0))
-    }
-}
-
 pub type Location = NoLocation | Below(u64, bool, Option[RowPath]) | AtRow(u64, bool)
 
 /// Resolve one step of an inline edit in its collection map or row tree.
@@ -240,4 +217,93 @@ pub fn locate(image: page.Image, collection: Bytes, key: Bytes, path: Option[Row
     }
     let (slot, hit) = page.search(image, key)
     AtRow(slot, hit)
+}
+
+/// Compare two prefix-compressed leaf keys without rebuilding either key.
+pub fn compare_leaf_suffixes(a: Bytes, b: Bytes, a_prefix: Bytes, b_prefix: Bytes) -> Order {
+    let shared = order.min(list.len(a_prefix), list.len(b_prefix))
+    let heads = list.compare_bytes(list.slice(a_prefix, 0, shared), list.slice(b_prefix, 0, shared))
+    if heads != Equal {
+        return heads
+    }
+    if list.len(a_prefix) > shared {
+        return order.reverse(compare_leaf_suffixes(b, a, b_prefix, a_prefix))
+    }
+    let extra = list.len(b_prefix) - shared
+    let overlap = order.min(extra, list.len(a))
+    let middle = list.compare_bytes(list.slice(a, 0, overlap), list.slice(b_prefix, shared, shared +
+        overlap))
+    if middle != Equal {
+        return middle
+    }
+    if overlap != extra {
+        return Less
+    }
+    list.compare_bytes(list.slice(a, overlap, list.len(a)), b)
+}
+
+/// Read the journal prior at an encoded leaf entry.
+pub fn prior_at(raw: Bytes, at: u64) -> u32 {
+    let cell = at + 2 + u16_at(raw, at)
+    let width = if raw[cell] == 0 {
+        u16_at(raw, cell + 1)
+    } else {
+        list.word_le(raw, cell + 9)
+    }
+    int.truncate(1 + width)
+}
+
+/// Compare a leaf slot with a cursor boundary, checking the shared prefix first.
+pub fn compare_key(raw: Bytes, count: u64, slot: u64, key: Bytes) -> Order {
+    let width = u16_at(raw, 4)
+    let head = order.min(width, list.len(key))
+    let compared = list.compare_bytes(list.slice(raw, page.HEADER, page.HEADER + head), list.slice(
+        key, 0, head))
+    if compared != Equal {
+        return compared
+    }
+    if head != width {
+        return Greater
+    }
+    let at = u16_at(raw, list.len(raw) - 2 * count + 2 * slot)
+    let tail = u16_at(raw, at)
+    list.compare_bytes(list.slice(raw, at + 2, at + 2 + tail), list.slice(key, width, list.len(
+        key)))
+}
+
+pub scoped type RowValue = ResidentValue(View[Bytes]) | ExternalValue(page.BlobRef)
+
+/// Read the installed leaf cell once, leaving a nonresident body to its resolver.
+pub fn read_row(leaf: Arc[page.Page], slot: u64) -> Option[RowValue] in leaf {
+    let raw = page.payload(page.image_of(leaf))
+    let n = u16_at(raw, 2)
+    if raw[0u64] != 0 || slot >= n {
+        return None
+    }
+    let at = u16_at(raw, list.len(raw) - 2 * (n - slot))
+    let value = at + 2 + u16_at(raw, at)
+    if raw[value] == 0 {
+        let width = u16_at(raw, value + 1)
+        return Some(ResidentValue(list.slice(raw, value + 3, value + 3 + width)))
+    }
+    let body_slot: u16 = list.word_le(raw, value + 1 + 40)
+    match page.blob_slot(leaf, body_slot)? {
+        HotBlob(contents) => Some(ResidentValue(view contents)),
+        ColdBlob(ptr) => Some(ExternalValue(ptr)),
+    }
+}
+
+/// Match both parts of a compressed leaf key without constructing the full key.
+pub fn matches_key(raw: Bytes, slot: u64, key: Bytes) -> bool {
+    let image_header: u64 = list.word_le(raw, 0)
+    let n = (image_header >> 16) & 65535
+    if (image_header & 255) != 0 || slot >= n {
+        return false
+    }
+    let prefix = (image_header >> 32) & 65535
+    let at = u16_at(raw, list.len(raw) - 2 * (n - slot))
+    let suffix = u16_at(raw, at)
+    list.len(key) == prefix + suffix && list.compare_bytes(list.slice(raw, page.HEADER,
+        page.HEADER + prefix), list.slice(key, 0, prefix)) == Equal && list.compare_bytes(
+        list.slice(raw, at + 2, at + 2 + suffix), list.slice(key, prefix, list.len(key))) == Equal
 }

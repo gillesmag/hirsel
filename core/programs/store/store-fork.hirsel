@@ -7,6 +7,7 @@ pub fn fork(mut db: Db, name: String, from: Snapshot) -> Result[(Branch, Ticket)
     match take plan {
         LiveFork(slot) => fork_live(mut db, name, slot),
         CutFork(id, take delta) => {
+            pages.advance_branch(mut db.holders)
             let commit_ticket = cut_install(mut db, take delta)?
             Ok((Branch(store: db.store, id: id), commit_ticket))
         },
@@ -41,17 +42,13 @@ fn plan_fork(mut db: Db, name: String, from: Snapshot) -> Result[ForkPlan, Error
     if let Some(slot) = live_bytes {
         return Ok(LiveFork(slot))
     }
-    pages.advance_branch(mut db.holders)
-    if is_disk(db) {
-        note_fork_row(mut db, manifest.LineageFork(child: id, parent: from.branch,
-            watermark: from.watermark, adopted: false))?
-    }
     let (take head, take indexed_name) = disk_allocation(scoped fn() -> Result[(pages.Head, String),
         Error] {
-        Ok((pages.Head(id: id, name: string.from(name), parent: from.branch, forked_at: from.head,
-            roots: pages.share_roots(from.roots), head: from.head, at: at), string.from(name)))
+        Ok((pages.Head(bank: head_directory.empty(), id: id, name: string.from(name),
+            parent: from.branch, forked_at: from.head, roots: pages.share_roots(from.roots),
+            head: from.head, at: at), string.from(name)))
     })?
-    Ok(CutFork(id, AddHead(take head, take indexed_name)))
+    Ok(CutFork(id, AddHead(take head, take indexed_name, from.watermark)))
 }
 
 fn fork_live(mut db: Db, name: String, parent: u64) -> Result[(Branch, Ticket), Error] waits {
@@ -64,15 +61,17 @@ fn fork_live(mut db: Db, name: String, parent: u64) -> Result[(Branch, Ticket), 
             return Error(Full(Journal(over)))
         }
     }
+    let credit = head_directory.reserved(pages.holder_heads(db.holders)[parent].bank)
+    let slots = prepare_head_slots(mut db, credit)?
     let id = pages.holder_next_branch(db.holders)
     let watermark = failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(
         db.holders)))?
     let (take head, take indexed_name, take frame) = disk_allocation(scoped fn() -> Result[(
         pages.Head, String, Option[Bytes]), Error] {
         let source = pages.holder_heads(db.holders)[parent]
-        let head = pages.Head(id: id, name: string.from(name), parent: source.id,
-            forked_at: source.head, roots: pages.share_roots(source.roots), head: source.head,
-            at: source.at)
+        let head = pages.Head(bank: clone(source.bank), id: id, name: string.from(name),
+            parent: source.id, forked_at: source.head, roots: pages.share_roots(source.roots),
+            head: source.head, at: source.at)
         let frame: Option[Bytes] = if disk {
             let context = format.DiskContext(store: store_key_to_rep(db.store), role: 2,
                 seq: file_seq(db))
@@ -83,14 +82,17 @@ fn fork_live(mut db: Db, name: String, parent: u64) -> Result[(Branch, Ticket), 
         }
         Ok((take head, string.from(name), take frame))
     })?
-    failure_result_from_rep(types.capacity(pages.reserve_head(mut db.holders)))?
+    let lineage = if disk {
+        failure_result_from_rep(manifest.prepare_pack_fork(disk_state(db).packs))?
+    } else {
+        None
+    }
     let store = db.store
     let opened = open_number(db)
     if disk {
         let preceding = Ticket(store: store, open: opened, mark: Journal(db.frame_seq, 0, 0))
         durable(mut db, preceding)?
     }
-    pages.advance_branch(mut db.holders)
     let exact = !retaining(db) || db.accounting.changes == db.accounting.settled
     let sequence = if let Some(take raw) = take frame {
         db.frame_seq += 1
@@ -108,8 +110,10 @@ fn fork_live(mut db: Db, name: String, parent: u64) -> Result[(Branch, Ticket), 
     }
     if disk {
         note_fork_row(mut db, manifest.LineageFork(child: id, parent: head.parent,
-            watermark: watermark, adopted: false))?
+            watermark: watermark, adopted: false), take lineage)
     }
+    pages.advance_branch(mut db.holders)
+    pages.install_head_slots(mut db.holders, take slots)
     install_head(mut db, take head, take indexed_name)
     db.accounting.changes += 1
     if exact {

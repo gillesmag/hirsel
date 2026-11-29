@@ -201,15 +201,6 @@ fn register_transact[G: send, H: shareable + inert + send, F, Env: inert + send,
     }
     let entry = TransactEntry(run: run, env: store.copy_env(descriptor), args: ca, reply: cr,
         error: ce)
-    if r.detached {
-        let replay = fn(h: H, author: Caller, arg: Bytes) -> store.ReplayBody {
-            let env = TransactBody(entry: store.copy_env(entry), handles: store.copy_env(h),
-                caller: clone(author), raw: clone(arg))
-            store.replay_body(take env, transact_reply)
-        }
-        return insert(mut r, take key, code.identity(definition), take d, DetachedTransact(n, s,
-            check, take replay), None)
-    }
     let local = if recovery == Unrecovered {
         let local_entry = store.copy_env(entry)
         let local_run: own[send] fn(mut store.Db, H, Caller, take Bytes) -> Result[store.Outcome[

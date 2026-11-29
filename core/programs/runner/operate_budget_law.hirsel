@@ -286,9 +286,9 @@ fn operate_derived_budgets(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) ->
     exercise_bucket_budget(c, r, tasks, n)?
     exercise_bucket_capture(c, r, tasks, n)?
     let low = budget_config(Memory, c, r, tasks, n)
-    // Memory has a 1 MiB resident minimum and a 1 MiB keep.
-    let minimum = store.planned_bytes(result.unwrap(store.planned(Memory, 2 * 1048576u64,
-        low.sizes)))
+    // Two MiB fund the resident and keep. The two 45,352-byte head grants
+    // and the 8,192-byte walk belong to the writer.
+    let minimum = 2 * 1048576u64 + 2 * 45352u64 + 8192u64
     let short_root = keyed_budget_runner_bytes() + minimum - 1
     let child = task.spawn(tasks, bytes short_root, (take low, short_root), refused_budget)
     match task.join(take child) {

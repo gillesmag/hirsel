@@ -355,7 +355,7 @@ pub fn manifest_account(m: PageManifest) -> u64 {
 pub fn cut_manifest_size[in installed, in proposed](input: CutInput[in installed, in proposed]) ->
     u64 {
     let records = match input.change {
-        CutAddHead(head) => input.record_bytes + branch_root_bytes(head.name, head.roots),
+        CutAddHead(head, _) => input.record_bytes + branch_root_bytes(head.name, head.roots),
         CutRemoveHead(slot) => input.record_bytes - branch_root_bytes(input.heads[slot].name,
             input.heads[slot].roots),
         CutReplaceMain(roots, _, _, _, gone, drop_pin) => {

@@ -1,6 +1,17 @@
 fn inline_transfer(db: Db, complete: Completion, n: u64, s: u64) -> DraftedCall {
     draft_call(db, complete, next_call_info(db), Plan(n_e: n, s_e: s, reply_max: 64), None,
         map.new(), fn(mut tx: Tx) -> Result[Bytes, Bytes] {
+        for key in 1u64 .. 3 {
+            let stored = txn.fetch_logical(tx.inner, result.unwrap(catalog.logical_key(1,
+                types.key_word(key))), point_event)
+            if let Ok(Some(raw)) = stored {
+                if decode_word(raw) != 50 {
+                    return Error(types.key_word(key))
+                }
+            } else {
+                return Error(types.key_word(key))
+            }
+        }
         match put_bytes(mut tx, 1, types.key_word(1), types.key_word(49)) {
             Ok(()) => (),
             Error(_) => return Error(types.key_word(1)),
@@ -46,6 +57,24 @@ fn inline_boundary(db: Db, complete: Completion, byte_limit: bool) -> u64 {
     lo
 }
 
+// Creating a stream writes its caller and quota metadata as well as the reply.
+// Measure a transfer on an established stream, where the reply is one leaf edit.
+fn inline_completion(mut db: Db) -> Result[Completion, Error] waits {
+    let stream = law_stream_name(types.key_word(7), keyed_time(db))
+    let Admitted(take seed) = admit(mut db, stream, 0, request_digest(b"meter", b"start"))? else {
+        return Error(Missing("admit stream seed"))
+    }
+    if let Ok(Committed(_)) = conclude(mut db, untried(take seed), types.key_word(0),
+        Resident) {} else {
+        return Error(Missing("establish transfer stream"))
+    }
+    let Admitted(take complete) = admit(mut db, stream, 1, request_digest(b"meter",
+        b"transfer"))? else {
+        return Error(Missing("admit transfer"))
+    }
+    Ok(take complete)
+}
+
 fn inline_meter_arm(c: Clock, held: bool, neighbours: u64) -> Result[(u64, u64), Error] waits {
     let mut db = raw_test_db(c, 1048576)
     if !put_one(mut db, 1, 50) || !put_one(mut db, 2, 50) {
@@ -57,11 +86,7 @@ fn inline_meter_arm(c: Clock, held: bool, neighbours: u64) -> Result[(u64, u64),
             return Error(Missing("neighbour"))
         }
     }
-    let stream = law_stream_name(types.key_word(7), keyed_time(db))
-    let Admitted(take complete) = admit(mut db, stream, 0, request_digest(b"meter",
-        b"transfer"))? else {
-        return Error(Missing("admit transfer"))
-    }
+    let complete = inline_completion(mut db)?
     let prior: Option[Snapshot] = if held {
         Some(snapshot(db))
     } else {
@@ -81,17 +106,57 @@ fn inline_meter_arm(c: Clock, held: bool, neighbours: u64) -> Result[(u64, u64),
     if let Over(Stopped(_)) = inline_transfer(db, complete, 131072, s - 1).stage {} else {
         return Error(Missing("step boundary"))
     }
+    if held && neighbours == 0 {
+        let another = inline_transfer(db, complete, n, s)
+        let DraftedCall(stage: take rejected, ..) = take another
+        let Ran(take staged) = take rejected else {
+            return Error(Missing("prepare rollback fixture"))
+        }
+        let mut candidate = take staged
+        let Some(take raw_plan) = replace(mut candidate.inline_plan, None) else {
+            return Error(Missing("rollback inline plan"))
+        }
+        let mut plan = take raw_plan
+        let numbers = {
+            let parent = pages.holder_heads(db.holders)[0u64]
+            inline_bindings(parent.bank, parent.roots.collections, plan.data, candidate.edits,
+                candidate.order, 1)?
+        }
+        match (bound bytes 0u64 {
+            reserve_bound_leaves(mut db.holders, 0, mut plan.data, numbers)
+        }) {
+            Ok(Error(room)) if room.requested > room.available => (),
+            _ => return Error(Missing("shared page reservation must refuse")),
+        }
+    }
     let DraftedCall(stage: take decided, next_id: high) = inline_transfer(db, complete, n, s)
     let Ran(take ran) = take decided else {
         return Error(Missing("admit at both boundaries"))
+    }
+    let planned_data = match ran.inline_plan {
+        Some(plan) => std.page.inline_binding_count(plan.data),
+        None => return Error(Missing("isolated transfer was not planned inline")),
+    }
+    if planned_data != Some(1u64) {
+        return Error(Missing("transfer plan lost its same-shape leaf"))
+    }
+    let exclusive = pages.edit_head_bank(mut db.holders, 0, scoped fn(mut bank: head_directory.Bank,
+        mut _tree: pages.PageTree) -> bool {
+        head_directory.exclusive(mut bank)
+    })
+    if !exclusive {
+        return Error(Missing("unexpected extra writer-bank reference"))
     }
     pages.set_next_node(mut db.holders, high)
     let Ready(take accepted, take publication) = prepare_run_commit(mut db, 0, take ran)? else {
         return Error(Missing("ready transfer"))
     }
     let copies = match accepted.inline_plan {
-        Some(plan) => std.page.inline_shadow_pages(plan.data) + std.page.inline_shadow_pages(
-            plan.streams),
+        Some(plan) => std.page.inline_shadow_pages(plan.data) + (match plan.streams {
+            InlineStreams(streams) => std.page.inline_shadow_pages(streams),
+            MaterializedStreams(_) => return Error(Missing(
+                "established reply lost its inline plan")),
+        }),
         None => return Error(Missing("transfer materialized replacement trees")),
     }
     // One collection-map leaf, one two-account leaf, and one stream leaf.
@@ -117,12 +182,126 @@ fn inline_meter_arm(c: Clock, held: bool, neighbours: u64) -> Result[(u64, u64),
     Ok((n, s))
 }
 
+fn forked_inline_detach(c: Clock) -> Result[(), Error] waits {
+    let mut db = raw_test_db(c, 1048576)
+    if !put_one(mut db, 1, 50) || !put_one(mut db, 2, 50) {
+        return Error(Missing("forked transfer seed"))
+    }
+    let complete = inline_completion(mut db)?
+    let source = snapshot(db)
+    let (sibling, _) = fork(mut db, "shared", source)?
+    let base = version(snapshot(db))
+    for grant in[64u64, 512u64, 4096u64, 8192u64] {
+        let DraftedCall(stage: take decided, ..) = inline_transfer(db, complete, 131072, 131072)
+        let Ran(take draft) = take decided else {
+            return Error(Missing("forked transfer draft"))
+        }
+        let refused = bound bytes grant {
+            let Error(before) = (bound bytes grant + 1 {}) else {
+                fail("detach probe exceeded its grant")
+            }
+            let denied = match prepare_run_commit(mut db, 0, take draft) {
+                Ok(OverLimit(_, Allocation(room))) => room.requested > room.available,
+                _ => false,
+            }
+            let Error(after) = (bound bytes grant + 1 {}) else {
+                fail("detach probe exceeded its returned grant")
+            }
+            denied && before.available == after.available
+        }
+        if let Ok(true) = refused {} else {
+            return Error(Missing("shared detach refusal or refund"))
+        }
+        if version(snapshot(db)) != base || value_at(snapshot(db), 1) != 50 || value_at(snapshot_of(
+            db, sibling)?, 2) != 50 {
+            return Error(Missing("refused detach changed a head"))
+        }
+    }
+    let DraftedCall(stage: take retried, next_id: high) = inline_transfer(db, complete, 131072,
+        131072)
+    let Ran(take retry) = take retried else {
+        return Error(Missing("retry after refused detach"))
+    }
+    pages.set_next_node(mut db.holders, high)
+    let Ready(take ready, take publication) = prepare_run_commit(mut db, 0, take retry)? else {
+        return Error(Missing("funded detach"))
+    }
+    let _ = commit_prepared(mut db, 0, take ready, take publication)
+    let old = snapshot_of(db, sibling)?
+    if value_at(snapshot(db), 1) != 49 || value_at(snapshot(db), 2) != 51 || value_at(old, 1) !=
+        50 || value_at(old, 2) != 50 {
+        return Error(Missing("retried detach lost branch isolation"))
+    }
+    Ok(())
+}
+
 @test
 fn test_as_if_alone_page_edits(c: Clock) -> Result[(), Error] waits {
+    forked_inline_detach(c)?
+    {
+        let mut db = raw_test_db(c, 1048576)
+        if !put_one(mut db, 1, 50) || !put_one(mut db, 2, 50) {
+            return Error(Missing("fresh stream transfer seed"))
+        }
+        let name = law_stream_name(types.key_word(3), keyed_time(db))
+        let Admitted(take complete) = admit(mut db, name, 0, request_digest(b"first",
+            b"transfer"))? else {
+            return Error(Missing("admit first transfer"))
+        }
+        let DraftedCall(stage: take decision, next_id: high) = inline_transfer(db, complete, 131072,
+            131072)
+        let Ran(take draft) = take decision else {
+            return Error(Missing("draft first transfer"))
+        }
+        pages.set_next_node(mut db.holders, high)
+        let Ready(take ready, take publication) = prepare_run_commit(mut db, 0, take draft)? else {
+            return Error(Missing("prepare first transfer"))
+        }
+        if let RebindDirectory(ids) = ready.directory {
+            if ids.count != 1 {
+                return Error(Missing("fresh stream data leaf count"))
+            }
+        } else {
+            return Error(Missing("fresh stream rebuilt the data directory"))
+        }
+        let _ = commit_prepared(mut db, 0, take ready, take publication)
+        if value_at(snapshot(db), 1) != 49 || value_at(snapshot(db), 2) != 51 {
+            return Error(Missing("fresh stream transfer values"))
+        }
+    }
     let alone = inline_meter_arm(c, false, 0)?
     if inline_meter_arm(c, true, 0)? != alone || inline_meter_arm(c, false, 63)? != alone ||
         inline_meter_arm(c, true, 63)? != alone {
         return Error(Missing("snapshot or neighbours changed the byte or step boundary"))
+    }
+    let mut db = raw_test_db(c, 1048576)
+    if !put_one(mut db, 1, 50) || !put_one(mut db, 2, 50) {
+        return Error(Missing("subscriber seed"))
+    }
+    let main = Branch(store: db.store, id: 0)
+    let complete = inline_completion(mut db)?
+    let feed = follow(mut db, main)?
+    let prior = latest.read(feed)
+    let DraftedCall(stage: take decided, next_id: high) = inline_transfer(db, complete, alone.0,
+        alone.1)
+    let Ran(take ran) = take decided else {
+        return Error(Missing("followed transfer budget"))
+    }
+    pages.set_next_node(mut db.holders, high)
+    let Ready(take accepted, take publication) = prepare_run_commit(mut db, 0, take ran)? else {
+        return Error(Missing("prepare followed transfer"))
+    }
+    let before = latest.read(feed)
+    if value_at(before, 1) != 50 || value_at(before, 2) != 50 {
+        return Error(Missing("subscriber saw an uncommitted transfer"))
+    }
+    let (Committed(_), _) = commit_prepared(mut db, 0, take accepted, take publication) else {
+        return Error(Missing("publish followed transfer"))
+    }
+    let after = latest.read(feed)
+    if value_at(prior, 1) != 50 || value_at(prior, 2) != 50 || value_at(after, 1) != 49 || value_at(
+        after, 2) != 51 {
+        return Error(Missing("subscriber transfer pair"))
     }
     Ok(())
 }
