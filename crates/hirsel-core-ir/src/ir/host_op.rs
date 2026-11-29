@@ -178,6 +178,7 @@ pub enum HostOp {
     StderrTerminal = 257,
     StderrSize = 258,
     CheckLibrary = hirsel_core_ids::host_op::CHECK_LIBRARY as isize,
+    AdmitModule = hirsel_core_ids::host_op::ADMIT_MODULE as isize,
     CompileModule = hirsel_core_ids::host_op::COMPILE_MODULE as isize,
     CompilerReadSource = hirsel_core_ids::host_op::COMPILER_READ_SOURCE as isize,
     ScheduleSframeSendOverlaps = hirsel_core_ids::host_op::SCHEDULE_SFRAME_SEND_OVERLAPS as isize,
@@ -350,6 +351,7 @@ impl HostOp {
         HostOp::Resolve,
         HostOp::CredFetch,
         HostOp::CheckLibrary,
+        HostOp::AdmitModule,
         HostOp::CompileModule,
         HostOp::CompilerReadSource,
         HostOp::ScheduleSframeSendOverlaps,
@@ -422,6 +424,7 @@ impl HostOp {
         let op = self;
         let outcome = vec![u64_, u8_, Ty::Scalar(Scalar::U32), u64_];
         match op {
+            HostOp::AdmitModule => (vec![V(u64_), V(u64_), V(p), V(p)], outcome),
             HostOp::CheckLibrary | HostOp::CompileModule => (vec![V(u64_), V(p), V(p)], outcome),
             HostOp::CompilerReadSource => (vec![V(u64_), V(p), V(p), V(u64_), V(p)], outcome),
             HostOp::Connect => (

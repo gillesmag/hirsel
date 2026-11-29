@@ -90,6 +90,8 @@ typedef struct { const uint8_t *data; size_t len; } HirselCoreView;
    the exact-sized owned answer carrier. */
 HirselCoreHostOutcome hirsel_core_check_library(HirselCoreContext *, uint64_t compiler,
     const HirselCoreView *input, HirselCoreBuffer *output, uint64_t site);
+HirselCoreHostOutcome hirsel_core_admit_module(HirselCoreContext *, uint64_t compiler, uint64_t loader,
+    const uint8_t *key, const uint8_t *digest, uint64_t site);
 HirselCoreHostOutcome hirsel_core_compile_module(HirselCoreContext *, uint64_t compiler,
     const HirselCoreView *input, HirselCoreBuffer *output, uint64_t site);
 HirselCoreHostOutcome hirsel_core_compiler_read_source(HirselCoreContext *, uint64_t compiler,

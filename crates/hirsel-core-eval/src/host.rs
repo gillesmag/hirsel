@@ -241,6 +241,8 @@ impl Machine<'_> {
             | HostOp::StdinSecret => {
                 unreachable!()
             }
+            // The evaluator has no native loader pool.
+            HostOp::AdmitModule => vec![9, 0, 0, 0],
             HostOp::CompileModule | HostOp::CheckLibrary | HostOp::CompilerReadSource => {
                 let (path, limit, output) = if op == HostOp::CompilerReadSource {
                     (self.carrier_bytes(a[2]), a[3], a[4])

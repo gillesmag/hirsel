@@ -548,6 +548,7 @@ operations! {
     ("schedule", "dtls12", Lane::Runtime(Kernel::Media(HostOp::ScheduleDtls12)), "A", "media-w0-crypto-build-2282", false),
     ("schedule", "import_srtp", Lane::Runtime(Kernel::Media(HostOp::ScheduleImportSrtp)), "A", "media-w0-crypto-build-2282", false),
     ("schedule", "srtp", Lane::Runtime(Kernel::Media(HostOp::ScheduleSrtp)), "A", "media-w0-crypto-build-2282", false),
+    ("compiler", "admit", Lane::Runtime(Kernel::Compiler(HostOp::AdmitModule)), "B", "PACK-3", true),
     ("compiler", "compile", Lane::Runtime(Kernel::Compiler(HostOp::CompileModule)), "B", "PACK-3", true),
     ("compiler", "check", Lane::Runtime(Kernel::Compiler(HostOp::CheckLibrary)), "B", "registry-2", true),
     ("compiler", "read_archive", Lane::Runtime(Kernel::Compiler(HostOp::CompilerReadSource)), "B", "registry-2", true),

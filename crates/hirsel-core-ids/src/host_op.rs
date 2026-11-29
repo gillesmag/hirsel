@@ -190,6 +190,7 @@ host_ops! {
     SHARED_ADD = 191,
     SHARED_REMOVE = 192,
     SHARED_TAKE = 193,
+    ADMIT_MODULE = 194,
 }
 
 // OpenMode's appended case numbers. Existing cases and tape records keep

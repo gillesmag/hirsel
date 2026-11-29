@@ -662,6 +662,7 @@ tags!(HostOp {
     198 => SharedAdd,
     199 => SharedRemove,
     200 => SharedTake,
+    201 => AdmitModule,
 });
 
 tags!(RaiseCause {

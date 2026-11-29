@@ -363,6 +363,9 @@ pub fn current_thread_active_borrows() -> u32 {
 }
 
 static OPS: CodeOps = CodeOps {
+    admit_module: |handle, bytes| {
+        crate::pool(handle).is_some_and(|pool| pool.admit_module(bytes).is_ok())
+    },
     load_by_key,
     code_share,
     code_drop,

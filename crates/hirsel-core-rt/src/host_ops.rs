@@ -471,6 +471,40 @@ pub unsafe extern "C" fn hirsel_core_compile_module(
     }
 }
 
+/// Resolve a compiler binding for the named pool. The loader operand comes from its grant.
+/// # Safety
+/// The checked caller supplies two readable 32-byte identities.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_admit_module(
+    context: *mut Context,
+    compiler: u64,
+    loader: u64,
+    key: *const [u8; 32],
+    digest: *const [u8; 32],
+    site: u64,
+) -> Outcome {
+    let mut call = crate::host::compiler::Call::default();
+    call.loader = loader;
+    // SAFETY: both digests are live Inline[u8, 32] arguments. The call owns its request
+    // until delivery and admission returns its status without a guest reply buffer.
+    unsafe {
+        let binding = [*key, *digest];
+        let input = hirsel_rt_kernel::process::View {
+            data: binding.as_ptr().cast(),
+            len: 64,
+        };
+        compiler_call(
+            context,
+            compiler,
+            ADMIT_MODULE,
+            input,
+            ptr::null_mut(),
+            site,
+            call,
+        )
+    }
+}
+
 /// Read an archive member through the Compiler provider.
 /// # Safety
 /// The checked caller borrows the archive and path and lends an empty output
@@ -538,7 +572,7 @@ unsafe fn compiler_call(
                 ..Default::default()
             };
         }
-        if reply.is_empty() {
+        if output.is_null() || reply.is_empty() {
             return outcome;
         }
         let len = reply.len();

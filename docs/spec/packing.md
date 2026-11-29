@@ -261,7 +261,11 @@ lifetime. Distinct admitted modules consume their size against its
 same binding consumes no additional storage. Exhaustion returns
 `Refused(Limit(Output))`. The host resolves the key and digest through
 the issuing designation, admits those bytes to the designated pool, and
-loads the entry under PACK-14 with the caller's `F`.
+loads the entry under PACK-14 with the caller's `F`. A workshop calls
+`compiler.admit_module(c, pool, reference)` with both grants, then calls
+`code.load(pool, reference.key, reference.entry)` with the expected `Code[F]`.
+An unknown key or digest on
+the issuing Compiler returns `NotAdmitted` before the pool receives any bytes.
 
 At open a pack host binds [`host.compiler.workers`](../operator-settings.md#host-compiler-workers) worker seats and
 [`host.compiler.queue`](../operator-settings.md#host-compiler-queue) waiting seats. It funds worker memory, replies, diagnostics,

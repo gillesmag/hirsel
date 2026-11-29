@@ -1,0 +1,60 @@
+fn compile_edit(c: Compiler, source: String) -> Result[compiler.ExportRef[fn(u64) -> u64],
+    compiler.CompileError] waits {
+    let template = compiler.ModuleClosure(
+        template: b"\x03\x0bfoo.bar/bot\x01\x00\x00\x00\x09charge-v1\x00\x01\x0abot.hirsel\x01\x03bot\x00\x00",
+        dependencies: list.new(), path: "bot.hirsel", export: "foo.bar/bot@1/bot/tick",
+        source_limit: 128)
+    let abi: compiler.ExportAbi[fn(u64) -> u64] = compiler.export_abi()
+    compiler.compile_module(c, template, abi, source)
+}
+
+fn build(c: Compiler, source: String) -> compiler.ExportRef[fn(u64) -> u64] waits {
+    match compile_edit(c, source) {
+        Ok(value) => take value,
+        Error(Diagnostics(ds)) => fail(clone(ds[0u64].message)),
+        Error(Refused(Unavailable(reason))) => fail(take reason),
+        Error(Refused(Unsupported(reason))) => fail(take reason),
+        Error(Refused(Internal(reason))) => fail(take reason),
+        Error(_) => fail("compiler refused the workshop edit")
+    }
+}
+
+fn load_tick(c: Compiler, pool: Loader, reference: compiler.ExportRef[fn(u64) -> u64]) -> Result[
+    Code[fn(u64) -> u64], code.LoadError] waits {
+    compiler.admit_module(c, pool, reference)?
+    code.load(pool, reference.key, reference.entry)
+}
+
+pub fn exercise(c: Compiler, pool: Loader) -> u64 waits {
+    let built = build(c, "pub fn tick(m: u64) -> u64 { m + 12 }")
+    let mut slot: CodeSlot[fn(u64) -> u64] = code.slot(pool)
+    let first = result.unwrap(load_tick(c, pool, built))
+    if result.unwrap(code.activate(mut slot, 0, first)) != 1 {
+        fail("initial compiled generation")
+    }
+    let Error(Diagnostics(ds)) = compile_edit(c, "pub fn tick(m: u64) -> u64 { true }") else {
+        fail("type error accepted")
+    }
+    if list.len(ds) == 0 || ds[0u64].file != "bot.hirsel" || result.unwrap(code.dispatch(slot,
+        30u64)) != 42 {
+        fail("compile error lost the live generation")
+    }
+    let mut mismatch: compiler.ExportRef[fn(u64) -> u64] = clone(built)
+    mismatch.digest[0] = mismatch.digest[0] ^ 1u8
+    let Error(NotAdmitted) = load_tick(c, pool, mismatch) else {
+        fail("admission ignored the digest")
+    }
+    let next = build(c, "pub fn tick(m: u64) -> u64 { m + 13 }")
+    let replacement = result.unwrap(load_tick(c, pool, next))
+    if result.unwrap(code.activate(mut slot, 1, replacement)) != 2 {
+        fail("compile failure advanced the generation")
+    }
+    result.unwrap(code.dispatch(slot, 30u64))
+}
+
+pub fn main(c: Compiler, bots: Loader) -> Result[(), Exit] waits {
+    if exercise(c, bots) != 43 {
+        fail("replacement reply")
+    }
+    Ok(())
+}

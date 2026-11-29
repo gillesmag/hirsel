@@ -16,6 +16,7 @@ type Answer = (u64, Vec<u8>);
 #[derive(Default)]
 pub(crate) struct Call {
     pub(crate) reply: Vec<u8>,
+    pub(crate) loader: u64,
     pub(crate) source: Option<(hirsel_rt_kernel::process::View, u64)>,
     pending: Option<Arc<Completion>>,
 }
@@ -38,6 +39,7 @@ impl Drop for Completion {
 }
 
 struct Job {
+    loader: u64,
     operation: u8,
     token: u64,
     input: Vec<u8>,
@@ -144,7 +146,11 @@ impl Lane {
     ) -> Result<(), Answer> {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
-            if operation == crate::provider::COMPILE_MODULE {
+            if operation == crate::provider::ADMIT_MODULE {
+                if input.len() != 64 {
+                    return Err((1, Vec::new()));
+                }
+            } else if operation == crate::provider::COMPILE_MODULE {
                 self.service.admit_module_input(input.len())?;
             } else if source.is_none() && input.is_empty() {
                 return Err(self.service.input_limits());
@@ -189,6 +195,7 @@ impl Lane {
             state: Mutex::new((Some(Outside::begin()), None)),
         });
         q.jobs.push_back(Job {
+            loader: call.loader,
             operation,
             token,
             input,
@@ -217,6 +224,9 @@ impl Lane {
                     limit,
                     &job.completion.cancelled,
                 ),
+                None if job.operation == crate::provider::ADMIT_MODULE => {
+                    admit_compiled(&self.service, job.loader, &job.input)
+                }
                 None if job.operation == crate::provider::COMPILE_MODULE => self
                     .service
                     .compile_module(&job.input, &job.completion.cancelled),
@@ -236,6 +246,31 @@ impl Lane {
             }
         }
     }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn admit_compiled(
+    issuer: &hirsel_compiler::grant::Designation,
+    loader: u64,
+    binding: &[u8],
+) -> Answer {
+    use hirsel_core_ids::ContentHash;
+    use std::io::Read;
+    let key = ContentHash(binding[..32].try_into().unwrap());
+    let digest = ContentHash(binding[32..].try_into().unwrap());
+    let Some(ops) = hirsel_rt_kernel::code::ops() else {
+        return (9, Vec::new());
+    };
+    let mut file = match issuer.admitted_module(key, digest) {
+        Ok(Some(file)) => file,
+        Ok(None) => return (1, Vec::new()),
+        Err(error) => return (9, error.to_string().into_bytes()),
+    };
+    let mut bytes = Vec::new();
+    if let Err(error) = file.read_to_end(&mut bytes) {
+        return (9, error.to_string().into_bytes());
+    }
+    (u64::from(!(ops.admit_module)(loader, &bytes)), Vec::new())
 }
 
 /// The adapter pins Call until delivery or abort. Helpers never borrow it.

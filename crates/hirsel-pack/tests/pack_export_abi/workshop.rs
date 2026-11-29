@@ -1,3 +1,5 @@
+#[path = "compiled_workshop.rs"]
+mod compiled;
 use super::*;
 use hirsel_core_driver::{
     code_admission::{AdmissionLimits, NativeSemantics, VerifiedRelease, admit_local},
@@ -283,6 +285,7 @@ pub fn main(pool: Loader) -> Result[(), Exit] {{
 #[test]
 fn rejected_workshop_edit_keeps_the_live_generation() {
     workshop_case("edits", 32);
+    compiled::exercise();
 }
 
 #[test]

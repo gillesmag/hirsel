@@ -24,7 +24,7 @@ pub(crate) fn assert_declarations(p: &Program<'_>) {
                             | "base64_tail_publish"
                     )
                     || entry.module == "compiler"
-                        && matches!(entry.name, "check" | "compile" | "read_archive")
+                        && matches!(entry.name, "admit" | "check" | "compile" | "read_archive")
                     || entry.module == "map"
                     || entry.module == "list" && entry.name.starts_with("slots_")
                     || matches!(entry.module, "deque" | "heap")

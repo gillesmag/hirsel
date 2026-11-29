@@ -6,6 +6,7 @@ impl HostOp {
             Self::Connect => "hirsel_core_host_connect",
             Self::Resolve => "hirsel_core_host_resolve",
             Self::CheckLibrary => "hirsel_core_check_library",
+            Self::AdmitModule => "hirsel_core_admit_module",
             Self::CompileModule => "hirsel_core_compile_module",
             Self::CompilerReadSource => "hirsel_core_compiler_read_source",
             Self::CredFetch => "hirsel_core_cred_fetch",

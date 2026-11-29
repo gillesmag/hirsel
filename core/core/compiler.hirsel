@@ -597,6 +597,23 @@ pub type CompileError = Diagnostics(List[Diagnostic]) | Refused(Refusal)
 
 fn compile(c: Compiler, request: Bytes, mut reply: Bytes) -> u64 waits
 
+fn admit(c: Compiler, pool: Loader, key: Inline[u8, 32], digest: Inline[u8, 32]) -> u64 waits
+
+/// Admit the issuing designation's module bytes to the granted pool for code.load.
+pub fn admit_module[F](c: Compiler, pool: Loader, reference: ExportRef[F]) -> Result[(),
+    code.LoadError] waits {
+    let status = admit(c, pool, reference.key, reference.digest)
+    if status == 0 {
+        Ok(())
+    } else if status == 1 {
+        Error(NotAdmitted)
+    } else if status == 6 || status == 8 {
+        Error(Capacity)
+    } else {
+        Error(Unsupported)
+    }
+}
+
 fn read_digest(b: Bytes, mut at: u64) -> Inline[u8, 32] {
     let mut digest: Inline[u8, 32] =[0; 32]
     for i in 0u64 .. 32 {

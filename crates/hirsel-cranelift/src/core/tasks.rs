@@ -286,6 +286,7 @@ impl Function<'_, '_, '_> {
                     | HostOp::UdpLocalAddr
                     | HostOp::NetNarrowUnix
                     | HostOp::Resolve
+                    | HostOp::AdmitModule
                     | HostOp::CompileModule
                     | HostOp::CheckLibrary
                     | HostOp::CompilerReadSource
