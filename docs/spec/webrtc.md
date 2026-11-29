@@ -1146,7 +1146,7 @@ pub type RoomCost {
     bridge: u64,
     cascade: u64
 }
-pub fn room_cost(limits: router.RoomLimits, session: peer.PeerLimits) -> RoomCost
+pub fn room_cost[M](limits: router.RoomLimits, session: peer.PeerLimits, client: ClientReservation[M]) -> RoomCost
 ```
 
 The application chooses an opaque 32-byte `RoomName`. Each open room has one
@@ -1225,6 +1225,12 @@ refunds complete before `Closed(name, room, Asked)`.
 
 ### Sizing and admission
 
+Each open room debits its [client task grant](../operator-settings.md#place-sfu-room-client-bytes),
+including the MEM-24 task overhead. Its [output width](../operator-settings.md#place-sfu-room-out)
+funds both typed channels and one sequence of output slots. The adapter counts and
+drops a message before appending it to a full buffer. Taking the output transfers
+the sequence to its consumer.
+
 Pool startup resolves the [inflight window](../operator-settings.md#place-sfu-inflight)
 and four CONC-17 content rooms. A worker reserves two connections with 64 inline
 slots each, using the [roster](../operator-settings.md#place-sfu-roster-bytes)
@@ -1237,7 +1243,7 @@ offer and its ICE credentials. Finished content must fit one maximum answer
 and both section lists. Before binding a socket, the pool checks each unit's
 control slot count, connection bounds and complete fixed byte price.
 
-`room_cost(limits, session)` prices reservations from the allocation bounds.
+`room_cost(limits, session, client)` prices reservations from the allocation bounds.
 `unit_bytes` is the grant per session-eligible unit. The ledger deducts fixed
 cost before admitting rooms. An insufficient fixed grant refuses startup with
 `Router(Capacity(..))`. The optional bridge unit deducts its sockets, inboxes, work
@@ -1248,7 +1254,7 @@ buffers and configured transport budget from its grant.
 | `replicated` | Per eligible unit, room records and the room's share of fence IDs, roster, publication rows and wanted masks. Rows already reserved pool-wide are charged there. The additional room charge includes the fence table, top speakers, encodings and space for one RED ring per publication. Each eligible unit allocates the ring when it adds an Opus publication, before any subscription. |
 | `per_session` | Home unit's `PeerSession` and DTLS handshake budget, publication ingress RTX rings, and down-track rewrites, histories, pacer and FEC groups. `member_bytes` prices the ingress RTX rings beyond pool rows. |
 | `per_remote` | Per remote subscription, headroom on the subscriber's unit for shared plaintext up to its pacer bound. The originating unit retains the charge for a shared buffer until its final reference drops. |
-| `control` | Adapter, room membership and client task grant (`ROOM_CLIENT_BYTES`), channels and pending builds within the room bounds. |
+| `control` | Adapter, room membership and client task grant, channels and pending builds within the room bounds. |
 | `bridge` | Optional attached bridge's layer records, bounded RTP jitter windows, frame budget and depacketization scratch. |
 | `cascade` | `signal.room_cost_cascade` prices the adapter's per-room, per-link state under [CAS-6](sfu_cascade.md#cas-6-memory-and-bounds). `reserve_cascade` and `release_cascade` charge and refund that amount on the cascade virtual unit. |
 
@@ -1273,8 +1279,8 @@ the same packet count (RTC-4).
 
 Input- or application-sized costs outside `room_cost` include agreed SDP and
 MIDs, ICE credentials, outgoing DTLS flights, SRTP state and an outstanding
-offer's text. They also include Dial, Embed, membership and channels depending
-on `M`, per-seat sends and subscriptions, adapter jobs, answers, former and
+offer's text. They also include Dial, Embed, membership, variable message contents,
+per-seat sends and subscriptions, adapter jobs, answers, former and
 revoke queues, ledger held/room lists, served rooms and transient subscription
 scratch. Each session remembers every SSRC it draws.
 

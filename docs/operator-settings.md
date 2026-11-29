@@ -760,6 +760,18 @@ The SFU binds this `u64` at open. Defaults to 4,194,304 content bytes on unit ze
 
 The SFU binds this `u16` at open. Defaults to eight control calls. Must be positive. Every unit's control inbox slot count must fit CONC-17 and its complete reservation must fit the unit grant.
 
+<a id="place-sfu-room-client-bytes"></a>
+
+## `place.sfu.room_client_bytes`
+
+The SFU binds this `u64` at open. Defaults to 8,388,608 bytes per room client task. Requires a positive grant. Room admission must fund the entire task and the typed message queues.
+
+<a id="place-sfu-room-out"></a>
+
+## `place.sfu.room_out`
+
+The SFU binds this `u32` at open. Defaults to 1,024 messages. Refuses zero. Each room funds two channels and one adapter output buffer of this width at its application message type.
+
 <a id="place-sfu-idle-poll"></a>
 
 ## `place.sfu.idle_poll`

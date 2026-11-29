@@ -348,8 +348,7 @@ fn busy[M](a: Adapter[M]) -> bool {
 /// Take the builds the room asked for since the last call, each homed and reserved
 /// on `l` (RTC-10 Home units). A join no unit has room for is `Limit(sessions)`: it is
 /// answered `Refused` as any refused join is, and nothing is reserved.
-pub fn home_builds[M](mut a: Adapter[M], mut l: Ledger, mut out: List[runner.room_client.RoomOut[
-    M]]) -> List[Build] {
+pub fn home_builds[M](mut a: Adapter[M], mut l: Ledger[M], mut out: Output[M]) -> List[Build] {
     let mut homed: List[Build] = list.new()
     for take b in replace(mut a.builds, list.new()) {
         let who = b.who
@@ -410,13 +409,12 @@ fn say[M](a: Adapter[M], take s: Signal) -> M {
     (a.embed.wrap)(take s)
 }
 
-fn to_peer[M](a: Adapter[M], peer: u32, take s: Signal, mut out: List[runner.room_client.RoomOut[
-    M]]) {
-    list.push(mut out, ToPeer(peer, say(a, take s)))
+fn to_peer[M](a: Adapter[M], peer: u32, take s: Signal, mut out: Output[M]) {
+    emit(mut out, ToPeer(peer, say(a, take s)))
 }
 
-fn to_room[M](a: Adapter[M], take s: Signal, mut out: List[runner.room_client.RoomOut[M]]) {
-    list.push(mut out, ToRoom(say(a, take s)))
+fn to_room[M](a: Adapter[M], take s: Signal, mut out: Output[M]) {
+    emit(mut out, ToRoom(say(a, take s)))
 }
 
 /// The `Refused` code of a router error: its tag, from 1.
@@ -456,8 +454,7 @@ fn free_id[M](a: Adapter[M]) -> Option[u64] {
 }
 
 // A new admission identity for `peer`. A room whose ids are all live refuses it.
-fn admit_new[M](mut a: Adapter[M], peer: u32, take caller: store.Caller, mut out: List[
-    runner.room_client.RoomOut[M]]) {
+fn admit_new[M](mut a: Adapter[M], peer: u32, take caller: store.Caller, mut out: Output[M]) {
     if is_self(a, peer) || seat_at(a, peer) != None {
         return
     }
@@ -508,7 +505,7 @@ fn kind_of(media: sdp.Media) -> u8 {
 // subscriber's section for one is free again, since the revoke that ends its
 // down-tracks on every unit is ahead of any later call in the control order, and the
 // room is told `Unpublished`.
-fn drop_pubs[M](mut a: Adapter[M], g: peer.Gen, mut out: List[runner.room_client.RoomOut[M]]) {
+fn drop_pubs[M](mut a: Adapter[M], g: peer.Gen, mut out: Output[M]) {
     let mut gone: List[u64] = list.new()
     for p in a.pubs {
         if p.owner == g {
@@ -530,7 +527,7 @@ fn drop_pubs[M](mut a: Adapter[M], g: peer.Gen, mut out: List[runner.room_client
 
 // End the admission at seat `i`: its session is revoked, and `Fenced` is sent once the
 // fence holds. An admission with no session anywhere is fenced at once.
-fn end_seat[M](mut a: Adapter[M], i: u64, mut out: List[runner.room_client.RoomOut[M]]) {
+fn end_seat[M](mut a: Adapter[M], i: u64, mut out: Output[M]) {
     let s = list.remove(mut a.seats, i)
     if let Some(subject) = subject_of(a, s.peer) {
         if let Some(r) = a.relaying {
@@ -553,7 +550,7 @@ fn end_seat[M](mut a: Adapter[M], i: u64, mut out: List[runner.room_client.RoomO
 // RTC-4's refused re-offer: the session closes and the participant renegotiates by
 // rejoining. Its admission at the old epoch is revoked as `end_seat` revokes it, and
 // the seat waits at the next epoch for the peer's fresh offer.
-fn rejoin_seat[M](mut a: Adapter[M], i: u64, mut out: List[runner.room_client.RoomOut[M]]) {
+fn rejoin_seat[M](mut a: Adapter[M], i: u64, mut out: Output[M]) {
     let number = a.seats[i].peer
     let id = a.seats[i].id
     let epoch = a.seats[i].epoch
@@ -571,7 +568,7 @@ fn rejoin_seat[M](mut a: Adapter[M], i: u64, mut out: List[runner.room_client.Ro
     list.clear(mut a.seats[i].subs)
 }
 
-fn leave_peer[M](mut a: Adapter[M], peer: u32, mut out: List[runner.room_client.RoomOut[M]]) {
+fn leave_peer[M](mut a: Adapter[M], peer: u32, mut out: Output[M]) {
     if let Some(i) = seat_at(a, peer) {
         end_seat(mut a, i, mut out)
     }
@@ -601,7 +598,7 @@ fn offer_publishes(offer: sdp.Description) -> bool {
 /// The home unit's outcome for a `Build`: the session is parked there under `who`, or
 /// the build failed and nothing is parked.
 pub fn built[M](mut a: Adapter[M], who: peer.Participant, take result: Result[Built,
-    router.RouterError], mut out: List[runner.room_client.RoomOut[M]]) {
+    router.RouterError], mut out: Output[M]) {
     if who.room != a.room || a.life != Serving {
         return
     }
@@ -653,8 +650,8 @@ pub fn built[M](mut a: Adapter[M], who: peer.Participant, take result: Result[Bu
 /// Drive the control order on the control unit: answer the call in flight once every
 /// unit has acknowledged it, send `Fenced` for each revoke that returned, and begin the
 /// next call.
-pub fn step[M: codec](mut a: Adapter[M], mut l: Ledger, mut u: units.Unit, now: u64, mut out: List[
-    runner.room_client.RoomOut[M]]) -> Result[(), router.RouterError] {
+pub fn step[M: codec](mut a: Adapter[M], mut l: Ledger[M], mut u: units.Unit, now: u64,
+    mut out: Output[M]) -> Result[(), router.RouterError] {
     if busy(a) {
         if let Some(take answer) = units.finished(mut u, a.room) {
             let after = option.unwrap(replace(mut a.calling, None))
@@ -739,8 +736,8 @@ pub fn step[M: codec](mut a: Adapter[M], mut l: Ledger, mut u: units.Unit, now: 
 // A subscription whose subscriber is homed on another unit than the publication's
 // owner adds a remote down-track there, reserved before the change is posted. One the
 // ledger has no room for is refused to the peer and never posted.
-fn remote_reserved[M](mut a: Adapter[M], mut l: Ledger, c: router.Change, mut out: List[
-    runner.room_client.RoomOut[M]]) -> bool {
+fn remote_reserved[M](mut a: Adapter[M], mut l: Ledger[M], c: router.Change, mut out: Output[M]) ->
+    bool {
     let Subscribe(room: _, who: g, p: PublicationId(id), section: _, target: _) = c else {
         return true
     }
@@ -769,8 +766,7 @@ fn remote_reserved[M](mut a: Adapter[M], mut l: Ledger, c: router.Change, mut ou
     false
 }
 
-fn fenced[M](mut a: Adapter[M], mut l: Ledger, g: peer.Gen, mut out: List[
-    runner.room_client.RoomOut[M]]) {
+fn fenced[M](mut a: Adapter[M], mut l: Ledger[M], g: peer.Gen, mut out: Output[M]) {
     release_session(mut l, a.room, g)
     for i in 0u64 .. list.len(a.fencing) {
         let (x, p) = a.fencing[i]
@@ -785,8 +781,8 @@ fn fenced[M](mut a: Adapter[M], mut l: Ledger, g: peer.Gen, mut out: List[
     }
 }
 
-fn answered[M](mut a: Adapter[M], mut l: Ledger, take after: After, take answer: Result[
-    router.Answer, router.RouterError], mut out: List[runner.room_client.RoomOut[M]]) {
+fn answered[M](mut a: Adapter[M], mut l: Ledger[M], take after: After, take answer: Result[
+    router.Answer, router.RouterError], mut out: Output[M]) {
     match take after {
         BridgeSeated => bridge_seated(mut a, mut l, take answer),
         BridgeLeft => bridge_left(mut a, mut l, take answer),

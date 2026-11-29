@@ -66,3 +66,55 @@ fn funding_refused(f: Funding, name: String) {
         _ => fail("wrong signal funding refusal"),
     }
 }
+
+/// bug: A room can create a client or output buffer without funding its typed queues, or retain more messages than were admitted.
+/// oracle: At width two the client costs one 4,096-byte task, two channels each with two typed slots, and two adapter output slots. A third message is dropped while the first two retain order.
+@test
+fn funded_room_client() -> Result[(), ()] {
+    let envelope = std.data.Limits(input_bytes: 256, depth: 6, nodes: 24, collection: 8,
+        decoded_bytes: 1024, comparison_bytes: 1024, diagnostics: 1)
+    let f = result.unwrap(read_funding(
+        b"signal.FundingSettings(room_client_bytes: Some(4096), room_out: Some(2))", envelope))
+    let message: Option[u8] = None
+    let client = result.unwrap(client_reservation(f, message))
+    let expected = 288 + 4096 + 128 + 2 * bytes[Entry[u8]] + 2 * bytes[Outgoing[u8]] +
+        option.unwrap(charge.seq(bytes[runner.room_client.RoomOut[u8]], 2))
+    if client.price != expected {
+        fail("wrong room task and channel reservation")
+    }
+    let mut out: Output[u8] = output(client)
+    emit(mut out, ToRoom(1))
+    emit(mut out, ToRoom(2))
+    emit(mut out, ToRoom(3))
+    if out.dropped != 1 || list.capacity(out.messages) != 2 {
+        fail("room exceeded its two slots")
+    }
+    let messages = take_messages(mut out)
+    match (messages[0], messages[1]) {
+        (ToRoom(1), ToRoom(2)) => {},
+        _ => fail("room output order changed"),
+    }
+    let mut bad = f
+    bad.room_out = 0
+    funding_refused(bad, "place.sfu.room_out")
+    bad = f
+    bad.room_client_bytes = 0
+    funding_refused(bad, "place.sfu.room_client_bytes")
+    bad.room_client_bytes = 0xffffffffffffffff
+    funding_refused(bad, "place.sfu.room_client_bytes")
+    let room = router.RoomLimits(participants: 1, ids: 1, publications: 1, down_tracks: 1,
+        audio_forward: 0, pause_delay_ms: 5000, pause: false)
+    let session = peer.PeerLimits(sections: 2, down_tracks: 1, rtx_bytes: 1500, pacer_packets: 8,
+        start_bps: 300000, dtls_transport: peer.DTLS_DEFAULT, repair_profile: peer.DEFAULT_REPAIR,
+        rtp_profile: peer.DEFAULT_RTP_PROFILE)
+    let cost = room_cost(room, session, client)
+    let need = cost.replicated + cost.per_session + control_bytes(room) + expected
+    let mut free: List[u64] = list.new()
+    list.push(mut free, need - 1)
+    let l = ledger(take free, 1, session, client)
+    match room_fits(l, room) {
+        Error(Bytes(unit: 0, need: n, free: avail)) if n == need && avail == need - 1 => {},
+        _ => fail("a room missing one client byte passed admission"),
+    }
+    Ok(())
+}

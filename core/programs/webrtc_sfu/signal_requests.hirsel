@@ -9,8 +9,7 @@ fn request_of(s: Signal) -> Request {
     }
 }
 
-fn signal[M](mut a: Adapter[M], p: u32, take s: Signal, mut out: List[runner.room_client.RoomOut[
-    M]]) {
+fn signal[M](mut a: Adapter[M], p: u32, take s: Signal, mut out: Output[M]) {
     let req = request_of(s)
     let Some(i) = seat_at(a, p) else {
         to_peer(a, p, Refused(code(NoParticipant), req), mut out)

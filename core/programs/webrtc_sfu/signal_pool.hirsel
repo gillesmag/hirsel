@@ -48,10 +48,31 @@ pub type PoolRefusal: send = Rooms | Bytes(unit: u16, need: u64, free: u64) | Ex
 
 pub type CloseWhy: send = Asked | Fault(router.RouterError)
 
-/// The room messages one room may hold for its room client between turns. A room whose
-/// client cannot take them (its `send` blocks) loses the rest, counted, and no other
-/// room waits for it (RTC-10 Isolation item 3).
-pub const ROOM_OUT: u64 = 1024
+/// A room retains at most the number of output messages its admission paid for.
+pub opaque type Output[M] {
+    messages: List[runner.room_client.RoomOut[M]],
+    width: u64,
+    dropped: u64
+}
+
+pub fn output[M](client: ClientReservation[M]) -> Output[M] {
+    Output(messages: list.new(), width: client.width, dropped: 0)
+}
+
+fn emit[M](mut out: Output[M], take message: runner.room_client.RoomOut[M]) {
+    if list.len(out.messages) == out.width {
+        out.dropped += 1
+        return
+    }
+    if list.capacity(out.messages) == 0 {
+        out.messages = list.with_capacity(out.width)
+    }
+    list.push(mut out.messages, take message)
+}
+
+pub fn take_messages[M](mut out: Output[M]) -> List[runner.room_client.RoomOut[M]] {
+    replace(mut out.messages, list.new())
+}
 
 // A room's occupancy life for `Occupied` / `Empty` reports: waiting for `Open` to ack,
 // occupied by at least one non-service peer, or vacant since monotonic time `since`.
@@ -61,8 +82,7 @@ type Occupancy: key = Unopened | Occupied | Vacant(since: u64, reported: bool, s
 type Served[M] {
     name: RoomName,
     a: Adapter[M],
-    out: List[runner.room_client.RoomOut[M]],
-    dropped: u64,
+    out: Output[M],
     why: CloseWhy,
     occupancy: Occupancy
 }
@@ -71,7 +91,7 @@ type Served[M] {
 /// reserves each room's sessions.
 pub opaque type Rooms[M] {
     rooms: u32,
-    l: Ledger,
+    l: Ledger[M],
     served: List[Served[M]],
     reports: List[PoolReport],
     ended: List[peer.RoomId],
@@ -80,7 +100,7 @@ pub opaque type Rooms[M] {
     empty_idle_ns: u64
 }
 
-pub fn rooms[M](most: u32, take l: Ledger) -> Rooms[M] {
+pub fn rooms[M](most: u32, take l: Ledger[M]) -> Rooms[M] {
     Rooms(rooms: most, l: take l, served: list.new(), reports: list.new(), ended: list.new(),
         relaying: None, unix_s: 0, empty_idle_ns: DEFAULT_TIMING.empty_idle_ns)
 }
@@ -148,7 +168,7 @@ pub fn open_room[M: codec](mut p: Rooms[M], mut u: units.Unit, name: RoomName,
         relay(mut a, Relaying(master: secret.share(r.master), plan: clone(r.plan),
             random: r.random))
     }
-    list.push(mut p.served, Served(name: name, a: take a, out: list.new(), dropped: 0, why: Asked,
+    list.push(mut p.served, Served(name: name, a: take a, out: output(p.l.client), why: Asked,
         occupancy: Unopened))
     Some(room)
 }
@@ -172,10 +192,9 @@ pub fn enter[M: codec](mut p: Rooms[M], room: peer.RoomId, take e: runner.room_c
     let Some(i) = served_at(p, room) else {
         return
     }
-    let mut out = replace(mut p.served[i].out, list.new())
+    let mut out = replace(mut p.served[i].out, output(p.l.client))
     room_in(mut p.served[i].a, take e, mut out)
     p.served[i].out = take out
-    bound_out(mut p.served[i])
 }
 
 /// A build's outcome, for the room it names.
@@ -188,19 +207,9 @@ pub fn built_in[M](mut p: Rooms[M], who: peer.Participant, take result: Result[B
     if let Error(_) = result {
         release_session(mut p.l, who.room, who.gen)
     }
-    let mut out = replace(mut p.served[i].out, list.new())
+    let mut out = replace(mut p.served[i].out, output(p.l.client))
     built(mut p.served[i].a, who, take result, mut out)
     p.served[i].out = take out
-    bound_out(mut p.served[i])
-}
-
-// A room's messages past `ROOM_OUT` are dropped and counted.
-fn bound_out[M](mut s: Served[M]) {
-    let n = list.len(s.out)
-    if n > ROOM_OUT {
-        s.dropped += n - ROOM_OUT
-        list.truncate(mut s.out, ROOM_OUT)
-    }
 }
 
 /// Step every room's control order on the control unit. An error in a room's shared
@@ -210,14 +219,13 @@ fn bound_out[M](mut s: Served[M]) {
 pub fn step_rooms[M: codec](mut p: Rooms[M], mut u: units.Unit, now: u64) {
     for i in 0u64 .. list.len(p.served) {
         wall(mut p.served[i].a, p.unix_s)
-        let mut out = replace(mut p.served[i].out, list.new())
+        let mut out = replace(mut p.served[i].out, output(p.l.client))
         let stepped = step(mut p.served[i].a, mut p.l, mut u, now, mut out)
         p.served[i].out = take out
         if let Error(e) = stepped {
             p.served[i].why = Fault(e)
             close(mut p.served[i].a)
         }
-        bound_out(mut p.served[i])
         let name = p.served[i].name
         let room = room_of(p.served[i].a)
         for take ev in replace(mut p.served[i].a.bridge_events, list.new()) {
@@ -288,7 +296,7 @@ pub fn step_rooms[M: codec](mut p: Rooms[M], mut u: units.Unit, now: u64) {
             continue
         }
         let s = list.remove(mut p.served, i)
-        let Served(name: name, a: take a, out: _, dropped: _, why: why, occupancy: _) = take s
+        let Served(name: name, a: take a, out: _, why: why, occupancy: _) = take s
         let room = room_of(a)
         release_room(mut p.l, room)
         list.push(mut p.ended, room)
@@ -303,18 +311,17 @@ pub fn step_rooms[M: codec](mut p: Rooms[M], mut u: units.Unit, now: u64) {
 pub fn take_room_builds[M](mut p: Rooms[M]) -> List[Build] {
     let mut all: List[Build] = list.new()
     for i in 0u64 .. list.len(p.served) {
-        let mut out = replace(mut p.served[i].out, list.new())
+        let mut out = replace(mut p.served[i].out, output(p.l.client))
         for take b in home_builds(mut p.served[i].a, mut p.l, mut out) {
             list.push(mut all, take b)
         }
         p.served[i].out = take out
-        bound_out(mut p.served[i])
     }
     all
 }
 
 /// The pool's ledgers.
-pub fn ledgers[M](p: Rooms[M]) -> View[Ledger] in p {
+pub fn ledgers[M](p: Rooms[M]) -> View[Ledger[M]] in p {
     view (p.l)
 }
 
@@ -323,20 +330,20 @@ pub fn take_out[M](mut p: Rooms[M], room: peer.RoomId) -> List[runner.room_clien
     let Some(i) = served_at(p, room) else {
         return list.new()
     }
-    replace(mut p.served[i].out, list.new())
+    take_messages(mut p.served[i].out)
 }
 
 /// Count a message of `room` its room client could not take.
 pub fn drop_out[M](mut p: Rooms[M], room: peer.RoomId) {
     if let Some(i) = served_at(p, room) {
-        p.served[i].dropped += 1
+        p.served[i].out.dropped += 1
     }
 }
 
 /// The messages of `room` dropped because its room client could not take them.
 pub fn room_dropped[M](p: Rooms[M], room: peer.RoomId) -> Option[u64] {
     let i = served_at(p, room)?
-    Some(p.served[i].dropped)
+    Some(p.served[i].out.dropped)
 }
 
 /// Every room's relay revokes since the last call.

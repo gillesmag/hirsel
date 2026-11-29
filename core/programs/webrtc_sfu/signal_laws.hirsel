@@ -19,8 +19,8 @@ type Member {
 type Sig {
     h: Hall,
     a: signal.Adapter[signal.Signal],
-    l: signal.Ledger,
-    out: List[runner.room_client.RoomOut[signal.Signal]],
+    l: signal.Ledger[signal.Signal],
+    out: signal.Output[signal.Signal],
     members: List[Member],
     // Published (peer, publication), Fenced (peer, epoch, capture index when sent),
     // Refused (peer, code), the peers sent an Answer, the re-offers sent (peer, origin
@@ -81,7 +81,7 @@ fn pub_for(r: Sig, p: u32) -> router.PublicationId {
 
 fn read_room_out(mut r: Sig) {
     let at = list.len(r.h.seen)
-    for take o in replace(mut r.out, list.new()) {
+    for take o in signal.take_messages(mut r.out) {
         match take o {
             ToRoom(take s) => match take s {
                 Fenced(p, e) => list.push(mut r.fenced, (int.narrow(p), e, at)),
@@ -316,10 +316,11 @@ fn adapter_room(net: Net, clock: Clock, seed: u64, loss: Loss) -> Sig waits {
     signal.you(mut a, Some(YOU))
     let mut l = law_ledger(2, 2)
     result.unwrap(signal.reserve_room(mut l, room_id(), revoke_limits()))
-    Sig(h: take h, a: take a, l: take l, out: list.new(), members: list.new(), pubs: list.new(),
-        fenced: list.new(), refused: list.new(), glare: list.new(), answered: list.new(),
-        answers: list.new(), subscribed: list.new(), offers: list.new(), settled: list.new(),
-        told: list.new(), unpublished: list.new(), loss: loss, revoking: list.new())
+    Sig(h: take h, a: take a, l: take l, out: signal.output(law_client()), members: list.new(),
+        pubs: list.new(), fenced: list.new(), refused: list.new(), glare: list.new(),
+        answered: list.new(), answers: list.new(), subscribed: list.new(), offers: list.new(),
+        settled: list.new(), told: list.new(), unpublished: list.new(), loss: loss,
+        revoking: list.new())
 }
 
 fn seam_on(mut h: Hall, k: u16, limit: u64) {
@@ -796,7 +797,7 @@ fn signaling_loss_fails_closed(tasks: Tasks) -> Result[(), router.RouterError] w
 /// the laws' builds make. Unit 0 has 2 GiB and the others 1 GiB, so unit 0 stays every
 /// room's primary unit; the cap splits a room's peers across units: they fill unit 0,
 /// then the next.
-fn law_ledger(units: u64, sessions: u32) -> signal.Ledger {
+fn law_ledger(units: u64, sessions: u32) -> signal.Ledger[signal.Signal] {
     let mut free: List[u64] = list.new()
     for k in 0u64 .. units {
         list.push(mut free, if k == 0 {
@@ -807,5 +808,10 @@ fn law_ledger(units: u64, sessions: u32) -> signal.Ledger {
     }
     signal.ledger(take free, sessions, peer.PeerLimits(sections: 8, down_tracks: 4,
         rtx_bytes: 1048576, pacer_packets: 64, start_bps: 300000, dtls_transport: peer.DTLS_DEFAULT,
-        repair_profile: peer.DEFAULT_REPAIR, rtp_profile: peer.DEFAULT_RTP_PROFILE))
+        repair_profile: peer.DEFAULT_REPAIR, rtp_profile: peer.DEFAULT_RTP_PROFILE), law_client())
+}
+
+fn law_client() -> signal.ClientReservation[signal.Signal] {
+    let message: Option[signal.Signal] = None
+    result.unwrap(signal.client_reservation(signal.DEFAULT_FUNDING, message))
 }

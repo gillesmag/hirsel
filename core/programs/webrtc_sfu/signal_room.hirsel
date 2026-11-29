@@ -39,7 +39,7 @@ fn lose[M](mut a: Adapter[M]) {
 
 // The scratch roster is complete at the `PartEnd` of a Part with `snapshot` set: compare
 // it with the pre-gap roster and resume, or discard a stale one.
-fn settle[M](mut a: Adapter[M], mut out: List[runner.room_client.RoomOut[M]]) {
+fn settle[M](mut a: Adapter[M], mut out: Output[M]) {
     let Lost(take r) = replace(mut a.signaling, Live) else {
         return
     }
@@ -67,8 +67,8 @@ fn settle[M](mut a: Adapter[M], mut out: List[runner.room_client.RoomOut[M]]) {
 }
 
 /// Take one entry of the room (RTC-8), in the order the room client appended them.
-pub fn room_in[M: codec](mut a: Adapter[M], take input: runner.room_client.RoomIn[M], mut out: List[
-    runner.room_client.RoomOut[M]]) {
+pub fn room_in[M: codec](mut a: Adapter[M], take input: runner.room_client.RoomIn[M],
+    mut out: Output[M]) {
     if a.life != Serving {
         return
     }

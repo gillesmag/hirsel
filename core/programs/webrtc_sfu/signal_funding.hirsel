@@ -4,11 +4,14 @@ pub type Funding: key + cross {
     builds_bytes: u64,
     hello_bytes: u64,
     finished_bytes: u64,
-    inflight: u16
+    inflight: u16,
+    room_client_bytes: u64,
+    room_out: u32
 }
 
 pub const DEFAULT_FUNDING: Funding = Funding(roster_bytes: 65536, builds_bytes: 4194304,
-    hello_bytes: 65536, finished_bytes: 4194304, inflight: 8)
+    hello_bytes: 65536, finished_bytes: 4194304, inflight: 8, room_client_bytes: 8388608,
+    room_out: 1024)
 
 pub type FundingSettings {
     /// Defaults to 65,536 content bytes per worker. Zero fits the inline roster message.
@@ -26,6 +29,12 @@ pub type FundingSettings {
     /// Defaults to eight control calls. Must be positive. Every unit's control inbox
     /// slot count must fit CONC-17 and its complete reservation must fit the unit grant.
     inflight: Option[u16],
+    /// Defaults to 8,388,608 bytes per room client task. Requires a positive grant.
+    /// Room admission must fund the entire task and the typed message queues.
+    room_client_bytes: Option[u64],
+    /// Defaults to 1,024 messages. Refuses zero. Each room funds two channels
+    /// and one adapter output buffer of this width at its application message type.
+    room_out: Option[u32],
 }
 
 pub fn read_funding(input: Bytes, envelope: std.data.Limits) -> Result[Funding,
@@ -48,6 +57,12 @@ pub fn read_funding(input: Bytes, envelope: std.data.Limits) -> Result[Funding,
     if let Some(n) = s.inflight {
         f.inflight = n
     }
+    if let Some(n) = s.room_client_bytes {
+        f.room_client_bytes = n
+    }
+    if let Some(n) = s.room_out {
+        f.room_out = n
+    }
     Ok(f)
 }
 
@@ -66,6 +81,12 @@ fn check_funding(f: Funding, sections: u8) -> Result[(), ServeError] {
     let finished = sdp.TEXT_LIMIT + priced(bytes[u8], n) + priced(bytes[(u8, sdp.Media, sdp.Id)], n)
     if f.finished_bytes < finished || f.finished_bytes > max_room {
         return Error(FundingBound("place.sfu.finished_bytes"))
+    }
+    if f.room_client_bytes == 0 || charge.task(bytes[()], f.room_client_bytes) == None {
+        return Error(FundingBound("place.sfu.room_client_bytes"))
+    }
+    if f.room_out == 0 {
+        return Error(FundingBound("place.sfu.room_out"))
     }
     if f.inflight == 0 {
         return Error(FundingBound("place.sfu.inflight"))
@@ -86,4 +107,40 @@ fn reserve_unit(index: u16, limits: PoolLimits, session: peer.PeerLimits,
         return Error(Router(Capacity(Capacity(requested: fixed, available: limits.unit_bytes))))
     }
     Ok(limits.unit_bytes - fixed)
+}
+
+/// The control-unit ledger holds these bytes before admitting the room's client.
+pub opaque type ClientReservation[M] {
+    width: u64,
+    task_grant: u64,
+    price: u64
+}
+
+pub fn client_reservation[M: send](f: Funding, message: Option[M]) -> Result[ClientReservation[M],
+    ServeError] {
+    let n: u64 = int.widen(f.room_out)
+    if n == 0 {
+        return Error(FundingBound("place.sfu.room_out"))
+    }
+    let Some(task_bytes) = charge.task(bytes[()], f.room_client_bytes) else {
+        return Error(FundingBound("place.sfu.room_client_bytes"))
+    }
+    if f.room_client_bytes == 0 {
+        return Error(FundingBound("place.sfu.room_client_bytes"))
+    }
+    let Some(entries) = charge.channel(bytes[Entry[M]], n) else {
+        return Error(FundingBound("place.sfu.room_out"))
+    }
+    let Some(outs) = charge.channel(bytes[Outgoing[M]], n) else {
+        return Error(FundingBound("place.sfu.room_out"))
+    }
+    let Some(buffer) = charge.seq(bytes[runner.room_client.RoomOut[M]], n) else {
+        return Error(FundingBound("place.sfu.room_out"))
+    }
+    let total = int.saturating_add(task_bytes, int.saturating_add(entries, int.saturating_add(outs,
+        buffer)))
+    if total == 0xffffffffffffffff {
+        return Error(FundingBound("place.sfu.room_client_bytes"))
+    }
+    Ok(ClientReservation(width: n, task_grant: f.room_client_bytes, price: total))
 }

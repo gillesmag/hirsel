@@ -228,7 +228,7 @@ fn empty_reclaim_run(net: Net, clock: Clock) waits {
         pacer_packets: 64, start_bps: 300000, dtls_transport: peer.DTLS_DEFAULT,
         repair_profile: peer.DEFAULT_REPAIR, rtp_profile: peer.DEFAULT_RTP_PROFILE)
     let limits = revoke_limits()
-    let cost = signal.room_cost(limits, session)
+    let cost = signal.room_cost(limits, session, law_client())
     let on0 = cost.replicated + cost.control + cost.bridge + cost.cascade
     let on1 = cost.replicated
     let spare = 2 * cost.per_session + cost.per_remote
@@ -236,8 +236,8 @@ fn empty_reclaim_run(net: Net, clock: Clock) waits {
     list.push(mut free, on0 + spare)
     list.push(mut free, on1 + spare)
     let fixture = hall(net, clock, 39200)
-    let mut t = PoolSig(h: take fixture, p: signal.rooms(4, signal.ledger(take free, 4, session)),
-        stalled: None, answered: list.new(), pubs: list.new(), offers: list.new(),
+    let mut t = PoolSig(h: take fixture, p: signal.rooms(4, signal.ledger(take free, 4, session,
+        law_client())), stalled: None, answered: list.new(), pubs: list.new(), offers: list.new(),
         refused: list.new(), fenced: list.new(), refused_out: 0)
     let idle_ns = 300 * MS
     let configured = result.unwrap(pool_timing(

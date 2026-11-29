@@ -33,7 +33,7 @@ fn ledger_run(net: Net, clock: Clock) waits {
         pacer_packets: 64, start_bps: 300000, dtls_transport: peer.DTLS_DEFAULT,
         repair_profile: peer.DEFAULT_REPAIR, rtp_profile: peer.DEFAULT_RTP_PROFILE)
     let limits = revoke_limits()
-    let cost = signal.room_cost(limits, session)
+    let cost = signal.room_cost(limits, session, law_client())
     // Unit 0 holds each room's replicated state, adapter and client; unit 1 its
     // replicated state. Each is sized for three rooms and, beyond them, one session and
     // one remote down-track.
@@ -44,8 +44,8 @@ fn ledger_run(net: Net, clock: Clock) waits {
     list.push(mut free, 3 * on0 + spare)
     list.push(mut free, 3 * on1 + spare)
     let fixture = hall(net, clock, 34500)
-    let mut t = PoolSig(h: take fixture, p: signal.rooms(4, signal.ledger(take free, 2, session)),
-        stalled: None, answered: list.new(), pubs: list.new(), offers: list.new(),
+    let mut t = PoolSig(h: take fixture, p: signal.rooms(4, signal.ledger(take free, 2, session,
+        law_client())), stalled: None, answered: list.new(), pubs: list.new(), offers: list.new(),
         refused: list.new(), fenced: list.new(), refused_out: 0)
     let a = option.unwrap(signal.open_room(mut t.p, mut t.h.w.u0, signal.room_name(b"a"), limits,
         echo_embed()))
@@ -150,16 +150,16 @@ fn virtual_ledger() {
     let session = peer.PeerLimits(sections: 4, down_tracks: 8, rtx_bytes: 65536, pacer_packets: 64,
         start_bps: 300000, dtls_transport: peer.DTLS_DEFAULT, repair_profile: peer.DEFAULT_REPAIR,
         rtp_profile: peer.DEFAULT_RTP_PROFILE)
-    let cost = signal.room_cost(limits, session)
+    let cost = signal.room_cost(limits, session, law_client())
     let control = cost.replicated + cost.control + cost.per_session
     let mut budgets: List[u64] = list.new()
     list.push(mut budgets, control)
     for _ in 1u16 .. 63 {
         list.push(mut budgets, cost.replicated + cost.per_session)
     }
-    let mut ledger = signal.ledger(take budgets, 1, session)
+    let mut ledger = signal.ledger(take budgets, 1, session, law_client())
     let projection = router.observer_room_bytes(limits)
-    let bridge = signal.room_cost_bridge(limits, session, 8, 256).bridge
+    let bridge = signal.room_cost_bridge(limits, session, 8, 256, law_client()).bridge
     let available = projection + bridge
     result.unwrap(signal.ledger_bridge(mut ledger, v, available))
     let old: peer.RoomId = RoomId(201)
@@ -202,9 +202,9 @@ fn virtual_ledger() {
     for _ in 1u16 .. 62 {
         list.push(mut budgets2, cost.replicated + cost.per_session)
     }
-    let mut ledger2 = signal.ledger(take budgets2, 1, session)
+    let mut ledger2 = signal.ledger(take budgets2, 1, session, law_client())
     let link_lim = cascade.default_link_limits()
-    let casc = signal.room_cost_cascade(limits, session, link_lim).cascade
+    let casc = signal.room_cost_cascade(limits, session, link_lim, law_client()).cascade
     result.unwrap(signal.ledger_bridge(mut ledger2, vb, projection + bridge))
     result.unwrap(signal.ledger_cascade(mut ledger2, vc, projection + casc))
     let rboth: peer.RoomId = RoomId(203)

@@ -193,7 +193,9 @@ fn media_plan(s: Settings, repair: webrtc_sfu.peer.RepairProfile, repair_slots: 
 fn check_media_budget(s: Settings, limits: webrtc_sfu.router.RoomLimits,
     session: webrtc_sfu.peer.PeerLimits, pool: webrtc_sfu.signal.PoolLimits,
     queues: webrtc_sfu.units.MediaQueues) -> Result[(), ConfigError] {
-    let cost = webrtc_sfu.signal.room_cost(limits, session)
+    let cost = webrtc_sfu.signal.room_cost(limits, session, result.unwrap(
+        webrtc_sfu.signal.client_reservation(pool.funding, (None : Option[
+        webrtc_sfu.signal.Signal]))))
     let sessions = int.saturating_mul(cost.per_session, int.widen(pool.sessions))
     let mut per_session = sessions
     if s.units > 1 {

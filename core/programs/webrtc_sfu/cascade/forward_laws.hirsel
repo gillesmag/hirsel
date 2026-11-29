@@ -1087,7 +1087,8 @@ fn attach_cost_is_exact() -> Result[(), ()] {
         take hk, take hc), list.new(), 4))
     let v_casc = option.unwrap(units.virtual_unit(1))
     for lim in[small, wide] {
-        let cost = signal.room_cost_cascade(lim, session, link_lim)
+        let cost = signal.room_cost_cascade(lim, session, link_lim, result.unwrap(
+            signal.client_reservation(signal.DEFAULT_FUNDING, (None : Option[signal.Signal]))))
         if cost.cascade == 0 {
             fail("room_cost_cascade returned zero cascade cost")
         }
@@ -1122,7 +1123,8 @@ fn attach_cost_is_exact() -> Result[(), ()] {
         let projection = router.observer_room_bytes(lim)
         let mut free: List[u64] = list.with_capacity(1)
         list.push(mut free, on0)
-        let mut l = signal.ledger(take free, 4, session)
+        let mut l = signal.ledger(take free, 4, session, result.unwrap(signal.client_reservation(
+            signal.DEFAULT_FUNDING, (None : Option[signal.Signal]))))
         result.unwrap(signal.ledger_cascade(mut l, v_casc, projection + cost.cascade))
         let room: peer.RoomId = RoomId(1)
         result.unwrap(signal.reserve_room(mut l, room, lim))

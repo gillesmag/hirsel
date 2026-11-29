@@ -20,8 +20,8 @@ fn attach_bridge[M](mut p: Rooms[M], name: RoomName, window: u64, max_frame_byte
     }
 }
 
-fn request_bridge[M](mut a: Adapter[M], mut l: Ledger, window: u64, max_frame_bytes: u64) -> Result[
-    (), PoolRefusal] {
+fn request_bridge[M](mut a: Adapter[M], mut l: Ledger[M], window: u64, max_frame_bytes: u64) ->
+    Result[(), PoolRefusal] {
     if !serving(a) {
         return Error(Limits(NoRoom))
     }
@@ -66,7 +66,7 @@ fn detach_bridge[M](mut p: Rooms[M], name: RoomName) {
     }
 }
 
-fn bridge_seated[M](mut a: Adapter[M], mut l: Ledger, take answer: Result[router.Answer,
+fn bridge_seated[M](mut a: Adapter[M], mut l: Ledger[M], take answer: Result[router.Answer,
     router.RouterError]) {
     match take answer {
         Ok(_) => {
@@ -82,7 +82,7 @@ fn bridge_seated[M](mut a: Adapter[M], mut l: Ledger, take answer: Result[router
     }
 }
 
-fn drive_bridge[M](mut a: Adapter[M], mut l: Ledger, mut u: units.Unit) -> Result[(),
+fn drive_bridge[M](mut a: Adapter[M], mut l: Ledger[M], mut u: units.Unit) -> Result[(),
     router.RouterError] {
     if !serving(a) {
         return Ok(())
@@ -117,7 +117,7 @@ fn drive_bridge[M](mut a: Adapter[M], mut l: Ledger, mut u: units.Unit) -> Resul
     Ok(())
 }
 
-fn bridge_ack[M](mut a: Adapter[M], mut l: Ledger, install: bool, take answer: Result[(),
+fn bridge_ack[M](mut a: Adapter[M], mut l: Ledger[M], install: bool, take answer: Result[(),
     router.RouterError]) -> Result[(), router.RouterError] {
     if install {
         match take answer {
@@ -153,7 +153,7 @@ fn bridge_leave[M](mut a: Adapter[M], take error: Option[router.RouterError]) {
     list.push(mut a.jobs, Job(change: Leave(room: a.room, who: seat), after: BridgeLeft))
 }
 
-fn bridge_left[M](mut a: Adapter[M], mut l: Ledger, take answer: Result[router.Answer,
+fn bridge_left[M](mut a: Adapter[M], mut l: Ledger[M], take answer: Result[router.Answer,
     router.RouterError]) {
     let Some(take b) = replace(mut a.bridge, None) else {
         return

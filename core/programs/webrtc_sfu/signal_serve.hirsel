@@ -252,18 +252,14 @@ type RoomClient[M: send] {
     task: Option[Task[()]]
 }
 
-/// A room client task's memory: its WebSocket session (`runner.wire_defaults(262144)`)
-/// and the room's entries in flight.
-pub const ROOM_CLIENT_BYTES: u64 = 8388608
-
 fn room_client_task[M: codec + send](tasks: Tasks, room: peer.RoomId,
     take dial: runner.room_client.Dial, take ready: Sender[peer.RoomId], clock: Clock,
-    timing: ServiceTiming, until: u64) -> Option[RoomClient[M]] {
-    let (entries_to, entries): (Sender[Entry[M]], Receiver[Entry[M]]) = channel.new(ROOM_OUT)
-    let (outs, outs_from): (Sender[Outgoing[M]], Receiver[Outgoing[M]]) = channel.new(ROOM_OUT)
+    timing: ServiceTiming, client: ClientReservation[M], until: u64) -> Option[RoomClient[M]] {
+    let (entries_to, entries): (Sender[Entry[M]], Receiver[Entry[M]]) = channel.new(client.width)
+    let (outs, outs_from): (Sender[Outgoing[M]], Receiver[Outgoing[M]]) = channel.new(client.width)
     let start = ClientStart(room: room, dial: take dial, entries: take entries_to,
         ready: take ready, outs: take outs_from, clock: clock, timing: timing, until: until)
-    match task.try_spawn(tasks, bytes ROOM_CLIENT_BYTES, take start, run_room_client) {
+    match task.try_spawn(tasks, bytes client.task_grant, take start, run_room_client) {
         Ok(take t) => Some(RoomClient(room: room, entries: take entries, outs: take outs,
             quitting: false, task: Some(take t))),
         Error(_) => None,
@@ -390,6 +386,8 @@ pub fn serve_pool[M: codec + send](take p: Pool[M]) -> Result[(), ServeError] wa
         session: session, limits: limits, timing: timing, queues: queues, orders: take orders,
         reports: take reports, until: until, relay: take linked, bridge: take bridge_link,
         cascade: _) = take p
+    let message: Option[M] = None
+    let client = client_reservation(limits.funding, message)?
     let n = limits.units
     if n == 0 || n > router.UNITS_MAX || list.len(binds) != int.widen(n) {
         return Error(Units)
@@ -529,7 +527,7 @@ pub fn serve_pool[M: codec + send](take p: Pool[M]) -> Result[(), ServeError] wa
     for k in 0u16 .. n {
         list.push(mut free, limits.unit_bytes - pool_unit_bytes(k, roster_limits, session, queues))
     }
-    let mut room_ledger = ledger(take free, limits.sessions, session)
+    let mut room_ledger = ledger(take free, limits.sessions, session, client)
     if let Some(v) = virtual_door {
         ledger_bridge(mut room_ledger, v, limits.unit_bytes - bridge_fixed) ?=> |_| Units
     }
@@ -566,7 +564,7 @@ pub fn serve_pool[M: codec + send](take p: Pool[M]) -> Result[(), ServeError] wa
                         continue
                     }
                     let started: Option[RoomClient[M]] = room_client_task(tasks, room, take dial,
-                        channel.sender(ready_to), clock, timing, until)
+                        channel.sender(ready_to), clock, timing, client, until)
                     let Some(take c) = take started else {
                         return Error(Spawn)
                     }
@@ -697,30 +695,29 @@ pub type RoomCost {
 
 /// Price a room from the bounds the router, the sessions and the adapter allocate
 /// with (RTC-10 Sizing). `control` is the adapter and its tables at the room's bounds,
-/// and the room client task's grant (`ROOM_CLIENT_BYTES`). It leaves out what the
-/// caller owns or the peers size: the room client's membership, its Dial and Embed,
-/// the room's entry and message channels (sized by the application's message type),
-/// and SDP and ICE text (`peer.session_heap`).
-pub fn room_cost(limits: router.RoomLimits, session: peer.PeerLimits) -> RoomCost {
+/// the room client's task, its channels and its output slot buffer. The application
+/// owns the messages' variable contents and supplies the dial and embed.
+pub fn room_cost[M](limits: router.RoomLimits, session: peer.PeerLimits, client: ClientReservation[
+    M]) -> RoomCost {
     let session_bytes = int.saturating_add(peer.session_heap(session), peer.dtls_heap(session))
     let per_session = int.saturating_add(router.member_bytes(limits, session), session_bytes)
     RoomCost(replicated: router.room_replicated(limits), per_session: per_session,
-        per_remote: router.remote_bytes(session), control: control_bytes(limits), bridge: 0,
-        cascade: 0)
+        per_remote: router.remote_bytes(session), control: int.saturating_add(control_bytes(limits),
+        client.price), bridge: 0, cascade: 0)
 }
 
 /// Price a room including its per-link cascade attach cost (CAS-6, K8).
-pub fn room_cost_cascade(limits: router.RoomLimits, session: peer.PeerLimits,
-    link_limits: cascade.LinkLimits) -> RoomCost {
-    let mut c = room_cost(limits, session)
+pub fn room_cost_cascade[M](limits: router.RoomLimits, session: peer.PeerLimits,
+    link_limits: cascade.LinkLimits, client: ClientReservation[M]) -> RoomCost {
+    let mut c = room_cost(limits, session, client)
     c.cascade = cascade.cascade_room_cost(limits, link_limits)
     c
 }
 
 /// Price a room including its MOQ-8 bridge reassembly buffer budget (RTC-10, MOQ-8).
-pub fn room_cost_bridge(limits: router.RoomLimits, session: peer.PeerLimits, window: u64,
-    max_frame_bytes: u64) -> RoomCost {
-    let mut c = room_cost(limits, session)
+pub fn room_cost_bridge[M](limits: router.RoomLimits, session: peer.PeerLimits, window: u64,
+    max_frame_bytes: u64, client: ClientReservation[M]) -> RoomCost {
+    let mut c = room_cost(limits, session, client)
     c.bridge = bridge.bridge_room_cost(limits, window, max_frame_bytes)
     c
 }
@@ -737,16 +734,14 @@ pub fn pool_unit_bytes(index: u16, limits: PoolLimits, session: peer.PeerLimits,
 }
 
 // The adapter and its tables at the room's bounds: a seat and a fence entry per id,
-// a build and a gone entry per participant, a publication per participant and slot;
-// and the room client task with its grant.
+// a build and a gone entry per participant, and a publication per participant and slot.
 fn control_bytes(limits: router.RoomLimits) -> u64 {
     let ids: u64 = int.widen(limits.ids)
     let participants: u64 = int.widen(limits.participants)
     let pubs = participants * int.widen(limits.publications)
-    let client = option.unwrap(charge.task(0, ROOM_CLIENT_BYTES))
     bytes[Adapter[u8]] + priced(bytes[Seat], ids) + priced(bytes[(peer.Gen, u32)], ids) + priced(
         bytes[Build], participants) + priced(bytes[(peer.Gen, u16)], participants) + priced(
-        bytes[Pub], pubs) + client
+        bytes[Pub], pubs)
 }
 
 /// What unit `index` holds for the pool besides its own unit state (`units.fixed_bytes`):

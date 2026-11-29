@@ -348,7 +348,7 @@ fn refuses_more(mut r: router.Router, room: peer.RoomId, s: Filled, seed: u64, p
 fn pool_room_cost_is_exact() -> Result[(), router.RouterError] {
     let mut seed = 34000u64
     for s in shapes() {
-        let cost = signal.room_cost(s.limits, s.session)
+        let cost = signal.room_cost(s.limits, s.session, law_client())
         let n: u64 = int.widen(s.limits.participants)
         let opened = open_charge(s, seed)
         let heap = peer.session_heap(s.session)
