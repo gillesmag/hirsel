@@ -143,13 +143,16 @@ fn sim_release_round(endpoint: std.sim.s3.Endpoint, time: Clock, tasks: Tasks, r
     let Ok(PubIn(e: Staged(take next))) = channel.try_receive(inbox) else {
         fail("L56: the effect did not stage")
     }
-    if store.version(next) != 7 {
-        fail("L56: the fixture did not seal version seven")
+    // The call's reservation takes no branch version (STORE-SPEC §1.8 S7), so
+    // its outcome commit is the one after the fixture's five.
+    if store.version(next) != 6 {
+        fail("L56: the fixture did not seal version six")
     }
     let Some(take prepared) = stage_round(b, next, 1048576u64) else {
-        fail("L56: the publisher did not stage version seven")
+        fail("L56: the publisher did not stage version six")
     }
-    result.unwrap(std.sim.s3.requested(endpoint, "PUT", "head", 9))
+    // One head PUT per commit: version six's is one earlier than version seven's was.
+    result.unwrap(std.sim.s3.requested(endpoint, "PUT", "head", 8))
     let mut marks = store.level_sync(mut world)?
     store.level_mark(mut marks, 1)?
     release_held(mut hd, false)?
@@ -166,20 +169,20 @@ fn sim_release_round(endpoint: std.sim.s3.Endpoint, time: Clock, tasks: Tasks, r
         fail("L56: the marker GET did not complete")
     }
     release_held(mut hd, true)?
-    let Ok(PubIn(e: Released(Release(version: Some(7), snapshot: Some(take image),
+    let Ok(PubIn(e: Released(Release(version: Some(6), snapshot: Some(take image),
         answers: take answers)))) = channel.try_receive(inbox) else {
         fail("L56: the head did not release after the strongest barrier")
     }
     let published = store.position(mut hd.db, receipt)?
-    if published.branch != 0 || published.version != 7 {
+    if published.branch != 0 || published.version != 6 {
         fail("L56: the released Position does not name the effect")
     }
     let mut fenced = Fenced(sessions: map.new())
     let owes = install_staged(mut b, mut fenced, take image, take prepared)
-    fence_round(mut joined, take fenced, 7, mut rounds)
+    fence_round(mut joined, take fenced, 6, mut rounds)
     let mut waiting: List[Replies] = list.new()
     keep_answers(mut waiting, take answers)
-    settle(mut b.subs, mut joined, mut waiting, take owes, 7)
+    settle(mut b.subs, mut joined, mut waiting, take owes, 6)
     let Ok(WireEvent(e: FromRunner(Notice(e: Updated(got))))) = channel.try_receive(
         owner.from) else {
         fail("L56: the client did not receive the released update")
@@ -187,7 +190,7 @@ fn sim_release_round(endpoint: std.sim.s3.Endpoint, time: Clock, tasks: Tasks, r
     let Some(content) = view got.content else {
         fail("L56: the release did not carry a subscription batch")
     }
-    if got.version != 7 || list.len(owe_content_view(content).groups) != 1 || list.len(
+    if got.version != 6 || list.len(owe_content_view(content).groups) != 1 || list.len(
         got.outcomes) != 1 {
         fail("L56: the received batch or reply did not identify the release")
     }
@@ -203,7 +206,7 @@ fn sim_release_round(endpoint: std.sim.s3.Endpoint, time: Clock, tasks: Tasks, r
     }
     std.sim.history.check(std.sim.history.reply(mut history, 1, b"L56/stream-1/0", got.version,
         replied))
-    std.sim.history.model(mut history, 7, sim_release_bytes(std.codec.of_u64(), 7u64))
+    std.sim.history.model(mut history, 6, sim_release_bytes(std.codec.of_u64(), 7u64))
     let update_req = std.sim.history.request(history, 1, Live)
     let changed = option.unwrap(group_payload(content))
     if list.len(changed.rows) != 1u64 {
@@ -242,7 +245,7 @@ fn sim_release_round(endpoint: std.sim.s3.Endpoint, time: Clock, tasks: Tasks, r
         fail("L56: the successor could not commit")
     }
     let later = store.position(mut reopened, ticket)?
-    if later.version != 8 || later.branch != published.branch {
+    if later.version != 7 || later.branch != published.branch {
         fail("L56: the successor reused a released position")
     }
     store.close(take reopened)
@@ -266,7 +269,7 @@ fn test_sim_release_uses_strongest(real: Clock, rnd: Random, tasks: Tasks, seed_
     let _ = bytebuf.append_inline(mut signing, key_bytes, 0, 32)
     let verify = result.unwrap(secret.seal(take signing, "verify"))
     let mut head_holds: List[std.sim.s3.Hold] = list.with_capacity(1)
-    list.push(mut head_holds, std.sim.s3.Hold(method: "PUT", key: "head", from: 9, count: 1,
+    list.push(mut head_holds, std.sim.s3.Hold(method: "PUT", key: "head", from: 8, count: 1,
         until: Requested("GET", "mark-1", 1), then: Apply))
     let config = std.sim.s3.Config(address, cut: None, network: take network, after_resolve: None,
         credential: "AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request",
@@ -289,7 +292,7 @@ fn test_sim_release_uses_strongest(real: Clock, rnd: Random, tasks: Tasks, seed_
     let mut received_at: Option[u64] = None
     for event in events {
         match event.kind {
-            Synced(9) if event.epoch == 1 && event.level == "volatile" => {
+            Synced(8) if event.epoch == 1 && event.level == "volatile" => {
                 weak = true
             },
             Mark(1) => {
@@ -304,8 +307,8 @@ fn test_sim_release_uses_strongest(real: Clock, rnd: Random, tasks: Tasks, seed_
             _ => (),
         }
     }
-    let effect = view report.head_writes[8u64]
-    if effect.data[120] != 9 {
+    let effect = view report.head_writes[7u64]
+    if effect.data[120] != 8 {
         fail("L56: the register did not apply the effect's position")
     }
     let mut marked = false

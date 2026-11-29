@@ -589,13 +589,13 @@ fn drive_two_streams(take d: Drive) -> () waits {
     let s1 = conn(d, 1u64)
     ask(s0, d.clock, 0u64, 0u64, k_write(), u64_arg(10u64), LATER)
     let a0 = frame(s0)
-    want(ok_value(a0.outcome) == Some(3u64) && a0.version == 3u64, "two_streams: A p0 at 3")
+    want(ok_value(a0.outcome) == Some(2u64) && a0.version == 2u64, "two_streams: A p0 at 2")
     ask(s1, d.clock, 1u64, 0u64, k_write(), u64_arg(20u64), LATER)
     let b0 = frame(s1)
-    want(ok_value(b0.outcome) == Some(5u64) && b0.version == 5u64, "two_streams: B p0 at 5")
+    want(ok_value(b0.outcome) == Some(3u64) && b0.version == 3u64, "two_streams: B p0 at 3")
     ask(s0, d.clock, 0u64, 1u64, k_write(), u64_arg(11u64), LATER)
     let a1 = frame(s0)
-    want(ok_value(a1.outcome) == Some(7u64) && a1.version == 7u64, "two_streams: A p1 at 7")
+    want(ok_value(a1.outcome) == Some(4u64) && a1.version == 4u64, "two_streams: A p1 at 4")
     hang(take s0)
     hang(take s1)
 }
@@ -615,8 +615,8 @@ fn group_case(d: Drive, subscribed: bool) -> () waits {
     ask(s0, d.clock, 1u64, 0u64, k_write(), u64_arg(2u64), LATER)
     match down(s0) {
         Batched(b) => {
-            want(b.version == 5u64 && list.len(b.outcomes) == 2u64,
-                "group: both outcomes in the first frame at 5")
+            want(b.version == 3u64 && list.len(b.outcomes) == 2u64,
+                "group: both outcomes in the first frame at 3")
             want(list.len(b.rows) == (if subscribed {
                 2u64
             } else {
@@ -629,9 +629,9 @@ fn group_case(d: Drive, subscribed: bool) -> () waits {
                     Some(data_value(2u8)), "group: second row")
             }
             want(b.outcomes[0].stream == sid(0u64) && b.outcomes[0].p == 0u64 && ok_value(
-                b.outcomes[0].outcome) == Some(3u64), "group: A committed at 3")
+                b.outcomes[0].outcome) == Some(2u64), "group: A committed at 2")
             want(b.outcomes[1].stream == sid(1u64) && b.outcomes[1].p == 0u64 && ok_value(
-                b.outcomes[1].outcome) == Some(5u64), "group: B committed at 5")
+                b.outcomes[1].outcome) == Some(3u64), "group: B committed at 3")
         },
         _ => fail("group: expected a Batch"),
     }
@@ -640,7 +640,7 @@ fn group_case(d: Drive, subscribed: bool) -> () waits {
     }
     ask(s0, d.clock, 2u64, 0u64, k_write(), u64_arg(3u64), LATER)
     let z = frame(s0)
-    want(ok_value(z.outcome) == Some(7u64) && z.version == 7u64, "group: C alone at 7")
+    want(ok_value(z.outcome) == Some(4u64) && z.version == 4u64, "group: C alone at 4")
     hang(take s0)
 }
 
@@ -746,10 +746,10 @@ fn drive_joiners(take d: Drive) -> () waits {
     let b = frame(s1)
     want(is(frame(s2).outcome, Refused(RequestMismatch)),
         "joiners: other bytes at the running position")
-    want(ok_value(a.outcome) == Some(3u64) && a.version == 3u64, "joiners: first session")
-    want(ok_value(b.outcome) == Some(3u64) && b.version == 3u64, "joiners: second session")
+    want(ok_value(a.outcome) == Some(2u64) && a.version == 2u64, "joiners: first session")
+    want(ok_value(b.outcome) == Some(2u64) && b.version == 2u64, "joiners: second session")
     ask(s0, d.clock, 0u64, 1u64, k_write(), u64_arg(6u64), LATER)
-    want(ok_value(frame(s0).outcome) == Some(5u64), "joiners: one run for p0")
+    want(ok_value(frame(s0).outcome) == Some(3u64), "joiners: one run for p0")
     hang(take s0)
     hang(take s1)
     hang(take s2)
