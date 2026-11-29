@@ -45,6 +45,22 @@ def prepare_web(compiler, executable, web):
 
 
 
+def write_wants(web, output, *, prefix=(), env=None):
+    """Write the generated toggle and board entry keys as the Hello the wire benchmarks read.
+
+    Its demand is the SDK client's Hello with nothing queued: no calls, bytes or head bytes."""
+    subprocess.run([*prefix, "node", "--input-type=module", "-e", """
+import {writeFile} from 'node:fs/promises';
+import {pathToFileURL} from 'node:url';
+const base = pathToFileURL(process.argv[1] + '/');
+const {Frame} = await import(new URL('frame.js', base));
+const {want, kind} = await import(new URL('entries.js', base));
+const wants = want.filter((_, i) => kind[i] !== 'compute');
+const demand = {calls: 0, byte_count: 0n, head_bytes: 0};
+await writeFile(process.argv[2], Frame.encode({tag: 'Hello', values: [{tag: 'None'}, wants, demand]}));
+""", web, output], check=True, cwd=ROOT, env=env)
+
+
 def command(executable, listen, args):
     return [executable, f"--hirsel-n-place={N_PLACE}", "--listen", listen, *args]
 

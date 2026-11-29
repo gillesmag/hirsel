@@ -817,14 +817,7 @@ def prepare_checkbox(out, artifacts, env, *, wire_tools=None, jobs=2):
     run([artifacts["compiler"], "sdk", "ts", executable, "--output", web,
          '--set', f"place.n_place={checkbox.N_PLACE}"], env=env)
     wants = out / "wants.bin"
-    run(["node", "--input-type=module", "-e", '''
-import {writeFile} from "node:fs/promises";
-import {pathToFileURL} from "node:url";
-const base = pathToFileURL(process.argv[1] + "/");
-const {Frame} = await import(new URL("frame.js", base));
-const {want} = await import(new URL("entries.js", base));
-await writeFile(process.argv[2], Frame.encode({tag:"Hello", values:[{tag:"None"}, want]}));
-''', web, wants], env=env)
+    checkbox.write_wants(web, wants, prefix=(CAP,), env=env)
     if wire_tools is None:
         target = out / "wire-target"
         run(cargo("build", "--release", "--locked", f"-j{jobs}", "--target-dir", target),

@@ -1,7 +1,7 @@
 use hirsel_wire_bench::Result;
 use hirsel_wire_bench::codec::{
-    self, Bad, Caller, Done, Entry, Fault, Frame, Group, Outcome, Part, Refusal, Room, Row,
-    StreamId, Want,
+    self, Bad, CallCredit, Caller, Done, Entry, Fault, Frame, Group, LocalDone, LocalItem, Outcome,
+    Part, Recovery, Refusal, Room, Row, StreamId, Want, WindowWant,
 };
 
 const N: u32 = 0x01020304;
@@ -18,6 +18,7 @@ fn want() -> Want {
         identity: bytes("aabb"),
         args_fp: V,
         result_fp: 0x1112131415161718,
+        recovery: Some(Recovery::Recovered),
     }
 }
 fn room() -> Room {
@@ -39,6 +40,17 @@ fn done() -> Done {
         outcome: Outcome::Returned(bytes("0000000001")),
     }
 }
+const DEMAND: WindowWant = WindowWant {
+    calls: 2,
+    byte_count: 90,
+    head_bytes: 38,
+};
+const GRANT: CallCredit = CallCredit {
+    calls: 4,
+    byte_count: 512,
+    share_calls: 3,
+    share_bytes: 384,
+};
 fn caller() -> Caller {
     Caller {
         issuer: 2,
@@ -71,19 +83,43 @@ fn row(chunk: u32) -> Row {
 
 fn frame(name: &str) -> Frame {
     match name {
-        "want" => Frame::Hello(None, vec![want()]),
+        "want" => Frame::Hello(None, vec![want()], WindowWant::default()),
         "entry_ready" | "placed_ready" => Frame::Placed(Entry::Ready(N)),
         "entry_resolve" | "placed_resolve" => Frame::Placed(Entry::Resolve(7, bytes("cafe"))),
         "entry_gone" | "placed_gone" => Frame::Placed(Entry::Gone),
-        "hello_empty" => Frame::Hello(None, vec![]),
-        "hello_credential" => Frame::Hello(Some(bytes("aabb")), vec![want()]),
-        "call_streamid" => Frame::Call(STREAM, P, 0x11121314, 0x21222324, bytes("aabb")),
+        "hello_empty" => Frame::Hello(None, vec![], WindowWant::default()),
+        "hello_credential" => Frame::Hello(Some(bytes("aabb")), vec![want()], DEMAND),
+        "call_streamid" => Frame::call(STREAM, P, 0x11121314, 0x21222324, bytes("aabb")),
+        "call_local" => Frame::Call(
+            vec![],
+            vec![LocalItem {
+                id: 7,
+                slot: 3,
+                deadline_ms: 10,
+                arg: bytes("aabb"),
+            }],
+        ),
+        "window" => Frame::Window(9, DEMAND, 3, 66),
+        "credit" => Frame::Credit(9, GRANT),
+        "window_refused" => Frame::WindowRefused(9, 513, 512),
+        "local_update" => Frame::Batch(
+            V,
+            vec![],
+            vec![],
+            vec![],
+            vec![LocalDone {
+                id: 7,
+                outcome: Outcome::Returned(bytes("aabb")),
+            }],
+        ),
         "subscribe_none" => Frame::Subscribe(N, 7, bytes("aabb"), None),
         "subscribe_some" => Frame::Subscribe(N, 7, bytes("aabb"), Some(bytes("cafe"))),
         "unsubscribe" => Frame::Unsubscribe(N),
         "welcome_times" => Frame::Welcome(
             caller(),
-            4,
+            9,
+            GRANT,
+            1048576,
             1048576,
             (0..32).collect(),
             "x86_64-unknown-linux-gnu".to_owned(),
@@ -91,7 +127,7 @@ fn frame(name: &str) -> Frame {
             KEYED_AT,
             5184000000,
         ),
-        "done" | "reset_outcome" => Frame::Reset(V, vec![done()]),
+        "done" | "reset_outcome" => Frame::Reset(V, vec![done()], vec![]),
         "done_refused_request_mismatch" => Frame::Reset(
             V,
             vec![Done {
@@ -99,6 +135,7 @@ fn frame(name: &str) -> Frame {
                 p: V,
                 outcome: Outcome::Refused(Refusal::RequestMismatch),
             }],
+            vec![],
         ),
         "done_refused_history_unavailable" => Frame::Reset(
             V,
@@ -107,6 +144,7 @@ fn frame(name: &str) -> Frame {
                 p: V,
                 outcome: Outcome::Refused(Refusal::HistoryUnavailable),
             }],
+            vec![],
         ),
         "row_removed" => Frame::Batch(
             V,
@@ -120,25 +158,29 @@ fn frame(name: &str) -> Frame {
                 }],
             )],
             vec![],
+            vec![],
         ),
         "row" | "viewer_update" => Frame::Batch(
             V,
             vec![],
             vec![Group::board(7, vec![row(0x05060708)])],
             vec![],
+            vec![],
         ),
-        "batch_empty" => Frame::Batch(V, vec![], vec![], vec![]),
-        "empty_initial" => Frame::Batch(V, vec![7], vec![Group::board(7, vec![])], vec![]),
+        "batch_empty" => Frame::Batch(V, vec![], vec![], vec![], vec![]),
+        "empty_initial" => Frame::Batch(V, vec![7], vec![Group::board(7, vec![])], vec![], vec![]),
         "caller_update" => Frame::Batch(
             V,
             vec![],
             vec![Group::board(7, vec![row(0x05060708)])],
             vec![done()],
+            vec![],
         ),
         "full_board" => Frame::Batch(
             V,
             vec![7],
             vec![Group::board(7, (0..1954).map(row).collect())],
+            vec![],
             vec![],
         ),
         "slot_move" => Frame::Batch(
@@ -161,13 +203,18 @@ fn frame(name: &str) -> Frame {
                 ],
             }],
             vec![],
+            vec![],
         ),
-        "reset_empty" => Frame::Reset(V, vec![]),
-        "done_refused_budget" => Frame::Reset(V, vec![budget_refusal()]),
-        "batch_one_refusal" => {
-            Frame::Batch(0x6162636465666768, vec![], vec![], vec![budget_refusal()])
-        }
-        "reset_one_refusal" => Frame::Reset(0x6162636465666768, vec![budget_refusal()]),
+        "reset_empty" => Frame::Reset(V, vec![], vec![]),
+        "done_refused_budget" => Frame::Reset(V, vec![budget_refusal()], vec![]),
+        "batch_one_refusal" => Frame::Batch(
+            0x6162636465666768,
+            vec![],
+            vec![],
+            vec![budget_refusal()],
+            vec![],
+        ),
+        "reset_one_refusal" => Frame::Reset(0x6162636465666768, vec![budget_refusal()], vec![]),
         "done_stream_future" => Frame::Reset(
             V,
             vec![Done {
@@ -175,6 +222,7 @@ fn frame(name: &str) -> Frame {
                 p: 0,
                 outcome: Outcome::Refused(Refusal::StreamFuture(KEYED_AT)),
             }],
+            vec![],
         ),
         "set_state" => Frame::Set(7, Some(bytes("aabb"))),
         "send_direct" => Frame::Send(7, Some(8), bytes("aabb")),
@@ -182,6 +230,9 @@ fn frame(name: &str) -> Frame {
             sub: 7,
             complete: true,
             you: Some(8),
+            incarnation: (0x0706050403020100, 0x0f0e0d0c0b0a0908),
+            revision: V,
+            snapshot: true,
             joined: vec![(9, caller())],
             states: vec![(9, Some(bytes("aabb")))],
             msgs: vec![(9, true, bytes("cafe"))],
@@ -234,12 +285,16 @@ fn frame_vectors_match_w3a_and_decode_strictly() -> Result<()> {
         let mut suffix = Vec::new();
         match vector["type"].as_str().unwrap() {
             "Frame" => (),
-            "Want" => prefix.extend(bytes("000000000000000001000000")),
+            "Want" => {
+                prefix.extend(bytes("000000000000000001000000"));
+                suffix.extend([0; 16]);
+            }
             "Entry" => prefix.extend(5u32.to_le_bytes()),
             "Done" => {
                 prefix.extend(8u32.to_le_bytes());
                 prefix.extend(V.to_le_bytes());
                 prefix.extend(1u32.to_le_bytes());
+                suffix.extend(0u32.to_le_bytes());
             }
             "Row" => {
                 prefix.extend(6u32.to_le_bytes());
@@ -249,6 +304,7 @@ fn frame_vectors_match_w3a_and_decode_strictly() -> Result<()> {
                 prefix.extend(7u32.to_le_bytes());
                 prefix.extend(0u32.to_le_bytes());
                 prefix.extend(1u32.to_le_bytes());
+                suffix.extend(0u32.to_le_bytes());
                 suffix.extend(0u32.to_le_bytes());
             }
             other => panic!("unknown W3a type {other}"),

@@ -293,14 +293,7 @@ def build_checkbox(out, compiler, runtime, *, prefix=(ROOT / "tools/capped",), j
         )
     run([*prefix, compiler, "sdk", "ts", binary, "--output", web,
          '--set', f"place.n_place={checkbox.N_PLACE}"], env=env)
-    run(["node", "--input-type=module", "-e", """
-import { writeFile } from 'node:fs/promises';
-import { pathToFileURL } from 'node:url';
-const base = pathToFileURL(process.argv[1] + '/');
-const { Frame } = await import(new URL('frame.js', base));
-const { want } = await import(new URL('entries.js', base));
-await writeFile(process.argv[2], Frame.encode({tag: 'Hello', values: [{tag: 'None'}, want]}));
-""", web, work / "wants.bin"])
+    checkbox.write_wants(web, work / "wants.bin", env=env)
     (work / "port").write_text(str(port) + "\n")
 
 

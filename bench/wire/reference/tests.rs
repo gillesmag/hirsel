@@ -42,15 +42,12 @@ fn rows_allowance_keeps_the_v211_refusal_reserve() {
                 .admit(stream(0), 0, 0, 30000, &0u32.to_le_bytes()),
             Admission::Forward
         ));
-        assert!(peer.send(Frame::Batch(1, vec![1], groups, done)));
+        assert!(peer.send(Frame::Batch(1, vec![1], groups, done, vec![])));
         rx.try_recv().unwrap()
     }
-    // At 90 B per row, 2,455 fit under the envelope and two group headers.
-    assert!(matches!(
-        send(2455),
-        Output::Frame(Frame::Batch(1, _, _, _))
-    ));
-    let Output::Frame(Frame::Reset(1, done)) = send(2456) else {
+    // At 90 B per row, 2,454 fit under the envelope, the 28 B hirsel.5 Batch header and two group headers.
+    assert!(matches!(send(2454), Output::Frame(Frame::Batch(1, ..))));
+    let Output::Frame(Frame::Reset(1, done, _)) = send(2455) else {
         panic!("must retain the V1 refusal reserve");
     };
     assert_eq!(done[0].outcome, Outcome::Returned(vec![0, 0, 0, 0, 1]));
@@ -89,7 +86,7 @@ fn failed_group_sync_publishes_neither_rows_nor_outcomes() -> Result<()> {
     assert!(
         head.execute(vec![Command::Frame(
             1,
-            Frame::Call(stream(0), 0, 0, 30_000, 0u32.to_le_bytes().to_vec())
+            Frame::call(stream(0), 0, 0, 30_000, 0u32.to_le_bytes().to_vec())
         )])
         .is_err()
     );
@@ -160,23 +157,24 @@ fn slow_reader_coalesces_latest_chunk_without_losing_outcomes() {
                 stream: stream(1),
                 p: n,
                 outcome: Outcome::Returned(vec![1])
-            }]
+            }],
+            vec![]
         )));
     }
     assert!(matches!(
         rx.try_recv().unwrap(),
-        Output::Frame(Frame::Batch(1, _, _, _))
+        Output::Frame(Frame::Batch(1, ..))
     ));
     assert!(p.flush());
-    let Output::Frame(Frame::Batch(v, _, rows, done)) = rx.try_recv().unwrap() else {
+    let Output::Frame(Frame::Batch(v, _, rows, done, _)) = rx.try_recv().unwrap() else {
         panic!()
     };
     assert_eq!(v, 3);
     assert_eq!(rows[0].rows[0].value, Some(vec![3]));
     assert_eq!(done.iter().map(|d| d.p).collect::<Vec<_>>(), [2, 3]);
-    let Some(Frame::Reset(version, kept)) = coalesce(
-        Frame::Batch(3, vec![], vec![], done.clone()),
-        Frame::Reset(4, vec![]),
+    let Some(Frame::Reset(version, kept, _)) = coalesce(
+        Frame::Batch(3, vec![], vec![], done.clone(), vec![]),
+        Frame::Reset(4, vec![], vec![]),
     ) else {
         panic!("Reset must retain pending outcomes");
     };

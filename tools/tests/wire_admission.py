@@ -53,17 +53,20 @@ READ_RESULT_FP = crc64(
     + blob(b'\x04\0\0\0\0\x06') + blob(b'\x03\0\0\0\0\x06') + blob(b'\x03\0\0\0\0\x05')
 )
 
+# Recovery tag 0 (Recovered) of Option[Recovery]: transact_recovered entries' Want choice.
+RECOVERED = 0
+
 # PROG-9 encodes the entire function signature, including the transaction's
 # Caller parameter. RUNNER-SPEC rule 3 puts those identity bytes in the key.
 ENTRIES = {
-    'put': (b'\x02hirsel%2Eai%2Fwire@1/admission/put(mut store@1/store/Tx,hirsel%2Eai%2Fwire@1/admission/H,store@1/store/Caller,take u32)->core@1/core/Result[u64,u32]', fingerprint(5), fingerprint(17, 6, 5)),
-    'large': (b'\x02hirsel%2Eai%2Fwire@1/admission/large(mut store@1/store/Tx,hirsel%2Eai%2Fwire@1/admission/H,store@1/store/Caller,take u32)->core@1/core/Result[core@1/core/List[u8],u32]', fingerprint(5), fingerprint(17, 14, 3, 5)),
-    'big': (b'\x02hirsel%2Eai%2Fwire@1/admission/big(take u32)->core@1/core/Result[core@1/core/List[u8],core@1/core/Capacity]', fingerprint(5), fingerprint(14, 3)),
-    'read': (b'\x02hirsel%2Eai%2Fwire@1/admission/read(store@1/store/Tx,hirsel%2Eai%2Fwire@1/admission/H,take u32)->core@1/core/Result[runner@1/runner/Answer[()],core@1/core/Capacity]', fingerprint(5), READ_RESULT_FP),
-    'stream_q': (b'\x02hirsel%2Eai%2Fwire@1/admission/stream_q(store@1/store/Tx,hirsel%2Eai%2Fwire@1/admission/H,take store@1/store/StreamId)->core@1/core/Result[runner@1/runner/Answer[()],core@1/core/Capacity]', 0x206fba08206543bf, READ_RESULT_FP),
-    'stamps_q': (b'\x02hirsel%2Eai%2Fwire@1/admission/stamps_q(store@1/store/Tx,hirsel%2Eai%2Fwire@1/admission/H,store@1/store/Caller,take core@1/core/List[store@1/store/ExportStamp])->core@1/core/Result[runner@1/runner/Answer[()],core@1/core/Capacity]', 0x84237020b835b8d7, READ_RESULT_FP),
-    'gone': (b'retired', 0, 0),
-    'unknown': (b'unknown', 0, 0),
+    'put': (b'\x02hirsel%2Eai%2Fwire@1/admission/put(mut store@1/store/Tx,hirsel%2Eai%2Fwire@1/admission/H,store@1/store/Caller,take u32)->core@1/core/Result[u64,u32]', fingerprint(5), fingerprint(17, 6, 5), RECOVERED),
+    'large': (b'\x02hirsel%2Eai%2Fwire@1/admission/large(mut store@1/store/Tx,hirsel%2Eai%2Fwire@1/admission/H,store@1/store/Caller,take u32)->core@1/core/Result[core@1/core/List[u8],u32]', fingerprint(5), fingerprint(17, 14, 3, 5), RECOVERED),
+    'big': (b'\x02hirsel%2Eai%2Fwire@1/admission/big(take u32)->core@1/core/Result[core@1/core/List[u8],core@1/core/Capacity]', fingerprint(5), fingerprint(14, 3), None),
+    'read': (b'\x02hirsel%2Eai%2Fwire@1/admission/read(store@1/store/Tx,hirsel%2Eai%2Fwire@1/admission/H,take u32)->core@1/core/Result[runner@1/runner/Answer[()],core@1/core/Capacity]', fingerprint(5), READ_RESULT_FP, None),
+    'stream_q': (b'\x02hirsel%2Eai%2Fwire@1/admission/stream_q(store@1/store/Tx,hirsel%2Eai%2Fwire@1/admission/H,take store@1/store/StreamId)->core@1/core/Result[runner@1/runner/Answer[()],core@1/core/Capacity]', 0x206fba08206543bf, READ_RESULT_FP, None),
+    'stamps_q': (b'\x02hirsel%2Eai%2Fwire@1/admission/stamps_q(store@1/store/Tx,hirsel%2Eai%2Fwire@1/admission/H,store@1/store/Caller,take core@1/core/List[store@1/store/ExportStamp])->core@1/core/Result[runner@1/runner/Answer[()],core@1/core/Capacity]', 0x84237020b835b8d7, READ_RESULT_FP, None),
+    'gone': (b'retired', 0, 0, None),
+    'unknown': (b'unknown', 0, 0, None),
 }
 CREDENTIAL = bytes(16)
 TEST_BIRTH = time.time_ns() // 1000000
@@ -73,10 +76,20 @@ CLI = {}
 PORT = 0
 
 
+def want(name):
+    identity, args_fp, result_fp, recovery = ENTRIES[name]
+    choice = u32(0) if recovery is None else u32(1) + u32(recovery)
+    return blob(identity) + u64(args_fp) + u64(result_fp) + choice
+
+
+# The Runner's wire client asks for its whole call window in Hello: CALLS_MAX calls and the
+# default 256 KiB frame less the Call header, with no queued head (wire_client.hirsel).
+HELLO_DEMAND = u32(256) + u64(262144 - 12) + u32(0)
+
+
 def hello(names=(), credential=CREDENTIAL):
     option = u32(0) if credential is None else u32(1) + blob(credential)
-    wants = b''.join(blob(ENTRIES[n][0]) + u64(ENTRIES[n][1]) + u64(ENTRIES[n][2]) for n in names)
-    return u32(0) + option + u32(len(names)) + wants
+    return u32(0) + option + u32(len(names)) + b''.join(map(want, names)) + HELLO_DEMAND
 
 
 def stand_in_welcome(caller, now):
@@ -87,7 +100,9 @@ def stand_in_welcome(caller, now):
 
 
 def call(stream, p, slot=0, arg=b'', deadline=10000):
-    return u32(1) + u64(TEST_BIRTH) + u64(stream) + u64(p) + u32(slot) + u32(deadline) + blob(arg)
+    """A Call frame holding one recovered item and no local items."""
+    item = u64(TEST_BIRTH) + u64(stream) + u64(p) + u32(slot) + u32(deadline) + blob(arg)
+    return u32(1) + u32(1) + item + u32(0)
 
 
 class Decode:
@@ -133,6 +148,10 @@ class Decode:
         assert tag in (3, 4)
         return ('abandoned' if tag == 3 else 'in_doubt',)
 
+    def no_local(self):
+        # These fixtures register no unrecovered entry, so no LocalDone may arrive.
+        assert self.word() == 0, 'unexpected local outcomes'
+
     def done(self):
         return ((self.word(8), self.word(8)), self.word(8), self.outcome())
 
@@ -164,16 +183,28 @@ class Decode:
                 groups.append((sub, value, rows))
             done = [self.done() for _ in range(self.word())]
             out = ('batch', version, complete, groups, done)
+            self.no_local()
         elif tag == 7:
             out = ('ended', self.word(), self.outcome())
+        elif tag == 13:
+            out = ('credit', self.word(8), (self.word(8), self.word(8), self.word(), self.word(8)))
         else:
             assert tag == 8, tag
             out = ('reset', self.word(8), [self.done() for _ in range(self.word())])
+            self.no_local()
         assert self.at == len(self.b), (out, self.at, len(self.b))
         return out
 
 
 def receive(s):
+    """The next frame other than a Credit, which only raises the session's call window."""
+    while True:
+        value = receive_any(s)
+        if value[0] != 'credit':
+            return value
+
+
+def receive_any(s):
     op, data = read_frame(s)
     if op == 8:
         return ('close', int.from_bytes(data[:2], 'big'), data[2:])
@@ -196,7 +227,7 @@ def upgraded(tail=b''):
 def welcomed(names=(), credential=CREDENTIAL):
     s = upgraded(frame(2, hello(names, credential)))
     welcome = receive(s)
-    assert welcome[:1] == ('welcome',) and welcome[2:4] == (4, 1048576), welcome
+    assert welcome[:1] == ('welcome',) and welcome[5] == 1048576 and welcome[3][0] >= 1, welcome
     assert welcome[1][0] == 2 and len(welcome[1][1]) == 16
     for slot, name in enumerate(names):
         assert receive(s) == (('placed', 2) if name in ('gone', 'unknown') else ('placed', 0, slot))
@@ -220,12 +251,13 @@ def store_identity_placement():
 
 def hello_order():
     names = ('put', 'gone', 'big')
-    tail = frame(2, hello(names)) + frame(2, call(0, 0, arg=u32(7)))
-    with upgraded(tail) as s:
+    # Call credit arrives in Welcome, so the Call follows it (RUNNER-SPEC §3.1, S_c ≤ G_c).
+    with upgraded(frame(2, hello(names))) as s:
         assert receive(s)[:1] == ('welcome',)
         assert receive(s) == ('placed', 0, 0)
         assert receive(s) == ('placed', 2)
         assert receive(s) == ('placed', 0, 2)
+        s.sendall(frame(2, call(0, 0, arg=u32(7))))
         done(s, (0, 0, ('returned', u32(0) + u64(4))), 4)
     with upgraded(frame(2, call(0, 0))) as s:
         assert receive(s)[:2] == ('close', 1008)
@@ -353,7 +385,8 @@ def reply_over_done_max():
 def welcome_with_small_budget():
     with upgraded(frame(2, hello(('put',)))) as s:
         welcome = receive(s)
-        assert welcome[:4] == ('welcome', (2, hashlib.sha256(b'hirsel.example.credential.v1' + CREDENTIAL).digest()[:16]), 4, 65536), welcome
+        caller = (2, hashlib.sha256(b'hirsel.example.credential.v1' + CREDENTIAL).digest()[:16])
+        assert welcome[:2] == ('welcome', caller) and welcome[5] == 65536, welcome
         assert receive(s) == ('placed', 0, 0)
         ping = bytes(range(125))
         s.sendall(frame(9, ping))

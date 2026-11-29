@@ -111,7 +111,7 @@ impl Calls {
 
     pub fn settle_at_delivery(&self, frame: &mut Frame) {
         let done = match frame {
-            Frame::Batch(_, _, _, d) | Frame::Reset(_, d) => d,
+            Frame::Batch(_, _, _, d, _) | Frame::Reset(_, d, _) => d,
             _ => return,
         };
         let mut book = self.owed.lock().unwrap();
@@ -132,7 +132,7 @@ impl Calls {
     /// Called when the writer takes the frame, before any socket await.
     pub fn hand_to_writer(&self, frame: &mut Frame) {
         let done = match frame {
-            Frame::Batch(_, _, _, d) | Frame::Reset(_, d) => d,
+            Frame::Batch(_, _, _, d, _) | Frame::Reset(_, d, _) => d,
             _ => return,
         };
         let mut book = self.owed.lock().unwrap();
@@ -175,6 +175,7 @@ mod tests {
                 p: 0,
                 outcome: answer.clone(),
             }],
+            vec![],
         );
         // The answer is chosen before expiry, then waits in the outgoing queue.
         calls.settle_at_delivery(&mut frame);
@@ -191,7 +192,8 @@ mod tests {
                     stream: stream(0),
                     p: 0,
                     outcome: answer
-                }]
+                }],
+                vec![]
             )
         );
     }
@@ -231,6 +233,7 @@ mod tests {
                 p: 0,
                 outcome: Outcome::Returned(vec![0, 0, 0, 0, 1]),
             }],
+            vec![],
         );
         calls.hand_to_writer(&mut frame);
         // The next send can enter before the writer has flushed its current socket frame.

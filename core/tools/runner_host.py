@@ -672,8 +672,9 @@ def welcome_n_place(address):
             for line in stream:
                 if line == b'\r\n':
                     break
-            # Hello(Some(credential), []) binds the fixture's application Caller.
-            hello = b'\0' * 4 + b'\x01\0\0\0\x10\0\0\0' + os.urandom(16) + b'\0' * 4
+            # Hello(Some(credential), [], empty WindowWant) binds the fixture's application Caller.
+            # The session queues no calls, so its demand is zero calls, bytes and head bytes.
+            hello = b'\0' * 4 + b'\x01\0\0\0\x10\0\0\0' + os.urandom(16) + b'\0' * 4 + b'\0' * 16
             mask = os.urandom(4)
             masked = bytes(byte ^ mask[index % 4] for index, byte in enumerate(hello))
             peer.sendall(bytes([0x82, 0x80 | len(hello)]) + mask + masked)

@@ -1,6 +1,9 @@
-use crate::codec::{self, Done, Entry, Frame, Outcome, StreamId, Want};
+use crate::codec::{
+    self, CallCredit, CallItem, Done, Entry, Frame, Outcome, StreamId, Want, WindowWant,
+};
 use crate::{BITS, IMAGE_BYTES, Result, flip};
 use futures_util::{SinkExt, StreamExt};
+use std::collections::VecDeque;
 use std::time::Duration;
 use tokio::net::TcpStream;
 use tokio::task::JoinSet;
@@ -27,6 +30,35 @@ pub struct Client {
     sub: u32,
     /// The current subscription's first `complete` has not arrived.
     pending: bool,
+    window: Window,
+    /// Frames read while waiting for call credit, in wire order.
+    deferred: VecDeque<(Instant, Frame)>,
+}
+
+/// The connection's call credit (RUNNER-SPEC §3 "Call credit"), as the Runner's wire client keeps it.
+struct Window {
+    epoch: u64,
+    grant: CallCredit,
+    frame_max: u32,
+    spent_calls: u64,
+    spent_bytes: u64,
+}
+
+impl Window {
+    fn can_send(&self, amount: u64) -> bool {
+        self.spent_calls < self.grant.calls
+            && amount <= self.grant.byte_count.saturating_sub(self.spent_bytes)
+            && amount + codec::CALL_FRAME_HEADER_BYTES <= u64::from(self.frame_max)
+    }
+    /// Grants are cumulative, so a stale or smaller one changes nothing.
+    fn grant(&mut self, epoch: u64, credit: CallCredit) {
+        if epoch == self.epoch
+            && credit.calls >= self.grant.calls
+            && credit.byte_count >= self.grant.byte_count
+        {
+            self.grant = credit;
+        }
+    }
 }
 impl Client {
     pub async fn connect(url: &str, wants: &[Want], credential: Option<Vec<u8>>) -> Result<Self> {
@@ -46,11 +78,23 @@ impl Client {
         let credential = credential.unwrap_or_else(|| rand::random::<[u8; 16]>().to_vec());
         socket
             .send(Message::Binary(
-                codec::encode(&Frame::Hello(Some(credential.clone()), wants.to_vec())).into(),
+                // The Runner's wire client asks for its whole call window up front.
+                codec::encode(&Frame::Hello(
+                    Some(credential.clone()),
+                    wants.to_vec(),
+                    WindowWant {
+                        calls: codec::CALLS_MAX,
+                        byte_count: (crate::MAX_FRAME as u64) - codec::CALL_FRAME_HEADER_BYTES,
+                        head_bytes: 0,
+                    },
+                ))
+                .into(),
             ))
             .await?;
         // Mint at the server's keyed time, so the stream is never in its future.
-        let Frame::Welcome(_, _, _, _, _, _, keyed_at, _) = read_frame(&mut socket).await? else {
+        let Frame::Welcome(_, epoch, grant, frame_max, _, _, _, _, keyed_at, _) =
+            read_frame(&mut socket).await?
+        else {
             return Err("expected Welcome first".into());
         };
         let stream = StreamId {
@@ -81,6 +125,14 @@ impl Client {
             subscribed: false,
             sub: 0,
             pending: false,
+            window: Window {
+                epoch,
+                grant,
+                frame_max,
+                spent_calls: 0,
+                spent_bytes: 0,
+            },
+            deferred: VecDeque::new(),
         })
     }
     pub async fn send(&mut self, frame: Frame) -> Result<()> {
@@ -105,7 +157,7 @@ impl Client {
     pub async fn snapshot(&mut self) -> Result<usize> {
         self.subscribe().await?;
         loop {
-            if let Frame::Batch(_, complete, rows, _) = self.receive().await?
+            if let Frame::Batch(_, complete, rows, ..) = self.receive().await?
                 && complete.contains(&self.sub)
             {
                 return Ok(rows
@@ -120,9 +172,17 @@ impl Client {
         self.receive_timed().await.map(|(_, f)| f)
     }
     pub async fn receive_timed(&mut self) -> Result<(Instant, Frame)> {
-        let (at, frame) = read_frame_timed(&mut self.socket).await?;
+        let (at, frame) = match self.deferred.pop_front() {
+            Some(deferred) => deferred,
+            None => loop {
+                match self.read_update().await? {
+                    Some(update) => break update,
+                    None => continue,
+                }
+            },
+        };
         match &frame {
-            Frame::Batch(version, complete, rows, _) => {
+            Frame::Batch(version, complete, rows, ..) => {
                 if *version < self.version {
                     return Err("session version decreased".into());
                 }
@@ -131,7 +191,7 @@ impl Client {
                     self.repairs += 1;
                 }
             }
-            Frame::Reset(version, _) => {
+            Frame::Reset(version, ..) => {
                 if *version < self.version {
                     return Err("Reset version decreased".into());
                 }
@@ -147,18 +207,66 @@ impl Client {
         }
         Ok((at, frame))
     }
+    /// Read one frame, applying a Credit to the window; any other frame is returned.
+    async fn read_update(&mut self) -> Result<Option<(Instant, Frame)>> {
+        let (at, frame) = read_frame_timed(&mut self.socket).await?;
+        match frame {
+            Frame::Credit(epoch, credit) => {
+                self.window.grant(epoch, credit);
+                Ok(None)
+            }
+            frame => Ok(Some((at, frame))),
+        }
+    }
+    /// Spend credit for one item, first asking for it with a Window if the grant is short.
+    /// Frames read meanwhile are kept for `receive`, like the Runner's wire client.
+    async fn spend(&mut self, amount: u64) -> Result<()> {
+        if !self.window.can_send(amount) {
+            if amount + codec::CALL_FRAME_HEADER_BYTES > u64::from(self.window.frame_max) {
+                return Err("call exceeds the frame limit".into());
+            }
+            let head_bytes = u32::try_from(amount)?;
+            // The new demand is one item: return the unused credit it cannot spend.
+            let w = &mut self.window;
+            w.spent_calls = w.spent_calls.max(w.grant.calls.saturating_sub(1));
+            w.spent_bytes = w.spent_bytes.max(w.grant.byte_count.saturating_sub(amount));
+            let demand = WindowWant {
+                calls: 1,
+                byte_count: amount,
+                head_bytes,
+            };
+            let window = Frame::Window(w.epoch, demand, w.spent_calls, w.spent_bytes);
+            let epoch = w.epoch;
+            self.send(window).await?;
+            while !self.window.can_send(amount) {
+                match self.read_update().await? {
+                    Some((_, Frame::WindowRefused(e, head, _)))
+                        if e == epoch && head == head_bytes =>
+                    {
+                        return Err("call exceeds the place window".into());
+                    }
+                    Some(frame) => self.deferred.push_back(frame),
+                    None => (),
+                }
+            }
+        }
+        self.window.spent_calls += 1;
+        self.window.spent_bytes += amount;
+        Ok(())
+    }
     pub async fn start_call(&mut self, p: u64, bit: u32) -> Result<()> {
         self.start_call_timed(p, bit).await.map(|_| ())
     }
     pub async fn start_call_timed(&mut self, p: u64, bit: u32) -> Result<Instant> {
-        self.send_timed(Frame::Call(
-            self.stream,
+        let item = CallItem {
+            stream: self.stream,
             p,
-            self.toggle_slot,
-            30_000,
-            bit.to_le_bytes().to_vec(),
-        ))
-        .await
+            slot: self.toggle_slot,
+            deadline_ms: 30_000,
+            arg: bit.to_le_bytes().to_vec(),
+        };
+        self.spend(item.credit_bytes()).await?;
+        self.send_timed(Frame::Call(vec![item], vec![])).await
     }
     pub async fn finish_call(&mut self, p: u64) -> Result<bool> {
         loop {
@@ -246,7 +354,7 @@ mod tests {
 }
 pub fn outcomes(frame: Frame) -> Vec<Done> {
     match frame {
-        Frame::Batch(_, _, _, done) | Frame::Reset(_, done) => done,
+        Frame::Batch(_, _, _, done, _) | Frame::Reset(_, done, _) => done,
         _ => vec![],
     }
 }

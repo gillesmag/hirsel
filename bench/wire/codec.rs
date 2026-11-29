@@ -6,7 +6,69 @@ pub struct Want {
     pub identity: Vec<u8>,
     pub args_fp: u64,
     pub result_fp: u64,
+    pub recovery: Option<Recovery>,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Recovery {
+    Recovered,
+    Unrecovered,
+    Participating,
+}
+
+/// A connection's call demand: queued calls, their total item bytes and the first item's bytes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WindowWant {
+    pub calls: u32,
+    pub byte_count: u64,
+    pub head_bytes: u32,
+}
+
+/// The cumulative call credit granted to a connection, and its current fair share.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CallCredit {
+    pub calls: u64,
+    pub byte_count: u64,
+    pub share_calls: u32,
+    pub share_bytes: u64,
+}
+
+/// A recovered call on a client-minted stream.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CallItem {
+    pub stream: StreamId,
+    pub p: u64,
+    pub slot: u32,
+    pub deadline_ms: u32,
+    pub arg: Vec<u8>,
+}
+
+impl CallItem {
+    /// The bytes this item spends from the call credit (RUNNER-SPEC §3): its encoded size.
+    pub fn credit_bytes(&self) -> u64 {
+        36 + self.arg.len() as u64
+    }
+}
+
+/// A connection-local call on an unrecovered entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalItem {
+    pub id: u64,
+    pub slot: u32,
+    pub deadline_ms: u32,
+    pub arg: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalDone {
+    pub id: u64,
+    pub outcome: Outcome,
+}
+
+/// The most calls one Window may ask for (runner `CALLS_MAX`).
+pub const CALLS_MAX: u32 = 256;
+/// The Call frame's tag and its two list lengths.
+pub const CALL_FRAME_HEADER_BYTES: u64 = 12;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Entry {
@@ -98,6 +160,9 @@ pub struct Part {
     pub sub: u32,
     pub complete: bool,
     pub you: Option<u32>,
+    pub incarnation: (u64, u64),
+    pub revision: u64,
+    pub snapshot: bool,
     pub joined: Vec<(u32, Caller)>,
     pub states: Vec<(u32, Option<Vec<u8>>)>,
     pub msgs: Vec<(u32, bool, Vec<u8>)>,
@@ -108,18 +173,52 @@ pub struct Part {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Frame {
-    Hello(Option<Vec<u8>>, Vec<Want>),
-    Call(StreamId, u64, u32, u32, Vec<u8>),
+    Hello(Option<Vec<u8>>, Vec<Want>, WindowWant),
+    Call(Vec<CallItem>, Vec<LocalItem>),
     Subscribe(u32, u32, Vec<u8>, Option<Vec<u8>>),
     Unsubscribe(u32),
-    Welcome(Caller, u32, u64, Vec<u8>, String, u64, u64, u64),
+    /// Caller, epoch, initial credit, frame limit, budget, executable, target, n_place,
+    /// keyed time and retention.
+    Welcome(
+        Caller,
+        u64,
+        CallCredit,
+        u32,
+        u64,
+        Vec<u8>,
+        String,
+        u64,
+        u64,
+        u64,
+    ),
     Placed(Entry),
-    Batch(u64, Vec<u32>, Vec<Group>, Vec<Done>),
+    Batch(u64, Vec<u32>, Vec<Group>, Vec<Done>, Vec<LocalDone>),
     Ended(u32, Outcome),
-    Reset(u64, Vec<Done>),
+    Reset(u64, Vec<Done>, Vec<LocalDone>),
     Set(u32, Option<Vec<u8>>),
     Send(u32, Option<u32>, Vec<u8>),
     Live(Vec<Part>),
+    /// Epoch, demand, spent calls and spent bytes.
+    Window(u64, WindowWant, u64, u64),
+    Credit(u64, CallCredit),
+    /// Epoch, head bytes and the largest admissible item.
+    WindowRefused(u64, u32, u32),
+}
+
+impl Frame {
+    /// One recovered call, the shape every bench client sends.
+    pub fn call(stream: StreamId, p: u64, slot: u32, deadline_ms: u32, arg: Vec<u8>) -> Self {
+        Self::Call(
+            vec![CallItem {
+                stream,
+                p,
+                slot,
+                deadline_ms,
+                arg,
+            }],
+            vec![],
+        )
+    }
 }
 
 trait Wire: Sized {
@@ -243,8 +342,34 @@ macro_rules! record {
 record!(Want {
     identity,
     args_fp,
-    result_fp
+    result_fp,
+    recovery
 });
+record!(WindowWant {
+    calls,
+    byte_count,
+    head_bytes
+});
+record!(CallCredit {
+    calls,
+    byte_count,
+    share_calls,
+    share_bytes
+});
+record!(CallItem {
+    stream,
+    p,
+    slot,
+    deadline_ms,
+    arg
+});
+record!(LocalItem {
+    id,
+    slot,
+    deadline_ms,
+    arg
+});
+record!(LocalDone { id, outcome });
 record!(Room {
     requested,
     available
@@ -259,6 +384,9 @@ record!(Part {
     sub,
     complete,
     you,
+    incarnation,
+    revision,
+    snapshot,
     joined,
     states,
     msgs,
@@ -273,16 +401,21 @@ macro_rules! sum {
         fn get(r: &mut Reader<'_>) -> Result<Self> { match u32::get(r)? { $($tag => Ok(Self::$variant $(( $( { let $field = Wire::get(r)?; $field } ),+ ))?)),*, _ => Err(concat!("unknown ", stringify!($t), " tag").into()) } }
     }};
 }
+sum!(Recovery { 0 => Recovered, 1 => Unrecovered, 2 => Participating });
 sum!(Entry { 0 => Ready(slot), 1 => Resolve(slot, args), 2 => Gone });
 sum!(Refusal { 0 => NoEntry, 1 => Malformed(bad), 2 => Overloaded, 3 => Deadline, 4 => Budget(room), 5 => NotAllowed, 6 => RequestMismatch, 7 => HistoryUnavailable, 8 => StreamFuture(at) });
 sum!(Fault { 0 => Raised(kind), 1 => OutOfBytes(room), 2 => OutOfTime(ticks), 3 => Gone, 4 => Conflict(index) });
 sum!(Outcome { 0 => Returned(bytes), 1 => Failed(fault), 2 => Refused(refusal), 3 => Abandoned, 4 => InDoubt });
 sum!(Frame {
-    0 => Hello(credential, wants), 1 => Call(stream, p, slot, deadline, arg),
+    0 => Hello(credential, wants, demand), 1 => Call(calls, local),
     2 => Subscribe(sub, slot, arg, resume), 3 => Unsubscribe(sub),
-    4 => Welcome(caller, q, budget, executable, target, n_place, keyed_at, retention), 5 => Placed(entry),
-    6 => Batch(version, complete, groups, done), 7 => Ended(sub, outcome), 8 => Reset(version, done),
+    4 => Welcome(caller, epoch, credit, frame_max, budget, executable, target, n_place, keyed_at, retention),
+    5 => Placed(entry),
+    6 => Batch(version, complete, groups, done, local), 7 => Ended(sub, outcome),
+    8 => Reset(version, done, local),
     9 => Set(sub, state), 10 => Send(sub, to, message), 11 => Live(parts),
+    12 => Window(epoch, demand, spent_calls, spent_bytes), 13 => Credit(epoch, credit),
+    14 => WindowRefused(epoch, head_bytes, maximum),
 });
 
 pub fn encode(frame: &Frame) -> Vec<u8> {
@@ -305,8 +438,8 @@ pub fn decode(bytes: &[u8]) -> Result<Frame> {
 /// A Hello file lets W4/W6 supply the real generated identities and fingerprints.
 pub fn wants_file(path: &std::path::Path) -> Result<Vec<Want>> {
     match decode(&std::fs::read(path)?)? {
-        Frame::Hello(None, wants) if wants.len() == 2 => Ok(wants),
-        _ => Err("wants file must be Hello(None, [toggle, board])".into()),
+        Frame::Hello(None, wants, _) if wants.len() == 2 => Ok(wants),
+        _ => Err("wants file must be Hello with no credential and [toggle, board]".into()),
     }
 }
 pub fn checkbox_wants() -> Vec<Want> {
@@ -326,12 +459,14 @@ pub fn checkbox_wants() -> Vec<Want> {
             identity: b"\x02checkbox@1/main/toggle".to_vec(),
             args_fp: fp(5),
             result_fp: fp(1),
+            recovery: Some(Recovery::Recovered),
         },
         // Cover is erased into rows, and its nominal schema is supplied by --wants for Hirsel.
         Want {
             identity: b"\x02checkbox@1/main/board".to_vec(),
             args_fp: fp(0),
             result_fp: 0,
+            recovery: None,
         },
     ]
 }

@@ -388,7 +388,7 @@ async fn caller(
             }
             frame = client.receive() => {
                 let frame = frame?;
-                let (version, done) = match frame { Frame::Batch(v, _, _, d) | Frame::Reset(v, d) => (v, d), _ => continue };
+                let (version, done) = match frame { Frame::Batch(v, _, _, d, _) | Frame::Reset(v, d, _) => (v, d), _ => continue };
                 for d in done {
                     if d.stream != client.stream || inflight != Some(d.p) { return Err("load saw an unexpected final outcome".into()); }
                     returned(&d)?;
@@ -414,7 +414,7 @@ async fn observe(
             frame = observer.receive_timed() => {
                 let (at, frame) = frame?;
                 match frame {
-                    Frame::Batch(version, _, rows, _) => {
+                    Frame::Batch(version, _, rows, ..) => {
                         let chunks = rows.iter().flat_map(|group| &group.rows).map(|r| u32::from_be_bytes(r.key[4..8].try_into().unwrap())).collect();
                         events.send(Event::Observed { version, chunks, at }).await?;
                     }
@@ -556,7 +556,7 @@ pub async fn echo(samples: usize) -> Result<Value> {
         Some(crate::websocket_config()),
     )
     .await?;
-    let payload = codec::encode(&Frame::Call(
+    let payload = codec::encode(&Frame::call(
         codec::StreamId { t: 0, n: 0 },
         1,
         0,
