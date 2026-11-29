@@ -28,6 +28,7 @@ threads = 4
 # The daemon otherwise starts one async worker per CPU (24–32 seen per lane).
 num_tokio_workers = 4
 [buck2]
+daemon_idle_timeout_s = 1800
 digest_algorithms = SHA256
 sqlite_materializer_state = true
 defer_write_actions = true
