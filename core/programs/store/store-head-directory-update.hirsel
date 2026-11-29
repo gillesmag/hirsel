@@ -163,7 +163,10 @@ fn changed_leaves(page: Arc[std.page.Page], first: u64, id: u32, mut held: List[
         return ()
     }
     for i in 0u64 .. std.page.count(image) {
-        changed_leaves(option.unwrap(std.page.child(page, i)), first, id, mut held)
+        let Some(HotPage(kid)) = std.page.child_slot(page, i) else {
+            fail("cold page under a resident collection")
+        }
+        changed_leaves(kid, first, id, mut held)
     }
 }
 
