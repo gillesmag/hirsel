@@ -829,6 +829,10 @@ handles. The same replay allocator supplies the private carriers after a substit
 UDP provider delivers a successful open. Neither route consults the live allowance
 or changes a delivered success into exhaustion.
 
+The scheduler holds an installed provider behind a typed port. Its wait, issue,
+resume, abort and delivery follow the same four-state operation in ordinary
+execution, capture and replay.
+
 For a provider transition supplied in full, the first pre-issue park uses `WAIT`,
 an immediate result uses `OP`, and a pending issue uses `ISSUE` and its later `DONE`.
 An outside refusal returned before queueing is an immediate result. A failure after

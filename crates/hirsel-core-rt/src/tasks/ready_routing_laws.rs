@@ -98,7 +98,7 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
             .map(|i| Operation {
                 #[cfg(feature = "prof")]
                 prof_pending: 0,
-                provider,
+                provider: *ProviderPort::borrow(&provider),
                 request: &mut request,
                 token: i as u64 + 1,
                 state: OperationState::Issued { deadline: 0 },

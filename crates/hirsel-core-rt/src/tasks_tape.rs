@@ -288,7 +288,7 @@ impl Scheduler {
                         }
                         Turn::Wake(_, reason)
                             if (*target).state == State::Provider
-                                && crate::provide::owns(&(*(*target).operation).provider) =>
+                                && (*(*target).operation).provider.is_served() =>
                         {
                             let wake = match reason {
                                 hirsel_tape_format::WakeReason::Ready => Wake::Ready,
@@ -334,7 +334,7 @@ impl Scheduler {
                         }
                         Turn::Observe(_, hirsel_tape_format::Phase::Resume)
                             if (*target).state == State::Provider
-                                && crate::provide::owns(&(*(*target).operation).provider)
+                                && (*(*target).operation).provider.is_served()
                                 && matches!(
                                     (*(*target).operation).state,
                                     OperationState::Issued { .. }

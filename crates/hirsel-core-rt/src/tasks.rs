@@ -884,10 +884,10 @@ impl Scheduler {
                 || self.parked.live.values().any(|arm| unsafe {
                     let task = arm.task;
                     let provider = &(*(*task).operation).provider;
-                    !crate::provide::owns(provider)
+                    !provider.is_served()
                         && !(*task)
                             .group
-                            .is_some_and(|group| group.drives_replay(*provider))
+                            .is_some_and(|group| provider.driven_by(group))
                 })
         }
         #[cfg(not(feature = "record"))]
@@ -895,7 +895,7 @@ impl Scheduler {
             self.readies.outside()
                 // SAFETY: each entry points to its pinned provider operation.
                 || self.parked.live.values().any(|arm| unsafe {
-                    !crate::provide::owns(&(*(*arm.task).operation).provider)
+                    !(*(*arm.task).operation).provider.is_served()
                 })
         }
     }
@@ -1096,7 +1096,7 @@ impl Scheduler {
                     Wake::Cancel => WakeSource::Cancel,
                     Wake::Timer => WakeSource::Timer,
                     Wake::Ready
-                        if crate::os::owns(&op.provider)
+                        if op.provider.is_os()
                             && (host::unix_operation(request.operation)
                                 || crate::os_net::is_operation(request.operation)) =>
                     {
@@ -1151,21 +1151,16 @@ impl Scheduler {
                             if starting {
                                 FIRST_WAITS.set((FIRST_WAITS.get().0, FIRST_WAITS.get().1 + 1));
                             }
-                            provider_callback!(token, Wait, (p.wait)(p.state, request, token))
+                            provider_callback!(token, Wait, p.wait::<false>(request, token))
                         }
                     };
                     // A cancel in W still runs wait at the wake (REPLAY-SPEC §3).
                     // Cancellation wins even if the callback returns Ready.
                     if wake == Wake::Cancel {
                         // A cell forgets the wait's registration (FAIL-15).
-                        if (*request).operation == crate::foreign::helpers::WAIT_OP
-                            || crate::provide::owns(&p)
+                        if (*request).operation == crate::foreign::helpers::WAIT_OP || p.is_served()
                         {
-                            provider_callback!(
-                                token,
-                                Abort,
-                                (p.abort)(p.state, request, token, ABORT_CANCEL)
-                            );
+                            provider_callback!(token, Abort, p.abort(request, token, ABORT_CANCEL));
                         }
                         #[cfg(feature = "record")]
                         if let Some(group) = (*task).group {
@@ -1192,7 +1187,7 @@ impl Scheduler {
                                 } else {
                                     hirsel_tape_format::WakeReason::Ready
                                 };
-                                if crate::provide::owns(&p) {
+                                if p.is_served() {
                                     group.wake_local(reason);
                                 } else {
                                     group.wake(request, reason);
@@ -1230,14 +1225,10 @@ impl Scheduler {
                     match wake {
                         Wake::Parked => self.settle(task),
                         Wake::Ready => {
-                            let step = provider_callback!(
-                                token,
-                                Resume,
-                                (p.resume)(p.state, request, token)
-                            );
+                            let step = provider_callback!(token, Resume, p.resume(request, token));
                             #[cfg(feature = "record")]
                             if step.kind == STEP_DONE
-                                && crate::provide::owns(&p)
+                                && p.is_served()
                                 && let Some(group) = (*task).group
                             {
                                 group.wake_local(hirsel_tape_format::WakeReason::Ready);
@@ -1252,16 +1243,13 @@ impl Scheduler {
                             };
                             #[cfg(feature = "record")]
                             if wake == Wake::Timer
-                                && crate::provide::owns(&p)
+                                && p.is_served()
                                 && let Some(group) = (*task).group
                             {
                                 group.wake_local(hirsel_tape_format::WakeReason::Deadline);
                             }
-                            let outcome = provider_callback!(
-                                token,
-                                Abort,
-                                (p.abort)(p.state, request, token, reason)
-                            );
+                            let outcome =
+                                provider_callback!(token, Abort, p.abort(request, token, reason));
                             self.runnable(
                                 task,
                                 OperationState::ReadyToDeliver(Some(outcome)),
@@ -1331,7 +1319,7 @@ impl Scheduler {
 pub(crate) struct Operation {
     #[cfg(feature = "prof")]
     prof_pending: u64,
-    provider: crate::provider::Provider,
+    provider: ProviderPort,
     request: *mut crate::provider::Request,
     token: u64,
     state: OperationState,
@@ -1358,6 +1346,7 @@ enum Wake {
     Cancel,
     Timer,
 }
+use crate::host_input::ProviderPort;
 use crate::provider::{
     ABORT_CANCEL, ABORT_DEADLINE, STEP_DONE, STEP_PENDING, SYNC, SYNC_DIR, Step, WAIT_PARK,
     WAIT_READY, WAIT_UNTIL,
@@ -1757,6 +1746,7 @@ unsafe fn provider_operation_in<const RETURNABLE: bool>(
     request: *mut crate::provider::Request,
     issued: Option<&mut Option<crate::provider::Outcome>>,
 ) -> Option<crate::provider::Outcome> {
+    let provider = ProviderPort::borrow(provider);
     let token = operation_token();
     if token == u64::MAX {
         stop::stop_static(b"HostHandles");
@@ -1804,24 +1794,19 @@ unsafe fn provider_operation_in<const RETURNABLE: bool>(
         #[cfg(test)]
         FIRST_WAITS.set((FIRST_WAITS.get().0 + 1, FIRST_WAITS.get().1));
         // Identity may select a call form, never behaviour: this branch selects
-        // nothing but which `Calls` the one body `operation` is instantiated
+        // only which callbacks the one body `operation` is instantiated
         // with, so a provider that forwards to the OS provider is
         // indistinguishable from it (REPLAY-SPEC section 3, as amended by the
         // orchestrator's 2026-11-16 ruling on review 1025 F2).
-        if own_callbacks(
-            ptr::fn_addr_eq(provider.wait, crate::os::WAIT)
-                && ptr::fn_addr_eq(provider.deliver, crate::provider::DELIVER),
-        ) {
+        if own_callbacks(provider.has_os_callbacks()) {
             provider_outcome_opt!(
                 token,
-                operation::<OsCalls, RETURNABLE>(context, task, provider, request, token, issued)
+                operation::<true, RETURNABLE>(context, task, provider, request, token, issued)
             )
         } else {
             provider_outcome_opt!(
                 token,
-                operation::<PointerCalls, RETURNABLE>(
-                    context, task, provider, request, token, issued
-                )
+                operation::<false, RETURNABLE>(context, task, provider, request, token, issued)
             )
         }
     }
@@ -1831,7 +1816,7 @@ unsafe fn provider_operation_in<const RETURNABLE: bool>(
 unsafe fn off_fast_path<const RETURNABLE: bool>(
     context: *mut Context,
     task: *mut Task,
-    provider: &crate::provider::Provider,
+    provider: &ProviderPort,
     request: *mut crate::provider::Request,
     token: u64,
     start: Start,
@@ -1851,10 +1836,10 @@ unsafe fn off_fast_path<const RETURNABLE: bool>(
 /// # Safety
 /// As `provider_operation`; `task` is the current task.
 #[inline(always)]
-unsafe fn operation<C: Calls, const RETURNABLE: bool>(
+unsafe fn operation<const OS_CALLBACKS: bool, const RETURNABLE: bool>(
     context: *mut Context,
     task: *mut Task,
-    provider: &crate::provider::Provider,
+    provider: &ProviderPort,
     request: *mut crate::provider::Request,
     token: u64,
     issued: Option<&mut Option<crate::provider::Outcome>>,
@@ -1863,7 +1848,7 @@ unsafe fn operation<C: Calls, const RETURNABLE: bool>(
     unsafe {
         CALLBACK_TASK.set(task);
         CURRENT.set(ptr::null_mut());
-        let wait = provider_callback!(token, Wait, C::wait(provider, request, token));
+        let wait = provider_callback!(token, Wait, provider.wait::<OS_CALLBACKS>(request, token));
         CURRENT.set(task);
         CALLBACK_TASK.set(ptr::null_mut());
         if wait.kind != WAIT_READY {
@@ -1872,11 +1857,7 @@ unsafe fn operation<C: Calls, const RETURNABLE: bool>(
                 context, task, provider, request, token, start, issued,
             );
         }
-        let step = provider_callback!(
-            token,
-            Issue,
-            crate::provider::issue(provider, request, token)
-        );
+        let step = provider_callback!(token, Issue, provider.issue(request, token));
         if step.kind != STEP_DONE {
             let start = Start::Issued(step);
             return off_fast_path::<RETURNABLE>(
@@ -1889,75 +1870,11 @@ unsafe fn operation<C: Calls, const RETURNABLE: bool>(
         Some(provider_callback!(
             token,
             Deliver,
-            C::deliver(provider, request, step.outcome)
+            provider.deliver::<OS_CALLBACKS>(request, step.outcome)
         ))
     }
 }
-/// How `operation` calls a provider's `wait` and `deliver`. A form may contain
-/// nothing but the call: the same function, with the same arguments.
-trait Calls {
-    /// # Safety
-    /// The provider's `wait` contract.
-    unsafe fn wait(
-        provider: &crate::provider::Provider,
-        request: *mut crate::provider::Request,
-        token: u64,
-    ) -> crate::provider::Wait;
-    /// # Safety
-    /// The provider's `deliver` contract.
-    unsafe fn deliver(
-        provider: &crate::provider::Provider,
-        request: *mut crate::provider::Request,
-        outcome: crate::provider::Outcome,
-    ) -> crate::provider::Outcome;
-}
-/// Through the provider's function pointers.
-struct PointerCalls;
-impl Calls for PointerCalls {
-    #[inline(always)]
-    unsafe fn wait(
-        provider: &crate::provider::Provider,
-        request: *mut crate::provider::Request,
-        token: u64,
-    ) -> crate::provider::Wait {
-        // SAFETY: forwarded.
-        unsafe { (provider.wait)(provider.state, request, token) }
-    }
-    #[inline(always)]
-    unsafe fn deliver(
-        provider: &crate::provider::Provider,
-        request: *mut crate::provider::Request,
-        outcome: crate::provider::Outcome,
-    ) -> crate::provider::Outcome {
-        // SAFETY: forwarded.
-        unsafe { (provider.deliver)(provider.state, request, outcome) }
-    }
-}
-/// Directly, for a provider whose `wait` and `deliver` are the OS provider's
-/// own, so they inline.
-struct OsCalls;
-impl Calls for OsCalls {
-    #[inline(always)]
-    unsafe fn wait(
-        provider: &crate::provider::Provider,
-        request: *mut crate::provider::Request,
-        token: u64,
-    ) -> crate::provider::Wait {
-        // SAFETY: forwarded; `provider.wait` is this function.
-        unsafe { crate::os::wait(provider.state, request, token) }
-    }
-    #[inline(always)]
-    unsafe fn deliver(
-        provider: &crate::provider::Provider,
-        request: *mut crate::provider::Request,
-        outcome: crate::provider::Outcome,
-    ) -> crate::provider::Outcome {
-        // SAFETY: forwarded; `provider.deliver` is this function.
-        unsafe { crate::provider::deliver(provider.state, request, outcome) }
-    }
-}
-/// Whether `provider_operation` calls the OS provider's own callbacks directly
-/// (`OsCalls`). Test builds can force the pointer calls (`OS_DIRECT`) and count
+/// Whether `provider_operation` calls the OS provider's own callbacks directly. Test builds can force the pointer calls (`OS_DIRECT`) and count
 /// the direct operations (`OS_DIRECT_CALLS`);
 /// `provider_s0_tests::s0_os_callbacks_by_identity_match_the_pointer_calls`
 /// compares both forms with a forwarding wrapper.
@@ -1981,7 +1898,7 @@ pub(crate) fn own_callbacks(identical: bool) -> bool {
 unsafe fn slow(
     context: *mut Context,
     task: *mut Task,
-    provider: &crate::provider::Provider,
+    provider: &ProviderPort,
     request: *mut crate::provider::Request,
     token: u64,
     start: Start,
@@ -2002,7 +1919,7 @@ unsafe fn slow(
 /// As `slow`; the operation has ended.
 unsafe fn delivered(
     context: *mut Context,
-    provider: &crate::provider::Provider,
+    provider: &ProviderPort,
     request: *mut crate::provider::Request,
     #[cfg_attr(not(feature = "prof"), allow(unused_variables))] token: u64,
     outcome: Option<crate::provider::Outcome>,
@@ -2020,11 +1937,7 @@ unsafe fn delivered(
         if let Some(issued) = issued {
             *issued = Some(outcome);
         }
-        provider_callback!(
-            token,
-            Deliver,
-            (provider.deliver)(provider.state, request, outcome)
-        )
+        provider_callback!(token, Deliver, provider.deliver::<false>(request, outcome))
     }
 }
 /// The returnable form of `slow` with a scheduler: the operation's state is
@@ -2035,7 +1948,7 @@ unsafe fn delivered(
 unsafe fn returnable(
     context: *mut Context,
     task: *mut Task,
-    provider: &crate::provider::Provider,
+    provider: &ProviderPort,
     request: *mut crate::provider::Request,
     token: u64,
     start: Start,
@@ -2131,7 +2044,7 @@ enum Start {
 #[inline(never)]
 unsafe fn parked(
     task: *mut Task,
-    provider: &crate::provider::Provider,
+    provider: &ProviderPort,
     request: *mut crate::provider::Request,
     token: u64,
     start: Start,
@@ -2168,7 +2081,7 @@ impl Operation {
     /// The current fiber owns the task's context and the request.
     unsafe fn new(
         task: *mut Task,
-        provider: &crate::provider::Provider,
+        provider: &ProviderPort,
         request: *mut crate::provider::Request,
         token: u64,
     ) -> Self {
@@ -2216,7 +2129,7 @@ impl Operation {
                         provider_callback!(
                             self.token,
                             Issue,
-                            crate::provider::issue(&self.provider, self.request, self.token)
+                            self.provider.issue(self.request, self.token)
                         )
                     }
                     OperationState::ReadyToDeliver(outcome) => return Next::Done(outcome),
@@ -2306,7 +2219,7 @@ unsafe fn mark_parked(task: *mut Task) {
 /// task exists to request it later.
 unsafe fn alone(
     context: *mut Context,
-    provider: &crate::provider::Provider,
+    provider: &ProviderPort,
     request: *mut crate::provider::Request,
     token: u64,
 ) -> Option<crate::provider::Outcome> {
@@ -2403,7 +2316,7 @@ unsafe fn alone(
     // SAFETY: provider contract; request pinned by the caller.
     unsafe {
         loop {
-            let w = provider_callback!(token, Wait, (p.wait)(p.state, request, token));
+            let w = provider_callback!(token, Wait, p.wait::<false>(request, token));
             match w.kind {
                 WAIT_READY => break,
                 WAIT_UNTIL => {
@@ -2411,7 +2324,7 @@ unsafe fn alone(
                 }
                 WAIT_PARK => {
                     // Only the program readies a cell's wait, and no other task runs.
-                    if crate::provide::owns(p)
+                    if p.is_served()
                         && !crate::provide::quiesce(crate::provide::Scope::Token(token))
                     {
                         stop::stop_static(b"Deadlock");
@@ -2421,25 +2334,24 @@ unsafe fn alone(
                 _ => stop::stop_static(b"Provider"),
             }
         }
-        let mut step = provider_callback!(token, Issue, crate::provider::issue(p, request, token));
+        let mut step = provider_callback!(token, Issue, p.issue(request, token));
         loop {
             match step.kind {
                 STEP_DONE => return Some(step.outcome),
                 STEP_PENDING => {
                     // A call on a served port waits on its server, and no
                     // other task runs to serve it (FAIL-15).
-                    if crate::provide::owns(p) {
+                    if p.is_served() {
                         stop::stop_static(b"Deadlock");
                     }
                     let deadline = (step.deadline_ns != 0).then_some(step.deadline_ns);
                     if wait(deadline) {
-                        step =
-                            provider_callback!(token, Resume, (p.resume)(p.state, request, token));
+                        step = provider_callback!(token, Resume, p.resume(request, token));
                     } else {
                         return Some(provider_callback!(
                             token,
                             Abort,
-                            (p.abort)(p.state, request, token, ABORT_DEADLINE)
+                            p.abort(request, token, ABORT_DEADLINE)
                         ));
                     }
                 }
