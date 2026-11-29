@@ -772,7 +772,7 @@ it evaluates as a constant on every target the module names. One that fails on a
 names a local, a call, a computed constant or a type parameter, keeps every arm and is refused for nothing here; so
 does a `match` scrutinee that is an unsuffixed literal, which has no type of its own. Each arm
 is decided on each target: an arm whose pattern the value matches is taken and the arms after
-it are dropped, and an arm whose pattern no constant decides (a float pattern) stays an
+it are dropped, and an arm whose pattern no constant decides stays an
 ordinary run-time test. A guard stays a run-time test. `target.Os` and `target.Arch` are
 `key`, so `target.arch == (Aarch64 : target.Arch)` is a constant expression.
 

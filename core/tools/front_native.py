@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Execute the existing core/front/runtime C/CLI oracles on a declared target.
 
-The cases, grants, limits, closed streams and private string fixture match
-hirsel-core-driver/src/core_ops_native.rs. Every selected source actually runs.
+The cases, grants, limits, closed streams and private string fixture match the
+native laws in hirsel-driver-tests. Every selected source actually runs.
 """
 import argparse
 import json
@@ -83,7 +83,11 @@ def run(compiler, runtime, root, cc=None, target=None, emulator=None, sysroot=No
                     if built.returncode or not product.get('accepted') or not product.get('native'):
                         raise ValueError(f'build exit {built.returncode}: {product}; {built.stderr.decode(errors="replace")}')
                     row['built'] = True
-                    arguments = ['alpha', 'beta', ''] if name in ('args-values', 'args-print', 'args-returned-views') else []
+                    arguments = {
+                        'args-values': ['word', 'beta', ''],
+                        'args-print': ['alpha', 'beta', ''],
+                        'args-returned-views': ['alpha', 'beta', ''],
+                    }.get(name, [])
                     run_command = ([str(emulator), '-L', str(sysroot)] if emulator else []) + [str(binary), *arguments]
                     writer = None
                     stdout, stderr = subprocess.PIPE, subprocess.PIPE

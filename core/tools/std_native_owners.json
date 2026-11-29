@@ -15,11 +15,6 @@
     "owner": "910"
   },
   {
-    "row": "L5",
-    "message": "non-integral literal patterns are not built",
-    "owner": "895"
-  },
-  {
     "row": "L6",
     "message": "this pattern form is not built",
     "owner": "895"

@@ -416,6 +416,14 @@ impl Cx<'_, '_, '_> {
                 let v = crate::constants::integer(s, bits);
                 Some(lo <= v && v <= hi)
             }
+            Head::String => {
+                let crate::ConstData::StaticString(i) = value.data else {
+                    return None;
+                };
+                let literal = quoted_bytes(self.token_text(pat.site), false)?;
+                Some(literal == self.p.constant_strings[i as usize])
+            }
+            Head::Bytes => None,
             Head::Product(case) => {
                 let (start, len, held) = match value.data {
                     crate::ConstData::Fields { start, len, case } => (start, len, case),

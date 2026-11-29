@@ -3,6 +3,7 @@
 use super::*;
 use hirsel_core_ir::RtOp;
 
+mod decision;
 mod destructure;
 mod matches;
 mod refused;
@@ -24,10 +25,12 @@ pub(super) enum Head {
     Bind(u32, Mode),
     Product(Option<u32>),
     Range(i128, i128),
+    String,
+    Bytes,
 }
 #[derive(Clone, Copy)]
 pub(super) struct Pat {
-    site: NodeId,
+    pub(super) site: NodeId,
     pub(super) ty: TyId,
     pub(super) head: Head,
     viewed: bool,
@@ -212,12 +215,34 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     );
                     return self.refused_pattern(n);
                 }
-                let bits = self.pattern_number(n, ty);
-                self.pat_push(n, ty, Head::Range(bits, bits), PoolRange::EMPTY)
+                let head = match (self.token_kind(n), self.t.kind(ty)) {
+                    (Some(TokenKind::String), TyKind::Adt(d, _))
+                        if self.p.decls[d.index()].role == Some(Role::String)
+                            && !self.pattern_negative(n) =>
+                    {
+                        Head::String
+                    }
+                    (Some(TokenKind::Bytes), TyKind::Adt(d, args))
+                        if self.p.decls[d.index()].role == Some(Role::List)
+                            && args.as_slice() == [scalar(Scalar::U8)]
+                            && !self.pattern_negative(n) =>
+                    {
+                        Head::Bytes
+                    }
+                    _ => {
+                        let bits = self.pattern_number(n, ty);
+                        Head::Range(bits, bits)
+                    }
+                };
+                self.pat_push(n, ty, head, PoolRange::EMPTY)
             }
             NodeKind::RangePattern => {
-                if ty == BOOL {
+                if ty == ERROR {
+                    return self.pat_push(n, ERROR, Head::Any, PoolRange::EMPTY);
+                }
+                if ty == BOOL || self.pattern_domain(ty).is_none() {
                     self.refuse("LANG-17", n, "ranges match integers or char");
+                    return self.pat_push(n, ERROR, Head::Any, PoolRange::EMPTY);
                 }
                 let lo = self.pattern_number(c[0], ty);
                 let hi = self.pattern_number(c[1], ty);
@@ -439,19 +464,24 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         ty
     }
-    fn pattern_number(&mut self, n: NodeId, ty: TyId) -> i128 {
-        let text = self.token_text(n);
+    fn pattern_negative(&self, n: NodeId) -> bool {
         // A negative literal pattern begins with its `-` token (LANG-3). Read the token:
         // a node span is not an offset into the item's text.
         let first = self.item.tree.node(n).origin.tokens.start;
-        let negative = self.item.tree.tokens[first as usize].kind == TokenKind::Minus;
+        self.item.tree.tokens[first as usize].kind == TokenKind::Minus
+    }
+    fn pattern_number(&mut self, n: NodeId, ty: TyId) -> i128 {
+        let text = self.token_text(n);
+        let negative = self.pattern_negative(n);
         let number = match self.token_kind(n) {
-            Some(TokenKind::KwTrue) if ty == BOOL => Some(1),
-            Some(TokenKind::KwFalse) if ty == BOOL => Some(0),
-            Some(TokenKind::Character) if ty == scalar(Scalar::Char) => {
+            Some(TokenKind::KwTrue) if ty == BOOL && !negative => Some(1),
+            Some(TokenKind::KwFalse) if ty == BOOL && !negative => Some(0),
+            Some(TokenKind::Character) if ty == scalar(Scalar::Char) && !negative => {
                 character_value(text).map(|c| i128::from(u32::from(c)))
             }
-            Some(TokenKind::Byte) if ty == scalar(Scalar::U8) => byte_value(text).map(i128::from),
+            Some(TokenKind::Byte) if ty == scalar(Scalar::U8) && !negative => {
+                byte_value(text).map(i128::from)
+            }
             Some(TokenKind::Integer) => {
                 if int_of(ty).is_none() {
                     self.refuse(
@@ -479,7 +509,11 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
             _ if ty == ERROR => return 0,
             _ => {
-                self.gap(n, "non-integral literal patterns are not built");
+                self.refuse(
+                    "LANG-17",
+                    n,
+                    "invalid literal pattern for the scrutinee type",
+                );
                 return 0;
             }
         };
@@ -812,115 +846,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             ..subject
         }
     }
-    pub(super) fn pattern_compare(
-        &mut self,
-        value: Option<ValueId>,
-        ty: Ty,
-        bits: u64,
-        op: CompareOp,
-        no: Option<BlockId>,
-        n: NodeId,
-    ) {
-        if let (Some(left), Some(no)) = (value, no)
-            && self.live()
-        {
-            let right = self.konst(ty, bits, n).unwrap();
-            let result = self.value(Ty::Scalar(Scalar::Bool));
-            self.inst(
-                Inst::Compare {
-                    result,
-                    op,
-                    left,
-                    right,
-                },
-                n,
-            );
-            let yes = self.new_block(&[]);
-            let ye = self.edge(yes, &[]);
-            let ne = self.edge(no, &[]);
-            self.decide(
-                Terminator::Branch {
-                    condition: result,
-                    yes: ye,
-                    no: ne,
-                },
-                n,
-            );
-            self.start(yes);
-        }
-    }
-    pub(super) fn pattern_tests(&mut self, id: u32, subject: Subject, no: Option<BlockId>) {
-        if id == 0 {
-            return;
-        }
-        let pat = self.pat(id);
-        match pat.head {
-            Head::Range(lo, hi) => {
-                let Some(ty) = self.ir_ty(pat.ty) else {
-                    return;
-                };
-                let bits = |v: i128| match ty.int() {
-                    Some((_, w)) => (v as u64) & (u64::MAX >> (64 - w)),
-                    _ => v as u64,
-                };
-                if lo == hi {
-                    self.pattern_compare(subject.value, ty, bits(lo), CompareOp::Eq, no, pat.site);
-                } else {
-                    self.pattern_compare(subject.value, ty, bits(lo), CompareOp::Ge, no, pat.site);
-                    self.pattern_compare(subject.value, ty, bits(hi), CompareOp::Le, no, pat.site);
-                }
-            }
-            Head::Product(case) => {
-                if let Some(case) = case
-                    && self.compact_adt(subject.ty).is_some()
-                    && let Some(value) = subject.value
-                    && self.live()
-                {
-                    let tag = self.compact_tag(value, subject.ty, pat.site);
-                    self.pattern_compare(
-                        tag,
-                        Ty::Scalar(Scalar::U32),
-                        u64::from(case),
-                        CompareOp::Eq,
-                        no,
-                        pat.site,
-                    );
-                } else if let Some(case) = case
-                    && let (Some(value), Ok(Some(ty))) =
-                        (subject.value, self.rep(subject.ty).map(Rep::pointee))
-                    && self.live()
-                {
-                    let a = self.fields_of(AddressBase::Value(value), ty, pat.site);
-                    let tag = self.value(Ty::Scalar(Scalar::U32));
-                    self.inst(
-                        Inst::Case {
-                            result: tag,
-                            address: a,
-                        },
-                        pat.site,
-                    );
-                    self.pattern_compare(
-                        Some(tag),
-                        Ty::Scalar(Scalar::U32),
-                        u64::from(case),
-                        CompareOp::Eq,
-                        no,
-                        pat.site,
-                    );
-                }
-                for i in 0..pat.fields.len {
-                    let child = self.patterns.fields[(pat.fields.start + i) as usize];
-                    if matches!(self.pat_head(child), Head::Any | Head::Bind(..)) {
-                        continue;
-                    }
-                    let ty = self.pat(child).ty;
-                    let field = self.pattern_at(subject, case, i, ty, pat.site);
-                    self.pattern_tests(child, field, no);
-                }
-            }
-            _ => {}
-        }
-    }
     fn bind_pattern(&mut self, id: u32, mut subject: Subject, mutable: bool) {
         if id == 0 {
             return;
@@ -1052,7 +977,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 }
             }
             Head::Any => self.bind_refused(id),
-            Head::Range(..) => {}
+            Head::Range(..) | Head::String | Head::Bytes => {}
         }
     }
     /// OWN-15: `mut x` names the place it matched in a writable scrutinee, lent to the
@@ -1347,6 +1272,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 },
                 TyKind::Never => {}
                 TyKind::Tuple(_) | TyKind::Unit => self.patterns.heads.push(Head::Product(None)),
+                // A finite set of string or byte literals leaves other values uncovered.
                 _ => self.patterns.heads.push(Head::Any),
             }
         }

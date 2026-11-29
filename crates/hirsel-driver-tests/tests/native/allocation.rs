@@ -255,7 +255,7 @@ fn args_operations(backend: Backend, len_only: bool) {
     for (name, argv) in [
         ("args-len", vec![]),
         ("args-empty", vec![]),
-        ("args-values", vec!["alpha", "beta", ""]),
+        ("args-values", vec!["word", "beta", ""]),
     ] {
         if (name == "args-len") != len_only {
             continue;
