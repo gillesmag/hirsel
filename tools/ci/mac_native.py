@@ -56,6 +56,7 @@ COMPILER_IDENTITY_LAW = "a_link_id_is_not_the_compiler"
 LINK_KIT = "root//tools/buck2/native-toolchain:kit"
 DRIVER_RUNTIMES = {
     "HIRSEL_CORE_RT_ARCHIVE": "hirsel-core-rt-archives",
+    "HIRSEL_CORE_RT_SCRIPTED_ARCHIVE": "core-scripted-runtime-archives",
     "HIRSEL_CORE_RT_RECORD_ARCHIVE": "hirsel-core-rt-record-archives",
     "HIRSEL_CORE_RT_OBSERVED_ARCHIVE": "hirsel-core-rt-observed-archives",
     "HIRSEL_CORE_RT_OBSERVED_RECORD_ARCHIVE": "hirsel-core-rt-observed-record-archives",

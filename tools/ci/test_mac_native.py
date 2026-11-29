@@ -40,6 +40,7 @@ else:
     assert flag == "--exact" and threads == "--test-threads=1"
     assert case in ("first", "second", "cli_case", "grammar_case", "command_case", "record_case", "native_case", "check_case", "link_case", "a_link_id_is_not_the_compiler")
     assert os.environ["HIRSEL_JOBS"] == "1"
+    assert os.path.isfile(os.environ["HIRSEL_CORE_RT_SCRIPTED_ARCHIVE"])
     assert os.path.isfile(os.environ["HIRSEL_CORE_RT_SCRIPTED_RECORD_ARCHIVE"])
     passed = int(case != os.environ.get("SKIP_CASE"))
     print(f"test result: ok. {passed} passed; 0 failed; {1 - passed} ignored; "
