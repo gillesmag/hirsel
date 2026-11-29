@@ -706,6 +706,11 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       const first=f.requests[0].open();
       first.send('\ufeff: comment\r\nretry: 40\r'); first.send('\n\r\n');
       first.send(event('present','9007199254740993'));
+      first.send(event('repair','9007199254740993'));
+      await settle();
+      assert.deepEqual(sub.rows('unit'),{tag:'Ready',value:[{slot:'unit',key:1,value:{tag:'Some',value:undefined}}]});
+      assert.deepEqual(sub.rows('option'),{tag:'Ready',value:[]});
+      assert.deepEqual(changes.slice(1).map(change=>change.replaced),[true]);
       first.send(event('removed','9007199254740994'));
       await settle();
       assert.deepEqual(sub.rows('unit'),{tag:'Ready',value:[]});
@@ -804,12 +809,12 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
         onGap:(handle,{after})=>trace.push(['gap',handle.value().tag,after]),
       });
       const feedBatch=(version,complete,group)=>'event: batch\ndata: '+JSON.stringify({
-        version:String(version),complete:complete?[0]:[],
-        groups:[{sub:0,rows:[],...group}],outcomes:[],
+        version:String(version),
+        groups:[{kind:complete?'complete':'delta',sub:0,rows:[],...group}],outcomes:[],
       })+'\n\n';
       await settle();
       const first=f.requests[0].open();
-      first.send(feedBatch(1,true,{value:null,events:[]}));
+      first.send(feedBatch(1,true,{value:null}));
       first.send(feedBatch(2,false,{events:[{order:0,payload:65},{order:1,payload:65}]}));
       await settle();
       assert.deepEqual(trace,[['change','Ready',false],['event',undefined,2n,0,65],['event',undefined,2n,1,65]]);
@@ -817,10 +822,25 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       assert.deepEqual(trace.slice(3),[['change','Pending',true],['gap','Pending',2n]]);
       await h.time.advance(500);
       const next=f.requests[1].open();
-      next.send(feedBatch(3,true,{value:null,events:[]}));await settle();
+      next.send(feedBatch(3,true,{value:null}));await settle();
       next.send(feedBatch(4,false,{events:[{order:0,payload:66},{order:1,payload:256}]}));
       await assert.rejects(sub.done);
       assert.deepEqual(trace.slice(5),[['change','Ready',false]]);
+    };
+    tests.http_subscribe_refuses_malformed_batches=async()=>{
+      const h=await setup();await ready(h);
+      for (const envelope of [
+        {complete:[0],groups:[{sub:0,value:{},rows:[]}]},
+        {groups:[{kind:'complete',sub:0,value:{},rows:[]},{kind:'complete',sub:0,value:{},rows:[],events:[]}]},
+        {groups:[{kind:'delta',sub:0,rows:[]},{kind:'complete',sub:0,value:{},rows:[]}]},
+      ]) {
+        const f=flow(), changes=[];
+        const sub=f.connect(h,{onChange:(_,change)=>changes.push(change)});
+        await settle();
+        f.requests[0].open().send('event: batch\ndata: '+JSON.stringify({version:'1',outcomes:[],...envelope})+'\n\n');
+        await assert.rejects(sub.done,TypeError);
+        assert.deepEqual(changes,[]);
+      }
     };
     // RUNNER-SPEC §15.6: a binding that cannot decide answers 503 with no body before the
     // head. That is not a credential failure: the same bytes re-request after jittered

@@ -1,5 +1,5 @@
 import {defaultClock} from './browser.js';
-import {applyImage, commitVisible, freezeDecoded, invalidation, stageImageValue, subscriptionHandle} from './image.js';
+import {applyImage, commitVisible, foldGroups, freezeDecoded, invalidation, stageImageValue, subscriptionHandle} from './image.js';
 import {eventCallback} from './event.js';
 import {decimalU64} from './persistence.js';
 
@@ -100,24 +100,47 @@ function fieldsFor(binding, args) {
   return {path, body: hasBody ? json(Object.fromEntries(body)) : undefined};
 }
 
-function readQuery(binding, envelope) {
+function readGroup(binding, group, slots) {
   const [root, definitions] = binding.result;
-  const slots = new Map(binding.projections.map(slot => [slot.slot, slot]));
-  const groups = envelope.groups.map(group => {
-    const rows = group.rows.map(row => {
-      const slot = slots.get(row.slot);
-      if (!slot) throw new TypeError('unknown row slot');
-      const [keyType, keyDefs] = slot.key;
-      const key = convert(keyType, keyDefs, row.key, false);
-      if (!row.present) return {...row, key};
-      const [valueType, valueDefs] = slot.value;
-      return {...row, key, value: convert(valueType, valueDefs, row.value, false)};
-    });
-    return own(group, 'value')
-      ? {...group, rows, value: convert(root, definitions, group.value, false)}
-      : {...group, rows};
+  const rows = group.rows.map(row => {
+    const slot = slots.get(row.slot);
+    if (!slot) throw new TypeError('unknown row slot');
+    if (typeof row.present !== 'boolean' || row.present !== own(row, 'value')) throw new TypeError('invalid HTTP row');
+    const [keyType, keyDefs] = slot.key;
+    const key = convert(keyType, keyDefs, row.key, false);
+    if (!row.present) return {...row, key};
+    const [valueType, valueDefs] = slot.value;
+    return {...row, key, value: convert(valueType, valueDefs, row.value, false)};
   });
-  return {...envelope, version: BigInt(envelope.version), groups};
+  return own(group, 'value')
+    ? {...group, rows, value: convert(root, definitions, group.value, false)}
+    : {...group, rows};
+}
+
+function batchGroups(envelope) {
+  if (own(envelope, 'complete') || !Array.isArray(envelope.groups) || envelope.groups.length === 0 ||
+      !Array.isArray(envelope.outcomes) || envelope.outcomes.length !== 0) {
+    throw new TypeError('invalid HTTP batch');
+  }
+  return envelope.groups;
+}
+
+function completeGroup(group) {
+  if (group.sub !== 0 || (group.kind !== 'complete' && group.kind !== 'delta')) {
+    throw new TypeError('invalid HTTP group');
+  }
+  const complete = group.kind === 'complete';
+  if (complete && (!own(group, 'value') || own(group, 'events'))) {
+    throw new TypeError('invalid complete HTTP group');
+  }
+  return complete;
+}
+
+function readQuery(binding, envelope) {
+  const groups = batchGroups(envelope);
+  if (groups.length !== 1 || !completeGroup(groups[0])) throw new TypeError('invalid HTTP read batch');
+  const slots = new Map(binding.projections.map(slot => [slot.slot, slot]));
+  return {...envelope, version: httpVersion(envelope.version), groups: [readGroup(binding, groups[0], slots)]};
 }
 
 function readResult(binding, reply) {
@@ -238,42 +261,45 @@ function pause(clock, delay, signal) {
   });
 }
 
-function sseVersion(value) {
+function httpVersion(value) {
   const version = typeof value === 'string' ? decimalU64(value) : undefined;
-  if (version === undefined) throw new TypeError('invalid SSE version');
+  if (version === undefined) throw new TypeError('invalid HTTP batch version');
   return version;
 }
 
-function sseGroup(binding, envelope, initialized) {
-  const version = sseVersion(envelope.version);
-  const replaced = envelope.complete.length === 1 && envelope.complete[0] === 0;
-  const group = envelope.groups[0];
-  if (envelope.outcomes.length !== 0 || envelope.groups.length !== 1 || group.sub !== 0 ||
-      (envelope.complete.length !== 0 && !replaced) || (!initialized && !replaced) ||
-      (replaced && !own(group, 'value'))) throw new TypeError('invalid SSE batch');
-  const {groups: [decoded]} = readQuery(binding, envelope);
-  const rows = decoded.rows.map(row => {
-    const slot = binding.slotIndex.get(row.slot);
-    if (typeof row.present !== 'boolean' || row.present !== own(row, 'value')) throw new TypeError('invalid SSE row');
-    return {slot, key: binding.keys[slot].encode(row.key), value: row.present
-      ? {tag: 'Some', value: binding.rows[slot].encode(row.value)} : {tag: 'None'}};
+function sseBatch(binding, envelope, initialized) {
+  const version = httpVersion(envelope.version);
+  const slots = new Map(binding.projections.map(slot => [slot.slot, slot]));
+  const groups = batchGroups(envelope).map(group => {
+    const complete = completeGroup(group);
+    if (!binding.event && own(group, 'events')) throw new TypeError('events on an ordinary subscription');
+    const decoded = readGroup(binding, group, slots);
+    const rows = decoded.rows.map(row => {
+      const slot = binding.slotIndex.get(row.slot);
+      return {slot, key: binding.keys[slot].encode(row.key), value: row.present
+        ? {tag: 'Some', value: binding.rows[slot].encode(row.value)} : {tag: 'None'}};
+    });
+    if (complete) return {tag: 'Complete', values: [0, binding.value.encode(decoded.value), rows]};
+    const value = own(decoded, 'value') ? {tag: 'Some', value: binding.value.encode(decoded.value)} : {tag: 'None'};
+    const events = binding.event ? sseOccurrences(binding, group.events) : [];
+    return {tag: 'Delta', values: [0, value, rows, events]};
   });
-  const value = own(decoded, 'value') ? binding.value.encode(decoded.value) : undefined;
-  const events = binding.event ? sseOccurrences(binding, group.events, replaced, version) : undefined;
-  return {version, replaced, value, rows, events};
+  const step = foldGroups(groups).get(0);
+  if (!step.first && !initialized) throw new TypeError('delta before complete');
+  const events = step.events.map(({order, payload}) => ({
+    version, order, payload: freezeDecoded(binding.payload.decode(payload)),
+  }));
+  return {version, step, events};
 }
 
-function sseOccurrences(binding, events, replaced, version) {
-  if (!Array.isArray(events) || events.length > 64 || (replaced && events.length !== 0)) {
-    throw new TypeError('invalid SSE events');
-  }
+function sseOccurrences(binding, events) {
+  if (!Array.isArray(events) || events.length > 64) throw new TypeError('invalid SSE events');
   return events.map((event, i) => {
     if (!event || !own(event, 'payload')) throw new TypeError('missing SSE event payload');
     const {order, payload} = event;
     if (order !== i) throw new TypeError('invalid SSE event order');
     const value = convert(...binding.event, payload, false);
-    binding.payload.encode(value);
-    return {version, order, payload: freezeDecoded(value)};
+    return {order, payload: binding.payload.encode(value)};
   });
 }
 
@@ -390,11 +416,10 @@ function subscribeHttp(client, options, binding, request, subscription = {}) {
             if (event.done) return {tag: event.value === 'lost' ? 'Lost' : 'Eof'};
             const {name, data} = event.value;
             if (name === 'batch') {
-              const batch = sseGroup(binding, JSON.parse(data), version !== undefined);
+              const batch = sseBatch(binding, JSON.parse(data), version !== undefined);
               if (version !== undefined && batch.version < version) throw new TypeError('SSE version went backwards');
-              const group = {sub: 0, rows: batch.rows};
-              const changed = binding.event || batch.replaced || batch.value?.length ? batch.value : undefined;
-              const edit = stageImageValue(binding.codec, state.server, group, batch.replaced, changed);
+              const {step} = batch;
+              const edit = stageImageValue(binding.codec, state.server, step, step.replaced, step.value);
               state.server ??= {value: edit.value, slots: new Map()};
               applyImage(state.server, edit);
               const change = commitVisible(state, edit);
@@ -403,7 +428,7 @@ function subscribeHttp(client, options, binding, request, subscription = {}) {
               dispatching = binding.event !== undefined;
               try {
                 if (change) notify(() => subscription.onChange?.(handle, change));
-                for (const event of batch.events ?? []) notify(() => subscription.onEvent?.(handle, event));
+                for (const event of batch.events) notify(() => subscription.onEvent?.(handle, event));
               } finally {
                 dispatching = false;
                 if (abortAfterDispatch) controller.abort();
@@ -414,7 +439,7 @@ function subscribeHttp(client, options, binding, request, subscription = {}) {
               return {tag: 'Ended', reason: freezeDecoded(convert(...outcomeSchema, ended.outcome, false))};
             } else if (name === 'reset') {
               const reset = JSON.parse(data);
-              if (reset.outcomes.length !== 0 || sseVersion(reset.version) < (version ?? 0n)) {
+              if (reset.outcomes.length !== 0 || httpVersion(reset.version) < (version ?? 0n)) {
                 throw new TypeError('invalid SSE reset');
               }
               return {tag: 'Reset'};

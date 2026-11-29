@@ -197,7 +197,7 @@ fn http_op_drive(take d: HttpOpDrive) waits {
             let read = http_law_request("GET", net, clock, address, "/read", b"token", stream, 0u64,
                 b"", 1000u32, None)
             let body =
-                b"{\"version\":\"1\",\"complete\":[0],\"groups\":[{\"sub\":0,\"value\":\"7\",\"rows\":[]}],\"outcomes\":[]}"
+                b"{\"version\":\"1\",\"groups\":[{\"kind\":\"complete\",\"sub\":0,\"value\":\"7\",\"rows\":[]}],\"outcomes\":[]}"
             if read.status != 200u16 || read.body != body {
                 fail("L-op the one-shot read lost its completing Batch")
             }

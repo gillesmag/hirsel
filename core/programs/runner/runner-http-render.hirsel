@@ -1,4 +1,4 @@
-/// The entry's codec value, encoded rows and encoded occurrences. A delta that leaves the
+/// One group's codec value, encoded rows and encoded occurrences. A delta that leaves the
 /// value unchanged has `value` None. `events` is a codec `List[GroupEvent]`, absent on a
 /// complete. Row keys omit the table prefix. A present zero-byte value is distinct from a
 /// deletion.
@@ -77,17 +77,8 @@ fn http_render_allowance(renderer: Option[HttpRenderer]) -> u64 {
     }
 }
 
-fn http_render_batch(renderer: Option[View[HttpRenderer]], mut image: Bytes, plan: HttpQueryPlan,
-    tables: Arc[Map[u32, String]], at: u64, complete: bool, take payload: Arc[Bytes], staged: u64,
-    initial: bool, retry_ms: u64) -> Result[HttpEventBody, std.json.TypedWriteError] {
-    let Some(selected) = renderer else {
-        let group = HttpGroup(version: at, complete, payload: take payload, output: arc.share(
-            plan.output), slots: arc.share(plan.projections), tables: arc.share(tables))
-        if let Some(shape) = view plan.event {
-            return http_sse_event_batch(take group, arc.share(shape), initial, retry_ms)
-        }
-        return http_sse_batch(take group, initial, retry_ms)
-    }
+fn http_render_batch(selected: View[HttpRenderer], mut image: Bytes, at: u64, complete: bool,
+    take payload: Arc[Bytes], staged: u64) -> Result[HttpEventBody, std.json.TypedWriteError] {
     if complete {
         image = list.new()
     }

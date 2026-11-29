@@ -954,8 +954,8 @@ identity returns the saved reply under B-7.
 ### B-9: SSE as a subscription sink
 
 A GET on a Subscribe binding with `Accept: text/event-stream` joins the publisher as its own
-subscription session. It waits for a Batch listing its subscription in `complete`, including
-an empty result, before writing the head. The group receives reader-funded frames and holds
+subscription session. It waits for the subscription's first complete group, including an
+empty result, before writing the head. The group receives reader-funded frames and holds
 the session budget. An earlier `Ended` gives B-7's ordinary response. An oversize initial
 result (`Refused(Budget(Room))`) gives 503 with
 `{"refused":"budget","requested":"<u64>","available":"<u64>"}` and omits `Retry-After`.
@@ -967,15 +967,18 @@ delivered frame yields one event with one JSON data line. Omit event IDs, ignore
 
 | Event | Data |
 |---|---|
-| `batch` | `{"version":"<u64>","complete":[<u32>…],"groups":[<Group>…],"outcomes":[]}` |
+| `batch` | `{"version":"<u64>","groups":[<Group>…],"outcomes":[]}` |
 | `ended` | `{"sub":<u32>,"outcome":<Outcome>}` |
 | `reset` | `{"version":"<u64>","outcomes":[]}` |
 | `expired` | `{"reason":"auth_expired"}` |
 
-A group contains `sub`, optional `value` and `rows`. A completing group always includes
-`value` decoded as R, even for a zero-byte encoding (unit yields `null`, an empty record
-`{}`). Only a non-completing group with elided value omits it. A later completing Batch is a
-repair: rebuild the subscription image from empty. SSE owes no send outcomes.
+Each group has `sub: 0` and `rows`. Its `kind` is `"complete"` or `"delta"`, the JSON
+spelling of the Runner group tag. A complete group includes `value` decoded as R, even for
+a zero-byte encoding (unit yields `null`, an empty record `{}`). A delta omits `value`
+when R is unchanged. A batch containing a top-level `complete` field is malformed.
+The first group on a stream must be complete. Apply groups in array order and publish
+the final image for the batch under the [Runner group rule](../../core/programs/runner/RUNNER-SPEC.md#3-sessions-principals-and-frames).
+SSE owes no send outcomes.
 
 A present row has `slot`, `table`, `key`, `present: true` and `value`. A removed row has
 `present: false` and omits `value`. Thus a present nullable value survives transport. Use
@@ -999,10 +1002,10 @@ writer's release check for each event.
 
 **Event entries.** An HTTP Subscribe binding to an Event entry uses one B-9 SSE subscription.
 The server checks the bound Caller and topic before sending the response head. Denial returns
-HTTP 403. Each delivered commit is one complete SSE `batch`. Its group carries `sub`, the
-optional projected `value`, ordinary `rows`, and `events`, an array of objects with `order`
-and `payload`. The payload uses the entry's HTTP codec. A complete image carries an empty
-event array. The B-9 size limit applies after JSON expansion to the whole event.
+HTTP 403. Each delivered commit is one SSE `batch`. An Event delta carries `events`, an
+array of objects with `order` and `payload`. The payload uses the entry's HTTP codec.
+Complete groups and ordinary subscription groups omit `events`. The B-9 size limit
+applies after JSON expansion to the whole event.
 
 Reset ends the response. On Reset or stream loss, the managed client invalidates the
 established instance, reports one gap through its last fully applied version, and starts a
@@ -1031,9 +1034,8 @@ subscribes on PubIn with a retirement mark. It waits for the completing initial 
 the HTTP-5 handler deadline. The publisher's base version at subscription determines the Cover's rows
 (runner G3). The WebSocket frame bounds apply over either transport.
 
-The successful 200 body is B-9's completing Batch JSON with exactly one group, the full
-value, all slot rows and empty outcomes. `describe` exposes this envelope over R and its
-slots. Compute Read returns R through B-5. `Ended` and oversize results follow B-7 and B-9,
+The successful 200 body is B-9's batch JSON with exactly one complete group. `describe`
+exposes this envelope over R and its slots. Compute Read returns R through B-5. `Ended` and oversize results follow B-7 and B-9,
 deadline follows HTTP-5.
 
 The handler pays for its session, inbox and mark. The publisher pays for the frame's rows.

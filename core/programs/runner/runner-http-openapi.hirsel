@@ -177,7 +177,7 @@ fn openapi_reply(mut doc: String, op: HttpOperation, queries: List[HttpQueryPlan
 
 fn openapi_query_schema(mut doc: String, op: HttpQueryPlan, index: u64) {
     string.push(mut doc,
-        "{\"type\":\"object\",\"required\":[\"version\",\"complete\",\"groups\",\"outcomes\"],\"properties\":{\"version\":{\"type\":\"string\",\"pattern\":\"^(0|[1-9][0-9]*)$\"},\"complete\":{\"const\":[0]},\"outcomes\":{\"const\":[]},\"groups\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":1,\"items\":{\"type\":\"object\",\"required\":[\"sub\",\"value\",\"rows\"],\"properties\":{\"sub\":{\"const\":0},\"value\":")
+        "{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"version\",\"groups\",\"outcomes\"],\"properties\":{\"version\":{\"type\":\"string\",\"pattern\":\"^(0|[1-9][0-9]*)$\"},\"outcomes\":{\"const\":[]},\"groups\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":1,\"items\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"kind\",\"sub\",\"value\",\"rows\"],\"properties\":{\"kind\":{\"const\":\"complete\"},\"sub\":{\"const\":0},\"value\":")
     openapi_schema(mut doc, op.output, op.output.root, index, "group")
     string.push(mut doc, ",\"rows\":{\"type\":\"array\"")
     if list.len(op.projections) == 0u64 {

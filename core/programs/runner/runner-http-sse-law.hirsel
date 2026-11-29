@@ -912,6 +912,36 @@ fn sse_expiry_batch(events: Sender[WireEvent], version: u64, complete: bool) wai
         index)), list.new()))))
 }
 
+@test
+fn test_sse_repair_batch(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
+    let (to, from): (Sender[PubIn], Receiver[PubIn]) = channel.new(8u64)
+    let (addr, take stop, take server) = sse_law_start(to, n, c, r, tasks, 65536u64)
+    let mut client = sse_law_dial(n, c, addr, "/events", false)
+    let events = sse_expiry_complete(from, mut client, B9_EMPTY, 1u64)
+    let mut frames: List[Owe] = list.new()
+    let index = owe(mut frames, 1u64, 2u64)
+    let mut stale: List[Row] = list.new()
+    list.push(mut stale, Row(slot: 1u16, key: b"\x00\x00\x00\x02\x02\x00\x00\x00", value: Some(
+        b"\x00\x00\x00\x00")))
+    let mut kept: List[Row] = list.new()
+    list.push(mut kept, Row(slot: 0u16, key: b"\x00\x00\x00\x01\x01\x00\x00\x00", value: Some(b"")))
+    let delta = result.unwrap(pack_delta(false, b"", stale, list.new()))
+    let complete = result.unwrap(pack_complete(b"", kept))
+    owe_law_push_group(mut frames[index], OwedGroup(sub: 0u32, complete: false,
+        payload: take delta))
+    owe_law_push_group(mut frames[index], OwedGroup(sub: 0u32, complete: true,
+        payload: take complete))
+    result.unwrap(channel.send(events, wire_event(FromRunner(update(2u64, Some(list.remove(
+        mut frames, index)), list.new())))))
+    if sse_law_event(mut client) != sse_law_vector(B9_REPAIR, 2u64) {
+        fail("a repair in the same batch must follow the stale delta")
+    }
+    std.http_client.close(take client)
+    result.unwrap(channel.send(stop, std.clock.deadline_after_ms(host.mono_ns(c), 1000u64)))
+    result.unwrap(result.unwrap(task.join(take server)))
+    Ok(())
+}
+
 fn sse_expiry_complete(from: Receiver[PubIn], mut client: std.http_client.Connection, empty: String,
     version: u64) -> Sender[WireEvent] waits {
     let Join(to: take events, told: take answer, ..) = sse_law_take_join(from)
@@ -1086,7 +1116,7 @@ fn event_managed_sse(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()
     let mut first = sse_law_dial(n, c, address, "/occurrences", false)
     result.unwrap(std.http_client.finish_request(mut first, 65536u64))
     let initial =
-        "event: batch\ndata: {\"version\":\"@version@\",\"complete\":[0],\"groups\":[{\"sub\":0,\"value\":null,\"rows\":[],\"events\":[]}],\"outcomes\":[]}\n\n"
+        "event: batch\ndata: {\"version\":\"@version@\",\"groups\":[{\"kind\":\"complete\",\"sub\":0,\"value\":null,\"rows\":[]}],\"outcomes\":[]}\n\n"
     let status = std.http_client.status(std.http_client.head(first))
     let opening = if status == 200u16 {
         sse_event_batch(mut first)
@@ -1094,7 +1124,7 @@ fn event_managed_sse(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()
         sse_law_body(mut first)
     }
     if status != 200u16 || opening != sse_law_vector(initial, store.version(store.snapshot(db))) {
-        let mut detail = string.from("E6 complete unit and empty events, status ")
+        let mut detail = string.from("E6 complete unit, status ")
         string.push_u64(mut detail, int.widen(status))
         string.push(mut detail, " body ")
         string.push(mut detail, result.unwrap(string.from_utf8(take opening)))
@@ -1110,7 +1140,7 @@ fn event_managed_sse(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()
     result.unwrap(channel.send(pub_in, PubIn(e: EventReleased(box.new(EventBoundary(
         image: take snap, tail: take tail, answers: list.new()))))))
     let delta =
-        "event: batch\ndata: {\"version\":\"@version@\",\"complete\":[],\"groups\":[{\"sub\":0,\"rows\":[],\"events\":[{\"order\":0,\"payload\":65},{\"order\":1,\"payload\":65}]}],\"outcomes\":[]}\n\n"
+        "event: batch\ndata: {\"version\":\"@version@\",\"groups\":[{\"kind\":\"delta\",\"sub\":0,\"rows\":[],\"events\":[{\"order\":0,\"payload\":65},{\"order\":1,\"payload\":65}]}],\"outcomes\":[]}\n\n"
     if sse_event_batch(mut first) != sse_law_vector(delta, version) {
         fail("E6 one managed batch with both occurrences")
     }

@@ -20,7 +20,7 @@ pub fn subscribe(context: runner.Ctx, take key: Bytes, take arg: Bytes) -> Resul
     runner.context_subscribe(context, take key, take arg)
 }
 
-/// Visits each row of the Batch passed to a route's renderer.
+/// Visits each row of the group passed to a route's renderer.
 pub fn rows(batch: runner.HttpRenderBatch, visit: scoped fn(runner.HttpRenderRow)) {
     runner.http_render_rows(batch, visit)
 }

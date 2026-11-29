@@ -150,7 +150,7 @@ fn http_subscribe(access: HttpReadAccess, take caller: Caller, take key: Bytes, 
     Ok(take owner)
 }
 
-type HttpFrame: send = HttpBatch(u64, bool, Arc[Bytes]) | HttpEnded(u64, Outcome) | HttpReset(u64)
+type HttpFrame: send = HttpBatch(u64, List[OwedGroup]) | HttpEnded(u64, Outcome) | HttpReset(u64)
 
 fn http_admitted(mut owner: HttpOwner) -> Result[(), Refusal] {
     let Admit(who: id, round: take register) = channel.try_receive(owner.admit) ?=> |_| Overloaded
@@ -174,9 +174,8 @@ fn http_frame(take notice: Notice) -> Option[HttpFrame] {
                     let TerminalUpdate(outcome: take outcome, version: at, ..) = take terminal
                     return Some(HttpEnded(at, take outcome))
                 }
-                for take group in take groups {
-                    let OwedGroup(complete: complete, payload: take data, ..) = take group
-                    return Some(HttpBatch(version, complete, take data))
+                if list.len(groups) != 0u64 {
+                    return Some(HttpBatch(version, take groups))
                 }
             },
         }
@@ -236,8 +235,10 @@ fn http_read_reply(owner: HttpOwner, operation: HttpQueryPlan, tables: Arc[Map[u
     take answer: Result[HttpFrame, Refusal], retry_s: u64) -> Result[std.http.Response,
     std.http.HandlerError] {
     match take answer {
-        Ok(HttpBatch(version, true, take data)) => {
-            let mut reply = http_batch_reply(operation, tables, version, take data)?
+        Ok(HttpBatch(version, take groups)) if groups[0u64].complete => {
+            let mut initial = take groups
+            list.truncate(mut initial, 1u64)
+            let mut reply = http_batch_reply(operation, tables, version, take initial)?
             let Some(register) = view owner.round else {
                 return http_refusal(Overloaded, retry_s)
             }
@@ -440,9 +441,16 @@ type HttpStreamEnd: send = EndNormally | EndWithFrame(HttpFrame) | EndWithRefusa
 
 type HttpQueuedBatch: send {
     version: u64,
-    complete: bool,
-    payload: Arc[Bytes],
+    groups: List[OwedGroup],
     charge: u64
+}
+
+fn http_group_charge(group: OwedGroup) -> u64 {
+    wire_round(list.capacity(group.payload)) + (if group.complete {
+        60u64
+    } else {
+        56u64
+    })
 }
 
 fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
@@ -572,13 +580,12 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
             FromRunner(take notice) if http_stream_open(ending) => {
                 if let Some(take frame) = http_frame(take notice) {
                     match take frame {
-                        HttpBatch(at, complete, take payload) => {
+                        HttpBatch(at, take groups) => {
                             version = at
-                            let charge = wire_round(list.capacity(payload)) + 32u64 + (if complete {
-                                28u64
-                            } else {
-                                24u64
-                            })
+                            let mut charge = 0u64
+                            for group in groups {
+                                charge = int.saturating_add(charge, http_group_charge(group))
+                            }
                             let rendered = match http_render_limit(site.routes, binding) {
                                 Some(allowance) => int.saturating_add(int.saturating_add(held,
                                     charge), wire_round(list.capacity(image)) + output) > allowance,
@@ -588,8 +595,8 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
                                 ending = Some((end_at, EndWithFrame(HttpReset(at))))
                             } else {
                                 held += charge
-                                list.push(mut batches, HttpQueuedBatch(version: at, complete,
-                                    payload: take payload, charge: charge))
+                                list.push(mut batches, HttpQueuedBatch(version: at,
+                                    groups: take groups, charge: charge))
                             }
                         },
                         HttpReset(at) => {
@@ -703,16 +710,31 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
             continue
         }
         if list.len(batches) != 0u64 {
-            if lease == None && !batches[0u64].complete {
+            if lease == None && !batches[0u64].groups[0u64].complete {
                 return stream_close_cause(cause, PeerLost)
             }
-            let HttpQueuedBatch(version: at, complete, payload: take payload, charge) = list.remove(
-                mut batches, 0u64)
+            let at = batches[0u64].version
             let spec = view site.routes.queries[operation_index]
             let initial = lease == None
             let release = http_stream_gate(owner, at, retry_s)
-            match http_render_batch(renderer, mut image, spec, site.tables, at, complete,
-                take payload, held, initial, site.routes.policy.subscription_retry_ms) {
+            let (take rendered, charge) = if let Some(selected) = renderer {
+                let OwedGroup(complete, payload: take payload, ..) = list.remove(
+                    mut batches[0u64].groups, 0u64)
+                // The update owns one credit and its list storage through the last group.
+                let charge = if list.len(batches[0u64].groups) == 0u64 {
+                    let packet = list.remove(mut batches, 0u64)
+                    packet.charge
+                } else {
+                    0u64
+                }
+                (http_render_batch(selected, mut image, at, complete, take payload, held), charge)
+            } else {
+                let HttpQueuedBatch(version: _, groups: take groups, charge) = list.remove(
+                    mut batches, 0u64)
+                (http_sse_batch(spec, site.tables, at, take groups, initial,
+                    site.routes.policy.subscription_retry_ms), charge)
+            }
+            match take rendered {
                 Ok(take item) => {
                     let HttpEventBody(length, retained, body: take body) = take item
                     output = retained
