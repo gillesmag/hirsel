@@ -398,12 +398,17 @@ occur only between events. HTML §9.2.6 governs delivery at a truncated event.
 
 ### HTTP-14: Static asset manifest
 
-A declared asset directory becomes an immutable manifest in the built image. Each path has a
-media type and precomputed representations (identity, gzip or br), bytes and SHA-256
-digests. Serving needs no `Dir`. Select a representation with `Accept-Encoding`, send
-`Vary: Accept-Encoding` and use its quoted 64-hex-digit digest as a strong ETag. A matching
-`If-None-Match` for that representation gives 304. Ignore Range and serve the full 200
-response when the validator does not match.
+An asset manifest indexes regular files in an immutable directory at startup. The file extension
+determines the media type. A precompressed `.gz` sibling supplies the gzip representation for
+a compressible file. The connection streams the selected span under the read-only directory grant
+with bounded memory. Select a representation with `Accept-Encoding`,
+send `Vary: Accept-Encoding` and use its quoted SHA-256 hex digest as a strong ETag.
+
+A matching `If-None-Match` gives 304 before range processing. Advertise `Accept-Ranges: bytes`.
+For GET, resolve a single byte range against the selected representation. A satisfiable range
+gives 206 and its inclusive `Content-Range`. An unsatisfiable range gives 416 and
+`Content-Range: bytes */length`. Ignore malformed and multi-range fields and a nonzero suffix on an empty representation. Apply a range
+conditioned by `If-Range` only if the field matches the selected strong ETag.
 
 A fingerprinted name has the form `name-<first 8 hex of identity digest>.ext`. Its cache
 policy is `public`, the fingerprinted asset lifetime as `max-age`, and `immutable`. Other

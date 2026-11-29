@@ -104,6 +104,66 @@ pub fn guarded_measured(mut writer: WriteHalf, mut out: Bytes, write: http.BodyW
     write(mut out, flush)
 }
 
+/// A fixed-length body in a directory kept immutable for the response lifetime.
+pub type FileSpan: send {
+    root: Dir,
+    path: String,
+    offset: u64,
+    length: u64
+}
+
+/// Reuses the connection buffer for each positional read and waits for every flush.
+pub fn pump_file(mut source: HostFile, offset: u64, length: u64, mut block: Bytes, flush: scoped fn(
+    Bytes) -> bool waits) -> bool waits {
+    let mut sent = 0u64
+    while sent < length {
+        list.clear(mut block)
+        let capacity = list.capacity(block)
+        let pad = capacity - order.min(capacity, length - sent)
+        list.fill(mut block, pad, 0u8)
+        let Ok(n) = file.read_at(mut source, offset + sent, mut block) else {
+            return false
+        }
+        if n == 0 || !flush(list.slice(block, pad, pad + n)) {
+            return false
+        }
+        sent += n
+    }
+    true
+}
+
+pub fn guarded_file(mut writer: WriteHalf, mut out: Bytes, span: FileSpan, c: Clock, deadline: u64,
+    signal: Option[http.DrainSignal], check: Option[stream_watch.Guard]) -> Result[(),
+    NetError] waits {
+    let mut source = match file.open(span.root, span.path, Read) {
+        Ok(take handle) => take handle,
+        Error(_) => {
+            let _ = reply_error_until(mut writer, 500, c, deadline, signal)
+            return Error(Reset)
+        },
+    }
+    match file.stat(mut source) {
+        Ok(Stat(kind: File, size, ..)) if span.offset <= size && span.length <= size -
+            span.offset => {},
+        _ => {
+            let _ = reply_error_until(mut writer, 500, c, deadline, signal)
+            return Error(Reset)
+        },
+    }
+    write_guarded(mut writer, out, b"", c, deadline, signal, check)?
+    let sent = pump_file(mut source, span.offset, span.length, mut out, scoped fn(chunk: Bytes) ->
+        bool waits {
+        if let Error(_) = write_guarded(mut writer, b"", chunk, c, deadline, signal, check) {
+            return false
+        }
+        true
+    })
+    if !sent {
+        return Error(Reset)
+    }
+    Ok(())
+}
+
 fn refusal_head(status: u16) -> String {
     match status {
         401 => "HTTP/1.1 401 Unauthorized\r\n",
@@ -179,6 +239,11 @@ pub fn status_line(mut out: Bytes, version: u8, status: u16) -> Result[(), http.
         } else {
             "HTTP/1.1 204 No Content\r\n"
         },
+        206 => if version == 0 {
+            "HTTP/1.0 206 Partial Content\r\n"
+        } else {
+            "HTTP/1.1 206 Partial Content\r\n"
+        },
         304 => if version == 0 {
             "HTTP/1.0 304 Not Modified\r\n"
         } else {
@@ -198,6 +263,11 @@ pub fn status_line(mut out: Bytes, version: u8, status: u16) -> Result[(), http.
             "HTTP/1.0 406 Not Acceptable\r\n"
         } else {
             "HTTP/1.1 406 Not Acceptable\r\n"
+        },
+        416 => if version == 0 {
+            "HTTP/1.0 416 Range Not Satisfiable\r\n"
+        } else {
+            "HTTP/1.1 416 Range Not Satisfiable\r\n"
         },
         _ => {
             head_text(mut out, if version == 0 {

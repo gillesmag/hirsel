@@ -158,7 +158,7 @@ fn relay(req: http.Request, part: object.Part, take upstream: Box[http_client.Co
     }
     list.push(mut fields, (http.copy_bytes(b"accept-ranges"), http.copy_bytes(b"bytes")))
     if part.status == 206 {
-        list.push(mut fields, (b"content-range", source_content_range(part.size, Some((part.first,
+        list.push(mut fields, (b"content-range", content_range(part.size, Some((part.first,
             part.end)))))
     }
     Ok(Stream(stream.spec_relay(req, part.status, limits.room, take fields, box.unbox(
@@ -197,7 +197,7 @@ pub fn serve(req: http.Request, objects: object.Opener, take access: Access, lim
                 }
                 if current(req, meta.etag) {
                     let mut reply = http.response(416, list.new(), false)?
-                    http.header(mut reply, b"content-range", source_content_range(meta.size, None))?
+                    http.header(mut reply, b"content-range", content_range(meta.size, None))?
                     return Ok(Reply(take reply))
                 }
             },
@@ -375,7 +375,8 @@ fn source_ranges(req: http.Request, size: u64, tag: Bytes) -> Option[List[(u64, 
     Some(take spans)
 }
 
-fn source_content_range(size: u64, span: Option[(u64, u64)]) -> Bytes {
+/// Formats the Content-Range for a half-open span, or an unsatisfied range.
+pub fn content_range(size: u64, span: Option[(u64, u64)]) -> Bytes {
     let mut field: Bytes = list.with_capacity(64)
     list.extend(mut field, b"bytes ")
     if let Some((start, end)) = span {
@@ -398,7 +399,7 @@ fn part_header(boundary: Bytes, size: u64, span: (u64, u64), first: bool) -> Byt
     list.extend(mut out, b"--")
     list.extend(mut out, boundary)
     list.extend(mut out, b"\r\nContent-Type: application/octet-stream\r\nContent-Range: ")
-    list.extend(mut out, source_content_range(size, Some(span)))
+    list.extend(mut out, content_range(size, Some(span)))
     list.extend(mut out, b"\r\n\r\n")
     take out
 }
@@ -515,7 +516,7 @@ pub fn serve_source(req: http.Request, take source: Source, room: stream.Bounds,
     }
     let count = list.len(spans)
     if count == 0 {
-        list.push(mut fields, (b"Content-Range", source_content_range(size, None)))
+        list.push(mut fields, (b"Content-Range", content_range(size, None)))
         return source_reply(416, 0, fields, expires_at_ms, take guard)
     }
     let mut boundary: Bytes = list.new()
@@ -529,7 +530,7 @@ pub fn serve_source(req: http.Request, take source: Source, room: stream.Bounds,
     } else {
         list.push(mut fields, (b"Content-Type", b"application/octet-stream"))
         if status == 206 {
-            list.push(mut fields, (b"Content-Range", source_content_range(size, Some(spans[0]))))
+            list.push(mut fields, (b"Content-Range", content_range(size, Some(spans[0]))))
         }
     }
     let Some(length) = range_length(size, spans, boundary) else {

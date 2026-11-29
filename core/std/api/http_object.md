@@ -4,8 +4,9 @@
 
 `serve(request, opener, take access, limits)` answers one GET for one stored
 object under RFC 9110 range semantics and relays its body from the store's
-connection, so a large object never sits in memory. The route needs a
-`stream_bytes` allowance.
+connection, so a large object never sits in memory. Both `serve` and `serve_source` need a route allowance to return a stream.
+Set `stream_bytes` on the registered `router.Route`. For example,
+`stream_bytes: Some(32768)` grants 32 KiB. Size the allowance for the stream reservation. A missing allowance returns 500 with that instruction.
 
 The route decides access first and passes it as a value:
 `Granted(key)` names the object the caller may read, and `Denied` is

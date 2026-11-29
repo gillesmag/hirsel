@@ -20,7 +20,7 @@ type ResponseField: send {
 pub type BodyWriter = own[send] fn(mut Bytes, scoped fn(Bytes) -> bool waits) -> bool waits
 
 type ResponseBody: send = OwnedBody(FrozenBytes) | SharedBody(Arc[Bytes]) | JsonBody(Bytes, Arc[
-    json.JsonPlan], u64, u64, u64) | MeasuredBody(u64, BodyWriter)
+    json.JsonPlan], u64, u64, u64) | MeasuredBody(u64, BodyWriter) | FileBody(http_writer.FileSpan)
 
 pub opaque type Response: send {
     status: u16,
@@ -56,6 +56,12 @@ pub fn response_frozen(status: u16, take body: FrozenBytes, close: bool) -> Resu
 pub fn response_shared(status: u16, take body: Arc[Bytes], close: bool) -> Result[Response,
     ResponseError] {
     response_with(status, SharedBody(take body), close)
+}
+
+/// Creates a fixed-length disk response. The connection opens the span for reading.
+pub fn response_file(status: u16, take span: http_writer.FileSpan) -> Result[Response,
+    ResponseError] {
+    response_with(status, FileBody(take span), false)
 }
 
 /// Checks and measures a codec payload before sending its JSON representation.
@@ -154,17 +160,12 @@ fn response_length(r: Response) -> u64 {
         SharedBody(data) => list.len(data),
         JsonBody(_, _, _, _, length) => length,
         MeasuredBody(length, _) => length,
+        FileBody(span) => span.length,
     }
 }
 
 pub fn check_response_field(name: Bytes, value: Bytes) -> Result[(), HandlerError] {
-    if http_connection_fields.reserved_field(name) {
-        return Error(HeaderReserved)
-    }
-    if !http_connection_fields.valid_field(name, value) {
-        return Error(HeaderInvalid)
-    }
-    Ok(())
+    http_connection_fields.check(name, value)
 }
 
 /// Checks each field as `check_response_field` does, in order.
@@ -677,13 +678,9 @@ fn share_signal(signal: Option[DrainSignal]) -> Option[DrainSignal] {
     }
 }
 
-fn copied_deadline(d: Option[u64]) -> Option[u64] {
-    d
-}
-
 pub fn stop_deadline(signal: Option[DrainSignal]) -> Option[u64] {
     if let Some(s) = signal {
-        copied_deadline(latest.read(s.deadline))
+        clone(latest.read(s.deadline))
     } else {
         None
     }
@@ -1115,6 +1112,8 @@ fn send_response(mut b: Body, mut out: Bytes, r: Response, version: u8, suppress
             JsonBody(binary, plan, root, offset, _) => http_writer.guarded_json(mut b.writer,
                 mut out, plan, root, list.slice(binary, offset, list.len(binary)), b.clock,
                 write_end, b.stop, r.auth_guard),
+            FileBody(span) => write_succeeded(http_writer.guarded_file(mut b.writer, mut out, span,
+                b.clock, write_end, b.stop, r.auth_guard)),
             MeasuredBody(_, write) => http_writer.guarded_measured(mut b.writer, mut out, write,
                 b.clock, write_end, b.stop, r.auth_guard),
         }
@@ -1143,6 +1142,8 @@ pub fn write_stream_response(mut writer: WriteHalf, mut out: Bytes, reply: Respo
         OwnedBody(data) => write_wire_until(mut writer, out, bytebuf.as_bytes(data), c, deadline,
             signal),
         SharedBody(data) => write_wire_until(mut writer, out, data, c, deadline, signal),
+        FileBody(span) => http_writer.guarded_file(mut writer, mut out, span, c, deadline, signal,
+            reply.auth_guard),
         _ => Error(Reset),
     }
 }
@@ -1187,13 +1188,10 @@ fn encode_upgrade(mut out: Bytes, req: Request, take spec: upgrade.Spec, max_byt
     http_writer.head_text(mut out, protocol)?
     http_writer.head_text(mut out, "\r\n")?
     for (name, value) in fields {
-        if http_connection_fields.reserved_field(name) || http1.equal_ascii(name, string.as_bytes(
-            "upgrade")) {
+        if http1.equal_ascii(name, b"upgrade") {
             return Error(HeaderReserved)
         }
-        if !http_connection_fields.valid_field(name, value) {
-            return Error(HeaderInvalid)
-        }
+        check_response_field(name, value)?
         http_writer.append_head(mut out, name)?
         http_writer.head_text(mut out, ": ")?
         http_writer.append_head(mut out, value)?
@@ -1349,8 +1347,10 @@ fn handle[S: send](input: Bytes, h: View[http1.Head], meta: RequestHead, frame: 
                                 clock.deadline_after_ms(returned, cfg.write_ms), b.stop)
                         }
                         let Some(max_bytes) = entry.route.stream_bytes else {
-                            break 'exchange error_step(mut b.writer, 500, b.clock,
-                                clock.deadline_after_ms(returned, cfg.write_ms), b.stop)
+                            break 'exchange handle_reply(mut b, mut out, response(500,
+                                b"Stream requires router.Route.stream_bytes. For example, set stream_bytes: Some(32768).\n",
+                                true), h.version, verb == b"HEAD", true, cfg, mut cache,
+                                entry.finished, state)
                         }
                         match encode_stream(mut out, take spec, b.clock, h.version, verb ==
                             string.as_bytes("HEAD"), returned, b.handler_deadline, mut cache) {

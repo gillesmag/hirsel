@@ -1,26 +1,34 @@
 # Static HTTP assets
 
-[HTTP](http.md). [Specification](../../../docs/spec/http.md#http-14-static-asset-manifest).
+Call `assets.from_dir(web)` at startup with a `Dir` rooted at the public files.
+Store the returned `assets.Manifest` in the router state. A GET handler can then
+return `Ok(Reply(assets.respond(req, files)?))` using only that manifest.
 
-Generate a module from the declared asset directory before building the server.
+The builder walks subdirectories and assigns a media type by file extension,
+ignoring ASCII case. Unknown extensions use `application/octet-stream`.
+A read failure, symbolic link, or collision between an original and fingerprinted
+URL fails the build. For text, JavaScript, JSON, SVG and WebAssembly, place a gzip file beside its
+original at build time (for example, `gzip -nk style.css` produces `style.css.gz`).
+That sibling serves as the gzip representation of the original URL. Compressing
+once at build time keeps compression off the request path and permits byte ranges
+over the encoded representation.
 
-```sh
-python3 core/tools/http_assets.py web/ > app/embedded_assets.hirsel
-```
+Keep this release directory immutable until its last response finishes. To deploy
+new files, build a manifest for a fresh directory. The builder hashes each file
+in 8 KiB chunks and stores only paths, lengths and validators. The connection
+opens the selected file under the manifest's read-only grant and sends its byte
+span through its existing output buffer (8 KiB by default).
 
-The module contains each original path, an alias fingerprinted from its
-identity SHA-256, the media type, bytes, and one strong ETag per representation.
-The generator embeds identity and smaller gzip representations. Pass
-`--brotli PROGRAM` to embed smaller Brotli representations as well.
+The original path uses `no-cache`. The alias includes the first eight hex digits
+of the identity SHA-256 and uses `public, max-age=31536000, immutable`.
+`Accept-Encoding` selects a representation. Each carries its own strong ETag
+and `Vary: Accept-Encoding`. A matching `If-None-Match` gives 304.
 
-Build the generated `manifest()` once and put it in the router's shared
-state. Register a GET route and return `Reply(assets.respond(req, manifest)?)`
-from its handler. The assets need no file capability. The response shares
-its selected representation with the manifest and sends it through the
-connection's bounded writer.
+GET accepts a single inclusive, open-ended, or suffix byte range. A 206
+includes the media type and `Content-Range` for the selected representation.
+An unsatisfiable range gives 416 with `Content-Range: bytes */length`.
+A positive suffix on an empty file gives an empty 200.
+Multiple ranges or a mismatched `If-Range` give the full 200 response.
+HEAD reports the full representation length and omits the body.
 
-The original name uses `no-cache`. Its fingerprinted alias uses
-`public, max-age=31536000, immutable`. The selected coding determines the
-ETag and responses include `Vary: Accept-Encoding`. A matching
-`If-None-Match` gives 304. HEAD follows the router's normal handling and
-omits the body. Range leaves the response whole.
+[HTTP](http.md) · [HTTP-14](../../../docs/spec/http.md#http-14-static-asset-manifest)

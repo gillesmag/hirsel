@@ -1,14 +1,17 @@
 pub type Coding: key + send = Identity | Gzip | Brotli
 
+type Source: shareable + send = Embedded(Arc[Bytes]) | Disk(Dir, String)
+
 pub opaque type Representation: shareable + send {
     coding: Coding,
-    body: Arc[Bytes],
+    source: Source,
+    size: u64,
     etag: String
 }
 
 pub fn representation(coding: Coding, take body: Bytes, take etag: String) -> Representation {
-    let stored = arc.new(take body)
-    Representation(coding, body: take stored, etag: take etag)
+    let size = list.len(body)
+    Representation(coding, source: Embedded(arc.new(take body)), size, etag: take etag)
 }
 
 pub type Entry: shareable + send {
@@ -24,6 +27,206 @@ pub opaque type Manifest: shareable + send {
 
 pub fn manifest(take entries: List[Entry]) -> Manifest {
     Manifest(entries: take entries)
+}
+
+fn file_type(name: String) -> (String, bool) {
+    let Some(extension) = path.extension(name) else {
+        return ("application/octet-stream", false)
+    }
+    let mut ext = string.from(extension)
+    string.make_ascii_lower(mut ext)
+    if ext == "html" || ext == "htm" {
+        return ("text/html", true)
+    }
+    if ext == "css" {
+        return ("text/css", true)
+    }
+    if ext == "js" || ext == "mjs" {
+        return ("text/javascript", true)
+    }
+    if ext == "json" || ext == "map" {
+        return ("application/json", true)
+    }
+    if ext == "wasm" {
+        return ("application/wasm", true)
+    }
+    if ext == "svg" {
+        return ("image/svg+xml", true)
+    }
+    if ext == "txt" {
+        return ("text/plain", true)
+    }
+    if ext == "png" {
+        return ("image/png", false)
+    }
+    if ext == "jpg" || ext == "jpeg" {
+        return ("image/jpeg", false)
+    }
+    if ext == "gif" {
+        return ("image/gif", false)
+    }
+    if ext == "webp" {
+        return ("image/webp", false)
+    }
+    if ext == "avif" {
+        return ("image/avif", false)
+    }
+    if ext == "ico" {
+        return ("image/x-icon", false)
+    }
+    if ext == "woff" {
+        return ("font/woff", false)
+    }
+    if ext == "woff2" {
+        return ("font/woff2", false)
+    }
+    if ext == "mp3" {
+        return ("audio/mpeg", false)
+    }
+    if ext == "ogg" {
+        return ("audio/ogg", false)
+    }
+    if ext == "wav" {
+        return ("audio/wav", false)
+    }
+    if ext == "mp4" {
+        return ("video/mp4", false)
+    }
+    if ext == "webm" {
+        return ("video/webm", false)
+    }
+    ("application/octet-stream", false)
+}
+
+/// A directory read failed, a symlink was encountered, or two assets claimed the same URL.
+pub type BuildError = AssetRead(dir.WalkError) | AssetSymlink(String) | UrlCollision(String)
+
+fn entity_tag(digest: Inline[u8, 32]) -> String {
+    let mut tag: Bytes = list.with_capacity(66)
+    list.push(mut tag, b'"')
+    hex.append_from(mut tag, 32, scoped fn(i: u64) -> u8 {
+        digest[i]
+    })
+    list.push(mut tag, b'"')
+    result.unwrap(string.from_utf8(take tag))
+}
+
+fn fingerprint(name: String, tag: String) -> String {
+    let stem = path.stem(name)
+    let mut suffix = string.from("-")
+    string.push(mut suffix, string.slice(tag, 1, 9))
+    if string.ends_with(stem, suffix) {
+        return string.from(path.name(name))
+    }
+    let mut alias = string.from(stem)
+    string.push(mut alias, suffix)
+    if let Some(ext) = path.extension(name) {
+        string.push(mut alias, ".")
+        string.push(mut alias, ext)
+    }
+    take alias
+}
+
+fn disk_representation(root: Dir, name: String, coding: Coding) -> Result[Representation,
+    IoError] waits {
+    let mut source = file.open(root, name, Read)?
+    let mut block: Bytes = list.with_capacity(8192)
+    let mut digest = sha256.start()
+    let mut size = 0u64
+    loop {
+        list.clear(mut block)
+        let count = file.read_into(mut source, mut block)?
+        if count == 0 {
+            break
+        }
+        sha256.add(mut digest, block, 0, count)
+        size += count
+    }
+    file.close(take source)?
+    Ok(Representation(coding, source: Disk(root, string.from(name)), size, etag: entity_tag(
+        sha256.finish(digest))))
+}
+
+fn gzip_sidecar(root: Dir, name: String) -> Result[bool, IoError] waits {
+    if !string.ends_with(name, ".gz") {
+        return Ok(false)
+    }
+    let base = string.slice(name, 0, string.byte_len(name) - 3)
+    let (_, compressible) = file_type(base)
+    if !compressible {
+        return Ok(false)
+    }
+    match dir.stat(root, base) {
+        Ok(Stat(kind: File, ..)) => Ok(true),
+        Ok(_) => Ok(false),
+        Error(NotFound) => Ok(false),
+        Error(e) => Error(e),
+    }
+}
+
+/// Indexes an immutable release directory. A compressible file's optional .gz sibling
+/// supplies its gzip representation. Files are hashed at startup and streamed on demand.
+pub fn from_dir(directory: Dir) -> Result[Manifest, BuildError] waits {
+    let root = host.read_only(directory)
+    let mut walk = dir.walk(root, None)
+    let mut entries: List[Entry] = list.new()
+    let mut urls: set.Set[String] = set.new()
+    while let Some(take file_entry) = dir.next(mut walk) ?=> AssetRead {
+        let dir.Entry(name: take name, kind) = take file_entry
+        match kind {
+            Symlink => return Error(AssetSymlink(take name)),
+            File => {},
+            _ => continue,
+        }
+        let sidecar_file = gzip_sidecar(root, name) ?=> |e| AssetRead(dir.WalkError(
+            path: string.from(name), error: Io(e)))
+        if sidecar_file {
+            continue
+        }
+        let identity = disk_representation(root, name, Identity) ?=> |e| AssetRead(dir.WalkError(
+            path: string.from(name), error: Io(e)))
+        let alias = fingerprint(name, identity.etag)
+        if !set.insert(mut urls, string.from(name)) {
+            return Error(UrlCollision(take name))
+        }
+        if alias != path.name(name) {
+            let mut url = string.from(string.slice(name, 0, string.byte_len(name) - string.byte_len(
+                path.name(name))))
+            string.push(mut url, alias)
+            if set.contains(urls, url) {
+                return Error(UrlCollision(take url))
+            }
+            let _ = set.insert(mut urls, take url)
+        }
+        let mut parts: List[String] = list.new()
+        let mut at = 0u64
+        while let Some((part, next)) = string.next_split(name, at, "/") {
+            list.push(mut parts, string.from(part))
+            at = next
+        }
+        let (take media_type, compress) = file_type(name)
+        let mut formats: List[Representation] = list.with_capacity(2)
+        if compress {
+            let mut sidecar = string.from(name)
+            string.push(mut sidecar, ".gz")
+            match dir.stat(root, sidecar) {
+                Ok(Stat(kind: File, ..)) => {
+                    let encoded = disk_representation(root, sidecar, Gzip) ?=> |e| AssetRead(
+                        dir.WalkError(path: string.from(sidecar), error: Io(e)))
+                    list.push(mut formats, take encoded)
+                },
+                Error(NotFound) => {},
+                Ok(Stat(kind: Symlink, ..)) => return Error(AssetSymlink(take sidecar)),
+                Ok(_) => {},
+                Error(e) => return Error(AssetRead(dir.WalkError(path: take sidecar, error: Io(
+                    e)))),
+            }
+        }
+        list.push(mut formats, take identity)
+        list.push(mut entries, Entry(path: take parts, fingerprint: take alias,
+            media_type: take media_type, formats: take formats))
+    }
+    Ok(manifest(take entries))
 }
 
 fn name_kind(item: Entry, requested: List[String]) -> u8 {
@@ -249,6 +452,45 @@ fn field(mut reply: http.Response, name: String, value: String) -> Result[(), ht
     http.header(mut reply, owned(name)?, owned(value)?)
 }
 
+fn range_request(req: http.Request, selected: Representation) -> Option[object.Want] {
+    if http.method(req) != b"GET" || http.field_at(req, b"range", 1) != None || http.field_at(req,
+        b"if-range", 1) != None {
+        return None
+    }
+    if let Some(condition) = http.field(req, b"if-range") {
+        if !string.starts_with(selected.etag, "\"") || condition != string.as_bytes(selected.etag) {
+            return None
+        }
+    }
+    let value = http.field(req, b"range")?
+    let want = http_object.parse_range(value)?
+    // A nonzero suffix is satisfiable even for an empty file (§14.1.2). Ignore it
+    // under §14.2 because there is no last byte for a 206 Content-Range.
+    match want {
+        Last(n) if selected.size == 0 && n != 0 => None,
+        _ => Some(want),
+    }
+}
+
+fn payload(selected: Representation, status: u16, first: u64, end: u64) -> Result[http.Response,
+    http.HandlerError] {
+    match selected.source {
+        Disk(root, name) => http.response_file(status, http_writer.FileSpan(root, path: string.from(
+            name), offset: first, length: end - first)),
+        Embedded(stored) => {
+            let body = arc.share(stored)
+            if status == 200 {
+                return http.response_shared(status, take body, false)
+            }
+            let write: http.BodyWriter = fn(mut _out: Bytes, flush: scoped fn(Bytes) ->
+                bool waits) -> bool waits {
+                flush(list.slice(body, first, end))
+            }
+            http.response_measured(status, end - first, take write)
+        },
+    }
+}
+
 fn file_reply(req: http.Request, item: Entry, immutable: bool) -> Result[http.Response,
     http.HandlerError] {
     let Some(selected) = choose(item, qualities(req)) else {
@@ -258,9 +500,23 @@ fn file_reply(req: http.Request, item: Entry, immutable: bool) -> Result[http.Re
     }
     let mut reply = if unchanged(req, selected.etag) {
         http.response(304, list.new(), false)?
+    } else if let Some(want) = range_request(req, selected) {
+        let size = selected.size
+        let Some((first, end)) = object.range_span(want, size) else {
+            let mut unsatisfied = http.response(416, b"", false)?
+            http.header(mut unsatisfied, b"Content-Range", http_object.content_range(size, None))?
+            field(mut unsatisfied, "Accept-Ranges", "bytes")?
+            field(mut unsatisfied, "Vary", "Accept-Encoding")?
+            return Ok(take unsatisfied)
+        }
+        let mut partial = payload(selected, 206, first, end)?
+        http.header(mut partial, b"Content-Range", http_object.content_range(size, Some((first,
+            end))))?
+        take partial
     } else {
-        http.response_shared(200, arc.share(selected.body), false)?
+        payload(selected, 200, 0, selected.size)?
     }
+    field(mut reply, "Accept-Ranges", "bytes")?
     field(mut reply, "ETag", selected.etag)?
     field(mut reply, "Content-Type", item.media_type)?
     field(mut reply, "Vary", "Accept-Encoding")?
@@ -277,6 +533,8 @@ fn file_reply(req: http.Request, item: Entry, immutable: bool) -> Result[http.Re
     Ok(take reply)
 }
 
+/// Serves a single GET byte range of the negotiated representation. Multi-range requests
+/// receive the full 200. If-Range must match the selected strong ETag.
 pub fn respond(req: http.Request, files: Manifest) -> Result[http.Response, http.HandlerError] {
     let path = http.segments(req)
     for item in files.entries {

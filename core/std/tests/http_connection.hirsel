@@ -688,9 +688,8 @@ fn asset_wire(n: Net, c: Clock, addr: Addr, request: String, status: u16, tag: S
         received)) == payload
 }
 
-// HTTP-14. The gzip tag validates only gzip, while the original name is
-// revalidated and the fingerprinted alias is immutable. HEAD does not send
-// the representation body and Range does not change GET's status or bytes.
+// HTTP-14. RFC 9110 §14 counts both endpoints: bytes 0-1 of hello are he.
+// The gzip tag validates only gzip and the fingerprinted alias is immutable.
 // expect: run http_asset_validators(network) = true
 fn http_asset_validators(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let mut routes: router.Builder[assets.Manifest] = router.builder()
@@ -700,8 +699,8 @@ fn http_asset_validators(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let (server, addr) = listen_for_assets(n, c, tasks, take cfg, result.unwrap(router.build(
         take routes)))
     asset_wire(n, c, addr,
-        "GET /index.html HTTP/1.1\r\nHost: a\r\nConnection: close\r\nRange: bytes=0-1\r\n\r\n", 200,
-        IDENTITY_TAG, "no-cache", "", "5", string.as_bytes("hello")) && asset_wire(n, c, addr,
+        "GET /index.html HTTP/1.1\r\nHost: a\r\nConnection: close\r\nRange: bytes=0-1\r\n\r\n", 206,
+        IDENTITY_TAG, "no-cache", "", "2", b"he") && asset_wire(n, c, addr,
         "GET /index-2cf24dba.html HTTP/1.1\r\nHost: a\r\nConnection: close\r\nAccept-Encoding: gzip\r\nIf-None-Match: \"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\"\r\n\r\n",
         200, GZIP_TAG, "public, max-age=31536000, immutable", "gzip", "25", gzip_hello()) &&
         asset_wire(n, c, addr,

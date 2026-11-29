@@ -223,3 +223,40 @@ fn laws_check_dot_inside_a_package_matches_the_path_form() {
     );
     assert!(!law.path("work/app/app/hirsel.laws").exists());
 }
+
+fn run_http_contract(selector: &str) {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let status = std::process::Command::new("python3")
+        .current_dir(root)
+        .arg("core/tools/std_native.py")
+        .arg("--compiler")
+        .arg(std::env::var_os("HIRSEL_DEV_TEST_DRIVER").unwrap())
+        .arg("--runtime")
+        .arg(std::env::var_os("HIRSEL_CORE_RT_ARCHIVE").unwrap())
+        .arg("--cc")
+        .arg(hirsel_driver_fixtures::test_cc())
+        .args(["--backend", "cranelift", "--filter", selector])
+        .status()
+        .unwrap();
+    assert!(status.success(), "{selector}");
+}
+
+#[test]
+fn http_asset_validators() {
+    run_http_contract("http_connection:http_asset_validators");
+}
+
+#[test]
+fn http_stream_allowance_message() {
+    run_http_contract("http_connection_request:http_stream_allowance_message");
+}
+
+#[test]
+fn http_dir_asset_ranges() {
+    run_http_contract("http_assets:http_dir_asset_ranges");
+}
+
+#[test]
+fn http_disk_asset_budget() {
+    run_http_contract("http_connection_request:http_disk_asset_budget");
+}

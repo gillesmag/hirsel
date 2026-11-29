@@ -1,9 +1,10 @@
-type RequestServer: send {
+type RequestServer[S: shareable + send]: send {
     listener: Listener,
     clock: Clock,
     tasks: Tasks,
     config: http.Config,
-    routes: router.Router[()]
+    routes: router.Router[S],
+    state: S
 }
 
 fn drive_clock(take world: sim.world.World) waits {
@@ -23,7 +24,7 @@ fn serve_coalesced_net(take job: (Served[NetOp], Clock)) waits {
     let _ = sim.net.serve(sim.net.new(config), mut plan, clock, take port)
 }
 
-fn coalesced_wire(tasks: Tasks, law: fn(Net, Clock, Tasks) -> bool waits) -> bool waits {
+fn coalesced_wire(tasks: Tasks, law: scoped fn(Net, Clock, Tasks) -> bool waits) -> bool waits {
     let (take world, clock) = sim.world.new(1, 0, 0)
     let (net, take port) = provide.net(bytes 65536)
     let driver = task.spawn(tasks, bytes 65536, take world, drive_clock)
@@ -34,12 +35,12 @@ fn coalesced_wire(tasks: Tasks, law: fn(Net, Clock, Tasks) -> bool waits) -> boo
     passed
 }
 
-fn serve_requests(take job: RequestServer) waits {
+fn serve_requests[S: shareable + send](take job: RequestServer[S]) waits {
     let RequestServer(listener: take listener, clock, tasks, config: take config,
-        routes: take routes) = take job
+        routes: take routes, state: take state) = take job
     let mut listeners: List[Listener] = list.with_capacity(1)
     list.push(mut listeners, take listener)
-    result.unwrap(http.serve(take listeners, clock, tasks, take config, take routes, ()))
+    result.unwrap(http.serve(take listeners, clock, tasks, take config, take routes, take state))
 }
 
 fn request_config() -> http.Config {
@@ -55,12 +56,13 @@ fn request_config() -> http.Config {
     take config
 }
 
-fn listen_requests(n: Net, c: Clock, tasks: Tasks, take config: http.Config,
-    take routes: router.Builder[()]) -> (Task[()], Addr) waits {
+fn listen_requests[S: shareable + send](n: Net, c: Clock, tasks: Tasks, take config: http.Config,
+    take routes: router.Builder[S], take state: S) -> (Task[()], Addr) waits {
     let (take listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 8))
     let job = RequestServer(listener: take listener, clock: c, tasks, config: take config,
-        routes: result.unwrap(router.build(take routes)))
-    (task.spawn(tasks, bytes 262144, take job, serve_requests), addr)
+        routes: result.unwrap(router.build(take routes)), state: take state)
+    let serve: fn(take RequestServer[S]) waits = serve_requests
+    (task.spawn(tasks, bytes 262144, take job, serve), addr)
 }
 
 fn exchange(n: Net, c: Clock, addr: Addr, head: Bytes, tail: Bytes) -> Bytes waits {
@@ -115,7 +117,7 @@ fn buffered_binary_post(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     result.unwrap(router.add(mut routes, "POST", "/echo", router.raw(read_buffered_post)))
     result.unwrap(router.add(mut routes, "POST", "/skip", router.raw(skip_body)))
     result.unwrap(router.add(mut routes, "GET", "/", router.raw(skip_body)))
-    let (_server, addr) = listen_requests(n, c, tasks, request_config(), take routes)
+    let (_server, addr) = listen_requests(n, c, tasks, request_config(), take routes, ())
     let head = b"POST /echo HTTP/1.1\r\nHost: a\r\nConnection: close\r\nContent-Length: 5\r\n\r\n"
     let body = b"\x00\xffh\r\n"
     let received = exchange(n, c, addr, head, body)
@@ -169,7 +171,7 @@ fn peer_and_relay_fields(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     list.push(mut cfg.ingress, option.unwrap(net.prefix(V4(2130706433), 32)))
     let mut routes: router.Builder[()] = router.builder()
     result.unwrap(router.add(mut routes, "POST", "/relay", router.raw(request_relay_reply)))
-    let (_server, addr) = listen_requests(n, c, tasks, take cfg, take routes)
+    let (_server, addr) = listen_requests(n, c, tasks, take cfg, take routes, ())
     let wire =
         b"POST /relay HTTP/1.1\r\nHost: a\r\nX-Repeat: one\r\nX-Forwarded-For: 192.0.2.1\r\nX-First: drop\r\nConnection: x-FIRST, \tkeep-alive\r\nKeep-Alive: timeout=1\r\nProxy-Authorization: Basic drop\r\nTE: trailers\r\nContent-Length: 0\r\nx-repeat: two\r\nX-Second: drop\r\ncOnNeCtIoN: close, X-SECOND\r\nContent-Type: application/octet-stream\r\n\r\n"
     let response = exchange(n, c, addr, wire, b"")
@@ -194,7 +196,7 @@ fn route_body_limits(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let mut tight = router.raw(skip_body)
     tight.body_max = Some(1)
     result.unwrap(router.add(mut routes, "POST", "/tight", take tight))
-    let (_server, addr) = listen_requests(n, c, tasks, take cfg, take routes)
+    let (_server, addr) = listen_requests(n, c, tasks, take cfg, take routes, ())
     for (path, length, status) in[("/up", 5u64, 200u16), ("/up", 6u64, 413u16), ("/default", 3u64,
         204u16), ("/default", 4u64, 413u16), ("/absent", 4u64, 413u16), ("/tight", 1u64, 204u16), (
         "/tight", 2u64, 413u16)] {
@@ -231,6 +233,29 @@ fn undecodable_stream_route(req: http.Request, scratch: Region, mut out: http.Re
     Ok(Stream(stream.spec(req, 200, room, true, decode_stream_state)?))
 }
 
+// A route that returns Stream must grant the bytes reserved for its writer and producer.
+fn stream_allowance_message(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let mut cfg = request_config()
+    cfg.streams_max = 1
+    cfg.heartbeat_ms = 10
+    cfg.out_cap = 256
+    cfg.state_max = 64
+    let mut routes: router.Builder[()] = router.builder()
+    result.unwrap(router.add(mut routes, "GET", "/stream", router.raw(undecodable_stream_route)))
+    let (_server, addr) = listen_requests(n, c, tasks, take cfg, take routes, ())
+    let wire = exchange(n, c, addr, b"GET /stream HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
+        b"")
+    let mut head = http1.head()
+    http1.response(wire, mut head) == Complete && head.status == 500 && list.slice(wire, head.end,
+        list.len(wire)) ==
+        b"Stream requires router.Route.stream_bytes. For example, set stream_bytes: Some(32768).\n"
+}
+
+// expect: run http_stream_allowance_message(tasks) = true
+fn http_stream_allowance_message(tasks: Tasks) -> bool waits {
+    coalesced_wire(tasks, stream_allowance_message)
+}
+
 fn stream_decode_failure_incomplete(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let mut cfg = request_config()
     cfg.streams_max = 1
@@ -242,7 +267,7 @@ fn stream_decode_failure_incomplete(n: Net, c: Clock, tasks: Tasks) -> bool wait
     result.unwrap(router.add(mut routes, "GET", "/broken", router.Route(
         handler: undecodable_stream_route, body_max: None, upgrade_bytes: None, stream_bytes: Some(
         32768), steps: None)))
-    let (_server, addr) = listen_requests(n, c, tasks, take cfg, take routes)
+    let (_server, addr) = listen_requests(n, c, tasks, take cfg, take routes, ())
     let request = b"GET /broken HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"
     let received = exchange(n, c, addr, request, b"")
     let mut head = http1.head()
@@ -284,7 +309,7 @@ fn refused_segments_close_upload(n: Net, c: Clock, addr: Addr, take body: http_c
 fn refused_segments_close(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let mut routes: router.Builder[()] = router.builder()
     result.unwrap(router.add(mut routes, "POST", "/echo", router.raw(skip_body)))
-    let (_server, addr) = listen_requests(n, c, tasks, request_config(), take routes)
+    let (_server, addr) = listen_requests(n, c, tasks, request_config(), take routes, ())
     let fixed = refused_segments_close_upload(n, c, addr, Fixed(1), string.into_bytes("x"))
     let empty = refused_segments_close_upload(n, c, addr, Chunked, list.new())
     fixed && empty
@@ -295,4 +320,84 @@ fn refused_segments_close(n: Net, c: Clock, tasks: Tasks) -> bool waits {
 // expect: run http_client_refused_segments_close(tasks) = true
 fn http_client_refused_segments_close(tasks: Tasks) -> bool waits {
     coalesced_wire(tasks, refused_segments_close)
+}
+
+fn disk_asset_handler(req: http.Request, scratch: Region, mut out: http.Responder,
+    manifest: assets.Manifest) -> Result[http.Outcome, http.HandlerError] {
+    Ok(Reply(assets.respond(req, manifest)?))
+}
+
+fn receive_asset(n: Net, c: Clock, address: Addr, ranged: bool) -> bool waits {
+    let mut headers: List[http_client.Header] = list.new()
+    list.push(mut headers, http_client.Header(name: "Connection", value: Public(b"close")))
+    if ranged {
+        list.push(mut headers, http_client.Header(name: "Range", value: Public(
+            b"bytes=32773-92000")))
+    }
+    let req = http_client.Request(method: "GET", target: "/film.mp4", headers: take headers,
+        body: Fixed(0))
+    let deadline = clock.deadline_after_ms(host.mono_ns(c), 100000)
+    let mut client = result.unwrap(http_client.dial(n, address, "example.test", c, req, deadline))
+    result.unwrap(http_client.finish_request(mut client, 2056192))
+    let status: u16 = if ranged {
+        206
+    } else {
+        200
+    }
+    if http_client.status(http_client.head(client)) != status {
+        return false
+    }
+    let mut position: u64 = if ranged {
+        32773
+    } else {
+        0
+    }
+    let mut chunk: Bytes = list.with_capacity(8192)
+    loop {
+        list.clear(mut chunk)
+        if result.unwrap(http_client.read(mut client, mut chunk)) == 0 {
+            break
+        }
+        for value in chunk {
+            if value != int.narrow(position % 251) {
+                return false
+            }
+            position += 1
+        }
+    }
+    http_client.close(take client)
+    position == (if ranged {
+        92001u64
+    } else {
+        2056192u64
+    })
+}
+
+fn serve_disk_fixture(d: Dir, n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let manifest = result.unwrap(bound bytes 65536 {
+        result.unwrap(assets.from_dir(d))
+    })
+    let mut routes: router.Builder[assets.Manifest] = router.builder()
+    result.unwrap(router.add(mut routes, "GET", "/{path...}", router.raw(disk_asset_handler)))
+    let (_server, address) = listen_requests(n, c, tasks, request_config(), take routes,
+        take manifest)
+    receive_asset(n, c, address, false) && receive_asset(n, c, address, true)
+}
+
+// The file is 502 times the 4096-byte handler budget. The 64 KiB startup budget also rules
+// out preloading. The client verifies every byte of the full response and an unaligned range.
+// expect: run http_disk_asset_budget(dir, tasks) = true
+fn http_disk_asset_budget(d: Dir, tasks: Tasks) -> bool waits {
+    let mut chunk: Bytes = list.with_capacity(8032)
+    for i in 0u64 .. 8032 {
+        list.push(mut chunk, int.narrow(i % 251))
+    }
+    let mut dest = result.unwrap(file.open(d, "film.mp4", CreateNew))
+    for i in 0u64 .. 256 {
+        result.unwrap(file.write_all(mut dest, chunk))
+    }
+    result.unwrap(file.close(take dest))
+    coalesced_wire(tasks, scoped fn(n: Net, c: Clock, t: Tasks) -> bool waits {
+        serve_disk_fixture(d, n, c, t)
+    })
 }

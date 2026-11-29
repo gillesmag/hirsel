@@ -1,0 +1,115 @@
+// test-of: std.http
+// test-reason: Inspect the selected response body and headers for files read from a granted Dir.
+fn unused_asset_handler(req: Request, scratch: Region, mut out: Responder, state: ()) -> Result[
+    Outcome, HandlerError] {
+    Ok(Reply(response(204, b"", false)?))
+}
+
+// Exercise the responder against a parsed request, including its selected representation bytes.
+fn dir_asset(files: assets.Manifest, asset_path: Bytes, fields: Bytes) -> Response {
+    let mut input = b"GET "
+    list.extend(mut input, asset_path)
+    list.extend(mut input, b" HTTP/1.1\r\nHost: a\r\n")
+    list.extend(mut input, fields)
+    list.extend(mut input, b"\r\n")
+    let mut h = http1.head()
+    if http1.request(input, mut h) != Complete {
+        core.fail("invalid asset law request")
+    }
+    let (meta, _) = result.unwrap(request_policy(input, view h))
+    let names = result.unwrap(router.request_segments(asset_path))
+    let mut builder: router.Builder[()] = router.builder()
+    result.unwrap(router.add(mut builder, "GET", "/{path...}", router.raw(unused_asset_handler)))
+    let routes = result.unwrap(router.build(take builder))
+    let entry = option.unwrap(router.select(routes, b"GET", names))
+    let req = Request(input: view input, head: view h, meta, segments: take names,
+        route: view entry.pattern, route_tag: 0, peer: V4(0), inline_body: None, deadline: 0,
+        stop: None, state_max: 0, out_cap: 512)
+    result.unwrap(assets.respond(req, files))
+}
+
+fn asset_has(r: Response, name: Bytes, value: Bytes) -> bool {
+    for f in r.fields {
+        if http1.equal_ascii(bytebuf.as_bytes(f.name), name) {
+            return bytebuf.as_bytes(f.value) == value
+        }
+    }
+    false
+}
+
+fn media_range(files: assets.Manifest, asset_path: Bytes, fields: Bytes, status: u16, range: Bytes,
+    payload: Bytes) -> bool waits {
+    let r = dir_asset(files, asset_path, fields)
+    if r.status != status || response_length(r) != list.len(payload) || status != 416 && !asset_has(
+        r, b"Content-Type", b"audio/mpeg") || !asset_has(r, b"Accept-Ranges", b"bytes") {
+        return false
+    }
+    if range != b"" && !asset_has(r, b"Content-Range", range) {
+        return false
+    }
+    match r.body {
+        FileBody(span) => disk_bytes(span) == payload,
+        OwnedBody(data) => bytebuf.as_bytes(data) == payload,
+        _ => false,
+    }
+}
+
+fn disk_bytes(span: http_writer.FileSpan) -> Bytes waits {
+    let mut source = result.unwrap(file.open(span.root, span.path, Read))
+    let mut output: Bytes = list.new()
+    let mut block: Bytes = list.with_capacity(128)
+    if !http_writer.pump_file(mut source, span.offset, span.length, mut block, scoped fn(
+        data: Bytes) -> bool {
+        list.extend(mut output, data)
+        true
+    }) {
+        core.fail("short file response")
+    }
+    take output
+}
+
+// RFC 9110 §14: positions are zero-based and inclusive. A five-byte file ends at 4.
+// An oversized suffix covers all five bytes. An empty file has no byte at position 0.
+// expect: run http_dir_asset_ranges(dir) = true
+fn http_dir_asset_ranges(d: Dir) -> bool waits {
+    result.unwrap(dir.create_dir(d, "music"))
+    result.unwrap(file.write(d, "music/demo.MP3", b"hello"))
+    result.unwrap(file.write(d, "empty.mp3", b""))
+    let mut text: Bytes = list.new()
+    list.fill(mut text, 512, b'x')
+    result.unwrap(file.write(d, "style.css", text))
+    result.unwrap(file.write(d, "style.css.gz", flate.encode(Gzip, text, 6)))
+    let files = result.unwrap(assets.from_dir(d))
+    let song = b"/music/demo.MP3"
+    let zipped = dir_asset(files, b"/style.css", b"Accept-Encoding: gzip\r\n")
+    if zipped.status != 200 || !asset_has(zipped, b"Content-Encoding", b"gzip") || !asset_has(
+        zipped, b"Content-Type", b"text/css") {
+        return false
+    }
+    if let FileBody(span) = zipped.body {
+        if result.unwrap(flate.decode(Gzip, disk_bytes(span), 512)) != text {
+            return false
+        }
+    } else {
+        return false
+    }
+    let prefix = dir_asset(files, b"/style.css", b"Accept-Encoding: gzip\r\nRange: bytes=0-2\r\n")
+    let FileBody(span) = view prefix.body else {
+        return false
+    }
+    if prefix.status != 206 || !asset_has(prefix, b"Content-Encoding", b"gzip") || disk_bytes(
+        span) != b"\x1f\x8b\x08" {
+        return false
+    }
+    media_range(files, b"/empty.mp3", b"Range: bytes=-1\r\n", 200, b"", b"") && media_range(files,
+        song, b"Range: bytes=1-3\r\n", 206, b"bytes 1-3/5", b"ell") && media_range(files, song,
+        b"Range: bytes=3-\r\n", 206, b"bytes 3-4/5", b"lo") && media_range(files, song,
+        b"Range: bytes=-10\r\n", 206, b"bytes 0-4/5", b"hello") && media_range(files, song,
+        b"Range: bytes=7-\r\n", 416, b"bytes */5", b"") && media_range(files, b"/empty.mp3",
+        b"Range: bytes=0-0\r\n", 416, b"bytes */0", b"") && media_range(files, song,
+        b"Range: bytes=0-0,2-2\r\n", 200, b"", b"hello") && media_range(files, song,
+        b"Range: bytes=1-2\r\nIf-Range: \"stale\"\r\n", 200, b"", b"hello") && media_range(files,
+        b"/music/demo-2cf24dba.MP3",
+        b"Range: bytes=1-2\r\nIf-Range: \"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\"\r\n",
+        206, b"bytes 1-2/5", b"el")
+}

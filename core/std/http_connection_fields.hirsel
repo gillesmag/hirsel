@@ -318,3 +318,14 @@ pub fn transfer_framing(b: Bytes, h: View[http1.Head], fields: u64) -> Result[ht
     }
     Ok(Chunked)
 }
+
+/// Checks whether a handler can emit this response field.
+pub fn check(name: Bytes, value: Bytes) -> Result[(), http.HandlerError] {
+    if reserved_field(name) {
+        return Error(HeaderReserved)
+    }
+    if !valid_field(name, value) {
+        return Error(HeaderInvalid)
+    }
+    Ok(())
+}
