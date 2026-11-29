@@ -1,14 +1,13 @@
-"""Host execution and the Lane 1 interface.
+"""Host execution and the installed probe protocol.
 
-Install a reviewed rows.json and probes.py together. rows.json has version 1,
-a contract object, and rows with id, selector, group, oracle, optional fixed
-work, and metrics (each with name, units and rule). The candidate's manifest
-must match this installed manifest. probes.py is the installed driver:
+Install the reviewed Lane 1 rows.json, probes.py and its helpers together.
+Comparison rules come from the trusted controller. A new or modified row
+needs explicit qualification before joining the installed contract.
 
-  probes.py stage --bundle PATH --scratch PATH
+  perf_canary_native.py --driver PATH --bundle PATH
       Check the materialized images and emit one JSON object with input/image
       digests and tool/mount fingerprints.
-  probes.py measure --request PATH
+  perf_canary_native.py --driver PATH --request PATH
       The request contains scratch/bundle/checkout paths, CPU, PMU, selectors,
       phase deadlines and the stage receipt. Emit JSON lines `ready`,
       `result` (row, state, observed, work, metrics, argv, checksums and
@@ -33,7 +32,7 @@ import subprocess
 import sys
 import time
 
-from perf_canary_state import (PRIMARY, SECONDARY, accept_row, digest, read_json, valid_pmu, write_json)
+from perf_canary_state import accept_row, digest, read_json, write_json
 
 GIB = 1024 ** 3
 TARGET = '//:fast-perf-canary-inputs'
@@ -171,23 +170,44 @@ def check_execution_capability(client, deadline):
 
 
 def load_plan(path):
-    plan = read_json(path)
-    allowed_groups = {name for core in GROUPS for name, _ in core}
-    rows = plan['rows']
-    if (plan['version'] != 1 or not isinstance(plan['contract'], dict) or not rows or
-            len({row['id'] for row in rows}) != len(rows)):
+    reviewed = read_json(path)
+    if (not isinstance(reviewed, list) or not reviewed or
+            len({row['id'] for row in reviewed}) != len(reviewed)):
         raise ValueError('invalid or empty canary manifest')
-    for row in rows:
-        if (row['group'] not in allowed_groups or not row['id'] or not row['selector'] or
-                row['oracle'] is None or not row['metrics'] or
-                len({metric['name'] for metric in row['metrics']}) != len(row['metrics'])):
-            raise ValueError(f'invalid row {row["id"]}')
-        if row['group'] == 'dev' and row.get('phase') not in DEV_PHASES:
-            raise ValueError(f'missing dev phase for {row["id"]}')
-        if any(metric['rule'] not in PRIMARY.keys() | SECONDARY.keys() | {'scaling'}
-               for metric in row['metrics']):
-            raise ValueError(f'unknown metric rule in {row["id"]}')
-    return plan
+    rows = []
+    for row in reviewed:
+        probe = row['probe']
+        if (probe not in ('vector', 'doc', 'omap') or not row['id'] or row['oracle'] is None):
+            raise ValueError(f'unqualified installed row {row["id"]}')
+        metrics = [{'name': 'instructions', 'rule': 'instructions-3',
+                    'units': f'instructions/{row["unit"]}'}]
+        if probe == 'doc':
+            metrics.append({'name': 'throughput', 'rule': 'throughput', 'units': 'micro-MiB/s'})
+        work = int(row['argv'][2]) if probe == 'vector' else row['operations']
+        rows.append(row | {'selector': row['id'], 'group': probe, 'work': work,
+                           'metrics': metrics, 'build_target': TARGET})
+    return {'contract': {'protocol': 1, 'filesystem': 'probe-private-tmpfs'}, 'rows': rows}
+
+
+def probe_home(root):
+    return root / 'contract/bench/perf-canary'
+
+
+def unqualified_rows(reviewed_rows, candidate):
+    if not isinstance(candidate, list):
+        raise Refused('contract-mismatch', 'candidate has no canary row list')
+    reviewed = {row['id']: row for row in reviewed_rows}
+    pending = {}
+    seen = set()
+    for row in candidate:
+        row_id = row['id']
+        if not isinstance(row_id, str) or not row_id or row_id in seen:
+            raise Refused('contract-mismatch', 'candidate manifest has invalid or duplicate row IDs')
+        seen.add(row_id)
+        if row != reviewed.get(row_id):
+            pending[row_id] = {'id': row_id, 'selector': row_id, 'group': 'unqualified',
+                               'oracle': None, 'metrics': []}
+    return pending
 
 
 class Git:
@@ -302,6 +322,7 @@ class Scope:
             cache = self.checkout.parent / 'build-cache'
             cache.mkdir(exist_ok=True)
             setup.extend(['-p', 'MemoryMax=8G', '--setenv=XDG_CACHE_HOME=' + str(cache),
+                          '--setenv=CARGO_HOME=' + str(cache / 'cargo'),
                           '-p', f'ReadWritePaths={self.checkout} {self.work} {cache}'])
         else:
             scratch = self.work / self.group
@@ -410,7 +431,7 @@ def run_group(scope, argv, specs, scope_budget, directory, phases=None):
                                 raise ValueError('duplicate or changed result')
                         if phases and (not remaining_phases or spec['phase'] != remaining_phases[0]):
                             raise ValueError('out-of-order dev phase')
-                        message['raw_path'] = str(raw_path)
+                        message.setdefault('raw_path', str(raw_path))
                         observations[row] = message
                         milestone = f'result:{row}'
                         validated = accept_row(spec, message)
@@ -431,9 +452,12 @@ def run_group(scope, argv, specs, scope_budget, directory, phases=None):
                         raise ValueError(f'unexpected probe event {event} after {milestone}')
                 code = process.wait(timeout=deadline.remaining())
                 if code == 0 and milestone == 'done':
-                    outcome, reason = 'unavailable', 'probe finished without a result for this row'
                     if stopped_early:
-                        reason = 'Store insert prefix proved a regression'
+                        outcome, reason = 'unavailable', 'Store insert prefix proved a regression'
+                    elif planned.keys() == observations.keys():
+                        outcome, reason = 'complete', None
+                    else:
+                        outcome, reason = 'unavailable', 'probe finished without a result for this row'
                 elif code:
                     status = scope.result(scope_budget)
                     outcome = {'oom-kill': 'cap-exceeded', 'timeout': 'timeout'}.get(status, 'probe-failure')
@@ -448,7 +472,7 @@ def run_group(scope, argv, specs, scope_budget, directory, phases=None):
             process.wait(timeout=scope_budget.remaining())
     receipt = {'last_milestone': milestone, 'elapsed_s': scope_budget.clock() - start,
                'reason': reason, 'state': outcome, 'raw_path': str(raw_path)}
-    if outcome != 'unavailable':
+    if outcome not in ('complete', 'unavailable'):
         # A successful oracle before expiry can prove an early Store red, but
         # a hung teardown cannot supply a completed performance count.
         observations = {row: message for row, message in observations.items() if row in stopped_early}
@@ -486,8 +510,8 @@ def build_bundle(checkout, root, work, deadline, row=None):
         raise ValueError('build output missing')
     trace = command([buck, 'log', 'what-ran', '--format', 'json'], deadline, cwd=checkout).stdout
     (work / 're-actions.jsonl').write_text(trace)
-    stage = command([sys.executable, root / 'probes.py', 'stage', '--bundle', bundle,
-                     '--scratch', work], deadline, cwd=checkout)
+    stage = command([sys.executable, root / 'perf_canary_native.py', '--driver',
+                     probe_home(root) / 'probes.py', '--bundle', bundle], deadline, cwd=checkout)
     inputs = json.loads(stage.stdout)
     if any(not inputs.get(key) for key in ('inputs', 'images', 'tools', 'mounts')):
         raise ValueError('materialization omitted required provenance')
@@ -521,7 +545,8 @@ def measure(host, plan, build, work, deadline, clock):
                                      checkout=str(host.checkout), scratch=str(scratch), tmpfs=str(tmp / str(index)),
                                      deadline=scope_budget.end, phase_limits=phases,
                                      native_row_limit_s=10, fixture=plan['contract']))
-            argv = [sys.executable, root / 'probes.py', 'measure', '--request', request]
+            argv = [sys.executable, root / 'perf_canary_native.py', '--driver',
+                    probe_home(root) / 'probes.py', '--request', request]
             received, timings[group] = run_group(host.scope(group, cpus_for_groups[index]), argv, specs,
                                                   scope_budget, scratch, phases)
             local.update(received)
@@ -544,4 +569,4 @@ def measure(host, plan, build, work, deadline, clock):
 
 def fingerprint(plan, host, provenance, root):
     return digest({'plan': plan, 'host': host, 'tools': provenance['tools'], 'mounts': provenance['mounts'],
-                   'probe_driver': digest((root / 'probes.py').read_text())})
+                   'probe_driver': digest((probe_home(root) / 'probes.py').read_text())})

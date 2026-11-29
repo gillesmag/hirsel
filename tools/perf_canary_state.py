@@ -20,7 +20,7 @@ RUNGS = (256, 2048, 8192)
 PRIMARY = {'instructions-3': 3, 'instructions-5': 5, 'elf': 0, 'rechecked': 0, 'switches': 10}
 SECONDARY = {'dev-rss': (10, 4096), 'place-rss': (10, 256), 'dev-time': (25, 100_000_000),
              'throughput': (-20, 0), 'churn-rss': (0, 4096), 'churn-resources': (0, 0)}
-ROW_FAILURES = {'timeout', 'pmu-invalid', 'unavailable', 'cap-exceeded', 'probe-failure'}
+ROW_FAILURES = {'timeout', 'pmu-invalid', 'unavailable', 'unbaselined', 'cap-exceeded', 'probe-failure'}
 
 
 def digest(value):
@@ -104,7 +104,7 @@ DecimalPercent = re.compile(r'100(?:\.0+)?')
 
 
 def evidence_for(spec, observed):
-    row = {'row': spec['id'], 'selector': spec['selector'], 'phase_scope': spec['group'],
+    row = {'row': spec['id'], 'selector': spec['selector'], 'phase_scope': spec.get('scope', spec['group']),
            'expected': spec['oracle'], 'units': {metric['name']: metric['units'] for metric in spec['metrics']},
            'argv': [], 'observed': None, 'work': None, 'events': None, 'checksums': None,
            'raw_path': None, 'last_milestone': None, 'elapsed_s': None,
@@ -384,7 +384,7 @@ class Store:
                  'contract-mismatch', 'rewritten-history', 'dirty-checkout'}
         stage = report.get('failed_stage')
         category = report.get('infrastructure') or status
-        if category in infra:
+        if category in infra or (category == 'unbaselined' and stage is not None):
             self.event(db, report, [sha, category, stage], 'infrastructure', RECIPIENTS[:1],
                        status=category, stage=stage)
         if stage is None:

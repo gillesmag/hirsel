@@ -15,7 +15,7 @@ import time
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from perf_canary_runner import Deadline, Git, Refused, execution_properties, properties, run_group
+from perf_canary_runner import Deadline, Git, Refused, execution_properties, probe_home, properties, run_group
 from perf_canary_state import Store, compare, read_json, select_candidate, store_scaling, utc, write_json
 
 loader = SourceFileLoader('fast_perf_canary', str(Path(__file__).resolve().parents[1] / 'fast-perf-canary'))
@@ -332,15 +332,30 @@ class CanaryLaw(unittest.TestCase):
                              build=lambda *args: dict(bundle='fake', provenance={'tools': {}, 'mounts': {}}),
                              measurements=lambda *args: (fixture(), {}))
         c.pmu = lambda *_: None
-        plan = dict(version=1, contract={'version': 'fixture'}, rows=PLAN)
-        write_json(self.root / 'rows.json', plan)
-        write_json(self.root / 'main/bench/perf-canary/rows.json', plan)
-        (self.root / 'probes.py').write_text('fake probes')
+        c.plan = lambda: dict(contract={'version': 'fixture'}, rows=PLAN)
+        write_json(probe_home(self.root) / 'rows.json', PLAN)
+        candidate = self.root / 'main/bench/perf-canary/rows.json'
+        write_json(candidate, PLAN)
+        (probe_home(self.root) / 'probes.py').write_text('fake probes')
         write_json(c.active, c.new('hourly', 'main'))
         c.work()
         final = read_json(self.root / 'current/canary.json')
         self.assertEqual(final['status'], 'contract-mismatch', final.get('reason'))
         self.assertEqual(final['candidate_sha'], SHA2)
+        self.assertEqual(self.store.state()['green']['sha'], SHA1)
+
+        added = dict(id='store/insert', selector='insert', group='store-insert')
+        changed = PLAN[0] | {'oracle': {'answer': 8}}
+        write_json(candidate, [changed, *PLAN[1:], added])
+        c.wall = lambda: self.now + 6
+        write_json(c.active, c.new('hourly', 'main'))
+        c.work()
+        final = read_json(self.root / 'current/canary.json')
+        self.assertEqual((final['status'], final['complete']), ('unbaselined', False))
+        rows = {row['row']: row for row in final['rows']}
+        for row_id in ('towers', 'store/insert'):
+            self.assertEqual(rows[row_id]['state'], 'unbaselined')
+            self.assertEqual(rows[row_id]['metrics'], {})
         self.assertEqual(self.store.state()['green']['sha'], SHA1)
 
     def test_hanging_groups_stop_owned_children_and_allow_independent_probe(self):

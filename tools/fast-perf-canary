@@ -17,7 +17,7 @@ import time
 
 from perf_canary_runner import (Deadline, Git, Host, PMU, Refused, STAGES, TARGET, WORK_LIMIT,
                                build_bundle, command, fingerprint, load_plan, measure,
-                               stop_owned)
+                               probe_home, stop_owned, unqualified_rows)
 from perf_canary_state import (EVENT_ID, RECIPIENTS, RUN_ID, SCHEMA, SHA, Store, atomic_file,
                               compare, read_json, render, select_candidate, utc, write_json)
 
@@ -99,7 +99,7 @@ class Controller:
                     stage='fetch-select-admit', stages={}, row=None)
 
     def plan(self):
-        manifest = self.root / 'rows.json'
+        manifest = probe_home(self.root) / 'rows.json'
         if not manifest.is_file():
             raise Refused('contract-mismatch', 'trusted Lane 1 rows.json has not been installed')
         return load_plan(manifest)
@@ -234,8 +234,15 @@ class Controller:
             rows = plan['rows']
             candidate = self.git.checkout / 'bench/perf-canary/rows.json'
             driver = candidate.with_name('probes.py')
-            if (not candidate.is_file() or read_json(candidate) != plan or not driver.is_file()
-                    or driver.read_bytes() != (self.root / 'probes.py').read_bytes()):
+            reviewed = read_json(probe_home(self.root) / 'rows.json')
+            candidate_rows = read_json(candidate) if candidate.is_file() else None
+            if pending := unqualified_rows(reviewed, candidate_rows):
+                rows = [pending.pop(row['id'], row) for row in rows] + list(pending.values())
+                observations = {row['id']: dict(state='unbaselined', reason='row contract awaits qualification')
+                                for row in rows if row['group'] == 'unqualified'}
+                raise Refused('unbaselined', 'candidate rows await qualification')
+            if (candidate_rows != reviewed or not driver.is_file()
+                    or driver.read_bytes() != (probe_home(self.root) / 'probes.py').read_bytes()):
                 raise Refused('contract-mismatch', 'candidate manifest or probe driver differs from the installed contract')
             if receipt['row']:
                 rows = [row for row in rows if row['id'] == receipt['row']]
