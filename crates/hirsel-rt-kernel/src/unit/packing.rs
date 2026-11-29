@@ -2,6 +2,18 @@
 use crate::unit::{ledger::conn::ConnCore, sockets::CrossingSockets};
 use hirsel_core_layout::cross::{self, CLIENT, ELEMENT, PADDING, SEQ, SHARED};
 use std::{borrow::Cow, mem::MaybeUninit, ops::Range, ptr};
+
+unsafe extern "C" {
+    /// Drop a socket a discarded item owned in the current unit.
+    /// # Safety
+    /// Consumes one live socket, directional half or listener carrier exactly once.
+    pub fn hirsel_core_socket_drop(context: *mut crate::Context, key: u64);
+    /// Drop a media handle a discarded item owned.
+    /// # Safety
+    /// The live media handle moves to this call and is never used again.
+    pub fn hirsel_core_media_drop(context: *mut crate::Context, handle: u64);
+}
+
 pub fn round8(n: u64) -> u64 {
     n.div_ceil(8) * 8
 }

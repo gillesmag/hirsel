@@ -226,13 +226,6 @@ pub unsafe extern "C" fn hirsel_core_raise_capacity(
 use hirsel_rt_kernel::object_abi::Allocation;
 use std::ptr::{self, NonNull};
 
-/// `rt.dest_id`: a fresh destination identity. No admission, allocation or
-/// failure status. Identities never wrap; exhausting u64 is a run stop (FAIL-15).
-#[unsafe(no_mangle)]
-pub extern "C" fn hirsel_core_dest_id() -> u64 {
-    crate::destination::next()
-}
-
 unsafe fn map_hash_range<'a>(data: *const u8, len: u64) -> &'a [u8] {
     if len == 0 {
         &[]

@@ -1,7 +1,7 @@
 //! ABI fixtures for FORM v1b's ordinary producer code. Writers and compact
 //! checks are emitted code; this runtime owns identity, storage and refunds.
 
-use crate::{abi::*, context};
+use crate::{abi::*, context, destination::hirsel_core_dest_id};
 use hirsel_core_layout::charge;
 use hirsel_rt_kernel::{Context, limit::Capacity, object_abi, region};
 use std::ptr::NonNull;

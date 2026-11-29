@@ -72,7 +72,8 @@ pub(crate) fn current_program() -> Option<&'static EmbedProgram> {
 
 /// Called by `units_lang.rs::hirsel_core_conn_new` to capture the embedded place's
 /// `Dialer` client handle when armed by `runner.operate_with_report`.
-pub(crate) fn maybe_capture_dialer(client: &hirsel_rt_kernel::unit::ledger::conn::Client) {
+#[unsafe(export_name = "hirsel_rt_unit_conn_opened")]
+fn maybe_capture_dialer(client: &hirsel_rt_kernel::unit::ledger::conn::Client) {
     launch::maybe_capture_dialer(client);
 }
 

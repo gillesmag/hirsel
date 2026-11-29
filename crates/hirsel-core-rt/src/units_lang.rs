@@ -342,7 +342,7 @@ pub unsafe extern "C" fn hirsel_core_conn_new(
         let (u, owners, bytes) = (unit(), (*item).owners(), (*item).bytes as usize);
         let (inbox, client) = u.ctx.conn_open(cap, logical, b, bytes, owners);
         #[cfg(not(feature = "standalone"))]
-        crate::embed::maybe_capture_dialer(&client);
+        hirsel_rt_kernel::unit::ledger::conn::opened(&client);
         let key = Arc::as_ptr(&inbox.0) as usize;
         let ih = Box::into_raw(Box::new(InboxH {
             files: (*context).host_files,

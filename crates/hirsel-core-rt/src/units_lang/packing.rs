@@ -1,7 +1,9 @@
 //! Rebuild or drop an item in the destination unit.
 use super::*;
 use hirsel_core_layout::{abi_layout, cross};
-use hirsel_rt_kernel::unit::packing::{copy_elements, seq_charge};
+use hirsel_rt_kernel::unit::packing::{
+    copy_elements, hirsel_core_media_drop, hirsel_core_socket_drop, seq_charge,
+};
 /// Free the seq buffers of a value whose content has been copied out; its
 /// clients have moved and are not touched. `context` is the running task's
 /// when the caller has it.
@@ -100,7 +102,7 @@ pub(super) unsafe fn drop_packed_owners(
         let keys = sockets.discard();
         for key in keys {
             // SAFETY: the item owned this socket in the current unit.
-            unsafe { crate::net::hirsel_core_socket_drop(context, key) };
+            unsafe { hirsel_core_socket_drop(context, key) };
         }
     }
     for o in owners {
@@ -113,7 +115,7 @@ pub(super) unsafe fn drop_packed_owners(
         } else if o[1] == MEDIA {
             // SAFETY: the packed item still owns the live media word.
             unsafe {
-                crate::media::hirsel_core_media_drop(context, word(flat.add(o[0] as usize)));
+                hirsel_core_media_drop(context, word(flat.add(o[0] as usize)));
             }
         } else if o[1] == SHARED {
             // SAFETY: the item moved this holder here and no one received it.

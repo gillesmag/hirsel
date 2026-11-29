@@ -377,6 +377,14 @@ impl Inbox {
 #[repr(align(64))]
 pub struct Client(pub Arc<ConnCore>);
 
+unsafe extern "Rust" {
+    /// A unit's code opened a connection in an embedded place: the embedding
+    /// may keep a clone of `client`. A standalone program neither defines nor
+    /// calls it.
+    #[link_name = "hirsel_rt_unit_conn_opened"]
+    pub safe fn opened(client: &Client);
+}
+
 impl Client {
     pub fn receiver_port(&self) -> &super::Port {
         &self.0.owner
