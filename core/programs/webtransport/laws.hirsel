@@ -246,12 +246,12 @@ fn qpack_static_vectors() -> Result[(), ()] {
 
 fn huffman_vector(plain: Bytes, coded: Bytes) {
     let mut out: Bytes = list.new()
-    qpack.huffman_encode(plain, mut out)
-    if out != coded || qpack.huffman_len(plain) != list.len(coded) {
+    std.field_coding.huffman_encode(plain, mut out)
+    if out != coded || std.field_coding.huffman_len(plain) != list.len(coded) {
         fail("RFC 7541 Huffman encode")
     }
     let mut back: Bytes = list.new()
-    result.unwrap(qpack.huffman_decode(coded, 0, list.len(coded), 1024, mut back))
+    result.unwrap(std.field_coding.huffman_decode(coded, 0, list.len(coded), 1024, mut back))
     if back != plain {
         fail("RFC 7541 Huffman decode")
     }
@@ -259,7 +259,7 @@ fn huffman_vector(plain: Bytes, coded: Bytes) {
 
 fn huffman_refused(coded: Bytes) {
     let mut back: Bytes = list.new()
-    if let Error(Decompression) = qpack.huffman_decode(coded, 0, list.len(coded), 1024,
+    if let Error(Malformed) = std.field_coding.huffman_decode(coded, 0, list.len(coded), 1024,
         mut back) {} else {
         fail("a malformed Huffman string decoded")
     }
@@ -268,8 +268,8 @@ fn huffman_refused(coded: Bytes) {
 fn round_trip(plain: Bytes, mut coded: Bytes, mut back: Bytes) {
     list.clear(mut coded)
     list.clear(mut back)
-    qpack.huffman_encode(plain, mut coded)
-    result.unwrap(qpack.huffman_decode(coded, 0, list.len(coded), 3, mut back))
+    std.field_coding.huffman_encode(plain, mut coded)
+    result.unwrap(std.field_coding.huffman_decode(coded, 0, list.len(coded), 3, mut back))
     if back != plain {
         fail("a byte string did not survive a Huffman round trip")
     }
@@ -321,8 +321,8 @@ fn huffman_round_trip_and_vectors() -> Result[(), ()] {
     huffman_refused(hex(b"18"))
     // A decode that would pass its limit stops there.
     let mut short: Bytes = list.new()
-    if let Error(TooLarge) = qpack.huffman_decode(hex(b"f1e3c2e5f23a6ba0ab90f4ff"), 0, 12, 14,
-        mut short) {} else {
+    if let Error(TooLong) = std.field_coding.huffman_decode(hex(b"f1e3c2e5f23a6ba0ab90f4ff"), 0, 12,
+        14, mut short) {} else {
         fail("a Huffman decode ran past its limit")
     }
     same(list.len(short), 14, "the decode stopped at its limit")
@@ -435,9 +435,9 @@ fn wt_total_law(wire: Bytes) -> Result[(), String] {
     }
     // 4. Huffman: an accepted string re-encodes to exactly the consumed bytes (RFC 7541 §5.2 padding).
     let mut plain: Bytes = list.new()
-    if let Ok(()) = qpack.huffman_decode(wire, 0, len, 1u64 << 20, mut plain) {
+    if let Ok(()) = std.field_coding.huffman_decode(wire, 0, len, 1u64 << 20, mut plain) {
         let mut re: Bytes = list.new()
-        qpack.huffman_encode(plain, mut re)
+        std.field_coding.huffman_encode(plain, mut re)
         if re != wire {
             return Error(string.from("Huffman string did not re-encode to the consumed bytes"))
         }
