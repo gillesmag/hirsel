@@ -19,6 +19,10 @@ pub fn set_speaker(mut u: Unit, profile: router.SpeakerProfile) {
     router.set_speaker(mut u.r, profile)
 }
 
+pub fn set_keyframe_min(mut u: Unit, interval_ns: u64) {
+    router.set_keyframe_min(mut u.r, interval_ns)
+}
+
 // A partial send commits only its accepted prefix. Keep every other wake pending
 // so a refused write can retry on the next turn, even without another post.
 fn doorbells(mut u: Unit, clock: Clock, mut sock: UdpSocket) waits {

@@ -279,7 +279,7 @@ pub fn published_mask(r: Router, room: peer.RoomId, p: PublicationId) -> Option[
 fn pause_ns(r: Router, room: peer.RoomId) -> u64 {
     let ms: u64 = match room_at(r, room) {
         Some(ri) => int.widen(r.rooms[ri].limits.pause_delay_ms),
-        None => int.widen(DEFAULT_PAUSE_DELAY_MS),
+        None => int.widen(DEFAULT_ROOM.pause_delay_ms),
     }
     ms * MS_NS
 }

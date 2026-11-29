@@ -199,6 +199,7 @@ fn unit_task(take s: Start) -> Result[(), ServeError] waits {
     units.reserve_pool(mut u, bounds)
     units.set_timing(mut u, timing.udp)
     units.set_speaker(mut u, timing.speaker)
+    units.set_keyframe_min(mut u, timing.keyframe_min_ns)
     units.set_rates(mut u, rates)
     let home = Home(id: unit_identity(random, clock)?, at: at, policy: take policy, limits: session)
     let mut sock = take socket
@@ -396,9 +397,8 @@ pub fn serve_pool[M: codec + send](take p: Pool[M]) -> Result[(), ServeError] wa
     if !peer.dtls_transport_fits(session.dtls_transport) {
         return Error(Router(Peer(Dtls(Config))))
     }
-    let Some(slots) = peer.repair_slots(session.repair_profile) else {
-        return Error(Router(Peer(RepairConfig)))
-    }
+    let slots = peer.repair_slots(session.repair_profile) ?=> |which| Router(Peer(RepairConfig(
+        which)))
     peer.check_session(session.session_profile) ?=> |which| Router(Peer(SessionConfig(which)))
     let _ = peer.estimator(session, slots) ?=> |take e| Router(Peer(take e))
     check_timing(timing) ?=> |take e| Timers(take e)
@@ -525,6 +525,7 @@ pub fn serve_pool[M: codec + send](take p: Pool[M]) -> Result[(), ServeError] wa
     units.reserve_pool(mut u, bounds)
     units.set_timing(mut u, timing.udp)
     units.set_speaker(mut u, timing.speaker)
+    units.set_keyframe_min(mut u, timing.keyframe_min_ns)
     units.set_rates(mut u, rates)
     let home = Home(id: unit_identity(random, clock)?, at: at, policy: policy, limits: session)
     let mut free: List[u64] = list.new()

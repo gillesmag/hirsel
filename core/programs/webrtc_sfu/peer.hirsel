@@ -42,7 +42,7 @@ pub const DTLS_DEFAULT: dtls.Transport = dtls.DEFAULT_TRANSPORT
 
 pub type PeerError = Sdp(sdp.SdpError) | Fenced | Closed | Ice(stun_ice.IceError) | Dtls(
     dtls.DtlsError) | Srtp(srtp.SrtpError) | Rtp(rtp.header.WriteError) | Capacity(Capacity)
-    | RepairConfig | EstimatorConfig | SessionConfig(SessionBound) | IngressFailure
+    | RepairConfig(RepairBound) | EstimatorConfig | SessionConfig(SessionBound) | IngressFailure
 
 /// One drop counter per reason. Every dropped datagram raises exactly one.
 pub type Drops: key {
@@ -516,17 +516,17 @@ fn copied(b: Bytes) -> Bytes {
 /// The heap bytes one session at `limits` reserves beyond its `PeerSession` value
 /// (RTC-10 `room_cost`), from the bounds `open` and `add_track` allocate with: its
 /// sections, ICE responder, congestion logs and bandwidth estimator, pacer and payload
-/// slab, egress scratch, and a full set of down-tracks. Not included, because their size is the peer's input and not a bound:
-/// the agreed SDP and section mids, ICE credentials, and DTLS and SRTP state.
+/// slab, egress scratch, a full set of down-tracks, and the agreement it keeps
+/// (`retained_sdp`). Not included, because their size is the peer's input and not a
+/// bound: ICE credentials, and DTLS and SRTP state.
 pub fn session_heap(limits: PeerLimits) -> u64 {
-    let Some(window) = repair_window(limits.repair_profile) else {
+    let Ok(window) = repair_window(limits.repair_profile) else {
         return 0xffffffffffffffff
     }
     let n: u64 = int.widen(limits.pacer_packets)
     let tracks: u64 = int.widen(limits.down_tracks)
     let paced: Option[Paced] = None
-    // The first list.try_reserve allocates at least four elements.
-    let acked_slots: u64 = order.max(4, int.widen(window.packets))
+    let acked_slots: u64 = int.widen(window.packets)
     let Ok(plan) = estimator(limits, window.packets) else {
         return 0xffffffffffffffff
     }
@@ -538,14 +538,54 @@ pub fn session_heap(limits: PeerLimits) -> u64 {
         bytes[Paced], n)
     sum += seq_of(1, SLOT + 128) + 2 * seq_of(1, SLOT) + seq_of(1, 2) + seq_of(1, DD_LIMIT)
     sum += seq_of(bytes[u32], ssrcs(limits))
+    sum += retained_sdp(limits.session_profile)
     int.saturating_add(rtp.bwe.bwe_heap(plan), sum + seq_of(bytes[Track], tracks) + seq_of(
         bytes[u16], tracks) + tracks * track_heap(window, limits.session_profile) + seq_of(bytes[(
         u16, u16)], int.widen(limits.session_profile.nack_pairs)))
 }
 
+/// The heap bytes a session reserves for the agreement it keeps: `SDP_RETAIN` bytes
+/// per byte of the profile's `sdp_limit` (RTC-10 Sizing).
+pub fn retained_sdp(profile: SessionProfile) -> u64 {
+    SDP_RETAIN * int.widen(profile.sdp_limit)
+}
+
+/// What the session's copies of `agreed` charge: the agreement in force, each
+/// section's own copy, and each section's MID.
+pub fn retained_need(agreed: sdp.Negotiated) -> u64 {
+    let mut sum = sdp.negotiated_heap(agreed)
+    for a in agreed.sections {
+        sum += sdp.agreed_heap(a)
+        if a.mid_len != 0 {
+            sum += seq_of(1, int.widen(a.mid_len))
+        }
+    }
+    sum
+}
+
+/// Refuse an agreement whose kept copies need more than the session reserved for them.
+fn check_retained(agreed: sdp.Negotiated, limits: PeerLimits) -> Result[(), PeerError] {
+    let need = retained_need(agreed)
+    let reserved = retained_sdp(limits.session_profile)
+    if need > reserved {
+        return Error(Capacity(Capacity(requested: need, available: reserved)))
+    }
+    Ok(())
+}
+
+/// The estimator's reservation at the profile's rate bounds. A start estimate outside
+/// them is refused under the bound it crosses.
 pub fn estimator(limits: PeerLimits, packets: u32) -> Result[rtp.bwe.Reservation, PeerError] {
-    Ok(rtp.bwe.reservation(rtp.bwe.Config(start_bps: limits.start_bps, min_bps: 30000,
-        max_bps: 20000000, arrival_slots: packets), limits.rtp_profile) ?=> |_| EstimatorConfig)
+    let profile = limits.session_profile
+    if limits.start_bps < profile.min_bps {
+        return Error(SessionConfig(MinBps))
+    }
+    if limits.start_bps > profile.max_bps {
+        return Error(SessionConfig(MaxBps))
+    }
+    Ok(rtp.bwe.reservation(rtp.bwe.Config(start_bps: limits.start_bps, min_bps: profile.min_bps,
+        max_bps: profile.max_bps, arrival_slots: packets),
+        limits.rtp_profile) ?=> |_| EstimatorConfig)
 }
 
 /// The receive-side share of one session's DTLS handshake.
@@ -589,11 +629,10 @@ pub fn open(take local: sdp.LocalEnd, take cert: dtls.Identity, r: Random, base:
     if !dtls_transport_fits(limits.dtls_transport) {
         return Error(Dtls(Config))
     }
-    let Some(window) = repair_window(limits.repair_profile) else {
-        return Error(RepairConfig)
-    }
+    let window = repair_window(limits.repair_profile) ?=> |which| RepairConfig(which)
     check_session(limits.session_profile) ?=> |which| SessionConfig(which)
     let plan = estimator(limits, window.packets)?
+    check_retained(agreed, limits)?
     let sections = build_sections(agreed, limits)?
     let credentials = stun_ice.credentials(copied(local.ice_ufrag), copied(
         local.ice_pwd)) ?=> |take e| Ice(e)

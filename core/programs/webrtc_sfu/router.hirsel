@@ -363,18 +363,15 @@ pub opaque type Router {
     // The pool's bounds, once `reserve_pool` holds its row lists (RTC-10 Sizing).
     pool: Option[PoolBounds],
     // The pool's active-speaker profile (RTC-6).
-    speaker: SpeakerProfile
+    speaker: SpeakerProfile,
+    // The pool's least time between keyframe requests for one encoding (RTC-7).
+    keyframe_min_ns: u64
 }
 
 /// The maximum encodings per publication and the stride of RTP-11 source IDs.
 pub const ENCODINGS_MAX: u64 = 4
 
-/// Default delay before an unwanted encoding leaves the published mask.
-pub const DEFAULT_PAUSE_DELAY_MS: u32 = 5000
-
 const RING_SLOT: u64 = 1500
-
-const MIN_INTERVAL_NS: u64 = 100000000
 
 /// Unit indices are bits in the fan-out and doorbell masks.
 pub const UNITS_MAX: u16 = 64
@@ -394,7 +391,7 @@ pub fn on_unit(r: Random, clock: Clock, unit: u16) -> Router {
         unrequested: 0, ring_misses: 0, unparsed: 0, unmapped: 0, refused: 0, unknown: 0, stale: 0,
         over_open: 0), posts: list.new(), parked: list.new(), empty: shared.new(list.new()),
         notices: list.new(), moved: false, rates: None, opens: full(), pool: None,
-        speaker: DEFAULT_SPEAKER)
+        speaker: DEFAULT_SPEAKER, keyframe_min_ns: DEFAULT_KEYFRAME_MIN_NS)
 }
 
 /// Route RTC-6 score changes to the configured cascade door.
@@ -762,7 +759,7 @@ fn add_publication(mut r: Router, room: peer.RoomId, who: peer.Gen, section: u8,
         // Every encoding starts published: the publisher sends all of them until a
         // mask says otherwise (RTC-6).
         list.push(mut encodings, Encoding(ssrc: 0, keyframes: rtp.loss.keyframes(shape.fir,
-            MIN_INTERVAL_NS), interval: MIN_INTERVAL_NS, vp9: media_bits.unit.vp9_layers(),
+            r.keyframe_min_ns), interval: r.keyframe_min_ns, vp9: media_bits.unit.vp9_layers(),
             svc: no_svc(), rate: 0, counted: 0, planned: 0, idle: false, empty: 0, wanting: 0,
             demand: 0, on: true, since: None, remote_seq: None, remote_ts: 0,
             structure: media_bits.dependency.empty(), structure_frame: None, last: None, last_ts: 0,

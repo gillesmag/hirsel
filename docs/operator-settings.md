@@ -928,6 +928,12 @@ The SFU binds this `u64` at open. Defaults to 800,000,000 nanoseconds. Refuses z
 
 The SFU binds this `u8` at open. Defaults to 2 windows. Refuses zero. A measured stream that sends nothing for this many one-second rate windows in a row, while the publication sends, counts as stopped.
 
+<a id="place-sfu-keyframe-min-ns"></a>
+
+## `place.sfu.keyframe_min_ns`
+
+The SFU binds this `u64` at open. Defaults to 100,000,000 nanoseconds. Refuses zero. One encoding is asked for a keyframe at most once in this time, or once in the publisher's round-trip time when that is longer.
+
 <a id="place-moq-requests"></a>
 
 ## `place.moq.requests`
@@ -1035,6 +1041,60 @@ The SFU binds this `u64` at open. Defaults to 5,000,000,000 nanoseconds. Refuses
 ## `place.sfu.probe_initial_retry_ns`
 
 The SFU binds this `u64` at open. Defaults to 1,000,000,000 nanoseconds. Refuses zero and more than `probe_retry_ns`. The wait between probe clusters during the initial period.
+
+<a id="place-sfu-sdp-limit"></a>
+
+## `place.sfu.sdp_limit`
+
+The SFU binds this `u32` at open. Defaults to 32,000 bytes. Refuses zero and more than 32,000, the longest text the SDP reader takes. A remote offer or answer longer than this is refused before it is read. Each session reserves four heap bytes per byte of this limit for the agreement it keeps, and refuses an agreement that needs more.
+
+<a id="place-sfu-rid-limit"></a>
+
+## `place.sfu.rid_limit`
+
+The SFU binds this `u8` at open. Defaults to 16 bytes. Refuses zero and more than 16, the longest RID the SDP reader holds. A remote description that names a longer RID is refused.
+
+<a id="place-sfu-min-bps"></a>
+
+## `place.sfu.min_bps`
+
+The SFU binds this `u64` at open. Defaults to 30,000 bit/s. Refuses zero and more than `max_bps`. The bandwidth estimate never falls below this. A session whose start estimate is lower is refused.
+
+<a id="place-sfu-max-bps"></a>
+
+## `place.sfu.max_bps`
+
+The SFU binds this `u64` at open. Defaults to 20,000,000 bit/s. Refuses more than 352,547,473,663 bit/s, the most the loss controller's arithmetic holds. The bandwidth estimate never rises above this. A session whose start estimate is higher is refused. Probe clusters are funded at twice this rate.
+
+<a id="place-sfu-repair-pps"></a>
+
+## `place.sfu.repair_pps`
+
+The SFU binds this `u32` at open. Defaults to 1,024 packets per second. Refuses zero. The packet rate one session's repair history and feedback are sized for. The session price funds the history at this rate for every down-track.
+
+<a id="place-sfu-repair-history-ns"></a>
+
+## `place.sfu.repair_history_ns`
+
+The SFU binds this `u64` at open. Defaults to 1,000,000,000 nanoseconds. Refuses a history that holds fewer than 4 or more than 32,768 packets at `repair_pps`. A sent packet can be resent for this long. The history also bounds the sequence range a NACK can name without ambiguity.
+
+<a id="place-sfu-repair-feedback-ns"></a>
+
+## `place.sfu.repair_feedback_ns`
+
+The SFU binds this `u64` at open. Defaults to 50,000,000 nanoseconds. Refuses zero and more than `repair_history_ns`. The longest gap between two feedback packets the per-track counters cover.
+
+<a id="place-sfu-pause"></a>
+
+## `place.sfu.pause`
+
+The SFU binds this `bool` at open. Defaults to off. On, the bandwidth budget may pause a video down-track whose lowest encoding does not fit. Off, the lowest encoding is always sent.
+
+<a id="place-sfu-pause-delay-ms"></a>
+
+## `place.sfu.pause_delay_ms`
+
+The SFU binds this `u32` at open. Defaults to 5,000 milliseconds. Accepts the full u32 range. An encoding no subscriber wants stays published for this long before the publisher is told to stop it. Zero stops it at once.
 
 <a id="place-rtp-bwe-start-ns"></a>
 

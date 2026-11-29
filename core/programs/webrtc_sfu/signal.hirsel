@@ -78,8 +78,9 @@ pub const REFUSED_OFFER_TOO_LARGE: u32 = 11
 
 pub const REFUSED_PUBLISH_DENIED: u32 = 12
 
-/// The longest offer SDP the adapter builds a session from: RTC-1's text bound, inside
-/// one `runner.MESSAGE_MAX` room message (RTC-8 Offer size).
+/// The longest offer SDP any adapter builds a session from: RTC-1's text bound, inside
+/// one `runner.MESSAGE_MAX` room message (RTC-8 Offer size). A pool's session profile
+/// may lower it (`offer_limit`).
 pub const OFFER_MAX: u64 = sdp.TEXT_LIMIT
 
 // An admission's place in its life: no offer yet, a build asked of its home unit, its
@@ -157,6 +158,8 @@ type Signaling = Live | Lost(Recovery)
 pub opaque type Adapter[M] {
     room: peer.RoomId,
     limits: router.RoomLimits,
+    // The longest offer the adapter builds a session from, at most `OFFER_MAX`.
+    offer_max: u64,
     embed: Embed[M],
     // The service's own peer number, and its numbers from before a rejoin whose
     // `Left` has not come yet: none of them is ever admitted.
@@ -204,12 +207,18 @@ pub fn adapter[M: codec](room: peer.RoomId, limits: router.RoomLimits, take embe
     Adapter[M] {
     let mut jobs: List[Job] = list.new()
     list.push(mut jobs, Job(change: Open(room: room, limits: limits), after: Opening))
-    Adapter(room: room, limits: limits, embed: take embed, you: None, former: list.new(),
-        incarnation: None, applied: 0, seats: list.new(), epoch: 0, pubs: list.new(), bridge: None,
-        bridge_serial: 0, bridge_events: list.new(), signaling: Live, calling: None,
-        jobs: take jobs, fencing: list.new(), gone: list.new(), builds: list.new(),
-        answers: list.new(), relaying: None, unix_s: 0, revokes: list.new(), life: Serving,
-        opening: None, refused: false)
+    Adapter(room: room, limits: limits, offer_max: OFFER_MAX, embed: take embed, you: None,
+        former: list.new(), incarnation: None, applied: 0, seats: list.new(), epoch: 0,
+        pubs: list.new(), bridge: None, bridge_serial: 0, bridge_events: list.new(),
+        signaling: Live, calling: None, jobs: take jobs, fencing: list.new(), gone: list.new(),
+        builds: list.new(), answers: list.new(), relaying: None, unix_s: 0, revokes: list.new(),
+        life: Serving, opening: None, refused: false)
+}
+
+/// Bind the session profile's `sdp_limit`: a longer offer is refused with code 11
+/// before any build. The caller checked the profile.
+pub fn offer_limit[M](mut a: Adapter[M], sdp_limit: u32) {
+    a.offer_max = int.widen(sdp_limit)
 }
 
 /// Give the adapter a relay: from now on each admission is minted TURN credentials and

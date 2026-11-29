@@ -118,8 +118,8 @@ fn shapes() -> List[Filled] {
 }
 
 // Every participant's session for `room`, established outside any bound: what the
-// handshake leaves (DTLS and SRTP state, the agreed SDP, ICE credentials) is sized by
-// input and left out of `session_heap` (RTC-10 Sizing).
+// handshake leaves (DTLS and SRTP state, ICE credentials) is sized by input and left
+// out of `session_heap` (RTC-10 Sizing).
 fn sessions_of(room: peer.RoomId, s: Filled, seed: u64) -> List[peer.PeerSession] {
     let n: u64 = int.widen(s.limits.participants)
     let mut all: List[peer.PeerSession] = list.new()
@@ -251,8 +251,7 @@ fn sections_charge(n: sdp.Negotiated) -> u64 {
 }
 
 // What one session of `s` charges from `peer.open` on, less what is sized by its
-// input: its copies of the agreed SDP, each section's agreement and mid, and its ICE
-// credentials. The open's charge is measured as headroom, like the copies'.
+// input: its ICE credentials. The open's charge is measured as headroom.
 fn open_charge(s: Filled, seed: u64) -> u64 {
     let mut local = rig_local()
     local.ice_ufrag = copy_of(b"server")
@@ -265,7 +264,6 @@ fn open_charge(s: Filled, seed: u64) -> u64 {
     let who = peer.Participant(gen: gen_of(1), room: room_id())
     let ice = option.unwrap(charge.seq(1u64, list.len(local.ice_ufrag))) + option.unwrap(charge.seq(
         1u64, list.len(local.ice_pwd)))
-    let input = agreed_charge(n) + sections_charge(n) + ice
     let most = 16777216u64
     let empty = bound bytes most {
         room_left(most)
@@ -281,7 +279,7 @@ fn open_charge(s: Filled, seed: u64) -> u64 {
         fail("a session did not open within 16 MiB")
     }
     let used = option.unwrap(charge.seq(1u64, h0 + 1)) - option.unwrap(charge.seq(1u64, h1))
-    int.saturating_sub(used, input)
+    int.saturating_sub(used, ice)
 }
 
 // Open `room` to `s` and fill it: every participant joins, publishes on every pair's
@@ -460,8 +458,8 @@ fn refused_session(text: Bytes, name: String) {
     }
 }
 
-/// bug: A session opens with a zero timer or table, or with a NACK list that cannot fit its feedback packet, and the price ignores the profile's widths.
-/// oracle: RTC-6. A 1,200-byte feedback packet less an empty receiver report (8), a 16-byte CNAME item (28) and the NACK header (12) leaves 1,152 bytes, 288 pairs of 4 bytes, so 289 is refused. Each rewrite range and frame is one more record per down-track, so the price rises with either width. Each bound refuses by name.
+/// bug: A session opens with a zero timer or table, with a NACK list that cannot fit its feedback packet, with an SDP or RID limit past what the reader holds, or with estimator rates out of order, and the price ignores the profile's widths, its SDP limit and its maximum rate.
+/// oracle: RTC-6. A 1,200-byte feedback packet less an empty receiver report (8), a 16-byte CNAME item (28) and the NACK header (12) leaves 1,152 bytes, 288 pairs of 4 bytes, so 289 is refused. Each rewrite range and frame is one more record per down-track, so the price rises with either width. RTC-1: the reader takes 32,000 bytes of text and 16-byte RIDs. RTC-10 Sizing: 4 retained bytes per byte of the SDP limit. RTP-9: 0 < min ≤ start ≤ max ≤ floor((2^63 − 1) / (52,429 × 499)) = 352,547,473,663, and the probe list holds floor(2 × max × 15 ms / 1.6e12) + 2 members: 377 at 20 Mb/s, 39 at 2 Mb/s and 32 at 1.6 Mb/s. The quotient first reaches 31 at max = ceil(31 × 1.6e12 / 30e6) = 1,653,334, so 1,653,333 costs what 1,600,000 does and 1,653,334 costs one member more. Funded at the plain rate the quotient is 15 on both sides and there is no step. Each bound refuses by name.
 @test
 fn peer_session_profile() -> Result[(), ()] {
     refused_session(b"peer.SessionSettings(rewrite_ranges: Some(0))", "place.sfu.rewrite_ranges")
@@ -478,6 +476,14 @@ fn peer_session_profile() -> Result[(), ()] {
         "place.sfu.probe_initial_retry_ns")
     refused_session(b"peer.SessionSettings(probe_retry_ns: Some(999999999))",
         "place.sfu.probe_initial_retry_ns")
+    refused_session(b"peer.SessionSettings(sdp_limit: Some(0))", "place.sfu.sdp_limit")
+    refused_session(b"peer.SessionSettings(sdp_limit: Some(32001))", "place.sfu.sdp_limit")
+    refused_session(b"peer.SessionSettings(rid_limit: Some(0))", "place.sfu.rid_limit")
+    refused_session(b"peer.SessionSettings(rid_limit: Some(17))", "place.sfu.rid_limit")
+    refused_session(b"peer.SessionSettings(min_bps: Some(0))", "place.sfu.min_bps")
+    refused_session(b"peer.SessionSettings(min_bps: Some(20000001))", "place.sfu.min_bps")
+    refused_session(b"peer.SessionSettings(max_bps: Some(29999))", "place.sfu.min_bps")
+    refused_session(b"peer.SessionSettings(max_bps: Some(352547473664))", "place.sfu.max_bps")
     let decode = std.data.Limits(input_bytes: 256, depth: 8, nodes: 32, collection: 16,
         decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1)
     let most = result.unwrap(peer.read_session(
@@ -497,6 +503,131 @@ fn peer_session_profile() -> Result[(), ()] {
     if ranged <= base || framed <= ranged || (ranged - base) % 3 != 0 || (framed - ranged) % 3 !=
         0 {
         fail("one more rewrite record did not cost each of the three down-tracks alike")
+    }
+    let before = peer.session_heap(limits)
+    limits.session_profile.sdp_limit = 32001
+    if peer.session_heap(limits) != before + 4 {
+        fail("one more admitted SDP byte did not cost its four retained bytes")
+    }
+    limits.session_profile.sdp_limit = 32000
+    limits.start_bps = 29999
+    let Error(SessionConfig(MinBps)) = peer.estimator(limits, 1024) else {
+        fail("a start estimate under the minimum was not refused under min_bps")
+    }
+    limits.start_bps = 20000001
+    let Error(SessionConfig(MaxBps)) = peer.estimator(limits, 1024) else {
+        fail("a start estimate over the maximum was not refused under max_bps")
+    }
+    limits.start_bps = 300000
+    let rates = result.unwrap(peer.read_session(
+        b"peer.SessionSettings(min_bps: Some(100000), max_bps: Some(2000000))", decode))
+    let at_20m = peer.session_heap(limits)
+    limits.session_profile = rates
+    let at_2m = peer.session_heap(limits)
+    limits.session_profile.max_bps = 1600000
+    let at_32 = peer.session_heap(limits)
+    limits.session_profile.max_bps = 1653333
+    let still_32 = peer.session_heap(limits)
+    limits.session_profile.max_bps = 1653334
+    let at_33 = peer.session_heap(limits)
+    if at_2m >= at_20m || at_32 >= at_2m || still_32 != at_32 || at_33 <= still_32 {
+        fail("the probe member list was not funded at twice the profile's maximum rate")
+    }
+    Ok(())
+}
+
+fn refused_repair(text: Bytes, name: String) {
+    let decode = std.data.Limits(input_bytes: 256, depth: 8, nodes: 32, collection: 16,
+        decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1)
+    match peer.read_repair(text, decode) {
+        Error(Range(key)) if key == name => {},
+        _ => fail("a repair bound was accepted or refused under another name"),
+    }
+}
+
+/// bug: A repair profile with no packet rate, no feedback interval, or a history too short for the estimator's arrival records opens a session whose history is silently widened, and the reader's values never reach the history's size.
+/// oracle: RTC-6 by hand. The history holds ceil(rate × time) packets and must hold 4 to 32,768. At 1,024 packets/s: 2 ms is 2.048, so 3 packets, refused; 3,906,250 ns is exactly 4, accepted; 32 s is 32,768 and one nanosecond more is 32,769, refused. Feedback is positive and at most the history. 2,048 packets/s for 1 s is 2,048 slots. Each bound refuses by name.
+@test
+fn peer_repair_profile() -> Result[(), ()] {
+    refused_repair(b"peer.RepairSettings(repair_pps: Some(0))", "place.sfu.repair_pps")
+    refused_repair(
+        b"peer.RepairSettings(repair_history_ns: Some(2000000), repair_feedback_ns: Some(1000000))",
+        "place.sfu.repair_history_ns")
+    refused_repair(b"peer.RepairSettings(repair_history_ns: Some(32000000001))",
+        "place.sfu.repair_history_ns")
+    refused_repair(b"peer.RepairSettings(repair_feedback_ns: Some(0))",
+        "place.sfu.repair_feedback_ns")
+    refused_repair(b"peer.RepairSettings(repair_feedback_ns: Some(1000000001))",
+        "place.sfu.repair_feedback_ns")
+    let decode = std.data.Limits(input_bytes: 256, depth: 8, nodes: 32, collection: 16,
+        decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1)
+    let least = result.unwrap(peer.read_repair(
+        b"peer.RepairSettings(repair_history_ns: Some(3906250), repair_feedback_ns: Some(1000000))",
+        decode))
+    let fast = result.unwrap(peer.read_repair(b"peer.RepairSettings(repair_pps: Some(2048))",
+        decode))
+    if peer.repair_slots(least) != Ok(4) || peer.repair_slots(fast) != Ok(2048) {
+        fail("the repair history was not sized from the profile's rate and time")
+    }
+    let short = peer.RepairProfile(packets_per_second: 1024, history_ns: 2000000,
+        feedback_ns: 1000000)
+    if peer.repair_slots(short) != Error(RepairHistoryNs) {
+        fail("a three-packet history was not refused under repair_history_ns")
+    }
+    Ok(())
+}
+
+// The agreement `peer.open` takes for `offer`, and the local end it was made with.
+fn agreement(offer: Bytes) -> (sdp.LocalEnd, sdp.Negotiated) {
+    let mut local = rig_local()
+    local.ice_ufrag = copy_of(b"server")
+    let mut remote = sdp.description()
+    result.unwrap(sdp.parse(offer, mut remote))
+    let mut reply = sdp.description()
+    let mut n = sdp.negotiated(local)
+    result.unwrap(sdp.answer(sdp.default_policy(), None, remote, local, mut reply, mut n))
+    (take local, take n)
+}
+
+fn opened_at(s: Filled, sdp_limit: u32, seed: u64) -> Result[(), peer.PeerError] {
+    let (take local, n) = agreement(s.offer)
+    let Party(id: take server_id, certificate: _) = party(seed)
+    let mut limits = s.session
+    limits.session_profile.sdp_limit = sdp_limit
+    let who = peer.Participant(gen: gen_of(1), room: room_id())
+    let _ = peer.open(take local, take server_id, provide.random(seed + 2), server_addr(), limits,
+        n, who)?
+    Ok(())
+}
+
+/// bug: a session keeps a negotiated description larger than the bytes its price reserved for it, or the size it is refused by leaves out one of the lists a copy allocates.
+/// oracle: RTC-10 Sizing by hand and the runtime's charge records (MEM-20). The price is 4 bytes per byte of `sdp_limit`. For each shape's offer, what the two kept copies charge, measured as a bound's headroom, is at most the size the session checks plus the per-section list the fixed price already holds. A limit of ceil(size / 4) opens; one byte less reserves 4 × (limit − 1) < size and refuses with both numbers before allocating.
+@test
+fn retained_sdp_is_priced() -> Result[(), ()] {
+    let mut seed = 36000u64
+    for s in shapes() {
+        let (_, n) = agreement(s.offer)
+        let need = peer.retained_need(n)
+        let backing = option.unwrap(charge.seq(bytes[sdp.Agreed], list.len(n.sections)))
+        // Each of the two measurements is good to one 8-byte rounding step.
+        let measured = agreed_charge(n) + sections_charge(n)
+        if measured > need + backing + 16 {
+            fail("the kept copies charge more than the size the session checks")
+        }
+        if measured + 16 < need + backing {
+            fail("the size the session checks counts bytes no kept copy charges")
+        }
+        let limit: u32 = int.narrow((need + 3) / 4)
+        let Ok(()) = opened_at(s, limit, seed) else {
+            fail("a session whose reservation covers its agreement did not open")
+        }
+        let wide: u64 = int.widen(limit)
+        let reserved = 4 * (wide - 1)
+        match opened_at(s, limit - 1, seed + 8) {
+            Error(Capacity(c)) if c.requested == need && c.available == reserved => {},
+            _ => fail("an agreement over its reservation was not refused with its size"),
+        }
+        seed += 64
     }
     Ok(())
 }

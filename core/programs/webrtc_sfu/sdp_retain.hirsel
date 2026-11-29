@@ -1,0 +1,75 @@
+// What a copy of a negotiated description charges (RTC-10 Sizing): every list
+// backing the copy allocates, at the length it holds.
+fn held(element: u64, length: u64) -> u64 {
+    if length == 0 {
+        return 0
+    }
+    option.unwrap(charge.seq(element, length))
+}
+
+fn text_heap(b: Bytes) -> u64 {
+    held(1, list.len(b))
+}
+
+fn formats_heap(formats: List[Format]) -> u64 {
+    let mut sum = held(bytes[Format], list.len(formats))
+    for f in formats {
+        sum += text_heap(f.fmtp)
+    }
+    sum
+}
+
+fn rids_heap(rids: List[Rid]) -> u64 {
+    let mut sum = held(bytes[Rid], list.len(rids))
+    for r in rids {
+        sum += held(1, list.len(r.pts)) + held(1, list.len(r.depend)) + held(bytes[Id], list.len(
+            r.unresolved)) + text_heap(r.restrictions)
+    }
+    sum
+}
+
+fn streams_heap(streams: List[Stream]) -> u64 {
+    let mut sum = held(bytes[Stream], list.len(streams))
+    for s in streams {
+        sum += held(1, list.len(s.alternatives)) + held(bytes[bool], list.len(s.paused))
+    }
+    sum
+}
+
+fn section_heap(s: Section) -> u64 {
+    text_heap(s.protocol) + text_heap(s.fallback) + text_heap(s.connection) + formats_heap(
+        s.formats) + held(bytes[Extmap], list.len(s.extmaps)) + rids_heap(s.rids) + streams_heap(
+        s.simulcast.send) + streams_heap(s.simulcast.recv) + held(bytes[u32], list.len(s.ssrcs)) +
+        held(bytes[(u32, u32)], list.len(s.rtx_pairs)) + held(bytes[(u32, u32)], list.len(
+        s.fec_pairs)) + text_heap(s.msid)
+}
+
+/// The heap bytes a copy of one agreed section charges beyond its value.
+pub fn agreed_heap(a: Agreed) -> u64 {
+    formats_heap(a.formats) + held(bytes[Extmap], list.len(a.extmaps)) + rids_heap(a.rids) +
+        streams_heap(a.streams) + section_heap(a.local) + held(bytes[u32], list.len(
+        a.remote_ssrcs)) + held(bytes[(u32, u32)], list.len(a.remote_rtx))
+}
+
+/// The heap bytes a copy of the whole agreement charges beyond its value.
+pub fn negotiated_heap(n: Negotiated) -> u64 {
+    let mut sum = text_heap(n.remote_ufrag) + text_heap(n.remote_pwd) + text_heap(n.tls_id) +
+        text_heap(n.local.ice_ufrag) + text_heap(n.local.ice_pwd) + text_heap(n.local.tls_id) +
+        text_heap(n.local.candidate) + held(bytes[Agreed], list.len(n.sections))
+    for a in n.sections {
+        sum += agreed_heap(a)
+    }
+    sum
+}
+
+/// Refuse a description that names a RID longer than `limit` bytes.
+pub fn rids_within(d: Description, limit: u8) -> Result[(), SdpError] {
+    for i in 0u64 .. list.len(d.sections) {
+        for r in d.sections[i].rids {
+            if r.len > limit {
+                return Error(BadRid(int.narrow(i)))
+            }
+        }
+    }
+    Ok(())
+}

@@ -164,6 +164,7 @@ pub fn open_room[M: codec](mut p: Rooms[M], mut u: units.Unit, name: RoomName,
     }
     let _ = reserve_room(mut p.l, room, limits)
     let mut a = adapter(room, limits, take embed)
+    offer_limit(mut a, p.l.session.session_profile.sdp_limit)
     if let Some(r) = p.relaying {
         relay(mut a, Relaying(master: secret.share(r.master), plan: clone(r.plan),
             random: r.random))

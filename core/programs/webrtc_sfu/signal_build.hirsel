@@ -80,6 +80,7 @@ pub fn build(h: Home, r: Random, b: Build) -> Result[(peer.PeerSession, Built),
         candidate: host_candidate(h.at)?)
     let mut offer = sdp.description()
     sdp.parse(b.offer, mut offer) ?=> |take e| Peer(Sdp(e))
+    sdp.rids_within(offer, h.limits.session_profile.rid_limit) ?=> |take e| Peer(Sdp(e))
     let mut reply = sdp.description()
     let mut agreed = sdp.negotiated(local)
     sdp.answer(h.policy, None, offer, local, mut reply, mut agreed) ?=> |take e| Peer(Sdp(e))

@@ -148,7 +148,7 @@ fn plan(s: Settings) -> Result[Config, ConfigError] {
     }
     let mut repair = webrtc_sfu.peer.DEFAULT_REPAIR
     repair.packets_per_second = s.repair_pps
-    let Some(repair_slots) = webrtc_sfu.peer.repair_slots(repair) else {
+    let Ok(repair_slots) = webrtc_sfu.peer.repair_slots(repair) else {
         return Error(RepairWindow)
     }
     let (limits, session, pool_limits) = media_plan(s, repair, repair_slots)
@@ -172,7 +172,8 @@ fn media_plan(s: Settings, repair: webrtc_sfu.peer.RepairProfile, repair_slots: 
     let ids = int.saturating_mul(s.participants, 4u16)
     let limits = webrtc_sfu.router.RoomLimits(participants: s.participants, ids: ids,
         publications: 8, down_tracks: tracks, audio_forward: s.audio_forward,
-        pause_delay_ms: webrtc_sfu.router.DEFAULT_PAUSE_DELAY_MS, pause: false)
+        pause_delay_ms: webrtc_sfu.router.DEFAULT_ROOM.pause_delay_ms,
+        pause: webrtc_sfu.router.DEFAULT_ROOM.pause)
     let mut transport = webrtc_sfu.peer.DTLS_DEFAULT
     transport.mtu = s.dtls_mtu
     transport.max_message = s.dtls_message_bytes

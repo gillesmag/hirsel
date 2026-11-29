@@ -99,6 +99,9 @@ pub fn write(d: Description, mut out: Bytes) -> Result[u64, SdpError]
 Limits are inclusive. Excess text is `TooLarge`, excess sections `TooManySections`,
 excess formats `TooManyFormats(i)` and excess RIDs across both directions `TooManyRids(i)`.
 The [settings table](#settings) names each bound. The parser never truncates to fit.
+A session narrows two of them (SPEC-RULE-1128). An offer or re-offer longer
+than [`place.sfu.sdp_limit`](../operator-settings.md#place-sfu-sdp-limit) is `TooLarge` before it is parsed, and a RID longer than
+[`place.sfu.rid_limit`](../operator-settings.md#place-sfu-rid-limit) bytes is `BadRid(i)` before any negotiation.
 
 The profile reads `v`, `o`, `s`, `t`, `c`, `m` and the following attributes.
 
@@ -295,9 +298,13 @@ pub type SessionProfile: key {
     queue_limit_ns: u64,
     probe_retry_ns: u64,
     probe_initial_ns: u64,
-    probe_initial_retry_ns: u64
+    probe_initial_retry_ns: u64,
+    sdp_limit: u32,
+    rid_limit: u8,
+    min_bps: u64,
+    max_bps: u64
 }
-pub type SessionBound: key = RewriteRanges | RewriteFrames | NackPairs | MinResendNs | ReportNs | QueueLimitNs | ProbeRetryNs | ProbeInitialNs | ProbeInitialRetryNs
+pub type SessionBound: key = RewriteRanges | RewriteFrames | NackPairs | MinResendNs | ReportNs | QueueLimitNs | ProbeRetryNs | ProbeInitialNs | ProbeInitialRetryNs | SdpLimit | RidLimit | MinBps | MaxBps
 pub fn read_session(input: Bytes, envelope: std.data.Limits) -> Result[SessionProfile, SessionSettingsError]
 pub fn check_session(p: SessionProfile) -> Result[(), SessionBound]
 pub type PeerError = Sdp(sdp.SdpError) | Fenced | Closed | Ice(stun_ice.IceError) | Dtls(dtls.DtlsError) | Srtp(srtp.SrtpError) | Rtp(rtp.header.WriteError) | Capacity(Capacity) | RepairConfig | EstimatorConfig | SessionConfig(SessionBound) | IngressFailure
@@ -794,6 +801,32 @@ profile's widths for every down-track, and one NACK list
 a build constant: the pacer takes it as a float and the profile carries
 integers alone. The receive-history width (1,024) also stays a build
 constant, because ingress takes the packet index modulo it.
+
+The same profile carries the session's SDP and rate bounds. `sdp_limit` is
+refused at zero and above `TEXT_LIMIT`, `rid_limit` at zero and above 16.
+[`place.sfu.min_bps`](../operator-settings.md#place-sfu-min-bps) is refused at zero and above `max_bps`, and
+[`place.sfu.max_bps`](../operator-settings.md#place-sfu-max-bps) above 352,547,473,663 bits/s, the greatest rate whose loss
+decrease still fits the estimator's Q16 product. `PeerLimits.start_bps`
+outside `[min_bps, max_bps]` is `SessionConfig(MinBps)` or
+`SessionConfig(MaxBps)`. The estimator never clamps a start rate into range.
+
+A session keeps the agreed description, each section's own copy and its MID
+for its lifetime. `session_heap` reserves `SDP_RETAIN` (4) bytes for each
+`sdp_limit` byte for them. Before it copies anything, `peer.open` and each
+accepted re-offer sum the sequences the agreement would hold and refuse
+`Capacity(requested, available)` when the sum exceeds that reservation
+(`retained_sdp_is_priced`). Four is not a proven ceiling for every text under
+the limit, because parsed records are wider than the attribute lines that
+produce them. The check, and not the factor, is what keeps a session inside
+its debit.
+
+`read_repair` resolves [`place.sfu.repair_pps`](../operator-settings.md#place-sfu-repair-pps), [`place.sfu.repair_history_ns`](../operator-settings.md#place-sfu-repair-history-ns) and
+[`place.sfu.repair_feedback_ns`](../operator-settings.md#place-sfu-repair-feedback-ns) into `PeerLimits.repair_profile`. `repair_window`
+refuses `RepairConfig(bound)` for a zero rate, a zero feedback interval or
+one above the history, and a history that holds fewer than 4 or more than
+32,768 packets. The BWE arrival history is one record per history packet, so
+the estimator's four-record minimum is a refusal here and not a floor
+(`peer_repair_profile`).
 A subscriber paused by the budget can recover through probing.
 
 Send padding on the first pad track. With RTX, use RFC 4588 padding-only RTP,
@@ -808,7 +841,8 @@ Coalesce requests at the home per publication encoding (RTP-6). Subscriber PLI
 or a loss reset selects `Loss`, requesting PLI. A switch, FIR or `Wait` selects
 `Switch`, requesting FIR if `ccm fir` is agreed for that PT and PLI otherwise.
 Send PLI only for agreed `nack pli`. Without the chosen feedback, count the wait
-and await an independent frame. Throttle for `max(MIN_INTERVAL_NS, publisher RTT)`.
+and await an independent frame. Throttle for the greater of
+[`place.sfu.keyframe_min_ns`](../operator-settings.md#place-sfu-keyframe-min-ns) and the publisher RTT.
 An RTT change above the update threshold changes the interval while preserving
 the outstanding request. Each FIR, including a repeat, takes the next command
 sequence number. A keyframe received satisfies the outstanding request.
@@ -820,7 +854,8 @@ encodings used by a leg's effective, current or pending layer and dropped
 encodings at or below its requested target. A pending switch holds its old source
 wanted. Explicit `Off` contributes nothing. A held audio leg keeps its mask bit.
 A change in local demand replaces that unit's mask at the publisher's home.
-Publish demand increases immediately. A decrease must persist for `pause_delay_ms`,
+Publish demand increases immediately. A decrease must persist for
+[`place.sfu.pause_delay_ms`](../operator-settings.md#place-sfu-pause-delay-ms),
 starting with the first empty-demand observation on `Wanted`, packet or poll.
 Publish each change through `Event.Layers` to the publisher (RTC-8). Forward
 no packet outside the published mask even if the publisher continues sending.
@@ -1003,6 +1038,8 @@ Subsequent publications are announced to the room. Publication ID identifies a
 single track even across repeated announcements.
 
 Each offer fits in one room message. RTC-1's text limit is also `signal.OFFER_MAX`.
+A room's adapter lowers its limit to the session's
+[`place.sfu.sdp_limit`](../operator-settings.md#place-sfu-sdp-limit) when the pool opens the room.
 Refuse an oversized offer with `Refused(11, ForOffer(version))` before any build,
 including on an occupied seat, where code 11 takes precedence over both `Glare`
 and `Exists`.
@@ -1322,8 +1359,9 @@ Repair packet rate and retention size the RTP history and TWCC log. Feedback
 interval sizes the codec counters. The service sizes the ingress RTX ring from
 the same packet count (RTC-4).
 
-Input- or application-sized costs outside `room_cost` include agreed SDP and
-MIDs, ICE credentials, outgoing DTLS flights, SRTP state and an outstanding
+The session price includes the retained agreement and MIDs at `SDP_RETAIN`
+bytes per `sdp_limit` byte. Input- or application-sized costs outside
+`room_cost` include ICE credentials, outgoing DTLS flights, SRTP state and an outstanding
 offer's text. They also include Dial, Embed, membership, variable message contents,
 per-seat sends and subscriptions, adapter jobs, answers, former and
 revoke queues, ledger held/room lists, served rooms and transient subscription
@@ -1355,7 +1393,11 @@ change per room and at most `inflight` changes pool-wide can be outstanding.
 A room client's blocking join, rejoin, send or close leaves other rooms' control
 turns free. Unit 0 serves only ready rooms. Admit them round-robin starting after
 the room served first last turn, up to `inflight`. A backlog cannot take a second
-slot while another ready room waits for one.
+slot while another ready room waits for one. The room schedule has no
+setting. Round-robin from the room after the last one served is what makes
+the one-slot guarantee hold, and `inflight` already sets its width. A weight
+or an order would be a second fairness rule to prove and nothing reserves
+memory by it.
 
 Each worker's control inbox holds at least `inflight + rooms` messages. Unit 0
 holds at least `(units − 1) × (inflight + 2 × rooms)` for acknowledgements and
@@ -1414,19 +1456,19 @@ package bounds. Other rows identify the policy quantity used in the rule.
 
 | Setting or bound | Default or profile value |
 | --- | --- |
-| SDP `TEXT_LIMIT` (`signal.OFFER_MAX`) | 32,000 bytes, within one Runner `MESSAGE_MAX` message |
-| SDP `SECTION_LIMIT`, `FORMAT_LIMIT`, `RID_LIMIT` | 64 sections, 32 formats per section, 4 RIDs per section across both directions |
-| `PeerLimits.start_bps`, BWE `min_bps`, `max_bps` | Service start 300 kbps, lower bound 30 kbps, upper bound 20 Mbps |
+| SDP `TEXT_LIMIT` (`signal.OFFER_MAX`), [`place.sfu.sdp_limit`](../operator-settings.md#place-sfu-sdp-limit) | 32,000 bytes, within one Runner `MESSAGE_MAX` message. The setting lowers a room's offer limit and sizes the retained agreement. |
+| SDP `SECTION_LIMIT`, `FORMAT_LIMIT`, `RID_LIMIT`, [`place.sfu.rid_limit`](../operator-settings.md#place-sfu-rid-limit) | 64 sections, 32 formats per section, 4 RIDs per section across both directions, 16 bytes per RID |
+| `PeerLimits.start_bps`, [`place.sfu.min_bps`](../operator-settings.md#place-sfu-min-bps), [`max_bps`](../operator-settings.md#place-sfu-max-bps) | Service start 300 kbps, lower bound 30 kbps, upper bound 20 Mbps |
 | `RoomLimits.participants`, `publications`, `down_tracks` | The service requires participant and down-track limits at launch and sets 8 publications per participant. |
 | `router.ENCODINGS_MAX`, `router.UNITS_MAX` | 4 encodings per publication, 64 doors total |
 | Ingress `RING_SLOT`, egress `peer.SLOT` | 1,500 bytes each |
 | `PACE_FACTOR`, [`place.sfu.queue_limit_ns`](../operator-settings.md#place-sfu-queue-limit-ns) | 2.5 times the estimate, 2 s drain target |
 | [`place.sfu.rewrite_ranges`](../operator-settings.md#place-sfu-rewrite-ranges), [`rewrite_frames`](../operator-settings.md#place-sfu-rewrite-frames), [`nack_pairs`](../operator-settings.md#place-sfu-nack-pairs) | 64 ranges and 64 frames per down-track, 16 pairs per feedback |
 | [`place.sfu.min_resend_ns`](../operator-settings.md#place-sfu-min-resend-ns), [`report_ns`](../operator-settings.md#place-sfu-report-ns) | 10 ms between resends of one packet, reports every 1 s |
-| `RoomLimits.pause`, `pause_delay_ms` | Off, 5,000 ms |
+| `RoomLimits.pause`, `pause_delay_ms`: [`place.sfu.pause`](../operator-settings.md#place-sfu-pause), [`pause_delay_ms`](../operator-settings.md#place-sfu-pause-delay-ms) | Off, 5,000 ms |
 | Probe headroom | One quarter of `needed`, rounded down |
 | [`place.sfu.probe_retry_ns`](../operator-settings.md#place-sfu-probe-retry-ns), [`probe_initial_ns`](../operator-settings.md#place-sfu-probe-initial-ns), [`probe_initial_retry_ns`](../operator-settings.md#place-sfu-probe-initial-retry-ns) | 5 s between clusters, 5 s initial window, 1 s initial spacing |
-| `MIN_INTERVAL_NS`, RTT update threshold | 100 ms, change greater than one quarter |
+| [`place.sfu.keyframe_min_ns`](../operator-settings.md#place-sfu-keyframe-min-ns), RTT update threshold | 100 ms, change greater than one quarter |
 | `SVC_STRUCTURE_WINDOWS` | 2 rate windows |
 | `SVC_SPATIAL_SHIFT`, `SVC_TEMPORAL_SHIFT` | 2, 1 |
 | `RATE_NS`, [`place.sfu.stream_stop_windows`](../operator-settings.md#place-sfu-stream-stop-windows) | 1 s, 2 missed windows for a measured stream |
@@ -1438,7 +1480,7 @@ package bounds. Other rows identify the policy quantity used in the rule.
 | [`place.sfu.media_send`](../operator-settings.md#place-sfu-media-send), [`place.sfu.control_send`](../operator-settings.md#place-sfu-control-send) | Send timeouts |
 | [`place.sfu.rejoin_min`](../operator-settings.md#place-sfu-rejoin-min), [`place.sfu.rejoin_max`](../operator-settings.md#place-sfu-rejoin-max) | Rejoin backoff |
 | [`place.sfu.empty_idle`](../operator-settings.md#place-sfu-empty-idle) | Empty room reporting interval |
-| `RepairProfile.packets_per_second`, `history_ns`, `feedback_ns` | 1,024 packets/s, 1 s retention, 50 ms feedback |
+| `RepairProfile`: [`place.sfu.repair_pps`](../operator-settings.md#place-sfu-repair-pps), [`repair_history_ns`](../operator-settings.md#place-sfu-repair-history-ns), [`repair_feedback_ns`](../operator-settings.md#place-sfu-repair-feedback-ns) | 1,024 packets/s, 1 s retention, 50 ms feedback |
 | Publisher ingress burst depth | One second of `room_pps` |
 
 ## Law sources

@@ -296,6 +296,60 @@ fn keyframe_request_coalesces_across_subscribers() -> Result[(), router.RouterEr
     Ok(())
 }
 
+/// bug: a pool's keyframe request interval is read and checked but the router keeps
+/// throttling at the build value, so a longer interval still lets a retry through.
+/// oracle: RTC-7 by hand for a FIR-only publisher that never sends a keyframe, with no
+/// round trip measured: a request at 1,000 ms, then retries no sooner than the
+/// interval. At 300 ms: none at 1,150 ms, FIR 1 at 1,310 ms. At the default 100 ms:
+/// FIR 1 at 1,150 ms.
+@test
+fn keyframe_interval_profile() -> Result[(), router.RouterError] {
+    let mut inputs: List[Bytes] = list.new()
+    list.push(mut inputs, b"signal.TimingSettings()")
+    list.push(mut inputs, b"signal.TimingSettings(keyframe_min_ns: Some(300000000))")
+    let early: Inline[u64, 2] =[1, 0]
+    let late: Inline[u64, 2] =[1, 1]
+    for k in 0u64 .. 2 {
+        let timing = result.unwrap(signal.read_timing(inputs[k], std.data.Limits(input_bytes: 1024,
+            depth: 8, nodes: 32, collection: 16, decoded_bytes: 2048, comparison_bytes: 2048,
+            diagnostics: 1)))
+        let mut r = router.router(provide.random(120 + 16 * k), test_lease_clock())
+        router.set_keyframe_min(mut r, timing.keyframe_min_ns)
+        result.unwrap(router.open_room(mut r, room_id(), room_limits()))
+        let mut out = result.unwrap(peer.outbox(65536, 64))
+        let room = room_id()
+        let mut fb_fir: List[Bytes] = list.new()
+        list.push(mut fb_fir, b"r")
+        let mut p = admit(mut r, 121 + 16 * k, single_offer(b"t", b"a=rtcp-fb:96 ccm fir\n",
+            fb_fir), 1)
+        let mut one_mid: List[Bytes] = list.new()
+        list.push(mut one_mid, b"d")
+        let s = admit(mut r, 123 + 16 * k, receiving(one_mid), 2)
+        let pt = result.unwrap(router.publish(mut r, room, p.who, 0))
+        let low: router.Target = Layer(encoding: 0, spatial: 0, temporal: 0)
+        let mut now = 1000 * MS
+        result.unwrap(router.subscribe(mut r, room, s.who, pt, 0, low, now, mut out))
+        send_one(mut r, now, mut p, SOLO_SSRC, b"t", 1, vp8_delta(), mut out)
+        let first = asked(mut p, out, SOLO_SSRC)
+        if list.len(first.firs) != 1 || first.firs[0] != 0 {
+            fail("the first request is not one FIR numbered 0")
+        }
+        peer.clear_outbox(mut out)
+        now = 1150 * MS
+        send_one(mut r, now, mut p, SOLO_SSRC, b"t", 2, vp8_delta(), mut out)
+        if list.len(asked(mut p, out, SOLO_SSRC).firs) != early[k] {
+            fail("a retry 150 ms after the request did not follow the pool's interval")
+        }
+        peer.clear_outbox(mut out)
+        now = 1310 * MS
+        send_one(mut r, now, mut p, SOLO_SSRC, b"t", 3, vp8_delta(), mut out)
+        if list.len(asked(mut p, out, SOLO_SSRC).firs) != late[k] {
+            fail("a retry 310 ms after the request did not follow the pool's interval")
+        }
+    }
+    Ok(())
+}
+
 // ---- RTC-6 VP9 target map (the hand-derived part of W9) ----
 const SVC_SSRC: u32 = 0x24000000
 

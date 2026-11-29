@@ -6,12 +6,14 @@ pub type ServiceTiming: key {
     rejoin_initial_ns: u64,
     rejoin_max_ns: u64,
     empty_idle_ns: u64,
-    speaker: router.SpeakerProfile
+    speaker: router.SpeakerProfile,
+    keyframe_min_ns: u64
 }
 
 pub const DEFAULT_TIMING: ServiceTiming = ServiceTiming(udp: units.DEFAULT_TIMING,
     active_tick_ns: 5000000, rejoin_initial_ns: 1000000000, rejoin_max_ns: 8000000000,
-    empty_idle_ns: 30000000000, speaker: router.DEFAULT_SPEAKER)
+    empty_idle_ns: 30000000000, speaker: router.DEFAULT_SPEAKER,
+    keyframe_min_ns: router.DEFAULT_KEYFRAME_MIN_NS)
 
 pub type TimingSettings {
     /// Defaults to 50,000,000 nanoseconds. Refuses zero or a value above 50,000,000.
@@ -50,6 +52,10 @@ pub type TimingSettings {
     /// A measured stream that sends nothing for this many one-second rate windows
     /// in a row, while the publication sends, counts as stopped.
     stream_stop_windows: Option[u8],
+    /// Defaults to 100,000,000 nanoseconds. Refuses zero.
+    /// One encoding is asked for a keyframe at most once in this time, or once in
+    /// the publisher's round-trip time when that is longer.
+    keyframe_min_ns: Option[u64],
 }
 
 pub type TimingError: cross + send = Range(String) | Relation(String)
@@ -110,7 +116,7 @@ pub fn read_timing(input: Bytes, envelope: std.data.Limits) -> Result[ServiceTim
         rejoin_initial_ns: timing_value(settings.rejoin_min, d.rejoin_initial_ns),
         rejoin_max_ns: timing_value(settings.rejoin_max, d.rejoin_max_ns),
         empty_idle_ns: timing_value(settings.empty_idle, d.empty_idle_ns), speaker: speaker_value(
-        settings))
+        settings), keyframe_min_ns: timing_value(settings.keyframe_min_ns, d.keyframe_min_ns))
     check_timing(timing) ?=> |take e| InvalidTiming(take e)
     Ok(timing)
 }
@@ -141,5 +147,8 @@ fn check_timing(t: ServiceTiming) -> Result[(), TimingError] {
         return Error(Relation(string.from("place.sfu.rejoin_min")))
     }
     router.check_speaker(t.speaker) ?=> |which| speaker_error(which)
+    if t.keyframe_min_ns == 0 {
+        return Error(Range(string.from("place.sfu.keyframe_min_ns")))
+    }
     Ok(())
 }

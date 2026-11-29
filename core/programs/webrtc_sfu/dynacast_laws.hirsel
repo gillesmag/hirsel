@@ -173,6 +173,11 @@ fn w11_heard(s: u64, k: u64) -> List[u8] {
     heard_one(LAYER_H)
 }
 
+fn read_room_profile(input: Bytes) -> router.RoomProfile {
+    result.unwrap(router.read_room(input, std.data.Limits(input_bytes: 256, depth: 8, nodes: 32,
+        collection: 16, decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1)))
+}
+
 /// bug: keep one remote mask instead of the per-unit union, drop an encoding's bit when a down-track's pending switch starts instead of when it ends, turn a bit off before or after the pause delay or raise an event when a target returns inside it, price an audio down-track's rate or lower it, pause a down-track whose base layer does not fit (so it never resumes), or forward a packet outside the mask.
 /// oracle: RTC-6 by hand. Rates from packet sizes (20 B header, 20 packets per s): q 750 B = 120,000, h 168,000, f 192,000, V 192,000 and audio 192,000 bit/s against the 300,000 bit/s start estimate (RTC-6 BWE start). H's budget 108,000 is below q and A's 300,000 less q leaves 180,000, below V's base; a first step is always taken, so H keeps q and A keeps q and V, and V is never unwanted. Bits: C holds f until h's keyframe at 3,000 ms, so f turns off at 8,000 ms (step 160) and turns on again with B's target at 8,500 ms (step 170); B drops h at 4,000 ms while C keeps it, so h never turns off; f, dropped at 9,500 ms and wanted again at 10,000 ms, raises nothing through 14,600 ms.
 @test
@@ -181,7 +186,7 @@ fn dynacast_mask() -> Result[(), router.RouterError] {
     let mut f = four_units(150)
     let room = room_id()
     let mut limits = room_limits()
-    limits.pause_delay_ms = router.DEFAULT_PAUSE_DELAY_MS
+    limits.pause_delay_ms = read_room_profile(b"router.RoomSettings()").pause_delay_ms
     let _ = settle_four(mut f, 0, Open(room: room, limits: limits), mut log)
     let mut p = browser_with(mut f.u1, 151, 1, simulcast_offer())
     let mut v = browser_with(mut f.u1, 152, 2, single_offer(b"v", b"", list.new()))

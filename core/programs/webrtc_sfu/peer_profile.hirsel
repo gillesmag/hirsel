@@ -8,16 +8,31 @@ pub type SessionProfile: key {
     queue_limit_ns: u64,
     probe_retry_ns: u64,
     probe_initial_ns: u64,
-    probe_initial_retry_ns: u64
+    probe_initial_retry_ns: u64,
+    // The longest SDP text the session reads, and the price base of the agreement it keeps.
+    sdp_limit: u32,
+    // The longest RID a remote description may name, in bytes.
+    rid_limit: u8,
+    // The estimator's target stays within these, in bit/s.
+    min_bps: u64,
+    max_bps: u64
 }
 
 pub const DEFAULT_SESSION: SessionProfile = SessionProfile(rewrite_ranges: 64, rewrite_frames: 64,
     nack_pairs: 16, min_resend_ns: 10000000, report_ns: 1000000000, queue_limit_ns: 2000000000,
-    probe_retry_ns: 5000000000, probe_initial_ns: 5000000000, probe_initial_retry_ns: 1000000000)
+    probe_retry_ns: 5000000000, probe_initial_ns: 5000000000, probe_initial_retry_ns: 1000000000,
+    sdp_limit: 32000, rid_limit: 16, min_bps: 30000, max_bps: 20000000)
 
 /// One stream's NACK must fit the 1,200-byte feedback packet after an empty
 /// receiver report (8 bytes), a 16-byte CNAME item (28) and its own header (12).
 pub const NACK_PAIRS_MAX: u32 = 288
+
+/// The longest RID an `sdp.Id` holds.
+pub const RID_BYTES_MAX: u8 = 16
+
+/// The heap bytes a session may keep per byte of `sdp_limit`: the agreement in force
+/// and its per-section copies (RTC-10 Sizing).
+pub const SDP_RETAIN: u64 = 4
 
 pub type SessionSettings {
     /// Defaults to 64 ranges. Refuses zero.
@@ -51,11 +66,31 @@ pub type SessionSettings {
     /// `probe_retry_ns`.
     /// The wait between probe clusters during the initial period.
     probe_initial_retry_ns: Option[u64],
+    /// Defaults to 32,000 bytes. Refuses zero and more than 32,000, the longest
+    /// text the SDP reader takes.
+    /// A remote offer or answer longer than this is refused before it is read.
+    /// Each session reserves four heap bytes per byte of this limit for the
+    /// agreement it keeps, and refuses an agreement that needs more.
+    sdp_limit: Option[u32],
+    /// Defaults to 16 bytes. Refuses zero and more than 16, the longest RID the
+    /// SDP reader holds.
+    /// A remote description that names a longer RID is refused.
+    rid_limit: Option[u8],
+    /// Defaults to 30,000 bit/s. Refuses zero and more than `max_bps`.
+    /// The bandwidth estimate never falls below this. A session whose start
+    /// estimate is lower is refused.
+    min_bps: Option[u64],
+    /// Defaults to 20,000,000 bit/s. Refuses more than
+    /// 352,547,473,663 bit/s, the most the loss controller's arithmetic holds.
+    /// The bandwidth estimate never rises above this. A session whose start
+    /// estimate is higher is refused. Probe clusters are funded at twice this rate.
+    max_bps: Option[u64],
 }
 
 /// The session profile bound a refusal names.
 pub type SessionBound: key = RewriteRanges | RewriteFrames | NackPairs | MinResendNs | ReportNs
-    | QueueLimitNs | ProbeRetryNs | ProbeInitialNs | ProbeInitialRetryNs
+    | QueueLimitNs | ProbeRetryNs | ProbeInitialNs | ProbeInitialRetryNs | SdpLimit | RidLimit
+    | MinBps | MaxBps
 
 /// The qualified setting a bound belongs to.
 pub fn bound_name(which: SessionBound) -> String {
@@ -69,6 +104,10 @@ pub fn bound_name(which: SessionBound) -> String {
         ProbeRetryNs => string.from("place.sfu.probe_retry_ns"),
         ProbeInitialNs => string.from("place.sfu.probe_initial_ns"),
         ProbeInitialRetryNs => string.from("place.sfu.probe_initial_retry_ns"),
+        SdpLimit => string.from("place.sfu.sdp_limit"),
+        RidLimit => string.from("place.sfu.rid_limit"),
+        MinBps => string.from("place.sfu.min_bps"),
+        MaxBps => string.from("place.sfu.max_bps"),
     }
 }
 
@@ -103,6 +142,19 @@ pub fn check_session(p: SessionProfile) -> Result[(), SessionBound] {
     if p.probe_initial_retry_ns == 0 || p.probe_initial_retry_ns > p.probe_retry_ns {
         return Error(ProbeInitialRetryNs)
     }
+    let text: u64 = int.widen(p.sdp_limit)
+    if text == 0 || text > sdp.TEXT_LIMIT {
+        return Error(SdpLimit)
+    }
+    if p.rid_limit == 0 || p.rid_limit > RID_BYTES_MAX {
+        return Error(RidLimit)
+    }
+    if p.min_bps == 0 || p.min_bps > p.max_bps {
+        return Error(MinBps)
+    }
+    if p.max_bps > rtp.bwe.MAX_LOSS_BPS {
+        return Error(MaxBps)
+    }
     Ok(())
 }
 
@@ -134,6 +186,18 @@ pub fn session_profile(settings: SessionSettings) -> Result[SessionProfile, Sess
     }
     if let Some(n) = settings.probe_initial_retry_ns {
         p.probe_initial_retry_ns = n
+    }
+    if let Some(n) = settings.sdp_limit {
+        p.sdp_limit = n
+    }
+    if let Some(n) = settings.rid_limit {
+        p.rid_limit = n
+    }
+    if let Some(n) = settings.min_bps {
+        p.min_bps = n
+    }
+    if let Some(n) = settings.max_bps {
+        p.max_bps = n
     }
     check_session(p) ?=> |which| Range(bound_name(which))
     Ok(p)

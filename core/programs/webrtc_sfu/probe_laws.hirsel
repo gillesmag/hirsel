@@ -349,9 +349,16 @@ fn initial_probes_retry_each_second() -> Result[(), router.RouterError] {
     Ok(())
 }
 
+// The room's dynacast settings as an operator writes them: the document without
+// `pause` leaves it off.
 fn pause_limits(pause: bool) -> router.RoomLimits {
+    let profile = if pause {
+        read_room_profile(b"router.RoomSettings(pause: Some(true))")
+    } else {
+        read_room_profile(b"router.RoomSettings()")
+    }
     router.RoomLimits(participants: 16, ids: 16, publications: 8, down_tracks: 8, audio_forward: 0,
-        pause_delay_ms: 5000, pause: pause)
+        pause_delay_ms: profile.pause_delay_ms, pause: profile.pause)
 }
 
 /// bug: let the opt-in pause also apply when the room does not declare it (2651's stall again), keep a paused leg out of the probe's want so it never resumes, or forward a paused leg's media.

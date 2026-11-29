@@ -42,7 +42,7 @@ fn add_remote_publication(mut r: Router, room: peer.RoomId, who: peer.Gen, secti
     list.try_reserve(mut encodings, ENCODINGS_MAX) ?=> |c| Capacity(c)
     for _ in 0u8 .. shape.encodings {
         list.push(mut encodings, Encoding(ssrc: 0, keyframes: rtp.loss.keyframes(shape.fir,
-            MIN_INTERVAL_NS), interval: MIN_INTERVAL_NS, vp9: media_bits.unit.vp9_layers(),
+            r.keyframe_min_ns), interval: r.keyframe_min_ns, vp9: media_bits.unit.vp9_layers(),
             svc: no_svc(), rate: 0, counted: 0, planned: 0, idle: false, empty: 0, wanting: 0,
             demand: 0, on: false, since: None, remote_seq: None, remote_ts: 0,
             structure: media_bits.dependency.empty(), structure_frame: None, last: None, last_ts: 0,
@@ -389,8 +389,8 @@ pub fn poll(mut r: Router, now: u64, mut out: peer.Outbox) -> Option[u64] {
             continue
         }
         let rtt = match peer.round_trip(r.members[oi].session) {
-            Some(x) if x > MIN_INTERVAL_NS => x,
-            _ => MIN_INTERVAL_NS,
+            Some(x) if x > r.keyframe_min_ns => x,
+            _ => r.keyframe_min_ns,
         }
         for e in 0u64 .. list.len(r.publications[pi].encodings) {
             let old = r.publications[pi].encodings[e].interval

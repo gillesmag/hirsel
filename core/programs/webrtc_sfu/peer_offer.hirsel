@@ -164,8 +164,12 @@ pub fn answer_reoffer(mut p: PeerSession, version: u64, text: Bytes) -> Result[(
     if v != version {
         return Error(Sdp(AnswerMismatch(0)))
     }
+    if list.len(text) > int.widen(p.limits.session_profile.sdp_limit) {
+        return Error(Sdp(TooLarge))
+    }
     let mut remote = sdp.description()
     sdp.parse(text, mut remote) ?=> |take e| Sdp(e)
+    sdp.rids_within(remote, p.limits.session_profile.rid_limit) ?=> |take e| Sdp(e)
     let mut agreed = sdp.negotiated(p.agreed.local)
     sdp.accept_answer(p.agreed, sent, remote, mut agreed) ?=> |take e| Sdp(e)
     renegotiated(mut p, agreed)
@@ -176,6 +180,7 @@ pub fn renegotiated(mut p: PeerSession, agreed: sdp.Negotiated) -> Result[(), Pe
     if let Failed(reason) = p.phase {
         return Error(Srtp(reason))
     }
+    check_retained(agreed, p.limits)?
     let sections = build_sections(agreed, p.limits)?
     p.sections = take sections
     p.agreed = clone(agreed)
