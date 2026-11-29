@@ -2,7 +2,9 @@
 // native emitters include these constants without linking runtime semantics.
 pub const CONTEXT_CURRENT_LIMIT: usize = 0;
 // The process C ABI is identical on the two supported 64-bit targets.
-pub const OS_CONFIG_BYTES: u32 = 232;
+pub const OS_CONFIG_BYTES: u32 = 248;
+pub const OS_CONFIG_STDIN_SECRET_OPS: i32 = 240;
+pub const OS_CONFIG_COMPILER_OPS: i32 = 232;
 pub const OS_CONFIG_PLACE: i32 = 224;
 pub const OS_CONFIG_REVISION: i32 = 216;
 pub const OS_CONFIG_CRED_GRANTS: i32 = 200;
@@ -51,11 +53,12 @@ pub const FOREIGN_PARAMETER_DIR: usize = 8;
 pub const FOREIGN_RESULT_F32: u8 = 1;
 pub const FOREIGN_RESULT_F64: u8 = 2;
 /// FFI-15: one contained module's artifact in the image and its loan-area export.
-pub const CONTAINED_MODULE_BYTES: usize = 32;
+pub const CONTAINED_MODULE_BYTES: usize = 40;
 pub const CONTAINED_MODULE_ARTIFACT: u32 = 0;
 pub const CONTAINED_MODULE_LEN: usize = 8;
 pub const CONTAINED_MODULE_LOAN_AREA: u32 = 16;
 pub const CONTAINED_MODULE_LOAN_AREA_LEN: usize = 24;
+pub const CONTAINED_MODULE_OPERATIONS: u32 = 32;
 /// FFI-12: one contained function's call descriptor.
 pub const CONTAINED_CALL_BYTES: usize = 64;
 pub const CONTAINED_CALL_MODULE: u32 = 0;

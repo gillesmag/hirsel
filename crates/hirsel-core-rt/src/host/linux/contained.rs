@@ -1,7 +1,7 @@
 //! FFI-12 to FFI-14 on Linux: the contained engine, its null imports and
 //! the calling task's instances.
 use crate::abi_layout as abi;
-use crate::foreign::contained::{Call, Module};
+use crate::foreign::contained::{Call, Module, Operations, TaskInstances};
 use crate::foreign::handles::{Argument, Operands};
 use crate::limit::Payer;
 use crate::{Capacity, Context, causes, steps, tasks};
@@ -9,6 +9,7 @@ use hirsel_core_contained::load::{ImageEngine, is_host_memory};
 use hirsel_core_contained::wasmtime::{
     Caller, Error, Extern, Instance, InstancePre, Linker, Memory, ResourceLimiter, Store, Trap, Val,
 };
+use std::any::Any;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -18,9 +19,21 @@ mod slots;
 
 /// The calling task's live instances, one per contained module.
 #[derive(Default)]
-pub(crate) struct Instances(Vec<(usize, Box<Live>)>);
+struct Instances(Vec<(usize, Box<Live>)>);
 
 impl Instances {
+    fn of<'a>(context: &'a mut Context, module: &Module) -> &'a mut Self {
+        context
+            .contained
+            .get_or_insert_with(|| TaskInstances {
+                instances: Box::<Self>::default(),
+                operations: module.operations,
+            })
+            .instances
+            .downcast_mut::<Self>()
+            .unwrap()
+    }
+
     fn take(&mut self, key: usize) -> Option<Box<Live>> {
         let at = self.0.iter().position(|(k, _)| *k == key)?;
         Some(self.0.swap_remove(at).1)
@@ -780,7 +793,7 @@ unsafe fn call(
                 crate::foreign::refuse(context, site, status)
             };
         }
-        let refuse = |text: &'static [u8]| {
+        let refuse = move |text: &'static [u8]| {
             if !quiet {
                 crate::foreign::fail(context, site, text);
             }
@@ -794,7 +807,7 @@ unsafe fn call(
             operands.rollback();
             return 1;
         }
-        let mut live = match (*context).contained.take(key) {
+        let mut live = match Instances::of(&mut *context, module).take(key) {
             Some(live) => live,
             None => match instantiate(context, module, site) {
                 Ok(live) => live,
@@ -806,7 +819,7 @@ unsafe fn call(
             Ok(Ok(area)) => area,
             Ok(Err(text)) => {
                 operands.rollback();
-                (*context).contained.0.push((key, live));
+                Instances::of(&mut *context, module).0.push((key, live));
                 return refuse(text);
             }
             Err(stop) => return stopped(context, operands, Some(live), stop, site, quiet),
@@ -814,7 +827,7 @@ unsafe fn call(
         operands.issue();
         match enter(context, &mut live, call, types, arguments, area, site) {
             Ok(bits) => {
-                (*context).contained.0.push((key, live));
+                Instances::of(&mut *context, module).0.push((key, live));
                 let outcome = operands.deliver(bits);
                 if outcome.status != 0 {
                     return if quiet {
@@ -836,7 +849,7 @@ unsafe fn call(
 ///
 /// # Safety
 /// The current finalizer exclusively owns its resource and context.
-pub(crate) unsafe fn release(context: *mut Context, release: &Call, ordinal: u64) {
+unsafe fn release(context: *mut Context, release: &Call, ordinal: u64) {
     debug_assert_eq!(release.count, 1);
     let mut argument: Argument = [ordinal, 0];
     let mut result = 0;
@@ -855,18 +868,15 @@ pub(crate) unsafe fn release(context: *mut Context, release: &Call, ordinal: u64
 
 /// FFI-13: when its task ends, after its finalizers, the task's instances
 /// are dropped and their handles consumed with no release.
-///
-/// # Safety
-/// The ending task owns `context`.
-pub(crate) unsafe fn end_task(context: *mut Context) {
-    // SAFETY: as above; a task with an instance runs with a foreign run.
-    unsafe {
-        let lives = std::mem::take(&mut (*context).contained.0);
-        for (_, live) in lives {
-            (*(*context).foreign).handles.consume(live.id);
-        }
+fn end_task(instances: Box<dyn Any>, run: &crate::foreign::Run) {
+    let instances = instances.downcast::<Instances>().unwrap();
+    for (_, live) in instances.0 {
+        run.handles.consume(live.id);
     }
 }
+
+#[unsafe(no_mangle)]
+pub static hirsel_core_contained_ops: Operations = Operations { release, end_task };
 
 /// The Hirsel-side entry to a contained call, FFI-12's protocol over
 /// FFI-6's handle table.

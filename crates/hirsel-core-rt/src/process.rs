@@ -5,6 +5,7 @@ use crate::{
     causes::{self, Cause},
     provider::Provider,
 };
+use std::sync::atomic::{AtomicPtr, Ordering};
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -697,12 +698,27 @@ pub unsafe extern "C" fn hirsel_core_args_get(
     }
 }
 
+// Only secret input installs this callback. The terminating signal paths
+// must read it without a lock and may run on a different thread.
+static INPUT_RESTORE: AtomicPtr<fn()> = AtomicPtr::new(std::ptr::null_mut());
+
+pub(crate) fn install_input_restore(restore: &'static fn()) {
+    INPUT_RESTORE.store(std::ptr::from_ref(restore).cast_mut(), Ordering::Release);
+}
+
+pub(crate) fn restore_input_now() {
+    // SAFETY: installation publishes an immutable static callback.
+    if let Some(restore) = unsafe { INPUT_RESTORE.load(Ordering::Acquire).as_ref() } {
+        restore();
+    }
+}
+
 /// FAIL-15/PROG-3: `run stop: <Name>\n`, status 102, skipping cleanup.
 /// Only async-signal-safe writes and _exit are used so
 /// the stack overflow handler can take the same path from its alternate stack.
 pub fn stop(name: &[u8]) -> ! {
     // A secret read's terminal modes go back before the process ends.
-    crate::term_restore::restore_now();
+    restore_input_now();
     // SAFETY: static/borrowed bytes remain live until _exit, no Rust unwinding.
     unsafe {
         let fd = crate::fiber::stop_fd();

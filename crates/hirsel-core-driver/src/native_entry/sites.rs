@@ -24,8 +24,14 @@ fn link_name(format: hirsel_core_layout::ObjectFormat, name: &[u8]) -> &[u8] {
     }
 }
 
-/// Keep the runtime binders used by the actual link inputs and report whether
-/// those inputs call the unit spawn ABI. The separate DWARF object is already
+#[derive(Clone, Copy, Default)]
+pub(crate) struct RuntimeUses {
+    pub(crate) spawns_units: bool,
+    pub(crate) reads_secret: bool,
+}
+
+/// Keep the runtime binders used by the actual link inputs and report which
+/// optional runtime entry points they reference. The separate DWARF object is already
 /// bound against the complete source map.
 /// With the key of `sources` (`recipe_build::bind_annexes`) a resident
 /// compiler remembers the result by that key and what the inputs reference.
@@ -34,7 +40,7 @@ pub(crate) fn runtime_sources(
     map: Option<hirsel_core_ids::ContentHash>,
     members: &[std::sync::Arc<[u8]>],
     keys: &[(hirsel_core_ids::ContentHash, u64)],
-) -> std::io::Result<(std::sync::Arc<SourceMap>, bool)> {
+) -> std::io::Result<(std::sync::Arc<SourceMap>, RuntimeUses)> {
     let scans = keys
         .iter()
         .enumerate()
@@ -48,9 +54,9 @@ pub(crate) fn runtime_sources(
         let rebased = map
             .and_then(crate::source_delta::transition)
             .and_then(|transition| {
-                let (prior, spawns_units) =
+                let (prior, uses) =
                     crate::resident::RUNTIME_SOURCES.get(&(transition.from, digests))?;
-                Some((rebase(sources, &scans, &prior, &transition)?, spawns_units))
+                Some((rebase(sources, &scans, &prior, &transition)?, uses))
             });
         Ok(rebased.unwrap_or_else(|| filter(sources, &scans)))
     })
@@ -154,12 +160,14 @@ fn names(scans: &[Referenced]) -> HashSet<&[u8]> {
         .collect()
 }
 
-/// The part of `sources` the inputs whose `scans` are given reference, and
-/// whether they spawn units.
-fn filter(sources: &SourceMap, scans: &[Referenced]) -> (std::sync::Arc<SourceMap>, bool) {
-    let spawns_units = scans.iter().any(|scan| scan.spawns_units);
+/// The part of `sources` the inputs reference and their optional runtime uses.
+fn filter(sources: &SourceMap, scans: &[Referenced]) -> (std::sync::Arc<SourceMap>, RuntimeUses) {
+    let uses = RuntimeUses {
+        spawns_units: scans.iter().any(|scan| scan.uses.spawns_units),
+        reads_secret: scans.iter().any(|scan| scan.uses.reads_secret),
+    };
     if sources.items.is_empty() {
-        return (std::sync::Arc::new(sources.clone()), spawns_units);
+        return (std::sync::Arc::new(sources.clone()), uses);
     }
     let names = names(scans);
     let named = named_items(sources, &names);
@@ -212,7 +220,7 @@ fn filter(sources: &SourceMap, scans: &[Referenced]) -> (std::sync::Arc<SourceMa
             items,
             points: sources.points.clone(),
         }),
-        spawns_units,
+        uses,
     )
 }
 
@@ -249,7 +257,7 @@ fn named_items(sources: &SourceMap, names: &HashSet<&[u8]>) -> Vec<bool> {
 #[derive(Clone)]
 pub(crate) struct Referenced {
     items: std::sync::Arc<[Vec<u8>]>,
-    spawns_units: bool,
+    uses: RuntimeUses,
     /// The code descriptors (PROG-9) the object defines, by link name.
     descriptors: std::sync::Arc<[Vec<u8>]>,
     /// The spawnable markers it defines, as `(descriptor, spawn entry)`.
@@ -262,6 +270,7 @@ pub(crate) struct Referenced {
 fn referenced(input: &[u8]) -> std::io::Result<Referenced> {
     let mut items = HashSet::new();
     let mut spawns_units = false;
+    let mut reads_secret = false;
     let object = object::File::parse(input).map_err(std::io::Error::other)?;
     let format = crate::native_debug::object_format(object.format())?;
     let mut descriptors = BTreeSet::new();
@@ -301,6 +310,7 @@ fn referenced(input: &[u8]) -> std::io::Result<Referenced> {
                 .map_err(std::io::Error::other)?;
             let name = link_name(format, symbol.name_bytes().map_err(std::io::Error::other)?);
             spawns_units |= name == b"hirsel_core_spawn_unit";
+            reads_secret |= name == b"hirsel_core_stdin_read_secret";
             if let Some(item) = site_item_symbol(name)
                 && !items.contains(item)
             {
@@ -311,8 +321,8 @@ fn referenced(input: &[u8]) -> std::io::Result<Referenced> {
     let mut items: Vec<_> = items.into_iter().collect();
     items.sort_unstable();
     let digest = hirsel_core_ids::ContentHash::of_parts(
-        "hirsel.site-references.v3",
-        std::iter::once(&[u8::from(spawns_units)][..])
+        "hirsel.site-references.v4",
+        std::iter::once(&[u8::from(spawns_units), u8::from(reads_secret)][..])
             .chain(items.iter().map(Vec::as_slice))
             .chain(std::iter::once(&b"descriptors"[..]))
             .chain(descriptors.iter().map(Vec::as_slice))
@@ -327,7 +337,10 @@ fn referenced(input: &[u8]) -> std::io::Result<Referenced> {
     );
     Ok(Referenced {
         items: items.into(),
-        spawns_units,
+        uses: RuntimeUses {
+            spawns_units,
+            reads_secret,
+        },
         descriptors: descriptors.into(),
         spawnables: spawnables.into(),
         entries: entries.into(),

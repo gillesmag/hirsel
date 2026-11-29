@@ -1,6 +1,9 @@
 //! FORM decision 44: capabilities and Args are plain u64 provider handles.
 //! Config.grants is in main parameter order; the run closes its grants after
 //! main's cleanup. Grant closure cannot allocate, admit or fail.
+#[path = "entry_config.rs"]
+mod config;
+pub use config::OsConfig;
 #[path = "entry_launch.rs"]
 mod launch_options;
 #[path = "entry_startup.rs"]
@@ -13,11 +16,10 @@ use describe::describe_output;
 
 use crate::{
     Context,
-    os::{DirectoryOperations, OsProvider, hirsel_core_os_directory_ops},
-    os_net::hirsel_core_os_socket_activation,
+    os::OsProvider,
     process::{Config, View},
-    provider::{Buffer, IoError, Provider},
-    stop_signals::{StopSignals, hirsel_core_os_process_ops},
+    provider::{Buffer, IoError, Outcome, Provider, Request},
+    stop_signals::StopSignals,
     units::{HostCall, off_slot},
 };
 use hirsel_core_ids::launch::Metadata;
@@ -159,6 +161,18 @@ pub struct SecretOperations {
     pub(crate) read: fn([&[u8]; 3], u64) -> Option<crate::secret::Granted>,
 }
 
+/// Operations selected by the linker for a live Compiler grant.
+pub struct CompilerOperations {
+    pub(crate) bind: fn(std::path::PathBuf) -> CompilerBinding,
+    pub(crate) step: unsafe fn(&mut Request, u64, bool) -> crate::provider::Step,
+    pub(crate) abort: unsafe fn(&mut Request) -> Outcome,
+}
+
+pub(crate) struct CompilerBinding {
+    pub(crate) handle: u64,
+    pub(crate) _owner: Box<dyn Send + Sync>,
+}
+
 /// Validates and snapshots the names covered by a live Env grant.
 pub struct EnvOperations {
     load: unsafe fn(&OsConfig, bool) -> Result<Option<Box<crate::env::Env>>, StartupError>,
@@ -169,62 +183,6 @@ pub static hirsel_core_os_env_ops: EnvOperations = EnvOperations {
     load: launch_options::load_env,
 };
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct OsConfig {
-    pub root_limit: u64,
-    pub args: *const View,
-    pub args_len: usize,
-    pub directories: *const View,
-    pub directories_len: usize,
-    /// Bit k grants kind k (1..9); Dirs use explicit paths, Args always exists.
-    pub grant_mask: u64,
-    pub stdout_fd: i32,
-    pub stderr_fd: i32,
-    /// Main's declaration order. Constructor refuses a missing requirement.
-    pub parameters: *const Requirement,
-    pub parameters_len: usize,
-    pub net_rules: *const hirsel_core_net::RuleView,
-    pub net_rules_len: usize,
-    /// Executable target, emitted by the linker for either native backend.
-    pub target: View,
-    /// Installed by the native linker for a launch with directory grants.
-    pub directory_ops: *const DirectoryOperations,
-    /// Installed by the native linker for a launch with a live Process grant.
-    pub process_ops: *const ProcessOperations,
-    /// Installed by the native linker for a launch with a Net grant.
-    pub socket_activation: *const SocketActivation,
-    pub secret_grants: *const [View; 3],
-    pub secret_grants_len: usize,
-    /// Installed by the native linker for a launch with Secret grants.
-    pub secret_ops: *const SecretOperations,
-    pub env_patterns: View,
-    /// Installed by the native linker for a launch with an Env grant.
-    pub env_ops: *const EnvOperations,
-    pub exec_bindings: *const crate::exec::Binding,
-    pub exec_bindings_len: usize,
-    pub exec_ops: *const crate::exec::Operations,
-    /// One `[parameter, source, policy]` record per Cred parameter (TLS-7).
-    pub cred_grants: *const [View; 3],
-    pub cred_grants_len: usize,
-    /// The entry revision, or null for an embedder without one.
-    pub revision: *const [u8; 32],
-    /// Zero for an ordinary program. One selects the default Place allowance.
-    /// Other values carry the resolved allowance plus one.
-    pub place: u64,
-}
-impl OsConfig {
-    pub(crate) fn with_default_operations(&self) -> Self {
-        Self {
-            directory_ops: &hirsel_core_os_directory_ops,
-            process_ops: &hirsel_core_os_process_ops,
-            socket_activation: &hirsel_core_os_socket_activation,
-            secret_ops: &crate::secret::hirsel_core_os_secret_ops,
-            env_ops: &hirsel_core_os_env_ops,
-            ..*self
-        }
-    }
-}
 pub struct OsProcess {
     pub(crate) sources: *const crate::abi_sites::SourceTable,
     os: Option<Box<OsProvider>>,
@@ -237,7 +195,7 @@ pub struct OsProcess {
     secrets: Vec<crate::secret::Granted>,
     _creds: Vec<crate::cred::Granted>,
     _env: Option<Box<crate::env::Env>>,
-    _compiler: Option<Box<crate::host::compiler::Binding>>,
+    _compiler: Option<CompilerBinding>,
     _exec: Option<crate::exec::Launch>,
     stdin: Option<Box<crate::stdin::Stream>>,
     grants: Vec<u64>,
@@ -546,7 +504,12 @@ impl OsProcess {
             } else {
                 None
             };
-            let provider = Box::new(os.provider_with(directory_ops));
+            let compiler_ops = input.compiler_ops.as_ref();
+            let provider = Box::new(os.provider_with(
+                directory_ops,
+                compiler_ops,
+                input.stdin_secret_ops.as_ref(),
+            ));
             let provider_pointer = &*provider as *const Provider;
             let requirements = if input.parameters_len == 0 {
                 &[][..]
@@ -563,8 +526,10 @@ impl OsProcess {
                 None
             };
             let compiler = compiler_worker
-                .filter(|_| !describe_mode)
-                .map(|path| crate::host::compiler::Binding::new(path.to_owned()));
+                .zip(compiler_ops)
+                .and_then(|(path, operations)| {
+                    (!describe_mode).then(|| (operations.bind)(path.to_owned()))
+                });
             let mut metadata = Vec::new();
             let mut secrets = Vec::new();
             let mut creds = Vec::new();
@@ -650,7 +615,7 @@ impl OsProcess {
                                 provider_pointer
                             },
                             handle: match kind {
-                                COMPILER => compiler.as_ref().map_or(0, |c| c.handle()),
+                                COMPILER => compiler.as_ref().map_or(0, |c| c.handle),
                                 NET => net_rules.as_ref().unwrap().handle(),
                                 STDIN => std::ptr::from_ref(stdin.as_deref().unwrap()) as u64,
                                 ENV => env.as_ref().unwrap().handle(),

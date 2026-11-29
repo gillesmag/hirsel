@@ -6,7 +6,6 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
-
 fn fds() -> usize {
     std::fs::read_dir(crate::host::sys::FD_DIR).unwrap().count()
 }
@@ -85,6 +84,8 @@ fn net_laws_child() {
         exec_ops: std::ptr::null(),
         revision: std::ptr::null(),
         place: 0,
+        compiler_ops: std::ptr::null(),
+        stdin_secret_ops: std::ptr::null(),
         cred_grants: std::ptr::null(),
         cred_grants_len: 0,
         target: crate::process::View {
@@ -223,7 +224,6 @@ fn net_socket_provider_laws() {
         isolated(law);
     }
 }
-
 #[test]
 fn stdin_stream_preserves_bytes_across_timeout_and_abort() {
     use std::{io::Write, os::fd::AsRawFd};

@@ -54,6 +54,8 @@ pub static hirsel_core_os_directory_ops: DirectoryOperations = DirectoryOperatio
 
 pub struct OsProvider {
     issue_file: Option<IssueFile>,
+    compiler_ops: Option<&'static crate::entry::CompilerOperations>,
+    stdin_secret_ops: Option<&'static crate::stdin::Operations>,
     /// Host CLOCK_MONOTONIC at construction: mono_ns and sleep deadlines count from it.
     epoch: u64,
     /// Units on every slot thread issue file operations on this one provider
@@ -99,6 +101,8 @@ impl OsProvider {
         }
         Self {
             issue_file: None,
+            compiler_ops: None,
+            stdin_secret_ops: None,
             epoch,
             tables: Mutex::default(),
             unix_roots: BTreeMap::new(),
@@ -144,12 +148,19 @@ impl OsProvider {
         })
     }
     pub fn provider(&mut self) -> Provider {
-        self.provider_with(Some(&hirsel_core_os_directory_ops))
+        self.provider_with(Some(&hirsel_core_os_directory_ops), None, None)
     }
 
     #[cfg_attr(hirsel_runtime_size, optimize(size))]
-    pub(crate) fn provider_with(&mut self, directory: Option<&DirectoryOperations>) -> Provider {
+    pub(crate) fn provider_with(
+        &mut self,
+        directory: Option<&DirectoryOperations>,
+        compiler: Option<&'static crate::entry::CompilerOperations>,
+        stdin_secret: Option<&'static crate::stdin::Operations>,
+    ) -> Provider {
         self.issue_file = directory.map(|ops| ops.issue);
+        self.compiler_ops = compiler;
+        self.stdin_secret_ops = stdin_secret;
         Provider {
             state: (self as *mut Self).cast(),
             wait,
@@ -641,12 +652,16 @@ pub unsafe extern "C" fn issue(state: *mut u8, request: *mut Request, token: u64
     unsafe {
         match ((*request).operation, (*request).mode) {
             (CHECK_LIBRARY | COMPILER_READ_SOURCE, _) => {
-                return crate::tasks::on_host_stack(
-                    false,
-                    #[cfg(feature = "prof")]
-                    (*request).site,
-                    || crate::host::compiler::step(&mut *request, token, true),
-                );
+                if let Some(operations) = (*state.cast::<OsProvider>()).compiler_ops {
+                    return (operations.step)(&mut *request, token, true);
+                }
+                return Step {
+                    outcome: Outcome {
+                        error: IoError::from_errno(libc::EACCES),
+                        ..Outcome::default()
+                    },
+                    ..Step::default()
+                };
             }
             (EXEC_SPAWN, _) => {
                 let spawn = crate::exec_runtime::operations(request).spawn;
@@ -701,16 +716,23 @@ pub unsafe extern "C" fn issue(state: *mut u8, request: *mut Request, token: u64
         probe::note(probe::ISSUE, request, probe::answer(&step.outcome));
         return step;
     }
-    if unsafe { (*request).operation == STDIN_SECRET } {
-        // SAFETY: STDIN_SECRET carries the adapter's live secret request.
-        let step = unsafe { crate::stdin_secret::step(request, token, true) };
-        #[cfg(test)]
-        probe::note(probe::ISSUE, request, probe::answer(&step.outcome));
-        return step;
-    }
-    if unsafe { (*request).operation == STDIN_READ } {
-        // SAFETY: STDIN_READ carries the adapter's live Stdin request.
-        let step = unsafe { (crate::stdin::operations(request).step)(request, token, true) };
+    if unsafe { matches!((*request).operation, STDIN_READ | STDIN_SECRET) } {
+        // SAFETY: Stdin pins its request extension and the OS provider its tables.
+        let step = unsafe {
+            match stdin_operations(state, request) {
+                Some(operations) => (operations.step)(request, token, true),
+                None => Step {
+                    outcome: Outcome {
+                        error: IoError {
+                            tag: crate::stdin::NOT_TERMINAL,
+                            code: 0,
+                        },
+                        ..Outcome::default()
+                    },
+                    ..Step::default()
+                },
+            }
+        };
         #[cfg(test)]
         probe::note(probe::ISSUE, request, probe::answer(&step.outcome));
         return step;
@@ -736,19 +758,32 @@ unsafe fn socket_operations(request: *const Request) -> &'static crate::os_net::
 unsafe fn unix_operations(request: *const Request) -> &'static crate::os_unix::Operations {
     unsafe { (*(*request).path.cast::<crate::unix_net::UnixRequest>()).os }
 }
+#[inline]
+unsafe fn stdin_operations(
+    state: *mut u8,
+    request: *mut Request,
+) -> Option<&'static crate::stdin::Operations> {
+    // SAFETY: the provider owns its state and each request pins its extension.
+    unsafe {
+        if (*request).operation == STDIN_SECRET {
+            (*state.cast::<OsProvider>()).stdin_secret_ops
+        } else {
+            Some(crate::stdin::operations(request))
+        }
+    }
+}
 
 /// The OS provider without directory operations parks socket and Stdin requests.
 unsafe extern "C" fn resume(state: *mut u8, request: *mut Request, token: u64) -> Step {
     // SAFETY: an outstanding request pins its socket or stdin operands.
     unsafe {
         if matches!((*request).operation, CHECK_LIBRARY | COMPILER_READ_SOURCE) {
-            crate::host::compiler::step(&mut *request, token, false)
+            let operations = (*state.cast::<OsProvider>()).compiler_ops.unwrap();
+            (operations.step)(&mut *request, token, false)
         } else if (*request).operation == EXEC_WAIT {
             (crate::exec_runtime::operations(request).process)(&mut *request, token)
-        } else if (*request).operation == STDIN_READ {
-            (crate::stdin::operations(request).step)(request, token, false)
-        } else if (*request).operation == STDIN_SECRET {
-            crate::stdin_secret::step(request, token, false)
+        } else if matches!((*request).operation, STDIN_READ | STDIN_SECRET) {
+            (stdin_operations(state, request).unwrap().step)(request, token, false)
         } else if unix_operation((*request).operation) {
             (unix_operations(request).step)(&*state.cast(), &mut *request, token, false)
         } else if udp_operation((*request).operation) {
@@ -767,13 +802,12 @@ unsafe extern "C" fn abort(
     // SAFETY: an outstanding request pins its socket or stdin operands.
     unsafe {
         if matches!((*request).operation, CHECK_LIBRARY | COMPILER_READ_SOURCE) {
-            crate::host::compiler::abort(&mut *request)
+            let operations = (*state.cast::<OsProvider>()).compiler_ops.unwrap();
+            (operations.abort)(&mut *request)
         } else if (*request).operation == EXEC_WAIT {
             (crate::exec_runtime::operations(request).abort)(&mut *request, reason)
-        } else if (*request).operation == STDIN_READ {
-            (crate::stdin::operations(request).abort)(request, token, reason)
-        } else if (*request).operation == STDIN_SECRET {
-            crate::stdin_secret::abort(request, token, reason)
+        } else if matches!((*request).operation, STDIN_READ | STDIN_SECRET) {
+            (stdin_operations(state, request).unwrap().abort)(request, token, reason)
         } else if unix_operation((*request).operation) {
             (unix_operations(request).abort)(&*state.cast(), &mut *request, token, reason)
         } else if udp_operation((*request).operation) {

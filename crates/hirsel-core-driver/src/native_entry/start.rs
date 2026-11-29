@@ -11,7 +11,7 @@ pub(super) fn emit(
     data: &data::Tables,
     entry: FuncId,
     foreign_waits: bool,
-    spawns_units: bool,
+    uses: RuntimeUses,
     build: Option<DataId>,
     descriptors: Option<(DataId, DataId)>,
     launch: DataId,
@@ -162,6 +162,39 @@ pub(super) fn emit(
             .map_err(error)?;
         f.address(operations)
     };
+    let compiler_kind = grant_kind("Compiler").unwrap();
+    let compiler_ops = if plan.replay.is_none()
+        && plan.grant_mask & (1 << compiler_kind) != 0
+        && plan
+            .parameters
+            .iter()
+            .any(|requirement| requirement.kind == compiler_kind)
+    {
+        let operations = f
+            .object
+            .declare_data("hirsel_core_os_compiler_ops", Linkage::Import, false, false)
+            .map_err(error)?;
+        f.address(operations)
+    } else {
+        f.constant(0)
+    };
+    let stdin_secret_ops = if plan.replay.is_none()
+        && uses.reads_secret
+        && plan.grant_mask & (1 << grant_kind("Stdin").unwrap()) != 0
+    {
+        let operations = f
+            .object
+            .declare_data(
+                "hirsel_core_os_stdin_secret_ops",
+                Linkage::Import,
+                false,
+                false,
+            )
+            .map_err(error)?;
+        f.address(operations)
+    } else {
+        f.constant(0)
+    };
     let revision = f
         .object
         .declare_data("hirsel_code_revision", Linkage::Import, false, false)
@@ -211,6 +244,8 @@ pub(super) fn emit(
         (abi::OS_CONFIG_EXEC_OPS, exec_ops),
         (abi::OS_CONFIG_REVISION, revision),
         (abi::OS_CONFIG_PLACE, place),
+        (abi::OS_CONFIG_COMPILER_OPS, compiler_ops),
+        (abi::OS_CONFIG_STDIN_SECRET_OPS, stdin_secret_ops),
     ] {
         f.store(value, config, offset);
     }
@@ -274,13 +309,13 @@ pub(super) fn emit(
         }
     } else if !plan.foreign.is_empty() {
         let waits = f.b.ins().iconst(I8, i64::from(foreign_waits));
-        let runner = if spawns_units {
+        let runner = if uses.spawns_units {
             "hirsel_core_os_run_foreign_with_units"
         } else {
             "hirsel_core_os_run_foreign_with_sources"
         };
         f.value_call(runner, I8, &[config, names, sources, entry, waits])?
-    } else if spawns_units {
+    } else if uses.spawns_units {
         let omit_digest = f.b.ins().iconst(I8, i64::from(plan.launch_digest_unused));
         f.value_call(
             "hirsel_core_os_run_with_units",

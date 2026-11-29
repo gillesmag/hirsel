@@ -1510,7 +1510,7 @@ fn link_objects(
             .map(|key| (*key, 0))
             .chain(separate.iter().map(|o| (o.identity, o.check)))
             .collect();
-        let (runtime_sources, spawns_units) =
+        let (runtime_sources, uses) =
             crate::native_entry::runtime_sources(&sources, sources_key, &members, &keys)?;
         let write_entry = |live_sites: Option<&BTreeSet<u64>>| -> Result<Vec<u8>, NativeStop> {
             let _phase = crate::meter::trace::span("entry object");
@@ -1522,7 +1522,7 @@ fn link_objects(
                     &revision.0,
                     &build.0,
                     &revisions,
-                    (live_sites, spawns_units, (&*members, &keys)),
+                    (live_sites, uses, (&*members, &keys)),
                 )
                 .map_err(|error| NativeStop::Link(format!("entry object: {error}")))?;
             std::fs::write(&entry, &bytes)?;

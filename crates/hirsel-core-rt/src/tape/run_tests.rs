@@ -111,6 +111,8 @@ pub(in crate::tape) fn check_launch_replay() {
             cred_grants_len: 0,
             revision: &[7; 32],
             place: 0,
+            compiler_ops: std::ptr::null(),
+            stdin_secret_ops: std::ptr::null(),
             target: View {
                 data: target.as_ptr(),
                 len: target.len(),

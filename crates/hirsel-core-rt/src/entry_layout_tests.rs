@@ -8,6 +8,11 @@ fn published_entry_layout_matches_c_abi() {
     for (actual, published) in [
         (offset_of!(OsConfig, revision), OS_CONFIG_REVISION),
         (offset_of!(OsConfig, place), OS_CONFIG_PLACE),
+        (offset_of!(OsConfig, compiler_ops), OS_CONFIG_COMPILER_OPS),
+        (
+            offset_of!(OsConfig, stdin_secret_ops),
+            OS_CONFIG_STDIN_SECRET_OPS,
+        ),
         (offset_of!(OsConfig, root_limit), OS_CONFIG_ROOT_LIMIT),
         (offset_of!(OsConfig, args), OS_CONFIG_ARGS),
         (offset_of!(OsConfig, args_len), OS_CONFIG_ARGS_LEN),

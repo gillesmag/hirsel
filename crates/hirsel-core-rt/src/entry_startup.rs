@@ -1,5 +1,6 @@
 //! Startup refusals: what stops a run before main, and their `not started: ` lines.
-use super::{DirectoryOperations, OsProvider, View, bytes, io};
+use super::{OsProvider, View, bytes, io};
+use crate::os::DirectoryOperations;
 use hirsel_core_ids::launch::{FIRST_INHERITED_FD, INHERITED_SLOT, XDG_FORMS, xdg_slot};
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;

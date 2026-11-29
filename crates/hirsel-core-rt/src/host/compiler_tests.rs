@@ -3,12 +3,15 @@ use crate::provider::{Buffer, STEP_PENDING};
 
 #[test]
 fn compiler_issue_parks_and_abort_releases_the_call() {
-    let binding = Binding::new("/absent-hirsel-worker".into());
+    let operations = &hirsel_core_os_compiler_ops;
+    let binding = (operations.bind)("/absent-hirsel-worker".into());
+    let mut os = crate::os::OsProvider::from_streams(None, None);
+    let provider = os.provider_with(None, Some(operations), None);
     let mut call = Call::default();
     let mut row = Request {
         operation: crate::provider::CHECK_LIBRARY,
         mode: 0,
-        handle: binding.handle(),
+        handle: binding.handle,
         site: 0,
         path: (&raw mut call).cast(),
         path_len: 0,
@@ -21,10 +24,10 @@ fn compiler_issue_parks_and_abort_releases_the_call() {
     // The provider borrows this call only through delivery or abort.
     unsafe {
         assert_eq!(
-            crate::os::issue(std::ptr::null_mut(), &mut row, 7).kind,
+            (provider.issue)(provider.state, &mut row, 7).kind,
             STEP_PENDING
         );
-        abort(&mut row);
+        (provider.abort)(provider.state, &mut row, 7, crate::provider::ABORT_CANCEL);
     }
     assert!(call.pending.is_none());
     assert!(call.reply.is_empty());

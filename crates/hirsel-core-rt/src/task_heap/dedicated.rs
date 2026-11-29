@@ -14,6 +14,11 @@ struct Shape {
     align: usize,
 }
 
+// Both indexes order a shape's candidates by size and then newest first.
+// A born-stride bucket uses size zero, since only its retain order matters.
+type Candidate = (usize, Reverse<u64>);
+type Shapes = BTreeMap<Shape, BTreeSet<Candidate>>;
+
 #[derive(Default)]
 pub(super) struct DedicatedCache {
     /// Empty pages with resident backing, keyed by retain order (oldest
@@ -24,10 +29,10 @@ pub(super) struct DedicatedCache {
     /// shape: payload headroom and payload alignment, which decide the
     /// ownership prefix and alignment a page can serve. A lookup skips whole
     /// shapes that cannot fit instead of testing their pages one by one.
-    by_born: HashMap<usize, BTreeMap<Shape, BTreeSet<u64>>>,
+    by_born: HashMap<usize, Shapes>,
     /// Retained pages whose extent has not grown, by shape, then by used
     /// bytes, newest first among equal sizes.
-    ungrown: BTreeMap<Shape, BTreeSet<(usize, Reverse<u64>)>>,
+    ungrown: Shapes,
     next_retained: u64,
     pub(super) retained_bytes: usize,
     /// Backing that can be resident in live mappings, including reuse slack.
@@ -98,18 +103,16 @@ impl DedicatedCache {
             if !serves(shape) {
                 continue;
             }
-            if let Some(seq) = seqs
+            if let Some(&(_, Reverse(seq))) = seqs
                 .iter()
-                .rev()
-                .copied()
-                .find(|seq| fit(self.retained[seq]))
+                .find(|(_, Reverse(seq))| fit(self.retained[seq]))
                 && best.is_none_or(|newest| seq > newest)
             {
                 best = Some(seq);
             }
         }
         if best.is_none() {
-            let mut smallest: Option<(usize, Reverse<u64>)> = None;
+            let mut smallest: Option<Candidate> = None;
             for (&shape, sizes) in &self.ungrown {
                 if !serves(shape) {
                     continue;
@@ -163,17 +166,13 @@ impl DedicatedCache {
         self.next_retained += 1;
         self.retained.insert(seq, page);
         let (born, shape, used, grown) = Self::retained_key(page);
-        self.by_born
-            .entry(born)
-            .or_default()
-            .entry(shape)
-            .or_default()
-            .insert(seq);
+        insert_candidate(
+            self.by_born.entry(born).or_default(),
+            shape,
+            (0, Reverse(seq)),
+        );
         if !grown {
-            self.ungrown
-                .entry(shape)
-                .or_default()
-                .insert((used, Reverse(seq)));
+            insert_candidate(&mut self.ungrown, shape, (used, Reverse(seq)));
         }
     }
 
@@ -206,22 +205,13 @@ impl DedicatedCache {
     fn remove_retained(&mut self, seq: u64) -> PagePointer {
         let page = self.retained.remove(&seq).unwrap();
         let (born, shape, used, grown) = Self::retained_key(page);
-        if let Some(shapes) = self.by_born.get_mut(&born) {
-            if let Some(seqs) = shapes.get_mut(&shape) {
-                seqs.remove(&seq);
-                if seqs.is_empty() {
-                    shapes.remove(&shape);
-                }
-            }
-            if shapes.is_empty() {
-                self.by_born.remove(&born);
-            }
+        let shapes = self.by_born.get_mut(&born).unwrap();
+        remove_candidate(shapes, shape, (0, Reverse(seq)));
+        if shapes.is_empty() {
+            self.by_born.remove(&born);
         }
-        if !grown && let Some(sizes) = self.ungrown.get_mut(&shape) {
-            sizes.remove(&(used, Reverse(seq)));
-            if sizes.is_empty() {
-                self.ungrown.remove(&shape);
-            }
+        if !grown {
+            remove_candidate(&mut self.ungrown, shape, (used, Reverse(seq)));
         }
         // SAFETY: this heap exclusively owns the removed empty page.
         self.retained_bytes -= unsafe {
@@ -235,5 +225,19 @@ impl DedicatedCache {
         // SAFETY: the page is empty and detached from the retained index.
         // Destroying it discards its pages and returns its granules to the arena.
         unsafe { Page::destroy(page) };
+    }
+}
+
+#[inline(never)]
+fn insert_candidate(shapes: &mut Shapes, shape: Shape, key: Candidate) {
+    shapes.entry(shape).or_default().insert(key);
+}
+
+#[inline(never)]
+fn remove_candidate(shapes: &mut Shapes, shape: Shape, key: Candidate) {
+    let candidates = shapes.get_mut(&shape).unwrap();
+    candidates.remove(&key);
+    if candidates.is_empty() {
+        shapes.remove(&shape);
     }
 }

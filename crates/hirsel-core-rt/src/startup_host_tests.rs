@@ -1,4 +1,5 @@
 use super::*;
+use crate::os::{DirectoryOperations, hirsel_core_os_directory_ops};
 use std::{cell::Cell, fs::File, os::fd::AsRawFd};
 struct Fixture {
     root: tempfile::TempDir,
@@ -93,6 +94,8 @@ impl Fixture {
             exec_ops: std::ptr::null(),
             revision: std::ptr::null(),
             place: 0,
+            compiler_ops: std::ptr::null(),
+            stdin_secret_ops: std::ptr::null(),
             cred_grants: std::ptr::null(),
             cred_grants_len: 0,
             target: crate::process::View {

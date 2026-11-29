@@ -185,6 +185,11 @@ fn module_data(object: &mut ObjectModule, index: usize, module: &Contained<'_>) 
     data.write_function_addr(abi::CONTAINED_MODULE_ARTIFACT, code);
     let name = object.declare_data_in_data(name, &mut data);
     data.write_data_addr(abi::CONTAINED_MODULE_LOAN_AREA, name, 0);
+    let operations = object
+        .declare_data("hirsel_core_contained_ops", Linkage::Import, false, false)
+        .map_err(error)?;
+    let operations = object.declare_data_in_data(operations, &mut data);
+    data.write_data_addr(abi::CONTAINED_MODULE_OPERATIONS, operations, 0);
     define(object, &format!("hirsel.contained.module.{index}"), &data)
 }
 

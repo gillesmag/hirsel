@@ -400,15 +400,18 @@ pub(crate) static REFERENCED: Memo<
     crate::native_entry::Referenced,
 > = Memo::new();
 
-/// The part of a remembered source map a link's inputs reference, and whether
-/// they spawn units, by the map's key and the digest of what each input
+/// The source map and optional runtime entry points a link's inputs reference,
+/// by the map's key and the digest of what each input
 /// references.
 pub(crate) static RUNTIME_SOURCES: Memo<
     (
         hirsel_core_ids::ContentHash,
         Vec<hirsel_core_ids::ContentHash>,
     ),
-    (Arc<hirsel_core_ir::source::SourceMap>, bool),
+    (
+        Arc<hirsel_core_ir::source::SourceMap>,
+        crate::native_entry::RuntimeUses,
+    ),
 > = Memo::new();
 
 /// Where each location of a shared product's debug rows lands in a source

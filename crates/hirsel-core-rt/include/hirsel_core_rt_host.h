@@ -192,6 +192,10 @@ typedef struct HirselCoreSecretOperations HirselCoreSecretOperations;
 extern const HirselCoreSecretOperations hirsel_core_os_secret_ops;
 typedef struct HirselCoreEnvOperations HirselCoreEnvOperations;
 extern const HirselCoreEnvOperations hirsel_core_os_env_ops;
+typedef struct HirselCoreCompilerOperations HirselCoreCompilerOperations;
+extern const HirselCoreCompilerOperations hirsel_core_os_compiler_ops;
+typedef struct HirselCoreStdinSecretOperations HirselCoreStdinSecretOperations;
+extern const HirselCoreStdinSecretOperations hirsel_core_os_stdin_secret_ops;
 typedef struct {
     uint64_t root_limit;
     const HirselCoreView *args;
@@ -226,6 +230,10 @@ typedef struct {
     const uint8_t (*revision)[32];
     /* Nonzero when the program reaches the runner package (place-only launch words). */
     uint64_t place;
+    /* Set to &hirsel_core_os_compiler_ops for a sourced launch with Compiler. */
+    const HirselCoreCompilerOperations *compiler_ops;
+    /* Set to &hirsel_core_os_stdin_secret_ops for a live secret-input launch. */
+    const HirselCoreStdinSecretOperations *stdin_secret_ops;
 } HirselCoreOsConfig;
 typedef struct HirselCoreOsProcess HirselCoreOsProcess;
 typedef struct { HirselCoreOsProcess *process; HirselCoreIoError error; } HirselCoreOpenProcess;

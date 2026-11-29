@@ -764,7 +764,7 @@ unsafe fn run_taped(
         };
         let opened = if mode == 0 {
             match entry::OsProcess::new(
-                &input.with_default_operations(),
+                input,
                 crate::os::OsProvider::probe_directory,
                 entry::native_metadata,
             ) {

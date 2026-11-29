@@ -274,7 +274,11 @@ fn f5 = n5 g5 extern
                 &[0; 32],
                 &[0; 32],
                 &[],
-                (None, false, (&[], &[])),
+                (
+                    None,
+                    crate::native_entry::RuntimeUses::default(),
+                    (&[], &[]),
+                ),
             )
             .unwrap();
         std::fs::write(path("unit.o"), object.bytes).unwrap();

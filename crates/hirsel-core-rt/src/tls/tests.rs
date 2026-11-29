@@ -22,7 +22,6 @@ const UNRELATED: &[u8] = include_bytes!("../../testdata/tls/unrelated-ca.pem");
 const ALPHA: &[u8] = include_bytes!("../../testdata/tls/alpha.pem");
 const ALPHA_KEY: &[u8] = include_bytes!("../../testdata/tls/alpha.key.pem");
 const ALPHA_DIGEST: &str = include_str!("../../testdata/tls/alpha.sha256");
-
 struct Run {
     os: *mut OsProcess,
     files: Box<Files>,
@@ -32,7 +31,6 @@ struct Run {
     pin: String,
     rules: Vec<RulesStorage>,
 }
-
 impl Run {
     fn new() -> Self {
         let pin = CA_PIN.to_owned();
@@ -80,6 +78,8 @@ impl Run {
             exec_ops: std::ptr::null(),
             revision: std::ptr::null(),
             place: 0,
+            compiler_ops: std::ptr::null(),
+            stdin_secret_ops: std::ptr::null(),
             cred_grants: std::ptr::null(),
             cred_grants_len: 0,
             target: view(b"test-target"),

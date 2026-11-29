@@ -1,5 +1,6 @@
 //! Each designation has two compiler helpers and a bounded FIFO. Only owned
 //! input and completion state cross to helpers. The task owns its reply.
+use crate::entry::{CompilerBinding, CompilerOperations};
 use crate::provider::{Outcome, Request, STEP_PENDING, Step};
 use crate::tasks::Outside;
 use std::collections::VecDeque;
@@ -47,6 +48,30 @@ struct Lane {
 }
 
 pub(crate) struct Binding(Arc<Lane>);
+
+#[unsafe(no_mangle)]
+pub static hirsel_core_os_compiler_ops: CompilerOperations = CompilerOperations {
+    bind: |worker| {
+        let binding = Binding::new(worker);
+        CompilerBinding {
+            handle: binding.handle(),
+            _owner: binding,
+        }
+    },
+    step: |request, token, issue| unsafe {
+        if issue {
+            crate::tasks::on_host_stack(
+                false,
+                #[cfg(feature = "prof")]
+                request.site,
+                || step(request, token, true),
+            )
+        } else {
+            step(request, token, false)
+        }
+    },
+    abort,
+};
 
 impl Binding {
     pub(crate) fn new(worker: PathBuf) -> Box<Self> {

@@ -9,7 +9,6 @@ use crate::{
     provider::*,
     secret::{Made, Origin},
     stdin::{Stream, Until, other},
-    term_restore::Armed,
 };
 use hirsel_core_net::secret_aead::SecretBytes;
 use std::{ptr, sync::Arc};
@@ -31,7 +30,7 @@ pub(crate) struct SecretRequest {
     /// The policy's canonical text, which the tape's issue holds.
     pub(crate) policy: String,
     deadline: u64,
-    armed: Option<Armed>,
+    armed: Option<Box<dyn Send>>,
     line: Option<Zeroizing<Vec<u8>>>,
 }
 
@@ -60,6 +59,7 @@ impl Keys {
 /// newline, in storage allocated once and wiped as it shrinks, so no copy of
 /// a typed byte outlives the read.
 pub(crate) struct Editor {
+    pub(crate) feed: fn(&mut Self, &[u8]) -> bool,
     keys: Keys,
     line: Zeroizing<Vec<u8>>,
     /// A byte past `LINE_MAX + 1` was typed and dropped: the line is TooLong
@@ -70,6 +70,7 @@ pub(crate) struct Editor {
 impl Editor {
     pub(crate) fn new(keys: Keys) -> Self {
         Self {
+            feed: Self::feed,
             keys,
             line: Zeroizing::new(Vec::with_capacity(LINE_MAX + 2)),
             lost: false,
@@ -168,7 +169,7 @@ fn line(read: &mut SecretRequest, bytes: &[u8]) -> Outcome {
 /// # Safety
 /// The adapter pins the request and its `SecretRequest`, and the live OS
 /// grant's handle is the run's `Stream`.
-pub(crate) unsafe fn step(request: *mut Request, token: u64, issue: bool) -> Step {
+unsafe fn step(request: *mut Request, token: u64, issue: bool) -> Step {
     // SAFETY: as above; the helper never borrows them.
     unsafe {
         let request = &mut *request;
@@ -181,7 +182,7 @@ pub(crate) unsafe fn step(request: *mut Request, token: u64, issue: bool) -> Ste
             }
             read.deadline = due.host().unwrap_or(0);
             match stream.begin_secret(token) {
-                Ok(armed) => read.armed = Some(armed),
+                Ok(armed) => read.armed = Some(Box::new(armed)),
                 Err(outcome) => return done(outcome),
             }
         }
@@ -206,7 +207,7 @@ pub(crate) unsafe fn step(request: *mut Request, token: u64, issue: bool) -> Ste
 
 /// # Safety
 /// A pending `STDIN_SECRET` pins its request and stream until abort.
-pub(crate) unsafe fn abort(request: *mut Request, token: u64, reason: u8) -> Outcome {
+unsafe fn abort(request: *mut Request, token: u64, reason: u8) -> Outcome {
     // SAFETY: as above.
     unsafe {
         let request = &mut *request;
@@ -232,6 +233,10 @@ pub(crate) unsafe fn abort(request: *mut Request, token: u64, reason: u8) -> Out
         outcome
     }
 }
+
+#[unsafe(no_mangle)]
+pub static hirsel_core_os_stdin_secret_ops: crate::stdin::Operations =
+    crate::stdin::Operations { step, abort };
 
 /// `stdin.read_secret(i, uses, until)`. The policy and the charge are decided
 /// before the provider, so their refusals pass no replay point.

@@ -194,6 +194,8 @@ fn native_host_file_child() {
         exec_ops: std::ptr::null(),
         revision: std::ptr::null(),
         place: 0,
+        compiler_ops: std::ptr::null(),
+        stdin_secret_ops: std::ptr::null(),
         cred_grants: std::ptr::null(),
         cred_grants_len: 0,
         target: crate::process::View {

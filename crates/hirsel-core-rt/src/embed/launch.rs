@@ -244,7 +244,7 @@ struct EmbedProcessState {
     sources: *const crate::abi_sites::SourceTable,
     os: Option<Box<OsProvider>>,
     _provider: Box<Provider>,
-    _compiler: Option<Box<crate::host::compiler::Binding>>,
+    _compiler: Option<crate::entry::CompilerBinding>,
     _stop: Box<EmbedStopProvider>,
     _metadata: Box<[Grant]>,
     _net_rules: Option<crate::net::RulesStorage>,
@@ -370,7 +370,9 @@ fn build_embed_process(
         secrets.push(granted);
     }
 
-    let provider = Box::new(os.provider_with(Some(dir_ops)));
+    let compiler_ops = (resolved.grant_mask & (1 << COMPILER) != 0)
+        .then_some(&crate::host::compiler::hirsel_core_os_compiler_ops);
+    let provider = Box::new(os.provider_with(Some(dir_ops), compiler_ops, None));
     let provider_ptr: *const Provider = &*provider;
     let stop_provider = EmbedStopProvider::new();
     let stop_ptr = stop_provider.provider_ptr();
@@ -398,8 +400,7 @@ fn build_embed_process(
             terminal: false,
         });
     }
-    let compiler = (resolved.grant_mask & (1 << COMPILER) != 0)
-        .then(|| crate::host::compiler::Binding::new("/usr/local/bin/hirsel".into()));
+    let compiler = compiler_ops.map(|ops| (ops.bind)("/usr/local/bin/hirsel".into()));
     for kind in (NET..=TASKS).chain([COMPILER]) {
         if resolved.grant_mask & (1 << kind) != 0 {
             metadata.push(Grant {
@@ -410,7 +411,7 @@ fn build_embed_process(
                     provider_ptr
                 },
                 handle: if kind == COMPILER {
-                    compiler.as_ref().unwrap().handle()
+                    compiler.as_ref().unwrap().handle
                 } else if kind == NET {
                     net_rules.as_ref().map_or(0, |r| r.handle())
                 } else {

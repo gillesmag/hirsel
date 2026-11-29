@@ -195,7 +195,7 @@ pub struct Context {
     pub(crate) spare_isolate_cell: Option<causes::ReservedStorage>,
     pub(crate) foreign: *const foreign::Run,
     /// The task's contained instances (FFI-13), dropped at its end.
-    pub(crate) contained: foreign::contained::Instances,
+    pub(crate) contained: Option<foreign::contained::TaskInstances>,
     pub(crate) root_limit: u64,
     /// The cause in `causes` that the root limit refused, if any (PROG-3).
     pub(crate) root_refusal: *const causes::Cause,
@@ -314,7 +314,7 @@ impl Context {
             admitting: std::cell::Cell::new(None),
             spare_isolate_cell: None,
             foreign: std::ptr::null(),
-            contained: Default::default(),
+            contained: None,
             root_limit,
             root_refusal: std::ptr::null(),
             glue: Vec::new(),
@@ -438,7 +438,7 @@ impl Drop for Context {
         self.spare_isolate_cell = None;
         self.task_record = None;
         self.regions = region::RegionCache::default();
-        self.contained = Default::default();
+        self.contained = None;
         while self.bound_depth != 0 {
             self.limit_exit();
         }

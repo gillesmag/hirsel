@@ -168,7 +168,7 @@ extern "C" fn handle(signal: i32) {
             }
             NOTIFYING | RECEIVED => {
                 // A secret read's terminal modes go back first.
-                crate::term_restore::restore_now();
+                crate::process::restore_input_now();
                 // SAFETY: only async-signal-safe POSIX calls. Unblock this
                 // signal on this thread and take its default crash action.
                 unsafe {

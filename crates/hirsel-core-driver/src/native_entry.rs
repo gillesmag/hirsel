@@ -28,7 +28,9 @@ mod start;
 use code::{Code, I8, I32, I64};
 pub(crate) use data::encode_module_sources;
 pub(crate) use data::source_site;
-pub(crate) use sites::{Referenced, check_linked_sites, live_site_words, runtime_sources};
+pub(crate) use sites::{
+    Referenced, RuntimeUses, check_linked_sites, live_site_words, runtime_sources,
+};
 type Result<T> = std::result::Result<T, String>;
 /// The link's members and their keys (`runtime_sources`).
 type Inputs<'a> = (
@@ -375,7 +377,7 @@ impl<'a> Plan<'a> {
         revision: &[u8; 32],
         build: &[u8; 32],
         revisions: &[(String, [u8; 32])],
-        (live_sites, spawns_units, (members, keys)): (Option<&BTreeSet<u64>>, bool, Inputs<'_>),
+        (live_sites, uses, (members, keys)): (Option<&BTreeSet<u64>>, RuntimeUses, Inputs<'_>),
     ) -> Result<Vec<u8>> {
         let target = Target::from_triple(target)
             .ok_or_else(|| error(format!("{target} is not a Hirsel target")))?;
@@ -404,9 +406,9 @@ impl<'a> Plan<'a> {
         } else {
             None
         };
-        let descriptors = if self.recording_units(spawns_units) {
+        let descriptors = if self.recording_units(uses.spawns_units) {
             let link = self
-                .descriptors(spawns_units, members, keys)
+                .descriptors(uses.spawns_units, members, keys)
                 .map_err(error)?;
             Some((
                 data::descriptors(&mut object, &link.names)?,
@@ -443,7 +445,7 @@ impl<'a> Plan<'a> {
                 &data,
                 entry,
                 waits,
-                spawns_units,
+                uses,
                 build,
                 descriptors,
                 launch,

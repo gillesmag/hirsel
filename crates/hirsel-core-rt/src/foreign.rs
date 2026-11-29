@@ -183,7 +183,10 @@ impl Run {
         if kind.is_contained() {
             if !self.handles.consume_orphan(ordinal) {
                 // SAFETY: as for this function; the release descriptor is static.
-                unsafe { contained::release(context, &*kind.contained, ordinal) };
+                unsafe {
+                    let release = &*kind.contained;
+                    ((*release.module).operations.release)(context, release, ordinal);
+                }
             }
             return;
         }

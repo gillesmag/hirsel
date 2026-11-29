@@ -544,7 +544,7 @@ pub(super) fn pack(
                 .ok_or_else(|| build_error(format_args!("no archive target {}", options.target)))?;
             let members = super::link_input::Members::new(members, target.object_format());
             let keys: Vec<_> = objects.iter().map(|o| (o.identity, o.check)).collect();
-            let (runtime_sources, spawns_units) =
+            let (runtime_sources, uses) =
                 crate::native_entry::runtime_sources(&sources, sources_key, &members, &keys)?;
             let revisions: Vec<_> = revisions()?
                 .into_iter()
@@ -558,7 +558,7 @@ pub(super) fn pack(
                     &revision.0,
                     &build.0,
                     &revisions,
-                    (None, spawns_units, (&members, &keys)),
+                    (None, uses, (&members, &keys)),
                 )
                 .map_err(build_error)?;
             let temp = store.scratch()?;

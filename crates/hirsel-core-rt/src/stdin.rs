@@ -23,7 +23,7 @@ pub(crate) struct Stream {
     input: Result<Arc<OwnedFd>, u32>,
     helper: Mutex<Option<Arc<Helper>>>,
     // Taken at the run's first secret read, given back at the run's end.
-    handlers: Mutex<Option<crate::term_restore::Handlers>>,
+    secret_terminal: Mutex<Option<SecretTerminal>>,
 }
 
 struct Helper {
@@ -44,8 +44,8 @@ struct State {
 struct Pending {
     token: u64,
     spare: usize,
-    /// A secret read: the keys its line editor takes.
-    secret: Option<crate::stdin_secret::Keys>,
+    /// A secret read owns its editor and wipes it when it leaves the queue.
+    secret: Option<crate::stdin_secret::Editor>,
     outside: Outside,
 }
 
@@ -67,7 +67,7 @@ impl Stream {
         Self {
             input: input.map(Arc::new).map_err(errno),
             helper: Mutex::default(),
-            handlers: Mutex::default(),
+            secret_terminal: Mutex::default(),
         }
     }
 
@@ -117,9 +117,16 @@ impl Stream {
         if state.reading || !state.pending.is_empty() {
             return Err(refuse(BUSY));
         }
-        self.handlers.lock().unwrap().get_or_insert_with(|| {
-            crate::term_restore::Handlers::install(crate::stop_signals::relayed())
-        });
+        self.secret_terminal
+            .lock()
+            .unwrap()
+            .get_or_insert_with(|| SecretTerminal {
+                fd,
+                restore: crate::term_restore::release_fd,
+                _handlers: Box::new(crate::term_restore::Handlers::install(
+                    crate::stop_signals::relayed(),
+                )),
+            });
         let armed = crate::term_restore::arm(fd, &saved).map_err(|error| match error {
             crate::term_restore::ArmError::Busy => refuse(BUSY),
             crate::term_restore::ArmError::Other(code) => other(code),
@@ -128,7 +135,9 @@ impl Stream {
         state.pending.push_back(Pending {
             token,
             spare: crate::stdin_secret::LINE_MAX + 2,
-            secret: Some(crate::stdin_secret::Keys::of(&saved)),
+            secret: Some(crate::stdin_secret::Editor::new(
+                crate::stdin_secret::Keys::of(&saved),
+            )),
             outside: Outside::begin(),
         });
         drop(state);
@@ -145,7 +154,7 @@ impl Stream {
         &self,
         token: u64,
         deadline: u64,
-        armed: &mut Option<crate::term_restore::Armed>,
+        armed: &mut Option<Box<dyn Send>>,
     ) -> Option<Result<Zeroizing<Vec<u8>>, u32>> {
         let helper = self.helper().ok()?;
         let mut state = helper.state.lock().unwrap();
@@ -179,7 +188,7 @@ impl Stream {
     /// Ends the secret read `token` without a line; any bytes read for it go.
     /// As for a delivery, the modes are restored before the read leaves the
     /// queue.
-    pub(crate) fn cancel_secret(&self, token: u64, armed: &mut Option<crate::term_restore::Armed>) {
+    pub(crate) fn cancel_secret(&self, token: u64, armed: &mut Option<Box<dyn Send>>) {
         if let Ok(helper) = self.helper() {
             let mut state = helper.state.lock().unwrap();
             armed.take();
@@ -191,11 +200,17 @@ impl Stream {
     }
 }
 
+struct SecretTerminal {
+    fd: i32,
+    restore: fn(i32),
+    _handlers: Box<dyn Send>,
+}
+
 impl Drop for Stream {
     fn drop(&mut self) {
         // The run ends with a secret read still pending: restore its modes.
-        if let Ok(input) = &self.input {
-            crate::term_restore::release_fd(input.as_raw_fd());
+        if let Some(terminal) = self.secret_terminal.get_mut().unwrap() {
+            (terminal.restore)(terminal.fd);
         }
         if let Some(helper) = self.helper.get_mut().unwrap().take() {
             helper.state.lock().unwrap().closed = true;
@@ -226,19 +241,8 @@ impl Helper {
     }
 
     fn run(&self, input: &OwnedFd) {
-        // The secret line being edited, and the read it is for.
-        let mut editing: Option<(u64, crate::stdin_secret::Editor)> = None;
         loop {
             let mut state = self.state.lock().unwrap();
-            // A line whose read has ended without it is wiped before waiting.
-            if editing.as_ref().is_some_and(|(owner, _)| {
-                state
-                    .pending
-                    .front()
-                    .is_none_or(|first| first.token != *owner)
-            }) {
-                editing = None;
-            }
             while !state.closed && (state.pending.is_empty() || state.fragment.is_some()) {
                 state = self.work.wait(state).unwrap();
             }
@@ -272,7 +276,7 @@ impl Helper {
             let Some(first) = state.pending.front() else {
                 continue;
             };
-            let (owner, spare, secret) = (first.token, first.spare, first.secret);
+            let (owner, spare, secret) = (first.token, first.spare, first.secret.is_some());
             let result = match poll {
                 Err(code) => Err(code as u32),
                 Ok(_) if fds[1].revents == 0 => continue,
@@ -306,20 +310,17 @@ impl Helper {
             // line is delivered. Bytes for a read that has ended are wiped,
             // never kept as read-ahead.
             let result = match (secret, result) {
-                (Some(_), _) if !owned => continue,
-                (Some(keys), Ok(typed)) => {
-                    if editing.as_ref().is_none_or(|(editor, _)| *editor != owner) {
-                        editing = Some((owner, crate::stdin_secret::Editor::new(keys)));
-                    }
-                    let (_, editor) = editing.as_mut().unwrap();
-                    if !editor.feed(&typed) {
+                (true, _) if !owned => continue,
+                (true, Ok(typed)) => {
+                    let first = state.pending.front_mut().unwrap();
+                    let editor = first.secret.as_mut().unwrap();
+                    if !(editor.feed)(editor, &typed) {
                         continue;
                     }
-                    Ok(editing.take().unwrap().1.into_line())
+                    Ok(first.secret.take().unwrap().into_line())
                 }
                 (_, result) => result,
             };
-            let secret = secret.is_some();
             if (!secret && result.as_ref().is_ok_and(|bytes| !bytes.is_empty())) || owned {
                 state.fragment = Some(Fragment {
                     owner,
@@ -430,7 +431,7 @@ impl ReadRequest {
     }
 }
 
-pub(crate) struct Operations {
+pub struct Operations {
     pub(crate) step: unsafe fn(*mut Request, u64, bool) -> Step,
     pub(crate) abort: unsafe fn(*mut Request, u64, u8) -> Outcome,
 }
@@ -438,7 +439,7 @@ pub(crate) struct Operations {
 static OPERATIONS: Operations = Operations { step, abort };
 
 pub(crate) unsafe fn operations(request: *const Request) -> &'static Operations {
-    // SAFETY: the Stdin adapter pins the private ReadRequest through settlement.
+    // SAFETY: the Stdin adapter pins its request extension through settlement.
     unsafe { (*(*request).path.cast::<ReadRequest>()).operations }
 }
 

@@ -1,6 +1,5 @@
 //! Shared Darwin host mechanisms and macOS-only adapters.
 pub(crate) mod clock;
-pub(crate) mod contained;
 #[cfg(target_os = "macos")]
 pub mod exec;
 pub(crate) mod file;
