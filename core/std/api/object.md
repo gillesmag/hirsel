@@ -110,6 +110,11 @@ state of an HTTP server. Each call is answered on its own channel, and a
 caller that stops waiting leaves the lane serving others.
 `opener_deadline_ms(opener, ms)` is the deadline `ms` from now.
 
+For `open` and `stat`, `deadline_ns` covers admission to the lane and the
+reply wait. If admission times out, the caller keeps the request. Once the
+lane accepts a request, it owns cleanup and skips a read that has expired
+while queued. An admission or reply timeout returns `Error(Retriable(Deadline))`.
+
 `open(opener, key, want, deadline_ns)` sends a signed GET and returns at the
 store's head, with the body unread on the connection it hands back:
 `Ready(part, connection)` or `Unsatisfiable` for the store's 416. `Want` is

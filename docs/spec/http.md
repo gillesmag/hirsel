@@ -329,10 +329,11 @@ reversed, other-unit and multiple ranges, serving the whole object. For `If-Rang
 matching strong ETag keeps the range. A weak tag, HTTP-date or mismatch selects the whole
 object (RFC 9110 §§8.8.3.2, 13.1.5).
 
-`object.open` includes Range in the signed GET, with the earlier of its `open_ms` deadline
-and the HTTP-5 handler deadline. At the store's head it returns `Ready(part, connection)` with
-the status, half-open span, size and ETag, or `Unsatisfiable` for 416. A 206 span inconsistent
-with the request and reported size, or a 200 without Content-Length, gives `Malformed`.
+The earlier of the `open_ms` deadline and the HTTP-5 handler deadline covers lane admission
+and the reply wait for both `object.open` and `object.stat`. `object.open` includes Range in the
+signed GET. At the store's head it returns `Ready(part, connection)` with the status, half-open
+span, size and ETag, or `Unsatisfiable` for 416. A 206 span inconsistent with the request and
+reported size, or a 200 without Content-Length, gives `Malformed`.
 
 | Result | Downstream answer |
 |---|---|

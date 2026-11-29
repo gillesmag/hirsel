@@ -1295,8 +1295,7 @@ fn pool_loop(take setup: Pool) waits {
     let _ = task.cancel_join(take resolver)
 }
 
-type LaneMessage: send = Work(Job, Option[Sender[LaneEvent]]) | Ask(Job, Sender[Result[Value,
-    Error]]) | Reap
+type LaneMessage: send = Work(Job, Option[Sender[LaneEvent]]) | Reap
 
 // Ordinary calls share the channel `start` paid for. A call takes only the reply
 // with its ticket (unique per client) or its lane's failure; a cancelled call's
@@ -2027,14 +2026,6 @@ fn lane_loop(take setup: Lane) waits {
     let mut armed = false
     while let Ok(take next) = channel.receive(lane.input) {
         match take next {
-            Ask(take pending, take reply) => {
-                let mut job = take pending
-                let result = retry(mut lane, mut job)
-                arm_idle(lane, arm, mut armed)
-                // A caller that stopped waiting drops the answer, and with it
-                // any connection the answer holds; the lane goes on.
-                let _ = channel.send(reply, take result)
-            },
             Work(take pending, take answer) => {
                 let mut job = take pending
                 let result = retry(mut lane, mut job)
@@ -2170,14 +2161,15 @@ fn ask(o: Opener, take job: Job) -> Result[Value, Error] waits {
     for b in string.as_bytes(job.path) {
         index = (index + int.widen(b)) % list.len(o.lanes)
     }
-    let (reply, answer): (Sender[Result[Value, Error]], Receiver[Result[Value, Error]]) =
-        channel.new(1)
-    if let Error(_) = channel.send(o.lanes[index], Ask(take job, take reply)) {
-        return Error(Retriable(Cancelled))
+    let deadline = job.deadline
+    let answer = match isolated_admit(o.lanes[index], take job, o.clock) {
+        Ok(take reply) => take reply,
+        Error((_, take problem)) => return Error(take problem),
     }
-    match channel.receive(answer) {
-        Ok(take result) => take result,
-        Error(_) => Error(Retriable(Cancelled)),
+    match channel.receive_until(answer, At(o.clock, deadline)) {
+        Ok(Finished(Reply(result: take result, ..))) => take result,
+        Error(Empty) => Error(Retriable(Deadline)),
+        _ => Error(Retriable(Cancelled)),
     }
 }
 
