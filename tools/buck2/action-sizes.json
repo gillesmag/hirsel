@@ -5343,6 +5343,14 @@
       "samples": 321,
       "wall_seconds": 183200.19
     },
+    "place_recipe": {
+      "cpu_count": 4,
+      "cpu_seconds": 155.02,
+      "memory_kb": 2097152,
+      "pss_peak_kb": 1717581,
+      "samples": 1,
+      "wall_seconds": 129.798
+    },
     "precheck": {
       "cpu_count": 1,
       "cpu_seconds": 184.56,

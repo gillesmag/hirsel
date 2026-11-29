@@ -66,6 +66,13 @@ def python_gates(out, call, Raw):
             "core/tools/bench_cpus.py", "core/tools/operator_fixture.py", "core/tools/timing_shield.py",
         )
     }))
+    out.append("\n" + call("hirsel_toolchain_packages", name="fast-perf-canary-place-packages",
+                            packages=[":toolchain-package-store", ":toolchain-package-runner"]))
+    out.append("\n" + call("filegroup", name="fast-perf-canary-place-toolchain", copy=False,
+                            visibility=["//bench/perf-canary:"], srcs={
+        "base.tar": ":hirsel-toolchain-host-base",
+        "packages": ":fast-perf-canary-place-packages",
+    }))
     out.append("\n" + call("filegroup", name="fast-perf-canary-sdk-sources", copy=False,
                             visibility=["//bench/perf-canary:"],
                             srcs=Raw('''{p: p for p in glob([

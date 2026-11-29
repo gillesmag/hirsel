@@ -1,3 +1,7 @@
+load("//tools/buck2:defs.bzl", "INSTALLED_SH")
+load("//tools/buck2:exec_sizes.bzl", "SPECIAL_REQUESTS")
+load("//tools/buck2:platforms.bzl", "budget_constraint", "pool_budget_name")
+
 http_archive(
     name = "awfy-peer",
     urls = ["https://codeload.github.com/smarr/are-we-fast-yet/tar.gz/f35aed0a61171594804a44efe9d75f1f35360700"],
@@ -106,19 +110,31 @@ binary.rename(output)
     remote = True,
 )
 
+PLACE_RECIPE_REQUEST = SPECIAL_REQUESTS["place_recipe"]
+
+# Preparation builds the fixture from std, Store and Runner.
+# Its data limit includes the four workers' private mappings and stacks.
 genrule(
     name = "place-recipe",
-    srcs = {"checkout": "//:fast-perf-canary-place-sources"},
+    srcs = {
+        "checkout": "//:fast-perf-canary-place-sources",
+        "toolchain": "//:fast-perf-canary-place-toolchain",
+    },
     cmd = """
         set -eu
         work="$PWD/$OUT.work"
         mkdir "$work"
         trap 'rm -rf "$work"' EXIT
-        export XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G
-        python3 "$SRCDIR/checkout/bench/place-density/run.py" --prepare \
-            --hirsel "$(location //:hirsel-toolchain-host)/hirsel" "$OUT"
-    """,
+        base="$SRCDIR/toolchain/base.tar"
+        packages="$SRCDIR/toolchain/packages"
+        root="$work/toolchain"
+        """ + INSTALLED_SH + """
+        export XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" HIRSEL_JOBS={} HIRSEL_MEMORY_LIMIT=3G
+        python3 "$SRCDIR/checkout/bench/place-density/run.py" --prepare \\
+            --hirsel "$root/hirsel" "$OUT"
+    """.format(PLACE_RECIPE_REQUEST[0]),
     out = "place-recipe",
+    exec_compatible_with = [budget_constraint(pool_budget_name(*PLACE_RECIPE_REQUEST))],
     remote = True,
 )
 
