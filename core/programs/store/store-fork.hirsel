@@ -7,7 +7,6 @@ pub fn fork(mut db: Db, name: String, from: Snapshot) -> Result[(Branch, Ticket)
     match take plan {
         LiveFork(slot) => fork_live(mut db, name, slot),
         CutFork(id, take delta) => {
-            pages.advance_branch(mut db.holders)
             let commit_ticket = cut_install(mut db, take delta)?
             Ok((Branch(store: db.store, id: id), commit_ticket))
         },
@@ -49,6 +48,8 @@ fn plan_fork(mut db: Db, name: String, from: Snapshot) -> Result[ForkPlan, Error
             parent: from.branch, forked_at: from.head, roots: pages.share_roots(from.roots),
             head: from.head, at: at), string.from(name)))
     })?
+    // The cut consumes this id even if admission or publication later refuses it (§11.13).
+    pages.advance_branch(mut db.holders)
     Ok(CutFork(id, AddHead(take head, take indexed_name, from.watermark)))
 }
 

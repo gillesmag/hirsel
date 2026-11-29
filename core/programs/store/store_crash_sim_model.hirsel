@@ -134,7 +134,10 @@ fn csim_draw(mut src: std.prop.Source) -> CsimPlan {
     overrides.resident_limit = Some(182375272)
     overrides.writer_pin_bytes = Some(34471936)
     overrides.cache_bytes = Some(52232192)
-    let mut options = result.unwrap(bind_settings(Directory, 2147483648, overrides))
+    let floor = result.unwrap(bind_settings(Directory, 2147483648, overrides))
+    // First live promotion also funds the schema and retained Memory edits. Each step
+    // writes at most three rows, each below 2 KiB including its key and row charge.
+    let mut options = l70_source_plan(floor, 260 + CSIM_STEPS * 3 * 2048)
     options.probe_budget = probes[std.prop.below(mut src, 4)]
     options.compact_permille = permille[std.prop.below(mut src, 3)]
     let mut weights: Inline[u64, 16] =[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
