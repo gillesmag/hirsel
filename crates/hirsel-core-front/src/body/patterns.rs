@@ -4,6 +4,7 @@ use super::*;
 use hirsel_core_ir::RtOp;
 
 mod destructure;
+mod refused;
 
 /// How a name pattern binds (OWN-15): a view or copy, an owner (`take`), or the
 /// matched place itself, lent for the arm (`mut`).
@@ -166,15 +167,15 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
             NodeKind::UnitPattern => {
                 self.refuse("LANG-17", n, "a unit pattern needs a `()` scrutinee");
-                self.pat_push(n, ERROR, Head::Any, PoolRange::EMPTY)
+                self.refused_pattern(n)
             }
             NodeKind::TuplePattern => {
                 let len = match self.t.kind(ty) {
                     TyKind::Tuple(ts) => ts.len(),
-                    _ if ty == ERROR => return self.pat_push(n, ty, Head::Any, PoolRange::EMPTY),
+                    _ if ty == ERROR => return self.refused_pattern(n),
                     _ => {
                         self.refuse("LANG-17", n, "a tuple pattern needs a tuple");
-                        return self.pat_push(n, ERROR, Head::Any, PoolRange::EMPTY);
+                        return self.refused_pattern(n);
                     }
                 };
                 if c.len() != len {
@@ -183,7 +184,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                         n,
                         "a tuple pattern has one pattern per component",
                     );
-                    return self.pat_push(n, ERROR, Head::Any, PoolRange::EMPTY);
+                    return self.refused_pattern(n);
                 }
                 let fields = self.pattern_fields(len);
                 for (i, &child) in c.iter().enumerate() {
@@ -206,7 +207,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                         n,
                         "a literal pattern requires equality on a key type",
                     );
-                    return self.pat_push(n, ERROR, Head::Any, PoolRange::EMPTY);
+                    return self.refused_pattern(n);
                 }
                 let bits = self.pattern_number(n, ty);
                 self.pat_push(n, ty, Head::Range(bits, bits), PoolRange::EMPTY)
@@ -228,7 +229,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
             _ => {
                 self.gap(n, "this pattern form is not built");
-                self.pat_push(n, ERROR, Head::Any, PoolRange::EMPTY)
+                self.refused_pattern(n)
             }
         }
     }
@@ -244,7 +245,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         } else {
             (c[0], &c[1..])
         };
-        let fail = |cx: &mut Self| cx.pat_push(n, ERROR, Head::Any, PoolRange::EMPTY);
+        let fail = |cx: &mut Self| cx.refused_pattern(n);
         let p: &'c Program<'a> = self.p;
         let target = p.target(self.at, path).copied();
         // A bare pattern without a binder or constructor target is a refused binding.
@@ -319,6 +320,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.patterns.order.resize(order_start + fs.len(), 0);
         let mut order_len = 0;
         let mut require_all = true;
+        let mut dropped = false;
         let mut positional = 0;
         for &arg in args {
             if self.kind(arg) == NodeKind::RestPattern {
@@ -334,6 +336,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     self.token_text(child)
                 } else {
                     self.refuse("LANG-17", arg, "this pattern field needs its label");
+                    dropped = true;
                     continue;
                 };
                 let Some(i) = fs.iter().position(|f| f.name == name) else {
@@ -347,6 +350,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     }
                     self.push_refusal(refusal);
                     require_all = false;
+                    dropped = true;
                     continue;
                 };
                 i
@@ -360,11 +364,13 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             };
             if i >= fs.len() {
                 self.refuse("LANG-17", arg, "too many pattern fields");
+                dropped = true;
                 continue;
             }
             let index = fields.start as usize + i;
             if self.patterns.fields[index] != 0 {
                 self.refuse("LANG-17", arg, "a pattern field is named twice");
+                dropped = true;
                 continue;
             }
             let t = self.pattern_field_ty(ty, case, i);
@@ -375,6 +381,11 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         if require_all && order_len != fs.len() {
             self.refuse("LANG-17", n, "a pattern names every field, or ends in `..`");
+        }
+        // A refused field drops its sub-pattern, so the whole pattern binds errors.
+        if dropped {
+            self.patterns.order.truncate(order_start);
+            return self.refused_pattern(n);
         }
         let id = self.pat_push(n, ty, Head::Product(case), fields);
         self.patterns.pats[id as usize - 1].order =
@@ -1037,35 +1048,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     self.bind_pattern(child, field, mutable);
                 }
             }
-            _ => {}
-        }
-    }
-    /// A refused binding declares an error binder, so using it refuses nothing more.
-    fn error_binding(&mut self, b: u32, site: NodeId) {
-        if self.patterns.rebind {
-            let var = self.vars[b as usize].as_mut().expect("guard binding");
-            var.ty = ERROR;
-            var.binding = Binding::Value(None);
-        } else {
-            self.declare(b, ERROR, Binding::Value(None), Origin::LetMut, site);
-            self.scope_slots.push(b);
-        }
-    }
-    /// After a refused lend, the pattern's `mut` bindings (and, when it also takes, its
-    /// `take` bindings) bind errors.
-    fn refuse_marks(&mut self, id: u32, takes: bool) {
-        if id == 0 {
-            return;
-        }
-        let i = id as usize - 1;
-        if let Head::Bind(b, mode) = self.patterns.pats[i].head
-            && (mode == Mode::Mut || takes && mode == Mode::Take)
-        {
-            self.patterns.pats[i].head = Head::Bind(b, Mode::Refused);
-        }
-        let fields = self.pat_fields(id);
-        for k in 0..fields.len {
-            self.refuse_marks(self.patterns.fields[(fields.start + k) as usize], takes);
+            Head::Any => self.bind_refused(id),
+            Head::Range(..) => {}
         }
     }
     /// OWN-15: `mut x` names the place it matched in a writable scrutinee, lent to the

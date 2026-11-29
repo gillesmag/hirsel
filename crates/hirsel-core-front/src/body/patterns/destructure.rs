@@ -63,6 +63,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             let i = self.pattern_index(pat, at);
             let child = self.patterns.fields[(pat.fields.start + i) as usize];
             if child == 0 || self.pat_head(child) == Head::Any {
+                self.bind_refused(child);
                 continue;
             }
             let Some(field) = fields[i as usize] else {

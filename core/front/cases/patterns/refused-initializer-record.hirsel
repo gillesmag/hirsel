@@ -1,0 +1,14 @@
+// A refused initializer still declares the binders nested in a record pattern
+// (PROG-8): the closure capturing them refuses nothing more.
+// expect: refuse LANG-11 at 11:39
+// expect: compared LANG-11 at 11:39 | 1 argument | 2 arguments
+type Pair {
+    a: u64,
+    b: (u64, u64)
+}
+fn pair(a: u64, b: u64) -> Pair { Pair(a: a, b: (b, b)) }
+fn f() -> u64 {
+    let Pair(a: x, b: (y, z)) = pair(1)
+    let g = fn() -> u64 { x + y + z }
+    g()
+}

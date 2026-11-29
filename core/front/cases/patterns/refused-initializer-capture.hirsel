@@ -1,0 +1,10 @@
+// A refused initializer still declares each binder of its pattern (PROG-8): the
+// closure capturing them refuses nothing more and builds nothing unbuilt.
+// expect: refuse LANG-11 at 7:43
+// expect: compared LANG-11 at 7:43 | 1 argument | 2 arguments
+fn two(a: u64, b: u64) -> (u64, u64) { (a, b) }
+fn run() {
+    let (x, y) = result.unwrap(Ok(two(1u64)))
+    let g = fn() -> u64 { int.saturating_add(x, y) }
+    let _ = g()
+}
