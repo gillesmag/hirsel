@@ -43,7 +43,7 @@ Each TLA+ module takes a `Rules` constant naming the reading of the spec it chec
 - **`StoreRetention`**
   - `v2157`: v2.157 as written. An idle step advances the cursor's row count, and a later reading probe resumes there ("Progress").
   - `v2157_restart`: the only other reading v2.157 admits. A reading probe restarts an idle-advanced cursor at row 0, which "Progress" forbids.
-  - `v2164`: the current text (v2.161, D-TI-1, as amended by v2.164, review 3177 F1–F3; STORE-SPEC §13.6 "Tiered-idle cuts", lines 5405–5411 at v2.167). Idle is decided over the installed **and added** queue rows of the generation the cut publishes (F1), so the drain's own cut is never idle. An idle cut reads nothing, never installs or moves a cursor, and takes every listed class-3/4 pack in sequence order, selected or not (F2): with budget 1 it retires the lowest-numbered listed pack whole and deletes that pack's lineage cells (F3). The drain is optional (`dr`: a refused allocation or the free budget), and a cut may drop its probe progress (`pg`: a refused allocation or the mandatory-only retry), which drops the idle step too. A live-head fork (`fork`, `unfork`) is a holder whose row's watermark files kills into holder cells, so cells exist in an idle generation when the child's head is Memory. Promotion copies a frame of a pack an idle cut retired through the Snapshot's lease. Only a crash or a reselection resets a cursor.
+  - `v2164`: the current text (STORE-SPEC §13.6 "Tiered-idle cuts", with review 3177 F1–F3). Idle is decided over the installed **and added** queue rows of the generation the cut publishes (F1), so the drain's own cut is never idle. An idle cut reads nothing, never installs or moves a cursor, and takes every listed class-3/4 pack in sequence order, selected or not (F2): with budget 1 it retires the lowest-numbered listed pack whole and deletes that pack's lineage cells (F3). The drain is optional (`dr`: a refused allocation or the free budget), and a cut may drop its probe progress (`pg`: a refused allocation or the mandatory-only retry), which drops the idle step too. A live-head fork (`fork`, `unfork`) is a holder whose row's watermark files kills into holder cells, so cells exist in an idle generation when the child's head is Memory. Promotion copies a frame of a pack an idle cut retired through the Snapshot's lease. Only a crash or a reselection resets a cursor.
   - `count3157`: review 3157's alternative, which v2.161 lists under "Rejected" as sound but costlier. Idle progress is a count apart from the probe cursor, and the first non-idle cut restarts it at row 0, as a third allowed reset. Kept as a second passing baseline, so the rejection's "sound" stays checked.
 - **`StoreCatchUp`**
   - `v2157`: as written. A step ships "the collection rows it changed": for a Tiered index that is X's new root. The child installs it under the overlay its replayed frames built.
@@ -54,14 +54,14 @@ Each TLA+ module takes a `Rules` constant naming the reading of the spec it chec
 | Name | STORE-SPEC section | Claim |
 |---|---|---|
 | `RetainReachable` | §13.6 "The probe"; §13.5 step 2 "Resolution frees nothing"; §1.9 | Every frame a durable holder names (a head, a pin or fork, a queue row) is in a listed pack whose file exists, at the PACK_INDEX row that holds its stamp. Nothing reachable is retired or reused. |
-| `SnapReadable` | §13.5 holder leases, "Tail bases are protected too" (v2.177); AP16 Remove | An open, unexpired Snapshot's frames stay on disk, through its primary and its tail base alike, and promotion never reads a removed frame. |
-| `ImageComplete` | §13.10a (v2.157 D-ZL-2) | Every pack the copied MANIFEST lists is in the export image. |
+| `SnapReadable` | §13.5 holder leases, "Tail bases are protected too"; AP16 Remove | An open, unexpired Snapshot's frames stay on disk, through its primary and its tail base alike, and promotion never reads a removed frame. |
+| `ImageComplete` | §13.10a | Every pack the copied MANIFEST lists is in the export image. |
 | `AckedDurable` | §1.9; §3.5 step 6 | An acknowledged pin survives every crash. |
 | `IdleReachesNoFrame` | §13.6 "Tiered-idle cuts", I-TI | A Tiered-idle generation reaches no class-3/4 frame. |
 | `ProbeClaim` | §13.6 "A probe across cuts" | No participating root of the published generation names a frame behind an unfinished probe's cursor. Probe state can be rebuilt after a crash or a partial probe, because no root depends on it. |
 | `Progress` | §13.6 "Progress" | Only a crash or a `compact_ratio` reselection resets a cursor. `count3157` adds its idle reset. |
 | `CellsListed` | §13.6 "Probe completion and retirement"; "A Tiered-idle cut decides whole packs"; §13.6a T8 step 7 | No lineage cell names a pack that has left the list: a retiring cut, idle or reading, deletes the pack's cells (review 3177 F3). |
-| `IdleProgress` | §13.6 "Progress" (v2.164) | A Tiered-idle cut that keeps its progress and lists a class-3/4 pack retires at least one, selected or not (review 3177 F2). |
+| `IdleProgress` | §13.6 "Progress" | A Tiered-idle cut that keeps its progress and lists a class-3/4 pack retires at least one, selected or not (review 3177 F2). |
 | `NoFalseCorrupt` | §3.5a "Replay"; §13.10a | A catch-up round never refuses a valid store as `Corrupt`. |
 | `InstallExact` | §3.5a; §13.10a (the demotion floor) | A caught-up child holds exactly OLD's X, X's state and the row. No frame below a demotion survives it, and none above it is missed. |
 | `BackfillNoneEmpty` | §1.2 index states; L68 (g) | `Backfilling(None)` holds no entry, at OLD and in the child. |
@@ -128,7 +128,7 @@ demotion's step installs the empty root under that overlay, leaving the child's 
 TLC runs with several workers, so `--save-traces` can write a different shortest trace on another
 run.
 
-## The build pin (STORE-SPEC v2.169, amended v2.171)
+## The build pin
 
 §13.10a "Hot Tiered builds" adds a holder: an owner-3 `build` pin of fresh pages, never promoted, set by its own build cuts and grafted onto main by one `ReplaceMain` cut that drops it. `StoreRetention` models it under `WithBuild` (bound `retention_build`: one key of the built collection plus an untouched collection U, one crash; Snapshots are left out of this bound because the pin shares no page with main):
 - **Ops.**
@@ -143,7 +143,7 @@ run.
 - **Outside the model.** Hot pages and stamp counters are not modelled. So review 3228's F1 (a graft that drops the Hot tail) and F2 (split stamp counters) are L102 cases (`graft_installed_pin`, `plan_counter_rollback`), not mutants.
 - **Not a model case: liveness.** An orphan rule keyed on `import` alone would keep a crashed build's pin listed forever. That is a liveness failure, and the models check only safety, so L102 (c) catches it instead.
 
-## Preview holds (STORE-SPEC v2.182, amended v2.184 and v2.187, text only, not yet built)
+## Preview holds (text only, not yet built)
 
 §15.7 "Preview holds" lists each by-reference Preview child in `archive-head`. `StorePreviewHold` extends the archive projection with the list and with head writes as the object service sees them: a PUT names the tag its issuer read, applies later or never, and applies only while the tag is unchanged. Spec `PreviewSpec`, bound `preview`.
 
@@ -162,7 +162,7 @@ run.
 - **Witnesses.** `Watch` names one behaviour and `NoWitness` must be violated for each name in `check_proofs.py` `PREVIEW_WATCH`: a retirement applied over an extension in flight and the reverse, an extension of a lapsed hold, an archiver write over other PUTs in flight, a child reporting expiry, an erase beside another child's live hold, a re-admission of a mounted child, a genesis published after its hold left, a child reporting expiry at a head that lists its stamp under another incarnation, a recreated head at the `rev` a PUT in flight was issued against, and an old eraser naming a key in the closure of a hold the recreated head lists.
 - **Outside the model.** The head's other fields, the `Applied`, `Conflict` and `Uncertain` answers (an issuer learns its outcome only by reading again, which the stateless issuers already are), the hold limit, Gap, rebinding and the child's own store. Eventual retirement of a lapsed hold is liveness, and only safety is checked. `Recreate` is one step, so the request that creates a head is never in flight: a copy of it delivered after the head is erased brings the old incarnation back, as does a Bucket restored to an earlier state, and §15.7 puts both outside the rules. The model's tag is the head's identity, which is the spec's assumption that equal tags mean equal bytes. The sink is the current incarnation's directory. Older directories, the uploads that arrive in them late and their reclaim are not modelled, and nothing reads them. In the baseline `OldErase` changes nothing by construction: the model states the directory rule and does not derive it. What it checks is that the old eraser is live across `Recreate` (the witness) and that one namespace breaks `HeldReadable` and `ArchiveComplete` (the mutant). There is no index key: a unit whose cursor starts again stands for an index page whose ordinal starts again. `Recreate` folds the write that creates the empty head into the first publications, so writes issued against those intermediate heads are not separate cases. A second erase is not in the runner's bound. `MaxWipe = 2` was run once by hand at the same `MaxPut = 5` and passes (1,843,165 distinct states, depth 21, about 35 s); each recreation counts toward `MaxPut`, so two leave three other writes.
 
-## The tail base (STORE-SPEC v2.177, text only, not yet built)
+## The tail base (text only, not yet built)
 
 §13.3 "The captured read roots" lets a Snapshot whose primary is Memory read a Tiered projector image as a tail base, and §13.5 "Tail bases are protected too" extends the Snapshot's lease to it. `StoreRetention` models it under `WithTail` (bound `retention_tail`: one key, three stamps, two packs, one crash; three packs did not finish in 25 minutes):
 - **Ops.**

@@ -756,7 +756,7 @@ fn l100_pin_check_reads(db: Db, rows: Table[u64, Bytes], v_pin: Bytes, v_main: B
     Ok(())
 }
 
-// L100 (a), STORE-SPEC v2.157 / v2.161: a zero-live listed class-3 pack P
+// L100 (a), STORE-SPEC §13.6 "Tiered-idle cuts": a zero-live listed class-3 pack P
 // reached by a promoted pin S survives reopening with a probe budget: the
 // probe copies leaf A to A' and retires P. Covers both Tiered main and
 // Memory-head + Tiered-pin (review 3157 F2 seed `idle_ignores_pins`), plus
@@ -857,7 +857,7 @@ fn test_l100_zero_live_pin_survives_probe_memory_main(d: Dir, c: Clock, r: Rando
     l100_a_run(d, c, r, tasks, true)
 }
 
-// L100 (b), STORE-SPEC v2.157 / v2.161 (D-TI-1): a reopened Tiered-idle store
+// L100 (b), STORE-SPEC §13.6 "Tiered-idle cuts": a reopened Tiered-idle store
 // starts no pager and still retires its listed class-3 pack P whole on the
 // next cut without reading PACK_INDEX or failing Io(Closed).
 fn l100_b_setup(d: Dir, c: Clock, r: Random, tasks: Tasks, floor: u64, v1: Bytes) -> Result[(Table[

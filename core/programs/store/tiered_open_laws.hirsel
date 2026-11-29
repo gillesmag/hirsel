@@ -80,7 +80,7 @@ fn test_l70_tiered_open_at_floor(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
     close(take reopened)
 }
 
-// L68 (e2) through the real cut (§13.6a "The tiered-write-2188 sequence"):
+// L68 (e2) through the real cut (§13.6a "Cover example"):
 // row 3 = 30 is Cold, a put of 31 leaves a Hot class-3 path, and
 // `checkpoint` with no reopen first must emit it (T2) and seal the map to it.
 // Production apply is not wired yet, so the Hot leaf is built by hand from

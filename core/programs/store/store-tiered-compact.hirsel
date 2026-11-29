@@ -15,7 +15,7 @@
 // Not built yet: recount probes (`repair_cuts`); moving deadlist cells with their frames, so a cell on a retiring pack is
 // deleted with it and its holder's later kill is not filed (an over-count).
 // AP16's redo keeps this cut's staged moves, queue rewrites included
-// (§13.6a T8, v2.114); only a refused compaction step drops them.
+// (§13.6a T8); only a refused compaction step drops them.
 pub type TieredCompaction: send {
     // Unfinished members of the admitted cohort, including those at row zero.
     probes: Map[u64, TieredProbeCursor],
@@ -454,7 +454,7 @@ pub fn settle_queue_moves(mut queue: manifest.CutQueue, moving: Map[u64, TieredQ
     Ok(())
 }
 
-// §13.6 "Tiered-idle cuts" (v2.157, v2.161 D-TI-1): a candidate generation is
+// §13.6 "Tiered-idle cuts": a candidate generation is
 // Tiered-idle when no holder root (branch head, pin, import pin) has a Tiered
 // collection descriptor, the candidate queue (installed and added rows) is
 // empty.
@@ -464,7 +464,7 @@ pub fn cut_tiered_idle(roots: List[pages.Roots], installed_queue: Arc[std.page.P
         list.len(queued) == 0
 }
 
-// D-TI-1 + v2.162 F2: a Tiered-idle cut reads nothing and needs no pager. It
+// §13.6 "Tiered-idle cuts": a Tiered-idle cut reads nothing and needs no pager. It
 // takes every listed class-3/4 pack in sequence order, retires each whole at
 // this cut (charging its rows left against `budget`, finishing the pack it
 // starts), removes the cursor of every pack it retires, and never installs or

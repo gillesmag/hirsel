@@ -73,7 +73,7 @@ fn checked(rc: libc::c_int) -> io::Result<i32> {
 /// The type bits (`S_IFMT`) of `name` in the confined directory `parent`, not
 /// following a final link; `None` when nothing has that name. `name` is one
 /// validated component, so the lookup needs no `resolve`: confinement is the
-/// parent's (§3.3b RENAME row).
+/// parent's.
 pub(crate) fn leaf_mode(parent: RawFd, name: &CStr) -> io::Result<Option<libc::mode_t>> {
     let mut st = std::mem::MaybeUninit::<libc::statx>::zeroed();
     let done = if crate::units::uses_file_ring() {
