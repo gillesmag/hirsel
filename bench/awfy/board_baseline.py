@@ -1,5 +1,6 @@
 """Classify baseline refusals and publish validated boards."""
 from pathlib import Path
+from decimal import Decimal
 import re
 from shutil import copy2
 import tempfile
@@ -8,6 +9,20 @@ import receipt
 from receipt import measurement_slot
 
 COMPARISON_PASSED = "Instructions within +2%, peak RSS within +5%"
+
+
+def unpaired_changes(reference, report, details, limit):
+    """Show the instruction change of each identity-refused row. The refusal stands: these lines never gate."""
+    prior = {row["key"]: row for row in reference.get("instruction_receipt", {}).get("rows", [])}
+    for row in report["instruction_receipt"]["rows"]:
+        key = row["key"]
+        if key not in prior or not any(line.startswith(f"{key} REFUSED (identity differs: ") for line in details):
+            continue
+        before, after = prior[key]["sample"].get("instructions"), row["sample"].get("instructions")
+        if type(before) is int and type(after) is int and before > 0:
+            percent = Decimal(100) * (after - before) / before
+            yield (f"{key} unpaired {before:,} -> {after:,} ({percent:+.3f}%)"
+                   f"{' over the limit' if percent > limit else ''}, not gated")
 
 
 def rows_by_label(report):

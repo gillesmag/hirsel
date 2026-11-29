@@ -75,13 +75,14 @@ def render(report, expected, density_goal):
         lines += [f"- {label}: {reason}" for label, reason in report["failures"].items()]
     missing = [f"{row['goal']}/{row['row']}" for row in expected if row["status"] == "missing"]
     if missing:
-        lines += ["", "## Missing rows", "", *[f"- {label}" for label in missing]]
+        lines += ["", "## Missing rows (each one is red)", "", *[f"- {label}: missing" for label in missing]]
     if "exit_status" in report:
         lines += ["", f"Board exit status {report['exit_status']}"]
-    comparison = report.get("instruction_comparison")
-    if comparison:
-        lines += ["", "## Nightly instructions and peak RSS comparison", "", comparison["status"], "",
-                  *comparison["details"]]
+    lines += ["", "## Nightly instructions and peak RSS comparison", ""]
+    if comparison := report.get("instruction_comparison"):
+        lines += [comparison["status"], "", *comparison["details"]]
+    else:
+        lines.append(f"Comparison: not run ({report.get('comparison_not_run', 'board did not finish')})")
     for gate in ("size", "checkbox"):
         if comparison := report.get(f"{gate}_comparison"):
             lines += ["", f"## Nightly {gate} comparison", "", *comparison]

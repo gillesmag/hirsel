@@ -175,7 +175,9 @@ class Board:
     def finish(self, baseline=None):
         self.save()
         status = self.finish_counters(baseline)
-        if not self.counters_only:
+        if self.counters_only:
+            self.report["comparison_not_run"] = "counter tier only"
+        else:
             # Exit codes rank by severity: FAIL (3) > REFUSED (2) > incomplete (1) > ok.
             status = max(status, self.finish_nightly(baseline))
         if status == 0 and not self.report["complete"]:
@@ -193,29 +195,27 @@ class Board:
             gates = board_counters.compare(self.report, previous)
         except receipt.INVALID_RECEIPT as error:
             # Keep absolute gate verdicts even if the relative comparison is refused.
-            self.report["counter_comparison"] = board_counters.compare(self.report)
+            self.report["counter_comparison"] = gates = board_counters.compare(self.report)
             self.report["counter_refusal"] = str(error)
-            return receipt.REFUSED
+            return 3 if any(gate["status"] == "fail" for gate in gates) else receipt.REFUSED
         self.report["counter_comparison"] = gates
-        if not self.performance_complete():
-            return 1
+        # Present rows are gated even on an incomplete board. finish() turns ok into 1 for missing rows.
         return 3 if any(gate["status"] == "fail" for gate in gates) else 0
 
     def finish_nightly(self, baseline):
         blocked = inactive_counters(self.report)
-        if not self.performance_complete() and not blocked:
-            status = 1
-        elif baseline is not None:
+        if baseline is not None:
             status = self.compare_previous(baseline, blocked)
         elif blocked:
             status = receipt.REFUSED
+            self.report["instruction_comparison"] = {"status": "Refused", "details": list(blocked.values())}
             for reason in blocked.values():
                 print(reason, file=sys.stderr)
         else:
             try:
                 if self.report["complete"]:
                     validate_baseline(self.out / "board.json", self.report)
-                self.report["instruction_comparison"] = {"status": "No baseline supplied", "details": []}
+                self.report["comparison_not_run"] = "no baseline supplied"
                 status = 0
             except (*receipt.INVALID_RECEIPT, ArithmeticError) as error:
                 status = receipt.REFUSED
@@ -225,11 +225,6 @@ class Board:
         if self.report.get("place_density", {}).get("regressed"):
             status = 3
         return status
-
-    def performance_complete(self):
-        return not self.report["failures"] and all(
-            row["status"] == "ok" for row in self.report["expected_rows"] if row["goal"] != "S4"
-        )
 
     def ingest_s4(self, path):
         self.report["rows"].extend(board_rows.read_s4(path, self.report["commit"]))
@@ -244,10 +239,13 @@ class Board:
                 reference = {}
                 raise ValueError("incomplete board baseline")
             blocked = inactive_counters(reference) | blocked
+            measured = self.report["instruction_receipt"]
+            absent = set(measured["expected_rows"]) - {row["key"] for row in measured["rows"]} - blocked.keys()
+            absent |= measured["failures"].keys() - blocked.keys()
             with redirect_stdout(output), redirect_stderr(output):
                 instructions = receipt.compare(
                     baseline, self.out / "board.json", INSTRUCTION_LIMIT,
-                    expected=self.report["instruction_receipt"]["expected_rows"], blocked=blocked)
+                    expected=measured["expected_rows"], blocked=blocked, absent=absent)
         except receipt.OlderBoardReceipt as error:
             instructions = receipt.REFUSED
             if not blocked:
@@ -258,6 +256,7 @@ class Board:
             print(f"REFUSED ({error})", file=output)
         status = (board_baseline.COMPARISON_PASSED, "Instruction or peak RSS regression", "Refused")[instructions]
         details = output.getvalue().splitlines()
+        details += board_baseline.unpaired_changes(reference, self.report, details, INSTRUCTION_LIMIT)
         self.report["instruction_comparison"] = {"status": status, "details": details, **receipt_change}
 
         size, checkbox = [], []

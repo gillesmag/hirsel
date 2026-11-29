@@ -96,11 +96,8 @@ def runtime_fixture(suite, directory, upstream, *, config=None):
 
 def build_record(report):
     native = report["native"]
-    return {
-        **report["measurement"],
-        "accepted": report["accepted"] is True and not report.get("stopped"),
-        "linked": native["linked"],
-    }
+    return {**report["measurement"], "accepted": report["accepted"] is True and not report.get("stopped"),
+            "linked": native["linked"]}
 
 
 def verified_build(row):
@@ -365,14 +362,17 @@ def match_rows(key, left, right):
     return base_hashes, candidate_hashes
 
 
-def compare(before_path, after_path, threshold, *, aa=False, expected=None, blocked=None):
+def compare(before_path, after_path, threshold, *, aa=False, expected=None, blocked=None, absent=()):
     before, before_refusals = instruction_rows(before_path, expected, compare_baseline=True)
     after, after_refusals = instruction_rows(after_path, expected, allow_incomplete=expected is not None)
-    refusals = (blocked or {}) | before_refusals | after_refusals
-    matched = []
-    candidate_pairs = set()
-    for key in sorted(before.keys() | after.keys() | refusals.keys()):
+    refusals = {key: reason for key, reason in ((blocked or {}) | before_refusals | after_refusals).items()
+                if key not in absent}
+    matched, candidate_pairs = [], set()
+    for key in sorted(before.keys() | after.keys() | refusals.keys() | set(absent)):
         try:
+            if key in absent:
+                print(f"{key} MISSING (not measured on this board)")
+                continue
             if key in refusals:
                 raise ValueError(refusals[key])
             if key not in before or key not in after:
@@ -403,8 +403,7 @@ def compare(before_path, after_path, threshold, *, aa=False, expected=None, bloc
             print(", ".join(f"{field}={value}" for field, value in zip(CANDIDATE_HASHES, hashes)), file=sys.stderr)
         return REFUSED
 
-    failed = False
-    ratios = []
+    failed, ratios = False, []
     for key, baseline, candidate, baseline_rss, candidate_rss in matched:
         percent = Decimal(100) * (candidate - baseline) / baseline
         breach = percent > threshold

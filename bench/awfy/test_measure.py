@@ -183,6 +183,32 @@ class BoardCompletion(unittest.TestCase):
                     status = "missing" if omit_edit else "failed" if sample_status != "ok" else "ok"
                     self.assertEqual(edit["status"], status)
 
+    def test_incomplete_board_still_compares_present_rows(self):
+        with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            previous = Path(temp) / "previous"
+            previous.mkdir()
+            self.assertEqual(self.board_fixture(previous).finish(), 0)
+            current = Path(temp) / "current"
+            current.mkdir()
+            board = self.board_fixture(current, omit_edit=True)
+            rows = {row["key"]: row for row in board.report["instruction_receipt"]["rows"]}
+            rows["awfy/Bounce"]["sample"]["instructions"] = 200
+            for row in rows.values():  # A nightly measures a new, verified compiler build.
+                row.update(compiler_sha256="9" * 64, manifest_sha256="8" * 64)
+                row["build_record"] = {"accepted": True, "linked": True, "flags": row["flags"], **{
+                    field: row[field] for field in (*receipt.CANDIDATE_HASHES, "manifest_sha256")}}
+            baseline = json.loads((previous / "board.json").read_text())
+            for row in baseline["instruction_receipt"]["rows"]:
+                row["manifest_sha256"] = "8" * 64
+                row["build_record"] = {"accepted": True, "linked": True, "flags": row["flags"], **{
+                    field: row[field] for field in (*receipt.CANDIDATE_HASHES, "manifest_sha256")}}
+            (previous / "board.json").write_text(json.dumps(baseline))
+            self.assertEqual(board.finish(previous / "board.json"), 3)
+            self.assertFalse(board.report["complete"])
+            details = board.report["instruction_comparison"]["details"]
+            self.assertIn("compile/LangArena edit MISSING (not measured on this board)", details)
+            self.assertTrue(any(line.startswith("awfy/Bounce") and line.endswith(" FAIL") for line in details))
+
     def test_refused_row_does_not_hide_a_regression(self):
         with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             previous = Path(temp) / "previous"
