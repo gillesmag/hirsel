@@ -14,7 +14,7 @@ webrtc_sfu@1/laws/cascade_path_floor src=394f60cd087d42ad sig=6b6ce06c84afbb5f r
 webrtc_sfu@1/laws/cascade_wire_totality_property src=638ba32c0754a20e sig=44d3d26cbd1bc349 run=c2c0c6612d4cbb79 bug=2ffd742ce79021ec oracle=bd4174db3397eb83 rows=pending
 webrtc_sfu@1/laws/congested_link_costs_its_rooms src=9e67899db02e9a39 sig=231b310bfe897b5c run=c7b2a52baff70a63 bug=b0af55756400ddb0 oracle=3ec15b6f76f1aec4 rows=pending
 webrtc_sfu@1/laws/demux_prefix src=eb54fcb393c6460b sig=3b085c881c6b2bb7 run=c2c0c6612d4cbb79 bug=274d143e0a1ab832 oracle=5aa9732b60953b5a rows=pending
-webrtc_sfu@1/laws/departures_free_subscriber_sections src=99d8094c6d04103c sig=6e80b7eaff564748 run=c7b2a52baff70a63 bug=33980c3bda3501cd oracle=cf57f0c089c2776e rows=pending
+webrtc_sfu@1/laws/departures_free_subscriber_sections src=99d8094c6d04103c sig=f9a65c0f99918346 run=c7b2a52baff70a63 bug=33980c3bda3501cd oracle=cf57f0c089c2776e rows=pending
 webrtc_sfu@1/laws/doorbell_retries_after_refusal src=744b05fd4f00593e sig=f5d48a5b650ced50 run=862f819be0a1a67f bug=94eeceb57c7b7e7d oracle=206e3a4dc8aea486 rows=pending
 webrtc_sfu@1/laws/duplicate_twcc_feedback_does_not_drive_bwe src=e886d86e700ed991 sig=32ac7d3594a0e918 run=c2c0c6612d4cbb79 bug=a36ec6ffa13b8a06 oracle=55f68297c2ca31a5 rows=pending
 webrtc_sfu@1/laws/dynacast_mask src=1756ad52f0f7fb36 sig=0ca896c13bded8de run=c2c0c6612d4cbb79 bug=23d87c9b4cec5755 oracle=6889ad59b37e63b4 rows=pending
