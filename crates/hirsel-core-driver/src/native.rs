@@ -1460,7 +1460,7 @@ fn link_objects(
             inputs.push(debug_path);
         }
         // A resident compiler patches its last link's executable when it can
-        // (crate::incremental_link); its frames omit the coverage switch.
+        // (crate::resident_link); its frames omit the coverage switch.
         let incremental = !options.optimize
             && !options.debug_lines
             && options.coverage.is_none()
@@ -1479,12 +1479,7 @@ fn link_objects(
                 inputs.push(options.runtime.clone());
                 let incremental = incremental
                     .then(|| {
-                        let objects: Vec<_> =
-                            std::iter::once(crate::incremental_link::Slot::Bytes(&entry_bytes))
-                                .chain(keys.iter().zip(members.iter()).map(|(key, bytes)| {
-                                    crate::incremental_link::Slot::Keyed(*key, bytes)
-                                }))
-                                .collect();
+                        let objects = crate::resident_link::slots(&entry_bytes, &keys, &members);
                         key(
                             "hirsel.incremental-link-frame.v3",
                             &(
@@ -1502,8 +1497,9 @@ fn link_objects(
                     .transpose()?;
                 if let Some((frame, objects)) = &incremental {
                     let _phase = crate::meter::trace::span("link patch");
-                    let rest = || crate::incremental_link::outside(&inputs[1..], recipe, format);
-                    if let Some(image) = crate::incremental_link::patch(*frame, objects, &rest)? {
+                    if let Some(image) =
+                        crate::resident_link::patch(*frame, objects, &inputs[1..], recipe, format)?
+                    {
                         patched.set(true);
                         return Ok(image);
                     }
@@ -1522,7 +1518,7 @@ fn link_objects(
                 )?;
                 let image = Arc::new(std::fs::read(&output)?);
                 if let Some((frame, objects)) = incremental {
-                    crate::incremental_link::remember(frame, &objects, &image)?;
+                    crate::resident_link::remember(frame, &objects, &image)?;
                 }
                 Ok::<_, NativeStop>(image)
             };

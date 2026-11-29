@@ -56,7 +56,7 @@ def export(root):
     prefix = Path("tools/buck2/toolchains/llvm-files").resolve()
     env = dict(os.environ, LLVM_SYS_231_PREFIX=str(prefix),
                HIRSEL_LINK_KIT=str(Path(built[KIT]).resolve()), HIRSEL_EXPORT_DARWIN_IMAGES=str(root))
-    subprocess.run([built[HARNESS], "incremental_link::tests::macho::"], check=True, env=env)
+    subprocess.run([built[HARNESS], "resident_link::tests::"], check=True, env=env)
     paths = [*images(root), root / ARCHIVE]
     shutil.copyfile(built[RUNTIME], root / ARCHIVE)
     manifest = {path.relative_to(root).as_posix(): sha256(path) for path in paths}

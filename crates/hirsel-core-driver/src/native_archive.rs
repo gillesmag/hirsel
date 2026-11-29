@@ -252,7 +252,7 @@ fn audit(
             || object::File::parse(bytes.as_slice())
                 .is_ok_and(|object| object.kind() == object::ObjectKind::Dynamic)
         {
-            crate::foreign_archive::input_definitions(&bytes, &mut |name| {
+            hirsel_native_link::input_definitions::<NativeStop>(&bytes, &mut |name| {
                 allowed.insert(name.to_vec());
                 Ok(())
             })

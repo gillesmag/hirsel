@@ -10,6 +10,7 @@ rust-version.workspace = true
 test-dwarf = []
 
 [dependencies]
+twox-hash = { version = "=2.1.5", default-features = false, features = ["std", "xxhash3_64"] }
 gimli = { version = "=0.33.0", default-features = false, features = ["read", "write", "std"] }
 hirsel-observation-format = { path = "../hirsel-observation-format" }
 rustc-hash = "2"
@@ -23,4 +24,6 @@ iced-x86 = { version = "=1.21.0", default-features = false, features = ["std", "
 object = { version = "=0.40.0", default-features = false, features = ["archive", "elf", "macho", "names", "read_core", "std", "write"] }
 
 [dev-dependencies]
+hirsel-cranelift = { path = "../hirsel-cranelift" }
+tempfile = "3"
 hirsel-guard = { path = "../hirsel-guard" }

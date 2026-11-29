@@ -1,5 +1,3 @@
-mod macho;
-
 use super::{Incremental, Slot};
 use hirsel_core_ids::ContentHash;
 use std::path::{Path, PathBuf};
@@ -106,7 +104,7 @@ fn a_patched_link_is_the_lld_link_of_the_edited_objects() {
             Slot::Keyed((ContentHash::of_bytes(&unit), 0), &member),
         ];
         let want = lld(dir, &[&main, &unit]);
-        match linker.patch(frame, &objects, &|| Ok(Vec::new())).unwrap() {
+        match linker.patch(frame, &objects, &|_| Some(())).unwrap() {
             Some(image) => {
                 assert!(patches, "{name}: patched an edit lld must link");
                 assert!(*image == want, "{name}: the patched image is not lld's");
@@ -137,7 +135,7 @@ fn cranelift_unit(name: &str, byte: u8, value: u8) -> Vec<u8> {
     );
     let module = hirsel_core_ir::text::parse(&text).unwrap();
     let options = hirsel_cranelift::core::Options {
-        target: crate::native::TARGET,
+        target: hirsel_core_layout::Target::X86_64Linux.triple(),
         optimize: false,
         debug_lines: false,
     };
@@ -166,7 +164,7 @@ fn an_edited_static_patches_beside_another_members_static_of_its_index() {
             Slot::Keyed((ContentHash::of_bytes(right), 0), &members[1]),
         ];
         let want = Arc::new(lld(dir, &[&start, &left, right]));
-        let patched = linker.patch(frame, &objects, &|| Ok(Vec::new())).unwrap();
+        let patched = linker.patch(frame, &objects, &|_| Some(())).unwrap();
         if patched.is_none() {
             linker.remember(frame, &objects, &want).unwrap();
         }
@@ -200,7 +198,7 @@ fn a_function_body_edit_patches_the_weak_definition_lld_kept() {
             Slot::Keyed((ContentHash::of_bytes(&right), 0), &members[1]),
         ];
         let want = Arc::new(lld(dir, &[&start, &left, &right]));
-        match linker.patch(frame, &objects, &|| Ok(Vec::new())).unwrap() {
+        match linker.patch(frame, &objects, &|_| Some(())).unwrap() {
             Some(image) => {
                 assert!(
                     *image == *want,
@@ -263,7 +261,16 @@ fn an_edited_weak_copy_lld_did_not_keep_falls_back() {
             inputs.extend(outside.iter().map(|(bytes, _)| bytes.as_slice()));
             let want = Arc::new(lld(dir, &inputs));
             let patched = linker
-                .patch(frame, &objects, &|| Ok(paths.clone()))
+                .patch(frame, &objects, &|defined| {
+                    for path in &paths {
+                        let bytes = std::fs::read(path).ok()?;
+                        crate::input_definitions(&bytes, &mut |name| {
+                            Ok::<_, std::convert::Infallible>(defined(name))
+                        })?
+                        .ok()?;
+                    }
+                    Some(())
+                })
                 .unwrap();
             assert!(
                 patched.is_none(),

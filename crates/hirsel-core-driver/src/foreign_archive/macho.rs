@@ -1,35 +1,24 @@
-//! FFI-3's Mach-O rows and the definitions of a Mach-O link input.
+//! FFI-3 admission of a Mach-O archive member.
 use super::{Member, Symbol, c_name};
-use crate::code_admission::AdmissionError;
 use hirsel_core_ir::decode::{Debit, DecodeResult};
 use hirsel_core_layout::AppleRecord;
+use hirsel_native_link::macho_input::{MachO, u32_at};
+use object::macho::{LC_SEGMENT_64, LC_SYMTAB, N_EXT, N_SECT, N_TYPE};
 
 // Mach-O, as LLVM's `BinaryFormat/MachO.h` names it.
-pub(super) const MH_MAGIC_64: u32 = 0xfeed_facf;
 const MH_OBJECT: u32 = 0x1;
 const CPU_TYPE_ARM64: u32 = 0x0100_000c;
 const CPU_SUBTYPE_ARM64_ALL: u32 = 0;
-const LC_SEGMENT_64: u32 = 0x19;
-const LC_SYMTAB: u32 = 0x2;
 const LC_BUILD_VERSION: u32 = 0x32;
-const SECTION_TYPE: u32 = 0xff;
 const S_REGULAR: u32 = 0x0;
 const S_ATTR_SOME_INSTRUCTIONS: u32 = 0x400;
 const S_ATTR_PURE_INSTRUCTIONS: u32 = 0x8000_0000;
-const N_STAB: u8 = 0xe0;
-const N_TYPE: u8 = 0x0e;
-const N_EXT: u8 = 0x01;
-const N_UNDF: u8 = 0x0;
-const N_ABS: u8 = 0x2;
-const N_INDR: u8 = 0xa;
-const N_PBUD: u8 = 0xc;
-const N_SECT: u8 = 0xe;
 const N_SYMBOL_RESOLVER: u16 = 0x100;
 
 /// The load commands FFI-3 admits, and the names of those it refuses.
 const LOAD_COMMANDS: &[(u32, &str, bool)] = &[
     (0x1, "LC_SEGMENT", false),
-    (LC_SYMTAB, "LC_SYMTAB", true),
+    (LC_SYMTAB.0, "LC_SYMTAB", true),
     (0x3, "LC_SYMSEG", false),
     (0x4, "LC_THREAD", false),
     (0x5, "LC_UNIXTHREAD", false),
@@ -52,7 +41,7 @@ const LOAD_COMMANDS: &[(u32, &str, bool)] = &[
     (0x16, "LC_TWOLEVEL_HINTS", false),
     (0x17, "LC_PREBIND_CKSUM", false),
     (0x8000_0018, "LC_LOAD_WEAK_DYLIB", false),
-    (LC_SEGMENT_64, "LC_SEGMENT_64", true),
+    (LC_SEGMENT_64.0, "LC_SEGMENT_64", true),
     (0x1a, "LC_ROUTINES_64", false),
     (0x1b, "LC_UUID", false),
     (0x8000_001c, "LC_RPATH", false),
@@ -112,175 +101,6 @@ const SECTION_TYPES: &[(&str, bool)] = &[
     ("S_INIT_FUNC_OFFSETS", false),
 ];
 
-fn le<const N: usize>(bytes: &[u8], at: usize) -> Option<[u8; N]> {
-    bytes.get(at..at.checked_add(N)?)?.try_into().ok()
-}
-
-fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
-    le(bytes, at).map(u32::from_le_bytes)
-}
-
-fn u64_at(bytes: &[u8], at: usize) -> Option<u64> {
-    le(bytes, at).map(u64::from_le_bytes)
-}
-
-fn fixed_name(bytes: &[u8]) -> &[u8] {
-    bytes.split(|byte| *byte == 0).next().unwrap_or(bytes)
-}
-
-/// A 64-bit little-endian Mach-O file: its header and load commands.
-struct MachO<'a> {
-    bytes: &'a [u8],
-    commands: &'a [u8],
-    count: u32,
-}
-
-struct MachSection<'a> {
-    segment: &'a [u8],
-    name: &'a [u8],
-    flags: u32,
-    offset: u32,
-    size: u64,
-}
-
-struct MachSymbol<'a> {
-    name: &'a [u8],
-    kind: u8,
-    section: u8,
-    desc: u16,
-    value: u64,
-}
-
-impl MachSymbol<'_> {
-    fn debug(&self) -> bool {
-        self.kind & N_STAB != 0
-    }
-
-    /// An external definition: in a section, absolute, indirect, or common
-    /// (undefined with a size).
-    fn defines(&self) -> bool {
-        !self.debug()
-            && self.kind & N_EXT != 0
-            && match self.kind & N_TYPE {
-                N_SECT | N_ABS | N_INDR => true,
-                N_UNDF => self.value != 0,
-                _ => false,
-            }
-    }
-
-    fn imports(&self) -> bool {
-        !self.debug()
-            && match self.kind & N_TYPE {
-                N_UNDF => self.kind & N_EXT != 0 && self.value == 0,
-                N_PBUD => true,
-                _ => false,
-            }
-    }
-}
-
-impl<'a> MachO<'a> {
-    fn parse(bytes: &'a [u8]) -> Option<Self> {
-        if u32_at(bytes, 0)? != MH_MAGIC_64 {
-            return None;
-        }
-        let size = usize::try_from(u32_at(bytes, 20)?).ok()?;
-        Some(Self {
-            bytes,
-            commands: bytes.get(32..32usize.checked_add(size)?)?,
-            count: u32_at(bytes, 16)?,
-        })
-    }
-
-    fn header(&self, at: usize) -> u32 {
-        u32_at(self.bytes, at).unwrap_or(0)
-    }
-
-    /// Each load command's type and bytes, or `None` for a malformed table.
-    fn commands(&self) -> Option<Vec<(u32, &'a [u8])>> {
-        let mut at = 0usize;
-        let mut commands = Vec::new();
-        for _ in 0..self.count {
-            let kind = u32_at(self.commands, at)?;
-            let size = usize::try_from(u32_at(self.commands, at + 4)?).ok()?;
-            if size < 8 || size % 8 != 0 {
-                return None;
-            }
-            commands.push((kind, self.commands.get(at..at.checked_add(size)?)?));
-            at += size;
-        }
-        Some(commands)
-    }
-
-    /// Every section of every `LC_SEGMENT_64`, in order: `n_sect` counts from one.
-    fn sections(&self) -> Option<Vec<MachSection<'a>>> {
-        let mut sections = Vec::new();
-        for (kind, command) in self.commands()? {
-            if kind != LC_SEGMENT_64 {
-                continue;
-            }
-            let count = usize::try_from(u32_at(command, 64)?).ok()?;
-            for index in 0..count {
-                let at = 72usize.checked_add(index.checked_mul(80)?)?;
-                let row = command.get(at..at.checked_add(80)?)?;
-                sections.push(MachSection {
-                    name: fixed_name(&row[..16]),
-                    segment: fixed_name(&row[16..32]),
-                    size: u64_at(row, 40)?,
-                    offset: u32_at(row, 48)?,
-                    flags: u32_at(row, 64)?,
-                });
-            }
-        }
-        Some(sections)
-    }
-
-    /// The symbol table's entries, or `None` for a malformed or repeated `LC_SYMTAB`.
-    fn symbols(&self) -> Option<impl Iterator<Item = Option<MachSymbol<'a>>>> {
-        let mut tables = self
-            .commands()?
-            .into_iter()
-            .filter(|(kind, _)| *kind == LC_SYMTAB);
-        let (table, strings) = match (tables.next(), tables.next()) {
-            (None, _) => (&[][..], &[][..]),
-            (Some((_, command)), None) => {
-                let span = |offset: usize, len: usize| {
-                    let start = usize::try_from(u32_at(command, offset)?).ok()?;
-                    let len = usize::try_from(u32_at(command, len)?).ok()?;
-                    self.bytes.get(start..start.checked_add(len)?)
-                };
-                let count = usize::try_from(u32_at(command, 12)?).ok()?;
-                let start = usize::try_from(u32_at(command, 8)?).ok()?;
-                let table = self
-                    .bytes
-                    .get(start..start.checked_add(count.checked_mul(16)?)?)?;
-                (table, span(16, 20)?)
-            }
-            (Some(_), Some(_)) => return None,
-        };
-        Some(table.chunks_exact(16).map(move |row| {
-            let name = strings.get(usize::try_from(u32_at(row, 0)?).ok()?..)?;
-            Some(MachSymbol {
-                name: fixed_name(name),
-                kind: row[4],
-                section: row[5],
-                desc: u16::from_le_bytes([row[6], row[7]]),
-                value: u64_at(row, 8)?,
-            })
-        }))
-    }
-}
-
-impl<'a> MachSection<'a> {
-    fn kind(&self) -> u32 {
-        self.flags & SECTION_TYPE
-    }
-
-    fn content(&self, bytes: &'a [u8]) -> Option<&'a [u8]> {
-        let start = usize::try_from(self.offset).ok()?;
-        bytes.get(start..start.checked_add(usize::try_from(self.size).ok()?)?)
-    }
-}
-
 /// A relocatable arm64 Mach-O member for this Apple platform and floor.
 pub(super) fn parse_member(
     bytes: &[u8],
@@ -331,7 +151,7 @@ pub(super) fn parse_member(
             Some((_, name, false)) => member.bad_feature = Some(format!("load command {name}")),
             None => member.bad_feature = Some(format!("load command {kind:#x}")),
         }
-        if *kind == LC_SEGMENT_64 && member.bad_feature.is_none() {
+        if *kind == LC_SEGMENT_64.0 && member.bad_feature.is_none() {
             member.bad_feature = sections.iter().find_map(|section| {
                 let kind = section.kind();
                 let admitted = SECTION_TYPES
@@ -374,7 +194,7 @@ pub(super) fn parse_member(
         if symbol.debug() {
             continue;
         }
-        let in_section = symbol.kind & N_TYPE == N_SECT;
+        let in_section = symbol.kind & N_TYPE == N_SECT.0;
         let section = in_section
             .then(|| sections.get(usize::from(symbol.section).checked_sub(1)?))
             .flatten();
@@ -390,7 +210,7 @@ pub(super) fn parse_member(
             budget.reserve(&mut member.imports, 1)?;
             member.imports.push(name.clone());
         }
-        let strong_function = symbol.kind & N_EXT != 0
+        let strong_function = symbol.kind & N_EXT.0 != 0
             && section.is_some_and(|section| {
                 section.flags & (S_ATTR_SOME_INSTRUCTIONS | S_ATTR_PURE_INSTRUCTIONS) != 0
             });
@@ -405,24 +225,6 @@ pub(super) fn parse_member(
     member.bad_feature = member.bad_feature.or(first_bad_symbol);
     budget.charge_bytes(member.bad_feature.as_ref().map_or(0, String::len))?;
     Ok(Some(member))
-}
-
-/// Call `defined` with each symbol a Mach-O link input defines, or `None`
-/// when `bytes` is not a well-formed Mach-O file.
-pub(super) fn definitions(
-    bytes: &[u8],
-    defined: &mut dyn FnMut(&[u8]) -> Result<(), AdmissionError>,
-) -> Option<Result<(), AdmissionError>> {
-    let file = MachO::parse(bytes)?;
-    for symbol in file.symbols()? {
-        let symbol = symbol?;
-        if symbol.defines() {
-            if let Err(error) = defined(symbol.name) {
-                return Some(Err(error));
-            }
-        }
-    }
-    Some(Ok(()))
 }
 
 #[cfg(test)]

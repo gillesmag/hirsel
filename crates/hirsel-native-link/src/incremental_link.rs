@@ -34,15 +34,14 @@ use hirsel_core_ids::ContentHash;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::OnceCell;
 use std::io;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 /// One object a link reads, in link order: bytes made for this link, or
 /// checked bytes with the key they are a function of. The linker loads
 /// every slot whole and in this order (the entry object, then the bundle's
 /// members in order: `link_input::Bundle`), so among the slots the first
 /// weak definition of a name is the one it keeps.
-pub(crate) enum Slot<'a> {
+pub enum Slot<'a> {
     Bytes(&'a [u8]),
     Keyed((ContentHash, u64), &'a Arc<[u8]>),
 }
@@ -72,25 +71,7 @@ struct Previous {
 /// The inputs of a link besides its slots: the runtime, foreign archives and
 /// the recipe's own binaries (the C library, its start files, the system's
 /// text stubs).
-pub(crate) type Outside<'a> = &'a dyn Fn() -> io::Result<Vec<PathBuf>>;
-
-/// The inputs outside the slots of a link whose inputs after the entry
-/// object are `after_entry` (foreign archives and the runtime): those, and
-/// the recipe's own binaries. The slots are the entry object and the
-/// bundle's members in bundle order (`native::link`).
-pub(crate) fn outside(
-    after_entry: &[PathBuf],
-    recipe: &crate::tool_inputs::LinkRecipe,
-    format: hirsel_core_layout::ObjectFormat,
-) -> io::Result<Vec<PathBuf>> {
-    let macho = match format {
-        hirsel_core_layout::ObjectFormat::Elf => false,
-        hirsel_core_layout::ObjectFormat::MachO => true,
-    };
-    let mut outside = after_entry.to_vec();
-    outside.extend(crate::foreign_archive::recipe_binaries(recipe, macho)?);
-    Ok(outside)
-}
+pub type Outside<'a> = &'a dyn Fn(&mut dyn FnMut(&[u8])) -> Option<()>;
 
 /// Each global name the slots define: the slots that define it, in slot
 /// order, and whether each definition is weak.
@@ -174,20 +155,15 @@ impl Previous {
 /// defines.
 fn outside_names(definitions: &Definitions, outside: Outside<'_>) -> Option<FxHashSet<Vec<u8>>> {
     let mut names = FxHashSet::default();
-    for path in outside().ok()? {
-        let bytes = std::fs::read(path).ok()?;
-        crate::foreign_archive::input_definitions(&bytes, &mut |name| {
-            if definitions
-                .0
-                .get(name)
-                .is_some_and(|slots| slots.iter().any(|&(_, weak)| weak))
-            {
-                names.insert(name.to_vec());
-            }
-            Ok(())
-        })?
-        .ok()?;
-    }
+    outside(&mut |name| {
+        if definitions
+            .0
+            .get(name)
+            .is_some_and(|slots| slots.iter().any(|&(_, weak)| weak))
+        {
+            names.insert(name.to_vec());
+        }
+    })?;
     Some(names)
 }
 
@@ -202,38 +178,10 @@ enum Format {
 /// A resident compiler's last development link: its objects and the
 /// executable lld made of them, patched since by each edit it linked.
 #[derive(Default)]
-pub(crate) struct Incremental(Option<Previous>);
-
-/// The resident compiler's incremental link.
-pub(crate) static RESIDENT: crate::resident::WorkingMemo<(), Arc<Mutex<Incremental>>> =
-    crate::resident::WorkingMemo::new();
-
-pub(crate) fn patch(
-    frame: ContentHash,
-    objects: &[Slot<'_>],
-    outside: Outside<'_>,
-) -> io::Result<Option<Arc<Vec<u8>>>> {
-    RESIDENT
-        .previous_or_default()
-        .lock()
-        .unwrap()
-        .patch(frame, objects, outside)
-}
-
-pub(crate) fn remember(
-    frame: ContentHash,
-    objects: &[Slot<'_>],
-    image: &Arc<Vec<u8>>,
-) -> io::Result<()> {
-    RESIDENT
-        .previous_or_default()
-        .lock()
-        .unwrap()
-        .remember(frame, objects, image)
-}
+pub struct Incremental(Option<Previous>);
 
 impl Incremental {
-    pub(crate) fn retained_bytes(&self) -> u128 {
+    pub fn retained_bytes(&self) -> u128 {
         self.0.as_ref().map_or(0, |previous| {
             previous.image.capacity() as u128
                 + previous
@@ -246,7 +194,7 @@ impl Incremental {
 
     /// The executable lld would make of `objects` under `frame`, written
     /// over the remembered one, when only patchable edits separate them.
-    pub(crate) fn patch(
+    pub fn patch(
         &mut self,
         frame: ContentHash,
         objects: &[Slot<'_>],
@@ -334,7 +282,7 @@ impl Incremental {
     }
 
     /// Remember the executable lld made of `objects` under `frame`.
-    pub(crate) fn remember(
+    pub fn remember(
         &mut self,
         frame: ContentHash,
         objects: &[Slot<'_>],

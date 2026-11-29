@@ -97,7 +97,7 @@ pub(super) struct Budget {
 
 /// Forget the least recently used links until the saved object and image bytes fit.
 pub(super) fn trim_links(allowance: u64) {
-    let Some(entries) = LazyLock::get(&crate::incremental_link::RESIDENT.0.entries) else {
+    let Some(entries) = LazyLock::get(&crate::resident_link::RESIDENT.0.entries) else {
         return;
     };
     let mut entries = entries.lock().unwrap();
@@ -558,7 +558,7 @@ fn release(drop: &dyn Fn(SetId, u64) -> bool) {
     SOURCE_HASHES.release(drop);
     PARSED.release(drop);
     RESOLVED.release(drop);
-    crate::incremental_link::RESIDENT.0.release(drop);
+    crate::resident_link::RESIDENT.0.release(drop);
     crate::code_store::PACKS.release(drop);
     crate::source_delta::STATE.0.release(drop);
 }

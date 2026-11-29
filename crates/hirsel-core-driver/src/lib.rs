@@ -17,7 +17,6 @@ mod foreign_header;
 mod image;
 mod image_index;
 mod image_unit;
-mod incremental_link;
 mod inspect;
 pub mod installation;
 pub(crate) mod launcher;
@@ -29,6 +28,7 @@ mod operator;
 mod operator_cli;
 mod product;
 mod property_corpus;
+mod resident_link;
 pub mod sdk_command;
 #[cfg(test)]
 mod secret_prompt_fixture;

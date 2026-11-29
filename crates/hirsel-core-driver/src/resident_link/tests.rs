@@ -1,14 +1,18 @@
 //! The arm64 Mach-O resident link against lld's own link of the same
 //! objects. On macOS each patched image is also checked with `codesign -v`
 //! and run.
-use super::super::{Incremental, Slot};
-use super::bin;
+use hirsel_native_link::incremental_link::{Incremental, Slot};
+
 use hirsel_core_ids::ContentHash;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
 use hirsel_core_layout::Target;
+
+fn bin() -> PathBuf {
+    PathBuf::from(std::env::var_os("LLVM_SYS_231_PREFIX").unwrap()).join("bin")
+}
 
 const TARGET: &str = Target::Aarch64Darwin.triple();
 
@@ -172,7 +176,7 @@ fn a_patched_macho_link_is_the_lld_link_of_the_edited_objects() {
             Slot::Keyed((ContentHash::of_bytes(&unit), 0), &member),
         ];
         let want = lld(dir, &[&main, &unit]);
-        let image = match linker.patch(frame, &objects, &|| Ok(Vec::new())).unwrap() {
+        let image = match linker.patch(frame, &objects, &|_| Some(())).unwrap() {
             Some(image) => {
                 assert!(patches, "{name}: patched an edit lld must link");
                 assert!(*image == want, "{name}: the patched image is not lld's");
@@ -252,7 +256,7 @@ fn an_edited_weak_copy_is_not_patched_over_the_copy_lld_kept() {
             Slot::Keyed((ContentHash::of_bytes(&second), 0), &members[1]),
         ];
         let want = lld(dir, &[&main, &first, &second]);
-        let patched = linker.patch(frame, &objects, &|| Ok(Vec::new())).unwrap();
+        let patched = linker.patch(frame, &objects, &|_| Some(())).unwrap();
         if patched.is_none() {
             linker
                 .remember(frame, &objects, &Arc::new(want.clone()))
@@ -308,7 +312,16 @@ fn an_edited_weak_copy_under_a_strong_definition_falls_back() {
             }
             let want = Arc::new(lld(dir, &[&main, &first, &strong_copy]));
             let patched = linker
-                .patch(frame, &objects, &|| Ok(paths.clone()))
+                .patch(frame, &objects, &|defined| {
+                    for path in &paths {
+                        let bytes = std::fs::read(path).ok()?;
+                        hirsel_native_link::input_definitions(&bytes, &mut |name| {
+                            Ok::<_, std::convert::Infallible>(defined(name))
+                        })?
+                        .ok()?;
+                    }
+                    Some(())
+                })
                 .unwrap();
             assert!(
                 patched.is_none(),
@@ -360,7 +373,7 @@ fn an_edited_static_patches_a_macho_image() {
             Slot::Keyed((ContentHash::of_bytes(right), 0), &members[1]),
         ];
         let want = Arc::new(lld(dir, &[&start, &left, right]));
-        let patched = linker.patch(frame, &objects, &|| Ok(Vec::new())).unwrap();
+        let patched = linker.patch(frame, &objects, &|_| Some(())).unwrap();
         if patched.is_none() {
             linker.remember(frame, &objects, &want).unwrap();
         }
@@ -384,11 +397,14 @@ fn a_function_body_edit_patches_a_macho_image() {
     let left = cranelift_unit("left", 5, 0);
     let right = |value| cranelift_unit("right", 5, value);
     // The one weak function the right member defines, which `_main` calls.
-    let function = super::super::globals(&right(1))
+    use object::{Object as _, ObjectSymbol as _};
+    let object = right(1);
+    let object = object::File::parse(object.as_slice()).unwrap();
+    let function = object
+        .symbols()
+        .find(|s| s.is_definition() && s.is_weak())
         .unwrap()
-        .into_iter()
-        .find(|&(_, weak)| weak)
-        .map(|(name, _)| String::from_utf8(name.to_vec()).unwrap())
+        .name()
         .unwrap();
     let main = assemble(
         dir,
@@ -408,7 +424,7 @@ fn a_function_body_edit_patches_a_macho_image() {
             Slot::Keyed((ContentHash::of_bytes(&right), 0), &members[1]),
         ];
         let want = Arc::new(lld(dir, &[&main, &left, &right]));
-        let image = match linker.patch(frame, &objects, &|| Ok(Vec::new())).unwrap() {
+        let image = match linker.patch(frame, &objects, &|_| Some(())).unwrap() {
             Some(image) => {
                 assert!(
                     image == want,

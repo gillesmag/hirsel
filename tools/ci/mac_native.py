@@ -19,6 +19,10 @@ SUITES = {
         "tls::tests::platform::system_trust_laws",
     )),
     "hirsel-native-link": ("--lib", (
+        "incremental_link::tests::a_patched_link_is_the_lld_link_of_the_edited_objects",
+        "incremental_link::tests::an_edited_static_patches_beside_another_members_static_of_its_index",
+        "incremental_link::tests::a_function_body_edit_patches_the_weak_definition_lld_kept",
+        "incremental_link::tests::an_edited_weak_copy_lld_did_not_keep_falls_back",
         "native_debug::side::tests::indexed_scalar_positions_match_the_source_map",
         "native_debug::side::tests::link_rebinds_rows_and_inline_calls_without_changing_native_code",
         "module_link::tests::a_link_resolves_each_reference_kind_to_its_laid_out_target",

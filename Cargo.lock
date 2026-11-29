@@ -1418,6 +1418,7 @@ dependencies = [
  "hirsel-core-ids",
  "hirsel-core-ir",
  "hirsel-core-layout",
+ "hirsel-cranelift",
  "hirsel-guard",
  "hirsel-mod",
  "hirsel-observation-format",
@@ -1426,6 +1427,8 @@ dependencies = [
  "rustc-hash",
  "serde_json",
  "sha2 0.11.1",
+ "tempfile",
+ "twox-hash",
 ]
 
 [[package]]
