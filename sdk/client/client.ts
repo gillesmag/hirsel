@@ -1,34 +1,36 @@
-import {ClientError, WindowRefused, compareIdentity, type EntryKind, type Options, type State, type Transport} from './client-api.js';
+import {ClientError, WindowRefused, compareIdentity, type EntryKind, type EventTransport, type Options, type State} from './client-api.js';
 export {ClientError, WindowRefused} from './client-api.js';
-export type {CallTiming, EntryKind, Identity, Options, State, Transport} from './client-api.js';
+export type {CallTiming, EntryKind, EventTransport, Identity, Options, State, Transport} from './client-api.js';
 import {defaultClock, listenForBrowserWake, type Clock, type Socket} from './browser.js';
-import {claimStream, CorruptState, leaseStreams, recover, sameCaller, emptyStream, fresh, hex, intact, maxU64, randomGeneration, streamHex, replaceStream,
+import {claimStream, CorruptState, recover, sameCaller, emptyStream, fresh, hex, intact, maxU64, randomGeneration, streamHex, replaceStream,
   streamLock, u64, validCaller, validHttpRequest, replaceRecords, type Caller, type HttpRequest, type Installation,
   type Lease, type Storage, type StreamId, type StreamRecord} from './persistence.js';
 export {CorruptState, RECOVERY_VERSION, intact, validCaller, validHttpRequest} from './persistence.js';
 export type {Clock, Socket} from './browser.js';
 export type {Caller, HttpRequest, Installation, Lease, Pending, Storage, StreamId, StreamRecord} from './persistence.js';
-import {applyImage, stageImage, type CallOptions, type Change, type Draft, type ImageEdits, type ImageSlots,
-  type Overlay, type Sub, type Subscription, type SubscriptionCodec} from './image.js';
+import {applyBatchImages, stagePlainBatch, type CallOptions, type Change, type StagedBatch, type Overlay,
+  type Subscription, type SubscriptionCodec} from './image.js';
 import {roomPacing, type RoomPacing, type LiveRoom, type RoomCodec, type RoomHandlers} from './room.js';
 import {Subscriptions} from './subscriptions.js';
+import {EventDelivery, type DecodeEventGroup, type EventHandlers} from './event.js';
+export type {DecodeEventGroup, EventGap, EventHandlers, Occurrence} from './event.js';
 export type {LiveRoom, PeerId, RoomCodec, RoomHandlers, RoomPeer, RoomPeersChange, ValueCodec} from './room.js';
 export type {Access, CallOptions, Change, Draft, Frozen, RowChange, Subscription, SubscriptionCodec, SubscriptionControl} from './image.js';
 import {canReconnect, credential, current, initialPhase, laneOwed, stableMs, step, type Action, type Event, type Phase} from './state.js';
 import {callHeader, callItemBytes, callsMax, Inbox, localItemBytes, SendWindow,
-  type CallItem, type Codec, type Done, type Entry, type Fault, type Frame, type Group, type LocalDone, type LocalItem,
-  type Option, type Outcome, type Part, type Refusal, type Room, type SlotRow, type SubscriptionEnd, type Want,
-  type WindowWant, type WireOutcome} from './wire.js';
+  type CallItem, type Done, type Frame, type LocalDone, type LocalItem, type Option, type Outcome,
+  type Refusal, type SlotRow, type SubscriptionEnd, type Want, type WindowWant} from './wire.js';
 export type {Codec, Done, Entry, Fault, Frame, Group, Option, Outcome, Part, Refusal, Room, SlotRow, SubscriptionEnd, Want} from './wire.js';
-import {buildCallFrame, callDemand, copyWant, deadlineRefused, expired, owner, ownsLanes, pendingFor, recoverLanes, resolveBinding, sameWant, settle, takeCalls, timeCall,
+import {buildCallFrame, callDemand, copyWant, deadlineRefused, expired, owner, ownsLanes, pendingFor, loadLanes, resolveBinding, sameWant, settle, takeCalls, timeCall,
   type Binding, type Completion, type Lane, type Leased, type QueuedCall, type Waiter} from './lanes.js';
 import {authorization, httpVerdict, sendHttp, type HttpAttempt, type HttpReply} from './delivery.js';
 export type {HttpReply} from './delivery.js';
 const futureSlackMs = 300000n;
 const credentialUsable = (state: State) => state === 'Ready' || state === 'Connecting' || state === 'Backoff';
 const gone: Outcome<Uint8Array> = {tag: 'Failed', value: {tag: 'Gone'}};
+type Update = Extract<Frame, {tag: 'Batch' | 'Reset' | 'Live' | 'Ended'}>;
 
-export class Client implements Transport {
+export class Client implements EventTransport {
   state: State = 'Connecting';
   readonly generation: bigint;
   private readonly installationId: bigint;
@@ -55,7 +57,10 @@ export class Client implements Transport {
   private clock: Clock;
   private removeBrowserWake?: () => void;
   private subscriptions: Subscriptions;
-  private makeSubscriptions(): Subscriptions {
+  private readonly prepareBatch: typeof stagePlainBatch;
+  private readonly clearSubscriptions: () => void;
+  private readonly showOptimistic: () => boolean;
+  private makeSubscriptions(events?: EventDelivery): Subscriptions {
     return new Subscriptions(this.wants, {
       ready: () => this.phase.tag === 'Ready' && this.socket !== undefined,
       pacing: this.pacing,
@@ -68,7 +73,10 @@ export class Client implements Transport {
         this.recompute();
         if (id !== undefined && this.state === 'Ready') await this.send({tag: 'Unsubscribe', value: id}, epoch);
       });
-    });
+    }, events && (remove => {
+      if (events.dispatching) this.post({tag: 'Resume', epoch: this.phase.epoch, run: remove});
+      else remove();
+    }));
   }
   private overlays = new Map<symbol, Overlay>();
   private earlyOverlays = new Set<symbol>();
@@ -77,14 +85,17 @@ export class Client implements Transport {
   private readyResolve!: () => void;
   private readyReject!: (error: unknown) => void;
   private ready: Promise<void>;
-
   private constructor(private options: Options, state: Installation, private readonly wants: Want[],
     private readonly kinds: readonly EntryKind[], leased: readonly Leased[], private readonly pacing: RoomPacing) {
     this.generation = state.generation; this.installationId = state.installation;
     this.caller = state.streams[leased[0][0]].caller;
     for (const [stream, lease, binding] of leased) this.addLeased(stream, state.streams[stream], lease, binding);
     this.clock = options.clock ?? defaultClock;
-    this.subscriptions = this.makeSubscriptions();
+    const events = kinds.includes('event') ? new EventDelivery(options) : undefined;
+    this.subscriptions = this.makeSubscriptions(events);
+    this.prepareBatch = events?.prepare ?? stagePlainBatch;
+    this.clearSubscriptions = events ? () => events.clear(this.subscriptions) : () => this.subscriptions.clear();
+    this.showOptimistic = events ? () => this.state === 'Ready' && !events.dispatching : () => this.state === 'Ready';
     this.ready = new Promise((resolve, reject) => {this.readyResolve = resolve; this.readyReject = reject;});
     void this.ready.catch(() => {});
   }
@@ -96,7 +107,7 @@ export class Client implements Transport {
   }
   private watchLease(lane: Lane, lease: Lease): void {
     void lease.lost.then(() => this.enqueue(async () => {
-      if (this.lanes.get(lane.id) === lane && lane.lease === lease && this.state !== 'Closed') await this.stop('Fenced', 'LocallyUnknown');
+      if (this.lanes.get(lane.id) === lane && lane.lease === lease && this.state !== 'Closed') await this.run({tag: 'Stop', state: 'Fenced', outcome: 'LocallyUnknown'});
     }));
   }
   static async open(options: Options): Promise<Client> {
@@ -109,21 +120,7 @@ export class Client implements Transport {
     if (!lock) throw new ClientError('StorageUnavailable');
     const leased: Array<[string, Lease]> = [];
     try {
-      let state: Installation | null, reset = false;
-      try { state = await options.storage.read(replaceRecords); }
-      catch (error) {
-        if (!(error instanceof CorruptState)) throw error;
-        state = null;
-      }
-      if (!state || !intact(state)) {
-        state = fresh(state?.installation);
-        reset = true;
-      }
-      leased.push(...await leaseStreams(options.storage, state));
-      if (leased.length === 0) throw new ClientError('StreamLeaseUnavailable');
-      const {changed, lanes} = recoverLanes(state, leased, wants, kinds, () => options.onRecovered?.({tag: 'LocallyUnknown'}));
-      if (changed) await options.storage.write(state, replaceRecords);
-      if (reset) options.onRecovered?.({tag: 'LocallyUnknown'});
+      const {state, lanes} = await loadLanes(options, wants, kinds, leased);
       const client = new Client(options, state, wants, kinds, lanes, pacing);
       await lock.release();
       await client.run({tag: 'Start'});
@@ -172,11 +169,11 @@ export class Client implements Transport {
       catch (e) { if (!(e instanceof CorruptState)) throw e; state = null; }
       if (!state || !intact(state)) {
         await this.options.storage.write(fresh(state?.installation), replaceRecords);
-        await this.stop('Fenced', 'LocallyUnknown'); return;
+        await this.run({tag: 'Stop', state: 'Fenced', outcome: 'LocallyUnknown'}); return;
       }
       if (state.installation !== this.installationId || state.generation !== this.generation ||
           !ownsLanes(state.streams, this.lanes.values(), this.caller)) {
-        await this.stop('Fenced', 'LocallyUnknown'); return;
+        await this.run({tag: 'Stop', state: 'Fenced', outcome: 'LocallyUnknown'}); return;
       }
       return await fn(state);
     } finally { await lock.release(); }
@@ -205,7 +202,7 @@ export class Client implements Transport {
           this.timer = this.stableTimer = undefined;
           for (const lane of this.lanes.values()) lane.retry = undefined;
           break;
-        case 'ClearSubscriptions': this.subscriptions.clear(); break;
+        case 'ClearSubscriptions': this.clearSubscriptions(); break;
         case 'CloseSocket': {
           const socket = this.socket;
           this.socket = undefined;
@@ -350,39 +347,27 @@ export class Client implements Transport {
       return this.run({tag: 'WelcomeBound', epoch, at: this.clock.now()});
     }});
   }
-  private async receive(frame: Extract<Frame, {tag: 'Batch' | 'Reset' | 'Live' | 'Ended'}>, epoch: number): Promise<void> {
+  private async receive(frame: Update, epoch: number): Promise<void> {
     if (frame.tag === 'Batch') {
-      const [version, complete, groups, outcomes, local] = frame.values;
-      const byId = new Map(groups.map(group => [group.sub, group]));
-      const completing = new Set(complete);
-      const staged = new Map<Sub, ReturnType<typeof stageImage>>();
-      try {
-        for (const sub of this.subscriptions.entries) {
-          if (sub.id === undefined) continue;
-          const replace = completing.has(sub.id);
-          const group = byId.get(sub.id);
-          if (!group && !replace) continue;
-          if (!group || (!replace && !sub.server)) { await this.incompatible(1008); return; }
-          staged.set(sub, stageImage(sub.codec, sub.server, group, replace));
-        }
-      } catch { await this.incompatible(1007); return; }
+      const [version, , , outcomes, local] = frame.values;
+      let batch: ReturnType<typeof stagePlainBatch>;
+      try { batch = this.prepareBatch(this.subscriptions.entries, frame); }
+      catch { await this.incompatible(1007); return; }
+      if (!batch) { await this.incompatible(1008); return; }
+      const {staged, dispatch} = batch;
       this.notifications = [];
       await this.outcomes(outcomes);
       this.localOutcomes(local);
       await this.run({tag: 'AdvanceVersion', epoch, version, apply: async () => {
-        for (const [sub, edit] of staged) {
-          if (sub.id !== edit.id) { staged.delete(sub); continue; }
-          sub.server ??= {value: edit.value!, slots: new Map()};
-          applyImage(sub.server, edit);
-        }
+        applyBatchImages(staged);
         this.recompute(staged);
-        this.publish();
-        await this.run({tag: 'Resume', epoch, run: () => this.options.onBatch?.(version)});
+        await this.run({tag: 'Resume', epoch, run: () =>
+          dispatch(notify => this.publish(notify), () => this.options.onBatch?.(version))});
       }});
       this.publish();
     } else if (frame.tag === 'Reset') {
       const [version, outcomes, local] = frame.values;
-      this.subscriptions.clear();
+      this.clearSubscriptions();
       this.notifications = [];
       await this.outcomes(outcomes);
       this.localOutcomes(local);
@@ -466,7 +451,7 @@ export class Client implements Transport {
     const copied = binding ? this.wants[binding.slot] : copyWant(want), arg = new Uint8Array(args);
     const timing = this.options.onCallTiming && timeCall(this.clock, this.options.onCallTiming);
     // Shown on the calling tick when Ready; the queued step still decides whether the call is sent.
-    let overlay = optimistic && this.state === 'Ready' && binding ? this.addOverlay(optimistic) : undefined;
+    let overlay = optimistic && binding && this.showOptimistic() ? this.addOverlay(optimistic) : undefined;
     let queued = false;
     return new Promise((resolve, reject) => {
       let timer: unknown;
@@ -497,6 +482,7 @@ export class Client implements Transport {
         if (recovered) {
           if (recovered.call) throw new ClientError('AlreadySending');
           recovered.call = call;
+          recovered.connectDenied = false;
           timing?.admit();
           await this.pump();
           return;
@@ -661,7 +647,7 @@ export class Client implements Transport {
     for (const lane of this.lanes.values()) {
       if (lane.call?.deadlineAt !== undefined && expired(lane.call, this.clock.now())) await this.drop(lane.call, {}, state);
       const pending = lane.record.pending;
-      if (!pending || (this.phase.tag === 'Ready' &&
+      if (!pending || lane.connectDenied || (this.phase.tag === 'Ready' &&
           (this.phase.attempts.get(lane.id)?.attempt.tag ?? 'Idle') !== 'Idle')) continue;
       const cost = pending.http ? 0 : callItemBytes(pending.args);
       if (cost && (count === callsMax || BigInt(count + 1) > room.calls || BigInt(bytes + cost) > room.bytes ||
@@ -818,6 +804,17 @@ export class Client implements Transport {
         await this.edit(lane, record => { record.pending = {...record.pending!, inflight: false}; });
         await this.run({tag: 'Resume', epoch, run: () => this.run({tag: 'CredentialLost', cause: 'HTTP 401'})});
         return;
+      case 'ConnectDenied': {
+        // This request never reached dispatch. Leave the durable key available
+        // for an explicit new request, including when an older attempt is uncertain.
+        if (!await this.edit(lane, record => { record.pending = {...record.pending!, inflight: false}; })) return;
+        lane.connectDenied = true;
+        await this.run({tag: 'CallFinished', epoch, lane: lane.id});
+        const call = lane.call;
+        lane.call = undefined;
+        call?.reject(new ClientError('ConnectDenied'));
+        break;
+      }
       case 'Committed': {
         const outcome = {tag: 'Returned' as const, value: new TextEncoder().encode(JSON.stringify(reply))};
         await this.completeCalls([{lane, outcome, advance: true, http: reply}]);
@@ -917,9 +914,9 @@ export class Client implements Transport {
   private notify(fn: () => void): void {
     if (this.notifications) this.notifications.push(fn); else fn();
   }
-  private publish(): void {
+  private publish(notify: (callback: () => void) => void = callback => callback()): void {
     const notifications = this.notifications ?? []; this.notifications = undefined;
-    for (const fn of notifications) fn();
+    for (const fn of notifications) notify(fn);
   }
   private finish(lane: Lane, outcome: Outcome<Uint8Array>): void {
     void this.run({tag: 'CallFinished', epoch: this.phase.epoch, lane: lane.id});
@@ -932,11 +929,8 @@ export class Client implements Transport {
     }
     this.notify(() => { if (call) call.resolve(outcome); else this.options.onRecovered?.(outcome); });
   }
-  private recompute(staged?: Map<Sub, ReturnType<typeof stageImage>>): void {
+  private recompute(staged?: StagedBatch['staged']): void {
     this.subscriptions.recompute(this.overlays, fn => this.notify(fn), this.options.onDiagnostic, staged);
-  }
-  private stop(state: 'Fenced' | 'Closed', outcome?: 'LocallyUnknown' | 'RequestMismatch'): Promise<void> {
-    return this.run({tag: 'Stop', state, outcome});
   }
   // A stream whose history is gone ends its own call and lane; the client and other lanes go on.
   private async retire(lane: Lane, outcome: 'LocallyUnknown'): Promise<void> {
@@ -961,7 +955,7 @@ export class Client implements Transport {
         this.finish(lane, {tag: outcome});
         delete lane.record.pending;
       }
-      await this.stop('Fenced', 'LocallyUnknown');
+      await this.run({tag: 'Stop', state: 'Fenced', outcome: 'LocallyUnknown'});
     }}));
   }
   subscribe(want: Want, args: Uint8Array, onChange: (sub: Subscription, change: Change<Uint8Array, Record<number, SlotRow>>) => void,
@@ -974,6 +968,12 @@ export class Client implements Transport {
     onChange: (sub: Subscription<V, Slots, Keys>, change: Change<V, Slots>) => void,
     onEnd?: (reason: SubscriptionEnd) => void, decode?: SubscriptionCodec<V, Slots, Keys>): Subscription<V, Slots, Keys> {
     return this.subscriptions.subscribe(want, args, onChange, onEnd, decode);
+  }
+  subscribeEvent<P, V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, topic: Uint8Array,
+    handlers: EventHandlers<P, V, Slots, Keys>, envelope: DecodeEventGroup<P>,
+    codec?: SubscriptionCodec<V, Slots, Keys>): Subscription<V, Slots, Keys> {
+    if (resolveBinding(this.wants, this.kinds, want)?.kind !== 'event') throw new ClientError('UnknownEvent');
+    return this.subscriptions.subscribeEvent(want, topic, handlers, envelope, codec);
   }
   room<S, M, V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, args: Uint8Array,
     handlers: RoomHandlers<S, M, V, Slots, Keys>, decode: SubscriptionCodec<V, Slots, Keys>, live: RoomCodec<S, M>): LiveRoom<S, M, V, Slots, Keys> {
@@ -993,7 +993,7 @@ export class Client implements Transport {
   async close(): Promise<void> {
     this.removeBrowserWake?.(); this.removeBrowserWake = undefined;
     await this.enqueue(async () => {
-      await this.stop('Closed', 'LocallyUnknown');
+      await this.run({tag: 'Stop', state: 'Closed', outcome: 'LocallyUnknown'});
       for (const lane of this.lanes.values()) await lane.lease.release();
     });
   }

@@ -124,8 +124,10 @@ On Reset or connection loss, invalidate every established instance first and cal
 applied server version or undefined. A gap can cover zero events. A new subscription
 starts with the current image. Optimistic writes cause no event callbacks. The
 client keeps events out of images, pending writes and persistent storage. A Hirsel
-client's bounded synchronous visitor consumes each applied Batch, including batches
-processed while waiting for a call reply.
+client lends a scoped visitor to `call_visiting`, `wait_visiting` or
+`subscribe_event_visiting`. The visitor sees the applied image, including batches
+processed while waiting for a call reply. Read the projected value through
+`event_value` and use the subscription's typed entry to decode an occurrence.
 
 ### Rooms
 
@@ -463,12 +465,16 @@ so the consumer never needs the event to stay correct. Every re-request is a
 fresh subscription (no `Last-Event-ID`), and the image is replaced from empty
 at its completing `batch` event.
 
+A connect hook denial closes a WebSocket with 4403 before Welcome or returns
+HTTP 403 with an empty body. The client reports `ConnectDenied` and keeps its
+credential. A denied durable request retains its key for an explicit new request.
+
 Call `bindHttp(client, {url}).<op>(args, {signal, onChange, onEnd})` for a
 generated Subscribe binding. It returns the same typed image reads as a
 decoded WebSocket subscription and a `done` promise. `done` reports
 `Ended` with the decoded Outcome, `Refused` with the pre-head HTTP status
-and body (other than 401 and a 503 with no body, which recover as above), or
-`Aborted` on cancellation. It rejects with the client's error
+and body, `ConnectDenied` for a connect hook denial, or `Aborted` on
+cancellation. A 401 or empty 503 recovers as above. It rejects with the client's error
 if the shared credential recovery ends in `Unbound`. A Reset or a transport
 failure clears the image and resubscribes with jittered backoff. Each active
 SSE subscription holds one HTTP/1.1 connection for its current request.

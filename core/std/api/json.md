@@ -50,6 +50,9 @@ count. A refused measurement or reservation leaves the output bytes intact.
 
 `encode_wire(format, value)` returns owned codec bytes and a shared
 reference to the prepared plan for the measured wire writer.
+`wire_value_length(plan, root, bytes, mut offset)` measures the JSON for a
+single codec value and advances the offset past it. Use it for a value embedded
+in a larger encoding.
 Use [`http.response_typed`](http.md) to send a typed JSON response.
 
 The `typed()` format follows the

@@ -134,7 +134,7 @@ fn add_http_operation[G: send, H: shareable + inert + send](mut builder: std.rou
     let failed = scoped fn(take check: BindCheck) -> BindError {
         BindError(op: string.from(saved.binding.op), check: take check)
     }
-    let query_index = if entry.described.kind == Query {
+    let query_index = if entry.described.kind == Query || entry.described.kind == Event {
         Some(add_http_query(mut plan.queries, saved.binding.entry, entry) ?=> failed)
     } else {
         None
@@ -524,19 +524,24 @@ fn http_generated_handler[G: send, H: shareable + inert + send](req: std.http.Re
         },
         Query => {
             let query_index = option.unwrap(operation.query)
-            let key = std.http.copy_bytes(binding.entry)
             if binding.mode == Read {
-                Ok(Reply(http_bound_read(req, resp, state, state.routes.queries[query_index],
+                let key = std.http.copy_bytes(binding.entry)
+                return Ok(Reply(http_bound_read(req, resp, state, state.routes.queries[query_index],
                     context, take key, take payload)?))
-            } else {
-                Ok(Stream(http_bound_query_stream(req, context, query_index + 1u64, take key,
-                    take payload)?))
             }
+            http_generated_subscription(req, context, operation, take payload)
         },
+        Event => http_generated_subscription(req, context, operation, take payload),
         Granted => Ok(Reply(http_refusal(NoEntry, retry_s)?)),
         Room => Ok(Reply(http_refusal(NoEntry, retry_s)?)),
-        Event => Ok(Reply(http_refusal(NoEntry, retry_s)?)),
     }
+}
+
+fn http_generated_subscription(req: std.http.Request, context: Admitted, operation: HttpOperation,
+    take arg: Bytes) -> Result[std.http.Outcome, std.http.HandlerError] {
+    let index = option.unwrap(operation.query)
+    let key = std.http.copy_bytes(operation.binding.entry)
+    Ok(Stream(http_bound_query_stream(req, context, index + 1u64, take key, take arg)?))
 }
 
 fn http_accepts_events(req: std.http.Request) -> bool {

@@ -32,7 +32,7 @@ export async function sendHttp(options: HttpOptions, credential: Uint8Array | un
 
 // What one HTTP answer proves about its pending call. `proven` retries know this delivery did not run.
 export type HttpVerdict =
-  | {tag: 'Committed' | 'CredentialLost' | 'Fenced' | 'RequestMismatch' | 'HistoryUnavailable'}
+  | {tag: 'Committed' | 'CredentialLost' | 'ConnectDenied' | 'Fenced' | 'RequestMismatch' | 'HistoryUnavailable'}
   | {tag: 'Retry'; proven: boolean}
   | {tag: 'Refused'; refusal: Refusal};
 
@@ -40,6 +40,7 @@ export function httpVerdict(reply: HttpReply, refusal: string | undefined): Http
   // 401: the binding refused or expired the credential before anything was recorded.
   if (!reply.committed && reply.status === 401) return {tag: 'CredentialLost'};
   if (reply.committed) return {tag: 'Committed'};
+  if (reply.status === 403 && reply.body === '') return {tag: 'ConnectDenied'};
   if (reply.status === 403 && reply.body === '{"refused":"fenced"}') return {tag: 'Fenced'};
   if (reply.status === 422 && refusal === 'request_mismatch') return {tag: 'RequestMismatch'};
   // This marker proves only the delivery it answers. A proxy or a supplied

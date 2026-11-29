@@ -20,7 +20,7 @@ type Error = Box<dyn std::error::Error>;
 mod exchange;
 pub(crate) mod websocket;
 use exchange::exchange;
-const KINDS: [&str; 5] = ["compute", "transact", "query", "granted", "room"];
+const KINDS: [&str; 6] = ["compute", "transact", "query", "granted", "room", "event"];
 
 pub struct Options {
     pub server: PathBuf,
@@ -127,12 +127,11 @@ fn run_with(
         print!("{}", entry_help(name, entry, &args)?);
         return Ok(0);
     }
-    if let kind @ ("query" | "room") = KINDS[entry.kind as usize] {
+    if let kind @ ("query" | "room" | "event") = KINDS[entry.kind as usize] {
         let refusal = format!("`{name}` is a {kind} entry; hirsel call does not subscribe");
         return Err(format!("{refusal} (unsupported)").into());
     }
     let result = Schema::read(&entry.result)?;
-    // Every argument is typed before connecting.
     let argument = arguments(&args, &flags)?;
     let url = Url::parse(
         options
@@ -316,6 +315,7 @@ fn result_types(entry: &Exported) -> Result<(String, Vec<Schema>), Error> {
     let result = match entry.kind {
         2 => return Ok(entry.query_schemas()?.describe_types(name)),
         4 => return Ok(entry.room_schemas()?.describe_types(name)),
+        5 => return Ok(entry.event_schemas()?.describe_types(name)),
         _ => Schema::read(&entry.result)?,
     };
     Ok((name(&result), vec![result]))

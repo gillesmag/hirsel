@@ -176,7 +176,7 @@ export async function loadRuntime(mutant) {
   const dir=await mkdtemp(join(tmpdir(),'hirsel-client-'));
   try {
     await writeFile(join(dir,'package.json'),'{"type":"module"}');
-    for(const name of ['client','client-api','delivery','image','lanes','persistence','browser','memory','node','room','state','subscriptions','wire']) {
+    for(const name of ['client','client-api','delivery','event','image','lanes','persistence','browser','memory','node','room','state','subscriptions','wire']) {
       let text=await readFile(new URL(name+'.ts',source),'utf8');
       if(mutant)text=mutant(name,text);
       await writeFile(join(dir,name+'.js'),stripTypeScriptTypes(text,{mode:'transform'}));
@@ -639,14 +639,14 @@ export async function laws(codec, only, mutant, entries, http) {
     const {bindHttp} = await import(pathToFileURL(join(runtime.dir, 'http.js')).href);
     const encoder = new TextEncoder();
     const vectors = await readFile(new URL('./b9-vectors.hirsel', import.meta.url), 'utf8');
-    const corpus = Object.fromEntries(Array.from(vectors.matchAll(/^const B9_(\w+): String = (".*")$/gm),
+    const corpus = Object.fromEntries(Array.from(vectors.matchAll(/^const B9_(\w+): String =\s*(".*")$/gm),
       ([, name, value]) => [name.toLowerCase(), JSON.parse(value)]));
     const event = (name, version) => corpus[name].replace('@version@', version);
     const content = {headers: {'Content-Type': 'text/event-stream'}};
-    const flow = () => {
+    const flow = (name = 'events') => {
       const requests = [];
       const fetch = (url, options) => new Promise((resolve, reject) => {
-        assert.equal(url.pathname, '/events');
+        assert.equal(url.pathname, '/' + name);
         assert.equal(options.headers.get('Accept'), 'text/event-stream');
         assert.equal(options.headers.has('Last-Event-ID'), false);
         const abort = () => reject(options.signal.reason);
@@ -661,7 +661,7 @@ export async function laws(codec, only, mutant, entries, http) {
           },
         });
       });
-      return {requests, connect:(h, options) => bindHttp(h.client, {url:'https://scripted', fetch, clock:h.time}).events(undefined, options)};
+      return {requests, connect:(h, options) => bindHttp(h.client, {url:'https://scripted', fetch, clock:h.time})[name](undefined, options)};
     };
     tests.http_subscribe_replaces_and_reconnects=async()=>{
       const c=source();
@@ -751,6 +751,42 @@ export async function laws(codec, only, mutant, entries, http) {
       f.requests[1].reject(503,'too large');
       assert.deepEqual(await sub.done,{tag:'Refused',status:503,body:'too large'});
       await h.time.advance(10000);assert.equal(f.requests.length,2);
+    };
+    tests.http_subscribe_connect_denied=async()=>{
+      const c=source();
+      const h=await setup(new Memory(),{credential:c.fn});await c.give(0,credential);await ready(h);
+      const f=flow(), sub=f.connect(h);
+      await settle();f.requests[0].reject(403);
+      assert.deepEqual(await sub.done,{tag:'ConnectDenied'});
+      await h.time.advance(120000);
+      assert.equal(c.asks.length,1);assert.equal(f.requests.length,1);
+    };
+    tests.http_event_batch=async()=>{
+      const h=await setup();await ready(h);
+      const f=flow('feed'), trace=[];
+      const sub=f.connect(h,{
+        onChange:(handle, change)=>trace.push(['change',handle.value().tag,!!change.invalidated]),
+        onEvent:(handle,{version,order,payload})=>trace.push(['event',handle.value().value,version,order,payload]),
+        onGap:(handle,{after})=>trace.push(['gap',handle.value().tag,after]),
+      });
+      const feedBatch=(version,complete,group)=>'event: batch\ndata: '+JSON.stringify({
+        version:String(version),complete:complete?[0]:[],
+        groups:[{sub:0,rows:[],...group}],outcomes:[],
+      })+'\n\n';
+      await settle();
+      const first=f.requests[0].open();
+      first.send(feedBatch(1,true,{value:null,events:[]}));
+      first.send(feedBatch(2,false,{events:[{order:0,payload:65},{order:1,payload:65}]}));
+      await settle();
+      assert.deepEqual(trace,[['change','Ready',false],['event',undefined,2n,0,65],['event',undefined,2n,1,65]]);
+      first.send(event('reset','2'));await settle();
+      assert.deepEqual(trace.slice(3),[['change','Pending',true],['gap','Pending',2n]]);
+      await h.time.advance(500);
+      const next=f.requests[1].open();
+      next.send(feedBatch(3,true,{value:null,events:[]}));await settle();
+      next.send(feedBatch(4,false,{events:[{order:0,payload:66},{order:1,payload:256}]}));
+      await assert.rejects(sub.done);
+      assert.deepEqual(trace.slice(5),[['change','Ready',false]]);
     };
     // RUNNER-SPEC §15.6: a binding that cannot decide answers 503 with no body before the
     // head. That is not a credential failure: the same bytes re-request after jittered

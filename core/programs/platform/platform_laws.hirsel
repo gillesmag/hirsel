@@ -875,24 +875,18 @@ fn release_at(version: u64) -> Bytes {
 fn describe_of(digest: Bytes) -> runner.Describe {
     runner.Describe(layout: runner.describe_layout(), digest: clone(digest), target: "t",
         n_place: 1u64, revision: clone(digest), exported: list.new(), tables: list.new(),
-        bindings: list.new())
+        bindings: list.new(), hooks: list.new())
 }
 
 // OLD's describe child's answer.
 fn describe_answer() -> Bytes {
-    let c: std.codec.Codec[runner.Describe] = std.codec.of()
-    let mut out: Bytes = list.new()
-    let _ = std.codec.encode(c, describe_of(image()), mut out)
-    out
+    result.unwrap(runner.encode_describe(describe_of(image())))
 }
 
 // A preview child's answer naming image `digest` with `release`, for OLD's empty list.
 fn preview_answer(digest: Bytes, release: Bytes) -> Bytes {
-    let c: std.codec.Codec[runner.Preview] = std.codec.of()
-    let mut out: Bytes = list.new()
-    let _ = std.codec.encode(c, runner.Preview(describe: describe_of(digest), release: clone(
-        release), answers: list.new()), mut out)
-    out
+    result.unwrap(runner.encode_preview_value(runner.Preview(describe: describe_of(digest),
+        release: clone(release), answers: list.new())))
 }
 
 fn helper_child(old: launcher.Child, take m: launcher.Mode) -> launcher.Child {

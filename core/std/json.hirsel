@@ -554,7 +554,7 @@ fn write_document(w: json.Writer, x: Json, depth: u64, unique: bool) {
 fn next_quote_escape(b: Bytes, start: u64, end: u64) -> u64 {
     let mut i = start
     while int.wrapping_sub(end, i) >= 8 {
-        let run = string_word_prefix(b, i)
+        let run = json_scan.string_word_prefix(b, i)
         i = int.wrapping_add(i, run)
         if run != 8 {
             return i
@@ -1027,39 +1027,6 @@ fn sized_value(s: String, from: u64) -> Result[(u64, u64), Error] {
     }
 }
 
-// Stop before the first quote, escape or control in the complete blocks.
-fn scan_string_blocks(input: Bytes, start: u64) -> u64 {
-    let quote: Simd[u8, 32] = simd.splat(b'"')
-    let slash: Simd[u8, 32] = simd.splat(b'\\')
-    let space: Simd[u8, 32] = simd.splat(0x20)
-    let end = list.len(input)
-    let mut i = start
-    while end - i >= 32 {
-        let block: Simd[u8, 32] = list.lanes(input, i)
-        let special = simd.eq(block, quote) | simd.eq(block, slash) | simd.lt(block, space)
-        let mask = simd.bitmask(special)
-        if mask != 0 {
-            let offset: u64 = int.widen(int.trailing_zeros(mask))
-            return i + offset
-        }
-        i += 32
-    }
-    i
-}
-
-// The first marked byte is exact. A borrow can only mark higher bytes.
-fn string_word_prefix(b: Bytes, i: u64) -> u64 {
-    let v = list.word_le(b, i)
-    let q = v ^ 0x2222222222222222
-    let slash = v ^ 0x5c5c5c5c5c5c5c5c
-    let controls = int.wrapping_sub(v, 0x2020202020202020) & ~v
-    let quotes = int.zero_byte_marks(q)
-    let slashes = int.zero_byte_marks(slash)
-    let mark = (controls | quotes | slashes) & 0x8080808080808080
-    let bit: u64 = int.widen(int.trailing_zeros(mark))
-    bit >> 3
-}
-
 /// At the opening '"': the decoded UTF-8 length of the string.
 fn string_size(s: String, mut i: u64) -> Result[u64, Error] {
     i += 1
@@ -1069,7 +1036,7 @@ fn string_size(s: String, mut i: u64) -> Result[u64, Error] {
         if int.wrapping_sub(list.len(b), i) < 8 {
             break
         }
-        let run = string_word_prefix(b, i)
+        let run = json_scan.string_word_prefix(b, i)
         i = int.wrapping_add(i, run)
         if run != 8 {
             if b[i] == b'"' {
@@ -1100,11 +1067,11 @@ fn string_size_rest(s: String, prefix: u64, mut i: u64) -> Result[u64, Error] {
             let start = i
             let mut run: u64 = 1
             if end - i >= 8 {
-                run = string_word_prefix(b, i)
+                run = json_scan.string_word_prefix(b, i)
             }
             i += run
             if run == 8 && end - i >= 32 {
-                i = scan_string_blocks(b, i)
+                i = json_scan.string_blocks(b, i)
             }
             n += i - start
         } else if at(s, i + 1) == b'u' {
@@ -2602,9 +2569,6 @@ fn next_piece(plan: JsonPlan, binary: Bytes, mut cursor: WriteCursor) -> Result[
             continue
         }
         if cursor.top == 0 {
-            if cursor.pos != list.len(binary) {
-                return Error(Binary(Trailing(cursor.pos)))
-            }
             return Ok(None)
         }
         let top = cursor.top - 1
@@ -2717,11 +2681,23 @@ fn write_profile(plan: JsonPlan, binary: Bytes, w: TypedWriter) -> Result[u64, T
 
 fn write_profile_at(plan: JsonPlan, root: u64, binary: Bytes, w: TypedWriter) -> Result[u64,
     TypedWriteError] {
+    let mut offset = 0u64
+    let length = measure_wire_value(plan, root, binary, mut offset, w)?
+    if offset != list.len(binary) {
+        return Error(Binary(Trailing(offset)))
+    }
+    Ok(length)
+}
+
+fn measure_wire_value(plan: JsonPlan, root: u64, binary: Bytes, mut offset: u64, w: TypedWriter) ->
+    Result[u64, TypedWriteError] {
     let mut cursor = write_cursor(root)
+    cursor.pos = offset
     let mut length: u64 = 0
     while let Some(piece) = next_piece(plan, binary, mut cursor)? {
         render_piece(plan, binary, mut cursor.pos, piece, w, mut length)?
     }
+    offset = cursor.pos
     Ok(length)
 }
 
@@ -2873,6 +2849,13 @@ pub fn wire_length(plan: JsonPlan, root: u64, binary: Bytes) -> Result[u64, Type
     write_profile_at(plan, root, binary, TypedWriter(byte: ignore_output_byte, pass: Measure))
 }
 
+/// Measures one codec value at the cursor and advances to its end.
+pub fn wire_value_length(plan: JsonPlan, root: u64, binary: Bytes, mut offset: u64) -> Result[u64,
+    TypedWriteError] {
+    measure_wire_value(plan, root, binary, mut offset, TypedWriter(byte: ignore_output_byte,
+        pass: Measure))
+}
+
 /// Writes JSON measured by wire_length, reusing the caller's output buffer.
 /// Stops on the first rejected chunk. The depth stack uses 1024 bytes.
 pub fn write_wire(plan: JsonPlan, root: u64, binary: Bytes, mut chunk: Bytes, flush: scoped fn(
@@ -2886,6 +2869,9 @@ pub fn write_wire(plan: JsonPlan, root: u64, binary: Bytes, mut chunk: Bytes, fl
         if !stream_piece(plan, binary, mut cursor.pos, piece, mut chunk, flush)? {
             return Ok(false)
         }
+    }
+    if cursor.pos != list.len(binary) {
+        return Error(Binary(Trailing(cursor.pos)))
     }
     Ok(list.len(chunk) == 0u64 || flush(chunk))
 }

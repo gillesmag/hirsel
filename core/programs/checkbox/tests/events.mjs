@@ -1,0 +1,174 @@
+// E6 oracle: DESIGN §1 and the 3718 version-v transcript. A complete carries
+// Some(unit) and no occurrences. A commit can deliver equal payloads twice.
+export async function eventBatches({Client, MemoryStorage, Frame, bind, want, kind}) {
+  function equal(actual, expected) {
+    if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+      throw new Error(`Expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+    }
+  }
+  equal(kind, ['transact', 'event', 'compute']);
+  const history = [];
+  const ids = [];
+  const sockets = [];
+  const none = {tag: 'None'};
+  const some = value => ({tag: 'Some', value});
+  const bytes = (...values) => Uint8Array.of(...values);
+  const complete = bytes(1, 0, 0, 0, 0, 0, 0, 0);
+  const caller = {issuer: 2, subject: bytes(1)};
+  const batch = (version, complete, groups, outcomes = []) => ({tag: 'Batch',
+    values: [BigInt(version), complete, groups, outcomes, []]});
+  const group = (sub, value, bit) => ({sub, value, rows: bit === undefined ? [] : [{
+    slot: 0, key: bytes(0, 0, 0, 1, 0, 0, 0, 0),
+    value: some(bytes(64, 0, 0, 0, bit, ...new Uint8Array(63))),
+  }]});
+  const emit = (socket, frame) => {
+    const encoded = Frame.encode(frame);
+    queueMicrotask(() => socket.onmessage({data: encoded.slice().buffer}));
+  };
+  let sent;
+  const callSent = new Promise(resolve => { sent = resolve; });
+  const socket = () => {
+    const epoch = BigInt(sockets.length + 1);
+    const opened = {
+      bufferedAmount: 0,
+      send(data) {
+        const frame = Frame.decode(data);
+        if (frame.tag === 'Hello') {
+          emit(opened, {tag: 'Welcome', values: [caller, epoch,
+            {calls: 0n, byte_count: 0n, share_calls: 0, share_bytes: 0n}, 65536,
+            65536n, bytes(), 'test', 1048576n, 14000000n, 5184000000n]});
+          for (let i = 0; i < want.length; i++) {
+            emit(opened, {tag: 'Placed', value: {tag: 'Ready', value: i}});
+          }
+        }
+        if (frame.tag === 'Subscribe') ids.push(frame.values[0]);
+        if (frame.tag === 'Window' && frame.values[1].calls > 0) {
+          const [, demand, spentCalls, spentBytes] = frame.values;
+          emit(opened, {tag: 'Credit', values: [epoch, {
+            calls: spentCalls + BigInt(demand.calls), byte_count: spentBytes + demand.byte_count,
+            share_calls: demand.calls, share_bytes: demand.byte_count,
+          }]});
+        }
+        if (frame.tag === 'Call') sent(frame.values[0][0]);
+      },
+      close() {},
+    };
+    sockets.push(opened);
+    queueMicrotask(() => opened.onopen());
+    return opened;
+  };
+  const settle = async () => {
+    await new Promise(resolve => setTimeout(resolve, 0));
+  };
+  const client = await Client.open({url: 'ws://test', frame: Frame, wants: want, kinds: kind,
+    storage: new MemoryStorage(), socket, credential: async () => bytes(...new Uint8Array(16)),
+    clock: {now: () => Date.now(), random: () => 0.99,
+      set: (fn, ms) => setTimeout(fn, ms), clear: id => clearTimeout(id)},
+    onBatch: version => history.push(['batch', Number(version)]),
+    onDiagnostic: message => history.push(['diagnostic', message]),
+  });
+  try {
+    await client.whenReady();
+    const api = bind(client);
+    const row = sub => sub.get('chunks', 0).value?.value.value[0];
+    const board = api.subscribeDecoded.main.board(undefined, {
+      onChange: (sub, change) => history.push(['change', row(sub) ?? null, !!change.invalidated]),
+      onEvent: (sub, {version, order, payload}) => {
+        history.push(['event', Number(version), order, payload.index, payload.checked, row(sub), row(other)]);
+        if (order === 0) throw new Error('event handler failure');
+      },
+      onGap: (sub, {after}) => history.push(['gap', Number(after), sub.value().tag]),
+    });
+    const other = api.subscribeDecoded.main.board(undefined, {
+      onEvent: (_, {order}) => history.push(['second', order]),
+    });
+    await settle();
+    equal(ids.length, 2);
+    emit(sockets[0], batch(1, ids.slice(), ids.map(id => group(id, complete, 0))));
+    await settle();
+    equal(board.value().tag, 'Ready');
+    equal(board.value().value, undefined);
+    history.length = 0;
+
+    const call = api.call.main.toggle(3, {optimistic(draft) {
+      const data = new Uint8Array(64);
+      data[0] = 8;
+      draft.put(board, 'chunks', 0, {slot: 'chunks', key: 0, value: some(data)});
+    }});
+    equal(history, [['change', 8, false]]);
+    const held = await Promise.race([callSent, call.then(() => { throw new Error('reply before send'); })]);
+    history.length = 0;
+
+    const payloads = bytes(0, 0, 0, 0, 2, 0, 0, 0,
+      0, 0, 0, 0, 3, 0, 0, 0, 1, 1, 0, 0, 0, 3, 0, 0, 0, 1);
+    emit(sockets[0], batch(2, [], [group(ids[1], payloads, 8), group(ids[0], payloads, 8)],
+      [{stream: held.stream, p: held.p, outcome: {tag: 'Returned', value: bytes(0, 0, 0, 0, 1)}}]));
+    equal((await call).tag, 'Returned');
+    await settle();
+    equal(history.filter(([type]) => type !== 'diagnostic'), [
+      ['event', 2, 0, 3, true, 8, 8], ['second', 0],
+      ['event', 2, 1, 3, true, 8, 8], ['second', 1], ['batch', 2],
+    ]);
+    equal(history.filter(([type]) => type === 'diagnostic').map(([, message]) => message.includes('event handler failure')), [true]);
+
+    history.length = 0;
+    emit(sockets[0], {tag: 'Reset', values: [3n, [], []]});
+    await settle();
+    equal(history, [['change', null, true], ['gap', 2, 'Pending']]);
+    equal(ids.length, 4);
+    emit(sockets[0], batch(3, ids.slice(2), ids.slice(2).map(id => group(id, complete, 8))));
+    await settle();
+    equal(history.slice(2), [['change', 8, false], ['batch', 3]]);
+
+    history.length = 0;
+    sockets[0].onclose({code: 1006});
+    await settle();
+    equal(client.state, 'Backoff');
+    equal(history, [['change', null, true], ['gap', 3, 'Pending']]);
+    client.reconnect();
+    await settle();
+    await client.whenReady();
+    equal(sockets.length, 2);
+    equal(ids.length, 6);
+    emit(sockets[1], batch(3, ids.slice(4), ids.slice(4).map(id => group(id, complete, 8))));
+    await settle();
+    equal(history.filter(([type]) => type === 'event' || type === 'second'), []);
+
+    history.length = 0;
+    const malformed = payloads.slice();
+    malformed[malformed.length - 1] = 2;
+    emit(sockets[1], batch(4, [], [group(ids[4], payloads, 0), group(ids[5], malformed, 0)]));
+    await settle();
+    equal(client.state, 'Incompatible');
+    equal(history.filter(([type, value, invalidated]) => type === 'event' || type === 'second' || type === 'batch' ||
+      (type === 'change' && !invalidated)), []);
+    equal(history.find(([type]) => type === 'gap'), ['gap', 3, 'Pending']);
+  } finally {
+    await client.close();
+  }
+
+  let credentials = 0, attempts = 0;
+  const denied = await Client.open({url: 'ws://test', frame: Frame, wants: want, kinds: kind,
+    storage: new MemoryStorage(),
+    credential: async () => { credentials++; return bytes(...new Uint8Array(16)); },
+    socket() {
+      attempts++;
+      const socket = {
+        close() {},
+        send(data) {
+          equal(Frame.decode(data).tag, 'Hello');
+          queueMicrotask(() => socket.onclose({code: 4403}));
+        },
+      };
+      queueMicrotask(() => socket.onopen());
+      return socket;
+    },
+  });
+  try {
+    const refusal = await denied.whenReady().then(() => 'Ready', error => error.code);
+    await settle();
+    equal([refusal, denied.state, credentials, attempts], ['ConnectDenied', 'ConnectDenied', 1, 1]);
+  } finally {
+    await denied.close();
+  }
+}

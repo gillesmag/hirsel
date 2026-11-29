@@ -212,8 +212,7 @@ pub fn start_text(problem: StartError) -> String {
         Open(NotCurrent(Active(version, description, _))) => {
             string.push(mut line, "the store is at activation ")
             string.push_u64(mut line, version)
-            let codec: std.codec.Codec[Describe] = std.codec.of()
-            match std.codec.decode(codec, description) {
+            match decode_description(description) {
                 Ok(take stored) => {
                     string.push(mut line, " of image ")
                     push_hex_prefix(mut line, stored.digest)

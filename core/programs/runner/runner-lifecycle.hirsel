@@ -68,9 +68,9 @@ pub fn on_disconnect[G: send, H: shareable + inert + send](mut r: Registry[G, H]
     Ok(())
 }
 
-type HookRole: codec + key + send = Connect | Disconnect
+pub type HookRole: codec + key + send = Connect | Disconnect
 
-type HookContract: codec + key + shareable + send {
+pub type HookContract: codec + key + shareable + send {
     role: HookRole,
     identity: Bytes,
     revision: Bytes,
@@ -158,10 +158,10 @@ fn clean_session[H: shareable + inert + send](mut tx: store.Tx, body: CloseSessi
     Ok(())
 }
 
-fn stage_session_table[G: send, H: shareable + inert + send](reg: Registry[G, H],
-    mut stage: store.StagedMigration, binding: Bytes) -> Result[(), store.Error] {
+fn session_contracts[G: send, H: shareable + inert + send](reg: Registry[G, H]) -> List[
+    HookContract] {
+    let mut records: List[HookContract] = list.new()
     if let Some(hooks) = view reg.lifecycle {
-        let mut records: List[HookContract] = list.new()
         if let Some(connect) = hooks.connect {
             list.push(mut records, hook_contract(Connect, connect.run, connect.n, connect.s))
         }
@@ -169,8 +169,15 @@ fn stage_session_table[G: send, H: shareable + inert + send](reg: Registry[G, H]
             list.push(mut records, hook_contract(Disconnect, disconnect.run, disconnect.n,
                 disconnect.s))
         }
+    }
+    take records
+}
+
+fn stage_session_table[G: send, H: shareable + inert + send](reg: Registry[G, H],
+    mut stage: store.StagedMigration, binding: Bytes) -> Result[(), store.Error] {
+    if let Some(hooks) = view reg.lifecycle {
         store.stage_session_contract(mut stage, binding, (std.codec.of_list() : std.codec.Codec[
-            List[HookContract]]), records)?
+            List[HookContract]]), session_contracts(reg))?
         if let Some(_) = hooks.disconnect {
             return store.stage_session_obligations(mut stage, (std.codec.key_of() : std.codec.Key[
                 SessionId]), (std.codec.of() : std.codec.Codec[SessionDebt]))

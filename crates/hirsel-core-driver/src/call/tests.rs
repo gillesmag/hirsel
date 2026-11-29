@@ -184,6 +184,7 @@ fn call_under_grant(local: bool, grant: u64) -> (String, (u32, u64, u32), Vec<us
         exported: Vec::new(),
         tables: Vec::new(),
         bindings: Vec::new(),
+        hooks: Vec::new(),
     };
     let options = Options {
         server: PathBuf::new(),

@@ -95,9 +95,9 @@ fn asset(path: Bytes) -> Option[std.wsock.Asset] {
         return Some(std.wsock.Asset(name: "index.html", content_type: "text/html; charset=utf-8"))
     }
     let assets =["app.js", "session.js", "sdk/codec.js", "sdk/entries.js", "sdk/client.js",
-        "sdk/client-api.js", "sdk/memory.js", "sdk/browser.js", "sdk/delivery.js", "sdk/image.js",
-        "sdk/lanes.js", "sdk/persistence.js", "sdk/room.js", "sdk/state.js", "sdk/subscriptions.js",
-        "sdk/wire.js"]
+        "sdk/client-api.js", "sdk/memory.js", "sdk/browser.js", "sdk/delivery.js", "sdk/event.js",
+        "sdk/image.js", "sdk/lanes.js", "sdk/persistence.js", "sdk/room.js", "sdk/state.js",
+        "sdk/subscriptions.js", "sdk/wire.js"]
     for name in assets {
         let mut route = string.from("/")
         string.push(mut route, name)

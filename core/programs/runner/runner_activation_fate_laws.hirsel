@@ -249,10 +249,10 @@ fn activation_settles_held(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
     let (take reg1, take h, _) = result.unwrap(head_prepare(mut db, Install(fate.none()), false,
         code.describe(fate_law_r1), None, code.describe(trigger_law_schema), n_place, tasks))
     let t: triggers.Tables = clone(h.triggers)
-    let r1 = result.unwrap(trigger_stamp(reg1.t.exported, reg1.t.bindings, n_place))
+    let r1 = result.unwrap(trigger_stamp(reg1, n_place))
     let r2 = {
         let reg2 = result.unwrap(placed(code.describe(fate_law_r2), n_place))
-        result.unwrap(trigger_stamp(reg2.t.exported, reg2.t.bindings, n_place))
+        result.unwrap(trigger_stamp(reg2, n_place))
     }
     if r1 == r2 {
         fail("L70: r1 and r2 share an identity digest")

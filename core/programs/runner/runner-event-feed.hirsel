@@ -6,6 +6,23 @@ type FeedRead[H, K, R, P] {
     steps: u64,
 }
 
+pub fn feed_key[H: send, K: codec, R: codec, P](definition: Feed[H, K, R, P], declared: Slots[H]) ->
+    Result[Bytes, std.codec.EncodeError] {
+    let topic: std.codec.Codec[K] = std.codec.of()
+    let value: std.codec.Codec[R] = std.codec.of()
+    let value_schema = std.codec.schema(value)?
+    let payload_schema = std.codec.schema(definition.payload)?
+    let result_schema = encode_event_schema(take value_schema, slot_descriptions(declared),
+        take payload_schema)?
+    let args_fp = std.codec.schema_fingerprint(topic)?
+    Ok(entry_key(code.identity(definition.admit), args_fp, std.codec.fingerprint_of(result_schema),
+        None))
+}
+
+pub fn feed_payload[H, K, R, P](definition: Feed[H, K, R, P]) -> std.codec.Codec[P] {
+    definition.payload
+}
+
 fn read_feed[H: inert, K: codec, R: codec, P](tx: store.Tx, input: FeedRead[H, K, R, P]) -> Result[
     Answer[Bytes], Outcome] {
     let key_codec: std.codec.Codec[K] = std.codec.of()
@@ -80,10 +97,7 @@ fn event_directory[G: send, H: shareable + inert + send](r: Registry[G, H]) -> E
     let mut entries: Map[Bytes, EventDeclaration] = map.new()
     for row in r.t.exported {
         if row.described.kind == Event {
-            let description_codec: std.codec.Codec[(String, Bytes, List[SlotSchema], Bytes)] =
-                std.codec.of()
-            let (_, _, _, take payload) = result.unwrap(std.codec.decode(description_codec,
-                row.described.result))
+            let (_, _, _, take payload) = result.unwrap(decode_event_schema(row.described.result))
             let key = entry_key(row.described.identity, row.args_fp, row.result_fp, None)
             let number: u32 = int.narrow(option.unwrap(registered_ordinal(r, key)))
             map.insert(mut entries, clone(row.described.identity), EventDeclaration(number: number,

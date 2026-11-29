@@ -14,7 +14,7 @@ const url = new URL('/hirsel', origin);
 url.protocol = 'ws:';
 const imported = file => import(pathToFileURL(resolve(generated, file)).href);
 const {Frame, subprotocol} = await imported('frame.js');
-const {values, keys} = await imported('codec.js');
+const {values, keys, EventGroup1} = await imported('codec.js');
 const {want, kind, identity, bind} = await imported('entries.js');
 const sockets = new Set();
 
@@ -27,6 +27,11 @@ async function raw(credential = some(randomBytes(16)), entries = want) {
   socket.binaryType = 'arraybuffer';
   const queue = [];
   let wake;
+  let creditWake;
+  let credit;
+  let sentCalls = 0n;
+  let sentBytes = 0n;
+  let closed = false;
   const push = event => {
     queue.push(event);
     wake?.();
@@ -35,8 +40,21 @@ async function raw(credential = some(randomBytes(16)), entries = want) {
     socket.addEventListener('open', ready, {once: true});
     socket.addEventListener('error', reject, {once: true});
   });
-  socket.addEventListener('message', event => push(Frame.decode(new Uint8Array(event.data))));
-  socket.addEventListener('close', event => push({tag: 'Close', value: event.code}));
+  socket.addEventListener('message', event => {
+    const frame = Frame.decode(new Uint8Array(event.data));
+    if (frame.tag === 'Credit') {
+      credit = frame.values[1];
+      creditWake?.();
+      return;
+    }
+    if (frame.tag === 'Welcome') credit = frame.values[2];
+    push(frame);
+  });
+  socket.addEventListener('close', event => {
+    closed = true;
+    creditWake?.();
+    push({tag: 'Close', value: event.code});
+  });
   await opened;
   const send = frame => socket.send(Frame.encode(frame));
   const next = async () => {
@@ -44,8 +62,18 @@ async function raw(credential = some(randomBytes(16)), entries = want) {
     wake = undefined;
     return queue.shift();
   };
-  send({tag: 'Hello', values: [credential, entries]});
-  return {socket, send, next};
+  const spendCall = async size => {
+    const need = BigInt(size);
+    while (!closed && (sentCalls + 1n > credit.calls || sentBytes + need > credit.byte_count)) {
+      await new Promise(ready => { creditWake = ready; });
+    }
+    assert(!closed, 'socket closed before granting call credit');
+    sentCalls++;
+    sentBytes += need;
+  };
+  send({tag: 'Hello', values: [credential, entries,
+    {calls: 1, byte_count: 64n, head_bytes: 64}]});
+  return {socket, send, next, spendCall};
 }
 
 async function welcome(credential, entries = want) {
@@ -59,12 +87,15 @@ async function welcome(credential, entries = want) {
     assert.equal(placed.value.tag, 'Ready');
     slots.push(placed.value.value);
   }
-  const stream = {t: answer.values[6], n: randomBytes(8).readBigUInt64LE()};
+  const stream = {t: answer.values[8], n: randomBytes(8).readBigUInt64LE()};
   return {...client, slots, stream};
 }
 
-function call(client, p, bit) {
-  client.send({tag: 'Call', values: [client.stream, p, client.slots[0], 30000, values.u32.encode(bit)]});
+async function call(client, p, bit) {
+  const arg = values.u32.encode(bit);
+  await client.spendCall(36 + arg.byteLength);
+  client.send({tag: 'Call', values: [[{stream: client.stream, p, slot: client.slots[0],
+    deadline_ms: 30000, arg}], []]});
 }
 
 async function image(client, sub) {
@@ -76,6 +107,7 @@ async function image(client, sub) {
     if (!complete.includes(sub)) continue;
     const group = groups.find(g => g.sub === sub);
     assert.ok(group);
+    assert.deepEqual(EventGroup1(group.value), {value: new Uint8Array(), events: []});
     const result = new Uint8Array(125000);
     for (const row of group.rows) {
       if (row.value.tag !== 'Some') continue;
@@ -95,6 +127,21 @@ async function toggle_smoke() {
     client = await runtime.Client.open({url: url.href, frame: Frame, wants: want, kinds: kind, identity, credential: async () => credential,
       storage: new runtime.NodeStorage(state)});
     await client.whenReady();
+    const api = bind(client);
+    let established;
+    const complete = new Promise(resolve => { established = resolve; });
+    const events = [];
+    api.subscribeDecoded.main.board(undefined, {
+      onChange: (_, change) => { if (change.replaced) established(); },
+      onEvent: (sub, {version, order, payload}) => {
+        events.push({version, order, payload, chunk: sub.get('chunks', 0).value.value.value[0]});
+      },
+    });
+    await complete;
+    const {toggle} = api.call.main;
+    assert.deepEqual(await toggle(3), {tag: 'Returned', value: {tag: 'Ok', value: true}});
+    assert.equal(events[0].version, 2n);
+    assert.deepEqual(events, [{version: 2n, order: 0, payload: {index: 3, checked: true}, chunk: 8}]);
     const valid = {tag: 'Returned', value: {tag: 'Ok', value: true}};
     const invalid = {tag: 'Refused', value: {tag: 'Malformed', value: {kind: 6, at: 0n}}};
     for (const [index, expected] of [[0, valid], [999999, valid], [1000000, invalid], [0xffffffff, invalid]]) {
@@ -105,7 +152,7 @@ async function toggle_smoke() {
       }}).call.main;
       assert.deepEqual(await toggle(index), expected);
     }
-    const {parse_decimal} = bind(client).call.main;
+    const {parse_decimal} = api.call.main;
     for (const [input, value] of [
       ['18446744073709551615', {tag: 'Ok', value: 18446744073709551615n}],
       ['18446744073709551616', {tag: 'Error', value: {tag: 'OutOfRange'}}],
@@ -128,7 +175,7 @@ async function bit_pixels() {
   let p = 0n;
   for (const [index, offset, mask] of [[0, 0, 1], [7, 0, 128], [8, 1, 1],
     [511, 63, 128], [512, 64, 1], [999999, 124999, 128]]) {
-    call(client, p, index);
+    await call(client, p, index);
     const batch = await client.next();
     assert.equal(batch.tag, 'Batch');
     assert.deepEqual(batch.values[3], [{stream: client.stream, p, outcome: {
@@ -141,7 +188,8 @@ async function bit_pixels() {
 }
 
 async function toggle_no_rerun() {
-  const subscribers = await Promise.all(Array.from({length: 8}, () => welcome()));
+  const credential = some(randomBytes(16));
+  const subscribers = await Promise.all(Array.from({length: 8}, () => welcome(credential)));
   const callPeer = await welcome();
   const sub = 1;
   const initialRuns = await Promise.all(subscribers.map(async (peer) => {
@@ -151,7 +199,7 @@ async function toggle_no_rerun() {
     assert.deepEqual(initial.values[1], [sub]);
     const rows = initial.values[2][0].rows;
     const marker = {slot: 0, key: new Uint8Array(), value: none};
-    assert.deepEqual(initial.values[2], [{sub, value: new Uint8Array(),
+    assert.deepEqual(initial.values[2], [{sub, value: Uint8Array.of(1, 0, 0, 0, 0, 0, 0, 0),
       rows: rows.length ? [marker] : []}]);
     return rows.length;
   }));
@@ -161,7 +209,7 @@ async function toggle_no_rerun() {
     const start = performance.now();
     const p = BigInt(i);
     const checked = i % 2 === 0;
-    call(callPeer, p, 3);
+    await call(callPeer, p, 3);
     const response = await callPeer.next();
     assert.equal(response.tag, 'Batch');
     assert.deepEqual(response.values[3], [{stream: callPeer.stream, p, outcome: {
@@ -171,7 +219,11 @@ async function toggle_no_rerun() {
       const update = await peer.next();
       assert.equal(update.tag, 'Batch');
       assert.equal(update.values[0], response.values[0]);
-      const rows = update.values[2].find(group => group.sub === sub).rows;
+      const group = update.values[2].find(group => group.sub === sub);
+      const {rows} = group;
+      assert.deepEqual(EventGroup1(group.value), {
+        value: undefined, events: [{order: 0, payload: {index: 3, checked}}],
+      });
       const boardRows = rows.filter(row => row.key.length > 0);
       reruns += rows.length - boardRows.length;
       const chunk = new Uint8Array(64);

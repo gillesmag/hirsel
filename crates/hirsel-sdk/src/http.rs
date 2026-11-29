@@ -138,7 +138,7 @@ pub(super) fn generate(
     }
     js.push_str("import {want} from './entries.js';\nconst bindings = {\n");
     let mut types = String::from(
-        "import type * as codec from './codec.js';\n         import type {DecodedRow} from './entries.js';\n         import type {Change, Client, Clock, HttpReply, HttpRequest, Outcome, Subscription, SubscriptionEnd} from './client.js';\n         export type HttpFailure = {tag: 'Rejected' | 'Unavailable' | 'HttpStatus'} | {tag: 'Refused' | 'Fault'; code: string};\n         export type HttpResult<T> = HttpReply & {value?: T; error?: HttpFailure};\n         export type HttpRow<S, K, V> = {slot: S; table: string; key: K} & ({present: true; value: V} | {present: false});\n         export interface HttpBatch<V, R> {version: bigint; complete: number[]; groups: Array<{sub: number; value?: V; rows: R[]}>; outcomes: unknown[]}\n         export interface HttpOptions {url: string; fetch?: typeof fetch; credential?: string; clock?: Clock}\n         export type HttpSubscriptionEnd = {tag: 'Ended'; reason: SubscriptionEnd} | {tag: 'Refused'; status: number; body: string} | {tag: 'Aborted'};\n         export interface HttpSubscription<V, Slots extends object, Keys extends Record<keyof Slots, unknown>> extends Subscription<V, Slots, Keys> {readonly done: Promise<HttpSubscriptionEnd>}\n         export interface HttpSubscribeOptions<V, Slots extends object, Keys extends Record<keyof Slots, unknown>> {\n           signal?: AbortSignal;\n           onChange?: (sub: HttpSubscription<V, Slots, Keys>, change: Change<V, Slots>) => void;\n           onEnd?: (reason: SubscriptionEnd) => void;\n         }\n         export const httpBindings: {\n",
+        "import type * as codec from './codec.js';\n         import type {DecodedRow} from './entries.js';\n         import type {Change, Client, Clock, EventGap, HttpReply, HttpRequest, Occurrence, Outcome, Subscription, SubscriptionEnd} from './client.js';\n         export type HttpFailure = {tag: 'Rejected' | 'ConnectDenied' | 'Unavailable' | 'HttpStatus'} | {tag: 'Refused' | 'Fault'; code: string};\n         export type HttpResult<T> = HttpReply & {value?: T; error?: HttpFailure};\n         export type HttpRow<S, K, V> = {slot: S; table: string; key: K} & ({present: true; value: V} | {present: false});\n         export interface HttpBatch<V, R> {version: bigint; complete: number[]; groups: Array<{sub: number; value?: V; rows: R[]}>; outcomes: unknown[]}\n         export interface HttpOptions {url: string; fetch?: typeof fetch; credential?: string; clock?: Clock; onDiagnostic?: (message: string) => void}\n         export type HttpSubscriptionEnd = {tag: 'Ended'; reason: SubscriptionEnd} | {tag: 'Refused'; status: number; body: string} | {tag: 'Aborted' | 'ConnectDenied'};\n         export interface HttpSubscription<V, Slots extends object, Keys extends Record<keyof Slots, unknown>> extends Subscription<V, Slots, Keys> {readonly done: Promise<HttpSubscriptionEnd>}\n         export interface HttpSubscribeOptions<V, Slots extends object, Keys extends Record<keyof Slots, unknown>> {\n           signal?: AbortSignal;\n           onChange?: (sub: HttpSubscription<V, Slots, Keys>, change: Change<V, Slots>) => void;\n           onEnd?: (reason: SubscriptionEnd) => void;\n         }\n         export const httpBindings: {\n",
     );
     let mut calls = Vec::new();
     for binding in &description.bindings {
@@ -148,8 +148,14 @@ pub(super) fn generate(
         if entry.kind == 4 {
             return Err("Malformed: an HTTP binding names a room entry".into());
         }
+        if entry.kind == 5 && binding.mode != "subscribe" {
+            return Err("Malformed: event entries require HTTP Subscribe".into());
+        }
+        let event = (entry.kind == 5)
+            .then(|| entry.event_schemas())
+            .transpose()?;
         let args = super::Schema::read(&entry.args)?;
-        let result = super::Schema::read(if entry.kind == 2 {
+        let result = super::Schema::read(if matches!(entry.kind, 2 | 5) {
             &entry.value
         } else {
             &entry.result
@@ -167,7 +173,7 @@ pub(super) fn generate(
                 }))
             })
             .collect::<Result<Vec<_>, Error>>()?;
-        let params = json!({
+        let mut params = json!({
             "op": binding.op,
             "path": binding.path,
             "mode": binding.mode,
@@ -180,6 +186,9 @@ pub(super) fn generate(
             "okStatus": binding.ok_status,
             "errorStatus": binding.error_status,
         });
+        if let Some(event) = &event {
+            params["event"] = json!([event.payload.root, event.payload.definitions]);
+        }
         let name = json!(binding.op);
         writeln!(
             types,
@@ -207,17 +216,29 @@ pub(super) fn generate(
             let names = json!(names);
             let keys = keys.join(",");
             let rows = rows.join(",");
+            let event_codec = if event.is_some() {
+                format!(",payload:codec.Payload{index}")
+            } else {
+                String::new()
+            };
             writeln!(
                 js,
-                "  [{name}]: makeHttpBinding({{...{params},want:want[{index}],value:{value},keys:[{keys}],rows:[{rows}],codec:queryCodec({value},{names},[{keys}],[{rows}],0)}}),"
+                "  [{name}]: makeHttpBinding({{...{params},want:want[{index}],value:{value},keys:[{keys}],rows:[{rows}],codec:queryCodec({value},{names},[{keys}],[{rows}],0){event_codec}}}),"
             )?;
             let generics = format!(
                 "{value}, {{ {} }}, {{ {} }}",
                 slot_types.join("; "),
                 key_types.join("; ")
             );
+            let handlers = if event.is_some() {
+                format!(
+                    "HttpSubscribeOptions<{generics}> & {{onEvent?: (sub: HttpSubscription<{generics}>, event: Occurrence<codec.Payload{index}>) => void; onGap?: (sub: HttpSubscription<{generics}>, gap: EventGap) => void}}"
+                )
+            } else {
+                format!("HttpSubscribeOptions<{generics}>")
+            };
             calls.push(format!(
-                "  {name}: (args: codec.Args{index}, options?: HttpSubscribeOptions<{generics}>) => HttpSubscription<{generics}>;\n"
+                "  {name}: (args: codec.Args{index}, options?: {handlers}) => HttpSubscription<{generics}>;\n"
             ));
             continue;
         }

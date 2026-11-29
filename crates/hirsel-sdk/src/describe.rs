@@ -1,17 +1,29 @@
 use super::{
-    DeclaredCollection, Describe, Error, Exported, ExportedSlot, HttpBinding, Reader, Recovery,
+    DeclaredCollection, Describe, Error, Exported, ExportedSlot, Hook, HttpBinding, Reader,
+    Recovery,
 };
 use sha2::{Digest, Sha256};
 
 const DESCRIBE_MAGIC: usize = u32::MAX as usize;
 
-fn check_describe_layout(r: &mut Reader<'_>) -> Result<(), Error> {
+pub(super) fn read_slot(r: &mut Reader<'_>) -> Result<ExportedSlot, Error> {
+    Ok(ExportedSlot {
+        name: r.name()?,
+        kind: r.count()? as u32,
+        key: r.bytes()?,
+        key_json: r.bytes()?,
+        value: r.bytes()?,
+    })
+}
+
+fn check_describe_layout(r: &mut Reader<'_>) -> Result<u32, Error> {
     let found = if r.count()? == DESCRIBE_MAGIC {
         r.count()? as u32
     } else {
         0
     };
-    Ok(hirsel_core_ids::launch::check_describe_version(found)?)
+    hirsel_core_ids::launch::check_describe_version(found)?;
+    Ok(found)
 }
 
 impl Describe {
@@ -42,7 +54,7 @@ impl Describe {
         r: &mut Reader<'_>,
         mut identity: Option<&mut Sha256>,
     ) -> Result<Self, Error> {
-        check_describe_layout(r)?;
+        let layout = check_describe_layout(r)?;
         let digest = r.bytes()?;
         let target = r.name()?;
         let n_place = r.word()?;
@@ -61,7 +73,7 @@ impl Describe {
         for _ in 0..n {
             let export_start = r.at;
             let kind = r.count()? as u32;
-            if kind > 4 {
+            if kind > 5 {
                 return Err("Malformed: entry kind".into());
             }
             let identity_bytes = r.bytes()?;
@@ -94,20 +106,17 @@ impl Describe {
                 hash.update(&r.bytes[export_start..slots_start]);
             }
             for _ in 0..r.count()? {
-                entry.slots.push(ExportedSlot {
-                    name: r.name()?,
-                    kind: r.count()? as u32,
-                    key: r.bytes()?,
-                    key_json: r.bytes()?,
-                    value: r.bytes()?,
-                });
+                entry.slots.push(read_slot(r)?);
             }
             if identity.is_some() {
                 slots_wire.push(&r.bytes[slots_start..r.at]);
             }
             entry.value = r.bytes()?;
-            if kind != 2 && kind != 4 && (!entry.slots.is_empty() || !entry.value.is_empty()) {
+            if !matches!(kind, 2 | 4 | 5) && (!entry.slots.is_empty() || !entry.value.is_empty()) {
                 return Err("Malformed: call entry carries query schemas".into());
+            }
+            if kind == 5 {
+                entry.event_schemas()?;
             }
             exported.push(entry);
         }
@@ -125,12 +134,39 @@ impl Describe {
         for _ in 0..r.count()? {
             bindings.push(HttpBinding::read(r)?);
         }
+        let hooks_start = r.at;
+        let mut hooks = Vec::new();
+        if layout == hirsel_core_ids::launch::DESCRIBE_HOOKS_VERSION {
+            let count = r.count()?;
+            if !(1..=2).contains(&count) {
+                return Err("Malformed: session hook count".into());
+            }
+            for i in 0..count {
+                let role = match (r.count()?, count, i) {
+                    (0, 1 | 2, 0) => "connect",
+                    (1, 1, 0) | (1, 2, 1) => "disconnect",
+                    _ => return Err("Malformed: session hook role".into()),
+                };
+                let hook = Hook {
+                    role,
+                    identity: r.bytes()?,
+                    revision: r.bytes()?,
+                    byte_limit: r.word()?,
+                    step_limit: r.word()?,
+                };
+                if hook.identity.is_empty() || hook.byte_limit == 0 || hook.step_limit == 0 {
+                    return Err("Malformed: session hook identity or bounds".into());
+                }
+                hooks.push(hook);
+            }
+        }
         if let Some(hash) = identity {
-            hash.update(&r.bytes[bindings_start..r.at]);
+            hash.update(&r.bytes[bindings_start..hooks_start]);
             hash.update(count);
             for slots in slots_wire {
                 hash.update(slots);
             }
+            hash.update(&r.bytes[hooks_start..r.at]);
         }
         Ok(Self {
             digest,
@@ -140,6 +176,7 @@ impl Describe {
             exported,
             tables,
             bindings,
+            hooks,
         })
     }
 }

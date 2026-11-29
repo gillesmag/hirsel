@@ -138,6 +138,23 @@ fn render(bytes: &[u8]) -> Result<String, Error> {
             entry.kind, entry.args_fp, entry.result_fp
         )?;
     }
+    for hook in description.hooks {
+        let identity = hook
+            .identity
+            .strip_prefix(&[hirsel_core_ids::CODE_IDENTITY_VERSION])
+            .ok_or("manifest hook identity version")?;
+        let name = std::str::from_utf8(identity)?;
+        let revision = if hook.revision.is_empty() {
+            "unavailable".to_owned()
+        } else {
+            selection(hash(hook.revision)?)
+        };
+        writeln!(
+            out,
+            "hook {} {name} {revision} {} {}",
+            hook.role, hook.byte_limit, hook.step_limit
+        )?;
+    }
     Ok(out)
 }
 

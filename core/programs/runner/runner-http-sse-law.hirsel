@@ -69,6 +69,7 @@ fn sse_law_place(mut r: Registry[(), SseLawTables]) -> Result[(), RegisterError]
 
 type SseLawServer: send {
     listener: Listener,
+    place: StaticFn[fn(mut Registry[(), SseLawTables]) -> Result[(), RegisterError]],
     publisher: Sender[PubIn],
     clock: Clock,
     random: Random,
@@ -145,10 +146,8 @@ fn sse_law_raw(req: std.http.Request, _scratch: Region, mut _out: std.http.Respo
 }
 
 fn sse_law_serve(take job: SseLawServer) -> Result[(), HttpServeError] waits {
-    let SseLawServer(listener: take listener, publisher: take pub_to, clock, random, tasks,
+    let SseLawServer(listener: take listener, place, publisher: take pub_to, clock, random, tasks,
         frame_limit, lease_ms, stop: take stop) = take job
-    let place: StaticFn[fn(mut Registry[(), SseLawTables]) -> Result[(), RegisterError]] =
-        code.describe(sse_law_place)
     let reg = result.unwrap(placed(place, HTTP_LAW_PLACE_BYTES))
     let binds = ingress.bind_task(tasks)
     let mut builder: std.router.Builder[HttpConnection[(), SseLawTables]] = std.router.builder()
@@ -202,11 +201,17 @@ fn sse_law_start(to: Sender[PubIn], n: Net, c: Clock, r: Random, tasks: Tasks, f
 fn sse_law_start_with_lease(to: Sender[PubIn], n: Net, c: Clock, r: Random, tasks: Tasks,
     frame_limit: u64, lease_ms: u64) -> (Addr, Sender[u64], Task[Result[(),
     HttpServeError]]) waits {
+    sse_law_start_place(to, n, c, r, tasks, frame_limit, lease_ms, code.describe(sse_law_place))
+}
+
+fn sse_law_start_place(to: Sender[PubIn], n: Net, c: Clock, r: Random, tasks: Tasks,
+    frame_limit: u64, lease_ms: u64, place: StaticFn[fn(mut Registry[(), SseLawTables]) -> Result[
+    (), RegisterError]]) -> (Addr, Sender[u64], Task[Result[(), HttpServeError]]) waits {
     let addr = Addr(ip: V4(0x7f000001u32), port: 0u16)
     let (take listener, address) = result.unwrap(host.listen(n, addr, 8u16))
     let (stop, stopping): (Sender[u64], Receiver[u64]) = channel.new(1u64)
-    let seed = SseLawServer(listener: take listener, publisher: channel.sender(to), clock: c,
-        random: r, tasks: tasks, frame_limit: frame_limit, lease_ms, stop: take stopping)
+    let seed = SseLawServer(listener: take listener, place: place, publisher: channel.sender(to),
+        clock: c, random: r, tasks: tasks, frame_limit: frame_limit, lease_ms, stop: take stopping)
     (address, take stop, task.spawn(tasks, bytes 4194304u64, take seed, sse_law_serve))
 }
 
@@ -826,4 +831,105 @@ fn sse_law_ended_vector(c: Clock, r: Random, tasks: Tasks, n: Net, vectors: SseL
     std.http_client.close(take client)
     result.unwrap(channel.send(stop, std.clock.deadline_after_ms(host.mono_ns(c), 1000u64)))
     result.unwrap(result.unwrap(task.join(take server)))
+}
+
+fn sse_event_admit(_tx: store.Tx, _h: SseLawTables, caller: Caller, take _topic: ()) -> Result[
+    Access[()], Capacity] {
+    if caller.subject != b"A" {
+        return Ok(Deny)
+    }
+    Ok(Allow(Answer(value: (), covers: covers())))
+}
+
+fn sse_event_place(mut r: Registry[(), SseLawTables]) -> Result[(), RegisterError] {
+    let definition = feed(code.describe(sse_event_admit), std.codec.of_u8())
+    let declared: Slots[SseLawTables] = slots()
+    let key = feed_key(definition, declared) ?=> |_| Bounds
+    event(mut r, definition, take declared, 65536u64, DEFAULT_STEPS)?
+    bind(mut r, HttpBinding(op: "occurrences", method: Get, path: "/occurrences", entry: take key,
+        fields: list.new(), mode: Subscribe, ok_status: 200u16, error_status: 422u16,
+        body_max: 0u64, arg_max: 4096u64, deadline_ms: 1000u64, steps: DEFAULT_STEPS))
+}
+
+fn sse_event_batch(mut client: std.http_client.Connection) -> Bytes waits {
+    let line = sse_law_event(mut client)
+    let retry = b"retry: 1000\n\n"
+    let prefix = list.len(retry)
+    let n = list.len(line)
+    if n >= prefix && list.slice(line, 0u64, prefix) == retry {
+        let mut batch: Bytes = list.with_capacity(n - prefix)
+        list.append(mut batch, list.slice(line, prefix, n))
+        return take batch
+    }
+    take line
+}
+
+@test
+fn event_managed_sse(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
+    // DESIGN E6 and REPORT-1's E2 transcript: unit R and two equal u8 payloads.
+    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 67108864u64,
+        store.default_settings())))
+    let mut declaration = result.unwrap(store.declare(db, Migrate))
+    let tables = result.unwrap(sse_law_schema(mut declaration))
+    let ticket = result.unwrap(store.seal(mut db, take declaration))
+    result.unwrap(store.durable(mut db, ticket))
+    let Mailbox(to: take pub_in, from: take waiting, rounds: take rounds) = result.unwrap(mailbox(
+        16u64))
+    let (ready_to, ready_from): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
+        channel.new(1u64)
+    let place = code.describe(sse_event_place)
+    let job = Publish(placing: placing_at(place, HTTP_LAW_PLACE_BYTES),
+        n_place: HTTP_LAW_PLACE_BYTES, staging: 1048576u64, h: arc.new(clone(tables)),
+        read_handle: result.unwrap(store.reader(db, 0u64)), base: RowsAt(store.snapshot(db)),
+        from: take waiting, rounds: take rounds, ready: take ready_to)
+    let publishing = task.spawn(tasks, bytes 8388608u64, take job, publish)
+    if let Ok(None) = channel.receive(ready_from) {} else {
+        fail("E6 publisher did not start")
+    }
+    let (address, take stop, take server) = sse_law_start_place(pub_in, n, c, r, tasks, 65536u64,
+        60000u64, place)
+    let mut first = sse_law_dial(n, c, address, "/occurrences", false)
+    result.unwrap(std.http_client.finish_request(mut first, 65536u64))
+    let initial =
+        "event: batch\ndata: {\"version\":\"@version@\",\"complete\":[0],\"groups\":[{\"sub\":0,\"value\":null,\"rows\":[],\"events\":[]}],\"outcomes\":[]}\n\n"
+    let status = std.http_client.status(std.http_client.head(first))
+    let opening = if status == 200u16 {
+        sse_event_batch(mut first)
+    } else {
+        sse_law_body(mut first)
+    }
+    if status != 200u16 || opening != sse_law_vector(initial, store.version(store.snapshot(db))) {
+        let mut detail = string.from("E6 complete unit and empty events, status ")
+        string.push_u64(mut detail, int.widen(status))
+        string.push(mut detail, " body ")
+        string.push(mut detail, result.unwrap(string.from_utf8(take opening)))
+        fail(take detail)
+    }
+    sse_law_update(mut db, tables, false)
+    let snap = store.snapshot(db)
+    let version = store.version(snap)
+    let first_event = arc.new(Emission(prior: None, feed_id: 0u32, topic: list.new(),
+        payload: b"A"))
+    let tail = arc.new(Emission(prior: Some(take first_event), feed_id: 0u32, topic: list.new(),
+        payload: b"A"))
+    result.unwrap(channel.send(pub_in, PubIn(e: EventReleased(box.new(EventBoundary(
+        image: take snap, tail: take tail, answers: list.new()))))))
+    let delta =
+        "event: batch\ndata: {\"version\":\"@version@\",\"complete\":[],\"groups\":[{\"sub\":0,\"rows\":[],\"events\":[{\"order\":0,\"payload\":65},{\"order\":1,\"payload\":65}]}],\"outcomes\":[]}\n\n"
+    if sse_event_batch(mut first) != sse_law_vector(delta, version) {
+        fail("E6 one managed batch with both occurrences")
+    }
+    std.http_client.close(take first)
+    let mut resumed = sse_law_dial(n, c, address, "/occurrences", true)
+    result.unwrap(std.http_client.finish_request(mut resumed, 65536u64))
+    if sse_event_batch(mut resumed) != sse_law_vector(initial, version) {
+        fail("E6 fresh SSE image carried past occurrences")
+    }
+    std.http_client.close(take resumed)
+    result.unwrap(channel.send(stop, std.clock.deadline_after_ms(host.mono_ns(c), 1000u64)))
+    result.unwrap(result.unwrap(task.join(take server)))
+    result.unwrap(channel.send(pub_in, PubIn(e: Halt)))
+    result.unwrap(task.join(take publishing))
+    result.unwrap(store.close(take db))
+    Ok(())
 }

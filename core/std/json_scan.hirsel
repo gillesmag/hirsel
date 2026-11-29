@@ -1,0 +1,32 @@
+// Stop before the first quote, escape or control in the complete blocks.
+pub fn string_blocks(input: Bytes, start: u64) -> u64 {
+    let quote: Simd[u8, 32] = simd.splat(b'"')
+    let slash: Simd[u8, 32] = simd.splat(b'\\')
+    let space: Simd[u8, 32] = simd.splat(0x20)
+    let end = list.len(input)
+    let mut i = start
+    while end - i >= 32 {
+        let block: Simd[u8, 32] = list.lanes(input, i)
+        let special = simd.eq(block, quote) | simd.eq(block, slash) | simd.lt(block, space)
+        let mask = simd.bitmask(special)
+        if mask != 0 {
+            let offset: u64 = int.widen(int.trailing_zeros(mask))
+            return i + offset
+        }
+        i += 32
+    }
+    i
+}
+
+// The first marked byte is exact. A borrow can only mark higher bytes.
+pub fn string_word_prefix(b: Bytes, i: u64) -> u64 {
+    let v = list.word_le(b, i)
+    let q = v ^ 0x2222222222222222
+    let slash = v ^ 0x5c5c5c5c5c5c5c5c
+    let controls = int.wrapping_sub(v, 0x2020202020202020) & ~v
+    let quotes = int.zero_byte_marks(q)
+    let slashes = int.zero_byte_marks(slash)
+    let mark = (controls | quotes | slashes) & 0x8080808080808080
+    let bit: u64 = int.widen(int.trailing_zeros(mark))
+    bit >> 3
+}

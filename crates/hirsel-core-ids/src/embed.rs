@@ -317,6 +317,9 @@ fn project_value(root: &mut JsonValue) -> Result<(), String> {
         Some(JsonValue::Number(n)) if n == "2" => {}
         _ => return Err("manifest version must be 2".into()),
     }
+    if obj.contains_key("hooks") {
+        return Err("embedded SDK does not support session hooks".into());
+    }
     obj.remove("launch");
     let Some(JsonValue::Array(entries)) = obj.get_mut("entries") else {
         return Err("manifest missing entries array".into());
@@ -325,6 +328,9 @@ fn project_value(root: &mut JsonValue) -> Result<(), String> {
         let JsonValue::Object(e) = entry else {
             return Err(format!("manifest entry {i} must be an object"));
         };
+        if matches!(e.get("kind"), Some(JsonValue::String(kind)) if kind == "event") {
+            return Err(format!("embedded SDK does not support event entry {i}"));
+        }
         e.remove("revision");
     }
     if !obj.contains_key("tables") {

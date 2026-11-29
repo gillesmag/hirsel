@@ -661,8 +661,9 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
                 mut batches, 0u64)
             let spec = view site.routes.queries[operation_index]
             let initial = lease == None
-            match http_sse_batch(spec, site.tables, at, complete, take payload, initial,
-                site.routes.policy.subscription_retry_ms, http_stream_gate(owner, at, retry_s)) {
+            match (spec.sse_batch)(spec.output, spec.projections, spec.event, site.tables, at,
+                complete, take payload, initial, site.routes.policy.subscription_retry_ms,
+                http_stream_gate(owner, at, retry_s)) {
                 Ok(take item) => {
                     if !std.stream.managed_offer(writer, take item, 18446744073709551615u64,
                         initial) {

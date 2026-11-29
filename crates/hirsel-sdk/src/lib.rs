@@ -318,6 +318,7 @@ pub struct DeclaredCollection {
     pub kind: u8,
 }
 
+#[derive(PartialEq, Eq)]
 pub struct ExportedSlot {
     pub name: String,
     pub kind: u32,
@@ -329,6 +330,21 @@ pub struct ExportedSlot {
 pub struct QuerySchemas {
     value: Schema,
     slots: Vec<QuerySlot>,
+}
+
+pub struct EventSchemas {
+    query: QuerySchemas,
+    payload: Schema,
+}
+
+impl EventSchemas {
+    pub fn describe_types(self, name: impl Fn(&Schema) -> String) -> (String, Vec<Schema>) {
+        let payload = name(&self.payload);
+        let (mut description, mut schemas) = self.query.describe_types(name);
+        description.push_str(&format!(", event: {payload}"));
+        schemas.push(self.payload);
+        (description, schemas)
+    }
 }
 
 impl QuerySchemas {
@@ -380,6 +396,38 @@ pub(crate) struct QuerySlot {
 }
 
 impl Exported {
+    pub fn event_schemas(&self) -> Result<EventSchemas, Error> {
+        if self.args_fp != codec_fingerprint(&self.args)
+            || self.result_fp != codec_fingerprint(&self.result)
+        {
+            return Err("Malformed: event schema fingerprint".into());
+        }
+        let mut r = Reader::new(&self.result);
+        if r.name()? != "hirsel.event.v1" || r.bytes()? != self.value {
+            return Err("Malformed: event domain or value schema".into());
+        }
+        if r.count()? != self.slots.len() {
+            return Err("Malformed: event slot count".into());
+        }
+        for slot in &self.slots {
+            if &describe::read_slot(&mut r)? != slot {
+                return Err("Malformed: event slot schema".into());
+            }
+        }
+        let payload = Schema::read(&r.bytes()?)?;
+        r.done()?;
+        if payload.key {
+            return Err("Malformed: event payload needs a value schema".into());
+        }
+        if Schema::read(&self.args)?.key {
+            return Err("Malformed: event topic needs a value schema".into());
+        }
+        Ok(EventSchemas {
+            query: self.query_schemas()?,
+            payload,
+        })
+    }
+
     pub fn query_schemas(&self) -> Result<QuerySchemas, Error> {
         let value = Schema::read(&self.value)?;
         if value.key {
@@ -436,6 +484,21 @@ impl Exported {
         })
     }
 }
+
+// std.codec.fingerprint_of uses the reflected CRC-64-AVRO polynomial.
+fn codec_fingerprint(bytes: &[u8]) -> u64 {
+    const POLYNOMIAL: u64 = 0xc15d213aa4d7a795;
+    let mut fingerprint = POLYNOMIAL;
+    for &byte in bytes {
+        fingerprint ^= u64::from(byte);
+        for _ in 0..8 {
+            let bit = fingerprint & 1;
+            fingerprint = (fingerprint >> 1) ^ (POLYNOMIAL & 0u64.wrapping_sub(bit));
+        }
+    }
+    fingerprint
+}
+
 pub struct Describe {
     pub digest: Vec<u8>,
     pub target: String,
@@ -444,6 +507,15 @@ pub struct Describe {
     pub exported: Vec<Exported>,
     pub tables: Vec<DeclaredCollection>,
     pub bindings: Vec<HttpBinding>,
+    pub hooks: Vec<Hook>,
+}
+
+pub struct Hook {
+    pub role: &'static str,
+    pub identity: Vec<u8>,
+    pub revision: Vec<u8>,
+    pub byte_limit: u64,
+    pub step_limit: u64,
 }
 
 pub fn place_error(bytes: &[u8]) -> Result<String, Error> {
@@ -495,6 +567,7 @@ pub fn generate(describe: &Describe) -> Result<BTreeMap<String, String>, Error> 
             2 => "query",
             3 => "granted",
             4 => "room",
+            5 => "event",
             _ => return Err("Malformed: exported entry kind".into()),
         };
         entries.push_str(&format!("{},", json!(kind)));
@@ -504,6 +577,7 @@ pub fn generate(describe: &Describe) -> Result<BTreeMap<String, String>, Error> 
     let mut subscriptions = StubTypes::default();
     let mut decoded = StubTypes::default();
     let mut rooms = StubTypes::default();
+    let mut has_events = false;
     for (i, entry) in describe.exported.iter().enumerate() {
         let args = Schema::read(&entry.args)?;
         let arg_name = format!("Args{i}");
@@ -512,14 +586,19 @@ pub fn generate(describe: &Describe) -> Result<BTreeMap<String, String>, Error> 
         let path = &paths[i];
         let (name, module) = path.split_last().expect("stub path has a module");
         let at = |root: &str| format!("ns({root},{})[{}]", json!(module), json!(name));
-        if entry.kind == 2 || entry.kind == 4 {
+        if matches!(entry.kind, 2 | 4 | 5) {
             let room_schemas = if entry.kind == 4 {
                 Some(entry.room_schemas()?)
             } else {
                 None
             };
-            let query = entry.query_schemas()?;
-            if room_schemas.is_none() {
+            let (query, payload) = if entry.kind == 5 {
+                let event = entry.event_schemas()?;
+                (event.query, Some(event.payload))
+            } else {
+                (entry.query_schemas()?, None)
+            };
+            if entry.kind == 2 {
                 entries.push_str(&format!("{} = (args,onChange,onEnd) => client.subscribe(want[{i}],codec.{arg_name}.encode(args),onChange,onEnd);\n", at("subscribe")));
                 subscriptions.insert(path, format!(
                     "(args: codec.{arg_name}, onChange: (sub: Subscription, change: Change<Uint8Array, Record<number, SlotRow>>) => void, onEnd?: (reason: SubscriptionEnd) => void) => Subscription"
@@ -557,6 +636,34 @@ pub fn generate(describe: &Describe) -> Result<BTreeMap<String, String>, Error> 
             );
             let slots = format!("{{ {} }}", slot_types.join("; "));
             let keys = format!("{{ {} }}", slot_keys.join("; "));
+            if let Some(payload) = payload {
+                has_events = true;
+                let payload_name = format!("Payload{i}");
+                js.push_str(&payload.javascript(&payload_name));
+                dts.push_str(&payload.declarations(&payload_name));
+                js.push_str(&format!(
+                    "export const EventGroup{i} = makeEventGroup({}, {}, {}, {});\n",
+                    query.value.root,
+                    json!(query.value.definitions),
+                    payload.root,
+                    json!(payload.definitions),
+                ));
+                entries.push_str(&format!(
+                    "{} = (topic,handlers) => client.subscribeEvent(want[{i}],codec.{arg_name}.encode(topic),handlers ?? {{}},bytes => codec.EventGroup{i}(bytes,true));\n",
+                    at("subscribe")
+                ));
+                entries.push_str(&format!(
+                    "{} = (topic,handlers) => client.subscribeEvent(want[{i}],codec.{arg_name}.encode(topic),handlers ?? {{}},codec.EventGroup{i},{decode});\n",
+                    at("subscribeDecoded")
+                ));
+                subscriptions.insert(path, format!(
+                    "(topic: codec.{arg_name}, handlers?: EventHandlers<Uint8Array, Uint8Array, Record<number, SlotRow>, Record<number, Uint8Array>>) => Subscription"
+                ));
+                decoded.insert(path, format!(
+                    "(topic: codec.{arg_name}, handlers?: EventHandlers<codec.{payload_name}, codec.{value}, {slots}, {keys}>) => Subscription<codec.{value}, {slots}, {keys}>"
+                ));
+                continue;
+            }
             if let Some(live) = room_schemas {
                 let (state, message) = (format!("State{i}"), format!("Message{i}"));
                 js.push_str(&live.state.javascript(&state));
@@ -625,8 +732,16 @@ pub fn generate(describe: &Describe) -> Result<BTreeMap<String, String>, Error> 
 }
 "#);
     }
+    if has_events {
+        js.push_str(include_str!("sdk_event.js"));
+    }
+    let (transport, event_import, event_kind) = if has_events {
+        ("EventTransport", ", EventHandlers", " | 'event'")
+    } else {
+        ("Transport", "", "")
+    };
     let entry_dts = format!(
-        "import type * as codec from './codec.js';\nimport type {{CallOptions, Change, Option, Outcome, LiveRoom, RoomHandlers, SlotRow, Subscription, SubscriptionEnd, Transport, Want}} from './client.js';\nexport const identity: {{readonly digest: Uint8Array; readonly target: string; readonly n_place: bigint}};\nexport const want: Want[];\nexport const recovery: ReadonlyArray<'recovered' | 'unrecovered' | null>;\nexport const kind: ReadonlyArray<'compute' | 'transact' | 'query' | 'granted' | 'room'>;\nexport const tables: ReadonlyArray<{{name: string; id: number; owner: number; kind: number}}>;\nexport type DecodedRow<S, K, V> = {{slot: S; key: K; value: Option<V>}};\nexport function bind(client: Transport): {{call: {}; subscribe: {}; subscribeDecoded: {}; room: {} }};\n",
+        "import type * as codec from './codec.js';\nimport type {{CallOptions, Change, Option, Outcome, LiveRoom, RoomHandlers, SlotRow, Subscription, SubscriptionEnd, {transport}, Want{event_import}}} from './client.js';\nexport const identity: {{readonly digest: Uint8Array; readonly target: string; readonly n_place: bigint}};\nexport const want: Want[];\nexport const recovery: ReadonlyArray<'recovered' | 'unrecovered' | 'participating' | null>;\nexport const kind: ReadonlyArray<'compute' | 'transact' | 'query' | 'granted' | 'room'{event_kind}>;\nexport const tables: ReadonlyArray<{{name: string; id: number; owner: number; kind: number}}>;\nexport type DecodedRow<S, K, V> = {{slot: S; key: K; value: Option<V>}};\nexport function bind(client: {transport}): {{call: {}; subscribe: {}; subscribeDecoded: {}; room: {} }};\n",
         calls.render(),
         subscriptions.render(),
         decoded.render(),
@@ -657,6 +772,10 @@ pub fn generate(describe: &Describe) -> Result<BTreeMap<String, String>, Error> 
         (
             "image.ts".into(),
             include_str!("../../../sdk/client/image.ts").into(),
+        ),
+        (
+            "event.ts".into(),
+            include_str!("../../../sdk/client/event.ts").into(),
         ),
         (
             "lanes.ts".into(),

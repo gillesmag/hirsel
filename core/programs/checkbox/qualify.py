@@ -70,8 +70,10 @@ def scratch_libraries(work, case, mutant):
     if case == "toggle_no_rerun":
         # Wire-only witness in the scratch server. An empty key cannot be a
         # data-tree key. Count one marker after each query body returns a Cover.
-        original = "    (registered.run)(registered.slots, bindings, access, read_handle, h, input.caller, input.arg, at, prior, rows, old)"
-        marker = """    let answer = (registered.run)(registered.slots, bindings, access, read_handle, h, input.caller, input.arg, at, prior, rows, old)
+        original = """    (registered.run)(registered.slots, bindings, access, read_handle, h, input.caller, input.arg,
+        at, prior, rows, old)"""
+        marker = """    let answer = (registered.run)(registered.slots, bindings, access, read_handle, h, input.caller, input.arg,
+        at, prior, rows, old)
     if let Covered(_) = answer {
         log.append(rows, Row(slot: 0u16, key: list.new(), value: None))
     }

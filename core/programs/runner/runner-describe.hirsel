@@ -45,11 +45,21 @@ const DESCRIBE_MAGIC: u32 = 0xffffffffu32
 
 const DESCRIBE_VERSION_FIELD: u64 = 29u64
 
+const DESCRIBE_HOOKS_VERSION: u32 = 2u32
+
 pub fn describe_layout() -> (u32, u32) {
     (DESCRIBE_MAGIC, int.narrow(launch_word(DESCRIBE_VERSION_FIELD, 0u64)))
 }
 
-pub type Describe: codec + send {
+fn describe_session_layout(hooks: List[HookContract]) -> (u32, u32) {
+    if list.len(hooks) == 0u64 {
+        describe_layout()
+    } else {
+        (DESCRIBE_MAGIC, DESCRIBE_HOOKS_VERSION)
+    }
+}
+
+pub type Describe: send {
     layout: (u32, u32),
     digest: Bytes,
     target: String,
@@ -58,6 +68,7 @@ pub type Describe: codec + send {
     exported: List[Exported],
     tables: List[store.DeclaredCollection],
     bindings: List[HttpDescribe],
+    hooks: List[HookContract],
 }
 
 fn http_release_digest(exported: List[Exported], bindings: List[HttpDescribe]) -> Result[Bytes,
@@ -83,13 +94,35 @@ fn http_release_digest(exported: List[Exported], bindings: List[HttpDescribe]) -
     Ok(take out)
 }
 
-pub type Preview: codec + send {
+fn contract_release(exported: List[Exported], bindings: List[HttpDescribe], hooks: List[
+    HookContract]) -> Result[Bytes, std.codec.EncodeError] {
+    let base = http_release_digest(exported, bindings)?
+    if list.len(hooks) == 0u64 {
+        return Ok(take base)
+    }
+    let mut payload: Bytes = list.new()
+    std.codec.encode((std.codec.of() : std.codec.Codec[List[HookContract]]), hooks, mut payload)?
+    let domain = string.as_bytes("hirsel.release.hooks.v1")
+    let mut hash = std.sha256.start()
+    std.sha256.add_byte(mut hash, int.narrow(list.len(domain)))
+    std.sha256.add(mut hash, domain, 0u64, list.len(domain))
+    std.sha256.add(mut hash, base, 0u64, list.len(base))
+    std.sha256.add(mut hash, payload, 0u64, list.len(payload))
+    let digest = std.sha256.finish(hash)
+    let mut out: Bytes = list.with_capacity(32u64)
+    for byte in digest {
+        list.push(mut out, byte)
+    }
+    Ok(take out)
+}
+
+pub type Preview: send {
     describe: Describe,
     release: Bytes,
     answers: List[Entry]
 }
 
-pub type ReleaseManifest: codec + send {
+pub type ReleaseManifest: send {
     describe: Describe,
     release: Bytes,
     grants: List[String],
@@ -121,14 +154,28 @@ fn preview_answers[G: send, H: shareable + inert + send](r: Registry[G, H],
 
 fn encode_preview(take description: Describe, take answers: List[Entry]) -> Result[Bytes,
     RegisterError] {
-    let release = http_release_digest(description.exported, description.bindings) ?=> |_| Bounds
+    let release = described_release(description) ?=> |_| Bounds
     let preview = Preview(describe: take description, release: take release, answers: take answers)
-    let codec: std.codec.Codec[Preview] = std.codec.of()
-    let mut out: Bytes = list.new()
-    match std.codec.encode(codec, preview, mut out) {
-        Ok(()) => Ok(take out),
-        Error(_) => Error(Bounds),
+    Ok(encode_preview_value(preview) ?=> |_| Bounds)
+}
+
+pub fn encode_preview_value(preview: Preview) -> Result[Bytes, std.codec.EncodeError] {
+    let mut out = encode_describe(preview.describe)?
+    std.codec.encode(std.codec.of_bytes(), preview.release, mut out)?
+    std.codec.encode((std.codec.of() : std.codec.Codec[List[Entry]]), preview.answers, mut out)?
+    Ok(take out)
+}
+
+pub fn decode_preview(raw: Bytes) -> Result[Preview, store.Error] {
+    let mut at = 0u64
+    let description = take_description(raw, mut at)?
+    let release = std.codec.take_bytes(raw, mut at) ?=> Decode
+    let answers = std.codec.take_list(raw, mut at, (std.codec.of() : std.codec.Codec[
+        Entry])) ?=> Decode
+    if at != list.len(raw) {
+        return Error(Decode(Trailing(at)))
     }
+    Ok(Preview(describe: take description, release: take release, answers: take answers))
 }
 
 pub type DescribeError: codec + send = PlaceCapacity(Room) | AlreadyRegistered(Bytes) | Bounds
@@ -138,10 +185,24 @@ fn launch_emit(data: Bytes) -> bool {
     false
 }
 
-fn encode_describe(description: Describe) -> Result[Bytes, std.codec.EncodeError] {
-    let codec: std.codec.Codec[Describe] = std.codec.of()
+pub fn encode_describe(description: Describe) -> Result[Bytes, std.codec.EncodeError] {
     let mut out: Bytes = list.new()
-    std.codec.encode(codec, description, mut out)?
+    std.codec.put_u32(description.layout.0, mut out)
+    std.codec.put_u32(description.layout.1, mut out)
+    std.codec.encode(std.codec.of_bytes(), description.digest, mut out)?
+    std.codec.encode(std.codec.of_string(), description.target, mut out)?
+    std.codec.put_u64(description.n_place, mut out)
+    std.codec.encode(std.codec.of_bytes(), description.revision, mut out)?
+    std.codec.encode((std.codec.of() : std.codec.Codec[List[Exported]]), description.exported,
+        mut out)?
+    std.codec.encode((std.codec.of() : std.codec.Codec[List[store.DeclaredCollection]]),
+        description.tables, mut out)?
+    std.codec.encode((std.codec.of() : std.codec.Codec[List[HttpDescribe]]), description.bindings,
+        mut out)?
+    if description.layout.1 == DESCRIBE_HOOKS_VERSION {
+        std.codec.encode((std.codec.of() : std.codec.Codec[List[HookContract]]), description.hooks,
+            mut out)?
+    }
     Ok(take out)
 }
 
@@ -151,10 +212,11 @@ fn describe_registered[G: send, H: shareable + inert + send](launch: LaunchEnv, 
         Some(old) => Some(preview_answers(r, old)?),
         None => None
     }
-    let description = Describe(layout: describe_layout(), digest: launch_bytes(launch.digest),
-        target: owned_launch_target(launch.target), n_place: launch.n_place, revision: launch_bytes(
-        launch.revision), exported: clone(r.t.exported), tables: take tables, bindings: clone(
-        r.t.bindings))
+    let hooks = session_contracts(r)
+    let description = Describe(layout: describe_session_layout(hooks), digest: launch_bytes(
+        launch.digest), target: owned_launch_target(launch.target), n_place: launch.n_place,
+        revision: launch_bytes(launch.revision), exported: clone(r.t.exported), tables: take tables,
+        bindings: clone(r.t.bindings), hooks: take hooks)
     if let Some(take answers) = take preview {
         return encode_preview(take description, take answers)
     }

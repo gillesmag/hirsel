@@ -427,9 +427,8 @@ pub fn law_ready_after_activation(parent: Dir, clock: Clock, random: Random, tas
     result.unwrap(store.close(take reopened))
     result.unwrap(std.dir.remove_all(parent, name))
     if let Some(raw) = stored {
-        let described: std.codec.Codec[runner.Describe] = std.codec.of()
-        let activation = result.unwrap(std.codec.decode(described, raw))
-        let release = result.unwrap(runner.release_digest(activation.exported))
+        let activation = result.unwrap(runner.decode_description(raw))
+        let release = result.unwrap(runner.described_release(activation))
         let revision = option.unwrap(code.revision(code.describe(write)))
         if let Some(row) = installed {
             if version == 1u64 && activation.exported[0u64].revision == revision && row.release ==

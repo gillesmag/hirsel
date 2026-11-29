@@ -56,6 +56,6 @@ fn open_trigger_drive[G: send, H: shareable + inert + send](db: store.Db, h: H, 
             return Ok(None)
         }
     }
-    Ok(Some(make_trigger_drive(take opened, clock, tasks, take to, trigger_stamp(reg.t.exported,
-        reg.t.bindings, n_place)?, take configured, take grants)?))
+    Ok(Some(make_trigger_drive(take opened, clock, tasks, take to, trigger_stamp(reg, n_place)?,
+        take configured, take grants)?))
 }

@@ -686,8 +686,7 @@ fn prior_place(mut r: Calls) -> Result[(), runner.RegisterError] {
 }
 
 fn check_prior_activation(description: Bytes, row: runner.ReleaseRecord) {
-    let describe: std.codec.Codec[runner.Describe] = std.codec.of()
-    let decoded = result.unwrap(std.codec.decode(describe, description))
+    let decoded = result.unwrap(runner.decode_description(description))
     want(list.len(decoded.exported) == 1u64 && decoded.exported[0u64].described.identity ==
         code.identity(code.describe(bump)), "activation: incorrect prior release")
     want(row.release == result.unwrap(runner.release_digest(decoded.exported)) && row.digest ==
@@ -753,8 +752,7 @@ fn activation_pairs(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, out: Stdo
                         0u64)), snap, releases, base)))
                     check_prior_activation(option.unwrap(take previous), prior)
                 }
-                let describe: std.codec.Codec[runner.Describe] = std.codec.of()
-                let decoded = result.unwrap(std.codec.decode(describe, current))
+                let decoded = result.unwrap(runner.decode_description(current))
                 want(list.len(decoded.exported) == 3u64 &&
                     decoded.exported[0u64].described.identity == code.identity(code.describe(
                     bump)) && decoded.exported[1u64].described.identity == code.identity(

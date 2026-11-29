@@ -1,4 +1,5 @@
-import type {Group, SlotRow, SubscriptionEnd, Want} from './client.js';
+import type {Frame, Group, SlotRow, SubscriptionEnd, Want} from './wire.js';
+import type {EventFeed} from './event.js';
 
 export type Access<T> = {tag: 'Pending' | 'Ended'} | {tag: 'Ready'; value: T};
 export interface SubscriptionControl { unsubscribe(): void }
@@ -52,6 +53,7 @@ export interface Sub extends ImageState {
   codec: SubscriptionCodec<unknown, ImageSlots, ImageSlots>;
   notify: (change: ImageChange) => void;
   onEnd?: (reason: SubscriptionEnd) => void;
+  event?: EventFeed;
 }
 
 export type Layer = Map<Sub, ImageEdits>;
@@ -94,6 +96,41 @@ export type ImageChange = Change<unknown, ImageSlots>;
 type SlotEdits = Map<string, ImageValue | undefined>;
 export interface ImageEdits { value?: ImageValue; slots: Map<PropertyKey, SlotEdits> }
 export interface ImageState { server?: Image; image?: Image }
+export type BatchFrame = Extract<Frame, {tag: 'Batch'}>;
+type Notify = (callback: () => void) => void;
+export interface StagedBatch {
+  staged: Map<Sub, ReturnType<typeof stageImage>>;
+  dispatch(publish: (notify?: Notify) => void, onBatch: () => void): void;
+}
+
+function publishBatch(publish: () => void, onBatch: () => void): void {
+  publish();
+  onBatch();
+}
+
+export function stagePlainBatch(subscriptions: Iterable<Sub>, frame: BatchFrame): StagedBatch | undefined {
+  const [, complete, groups] = frame.values;
+  const indexed = new Map(groups.map(group => [group.sub, group]));
+  const completing = new Set(complete);
+  const staged = new Map<Sub, ReturnType<typeof stageImage>>();
+  for (const sub of subscriptions) {
+    if (sub.id === undefined) continue;
+    const replace = completing.has(sub.id);
+    const group = indexed.get(sub.id);
+    if (!group && !replace) continue;
+    if (!group || (!replace && !sub.server)) return undefined;
+    staged.set(sub, stageImage(sub.codec, sub.server, group, replace));
+  }
+  return {staged, dispatch: publishBatch};
+}
+
+export function applyBatchImages(staged: StagedBatch['staged']): void {
+  for (const [sub, edit] of staged) {
+    if (sub.id !== edit.id) { staged.delete(sub); continue; }
+    sub.server ??= {value: edit.value!, slots: new Map()};
+    applyImage(sub.server, edit);
+  }
+}
 
 export const rawSubscription: SubscriptionCodec<Uint8Array, Record<number, SlotRow>> = {
   value: bytes => bytes.slice(),
@@ -121,8 +158,14 @@ export function freezeDecoded(value: unknown): unknown {
 
 export function stageImage(codec: SubscriptionCodec<unknown, ImageSlots, ImageSlots>,
   image: Image | undefined, group: Group, replaced: boolean) {
-  const value = (replaced || group.value.length > 0) && (!image || !equal(image.value.raw, group.value))
-    ? {raw: group.value, decoded: freezeDecoded(codec.value(group.value))} : undefined;
+  const bytes = replaced || group.value.length > 0 ? group.value : undefined;
+  return stageImageValue(codec, image, group, replaced, bytes);
+}
+
+export function stageImageValue(codec: SubscriptionCodec<unknown, ImageSlots, ImageSlots>,
+  image: Image | undefined, group: Pick<Group, 'sub' | 'rows'>, replaced: boolean, bytes: Uint8Array | undefined) {
+  const value = bytes !== undefined && (!image || !equal(image.value.raw, bytes))
+    ? {raw: bytes, decoded: freezeDecoded(codec.value(bytes))} : undefined;
   const slots = new Map<PropertyKey, SlotEdits>();
   const prefix = codec.keyPrefixBytes ?? 0;
   for (const row of group.rows) {

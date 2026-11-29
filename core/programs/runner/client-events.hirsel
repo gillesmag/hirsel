@@ -1,0 +1,216 @@
+pub type EventNotice = Occurrence(u32, u64, u32, Bytes) | Gap(u32, u64)
+
+pub type EventVisitor = scoped[view] fn(Client, EventNotice)
+
+fn ignore_event(_applied: Client, _notice: EventNotice) {}
+
+pub opaque type EventEntry[K, R, P]: shareable + send {
+    callee: Callee[K, R],
+    payload: std.codec.Codec[P]
+}
+
+pub fn event_entry[H: send, K: codec, R: codec, P](feed: runner.Feed[H, K, R, P],
+    slots: runner.Slots[H]) -> Result[EventEntry[K, R, P], std.codec.EncodeError] {
+    let key = runner.feed_key(feed, slots)?
+    Ok(EventEntry(callee: Callee(key: take key, kind: Event, local: false, args: std.codec.of(),
+        reply: std.codec.of()), payload: runner.feed_payload(feed)))
+}
+
+pub fn event_entry_key[K, R, P](entry: EventEntry[K, R, P]) -> Bytes {
+    entry_key(entry.callee)
+}
+
+type EventOccurrence {
+    sub: u32,
+    order: u32,
+    payload: Bytes
+}
+
+type EventImage {
+    sub: u32,
+    value: Option[Bytes],
+    events: List[EventOccurrence]
+}
+
+type EventMember {
+    value: Option[Bytes],
+    key: Bytes,
+    decode: own fn(runner.Group, bool) -> Result[EventImage, std.codec.DecodeError]
+}
+
+fn event_part[T](codec: std.codec.Codec[T], input: Bytes, mut at: u64) -> Result[Bytes,
+    std.codec.DecodeError] {
+    let start = at
+    let _ = std.codec.take_with(input, mut at, codec)?
+    let mut raw: Bytes = list.with_capacity(at - start)
+    list.append(mut raw, list.slice(input, start, at))
+    Ok(take raw)
+}
+
+fn decode_event_group[R, P](r: std.codec.Codec[R], p: std.codec.Codec[P], group: runner.Group,
+    complete: bool) -> Result[EventImage, std.codec.DecodeError] {
+    let mut at = 0u64
+    let tag = std.codec.take_tag(group.value, mut at, 2u32)?
+    let value: Option[Bytes] = if tag == 0u32 {
+        None
+    } else {
+        Some(event_part(r, group.value, mut at)?)
+    }
+    let count = std.codec.take_u32(group.value, mut at)?
+    if count > 64u32 || (complete && (tag != 1u32 || count != 0u32)) {
+        return Error(Invalid(at))
+    }
+    let mut events: List[EventOccurrence] = list.with_capacity(int.widen(count))
+    let mut next = 0u32
+    for _ in 0u64 .. int.widen(count) {
+        let order = std.codec.take_u32(group.value, mut at)?
+        if order < next || order >= 64u32 {
+            return Error(Invalid(at))
+        }
+        next = order + 1u32
+        let payload = event_part(p, group.value, mut at)?
+        list.push(mut events, EventOccurrence(sub: group.sub, order: order, payload: take payload))
+    }
+    if at != list.len(group.value) {
+        return Error(Trailing(at))
+    }
+    Ok(EventImage(sub: group.sub, value: take value, events: take events))
+}
+
+pub fn subscribe_event[K: codec, R, P](mut c: Client, entry: EventEntry[K, R, P], take topic: K,
+    within_ms: u64) -> Result[u32, CallError] waits {
+    subscribe_event_visiting(mut c, entry, take topic, within_ms, ignore_event)
+}
+
+pub fn subscribe_event_visiting[K: codec, R, P](mut c: Client, entry: EventEntry[K, R, P],
+    take topic: K, within_ms: u64, visit: EventVisitor) -> Result[u32, CallError] waits {
+    let Some(slot) = slot_of(c, entry.callee.key) else {
+        return Error(Protocol("event entry not in the place"))
+    }
+    let arg = encoded(entry.callee.args, topic)?
+    let id = c.next_sub
+    c.next_sub += 1u32
+    let payload = entry.payload
+    let value = entry.callee.reply
+    let decode = fn(group: runner.Group, complete: bool) -> Result[EventImage,
+        std.codec.DecodeError] {
+        decode_event_group(value, payload, group, complete)
+    }
+    let member = EventMember(value: None, key: clone(entry.callee.key), decode: take decode)
+    if let Some(mut feeds) = c.events {
+        map.insert(mut feeds, id, take member)
+    } else {
+        let mut feeds: Map[u32, EventMember] = map.new()
+        map.insert(mut feeds, id, take member)
+        c.events = Some(take feeds)
+    }
+    start_subscription(mut c, id, slot, take arg, within_ms, visit)
+}
+
+pub fn event_payload[K, R, P](entry: EventEntry[K, R, P], payload: Bytes) -> Result[P, CallError] {
+    let decoded = std.codec.decode(entry.payload, payload) ?=> Decode
+    Ok(take decoded)
+}
+
+pub fn event_value[K, R, P](c: Client, entry: EventEntry[K, R, P], sub: u32) -> Result[Option[R],
+    CallError] {
+    let Some(feeds) = view c.events else {
+        return Ok(None)
+    }
+    let Some(member) = map.get(feeds, sub) else {
+        return Ok(None)
+    }
+    if member.key != entry.callee.key {
+        return Error(Protocol("event entry does not match subscription"))
+    }
+    let Some(value) = view member.value else {
+        return Ok(None)
+    }
+    Ok(Some(std.codec.decode(entry.callee.reply, value) ?=> Decode))
+}
+
+fn remove_event_member(mut c: Client, id: u32) {
+    if let Some(mut feeds) = c.events {
+        let _ = map.remove(mut feeds, id)
+    }
+}
+
+fn event_gap(mut c: Client, visit: EventVisitor) {
+    let Some(take feeds) = replace(mut c.events, None) else {
+        return
+    }
+    c.subs = map.new()
+    for (id, member) in feeds {
+        if let Some(_) = member.value {
+            (visit)(c, Gap(id, c.version))
+        }
+    }
+}
+
+fn stage_events(c: Client, complete: List[u32], groups: List[runner.Group]) -> Result[List[
+    EventImage], CallError] {
+    let mut edits: List[EventImage] = list.new()
+    let Some(feeds) = view c.events else {
+        return Ok(take edits)
+    }
+    if invalid_batch_groups(complete, groups) {
+        return Error(Protocol("invalid event batch groups"))
+    }
+    for group in groups {
+        if let Some(member) = map.get(feeds, group.sub) {
+            let complete_image = list.contains(complete, group.sub)
+            if !complete_image && !option.unwrap(map.get(c.subs, group.sub)).ready {
+                return Error(Protocol("event delta before complete"))
+            }
+            list.push(mut edits, (member.decode)(group, complete_image) ?=> Decode)
+        }
+    }
+    Ok(take edits)
+}
+
+fn visit_events(mut c: Client, version: u64, take edits: List[EventImage], visit: EventVisitor) {
+    let mut order: List[EventOccurrence] = list.new()
+    if let Some(mut feeds) = c.events {
+        for take edit in take edits {
+            let EventImage(sub: id, value: take value, events: take occurrences) = take edit
+            if let Some(take member) = map.remove(mut feeds, id) {
+                let mut projected = take member
+                if let Some(take bytes_out) = take value {
+                    projected.value = Some(take bytes_out)
+                }
+                map.insert(mut feeds, id, take projected)
+            }
+            for take occurrence in take occurrences {
+                list.push(mut order, take occurrence)
+            }
+        }
+    }
+    list.sort(mut order, fn(a: EventOccurrence, b: EventOccurrence) -> Order {
+        if a.order == b.order {
+            std.order.compare(a.sub, b.sub)
+        } else {
+            std.order.compare(a.order, b.order)
+        }
+    })
+    for take occurrence in take order {
+        let EventOccurrence(sub, order: ordinal, payload: take raw) = take occurrence
+        (visit)(c, Occurrence(sub, version, ordinal, take raw))
+    }
+}
+
+fn invalid_batch_groups(complete: List[u32], groups: List[runner.Group]) -> bool {
+    let mut present: Map[u32, bool] = map.new()
+    for group in groups {
+        if map.contains(present, group.sub) {
+            return true
+        }
+        map.insert(mut present, group.sub, false)
+    }
+    for id in complete {
+        if let Some(false) = map.get(present, id) {} else {
+            return true
+        }
+        map.insert(mut present, id, true)
+    }
+    false
+}

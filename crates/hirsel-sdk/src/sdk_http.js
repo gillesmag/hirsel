@@ -1,5 +1,6 @@
 import {defaultClock} from './browser.js';
-import {applyImage, commitVisible, freezeDecoded, invalidation, stageImage, subscriptionHandle} from './image.js';
+import {applyImage, commitVisible, freezeDecoded, invalidation, stageImage, stageImageValue, subscriptionHandle} from './image.js';
+import {eventCallback} from './event.js';
 import {decimalU64} from './persistence.js';
 
 // The binding's JSON representation and its WebSocket codec share a schema.
@@ -126,6 +127,7 @@ function readResult(binding, reply) {
     if (typeof detail?.fault === 'string') return {tag: 'Fault', code: detail.fault};
     if (typeof detail?.refused === 'string') return {tag: 'Refused', code: detail.refused};
     if (reply.status === 401) return {tag: 'Rejected'};
+    if (reply.status === 403 && reply.body === '') return {tag: 'ConnectDenied'};
     if (reply.status === 503) return {tag: 'Unavailable'};
     return {tag: 'HttpStatus'};
   };
@@ -256,19 +258,44 @@ function sseGroup(binding, envelope, initialized) {
     return {slot, key: binding.keys[slot].encode(row.key), value: row.present
       ? {tag: 'Some', value: binding.rows[slot].encode(row.value)} : {tag: 'None'}};
   });
-  const value = own(decoded, 'value') ? binding.value.encode(decoded.value) : new Uint8Array();
-  return {version, replaced, group: {sub: 0, value, rows}};
+  const value = own(decoded, 'value') ? binding.value.encode(decoded.value) : undefined;
+  const events = binding.event ? sseOccurrences(binding, group.events, replaced, version) : undefined;
+  return {version, replaced, value, rows, events};
+}
+
+function sseOccurrences(binding, events, replaced, version) {
+  if (!Array.isArray(events) || events.length > 64 || (replaced && events.length !== 0)) {
+    throw new TypeError('invalid SSE events');
+  }
+  return events.map((event, i) => {
+    if (!event || !own(event, 'payload')) throw new TypeError('missing SSE event payload');
+    const {order, payload} = event;
+    if (order !== i) throw new TypeError('invalid SSE event order');
+    const value = convert(...binding.event, payload, false);
+    binding.payload.encode(value);
+    return {version, order, payload: freezeDecoded(value)};
+  });
 }
 
 function subscribeHttp(client, options, binding, request, subscription = {}) {
   const controller = new AbortController();
   const signal = subscription.signal ? AbortSignal.any([controller.signal, subscription.signal]) : controller.signal;
   const state = {active: !signal.aborted, server: undefined, image: undefined};
-  const handle = subscriptionHandle(state, binding.codec, () => controller.abort());
+  let version, dispatching = false, abortAfterDispatch = false;
+  const notify = binding.event ? callback => eventCallback(callback, options.onDiagnostic) : callback => callback();
+  const handle = subscriptionHandle(state, binding.codec, () => {
+    if (dispatching) abortAfterDispatch = true;
+    else controller.abort();
+  });
   const clear = () => {
     const hadImage = state.image !== undefined;
     state.server = state.image = undefined;
-    if (hadImage) subscription.onChange?.(handle, invalidation);
+    const after = version;
+    version = undefined;
+    if (hadImage) {
+      notify(() => subscription.onChange?.(handle, invalidation));
+      if (binding.event) notify(() => subscription.onGap?.(handle, {after}));
+    }
   };
   const stop = () => { state.active = false; state.server = state.image = undefined; };
   signal.addEventListener('abort', stop, {once: true});
@@ -315,13 +342,13 @@ function subscribeHttp(client, options, binding, request, subscription = {}) {
         retried = true;
       } else if (result.tag === 'Ended') {
         stop();
-        subscription.onEnd?.(result.reason);
+        notify(() => subscription.onEnd?.(result.reason));
         return result;
-      } else if (result.tag === 'Refused') {
+      } else if (result.tag === 'Refused' || result.tag === 'ConnectDenied') {
         return result;
       } else {
         clear();
-        if (result.tag === 'Lost' || result.tag === 'Reset') await delay();
+        if (result.tag === 'Lost' || result.tag === 'Reset' || result.tag === 'Unavailable') await delay();
       }
 
       async function consume() {
@@ -346,7 +373,8 @@ function subscribeHttp(client, options, binding, request, subscription = {}) {
           // (RUNNER-SPEC §15.6) or transport capacity. It is not a credential failure, so
           // the same bytes re-request after jittered backoff, as after a lost stream.
           // A 503 with a body is the subscription's own refusal (budget, reset).
-          if (response.status === 503 && body === '') return {tag: 'Lost'};
+          if (response.status === 403 && body === '') return {tag: 'ConnectDenied'};
+          if (response.status === 503 && body === '') return {tag: 'Unavailable'};
           return {tag: 'Refused', status: response.status, body};
         }
         retried = false;
@@ -354,7 +382,6 @@ function subscribeHttp(client, options, binding, request, subscription = {}) {
           void response.body?.cancel().catch(() => {});
           throw new TypeError('expected a text/event-stream response');
         }
-        let lastVersion;
         const events = eventStream(response.body, attempt, ms => { retry = backoff = ms; });
         try {
           for (;;) {
@@ -363,22 +390,32 @@ function subscribeHttp(client, options, binding, request, subscription = {}) {
             if (event.done) return {tag: event.value === 'lost' ? 'Lost' : 'Eof'};
             const {name, data} = event.value;
             if (name === 'batch') {
-              const {version, replaced, group} = sseGroup(binding, JSON.parse(data), lastVersion !== undefined);
-              if (lastVersion !== undefined && version < lastVersion) throw new TypeError('SSE version went backwards');
-              lastVersion = version;
-              const edit = stageImage(binding.codec, state.server, group, replaced);
+              const batch = sseGroup(binding, JSON.parse(data), version !== undefined);
+              if (version !== undefined && batch.version < version) throw new TypeError('SSE version went backwards');
+              const group = {sub: 0, rows: batch.rows};
+              const edit = binding.event
+                ? stageImageValue(binding.codec, state.server, group, batch.replaced, batch.value)
+                : stageImage(binding.codec, state.server, {...group, value: batch.value ?? new Uint8Array()}, batch.replaced);
               state.server ??= {value: edit.value, slots: new Map()};
               applyImage(state.server, edit);
               const change = commitVisible(state, edit);
+              version = batch.version;
               backoff = retry;
-              if (change) subscription.onChange?.(handle, change);
+              dispatching = binding.event !== undefined;
+              try {
+                if (change) notify(() => subscription.onChange?.(handle, change));
+                for (const event of batch.events ?? []) notify(() => subscription.onEvent?.(handle, event));
+              } finally {
+                dispatching = false;
+                if (abortAfterDispatch) controller.abort();
+              }
             } else if (name === 'ended') {
               const ended = JSON.parse(data);
               if (ended.sub !== 0) throw new TypeError('invalid SSE ended');
               return {tag: 'Ended', reason: freezeDecoded(convert(...outcomeSchema, ended.outcome, false))};
             } else if (name === 'reset') {
               const reset = JSON.parse(data);
-              if (reset.outcomes.length !== 0 || sseVersion(reset.version) < (lastVersion ?? 0n)) {
+              if (reset.outcomes.length !== 0 || sseVersion(reset.version) < (version ?? 0n)) {
                 throw new TypeError('invalid SSE reset');
               }
               return {tag: 'Reset'};

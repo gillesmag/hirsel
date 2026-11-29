@@ -76,7 +76,7 @@ fn binding_mode(kind: Kind, mode: Mode, method: Method) -> bool {
         Transact => (mode == Stream || mode == Keyed) && method != Get,
         Granted => false,
         Room => false,
-        Event => false,
+        Event => mode == Subscribe && method == Get,
     }
 }
 
@@ -88,8 +88,9 @@ fn validate_http_address(registered: List[HttpDescribe], found: HttpBinding, kin
     if !binding_mode(kind, found.mode, found.method) {
         return Error(Mode)
     }
-    if kind == Query && found.ok_status != 200u16 || (found.ok_status != 200u16 &&
-        found.ok_status != 201u16) || found.error_status < 400u16 || found.error_status > 499u16 {
+    if (kind == Query || kind == Event) && found.ok_status != 200u16 || (found.ok_status !=
+        200u16 && found.ok_status != 201u16) || found.error_status < 400u16 || found.error_status >
+        499u16 {
         return Error(Status)
     }
     if found.method == Get && (std.router.conflict(found.path,
@@ -215,7 +216,8 @@ fn bind_shape(encoding: Bytes) -> Result[std.json.JsonPlan, BindCheck] {
 }
 
 fn check_binding_result(entry: Exported) -> Result[(), BindCheck] {
-    let plan = if entry.described.kind == Query {
+    let projected = entry.described.kind == Query || entry.described.kind == Event
+    let plan = if projected {
         bind_shape(entry.value)?
     } else {
         bind_shape(entry.described.result)?
@@ -223,7 +225,13 @@ fn check_binding_result(entry: Exported) -> Result[(), BindCheck] {
     if let None = std.json_schema.length_bound(plan) {
         return Error(Shape(0u8, 6u8))
     }
-    if entry.described.kind == Query {
+    if entry.described.kind == Event {
+        let payload = event_payload_schema(entry) ?=> |_| Shape(0u8, 0u8)
+        if let None = std.json_schema.length_bound(bind_shape(payload)?) {
+            return Error(Shape(0u8, 6u8))
+        }
+    }
+    if projected {
         for projection in entry.slots {
             let key = bind_shape(projection.key_json)?
             let rows = bind_shape(projection.value)?

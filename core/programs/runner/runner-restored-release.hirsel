@@ -16,8 +16,7 @@ pub fn restored_release(db: store.Db) -> Result[store.RestoreRelease, store.Erro
         return Error(Missing("restored release"))
     }
     let binding = identity_digest(desc) ?=> |_| Changed("restored Describe")
-    let release = http_release_digest(desc.exported, desc.bindings) ?=> |_| Changed(
-        "restored release")
+    let release = described_release(desc) ?=> |_| Changed("restored release")
     if binding != record.binding || record.digest != desc.digest || record.n_place !=
         desc.n_place || record.release != release || version > store.version(store.snapshot(db)) {
         return Error(NotCurrent(version))
@@ -44,7 +43,7 @@ pub fn verified_restored_child(db: store.Db, take recovered: store.Restored) -> 
 }
 
 pub fn described_release(description: Describe) -> Result[Bytes, std.codec.EncodeError] {
-    http_release_digest(description.exported, description.bindings)
+    contract_release(description.exported, description.bindings, description.hooks)
 }
 
 // The host uses the saved Describe to select a retained executable for this

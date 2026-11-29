@@ -1,4 +1,5 @@
 import {ClientError} from './client-api.js';
+import type {DecodeEventGroup, EventHandlers} from './event.js';
 import {commitVisible, invalidation, rawSubscription, runOverlay, stageImage, subscriptionHandle,
   type Change, type Layer, type Overlay, type Sub, type Subscription, type SubscriptionCodec} from './image.js';
 import {copyWant, sameWant} from './lanes.js';
@@ -13,7 +14,8 @@ export class Subscriptions {
   private nextSub = 0;
 
   constructor(private readonly wants: readonly Want[], private readonly link: LiveLink,
-    private readonly schedule: () => void, private readonly removed: (id: number | undefined) => void) {}
+    private readonly schedule: () => void, private readonly removed: (id: number | undefined) => void,
+    private readonly deferRemoval: (remove: () => void) => void = remove => remove()) {}
 
   receiveLive(parts: Extract<Frame, {tag: 'Live'}>['value']): number | undefined {
     for (const part of parts) {
@@ -39,7 +41,27 @@ export class Subscriptions {
       want: copyWant(want), args: args.slice(), active: true, codec, onEnd,
       notify: change => onChange(handle, change as Change<V, Slots>),
     };
-    const handle = subscriptionHandle<V, Slots, Keys>(sub, codec, () => this.unsubscribe(sub));
+    const handle = this.add<V, Slots, Keys>(sub);
+    return handle;
+  }
+  subscribeEvent<P, V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, topic: Uint8Array,
+    handlers: EventHandlers<P, V, Slots, Keys>, decode: DecodeEventGroup<P>,
+    selected?: SubscriptionCodec<V, Slots, Keys>): Subscription<V, Slots, Keys> {
+    if (!this.wants.some(w => sameWant(w, want))) throw new ClientError('UnknownWant');
+    const codec = (selected ?? rawSubscription) as unknown as Sub['codec'];
+    const event: NonNullable<Sub['event']> = {
+      decode,
+      onEvent: occurrence => handlers.onEvent?.(handle, occurrence as Parameters<NonNullable<typeof handlers.onEvent>>[1]),
+      onGap: gap => handlers.onGap?.(handle, gap),
+    };
+    const sub: Sub = {want: copyWant(want), args: topic.slice(), active: true, codec,
+      notify: change => handlers.onChange?.(handle, change as Change<V, Slots>),
+      onEnd: handlers.onEnd, event};
+    const handle = this.add<V, Slots, Keys>(sub);
+    return handle;
+  }
+  private add<V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(sub: Sub): Subscription<V, Slots, Keys> {
+    const handle = subscriptionHandle<V, Slots, Keys>(sub, sub.codec, () => this.deferRemoval(() => this.unsubscribe(sub)));
     this.handles.set(handle, sub);
     this.entries.add(sub);
     this.schedule();
@@ -58,14 +80,15 @@ export class Subscriptions {
       notify: change => handlers.onChange?.(handle!, change as Change<V, Slots>),
     };
     const room = new RoomMember(live as RoomCodec<unknown, unknown>, handlers as never, this.link, sub);
-    handle = room.handle(subscriptionHandle<V, Slots, Keys>(sub, codec, () => this.unsubscribe(sub))) as LiveRoom<S, M, V, Slots, Keys>;
+    handle = room.handle(subscriptionHandle<V, Slots, Keys>(sub, codec,
+      () => this.deferRemoval(() => this.unsubscribe(sub)))) as LiveRoom<S, M, V, Slots, Keys>;
     this.handles.set(handle, sub);
     this.rooms.set(sub, room);
     this.entries.add(sub);
     this.schedule();
     return handle;
   }
-  clear(): void {
+  clear(notify: (callback: () => void) => void = callback => callback()): void {
     for (const room of this.rooms.values()) room.end();
     const cleared: Sub[] = [];
     this.layer.clear();
@@ -73,7 +96,7 @@ export class Subscriptions {
       if (sub.image) cleared.push(sub);
       sub.id = undefined; sub.image = sub.server = undefined;
     }
-    for (const sub of cleared) sub.notify(invalidation);
+    for (const sub of cleared) notify(() => sub.notify(invalidation));
   }
   remove(sub: Sub): void {
     sub.active = false; sub.id = undefined; sub.image = sub.server = undefined; this.entries.delete(sub);

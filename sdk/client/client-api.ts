@@ -1,6 +1,7 @@
 import type {Clock, Socket} from './browser.js';
 import {equal, type Change, type CallOptions, type Subscription, type SubscriptionCodec} from './image.js';
 import type {HttpOptions, HttpReply} from './delivery.js';
+import type {DecodeEventGroup, EventHandlers} from './event.js';
 import type {Storage} from './persistence.js';
 import type {LiveRoom, RoomCodec, RoomHandlers, RoomSettings} from './room.js';
 import type {Codec, Outcome, SlotRow, SubscriptionEnd, Want} from './wire.js';
@@ -17,11 +18,17 @@ export interface Transport {
     handlers: RoomHandlers<S, M, V, Slots, Keys>, decode: SubscriptionCodec<V, Slots, Keys>, live: RoomCodec<S, M>): LiveRoom<S, M, V, Slots, Keys>;
 }
 
+export interface EventTransport extends Transport {
+  subscribeEvent<P, V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, topic: Uint8Array,
+    handlers: EventHandlers<P, V, Slots, Keys>, envelope: DecodeEventGroup<P>,
+    codec?: SubscriptionCodec<V, Slots, Keys>): Subscription<V, Slots, Keys>;
+}
+
 export type State = 'Connecting' | 'Ready' | 'Backoff' | 'ConnectDenied' | 'Incompatible' | 'Unbound' | 'CredentialNeeded' | 'Fenced' | 'StorageUnavailable' | 'Closed';
 export interface Identity {digest: Uint8Array; target: string; n_place: bigint}
 // The generated bindings' `kind`, one per `want`. Only a transact call is stored, so only its
 // reply moves the stream position; a granted call's body is never re-sent once it may have run.
-export type EntryKind = 'compute' | 'transact' | 'query' | 'granted' | 'room';
+export type EntryKind = 'compute' | 'transact' | 'query' | 'granted' | 'room' | 'event';
 /** Milliseconds on the client clock. A call can end while still waiting for a lane. */
 export interface CallTiming { readonly enqueuedAt: number; readonly admittedAt?: number; readonly outcomeAt: number }
 export interface Options {

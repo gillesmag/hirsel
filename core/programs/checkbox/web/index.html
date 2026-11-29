@@ -50,7 +50,7 @@
   </main>
   <script type="module">
     import {Client, BrowserStorage} from './client.js';
-    import {bind, identity, want} from './entries.js';
+    import {bind, identity, kind, want} from './entries.js';
     import {Frame} from './frame.js';
 
     const width = 1000;
@@ -145,7 +145,7 @@
       return created;
     });
     const client = await Client.open({
-      url: url.href, frame: Frame, wants: want, identity, credential, storage: new BrowserStorage(),
+      url: url.href, frame: Frame, wants: want, kinds: kind, identity, credential: async () => credential, storage: new BrowserStorage(),
       onDiagnostic: message => console.warn(message),
       onState: state => {
         if (state === 'Backoff' || state === 'Connecting') status.textContent = 'Connecting…';
@@ -154,7 +154,12 @@
       },
     });
     const api = bind(client);
-    const board = api.subscribeDecoded.main.board(undefined, onChange);
+    const board = api.subscribeDecoded.main.board(undefined, {
+      onChange,
+      onEvent(_, {payload}) {
+        status.textContent = `Pixel ${payload.index + 1} ${payload.checked ? 'checked' : 'unchecked'}.`;
+      },
+    });
 
     async function toggle(i) {
       if (!painted || busy || client.state !== 'Ready') return;

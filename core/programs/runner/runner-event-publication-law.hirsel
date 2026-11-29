@@ -133,7 +133,7 @@ fn board_socket_trial(d: Dir, clock: Clock, random: Random, tasks: Tasks, poison
     let a = store.main_commit_version(db)
     let mut reg = result.unwrap(placed(code.describe(board_place), 1048576u64))
     prepare_event_writers(mut reg)
-    let (take feed_key, take writer_key): (Bytes, Bytes) = (clone(reg.t.rows[0u64].key), clone(
+    let (take watching_key, take writer_key): (Bytes, Bytes) = (clone(reg.t.rows[0u64].key), clone(
         reg.t.rows[1u64].key))
     let Mailbox(to: take publisher_in, from: take inbox, rounds: take rounds) = result.unwrap(
         mailbox(8u64))
@@ -153,7 +153,7 @@ fn board_socket_trial(d: Dir, clock: Clock, random: Random, tasks: Tasks, poison
         next: take recording, clock, writes: take write_to), staged_record)
     let mut socket = staged_open_socket(network, commands)
     let identity = latest.new(arc.new(OwnerNumber(number: 9u64)))
-    let sub = SubscriptionInput(grants: None, room: None, key: take feed_key, arg: b"\x07",
+    let sub = SubscriptionInput(grants: None, room: None, key: take watching_key, arg: b"\x07",
         caller: law_caller(1u64))
     let mut peer = option.unwrap(staged_subscribe_to(publisher_in, tasks, clock, random, take sub,
         Some(latest.handle(identity))))

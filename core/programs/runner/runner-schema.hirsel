@@ -54,7 +54,8 @@ fn head_prepare_registered[G: send, H: shareable + inert + send](mut db: store.D
         } else {
             open_place_schema(mut db, schema) ?=> Store
         }
-        let release = http_release_digest(reg.t.exported, reg.t.bindings) ?=> |_| Place(Bounds)
+        let release = contract_release(reg.t.exported, reg.t.bindings, session_contracts(
+            reg)) ?=> |_| Place(Bounds)
         return Ok((take reg, take h, take release))
     }
     if persistent && launch_env().revision.size == 0u64 {
@@ -183,7 +184,7 @@ fn settle_held[G: send, H: shareable + inert + send](db: store.Db, mut stage: st
     let Some(tables) = (declared_triggers(reg, h, store.snapshot(db)) ?=> Store) else {
         return Ok(())
     }
-    let image = trigger_stamp(reg.t.exported, reg.t.bindings, n_place) ?=> Store
+    let image = trigger_stamp(reg, n_place) ?=> Store
     let mut registered: List[Bytes] = list.new()
     for entry in reg.t.exported {
         list.push(mut registered, triggers.identity_path(entry.described.identity))

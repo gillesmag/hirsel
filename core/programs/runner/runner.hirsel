@@ -1014,7 +1014,8 @@ fn current_description(db: store.Db) -> Result[Option[Bytes], store.Error] waits
     let Some(take raw) = activation_description_at(db, 0u8)? else {
         return Ok(None)
     }
-    check_describe_layout(raw)?
+    let mut at = 0u64
+    let _ = check_describe_layout(raw, mut at)?
     Ok(Some(take raw))
 }
 
@@ -1921,8 +1922,7 @@ fn target_release(target: store.PreparedTarget, prepared: Inline[u8, 32]) -> Res
     store.DeployError] {
     let description = decode_description(target.describe) ?=> Store
     let binding = identity_digest(description) ?=> |_| ImportMalformed
-    let release = http_release_digest(description.exported,
-        description.bindings) ?=> |_| ImportMalformed
+    let release = described_release(description) ?=> |_| ImportMalformed
     if release != target.release {
         return Error(ImportMalformed)
     }

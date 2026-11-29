@@ -13,9 +13,7 @@ fn restored_setup(d: Dir, c: Clock, rnd: Random, tasks: Tasks, sim: RecoveryBuck
     let mut db = result.unwrap(store.open(tasks, source, c, rnd, opts))
     let binding = result.unwrap(runner.identity_digest(desc))
     let release = result.unwrap(runner.described_release(desc))
-    let mut raw: Bytes = list.new()
-    let codec: std.codec.Codec[runner.Describe] = std.codec.of()
-    result.unwrap(std.codec.encode(codec, desc, mut raw))
+    let raw = result.unwrap(runner.encode_describe(desc))
     let rec = runner.ReleaseRecord(release: take release, digest: clone(desc.digest),
         binding: clone(binding), n_place: desc.n_place, prepared: list.new())
     let mut staged = result.unwrap(store.stage_migration(db, tasks, code.describe(

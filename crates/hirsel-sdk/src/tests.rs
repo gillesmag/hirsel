@@ -73,6 +73,7 @@ fn sdk_stub_paths_namespace_by_module() {
         exported: vec![entry("a", "get"), entry("b", "get"), entry("x/y", "get")],
         tables: vec![],
         bindings: vec![],
+        hooks: vec![],
     };
     let files = generate(&d).unwrap();
     for line in [
@@ -164,6 +165,7 @@ fn sdk_generation_preserves_identity_fingerprints_and_entry_kinds() {
         exported: vec![entry("m", "toggle"), query, computed],
         tables: vec![],
         bindings: vec![],
+        hooks: vec![],
     };
     let files = generate(&d).unwrap();
     assert_eq!(files, generate(&d).unwrap());
@@ -209,10 +211,10 @@ fn sdk_describe_and_nominal_schemas() {
         "UnsupportedDescribeVersion(0, 1)"
     );
     let mut newer = bytes;
-    newer[4] = 2;
+    newer[4] = 3;
     assert_eq!(
         Describe::read(&newer).err().unwrap().to_string(),
-        "UnsupportedDescribeVersion(2, 1)"
+        "UnsupportedDescribeVersion(3, 1)"
     );
     // One nominal record R{x:u32}, root reference 0.
     let schema = [
@@ -288,4 +290,69 @@ fn sdk_describe_result_is_the_complete_returned_codec() {
     assert!(files["codec.d.ts"].contains("export type Result0 = Result<bigint, string>"));
     assert!(files["entries.js"].contains("codec.Result0.decode"));
     assert!(!files["codec.js"].contains("export const Error0"));
+}
+
+#[test]
+fn sdk_event_entry_contract() {
+    // DESIGN §1 fixes tag 5 and the result codec tuple. This fixture has a
+    // zero-width unit R and a u8 P, with no declared slots.
+    fn blob(out: &mut Vec<u8>, value: &[u8]) {
+        out.extend_from_slice(&(value.len() as u32).to_le_bytes());
+        out.extend_from_slice(value);
+    }
+    let feed = entry("main", "board");
+    let mut result = Vec::new();
+    blob(&mut result, b"hirsel.event.v1");
+    blob(&mut result, &scalar(0));
+    result.extend_from_slice(&0u32.to_le_bytes());
+    blob(&mut result, &scalar(3));
+    let mut wire = vec![255, 255, 255, 255, 1, 0, 0, 0];
+    blob(&mut wire, &[]);
+    blob(&mut wire, b"test");
+    wire.extend_from_slice(&1048576u64.to_le_bytes());
+    blob(&mut wire, &[42; 32]);
+    wire.extend_from_slice(&1u32.to_le_bytes());
+    wire.extend_from_slice(&5u32.to_le_bytes());
+    blob(&mut wire, &feed.identity);
+    blob(&mut wire, &scalar(0));
+    let domain = wire.len() + 8;
+    let fp = 0xcb169ffb36dbd486u64;
+    blob(&mut wire, &result);
+    wire.extend_from_slice(&0u32.to_le_bytes());
+    wire.extend_from_slice(&0x679b0e2adaf39430u64.to_le_bytes());
+    wire.extend_from_slice(&fp.to_le_bytes());
+    blob(&mut wire, &feed.revision);
+    wire.extend_from_slice(&0u32.to_le_bytes());
+    blob(&mut wire, &scalar(0));
+    wire.extend_from_slice(&0u32.to_le_bytes());
+    wire.extend_from_slice(&0u32.to_le_bytes());
+    let description = Describe::read(&wire).unwrap();
+    let manifest: serde_json::Value =
+        serde_json::from_str(&manifest_json(&description).unwrap()).unwrap();
+    assert_eq!(manifest["entries"][0]["kind"], "event");
+    assert_eq!(manifest["entries"][0]["result"]["root"], json!([0]));
+    assert_eq!(
+        manifest["entries"][0]["event"]["payload"]["root"],
+        json!([3])
+    );
+    wire[domain] = b'x';
+    assert!(Describe::read(&wire).is_err());
+    wire[domain] = b'h';
+    wire[4] = hirsel_core_ids::launch::DESCRIBE_HOOKS_VERSION as u8;
+    wire.extend_from_slice(&1u32.to_le_bytes());
+    wire.extend_from_slice(&0u32.to_le_bytes());
+    blob(&mut wire, b"\x02app@1/main/admit");
+    blob(&mut wire, &[1; 32]);
+    wire.extend_from_slice(&8192u64.to_le_bytes());
+    wire.extend_from_slice(&50u64.to_le_bytes());
+    let extended = Describe::read(&wire).unwrap();
+    let files = generate(&extended).unwrap();
+    let manifest: serde_json::Value = serde_json::from_str(&files["manifest.json"]).unwrap();
+    assert_eq!(manifest["hooks"][0]["role"], "connect");
+    assert_eq!(manifest["hooks"][0]["byte_limit"], "8192");
+    assert_eq!(manifest["hooks"][0]["step_limit"], "50");
+    assert_eq!(
+        hirsel_core_ids::embed::binding_projection(files["manifest.json"].as_bytes()).unwrap_err(),
+        "embedded SDK does not support session hooks"
+    );
 }

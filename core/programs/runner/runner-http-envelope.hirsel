@@ -68,19 +68,94 @@ const HTTP_ROW_PRESENT: String = ",\"present\":true,\"value\":"
 
 const HTTP_ROW_REMOVED: String = ",\"present\":false}"
 
+const HTTP_GROUP_EVENTS: String = "],\"events\":["
+
+const HTTP_EVENT_ORDER: String = "{\"order\":"
+
+const HTTP_EVENT_PAYLOAD: String = ",\"payload\":"
+
+type HttpEventEnvelope {
+    value: Option[std.http1.Span],
+    count: u64,
+    at: u64
+}
+
+fn http_event_envelope(g: HttpGroup, first: std.http1.Span) -> Result[HttpEventEnvelope,
+    std.json.TypedWriteError] {
+    let mut at = first.start
+    let tag = std.codec.take_tag(g.payload, mut at, 2u32) ?=> Binary
+    let value = if tag == 1u32 {
+        let first_byte = at
+        let _ = std.json.wire_value_length(g.output, g.output.root, g.payload, mut at)?
+        Some(std.http1.Span(start: first_byte, end: at))
+    } else {
+        None
+    }
+    let count: u64 = int.widen(std.codec.take_u32(g.payload, mut at) ?=> Binary)
+    if count > int.widen(EVENT_COUNT_MAX) || at > first.end || (g.complete && (none(value) ||
+        count != 0u64)) {
+        return Error(Binary(Invalid(at)))
+    }
+    Ok(HttpEventEnvelope(value: value, count: count, at: at))
+}
+
+fn http_event_measure(g: HttpGroup, plan: std.json.JsonPlan, first: std.http1.Span,
+    envelope: HttpEventEnvelope, mut length: u64) -> Result[(), std.json.TypedWriteError] {
+    let mut at = envelope.at
+    http_size_add(mut length, string.byte_len(HTTP_GROUP_EVENTS))?
+    for i in 0u64 .. envelope.count {
+        let order: u64 = int.widen(std.codec.take_u32(g.payload, mut at) ?=> Binary)
+        if order != i {
+            return Error(Binary(Invalid(at)))
+        }
+        let payload = std.json.wire_value_length(plan, plan.root, g.payload, mut at)?
+        let separator = if i == 0u64 {
+            0u64
+        } else {
+            1u64
+        }
+        let digits = if order < 10u64 {
+            1u64
+        } else {
+            2u64
+        }
+        http_size_add(mut length, string.byte_len(HTTP_EVENT_ORDER) + string.byte_len(
+            HTTP_EVENT_PAYLOAD) + separator + digits + 1u64)?
+        http_size_add(mut length, payload)?
+    }
+    if at != first.end {
+        return Error(Binary(Invalid(at)))
+    }
+    Ok(())
+}
+
 fn http_group_size(g: HttpGroup) -> Result[u64, std.json.TypedWriteError] {
     let mut at = 0u64
-    let header = http_group_header(g.version)
     let first = http_counted_span(g.payload, mut at) ?=> |_| Binary(Invalid(0u64))
+    let projected = http_plain_value(g.complete, first)
+    http_group_size_at(g, projected, mut at)
+}
+
+fn http_plain_value(complete: bool, first: std.http1.Span) -> Option[std.http1.Span] {
+    if complete || first.start != first.end {
+        Some(first)
+    } else {
+        None
+    }
+}
+
+fn http_group_size_at(g: HttpGroup, projected: Option[std.http1.Span], mut at: u64) -> Result[u64,
+    std.json.TypedWriteError] {
+    let header = http_group_header(g.version)
     let rows: u64 = int.widen(std.codec.take_u32(g.payload, mut at) ?=> Binary)
     let mut length = string.byte_len(HTTP_GROUP_START) + 64u64 - header.first + (if g.complete {
         string.byte_len(HTTP_GROUP_COMPLETE)
     } else {
         string.byte_len(HTTP_GROUP_DELTA)
     }) + string.byte_len(HTTP_GROUP_ROWS) + string.byte_len(HTTP_GROUP_END)
-    if g.complete || first.start != first.end {
-        let n = std.json.wire_length(g.output, g.output.root, list.slice(g.payload, first.start,
-            first.end))?
+    if let Some(span) = projected {
+        let n = std.json.wire_length(g.output, g.output.root, list.slice(g.payload, span.start,
+            span.end))?
         http_size_add(mut length, string.byte_len(HTTP_GROUP_VALUE))?
         http_size_add(mut length, n)?
     }
@@ -121,8 +196,14 @@ fn http_size_add(mut first: u64, add: u64) -> Result[(), std.json.TypedWriteErro
 fn http_group_write(g: HttpGroup, mut out: Bytes, flush: scoped fn(Bytes) -> bool waits) ->
     bool waits {
     let mut at = 0u64
+    let first = result.unwrap(http_counted_span(g.payload, mut at))
+    http_group_write_at(g, http_plain_value(g.complete, first), mut at, mut out, flush) && flush(
+        string.as_bytes(HTTP_GROUP_END))
+}
+
+fn http_group_write_at(g: HttpGroup, projected: Option[std.http1.Span], mut at: u64, mut out: Bytes,
+    flush: scoped fn(Bytes) -> bool waits) -> bool waits {
     let header = http_group_header(g.version)
-    let value = result.unwrap(http_counted_span(g.payload, mut at))
     let rows: u64 = int.widen(result.unwrap(std.codec.take_u32(g.payload, mut at)))
     if !flush(string.as_bytes(HTTP_GROUP_START)) {
         return false
@@ -144,7 +225,7 @@ fn http_group_write(g: HttpGroup, mut out: Bytes, flush: scoped fn(Bytes) -> boo
     })) {
         return false
     }
-    if g.complete || value.start != value.end {
+    if let Some(value) = projected {
         if !flush(string.as_bytes(HTTP_GROUP_VALUE)) || !http_value_write(g.output, g.payload,
             value, mut out, flush) {
             return false
@@ -175,7 +256,29 @@ fn http_group_write(g: HttpGroup, mut out: Bytes, flush: scoped fn(Bytes) -> boo
             return false
         }
     }
-    flush(string.as_bytes(HTTP_GROUP_END))
+    true
+}
+
+fn http_event_write(g: HttpGroup, plan: std.json.JsonPlan, envelope: HttpEventEnvelope,
+    mut out: Bytes, flush: scoped fn(Bytes) -> bool waits) -> bool waits {
+    if !flush(string.as_bytes(HTTP_GROUP_EVENTS)) {
+        return false
+    }
+    let mut at = envelope.at
+    for i in 0u64 .. envelope.count {
+        let order = result.unwrap(std.codec.take_u32(g.payload, mut at))
+        let first_byte = at
+        let _ = result.unwrap(std.json.wire_value_length(plan, plan.root, g.payload, mut at))
+        let span = std.http1.Span(start: first_byte, end: at)
+        let mut ordinal = string.new()
+        string.push_u64(mut ordinal, int.widen(order))
+        if (i != 0u64 && !flush(b",")) || !flush(string.as_bytes(HTTP_EVENT_ORDER)) || !flush(
+            string.as_bytes(ordinal)) || !flush(string.as_bytes(HTTP_EVENT_PAYLOAD)) ||
+            !http_value_write(plan, g.payload, span, mut out, flush) || !flush(b"}") {
+            return false
+        }
+    }
+    true
 }
 
 fn http_value_write(plan: std.json.JsonPlan, payload: Bytes, span: std.http1.Span, mut out: Bytes,
@@ -205,13 +308,24 @@ fn http_batch_reply(operation: HttpQueryPlan, tables: Arc[Map[u32, String]], ver
     Ok(take reply)
 }
 
-fn http_sse_batch(operation: HttpQueryPlan, tables: Arc[Map[u32, String]], version: u64,
+fn http_sse_batch(projected: Arc[std.json.JsonPlan], row_plans: Arc[List[HttpSlotPlan]],
+    _event_plan: Option[Arc[std.json.JsonPlan]], tables: Arc[Map[u32, String]], version: u64,
     complete: bool, take data: Arc[Bytes], initial: bool, retry_ms: u64, take release: Option[
     std.http.ReleaseGate]) -> Result[std.stream.MeasuredEvent, std.json.TypedWriteError] {
     let group = HttpGroup(version: version, complete: complete, payload: take data,
-        output: arc.share(operation.output), slots: arc.share(operation.projections),
-        tables: arc.share(tables))
-    let prefix = if initial {
+        output: arc.share(projected), slots: arc.share(row_plans), tables: arc.share(tables))
+    let prefix = http_sse_prefix(initial, retry_ms)
+    let mut length = http_group_size(group)?
+    http_size_add(mut length, string.byte_len(prefix) + 2u64)?
+    let body: std.http.BodyWriter = fn(mut out: Bytes, flush: scoped fn(Bytes) -> bool waits) ->
+        bool waits {
+        flush(string.as_bytes(prefix)) && http_group_write(group, mut out, flush) && flush(b"\n\n")
+    }
+    Ok(std.stream.MeasuredEvent(length: length, body: take body, gate: take release))
+}
+
+fn http_sse_prefix(initial: bool, retry_ms: u64) -> String {
+    if initial {
         let mut first = string.from("retry: ")
         string.push_u64(mut first, retry_ms)
         string.push(mut first, "\n\nevent: batch\ndata: ")
@@ -219,11 +333,32 @@ fn http_sse_batch(operation: HttpQueryPlan, tables: Arc[Map[u32, String]], versi
     } else {
         "event: batch\ndata: "
     }
-    let mut length = http_group_size(group)?
+}
+
+fn http_sse_event_batch(projected: Arc[std.json.JsonPlan], row_plans: Arc[List[HttpSlotPlan]],
+    event_plan: Option[Arc[std.json.JsonPlan]], tables: Arc[Map[u32, String]], version: u64,
+    complete: bool, take data: Arc[Bytes], initial: bool, retry_ms: u64, take release: Option[
+    std.http.ReleaseGate]) -> Result[std.stream.MeasuredEvent, std.json.TypedWriteError] {
+    let group = HttpGroup(version: version, complete: complete, payload: take data,
+        output: arc.share(projected), slots: arc.share(row_plans), tables: arc.share(tables))
+    let Some(payload_shape) = view event_plan else {
+        fail("event SSE route has no payload codec")
+    }
+    let plan = arc.share(payload_shape)
+    let mut rows_at = 0u64
+    let first = http_counted_span(group.payload, mut rows_at) ?=> |_| Binary(Invalid(0u64))
+    let envelope = http_event_envelope(group, first)?
+    let prefix = http_sse_prefix(initial, retry_ms)
+    let mut measuring = rows_at
+    let mut length = http_group_size_at(group, envelope.value, mut measuring)?
+    http_event_measure(group, plan, first, envelope, mut length)?
     http_size_add(mut length, string.byte_len(prefix) + 2u64)?
     let body: std.http.BodyWriter = fn(mut out: Bytes, flush: scoped fn(Bytes) -> bool waits) ->
         bool waits {
-        flush(string.as_bytes(prefix)) && http_group_write(group, mut out, flush) && flush(b"\n\n")
+        let mut writing = rows_at
+        flush(string.as_bytes(prefix)) && http_group_write_at(group, envelope.value, mut writing,
+            mut out, flush) && http_event_write(group, plan, envelope, mut out, flush) && flush(
+            string.as_bytes(HTTP_GROUP_END)) && flush(b"\n\n")
     }
     Ok(std.stream.MeasuredEvent(length: length, body: take body, gate: take release))
 }

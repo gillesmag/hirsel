@@ -79,7 +79,7 @@ function transport(Frame, failure, {faultAt, resetProbe = false} = {}) {
       resetting = true;
       assert.equal(subscription.tag, 'Subscribe');
       const [sub, slot, args] = subscription.values;
-      socket.send(Frame.encode({tag: 'Subscribe', values: [sub, slot, args,
+      socket.send(Frame.encode({tag: 'Subscribe', values: [sub + 1, slot, args,
         {tag: 'Some', value: Uint8Array.of(1)}]}));
     },
     releaseReplacement() {
@@ -94,12 +94,15 @@ function transport(Frame, failure, {faultAt, resetProbe = false} = {}) {
     connect(url, protocol) {
       const wire = new WebSocket(url, protocol);
       socket = wire;
+      // The probe consumes one wire subscription ID to provoke the server Reset.
+      let replacement;
+      const clientSub = id => replacement?.wire === id ? replacement.client : id;
       const adapter = {
         binaryType: 'arraybuffer', onopen: null, onmessage: null, onclose: null, onerror: null,
         send(bytes) {
           const frame = Frame.decode(bytes);
           if (frame.tag === 'Call') {
-            const [stream, p, , , arg] = frame.values;
+            const [{stream, p, arg}] = frame.values[0];
             if (dropped && !retransmit) {
               if (stream.t !== dropped.stream.t || stream.n !== dropped.stream.n ||
                   p !== dropped.p || !Buffer.from(arg).equals(dropped.arg)) {
@@ -113,7 +116,9 @@ function transport(Frame, failure, {faultAt, resetProbe = false} = {}) {
           } else if (frame.tag === 'Subscribe') {
             subscription = frame;
             if (resetting && resetSeen) {
-              heldSubscribe = bytes;
+              const [id, slot, args, resume] = frame.values;
+              replacement = {client: id, wire: id + 1};
+              heldSubscribe = Frame.encode({tag: 'Subscribe', values: [replacement.wire, slot, args, resume]});
               return;
             }
           }
@@ -130,7 +135,7 @@ function transport(Frame, failure, {faultAt, resetProbe = false} = {}) {
         if (frame.tag === 'Ended') abort(`board subscription ended: ${frame.values[1].value?.tag}`);
         if (frame.tag === 'Batch' || frame.tag === 'Reset') {
           const version = frame.values[0];
-          const outcomes = frame.values.at(-1);
+          const outcomes = frame.values.at(-2);
           if (outstanding && outcomes.some(row => row.stream.t === outstanding.stream.t && row.stream.n === outstanding.stream.n &&
               row.p === outstanding.p && row.outcome.tag === 'Returned')) {
             if (!dropped && outstanding.p === faultAt) {
@@ -143,11 +148,16 @@ function transport(Frame, failure, {faultAt, resetProbe = false} = {}) {
           if (resetting && frame.tag === 'Reset' && !resetSeen) {
             resetSeen = true;
             adapter.onmessage?.(event);
-            adapter.onmessage?.({data: Frame.encode({tag: 'Batch', values: [version, [], [], []]})});
+            adapter.onmessage?.({data: Frame.encode({tag: 'Batch', values: [version, [], [], [], []]})});
             return;
           }
         }
-        adapter.onmessage?.(event);
+        if (replacement && frame.tag === 'Batch') {
+          const [version, complete, groups, outcomes, local] = frame.values;
+          const remapped = Frame.encode({tag: 'Batch', values: [version, complete.map(clientSub),
+            groups.map(group => ({...group, sub: clientSub(group.sub)})), outcomes, local]});
+          adapter.onmessage?.({data: remapped.slice().buffer});
+        } else adapter.onmessage?.(event);
       };
       return adapter;
     },
@@ -175,8 +185,9 @@ export async function converge(origin, generated, {
     const board = new Board();
     const wire = transport(Frame, failure, options);
     const storage = new runtime.NodeStorage(join(state, String(id)));
+    const credential = crypto.getRandomValues(new Uint8Array(16));
     const sdk = await runtime.Client.open({
-      url: url.href, frame: Frame, wants: want, kinds: kind, identity, storage, credential: crypto.getRandomValues(new Uint8Array(16)), socket: wire.connect,
+      url: url.href, frame: Frame, wants: want, kinds: kind, identity, storage, credential: async () => credential, socket: wire.connect,
       onBatch: version => { board.version = version; wire.onBatch(); },
       onState: state => {
         if (['StorageUnavailable', 'Incompatible', 'Fenced'].includes(state)) {
@@ -186,7 +197,7 @@ export async function converge(origin, generated, {
     });
     live.push(sdk);
     const api = bind(sdk);
-    api.subscribeDecoded.main.board(undefined, (_, change) => board.change(change));
+    api.subscribeDecoded.main.board(undefined, {onChange: (_, change) => board.change(change)});
     await waitFor(() => board.replacements > 0, failure);
     return {sdk, wire, board, toggle: api.call.main.toggle, storage, positions: new Set()};
   }
@@ -198,8 +209,8 @@ export async function converge(origin, generated, {
     const {directory, streams} = await agent.storage.read();
     assert.equal(directory.length, 1);
     const record = streams[directory[0]];
-    assert.equal(record.terminal.p, p);
     assert.equal(record.next, p + 1n);
+    assert.equal(record.pending, undefined);
     assert(!agent.positions.has(p), `duplicate final API outcome for p=${p}`);
     agent.positions.add(p);
     oracle[bit >> 3] ^= 1 << (bit & 7);

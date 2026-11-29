@@ -11,8 +11,9 @@ use std::{
 use std::sync::{Arc, LazyLock};
 
 pub const DEFAULT_N_PLACE: u64 = 16 * 1024 * 1024;
-/// The only supported layout for a Runner description.
+/// The layout for a Runner description without session hooks.
 pub const DESCRIBE_VERSION: u32 = 1;
+pub const DESCRIBE_HOOKS_VERSION: u32 = 2;
 
 /// The head, follower, restore and host manifest readers use the same version check.
 #[derive(Debug)]
@@ -27,7 +28,7 @@ impl fmt::Display for UnsupportedDescribeVersion {
 impl std::error::Error for UnsupportedDescribeVersion {}
 
 pub fn check_describe_version(found: u32) -> Result<(), UnsupportedDescribeVersion> {
-    if found == DESCRIBE_VERSION {
+    if matches!(found, DESCRIBE_VERSION | DESCRIBE_HOOKS_VERSION) {
         Ok(())
     } else {
         Err(UnsupportedDescribeVersion(found, DESCRIBE_VERSION))

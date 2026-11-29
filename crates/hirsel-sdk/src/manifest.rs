@@ -13,7 +13,7 @@ pub(super) fn render(describe: &Describe, paths: &[Vec<String>]) -> Result<Strin
         .zip(paths)
         .map(|(entry, path)| entry_json(entry, path))
         .collect::<Result<Vec<_>, _>>()?;
-    let manifest = json!({
+    let mut manifest = json!({
         "version": 2,
         "launch": {
             "digest": describe.digest,
@@ -24,6 +24,21 @@ pub(super) fn render(describe: &Describe, paths: &[Vec<String>]) -> Result<Strin
         "tables": describe.tables,
         "entries": entries,
     });
+    if !describe.hooks.is_empty() {
+        manifest["hooks"] = json!(
+            describe
+                .hooks
+                .iter()
+                .map(|hook| json!({
+                    "role": hook.role,
+                    "identity": hook.identity,
+                    "revision": hook.revision,
+                    "byte_limit": hook.byte_limit.to_string(),
+                    "step_limit": hook.step_limit.to_string(),
+                }))
+                .collect::<Vec<_>>()
+        );
+    }
     let mut text = serde_json::to_string(&manifest)?;
     text.push('\n');
     Ok(text)
@@ -37,11 +52,13 @@ fn entry_json(entry: &Exported, path: &[String]) -> Result<Value, Error> {
         2 => "query",
         3 => "granted",
         4 => "room",
+        5 => "event",
         _ => return Err("Malformed: entry kind".into()),
     };
     let mut slots = Vec::new();
     let mut room = None;
-    let result = if entry.kind == 2 || entry.kind == 4 {
+    let mut event = None;
+    let result = if matches!(entry.kind, 2 | 4 | 5) {
         let query = if entry.kind == 4 {
             let schemas = entry.room_schemas()?;
             room = Some(json!({
@@ -51,6 +68,10 @@ fn entry_json(entry: &Exported, path: &[String]) -> Result<Value, Error> {
                 "state_max": schemas.state_max,
                 "message_max": schemas.message_max,
             }));
+            schemas.query
+        } else if entry.kind == 5 {
+            let schemas = entry.event_schemas()?;
+            event = Some(json!({"payload": schemas.payload}));
             schemas.query
         } else {
             entry.query_schemas()?
@@ -89,6 +110,9 @@ fn entry_json(entry: &Exported, path: &[String]) -> Result<Value, Error> {
     });
     if let Some(room) = room {
         value["room"] = room;
+    }
+    if let Some(event) = event {
+        value["event"] = event;
     }
     Ok(value)
 }

@@ -477,9 +477,8 @@ fn old_entries(b: Bytes) -> Option[(Bytes, List[runner.Exported], Binding)] {
 // The canonical Describe encoding is also the prefix of the Preview encoding.
 fn previewed(b: Bytes, p: Prep, count: u64) -> Result[(Bytes, Bytes, List[runner.Exported]),
     String] {
-    let codec: std.codec.Codec[runner.Preview] = std.codec.of()
     let Ok(runner.Preview(describe: take description, release: take release,
-        answers: take answers)) = std.codec.decode(codec, b) else {
+        answers: take answers)) = runner.decode_preview(b) else {
         return Error("preview: a malformed answer")
     }
     if description.digest != p.image || description.target != p.target || description.n_place !=
@@ -495,10 +494,7 @@ fn previewed(b: Bytes, p: Prep, count: u64) -> Result[(Bytes, Bytes, List[runner
     if list.len(answers) != count {
         return Error("preview answer count")
     }
-    let describe_codec: std.codec.Codec[runner.Describe] = std.codec.of()
-    let mut raw: Bytes = list.new()
-    let _ = std.codec.encode(describe_codec, description,
-        mut raw) ?=> |_| "preview: a malformed answer"
+    let raw = runner.encode_describe(description) ?=> |_| "preview: a malformed answer"
     let runner.Describe(exported: take exported, ..) = take description
     Ok((take raw, take release, take exported))
 }

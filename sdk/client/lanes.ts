@@ -1,8 +1,8 @@
 import type {HttpReply} from './delivery.js';
 import type {Clock} from './browser.js';
-import type {CallTiming, EntryKind, Options} from './client.js';
+import {ClientError, type CallTiming, type EntryKind, type Options} from './client-api.js';
 import {equal} from './image.js';
-import {maxU64, recover, sameCaller, type Caller, type HttpRequest, type Installation, type Lease, type Pending, type StreamRecord} from './persistence.js';
+import {CorruptState, fresh, intact, leaseStreams, maxU64, recover, replaceRecords, sameCaller, type Caller, type HttpRequest, type Installation, type Lease, type Pending, type StreamRecord} from './persistence.js';
 import {callHeader, callItemBytes, callsMax, localItemBytes,
   type CallItem, type Done, type Frame, type LocalItem, type Outcome, type SendWindow, type Want, type WindowWant} from './wire.js';
 
@@ -22,6 +22,7 @@ export interface QueuedCall extends Waiter {
 export interface Lane {
   readonly id: number; stream: string; record: StreamRecord; lease: Lease;
   call?: Waiter; binding?: Binding; abort?: AbortController; retry?: unknown; remintOnWelcome?: boolean;
+  connectDenied?: boolean;
 }
 export interface Completion { lane: Lane; outcome: Outcome<Uint8Array>; advance: boolean; retire?: boolean; http?: HttpReply }
 
@@ -44,7 +45,26 @@ export function resolveBinding(wants: readonly Want[], kinds: readonly EntryKind
   if (kind !== undefined) return {slot, kind};
 }
 
-export function recoverLanes(state: Installation, leased: readonly Leased[], wants: readonly Want[],
+export async function loadLanes(options: Options, wants: Want[], kinds: readonly EntryKind[], leased: Array<[string, Lease]>) {
+  let state: Installation | null, reset = false;
+  try { state = await options.storage.read(replaceRecords); }
+  catch (error) {
+    if (!(error instanceof CorruptState)) throw error;
+    state = null;
+  }
+  if (!state || !intact(state)) {
+    state = fresh(state?.installation);
+    reset = true;
+  }
+  leased.push(...await leaseStreams(options.storage, state));
+  if (leased.length === 0) throw new ClientError('StreamLeaseUnavailable');
+  const {changed, lanes} = recoverLanes(state, leased, wants, kinds, () => options.onRecovered?.({tag: 'LocallyUnknown'}));
+  if (changed) await options.storage.write(state, replaceRecords);
+  if (reset) options.onRecovered?.({tag: 'LocallyUnknown'});
+  return {state, lanes};
+}
+
+function recoverLanes(state: Installation, leased: readonly Leased[], wants: readonly Want[],
   kinds: readonly EntryKind[], onLost: () => void): {changed: boolean; lanes: Leased[]} {
   let changed = false;
   const lanes = leased.map(([stream, lease]) => {

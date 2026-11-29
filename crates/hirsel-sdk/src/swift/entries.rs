@@ -7,6 +7,9 @@ use std::fmt::Write;
 
 pub(super) fn render(projection: &[u8], slices: &[Slice]) -> Result<(String, String), Error> {
     let projection_json: Value = serde_json::from_slice(projection)?;
+    if projection_json.get("hooks").is_some() {
+        return Err("Swift SDK does not support session hooks".into());
+    }
     let mut codecs = String::from(codec::CORE);
     codec::callbacks(&mut codecs)?;
     let mut swift = String::from("import Foundation\n\n");
@@ -37,6 +40,7 @@ pub(super) fn render(projection: &[u8], slices: &[Slice]) -> Result<(String, Str
             "compute" | "transact" | "granted" => "call",
             "query" => "subscribe",
             "room" => "room",
+            "event" => return Err("Swift SDK does not support event entries".into()),
             _ => return Err("unknown SDK entry kind".into()),
         };
         let prefix = format!("Entry{index}");

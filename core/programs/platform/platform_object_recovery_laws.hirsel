@@ -92,9 +92,7 @@ fn object_install_at(mut db: store.Db, tasks: Tasks, activation: u64,
 fn object_install_record(mut db: store.Db, tasks: Tasks, activation: u64,
     description: runner.Describe, take attempt_digest: Bytes) -> Result[Bytes, store.Error] waits {
     let identity = result.unwrap(runner.identity_digest(description))
-    let mut encoded: Bytes = list.new()
-    let description_codec: std.codec.Codec[runner.Describe] = std.codec.of()
-    std.codec.encode(description_codec, description, mut encoded) ?=> |_| Limit(Value)
+    let encoded = runner.encode_describe(description) ?=> |_| Limit(Value)
     let record = runner.ReleaseRecord(release: list.new(), digest: clone(description.digest),
         binding: clone(identity), n_place: description.n_place, prepared: take attempt_digest)
     let mut staged = store.stage_migration(db, tasks, code.describe(object_install_noop))?
