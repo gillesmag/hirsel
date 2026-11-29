@@ -1381,6 +1381,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "hirsel-store-retain"
+version = "0.1.0"
+dependencies = [
+ "hirsel-core-driver",
+ "hirsel-core-rt",
+ "hirsel-guard",
+ "libc",
+]
+
+[[package]]
 name = "hirsel-tape-format"
 version = "0.1.0"
 dependencies = [

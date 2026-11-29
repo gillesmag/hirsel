@@ -16,6 +16,14 @@ pub(crate) fn command(
 }
 
 pub(crate) fn command_for(helper: &Path, source: &File, destination: &File) -> Command {
+    with_descriptors(helper, 3, [source, destination])
+}
+
+pub(crate) fn retain_command(helper: &Path, store: &File) -> Command {
+    with_descriptors(helper, hirsel_core_ids::launch::FIRST_INHERITED_FD, [store])
+}
+
+fn with_descriptors<const N: usize>(helper: &Path, first: i32, directories: [&File; N]) -> Command {
     let mut command = Command::new(helper);
     for role in [
         "HIRSEL_ARCHIVE_READ",
@@ -28,15 +36,22 @@ pub(crate) fn command_for(helper: &Path, source: &File, destination: &File) -> C
         }
     }
     command.stdin(Stdio::null());
-    let fds = [source.as_raw_fd(), destination.as_raw_fd()];
+    let fds = directories.map(AsRawFd::as_raw_fd);
     // SAFETY: Only async-signal-safe descriptor operations run between fork and exec.
     // Stage both before placing either on the potentially overlapping grant descriptors.
     unsafe {
         command.pre_exec(move || {
-            let a = libc::fcntl(fds[0], libc::F_DUPFD_CLOEXEC, 10);
-            let b = libc::fcntl(fds[1], libc::F_DUPFD_CLOEXEC, 10);
-            if a < 0 || b < 0 || libc::dup2(a, 3) < 0 || libc::dup2(b, 4) < 0 {
-                return Err(io::Error::last_os_error());
+            let mut staged = [-1; N];
+            for (slot, fd) in staged.iter_mut().zip(fds) {
+                *slot = libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 10);
+                if *slot < 0 {
+                    return Err(io::Error::last_os_error());
+                }
+            }
+            for (i, fd) in staged.into_iter().enumerate() {
+                if libc::dup2(fd, first + i as i32) < 0 {
+                    return Err(io::Error::last_os_error());
+                }
             }
             Ok(())
         });

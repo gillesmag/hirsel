@@ -1,7 +1,5 @@
 //! A retained incident has the recipe's exact closure and the three pinned recording objects.
-use super::bundle::{
-    bundle_key, frame_limit, publication_entries, read_members, verify_recipe_members,
-};
+use super::bundle::{bundle_key, frame_limit, read_members, verify_recipe_members};
 use super::{
     AdmissionError, AdmissionLimits, Limit, NativeSemantics, ObjectKind, OwnerPublications,
 };
@@ -147,7 +145,7 @@ impl OwnerPublications {
         state: &Path,
         tape: &Path,
         limits: &AdmissionLimits,
-        create_store: bool,
+        _create_store: bool,
     ) -> Result<RetainedIncident, Error> {
         let mut initial = recipe_limits(limits, [64, 97])?;
         initial.closure_objects = initial
@@ -166,22 +164,7 @@ impl OwnerPublications {
             remaining.object_bytes,
         )?;
         check_record(&record, recorded_image, &image)?;
-        let limits = recipe_limits(&remaining, [image.len()])?;
-        let code = crate::code_store::CodeStore::new(state.join("code"));
-        let mut entries = publication_entries(&code, record.recipe, &limits, &NativeSemantics)?;
-        let tape_hash = sha256(&tape);
-        let mut root = Vec::from(record.identity.0);
-        root.extend_from_slice(&tape_hash.0);
-        let incident = identity(&root);
-        let root_key = key(INCIDENT, incident);
-        entries.extend([
-            (root_key, root),
-            (key(ASSEMBLY, record.identity), record.encode().to_vec()),
-            (key(IMAGE, record.digest), image),
-            (key(TAPE, tape_hash), tape),
-        ]);
-        let hold = self.retain(root_key, entries.len(), entries, create_store)?;
-        Ok(RetainedIncident { incident, hold })
+        Err(AdmissionError::Unsupported("incident retention").into())
     }
 
     /// Acquire the complete incident under its Store hold for transfer to an authorized host.
@@ -200,18 +183,12 @@ impl OwnerPublications {
         incident: ContentHash,
         bundle: &[u8],
         limits: &AdmissionLimits,
-        create_store: bool,
+        _create_store: bool,
         authorize_image: impl FnOnce(&AssemblyRecord) -> bool,
     ) -> Result<RetainedIncident, Error> {
         let verified = verify(incident, bundle, limits)?;
         authorize(&verified.assembly, authorize_image)?;
-        let hold = self.retain(
-            key(INCIDENT, incident),
-            verified.entries.len(),
-            verified.entries,
-            create_store,
-        )?;
-        Ok(RetainedIncident { incident, hold })
+        Err(AdmissionError::Unsupported("incident retention").into())
     }
 
     /// Replay from an acquired hold. The receiving owner authorizes this image to run.
@@ -269,7 +246,6 @@ struct VerifiedIncident<'a> {
     assembly: AssemblyRecord,
     image: &'a [u8],
     tape: &'a [u8],
-    entries: std::collections::BTreeMap<Key, &'a [u8]>,
 }
 
 fn verify<'a>(
@@ -322,8 +298,6 @@ fn verify<'a>(
     super::check_hash(sha256(tape), ContentHash(tape_key.digest))?;
     let (_, recorded_image) = recording(tape, &held)?;
     check_record(&assembly, recorded_image, image)?;
-    // Keep one inventory for the Store. Recipe verification can borrow it after the incident
-    // rows have been removed.
     let verified = verify_recipe_members(
         assembly.recipe,
         recipe,
@@ -338,17 +312,9 @@ fn verify<'a>(
     if let Some(reason) = crate::reachability::foreign_recording_refusal(verified.recipe()) {
         return Err(AdmissionError::RecordingForeign(reason));
     }
-    entries.extend([
-        (root_key, root),
-        (assembly_key, assembly_bytes),
-        (image_key, image),
-        (tape_key, tape),
-        (recipe_key, recipe),
-    ]);
     Ok(VerifiedIncident {
         assembly,
         image,
         tape,
-        entries,
     })
 }

@@ -1,6 +1,11 @@
 use super::*;
-use crate::publication_closure::{BundleReader, Key, write_header, write_number};
+use crate::package_content::{PackageArchive, Root};
+use crate::publication_closure::{
+    BundleReader, Key, LIBRARY, write_bundle_prefix, write_member_prefix,
+};
 use std::collections::BTreeMap;
+use std::io::{BufRead, Write};
+use std::ops::Range;
 
 pub(super) fn bundle_key(kind: ObjectKind, hash: ContentHash) -> Key {
     Key {
@@ -39,15 +44,142 @@ pub fn admit_bundle(
     semantics: &impl BackendSemantics,
 ) -> Result<VerifiedRelease, AdmissionError> {
     let budget = budget(limits, None);
-    let held = budget.debit();
+    admit_recipe_bundle(input, root, limits, semantics, &budget.debit()).map(|(release, _)| release)
+}
+
+fn admit_recipe_bundle<'a>(
+    input: &'a [u8],
+    root: ContentHash,
+    limits: &AdmissionLimits,
+    semantics: &impl BackendSemantics,
+    held: &Debit<'_>,
+) -> Result<(VerifiedRelease, BTreeMap<Key, &'a [u8]>), AdmissionError> {
     let (recipe_bytes, entries) = read_members(
         input,
         bundle_key(ObjectKind::Recipe, root),
         limits,
         |kind| ObjectKind::from_code(kind).is_some(),
-        &held,
+        held,
     )?;
-    verify_recipe_members(root, recipe_bytes, &entries, limits, semantics, &held)
+    let release = verify_recipe_members(root, recipe_bytes, &entries, limits, semantics, held)?;
+    let mut entries = entries;
+    entries.insert(bundle_key(ObjectKind::Recipe, root), recipe_bytes);
+    Ok((release, entries))
+}
+
+/// The expected typed root and exactly the bytes admitted for that root.
+pub(crate) struct AdmittedPublication {
+    root: Key,
+    rows: CanonicalRows,
+}
+
+enum CanonicalRows {
+    Recipe(Vec<u8>, Vec<(Key, Range<usize>)>),
+    Library(BTreeMap<Root, crate::package_content::Library>),
+}
+
+impl AdmittedPublication {
+    pub(crate) fn root(&self) -> Key {
+        self.root
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        match &self.rows {
+            CanonicalRows::Recipe(_, rows) => rows.len(),
+            CanonicalRows::Library(rows) => rows.len(),
+        }
+    }
+
+    pub(crate) fn visit<E>(
+        &self,
+        mut row: impl FnMut(Key, &[u8]) -> Result<(), E>,
+    ) -> Result<(), E> {
+        match &self.rows {
+            CanonicalRows::Recipe(bytes, rows) => {
+                for (key, range) in rows {
+                    row(*key, &bytes[range.clone()])?;
+                }
+            }
+            CanonicalRows::Library(rows) => {
+                for (root, library) in rows {
+                    row(
+                        Key {
+                            kind: LIBRARY,
+                            digest: root.0,
+                        },
+                        &library.encoded,
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn admit_publication(
+    mut input: impl BufRead,
+    root: Key,
+    limits: &AdmissionLimits,
+) -> Result<AdmittedPublication, AdmissionError> {
+    let rows = match root.kind {
+        LIBRARY => {
+            let (archive, _) = PackageArchive::read_bounded(
+                input,
+                false,
+                usize::try_from(limits.object_bytes).unwrap_or(usize::MAX),
+                limits.closure_objects.saturating_add(1),
+            )
+            .map_err(AdmissionError::Refused)?;
+            check_hash(ContentHash(archive.head.0), ContentHash(root.digest))?;
+            CanonicalRows::Library(archive.entries)
+        }
+        kind if kind == ObjectKind::Recipe.code() => {
+            let limit = frame_limit(limits)?;
+            let mut bytes = Vec::new();
+            loop {
+                let chunk = input.fill_buf()?;
+                let len = chunk.len();
+                if len == 0 {
+                    break;
+                }
+                let needed = bytes
+                    .len()
+                    .checked_add(len)
+                    .filter(|&needed| needed <= limit)
+                    .ok_or(AdmissionError::Limit(Limit::ObjectBytes))?;
+                if needed > bytes.capacity() {
+                    let capacity = needed.max(bytes.capacity().saturating_mul(2)).min(limit);
+                    bytes
+                        .try_reserve_exact(capacity - bytes.len())
+                        .map_err(|_| AdmissionError::Limit(Limit::ObjectBytes))?;
+                }
+                bytes.extend_from_slice(chunk);
+                input.consume(len);
+            }
+            let budget = budget(limits, None);
+            let held = budget.debit();
+            let (_, admitted) = admit_recipe_bundle(
+                &bytes,
+                ContentHash(root.digest),
+                limits,
+                &NativeSemantics,
+                &held,
+            )?;
+            charge_rows::<(Key, Range<usize>)>(&held, admitted.len())?;
+            let mut ranges = Vec::new();
+            ranges
+                .try_reserve_exact(admitted.len())
+                .map_err(|_| AdmissionError::Limit(Limit::DecodeBytes))?;
+            for (key, row) in admitted {
+                // Both pointers address the same frozen input allocation.
+                let start = row.as_ptr() as usize - bytes.as_ptr() as usize;
+                ranges.push((key, start..start + row.len()));
+            }
+            CanonicalRows::Recipe(bytes, ranges)
+        }
+        _ => return Err(AdmissionError::Unsupported("Store retain root kind")),
+    };
+    Ok(AdmittedPublication { root, rows })
 }
 
 pub(super) fn read_members<'a>(
@@ -166,18 +298,15 @@ pub fn export_bundle(
     output
         .try_reserve_exact(length)
         .map_err(|_| AdmissionError::Limit(Limit::ObjectBytes))?;
-    write_header(root_key, entries.len(), |bytes| {
-        output.extend_from_slice(bytes)
-    });
+    write_bundle_prefix(&mut output, root_key, entries.len())?;
     for (key, bytes) in entries {
-        key.write(|bytes| output.extend_from_slice(bytes));
-        write_number(bytes.len(), |bytes| output.extend_from_slice(bytes));
+        write_member_prefix(&mut output, key, bytes.len())?;
         output.extend_from_slice(&bytes);
     }
     Ok(output)
 }
 
-pub(crate) fn publication_entries(
+fn publication_entries(
     store: &CodeStore,
     root: ContentHash,
     limits: &AdmissionLimits,
@@ -211,4 +340,56 @@ pub(crate) fn publication_entries(
     )?;
     entries.insert(root_key, verified.recipe_bytes);
     Ok(entries)
+}
+
+/// Transmit the compiler's candidate inventory. The receiving process admits it.
+pub(crate) fn send_candidate(
+    mut out: impl Write,
+    store: &CodeStore,
+    publication: &crate::Publication,
+    limits: &AdmissionLimits,
+) -> Result<(), AdmissionError> {
+    let budget = budget(limits, None);
+    let listing = listed_objects(publication.recipe(), limits, &budget.debit())?;
+    let key = bundle_key(ObjectKind::Recipe, publication.root());
+    let recipe = open_object(store, ObjectKind::Recipe, publication.root())?;
+    if recipe.len() > limits.recipe_bytes as u64 {
+        return Err(AdmissionError::Limit(Limit::RecipeBytes));
+    }
+    let mut ordered: BTreeMap<_, _> = listing
+        .into_iter()
+        .map(|(key, entry)| (bundle_key(key.kind, key.hash), (key, entry.len)))
+        .collect();
+    ordered.insert(
+        key,
+        (
+            ObjectKey {
+                kind: ObjectKind::Recipe,
+                hash: publication.root(),
+            },
+            recipe.len(),
+        ),
+    );
+    write_bundle_prefix(&mut out, key, ordered.len())?;
+    for (wire, (key, len)) in ordered {
+        send_row(&mut out, wire, len, open_object(store, key.kind, key.hash)?)?;
+    }
+    Ok(())
+}
+
+fn send_row(
+    out: &mut impl Write,
+    key: Key,
+    len: u64,
+    object: crate::code_store::Object,
+) -> Result<(), AdmissionError> {
+    if len != object.len() {
+        return Err(AdmissionError::Hash(ContentHash(key.digest)));
+    }
+    let width = usize::try_from(len).map_err(|_| AdmissionError::Limit(Limit::ObjectBytes))?;
+    write_member_prefix(out, key, width)?;
+    if io::copy(&mut object.take(len), out)? != len {
+        return Err(AdmissionError::Malformed("short compiler object"));
+    }
+    Ok(())
 }

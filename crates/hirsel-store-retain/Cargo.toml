@@ -1,0 +1,18 @@
+[package]
+name = "hirsel-store-retain"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["staticlib"]
+test = false
+doctest = false
+
+[dependencies]
+hirsel-core-driver = { path = "../hirsel-core-driver" }
+hirsel-core-rt = { path = "../hirsel-core-rt" }
+hirsel-guard = { path = "../hirsel-guard" }
+libc = { version = "0.2", default-features = false }

@@ -505,7 +505,38 @@ pub(crate) fn emit_module_support_with_sites(
     release_sites: &[hirsel_core_ir::source::ReleaseSite],
     revisions: &[(String, [u8; 32])],
 ) -> Result<Vec<u8>> {
+    emit_support(target, sources, release_sites, revisions, None)
+}
+
+pub(crate) fn emit_store_retain_support(
+    target: Target,
+    sources: &SourceMap,
+    revisions: &[(String, [u8; 32])],
+    layout: crate::store_retain::layout::Layout,
+) -> Result<Vec<u8>> {
+    emit_support(target, sources, &[], revisions, Some(layout))
+}
+
+fn emit_support(
+    target: Target,
+    sources: &SourceMap,
+    release_sites: &[hirsel_core_ir::source::ReleaseSite],
+    revisions: &[(String, [u8; 32])],
+    retain_layout: Option<crate::store_retain::layout::Layout>,
+) -> Result<Vec<u8>> {
     let mut object = object(target)?;
+    if let Some(layout) = retain_layout {
+        data::bytes(
+            &mut object,
+            Some("hirsel_store_retain_layout"),
+            layout
+                .words()
+                .into_iter()
+                .flat_map(u64::to_le_bytes)
+                .collect(),
+            8,
+        )?;
+    }
     for (symbol, revision) in revisions {
         data::carrier(&mut object, symbol, revision)?;
     }

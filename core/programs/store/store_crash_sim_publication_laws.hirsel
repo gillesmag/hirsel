@@ -2,20 +2,19 @@ fn csim_publication_key(kind: u8, raw: Bytes) -> PublicationKey {
     PublicationKey(kind, digest: blob_chunk_digest(raw))
 }
 
-fn csim_publication_entries(raw: Bytes, shared: Bytes) -> (PublicationKey, List[
-    PublicationMember]) {
+fn csim_publication_entries(raw: Bytes, shared: Bytes) -> AdmittedPublication {
     let root = csim_publication_key(3, raw)
     let mut members_out: List[PublicationMember] = list.new()
     list.push(mut members_out, PublicationMember(key: csim_publication_key(0, shared),
         canonical: clone(shared)))
     list.push(mut members_out, PublicationMember(key: clone(root), canonical: clone(raw)))
-    (root, take members_out)
+    AdmittedPublication(root, members: take members_out)
 }
 
 fn csim_publication_retain(mut db: Db, raw: Bytes, shared: Bytes) -> Result[PublicationHold,
     Error] waits {
-    let (root, take members) = csim_publication_entries(raw, shared)
-    retain_publication(mut db, root, members)
+    let publication = csim_publication_entries(raw, shared)
+    retain_publication(mut db, publication)
 }
 
 fn csim_publication_read(db: Db, hold: PublicationHold, raw: Bytes, shared: Bytes) -> bool {
@@ -51,7 +50,8 @@ fn csim_publication_library(mut db: Db) -> Result[(), Error] waits {
     let root = PublicationKey(kind: 6, digest)
     let mut members: List[PublicationMember] = list.new()
     list.push(mut members, PublicationMember(key: clone(root), canonical: clone(content)))
-    let hold = retain_publication(mut db, root, members)?
+    let publication = AdmittedPublication(root: clone(root), members: take members)
+    let hold = retain_publication(mut db, publication)?
     let stored = publication_bytes(db, hold) ?=> |_| Missing("library hold byte count")
     let bundle = export_publication(db, hold) ?=> |_| Missing("library bundle")
     if stored != list.len(content) || list.len(bundle) <= 77 || bundle[76u64] >= 128u8 || list.len(

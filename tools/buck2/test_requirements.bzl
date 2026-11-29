@@ -116,6 +116,7 @@ OPENAT2_TEST_CASES = {
         "host::linux::file::tests::device_reader_reports_support_and_reads_unaligned_eof",
     ] + [case for case in NATIVE_EXEC_TEST_CASES if case.startswith("provider_tests::")],
     "hirsel-core-driver-unittest": [
+        "launcher::source_laws::publication_laws::restored_publication_keeps_its_member_and_refuses_private_hashes",
         "operator_cli::laws::slice1_resolve_identify_read",
         "operator_cli::laws::slice1_ready_age_survives_backward_wall_step",
         "native::tests::foreign_deploy_and_recording_registration_refuse_before_payloads",

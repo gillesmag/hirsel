@@ -10,7 +10,7 @@ export_file(name = "notices.py", mode = "reference", visibility = ["PUBLIC"])
 
 export_file(name = "toolchain_programs.py", mode = "reference", visibility = ["PUBLIC"])
 export_file(name = "darwin_foreign.py", mode = "reference", visibility = ["PUBLIC"])
-export_file(name = "link_exec_helper.py", visibility = ["PUBLIC"])
+export_file(name = "link_exec_helper.py", mode = "reference", visibility = ["PUBLIC"])
 
 export_file(name = "product.hcfg", mode = "reference", visibility = ["PUBLIC"])
 

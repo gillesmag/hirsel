@@ -66,6 +66,10 @@ product_v1.Product(
             entry: "store_tool/main",
             grants: [Clock, Random, Tasks, Stdout, Stderr, Dir("{fd}/3"), Dir("{fd}/4")],
         )),
+        ("store_retain", Helper(
+            entry: "store_tool/retain",
+            grants: [Clock, Random, Tasks, Dir("{fd}/8")],
+        )),
         ("archive_tool", Helper(
             package: Some("store-archive-tool"),
             entry: "main/main",

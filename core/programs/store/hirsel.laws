@@ -254,8 +254,8 @@ store@1/store/migrate_workspace_ceiling src=24bd3e56ffcd69b6 sig=c3ba1c6710f66de
 store@1/store/need_covers src=262469063a550df0 sig=43807c5f4b133043 run=aa75ab2775f5e821 bug=- oracle=- rows=pending
 store@1/store/position_survives_three_cuts src=3dfe341ca0f0c0d4 sig=42603948e9ecb1c2 run=bc45ceb73933dadb bug=- oracle=- rows=pending
 store@1/store/projector_bounded src=6fb29666b3975f8e sig=df78f069357ff76e run=aff7b6b8625190d8 bug=- oracle=- rows=pending
-store@1/store/publication_charges_return_to_fresh_twin src=aa36427a08930da5 sig=ae93c787754d7b4f run=c8f37220d8cae014 bug=- oracle=- rows=pending
-store@1/store/publication_holds_survive_power_cuts_and_release src=3581d00920d66867 sig=6753f3760a4af17b run=c8f37220d8cae014 bug=- oracle=- rows=pending
+store@1/store/publication_charges_return_to_fresh_twin src=786bc205656fb921 sig=11e66aa7d238fc1a run=c8f37220d8cae014 bug=- oracle=- rows=pending
+store@1/store/publication_holds_survive_power_cuts_and_release src=2c8fa912d23eb2ac sig=a4bfb55c9e4069e7 run=c8f37220d8cae014 bug=- oracle=- rows=pending
 store@1/store/read_only_projector_limits_law src=a2908bd26cc31942 sig=cc7e67dd3683180d run=ea720f3846592392 bug=b51cb6ed6b6b88b1 oracle=3085c673bbc50423 rows=pending
 store@1/store/read_only_replay_step_budget src=aef91e951c375a33 sig=0b55b7f80a0cbee0 run=ba799caff9b50348 bug=- oracle=- rows=pending
 store@1/store/read_tail_step_budget src=81dc7c8897b8996b sig=4232c5417bc62e17 run=aff7b6b8625190d8 bug=- oracle=- rows=pending
@@ -625,4 +625,4 @@ store@1/store/tiered_l70_refusals src=307ee45f32eb3a4d sig=3d873b298c7f215d run=
 store@1/store/trim_and_table_frame src=08703cad96975e44 sig=a5c7737a4ec0c645 run=aff7b6b8625190d8 bug=- oracle=- rows=pending
 store@1/store/tx_pop_and_range_oracle src=ee960b5260913bb4 sig=6b507b301007edf2 run=e0b7a0a702e2cf42 bug=- oracle=- rows=pending
 store@1/store/tx_pop_linear_steps src=398b3a4f755d2710 sig=80cac712282022a9 run=aff7b6b8625190d8 bug=- oracle=- rows=pending
-store@1/store/unfunded_publication_leaves_no_hold src=38dc32db7933c11c sig=cd8d66c032e050bd run=c8f37220d8cae014 bug=- oracle=- rows=pending
+store@1/store/unfunded_publication_leaves_no_hold src=079c296227607654 sig=084bb7fcf78d2386 run=c8f37220d8cae014 bug=- oracle=- rows=pending

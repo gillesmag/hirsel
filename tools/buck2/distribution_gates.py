@@ -133,6 +133,13 @@ def distribution_gates(out, call, Raw, reads, slots):
     runtimes = {flag: "//:hirsel-core-rt" + slot["buck_suffix"] + "-archives"
                 for flag, slot in slots.items()}
     platform_sources = Raw('glob(["core/programs/platform/*.hirsel", "core/programs/store-archive-tool/*.hirsel"]) + ["core/programs/platform/hirsel.hcfg", "core/programs/store-archive-tool/hirsel.hcfg"]')
+    retain_patterns = ["core/core/**/*.hirsel", "core/std/**/*.hirsel"] + [
+        f"core/programs/{package}/**/*.{ext}"
+        for package in ("platform", "runner", "store") for ext in ("hirsel", "hcfg")
+    ]
+    retain_sources = Raw(f'glob({retain_patterns!r}, exclude = ["core/std/tests/**"])')
+    out.append("\n" + call("hirsel_store_retain", name="store-retain", hirsel="//:hirsel-core-driver-bin-hirsel",
+                            receiver="//:hirsel-store-retain", sources=retain_sources, visibility=["PUBLIC"]))
     out.append("\n" + call("hirsel_darwin_foreign_kit", name="darwin-foreign-kit",
                             llvm_lock="tools/native-toolchain/llvm-23.lock",
                             sources=["tools/native-toolchain/darwin/" + name for name in (
@@ -144,12 +151,14 @@ def distribution_gates(out, call, Raw, reads, slots):
                             embed_runtime="//:hirsel-core-rt-ios-embed-archives",
                             foreign_kit="//:darwin-foreign-kit",
                             exec_helpers="//:hirsel-exec-helpers",
+                            retain_helper="//:store-retain",
                             toolchain_packages="//:toolchain-packages",
                             platform_sources=platform_sources,
                             visibility=["PUBLIC"]))
     out.append("\n" + call("hirsel_toolchain_bundle", name="hirsel-toolchain-host", hirsel="//:hirsel-core-driver-bin-hirsel",
                             runtimes={flag: archive + "-host" for flag, archive in runtimes.items()},
                             exec_helpers="//:hirsel-exec-helpers-host",
+                            retain_helper="//:store-retain",
                             host_only=True,
                             toolchain_packages="//:toolchain-packages",
                             platform_sources=platform_sources,

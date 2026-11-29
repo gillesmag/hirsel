@@ -499,8 +499,15 @@ def build(output, work, release_tag, archives):
     run([sys.executable, programs, 'pack', compiler, ROOT / 'core/programs', output / 'core-packages', scratch / 'packs',
          *packages], env=install)
     host = scratch / 'platform_main'
+    receiver = 'hirsel-store-retain'
+    run(['cargo', 'build', '--locked', '--profile', 'dist', '--target', TARGET,
+         '--jobs', '8', '-p', receiver, '--lib'], cwd=ROOT, env=env)
+    retain = scratch / 'store_retain'
+    run([sys.executable, programs, 'store-retain', compiler, Path(__file__).with_name('product.hcfg'),
+         ROOT / 'core', work / 'target' / TARGET / 'dist' / 'libhirsel_store_retain.a',
+         kit, llvm / 'bin/llvm-ar', scratch, retain], env=install)
     run([sys.executable, programs, 'helpers', Path(__file__).with_name('product.hcfg'),
-         output, ROOT / 'core/programs/platform', scratch, host], env=install)
+         output, ROOT / 'core/programs/platform', scratch, host, retain], env=install)
     run(['/usr/bin/codesign', '-v', '--strict', host])
     # Embed the platform host into the signed compiler image. Reuse the
     # captured link inputs from the first pass to avoid a second fat-LTO pass.

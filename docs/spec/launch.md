@@ -865,9 +865,9 @@ bytes. Cache eviction, registry status and release of a hold each affect only th
 authority. Import into a different Store requires its own admission and acknowledgement.
 Scoped Git acquisition uses [GIT-1](packages.md#git-sources) independently of registry availability.
 
-**CAC-4. Durable hold.** The retaining caller runs CAC-2 on the exact typed root and
-passes its canonical entries to the Store in typed-key order. The Store requires
-write authority. On success the Store returns a reference identifying this hold in
+**CAC-4. Durable hold.** The Store retain receiver runs CAC-2 against the owner-authorized typed root.
+It calls the Store with one in-process argument containing the admitted root and its
+canonical entries in typed-key order. The Store requires write authority. On success the Store returns a reference identifying this hold in
 this Store. It acknowledges only after the closure and its hold survive recovery.
 Every admission refusal precedes acknowledgement. Until the owner explicitly releases
 the hold, collection preserves every member through recovery and loss of the source,
@@ -906,7 +906,10 @@ native module under [PACK-1](packing.md#pack-1-trust).
 
 ### Retained incident replay
 
-A Store owner can retain a complete Run tape from an explicitly recorded start
+Store retain currently refuses kind-7 incident roots. Incident retention and import
+require CAC-2 admission for the recording assembly, image and tape.
+
+Incident retention uses a complete Run tape from an explicitly recorded start
 while its launcher pin resolves. The tape's recording ID selects the assembly.
 The recorded launch digest must match the assembly's recording image. The Store
 acknowledges the kind-7 incident root and its closure under CAC-4. Kind 10 is the

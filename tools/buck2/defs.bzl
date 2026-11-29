@@ -774,7 +774,7 @@ def _toolchain_bundle_impl(ctx):
     script = ctx.actions.write("install.sh", [
         "set -eu",
         'compiler="$1"; mkdir -p "$2" "$3"; root="$(cd "$2" && pwd)"; export TMPDIR="$(cd "$3" && pwd)"',
-        'kit="$4"; packages="$5"; platform="$6"; programs="$7"; product="$8"; objcopy="$9"; shift 9',
+        'kit="$4"; packages="$5"; platform="$6"; programs="$7"; product="$8"; objcopy="$9"; retain="${10}"; shift 10',
         '"$compiler" core-product --install "$root" > /dev/null',
     ] + ([
         'foreign="$1"; shift',
@@ -791,7 +791,7 @@ def _toolchain_bundle_impl(ctx):
         for _ in embed_targets
     ] + [
         'cp "$packages"/*.hpkg "$root/core-packages/"',
-        'python3 "$programs" helpers "$product" "$root" "$platform/platform" "$TMPDIR" "$TMPDIR/platform_main"',
+        'python3 "$programs" helpers "$product" "$root" "$platform/platform" "$TMPDIR" "$TMPDIR/platform_main" "$retain"',
         '"$objcopy" --add-section ".hirsel_host=$TMPDIR/platform_main" "$root/hirsel"',
     ])
     platform_sources = _program_sources(ctx, "platform-sources", ctx.attrs.platform_sources)
@@ -811,7 +811,8 @@ def _toolchain_bundle_impl(ctx):
                  ctx.attrs._link_kit[DefaultInfo].default_outputs[0],
                  ctx.attrs.toolchain_packages[DefaultInfo].default_outputs[0],
                  platform_sources, ctx.attrs._programs, ctx.attrs._product,
-                 cmd_args(ctx.attrs._clang[DefaultInfo].default_outputs[0], format = "{}/bin/llvm-objcopy"), foreign_kit, runtimes,
+                 cmd_args(ctx.attrs._clang[DefaultInfo].default_outputs[0], format = "{}/bin/llvm-objcopy"),
+                 ctx.attrs.retain_helper[DefaultInfo].default_outputs[0], foreign_kit, runtimes,
                  hidden = [ctx.attrs._hcfg] + ctx.attrs._llvm_libraries[DefaultInfo].default_outputs),
         env = {"HIRSEL_MEMORY_LIMIT": bundle_memory, "HIRSEL_JOBS": str(DIST_BUNDLE_JOBS)},
         category = "toolchain_bundle",
@@ -828,6 +829,7 @@ hirsel_toolchain_bundle = rule(
         "runtimes": attrs.dict(attrs.string(), attrs.dep(), sorted = False),
         "embed_runtime": attrs.option(attrs.dep(), default = None),
         "exec_helpers": attrs.dep(),
+        "retain_helper": attrs.dep(),
         "host_only": attrs.bool(default = False),
         "foreign_kit": attrs.option(attrs.dep(), default = None),
         "toolchain_packages": attrs.dep(),
@@ -988,6 +990,43 @@ _pic_staticlib = rule(
 
 def hirsel_pic_staticlib(name, library):
     _pic_staticlib(name = name, library = library, visibility = ["PUBLIC"])
+
+def _store_retain_impl(ctx):
+    runner = _runtime_without_debug(ctx, ctx.attrs.receiver, "store-retain-main.a")
+    libraries = ctx.actions.symlinked_dir("retain-sources", {
+        source.short_path.removeprefix("core/"): source
+        for source in ctx.attrs.sources
+    })
+    output = ctx.actions.declare_output("store_retain")
+    scratch = ctx.actions.declare_output("scratch", dir = True)
+    ctx.actions.run(
+        cmd_args("python3", ctx.attrs._programs, "store-retain",
+                 ctx.attrs.hirsel[DefaultInfo].default_outputs[0], ctx.attrs._product,
+                 libraries, runner, ctx.attrs._kit[DefaultInfo].default_outputs[0],
+                 cmd_args(ctx.attrs._llvm[DefaultInfo].default_outputs[0], format = "{}/bin/llvm-ar"),
+                 scratch.as_output(), output.as_output(),
+                 hidden = [ctx.attrs._hcfg, ctx.attrs._link] + ctx.attrs._llvm_libraries[DefaultInfo].default_outputs),
+        env = {"HIRSEL_MEMORY_LIMIT": PRODUCT_MEMORY_LIMIT, "HIRSEL_JOBS": "1"},
+        category = "store_retain_link",
+    )
+    return [DefaultInfo(default_output = output)]
+
+hirsel_store_retain = rule(
+    impl = _store_retain_impl,
+    attrs = {
+        "hirsel": attrs.dep(),
+        "receiver": attrs.dep(providers = [MergedLinkInfo, RustLinkInfo]),
+        "sources": attrs.list(attrs.source()),
+        "_hcfg": attrs.source(default = "root//tools/toolchain-dist:hcfg.py"),
+        "_product": attrs.source(default = "root//tools/toolchain-dist:product.hcfg"),
+        "_programs": attrs.source(default = "root//tools/toolchain-dist:toolchain_programs.py"),
+        "_kit": attrs.dep(default = "root//tools/buck2/native-toolchain:kit"),
+        "_link": attrs.source(default = "root//tools/toolchain-dist:link_exec_helper.py"),
+        "_llvm": attrs.dep(default = "toolchains//:clang"),
+        "_llvm_libraries": attrs.dep(default = "toolchains//:llvm-libraries"),
+        "_parts": attrs.source(default = "//tools/buck2:runtime_parts.py"),
+    },
+)
 
 def hirsel_core_runtime_archives(name, library, archive_name, shipped = True, embed = False, host_bundle = False):
     """The Core runtime, in its own archive namespace on every runtime target.

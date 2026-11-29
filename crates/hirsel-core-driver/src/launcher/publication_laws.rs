@@ -11,10 +11,12 @@ use hirsel_core_rt::{
     run_stop::{Execution, run_contained_worker},
 };
 use std::{
+    collections::BTreeMap,
     fs,
+    io::{Read, Write},
     mem::MaybeUninit,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
 };
 
 #[derive(Clone, Copy)]
@@ -30,7 +32,7 @@ unsafe impl hirsel_code::Signature for Answer {
     ]);
 }
 
-pub(in crate::launcher) fn store_tool(work: &Path) -> (PathBuf, PathBuf, PathBuf) {
+fn store_tool(work: &Path) -> (PathBuf, PathBuf, PathBuf) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .canonicalize()
@@ -72,17 +74,20 @@ pub(in crate::launcher) fn store_tool(work: &Path) -> (PathBuf, PathBuf, PathBuf
 
 #[test]
 fn restored_publication_keeps_its_member_and_refuses_private_hashes() {
+    crate::openat2_required::require();
     let work = tempfile::tempdir().unwrap();
     let work = work.path();
     let (root, driver, tool) = store_tool(work);
     let store = work.join("store");
     fs::create_dir(&store).unwrap();
     let options = native_options(Backend::Cranelift, work);
-    let publications = OwnerPublications::open_with_tool(&store, 1 << 29, tool.clone()).unwrap();
+    let helper = root.join(std::env::var_os("HIRSEL_STORE_RETAIN").unwrap());
+    let publications =
+        OwnerPublications::open_with_tool(&store, 1 << 29, tool.clone(), helper.clone()).unwrap();
     let limits = limits();
     let (dependency, take_down) =
         crate::registry_route::laws::publication_dependency(&work.join("registry-cache"));
-    let publish = |label: &str, add: u64, create: bool| {
+    let checked_source = |label: &str, add: u64| {
         let directory = work.join(label);
         fs::create_dir(&directory).unwrap();
         fs::write(
@@ -142,15 +147,28 @@ fn restored_publication_keeps_its_member_and_refuses_private_hashes() {
             "{:?}",
             checked.diagnostics.iter().take(5).collect::<Vec<_>>()
         );
+        let code = crate::code_store::CodeStore::new(work.join(label).join("original-objects"));
+        let reached = checked.reachable_recipe(&entry, &options).unwrap();
+        let publication = checked
+            .publish_release(&entry, &reached, &options, &code, 0)
+            .unwrap();
+        let (key, rows) = original_inventory(&publication, &code);
+        drop(reached);
+        (checked, entry, key, rows)
+    };
+    let (old, old_entry, old_key, old_rows) = checked_source("old", 10);
+    let (new, new_entry, new_key, new_rows) = checked_source("new", 30);
+    let publish = |checked, entry, create, expected: crate::publication_closure::Key| {
         let mut request = None;
         let held = publications
             .publish(
-                &checked,
-                &entry,
+                checked,
+                entry,
                 &options,
                 &limits,
                 create,
                 |root, exports| {
+                    assert_eq!(root.0, expected.digest);
                     let [export] = exports else {
                         panic!("expected one declared Publish export")
                     };
@@ -166,8 +184,82 @@ fn restored_publication_keeps_its_member_and_refuses_private_hashes() {
             .unwrap();
         (held, request.unwrap())
     };
-    let (old_hold, old_request) = publish("old", 10, true);
-    let (new_hold, new_request) = publish("new", 30, false);
+    let (old_hold, old_request) = publish(&old, &old_entry, true, old_key);
+    let before = store_account(&tool, &store);
+    let denied = publications
+        .publish(
+            &new,
+            &new_entry,
+            &options,
+            &limits,
+            false,
+            |root, exports| {
+                assert_eq!(root.0, new_key.digest);
+                assert_eq!(exports.len(), 1);
+                assert_eq!(exports[0].name, "answer");
+                false
+            },
+        )
+        .unwrap_err();
+    assert_eq!(denied.to_string(), "Publish authority denied");
+    assert_eq!(store_account(&tool, &store), before);
+
+    let omitted = *old_rows.keys().find(|&&key| key != old_key).unwrap();
+    let mut missing = old_rows.clone();
+    missing.remove(&omitted).unwrap();
+    let (&unrelated, payload) = new_rows
+        .iter()
+        .find(|(key, _)| key.kind == 0 && !old_rows.contains_key(key))
+        .unwrap();
+    let mut extra = old_rows.clone();
+    extra.insert(unrelated, payload.clone());
+    refuse_bundle(
+        &helper,
+        &store,
+        &limits,
+        old_key,
+        candidate(new_key, &new_rows),
+        &format!("Hash({})", crate::ContentHash(old_key.digest)),
+    );
+    refuse_bundle(
+        &helper,
+        &store,
+        &limits,
+        old_key,
+        candidate(old_key, &missing),
+        &format!("Missing({})", crate::ContentHash(omitted.digest)),
+    );
+    refuse_bundle(
+        &helper,
+        &store,
+        &limits,
+        old_key,
+        candidate(old_key, &extra),
+        &format!("Extra({})", crate::ContentHash(unrelated.digest)),
+    );
+    let reopened =
+        OwnerPublications::open_with_tool(&store, 1 << 29, tool.clone(), helper.clone()).unwrap();
+    assert_eq!(store_account(&tool, &store), before);
+    assert_inventory(
+        &reopened.resolve(&old_hold, &limits).unwrap(),
+        old_key,
+        &old_rows,
+    );
+    let mut absent = old_hold.hold.clone();
+    let version = u64::from_le_bytes(absent[16..].try_into().unwrap());
+    absent[16..].copy_from_slice(&(version + 1).to_le_bytes());
+    let absent = crate::code_admission::RetainedPublication {
+        recipe: old_hold.recipe,
+        hold: absent,
+    };
+    assert_eq!(
+        reopened.resolve(&absent, &limits).unwrap_err().to_string(),
+        "RevisionUnknown"
+    );
+    drop(reopened);
+
+    let (new_hold, new_request) = publish(&new, &new_entry, false, new_key);
+    drop((old, new));
     drop(publications);
     for removed in [
         "old",
@@ -180,7 +272,18 @@ fn restored_publication_keeps_its_member_and_refuses_private_hashes() {
             fs::remove_dir_all(work.join(removed)).unwrap();
         }
     }
-    let publications = OwnerPublications::open_with_tool(&store, 1 << 29, tool).unwrap();
+    let publications = OwnerPublications::open_with_tool(&store, 1 << 29, tool, helper).unwrap();
+    assert_inventory(
+        &publications.resolve(&old_hold, &limits).unwrap(),
+        old_key,
+        &old_rows,
+    );
+    assert_inventory(
+        &publications.resolve(&new_hold, &limits).unwrap(),
+        new_key,
+        &new_rows,
+    );
+    refuse_external_constructor(&root.join("core"), work);
     let compiler = Service::new(driver, work.join("new-host"), Caps::HOST, 1, 0);
     let loader = hirsel_pack::start(hirsel_pack::config(
         0,
@@ -271,6 +374,208 @@ fn restored_publication_keeps_its_member_and_refuses_private_hashes() {
         "RevisionUnknown"
     );
     assert_eq!(run(&new_hold, &new_request), 43);
+}
+
+type Key = crate::publication_closure::Key;
+type Rows = BTreeMap<Key, Vec<u8>>;
+
+fn original_inventory(
+    publication: &crate::Publication,
+    code: &crate::code_store::CodeStore,
+) -> (Key, Rows) {
+    use crate::code_store::ObjectKind::{Annex, Body, ForeignArchive, Group, Recipe, Value};
+    let recipe = publication.recipe();
+    let root = publication.root();
+    let rows = recipe
+        .groups
+        .iter()
+        .map(|row| (Group, row.hash))
+        .chain(
+            recipe
+                .bodies
+                .iter()
+                .flat_map(|row| [(Body, row.body.hash), (Annex, row.annex.hash)]),
+        )
+        .chain(recipe.values.iter().map(|row| (Value, row.hash)))
+        .chain(
+            recipe
+                .foreign_archives
+                .iter()
+                .map(|row| (ForeignArchive, row.hash)),
+        )
+        .chain([(Recipe, root)])
+        .map(|(kind, hash)| {
+            (
+                Key {
+                    kind: kind.code(),
+                    digest: hash.0,
+                },
+                fs::read(code.path(kind, hash)).unwrap(),
+            )
+        })
+        .collect();
+    (
+        Key {
+            kind: Recipe.code(),
+            digest: root.0,
+        },
+        rows,
+    )
+}
+
+fn candidate(root: Key, rows: &Rows) -> Vec<u8> {
+    use crate::publication_closure::{write_bundle_prefix, write_member_prefix};
+    let mut bundle = Vec::new();
+    write_bundle_prefix(&mut bundle, root, rows.len()).unwrap();
+    for (key, row) in rows {
+        write_member_prefix(&mut bundle, *key, row.len()).unwrap();
+        bundle.extend_from_slice(row);
+    }
+    bundle
+}
+
+fn assert_inventory(bundle: &[u8], root: Key, expected: &Rows) {
+    use crate::publication_closure::BundleReader;
+    let mut reader = BundleReader::open(bundle, bundle.len()).unwrap();
+    assert_eq!(reader.key(|_| true).unwrap(), root);
+    assert_eq!(reader.number().unwrap(), expected.len());
+    for (key, original) in expected {
+        let (found, width, mut payload) = reader.entry(|_| true).unwrap();
+        assert_eq!(found, *key);
+        assert_eq!(width, original.len());
+        let mut stored = Vec::new();
+        payload.read_to_end(&mut stored).unwrap();
+        assert_eq!(&stored, original, "payload at {key:?}");
+    }
+    assert_eq!(reader.end().unwrap(), bundle.len());
+}
+
+fn refuse_bundle(
+    helper: &Path,
+    store: &Path,
+    limits: &crate::code_admission::AdmissionLimits,
+    root: Key,
+    bundle: Vec<u8>,
+    refusal: &str,
+) {
+    let directory = fs::File::open(store).unwrap();
+    directory.lock().unwrap();
+    let mut child = crate::operator_cli::store_process::retain_command(helper, &directory)
+        .args(crate::store_retain::protocol::arguments(
+            root,
+            1 << 29,
+            limits,
+            false,
+        ))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(&bundle).unwrap();
+    let outcome = child.wait_with_output().unwrap();
+    assert_eq!(outcome.status.code(), Some(65), "{outcome:?}");
+    assert!(outcome.stdout.is_empty(), "{outcome:?}");
+    assert_eq!(
+        String::from_utf8(outcome.stderr).unwrap().trim(),
+        format!("CAC-2: {refusal}")
+    );
+}
+
+fn store_account(tool: &Path, store: &Path) -> [String; 2] {
+    let directory = fs::File::open(store).unwrap();
+    let output = crate::operator_cli::store_process::command_for(tool, &directory, &directory)
+        .arg("stats")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let stats = String::from_utf8(output.stdout).unwrap();
+    ["store ", "table hirsel.publications"].map(|prefix| {
+        stats
+            .lines()
+            .find(|line| line.starts_with(prefix))
+            .unwrap_or_else(|| panic!("{stats}"))
+            .into()
+    })
+}
+
+fn refuse_external_constructor(libraries: &Path, work: &Path) {
+    let probe = work.join("opaque-probe");
+    fs::create_dir(&probe).unwrap();
+    fs::write(
+        probe.join("hirsel.hcfg"),
+        r#"pkg_v1.Package(
+    name: "local/opaque", version: "1.0.0", charge: ChargeV1,
+    sources: [("main.hirsel", "main")],
+    dependencies: [],
+)"#,
+    )
+    .unwrap();
+    fs::write(
+        probe.join("main.hirsel"),
+        r#"pub fn main() -> Result[(), Exit] { Ok(()) }
+
+pub fn construct(root: store.PublicationKey) -> store.AdmittedPublication {
+    store.AdmittedPublication(root, members: list.new())
+}
+
+pub fn decode(wire: Bytes) -> store.AdmittedPublication {
+    let codec: std.codec.Codec[store.AdmittedPublication] = std.codec.of()
+    result.unwrap(std.codec.decode(codec, wire))
+}
+"#,
+    )
+    .unwrap();
+    let mut store =
+        crate::package_dir::PackageDir::open(&libraries.join("programs/store")).unwrap();
+    store.trust_library_root(libraries);
+    let mut app = crate::package_dir::PackageDir::open(&probe).unwrap();
+    for name in [crate::package("std"), store.package.package.clone()] {
+        app.package.dependencies.push(name.clone());
+        app.package
+            .namespace
+            .as_mut()
+            .unwrap()
+            .aliases
+            .insert(name.name.clone(), name);
+    }
+    let checked = Driver::default()
+        .check(
+            CheckRequest {
+                manifest: app.manifest,
+                inputs: CorpusManifest {
+                    core: crate::package("core"),
+                    packages: vec![
+                        PackageProduct::bundled_manifest(&libraries.join("core")),
+                        PackageProduct::bundled_std_manifest(&libraries.join("std")),
+                        store.package,
+                        app.package,
+                    ],
+                },
+                store: work.join("opaque-checker"),
+                library: LibraryInput::Sources,
+                entry: Some(app.entry),
+            },
+            &mut Meter::new(false),
+        )
+        .unwrap();
+    let diagnostics = checked.machine_diagnostics().unwrap();
+    let reported = || serde_json::to_string(&diagnostics).unwrap();
+    assert!(
+        diagnostics
+            .iter()
+            .any(|row| row.rule == "PROG-2" && row.primary.line == Some(4)),
+        "{}",
+        reported()
+    );
+    assert!(
+        diagnostics
+            .iter()
+            .any(|row| matches!(row.primary.line, Some(8 | 9))
+                && row.message.to_ascii_lowercase().contains("codec")),
+        "{}",
+        reported()
+    );
 }
 
 fn run_u64<F: FnOnce(*mut Context) -> u8>(body: F) -> u8 {

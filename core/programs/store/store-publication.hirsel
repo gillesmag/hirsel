@@ -3,9 +3,15 @@ pub type PublicationKey: codec + key + shareable + send {
     digest: Bytes
 }
 
-pub type PublicationMember {
+type PublicationMember {
     key: PublicationKey,
     canonical: Bytes
+}
+
+// Constructed by the installed retain helper after CAC-2 admission.
+pub opaque type AdmittedPublication {
+    root: PublicationKey,
+    members: List[PublicationMember]
 }
 
 pub opaque type PublicationHold: codec + key + shareable + send {
@@ -89,8 +95,10 @@ fn publication_damaged() -> Error {
 /// Retain the caller's CAC-2 verified closure, with members in typed key order.
 /// Library members carry expanded canonical content. The cut makes the rows
 /// and reference durable together, including for closures larger than a frame.
-pub fn retain_publication(mut db: Db, root: PublicationKey, members: List[PublicationMember]) ->
-    Result[PublicationHold, Error] waits {
+pub fn retain_publication(mut db: Db, publication: AdmittedPublication) -> Result[PublicationHold,
+    Error] waits {
+    let root = view publication.root
+    let members = view publication.members
     healthy(db)?
     if !is_disk(db) {
         return Error(Missing("durable publication store"))

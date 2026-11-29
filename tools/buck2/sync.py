@@ -430,7 +430,7 @@ def first_party(meta: dict) -> str:
     out = [
         HEADER,
         'load("//tools/buck2:apple_check.bzl", "apple_metadata_checks")\n',
-        'load("//tools/buck2:defs.bzl", "cargo_platforms", "hirsel_binary", "hirsel_build_script", "hirsel_core_llvm_native_test", "hirsel_core_driver_native_test", "hirsel_driver_archive_test", "hirsel_core_image", "hirsel_library", "hirsel_pic_staticlib", "hirsel_core_runtime_archives", "hirsel_script_test", "hirsel_toolchain_packages", "hirsel_test", "hirsel_toolchain_bundle", "hirsel_darwin_foreign_kit", "hirsel_dev_fixture_cache")\n',
+        'load("//tools/buck2:defs.bzl", "cargo_platforms", "hirsel_binary", "hirsel_build_script", "hirsel_core_llvm_native_test", "hirsel_core_driver_native_test", "hirsel_driver_archive_test", "hirsel_core_image", "hirsel_library", "hirsel_pic_staticlib", "hirsel_core_runtime_archives", "hirsel_script_test", "hirsel_toolchain_packages", "hirsel_test", "hirsel_toolchain_bundle", "hirsel_store_retain", "hirsel_darwin_foreign_kit", "hirsel_dev_fixture_cache")\n',
     ]
     out.append(apple_metadata_gate(READS, starlark))
     out.append("\n" + call("export_file", name="reviewed-http1-bundle", src="core/tests/decoder-corpus/http1.json", visibility=["PUBLIC"]))
@@ -484,7 +484,7 @@ def first_party(meta: dict) -> str:
                           "HIRSEL_TOOLCHAIN_QEMU": "//tools/buck2/native-toolchain:qemu"} if arm else
                          {"HIRSEL_CORE_RT_ARCHIVE": "//:core-native-runtime-fixture-pic"} if core_native
                           else {
-                              "HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
+                              "HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic", "HIRSEL_STORE_RETAIN": "//:store-retain",
                               "HIRSEL_DEV_TEST_DRIVER": "//:hirsel-core-driver-bin-hirsel", "HIRSEL_DEV_TEST_CACHE": "//:dev-fixture-cache",
                               "HIRSEL_CORE_RT_RECORD_ARCHIVE": "//:core-driver-record-runtime-pic",
                               "HIRSEL_CORE_RT_OBSERVED_ARCHIVE": "//:core-driver-observed-runtime-pic",

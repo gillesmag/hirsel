@@ -93,14 +93,29 @@ impl PackageArchive {
     /// Decodes a bounded archive from a file or an HTTP response. Each entry's root is
     /// hashed as bytes come out of its decompressor.
     pub(crate) fn read(reader: impl Read, toolchain: bool) -> Result<(Self, usize), String> {
-        let mut input = BundleReader::open(BufReader::new(reader), ARCHIVE_LIMIT)?;
+        Self::read_bounded(
+            BufReader::new(reader),
+            toolchain,
+            ARCHIVE_LIMIT,
+            PACKAGE_LIMIT,
+        )
+    }
+
+    pub(crate) fn read_bounded(
+        reader: impl BufRead,
+        toolchain: bool,
+        canonical_limit: usize,
+        package_limit: usize,
+    ) -> Result<(Self, usize), String> {
+        let mut input = BundleReader::open(reader, ARCHIVE_LIMIT)?;
         let head = Root(input.key(|kind| kind == LIBRARY)?.digest);
         let count = input.number()?;
         if count == 0 {
             return Err("no packages".into());
         }
-        if count > PACKAGE_LIMIT {
-            return Err(format!("over the limit of {PACKAGE_LIMIT} packages"));
+        let package_limit = package_limit.min(PACKAGE_LIMIT);
+        if count > package_limit {
+            return Err(format!("over the limit of {package_limit} packages"));
         }
         let mut entries = BTreeMap::new();
         let mut total = 0;
@@ -111,8 +126,15 @@ impl PackageArchive {
         for index in 0..count {
             let (claimed, len, payload) = input.entry(|kind| kind == LIBRARY)?;
             let claimed = Root(claimed.digest);
-            let (root, encoded) = entry(payload, Some(len), &mut total, &mut decoder, |_, _, _| {})
-                .map_err(|error| format!("bad compressed entry {index}: {error}"))?;
+            let (root, encoded) = entry(
+                payload,
+                Some(len),
+                &mut total,
+                canonical_limit.min(ARCHIVE_LIMIT),
+                &mut decoder,
+                |_, _, _| {},
+            )
+            .map_err(|error| format!("bad compressed entry {index}: {error}"))?;
             if root != claimed {
                 return Err(format!(
                     "closure key {claimed} does not match computed {root}"
@@ -148,6 +170,7 @@ impl Library {
             reader.take(FRAME_LIMIT as u64 + 1),
             len.map(|len| len as usize),
             &mut 0,
+            ARCHIVE_LIMIT,
             &mut decoder,
             observe,
         )?;
@@ -167,6 +190,7 @@ fn entry(
     mut frame: impl Read,
     len: Option<usize>,
     total: &mut usize,
+    canonical_limit: usize,
     decoder: &mut DCtx<'_>,
     mut observe: impl FnMut(&Vec<u8>, usize, &DCtx<'_>),
 ) -> Result<(Root, Bytes), String> {
@@ -190,8 +214,8 @@ fn entry(
     };
     let (size, normalized) = frame_header(header)?;
     *total += size;
-    if *total > ARCHIVE_LIMIT {
-        return Err("entries inflate past 512 MiB".into());
+    if *total > canonical_limit {
+        return Err(format!("entries inflate past {canonical_limit} bytes"));
     }
 
     let mut encoded = frame_buffer(size);
@@ -513,8 +537,15 @@ mod short_reads {
             Expected::Decoded { root, .. } => Root::parse(root).unwrap(),
             Expected::Refused { .. } => {
                 let mut decoder = DCtx::create();
-                entry(frame, Some(frame.len()), &mut 0, &mut decoder, |_, _, _| {})
-                    .map_or(Root([0; 32]), |(root, _)| root)
+                entry(
+                    frame,
+                    Some(frame.len()),
+                    &mut 0,
+                    ARCHIVE_LIMIT,
+                    &mut decoder,
+                    |_, _, _| {},
+                )
+                .map_or(Root([0; 32]), |(root, _)| root)
             }
         };
         wrapped.raw(MAGIC);

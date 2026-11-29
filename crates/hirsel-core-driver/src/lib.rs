@@ -33,6 +33,7 @@ pub mod sdk;
 pub mod sdk_command;
 #[cfg(test)]
 mod secret_prompt_fixture;
+pub mod store_retain;
 mod tape_cli;
 #[cfg(test)]
 mod terminal_fixture;
@@ -172,7 +173,6 @@ mod body;
 mod program_exports;
 pub use program_exports::PackExportDecl;
 use program_exports::{ProgramExport, ProgramExportRole};
-
 #[derive(Clone)]
 pub struct CheckProduct {
     authority: reachability::authority::Facts,

@@ -476,8 +476,7 @@ pub fn main(from: Dir, to: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, 
     if verb == "plan-backup" || verb == "publish-backup" {
         return backup_pitr(from, to, c, r, tasks, out, err, argv, verb)
     }
-    if verb == "publication-retain" || verb == "publication-retain-create" || verb ==
-        "publication-export" || verb == "publication-release" {
+    if verb == "publication-export" || verb == "publication-release" {
         return publication_action(verb, from, to, c, r, tasks, out, err, argv)
     }
     Error(Exit(status: 2u8))

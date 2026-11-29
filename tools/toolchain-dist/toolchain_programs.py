@@ -78,7 +78,39 @@ def pack(compiler, sources, output, work, names):
             shutil.copyfile(archive, prefix / 'core-packages' / archive.name)
 
 
-def helpers(product, root, source, work, host_image):
+def store_retain(compiler, product, libraries, archive, kit, llvm_ar, work, output):
+    from link_exec_helper import main as link_host
+
+    helpers = hcfg.product(product, compiler)['helpers']
+    target = {'x86_64': 'x86_64-unknown-linux-gnu', 'arm64': 'aarch64-apple-darwin'}[platform.machine()]
+    work.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=work, prefix='store-retain-') as directory:
+        directory = Path(directory)
+        staged = directory / 'libraries'
+        programs = staged / 'programs'
+        programs.mkdir(parents=True)
+        for library in ('core', 'std'):
+            (staged / library).symlink_to((libraries / library).resolve(), target_is_directory=True)
+        for package in ('platform', 'runner', 'store'):
+            shutil.copytree(libraries / 'programs' / package, programs / package,
+                            ignore=shutil.ignore_patterns('hirsel.lock', 'hirsel.laws', 'corpus'))
+        (programs / 'hirsel.hcfg').write_text('pkg_v1.Workspace(members: ["platform", "runner", "store"])\n')
+        objects = directory / 'objects'
+        subprocess.run([compiler, '--emit-store-retain-objects', programs / 'platform',
+                        '--entry', f"platform@1/{helpers['store_tool']['entry']}", '--emit', 'module',
+                        '--source-core', '--source-std', '--libraries', staged,
+                        '--set', 'build.root_limit=1073741824', '--store', directory / 'cas',
+                        '-o', objects], stdout=subprocess.DEVNULL, check=True)
+        native = directory / 'store.a'
+        # Relative, fixed member names keep the link independent of the scratch path.
+        (objects / 'members.rsp').write_text(''.join(f'{p.name}\n' for p in sorted(objects.glob('*.o'))))
+        archive_format = 'darwin' if target.endswith('-darwin') else 'gnu'
+        subprocess.run([llvm_ar.resolve(), 'rcsD', f'--format={archive_format}', native.resolve(),
+                        '@members.rsp'], cwd=objects, check=True)
+        link_host(kit, target, archive, output, [native])
+
+
+def helpers(product, root, source, work, host_image, retain_image):
     cwd, fd = ('.', '/dev/fd') if platform.system() == 'Darwin' else ('/proc/self/cwd', '/proc/self/fd')
     product = hcfg.product(product, root / 'hirsel')
     values = dict(product['sockets'], cwd=cwd, fd=fd)
@@ -86,6 +118,9 @@ def helpers(product, root, source, work, host_image):
     directory = root / 'libexec/hirsel'
     directory.mkdir(parents=True, exist_ok=True)
     for name, helper in product['helpers'].items():
+        if name == 'store_retain':
+            shutil.copy2(retain_image, directory / name)
+            continue
         package_name = helper.get('package', source.name)
         if package_name not in staged_packages:
             staged = work / package_name
@@ -104,7 +139,8 @@ if __name__ == '__main__':
     if command == 'pack':
         pack(*map(Path, args[:4]), args[4:])
     elif command == 'helpers':
-        product, root, source, work, host_image = map(Path, args)
-        helpers(product, root, source, work, host_image)
+        helpers(*map(Path, args))
+    elif command == 'store-retain':
+        store_retain(*map(Path, args))
     else:
         sys.exit(f'toolchain_programs.py: unknown command {command}')

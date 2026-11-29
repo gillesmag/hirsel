@@ -20,7 +20,7 @@ pub use crate::code_store::ObjectKind;
 use crate::code_store::{CodeStore, Object};
 use crate::publication_closure::ExactClosure;
 pub(crate) use bundle::frame_limit as publication_bundle_limit;
-pub(crate) use bundle::publication_entries;
+pub(crate) use bundle::{AdmittedPublication, admit_publication, send_candidate};
 pub use bundle::{admit_bundle, export_bundle};
 pub(crate) use exchange::send_release_until;
 pub use exchange::{ControlConnection, send_release};

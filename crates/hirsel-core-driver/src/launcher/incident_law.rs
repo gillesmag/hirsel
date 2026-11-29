@@ -15,14 +15,12 @@ use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 
 #[test]
-fn retained_incident_replays_without_launcher_and_refuses_wrong_build() {
+fn incident_retain_refuses_wrong_build_and_defers_admission() {
     let dir = tempfile::tempdir().unwrap();
     let work = dir.path().canonicalize().unwrap();
-    let (_, _, tool) = super::source_laws::store_tool(&work);
+    let tool = work.join("unused-store-tool");
     let sender = work.join("sender");
-    let receiver = work.join("receiver");
     fs::create_dir(&sender).unwrap();
-    fs::create_dir(&receiver).unwrap();
     let source = work.join("source");
     fs::create_dir(&source).unwrap();
     let state = private_dir(source.join("state")).unwrap();
@@ -95,7 +93,7 @@ fn retained_incident_replays_without_launcher_and_refuses_wrong_build() {
     } = rig;
     drop(launcher);
     let limits = limits();
-    let sender = OwnerPublications::open_with_tool(&sender, 1 << 29, tool.clone()).unwrap();
+    let sender = OwnerPublications::open_with_tool(&sender, 1 << 29, tool.clone(), tool).unwrap();
     let socket = UnixListener::bind(state.join("operator.sock")).unwrap();
     let resolver = std::thread::spawn(move || {
         reply_pin(&socket, id, &other);
@@ -109,37 +107,15 @@ fn retained_incident_replays_without_launcher_and_refuses_wrong_build() {
         error.downcast_ref::<AdmissionError>(),
         Some(AdmissionError::Binding("recording build differs"))
     ));
-    let retained = sender
+    let error = sender
         .retain_incident(&state, &tape, &limits, true)
-        .unwrap();
-    let actual = resolver.join().unwrap();
-
-    // The operator pin and every original capture file can now go.
-    fs::remove_dir_all(&source).unwrap();
-    let bundle = sender.export_incident(&retained, &limits).unwrap();
-    sender.release_incident(&retained).unwrap();
-    assert_eq!(
-        sender
-            .export_incident(&retained, &limits)
-            .unwrap_err()
-            .to_string(),
-        "RevisionUnknown"
-    );
-
-    let receiver = OwnerPublications::open_with_tool(&receiver, 1 << 29, tool).unwrap();
-    let trusted = |assembly: &AssemblyRecord| assembly.identity == actual.identity;
-    let imported = receiver
-        .import_incident(retained.incident, &bundle, &limits, true, trusted)
-        .unwrap();
-    drop(bundle);
-    let output = work.join("sealed");
-    receiver
-        .replay_incident(&imported, &limits, trusted, Some(&output))
-        .unwrap();
-    assert!(
-        output.is_dir(),
-        "the recording reader did not seal the replay"
-    );
+        .unwrap_err();
+    resolver.join().unwrap();
+    assert!(matches!(
+        error.downcast_ref::<AdmissionError>(),
+        Some(AdmissionError::Unsupported("incident retention"))
+    ));
+    assert_eq!(fs::read_dir(work.join("sender")).unwrap().count(), 0);
 }
 
 fn reply_pin(socket: &UnixListener, id: [u8; 16], record: &AssemblyRecord) {

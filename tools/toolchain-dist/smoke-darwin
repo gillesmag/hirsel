@@ -36,7 +36,7 @@ fi
 llvm=$(python3 "$tools/product.py" llvm-path)
 codesign -v --strict "$prefix/hirsel" "$prefix/bin/ld.lld" "$prefix/$llvm" \
     "$prefix/libexec/hirsel/pin_reader" \
-    "$prefix/libexec/hirsel/store_tool" demo/program demo/program-llvm demo/matched-program "$witness/app-mac"
+    "$prefix/libexec/hirsel/store_tool" "$prefix/libexec/hirsel/store_retain" demo/program demo/program-llvm demo/matched-program "$witness/app-mac"
 demo/program-llvm
 cmp demo/matched-program "$witness/app-mac"
 "$witness/app-mac"

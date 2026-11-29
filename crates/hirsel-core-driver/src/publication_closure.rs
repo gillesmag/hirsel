@@ -2,6 +2,7 @@
 //! using its own canonical decoder and binding rules.
 
 use std::collections::BTreeMap;
+use std::io::{self, Write};
 use std::io::{BufRead, Read};
 
 pub(crate) const MAGIC: &[u8; 8] = b"HIRSCLOS";
@@ -26,6 +27,19 @@ pub(crate) fn write_header(root: Key, count: usize, mut write: impl FnMut(&[u8])
     write(&[VERSION]);
     root.write(&mut write);
     write_number(count, write);
+}
+
+pub(crate) fn write_bundle_prefix(out: &mut impl Write, root: Key, count: usize) -> io::Result<()> {
+    let mut prefix = Vec::with_capacity(52);
+    write_header(root, count, |bytes| prefix.extend_from_slice(bytes));
+    out.write_all(&prefix)
+}
+
+pub(crate) fn write_member_prefix(out: &mut impl Write, key: Key, len: usize) -> io::Result<()> {
+    let mut prefix = Vec::with_capacity(43);
+    key.write(|bytes| prefix.extend_from_slice(bytes));
+    write_number(len, |bytes| prefix.extend_from_slice(bytes));
+    out.write_all(&prefix)
 }
 
 pub(crate) fn write_number(mut number: usize, mut write: impl FnMut(&[u8])) {

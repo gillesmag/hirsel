@@ -20,16 +20,30 @@ fn emit_export_adapter(
     export: &PackExportDecl,
     options: &NativeOptions,
 ) -> Result<Vec<u8>, NativeStop> {
+    emit_adapter(export, options, &export.adapter_symbol)
+}
+
+fn emit_adapter(
+    export: &PackExportDecl,
+    options: &NativeOptions,
+    symbol: &str,
+) -> Result<Vec<u8>, NativeStop> {
     let instance = crate::program_exports::adapter_identity(&Identity::plain(export.path.clone()));
     let object_key = ContentHash::of_parts(
         "hirsel.pack-export-object.v1",
         [
-            export.adapter_symbol.as_bytes(),
+            symbol.as_bytes(),
             &export.signature.0,
             options.target.as_bytes(),
         ],
     );
-    let symbols = export.module.link_symbols();
+    let mut symbols = export.module.link_symbols();
+    if let Some(name) = symbols
+        .iter_mut()
+        .find(|name| **name == export.adapter_symbol)
+    {
+        *name = symbol.to_owned();
+    }
     let obj = super::emit_unit(&export.module, || symbols, options, object_key, &instance)
         .map_err(|message| NativeStop::Emit {
             definition: export.path.clone(),
@@ -168,6 +182,61 @@ pub(super) fn pack(
 }
 
 impl CheckProduct {
+    /// Emit the fixed host-tool adapter, its layout, and all reached native objects.
+    pub(crate) fn store_retain_objects(
+        &self,
+        entry: &DefPath,
+        options: &NativeOptions,
+    ) -> Result<(), NativeStop> {
+        let mut options = options.clone();
+        options.output_kind = hirsel_core_layout::OutputKind::Executable;
+        options.observed = Some(Arc::new(crate::tool_inputs::module_toolchain(
+            &options.target,
+        )));
+        let export = self
+            .pack_exports
+            .get(entry)
+            .ok_or_else(|| build_error("missing Store retain adapter"))?;
+        let layout = crate::program_exports::store_retain_layout(export).ok_or_else(|| {
+            build_error("Store retain adapter has a different signature or layout")
+        })?;
+        let target = Target::from_triple(&options.target)
+            .ok_or_else(|| build_error("unknown Store retain target"))?;
+        let reached = self.reachable_objects(entry, &options)?;
+        let instances = reached.require_native(self, entry, &options)?;
+        let mut items = BTreeSet::new();
+        for instance in instances {
+            items.extend(reached.materialized.items(instance)?);
+        }
+        let rows = self.link_rows(None, &[], &items.into_iter().collect::<Vec<_>>(), false)?;
+        let sources = self.source_map(&rows)?;
+        let revisions = reached
+            .revisions()?
+            .into_iter()
+            .map(|(id, hash)| (hirsel_core_ir::revision_symbol(id.digest()), hash.0))
+            .collect::<Vec<_>>();
+        let support =
+            crate::native_entry::emit_store_retain_support(target, &sources, &revisions, layout)
+                .map_err(build_error)?;
+        let (objects, _) = self.emit_reached(entry, &reached, &options)?;
+        let refs = objects.iter().collect::<Vec<_>>();
+        let members =
+            super::link_input::object_members(&refs, &mut crate::reach::ReachCounters::default())?
+                .map_err(|damaged| {
+                    build_error(format_args!("damaged Store retain object: {damaged:?}"))
+                })?;
+        std::fs::create_dir(&options.output)?;
+        std::fs::write(options.output.join("layout.o"), support)?;
+        std::fs::write(
+            options.output.join("adapter.o"),
+            emit_adapter(export, &options, "hirsel_store_retain_adapter")?,
+        )?;
+        for (i, bytes) in members.into_iter().enumerate() {
+            std::fs::write(options.output.join(format!("member-{i}.o")), bytes)?;
+        }
+        Ok(())
+    }
+
     /// Build a multi-export `.hirsel-mod` containing every closed function listed in
     /// `exports` with its PACK-15 typed export adapter and `PACK-14` (`hirsel.pack-export.v1`)
     /// signature digest on either Cranelift or LLVM.

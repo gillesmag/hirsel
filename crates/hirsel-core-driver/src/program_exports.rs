@@ -222,3 +222,181 @@ impl CheckProduct {
         Ok(())
     }
 }
+
+pub(crate) fn store_retain_layout(
+    export: &PackExportDecl,
+) -> Option<crate::store_retain::layout::Layout> {
+    use hirsel_core_ir::{Loan, Param, PlaceTy, Scalar, Ty};
+    use hirsel_core_layout::{Cleanup, Encoding, FieldTy, Fixed, Layout, RecipeRow, TypeRef};
+
+    fn fixed(layouts: &[RecipeRow], row: TypeRef) -> Option<&Fixed> {
+        match &layouts.get(row.index())?.layout {
+            Layout::Fixed(layout) => Some(layout),
+            Layout::Compact(_) => None,
+        }
+    }
+
+    fn record<'a>(
+        module: &'a hirsel_core_ir::Module,
+        layouts: &'a [RecipeRow],
+        row: TypeRef,
+        names: &[&str],
+    ) -> Option<(&'a [hirsel_core_layout::Field], &'a [u64])> {
+        let fields = module.types[row.index()].fields(None)?;
+        let [offsets] = fixed(layouts, row)?.offsets.as_slice() else {
+            return None;
+        };
+        fields
+            .iter()
+            .map(|field| field.name.as_str())
+            .eq(names.iter().copied())
+            .then_some((fields, offsets.as_slice()))
+    }
+
+    fn key(
+        module: &hirsel_core_ir::Module,
+        layouts: &[RecipeRow],
+        field: &FieldTy,
+    ) -> Option<(u64, u64)> {
+        let FieldTy::Inline(row) = field else {
+            return None;
+        };
+        let (fields, offsets) = record(module, layouts, *row, &["kind", "digest"])?;
+        let [kind, digest] = offsets else { return None };
+        (fields[0].ty == FieldTy::Scalar(Scalar::U8) && bytes(&fields[1].ty))
+            .then_some((*kind, *digest))
+    }
+
+    fn bytes(ty: &FieldTy) -> bool {
+        matches!(ty, FieldTy::Seq(elem) if **elem == FieldTy::Scalar(Scalar::U8))
+    }
+
+    let module = &export.module;
+    let adapter = module
+        .functions
+        .iter()
+        .find(|function| function.pack_export)?;
+    let signature = &module.signatures[adapter.signature.index()];
+    let word = Param::Value(Ty::Scalar(Scalar::U64));
+    let [
+        dir,
+        clock,
+        random,
+        tasks,
+        room,
+        Param::Value(Ty::Scalar(Scalar::Bool)),
+        Param::Address {
+            place: PlaceTy::Declared(argument),
+            loan: Loan::View,
+        },
+    ] = signature.params.as_slice()
+    else {
+        return None;
+    };
+    if !export.waits
+        || [dir, clock, random, tasks, room]
+            .into_iter()
+            .any(|p| *p != word)
+        || !signature.anchors.is_empty()
+        || !signature.results.is_empty()
+        || signature.never
+    {
+        return None;
+    }
+    let layouts = hirsel_core_layout::compute(&module.types).ok()?;
+    let argument = TypeRef(argument.0);
+    let argument_layout = fixed(&layouts, argument)?;
+    let (fields, offsets) = record(module, &layouts, argument, &["root", "members"])?;
+    let [root, members] = offsets else {
+        return None;
+    };
+    let (root_kind, root_digest) = key(module, &layouts, &fields[0].ty)?;
+    let FieldTy::Seq(elem) = &fields[1].ty else {
+        return None;
+    };
+    let FieldTy::Inline(member) = **elem else {
+        return None;
+    };
+    let (parts, offsets) = record(module, &layouts, member, &["key", "canonical"])?;
+    let [key_offset, member_bytes] = offsets else {
+        return None;
+    };
+    let (member_kind, member_digest) = key(module, &layouts, &parts[0].ty)?;
+    if !bytes(&parts[1].ty) {
+        return None;
+    }
+    let (member_stride, member_align, member_logical) =
+        hirsel_core_layout::field_size(&module.types, &layouts, elem);
+    let member_native_kind =
+        match hirsel_core_layout::cleanup_class(&module.types, &layouts, &fields[1].ty)? {
+            Cleanup::Terminal => hirsel_core_rt::abi_layout::NATIVE_PLAIN,
+            Cleanup::Dynamic => hirsel_core_rt::abi_layout::NATIVE_GRAPH,
+            _ => return None,
+        };
+
+    let result = TypeRef(signature.dest?.0);
+    let result_layout = fixed(&layouts, result)?;
+    let tag = result_layout.tag?;
+    if tag.width != 1 || tag.encoding != Encoding::Direct || !layouts[result.index()].plain {
+        return None;
+    }
+    let [ok, error] = result_layout.offsets.as_slice() else {
+        return None;
+    };
+    let ([hold_offset], [error_offset]) = (ok.as_slice(), error.as_slice()) else {
+        return None;
+    };
+    let [payload] = module.types[result.index()].fields(Some(0))? else {
+        return None;
+    };
+    let [problem] = module.types[result.index()].fields(Some(1))? else {
+        return None;
+    };
+    let FieldTy::Inline(hold) = payload.ty else {
+        return None;
+    };
+    if problem.ty != FieldTy::Scalar(Scalar::U8) {
+        return None;
+    }
+    let (hold_fields, hold_offsets) = record(module, &layouts, hold, &["store", "version"])?;
+    let [store_offset, version] = hold_offsets else {
+        return None;
+    };
+    let FieldTy::Inline(store_id) = hold_fields[0].ty else {
+        return None;
+    };
+    let (id_fields, id_offsets) = record(module, &layouts, store_id, &["hi", "lo"])?;
+    let [hi, lo] = id_offsets else { return None };
+    if id_fields
+        .iter()
+        .chain([&hold_fields[1]])
+        .any(|f| f.ty != FieldTy::Scalar(Scalar::U64))
+    {
+        return None;
+    }
+    Some(crate::store_retain::layout::Layout {
+        argument_size: argument_layout.size,
+        argument_align: argument_layout.align,
+        argument_charge: hirsel_core_layout::charge::round8(
+            layouts[argument.index()].logical_size?,
+        )?,
+        root_kind: *root + root_kind,
+        root_digest: *root + root_digest,
+        members: *members,
+        member_stride,
+        member_align,
+        member_logical,
+        member_native_kind: u64::from(member_native_kind),
+        member_kind: key_offset + member_kind,
+        member_digest: key_offset + member_digest,
+        member_bytes: *member_bytes,
+        result_size: result_layout.size,
+        result_align: result_layout.align,
+        result_charge: hirsel_core_layout::charge::round8(layouts[result.index()].logical_size?)?,
+        result_tag: tag.offset,
+        result_error: *error_offset,
+        result_hi: hold_offset + store_offset + hi,
+        result_lo: hold_offset + store_offset + lo,
+        result_version: hold_offset + version,
+    })
+}

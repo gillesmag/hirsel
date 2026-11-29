@@ -1,13 +1,13 @@
 //! The local Store owner interface. The Store helper inherits the owner's
 //! pre-opened directory grant and uses the same Store engine as serving.
-use crate::code_admission::{AdmissionLimits, NativeSemantics, ObjectKind, publication_entries};
+use crate::code_admission::{AdmissionError, AdmissionLimits, ObjectKind, send_candidate};
 use crate::code_store::CodeStore;
 use crate::operator_cli::store_process;
 use crate::publication_closure::Key;
 use crate::{CheckProduct, ContentHash, DefPath, NativeOptions};
 use hirsel_core_ir::release_recipe::{Export, Role};
 use std::fs::{File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -25,6 +25,7 @@ pub struct OwnerPublications {
     store: File,
     room: u64,
     tool: PathBuf,
+    retain_tool: PathBuf,
 }
 
 impl OwnerPublications {
@@ -34,15 +35,26 @@ impl OwnerPublications {
             directory,
             room,
             crate::operator_cli::installed("store_tool")?,
+            crate::operator_cli::installed("store_retain")?,
         )?)
     }
 
-    pub(crate) fn open_with_tool(directory: &Path, room: u64, tool: PathBuf) -> io::Result<Self> {
+    pub(crate) fn open_with_tool(
+        directory: &Path,
+        room: u64,
+        tool: PathBuf,
+        retain_tool: PathBuf,
+    ) -> io::Result<Self> {
         let store = OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_DIRECTORY)
             .open(directory)?;
-        Ok(Self { store, room, tool })
+        Ok(Self {
+            store,
+            room,
+            tool,
+            retain_tool,
+        })
     }
 
     /// Publish from the ordinary compiler's checked product. The owner authorizes the
@@ -70,47 +82,80 @@ impl OwnerPublications {
         if !authorized(root, &declared) {
             return Err("Publish authority denied".into());
         }
-        drop((publication, reached));
-        let entries = publication_entries(&code, root, limits, &NativeSemantics)?;
         let key = Key {
             kind: ObjectKind::Recipe.code(),
             digest: root.0,
         };
-        let hold = self.retain(key, entries.len(), entries, create_store)?;
+        let hold = self.retain(key, limits, create_store, |pipe| {
+            send_candidate(pipe, &code, &publication, limits)
+        })?;
         Ok(RetainedPublication { recipe: root, hold })
     }
 
-    pub(super) fn retain<B: AsRef<[u8]>>(
+    pub(crate) fn retain(
         &self,
         root: Key,
-        len: usize,
-        entries: impl IntoIterator<Item = (Key, B)>,
+        limits: &AdmissionLimits,
         create_store: bool,
+        send: impl FnOnce(std::process::ChildStdin) -> Result<(), AdmissionError> + Send,
     ) -> Result<Vec<u8>, Error> {
-        let scratch = tempfile::tempdir()?;
-        let input = File::create(scratch.path().join("input"))?;
-        let mut writer = io::BufWriter::new(input);
-        write_key(&mut writer, root.kind, &root.digest)?;
-        write_count(&mut writer, len)?;
-        for (key, bytes) in entries {
-            let bytes = bytes.as_ref();
-            write_key(&mut writer, key.kind, &key.digest)?;
-            write_count(&mut writer, bytes.len())?;
-            writer.write_all(bytes)?;
+        let store = self.lock_store()?;
+        let mut child = store_process::retain_command(&self.retain_tool, &store)
+            .args(crate::store_retain::protocol::arguments(
+                root,
+                self.room,
+                limits,
+                create_store,
+            ))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| format!("could not start Store retain: {error}"))?;
+        let pipe = child.stdin.take().expect("piped stdin");
+        let stdout = child.stdout.take().expect("piped stdout");
+        let mut stderr = child.stderr.take().expect("piped stderr");
+        let mut hold = Vec::new();
+        let mut diagnostic = Vec::new();
+        let (sent, read, reported) = std::thread::scope(|scope| {
+            let sender = std::thread::Builder::new().spawn_scoped(scope, move || {
+                block_sigpipe_for_sender()?;
+                send(pipe)
+            });
+            // Drain diagnostics while sending. The helper writes at most one
+            // 24-byte acknowledgement, which fits in stdout's pipe.
+            let reported = stderr.read_to_end(&mut diagnostic);
+            drop(stderr);
+            let read = stdout.take(25).read_to_end(&mut hold);
+            let sent = match sender {
+                Ok(sender) => sender.join().expect("Store retain sender"),
+                Err(error) => Err(AdmissionError::Io(error)),
+            };
+            (sent, read, reported)
+        });
+        let status = child.wait();
+        if let Err(error) = &sent
+            && !matches!(error, AdmissionError::Disconnected)
+        {
+            return Err(format!("could not send Store retain: {error}").into());
         }
-        writer.flush()?;
-        let bytes = writer.get_ref().metadata()?.len();
-        drop(writer);
-        let verb = if create_store {
-            "publication-retain-create"
-        } else {
-            "publication-retain"
-        };
-        let hold = self.operation(verb, scratch.path(), bytes, 24)?;
-        if hold.len() != 24 {
-            return Err("Store publication acknowledgement has an invalid reference".into());
+        let lost = |error| format!("Store retain acknowledgement lost: {error}");
+        let status = status.map_err(lost)?;
+        read.map_err(lost)?;
+        reported.map_err(lost)?;
+        let detail = String::from_utf8_lossy(&diagnostic);
+        match status.code() {
+            Some(0) if sent.is_ok() && hold.len() == 24 => Ok(hold),
+            Some(1 | 65 | 75 | 103) if hold.is_empty() => {
+                Err(format!("Store retain refused ({status}): {}", detail.trim()).into())
+            }
+            _ if sent.is_err() => Err("could not send Store retain: receiver disconnected".into()),
+            _ => Err(format!(
+                "Store retain acknowledgement lost ({status}): {}",
+                detail.trim()
+            )
+            .into()),
         }
-        Ok(hold)
     }
 
     /// Acquire the full CAC-1 bundle before releasing the Store writer lock.
@@ -145,13 +190,7 @@ impl OwnerPublications {
         Ok(())
     }
 
-    fn operation(
-        &self,
-        verb: &str,
-        scratch: &Path,
-        input_bytes: u64,
-        output_limit: u64,
-    ) -> Result<Vec<u8>, Error> {
+    fn lock_store(&self) -> io::Result<File> {
         use rustix::fs::{Mode, OFlags, openat};
         // Each operation has its own open file description for the directory lock.
         // The Store helper also takes the normal Store writer lock.
@@ -162,6 +201,17 @@ impl OwnerPublications {
             Mode::empty(),
         )?);
         store.lock()?;
+        Ok(store)
+    }
+
+    fn operation(
+        &self,
+        verb: &str,
+        scratch: &Path,
+        input_bytes: u64,
+        output_limit: u64,
+    ) -> Result<Vec<u8>, Error> {
+        let store = self.lock_store()?;
         let scratch = File::open(scratch)?;
         let mut child = store_process::command_for(&self.tool, &store, &scratch)
             .args([verb, &self.room.to_string(), &input_bytes.to_string()])
@@ -189,14 +239,20 @@ impl OwnerPublications {
     }
 }
 
-fn write_count(writer: &mut impl Write, count: usize) -> io::Result<()> {
-    let count = u32::try_from(count)
-        .map_err(|_| io::Error::other("publication value exceeds codec count"))?;
-    writer.write_all(&count.to_le_bytes())
-}
-
-fn write_key(writer: &mut impl Write, kind: u8, digest: &[u8; 32]) -> io::Result<()> {
-    writer.write_all(&[kind])?;
-    write_count(writer, digest.len())?;
-    writer.write_all(digest)
+// This thread exits after sending. Its pipe's pending SIGPIPE ends with it,
+// and the process keeps the caller's original disposition and signal mask.
+fn block_sigpipe_for_sender() -> io::Result<()> {
+    // SAFETY: the set is initialized before use and pthread_sigmask affects
+    // only this dedicated sender thread.
+    let error = unsafe {
+        let mut set = std::mem::zeroed();
+        libc::sigemptyset(&mut set);
+        libc::sigaddset(&mut set, libc::SIGPIPE);
+        libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut())
+    };
+    if error == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::from_raw_os_error(error))
+    }
 }

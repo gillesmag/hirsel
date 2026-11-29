@@ -51,6 +51,9 @@
     "libexec/hirsel/store_tool": {
       "contents": "the Hirsel store backup and restore tool, linked with the shipped runtime archive"
     },
+    "libexec/hirsel/store_retain": {
+      "contents": "the permitted Store publication receiver and statically linked Hirsel Store entry"
+    },
     "libexec/hirsel/.hirsel-debug/*.debug": {
       "contents": "detached debug information for the platform executables"
     },

@@ -312,6 +312,16 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
 pub fn main(mut args: Vec<String>) -> ! {
     if args
         .first()
+        .is_some_and(|arg| arg == module::STORE_RETAIN_WORKER)
+    {
+        args[0] = "build".into();
+        let error = run(args)
+            .err()
+            .expect("a one-shot worker exits in conclude");
+        std::process::exit(report_request_error(error.as_ref()));
+    }
+    if args
+        .first()
         .is_some_and(|arg| arg == hirsel_core_ids::module_build::WORKER)
     {
         args[0] = "build".into();

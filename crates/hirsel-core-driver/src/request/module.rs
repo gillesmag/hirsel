@@ -3,7 +3,18 @@ use super::{CheckRequest, Driver, Meter, NativeOptions, Outcome, conclude, outpu
 use hirsel_core_ids::{DefPath, module_build::ModuleBuild};
 use std::io::{self, BufRead};
 
+pub(super) const STORE_RETAIN_WORKER: &str = "--emit-store-retain-objects";
+
+fn store_retain_worker() -> bool {
+    std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(STORE_RETAIN_WORKER))
+}
+
 pub(super) fn exports() -> io::Result<Vec<DefPath>> {
+    if store_retain_worker() {
+        return Ok(vec![
+            DefPath::from_full("platform@1/store_tool/retain").unwrap(),
+        ]);
+    }
     if !super::launch::module_worker() {
         return Ok(Vec::new());
     }
@@ -38,11 +49,15 @@ pub(super) fn build(
             ModuleBuild::ToolRefusal
         }
     } else {
-        match product.build_pack_module(exports, options) {
-            Ok(bytes) => {
-                std::fs::write(&options.output, bytes)?;
-                ModuleBuild::Built
-            }
+        let built = if store_retain_worker() {
+            product.store_retain_objects(&exports[0], options)
+        } else {
+            product
+                .build_pack_module(exports, options)
+                .and_then(|bytes| Ok(std::fs::write(&options.output, bytes)?))
+        };
+        match built {
+            Ok(()) => ModuleBuild::Built,
             Err(crate::NativeStop::Module(reason) | crate::NativeStop::Entry(reason)) => {
                 ModuleBuild::Unsupported(reason)
             }
