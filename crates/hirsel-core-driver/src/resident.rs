@@ -780,7 +780,7 @@ fn serve_requests(
         drop(fds);
         let cwd = PathBuf::from(OsString::from_vec(request.cwd));
         CLIENT.with_borrow_mut(|client| *client = stream.try_clone().ok());
-        if std::env::var_os("HIRSEL_TRACE_REQUEST_PHASES").is_some_and(|v| v == "1") {
+        if crate::meter::trace::enabled() {
             crate::meter::trace::begin();
         }
         let outcome = if std::env::set_current_dir(&cwd).is_ok() {

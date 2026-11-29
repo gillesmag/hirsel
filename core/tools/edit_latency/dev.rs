@@ -1,0 +1,269 @@
+use super::{Run, run_command};
+use serde_json::{Value, json};
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader};
+use std::path::PathBuf;
+use std::process::{Child, ChildStdout, Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+const PLACE: &str =
+    include_str!("../../../crates/hirsel-core-driver/src/testdata/dev_place.hirsel");
+
+struct Dev {
+    child: Child,
+    stop: Command,
+    output: BufReader<ChildStdout>,
+    log: BufReader<File>,
+    source: PathBuf,
+    sequence: u64,
+    active: Value,
+}
+
+struct Attempt {
+    elapsed: Duration,
+    receipt: Value,
+    work: Value,
+    unchanged: bool,
+}
+
+impl Dev {
+    fn record(&mut self) -> (Instant, Value) {
+        let mut line = String::new();
+        assert_ne!(
+            self.output.read_line(&mut line).unwrap(),
+            0,
+            "dev stream ended"
+        );
+        let observed = Instant::now();
+        (observed, serde_json::from_str(&line).unwrap())
+    }
+
+    fn attempt(&mut self, run: &Run, start: Instant, expected: &str) -> Attempt {
+        self.sequence += 1;
+        let sequence = self.sequence.to_string();
+        let (_, begin) = self.record();
+        let (end, terminal) = self.record();
+        let mut work = serde_json::Map::new();
+        let mut unchanged = false;
+        let mut notes = String::new();
+        loop {
+            let mut line = String::new();
+            if self.log.read_line(&mut line).unwrap() == 0 {
+                break;
+            }
+            if let Some(json) = line.strip_prefix("hirsel-build-work ") {
+                let entry: serde_json::Map<String, Value> = serde_json::from_str(json).unwrap();
+                for (name, value) in entry {
+                    assert!(work.insert(name, value).is_none(), "{line}");
+                }
+            }
+            unchanged |= line.trim_end() == "hirsel dev: unchanged";
+            notes.push_str(&line);
+        }
+
+        let attempted = &begin["payload"]["attempted"];
+        let receipt = &terminal["payload"];
+        assert_eq!(begin["payload"]["state"], "Building", "{begin}");
+        assert_eq!(begin["operation"], sequence, "{begin}");
+        assert_eq!(attempted["sequence"], sequence, "{begin}");
+        assert_eq!(begin["payload"]["active"], self.active, "{begin}");
+        assert_eq!(terminal["kind"], "event", "{terminal}");
+        assert_eq!(terminal["operation"], sequence, "{terminal}");
+        assert_eq!(receipt["attempted"], *attempted, "{terminal}");
+        assert_eq!(receipt["state"], expected, "{terminal}\n{notes}");
+
+        // Select the edit independently with dev's disk identity. The stream
+        // supplies the timestamp. Waiting here cannot enter that interval.
+        let (code, wait) = response(
+            run.command(self.source.parent().unwrap())
+                .args(["dev", "wait", "--json"]),
+        );
+        assert_eq!(code, i32::from(expected == "Failed"), "{wait}");
+        assert_eq!(wait["result"]["attempted"], *attempted, "{wait}");
+        for field in ["active", "superseded", "state"] {
+            assert_eq!(wait["result"][field], receipt[field], "{wait}");
+        }
+        if expected == "Activated" {
+            let active = &receipt["active"];
+            assert!(active["release"].is_string(), "{terminal}");
+            assert_ne!(
+                active["generation"], self.active["generation"],
+                "{terminal}"
+            );
+            assert_eq!(receipt["superseded"], self.active, "{terminal}");
+            self.active = active.clone();
+        } else {
+            assert!(receipt["superseded"].is_null(), "{terminal}");
+            assert_eq!(receipt["active"], self.active, "{terminal}");
+            let (code, ready) = response(run.command(self.source.parent().unwrap()).args([
+                "status",
+                "--context",
+                "dev",
+                "--ready",
+                "--json",
+            ]));
+            assert_eq!(code, 0, "{ready}");
+            assert_eq!(ready["result"]["active"], self.active, "{ready}");
+        }
+
+        assert!(work.contains_key("parsed_bytes"), "{notes}");
+        if expected == "Activated" || unchanged {
+            assert!(work["native"]["linked"].is_boolean(), "{notes}");
+        }
+        Attempt {
+            elapsed: end - start,
+            receipt: receipt.clone(),
+            work: Value::Object(work),
+            unchanged,
+        }
+    }
+
+    fn save(&mut self, run: &Run, source: &str, expected: &str) -> Attempt {
+        let mut file = tempfile::NamedTempFile::new_in(self.source.parent().unwrap()).unwrap();
+        std::io::Write::write_all(&mut file, source.as_bytes()).unwrap();
+        let start = Instant::now();
+        file.persist(&self.source).unwrap();
+        self.attempt(run, start, expected)
+    }
+
+    fn finish(&mut self) {
+        run_command(&mut self.stop);
+        let (_, end) = self.record();
+        assert_eq!(end["kind"], "end", "{end}");
+        assert!(self.child.wait().unwrap().success(), "{end}");
+    }
+}
+
+impl Drop for Dev {
+    fn drop(&mut self) {
+        if matches!(self.child.try_wait(), Ok(None)) {
+            if !self.stop.status().is_ok_and(|status| status.success()) {
+                let _ = self.child.kill();
+            }
+            let _ = self.child.wait();
+        }
+    }
+}
+
+fn response(command: &mut Command) -> (i32, Value) {
+    let Output {
+        status,
+        stdout,
+        stderr,
+    } = command.output().unwrap();
+    let value = serde_json::from_slice(&stdout).unwrap_or_else(|error| {
+        panic!(
+            "{command:?}: {error}\n{}\n{}",
+            String::from_utf8_lossy(&stdout),
+            String::from_utf8_lossy(&stderr)
+        )
+    });
+    (status.code().unwrap(), value)
+}
+
+fn release(revision: usize) -> String {
+    PLACE.replace(
+        "DEV_FIXTURE_RELEASE: u64 = 0u64",
+        &format!("DEV_FIXTURE_RELEASE: u64 = {revision}u64"),
+    )
+}
+
+fn sample(run: &mut Run, path: &'static str, attempt: Attempt) {
+    run.sample(
+        path,
+        attempt.elapsed,
+        json!({
+            "receipt": attempt.receipt, "work": attempt.work, "unchanged": attempt.unchanged,
+        }),
+    );
+}
+
+pub(super) fn measure(run: &mut Run) {
+    let fixture = run
+        .repository
+        .join("crates/hirsel-core-driver/src/testdata");
+    let scratch = tempfile::Builder::new()
+        .prefix("edit-latency-dev-")
+        .tempdir_in(&run.dev_scratch)
+        .unwrap();
+    let workspace = scratch.path().join("workspace");
+    fs::create_dir(&workspace).unwrap();
+    run_command(
+        Command::new("/bin/sh")
+            .arg(fixture.join("dev_fixture.sh"))
+            .arg(run.repository.join("core"))
+            .arg(&fixture)
+            .arg(&workspace),
+    );
+
+    let project = workspace.join("runner");
+    let source = project.join("dev_place.hirsel");
+    let log = workspace.join("dev.log");
+    let mut command = run.command(&project);
+    command
+        .args([
+            "dev",
+            "--json",
+            "--listen",
+            "127.0.0.1:0",
+            "--set",
+            "place.n_place=8388608",
+            "--backend",
+            "cranelift",
+            "--source-core",
+            "--source-std",
+            "--runtime",
+        ])
+        .arg(&run.runtime)
+        .arg("--libraries")
+        .arg(workspace.join("libraries"))
+        .env("XDG_CACHE_HOME", scratch.path().join("cache"))
+        .env("HIRSEL_TRACE_REQUEST_PHASES", "1")
+        .stdout(Stdio::piped())
+        .stderr(File::create(&log).unwrap());
+
+    let start = Instant::now();
+    let mut child = command.spawn().unwrap();
+    let output = BufReader::new(child.stdout.take().unwrap());
+    let mut stop = run.command(&project);
+    stop.args(["dev", "stop", "--json"]).stdout(Stdio::null());
+    let mut dev = Dev {
+        child,
+        stop,
+        output,
+        log: BufReader::new(File::open(log).unwrap()),
+        source,
+        sequence: 0,
+        active: Value::Null,
+    };
+    dev.attempt(run, start, "Activated");
+    let original = release(0);
+    let warmed = release(2);
+
+    // Rewrite byte-identical input so the watcher's edit identity changes.
+    // Unchanged snapshots also produce Failed receipts.
+    for _ in 0..run.samples {
+        let attempt = dev.save(run, &original, "Failed");
+        assert!(attempt.unchanged, "same bytes must keep the active image");
+        sample(run, "dev_unchanged", attempt);
+    }
+    dev.save(run, &warmed, "Activated");
+    dev.save(run, &original, "Activated");
+
+    for i in 0..run.samples {
+        let attempt = dev.save(run, &warmed, "Activated");
+        assert_eq!(attempt.work["native"]["linked"], false, "{}", attempt.work);
+        sample(run, "dev_cached_activation", attempt);
+
+        // A distinct entry value makes this a real link miss. Both paths
+        // activate a candidate through the same supervisor.
+        let attempt = dev.save(run, &release(10 + i), "Activated");
+        assert_eq!(attempt.work["native"]["linked"], true, "{}", attempt.work);
+        sample(run, "dev_relink_activation", attempt);
+
+        let attempt = dev.save(run, "pub fn broken(", "Failed");
+        assert!(!attempt.unchanged, "compiler refusal must be distinct");
+        sample(run, "dev_refusal", attempt);
+    }
+    dev.finish();
+}

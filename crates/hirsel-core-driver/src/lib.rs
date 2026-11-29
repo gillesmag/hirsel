@@ -296,6 +296,7 @@ impl Driver {
         pack_exports: &[DefPath],
         mut editor: Option<(&mut lsp::cache::Cache, &mut lsp::cache::Check)>,
     ) -> io::Result<Checked> {
+        let trace_work = meter.trace_build;
         request.inputs.normalise(request.manifest.as_deref());
         #[cfg(test)]
         {
@@ -479,7 +480,7 @@ impl Driver {
                     true,
                 )
             };
-            if MEASURE && parsed {
+            if (MEASURE || trace_work) && parsed {
                 parsed_files.push((file, bytes.len()));
             }
             syntax_diagnostics.extend(output.diagnostics.into_iter().map(|d| (file, d)));
@@ -488,21 +489,7 @@ impl Driver {
             }
             modules.push(output.syntax);
         }
-        meter.finish("parse");
-        if MEASURE {
-            for (file, bytes) in parsed_files {
-                meter.result.source_bytes += bytes as u64;
-                meter.result.tokens += modules[file]
-                    .tree
-                    .tokens
-                    .iter()
-                    .filter(|token| {
-                        !token.kind.is_trivia() && token.kind != hirsel_core_syntax::TokenKind::Eof
-                    })
-                    .count() as u64;
-            }
-            meter.finish("front/input counts");
-        }
+        meter.finish_parse::<MEASURE>(trace_work, sources.len(), &parsed_files, &modules);
         let symbols = Arc::new(symbols);
         let mut index = image_directory.as_ref().map_or_else(
             || NameIndex::new(Arc::clone(&symbols)),
@@ -758,6 +745,8 @@ impl Driver {
                     .filter(|path| !seen.insert(*path))
                     .collect()
             };
+            let mut body_hits = 0;
+            let mut body_checks = 0;
             for f in p.checked_bodies() {
                 let fd = &p.fns[f];
                 if fd.body.is_none() {
@@ -829,6 +818,7 @@ impl Driver {
                 });
                 let mut checked = None;
                 let product = if let Some(product) = cached {
+                    body_hits += 1;
                     publication.rows.insert(
                         fd.path.clone(),
                         check_index::Row {
@@ -838,6 +828,7 @@ impl Driver {
                     );
                     product
                 } else {
+                    body_checks += usize::from(resolution.resource_refusal.is_none());
                     let mut emitter = Emitter::new();
                     let check = match (&mut editor, resolution.resource_refusal.is_some()) {
                         (_, true) => CoreCheck::default(),
@@ -925,6 +916,7 @@ impl Driver {
                 }
             }
             meter.finish("check/lower");
+            meter::trace::body_work(trace_work, body_hits, body_checks);
             if MEASURE {
                 meter.finish_front();
             }

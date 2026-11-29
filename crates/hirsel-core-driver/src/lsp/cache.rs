@@ -22,10 +22,11 @@ pub(crate) struct Cache {
     body_bytes: usize,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub(super) struct Stats {
     pub(super) parse_hits: usize,
     pub(super) parse_misses: usize,
+    pub(super) parsed_bytes: usize,
     pub(super) body_hits: usize,
     pub(super) body_checks: usize,
     pub(super) retained_bytes: usize,
@@ -177,6 +178,7 @@ impl Check {
             return Ok((parsed.output.clone(), false));
         }
         self.stats.parse_misses += 1;
+        self.stats.parsed_bytes += bytes.len();
         let start = symbols.len();
         let output = hirsel_core_resolve::parse_module(bytes, mode, symbols, derive);
         let added = crate::resident::symbol_suffix(symbols, start);

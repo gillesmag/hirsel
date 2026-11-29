@@ -7,6 +7,22 @@ use std::io::{self, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
+pub(crate) fn enabled() -> bool {
+    std::env::var_os("HIRSEL_TRACE_REQUEST_PHASES").is_some_and(|value| value == "1")
+}
+
+pub(crate) fn body_work(enabled: bool, body_hits: usize, body_checks: usize) {
+    if enabled {
+        eprintln!(
+            "hirsel-build-work {}",
+            serde_json::json!({
+                "body_hits": body_hits,
+                "body_checks": body_checks,
+            })
+        );
+    }
+}
+
 thread_local! {
     static ACTIVE: RefCell<Option<Trace>> = const { RefCell::new(None) };
 }

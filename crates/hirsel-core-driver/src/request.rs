@@ -883,6 +883,7 @@ fn run_compiler_request(
             let options = prepared.expect("module worker has native options")?;
             return module::build(request?, &exports, &mut meter, &options, &sources);
         }
+        meter.trace_build = recipe_command && crate::meter::trace::enabled();
         let checked =
             request.and_then(|request| driver.check_recorded(request, &mut meter, record.as_ref()));
         let checked = output::check_result(checked, &sources, command, json)?;
@@ -1072,8 +1073,7 @@ fn run_compiler_request(
     }
     let mut stopped = None;
     let mut module_unsupported = None;
-    // A build whose executable is stored though writing it to the output
-    // failed (D3).
+    // A stored build whose output write failed (D3).
     let mut undelivered = None;
     let native = if native_command && accepted {
         let options = native_options.as_ref().unwrap();

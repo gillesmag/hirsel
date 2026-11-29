@@ -6,13 +6,13 @@ mod hcfg_tests;
 mod image_navigation;
 
 use super::documents::file_uri;
+pub(super) use super::stdio_client::Client;
 use super::stdio_fixture::{P1_APP, at, compare_cli, p1};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::Command;
 
 pub(super) const APP: &str = concat!(
     "pub fn main() -> Result[(), Exit] { Ok(()) }\r\n",
@@ -647,97 +647,23 @@ fn range_text(line: &str, text: &str, row: usize, encoding: &str) -> Value {
     json!({"start": point(line, start, row, encoding), "end": point(line, start + text.len(), row, encoding)})
 }
 
-pub(super) struct Client {
-    child: Child,
-    input: BufWriter<ChildStdin>,
-    output: BufReader<ChildStdout>,
-}
-
 impl Client {
     pub(super) fn start(driver: &Path, directory: &Path, cache: &Path) -> Self {
-        let mut child = crate::host::offline_editor(driver)
-            .arg("lsp")
-            .current_dir(directory)
-            .env("XDG_CACHE_HOME", cache)
-            .env("TMPDIR", directory.join("workspace with spaces"))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let input = BufWriter::new(child.stdin.take().unwrap());
-        let output = BufReader::new(child.stdout.take().unwrap());
-        Self {
-            child,
-            input,
-            output,
-        }
-    }
-
-    fn send(&mut self, message: &Value) {
-        let body = serde_json::to_vec(message).unwrap();
-        write!(self.input, "Content-Length: {}\r\n\r\n", body.len()).unwrap();
-        self.input.write_all(&body).unwrap();
-        self.input.flush().unwrap();
-    }
-
-    fn receive(&mut self) -> Value {
-        let mut header = String::new();
-        if self.output.read_line(&mut header).unwrap() == 0 {
-            panic!("server closed stdout: {:?}", self.child.wait().unwrap());
-        }
-        let length = header
-            .strip_prefix("Content-Length: ")
-            .unwrap_or_else(|| panic!("unexpected stdout: {header}"))
-            .strip_suffix("\r\n")
-            .unwrap()
-            .parse::<usize>()
-            .unwrap();
-        header.clear();
-        self.output.read_line(&mut header).unwrap();
-        assert_eq!(header, "\r\n");
-        let mut body = vec![0; length];
-        self.output.read_exact(&mut body).unwrap();
-        serde_json::from_slice(&body).unwrap()
-    }
-
-    pub(super) fn request(&mut self, id: u64, method: &str, params: Value) {
-        self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
-    }
-
-    pub(super) fn response(&mut self, id: u64) -> Value {
-        loop {
-            let message = self.receive();
-            if message["id"] == id {
-                return message;
-            }
-            assert_eq!(
-                message["method"], "textDocument/publishDiagnostics",
-                "{message}"
-            );
-        }
-    }
-
-    pub(super) fn notify(&mut self, method: &str, params: Value) {
-        self.send(&json!({"jsonrpc":"2.0", "method":method, "params":params}));
+        Self::spawn(
+            crate::host::offline_editor(driver)
+                .current_dir(directory)
+                .env("XDG_CACHE_HOME", cache)
+                .env("TMPDIR", directory.join("workspace with spaces")),
+        )
+        .0
     }
 
     pub(super) fn open(&mut self, path: &Path, text: &str) {
-        self.notify(
-            "textDocument/didOpen",
-            json!({"textDocument": {
-                "uri": file_uri(path), "languageId": "hirsel", "version": 1, "text": text
-            }}),
-        );
+        self.open_uri(&file_uri(path), text);
     }
 
     fn change(&mut self, path: &Path, version: i64, changes: Value) {
-        self.notify(
-            "textDocument/didChange",
-            json!({
-                "textDocument": {"uri": file_uri(path), "version": version},
-                "contentChanges": changes
-            }),
-        );
+        self.change_uri(&file_uri(path), version, changes);
     }
 
     fn close(&mut self, path: &Path) {
@@ -778,20 +704,6 @@ impl Client {
                 }
             }
         }
-    }
-
-    pub(super) fn shutdown(mut self, id: u64) {
-        self.request(id, "shutdown", Value::Null);
-        assert_eq!(self.response(id)["result"], Value::Null);
-        self.notify("exit", Value::Null);
-        self.finish();
-    }
-
-    fn finish(mut self) {
-        self.input.flush().unwrap();
-        drop(self.input);
-        assert!(self.output.fill_buf().unwrap().is_empty());
-        assert!(self.child.wait().unwrap().success());
     }
 }
 

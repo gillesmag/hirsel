@@ -356,9 +356,45 @@ pub struct Meter {
     last_overhead: u64,
     clock: Instant,
     counted: [u64; COUNTS],
+    pub(crate) trace_build: bool,
     pub result: Measurements,
 }
 impl Meter {
+    pub(crate) fn finish_parse<const MEASURE: bool>(
+        &mut self,
+        trace_work: bool,
+        files: usize,
+        parsed_files: &[(usize, usize)],
+        modules: &[hirsel_core_syntax::SyntaxFile],
+    ) {
+        self.finish("parse");
+        if trace_work {
+            let parsed_bytes: usize = parsed_files.iter().map(|&(_, bytes)| bytes).sum();
+            eprintln!(
+                "hirsel-build-work {}",
+                serde_json::json!({
+                    "parsed_bytes": parsed_bytes,
+                    "parse_misses": parsed_files.len(),
+                    "parse_hits": files - parsed_files.len(),
+                })
+            );
+        }
+        if MEASURE {
+            for &(file, bytes) in parsed_files {
+                self.result.source_bytes += bytes as u64;
+                self.result.tokens += modules[file]
+                    .tree
+                    .tokens
+                    .iter()
+                    .filter(|token| {
+                        !token.kind.is_trivia() && token.kind != hirsel_core_syntax::TokenKind::Eof
+                    })
+                    .count() as u64;
+            }
+            self.finish("front/input counts");
+        }
+    }
+
     pub fn new(count: bool) -> Self {
         let mut result = Measurements::default();
         let counter = if count {
@@ -403,6 +439,7 @@ impl Meter {
             last_overhead: 0,
             clock: Instant::now(),
             counted: counted(),
+            trace_build: false,
             result,
         };
         meter.calibrate();

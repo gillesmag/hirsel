@@ -498,6 +498,7 @@ impl EditorSession {
         let stats = check.stats(&self.cache);
         snapshot.stats.parse_hits += stats.parse_hits;
         snapshot.stats.parse_misses += stats.parse_misses;
+        snapshot.stats.parsed_bytes += stats.parsed_bytes;
         snapshot.stats.body_hits += stats.body_hits;
         snapshot.stats.body_checks += stats.body_checks;
         snapshot.stats.retained_bytes = stats.retained_bytes;

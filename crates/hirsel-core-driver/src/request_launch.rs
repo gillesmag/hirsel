@@ -200,6 +200,19 @@ pub(super) fn finish(
     metrics: Option<PathBuf>,
     remote: Option<&crate::store::remote::Remote>,
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
+    if command == "build" && crate::meter::trace::enabled() {
+        let native = output.native.as_ref().map(|build| {
+            serde_json::json!({
+                "linked": build.linked,
+                "link_patched": build.reach.link_patched,
+                "objects_compiled": build.compiled,
+            })
+        });
+        eprintln!(
+            "hirsel-build-work {}",
+            serde_json::json!({"native": native})
+        );
+    }
     if let Some(streams) = streams {
         let result = structured_run(
             output,

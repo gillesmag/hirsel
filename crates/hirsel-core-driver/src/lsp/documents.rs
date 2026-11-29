@@ -3,9 +3,11 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::ffi::OsStringExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
+
+pub(super) use super::file_uri::file_uri;
 
 #[derive(Clone, Copy, Default)]
 pub(super) enum Encoding {
@@ -214,18 +216,4 @@ pub(super) fn file_path(uri: &str) -> Option<PathBuf> {
         }
     }
     Some(result)
-}
-
-pub(super) fn file_uri(path: &Path) -> String {
-    use std::fmt::Write;
-
-    let mut uri = String::from("file://");
-    for &byte in path.as_os_str().as_bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'.' | b'_' | b'~') {
-            uri.push(char::from(byte));
-        } else {
-            write!(uri, "%{byte:02X}").unwrap();
-        }
-    }
-    uri
 }

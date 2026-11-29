@@ -2,6 +2,17 @@
 
 
 def core_gates(out, call, Raw, libc_deps):
+    lsp = "crates/hirsel-core-driver/src/lsp"
+    out.append("\n" + call(
+        "hirsel_binary", name="edit-latency", bin_name="edit-latency", crate="edit_latency",
+        crate_root="core/tools/edit_latency.rs",
+        srcs=["core/tools/edit_latency.rs", "core/tools/edit_latency/dev.rs",
+              "core/tools/edit_latency/editor.rs", f"{lsp}/file_uri.rs", f"{lsp}/stdio_client.rs",
+              "crates/hirsel-core-driver/src/testdata/dev_place.hirsel"],
+        features=[], deps=["//:hirsel-guard", "//third-party:serde_json", "//third-party:tempfile"],
+        manifest_dir=".", package_name="edit-latency", version="0.0.0", edition="2024",
+    ))
+
     archive_data = Raw('glob(["core/core/**", "core/std/**", "core/programs/store/**", "core/programs/runner/**", "crates/hirsel-core-rt/testdata/embed_place/**", "crates/hirsel-core-rt/testdata/embed_exec/**"]) + ["crates/hirsel-core-driver/Cargo.toml"]')
     out.append("\n" + call("hirsel_driver_archive_test", name="core-driver-archive-laws",
         selection=["--include-ignored", "--exact", "test_run::link_only::archive_laws::embedded_archive_laws",

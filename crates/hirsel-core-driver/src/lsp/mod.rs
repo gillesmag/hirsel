@@ -5,6 +5,7 @@ mod config;
 mod config_query;
 mod diagnostics;
 mod documents;
+mod file_uri;
 mod formatting;
 mod hover;
 mod inlay_hints;
@@ -16,6 +17,8 @@ mod snapshot;
 mod symbols;
 mod workspace;
 
+#[cfg(test)]
+mod stdio_client;
 #[cfg(test)]
 mod tests;
 
@@ -83,29 +86,34 @@ impl Server {
                 state.inputs.clone()
             };
             let generation = inputs.generation;
+            if trace {
+                trace_generation(generation, "checking", None);
+            }
             let snapshot =
                 session.check(inputs, || self.state.lock().unwrap().obsolete(generation));
             let mut state = self.state.lock().unwrap();
-            if !state.obsolete(generation) {
+            if state.obsolete(generation) {
                 if trace {
-                    let stats = snapshot.stats;
-                    eprintln!(
-                        "hirsel lsp: generation={generation} parse_hits={} parse_misses={} body_hits={} body_checks={} cache_bytes={}",
-                        stats.parse_hits,
-                        stats.parse_misses,
-                        stats.body_hits,
-                        stats.body_checks,
-                        stats.retained_bytes,
-                    );
+                    trace_generation(generation, "discarded", None);
                 }
+            } else {
+                let stats = snapshot.stats;
                 if let Err(error) = state.publish(snapshot) {
                     eprintln!("hirsel lsp: {error}");
                     state.stop();
                     return;
                 }
+                if trace {
+                    trace_generation(generation, "published", Some(stats));
+                }
             }
         }
     }
+}
+
+fn trace_generation(generation: u64, event: &str, stats: Option<cache::Stats>) {
+    let entry = json!({"generation": generation, "event": event, "stats": stats});
+    eprintln!("hirsel-lsp-work {entry}");
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
