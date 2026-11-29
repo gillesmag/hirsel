@@ -176,9 +176,16 @@ pub fn storage(groups: u64, height: u64, node_bytes: u64, extra_leaf: u64) -> Op
 pub fn introduced[T: shareable + send](blocks: Blocks[T], previous: Blocks[T], extra_leaf: u64) ->
     u64 {
     let header = option.unwrap(charge.counted(bytes[Node[T]]))
-    option.unwrap(storage(blocks.size, blocks.height, bytes[Node[T]], extra_leaf)) - option.unwrap(
-        storage(previous.size, previous.height, bytes[Node[T]], extra_leaf)) + blocks.copied[0] *
-        (header + extra_leaf) + blocks.copied[1] * (header + children_bytes())
+    let copied = blocks.copied[0] * (header + extra_leaf) + blocks.copied[1] * (header +
+        children_bytes())
+    if blocks.size == previous.size && blocks.height == previous.height {
+        return copied
+    }
+    let current_bytes = option.unwrap(storage(blocks.size, blocks.height, bytes[Node[T]],
+        extra_leaf))
+    let previous_bytes = option.unwrap(storage(previous.size, previous.height, bytes[Node[T]],
+        extra_leaf))
+    current_bytes - previous_bytes + copied
 }
 
 pub fn node_width[T: shareable + send](_blocks: Blocks[T]) -> u64 {
