@@ -193,6 +193,11 @@ only in toolchain manifests. The required `version` supplies the major. There is
 `major` key. `charge` is the PROG-1 policy, effectively `ChargeV1`. First-party
 libraries outside the toolchain inventory use the scope `hirsel.ai/`.
 
+**`description`.** The optional `description` is the package's one-line summary: a nonempty
+string with no control characters. It is the only source of a registry release's
+description; a package without one releases with the empty description. It is outside
+canonical content, so editing it never changes the root.
+
 **`sources`.** Each key is a file and its value is the module the file belongs to, so each
 file is one module and several files may form one module. The path rules of section 1 apply
 to every key. The listed files are the package's sources in every build. In a published

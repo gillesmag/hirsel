@@ -1,6 +1,7 @@
 pub type Package {
     name: String,
     version: String,
+    description: Option[String],
     charge: Charge,
     sources: Map[String, String],
     dependencies: Map[String, Dependency],

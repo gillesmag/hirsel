@@ -69,7 +69,10 @@ generation increases by one and releases keep their original spelling.
 **Intent.** The bytes to authorize are
 `["hirsel-intent-v1",origin,action,scope,generation,root,body]`. For a release, action is
 `publish`, root is P, and the body is
-`["publish-v2",identity,version,description,source_commit,enrollment,ceilings]`. Enrollment is the initial subject set for first use, otherwise null. For `scope-rebind`,
+`["publish-v2",identity,version,description,source_commit,enrollment,ceilings]`. The
+description is the released package's own manifest `description`, or empty when it has none
+([packages §2](packages.md#2-hirselhcfg)).
+Enrollment is the initial subject set for first use, otherwise null. For `scope-rebind`,
 root is null and body is the new subject set. For each status action, root is the affected P
 and body is `[previous_event,payload]` as in §3. The generation is zero for enrollment, one
 for the initial committed bind, and increases by one at each committed rebind. Metadata is
@@ -452,6 +455,8 @@ verified checkpoints by origin, log and trust policy. Changing a URL for a pinne
 source requires an explicit source change; preview state cannot seed witnessed acceptance.
 
 `hirsel registry publish [--workspace]`<!-- doc-ref: planned --> captures and checks the member.
+Each released member's description comes from its own manifest, or is empty when the
+manifest declares none; no command-line text replaces it.
 Unless `--enroll` supplies the initial subject set, the client reads the scope's current
 generation before signing: at a verified release-log checkpoint, the newest `scope-bind`
 or `scope-rebind` entry for the scope. `scope-bind` starts generation 1; after a rebind

@@ -28,7 +28,6 @@ const METADATA_LIMIT: usize = 1 << 20;
 #[derive(Default)]
 struct Options {
     workspace: bool,
-    description: String,
     source_commit: Option<String>,
     package_store: Option<PathBuf>,
     libraries: Option<String>,
@@ -46,7 +45,6 @@ impl Options {
         for option in options {
             match option {
                 PublishWorkspace => opts.workspace = true,
-                PublishDescription(value) => opts.description = value,
                 PublishSourceCommit(value) => {
                     if !matches!(value.len(), 40 | 64) || !value.bytes().all(lower_hex) {
                         return Err(
@@ -87,16 +85,20 @@ pub(crate) fn run(
         .ok_or_else(|| format!("{} has no workspace manifest", dir.display()))?;
     let order = plan::order(&workspace, options.workspace)?;
     let store = PackageStore::new(options.package_store.take());
+    let mut descriptions = BTreeMap::new();
     for id in &order {
+        let member = &workspace.members[id];
         if !scoped(&id.name) {
             return Err(format!(
                 "{}: {id} needs a scoped package name to publish",
-                workspace.members[id].manifest_path.display()
+                member.manifest_path.display()
             )
             .into());
         }
-        workspace.members[id].check_pins()?;
+        member.check_pins()?;
         if options.workspace || workspace.member.as_ref() == Some(id) {
+            let description = member.package.description.clone().unwrap_or_default();
+            descriptions.insert(id.clone(), description);
             store.registry(&id.name, None)?;
         }
     }
@@ -182,7 +184,7 @@ pub(crate) fn run(
                         "publish-v2",
                         job.id.to_string(),
                         job.version.to_string(),
-                        options.description,
+                        descriptions[&job.id],
                         options.source_commit,
                         initial,
                         job.ceilings

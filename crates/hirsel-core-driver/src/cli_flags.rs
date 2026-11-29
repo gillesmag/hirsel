@@ -14,7 +14,6 @@ flags! {
     PublishTokenCommand ["--oidc-token-command", "--token-command"] "FILE" => "Run this executable with the intent audience as its sole argument to obtain a compact JWS.";
     PublishGeneration ["--generation"] "N" => "Require the verified log's current signing generation.";
     PublishEnroll ["--enroll"] "FILE" => "Read the sorted initial subject set. The first release of each scope uses generation zero.";
-    PublishDescription ["--description"] "TEXT" => "Include this description in each release intent.";
     PublishSourceCommit ["--source-commit"] "HEX" => "Include this Git object name in each release intent.";
     RebindGeneration ["--generation"] "N" => "Require this current signing generation.";
     RebindSubjects ["--subjects"] "FILE" => "Read the complete next subject set in canonical JSON byte order.";

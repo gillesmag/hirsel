@@ -131,6 +131,8 @@ pub struct Foreign {
 pub struct Package {
     pub id: Id,
     pub version: Version,
+    /// The one-line summary a registry release of this package carries.
+    pub description: Option<String>,
     pub inherit_charge: bool,
     pub sources: BTreeMap<String, Vec<String>>,
     pub test_sources: BTreeMap<String, Vec<String>>,
@@ -281,6 +283,13 @@ impl Manifest {
             name: package.name,
             major: version.major,
         };
+        if let Some(description) = &package.description
+            && (description.trim().is_empty() || description.chars().any(char::is_control))
+        {
+            return Err(format!(
+                "description: {description:?} is not a nonempty single line"
+            ));
+        }
         let inherit_charge = package.charge == cfg::Charge::WorkspaceCharge;
         let dependencies = dependencies(package.dependencies, "dependencies", true)?;
         let launch = ManifestLaunch::read(package.build, package.place)?;
@@ -434,6 +443,7 @@ impl Manifest {
         Ok(Package {
             id,
             version,
+            description: package.description,
             inherit_charge,
             sources,
             test_sources,

@@ -34,7 +34,6 @@ pub enum RegistryPublishOption {
     PublishTokenCommand(String),
     PublishGeneration(String),
     PublishEnroll(String),
-    PublishDescription(String),
     PublishSourceCommit(String),
     PackageStore(String),
     Libraries(String),

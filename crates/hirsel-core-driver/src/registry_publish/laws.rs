@@ -17,7 +17,6 @@ use std::thread;
 use std::time::Duration;
 
 const ORDER: [&str; 4] = ["base", "left", "right", "root"];
-const DESCRIPTION: &str = "A release with \"quotes\", é, and a\nline break.";
 const SOURCE: &str = "0123456789012345678901234567890123456789";
 const CA: &[u8] = include_bytes!("../../../hirsel-core-rt/testdata/tls/sts-ca.pem");
 
@@ -57,6 +56,42 @@ fn diamond_workspace_retries_the_middle_upload() {
     roots.sort();
     roots.dedup();
     assert_eq!(roots.len(), 4);
+}
+
+#[test]
+fn workspace_members_publish_their_own_descriptions() {
+    let fixture = Fixture::new();
+    let peer = Peer::start();
+    fixture.configure(&peer);
+    let root = fixture.dir.path().join("workspace");
+    fs::write(
+        root.join("hirsel.hcfg"),
+        "pkg_v1.Workspace(members: [\"left\", \"base\"])\n",
+    )
+    .unwrap();
+    let published = fixture.publish("workspace", &["--workspace"]);
+    assert_eq!(published.0, Some(0), "{published:?}");
+    let descriptions: Vec<(String, String)> = peer
+        .state
+        .lock()
+        .unwrap()
+        .rows
+        .iter()
+        .map(|row| serde_json::from_slice::<Value>(row).unwrap())
+        .filter(|row| row[0] == "release")
+        .map(|row| {
+            let text = |i: usize| row[i].as_str().unwrap().to_owned();
+            (text(1), text(4))
+        })
+        .collect();
+    assert_eq!(
+        descriptions,
+        [
+            ("fixture.test/base@1", "The shared base."),
+            ("fixture.test/left@1", "Gauche, the left arm, é."),
+        ]
+        .map(|(id, text)| (id.to_owned(), text.to_owned()))
+    );
 }
 
 #[test]
@@ -309,8 +344,6 @@ fn rebind_rotates_the_scope_authority() {
             workload.to_str().unwrap(),
             "--token-command",
             token_command.to_str().unwrap(),
-            "--description",
-            DESCRIPTION,
             "--source-commit",
             SOURCE,
             "--package-store",
@@ -392,11 +425,15 @@ impl Fixture {
             "pkg_v1.Workspace(members: [\"root\", \"right\", \"left\", \"base\"])\n",
         )
         .unwrap();
-        for (name, deps) in [
-            ("root", &["right", "left"][..]),
-            ("right", &["base"][..]),
-            ("left", &["base"][..]),
-            ("base", &[][..]),
+        for (name, deps, description) in [
+            (
+                "root",
+                &["right", "left"][..],
+                r#"Joins \"left\" and \"right\"."#,
+            ),
+            ("right", &["base"][..], "The right arm of the diamond."),
+            ("left", &["base"][..], "Gauche, the left arm, é."),
+            ("base", &[][..], "The shared base."),
         ] {
             let member = root.join("workspace").join(name);
             fs::create_dir(&member).unwrap();
@@ -405,8 +442,8 @@ impl Fixture {
                 format!(r#"("{dep}", Path(package: "fixture.test/{dep}", major: 1, path: "../{dep}", authority: {kinds}))"#)
             }).collect();
             let manifest = format!(
-                r#"pkg_v1.Package(name: "fixture.test/{name}", version: "1.2.3", charge: ChargeV1,
-                sources: [("lib.hirsel", "lib")], dependencies: [{}])"#,
+                r#"pkg_v1.Package(name: "fixture.test/{name}", version: "1.2.3", description: Some("{description}"),
+                charge: ChargeV1, sources: [("lib.hirsel", "lib")], dependencies: [{}])"#,
                 deps.join(", ")
             );
             fs::write(member.join("hirsel.hcfg"), manifest).unwrap();
@@ -465,8 +502,6 @@ impl Fixture {
             "publish",
             "--signing-key",
             key.to_str().unwrap(),
-            "--description",
-            DESCRIPTION,
             "--source-commit",
             SOURCE,
             "--package-store",
@@ -650,7 +685,7 @@ impl State {
                     "publish-v2",
                     format!("fixture.test/{member}@1"),
                     "1.2.3",
-                    DESCRIPTION,
+                    intent[6][3].as_str().expect("description text"),
                     SOURCE,
                     null,
                     match member {
@@ -662,6 +697,7 @@ impl State {
                 ],
             ])
         );
+        let description = intent[6][3].clone();
         let intent = signed;
         if let Some(prior) = self.intent.insert(member.to_owned(), intent.clone()) {
             assert_eq!(prior, intent, "retry changed authorized bytes");
@@ -722,7 +758,7 @@ impl State {
                     content.id.to_string(),
                     "1.2.3",
                     digest,
-                    DESCRIPTION,
+                    description,
                     SOURCE,
                     "100",
                     generation.to_string(),
