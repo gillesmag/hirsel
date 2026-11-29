@@ -243,16 +243,8 @@ pub fn disk_law_frames() -> bool {
     let id = StoreId(hi: 1, lo: 2)
     let ctx = format.DiskContext(store: store_key_to_rep(id), role: 3, seq: 7)
     let raw = result.unwrap(format.disk_header_bytes(ctx, 0, 0))
-    let expected: Inline[u8, 72] =[1, 0, 1, 0, 56, 0, 0, 0, 144, 22, 123, 214, 174, 146, 112, 102,
-        72, 73, 82, 83, 84, 79, 82, 69, 15, 0, 0, 0, 3, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0,
-        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-    if list.len(raw) != 72 {
+    if raw != manifest.law_file_header(3, 7) {
         return false
-    }
-    for i in 0u64 .. 72 {
-        if raw[i] != expected[i] {
-            return false
-        }
     }
     let header = result.unwrap(failure_result_from_rep(manifest.disk_read_header("p-7", raw, 3,
         Some(7), optional_store_key_to_rep(Some(id)))))

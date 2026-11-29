@@ -272,7 +272,8 @@ fn disk_test_relocation_late_refusal(d: Dir, c: Clock, r: Random, tasks: Tasks) 
         return Error(Foreign)
     }
     close(take db)?
-    let raw = failure_result_from_rep(manifest.disk_read_paged_file(directory, "MANIFEST", 471))?
+    let raw = failure_result_from_rep(manifest.disk_read_paged_file(directory, "MANIFEST",
+        manifest.PAGE_MANIFEST_FILE_LIMIT))?
     let (id, take published) = read_page_manifest_file(directory)?
     if published.generation != old.generation + 1 || published.first_live != old.first_live + 1 ||
         published.branches[0u64].version != old.branches[0u64].version + 1 ||
@@ -336,12 +337,12 @@ fn check_blob_threshold(d: Dir, c: Clock, r: Random, tasks: Tasks, cutoff: u64) 
         // AP14 places inline 16 bytes into the MANIFEST payload. Bind the
         // hand-edited genesis payload to the same frame at byte 72.
         let mut genesis = failure_result_from_rep(manifest.disk_read_paged_file(d, "MANIFEST",
-            471))?
+            manifest.PAGE_MANIFEST_FILE_LIMIT))?
         let width: u32 = int.truncate(cutoff)
         list.set_word_le(mut genesis, 104, width)
         let digest = failure_result_from_rep(types.capacity(format.disk_check(format.DiskContext(
             store: store_key_to_rep(id), role: 1, seq: 1), 72, list.slice(genesis, 72, 80),
-            list.slice(genesis, 88, 471))))?
+            list.slice(genesis, 88, 88 + format.read_le(genesis, 76, 4)))))?
         list.set_word_le(mut genesis, 80, digest)
         failure_result_from_rep(manifest.disk_write_synced(d, "MANIFEST", genesis))?
     }
@@ -364,7 +365,8 @@ fn check_blob_threshold(d: Dir, c: Clock, r: Random, tasks: Tasks, cutoff: u64) 
     }
     let _ = checkpoint(mut db)?
     close(take db)?
-    let page_record = failure_result_from_rep(manifest.disk_read_paged_file(d, "MANIFEST", 471))?
+    let page_record = failure_result_from_rep(manifest.disk_read_paged_file(d, "MANIFEST",
+        manifest.PAGE_MANIFEST_FILE_LIMIT))?
     if format.read_le(page_record, 104, 4) != cutoff {
         return Error(Foreign)
     }

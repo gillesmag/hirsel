@@ -136,9 +136,11 @@ fn journal_test_fork_meta_limit(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
     }
     let (refork, _) = deploy_result(fork(mut db, "beta", held))?
     let _ = deploy_result(checkpoint(mut db))?
+    let full_payload = manifest.manifest_limit(types.default_limits())
+    let file_limit = manifest.page_manifest_file_size(full_payload, 1)
     let page_record = deploy_result(failure_result_from_rep(manifest.disk_read_file(child,
-        "MANIFEST", 16777560)))?
-    if format.read_le(page_record, 76, 4) != 16777452 {
+        "MANIFEST", file_limit)))?
+    if format.read_le(page_record, 76, 4) != full_payload {
         fail("cut encoded the wrong fork record total")
     }
     let _ = deploy_result(delete_branch(mut db, refork))?
@@ -150,9 +152,9 @@ fn journal_test_fork_meta_limit(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
     let fitting = string.repeat("q", 17)
     let _ = deploy_result(pin(mut db, fitting, held))?
     let pinned_manifest = deploy_result(failure_result_from_rep(manifest.disk_read_file(child,
-        "MANIFEST", 16777560)))?
+        "MANIFEST", file_limit)))?
     if pages.holder_record_bytes(db.holders) != 16777216 || format.read_le(pinned_manifest, 76,
-        4) != 16777452 {
+        4) != full_payload {
         fail("cut encoded the wrong pin record total")
     }
     deploy_result(close(take db))
@@ -270,7 +272,7 @@ fn journal_test_fork_threshold(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Res
 }
 
 // L51(g), at full page size. The distinct blobs force one pack per row and
-// more than one branch of pack-list pages. The manifest still holds 383 bytes.
+// more than one branch of pack-list pages. Its manifest still holds only the main record.
 @test
 fn journal_test_fork_pack_lists(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
@@ -298,8 +300,10 @@ fn journal_test_fork_pack_lists(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
     let first = manifest.pack_next(disk_state(db).packs)
     let _ = checkpoint(mut db)?
     let after = manifest.pack_next(disk_state(db).packs)
-    let page_record = failure_result_from_rep(manifest.disk_read_file(child, "MANIFEST", 471))?
-    if format.read_le(page_record, 76, 4) != 383 || std.page.level(std.page.image_of(
+    let page_record = failure_result_from_rep(manifest.disk_read_file(child, "MANIFEST",
+        manifest.PAGE_MANIFEST_FILE_LIMIT))?
+    let main_payload = manifest.MANIFEST_FIXED_BYTES + pages.branch_record_bytes("main")
+    if format.read_le(page_record, 76, 4) != main_payload || std.page.level(std.page.image_of(
         manifest.pack_lists(disk_state(db).packs).packs)) < 2 {
         return Error(Foreign)
     }

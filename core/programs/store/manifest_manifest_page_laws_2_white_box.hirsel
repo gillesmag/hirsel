@@ -1,9 +1,76 @@
+// AP14, with one main branch and no pins or keyed roots. The populated
+// variant has one stream row and one pack-list page.
+pub fn law_single_main_manifest(populated: bool) -> Bytes {
+    let mut raw = law_file_header(1, 1)
+    list.put_word_le(mut raw, 0x0031u16)
+    list.put_word_le(mut raw, 1u16)
+    list.put_word_le(mut raw, 0u32)
+    list.put_word_le(mut raw, 0u64)
+    let limits = types.default_limits()
+    let value: u32 = int.truncate(limits.value)
+    let meta: u32 = int.truncate(limits.meta)
+    let transaction: u32 = int.truncate(limits.frame - 16)
+    list.put_word_le(mut raw, 1u64)
+    list.put_word_le(mut raw, value)
+    list.put_word_le(mut raw, meta)
+    list.put_word_le(mut raw, 1024u32)
+    list.put_word_le(mut raw, transaction)
+    list.put_word_le(mut raw, if populated {
+        3u64
+    } else {
+        1u64
+    })
+    list.put_word_le(mut raw, 1u32)
+    list.put_word_le(mut raw, 1u32)
+    list.put_word_le(mut raw, if populated {
+        3u64
+    } else {
+        1u64
+    })
+    list.put_word_le(mut raw, 1u64)
+    list.put_word_le(mut raw, 1u64)
+    list.put_word_le(mut raw, if populated {
+        78u64
+    } else {
+        0u64
+    })
+    // account_tiered, lineage, deferred_frees, deferred_next, binding_id, sweep.
+    list.fill(mut raw, 8 + 2 * 36 + 2 * 8 + 3 * 8, 0u8)
+    if populated {
+        law_manifest_ptr(mut raw, 2, 69, 0x44fcf28710c85ac3, 2)
+    } else {
+        list.fill(mut raw, 36, 0u8)
+    }
+    list.put_word_le(mut raw, 1u32)
+    list.put_word_le(mut raw, 0u32)
+    list.put_word_le(mut raw, 4u16)
+    list.append(mut raw, string.as_bytes("main"))
+    // Main's parent, fork/version/time and collections pointer are empty.
+    list.fill(mut raw, 4 + 3 * 8 + 36, 0u8)
+    if populated {
+        law_manifest_ptr(mut raw, 1, 33, 0x222e8df641cc33c6, 1)
+    } else {
+        list.fill(mut raw, 36, 0u8)
+    }
+    list.fill(mut raw, 36 + 1 + 4 + 8, 0u8)
+    let payload: u32 = int.truncate(list.len(raw) - 88)
+    list.set_word_le(mut raw, 76, payload)
+    law_frame_check(mut raw, 1, 1, 72)
+    take raw
+}
+
+fn law_manifest_ptr(mut raw: Bytes, pack: u64, width: u32, check: u64, stamp: u64) {
+    list.put_word_le(mut raw, pack)
+    list.put_word_le(mut raw, 72u64)
+    list.put_word_le(mut raw, width)
+    list.put_word_le(mut raw, check)
+    list.put_word_le(mut raw, stamp)
+}
+
 fn check_paged_manifest() -> Result[(), types.Failure] {
     let id = types.StoreKey(hi: 1, lo: 2)
     let encoded = disk_page_manifest_bytes(id, page_manifest_empty(types.default_limits(), 0))?
-    // page_manifest_vector with its pack root, data root and counters reset to
-    // page_manifest_empty's, re-encoded and re-checked with libxxhash (Format 15).
-    if list.len(encoded) != 471 || std.check.xxh3(encoded, 0, 471) != 0x97fe84b64842c526u64 {
+    if encoded != law_single_main_manifest(false) {
         return Error(Foreign)
     }
     Ok(())
