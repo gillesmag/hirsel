@@ -68,6 +68,10 @@ impl HostOp {
             | Self::NetNarrowResolve
             | Self::ProvideNet
             | Self::NetJoin
+            | Self::SharedReceive
+            | Self::SharedAdd
+            | Self::SharedRemove
+            | Self::SharedTake
             | Self::UnixConnect
             | Self::UnixListen
             | Self::UnixAccept

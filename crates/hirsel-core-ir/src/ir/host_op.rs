@@ -181,6 +181,11 @@ pub enum HostOp {
     CompileModule = hirsel_core_ids::host_op::COMPILE_MODULE as isize,
     CompilerReadSource = hirsel_core_ids::host_op::COMPILER_READ_SOURCE as isize,
     ScheduleSframeSendOverlaps = hirsel_core_ids::host_op::SCHEDULE_SFRAME_SEND_OVERLAPS as isize,
+    /// NET-20: a shared receive that notes a channel when it has bytes.
+    SharedReceive = hirsel_core_ids::host_op::SHARED_RECEIVE as isize,
+    SharedAdd = hirsel_core_ids::host_op::SHARED_ADD as isize,
+    SharedRemove = hirsel_core_ids::host_op::SHARED_REMOVE as isize,
+    SharedTake = hirsel_core_ids::host_op::SHARED_TAKE as isize,
 }
 
 mod authority;
@@ -348,6 +353,10 @@ impl HostOp {
         HostOp::CompileModule,
         HostOp::CompilerReadSource,
         HostOp::ScheduleSframeSendOverlaps,
+        HostOp::SharedReceive,
+        HostOp::SharedAdd,
+        HostOp::SharedRemove,
+        HostOp::SharedTake,
         HostOp::NetNarrowResolve,
         HostOp::UnixConnect,
         HostOp::UnixListen,
@@ -611,9 +620,10 @@ impl HostOp {
             | HostOp::StdoutSize
             | HostOp::StderrSize => (vec![V(u64_)], outcome),
             HostOp::ExecSignal => (vec![V(u64_), V(u8_)], outcome),
-            HostOp::CallWord | HostOp::CallSecret | HostOp::NetJoin => {
+            HostOp::CallWord | HostOp::CallSecret | HostOp::NetJoin | HostOp::SharedRemove => {
                 (vec![V(u64_), V(u64_)], outcome)
             }
+            HostOp::SharedReceive => (vec![V(p), V(u64_)], outcome),
             HostOp::CallPayload
             | HostOp::PortFill
             | HostOp::UdpFillPackets
@@ -634,9 +644,10 @@ impl HostOp {
             | HostOp::ScheduleSrtp
             | HostOp::ScheduleImportSframe
             | HostOp::ScheduleSframeRatchet => (vec![V(u64_); 2], outcome),
-            HostOp::ScheduleSframeOpener | HostOp::ScheduleSframeSendOverlaps => {
-                (vec![V(u64_); 3], outcome)
-            }
+            HostOp::ScheduleSframeOpener
+            | HostOp::ScheduleSframeSendOverlaps
+            | HostOp::SharedAdd => (vec![V(u64_); 3], outcome),
+            HostOp::SharedTake => (vec![V(u64_), V(p)], outcome),
             HostOp::ScheduleSframeSealer => (vec![V(u64_); 4], outcome),
             HostOp::ScheduleFinished | HostOp::ScheduleVerifyFinished => {
                 (vec![V(u64_), V(u64_), V(p), V(p)], outcome)
@@ -918,6 +929,10 @@ impl HostOp {
                     | HostOp::StderrTerminal
                     | HostOp::StdoutSize
                     | HostOp::StderrSize
+                    | HostOp::SharedReceive
+                    | HostOp::SharedAdd
+                    | HostOp::SharedRemove
+                    | HostOp::SharedTake
             )
     }
 }

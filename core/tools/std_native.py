@@ -127,7 +127,8 @@ LIVE_UDP_CASES = ('net:udp_gro_first_truncates', 'net:udp_group_recycles_a_full_
 
 def unit_socket_case(case):
     return case.name in ('net:socket_served_by_receiving_unit', 'net:inbox_seal_closes_socket',
-                         'net:public_connect_preflight_host', *LIVE_UDP_CASES)
+                         'net:public_connect_preflight_host',
+                         'net:shared_receive_takes_each_socket_in_order', *LIVE_UDP_CASES)
 
 
 def simulated_network_case(case, evaluating=False):

@@ -35,6 +35,16 @@ impl Scheduler {
             self.poll_arrivals_and_cancels(net_timeout);
             #[cfg(feature = "record")]
             self.take_tape_inputs(WakePhase::Readiness);
+            // NET-20: a shared receive's note is published here, after the
+            // poll and before this turn's wakes. A replay applies the notes
+            // the stream holds at this position, then the inputs after them.
+            let shared = &raw mut self.shared;
+            #[cfg(feature = "record")]
+            while (*shared).publish(self.tape) && self.tape.is_some_and(|group| group.replaying()) {
+                self.take_tape_inputs(WakePhase::Readiness);
+            }
+            #[cfg(not(feature = "record"))]
+            (*shared).publish();
             self.capture_posted(&mut captured);
             for ready in captured.drain(..) {
                 #[cfg(any(test, feature = "testing"))]

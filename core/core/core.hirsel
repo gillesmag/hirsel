@@ -210,6 +210,8 @@ pub opaque resource type UnixDatagram
 
 pub opaque resource type UdpSocket
 
+pub opaque resource type SharedReceive
+
 pub type Steer = Hash | Quic
 
 pub type UdpOptions = UdpOptions(slots: u32, slot_bytes: u32)

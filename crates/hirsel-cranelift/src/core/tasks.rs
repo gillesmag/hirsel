@@ -382,6 +382,10 @@ impl Function<'_, '_, '_> {
                     | HostOp::PortFill
                     | HostOp::UdpFillPackets
                     | HostOp::NetJoin
+                    | HostOp::SharedReceive
+                    | HostOp::SharedAdd
+                    | HostOp::SharedRemove
+                    | HostOp::SharedTake
                     | HostOp::ExecSpawn
                     | HostOp::ExecWait
                     | HostOp::ExecSignal

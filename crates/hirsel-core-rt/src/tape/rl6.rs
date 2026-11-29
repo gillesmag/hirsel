@@ -1,6 +1,6 @@
 use hirsel_tape_format::{
     Arrival, Cause, CauseDetail, Corrupt, Credit, Decoder, Encoder, Frame, HelperOutcome, Index,
-    ReadError, Settlement, Stop, TakePoint, Value, block, xxh3,
+    ReadError, Settlement, Stop, TakePoint, Taken, Value, block, xxh3,
 };
 use std::convert::Infallible;
 
@@ -226,6 +226,16 @@ fn take_cases() {
             ),
         ),
         (&[8], Arrival::Cancel),
+        (&[5, 3], Arrival::SharedReady(3)),
+        (
+            &[10, 3, 7, 0, 2, b'h', b'i'],
+            Arrival::SharedTaken(3, 7, Taken::Bytes(b"hi")),
+        ),
+        (&[10, 3, 7, 1], Arrival::SharedTaken(3, 7, Taken::Ended)),
+        (
+            &[10, 3, 7, 2, 104, 0, 0, 0],
+            Arrival::SharedTaken(3, 7, Taken::Failed(104)),
+        ),
         (
             &[9, 2, 48, 0, 0, 0, 0, 0, 0, 0],
             Arrival::Refund(Credit {
@@ -300,9 +310,9 @@ fn take_cases() {
     );
 
     for body in [
-        &b"\x0a"[..],
-        // Tag 5 (credits) was removed: no unit takes one.
-        b"\x05\0",
+        &b"\x0b"[..],
+        // A shared take's bytes are never empty.
+        b"\x0a\x03\x07\0\0",
         b"\0\x07\0\x01\x01\x0d\0",
         b"\x04\0\0\0\0\0\x01\x08\0\0\0\0\0\0\0\0\0",
         // Cause kind 9 is past Stack.

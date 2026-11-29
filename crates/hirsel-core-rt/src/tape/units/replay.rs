@@ -9,6 +9,7 @@ use hirsel_core_layout::cross::{ELEMENT, PADDING, SEQ, elements, live, sequences
 use hirsel_rt_kernel::recording::units::{Due, DueCause, Notice, ReplayedSend, SettlementOutcome};
 
 mod arrive;
+pub(crate) mod shared;
 pub(in crate::tape) use arrive::{Receiver, set_across, word as arrived};
 
 impl Live {
@@ -284,7 +285,7 @@ fn due_causes(causes: &[format::Cause<'_>]) -> Vec<DueCause> {
 }
 
 /// Validate the next TAKE's integrity and position before interpreting its arrival.
-fn take_at(live: &mut Live, pump: bool) -> bool {
+pub(super) fn take_at(live: &mut Live, pump: bool) -> bool {
     live.fresh_takes();
     let (events, last, count) = (live.schedule.events, live.schedule.last, live.takes.count);
     let rep = live.replayer.as_mut().unwrap();
@@ -400,7 +401,10 @@ pub(in crate::tape) fn due(
         let rep = live.replayer.as_mut().unwrap();
         let is_refund = matches!(
             rep.peek(),
-            Ok(Frame::Take { body, .. }) if matches!(body.arrival(), Arrival::Refund(_))
+            Ok(Frame::Take { body, .. }) if matches!(
+                body.arrival(),
+                Arrival::Refund(_) | Arrival::SharedReady(_) | Arrival::SharedTaken(..)
+            )
         );
         // A drop's `CLOSE` recorded before the take comes first.
         if rep
@@ -409,7 +413,8 @@ pub(in crate::tape) fn due(
         {
             return None;
         }
-        // Refund takes are consumed at mailbox drains (`refund_due`), not unit pumps.
+        // Refund takes are consumed at mailbox drains (`refund_due`) and a
+        // shared receive's at its own sites (`shared`), not unit pumps.
         if is_refund {
             return None;
         }
@@ -565,7 +570,9 @@ pub(in crate::tape) fn due(
                 };
                 return Some(Due::Settlement { id, outcome });
             }
-            Arrival::Refund(_) => unreachable!("handled at drain"),
+            Arrival::Refund(_) | Arrival::SharedReady(_) | Arrival::SharedTaken(..) => {
+                unreachable!("handled at their own sites")
+            }
         };
         let mut seen = std::collections::BTreeSet::new();
         for s in &survivors {

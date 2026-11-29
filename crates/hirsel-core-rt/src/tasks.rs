@@ -326,6 +326,8 @@ struct Scheduler {
     #[cfg(feature = "record")]
     tape: Option<Group>,
     net: *mut hirsel_core_net::Sockets,
+    /// NET-20: the run's shared receives.
+    shared: crate::net::shared::Sets,
     /// Events left before a live run's next in-task kernel probe.
     probes_left: u32,
     parked: WaitArms<*mut Task>,
@@ -572,6 +574,8 @@ impl Scheduler {
         #[cfg(feature = "record")]
         {
             self.readies.outside()
+                // A replayed wake comes from the stream.
+                || (self.shared.waits() && !self.tape.is_some_and(|group| group.replaying()))
                 // SAFETY: each entry points to its pinned provider operation.
                 || self.parked.tasks().any(|&task| unsafe {
                     let provider = &(*(*task).operation).provider;
@@ -583,6 +587,7 @@ impl Scheduler {
         #[cfg(not(feature = "record"))]
         {
             self.readies.outside()
+                || self.shared.waits()
                 // SAFETY: each entry points to its pinned provider operation.
                 || self.parked.tasks().any(|&task| unsafe {
                     !(*(*task).operation).provider.is_served()
@@ -2041,22 +2046,8 @@ pub(crate) fn recorded_chooser() -> u8 {
 pub(crate) fn has_provider_task() -> bool {
     !crate::tasks::current_task().is_null() || !CALLBACK_TASK.get().is_null()
 }
-/// Whether the running task has exclusive custody of this heap.
-pub(crate) fn attach_net(
-    sockets: *mut hirsel_core_net::Sockets,
-    poller: Arc<hirsel_core_net::Poller>,
-) {
-    let mut task = crate::tasks::current_task();
-    if task.is_null() {
-        task = CALLBACK_TASK.get();
-    }
-    if task.is_null() {
-        *alone_waiter().net.lock().unwrap_or_else(|e| e.into_inner()) = Some(poller);
-    } else {
-        // SAFETY: the callback or task pins the scheduler and its registry.
-        unsafe { (*(*task).run).set_net(sockets, poller) };
-    }
-}
+mod net_hooks;
+pub(crate) use net_hooks::*;
 
 #[cfg(any(test, feature = "testing"))]
 pub(crate) fn flow_script() -> Option<(Arc<crate::schedule_script::ScheduleScript>, u64)> {
@@ -2715,6 +2706,7 @@ unsafe fn run_root_scheduler(
         #[cfg(feature = "record")]
         tape: group,
         net: ptr::null_mut(),
+        shared: Default::default(),
         probes_left: LIVE_PROBE_INTERVAL,
         parked: WaitArms::default(),
         lang: ptr::null_mut(),

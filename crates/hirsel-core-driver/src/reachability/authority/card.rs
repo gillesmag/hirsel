@@ -187,7 +187,7 @@ fn core_kind(path: &DefPath) -> u32 {
     let name = match path.0.name.as_str() {
         "HostFile" | "HostEntries" => "Dir",
         "Socket" | "ReadHalf" | "WriteHalf" | "Listener" | "UnixListener" | "UnixDatagram"
-        | "UdpSocket" => "Net",
+        | "UdpSocket" | "SharedReceive" => "Net",
         "ClockHand" => "Clock",
         "StopTrigger" => "Process",
         "Task" => "Tasks",

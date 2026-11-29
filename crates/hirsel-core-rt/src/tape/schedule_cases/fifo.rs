@@ -284,3 +284,147 @@ fn fifo_completion_keeps_its_side_of_the_silent_checkpoint() {
         }
     }
 }
+
+struct Shared {
+    live: bool,
+    taken: Vec<(u64, Vec<u8>)>,
+}
+
+unsafe extern "C" fn shared_root(context: *mut Context, _: *mut u8, input: *mut u8) -> u8 {
+    use crate::net::*;
+    use hirsel_rt_kernel::provider::IoError;
+    use std::{io::Write, os::fd::OwnedFd, os::unix::net::UnixStream};
+    // SAFETY: the fixture pins the case and the files until the root exits.
+    unsafe {
+        let case = &mut *input.cast::<*mut Shared>().read();
+        let queue = hirsel_core_channel_new(context, 1, value::<u64>(8), 0);
+        let set = hirsel_core_host_shared_receive(context, queue.sender, 7, 0);
+        assert_eq!(set.error, IoError::OK);
+        let set = set.value;
+        let mut peers = Vec::new();
+        for name in [1u64, 2] {
+            // A replay has no sockets: the half is only a name.
+            let mut half = (name << 2) | 1;
+            if case.live {
+                let (ours, theirs) = UnixStream::pair().unwrap();
+                peers.push(theirs);
+                let key = (*(*context).host_files)
+                    .insert(OwnedFd::from(ours))
+                    .unwrap();
+                let split = hirsel_core_net_split(context, key, 0);
+                hirsel_core_socket_drop(context, split.written);
+                half = split.value;
+            }
+            assert_eq!(
+                hirsel_core_host_shared_add(context, set, half, name, 0).error,
+                IoError::OK
+            );
+        }
+        let mut ended = 0;
+        for stage in 0.. {
+            if ended == 2 {
+                break;
+            }
+            if case.live && stage == 0 {
+                peers[1].write_all(b"a").unwrap();
+                peers[0].write_all(b"b").unwrap();
+            }
+            if case.live && stage == 1 {
+                peers[1].write_all(b"c").unwrap();
+                peers.clear();
+            }
+            let mut note = 0u64;
+            assert!(
+                hirsel_core_receive(context, queue.receiver, (&raw mut note).cast(), 0).transferred
+            );
+            assert_eq!(note, 7);
+            loop {
+                let mut bytes = [0u8; 16];
+                let mut buffer = Buffer {
+                    data: bytes.as_mut_ptr(),
+                    len: 0,
+                    capacity: bytes.len(),
+                };
+                let took = hirsel_core_host_shared_take(context, set, &mut buffer, 0);
+                if took.error != IoError::OK {
+                    break;
+                }
+                ended += usize::from(took.written == 0);
+                case.taken.push((took.value, bytes[..buffer.len].to_vec()));
+            }
+        }
+        hirsel_core_socket_drop(context, set);
+        hirsel_core_sender_drop(queue.sender);
+        hirsel_core_receiver_drop(context, queue.receiver);
+        0
+    }
+}
+
+fn run_shared(bytes: Option<&[u8]>) -> (Store, Result<(), Fault>, Vec<(u64, Vec<u8>)>) {
+    let mut store = Store::default();
+    if let Some(bytes) = bytes {
+        store.files.insert(b"t".to_vec(), bytes.to_vec());
+    }
+    let mode = if bytes.is_some() {
+        Mode::Replay
+    } else {
+        Mode::Record
+    };
+    let mut header = header(REVISION);
+    header.kind = KIND_RUN;
+    header.chooser = format::CHOOSER_FIFO;
+    // SAFETY: the directory provider pins the store for the capture.
+    let (tape, _) =
+        unsafe { Tape::open(REVISION, store.dir(), b"t", mode, &header, &expect()) }.unwrap();
+    let mut case = Shared {
+        live: bytes.is_none(),
+        taken: Vec::new(),
+    };
+    let mut input = &raw mut case;
+    let mut files = host_file::Files::default();
+    let mut context = context::new(1 << 20);
+    context.host_files = files.handle();
+    causes::task_start(&mut context).unwrap();
+    // SAFETY: all state stays pinned and the root has no result storage.
+    unsafe {
+        run_root_with_unit_contained(
+            &mut context,
+            shared_root,
+            (&raw mut input).cast(),
+            ptr::null_mut(),
+            size_of::<*mut Shared>(),
+            0,
+            SchedulerProvider::default(),
+            None,
+            Some(tape.group()),
+            None,
+        )
+        .unwrap();
+    }
+    let result = tape.end(&ending());
+    (store, result, case.taken)
+}
+
+/// NET-20: a replay holds no socket, and takes each socket's bytes and end in
+/// the recorded order.
+#[test]
+fn shared_receive_replays_each_socket_in_order() {
+    let (store, result, recorded) = run_shared(None);
+    assert_eq!(result, Ok(()));
+    for (name, sent) in [(1, &b"b"[..]), (2, b"ac")] {
+        let pieces: Vec<_> = recorded.iter().filter(|(key, _)| *key == name).collect();
+        let (end, bytes) = pieces.split_last().unwrap();
+        assert!(end.1.is_empty(), "socket {name} ends last");
+        assert!(bytes.iter().all(|(_, piece)| !piece.is_empty()));
+        assert_eq!(
+            bytes
+                .iter()
+                .flat_map(|(_, piece)| piece.clone())
+                .collect::<Vec<_>>(),
+            sent
+        );
+    }
+    let (_, result, replayed) = run_shared(Some(store.file()));
+    assert_eq!(result, Ok(()));
+    assert_eq!(replayed, recorded);
+}

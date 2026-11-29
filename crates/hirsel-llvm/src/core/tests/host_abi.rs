@@ -71,7 +71,11 @@ pub(super) fn parameters(op: HostOp) -> &'static [&'static str] {
         | HostOp::StderrTerminal
         | HostOp::StdoutSize
         | HostOp::StderrSize => &["u64"],
-        HostOp::CallWord | HostOp::CallSecret | HostOp::NetJoin => &["u64", "u64"],
+        HostOp::CallWord | HostOp::CallSecret | HostOp::NetJoin | HostOp::SharedRemove => {
+            &["u64", "u64"]
+        }
+        HostOp::SharedReceive => &["ptr", "u64"],
+        HostOp::SharedTake => &["u64", "ptr"],
         HostOp::CallPayload => &["u64", "u64", "ptr"],
         HostOp::CallPayloadPrefix => &["u64", "u64", "u64", "ptr"],
         HostOp::PortReply => &["u64"; 9],
@@ -119,7 +123,9 @@ pub(super) fn parameters(op: HostOp) -> &'static [&'static str] {
         HostOp::ScheduleSealer => &["u64", "u64", "u64", "u64"],
         HostOp::ScheduleSealerPair => &["u64"; 6],
         HostOp::ScheduleImportSframe | HostOp::ScheduleSframeRatchet => &["u64", "u64"],
-        HostOp::ScheduleSframeOpener | HostOp::ScheduleSframeSendOverlaps => &["u64"; 3],
+        HostOp::ScheduleSframeOpener | HostOp::ScheduleSframeSendOverlaps | HostOp::SharedAdd => {
+            &["u64"; 3]
+        }
         HostOp::ScheduleSframeSealer => &["u64"; 4],
         HostOp::ScheduleNextOpener => &["u64"],
         HostOp::ScheduleOpener | HostOp::ScheduleSpaceInfo => &["u64", "u64"],

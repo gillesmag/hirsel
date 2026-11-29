@@ -39,6 +39,22 @@ pub enum Arrival<'a> {
     SharedRelease(u32, u64),
     Cancel,
     Refund(Credit),
+    /// NET-20: the shared receive, by its ordinal among the unit's, has
+    /// something to take. Taken at a scheduler pump.
+    SharedReady(u64),
+    /// NET-20: one take from the shared receive of that ordinal: the
+    /// socket's name there and what was taken. Taken in the operation.
+    SharedTaken(u64, u64, Taken<'a>),
+}
+
+/// What one take from a shared receive got.
+#[derive(Debug, Eq, PartialEq)]
+pub enum Taken<'a> {
+    Bytes(&'a [u8]),
+    /// The peer ended the stream.
+    Ended,
+    /// The socket failed with this errno.
+    Failed(u32),
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -556,10 +572,24 @@ fn read_arrival<'a>(c: &mut Cursor<'a>) -> Result<Arrival<'a>, Corrupt> {
                 .collect::<Result<_, Corrupt>>()?;
             Arrival::HelperEnd(ordinal, outcome, residual, survivors)
         }
+        5 => Arrival::SharedReady(c.varint()?),
         6 => Arrival::LastRelease(c.u32()?, c.varint()?, c.u64()?, c.u64()?),
         7 => Arrival::SharedRelease(c.u32()?, c.varint()?),
         8 => Arrival::Cancel,
         9 => Arrival::Refund(credit(c)?),
+        10 => Arrival::SharedTaken(
+            c.varint()?,
+            c.varint()?,
+            match c.u8()? {
+                0 => match c.bytes()? {
+                    [] => return Err(Corrupt),
+                    bytes => Taken::Bytes(bytes),
+                },
+                1 => Taken::Ended,
+                2 => Taken::Failed(c.u32()?),
+                _ => return Err(Corrupt),
+            },
+        ),
         _ => return Err(Corrupt),
     })
 }
@@ -634,6 +664,27 @@ impl TakeBody {
                 out.push(7);
                 out.extend_from_slice(&stream.to_le_bytes());
                 put_varint(&mut out, *ordinal);
+            }
+            Arrival::SharedReady(set) => {
+                out.push(5);
+                put_varint(&mut out, *set);
+            }
+            Arrival::SharedTaken(set, key, taken) => {
+                out.push(10);
+                put_varint(&mut out, *set);
+                put_varint(&mut out, *key);
+                match taken {
+                    Taken::Bytes(bytes) => {
+                        out.push(0);
+                        put_varint(&mut out, bytes.len() as u64);
+                        out.extend_from_slice(bytes);
+                    }
+                    Taken::Ended => out.push(1),
+                    Taken::Failed(errno) => {
+                        out.push(2);
+                        out.extend_from_slice(&errno.to_le_bytes());
+                    }
+                }
             }
             Arrival::Cancel => out.push(8),
             Arrival::Refund(credit) => {

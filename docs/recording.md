@@ -699,9 +699,13 @@ changes no program observation ([Laws](#laws)). Its body is one of:
 | shared release | the `Shared` node's home stream and its ordinal there |
 | cancel | nothing: a cancellation request for this unit's root |
 | refund | the limit ordinal and amount of a refund another unit posted to this unit's mailbox (a key object whose charge this unit paid and whose holder ended elsewhere, among others), or of a charge released by a run-wide count (above): a registry entry, a `Secret` designation or the sealed bytes behind one, at the paying unit's own drop or at a drain. A post that carries a UDP retirement is its `RETIRED` frame, not a refund take |
+| shared wake | the shared receive's ordinal among the run's shared receives ([NET-20](spec/net.md#net-20-shared-receives)): the scheduler published its note here. A pump take |
+| shared take | the shared receive's ordinal, the name the socket was added under, and what the take got: the bytes in full, the peer's end, or the failure's errno. An in-operation take; a take that found nothing writes none |
 
 Each `TAKE` body starts with its arrival tag: item 0, close 1, seal answer 2, settlement 3,
-helper end 4, last release 6, shared release 7, cancel 8, refund 9; tag 5 is unused. A
+helper end 4, shared wake 5, last release 6, shared release 7, cancel 8, refund 9, shared
+take 10. A shared take's kind tag is bytes 0, ended 1, failed 2, and its bytes are never
+empty. A
 settlement's outcome tag is `Accepted` 0, `Closed` 1, `Withdrawn` 2; a helper end's is a
 result 0, `Failed` 1, `Cancelled` 2. Any other tag is corrupt.
 

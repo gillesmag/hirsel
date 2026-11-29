@@ -185,6 +185,11 @@ host_ops! {
     /// TLS-8: check an SFrame send block without issuing a key.
     SCHEDULE_SFRAME_SEND_OVERLAPS = 188,
     COMPILE_MODULE = 189,
+    /// NET-20: a shared receive, the sockets it takes from, and one take.
+    SHARED_RECEIVE = 190,
+    SHARED_ADD = 191,
+    SHARED_REMOVE = 192,
+    SHARED_TAKE = 193,
 }
 
 // OpenMode's appended case numbers. Existing cases and tape records keep

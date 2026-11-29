@@ -1656,3 +1656,65 @@ A group's receive rate is bounded by its one intake core.
 - [UDP laws](../../core/std/tests/net.hirsel)
 - [Native UDP runner](../../core/tools/std_native.py)
 - [Runtime networking laws](../../crates/hirsel-core-rt/src/net_tests.rs)
+
+### NET-20: Shared receives
+
+A `SharedReceive` takes the bytes of many stream sockets through one holder, so that no
+task waits per socket. It is an opaque resource of `core`, neither `send` nor crossable,
+and its operations are in `host`. None of them waits.
+
+```hirsel
+pub fn shared_receive(tx: Sender[u64], note: u64) -> Result[SharedReceive, NetError]
+pub fn shared_add(mut s: SharedReceive, take r: ReadHalf, key: u64) -> Result[(), NetError]
+pub fn shared_remove(mut s: SharedReceive, key: u64) -> Result[(), NetError]
+pub fn shared_take(mut s: SharedReceive, mut buf: Bytes) -> Result[(u64, u64), NetError]
+```
+
+`shared_receive` makes an empty shared receive that keeps its own sender of `tx`'s channel
+until it is dropped. `shared_add` gives it the read half `r` under the name `key`. The
+half is consumed whatever the result: on an error it is closed. A half of a TLS stream, of
+a served socket, of a process pipe or of a datagram socket, and a name the shared receive
+already holds, are refused with `Other(EINVAL)`. Bytes that reached the socket before the
+add are taken like any others.
+
+`shared_take` appends one piece to `buf` and returns `(key, n)`: `n > 0` bytes of the
+socket named `key`, at most `buf`'s spare room, or `n = 0` when that socket finished, by
+its peer's end or by a failure. A finished socket gives nothing more. Pieces of one socket
+come in stream order; across sockets they come in the order they became available, and a
+socket that always has bytes does not keep the others from being taken. With nothing to
+take the result is `Error(TimedOut)`, and with no spare room in `buf` it is
+`Error(Other(ENOBUFS))`.
+
+`shared_remove` closes the read half named `key` and forgets the name; bytes received on
+it and not yet taken are dropped. It returns `Ok(())` for a socket that was live or ended
+by its peer, the failure for a socket that failed, and `Error(Other(ENOENT))` for a name
+the shared receive does not hold. Dropping the `SharedReceive` closes every read half it
+holds and drops its sender.
+
+**The note.** The holder learns that there is something to take from the channel: the
+scheduler sends `note` on it between tasks when a take would return a piece
+([CONC-10](tasks.md#conc-10-event-order)). After one publication it sends no more until a
+take has returned `Error(TimedOut)`, so a holder that takes until then misses nothing and
+is never noted twice for the same pieces. A full channel delays the note to a later
+scheduler turn; it is never dropped. A shared receive that still holds an unfinished
+socket and whose channel has a receiver is an outside wait: the run is not deadlocked
+while its holder waits for the note.
+
+**Datapaths.** On io_uring each socket has one multishot receive over the ring's provided
+buffers. The kernel picks a buffer only when bytes arrive, so an idle socket holds none,
+and a take copies one completion's bytes out and gives the buffer back from the taking
+thread. When the ring has no free buffer the kernel leaves the bytes in the socket, and
+each buffer given back arms the receive that has waited longest. On epoll and kqueue a
+socket is queued at its readable edge and a take reads it without waiting; a socket that
+filled the take's room goes to the back of the queue. Both give the same results.
+
+**Recording.** The publication of the note and each take that returned a piece are inputs
+([shared wake and shared take](../recording.md)). A replay adds no socket to a poller and
+reads none: it publishes each note where the recording did and returns each recorded
+piece.
+
+### Shared receive laws
+
+- [Runtime law](../../core/std/tests/net.hirsel)
+- [Replay law](../../crates/hirsel-core-rt/src/tape/schedule_cases/fifo.rs)
+- [Reactor laws](../../crates/hirsel-core-net/src/reactor/shared_tests.rs)

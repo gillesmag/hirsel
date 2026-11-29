@@ -135,6 +135,37 @@ pub unsafe extern "C" fn hirsel_core_channel_sender(channel: *mut Channel) -> *m
         channel
     }
 }
+/// Whether the channel's receiver can still be delivered to.
+/// # Safety
+/// A sender pins the channel.
+pub(crate) unsafe fn open(channel: *mut Channel) -> bool {
+    // SAFETY: as stated.
+    unsafe { (*channel).receiver == Receiver::Open }
+}
+/// NET-20: the scheduler's publication of a shared receive's note, between
+/// tasks. It is an input of the event order, not a task's event. False when
+/// the channel is full or its receiver is gone; nothing is published then.
+/// # Safety
+/// A sender pins this `u64` channel, and no task runs.
+pub(crate) unsafe fn deliver_note(channel: *mut Channel, note: u64) -> bool {
+    // SAFETY: the scheduler owns the queue between tasks.
+    unsafe {
+        if (*channel).receiver != Receiver::Open
+            || (*channel).len == (*channel).capacity
+            || (*channel).item.bytes != 8
+        {
+            return false;
+        }
+        let mut note = note;
+        store(channel, (&raw mut note).cast());
+        tasks::Waiters::wake_all(
+            &raw mut (*channel).receive_waiters,
+            #[cfg(feature = "prof")]
+            (crate::prof::WakeSource::Net, ptr::null_mut(), (*channel).id),
+        );
+        true
+    }
+}
 /// Move one item. Word-sized items, the common case, skip the libc call.
 /// # Safety
 /// Both ranges hold `bytes` bytes and do not overlap.

@@ -658,6 +658,10 @@ tags!(HostOp {
     194 => CompilerReadSource,
     195 => ScheduleSframeSendOverlaps,
     196 => CompileModule,
+    197 => SharedReceive,
+    198 => SharedAdd,
+    199 => SharedRemove,
+    200 => SharedTake,
 });
 
 tags!(RaiseCause {

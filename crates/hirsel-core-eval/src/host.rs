@@ -339,6 +339,11 @@ impl Machine<'_> {
             HostOp::UdpOpen | HostOp::UdpRecv | HostOp::UdpSend | HostOp::UdpFillPackets => {
                 error(1)
             }
+            // The evaluator's world has no poller to share a receive on.
+            HostOp::SharedReceive
+            | HostOp::SharedAdd
+            | HostOp::SharedRemove
+            | HostOp::SharedTake => error(1),
             HostOp::UdpBind | HostOp::UdpBindGroup | HostOp::UdpLocalAddr => {
                 vec![0, 1, 0, 0, 0, 0, 0, 0]
             }

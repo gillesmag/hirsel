@@ -24,6 +24,7 @@ impl CrossedSocket {
             return;
         }
         if key & 3 != 0
+            || super::shared::is_shared(key)
             || files.unix_served.contains_key(&key)
             || files.tls_sessions.contains_key(&key)
             || files.tls_writes.contains_key(&key)

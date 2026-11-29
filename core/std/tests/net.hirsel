@@ -203,6 +203,71 @@ fn inbox_seal_closes_socket(n: Net, _clock: Clock, _tasks: Tasks) -> bool waits 
     result.unwrap(host.recv_bounded(mut r, mut data, 1, Never)) == 0
 }
 
+// NET-20: one holder takes the bytes of two sockets, each in its own order,
+// and is told when there is something to take.
+// expect: run shared_receive_takes_each_socket_in_order(network) = true
+fn shared_receive_takes_each_socket_in_order(n: Net, _clock: Clock, _tasks: Tasks) -> bool waits {
+    let (listening, addr) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 8))
+    let mut listener = take listening
+    let (notes, noted): (Sender[u64], Receiver[u64]) = channel.new(1)
+    let mut shared = result.unwrap(host.shared_receive(notes, 7))
+    let one = result.unwrap(host.connect(n, addr, Never))
+    let (read_one, _) = net.split(result.unwrap(net.accept_from(mut listener, result.unwrap(
+        net.local_addr(one)), Never)))
+    result.unwrap(host.shared_add(mut shared, take read_one, 1))
+    let two = result.unwrap(host.connect(n, addr, Never))
+    let (read_two, _) = net.split(result.unwrap(net.accept_from(mut listener, result.unwrap(
+        net.local_addr(two)), Never)))
+    result.unwrap(host.shared_add(mut shared, take read_two, 2))
+    let (_, write_one) = net.split(take one)
+    let (_, write_two) = net.split(take two)
+    let mut to_one = take write_one
+    let mut to_two = take write_two
+    result.unwrap(host.send_pair(mut to_two, b"a", b"", Never))
+    result.unwrap(host.send_pair(mut to_one, b"b", b"", Never))
+    result.unwrap(host.send_pair(mut to_two, b"c", b"", Never))
+    let _ = take to_one
+    let _ = take to_two
+    let mut from_one: Bytes = list.with_capacity(8)
+    let mut from_two: Bytes = list.with_capacity(8)
+    let mut ended = 0u64
+    while ended < 2 {
+        if result.unwrap(channel.receive(noted)) != 7 {
+            return false
+        }
+        let mut empty = false
+        while !empty {
+            let mut piece: Bytes = list.with_capacity(8)
+            match host.shared_take(mut shared, mut piece) {
+                Ok((key, 0)) => {
+                    // An end is the last thing a socket gives.
+                    if key == 1 && from_one != b"b" || key == 2 && from_two != b"ac" {
+                        return false
+                    }
+                    ended = ended + 1
+                },
+                Ok((1, _)) => {
+                    list.append(mut from_one, piece)
+                },
+                Ok((_, _)) => {
+                    list.append(mut from_two, piece)
+                },
+                Error(TimedOut) => {
+                    empty = true
+                },
+                Error(_) => {
+                    return false
+                },
+            }
+        }
+    }
+    match (host.shared_remove(mut shared, 1), host.shared_remove(mut shared, 2), host.shared_remove(
+        mut shared, 2)) {
+        (Ok(()), Ok(()), Error(_)) => true,
+        _ => false,
+    }
+}
+
 // expect: run udp_gro_first_truncates(network) = true
 fn udp_gro_first_truncates(n: Net, clock: Clock, _tasks: Tasks) -> bool waits {
     let (take socket, addr) = result.unwrap(host.udp_bind(n, Addr(ip: V4(0x7f000001), port: 0),

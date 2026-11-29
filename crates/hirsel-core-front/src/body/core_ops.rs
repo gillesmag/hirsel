@@ -19,6 +19,7 @@ mod net_error;
 mod provide;
 mod secret_kdf;
 mod secret_key;
+mod shared_runtime;
 mod startup;
 mod stdin_secret;
 mod target_unsupported;
@@ -2720,10 +2721,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if hirsel_core_ids::host_op::udp_operation(op.code()) {
             return self.runtime_udp(op, f, vals, result, n);
         }
-        match op {
-            HostOp::NetClass => return self.runtime_net_class(f, vals, result, n),
-            HostOp::NetDenials => return self.runtime_net_denials(vals, result, n),
-            _ => {}
+        if let Some(lowered) = self.runtime_net_apart(op, f, vals, result, n) {
+            return lowered;
         }
         if matches!(
             op,

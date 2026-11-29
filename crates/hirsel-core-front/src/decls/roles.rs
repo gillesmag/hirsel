@@ -102,7 +102,7 @@ impl Role {
                 Role::HostFile
             }
             "Socket" | "ReadHalf" | "WriteHalf" | "Listener" | "UnixListener" | "UnixDatagram"
-            | "UdpSocket" | "Proc" => Role::Socket,
+            | "UdpSocket" | "Proc" | "SharedReceive" => Role::Socket,
             "FixedSpan" => Role::FixedSpan,
             "SeqSpan" => Role::SeqSpan,
             "IndexedSpan" => Role::IndexedSpan,
