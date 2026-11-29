@@ -9,20 +9,10 @@ use crate::tape::units::{self as tape, Arrival};
 use std::sync::Arc;
 
 #[cfg(feature = "record")]
-pub(super) use crate::tape::units::replay::ReplayedSend;
-
-#[cfg(not(feature = "record"))]
-#[allow(dead_code)]
-pub(super) enum ReplayedSend {
-    Immediate(u64),
-    Waiting(u32),
-}
-
-#[cfg(feature = "record")]
 impl LangUnit {
     /// The unit's recording: its helper stream's, or that of the run whose
     /// task first reaches it.
-    pub(super) fn tape(&mut self) -> Option<crate::tape::schedule::Group> {
+    pub(crate) fn tape(&mut self) -> Option<crate::tape::schedule::Group> {
         if self.tape.is_none() {
             self.set_tape(tasks::current_group());
         }
@@ -198,120 +188,6 @@ pub(super) fn inbox_drop(u: &mut LangUnit, key: usize) {
 pub(crate) fn client_conn(word: u64) -> usize {
     // SAFETY: by the contract.
     unsafe { Arc::as_ptr(&(*(word as *const ClientH)).client.0) as usize }
-}
-
-/// One send's `CONN_SEND` or `CONN_TRY_SEND`: the item, read before the send
-/// moves it, written once its outcome is known.
-#[cfg(feature = "record")]
-pub(super) struct SendNote {
-    group: Option<crate::tape::schedule::Group>,
-    op: u8,
-    item: Option<Result<(u64, Vec<u8>), &'static str>>,
-    value: *const u8,
-    client: *mut ClientH,
-}
-
-#[cfg(feature = "record")]
-impl SendNote {
-    /// # Safety
-    /// `value` is the item, laid out as its connection's items are.
-    /// `context` is the sending unit's own.
-    pub(super) unsafe fn new(
-        context: *const crate::Context,
-        client: *mut ClientH,
-        value: *const u8,
-        wait: bool,
-        sockets: Option<&crate::net::CrossingSockets>,
-    ) -> Self {
-        let group = tasks::current_group();
-        // SAFETY: by the contract; the sender's handle pins the client, and
-        // its context's registry resolves its own capability words.
-        let item = unsafe {
-            let conn = Arc::as_ptr(&(*client).client.0) as usize;
-            let words = tape::item_words(conn, value, None);
-            // A context without host files (a model unit) resolves none, and
-            // a capability word left unresolved cuts the send.
-            let files = (*context).host_files;
-            let grants = if words.is_empty() || files.is_null() {
-                Vec::new()
-            } else {
-                crate::tape::units::item_grants::resolve(context, &(*files).registry, &words)
-            };
-            tape::send_item(group, client as usize, conn, value, &grants, sockets)
-        };
-        let op = if wait {
-            hirsel_tape_format::op::CONN_SEND
-        } else {
-            hirsel_tape_format::op::CONN_TRY_SEND
-        };
-        Self {
-            group,
-            op,
-            item,
-            value,
-            client,
-        }
-    }
-
-    /// A replaying sender's send, checked against its stream: the recorded
-    /// immediate outcome or waiting id, or None inside once the replay has
-    /// ended. None when the sender does not replay. An accepted send's item
-    /// leaves: the clients it holds are dropped here, before its buffers are
-    /// freed.
-    /// # Safety
-    /// `task` is the sender's task; the item is unmoved since `new`.
-    pub(super) unsafe fn replayed(
-        &mut self,
-        task: *mut tasks::Task,
-    ) -> Option<Option<ReplayedSend>> {
-        if !self.group.is_some_and(|group| group.replaying()) {
-            return None;
-        }
-        let item = self.item.take()?;
-        let outcome = crate::tape::units::replay::send(self.group, self.op, item);
-        if outcome == Some(ReplayedSend::Immediate(0)) {
-            // SAFETY: by the contract; the sender's handle pins the client.
-            unsafe {
-                let client = &*self.client;
-                let rows = &client.client.0.rows;
-                super::replay::departed(&mut *tasks::lang_unit_for(task), self.value, rows);
-            }
-        }
-        Some(outcome)
-    }
-
-    /// An outcome at once as an `OP`, or a wait as an `ISSUE`.
-    pub(super) fn note(&mut self, outcome: Option<u64>, waiting: Option<u32>) {
-        if let Some(item) = self.item.take() {
-            tape::send(self.group, self.op, item, outcome, waiting);
-        }
-    }
-}
-
-#[cfg(not(feature = "record"))]
-pub(super) struct SendNote;
-
-#[cfg(not(feature = "record"))]
-impl SendNote {
-    #[inline(always)]
-    pub(super) unsafe fn new(
-        _: *const crate::Context,
-        _: *mut super::ClientH,
-        _: *const u8,
-        _: bool,
-        _: Option<&crate::net::CrossingSockets>,
-    ) -> Self {
-        Self
-    }
-    #[inline(always)]
-    pub(super) fn note(&mut self, _: Option<u64>, _: Option<u32>) {}
-    #[inline(always)]
-    pub(super) unsafe fn replayed(
-        &mut self,
-        _: *mut crate::tasks::Task,
-    ) -> Option<Option<ReplayedSend>> {
-        None
-    }
 }
 
 /// The owner's helper-end `TAKE`, with the helper's outcome and the

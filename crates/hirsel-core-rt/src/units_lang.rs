@@ -24,7 +24,7 @@ use crate::{
     causes::{self, Cause, Causes, Cell},
     net::{CrossedSocket, CrossingSockets, SocketCrossing},
     tasks::{self, Body, Readies, TaskLayout, Waiters},
-    units::ledger::conn::{Client, Inbox, MAX_CAP, MAX_ROOM, Sent},
+    units::ledger::conn::{Client, Inbox, MAX_CAP, MAX_ROOM},
     units::ledger::{Released, Took, UnitCtx, Value},
 };
 use hirsel_core_layout::{
@@ -507,69 +507,34 @@ unsafe fn conn_send<const REC: bool>(
             } else {
                 detach_sockets(context, value, offsets())
             };
-            // The item as a value, read before the send moves it.
-            let mut send = takes::SendNote::new(context, handle, value, wait, sockets.as_ref());
-            // A replayed send delivers nothing: its outcome is the recorded one.
-            let mut replayed_wait = None;
-            if charge <= client.0.room()
-                && let Some(outcome) = send.replayed(task)
-            {
-                match outcome {
-                    Some(takes::ReplayedSend::Immediate(0)) => {
-                        free_owners(Some(&*context), value, owners);
-                        return out(0);
-                    }
-                    Some(takes::ReplayedSend::Waiting(id)) => {
-                        replayed_wait = Some(id);
-                    }
-                    Some(takes::ReplayedSend::Immediate(1)) if !wait => {
-                        attach_sockets(context, value, offsets(), sockets.as_ref());
-                        return out(2);
-                    }
-                    Some(takes::ReplayedSend::Immediate(_)) => {
-                        attach_sockets(context, value, offsets(), sockets.as_ref());
-                        return out(1);
-                    }
-                    None => {
-                        attach_sockets(context, value, offsets(), sockets.as_ref());
-                        return failed;
-                    }
+            use crate::host_input::{ConnectionSend, SendAdmission};
+            let attempt = ConnectionSend {
+                handle,
+                value,
+                rows: &live,
+                sockets: &sockets,
+                charge,
+                wait,
+            };
+            let restore = |outcome| {
+                attach_sockets(context, value, offsets(), sockets.as_ref());
+                outcome
+            };
+            let id = match attempt.admit(context, task) {
+                SendAdmission::Waiting(id) => id,
+                SendAdmission::Accepted => {
+                    free_owners(Some(&*context), value, owners);
+                    return out(0);
                 }
-            }
-            let id = if let Some(id) = replayed_wait {
-                id
-            } else {
-                let mut source = CrossSend::new(value);
-                source.rows = live.clone();
-                source.sockets = sockets.clone();
-                match UnitCtx::send_cross(client, source, charge, wait, || {
-                    &mut (*tasks::lang_unit_for(task)).ctx
-                }) {
-                    Sent::Accepted => {
-                        send.note(Some(0), None);
-                        free_owners(Some(&*context), value, owners);
-                        return out(0);
-                    }
-                    Sent::Bounds => {
-                        attach_sockets(context, value, offsets(), sockets.as_ref());
-                        causes::record(&mut *context, Cause::new(causes::BOUNDS, site));
-                        return failed;
-                    }
-                    Sent::Closed(_) => {
-                        send.note(Some(if wait { 1 } else { 2 }), None);
-                        attach_sockets(context, value, offsets(), sockets.as_ref());
-                        return out(1);
-                    }
-                    Sent::Full(_) => {
-                        send.note(Some(1), None);
-                        attach_sockets(context, value, offsets(), sockets.as_ref());
-                        return out(2);
-                    }
-                    Sent::Waiting(id) => {
-                        send.note(None, Some(id));
-                        id
-                    }
+                SendAdmission::Closed => return restore(out(1)),
+                SendAdmission::Full => return restore(out(2)),
+                SendAdmission::Bounds => {
+                    let refused = restore(failed);
+                    causes::record(&mut *context, Cause::new(causes::BOUNDS, site));
+                    return refused;
                 }
+                #[cfg(feature = "record")]
+                SendAdmission::ReplayEnded => return restore(failed),
             };
             if REC {
                 state = tasks::held_wait();
@@ -634,15 +599,7 @@ unsafe fn conn_send<const REC: bool>(
                 // A withdrawal that wins settles Withdrawn; one that loses
                 // waits for the acceptance or close on its way.
                 st.withdrawn = true;
-                #[cfg(feature = "record")]
-                let won = if replaying {
-                    crate::tape::units::replay::withdraw_wins(u.tape(), st.id)
-                } else {
-                    u.ctx.withdraw(client, st.id)
-                };
-                #[cfg(not(feature = "record"))]
-                let won = u.ctx.withdraw(client, st.id);
-                if won {
+                if crate::host_input::withdraw_send(u, client, st.id) {
                     tasks::check_cancel_for(context, site, task);
                 }
                 continue;

@@ -384,7 +384,7 @@ pub(crate) fn stand_in(
 /// its uncharged memory without touching take points or homed nodes.
 /// # Safety
 /// `value` holds a value laid out by `rows` that owns its handle words.
-pub(super) unsafe fn departed(u: &mut LangUnit, value: *const u8, rows: &[[u64; 4]]) {
+pub(crate) unsafe fn departed(u: &mut LangUnit, value: *const u8, rows: &[[u64; 4]]) {
     // SAFETY: by the contract.
     let rows = unsafe { live_rows(value, rows) };
     for o in rows.iter() {

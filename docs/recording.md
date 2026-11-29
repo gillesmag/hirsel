@@ -760,6 +760,10 @@ of `SEND_SECRET`, `SECRET_MAC` and `SECRET_KDF` bind the full designation. Every
 holds a designation, in these arguments, `SCRAM`, `TLS_ACCEPT`, a schedule import and a
 `Secret` snapshot (tag 7), writes it as origin kind `u8`, stream `u32`, ordinal `varint`.
 
+Connection send admission and withdrawal take effect at the sending unit's current
+position. Replay supplies the recorded admission or waiting ID and resolves a cancellation
+against the recorded settlement. A size outside the connection's room still fails locally.
+
 **Unit operations.** These are frames of the unit that performs them. They are checked on
 replay like a provider issue, and each outcome that depends on another unit's state is
 supplied from the stream:

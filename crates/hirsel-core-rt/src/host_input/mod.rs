@@ -36,3 +36,5 @@ pub(crate) use secret_sink::{drive_key, drive_secret_sink};
 pub(crate) mod capture;
 mod root;
 pub(crate) use root::enter_root;
+mod send;
+pub(crate) use send::{ConnectionSend, SendAdmission, withdraw_send};
