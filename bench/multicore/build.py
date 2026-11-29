@@ -274,12 +274,10 @@ def build_checkbox(out, compiler, runtime, *, prefix=(ROOT / "tools/capped",), j
         build_wire(out, prefix=prefix, jobs=jobs)
     env = os.environ | {"HIRSEL_MEMORY_LIMIT": "2G", "HIRSEL_JOBS": str(jobs)}
     spec = importlib.util.spec_from_file_location(
-        "checkbox_run", ROOT / "core/programs/checkbox/run.py")
+        "checkbox_qualify", ROOT / "core/programs/checkbox/qualify.py")
     checkbox = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(checkbox)
     work = out / "checkbox"
-    web = work / "web"
-    web.mkdir(parents=True, exist_ok=True)
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
@@ -287,13 +285,12 @@ def build_checkbox(out, compiler, runtime, *, prefix=(ROOT / "tools/capped",), j
     clang = ROOT / "tools/buck2/toolchains/llvm-files/bin/clang"
     with (work / "build.log").open("wb") as log:
         binary = checkbox.build(
-            compiler, work, web, listen, prefix=prefix,
+            compiler, work, prefix=prefix,
             flags=("--backend", "llvm", "--release", "--runtime", runtime, "--cc", clang, "--json"),
             stdout=log, env=env, entry="shipping_benchmark",
         )
-    run([*prefix, compiler, "sdk", "ts", binary, "--output", web,
-         '--set', f"place.n_place={checkbox.N_PLACE}"], env=env)
-    checkbox.write_wants(web, work / "wants.bin", env=env)
+    sdk = checkbox.generate(compiler, binary, work, prefix=prefix, env=env)
+    checkbox.write_wants(sdk, work / "wants.bin", env=env)
     (work / "port").write_text(str(port) + "\n")
 
 

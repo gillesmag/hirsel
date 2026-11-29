@@ -818,10 +818,8 @@ def measure_comparison_compile(evidence, out, recipe, prepared, args, modes):
 
 
 def prepare_checkbox(out, artifacts, env, *, wire_tools=None, jobs=2):
-    checkbox = load("checkbox_run", ROOT / "core/programs/checkbox/run.py")
+    checkbox = load("checkbox_qualify", ROOT / "core/programs/checkbox/qualify.py")
     out.mkdir()
-    web = out / "web"
-    web.mkdir()
     with socket.socket() as spare:
         spare.bind(("127.0.0.1", 0))
         port = spare.getsockname()[1]
@@ -829,12 +827,11 @@ def prepare_checkbox(out, artifacts, env, *, wire_tools=None, jobs=2):
         raise ValueError("refusing the public checkbox port")
     address = f"127.0.0.1:{port}"
     with (out / "build.json").open("wb") as log:
-        executable = checkbox.build(artifacts["compiler"], out, web, address, prefix=(CAP,),
+        executable = checkbox.build(artifacts["compiler"], out, prefix=(CAP,),
                                     flags=release_flags(artifacts), env=env, stdout=log)
-    run([artifacts["compiler"], "sdk", "ts", executable, "--output", web,
-         '--set', f"place.n_place={checkbox.N_PLACE}"], env=env)
+    sdk = checkbox.generate(artifacts["compiler"], executable, out, env=env)
     wants = out / "wants.bin"
-    checkbox.write_wants(web, wants, prefix=(CAP,), env=env)
+    checkbox.write_wants(sdk, wants, prefix=(CAP,), env=env)
     if wire_tools is None:
         target = out / "wire-target"
         run(cargo("build", "--release", "--locked", f"-j{jobs}", "--target-dir", target),
@@ -865,7 +862,8 @@ def checkbox_rows(board, out, prepared, server_cpu, loader_cpu, *, extended=Fals
             busy = {}
             try:
                 with smt_activity(siblings, f"{mode}/{side}") as busy, private_server(
-                    command, address, directory, env, server_cpu
+                    command, address, directory, env, server_cpu,
+                    executable.parent if side == "hirsel" else ROOT,
                 ) as pid:
                     idle_rss = process_rss_bytes(pid) if metric == "server_rss_bytes" else None
                     load_command = [tools / "wire-load", mode, "--url", f"ws://{address}/hirsel",

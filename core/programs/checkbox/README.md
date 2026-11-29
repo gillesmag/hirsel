@@ -1,18 +1,21 @@
 # Million checkboxes
 
-From the repository root, with a current Hirsel toolchain and Node.js 22 or later on
-`PATH`, start the server and open the board with:
+With a current Hirsel toolchain, generate the browser bindings once and start the
+server from this directory:
 
 ```sh
-python3 core/programs/checkbox/run.py --hirsel "$(command -v hirsel)" --work "$HOME/.local/share/hirsel-checkbox" --open
+cd core/programs/checkbox
+hirsel sdk ts . --output web/sdk
+hirsel run .
 ```
 
-The page opens at `http://127.0.0.1:7700/`. Click any pixel to toggle it. Open
-another tab to see the shared board. The store persists under `--work/data`.
-Use a new work directory for an empty board. The launcher builds the server,
-generates the bindings with `hirsel sdk ts`, and bundles the shared browser
-client under `--work/web`. The browser loads the HTML and ES modules directly.
-Pass `--web DIR` to serve an existing copy of those files.
+Open `http://127.0.0.1:7700/`. Click a box, or move with the arrow keys and press
+Space, to toggle it. Open another tab to watch the shared board change live.
+The overview on the right shows all 1,000,000 boxes; click it, or type a
+number into "Jump to checkbox", to go anywhere. The program serves `web/`
+itself through its `Dir("web")` grant and keeps its store in `data/`; empty
+`data/` for a fresh board. Regenerate `web/sdk` whenever `main.hirsel` changes
+its exported surface.
 
 The `main.toggle` argument is `hirsel.ai/checkbox_rules@1/rules/Bit`. Its wire
 value is still a u32. The Place decodes it through the same constructor used
@@ -38,8 +41,8 @@ budgets are unsigned bigints. The decimal parser is
 
 The runner limits are on by default. Application flags follow `--`, for
 example `-- --ingress 127.0.0.1/32` for a local proxy that supplies the source IP
-in its sanitized `X-Forwarded-For` header. Use the launcher's `--listen` to
-change the IPv4 address or port and its matching Net grant.
+in its sanitized `X-Forwarded-For` header. `--listen` takes any 127.0.0.1 port
+the package's Net grant allows.
 
 ## Acceptance
 
@@ -56,7 +59,7 @@ images and a fresh subscription against the returned-call XOR fold.
 
 For an already-running endpoint, invoke `converge.mjs ORIGIN GENERATED
 [CLIENTS] [TOGGLES] [PACE] [SEED]` with Node, where `GENERATED` contains the
-SDK output for that endpoint. `browser-laws.mjs browser_ticks ORIGIN` checks
-two browser pages, and `wire-laws.mjs SELECTOR ORIGIN GENERATED` runs the
+SDK output for that endpoint. `browser-laws.mjs box_click ORIGIN` clicks box #4
+and `browser-laws.mjs browser_ticks ORIGIN` checks that a second page sees it, and `wire-laws.mjs SELECTOR ORIGIN GENERATED` runs the
 socket laws against a fresh place. The query-count selector needs the scratch
 server inserted by `qualify.py`.

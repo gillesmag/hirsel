@@ -6,7 +6,7 @@ import {join, resolve} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
 import {loadRuntime} from '../runner/tests/client.mjs';
-import {canvasMatches, openBrowser} from './browser-laws.mjs';
+import {openBrowser, overviewMatches} from './browser-laws.mjs';
 
 export function seeded(seed) {
   let state = seed >>> 0;
@@ -264,7 +264,7 @@ export async function converge(origin, generated, {
     }
     const fresh = await client('fresh', {});
     assert.deepEqual(fresh.board.bits, oracle, 'fresh server snapshot diverged from the XOR fold');
-    await browser.check(canvasMatches, {bitmap: Buffer.from(oracle).toString('base64')});
+    await browser.check(overviewMatches, {bitmap: Buffer.from(oracle).toString('base64')});
     console.log(`PASS converge: ${count} clients, ${count * toggles} final outcomes, ${count} recovered sends, version ${reached}, seed ${seed}`);
   } finally {
     await Promise.allSettled(live.map(sdk => sdk.close()));

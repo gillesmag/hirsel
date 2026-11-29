@@ -16,7 +16,7 @@ CHECKBOX = ROOT / 'core/programs/checkbox'
 sys.path.insert(0, str(ROOT / 'tools/tests'))
 from wire_process import stop_process
 
-spec = importlib.util.spec_from_file_location('checkbox', CHECKBOX / 'run.py')
+spec = importlib.util.spec_from_file_location('checkbox', CHECKBOX / 'qualify.py')
 checkbox = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(checkbox)
 
@@ -32,17 +32,14 @@ def main():
     compiler = args.compiler.resolve()
     with tempfile.TemporaryDirectory(prefix='hirsel-sdk-events-') as directory:
         work = Path(directory)
-        web = work / 'web'
-        web.mkdir()
         with socket.socket() as listener:
             listener.bind(('127.0.0.1', 0))
             port = listener.getsockname()[1]
         listen = f'127.0.0.1:{port}'
-        executable = checkbox.build(compiler, work, web, listen,
+        executable = checkbox.build(compiler, work,
                                     flags=('--runtime', args.runtime.resolve(), '--cc', args.cc.resolve()))
-        subprocess.run([compiler, 'sdk', 'ts', executable, '--output', web,
-                        '--set', f'place.n_place={checkbox.N_PLACE}'], check=True, cwd=work)
-        entry = web / 'test.mjs'
+        sdk = checkbox.generate(compiler, executable, work)
+        entry = sdk / 'test.mjs'
         source = json.dumps(str(CHECKBOX / 'tests/events.mjs'))
         entry.write_text(f"""
 import {{Client}} from {json.dumps(str(ROOT / 'sdk/client/live.ts'))};
@@ -82,7 +79,7 @@ try {{
             try:
                 checkbox.wait_for_listener(server, listen)
                 subprocess.run(['node', CHECKBOX / 'wire-laws.mjs', 'toggle_smoke',
-                                f'http://{listen}/', web], check=True, cwd=work)
+                                f'http://{listen}/', sdk], check=True, cwd=work)
             finally:
                 stop_process(server)
 

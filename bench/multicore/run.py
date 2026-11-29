@@ -451,8 +451,9 @@ def observe_service(bins, directory, case, language, cpus, load_cpus, size, roun
         listen = f"127.0.0.1:{port}"
         options = ["--listen", listen]
         if language == "Hirsel":
-            # The grant names this path at link time. Move the old tree aside
-            # between samples and retain it with that sample's raw evidence.
+            # The server resolves its hirsel.hcfg grants `data` and `web` in the
+            # board directory. Move the old store aside between samples and
+            # retain it with that sample's raw evidence.
             if any((board / "data").iterdir()):
                 raise RuntimeError("checkbox build directory contains a previous store")
             server = [board / "checkbox", *options]
@@ -475,7 +476,8 @@ def observe_service(bins, directory, case, language, cpus, load_cpus, size, roun
     data = {"cpus": cpus_text, "load_cpus": ",".join(map(str, load_cpus))}
     with (smt_activity(sibling_cpus(cpus, allow_smt=allow_smt), f"{case}/{language}/{width}") as busy,
           (directory / "stdout").open("wb") as output, (directory / "stderr").open("wb") as err,
-          subprocess.Popen(launch, cwd=ROOT, env=server_env, stdout=output, stderr=err) as process):
+          subprocess.Popen(launch, cwd=board if checkbox and language == "Hirsel" else ROOT,
+                           env=server_env, stdout=output, stderr=err) as process):
         try:
             port = listening(process, directory, port)
             if not checkbox:

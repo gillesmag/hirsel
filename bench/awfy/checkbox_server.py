@@ -27,12 +27,12 @@ def owns_listener(pid, address):
 
 
 @contextmanager
-def private_server(command, address, out, env, cpu):
+def private_server(command, address, out, env, cpu, cwd=ROOT):
     pidfile = out / "server.pid"
     boot = ["sh", "-c", 'echo "$$" > "$1"; shift; exec "$@"', "checkbox-board", pidfile]
     with (out / "server.log").open("wb") as log:
         with subprocess.Popen(["taskset", "-c", str(cpu), CAP, *boot, *command],
-                              cwd=ROOT, env=env, stdout=log, stderr=log) as process:
+                              cwd=cwd, env=env, stdout=log, stderr=log) as process:
             while not pidfile.exists() and process.poll() is None:
                 time.sleep(0.05)
             pid = int(pidfile.read_text()) if pidfile.exists() else None

@@ -93,24 +93,61 @@ pub fn replay() -> runner.ReplayEntry[(), Handles] {
     runner.replay_entry(code.describe(place), code.describe(schema), N_PLACE)
 }
 
+fn script(take name: String) -> Option[std.wsock.Asset] {
+    Some(std.wsock.Asset(name: name, content_type: string.from("text/javascript; charset=utf-8")))
+}
+
 fn asset(path: Bytes) -> Option[std.wsock.Asset] {
-    if path == string.as_bytes("/") {
+    if path == b"/" {
         return Some(std.wsock.Asset(name: string.from("index.html"), content_type: string.from(
             "text/html; charset=utf-8")))
     }
-    let name = if path == string.as_bytes("/client.js") {
-        "client.js"
-    } else if path == string.as_bytes("/codec.js") {
-        "codec.js"
-    } else if path == string.as_bytes("/entries.js") {
-        "entries.js"
-    } else if path == string.as_bytes("/frame.js") {
-        "frame.js"
-    } else {
-        return None
+    if path == b"/app.js" {
+        return script(string.from("app.js"))
     }
-    Some(std.wsock.Asset(name: string.from(name), content_type: string.from(
-        "text/javascript; charset=utf-8")))
+    // The browser modules `hirsel sdk ts . --output web/sdk` writes.
+    let modules =[
+        "codec.js",
+        "entries.js",
+        "place.js",
+        "http.js",
+        "client/bindings.js",
+        "client/browser.js",
+        "client/client-api.js",
+        "client/credit.js",
+        "client/delivery.js",
+        "client/durable-browser.js",
+        "client/event.js",
+        "client/image.js",
+        "client/inbox.js",
+        "client/kernel.js",
+        "client/lanes.js",
+        "client/live.js",
+        "client/memory.js",
+        "client/outcome.js",
+        "client/persistence.js",
+        "client/publication.js",
+        "client/publication-driver.js",
+        "client/recovery-driver.js",
+        "client/room.js",
+        "client/signals.js",
+        "client/state.js",
+        "client/subscriptions.js",
+        "client/http-subscribe.js",
+        "client/protocol/codec.js",
+        "client/protocol/frame.js",
+        "client/protocol/step.js",
+    ]
+    for name in modules {
+        let mut file = string.from("sdk/")
+        string.push(mut file, name)
+        let mut route = string.from("/")
+        string.push(mut route, file)
+        if path == string.as_bytes(route) {
+            return script(take file)
+        }
+    }
+    None
 }
 
 type Settings {

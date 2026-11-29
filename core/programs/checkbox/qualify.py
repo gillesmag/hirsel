@@ -1,13 +1,20 @@
 #!/usr/bin/env python3
-"""Run one checkbox law against a fresh loopback endpoint."""
+"""Run one checkbox law against a fresh loopback endpoint.
+
+The other modules here load the build and launch helpers from this file."""
 import argparse
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import time
 
-from run import PROGRAM, ROOT, build, command, prepare_web, wait_for_listener
+PROGRAM = Path(__file__).resolve().parent
+ROOT = PROGRAM.parents[2]
+ENTRY = "hirsel.ai/checkbox@1/main"
+N_PLACE = "1048576"
 
 sys.path.insert(0, str(ROOT / "tools/tests"))
 from library_root import library_root
@@ -15,7 +22,7 @@ from wire_process import stop_process
 
 PROGRAMS = ROOT / "core/programs"
 
-BROWSER = {"canvas_click", "browser_ticks"}
+BROWSER = {"box_click", "browser_ticks"}
 WIRE = {
     "bit_pixels", "toggle_smoke", "toggle_no_rerun", "owner_limit_503",
 }
@@ -40,6 +47,71 @@ SERVER_EDITS = {
     "old_owner_limit": ("main", "max_sessions: runner.WIRE_OWNER_LIMIT,",
                         "max_sessions: 1024u64,"),
 }
+
+
+def build(compiler, work, libraries=ROOT / "core", *, prefix=(), flags=(), env=None, stdout=None,
+          entry="main"):
+    """Build the checkbox server into `work` and make the `data` and `web` directories its
+    hirsel.hcfg grants name. The server resolves them in the directory it starts in."""
+    for name in ("data", "web"):
+        (work / name).mkdir(parents=True, exist_ok=True)
+    executable = work / "checkbox"
+    subprocess.run([
+        *prefix, compiler, "build", libraries / "programs/checkbox", "--libraries", libraries, *flags,
+        "--source-core", "--store", work / "compiler-store", "--entry", ENTRY + "/" + entry,
+        "-o", executable,
+    ], check=True, cwd=ROOT, env=env, stdout=stdout)
+    return executable
+
+
+def generate(compiler, executable, work, *, prefix=(), env=None):
+    """Write the SDK where the page imports it and return that directory."""
+    sdk = work / "web/sdk"
+    subprocess.run([
+        *prefix, compiler, "sdk", "ts", executable, "--output", sdk, "--set", f"place.n_place={N_PLACE}",
+    ], check=True, cwd=ROOT, env=env)
+    return sdk
+
+
+def prepare_web(compiler, executable, work):
+    sdk = generate(compiler, executable, work)
+    for name in ("index.html", "app.js"):
+        shutil.copyfile(PROGRAM / "web" / name, work / "web" / name)
+    return sdk
+
+
+def write_wants(sdk, output, *, prefix=(), env=None):
+    """Write the generated toggle and board entry keys as the Hello the wire benchmarks read.
+
+    Its demand is the SDK client's Hello with nothing queued: no calls, bytes or head bytes."""
+    subprocess.run([*prefix, "node", "--input-type=module", "-e", """
+import {writeFile} from 'node:fs/promises';
+import {pathToFileURL} from 'node:url';
+const base = pathToFileURL(process.argv[1] + '/');
+const {Frame} = await import(pathToFileURL(process.argv[3]));
+const {want, kind} = await import(new URL('entries.js', base));
+const wants = want.filter((_, i) => kind[i] !== 'compute');
+const demand = {calls: 0, byte_count: 0n, head_bytes: 0};
+await writeFile(process.argv[2], Frame.encode({tag: 'Hello', values: [{tag: 'None'}, wants, demand]}));
+""", sdk, output, ROOT / "sdk/client/protocol/frame.js"], check=True, cwd=ROOT, env=env)
+
+
+def command(executable, listen, args):
+    """Start this in the build's work directory."""
+    return [executable, "--listen", listen, *args]
+
+
+def wait_for_listener(server, listen):
+    host, port = listen.rsplit(":", 1)
+    while True:
+        status = server.poll()
+        if status is not None:
+            raise RuntimeError(f"server exited before listen (status {status})")
+        try:
+            with socket.create_connection((host, int(port))):
+                return
+        except ConnectionRefusedError:
+            time.sleep(0.05)
 
 
 MUTANT_CASES = {
@@ -94,19 +166,17 @@ def qualify(compiler, work, case, mutant, clients, toggles, pace, seed):
         port = reservation.getsockname()[1]
     listen = f"127.0.0.1:{port}"
     origin = f"http://{listen}/"
-    web = work / "web"
-    web.mkdir()
-    executable = build(compiler, work, web, listen, scratch_libraries(work, case, mutant))
-    prepare_web(compiler, executable, web)
+    executable = build(compiler, work, scratch_libraries(work, case, mutant))
+    sdk = prepare_web(compiler, executable, work)
     if case in BROWSER:
         law = ["browser-laws.mjs", case, origin]
     elif case in WIRE:
-        law = ["wire-laws.mjs", case, origin, web]
+        law = ["wire-laws.mjs", case, origin, sdk]
     else:
-        law = ["converge.mjs", origin, web, clients, toggles, pace, seed]
+        law = ["converge.mjs", origin, sdk, clients, toggles, pace, seed]
         if mutant in SDK_MUTANTS:
             law.append(mutant)
-    with subprocess.Popen(command(executable, listen, []), cwd=ROOT) as server:
+    with subprocess.Popen(command(executable, listen, []), cwd=work) as server:
         try:
             wait_for_listener(server, listen)
             return subprocess.run(["node", PROGRAM / law[0], *map(str, law[1:])], cwd=ROOT).returncode

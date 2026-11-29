@@ -18,7 +18,19 @@ pkg_v1.Package(
             authority: [Dir, Net, Clock, Random, Stderr, Process, Tasks, Args, Secret, Cred],
         )),
     ],
-    program: Some(Program(exports: Some([
-        ("replay", Export(role: Replay, function: "replay")),
-    ]))),
+    build: Some(Build(root_limit: Some(3221225472))),
+    place: Some(Place(n_place: Some(1048576))),
+    program: Some(Program(
+        exports: Some([("replay", Export(role: Replay, function: "replay"))]),
+        grants: Some([
+            Dir("data"),
+            Dir("web"),
+            Clock,
+            Random,
+            Tasks,
+            Process,
+            Stderr,
+            Net(Listen(cidr: "127.0.0.1/32", first_port: 0, last_port: 65535)),
+        ]),
+    )),
 )
