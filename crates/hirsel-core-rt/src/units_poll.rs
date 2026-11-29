@@ -150,9 +150,10 @@ pub(super) fn push_arrival(u: &Unit, id: u64, flags: Ready) {
 /// it is taken at the unit's next switch. Nobody else takes the readiness of
 /// the slot this unit runs on, so each scheduler turn takes it here first
 /// rather than going dry, parking and resuming for readiness already there.
-pub(crate) fn take_xready(mut each: impl FnMut(u64, Ready)) {
-    if untied() {
-        (pool_hooks().take_slot)();
+pub(super) fn take_ready(each: &mut dyn FnMut(u64, Ready)) {
+    let (p, ix) = (pool(), worker_ix());
+    if ix < p.w {
+        check_slot(p, ix);
     }
     // SAFETY: called by the running unit's scheduler.
     let u = unsafe { &*cur() };
@@ -169,7 +170,7 @@ pub(crate) fn take_xready(mut each: impl FnMut(u64, Ready)) {
     for (id, flags) in batch.drain(..) {
         each(id, flags);
     }
-    if batch.capacity() > pool().plan.ready_scratch_bytes / size_of::<(u64, Ready)>() {
+    if batch.capacity() > p.plan.ready_scratch_bytes / size_of::<(u64, Ready)>() {
         *batch = Vec::new();
     }
 }

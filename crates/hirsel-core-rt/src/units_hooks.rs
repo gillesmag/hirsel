@@ -2,8 +2,8 @@
 //! these, so an executable that never enables the pool keeps none of it.
 use super::host_calls::{HostCall, run_off_slot};
 use super::{
-    SharedMemory, check_slot, cur, park_unit, pool, pool_memory, reply, sync::AtomicBool,
-    wake_unit_by_id, worker_ix, yield_unit_if_needed,
+    POOL, Pool, Ready, SharedMemory, cur, park_unit, pool_memory, reply, sync::AtomicBool,
+    wake_unit_by_id, yield_unit_if_needed,
 };
 use crate::fiber::Stack;
 use std::sync::{OnceLock, atomic::Ordering};
@@ -22,14 +22,15 @@ pub(super) struct PoolHooks {
     pub(super) maybe_yield: fn(),
     pub(super) wake: fn(u32),
     pub(super) off_slot: fn(HostCall, &mut (dyn FnMut() + Send)) -> bool,
-    pub(super) take_slot: fn(),
+    pub(super) take_ready: fn(&mut dyn FnMut(u64, Ready)),
+    stop: fn(),
     pub(super) file_poller: fn() -> Option<&'static hirsel_core_net::Poller>,
     pub(super) file_request: unsafe fn(hirsel_core_net::FileEntry) -> std::io::Result<i32>,
 }
 
 static POOL_HOOKS: OnceLock<PoolHooks> = OnceLock::new();
 
-pub(super) fn enable_pool() {
+pub(super) fn install_pool(pool: Pool) {
     let _ = POOL_HOOKS.set(PoolHooks {
         memory: pool_memory,
         take_root_stack: take_unit_root_stack,
@@ -38,10 +39,16 @@ pub(super) fn enable_pool() {
         maybe_yield: yield_unit_if_needed,
         wake: wake_unit_by_id,
         off_slot: run_off_slot,
-        take_slot: take_running_slot,
+        take_ready: super::poll::take_ready,
+        stop: super::host_calls::stop_installed_pool,
         file_poller: reply::current_file_poller,
         file_request: reply::file_request_pool,
     });
+    // Publish the stop callback before the pool can be observed by another thread.
+    let _ = POOL.set(pool);
+}
+
+pub(super) fn enable_pool() {
     UNTIED_ON.store(true, Ordering::SeqCst);
 }
 
@@ -51,11 +58,14 @@ pub(super) fn pool_hooks() -> &'static PoolHooks {
     POOL_HOOKS.get().unwrap()
 }
 
-fn take_running_slot() {
-    let (p, ix) = (pool(), worker_ix());
-    if ix < p.w {
-        check_slot(p, ix);
+pub(crate) fn wake_all_for_stop() {
+    if let Some(hooks) = POOL_HOOKS.get() {
+        (hooks.stop)();
     }
+}
+
+pub(crate) fn take_xready(mut each: impl FnMut(u64, Ready)) {
+    (pool_hooks().take_ready)(&mut each);
 }
 
 pub(crate) fn take_root_stack() -> Option<Stack> {

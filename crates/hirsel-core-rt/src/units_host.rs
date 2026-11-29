@@ -242,7 +242,7 @@ pub(super) fn stop_pool(p: &'static Pool) {
     }
 }
 
-pub(crate) fn wake_all_for_stop() {
+pub(super) fn stop_installed_pool() {
     if let Some(p) = POOL.get() {
         stop_pool(p);
     }

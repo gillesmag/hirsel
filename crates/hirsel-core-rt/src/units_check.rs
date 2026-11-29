@@ -67,8 +67,8 @@
 //! every thread waits with no timeout pending while a goal is unmet (stuck
 //! for ever), or when the bound passes.
 use super::{
-    POOL, UNTIED_ON, USTATS, create_unit, cur, enable_pool, maybe_yield, park as unit_park, pool,
-    take_xready, wake_id, worker_main,
+    UNTIED_ON, USTATS, create_unit, cur, enable_pool, install_pool, maybe_yield, park as unit_park,
+    pool, take_xready, wake_id, worker_main,
 };
 use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
@@ -1173,7 +1173,7 @@ pub(super) fn run_one(case: &Case, seed: u64, out: &str) -> ! {
         super::plan::ReactorChoice::Readiness,
     )
     .unwrap();
-    let _ = POOL.set(super::launch::new_pool(plan, pollers, 5_000));
+    install_pool(super::launch::new_pool(plan, pollers, 5_000));
     pool().net_used.store(true, Ordering::Relaxed);
     static BODY: std::sync::OnceLock<fn(u32) -> u8> = std::sync::OnceLock::new();
     let _ = BODY.set(case.body);

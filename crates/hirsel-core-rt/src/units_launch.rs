@@ -51,7 +51,7 @@ pub(super) fn launch_planned(
     spin_ns: u64,
 ) -> Result<u8, String> {
     let (k, w) = (plan.initial_units, plan.workers);
-    let _ = POOL.set(new_pool(plan, pollers, spin_ns));
+    install_pool(new_pool(plan, pollers, spin_ns));
     // SAFETY: the launch joins every worker before `run` goes out of scope.
     let run: &'static (dyn Fn(&crate::entry::OsConfig) -> u8 + Sync) =
         unsafe { std::mem::transmute(run) };

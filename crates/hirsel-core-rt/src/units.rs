@@ -46,7 +46,7 @@ pub(crate) mod ledger;
 pub(crate) use launch::launch;
 #[path = "units_plan.rs"]
 mod plan;
-use hooks::{UNTIED_ON, enable_pool, pool_hooks};
+use hooks::{UNTIED_ON, enable_pool, install_pool, pool_hooks};
 pub(crate) use hooks::{return_root_stack, take_root_stack, untied};
 use plan::UntiedPlan;
 #[path = "units_reply.rs"]
@@ -711,7 +711,7 @@ fn wake_slot(p: &Pool, ix: usize) {
 
 #[path = "units_poll.rs"]
 mod poll;
-pub(crate) use poll::take_xready;
+pub(crate) use hooks::take_xready;
 use poll::{check_slot, park_slot};
 
 /// The next unit for worker `ix`, taken off the queues and the count.
@@ -949,7 +949,7 @@ fn run_slot(p: &'static Pool, ix: usize) {
     }
 }
 
-pub(crate) use host_calls::wake_all_for_stop;
+pub(crate) use hooks::wake_all_for_stop;
 
 fn worker_main(p: &'static Pool, ix: usize) {
     #[cfg(feature = "prof")]
