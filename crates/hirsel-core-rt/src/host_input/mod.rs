@@ -28,3 +28,11 @@ pub(crate) use timers::{HostDeadline, TimerSample};
 mod dispatch;
 mod poll;
 pub(in crate::tasks) use poll::wait_alone;
+mod secret_sink;
+#[cfg(feature = "record")]
+pub(crate) use secret_sink::MacTape;
+pub(crate) use secret_sink::{drive_key, drive_secret_sink};
+#[cfg(feature = "record")]
+pub(crate) mod capture;
+mod root;
+pub(crate) use root::enter_root;

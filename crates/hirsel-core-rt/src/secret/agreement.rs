@@ -1,5 +1,5 @@
 //! Registry verdicts are host inputs even if the agreement uses virtual keys.
-use super::{MAC_PROVIDER, drive_secret_sink};
+use super::MAC_PROVIDER;
 use crate::{Context, provider::*};
 use hirsel_core_net::{
     agreement_registry::{RegistryVerdict, ShareTicket},
@@ -80,7 +80,8 @@ pub unsafe fn decide<C>(
         site,
     };
     // SAFETY: the program pins this call and no provider may retain it.
-    let result = unsafe { drive_secret_sink(context, AGREEMENT_PROVIDER, &mut request) };
+    let result =
+        unsafe { crate::host_input::drive_secret_sink(context, AGREEMENT_PROVIDER, &mut request) };
     if result.status == 0
         && let Some((ticket, charge)) = pending.take()
     {

@@ -76,7 +76,7 @@ pub(crate) unsafe fn issue(
         site,
     };
     // SAFETY: all operands and the synchronous closure live through the call.
-    let result = unsafe { crate::secret::drive_secret_sink(context, PROVIDER, &mut request) };
+    let result = unsafe { crate::host_input::drive_secret_sink(context, PROVIDER, &mut request) };
     *output = request.buffer;
     result
 }

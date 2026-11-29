@@ -1,4 +1,4 @@
-use super::{Secret, drive_secret_sink, key, resolve};
+use super::{Secret, key, resolve};
 use crate::{
     Context,
     provider::{Buffer, IoError, Outcome, Provider, Request, STEP_DONE, Step},
@@ -147,7 +147,7 @@ unsafe fn mac(
             },
             site,
         };
-        drive_secret_sink(context, MAC_PROVIDER, &mut request)
+        crate::host_input::drive_secret_sink(context, MAC_PROVIDER, &mut request)
     }
 }
 

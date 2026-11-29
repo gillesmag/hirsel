@@ -545,73 +545,15 @@ unsafe fn run_config_inner(
             return Ok(NOT_STARTED);
         }
         let mut result = MainResult::default();
-        struct Call {
-            entry: Entry,
-            config: *const Config,
-        }
-        unsafe extern "C" fn invoke(
-            context: *mut Context,
-            result: *mut u8,
-            argument: *mut u8,
-        ) -> u8 {
-            // SAFETY: root wrapper pins Call and the MainResult destination.
-            unsafe {
-                *result.cast::<MainResult>() = MainResult::default();
-                let call = &*argument.cast::<Call>();
-                (call.entry)(context, call.config, result.cast())
-            }
-        }
         let mut main = |context: &mut Context| {
             #[cfg(feature = "charge-observation")]
             crate::peak::checkpoint("startup");
-            let mut call = Call { entry, config };
             let previous_fd = crate::fiber::set_stop_fd(if config.stop_fd == 0 {
                 2
             } else {
                 config.stop_fd
             });
-            // Installation: a provider missing a callback is refused here, before
-            // any operation could use it (REPLAY-SPEC section 3).
-            if let Err(stop) = crate::provider::try_install(config.provider) {
-                crate::fiber::set_stop_fd(previous_fd);
-                return Err(crate::run_stop::EndReason::RunStop(stop));
-            }
-            for n in 0..config.capabilities_len {
-                if let Err(stop) =
-                    crate::provider::try_install((*config.capabilities.add(n)).provider)
-                {
-                    crate::fiber::set_stop_fd(previous_fd);
-                    return Err(crate::run_stop::EndReason::RunStop(stop));
-                }
-            }
-            #[cfg(feature = "record")]
-            let tape = match crate::tape::run::prepare_root(context, config, entry) {
-                Ok(tape) => tape,
-                Err(status) => return Ok((status, previous_fd)),
-            };
-            #[cfg(feature = "record")]
-            let failed = crate::tasks::run_root_with_unit_contained(
-                context,
-                invoke,
-                (&mut call as *mut Call).cast(),
-                (&raw mut result).cast(),
-                size_of::<Call>(),
-                size_of::<MainResult>(),
-                config.scheduler,
-                None,
-                tape,
-                Some(&mut |failed| crate::tape::run::finish_root(config, entry, failed)),
-            );
-            #[cfg(not(feature = "record"))]
-            let failed = crate::tasks::run_root_contained(
-                context,
-                invoke,
-                (&mut call as *mut Call).cast(),
-                (&raw mut result).cast(),
-                size_of::<Call>(),
-                size_of::<MainResult>(),
-                config.scheduler,
-            );
+            let failed = crate::host_input::enter_root(context, config, entry, &mut result);
             match failed {
                 Ok(failed) => Ok((failed, previous_fd)),
                 Err(end) => {

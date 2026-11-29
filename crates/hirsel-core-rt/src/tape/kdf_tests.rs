@@ -1,6 +1,7 @@
 use super::*;
+use crate::host_input::MacTape;
 use crate::secret::{
-    Granted, MAC_PROVIDER, MacTape, Made, Origin, Secret, hirsel_core_secret_drop,
+    Granted, MAC_PROVIDER, Made, Origin, Secret, hirsel_core_secret_drop,
     hirsel_core_secret_hmac_sha256, hirsel_core_secret_seal,
     kdf::{
         hirsel_core_secret_derive_argon2id, hirsel_core_secret_derive_hkdf_sha256,
@@ -155,10 +156,8 @@ fn kdf_grants_charge_before_issue_and_replay_without_keys() {
                 };
 
                 let counted = Counted::new(None);
-                (*(*context).host_files).secret_mac_tape = Some(MacTape {
-                    provider: counted.provider(),
-                    handle: 0,
-                });
+                (*(*context).host_files).secret_mac_tape =
+                    Some(MacTape::new(counted.provider(), 0));
                 for uses in [
                     b"tls_send(alpha.test)".as_slice(),
                     b"sign(ed25519)",
@@ -355,10 +354,8 @@ fn no_key_in_recording() {
                     )
                 };
                 let counted = Counted::new(None);
-                (*(*context).host_files).secret_mac_tape = Some(MacTape {
-                    provider: counted.provider(),
-                    handle: 0,
-                });
+                (*(*context).host_files).secret_mac_tape =
+                    Some(MacTape::new(counted.provider(), 0));
                 assert_eq!(digest(master, 1, b"", 0, b"mac").error.tag, 1);
                 assert_eq!(digest(master, 1, b"prefix", 0, b"mac").error.tag, 1);
                 let mut long_key = [0xaa; 131];

@@ -354,10 +354,10 @@ pub(super) unsafe fn replay_out(
         o.written = live.schedule.events;
     } else if op == MEDIA_CAPTURE {
         // SAFETY: the operation pins its descriptor and its output carrier.
-        if !unsafe { crate::media::capture::valid(r, &out, live.schedule.events) } {
+        if !unsafe { crate::host_input::capture::valid(r, &out, live.schedule.events) } {
             return Err(Fault::Corrupt);
         }
-        if let Some(available) = crate::media::capture::import_capacity(&out) {
+        if let Some(available) = crate::host_input::capture::import_capacity(&out) {
             o.written = available;
         } else {
             space

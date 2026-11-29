@@ -19,6 +19,11 @@ build choices. An ordinary build links no recording machinery and does no record
 A recording build can run tests or programs with capture off. The same-observations rule
 below applies to that run. Its instruction count can differ from the ordinary build's.
 
+The root input boundary installs each launch provider before the first task
+runs. A recorded root admits the launch snapshot at that same point. Secret
+operations use the root or helper's installed sink for public answers and
+designations. Signing with sealed bytes and guest randomness is recomputed.
+
 A **recording build** is the same program, for the same target and engine at the same
 optimisation, with the charge and step policies of the build it accompanies, linked with
 the recording runtime. These commands make one:

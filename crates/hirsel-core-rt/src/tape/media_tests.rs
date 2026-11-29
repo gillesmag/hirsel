@@ -1,5 +1,5 @@
 use super::*;
-use crate::media::capture::{Delivery, arguments, issue};
+use crate::host_input::capture::{Delivery, arguments, issue};
 use hirsel_core_net::{
     secret_aead::AeadAlg,
     srtp_cipher::{SrtpProfile, SrtpSpace},

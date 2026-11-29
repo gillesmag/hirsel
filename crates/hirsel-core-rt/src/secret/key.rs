@@ -157,20 +157,6 @@ unsafe fn key_op(
 ) -> Outcome {
     // SAFETY: the entry points pin the Secrets and all carriers.
     unsafe {
-        #[cfg(feature = "record")]
-        let tape = (*(*context).host_files)
-            .secret_mac_tape
-            .filter(|_| match args.op {
-                KeyOp::Sign { alg, source, .. } => {
-                    !matches!(args.key.origin.made, Made::Sealed(_))
-                        || (alg == SignAlg::P256 && source == SigningRandom::Host)
-                }
-                _ => true,
-            });
-        #[cfg(feature = "record")]
-        let (p, h) = tape.map_or((MAC_PROVIDER, 0), |tape| (tape.provider, tape.handle));
-        #[cfg(not(feature = "record"))]
-        let (p, h) = (MAC_PROVIDER, 0);
         let buffer = if out.is_null() {
             Buffer {
                 data: std::ptr::null_mut(),
@@ -183,13 +169,13 @@ unsafe fn key_op(
         let mut request = Request {
             operation: crate::provider::SECRET_MAC,
             mode,
-            handle: h,
+            handle: 0,
             path: (args as *const KeyRequest<'_>).cast(),
             path_len: std::mem::size_of::<KeyRequest<'_>>(),
             buffer,
             site,
         };
-        let outcome = crate::provider::drive(context, &p, &mut request, None);
+        let outcome = crate::host_input::drive_key(context, args, &mut request);
         if !out.is_null() {
             (*out).len = request.buffer.len;
         }

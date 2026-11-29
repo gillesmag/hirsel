@@ -274,7 +274,7 @@ pub(crate) struct Files {
     #[cfg(feature = "record")]
     pub(crate) net_tape: Option<crate::net::SocketTape>,
     #[cfg(feature = "record")]
-    pub(crate) secret_mac_tape: Option<crate::secret::MacTape>,
+    pub(crate) secret_mac_tape: Option<crate::host_input::MacTape>,
     #[cfg(feature = "record")]
     pub(crate) managed_control: (u64, u64),
     pub(crate) tls_writes: BTreeMap<u64, crate::secret::TlsWrite>,

@@ -5,7 +5,7 @@ use crate::Context;
 use hirsel_tape_format::media::Operand;
 
 #[cfg(feature = "record")]
-pub(crate) mod capture;
+use crate::host_input::capture;
 mod import;
 mod packet;
 mod schedule;

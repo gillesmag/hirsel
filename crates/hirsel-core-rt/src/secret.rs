@@ -808,23 +808,3 @@ pub struct SendRequest {
     /// stream's name (`provide.secret`), and `secret` is empty.
     pub(crate) narrowed: Option<Vec<Secret>>,
 }
-
-#[cfg(feature = "record")]
-#[derive(Clone, Copy)]
-pub(crate) struct MacTape {
-    pub(crate) provider: Provider,
-    pub(crate) handle: u64,
-}
-
-pub(crate) unsafe fn drive_secret_sink(
-    context: *mut Context,
-    live: Provider,
-    request: &mut Request,
-) -> Outcome {
-    #[cfg(feature = "record")]
-    if let Some(tape) = unsafe { (*(*context).host_files).secret_mac_tape } {
-        request.handle = tape.handle;
-        return unsafe { crate::provider::drive(context, &tape.provider, request, None) };
-    }
-    unsafe { crate::provider::drive(context, &live, request, None) }
-}

@@ -380,7 +380,7 @@ pub unsafe extern "C" fn hirsel_core_scram_verify(
                 buffer: *server_final,
                 site,
             };
-            return crate::provider::drive(context, &tape.provider, &mut request, None);
+            return tape.drive_object(context, &mut request);
         }
         let _ = site;
         let value = u64::from(scram::verify(

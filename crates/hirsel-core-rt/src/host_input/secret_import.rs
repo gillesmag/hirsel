@@ -40,7 +40,7 @@ impl<'a> SecretImport<'a> {
         };
         #[cfg(feature = "record")]
         if unsafe { (*(*context).host_files).secret_mac_tape.is_some() } {
-            use crate::media::capture::{self, Delivery};
+            use crate::host_input::capture::{self, Delivery};
             use hirsel_core_net::ImportKind;
             let operation = match self.authority.kind() {
                 ImportKind::Traffic => 2,

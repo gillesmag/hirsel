@@ -665,13 +665,9 @@ impl Tape {
     pub(crate) fn group(&self) -> schedule::Group {
         schedule::Group::root(self.cell, self.generation)
     }
-    fn secret_mac(&self) -> crate::secret::MacTape {
-        crate::secret::MacTape {
-            provider: self.cell.provider,
-            // Object zero is the run-owned MAC sink. The Secret itself is in
-            // the canonical args, including for seals without a grant object.
-            handle: handle(self.generation, 0),
-        }
+    fn secret_mac(&self) -> crate::host_input::MacTape {
+        // Object zero is the run-owned sink. Each request names its Secret in the arguments.
+        crate::host_input::MacTape::new(self.cell.provider, handle(self.generation, 0))
     }
     /// Open a recording file at `name` in the Dir `dir` (its provider and
     /// handle), as the code whose revision is `revision`: the launcher passes
