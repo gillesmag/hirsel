@@ -41,6 +41,21 @@ final class RuntimeTests: XCTestCase {
     }
 
     func testPlaceCapacity() {
+        var settings = EmbedSettings()
+        settings.client_bytes = 270_349
+        XCTAssertThrowsError(try Runtime.start(grants: baseGrants, settings: settings)) {
+            XCTAssertEqual($0 as? EmbedError, .setting("host.embed.client_bytes: supplied 270349, require 262144 + 14 + 8192 = 270350 bytes"))
+        }
+        settings.client_bytes = 270_350
+        settings.start_timeout_ms = 0
+        XCTAssertThrowsError(try Runtime.start(grants: baseGrants, settings: settings)) {
+            XCTAssertEqual($0 as? EmbedError, .setting("host.embed.start_timeout_ms: must be positive"))
+        }
+        settings.start_timeout_ms = 1
+        settings.changes_buffer = -1
+        XCTAssertThrowsError(try Runtime.start(grants: baseGrants, settings: settings)) {
+            XCTAssertEqual($0 as? EmbedError, .setting("host.embed.changes_buffer: must be nonnegative"))
+        }
         XCTAssertThrowsError(try Runtime.start(grants: baseGrants, nPlace: 1)) {
             guard case EmbedError.status(let status, let reason) = $0 else {
                 return XCTFail("Expected place registration refusal, got \($0)")

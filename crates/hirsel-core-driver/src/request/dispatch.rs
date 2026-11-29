@@ -544,7 +544,30 @@ fn run_compiler(
     }
     let (package_mode, package_store, pack_out) = packages::options(&mut invocation, command);
     let transport = package_mode.transport();
-    let remote = crate::store::remote::for_request(&transport)?;
+    let mut remote_settings = crate::cli::launch_settings::Assignments::default();
+    for setting in invocation.options.extract_if(
+        ..,
+        |opt| matches!(opt, Opt::Setting(value) if value.starts_with("host.remote.")),
+    ) {
+        if let Opt::Setting(value) = setting {
+            remote_settings.insert(&value)?;
+        }
+    }
+    let config = if transport.is_offline() && command != "run" {
+        None
+    } else {
+        hirsel_pkg::user_config::load()?
+    };
+    if command == "run" {
+        flags::foreign_arguments(
+            &mut invocation,
+            config.as_ref().and_then(|c| c.foreign.as_ref()),
+        )?;
+    }
+    let cache = config
+        .and_then(|c| c.cache)
+        .filter(|_| !transport.is_offline());
+    let remote = crate::store::remote::for_request(&transport, cache, remote_settings)?;
     let store = crate::package_store::PackageStore::with_transport(package_store, transport);
     if matches!(command, "lock" | "fetch" | "pack") {
         return packages::run(invocation, store, package_mode, pack_out, remote);

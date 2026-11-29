@@ -310,6 +310,43 @@ impl CompilerFlags {
     }
 }
 
+pub(super) fn foreign_arguments(
+    request: &mut crate::cli::Request<Opt>,
+    file: Option<&hirsel_config_schema::user_v1::ForeignSettings>,
+) -> Result<(), String> {
+    use crate::cli::launch_settings::{Assignments, merge};
+    use hirsel_core_ids::foreign_settings::{HELPER_STACK, WASM_STACK, WIDTH};
+    let mut assignments = Assignments::default();
+    for option in request.options.extract_if(
+        ..,
+        |o| matches!(o, Opt::Setting(s) if s.starts_with("host.foreign.")),
+    ) {
+        if let Opt::Setting(s) = option {
+            assignments.insert(&s)?;
+        }
+    }
+    let mut prefix = Vec::new();
+    for (field, file) in [
+        (WIDTH, file.and_then(|s| s.helper_width)),
+        (HELPER_STACK, file.and_then(|s| s.helper_stack)),
+        (WASM_STACK, file.and_then(|s| s.wasm_stack)),
+    ] {
+        let cli = assignments
+            .take(field.key)
+            .map(|s| {
+                s.parse::<u64>()
+                    .map_err(|_| format!("{} requires a u64", field.key))
+            })
+            .transpose()?;
+        if let Some(n) = merge(field.key, cli, file)? {
+            prefix.push(format!("--hirsel-set={}={}", field.key, field.check(n)?));
+        }
+    }
+    assignments.finish()?;
+    request.arguments.splice(..0, prefix);
+    Ok(())
+}
+
 pub(super) fn tape_path(path: String) -> Result<String, Box<dyn std::error::Error>> {
     if std::path::Path::new(&path).is_absolute() {
         return Ok(path);

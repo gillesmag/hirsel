@@ -1017,7 +1017,7 @@ or a byte string with bytes left after its last field is `Corrupt`.
 The head is 20 bytes. The check covers the stream number, so a
 block moved between streams fails its check. Each stream's block 0 is its **header block**,
 with flags 0; its later blocks hold frames. The
-root's header block payload starts with the format word 19 (`u16`, `0x0013`) and holds the
+root's header block payload starts with the format word 20 (`u16`, `0x0014`) and holds the
 tape id every check uses. Replay checks the word at open and refuses any other value with
 `UnsupportedFormat`.
 
@@ -1340,7 +1340,7 @@ Block 0 (stream 0, seq 0, flags 0, 75-byte payload), 103 bytes:
 00 00 00 00                stream 0
 00 00 00 00 00 00 00 00    seq 0
 4b 00 00 00                len 75
-13 00                      format version
+14 00                      format version
 01                         kind Run
 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f   tape id
 00                         identity: empty bytes
@@ -1351,7 +1351,7 @@ Block 0 (stream 0, seq 0, flags 0, 75-byte payload), 103 bytes:
 00                         chooser FIFO
 00                         arg: empty bytes
 00                         grants: empty bytes
-ac 81 19 4c 71 a9 fb 09    check
+c6 fa f3 18 86 1d 1e e1    check
 ```
 
 Block 1 (stream 0, seq 1, flags `END`, 27-byte payload), 55 bytes:
@@ -1415,7 +1415,9 @@ includes per-stream blocks, terminal flags on stream grants, SCRAM frames
 ([SCRAM-SHA-256](spec/tls.md#tls-6-scram-sha-256)), canonical `Secret` grant policies
 ([secrets](spec/tls.md#tls-5-secrets)), `SEND_SECRET` designation lists, `Cred` grant and
 fetch frames ([credential grants](spec/tls.md#tls-7-credential-grants)), and the 32-byte
-build digest at the end of launch metadata. A replay refuses tapes written by earlier
+build digest at the end of launch metadata. Immediately before the digest, a little-endian
+`u64` records the effective contained Wasm stack allowance in bytes. Root and helper replays
+use this value when they create their engine. A replay refuses tapes written by earlier
 formats. The format is not part of the language and a replay reads only tapes its own build
 admits; its pinned executable reads that layout, and the host uses the checked block-zero
 prefix through the launch arguments to find and verify the pin.

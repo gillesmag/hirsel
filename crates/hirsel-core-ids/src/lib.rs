@@ -9,6 +9,7 @@ pub mod cgroup;
 pub mod dir_port;
 pub mod embed;
 pub mod encoding;
+pub mod foreign_settings;
 pub mod hex;
 pub mod host_op;
 pub mod launch;

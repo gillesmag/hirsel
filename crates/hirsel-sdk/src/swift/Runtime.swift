@@ -6,6 +6,7 @@ public enum EmbedError: Error, Equatable, Sendable {
     case sessionEnded(SessionEnd)
     case subscriptionEnded(SubEnd)
     case clientCapacity
+    case setting(String)
     case invalidBuffer
     case idsExhausted
 }
@@ -73,15 +74,35 @@ private final class RuntimeEnd: @unchecked Sendable {
     func get() -> String? { lock.withLock { reason } }
 }
 
+public struct EmbedSettings: Sendable {
+    /// Bytes for the embedded client. Must cover the progress reserve for a maximum frame, header and terminal callbacks.
+    public var client_bytes: UInt64 = 67_108_864
+    /// Milliseconds allowed for Place startup. Must be positive.
+    public var start_timeout_ms: UInt32 = 10_000
+    /// Maximum queued events per subscription or room. Zero permits delivery only to a waiting consumer.
+    public var changes_buffer: Int = 1_024
+
+    public init() {}
+
+    fileprivate func validate() throws {
+        guard client_bytes >= progressReserve else {
+            throw EmbedError.setting("host.embed.client_bytes: supplied \(client_bytes), require \(progressTerms) = \(progressReserve) bytes")
+        }
+        guard start_timeout_ms > 0 else { throw EmbedError.setting("host.embed.start_timeout_ms: must be positive") }
+        guard changes_buffer >= 0 else { throw EmbedError.setting("host.embed.changes_buffer: must be nonnegative") }
+    }
+}
+
 public struct Runtime: @unchecked Sendable {
+    private let changesBuffer: Int
     let handle: hirsel_runtime
 
     public static func start(
         grants: String,
         nPlace: UInt64 = 16 * 1024 * 1024,
-        clientBytes: UInt64 = 64 * 1024 * 1024,
-        startTimeoutMs: UInt32 = 10_000
+        settings: EmbedSettings = EmbedSettings()
     ) throws -> Runtime {
+        try settings.validate()
         let digest = requireEmbedAnchor()
         let files = FileManager.default
         let support = try files.url(for: .applicationSupportDirectory, in: .userDomainMask,
@@ -116,8 +137,8 @@ public struct Runtime: @unchecked Sendable {
                             var config = hirsel_embed_config(
                                 size: UInt32(MemoryLayout<hirsel_embed_config>.size),
                                 abi: embedABI, manifest_fp: fingerprint, digest: digest,
-                                n_place: nPlace, client_bytes: clientBytes,
-                                start_timeout_ms: startTimeoutMs, grants: grants,
+                                n_place: nPlace, client_bytes: settings.client_bytes,
+                                start_timeout_ms: settings.start_timeout_ms, grants: grants,
                                 dir_bases: bases, store_dir: store, exec_helper: hirsel_bytes(),
                                 context: context.toOpaque(),
                                 ended: { context, _, reason in
@@ -139,7 +160,7 @@ public struct Runtime: @unchecked Sendable {
             context.release()
             try checkStatus(status)
         }
-        return Runtime(handle: handle)
+        return Runtime(changesBuffer: settings.changes_buffer, handle: handle)
     }
 
     public func open(credential: Data = Data()) throws -> Session {
@@ -164,7 +185,7 @@ public struct Runtime: @unchecked Sendable {
             context.release()
             try checkStatus(status)
         }
-        return Session(handle: session, state: state)
+        return Session(handle: session, state: state, changesBuffer: changesBuffer)
     }
 
     public func stop() async throws {
@@ -184,6 +205,7 @@ private func sessionState(_ context: UnsafeMutableRawPointer?) -> SessionState? 
 public struct Session: @unchecked Sendable {
     let handle: hirsel_session
     fileprivate let state: SessionState
+    fileprivate let changesBuffer: Int
 
     public var api: API { API(session: self) }
 
@@ -205,9 +227,9 @@ public struct Session: @unchecked Sendable {
         }
     }
 
-    func subscribe(_ want: UInt32, _ args: Data, buffer: Int) throws -> AsyncThrowingStream<Change, Error> {
+    func subscribe(_ want: UInt32, _ args: Data) throws -> AsyncThrowingStream<Change, Error> {
         let id = try state.nextID()
-        let (stream, sink) = try stream(Change.self, buffer: buffer, id: id, end: { hirsel_embed_v1_unsubscribe(handle, id) })
+        let (stream, sink) = try stream(Change.self, buffer: changesBuffer, id: id, end: { hirsel_embed_v1_unsubscribe(handle, id) })
         try state.insert(.subscription(sink), at: id)
         let status = withBytes(args) { hirsel_embed_v1_subscribe(handle, id, want, $0) }
         if status != HIRSEL_OK {
@@ -218,11 +240,11 @@ public struct Session: @unchecked Sendable {
     }
 
     func join<State, Message>(
-        _ want: UInt32, _ args: Data, buffer: Int,
+        _ want: UInt32, _ args: Data,
         state stateCodec: HirselCodec<State>, message messageCodec: HirselCodec<Message>
     ) throws -> Room<State, Message> {
         let id = try state.nextID()
-        let (events, sink) = try stream(RoomEvent.self, buffer: buffer, id: id, end: { hirsel_embed_v1_room_leave(handle, id) })
+        let (events, sink) = try stream(RoomEvent.self, buffer: changesBuffer, id: id, end: { hirsel_embed_v1_room_leave(handle, id) })
         try state.insert(.room(sink), at: id)
         let status = withBytes(args) { hirsel_embed_v1_room_join(handle, id, want, $0) }
         if status != HIRSEL_OK {

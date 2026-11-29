@@ -9,6 +9,16 @@ use std::collections::BTreeMap;
 /// Current C embed ABI version (`HIRSEL_EMBED_ABI`).
 pub const ABI_VERSION: u32 = 1;
 
+/// Default wire `max_frame` (WIRE 2.3).
+pub const DEFAULT_MAX_FRAME: u64 = 262_144;
+/// Fixed headroom for WebSocket frame header (14B) + control/terminal callbacks
+/// (`SubEnd.ClientCapacity`, `session_ended`) that must still make progress at
+/// full admissible utilization.
+pub const TERMINAL_RESERVE: u64 = 8_192;
+pub const FRAME_HEADER_BYTES: u64 = 14;
+/// Minimum `client_bytes` accepted by `hirsel_embed_v1_start`.
+pub const PROGRESS_RESERVE: u64 = DEFAULT_MAX_FRAME + FRAME_HEADER_BYTES + TERMINAL_RESERVE;
+
 /// Exact C symbol names exported by the embed runtime for ABI v1 (EMB-4).
 pub const EXPORTS_V1: &[&str] = &[
     "hirsel_embed_v1_abi",

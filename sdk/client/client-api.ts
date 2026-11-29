@@ -2,7 +2,7 @@ import type {Clock, Socket} from './browser.js';
 import {equal, type Change, type CallOptions, type Subscription, type SubscriptionCodec} from './image.js';
 import type {HttpOptions, HttpReply} from './delivery.js';
 import type {Storage} from './persistence.js';
-import type {LiveRoom, RoomCodec, RoomHandlers} from './room.js';
+import type {LiveRoom, RoomCodec, RoomHandlers, RoomSettings} from './room.js';
 import type {Codec, Outcome, SlotRow, SubscriptionEnd, Want} from './wire.js';
 
 export interface Transport {
@@ -25,6 +25,7 @@ export type EntryKind = 'compute' | 'transact' | 'query' | 'granted' | 'room';
 /** Milliseconds on the client clock. A call can end while still waiting for a lane. */
 export interface CallTiming { readonly enqueuedAt: number; readonly admittedAt?: number; readonly outcomeAt: number }
 export interface Options {
+  settings?: RoomSettings;
   url: string; storage: Storage; frame: Codec; wants: Want[]; kinds: readonly EntryKind[]; identity?: Identity;
   // Called for the first Hello and once per credential recovery, outside the client's
   // serialized work and storage lock. Undefined bytes mean none can be had.

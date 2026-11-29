@@ -16,11 +16,7 @@ use hirsel_core_contained::wasmtime::{
     Error, LinearMemory, MemoryCreator, MemoryType, StackCreator, StackMemory,
 };
 use std::ops::Range;
-use std::sync::Mutex;
-
-/// The engine's fiber stack size (`async_stack_size`), which bounds what an
-/// idle stack keeps resident.
-const STACK_BYTES: u64 = 2 << 20;
+use std::sync::{Arc, Mutex};
 
 /// At most this many idle slots of each kind, 4 TiB of idle reservations.
 const MOST_IDLE: u64 = 1024;
@@ -142,7 +138,8 @@ pub(crate) struct Slots {
 
 impl Slots {
     pub(crate) fn new(root_limit: u64) -> Self {
-        let most = (root_limit / STACK_BYTES).min(MOST_IDLE) as usize;
+        let most =
+            (root_limit / hirsel_core_ids::foreign_settings::FIBER_BYTES).min(MOST_IDLE) as usize;
         Self {
             memories: Idle {
                 most,
@@ -159,7 +156,7 @@ impl Slots {
 
 /// A linear memory in its slot.
 struct Memory {
-    slots: &'static Slots,
+    slots: Arc<Slots>,
     slot: Option<Mapping>,
     /// The pre-guard's length: the base's offset in the slot.
     pre: usize,
@@ -230,8 +227,8 @@ fn refused(error: std::io::Error) -> String {
 }
 
 /// The engine's creators over the run's caches.
-#[derive(Clone, Copy)]
-pub(crate) struct Creator(pub(crate) &'static Slots);
+#[derive(Clone)]
+pub(crate) struct Creator(pub(crate) Arc<Slots>);
 
 // SAFETY: each memory is zero-filled and laid out as `LinearMemory` above
 // says, with the requested reservation and guard.
@@ -244,7 +241,7 @@ unsafe impl MemoryCreator for Creator {
         reserved: Option<usize>,
         guard: usize,
     ) -> Result<Box<dyn LinearMemory>, String> {
-        let slots = self.0;
+        let slots = self.0.clone();
         let reserved = reserved.expect("the on-demand allocator gives a reservation");
         if minimum > reserved {
             return Err("contained memory past its reservation".into());
@@ -273,7 +270,7 @@ unsafe impl MemoryCreator for Creator {
 
 /// A fiber stack in its slot: one guard page, then the stack.
 struct Stack {
-    slots: &'static Slots,
+    slots: Arc<Slots>,
     slot: Option<Mapping>,
 }
 
@@ -316,7 +313,7 @@ impl Drop for Stack {
 // refusal returns its `ENOMEM`, which `settle` stops as `HostMemory`.
 unsafe impl StackCreator for Creator {
     fn new_stack(&self, size: usize, zeroed: bool) -> Result<Box<dyn StackMemory>, Error> {
-        let slots = self.0;
+        let slots = self.0.clone();
         let page = slots.page;
         let size = round_up(size.max(1), page);
         let len = page + size;
@@ -372,7 +369,7 @@ mod tests {
     #[test]
     fn reused_slot_is_zeroed_and_closed_past_its_size() {
         const PAGE: usize = 65536;
-        let creator = Creator(Box::leak(Box::new(Slots::new(256 << 20))));
+        let creator = Creator(Arc::new(Slots::new(256 << 20)));
         let make = || {
             creator
                 .new_memory(

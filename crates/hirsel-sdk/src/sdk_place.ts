@@ -17,6 +17,7 @@ export interface ScopedToken {
 }
 
 export interface PlaceOptions {
+  settings?: Options['settings'];
   refreshToken?: () => Promise<ScopedToken>;
   onState?: Options['onState'];
   onRecovered?: Options['onRecovered'];
@@ -79,7 +80,7 @@ export async function openPlace(path: string | URL, options: PlaceOptions = {}) 
   };
 
   const connection = await Client.open({
-    url: socket.href, storage: new BrowserStorage('hirsel:' + url.href + ':' + identity.n_place),
+    settings: options.settings, url: socket.href, storage: new BrowserStorage('hirsel:' + url.href + ':' + identity.n_place),
     frame: Frame, wants: want, kinds: kind, identity, credential: refresh && acquire,
     http: {url: url.href, fetch: send}, onState: options.onState, onRecovered: options.onRecovered,
     onCallTiming: options.onCallTiming,

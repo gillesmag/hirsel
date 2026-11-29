@@ -7,6 +7,7 @@ pub(in crate::tape) fn check_launch_replay() {
         target: Vec<u8>,
         n_place: u64,
         explicit: u64,
+        wasm_stack: u64,
         revision: Vec<u8>,
         describe: u64,
         emitted: bool,
@@ -26,6 +27,7 @@ pub(in crate::tape) fn check_launch_replay() {
                 target: std::slice::from_raw_parts(target.data, target.len).to_vec(),
                 n_place: word(0, 0),
                 explicit: word(16, 0),
+                wasm_stack: (*(*(*context).run).launch).foreign.wasm_stack,
                 revision: (0..word(17, 0)).map(|i| word(18, i) as u8).collect(),
                 describe: word(5, 0),
                 emitted: process::hirsel_core_describe_emit(
@@ -68,7 +70,11 @@ pub(in crate::tape) fn check_launch_replay() {
         let (target, arguments): (&[u8], &[&[u8]]) = if mode == 0 {
             (
                 b"record-target",
-                &[b"--hirsel-describe", b"--hirsel-n-place=73"],
+                &[
+                    b"--hirsel-describe",
+                    b"--hirsel-n-place=73",
+                    b"--hirsel-set=host.foreign.wasm_stack=65536",
+                ],
             )
         } else {
             (b"replay-target", &[b"--hirsel-n-place=1"])
@@ -144,6 +150,7 @@ pub(in crate::tape) fn check_launch_replay() {
     assert_eq!(recorded.digest.len(), 32);
     assert_eq!(recorded.target, b"record-target");
     assert_eq!(recorded.n_place, 73);
+    assert_eq!(recorded.wasm_stack, 65536);
     assert_eq!(recorded.explicit, 1);
     assert_eq!(recorded.revision, [7; 32]);
     assert_eq!(recorded.describe, 1);
@@ -155,7 +162,7 @@ pub(in crate::tape) fn check_launch_replay() {
     assert_eq!(replayed, recorded);
     assert_eq!(
         std::fs::read_to_string(root.join("stderr")).unwrap(),
-        "replay: refused: unsupported tape format 11 (expected 19)\n"
+        "replay: refused: unsupported tape format 11 (expected 20)\n"
     );
     assert_eq!(std::fs::read(root.join("describe")).unwrap(), b"describe\n");
 }

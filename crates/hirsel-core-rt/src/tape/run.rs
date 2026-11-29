@@ -841,6 +841,11 @@ unsafe fn run_taped(
             if replay.stored.kind != KIND_RUN {
                 return refused(&mut run, OpenError::Unreadable(Fault::Corrupt));
             }
+            // A helper-only replay can instantiate Wasm before the root entry runs.
+            *run.launch = match read_launch(&replay.stored.arg, replay.stored.revision) {
+                Ok((launch, _, _)) => launch,
+                Err(_) => return refused(&mut run, OpenError::Unreadable(Fault::Corrupt)),
+            };
             run.replay = Some(replay);
             process::run_taped(&config, invoke)
         };

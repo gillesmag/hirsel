@@ -30,8 +30,6 @@ fn engine_config() -> Config {
         .memory_init_cow(false)
         .signals_based_traps(true)
         .memory_reservation(1 << 32)
-        .memory_guard_size(32 << 20)
-        .max_wasm_stack(1 << 20)
-        .async_stack_size(2 << 20);
+        .memory_guard_size(32 << 20);
     config
 }

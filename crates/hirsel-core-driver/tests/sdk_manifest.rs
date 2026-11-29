@@ -322,8 +322,9 @@ fn swift_sdk_writes_one_projection_and_refuses_target_dependent_entries() {
     assert!(codec.contains("HirselNestedOption<Optional<UInt32>>"));
     assert!(codec.contains("public indirect enum RoomEvent:"));
     let runtime = fs::read_to_string(source_dir.join("Runtime.swift")).unwrap();
-    assert!(runtime.contains("clientBytes: UInt64 = 64 * 1024 * 1024"));
-    assert!(runtime.contains("startTimeoutMs: UInt32 = 10_000"));
+    assert!(runtime.contains("client_bytes: UInt64 = 67_108_864"));
+    assert!(runtime.contains("start_timeout_ms: UInt32 = 10_000"));
+    assert!(runtime.contains("changes_buffer: Int = 1_024"));
     assert!(runtime.contains(".bufferingOldest(buffer)"));
 
     let bundle = out.join("SwiftLawCore.xcframework");

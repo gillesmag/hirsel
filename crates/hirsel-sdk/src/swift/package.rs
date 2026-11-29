@@ -33,7 +33,14 @@ pub fn generate(name: &str, projection: &[u8], slices: &[Slice]) -> Result<Packa
         ),
         (
             source.join("Runtime.swift"),
-            format!("import {core}\n{}", include_str!("Runtime.swift")),
+            format!(
+                "import {core}\nprivate let progressReserve: UInt64 = {}\nprivate let progressTerms = \"{} + {} + {}\"\n{}",
+                hirsel_core_ids::embed::PROGRESS_RESERVE,
+                hirsel_core_ids::embed::DEFAULT_MAX_FRAME,
+                hirsel_core_ids::embed::FRAME_HEADER_BYTES,
+                hirsel_core_ids::embed::TERMINAL_RESERVE,
+                include_str!("Runtime.swift")
+            ),
         ),
         (xcframework.join("Info.plist"), plist(&archive, slices)),
     ];

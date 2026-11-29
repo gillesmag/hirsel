@@ -93,6 +93,22 @@ fn launch_settings_law() {
         let input = group.replace(current, &replacement);
         assert!(host_v1::Group::read(input.as_bytes(), Limits::default()).is_err());
     }
+    for key in ["record_bytes", "blob_bytes", "work_bytes"] {
+        for replacement in [
+            "",
+            ", settings: Some(RemoteSettings(record_bytes: Some(1), blob_bytes: Some(1), work_bytes: Some(1)))",
+        ] {
+            let doc = format!(
+                r#"user_v1.Config(contexts: [], routes: [], cache: Some(Remote(url: "https://cache", trusted: [], {key}: 1{replacement})))"#
+            );
+            let error = user_v1::Config::read(doc.as_bytes(), Limits::default()).unwrap_err();
+            assert_eq!(error.kind, hirsel_data::ErrorKind::Invalid("unknown field"));
+            assert_eq!(
+                &doc[error.span.start as usize..error.span.end as usize],
+                format!("{key}: 1")
+            );
+        }
+    }
     let input = read("build:Some(Build(root_limit:Some(33554432)))").unwrap();
     assert_eq!(
         launch::BUILD_ROOT.check(input.build.unwrap().root_limit.unwrap()),

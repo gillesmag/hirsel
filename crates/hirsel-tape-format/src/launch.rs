@@ -21,6 +21,7 @@ pub fn write_launch(out: &mut Vec<u8>, launch: &Metadata, managed: bool, build: 
     if let Some(version) = launch.witness() {
         out.extend_from_slice(&version.to_le_bytes());
     }
+    out.extend_from_slice(&launch.foreign.wasm_stack.to_le_bytes());
     out.extend_from_slice(build);
 }
 
@@ -49,6 +50,9 @@ pub fn read_launch(arg: &[u8], revision: [u8; 32]) -> Result<(Metadata, bool, [u
     if flags & 16 != 0 {
         launch = launch.with_witness(Some(u64::from_le_bytes(c.fixed()?)));
     }
+    launch.foreign.wasm_stack = hirsel_core_ids::foreign_settings::WASM_STACK
+        .check(u64::from_le_bytes(c.fixed()?))
+        .map_err(|_| Corrupt)?;
     let build = c.fixed()?;
     if !c.done() {
         return Err(Corrupt);

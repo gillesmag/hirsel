@@ -282,7 +282,7 @@ try {
 // send names its peer, and a Part applies joined, states, messages, left in order.
 type Sent = Extract<Frame, {tag: 'Set' | 'Send' | 'Subscribe' | 'Unsubscribe'}>;
 const sent: Sent[] = [];
-const sockets: Socket[] = [];
+const sockets: (Socket & {bufferedAmount: number})[] = [];
 const roomSocket = (): Socket => {
   const emit = (frame: Frame) => { const data = Frame.encode(frame); queueMicrotask(() => socket.onmessage?.({data})); };
   const socket: Socket & {bufferedAmount: number} = {
@@ -315,9 +315,21 @@ const deliver = async (frame: Frame) => {
   sockets.at(-1)!.onmessage?.({data: Frame.encode(frame)});
   await new Promise(resolve => setTimeout(resolve, 0));
 };
+const pacing = {'host.sdk.room_check_ms': 7, 'host.sdk.pending_byte_threshold': 19};
+for (const settings of [
+  {'host.sdk.room_check_ms': 0}, {'host.sdk.room_check_ms': 2147483648},
+  {'host.sdk.pending_byte_threshold': 0}, {'host.sdk.pending_byte_threshold': 2 ** 53},
+  {'host.sdk.room_check_ms': 1.5},
+  Object.assign({}, {recheckMs: 7}) as Partial<typeof pacing>, {...pacing, recheckMs: 7},
+]) {
+  await assert.rejects(Client.open({settings, url: '', frame: Frame,
+    wants: want, kinds: kind, storage: new MemoryStorage()}), /SDK client settings:/);
+}
+const scheduled: number[] = [];
 const roomClient = await Client.open({
+  settings: pacing,
   url: 'ws://scripted', frame: Frame, wants: want, kinds: kind, identity, socket: roomSocket, storage: new NodeStorage('room-state'),
-  clock: {now: () => performance.now(), random: () => 0, set: (fn, ms) => setTimeout(fn, ms), clear: id => clearTimeout(id as never)},
+  clock: {now: () => performance.now(), random: () => 0, set: (fn, ms) => { scheduled.push(ms); return setTimeout(fn, ms); }, clear: id => clearTimeout(id as never)},
 });
 try {
   await roomClient.whenReady();
@@ -355,6 +367,16 @@ try {
   assert.equal(room.self, 5);
   assert.deepEqual(sent.slice(1), [{tag: 'Set', values: [first, {tag: 'Some', value: codec.State2.encode({x: 3, y: 4})}]}]);
 
+  sockets.at(-1)!.bufferedAmount = 20;
+  const pending = sent.length;
+  room.send({tag: 'Ping', value: 3n});
+  room.set({x: 4, y: 5});
+  assert.deepEqual(lost, [1, 1]);
+  assert.equal(sent.length, pending);
+  assert.equal(scheduled.at(-1), 7);
+  sockets.at(-1)!.bufferedAmount = 18;
+  await waitFor(() => sent.length > pending);
+  assert.deepEqual(sent.at(-1), {tag: 'Set', values: [first, {tag: 'Some', value: codec.State2.encode({x: 4, y: 5})}]});
   room.send({tag: 'Text', value: 'hi'}, 7);
   assert.deepEqual(sent.at(-1), {tag: 'Send', values: [first, {tag: 'Some', value: 7}, codec.Message2.encode({tag: 'Text', value: 'hi'})]});
   await deliver(live({sub: first, joined: [[7, caller]], states: [[7, {tag: 'Some', value: codec.State2.encode({x: 8, y: 9})}]],

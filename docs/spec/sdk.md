@@ -152,14 +152,16 @@ the State and Message types the room registered. The room's live part adds:
   that starts a new incarnation or a new membership's image until that
   image's snapshot.
 - `set(state)`: the newest value wins. `undefined` clears. The SDK writes a
-  `Set` only while the socket holds less than one Live frame (64 KiB) of
-  unsent bytes, and otherwise checks again on the next `set`, the next frame
-  and a 16 ms timer that runs only while a value waits. A value set before
+  `Set` only while unsent socket bytes are below
+  [`host.sdk.pending_byte_threshold`](../operator-settings.md#host-sdk-pending-byte-threshold). Otherwise it checks again
+  on the next `set`, the next frame and a timer set to
+  [`host.sdk.room_check_ms`](../operator-settings.md#host-sdk-room-check-ms) while a value waits.
+  `Client.open` copies both fields from its `settings` object, keyed by qualified name. A value set before
   membership is stored and becomes the member's first state when `you`
   arrives; each new membership, a reconnect's included, is sent the newest one.
 - `send(message, to?)`: writes one `Send` at once, to the whole room or to
   peer `to`. Messages are never coalesced. Before membership, or with more
-  than 64 KiB unsent, the message is dropped and `onLost(1)` fires.
+  unsent bytes than the threshold, the message is dropped and `onLost(1)` fires.
 - `leave()`: unsubscribes.
 
 `set` and `send` throw `RangeError` for a value whose encoding exceeds the

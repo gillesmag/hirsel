@@ -4,6 +4,7 @@ use super::{
 };
 
 pub(super) struct LaunchOptions<'a> {
+    pub(super) foreign: hirsel_core_ids::foreign_settings::ForeignSettings,
     pub(super) compiler_worker: Option<&'a Path>,
     pub(super) n_place: u64,
     pub(super) n_place_explicit: bool,
@@ -49,10 +50,37 @@ pub(super) fn parse<'a>(
     let mut store_id = None;
     let mut witness = None;
     let mut prefix = 0;
+    use hirsel_core_ids::foreign_settings::{ForeignSettings, HELPER_STACK, WASM_STACK, WIDTH};
+    let mut width = None;
+    let mut helper_stack = None;
+    let mut wasm_stack = None;
     let mut compiler_worker = None;
     let mut exec_approvals = Vec::new();
     for argument in argv {
-        if let Some(worker) = argument.strip_prefix(b"--hirsel-compiler-worker=")
+        if let Some(assignment) = argument.strip_prefix(b"--hirsel-set=") {
+            let text = std::str::from_utf8(assignment).map_err(io::Error::other)?;
+            let (key, value) = text
+                .split_once('=')
+                .ok_or_else(|| io::Error::other("expected qualified setting=value"))?;
+            let (field, slot) = if key == WIDTH.key {
+                (WIDTH, &mut width)
+            } else if key == HELPER_STACK.key {
+                (HELPER_STACK, &mut helper_stack)
+            } else if key == WASM_STACK.key {
+                (WASM_STACK, &mut wasm_stack)
+            } else {
+                return Err(io::Error::other(format!("unknown native host setting {key}")).into());
+            };
+            let parsed = value
+                .parse()
+                .map_err(|_| io::Error::other(format!("{key} requires a u64")))?;
+            if slot
+                .replace(field.check(parsed).map_err(io::Error::other)?)
+                .is_some()
+            {
+                return Err(io::Error::other(format!("repeated setting {key}")).into());
+            }
+        } else if let Some(worker) = argument.strip_prefix(b"--hirsel-compiler-worker=")
             && config.grant_mask & (1 << super::COMPILER) != 0
         {
             let worker = Path::new(OsStr::from_bytes(worker));
@@ -155,6 +183,11 @@ pub(super) fn parse<'a>(
     }
     let allowance = launch_allowance.or(image_allowance);
     Ok(LaunchOptions {
+        foreign: ForeignSettings {
+            helper_width: width.unwrap_or(WIDTH.default),
+            helper_stack: helper_stack.unwrap_or(HELPER_STACK.default),
+            wasm_stack: wasm_stack.unwrap_or(WASM_STACK.default),
+        },
         compiler_worker,
         n_place: allowance.unwrap_or(hirsel_core_ids::launch::DEFAULT_N_PLACE),
         n_place_explicit: allowance.is_some(),

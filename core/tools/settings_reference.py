@@ -176,6 +176,33 @@ def replay_reference():
     return "".join(rows).encode()
 
 
+def client_host_reference():
+    rows = []
+
+    def add(key, kind, default, owner, description):
+        anchor = key.replace(".", "-").replace("_", "-")
+        rows.append(f'\n<a id="{anchor}"></a>\n\n## `{key}`\n\n'
+                    f'{owner} binds this `{kind}` at startup. Default: {default}. {description}\n')
+
+    foreign = (ROOT / "crates/hirsel-core-ids/src/foreign_settings.rs").read_text()
+    for desc, key, default in re.findall(
+            r'/// (.+)\npub const \w+: Field = Field \{\s*key: "([^"]+)",\s*default: (\d+),',
+            foreign):
+        add(key, "u64", default, "The native host", desc)
+
+    embed = (ROOT / "crates/hirsel-sdk/src/swift/Runtime.swift").read_text()
+    for desc, name, kind, default in re.findall(
+            r'    /// (.+)\n    public var (\w+): (\w+) = ([0-9_]+)', embed):
+        add(f"host.embed.{name}", kind, int(default.replace("_", "")), "The Swift runtime", desc)
+
+    sdk = (ROOT / "sdk/client/room.ts").read_text()
+    for desc, key, default, maximum in re.findall(
+            r"  // (.+)\n  '(host\.sdk\.[^']+)': \[(\d+), ([\w.]+)\]", sdk):
+        add(key, "number", default, "The TypeScript client",
+            f"Accepts integers from 1 through `{maximum}`. {desc}")
+    return "".join(rows).encode()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compiler", type=Path, required=True)
@@ -187,7 +214,7 @@ def main():
     documents = (
         (ROOT / "docs/operator-settings.md",
          generate(compiler, runtime) + store_reference() + local_reference() +
-         place_references() + dtls_reference() + replay_reference()),
+         place_references() + dtls_reference() + replay_reference() + client_host_reference()),
         (ROOT / "docs/launch-settings.md",
          subprocess.check_output([compiler, "settings", "describe", "launch"])),
     )

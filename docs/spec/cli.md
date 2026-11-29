@@ -118,14 +118,15 @@ user_v1.Config(
     contexts: [],
     routes: [],
     cache: Some(Remote(url: "https://cache.example.test", trusted: ["<64 hex digits>"],
-        signing_key: Some("/path/to/builder.pk8"), record_bytes: 268435456,
-        blob_bytes: 1073741824, work_bytes: 2147483648)),
+        signing_key: Some("/path/to/builder.pk8"),
+        settings: Some(RemoteSettings(record_bytes: Some(268435456),
+            blob_bytes: Some(1073741824), work_bytes: Some(2147483648))))),
 )
 ```
 
-Every configured remote requires a transfer policy. `record_bytes` bounds the
-whole signed envelope, including its signature. `blob_bytes` bounds each blob
-or std side pack, including temporary storage for that body. `work_bytes`
+Every configured remote requires a transfer policy. [`host.remote.record_bytes`](../launch-settings.md#host-remote-record-bytes) bounds the
+whole signed envelope, including its signature. [`host.remote.blob_bytes`](../launch-settings.md#host-remote-blob-bytes) bounds each blob
+or std side pack, including temporary storage for that body. [`host.remote.work_bytes`](../launch-settings.md#host-remote-work-bytes)
 bounds the sum of blob lengths named by one record. All three are positive
 and `work_bytes` is at least `blob_bytes`. The same limits apply to reads and
 uploads. Blobs and packs stream through bounded buffers. A size refusal does
@@ -156,9 +157,11 @@ store: `GET`, `HEAD` and `PUT` of `o/<sha256>` blobs and of
   remote, so they reuse only mappings this host produced, and an executable
   linked over received content is stored under a link key apart from one
   linked over none.
-- A failed request pauses requests to that remote for 15 seconds. A missing
-  name is cached for 30 seconds. Connecting times out after 5 seconds, and
-  each read times out after 30 seconds.
+- A failed request pauses requests to that remote for [`host.remote.down_s`](../launch-settings.md#host-remote-down-s).
+  A missing name stays cached for [`host.remote.missing_s`](../launch-settings.md#host-remote-missing-s).
+  [`host.remote.connect_s`](../launch-settings.md#host-remote-connect-s) bounds connection setup and
+  [`host.remote.read_s`](../launch-settings.md#host-remote-read-s) bounds each read. The request binds these settings
+  before connecting. A scoped `--set KEY=VALUE` supplies a field omitted in the file.
 
 Native binaries from both backends include `.eh_frame` unwind
 information. Native builds write detached DWARF alongside the executable.

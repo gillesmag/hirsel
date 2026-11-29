@@ -217,11 +217,15 @@ fn remote_bytes_and_records_are_used_only_when_they_check() {
         let url = remote_fixture(files);
         let trusted = hirsel_core_ids::hex::encode(&builder(&listed).public);
         let config = hirsel_pkg::user_config::decode(format!(
-            "user_v1.Config(contexts: [], routes: [], cache: Some(Remote(url: {url:?}, trusted: [{trusted:?}], record_bytes: 4096, blob_bytes: 1024, work_bytes: 1024)))"
-        ).as_bytes()).unwrap().cache.unwrap().into();
-        let remote = Remote::new(config, &crate::package_store::Transport::online())
-            .unwrap()
-            .unwrap();
+            "user_v1.Config(contexts: [], routes: [], cache: Some(Remote(url: {url:?}, trusted: [{trusted:?}], settings: Some(RemoteSettings(record_bytes: Some(4096), blob_bytes: Some(1024), work_bytes: Some(1024))))))"
+        ).as_bytes()).unwrap().cache.unwrap();
+        let remote = Remote::new(
+            config,
+            &crate::package_store::Transport::online(),
+            Default::default(),
+        )
+        .unwrap()
+        .unwrap();
         let local = tempfile::tempdir().unwrap();
         let store = Store::cas(local.path()).unwrap();
         let read = remote.object(&store, key).unwrap();
@@ -284,7 +288,58 @@ fn remote_transfer_policy_bounds_both_directions() {
     };
     use hirsel_core_net::key_wrap;
 
-    assert!(hirsel_pkg::user_config::decode(br#"user_v1.Config(contexts: [], routes: [], cache: Some(Remote(url: "http://127.0.0.1")))"#.as_slice()).is_err());
+    let policy = |fields: &str| {
+        let text = format!(
+            r#"user_v1.Config(contexts: [], routes: [], cache: Some(Remote(url: "http://127.0.0.1", trusted: []{fields})))"#
+        );
+        let config = hirsel_pkg::user_config::decode(text.as_bytes())?
+            .cache
+            .unwrap();
+        Remote::new(
+            config,
+            &crate::package_store::Transport::online(),
+            Default::default(),
+        )
+    };
+    assert!(
+        policy("")
+            .err()
+            .unwrap()
+            .contains("host.remote.record_bytes")
+    );
+    let valid = ", settings: Some(RemoteSettings(record_bytes: Some(1), blob_bytes: Some(1), work_bytes: Some(1)))";
+    for key in ["record_bytes", "blob_bytes", "work_bytes"] {
+        let field = format!("{key}: Some(1)");
+        for bad in ["None", "Some(0)"] {
+            let error = policy(&valid.replace(&field, &format!("{key}: {bad}")))
+                .err()
+                .unwrap();
+            assert!(error.contains(&format!("host.remote.{key}")), "{error}");
+        }
+    }
+    assert!(
+        policy(&valid.replace(
+            "record_bytes: Some(1)",
+            "record_bytes: Some(18446744073709551615)"
+        ))
+        .err()
+        .unwrap()
+        .contains("host.remote.record_bytes")
+    );
+    for key in ["down_s", "missing_s", "connect_s", "read_s"] {
+        for value in [0, u64::MAX] {
+            let text = valid.replace(
+                "RemoteSettings(",
+                &format!("RemoteSettings({key}: Some({value}), "),
+            );
+            assert!(
+                policy(&text)
+                    .err()
+                    .unwrap()
+                    .contains(&format!("host.remote.{key}"))
+            );
+        }
+    }
     let dir = tempfile::tempdir().unwrap();
     let pkcs8 = key_wrap::ed25519_generate();
     let signing_key = dir.path().join("builder.pk8");
@@ -307,9 +362,13 @@ fn remote_transfer_policy_bounds_both_directions() {
     let url = remote_fixture(files.clone());
     let remote = |record, blob, work| {
         let config = hirsel_pkg::user_config::decode(format!(
-            "user_v1.Config(contexts: [], routes: [], cache: Some(Remote(url: {url:?}, trusted: [{trusted:?}], signing_key: Some({signing_key:?}), record_bytes: {record}, blob_bytes: {blob}, work_bytes: {work})))"
-        ).as_bytes()).unwrap().cache.unwrap().into();
-        Remote::new(config, &crate::package_store::Transport::online())
+            "user_v1.Config(contexts: [], routes: [], cache: Some(Remote(url: {url:?}, trusted: [{trusted:?}], signing_key: Some({signing_key:?}), settings: Some(RemoteSettings(record_bytes: Some({record}), blob_bytes: Some({blob}), work_bytes: Some({work}))))))"
+        ).as_bytes()).unwrap().cache.unwrap();
+        Remote::new(
+            config,
+            &crate::package_store::Transport::online(),
+            Default::default(),
+        )
     };
     assert!(remote(record_bytes, blob_bytes, blob_bytes - 1).is_err());
 

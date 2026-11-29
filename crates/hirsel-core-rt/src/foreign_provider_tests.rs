@@ -180,8 +180,101 @@ fn foreign_helper_parks_the_issuer_and_delivers_its_writes() {
         0
     }
 
+    use crate::{foreign::helpers::Helpers, host::envelope::HostEnvelope};
+    use hirsel_core_ids::{foreign_settings::ForeignSettings, launch::Metadata};
+    let policy = ForeignSettings {
+        helper_width: 1,
+        ..Default::default()
+    };
+    for (host, key) in [
+        (
+            HostEnvelope {
+                thread_limit: Some(0),
+                ..HostEnvelope::UNLIMITED
+            },
+            "helper_width",
+        ),
+        (
+            HostEnvelope {
+                memory_limit: Some(8 << 20),
+                ..HostEnvelope::UNLIMITED
+            },
+            "helper_stack",
+        ),
+        (
+            HostEnvelope {
+                address_space_limit: Some(8 << 20),
+                ..HostEnvelope::UNLIMITED
+            },
+            "helper_stack",
+        ),
+    ] {
+        assert!(
+            Helpers::reservation(policy, host)
+                .unwrap_err()
+                .to_string()
+                .contains(key)
+        );
+    }
+    let mut launch = Metadata::source("host", 0, false);
     let mut stderr = Vec::new();
-    let config = config(std::ptr::null(), 0, &mut stderr);
+    let mut config = config(std::ptr::null(), 0, &mut stderr);
+    for (invalid, key) in [
+        (
+            ForeignSettings {
+                helper_width: 0,
+                ..policy
+            },
+            "helper_width",
+        ),
+        (
+            ForeignSettings {
+                helper_width: isize::MAX as u64,
+                ..policy
+            },
+            "helper_width",
+        ),
+        (
+            ForeignSettings {
+                helper_stack: 1 << 20,
+                ..policy
+            },
+            "helper_stack",
+        ),
+        (
+            ForeignSettings {
+                helper_stack: u64::MAX,
+                ..policy
+            },
+            "helper_stack",
+        ),
+        (
+            ForeignSettings {
+                wasm_stack: 0,
+                ..policy
+            },
+            "wasm_stack",
+        ),
+        (
+            ForeignSettings {
+                wasm_stack: (2 << 20) + 1,
+                ..policy
+            },
+            "wasm_stack",
+        ),
+    ] {
+        launch.foreign = invalid;
+        config.launch = &launch;
+        // SAFETY: all configuration storage lives through this refused run.
+        assert_eq!(
+            unsafe { hirsel_core_run_with_foreign(&config, main, true) },
+            crate::process::NOT_STARTED
+        );
+        assert!(String::from_utf8_lossy(&stderr).contains(&format!("host.foreign.{key}")));
+        stderr.clear();
+    }
+    launch.foreign = policy;
+    config.launch = &launch;
     // SAFETY: config and stderr stay live through the run and helper shutdown.
     assert_eq!(
         unsafe { hirsel_core_run_with_foreign(&config, main, true) },

@@ -7,14 +7,7 @@
 //! (`HIRSEL_HOST_MEMORY`) rather than aborting or conflating with `HIRSEL_FULL`.
 use std::{collections::TryReserveError, sync::Mutex};
 
-/// Default wire `max_frame` (WIRE 2.3).
-pub const DEFAULT_MAX_FRAME: u64 = 262_144;
-/// Fixed headroom for WebSocket frame header (14B) + control/terminal callbacks
-/// (`SubEnd.ClientCapacity`, `session_ended`) that must still make progress at
-/// full admissible utilization.
-pub const TERMINAL_RESERVE: u64 = 8_192;
-/// Minimum `client_bytes` accepted by `hirsel_embed_v1_start`.
-pub const PROGRESS_RESERVE: u64 = DEFAULT_MAX_FRAME + 14 + TERMINAL_RESERVE;
+pub use hirsel_core_ids::embed::{DEFAULT_MAX_FRAME, PROGRESS_RESERVE};
 
 /// Fixed accounting charge for one session record + its terminal `session_ended` reserve.
 pub const SESSION_BASE_BYTES: u64 = 512;

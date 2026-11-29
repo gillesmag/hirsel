@@ -191,6 +191,7 @@ impl Eq for Image {}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Metadata {
+    pub foreign: crate::foreign_settings::ForeignSettings,
     executable: Image,
     target: String,
     n_place: u64,
@@ -236,6 +237,7 @@ impl Metadata {
     fn with_image(executable: Image, target: &str, n_place: u64, describe: bool) -> Self {
         Self {
             executable,
+            foreign: Default::default(),
             target: target.into(),
             n_place,
             n_place_explicit: false,

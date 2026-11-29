@@ -160,30 +160,32 @@ impl Drop for State {
 
 static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 
-/// The engine's slot caches, sized from the root limit of the run that
-/// makes the first instance.
-static SLOTS: OnceLock<slots::Slots> = OnceLock::new();
-
-fn engine() -> &'static ImageEngine {
-    static ENGINE: OnceLock<ImageEngine> = OnceLock::new();
-    // The runtime's own signal handlers are installed before any task
-    // runs, so Wasmtime's chain to them (FFI-15 Signals).
-    ENGINE.get_or_init(|| {
-        let creator = slots::Creator(SLOTS.get().expect("an instantiation sizes the slots"));
-        unwrap_host(ImageEngine::new(Arc::new(creator), Arc::new(creator)))
-    })
-}
-
 const WASI: &str = "wasi_snapshot_preview1";
 
-/// FFI-12's null imports, each with its preview-1 core type.
-fn linker() -> &'static Linker<State> {
-    static LINKER: OnceLock<Linker<State>> = OnceLock::new();
-    LINKER.get_or_init(|| {
-        let mut linker = Linker::new(engine().engine());
+/// The run owns its configured engine, slot caches and prepared modules together.
+struct RunEngine {
+    engine: ImageEngine,
+    linker: Linker<State>,
+    prepared: Mutex<HashMap<usize, InstancePre<State>>>,
+}
+
+impl RunEngine {
+    fn new(root: u64, wasm_stack: usize) -> Self {
+        let slots = Arc::new(slots::Creator(Arc::new(slots::Slots::new(root))));
+        let engine = unwrap_host(ImageEngine::new(
+            slots.clone(),
+            slots,
+            hirsel_core_ids::foreign_settings::FIBER_BYTES as usize,
+            wasm_stack,
+        ));
+        let mut linker = Linker::new(engine.engine());
         unwrap_host(define(&mut linker));
-        linker
-    })
+        Self {
+            engine,
+            linker,
+            prepared: Mutex::default(),
+        }
+    }
 }
 
 fn define(linker: &mut Linker<State>) -> Result<(), Error> {
@@ -230,17 +232,16 @@ fn sizes(mut caller: Caller<'_, State>, count: i32, size: i32) -> Result<i32, Er
     Ok(0)
 }
 
-fn prepared(module: &'static Module) -> InstancePre<State> {
-    static PREPARED: OnceLock<Mutex<HashMap<usize, InstancePre<State>>>> = OnceLock::new();
-    let mut prepared = PREPARED.get_or_init(Default::default).lock().unwrap();
+fn prepared(runtime: &RunEngine, module: &'static Module) -> InstancePre<State> {
+    let mut prepared = runtime.prepared.lock().unwrap();
     prepared
         .entry(std::ptr::from_ref(module) as usize)
         .or_insert_with(|| {
             // SAFETY: the linker placed the unmodified artifact at a 64 KiB
             // boundary of the image's read-execute segment (FFI-15).
             let artifact = unsafe { std::slice::from_raw_parts(module.artifact, module.len) };
-            let loaded = unwrap_host(unsafe { engine().load(artifact) });
-            unwrap_host(linker().instantiate_pre(&loaded))
+            let loaded = unwrap_host(unsafe { runtime.engine.load(artifact) });
+            unwrap_host(runtime.linker.instantiate_pre(&loaded))
         })
         .clone()
 }
@@ -392,15 +393,22 @@ unsafe fn instantiate(
     // SAFETY: as above; a task's `run` is the process's configuration,
     // live for the run, and its root limit is the program's, where the
     // context's own is the first calling task's grant.
-    SLOTS.get_or_init(|| unsafe {
-        let run = (*context).run;
-        slots::Slots::new(if run.is_null() {
-            (*context).root_limit
-        } else {
-            (*run).root_limit
+    let run = unsafe { &*(*context).foreign };
+    let runtime = run
+        .engine
+        .get_or_init(|| {
+            // SAFETY: the calling task pins its run configuration and launch metadata.
+            let root = unsafe {
+                (*context)
+                    .run
+                    .as_ref()
+                    .map_or((*context).root_limit, |config| config.root_limit)
+            };
+            Box::new(RunEngine::new(root, run.wasm_stack))
         })
-    });
-    let mut store = Store::new(engine().engine(), State::default());
+        .downcast_ref::<RunEngine>()
+        .unwrap();
+    let mut store = Store::new(runtime.engine.engine(), State::default());
     store.limiter(|state| state as &mut dyn ResourceLimiter);
     store
         .fuel_async_yield_interval(Some(GRANULE))
@@ -412,7 +420,7 @@ unsafe fn instantiate(
             store,
             site,
             true,
-            prepared(module).instantiate_async(&mut store)
+            prepared(runtime, module).instantiate_async(&mut store)
         )?
     };
     if let Some(initialize) = instance.get_func(&mut store, "_initialize") {

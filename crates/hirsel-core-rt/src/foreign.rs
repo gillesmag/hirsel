@@ -115,19 +115,9 @@ const _: () = {
     assert!(offset_of!(Call, release) == FOREIGN_CALL_RELEASE);
 };
 
-pub(crate) struct Run {
-    pub(crate) handles: handles::Handles,
-    helpers: Option<helpers::Helpers>,
-}
+pub(crate) use crate::host::foreign::Run;
 
 impl Run {
-    pub(crate) fn new(waits: bool) -> std::io::Result<Self> {
-        Ok(Self {
-            handles: handles::Handles::default(),
-            helpers: waits.then(helpers::Helpers::start).transpose()?,
-        })
-    }
-
     /// # Safety
     /// This run's context remains live. The scheduler has joined all tasks
     /// and every issued call was delivered before this orderly exit.

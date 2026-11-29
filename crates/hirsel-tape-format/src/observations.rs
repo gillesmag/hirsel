@@ -1,4 +1,4 @@
-//! Format 19 inputs consumed by a recomputed operation.
+//! Recorded inputs consumed by a recomputed operation.
 use super::{Corrupt, Cursor, put_bytes, put_varint};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

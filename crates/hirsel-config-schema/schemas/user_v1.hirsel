@@ -3,6 +3,7 @@ pub type Config {
     default_context: Option[String],
     routes: List[Route],
     cache: Option[Remote],
+    foreign: Option[ForeignSettings],
 }
 
 pub type Context = Host(state: String, catalog_id: String, principal: Principal, group: Option[
@@ -14,9 +15,23 @@ pub type Remote {
     url: String,
     trusted: List[String],
     signing_key: Option[String],
-    record_bytes: u64,
-    blob_bytes: u64,
-    work_bytes: u64,
+    settings: Option[RemoteSettings],
+}
+
+pub type RemoteSettings {
+    down_s: Option[u64],
+    missing_s: Option[u64],
+    connect_s: Option[u64],
+    read_s: Option[u64],
+    record_bytes: Option[u64],
+    blob_bytes: Option[u64],
+    work_bytes: Option[u64],
+}
+
+pub type ForeignSettings {
+    helper_width: Option[u64],
+    helper_stack: Option[u64],
+    wasm_stack: Option[u64],
 }
 
 pub type Route {

@@ -52,6 +52,7 @@ export interface LiveRoom<S, M, V = Uint8Array, Slots extends object = Record<nu
 export interface LiveLink {
   ready(): boolean;
   backlog(): number;
+  pacing: RoomPacing;
   write(frame: Frame): void;
   clock: Pick<Clock, 'set' | 'clear'>;
 }
@@ -64,9 +65,30 @@ export function incarnationHex([low, high]: [bigint, bigint]): string {
   return hex;
 }
 
-// One Live frame (LIVE_MAX) and the relay's ring E: a Set waits and a Send drops above it.
-const liveBufferBytes = 65536;
-const recheckMs = 16;
+// Each tuple gives the default and the largest exact value accepted by the host API.
+const pacingFields = {
+  // Milliseconds between checks while an unsent Set waits for the socket.
+  'host.sdk.room_check_ms': [16, 2147483647],
+  // Unsent socket bytes. Set waits at equality and Send drops above the threshold.
+  'host.sdk.pending_byte_threshold': [65536, Number.MAX_SAFE_INTEGER],
+} as const;
+export type RoomSettings = Partial<Record<keyof typeof pacingFields, number>>;
+export interface RoomPacing { readonly checkMs: number; readonly threshold: number }
+
+export function roomPacing(settings: RoomSettings = {}): RoomPacing {
+  for (const key of Object.keys(settings)) {
+    if (!Object.hasOwn(pacingFields, key)) throw new RangeError(`SDK client settings: unknown setting ${key}`);
+  }
+  function resolve(key: keyof typeof pacingFields): number {
+    const [fallback, max] = pacingFields[key];
+    if (!Object.hasOwn(settings, key)) return fallback;
+    const value = settings[key];
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1 || value > max)
+      throw new RangeError(`SDK client settings: ${key} must be an integer from 1 through ${max}`);
+    return value;
+  }
+  return {checkMs: resolve('host.sdk.room_check_ms'), threshold: resolve('host.sdk.pending_byte_threshold')};
+}
 
 export class RoomMember {
   self?: number;
@@ -161,8 +183,8 @@ export class RoomMember {
   }
   flush(): void {
     if (!this.owed || this.self === undefined || this.sub.id === undefined || !this.link.ready()) return;
-    if (this.link.backlog() >= liveBufferBytes) {
-      this.timer ??= this.link.clock.set(() => { this.timer = undefined; this.flush(); }, recheckMs);
+    if (this.link.backlog() >= this.link.pacing.threshold) {
+      this.timer ??= this.link.clock.set(() => { this.timer = undefined; this.flush(); }, this.link.pacing.checkMs);
       return;
     }
     this.owed = false;
@@ -181,7 +203,7 @@ export class RoomMember {
     if (!this.sub.active) return;
     const raw = this.codec.message.encode(message), max = this.codec.messageMax;
     if (raw.length > max) throw new RangeError(`room message is ${raw.length} bytes; the room allows ${max}`);
-    if (this.self === undefined || this.sub.id === undefined || !this.link.ready() || this.link.backlog() > liveBufferBytes) {
+    if (this.self === undefined || this.sub.id === undefined || !this.link.ready() || this.link.backlog() > this.link.pacing.threshold) {
       this.handlers.onLost?.(1); return;
     }
     this.link.write({tag: 'Send', values: [this.sub.id, to === undefined ? {tag: 'None'} : {tag: 'Some', value: to}, raw]});

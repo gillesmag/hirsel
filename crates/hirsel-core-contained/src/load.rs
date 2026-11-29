@@ -34,12 +34,19 @@ impl ImageEngine {
     /// Its instances' linear memories and fiber stacks come from `memory` and
     /// `stack`, which must lay them out with the reservation, guards and guard
     /// page they are asked for; compiled code relies on those.
-    pub fn new(memory: Arc<dyn MemoryCreator>, stack: Arc<dyn StackCreator>) -> Result<Self> {
+    pub fn new(
+        memory: Arc<dyn MemoryCreator>,
+        stack: Arc<dyn StackCreator>,
+        fiber_stack: usize,
+        wasm_stack: usize,
+    ) -> Result<Self> {
         let mut config = super::engine_config();
         config
             .with_custom_code_memory(Some(Arc::new(ImageCode)))
             .with_host_memory(memory)
-            .with_host_stack(stack);
+            .with_host_stack(stack)
+            .async_stack_size(fiber_stack)
+            .max_wasm_stack(wasm_stack);
         Engine::new(&config).map(Self)
     }
 

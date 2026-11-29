@@ -215,6 +215,70 @@ pub const PUBLICATION_GRACE: Number = Number {
     omitted: "",
     effect: "Protects recently published code objects during collection. Reachable or reserved objects remain protected at any age.",
 };
+pub const REMOTE_DOWN_S: Number = Number {
+    key: "host.remote.down_s",
+    unit: "seconds",
+    min: 1,
+    max: TIME_S_MAX,
+    default: Some(15),
+    omitted: "",
+    effect: "The build host binds this when opening a remote cache. Delays the next request after a failed request.",
+};
+pub const REMOTE_MISSING_S: Number = Number {
+    key: "host.remote.missing_s",
+    unit: "seconds",
+    min: 1,
+    max: TIME_S_MAX,
+    default: Some(30),
+    omitted: "",
+    effect: "The build host binds this when opening a remote cache. Delays another lookup of a missing name.",
+};
+pub const REMOTE_CONNECT_S: Number = Number {
+    key: "host.remote.connect_s",
+    unit: "seconds",
+    min: 1,
+    max: TIME_S_MAX,
+    default: Some(5),
+    omitted: "",
+    effect: "The build host binds this when opening a remote cache. Bounds each HTTP connection attempt.",
+};
+pub const REMOTE_READ_S: Number = Number {
+    key: "host.remote.read_s",
+    unit: "seconds",
+    min: 1,
+    max: TIME_S_MAX,
+    default: Some(30),
+    omitted: "",
+    effect: "The build host binds this when opening a remote cache. Bounds each HTTP read.",
+};
+pub const REMOTE_RECORD_BYTES: Number = Number {
+    key: "host.remote.record_bytes",
+    unit: "bytes",
+    min: 1,
+    max: isize::MAX as u64,
+    default: None,
+    omitted: "Default: required.",
+    effect: "The build host binds this when opening a remote cache. Bounds one signed record including its signature, on download and upload.",
+};
+pub const REMOTE_BLOB_BYTES: Number = Number {
+    key: "host.remote.blob_bytes",
+    unit: "bytes",
+    min: 1,
+    max: u64::MAX,
+    default: None,
+    omitted: "Default: required.",
+    effect: "The build host binds this when opening a remote cache. Bounds each transferred blob, including a packed std side.",
+};
+pub const REMOTE_WORK_BYTES: Number = Number {
+    key: "host.remote.work_bytes",
+    unit: "bytes",
+    min: 1,
+    max: u64::MAX,
+    default: None,
+    omitted: "Default: required.",
+    effect: "The build host binds this when opening a remote cache. Bounds all blob bytes named by one record. Must cover host.remote.blob_bytes.",
+};
+
 pub const NUMERIC: &[Number] = &[
     BUILD_ROOT,
     TEST_ROOT,
@@ -236,6 +300,13 @@ pub const NUMERIC: &[Number] = &[
     INTERVAL,
     PUBLICATION_GRACE,
     RETENTION,
+    REMOTE_DOWN_S,
+    REMOTE_MISSING_S,
+    REMOTE_CONNECT_S,
+    REMOTE_READ_S,
+    REMOTE_RECORD_BYTES,
+    REMOTE_BLOB_BYTES,
+    REMOTE_WORK_BYTES,
 ];
 pub const RECORDING: &str = "build.recording";
 pub const LIFECYCLE: &str = "host.lifecycle";

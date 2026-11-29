@@ -19,6 +19,7 @@ fn contained_calls_run_in_the_tasks_own_instance() {
         "laws.hirsel",
         "native.hirsel",
         "compute.hirsel",
+        "digest_law.hirsel",
         "box.wasm",
     ] {
         law.write(
@@ -191,7 +192,7 @@ fn contained_calls_run_in_the_tasks_own_instance() {
             "--grant",
             "Stdout",
             "--set",
-            "tests.root_limit=268435456",
+            "build.root_limit=268435456",
         ]
         .into_iter()
         .chain(execution.link_args(&execution.runtime))
@@ -211,6 +212,21 @@ fn contained_calls_run_in_the_tasks_own_instance() {
                 .output()
                 .unwrap()
         };
+        for (bytes, expected) in [(4096, "contained trap: stack overflow"), (1048576, "ok")] {
+            let out = execution
+                .runner
+                .command(&image)
+                .arg(format!("--hirsel-set=host.foreign.wasm_stack={bytes}"))
+                .arg("stack")
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{engine}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), expected);
+        }
         for (mode, lines) in &expected {
             let runs = if *mode == "bisect" { 3 } else { 1 };
             for _ in 0..runs {

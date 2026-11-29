@@ -10,7 +10,7 @@ export type {Clock, Socket} from './browser.js';
 export type {Caller, HttpRequest, Installation, Lease, Pending, Storage, StreamId, StreamRecord} from './persistence.js';
 import {applyImage, stageImage, type CallOptions, type Change, type Draft, type ImageEdits, type ImageSlots,
   type Overlay, type Sub, type Subscription, type SubscriptionCodec} from './image.js';
-import type {LiveRoom, RoomCodec, RoomHandlers} from './room.js';
+import {roomPacing, type RoomPacing, type LiveRoom, type RoomCodec, type RoomHandlers} from './room.js';
 import {Subscriptions} from './subscriptions.js';
 export type {LiveRoom, PeerId, RoomCodec, RoomHandlers, RoomPeer, RoomPeersChange, ValueCodec} from './room.js';
 export type {Access, CallOptions, Change, Draft, Frozen, RowChange, Subscription, SubscriptionCodec, SubscriptionControl} from './image.js';
@@ -58,6 +58,7 @@ export class Client implements Transport {
   private makeSubscriptions(): Subscriptions {
     return new Subscriptions(this.wants, {
       ready: () => this.phase.tag === 'Ready' && this.socket !== undefined,
+      pacing: this.pacing,
       backlog: () => this.socket?.bufferedAmount ?? 0,
       write: frame => this.writeFrame(frame, this.phase.epoch),
       clock: {set: (fn, ms) => this.clock.set(fn, ms), clear: id => this.clock.clear(id)},
@@ -78,7 +79,7 @@ export class Client implements Transport {
   private ready: Promise<void>;
 
   private constructor(private options: Options, state: Installation, private readonly wants: Want[],
-    private readonly kinds: readonly EntryKind[], leased: readonly Leased[]) {
+    private readonly kinds: readonly EntryKind[], leased: readonly Leased[], private readonly pacing: RoomPacing) {
     this.generation = state.generation; this.installationId = state.installation;
     this.caller = state.streams[leased[0][0]].caller;
     for (const [stream, lease, binding] of leased) this.addLeased(stream, state.streams[stream], lease, binding);
@@ -102,6 +103,7 @@ export class Client implements Transport {
     if (options.kinds.length !== options.wants.length || options.wants.some((want, i) =>
       (options.kinds[i] === 'transact') !== (want.recovery?.tag === 'Some')))
       throw new ClientError('InvalidBindings');
+    const pacing = roomPacing(options.settings);
     const wants = options.wants.map(copyWant), kinds = options.kinds.slice();
     const lock = await options.storage.lock('install', true);
     if (!lock) throw new ClientError('StorageUnavailable');
@@ -122,7 +124,7 @@ export class Client implements Transport {
       const {changed, lanes} = recoverLanes(state, leased, wants, kinds, () => options.onRecovered?.({tag: 'LocallyUnknown'}));
       if (changed) await options.storage.write(state, replaceRecords);
       if (reset) options.onRecovered?.({tag: 'LocallyUnknown'});
-      const client = new Client(options, state, wants, kinds, lanes);
+      const client = new Client(options, state, wants, kinds, lanes, pacing);
       await lock.release();
       await client.run({tag: 'Start'});
       client.removeBrowserWake = listenForBrowserWake(() => client.wakeBackoff());

@@ -1085,13 +1085,16 @@ Swift files. Its `platforms` use the EMB-2 deployment floors.
   - `Result` is a generated enum, not Swift's `Result`, because the error type need not be
     an `Error`.
   - Every generated type is `Sendable` and `Equatable`.
-- **Starting.** `Runtime.start(grants:nPlace:clientBytes:startTimeoutMs:)` resolves the
+- **Starting.** `Runtime.start(grants:nPlace:settings:)` resolves the
   container directories (EMB-3) and calls `hirsel_embed_v1_require_anchor_<b>()` so the
   anchor reference survives `-O` and whole-module optimization. It passes the generated
   `abi`, the projection fingerprint and the running slice's library digest. There is one
   generated constant per slice, chosen by `#if targetEnvironment(simulator)` and
-  `#if os(...)`. The generated signature exposes `swift_client_bytes`
-  as `clientBytes` and `swift_start_timeout_ms` as `startTimeoutMs`.
+  `#if os(...)`. Before creating directories or starting the runtime, Swift checks
+  [`host.embed.client_bytes`](../operator-settings.md#host-embed-client-bytes) against EMB-4's progress reserve,
+  [`host.embed.start_timeout_ms`](../operator-settings.md#host-embed-start-timeout-ms) against the ABI deadline range, and
+  [`host.embed.changes_buffer`](../operator-settings.md#host-embed-changes-buffer) against the stream count range.
+  The runtime copies these values from the supplied `EmbedSettings`.
 
   A refused start throws an error carrying the status, and for `HIRSEL_REFUSED`, the
   reason. `runtime.open(credential:)` returns a `Session`. `runtime.stop()` is `async`.
@@ -1119,14 +1122,13 @@ Swift files. Its `platforms` use the EMB-2 deployment floors.
     and resume the continuation (even if the issuer is still in `Issuing`).
   - `HIRSEL_FULL`, `HIRSEL_HOST_MEMORY` and `HIRSEL_STOPPED` from `hirsel_embed_v1_call`
     move the box to `Resolved` and throw at once.
-- **Subscriptions.** `api.subscribe.<module>.<name>(args, buffer:) ->
+- **Subscriptions.** `api.subscribe.<module>.<name>(args) ->
   AsyncThrowingStream<Change, Error>` yields one decoded `Change` per callback. Its buffer
-  is `.bufferingOldest(buffer)`. The generated signature uses the
-  `swift_event_buffer` default when the host omits `buffer`.
+  uses `.bufferingOldest` with the count bound at runtime start.
 
   If a yield finds the buffer full, the stream finishes with `ClientCapacity`, and the
   binding unsubscribes. A slow consumer thus gets an explicit end, never a dropped change.
-- **Rooms.** `api.room.<module>.<name>(args, buffer:)` returns a room value. It has an
+- **Rooms.** `api.room.<module>.<name>(args)` returns a room value. It has an
   `AsyncThrowingStream` of `RoomEvent`s with the same buffer rule, plus `set(_:)`,
   `send(_:to:)` and `leave()`, matching EMB-4's room calls.
 
@@ -1321,9 +1323,6 @@ the signed-device qualification criteria.
 | `apple_deployment_floor` | 26.0 for each supported Apple variant | EMB-2 |
 | `embed_stop_poll_steps` | 65,536 steps | EMB-3 |
 | `embed_terminal_reserve` | 8,192 bytes | EMB-4 |
-| `swift_client_bytes` | 64 MiB | EMB-5 |
-| `swift_start_timeout_ms` | 10,000 ms | EMB-5 |
-| `swift_event_buffer` | 1,024 events per stream | EMB-5 |
 
 ## Deferred designs (not built)
 

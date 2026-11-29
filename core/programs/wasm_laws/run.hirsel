@@ -536,6 +536,10 @@ pub fn main(f: Foreign[laws.Box], tasks: Tasks, argv: Args, out: Stdout) -> Resu
         loans(f, tasks, out)
     } else if mode == "area" {
         area(f, out)
+    } else if mode == "stack" {
+        say(out, primary(isolate(fn() -> u32 {
+            native.recurse(f, 1024)
+        })))
     } else if mode == "traps" {
         traps(f, out)
     } else if mode == "handles" {

@@ -726,7 +726,7 @@ fn package_l42_frozen_makes_no_connection() {
     std::fs::remove_file(law.path("app/json.hpkg")).unwrap();
     for (name, url) in [("config", "cache.invalid"), ("warm-config", "warm.invalid")] {
         law.write(&format!("{name}/hirsel/config.hcfg"), format!(
-            "user_v1.Config(contexts: [], routes: [], cache: Some(Remote(url: \"https://{url}\", trusted: [\"{}\"], record_bytes: 65536, blob_bytes: 65536, work_bytes: 65536)))",
+            "user_v1.Config(contexts: [], routes: [], cache: Some(Remote(url: \"https://{url}\", trusted: [\"{}\"], settings: Some(RemoteSettings(record_bytes: Some(65536), blob_bytes: Some(65536), work_bytes: Some(65536))))))",
             "01".repeat(32)
         ));
     }

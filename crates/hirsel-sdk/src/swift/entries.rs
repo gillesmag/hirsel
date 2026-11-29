@@ -191,11 +191,11 @@ impl Entry<'_> {
             "subscribe" => {
                 writeln!(
                     swift,
-                    "    public func {name}(_ args: {prefix}Args, buffer: Int = 1_024) -> AsyncThrowingStream<Change, Error> {{"
+                    "    public func {name}(_ args: {prefix}Args) -> AsyncThrowingStream<Change, Error> {{"
                 )?;
                 writeln!(
                     swift,
-                    "        do {{ return try __hirselSession.subscribe({index}, {prefix}ArgsCodec.encode(args), buffer: buffer) }}"
+                    "        do {{ return try __hirselSession.subscribe({index}, {prefix}ArgsCodec.encode(args)) }}"
                 )?;
                 writeln!(
                     swift,
@@ -205,11 +205,11 @@ impl Entry<'_> {
             _ => {
                 writeln!(
                     swift,
-                    "    public func {name}(_ args: {prefix}Args, buffer: Int = 1_024) throws -> Room<{prefix}State, {prefix}Message> {{"
+                    "    public func {name}(_ args: {prefix}Args) throws -> Room<{prefix}State, {prefix}Message> {{"
                 )?;
                 writeln!(
                     swift,
-                    "        return try __hirselSession.join({index}, {prefix}ArgsCodec.encode(args), buffer: buffer, state: {prefix}StateCodec, message: {prefix}MessageCodec)\n    }}"
+                    "        return try __hirselSession.join({index}, {prefix}ArgsCodec.encode(args), state: {prefix}StateCodec, message: {prefix}MessageCodec)\n    }}"
                 )
             }
         }

@@ -476,7 +476,10 @@ cancellation point.
 
 A foreign function declared `waits` runs on a **helper**, a thread of the run's helper pool,
 with at least `native_call_stack_min` bytes of native stack while the issuing task is parked.
-The pool has `native_foreign_helpers` helpers. They are created before `main` runs when the program's reach holds a `waits` foreign
+The host binds [`host.foreign.helper_width`](../operator-settings.md#host-foreign-helper-width) and
+[`host.foreign.helper_stack`](../operator-settings.md#host-foreign-helper-stack) before starting the pool. The thread count and all
+page-rounded stacks, including a guard page each, must fit the host's thread and byte limits.
+The pool starts before `main` when the program's reach holds a `waits` foreign
 function. When the host refuses one, the run does not start, and it reports
 `foreign helpers: R` ([PROG-3](programs.md#prog-3-entry)). A `waits` call goes through these
 steps in order:
@@ -1118,9 +1121,13 @@ falls is a function of the code path alone, so it is the same on every run of on
 bound's exhaustion is never late, because the store's fuel decides it.
 
 **Stack.** The contained call runs on a fiber of `contained_fiber_stack_bytes`
-with a guest allowance of `contained_guest_stack_bytes`. Exhausting that allowance
+with the guest allowance [`host.foreign.wasm_stack`](../operator-settings.md#host-foreign-wasm-stack) from this run's launch metadata.
+The host binds foreign settings for `hirsel run` from the private configuration's
+`foreign: Some(ForeignSettings(...))` or a scoped `--set KEY=VALUE`. For a native executable, pass assignments before program arguments, as in
+`./program --hirsel-set=host.foreign.wasm_stack=65536`.
+Exhausting the guest allowance
 traps as `stack overflow`. The fiber is host memory. The guest's overflow point
-and its charged steps are deterministic within a build ([SEM-8](semantics.md#sem-8-determinism)).
+and its charged steps are deterministic for the same launch inputs within a build ([SEM-8](semantics.md#sem-8-determinism)).
 
 ### FFI-14: Determinism, traps and replay
 
@@ -1247,14 +1254,12 @@ and [Wasm fixture](../../core/programs/wasm_laws/) own these cases.
 | `foreign_symbol_prefix_max_bytes` | 32 bytes | FFI-2 |
 | `foreign_target_max_bytes` | 64 bytes | FFI-2 |
 | `native_call_stack_min` | 1 MiB | FFI-7 |
-| `native_foreign_helpers` | 4 helpers | FFI-7 |
 | `sqlite_leaf_max_bytes` | 200 bytes | SQLite directory API |
 | `sqlite_error_text_max_bytes` | 256 bytes | SQLite adapter |
 | `sqlite_shm_allocation_page_bytes` | 4096 bytes | SQLite WAL index |
 | `contained_memory_guard` | 32 MiB | FFI-13 |
 | `contained_idle_slot_max` | 1024 slots per cache | FFI-13 |
 | `contained_fiber_stack_bytes` | 2 MiB | FFI-13 |
-| `contained_guest_stack_bytes` | 1 MiB | FFI-13 |
 | `contained_fuel_per_step` | 16 fuel units per step | FFI-13 |
 | `contained_granule_steps` | 1024 steps | FFI-13 |
 

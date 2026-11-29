@@ -298,10 +298,7 @@ impl OsProcess {
             let inherited_store = if dev_store {
                 // Dev pins its directory before taking the per-inode supervisor lock.
                 const DEV_STORE_FD: i32 = 5;
-                if libc::fcntl(DEV_STORE_FD, libc::F_SETFD, libc::FD_CLOEXEC) < 0 {
-                    return Err(io::Error::last_os_error().into());
-                }
-                Some(OwnedFd::from_raw_fd(DEV_STORE_FD))
+                Some(take_inherited(DEV_STORE_FD)?)
             } else {
                 None
             };
@@ -310,10 +307,7 @@ impl OsProcess {
             // Take the launcher's dedicated report descriptor before opening grants.
             let wake_report = if wake {
                 const REPORT_FD: i32 = 5;
-                if libc::fcntl(REPORT_FD, libc::F_SETFD, libc::FD_CLOEXEC) < 0 {
-                    return Err(io::Error::last_os_error().into());
-                }
-                Some(OwnedFd::from_raw_fd(REPORT_FD))
+                Some(take_inherited(REPORT_FD)?)
             } else {
                 None
             };
@@ -332,6 +326,7 @@ impl OsProcess {
             .with_launch_identity(input.revision.as_ref().copied(), n_place_explicit)
             .with_store_id(store_id)
             .with_move_envelope(move_envelope);
+            launch.foreign = options.foreign;
             if wake {
                 launch = launch
                     .with_wake(idle_ms.unwrap_or_default())

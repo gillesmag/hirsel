@@ -342,7 +342,16 @@ unsafe fn with_foreign(
     main: &mut RunMain<'_>,
     waits: bool,
 ) -> std::io::Result<Result<(u8, i32), crate::run_stop::EndReason>> {
-    let state = crate::foreign::Run::new(waits)?;
+    // SAFETY: the run pins its optional launch metadata until cleanup.
+    let settings = unsafe {
+        context
+            .run
+            .as_ref()
+            .and_then(|config| config.launch.as_ref())
+    }
+    .map(|launch| launch.foreign)
+    .unwrap_or_default();
+    let state = crate::foreign::Run::new(waits, settings)?;
     context.foreign = &raw const state;
     let result = main(context);
     if result.is_ok() {

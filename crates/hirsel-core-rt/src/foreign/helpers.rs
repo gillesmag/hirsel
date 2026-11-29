@@ -15,14 +15,14 @@ use std::{
     thread::JoinHandle,
 };
 
-const WIDTH: usize = 4;
-const STACK: usize = 8 << 20;
+use crate::host::envelope::HostEnvelope;
+use hirsel_core_ids::foreign_settings::ForeignSettings;
 /// The helper protocol uses the scheduler's parking adapter privately.
 pub(crate) const WAIT_OP: u8 = u8::MAX;
 
 pub(crate) struct Helpers {
     shared: Arc<Shared>,
-    workers: [Option<JoinHandle<()>>; WIDTH],
+    workers: Vec<JoinHandle<()>>,
 }
 
 #[derive(Default)]
@@ -33,7 +33,7 @@ struct Shared {
 
 #[derive(Default)]
 struct State {
-    slots: [Slot; WIDTH],
+    slots: Vec<Slot>,
     first: Option<Link>,
     last: Option<Link>,
     closing: bool,
@@ -70,19 +70,62 @@ struct Call {
 }
 
 impl Helpers {
-    pub(crate) fn start() -> io::Result<Self> {
+    pub(crate) fn reservation(
+        settings: ForeignSettings,
+        host: HostEnvelope,
+    ) -> io::Result<(usize, usize)> {
+        let width = usize::try_from(settings.helper_width).map_err(io::Error::other)?;
+        let stack = usize::try_from(settings.helper_stack).map_err(io::Error::other)?;
+        let page = host.page_bytes;
+        let total = stack.checked_next_multiple_of(page).and_then(|bytes| bytes.checked_add(page))
+            .and_then(|guarded| guarded.checked_mul(width))
+            .ok_or_else(|| io::Error::other("host.foreign.helper_width times page-rounded host.foreign.helper_stack plus guards overflows"))?;
+        if host.thread_limit.is_some_and(|limit| width > limit) {
+            return Err(io::Error::other(format!(
+                "host.foreign.helper_width: {width} exceeds available thread slots"
+            )));
+        }
+        if [host.memory_limit, host.address_space_limit]
+            .into_iter()
+            .flatten()
+            .any(|n| total as u64 > n)
+        {
+            return Err(io::Error::other(format!(
+                "host.foreign.helper_stack: {width} stacks of {stack} bytes, page-rounded with {page}-byte guards, require {total} bytes"
+            )));
+        }
+        Ok((width, stack))
+    }
+
+    pub(crate) fn start(settings: ForeignSettings) -> io::Result<Self> {
+        let (width, stack) = Self::reservation(settings, HostEnvelope::observe()?)?;
+        let mut state = State::default();
+        state
+            .slots
+            .try_reserve_exact(width)
+            .map_err(io::Error::other)?;
+        state.slots.resize(width, Slot::Free);
         let mut helpers = Self {
-            shared: Arc::new(Shared::default()),
-            workers: [const { None }; WIDTH],
+            shared: Arc::new(Shared {
+                state: Mutex::new(state),
+                work: Condvar::new(),
+            }),
+            workers: Vec::new(),
         };
-        for worker in &mut helpers.workers {
+        helpers
+            .workers
+            .try_reserve_exact(width)
+            .map_err(io::Error::other)?;
+        for _ in 0..width {
             let shared = helpers.shared.clone();
-            *worker = Some(
-                std::thread::Builder::new()
-                    .name("hirsel-foreign".into())
-                    .stack_size(STACK)
-                    .spawn(move || shared.run())?,
-            );
+            let worker = std::thread::Builder::new()
+                .name("hirsel-foreign".into())
+                .stack_size(stack)
+                .spawn(move || shared.run())
+                .map_err(|error| io::Error::other(format!(
+                    "host.foreign.helper_width={width}, host.foreign.helper_stack={stack}: {error}"
+                )))?;
+            helpers.workers.push(worker);
         }
         Ok(helpers)
     }
@@ -152,7 +195,7 @@ impl Drop for Helpers {
     fn drop(&mut self) {
         self.shared.state.lock().unwrap().closing = true;
         self.shared.work.notify_all();
-        for worker in self.workers.iter_mut().filter_map(Option::take) {
+        for worker in self.workers.drain(..) {
             worker.join().unwrap();
         }
     }

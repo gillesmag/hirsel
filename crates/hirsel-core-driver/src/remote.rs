@@ -13,42 +13,81 @@
 //!
 //! A session is opened by a build or test request (`request::run`) after the
 //! launcher, host and operator commands have returned. A dead remote costs one
-//! timeout: a failed request stops every request to it for [`DOWN`], and a
-//! missing name is not asked for again for [`MISSING`]. Uploads run on one
+//! timeout: a failed request stops every request to it for the configured backoff, and a
+//! missing name is not asked for again until its negative cache entry expires. Uploads run on one
 //! background thread and are drained when the request concludes ([`Remote::finish_uploads`]).
 use super::signed::{self, Builder, Kind, Signed};
 use super::{Bare, Store};
+use crate::cli::launch_settings::{self as settings, Assignments, Number};
 use crate::instances::{Location, Records};
 use crate::native_object::{self, Instance};
 use crate::package_store::Transport;
+use hirsel_config_schema::user_v1::Remote as Config;
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::source::NativeObject;
 use sha2::Digest;
 use std::collections::{BTreeSet, HashMap};
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-/// How long a remote that failed a request is not asked again.
-const DOWN: Duration = Duration::from_secs(15);
-/// How long a name the remote did not have is not asked for again.
-const MISSING: Duration = Duration::from_secs(30);
-const CONNECT: Duration = Duration::from_secs(5);
-const READ: Duration = Duration::from_secs(30);
 const STD_MANIFEST_SCHEMA: u32 = 1;
 
 #[derive(Clone, Copy)]
-struct TransferPolicy {
+struct Policy {
+    down: Duration,
+    missing: Duration,
+    connect: Duration,
+    read: Duration,
     record_bytes: u64,
     blob_bytes: u64,
     work_bytes: u64,
 }
 
-impl TransferPolicy {
+impl Policy {
+    fn resolve(config: &Config, mut cli: Assignments) -> Result<Self, String> {
+        let file = config.settings.as_ref();
+        let mut number = |field: Number, value| {
+            let selected = settings::merge(field.key, cli.number(field)?, value)?
+                .or(field.default)
+                .ok_or_else(|| format!("{} is required for a configured remote", field.key))?;
+            field.check(selected)
+        };
+        let policy = Self {
+            down: Duration::from_secs(number(
+                settings::REMOTE_DOWN_S,
+                file.and_then(|s| s.down_s),
+            )?),
+            missing: Duration::from_secs(number(
+                settings::REMOTE_MISSING_S,
+                file.and_then(|s| s.missing_s),
+            )?),
+            connect: Duration::from_secs(number(
+                settings::REMOTE_CONNECT_S,
+                file.and_then(|s| s.connect_s),
+            )?),
+            read: Duration::from_secs(number(
+                settings::REMOTE_READ_S,
+                file.and_then(|s| s.read_s),
+            )?),
+            record_bytes: number(
+                settings::REMOTE_RECORD_BYTES,
+                file.and_then(|s| s.record_bytes),
+            )?,
+            blob_bytes: number(settings::REMOTE_BLOB_BYTES, file.and_then(|s| s.blob_bytes))?,
+            work_bytes: number(settings::REMOTE_WORK_BYTES, file.and_then(|s| s.work_bytes))?,
+        };
+        cli.finish()?;
+        if policy.blob_bytes > policy.work_bytes {
+            return Err("host.remote.work_bytes must cover host.remote.blob_bytes".into());
+        }
+        Ok(policy)
+    }
+
     fn allows_blobs(self, sizes: impl IntoIterator<Item = u64>) -> bool {
         let mut remaining = self.work_bytes;
         for size in sizes {
@@ -65,28 +104,6 @@ impl TransferPolicy {
     }
 }
 
-pub(crate) struct Config {
-    pub url: String,
-    pub trusted: Vec<String>,
-    pub signing_key: Option<PathBuf>,
-    transfer: TransferPolicy,
-}
-
-impl From<hirsel_config_schema::user_v1::Remote> for Config {
-    fn from(remote: hirsel_config_schema::user_v1::Remote) -> Self {
-        Self {
-            url: remote.url,
-            trusted: remote.trusted,
-            signing_key: remote.signing_key.map(PathBuf::from),
-            transfer: TransferPolicy {
-                record_bytes: remote.record_bytes,
-                blob_bytes: remote.blob_bytes,
-                work_bytes: remote.work_bytes,
-            },
-        }
-    }
-}
-
 /// The signing key this host uploads with.
 struct Signer {
     pkcs8: Vec<u8>,
@@ -96,7 +113,7 @@ struct Signer {
 /// What a remote failed or lacked, by URL, for every session of the process.
 #[derive(Default)]
 struct Health {
-    down_until: Option<Instant>,
+    failed_at: Option<Instant>,
     missing: HashMap<String, Instant>,
 }
 static HEALTH: Mutex<Option<HashMap<String, Health>>> = Mutex::new(None);
@@ -114,20 +131,24 @@ pub(crate) struct Remote {
     trusted: Vec<Builder>,
     signer: Option<Signer>,
     agent: ureq::Agent,
-    policy: TransferPolicy,
+    policy: Policy,
     /// The builders whose records this session used.
     used: Mutex<BTreeSet<ContentHash>>,
     uploads: Mutex<Option<(Sender<Offer>, JoinHandle<()>)>>,
 }
 
 /// Open this request's remote cache when it has transport permission.
-pub(crate) fn for_request(transport: &Transport) -> Result<Option<Arc<Remote>>, String> {
-    if transport.is_offline() {
-        return Ok(None);
-    }
-    match configured()? {
-        Some(config) => Remote::new(config, transport).map(|remote| remote.map(Arc::new)),
-        None => Ok(None),
+pub(crate) fn for_request(
+    transport: &Transport,
+    config: Option<Config>,
+    cli: Assignments,
+) -> Result<Option<Arc<Remote>>, String> {
+    match config {
+        Some(config) => Remote::new(config, transport, cli).map(|remote| remote.map(Arc::new)),
+        None => {
+            cli.finish()?;
+            Ok(None)
+        }
     }
 }
 
@@ -189,12 +210,6 @@ pub(crate) fn publish(
     Ok(bare)
 }
 
-fn configured() -> Result<Option<Config>, String> {
-    Ok(hirsel_pkg::user_config::load()?
-        .and_then(|c| c.cache)
-        .map(Config::from))
-}
-
 fn public_key(hex: &str) -> Result<[u8; 32], String> {
     let bad = || format!("trusted key `{hex}` is not 64 hex digits");
     if hex.len() != 64 {
@@ -217,24 +232,27 @@ impl Drop for Remote {
 impl Remote {
     /// The remote `config` describes, or none when it would read nothing
     /// and write nothing.
-    pub(crate) fn new(config: Config, transport: &Transport) -> Result<Option<Self>, String> {
+    pub(crate) fn new(
+        config: Config,
+        transport: &Transport,
+        cli: Assignments,
+    ) -> Result<Option<Self>, String> {
         if transport.is_offline() {
             return Ok(None);
         }
-        if config.transfer.record_bytes == 0
-            || config.transfer.blob_bytes == 0
-            || config.transfer.blob_bytes > config.transfer.work_bytes
-        {
-            return Err("cache.remote.transfer requires positive record-bytes and blob-bytes, and work-bytes at least blob-bytes".into());
-        }
-        let trusted = (config.trusted.iter())
+        let policy = Policy::resolve(&config, cli)?;
+        let trusted = config
+            .trusted
+            .iter()
             .map(|hex| public_key(hex).map(Builder::new))
             .collect::<Result<Vec<_>, _>>()?;
         let signer = match &config.signing_key {
             Some(path) => {
-                let pkcs8 = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-                let public = hirsel_core_net::key_wrap::ed25519_public(&pkcs8)
-                    .map_err(|_| format!("{}: not a PKCS#8 Ed25519 key", path.display()))?;
+                let pkcs8 =
+                    fs::read(path).map_err(|e| format!("{}: {e}", Path::new(path).display()))?;
+                let public = hirsel_core_net::key_wrap::ed25519_public(&pkcs8).map_err(|_| {
+                    format!("{}: not a PKCS#8 Ed25519 key", Path::new(path).display())
+                })?;
                 let id = Builder::new(public).id;
                 Some(Signer { pkcs8, id })
             }
@@ -255,7 +273,7 @@ impl Remote {
             trusted,
             signer,
             agent,
-            policy: config.transfer,
+            policy,
             used: Mutex::new(BTreeSet::new()),
             uploads: Mutex::new(None),
         }))
@@ -265,8 +283,8 @@ impl Remote {
         request
             .config()
             .http_status_as_error(false)
-            .timeout_connect(Some(CONNECT))
-            .timeout_per_read(Some(READ))
+            .timeout_connect(Some(self.policy.connect))
+            .timeout_per_read(Some(self.policy.read))
             .build()
     }
 
@@ -588,10 +606,11 @@ impl Remote {
 
     fn response(&self, path: &str) -> Option<ureq::http::Response<ureq::Body>> {
         let unavailable = self.health(|h| {
-            h.down_until.is_some_and(|until| Instant::now() < until)
+            h.failed_at
+                .is_some_and(|at| at.elapsed() < self.policy.down)
                 || h.missing
                     .get(path)
-                    .is_some_and(|until| Instant::now() < *until)
+                    .is_some_and(|at| at.elapsed() < self.policy.missing)
         });
         if unavailable {
             return None;
@@ -602,8 +621,7 @@ impl Remote {
         {
             Ok(response) if response.status().as_u16() == 200 => Some(response),
             Ok(response) if response.status().as_u16() == 404 => {
-                let until = Instant::now() + MISSING;
-                self.health(|h| h.missing.insert(path.to_owned(), until));
+                self.health(|h| h.missing.insert(path.to_owned(), Instant::now()));
                 None
             }
             Ok(response) if response.status().as_u16() == 413 => None,
@@ -662,10 +680,13 @@ impl Remote {
     }
 
     fn down(&self) -> bool {
-        self.health(|h| h.down_until.is_some_and(|until| Instant::now() < until))
+        self.health(|h| {
+            h.failed_at
+                .is_some_and(|at| at.elapsed() < self.policy.down)
+        })
     }
     fn trip(&self) {
-        self.health(|h| h.down_until = Some(Instant::now() + DOWN));
+        self.health(|h| h.failed_at = Some(Instant::now()));
     }
     fn health<T>(&self, f: impl FnOnce(&mut Health) -> T) -> T {
         let mut health = HEALTH.lock().unwrap();

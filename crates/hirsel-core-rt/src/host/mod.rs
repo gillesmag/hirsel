@@ -23,6 +23,7 @@ pub(crate) fn embed_exec(
 ) -> Result<Box<[crate::exec::Grant]>, String> {
     Ok(Box::default())
 }
+pub(crate) mod foreign;
 pub(crate) mod inherited;
 #[cfg(target_os = "linux")]
 mod linux;

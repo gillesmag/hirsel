@@ -663,3 +663,51 @@ DTLS binds this `u64` constant at build time. Default 64 receipts. The build ref
 ## `srtp.replay_width`
 
 SRTP binds this `u64` constant at build time. Default 128 receipts. The build refuses widths below 64 (RFC 3711 §3.3.2) or above the 128-receipt inline representation. Authentication advances the window.
+
+<a id="host-foreign-helper-width"></a>
+
+## `host.foreign.helper_width`
+
+The native host binds this `u64` at startup. Default: 4. Positive native helper count, at most the signed host address limit. The host must fund every live stack, guard page and thread.
+
+<a id="host-foreign-helper-stack"></a>
+
+## `host.foreign.helper_stack`
+
+The native host binds this `u64` at startup. Default: 8388608. Bytes per helper stack, up to the signed host address limit. Reserve at least a MiB each for the native call and its host frames.
+
+<a id="host-foreign-wasm-stack"></a>
+
+## `host.foreign.wasm_stack`
+
+The native host binds this `u64` at startup. Default: 1048576. Positive guest bytes on the two MiB contained fiber. Its native frames keep at least one MiB. Exhaustion traps within the guest.
+
+<a id="host-embed-client-bytes"></a>
+
+## `host.embed.client_bytes`
+
+The Swift runtime binds this `UInt64` at startup. Default: 67108864. Bytes for the embedded client. Must cover the progress reserve for a maximum frame, header and terminal callbacks.
+
+<a id="host-embed-start-timeout-ms"></a>
+
+## `host.embed.start_timeout_ms`
+
+The Swift runtime binds this `UInt32` at startup. Default: 10000. Milliseconds allowed for Place startup. Must be positive.
+
+<a id="host-embed-changes-buffer"></a>
+
+## `host.embed.changes_buffer`
+
+The Swift runtime binds this `Int` at startup. Default: 1024. Maximum queued events per subscription or room. Zero permits delivery only to a waiting consumer.
+
+<a id="host-sdk-room-check-ms"></a>
+
+## `host.sdk.room_check_ms`
+
+The TypeScript client binds this `number` at startup. Default: 16. Accepts integers from 1 through `2147483647`. Milliseconds between checks while an unsent Set waits for the socket.
+
+<a id="host-sdk-pending-byte-threshold"></a>
+
+## `host.sdk.pending_byte_threshold`
+
+The TypeScript client binds this `number` at startup. Default: 65536. Accepts integers from 1 through `Number.MAX_SAFE_INTEGER`. Unsent socket bytes. Set waits at equality and Send drops above the threshold.

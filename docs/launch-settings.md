@@ -162,6 +162,62 @@ Accepts a `u64` in days from 1 through 213503982334601. Required when registerin
 
 Sets the requested tape pin lifetime. The host verifies that the absolute expiry fits before starting a recording.
 
+<a id="host-remote-down-s"></a>
+
+## `host.remote.down_s`
+
+Accepts a `u64` in seconds from 1 through 18446744073. Defaults to 15 seconds.
+
+The build host binds this when opening a remote cache. Delays the next request after a failed request.
+
+<a id="host-remote-missing-s"></a>
+
+## `host.remote.missing_s`
+
+Accepts a `u64` in seconds from 1 through 18446744073. Defaults to 30 seconds.
+
+The build host binds this when opening a remote cache. Delays another lookup of a missing name.
+
+<a id="host-remote-connect-s"></a>
+
+## `host.remote.connect_s`
+
+Accepts a `u64` in seconds from 1 through 18446744073. Defaults to 5 seconds.
+
+The build host binds this when opening a remote cache. Bounds each HTTP connection attempt.
+
+<a id="host-remote-read-s"></a>
+
+## `host.remote.read_s`
+
+Accepts a `u64` in seconds from 1 through 18446744073. Defaults to 30 seconds.
+
+The build host binds this when opening a remote cache. Bounds each HTTP read.
+
+<a id="host-remote-record-bytes"></a>
+
+## `host.remote.record_bytes`
+
+Accepts a `u64` in bytes from 1 through 9223372036854775807. Default: required.
+
+The build host binds this when opening a remote cache. Bounds one signed record including its signature, on download and upload.
+
+<a id="host-remote-blob-bytes"></a>
+
+## `host.remote.blob_bytes`
+
+Accepts a `u64` in bytes from 1 through 18446744073709551615. Default: required.
+
+The build host binds this when opening a remote cache. Bounds each transferred blob, including a packed std side.
+
+<a id="host-remote-work-bytes"></a>
+
+## `host.remote.work_bytes`
+
+Accepts a `u64` in bytes from 1 through 18446744073709551615. Default: required.
+
+The build host binds this when opening a remote cache. Bounds all blob bytes named by one record. Must cover host.remote.blob_bytes.
+
 <a id="build-recording"></a>
 
 ## `build.recording`
