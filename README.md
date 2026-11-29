@@ -182,6 +182,8 @@ hirsel test core/programs/search --libraries core --filter find_document
 
 ## Benchmarks
 
+> **Provisional:** The benchmark suites and peer ports are pre-release engineering harnesses and are still changing — treat any numbers as provisional rather than authoritative.
+
 - [AWFY](bench/awfy/README.md) — cross-language compute benchmarks against Rust and Goose, checked for identical outputs (note: the community Rust port in Resid uses different collections on a few workloads such as Havlak).
 - [HTTP B1](bench/micro/http/README.md) — server instruction counts on a serial keep-alive connection against Hyper and Tokio+httparse (verified against the same HTTP format with a live `Date`).
 - [HTTP service benchmarks](bench/http/README.md) — concurrent throughput and latency comparisons, using Hirsel's Place store against SQLite-backed peers.
