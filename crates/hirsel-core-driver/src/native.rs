@@ -1217,9 +1217,8 @@ fn link_objects(
     record: impl FnOnce(ContentHash) -> io::Result<u64>,
     address: ContentHash,
     revisions: impl FnOnce() -> Result<BTreeMap<Identity, ContentHash>, NativeStop>,
-    assembly: Option<(ContentHash, ContentHash)>,
+    assembly: Option<link::Assembly>,
 ) -> Result<Linked, NativeStop> {
-    let revision = hirsel_core_ir::code_revision(address);
     // The executable key includes the mode-specific lld options.
     let link_mode = if options.optimize {
         "release-link-gc-icf-sites-after-unwind"
@@ -1234,16 +1233,16 @@ fn link_objects(
         options,
         link_mode,
     )?;
-    let link_key = crate::store::remote::bind(
-        options,
-        match assembly {
-            Some(assembly) => key(
-                "hirsel.recipe-final-link.v5",
-                &(assembly, options.output_kind),
-            )?,
-            None => key("hirsel.core-executable.v11", &(build, entry_plan))?,
-        },
-    );
+    let link_key = match &assembly {
+        Some(assembly) => assembly.key(options)?,
+        None => crate::store::remote::bind(
+            options,
+            key("hirsel.core-executable.v11", &(build, entry_plan))?,
+        ),
+    };
+    let already_missed =
+        assembly.as_ref().and_then(|assembly| assembly.early_miss) == Some(link_key);
+    let assembly = assembly.map(|assembly| assembly.identity);
     let store = Store::cas(&options.cas)?;
     if options.output_kind == OutputKind::Module {
         return module::pack(
@@ -1286,7 +1285,12 @@ fn link_objects(
         .transpose()?
         .map(Arc::new);
     use crate::{native_debug::detached::NativeImage, native_entry::live_site_words};
-    let (binary, linked) = if let Some(binary) = NativeImage::load(&store, link_key)? {
+    let cached = if already_missed {
+        None
+    } else {
+        NativeImage::load(&store, link_key)?
+    };
+    let (binary, linked) = if let Some(binary) = cached {
         (binary, false)
     } else {
         let _phase = crate::meter::trace::span("executable link");
@@ -1437,7 +1441,7 @@ fn link_objects(
                     &options.target,
                     &runtime_sources,
                     sources_digest,
-                    &revision.0,
+                    &hirsel_core_ir::code_revision(address).0,
                     &build.0,
                     &revisions,
                     (live_sites, uses, (&*members, &keys)),
@@ -1576,32 +1580,21 @@ fn link_objects(
         0 => {}
         written => counters.record_bytes = written,
     }
-    let product = BuildProduct {
-        private_variants: objects.iter().map(|o| o.private_variants).sum(),
-        executable: options.output.clone(),
-        identity: link_key,
+    link::deliver(
+        &binary,
+        options,
+        link_key,
         address,
-        recipe: assembly.map(|(root, _)| root),
-        assembly: assembly.map(|(root, toolchain)| {
-            recipe_build::AssemblyRecord::new(root, toolchain, &binary.bytes, options.recording)
-        }),
-        revision,
-        compiled: objects.iter().filter(|o| o.compiled).count(),
-        linked,
-        observation_mode: options.logical_charge_report.is_some(),
-        debug_lines: options.debug_lines,
-        reach: counters,
-        coverage,
-    };
-    // Copy from integrity-checked bytes even on a hit; a damaged materialized file
-    // is never trusted as the executable cache product.
-    match binary.deliver(&options.output) {
-        Ok(()) => Ok(Linked::Built(product)),
-        Err(error) => Err(NativeStop::Output {
-            product: Box::new(product),
-            error,
-        }),
-    }
+        assembly,
+        link::Work {
+            private_variants: objects.iter().map(|o| o.private_variants).sum(),
+            compiled: objects.iter().filter(|o| o.compiled).count(),
+            linked,
+            coverage,
+            reach: counters,
+        },
+    )
+    .map(Linked::Built)
 }
 #[cfg(test)]
 use hirsel_pkg::grant::kind as grant_kind;

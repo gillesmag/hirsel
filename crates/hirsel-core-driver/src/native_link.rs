@@ -1,8 +1,76 @@
 //! Final ELF link of the checked native inputs.
-use super::{NativeOptions, NativeStop, key};
+use super::{BuildProduct, NativeOptions, NativeStop, key};
+use crate::native_debug::detached::NativeImage;
 use hirsel_core_ids::ContentHash;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
+
+pub(super) struct Assembly {
+    pub identity: (ContentHash, ContentHash),
+    /// The key that missed before object loading. Remote object loads can
+    /// add builder identities and change the final key.
+    pub early_miss: Option<ContentHash>,
+}
+
+impl Assembly {
+    pub fn key(&self, options: &NativeOptions) -> std::io::Result<ContentHash> {
+        key(
+            "hirsel.recipe-final-link.v5",
+            &(self.identity, options.output_kind),
+        )
+        .map(|key| crate::store::remote::bind(options, key))
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Work {
+    pub compiled: usize,
+    pub private_variants: usize,
+    pub linked: bool,
+    pub coverage: Option<Arc<hirsel_core_ir::coverage::Fragment>>,
+    pub reach: crate::reach::ReachCounters,
+}
+
+pub(super) fn deliver(
+    binary: &NativeImage,
+    options: &NativeOptions,
+    identity: ContentHash,
+    address: ContentHash,
+    assembly: Option<(ContentHash, ContentHash)>,
+    work: Work,
+) -> Result<BuildProduct, NativeStop> {
+    let product = BuildProduct {
+        private_variants: work.private_variants,
+        executable: options.output.clone(),
+        identity,
+        address,
+        recipe: assembly.map(|(root, _)| root),
+        assembly: assembly.map(|(root, toolchain)| {
+            super::recipe_build::AssemblyRecord::new(
+                root,
+                toolchain,
+                &binary.bytes,
+                options.recording,
+            )
+        }),
+        revision: hirsel_core_ir::code_revision(address),
+        compiled: work.compiled,
+        linked: work.linked,
+        observation_mode: options.logical_charge_report.is_some(),
+        debug_lines: options.debug_lines,
+        reach: work.reach,
+        coverage: work.coverage,
+    };
+    // Copy from integrity-checked bytes even on a hit.
+    match binary.deliver(&options.output) {
+        Ok(()) => Ok(product),
+        Err(error) => Err(NativeStop::Output {
+            product: Box::new(product),
+            error,
+        }),
+    }
+}
 
 pub(crate) fn command(command: &mut Command) -> Result<Vec<u8>, NativeStop> {
     let result = command

@@ -528,6 +528,91 @@ impl Publication {
             .serve()
             .expect("a checked recipe has main")
             .identity;
+        // Native bodies and lent std code can operate on the same live Map.
+        let emitter = emitter(&options, tools.runtime, &target)?;
+        use std::os::unix::ffi::OsStrExt;
+        let image = archive::toolchain_image(&options, tools.image)?;
+        let fingerprint = key(
+            "hirsel.assembly-environment.v3",
+            &(
+                std.as_ref().map(|std| std.key),
+                // The bodies the program imports shape its code.
+                std.as_ref().and_then(|std| std.lent.key()),
+                emitter,
+                image,
+                tools.runtime,
+                tools.environment,
+                link.identity,
+                options.debug_lines,
+                options.recording,
+                options.place_allowance,
+                options.stack_reserve,
+                options
+                    .exec_grants
+                    .iter()
+                    .map(|grant| {
+                        grant
+                            .workdir
+                            .as_ref()
+                            .map(|path| path.as_os_str().as_bytes())
+                    })
+                    .collect::<Vec<_>>(),
+                &options.replay,
+                options
+                    .logical_charge_report
+                    .as_ref()
+                    .map(|path| path.as_os_str().as_bytes()),
+            ),
+        )?;
+        let is_place = crate::native_entry::reaches_place(
+            self.addresses.keys().map(|i| &i.definition),
+            |package| self.recipe.toolchain.contains(package),
+        );
+        if is_place {
+            hirsel_config_schema::launch::PLACE_BYTES
+                .check(self.recipe.launch.n_place)
+                .map_err(NativeStop::Entry)?;
+            hirsel_config_schema::launch::check_place_budget(
+                self.recipe.launch.n_place,
+                options.root_limit,
+            )
+            .map_err(NativeStop::Entry)?;
+        }
+        let address = self
+            .recipe
+            .serve()
+            .expect("a checked recipe has main")
+            .address;
+        let store = Store::cas(&options.cas)?;
+        // The recipe names the entire bound closure, including the bodies,
+        // annexes, values, builtin bindings, foreign archives, and launch
+        // grants. The fingerprint names the emitter and external link inputs.
+        // Coverage needs its object rows. Release LLVM counts its specialized
+        // variants while building them.
+        let mut assembly = link::Assembly {
+            identity: (self.root, fingerprint),
+            early_miss: None,
+        };
+        if options.output_kind == OutputKind::Executable
+            && std.is_none()
+            && options.coverage.is_none()
+        {
+            let key = assembly.key(&options)?;
+            if let Some(binary) = crate::native_debug::detached::NativeImage::load(&store, key)? {
+                return link::deliver(
+                    &binary,
+                    &options,
+                    key,
+                    address,
+                    Some(assembly.identity),
+                    link::Work {
+                        reach: counters,
+                        ..Default::default()
+                    },
+                );
+            }
+            assembly.early_miss = Some(key);
+        }
         let sources_digest = source_bindings(
             std.as_ref(),
             (self.recipe.bodies.iter()).flat_map(|b| [&b.body.hash.0[..], &b.annex.hash.0[..]]),
@@ -550,32 +635,6 @@ impl Publication {
         let (abi, cleanup) = bound_entry_abi(&decl, &entry.definition, root.module(), FuncId(0))
             .map_err(NativeStop::Entry)?;
         let root_body = root.code.body.hash;
-        // Native bodies and lent std code can operate on the same live Map.
-        let emitter = emitter(&options, tools.runtime, &target)?;
-        use std::os::unix::ffi::OsStrExt;
-        let image = archive::toolchain_image(&options, tools.image)?;
-        let fingerprint = key(
-            "hirsel.assembly-environment.v2",
-            &(
-                std.as_ref().map(|std| std.key),
-                // The bodies the program imports shape its code.
-                std.as_ref().and_then(|std| std.lent.key()),
-                emitter,
-                image,
-                tools.runtime,
-                tools.environment,
-                link.identity,
-                options.debug_lines,
-                options.recording,
-                options.place_allowance,
-                &options.replay,
-                options
-                    .logical_charge_report
-                    .as_ref()
-                    .map(|path| path.as_os_str().as_bytes()),
-            ),
-        )?;
-        let store = Store::cas(&options.cas)?;
         let layered = library.map_or_else(|| store.clone(), |root| store.clone().over(root));
         let mut release_sites = Vec::new();
         let mut release_debug_sites = Vec::new();
@@ -709,20 +768,6 @@ impl Publication {
             None
         };
         drop(load);
-        let is_place = crate::native_entry::reaches_place(
-            self.addresses.keys().map(|i| &i.definition),
-            |package| self.recipe.toolchain.contains(package),
-        );
-        if is_place {
-            hirsel_config_schema::launch::PLACE_BYTES
-                .check(self.recipe.launch.n_place)
-                .map_err(NativeStop::Entry)?;
-            hirsel_config_schema::launch::check_place_budget(
-                self.recipe.launch.n_place,
-                options.root_limit,
-            )
-            .map_err(NativeStop::Entry)?;
-        }
         let plan = crate::native_entry::Plan::new(
             entry.symbol(),
             entry.definition.to_string(),
@@ -750,17 +795,14 @@ impl Publication {
             closed_image,
             counters,
             |_| Ok(0),
-            self.recipe
-                .serve()
-                .expect("a checked recipe has main")
-                .address,
+            address,
             || {
                 Ok(Arc::unwrap_or_clone(self.addresses)
                     .into_iter()
                     .map(|(id, address)| (id, hirsel_core_ir::code_revision(address)))
                     .collect())
             },
-            Some((self.root, fingerprint)),
+            Some(assembly),
         )?;
         match result {
             Linked::Built(product) => Ok(product),
