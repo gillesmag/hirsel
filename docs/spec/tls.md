@@ -447,11 +447,14 @@ nondecreasing `at` order, and insertions at the same offset are placed in list o
 | 1 | `secrets[a]` form-urlencoded (below) | index | 0 |
 | 2 | the decimal digits of the length of the range `a..b` | start | end |
 | 3 | the lowercase hexadecimal digits of the length of the range `a..b` | start | end |
+| 4 | the padded standard base64 of `b` consecutive secrets starting at `secrets[a]`, encoded together | first index | count |
+| 5 | the contents of a JSON string for `secrets[a]` | index | 0 |
 
 **Lengths.** The length of the range `a..b` (`a <= b <= len(wire)`) is the number of
 message bytes made from `wire[a..b]` together with the secret insertions whose `at` lies
-in `a..=b`, so a secret at either end of the range counts. Digits have no leading zero;
-a length of zero is `0`. A length range may not hold the `at` of a length group. So an
+in `a..=b`, including either endpoint. Each insertion contributes its encoded byte length.
+A length of zero is `0`. Other lengths have no leading zero. A length range may not
+hold the `at` of a length group. So an
 HTTP head can carry `Content-Length` for a body that holds secrets: the group sits where
 the value goes, and its range is the body. The program never learns the number.
 
@@ -459,9 +462,19 @@ Kind 1 percent-encodes each secret byte with the WHATWG form-urlencoded encode s
 and space-as-plus. The encoded bytes stay outside program memory.
 [URL Standard §§1.3, 5.2](https://url.spec.whatwg.org/review-drafts/2026-08/#application-x-www-form-urlencoded-percent-encode-set).
 
+Kind 4 uses the standard base64 alphabet and pads only the end of the entire run.
+To send an SMTP AUTH PLAIN payload, seal the public prefix and place it immediately
+before the password in `secrets`. [RFC 4648 §4](https://www.rfc-editor.org/rfc/rfc4648#section-4).
+
+Kind 5 escapes quote and backslash as `\"` and `\\`. It uses `\b`, `\t`, `\n`, `\f` and
+`\r` for their respective control bytes and lowercase `\u00xx` for the other bytes
+below 0x20. Every other byte passes through unchanged, including invalid UTF-8.
+The caller supplies the surrounding quotes in `wire`. [RFC 8259 §7](https://www.rfc-editor.org/rfc/rfc8259#section-7).
+
 `marks` is well formed when its length is a multiple of four, every `at` and range lies in
 `wire`, the offsets are in order, every index names an element of `secrets`, `b` is 0 for
-kinds 0 and 1, and no range holds a length group. Each kind is checked from the arguments
+kinds 0, 1 and 5, and no length range holds a length group. Kind 4 requires
+`b >= 1` and `a + b <= len(secrets)`. Each kind is checked from the arguments
 alone, never from a secret's bytes. A `marks` that is not well formed fails the calling
 task with a `Bounds` cause, as an out-of-bounds index does; it is a fault of the program,
 not a refusal by the host. A `secrets` element that no group names is still checked below.

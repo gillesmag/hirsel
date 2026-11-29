@@ -19,9 +19,13 @@ public `wire` bytes with insertions that `marks` places, in groups of four
 words `[at, kind, a, b]`. Kind 0 inserts `secrets[a]`, kind 1 inserts it
 form-urlencoded, and kinds 2 and 3 insert the decimal or hexadecimal length of
 the message bytes made from `wire[a..b]`, so a `Content-Length` can count a
-secret ([secrets](../../../docs/spec/tls.md#tls-5-secrets)). Malformed marks raise
-`Bounds`. Every secret must cover the stream's verified name. A plain TCP half
-or a name outside any secret's patterns gives `Denied` before sending any bytes.
+secret. Kind 4 inserts padded standard base64 of `b` consecutive secrets starting at
+index `a` as one run (`b >= 1`). Kind 5 inserts the JSON-escaped contents of
+`secrets[a]` between quotes supplied in `wire` (`b = 0`). Lengths include the
+encoded bytes. [TLS-5](../../../docs/spec/tls.md#tls-5-secrets).
+
+Malformed marks raise `Bounds`. Every secret must cover the stream's verified name.
+A plain TCP half or a name outside any secret's patterns gives `Denied` before sending any bytes.
 Failure after a partial commit spends the write half. Later sends on it give
 `Reset`.
 

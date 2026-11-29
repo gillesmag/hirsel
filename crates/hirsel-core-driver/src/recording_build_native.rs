@@ -1305,22 +1305,6 @@ fn cli_tls_replay(with_secret: bool) {
 
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
-    let server = |leaf, key, alpn| {
-        let mut config =
-            ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-                .with_safe_default_protocol_versions()
-                .unwrap()
-                .with_no_client_auth()
-                .with_single_cert(
-                    vec![CertificateDer::from_pem_slice(leaf).unwrap()],
-                    PrivateKeyDer::from_pem_slice(key).unwrap(),
-                )
-                .unwrap();
-        if alpn {
-            config.alpn_protocols = vec![b"http/1.1".to_vec()];
-        }
-        Arc::new(config)
-    };
     let mut raw = [0; 32];
     let mut file_bytes = [0; 32];
     if with_secret {
@@ -1336,39 +1320,53 @@ fn cli_tls_replay(with_secret: bool) {
             b":after\n",
             &file_bytes,
             b":after\nsealed:after\n",
+            b"59/3b:|Zg==|Zm8=|Zm9vYmE=|Zm9vYmFy|+/8=\"\\\"\\\\\\b\\t\\n\\f\\r\\u001f\xc3\xa9\xff/\"\n",
         ]
         .concat()
     } else {
         REQUEST.to_vec()
     };
-    let response = if with_secret { "accepted\n" } else { RESPONSE };
+    let response = if with_secret { "Zm9vYmFy" } else { RESPONSE };
     let peer = std::thread::spawn(move || {
+        let accept_tls = |leaf, key, alpn| {
+            let mut config = ServerConfig::builder_with_provider(Arc::new(
+                rustls::crypto::ring::default_provider(),
+            ))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![CertificateDer::from_pem_slice(leaf).unwrap()],
+                PrivateKeyDer::from_pem_slice(key).unwrap(),
+            )
+            .unwrap();
+            if alpn {
+                config.alpn_protocols = vec![b"http/1.1".to_vec()];
+            }
+            let socket = crate::loopback::accept_local(&listener).unwrap();
+            StreamOwned::new(ServerConnection::new(Arc::new(config)).unwrap(), socket)
+        };
         if with_secret {
             let mut plain = crate::loopback::accept_local(&listener).unwrap();
             plain.write_all(b"!").unwrap();
             let mut refused = Vec::new();
             plain.read_to_end(&mut refused).unwrap();
             assert!(refused.is_empty(), "plaintext reached plain TCP");
-            let socket = crate::loopback::accept_local(&listener).unwrap();
-            let mut beta = StreamOwned::new(
-                ServerConnection::new(server(BETA, BETA_KEY, false)).unwrap(),
-                socket,
-            );
+            let mut beta = accept_tls(BETA, BETA_KEY, false);
             beta.read_to_end(&mut refused).unwrap();
             assert!(refused.is_empty(), "plaintext reached beta.test");
         }
-        let socket = crate::loopback::accept_local(&listener).unwrap();
-        let mut stream = StreamOwned::new(
-            ServerConnection::new(server(LEAF, KEY, !with_secret)).unwrap(),
-            socket,
-        );
+        let mut stream = accept_tls(LEAF, KEY, !with_secret);
         let mut request = vec![0; expected_request.len()];
         stream.read_exact(&mut request).unwrap();
-        assert!(
-            request == expected_request,
-            "wrong plaintext reached the permitted peer"
-        );
-        stream.write_all(response.as_bytes()).unwrap();
+        assert!(request == expected_request, "unexpected TLS plaintext");
+        // Echo the public RFC 4648 "foobar" vector as the acknowledgement.
+        let reply = if with_secret {
+            request.rsplit(|&b| b == b'|').nth(1).unwrap()
+        } else {
+            response.as_bytes()
+        };
+        stream.write_all(reply).unwrap();
         stream.conn.send_close_notify();
         stream.flush().unwrap();
     });
