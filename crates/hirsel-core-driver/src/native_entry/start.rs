@@ -89,7 +89,9 @@ pub(super) fn emit(
     let target_data = data::bytes(f.object, None, triple.as_bytes().to_vec(), 1)?;
     let target_address = f.address(target_data);
     let target_len = f.constant(triple.len() as u64);
-    let directory_ops = if plan.directories.is_empty() {
+    // A managed Place or recording can receive the launcher's scratch
+    // directory even when the program declares no directory grants.
+    let directory_ops = if plan.directories.is_empty() && !plan.place && !plan.recording {
         f.constant(0)
     } else {
         let operations = f

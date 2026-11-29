@@ -57,7 +57,9 @@ fn incident_retain_refuses_wrong_build_and_defers_admission() {
     let actual = build(17);
     let other = build(23);
 
-    let launcher = Launcher::new(&state, Lifecycle::Leader, || Ok(stores)).unwrap();
+    let mut launcher = Launcher::new(&state, Lifecycle::Leader, || Ok(stores)).unwrap();
+    let stderr = work.join("serving.stderr");
+    launcher.supervisor.stderr = Some(fs::File::create(&stderr).unwrap());
     let mut rig = Rig { dir, launcher };
     rig.bind();
     let tape = source.join("incident.tape");
@@ -84,7 +86,8 @@ fn incident_retain_refuses_wrong_build_and_defers_admission() {
         events.iter().any(|event| matches!(
             event, Event::Ended(found, end) if *found == child && end.status == Status::Code(17)
         )),
-        "{events:?}"
+        "{events:?}\n{}",
+        fs::read_to_string(&stderr).unwrap()
     );
 
     let Rig {

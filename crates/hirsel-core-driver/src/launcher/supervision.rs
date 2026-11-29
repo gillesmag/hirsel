@@ -94,6 +94,8 @@ struct QueuedStart {
 pub(super) struct ChildSupervisor {
     cgroup_root: Option<PathBuf>,
     scratch: PathBuf,
+    #[cfg(test)]
+    pub(super) stderr: Option<File>,
     listeners: FxHashMap<Group, Listening>,
     listener_by_name: FxHashMap<String, Group>,
     children: FxHashMap<Child, Kept>,
@@ -111,6 +113,8 @@ impl ChildSupervisor {
         Self {
             cgroup_root,
             scratch,
+            #[cfg(test)]
+            stderr: None,
             listeners: FxHashMap::default(),
             listener_by_name: FxHashMap::default(),
             children: FxHashMap::default(),
@@ -310,6 +314,8 @@ impl ChildSupervisor {
             &launch,
             &image,
             listener_fd,
+            #[cfg(test)]
+            self.stderr.as_ref(),
         ) {
             Ok((spawn::StartOutcome::Started(spawned), prepared)) => {
                 self.finish_started_sync(poll, child, spawned, prepared, pending_signal, notices);

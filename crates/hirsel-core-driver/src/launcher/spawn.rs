@@ -186,6 +186,7 @@ pub(super) fn spawn_child(
     launch: &Launch,
     image: &Image,
     listener_fd: RawFd,
+    #[cfg(test)] stderr: Option<&File>,
 ) -> io::Result<(StartOutcome, PreparedChild)> {
     let workdir = Path::new(&launch.workdir);
     let n_place = format!("--hirsel-n-place={}", image.n_place);
@@ -290,7 +291,11 @@ pub(super) fn spawn_child(
     let null = File::options().read(true).write(true).open("/dev/null")?;
     let stdin = input.as_ref().unwrap_or(&null);
     let stdout = answer.as_ref().map_or(&null, |(out, _)| out);
-    for (source, target) in [(stdin, 0), (stdout, 1), (&null, 2)] {
+    #[cfg(test)]
+    let stderr = stderr.unwrap_or(&null);
+    #[cfg(not(test))]
+    let stderr = &null;
+    for (source, target) in [(stdin, 0), (stdout, 1), (stderr, 2)] {
         slots.push((above_launch_slots(source.as_raw_fd())?, target));
     }
     let serving = matches!(launch.mode, Mode::Serving(..));
