@@ -1,6 +1,6 @@
 // Dense radix vector of independently owned blocks. A directory version owns
 // one root. An edit copies only shared nodes on the path to its block.
-const RADIX_BITS: u64 = 3
+const RADIX_BITS: u64 = 4
 
 const RADIX: u64 = 1u64 << RADIX_BITS
 
@@ -25,8 +25,15 @@ fn read_node[T: shareable + send](node: Arc[Node[T]], shift: u64, index: u64) ->
     T]] in node {
     match node {
         Block(block) => view block,
-        Children(kids) => read_node(kids[(index >> shift) & (RADIX - 1)], int.saturating_sub(shift,
-            RADIX_BITS), index),
+        Children(kids) => {
+            let child = view kids[(index >> shift) & (RADIX - 1)]
+            let next = int.saturating_sub(shift, RADIX_BITS)
+            match child {
+                Block(block) => view block,
+                Children(grandchildren) => read_node(grandchildren[(index >> next) & (RADIX - 1)],
+                    int.saturating_sub(next, RADIX_BITS), index),
+            }
+        },
     }
 }
 
@@ -37,7 +44,7 @@ pub fn get[T: shareable + send](blocks: Blocks[T], index: u64) -> View[Arc[T]] i
     read_node(root, root_shift(blocks.height), index)
 }
 
-// The first level of children uses the low three bits. Adding a root keeps
+// The first level of children uses the low four bits. Adding a root keeps
 // all existing child positions and block numbers.
 fn path[T: shareable + send](levels: u64, take block: T) -> Arc[Node[T]] {
     if levels == 0 {
