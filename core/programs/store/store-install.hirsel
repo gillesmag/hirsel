@@ -6,11 +6,7 @@ fn accept_cutover(mut db: Db, request: Cutover) -> Result[KeptImport, DeployErro
     let final_item = Ticket(store: db.store, open: open_number(db), mark: Journal(db.frame_seq, 0,
         0))
     deploy_result(durable(mut db, final_item))?
-    let finished = edit_disk(mut db.disk, scoped fn(mut state: DiskState) -> Option[
-        transfer.KeptImportRep] {
-        transfer.take_import(mut state.transfer)
-    })
-    let Some(take staged) = take finished else {
+    let Some(take staged) = take_kept_import(mut db) else {
         return Error(ExportMismatch)
     }
     let agrees = {

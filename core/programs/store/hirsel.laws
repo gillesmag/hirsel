@@ -578,6 +578,7 @@ store@1/store/test_restore_parallel_corrupted_last src=0d8a9f5968a988d4 sig=f9ed
 store@1/store/test_restore_parallel_delayed_first src=fc65ed7d639a5335 sig=f9ed4857d3d848b7 run=aa75ab2775f5e821 bug=- oracle=- rows=pending
 store@1/store/test_retention_keeps_steps src=35cf584215cafba4 sig=a80741f8d7f9b577 run=aff7b6b8625190d8 bug=- oracle=- rows=pending
 store@1/store/test_rollback_on_overrun src=69cec3f47c095acb sig=c67d1e0785f69458 run=aff7b6b8625190d8 bug=- oracle=- rows=pending
+store@1/store/test_round_export_mismatch_releases_import src=2205f2f108c89b9c sig=867462774c525f99 run=ea720f3846592392 bug=- oracle=- rows=pending
 store@1/store/test_s4_transfer_budget src=caac1decbe532b21 sig=4e854ee622eb6388 run=aff7b6b8625190d8 bug=- oracle=- rows=pending
 store@1/store/test_scan_cursor_parity src=7b255e6c1e0c877b sig=44c07c1f6cf1f237 run=a6b003f729117be3 bug=- oracle=- rows=pending
 store@1/store/test_schema_numbers src=a7f1a84dc080ba48 sig=69f742cc80f37b30 run=aff7b6b8625190d8 bug=- oracle=- rows=pending

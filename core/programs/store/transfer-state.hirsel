@@ -10,16 +10,17 @@ pub type KeptImportRep: send {
     round: u64
 }
 
+type ImportSlot = Empty | Reserved(Inline[u8, 32]) | Kept(KeptImportRep)
+
 pub opaque type TransferState {
     lease: Option[Arc[manifest.ExportLease]],
     steps: List[LeaseStep],
-    imported: Option[KeptImportRep],
-    reserving: Option[Inline[u8, 32]],
+    import_slot: ImportSlot,
     target: Option[manifest.TargetLimits],
 }
 
 pub fn new_state() -> TransferState {
-    TransferState(lease: None, steps: list.new(), imported: None, reserving: None, target: None)
+    TransferState(lease: None, steps: list.new(), import_slot: Empty, target: None)
 }
 
 pub fn active_lease(state: TransferState) -> View[Option[Arc[manifest.ExportLease]]] in state {
@@ -49,38 +50,41 @@ pub fn record_step(mut state: TransferState, take step: LeaseStep) {
 pub fn move_lease(mut state: TransferState, take advanced: Arc[manifest.ExportLease], steps: List[
     ExportStep]) {
     state.lease = Some(take advanced)
-    if let Some(mut kept) = state.imported {
+    if let Kept(mut kept) = state.import_slot {
         rebase_kept_delta(mut kept, steps)
     }
 }
 
 pub fn has_import(state: TransferState) -> bool {
-    match state.imported {
-        Some(_) => true,
-        None => false,
+    match state.import_slot {
+        Kept(_) => true,
+        Reserved(_) => false,
+        Empty => false,
     }
 }
 
 pub fn take_import(mut state: TransferState) -> Option[KeptImportRep] {
-    replace(mut state.imported, None)
+    match replace(mut state.import_slot, Empty) {
+        Kept(take kept) => Some(take kept),
+        Reserved(_) => None,
+        Empty => None,
+    }
 }
 
 pub fn reserve(mut state: TransferState, digest: Inline[u8, 32]) {
-    state.imported = None
-    state.reserving = Some(digest)
+    state.import_slot = Reserved(digest)
 }
 
 pub fn reserved(state: TransferState, digest: Inline[u8, 32]) -> bool {
-    state.reserving == Some(digest)
+    match state.import_slot {
+        Reserved(held) => held == digest,
+        Kept(_) => false,
+        Empty => false,
+    }
 }
 
 pub fn keep_import(mut state: TransferState, take kept: KeptImportRep) {
-    state.imported = Some(take kept)
-    state.reserving = None
-}
-
-pub fn apply_round(mut state: TransferState, take kept: KeptImportRep) {
-    state.imported = Some(take kept)
+    state.import_slot = Kept(take kept)
 }
 
 pub fn target_limits(state: TransferState) -> Option[manifest.TargetLimits] {
@@ -92,8 +96,7 @@ pub fn set_target(mut state: TransferState, target: Option[manifest.TargetLimits
 }
 
 pub fn forget_import(mut state: TransferState) {
-    state.imported = None
-    state.reserving = None
+    state.import_slot = Empty
     state.lease = None
     state.steps = list.new()
 }

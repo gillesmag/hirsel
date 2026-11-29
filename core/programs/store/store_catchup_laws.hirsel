@@ -669,6 +669,58 @@ fn test_index_catch_up_law(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
     lcu_case(d, c, r, tasks, 7, "s", true, false, false, false, CheckpointPack)
 }
 
+@test
+fn test_round_export_mismatch_releases_import(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
+    (), DeployError] waits {
+    let directory = disk_test_directory(d)
+    let scratch = disk_test_directory(d)
+    let options = lcu_crash_options()
+    deploy_result(lcu_crash_init(directory, c, r, tasks))?
+    let mut db = deploy_result(open(tasks, directory, c, r, options))?
+    let attempt = install_fixture_bytes(16u64, 7u8)
+    let (exported, _) = crash_install_prepared(mut db, scratch, c, tasks, attempt)?
+    let mut source = open_export(exported, c, attempt, options)?
+    let (take plan, _, _) = deploy_result(lcu_stage(source, tasks, false))?
+    let mut staged = take plan
+    let _ = lcu_ship(mut db, mut source, staged, exported)?
+    if lcu_no_import_pin(db) {
+        fail("L-IX catch-up: the fixture must start with a kept import pin")
+    }
+    let rows = deploy_result(table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()))?
+    deploy_result(lix_write(mut db, rows, 1, Some(1000000u64)))?
+    let Tail(take tail) = advance_export(mut db, scratch, attempt)? else {
+        fail("L-IX catch-up: a single write catches up")
+    }
+    let _ = copy_export_tail(take tail, exported)?
+    let _ = catch_up_export(exported, mut source, mut staged)?
+    let next_round = validate_round(exported)?
+    let (take header, take ops) = transfer.round_changes(transfer_result(transfer.read_round(
+        exported))?)
+    let mut stale = take header
+    stale.to = clone(stale.from)
+    transfer_result(transfer.write_round(exported, store_key_to_rep(identity(db)), take stale,
+        ops))?
+    let checked = validate_round(exported)?
+    match apply_round(mut db, take checked) {
+        Error(ExportMismatch) => (),
+        _ => fail("L-IX catch-up: a round ending at the previous export stamp must refuse"),
+    }
+    let _ = deploy_result(checkpoint(mut db))?
+    if !lcu_no_import_pin(db) {
+        fail("L-IX catch-up: the first cut after ExportMismatch retained the import pin")
+    }
+    match apply_round(mut db, take next_round) {
+        Error(ExportMismatch) => (),
+        _ => fail("L-IX catch-up: the next round reused the refused import"),
+    }
+    let _ = deploy_result(checkpoint(mut db))?
+    if !lcu_no_import_pin(db) {
+        fail("L-IX catch-up: the next round brought back the refused import pin")
+    }
+    deploy_result(trust_store(mut db))?
+    deploy_result(close(take db))
+}
+
 // The "catch-up" crash scenario (store_crash_tests.py). The write phase keeps
 // a preparation's import, follows OLD through delta rounds (one with cuts)
 // and installs; the crash harness cuts power at every durable mutation on

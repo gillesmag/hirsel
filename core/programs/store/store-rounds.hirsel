@@ -176,6 +176,15 @@ pub fn validate_round(d: Dir) -> Result[ValidatedRound, DeployError] waits {
     Ok(ValidatedRound(inner: transfer_result(transfer.read_round(d))?))
 }
 
+fn take_kept_import(mut db: Db) -> Option[transfer.KeptImportRep] {
+    if let Some(mut state) = db.disk {
+        // Emptying the slot also releases any outstanding reservation.
+        db.accounting.ceiling = state.options.resident_limit
+        return transfer.take_import(mut state.transfer)
+    }
+    None
+}
+
 // Applies a checked round to the kept import, on OLD's head. The round must
 // follow the last one kept, end at the export lease, and change exactly the
 // entries it names: an op that writes a new entry finds none, one that
@@ -183,17 +192,14 @@ pub fn validate_round(d: Dir) -> Result[ValidatedRound, DeployError] waits {
 // row count the child counted. Any refusal forgets the kept import; the deploy
 // is over and the next cut drops its pin.
 pub fn apply_round(mut db: Db, take checked: ValidatedRound) -> Result[u64, DeployError] waits {
+    let taken = take_kept_import(mut db)
     deploy_result(healthy(db))?
-    let ValidatedRound(inner: take inner) = take checked
-    let (take meta, take ops) = transfer.round_changes(take inner)
-    if !is_disk(db) || !matches_export(db, meta.to) {
+    let Some(take kept) = take taken else {
         return Error(ExportMismatch)
     }
-    let taken = edit_disk(mut db.disk, scoped fn(mut state: DiskState) -> Option[
-        transfer.KeptImportRep] {
-        transfer.take_import(mut state.transfer)
-    })
-    let Some(take kept) = take taken else {
+    let ValidatedRound(inner: take inner) = take checked
+    let (take meta, take ops) = transfer.round_changes(take inner)
+    if !matches_export(db, meta.to) {
         return Error(ExportMismatch)
     }
     let transfer.KeptImportRep(meta: take kept_meta, delta: take delta, ranges: take ranges,
@@ -270,7 +276,7 @@ pub fn apply_round(mut db: Db, take checked: ValidatedRound) -> Result[u64, Depl
         round: round)
     write_disk(mut db.disk, take kept_now, scoped fn(mut state: DiskState,
         take ready: transfer.KeptImportRep) {
-        transfer.apply_round(mut state.transfer, take ready)
+        transfer.keep_import(mut state.transfer, take ready)
     })
     Ok(round)
 }
