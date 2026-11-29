@@ -634,6 +634,8 @@ and lends is refused here, at the later binding.
 
 While the arm lasts, `x` is held as a `mut` parameter is (OWN-11): through it the arm reads,
 assigns, replaces and lends `mut`, and `take` of `x` or of a place under it is refused there.
+If `x` names a `Box[T]`, passing `mut x` to a `mut T` parameter lends the boxed payload
+in place (OWN-8). The scrutinee still owns the box when the call returns.
 Every other read, view, loan, move, assignment, replacement or drop of a place that
 overlaps the lent one (OWN-9) is refused at OWN-9, a scalar read included: assigning a
 new variant to the scrutinee or to a place above it, or pushing to the `List` that holds

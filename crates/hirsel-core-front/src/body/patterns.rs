@@ -1072,15 +1072,13 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     /// arm. The scrutinee stays its owner: `x` owns nothing and has no drop flag, and
     /// the loan is a hold on the matched place, which subsumes the selection's views.
     fn lend_binding(&mut self, b: u32, pat: Pat, subject: Subject) {
-        let lent = subject
+        let (from, to) = self.patterns.selection;
+        let Some(at) = subject
             .place
             .filter(|_| subject.writable && !pat.viewed)
-            .filter(|at| self.step_write(at.place.slot, pat.site));
-        let lent = lent.filter(|at| {
-            let (from, to) = self.patterns.selection;
-            self.check_holds_except(at.place, Act::Write, pat.site, from..to)
-        });
-        let Some(at) = lent else {
+            .filter(|at| self.step_write(at.place.slot, pat.site))
+            .filter(|at| self.check_holds_except(at.place, Act::Write, pat.site, from..to))
+        else {
             if subject.place.is_none() {
                 self.refuse(
                     "OWN-15",
@@ -1097,14 +1095,15 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.error_binding(b, pat.site);
             return;
         };
-        if subject.address.is_none() && self.live() && !matches!(self.rep(pat.ty), Ok(Rep::None)) {
+        let address = subject.address;
+        if address.is_none() && self.live() && !matches!(self.rep(pat.ty), Ok(Rep::None)) {
             self.gap(
                 pat.site,
                 "a `mut` binding of this payload's representation is not built",
             );
         }
         self.freeze(at.place, Hold::Lent(self.depth), pat.site);
-        let binding = Binding::Slot(subject.address);
+        let binding = Binding::Slot(address.map(|a| self.root_place(a, pat.ty, pat.site)));
         if self.patterns.rebind {
             let var = self.vars[b as usize].as_mut().expect("guard binding");
             var.ty = pat.ty;

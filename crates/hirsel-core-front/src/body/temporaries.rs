@@ -204,6 +204,16 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         });
         address
     }
+    /// Project further steps from the declared row of the selected value. A Box
+    /// field stores a pointer, while its source-level place has the Box holder row.
+    pub(super) fn root_place(&mut self, address: AddressId, ty: TyId, n: NodeId) -> AddressId {
+        if let Some(place @ PlaceTy::Declared(_)) = self.place_ty(ty, n) {
+            let pointer = self.pointer(address, n);
+            self.address(AddressBase::Value(pointer), &[], place, n)
+        } else {
+            address
+        }
+    }
     /// An entry-block place of `ty` that is rooted at its own row, like a field
     /// place after each step (`field_address`): the field it is projected from may
     /// be typed as a holder (`arc t`, a box) rather than the row its uses project.

@@ -127,7 +127,7 @@ fn positive() -> bool {
         1u64 && f() == 6i64 && g_run() == 7u64 && h_run() == 11u64 && grow_run() == 19u64 && go() ==
         3i64 && calculator() == 10i64 && counted() == 24i64 && nested() == 9i64 && fields() ==
         456u64 && explicit() == 3u64 && borrowed() == 8u64 && temporary() == 6i64 && matched() ==
-        123u64 && tupled() == 42u64 && resource_read() == 18u64
+        123u64 && tupled() == 42u64 && resource_read() == 18u64 && recursive_box_update() == 0
 }
 
 fn go() -> i64 {
@@ -254,4 +254,31 @@ fn deep_grow() -> u64 {
     let mut b = make_list()
     list.push(mut b, 12u64)
     b[1]
+}
+
+// expect: run recursive_box_update() = 0
+type Node {
+    n: u64,
+    child: Option[Box[Node]]
+}
+
+fn update(mut x: Node) {
+    x.n += 1
+    match x.child {
+        None => {},
+        Some(mut child) => update(mut child)
+    }
+}
+
+fn recursive_box_update() -> u64 {
+    let a = Node(n: 1, child: None)
+    let mut b = Node(n: 2, child: Some(box.new(take a)))
+    update(mut b)
+    if b.n != 3 {
+        return 1
+    }
+    match b.child {
+        Some(child) if child.n == 2 => 0,
+        _ => 2
+    }
 }

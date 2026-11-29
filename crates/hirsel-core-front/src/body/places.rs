@@ -920,10 +920,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 }
                 PStep::Case(..) => unreachable!("a pattern's payload place is not emitted"),
             }
-            if let Some(place @ PlaceTy::Declared(_)) = self.place_ty(ty, n) {
-                let pointer = self.pointer(address, n);
-                address = self.address(AddressBase::Value(pointer), &[], place, n);
-            }
+            address = self.root_place(address, ty, n);
         }
         Some((address, self.rep_at(ty, n)?))
     }
