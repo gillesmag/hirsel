@@ -92,8 +92,8 @@ fn sqlite_darwin_archive_admits_and_links_against_the_kit() {
     let recipe = LinkRecipe {
         schema: 0,
         target: target.into(),
-        linker: linker.clone(),
-        args: ["-flavor", "darwin", "-arch", "arm64"]
+        linker: crate::tool_inputs::LinkEditor::named(linker.clone(), "ld64.lld"),
+        args: ["-arch", "arm64"]
             .into_iter()
             .chain(apple.platform_version_args())
             .chain(["-adhoc_codesign", "-e", "_hirsel_entry"])

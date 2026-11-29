@@ -230,11 +230,12 @@ fn audit(
     let mut allowed = BTreeSet::new();
     let installed_kit = recipe
         .linker
+        .path
         .parent()
         .and_then(Path::parent)
         .map(|root| root.join("link/kit"));
     for file in &recipe.files {
-        if file.path == recipe.linker
+        if file.path == recipe.linker.path
             || (matches!(link, Link::Installed(_))
                 && !installed_kit
                     .as_ref()
@@ -647,7 +648,7 @@ mod tests {
         let recipe = LinkRecipe {
             schema: 0,
             target: Target::X86_64Linux.triple().into(),
-            linker: Path::new("ld.lld").into(),
+            linker: crate::tool_inputs::LinkEditor::named("ld.lld".into(), "ld.lld"),
             args: vec![],
             files: vec![],
             source_files: vec![],

@@ -51,8 +51,8 @@ fn lld(dir: &Path, objects: &[&[u8]]) -> Vec<u8> {
     let recipe = crate::tool_inputs::LinkRecipe {
         schema: 0,
         target: TARGET.into(),
-        linker: bin().join("ld.lld"),
-        args: ["-flavor", "darwin", "-arch", "arm64"]
+        linker: crate::tool_inputs::LinkEditor::named(bin().join("ld.lld"), "ld64.lld"),
+        args: ["-arch", "arm64"]
             .into_iter()
             .chain(
                 Target::Aarch64Darwin

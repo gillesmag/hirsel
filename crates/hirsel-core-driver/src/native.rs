@@ -1489,7 +1489,7 @@ fn link_objects(
                             "hirsel.incremental-link-frame.v3",
                             &(
                                 &recipe.identity,
-                                &recipe.linker,
+                                &recipe.linker.path,
                                 &recipe.args,
                                 &archive_pins,
                                 &options.runtime,

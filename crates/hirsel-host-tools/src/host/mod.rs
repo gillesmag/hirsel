@@ -43,8 +43,13 @@ pub fn monotonic_ns() -> io::Result<u64> {
 
 /// Resolve a program path, searching the given PATH for a bare name.
 pub fn find_program(program: &Path, search: &OsStr) -> io::Result<PathBuf> {
+    find_program_path(program, search)?.canonicalize()
+}
+
+/// Select the path a program is invoked through, retaining its final symlink.
+pub fn find_program_path(program: &Path, search: &OsStr) -> io::Result<PathBuf> {
     if program.components().count() > 1 || program.is_absolute() {
-        return fs::canonicalize(program);
+        return std::path::absolute(program);
     }
     std::env::split_paths(search)
         .map(|directory| directory.join(program))
@@ -54,7 +59,7 @@ pub fn find_program(program: &Path, search: &OsStr) -> io::Result<PathBuf> {
                     .metadata()
                     .is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
         })
-        .map(fs::canonicalize)
+        .map(std::path::absolute)
         .transpose()?
         .ok_or_else(|| {
             io::Error::new(

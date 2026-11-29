@@ -32,7 +32,7 @@ pub(crate) fn key(
         &(
             toolchain,
             recipe.identity,
-            &recipe.linker,
+            &recipe.linker.path,
             target,
             FLAGS,
             objects,
@@ -50,12 +50,12 @@ pub(crate) fn load(store: &Store, key: ContentHash) -> io::Result<Option<(Bare, 
 pub(crate) fn prelink(
     store: &Store,
     key: ContentHash,
-    linker: &std::path::Path,
+    linker: &crate::tool_inputs::LinkEditor,
     objects: &crate::native::link_input::Bundle,
 ) -> Result<(Bare, Vec<u8>), NativeStop> {
     let scratch = store.scratch()?;
     let output = scratch.path().join("unit.o");
-    let mut process = crate::tool_inputs::tool_command(linker);
+    let mut process = linker.command();
     process.args(FLAGS);
     process
         .args(["--push-state", "--whole-archive"])

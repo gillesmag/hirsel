@@ -137,7 +137,7 @@ pub(crate) fn direct_link(
     // definition), and the executable is then moved to `output`.
     let parent = output.parent().filter(|p| !p.as_os_str().is_empty());
     let directory = tempfile::tempdir_in(parent.unwrap_or(Path::new(".")))?;
-    let mut process = crate::tool_inputs::tool_command(&recipe.linker);
+    let mut process = recipe.linker.command();
     process.current_dir(directory.path());
     let format = hirsel_core_layout::Target::from_triple(&recipe.target)
         .ok_or_else(|| NativeStop::Link(format!("no link target {}", recipe.target)))?
@@ -210,7 +210,7 @@ pub(crate) fn direct_link(
     Ok(())
 }
 
-/// The Mach-O link: ld64 takes its flavour first, the objects through a file
+/// The Mach-O link: ld64 takes the objects through a file
 /// list, the bundle with `-force_load`, and dead-strips per atom. It writes no
 /// debug map (`-S`): the detached debug file holds the image's DWARF. The
 /// fixed name "program" is also the code signature's identifier, so a cross

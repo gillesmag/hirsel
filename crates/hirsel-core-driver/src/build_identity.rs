@@ -463,7 +463,7 @@ fn development_link_recapture_preserves_the_observed_recipe() {
             let observed =
                 crate::tool_inputs::toolchain(&options.link, &options.target, &options.runtime)
                     .unwrap();
-            assert_eq!(observed.1.linker, first.canonicalize().unwrap());
+            assert_eq!(observed.1.linker.path, first.canonicalize().unwrap());
             options.observed = Some(Arc::new(observed));
             let entry = DefPath::from_full("app@1/main/main").unwrap();
             let request = source_request(

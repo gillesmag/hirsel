@@ -449,7 +449,7 @@ static const char abi[sizeof("hfl_touch stack () -> i32\n") - 1] = "hfl_touch st
         let plan = LinkRecipe {
             schema: 0,
             target: target.into(),
-            linker: llvm.join("ld.lld"),
+            linker: crate::tool_inputs::LinkEditor::named(llvm.join("ld.lld"), "ld64.lld"),
             args: vec![],
             files: vec![recorded(&llvm.join("ld.lld")), recorded(&stub)],
             source_files: vec![],

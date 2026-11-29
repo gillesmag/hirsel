@@ -212,7 +212,7 @@ static const char abi[sizeof("hfl_other stack () -> i32\n") - 1] = "hfl_other st
     let plan = LinkRecipe {
         schema: 0,
         target: target.into(),
-        linker: llvm.join("ld.lld"),
+        linker: LinkEditor::named(llvm.join("ld.lld"), "ld.lld"),
         args: vec![],
         files: vec![],
         source_files: vec![],
@@ -231,7 +231,9 @@ static const char abi[sizeof("hfl_other stack () -> i32\n") - 1] = "hfl_other st
     staged
         .append_link_inputs(&mut inputs, &[], &caller, &plan)
         .unwrap();
-    let linked = Command::new(&plan.linker)
+    let linked = plan
+        .linker
+        .command()
         .args(["--shared", "--no-undefined"])
         .args(inputs)
         .arg("-o")
@@ -641,6 +643,7 @@ fn a_recipe_links_with_the_editor_its_own_path_selects() {
         capture_link_recipe(&cc, target, false, &std::env::join_paths(search).unwrap())
             .unwrap()
             .linker
+            .path
     };
     let editor = |directory: &Path| directory.join("ld.lld").canonicalize().unwrap();
     let driver_runs = || std::fs::read_to_string(&runs).map_or(0, |runs| runs.lines().count());
@@ -670,7 +673,7 @@ fn recipe(input: &Path) -> LinkRecipe {
     LinkRecipe {
         schema: LINK_RECIPE_SCHEMA,
         target: "x86_64-unknown-linux-gnu".into(),
-        linker: input.to_owned(),
+        linker: LinkEditor::named(input.to_owned(), input.file_name().unwrap()),
         args: vec![INPUT_MARKER.into()],
         files: vec![recipe_file(input).unwrap()],
         source_files: vec![],
@@ -746,3 +749,5 @@ fn macho_recipe_closes_over_sdk_libraries_and_frameworks() {
         );
     }
 }
+
+mod link_editor;

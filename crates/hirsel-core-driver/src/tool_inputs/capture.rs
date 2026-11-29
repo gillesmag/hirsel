@@ -1,5 +1,80 @@
 //! Capture and normalize the linker command selected by a C driver.
 use super::*;
+use hirsel_host_tools::find_program_path;
+use std::ffi::OsString;
+use std::os::unix::process::CommandExt;
+
+#[derive(Clone, Debug, Default, Serialize, serde::Deserialize, PartialEq, Eq)]
+pub(crate) struct LinkEditor {
+    pub(crate) path: PathBuf,
+    pub(super) name: OsString,
+}
+
+impl LinkEditor {
+    pub(crate) fn named(path: PathBuf, name: impl Into<OsString>) -> Self {
+        Self {
+            path,
+            name: name.into(),
+        }
+    }
+
+    pub(super) fn installed(path: PathBuf, format: ObjectFormat) -> Self {
+        Self::named(path, hirsel_native_link::link_closure::editor_name(format))
+    }
+
+    fn resolve(program: &Path) -> io::Result<Self> {
+        let name = program.file_name().ok_or_else(|| {
+            io::Error::other(format!("link editor has no name: {}", program.display()))
+        })?;
+        Ok(Self::named(program.canonicalize()?, name))
+    }
+
+    pub(crate) fn command(&self) -> Command {
+        let mut command = tool_command(&self.path);
+        // LLD dispatches on argv[0]. Execute the same file the recipe verified,
+        // even when the driver's name for it was a symlink.
+        command.arg0(&self.name);
+        command
+    }
+}
+
+/// The driver's selection, or the name it delegates to PATH. Clang tries
+/// an adjacent editor before PATH, so an earlier candidate can appear later.
+#[derive(Serialize, serde::Deserialize)]
+struct EditorName {
+    name: PathBuf,
+    absent_adjacent: Option<PathBuf>,
+}
+
+fn editor_name_key(target: &str, driver_key: &str) -> io::Result<ContentHash> {
+    record_key("hirsel.link-editor-name.v2", &(target, driver_key))
+}
+
+fn recipe_key(target: &str, driver_key: &str, linker: &LinkEditor) -> io::Result<ContentHash> {
+    record_key("hirsel.link-recipe.v2", &(target, driver_key, linker))
+}
+
+fn selected_editor(
+    store: &Store,
+    target: &str,
+    driver_key: &str,
+    installed: Option<&LinkEditor>,
+    search: &OsStr,
+) -> io::Result<Option<LinkEditor>> {
+    if let Some(installed) = installed {
+        return Ok(Some(installed.clone()));
+    }
+    let recorded = read_record::<EditorName>(store, editor_name_key(target, driver_key)?);
+    Ok(recorded
+        .filter(|record| {
+            !record
+                .absent_adjacent
+                .as_ref()
+                .is_some_and(|path| path.is_file())
+        })
+        .and_then(|record| find_program_path(&record.name, search).ok())
+        .and_then(|path| LinkEditor::resolve(&path).ok()))
+}
 
 /// Capture the link editor command once beside the selected toolchain, with
 /// the driver's file key, hashed once for both. The capture is the only
@@ -46,23 +121,19 @@ fn link_recipe(
     let executable = hirsel_host_tools::compiler_executable()?;
     let installed_linker = crate::installation::Installed::discover(&executable)?
         .map(|installed| installed.root.join(INSTALLED_LINKER))
-        .filter(|linker| linker.is_file());
+        .filter(|linker| linker.is_file())
+        .map(|linker| LinkEditor::installed(linker, format));
     let store = recipes()?;
     if !force
-        && let Some(linker) = selected_editor(
-            &store,
-            target,
-            file_key,
-            installed_linker.as_deref(),
-            search,
-        )?
+        && let Some(linker) =
+            selected_editor(&store, target, file_key, installed_linker.as_ref(), search)?
     {
         let key = recipe_key(target, file_key, &linker)?;
         if let Some(mut recipe) = read_record::<LinkRecipe>(&store, key)
             && recipe.schema == LINK_RECIPE_SCHEMA
             && recipe.target == target
             && recipe.linker == linker
-            && recipe.linker.is_file()
+            && recipe.linker.path.is_file()
         {
             match refresh_recipe_inputs(&mut recipe)? {
                 RecipeInputs::Current => return Ok(recipe),
@@ -163,22 +234,27 @@ fn link_recipe(
             name.display()
         )));
     }
-    let linker = match &installed_linker {
-        Some(installed) => installed.clone(),
-        None => find_program(&name, search)?,
-    };
-    // clang looks beside itself, then on PATH: an editor it found on PATH is
-    // PATH's choice, so the record keeps it bare and each request selects its own.
-    let name = match name.file_name() {
-        Some(file)
-            if !collect2
-                && name.is_absolute()
-                && linker.parent() != driver.canonicalize()?.parent()
-                && find_program(Path::new(file), search).ok().as_ref() == Some(&linker) =>
-        {
-            PathBuf::from(file)
+    let (linker, selection) = match installed_linker {
+        Some(installed) => (installed, None),
+        None => {
+            let chosen = find_program_path(&name, search)?;
+            let linker = LinkEditor::resolve(&chosen)?;
+            let mut record = EditorName {
+                name,
+                absent_adjacent: None,
+            };
+            // Compare the paths by which the editor was selected. An adjacent
+            // alias and a PATH alias may both resolve to the same executable.
+            if !collect2 && record.name.is_absolute() {
+                let adjacent = driver.with_file_name(&linker.name);
+                let path_hit = find_program_path(Path::new(&linker.name), search).ok();
+                if !adjacent.is_file() && path_hit.as_deref() == Some(&chosen) {
+                    record.name = PathBuf::from(&linker.name);
+                    record.absent_adjacent = Some(adjacent);
+                }
+            }
+            (linker, Some(record))
         }
-        _ => name,
     };
     let key = recipe_key(target, file_key, &linker)?;
     let mut source_files = Vec::new();
@@ -320,9 +396,6 @@ fn link_recipe(
         ObjectFormat::MachO => {
             let support = ["-framework", "CoreFoundation", "-framework", "Security"];
             args.splice(marker + 1..marker + 1, support.map(str::to_owned));
-            if installed_linker.is_some() || linker.file_name().is_some_and(|name| name == "lld") {
-                args.splice(..0, ["-flavor".into(), "darwin".into()]);
-            }
         }
     }
     // The driver's configuration files decide its argv: a changed one
@@ -331,7 +404,12 @@ fn link_recipe(
         .lines()
         .filter_map(|line| line.strip_prefix("Configuration file: "))
         .map(PathBuf::from);
-    let (files, closure) = recipe_files(format, &linker, &args, configuration.chain(sdk_settings))?;
+    let (files, closure) = recipe_files(
+        format,
+        &linker.path,
+        &args,
+        configuration.chain(sdk_settings),
+    )?;
     let identity = recipe_identity(
         target,
         ContentHash::of_bytes(&std::fs::read(&driver)?),
@@ -354,11 +432,7 @@ fn link_recipe(
         identity,
     };
     write_record(&store, key, &recipe)?;
-    if installed_linker.is_none() {
-        let record = EditorName {
-            schema: EDITOR_NAME_SCHEMA,
-            name,
-        };
+    if let Some(record) = selection {
         write_record(&store, editor_name_key(target, file_key)?, &record)?;
     }
     Ok(recipe)
@@ -431,14 +505,14 @@ fn host_link_input_error(format: ObjectFormat, error: io::Error) -> io::Error {
     io::Error::new(error.kind(), format!("{error}; {help}"))
 }
 
-/// The recipe's identity: the driver's and the link editor's bytes, wherever
-/// they lie (their paths reach the link only through the argv), the argv,
+/// The recipe's identity: the driver's and editor's bytes, the editor's
+/// invocation name, the argv,
 /// every other file the link reads by its path and bytes (the argv and the
 /// scripts name them so), and the paths the searches found absent.
 fn recipe_identity(
     target: &str,
     driver: ContentHash,
-    linker: &Path,
+    linker: &LinkEditor,
     args: &[String],
     files: &[RecipeFile],
     source_files: &[RecipeFile],
@@ -446,20 +520,21 @@ fn recipe_identity(
 ) -> io::Result<ContentHash> {
     let editor = files
         .iter()
-        .find(|file| file.path == linker)
+        .find(|file| file.path == linker.path)
         .map(|file| file.content);
     let named = files
         .iter()
-        .filter(|file| file.path != linker)
+        .filter(|file| file.path != linker.path)
         .cloned()
         .collect::<Vec<_>>();
     Ok(ContentHash::of_parts(
-        "hirsel.direct-link-recipe.v3",
+        "hirsel.direct-link-recipe.v4",
         [crate::encode(&(
             LINK_RECIPE_SCHEMA,
             target,
             driver,
             editor,
+            &linker.name,
             args,
             image(&named),
             image(source_files),

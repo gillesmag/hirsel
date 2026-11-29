@@ -18,9 +18,10 @@ mod archive_tools;
 mod capture;
 mod install_recipe;
 pub(crate) use archive_tools::{tool_digest, tool_dir};
+pub(crate) use capture::LinkEditor;
 pub(crate) use install_recipe::install_recipe;
 pub(crate) const INPUT_MARKER: &str = "__HIRSEL_LINK_INPUTS__";
-const LINK_RECIPE_SCHEMA: u32 = 8;
+const LINK_RECIPE_SCHEMA: u32 = 9;
 const TOOLCHAIN_SCHEMA: u32 = 2;
 #[derive(Clone, Debug, Serialize, serde::Deserialize, PartialEq, Eq)]
 pub(crate) struct RecipeFile {
@@ -59,7 +60,7 @@ struct ToolchainManifest {
 pub(crate) struct LinkRecipe {
     pub(crate) schema: u32,
     pub(crate) target: String,
-    pub(crate) linker: PathBuf,
+    pub(crate) linker: LinkEditor,
     pub(crate) args: Vec<String>,
     pub(crate) files: Vec<RecipeFile>,
     pub(crate) source_files: Vec<RecipeFile>,
@@ -77,7 +78,7 @@ impl LinkRecipe {
     pub(crate) fn uses_hirsel_launcher(&self, link: &Link) -> bool {
         self.source_files.is_empty()
             && self.files.iter().all(|file| {
-                file.path == self.linker
+                file.path == self.linker.path
                     || matches!(
                         file.path.file_name().and_then(OsStr::to_str),
                         Some(
@@ -251,18 +252,6 @@ const INSTALLED_RECIPE_SCHEMA: u32 = 3;
 /// The link editor's place in an installation.
 pub(crate) const INSTALLED_LINKER: &str = "bin/ld.lld";
 
-/// The ELF interpreter or Mach-O flavor, keyed into the recipe's identity.
-fn installed_prefix(target: &str) -> io::Result<[&'static str; 2]> {
-    let refuse = || io::Error::other(format!("no installed link target for {target}"));
-    match Target::from_triple(target).ok_or_else(refuse)? {
-        Target::X86_64Linux => Ok(["-dynamic-linker", "/lib64/ld-linux-x86-64.so.2"]),
-        Target::Aarch64Linux => Ok(["-dynamic-linker", "/lib/ld-linux-aarch64.so.1"]),
-        Target::Aarch64Darwin | Target::Aarch64Ios | Target::Aarch64IosSim => {
-            Ok(["-flavor", "darwin"])
-        }
-    }
-}
-
 fn kit_path(path: &str) -> io::Result<&Path> {
     let path = Path::new(path);
     if path.as_os_str().is_empty()
@@ -328,7 +317,7 @@ pub(crate) fn module_toolchain(target: &str) -> (Toolchain, LinkRecipe) {
     let recipe = LinkRecipe {
         schema: LINK_RECIPE_SCHEMA,
         target: target.to_owned(),
-        linker: PathBuf::new(),
+        linker: LinkEditor::default(),
         args: Vec::new(),
         files: Vec::new(),
         source_files: Vec::new(),
@@ -372,15 +361,25 @@ fn installed_toolchain(
         .parent()
         .and_then(Path::parent)
         .ok_or_else(|| refused("has no installation around it".into()))?;
-    let linker = root.join(INSTALLED_LINKER);
-    if !linker.is_file() {
+    let target_kind =
+        Target::from_triple(target).ok_or_else(|| refused("names no target".into()))?;
+    let format = target_kind.object_format();
+    let linker = LinkEditor::installed(root.join(INSTALLED_LINKER), format);
+    if !linker.path.is_file() {
         return Err(refused(format!(
             "names missing inputs: {}",
-            linker.display()
+            linker.path.display()
         )));
     }
-    let [flag, interpreter] = installed_prefix(target)?;
-    let mut args = vec![flag.to_owned(), interpreter.to_owned()];
+    let interpreter = match target_kind {
+        Target::X86_64Linux => Some("/lib64/ld-linux-x86-64.so.2"),
+        Target::Aarch64Linux => Some("/lib/ld-linux-aarch64.so.1"),
+        Target::Aarch64Darwin | Target::Aarch64Ios | Target::Aarch64IosSim => None,
+    };
+    let mut args = Vec::new();
+    if let Some(interpreter) = interpreter {
+        args.extend(["-dynamic-linker".into(), interpreter.into()]);
+    }
     for arg in &installed.args {
         if arg.starts_with("link/kit/") {
             let path = root.join(kit_path(arg)?);
@@ -393,9 +392,6 @@ fn installed_toolchain(
             args.push(arg.clone());
         }
     }
-    let format = Target::from_triple(target)
-        .ok_or_else(|| refused("names no target".into()))?
-        .object_format();
     let closure = match format {
         ObjectFormat::Elf => hirsel_native_link::link_closure::closure(&args, INPUT_MARKER, true)
             .map_err(|error| refused(error.to_string()))?,
@@ -416,7 +412,7 @@ fn installed_toolchain(
         }
     };
     let mut paths = closure.files;
-    paths.push(linker.clone());
+    paths.push(linker.path.clone());
     paths.extend(hirsel_host_tools::INSTALLED_LINKER_LIBRARY.map(|library| root.join(library)));
     let real_root = root.canonicalize()?;
     if paths.iter().any(|path| {
@@ -443,12 +439,13 @@ fn installed_toolchain(
         })
         .collect::<Vec<_>>();
     let identity = ContentHash::of_parts(
-        "hirsel.installed-link-recipe.v4",
+        "hirsel.installed-link-recipe.v5",
         [crate::encode(&(
             INSTALLED_RECIPE_SCHEMA,
             target,
             interpreter,
             Path::new(INSTALLED_LINKER),
+            &linker.name,
             &installed.args,
             placed,
             &closure.absent,
@@ -534,7 +531,7 @@ fn driver_toolchain(
     };
     // A moved stat over equal bytes is a change to the record: rewrite it so
     // the next request reads nothing. An unchanged record is not rewritten.
-    if old.is_none_or(|old| old.files != files) {
+    if old.is_none_or(|old| old.files != files || old.identity != identity) {
         let manifest = ToolchainManifest {
             schema: TOOLCHAIN_SCHEMA,
             target: target.into(),
@@ -557,49 +554,6 @@ fn find_llvm_library(cc: &Path) -> Option<PathBuf> {
                 .and_then(|name| name.to_str())
                 .is_some_and(|name| name.starts_with("libLLVM") && name.contains(".so"))
         })
-}
-
-/// The name a C driver gives its link editor, as a capture learnt it: a path
-/// the driver chose itself, or a bare name it leaves to `PATH` (gcc names
-/// `ld.lld` bare when its own tree has none). It is the driver's, so one
-/// record serves every request through that driver; the `PATH` lookup of a
-/// bare name is each request's own.
-#[derive(Serialize, serde::Deserialize)]
-struct EditorName {
-    schema: u32,
-    name: PathBuf,
-}
-const EDITOR_NAME_SCHEMA: u32 = 1;
-
-fn editor_name_key(target: &str, driver_key: &str) -> io::Result<ContentHash> {
-    record_key("hirsel.link-editor-name.v1", &(target, driver_key))
-}
-
-/// The recipe record of `driver` linking through `linker`. The link editor is
-/// part of the key: two requests whose `PATH`s select different link editors
-/// through one driver (a test that puts a private LLVM copy first) never share
-/// a recipe, and a recipe captured outside an installation, whose own ld.lld
-/// links, is never reused inside one or from a moved one.
-fn recipe_key(target: &str, driver_key: &str, linker: &Path) -> io::Result<ContentHash> {
-    record_key("hirsel.link-recipe.v1", &(target, driver_key, linker))
-}
-
-/// The link editor this request links with: the installation's own, else the
-/// one the driver's recorded name selects on this request's `PATH`. `None`
-/// when no capture has recorded the driver's name yet.
-fn selected_editor(
-    store: &Store,
-    target: &str,
-    driver_key: &str,
-    installed: Option<&Path>,
-    search: &OsStr,
-) -> io::Result<Option<PathBuf>> {
-    if let Some(installed) = installed {
-        return Ok(Some(installed.to_owned()));
-    }
-    let recorded = read_record::<EditorName>(store, editor_name_key(target, driver_key)?)
-        .filter(|record| record.schema == EDITOR_NAME_SCHEMA);
-    Ok(recorded.and_then(|record| find_program(&record.name, search).ok()))
 }
 
 /// This request's `PATH`, which selects a link editor the driver names bare.

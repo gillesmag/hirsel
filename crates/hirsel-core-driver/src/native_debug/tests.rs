@@ -586,8 +586,8 @@ fn link_macho(
     let recipe = crate::tool_inputs::LinkRecipe {
         schema: 0,
         target: Target::Aarch64Darwin.triple().into(),
-        linker: linker.to_owned(),
-        args: ["-flavor", "darwin", "-arch", "arm64"]
+        linker: crate::tool_inputs::LinkEditor::named(linker.to_owned(), "ld64.lld"),
+        args: ["-arch", "arm64"]
             .into_iter()
             .chain(
                 Target::Aarch64Darwin
