@@ -41,7 +41,8 @@ EXACT = 'cpu_class_exact'
 PMU = 'cpu_core/instructions/u'
 GROUPS = (
     (('store-insert', 5), ('store-scan-delete', 15), ('awfy', 28), ('langarena-runtime', 32),
-     ('r4', 24), ('r5', 20), ('omap', 14), ('doc', 6), ('vector', 8), ('sdk', 12), ('runner', 22)),
+     ('r4', 24), ('r5', 20), ('omap', 14), ('structures', 14), ('doc', 6), ('vector', 8),
+     ('sdk', 12), ('runner', 22)),
     (('langarena-cold', 25), ('langarena-edit', 20), ('dev', 115), ('place-density', 23),
      ('place-churn', 20)),
 )

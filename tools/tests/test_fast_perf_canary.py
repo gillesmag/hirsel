@@ -446,19 +446,21 @@ class CanaryLaw(CanaryFixture):
     def test_qualifying_row_reports_the_measured_value(self):
         git = FakeGit(self.root / 'main')
         c, _ = self.measuring(git)
-        self.candidate(git, [*PLAN, RICHARDS])
-        observed = richards(2_134_567)
-        self.observed['richards'] = observed
+        row_id = 'structures/hashmap/get_hit/100k'
+        spec = RICHARDS | {'id': row_id, 'selector': row_id, 'group': 'structures'}
+        self.candidate(git, [*PLAN, spec])
+        observed = richards(2_134_567) | {'row': row_id}
+        self.observed[row_id] = observed
         self.ready(SHA2)
         write_json(c.active, c.new('hourly', 'main'))
         c.work()
 
         current = self.root / 'current'
         final = read_json(current / 'canary.json')
-        row = next(row for row in final['rows'] if row['row'] == RICHARDS['id'])
+        row = next(row for row in final['rows'] if row['row'] == row_id)
         count = observed['metrics']['instructions']['value']
-        units = RICHARDS['metrics'][0]['units']
-        expected = f'| {RICHARDS["id"]} | {count:,} {units} | — | — | qualifying 1/3 |'
+        units = spec['metrics'][0]['units']
+        expected = f'| {row_id} | {count:,} {units} | — | — | qualifying 1/3 |'
         with self.subTest(format='Markdown'):
             self.assertIn(expected, (current / 'CURRENT-CANARY.md').read_text().splitlines())
         with self.subTest(format='JSON'):
