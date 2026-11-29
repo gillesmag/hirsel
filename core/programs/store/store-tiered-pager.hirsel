@@ -26,18 +26,7 @@ pub type TieredPageSource {
     pager: Option[Sender[TieredPagerMessage]],
     packs: std.omap.OMap[u64, pages.TieredPagerPack],
     next_stamp: u64,
-    deadline: u64,
-    witness: Option[DirectoryWitness]
-}
-
-// The MANIFEST identity a Directory follower's capture came from, with the
-// reader's own directory authority: every Cold-dependent result is decided
-// against the MANIFEST it names now (§13.5 "Followers on log@1").
-pub type DirectoryWitness {
-    directory: Dir,
-    store: types.StoreKey,
-    digest: Inline[u8, 32],
-    generation: u64
+    deadline: u64
 }
 
 // A latched miss's batch: the target and its key, the values the read at the
@@ -77,7 +66,7 @@ pub type TieredPagerMessage: send = PagerRead(TieredPagerTarget, Sender[Result[A
     format.TieredFrame], types.Failure]]) | PagerPoint(TieredPointDemand, Sender[Result[
     TieredPointDelivery, types.Failure]]) | PagerReserve(u64, Sender[Result[Arc[TieredReaderGrant],
     types.Failure]]) | PagerIndex(TieredIndexRequest, Sender[Result[Arc[Bytes], types.Failure]])
-    | PagerKick
+    | PagerWitness(pages.BucketObservations, Sender[Result[(), types.Failure]]) | PagerKick
 
 pub type TieredPagerStart: send {
     store: types.StoreKey,

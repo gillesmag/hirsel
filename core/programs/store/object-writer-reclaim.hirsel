@@ -108,21 +108,10 @@ pub fn history_dead_upload(pass: ReclaimPass, key: String) -> bool {
         pass.leased, key)
 }
 
-// Keep the immutable pack maps without retaining an inventory lease ourselves.
-pub type ReadPackMaps: send = List[std.omap.OMap[u64, pages.TieredPagerPack]]
+pub type ReadProtection: send = ReadPacks(std.omap.OMap[u64, pages.TieredPagerPack])
+    | ReadCheckpoint(pages.HistoryRef)
 
-pub fn reclaim_read_packs(held: List[Arc[pages.TieredReadInventory]], scrubs: List[Arc[
-    manifest.ScrubLease]]) -> Result[ReadPackMaps, types.Failure] {
-    let mut maps: ReadPackMaps = list.new()
-    types.capacity(list.try_reserve(mut maps, list.len(held) + list.len(scrubs)))?
-    for tour in scrubs {
-        list.push(mut maps, std.omap.snapshot(tour.objects))
-    }
-    for inventory in held {
-        list.push(mut maps, std.omap.snapshot(inventory.packs))
-    }
-    Ok(take maps)
-}
+pub type ReadPackMaps: send = List[ReadProtection]
 
 pub type ObjectReclaimCapture: send {
     head: history.HistoryHead,
@@ -154,6 +143,17 @@ fn live_reclaim_checkpoint(mut client: std.object.Client, captured: history.Hist
         live_reclaim_name(mut live_bytes, "p-", item)?
     }
     Ok(())
+}
+
+fn retained_checkpoint_names(mut client: std.object.Client, at: history.HistoryHead,
+    item: pages.HistoryRef, mut keep: Map[String, ()], deadline: u64) -> Result[(),
+    types.Failure] waits {
+    let path = history.history_key("e-", item)
+    let raw = history.history_read_object(mut client, path, item, deadline)?
+    let mark = manifest.disk_allocation(scoped fn() -> Result[history.HistoryMark, types.Failure] {
+        history.history_read_mark(path, at.store, item, raw)
+    })?
+    live_reclaim_checkpoint(mut client, at, item, mark, raw, mut keep, deadline)
 }
 
 fn reclaim_chain(mut client: std.object.Client, fixed: ObjectReclaimCapture,
@@ -195,13 +195,7 @@ fn reclaim_capture(mut client: std.object.Client, fixed: ObjectReclaimCapture,
     live_reclaim_checkpoint(mut client, at, at.checkpoint, selected_mark, selected_bytes, mut keep,
         deadline)?
     for item in selected_mark.retained {
-        let path = history.history_key("e-", item)
-        let raw = history.history_read_object(mut client, path, item, deadline)?
-        let mark = manifest.disk_allocation(scoped fn() -> Result[history.HistoryMark,
-            types.Failure] {
-            history.history_read_mark(path, at.store, item, raw)
-        })?
-        live_reclaim_checkpoint(mut client, at, item, mark, raw, mut keep, deadline)?
+        retained_checkpoint_names(mut client, at, item, mut keep, deadline)?
     }
     let oldest = if list.len(selected_mark.retained) == 0 {
         at.checkpoint
@@ -324,13 +318,25 @@ fn history_reclaim_prefix(mut lane: ObjectJournalSession, pass: ReclaimPass, lea
 }
 
 fn add_lease_names(mut lane: ObjectJournalSession, read_packs: ReadPackMaps, mut names: Map[String,
-    ()], drop_released: bool) -> Result[(), types.Failure] {
-    for packs in read_packs {
-        let mut cursor = std.omap.range(packs, Unbounded, Unbounded)
-        while let Some((_, pack)) = std.omap.next(mut cursor) {
-            if let Some(item) = pack.object {
-                live_reclaim_name(mut names, "p-", item)?
-            }
+    ()], drop_released: bool, deadline: u64) -> Result[(), types.Failure] waits {
+    let head = history.register_head(lane.register)
+    for item in read_packs {
+        match item {
+            ReadPacks(packs) => {
+                let mut cursor = std.omap.range(packs, Unbounded, Unbounded)
+                while let Some((_, pack)) = std.omap.next(mut cursor) {
+                    if let Some(ref) = pack.object {
+                        live_reclaim_name(mut names, "p-", ref)?
+                    }
+                }
+            },
+            ReadCheckpoint(ref) => {
+                let path = history.history_key("e-", ref)
+                if !map.contains(names, path) {
+                    live_reclaim_name(mut names, "e-", ref)?
+                    retained_checkpoint_names(mut lane.client, head, ref, mut names, deadline)?
+                }
+            },
         }
     }
     let released = match lane.export_lease {
@@ -354,7 +360,8 @@ fn add_lease_names(mut lane: ObjectJournalSession, read_packs: ReadPackMaps, mut
 }
 
 pub fn ordinary_cut_names(mut lane: ObjectJournalSession, locator: history.HistoryLocator,
-    read_packs: ReadPackMaps, archive_bound: bool) -> Result[Map[String, ()], types.Failure] {
+    read_packs: ReadPackMaps, archive_bound: bool, deadline: u64) -> Result[Map[String, ()],
+    types.Failure] waits {
     let mut names: Map[String, ()] = map.new()
     if archive_bound {
         for (_, item) in history.locator_rows(locator) {
@@ -363,7 +370,7 @@ pub fn ordinary_cut_names(mut lane: ObjectJournalSession, locator: history.Histo
         for item in history.locator_chunks(locator) {
             live_reclaim_name(mut names, "l-", item)?
         }
-        add_lease_names(mut lane, read_packs, mut names, true)?
+        add_lease_names(mut lane, read_packs, mut names, true, deadline)?
     }
     Ok(take names)
 }
@@ -383,7 +390,7 @@ pub fn reclaim_pass_for_lane(mut lane: ObjectJournalSession, fixed: ObjectReclai
             return Error(Undecided)
         }
     }
-    add_lease_names(mut lane, fixed.read_packs, mut pass.leased, drop_released)?
+    add_lease_names(mut lane, fixed.read_packs, mut pass.leased, drop_released, deadline)?
     archive_reclaim_protect(mut lane, mut pass, deadline)?
     Ok(take pass)
 }

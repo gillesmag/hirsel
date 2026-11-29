@@ -12,8 +12,8 @@ type ReaderPool: send {
 pub opaque type ReaderState: send {
     access: ReadAccess,
     pool: Option[ReaderPool],
-    // A Directory follower's reader keeps its own directory authority, so
-    // its Cold results are witnessed after the follower is gone (§13.5).
+    holder: Option[HolderRead],
+    observed: Option[pages.BucketObservations],
     directory: Option[Dir]
 }
 
@@ -37,7 +37,11 @@ pub fn open_reader(input: ReaderInput, requests_in: Option[Sender[pager.TieredPa
 
 fn make_reader(store: types.StoreKey, opened: u64, take pool: Option[ReaderPool]) -> ReaderState {
     ReaderState(access: ReadAccess(store: store, opened: opened, check: hot_read_access),
-        pool: take pool, directory: None)
+        pool: take pool, holder: None, observed: None, directory: None)
+}
+
+pub fn witness_bucket(mut r: ReaderState, shared: pages.BucketObservations) {
+    r.observed = Some(pages.share_observations(shared))
 }
 
 pub fn witness_directory(mut r: ReaderState, d: Dir) {
@@ -57,18 +61,16 @@ pub fn read_access(r: ReaderState, store: types.StoreKey, opened: u64) -> Result
     (r.access.check)(r.access.store, r.access.opened, store, opened)
 }
 
-pub fn snapshot_pager(r: ReaderState, inventory: pages.TieredReadInventory, opened: u64,
-    branch: u32, root_stamp: u64) -> Result[(pager.TieredPageSource, Arc[pager.TieredReaderGrant],
-    pager.TieredPinRoot), types.Failure] {
+pub fn snapshot_pager(r: ReaderState, lease: Option[Arc[pages.CaptureLease]],
+    inventory: pages.TieredReadInventory, opened: u64, branch: u32, root_stamp: u64) -> Result[(
+    pager.TieredPageSource, Option[ColdWitness], Arc[pager.TieredReaderGrant], pager.TieredPinRoot),
+    types.Failure] {
     let (take requests, take grant): (Option[Sender[pager.TieredPagerMessage]], Arc[
         pager.TieredReaderGrant]) = match r.pool {
         Some(pool) => (Some(channel.sender(pool.requests)), arc.share(pool.grant)),
         None => {
             // A follower with an empty Tiered root can read its journal overlay
             // before it needs a pager. Only a demand requires a request sender.
-            if let None = inventory.directory {
-                return Error(Io(Closed))
-            }
             let empty = manifest.disk_allocation(scoped fn() -> Result[Arc[pager.TieredReaderGrant],
                 types.Failure] {
                 Ok(arc.new(pager.TieredReaderGrant(store: r.access.store, opened, pin_bytes: 0)))
@@ -77,11 +79,10 @@ pub fn snapshot_pager(r: ReaderState, inventory: pages.TieredReadInventory, open
         },
     }
     let source = pager.TieredPageSource(pager: take requests, packs: std.omap.snapshot(
-        inventory.packs), next_stamp: inventory.next_stamp, deadline: 0, witness: reader_witness(r,
-        inventory))
+        inventory.packs), next_stamp: inventory.next_stamp, deadline: 0)
     let root = pager.TieredPinRoot(domain: opened, branch, generation: inventory.generation,
         root_stamp, tails: list.new())
-    Ok((take source, take grant, root))
+    Ok((take source, reader_witness(r, inventory, lease), take grant, root))
 }
 
 pub scoped type ByteLimit = NoLimit | IncludeKey(View[Bytes]) | ExcludeKey(View[Bytes])
@@ -331,16 +332,16 @@ pub fn decode_table_row[K, V, R: shareable + send](decoder: RowDecoder[K, R], su
     Ok((take key, decode(decoder.readers, decoder.table, raw)?))
 }
 
-pub fn snapshot_point[R](r: ReaderState, tree: pages.PageTree, opened: u64, branch: u32,
-    logical: Bytes, decode_row: scoped[view] fn(Option[View[Bytes]]) -> Result[R, types.Failure]) ->
-    Result[R, types.Failure] waits {
+pub fn snapshot_point[R](r: ReaderState, lease: Option[Arc[pages.CaptureLease]],
+    tree: pages.PageTree, opened: u64, branch: u32, logical: Bytes, decode_row: scoped[view] fn(
+    Option[View[Bytes]]) -> Result[R, types.Failure]) -> Result[R, types.Failure] waits {
     if let Some(inventory) = view tree.paging {
         if let Some((_, descriptor)) = std.page.collection_slot(tree.root, list.slice(logical, 0,
             4)) {
             if pages.collection_descriptor(descriptor).residency == ResidentTiered {
-                let (take source, take grant, root) = snapshot_pager(r, inventory, opened, branch,
-                    pages.tree_stamp(tree))?
-                return read_tiered_point(source, grant, root, tree, logical, decode_row)
+                let (take source, take witness, take grant, root) = snapshot_pager(r, lease,
+                    inventory, opened, branch, pages.tree_stamp(tree))?
+                return read_tiered_point(source, witness, grant, root, tree, logical, decode_row)
             }
         }
     }
@@ -386,13 +387,14 @@ pub fn reader_requests(r: ReaderState) -> Option[View[Sender[pager.TieredPagerMe
     }
 }
 
-pub fn decode_snapshot_next[K, V, R: shareable + send](r: ReaderState, tree: pages.PageTree,
-    opened: u64, branch: u32, decoder: RowDecoder[K, R], key: Bytes, raw: Bytes, decode: fn(R, u32,
-    Bytes) -> Result[V, types.Failure]) -> Result[(K, V), types.Failure] waits {
+pub fn decode_snapshot_next[K, V, R: shareable + send](r: ReaderState, lease: Option[Arc[
+    pages.CaptureLease]], tree: pages.PageTree, opened: u64, branch: u32, decoder: RowDecoder[K, R],
+    key: Bytes, raw: Bytes, decode: fn(R, u32, Bytes) -> Result[V, types.Failure]) -> Result[(K, V),
+    types.Failure] waits {
     let (take row_key, take owner) = decode_row_key(decoder, key, raw)?
     let value = if let Some(primary) = view owner {
-        snapshot_point(r, tree, opened, branch, primary, scoped fn(stored: Option[View[Bytes]]) ->
-            Result[V, types.Failure] {
+        snapshot_point(r, lease, tree, opened, branch, primary, scoped fn(stored: Option[View[
+            Bytes]]) -> Result[V, types.Failure] {
             let Some(row) = stored else {
                 return Error(Stale(decoder.table))
             }

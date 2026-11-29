@@ -33,6 +33,8 @@ type OpenPlan: send {
     head_poll_ms: u64,
     checkpoint_entries: u64,
     retain: u8,
+    lease_ms: u64,
+    lease_generations: u64,
     stream_retention_ms: u64,
     streams_per_caller_max: u64,
     // A declared quota must match the recorded quota on a writer reopen.
@@ -421,6 +423,8 @@ fn writer_settings(kind: Kind, o: OpenPlan) -> Settings {
         configured.claim_ms = Some(o.claim_ms)
         configured.head_poll_ms = Some(o.head_poll_ms)
         configured.checkpoint_entries = Some(o.checkpoint_entries)
+        configured.lease_ms = Some(o.lease_ms)
+        configured.lease_generations = Some(o.lease_generations)
         configured.retained_checkpoints = Some(o.retain)
     }
     configured.stream_retention_ms = Some(o.stream_retention_ms)
@@ -508,9 +512,11 @@ fn make_sized_options(kind: Kind, o: Settings, commits: u32, group: u64, checkpo
         DEFAULT_BUCKET_CHECKPOINT_ENTRIES), retain: match o.retained_checkpoints {
         Some(value) => value,
         None => DEFAULT_BUCKET_RETAIN
-    }, stream_retention_ms: history.size_or(o.stream_retention_ms, STREAM_RETENTION_MS),
-        streams_per_caller_max: history.size_or(o.streams_per_caller_max,
-        DEFAULT_STREAMS_PER_CALLER), streams_max: o.streams_max, limits: o.limits)
+    }, lease_ms: history.size_or(o.lease_ms, DEFAULT_LEASE_MS), lease_generations: history.size_or(
+        o.lease_generations, DEFAULT_LEASE_GENERATIONS), stream_retention_ms: history.size_or(
+        o.stream_retention_ms, STREAM_RETENTION_MS), streams_per_caller_max: history.size_or(
+        o.streams_per_caller_max, DEFAULT_STREAMS_PER_CALLER), streams_max: o.streams_max,
+        limits: o.limits)
 }
 
 // The Directory journal worker's grant beyond its group buffer, holding its

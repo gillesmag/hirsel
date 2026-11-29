@@ -1269,10 +1269,10 @@ pub opaque type PubIn: send {
     e: ToPub
 }
 
-type ToPub: send = Released(Release) | RelayJoined(List[Option[RelayTell]]) | Staged(store.Snapshot)
-    | Joined(Join) | Subscribed(u64, u32, Caller, Bytes, Bytes) | WireSubscribed(u64, u32, u64,
-    SubscriptionInput) | Unsubscribed(u64, u32) | Left(u64) | Halt | Drained | RoomRounds(Sender[
-    Latest[RoundAt]]) | EventReleased(Box[EventBoundary])
+type ToPub: send = Released(Release) | RelayJoined(List[Option[RelayTell]]) | RebindReader(Box[
+    store.Reader]) | Staged(store.Snapshot) | Joined(Join) | Subscribed(u64, u32, Caller, Bytes,
+    Bytes) | WireSubscribed(u64, u32, u64, SubscriptionInput) | Unsubscribed(u64, u32) | Left(u64)
+    | Halt | Drained | RoomRounds(Sender[Latest[RoundAt]]) | EventReleased(Box[EventBoundary])
 
 // A session's join, on its first Subscribe: where its content goes, and where the
 // publisher answers with the id it mints for the session.
@@ -1496,6 +1496,7 @@ type Waiting: send {
 }
 
 type Head[G: send, H: shareable + inert + send] {
+    publisher_funded: bool,
     db: store.Db,
     publish_images: bool,
     anonymous: AnonymousStreams,
@@ -2372,12 +2373,6 @@ fn release_held[G: send, H: shareable + inert + send](mut hd: Head[G, H], wait: 
         }
     }
     Ok(())
-}
-
-// H3, V4: every commit so far is durable and released, in commit order.
-fn gate[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Result[(), store.Error] waits {
-    close_group(mut hd)
-    release_held(mut hd, true)
 }
 
 // ---- The publisher, on its one inbox. A Release with a snapshot runs one G2 round to it

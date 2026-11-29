@@ -167,9 +167,8 @@ fn object_follow_replay(mut source: history.ObjectPackRead, latest: history.Hist
             fail("object follower missing remote head")
         }
         if latest.checkpoint.seq <= old.current.entry.seq {
-            let state = failure_result_from_rep(host_stream.copy_follow_state(old_capture.state))?
-            let initial = failure_result_from_rep(pager.journal_replay(take state, old.next_node,
-                limits_to_rep(default_limits())))?
+            let initial = failure_result_from_rep(host_stream.resume_follow_state(old_capture.state,
+                old))?
             failure_result_from_rep(catalog.over_ceiling(failure_result_from_rep(
                 journal.journal_account(initial))?, ceiling))?
             return history_rebase_suffix(mut source, latest, old.current.entry, take initial, Some(
@@ -182,6 +181,10 @@ fn object_follow_replay(mut source: history.ObjectPackRead, latest: history.Hist
 fn object_follow_capture(mut source: history.ObjectPackRead, previous: Option[Arc[
     object_writer.FollowCapture]], expected: Option[StoreId], ceiling: u64, require_fresh: bool) ->
     Result[Option[Arc[object_writer.FollowCapture]], Error] waits {
+    source.replay_domain = match previous {
+        Some(old) => old.log_id,
+        None => 0,
+    }
     cell.set(source.direct_floor, 0u64)
     let old_charge = match previous {
         Some(old) => old.resident,
@@ -241,6 +244,9 @@ fn object_follow_capture_attempt(mut source: history.ObjectPackRead, previous: O
         let Some(old) = view old_capture.remote else {
             fail("object follower missing remote head")
         }
+        if latest.checkpoint.seq <= old.current.entry.seq {
+            failure_result_from_rep(history.observe_follow_head(mut source, latest))?
+        }
         if latest.floor < old.current.floor || latest.entry.seq < old.current.entry.seq {
             return Error(failure_from_rep(format.disk_fault("head", 72, Order)))
         }
@@ -250,7 +256,8 @@ fn object_follow_capture_attempt(mut source: history.ObjectPackRead, previous: O
                 Ok(Some(arc.new(object_writer.FollowCapture(store: latest.store, state: arc.share(
                     old_capture.state), resident: old_capture.resident, remote: Some(
                     host_stream.ObjectFollowHead(current: latest, tag, next_node: old.next_node,
-                    attach: None, head_bytes: list.new(), live_next_seq: 0)), log_id: 0,
+                    tiered: old.tiered, limits: old.limits, attach: None, head_bytes: list.new(),
+                    live_next_seq: 0)), log_id: old_capture.log_id,
                     watermark: old_capture.watermark))))
             })
         }
@@ -278,10 +285,10 @@ fn object_follow_capture_attempt(mut source: history.ObjectPackRead, previous: O
         Error(take problem) => return Error(take problem),
     }
     let resident = failure_result_from_rep(journal.journal_account(replay))?
-    let pager.JournalReplay(state: take built, next_node, ..) = take replay
-    let remote = host_stream.ObjectFollowHead(current: latest, tag, next_node, attach: None,
-        head_bytes: list.new(), live_next_seq: 0)
+    let pager.JournalReplay(state: take built, next_node, tiered, limits, ..) = take replay
+    let remote = host_stream.ObjectFollowHead(current: latest, tag, next_node, tiered, limits,
+        attach: None, head_bytes: list.new(), live_next_seq: 0)
     Ok(Some(failure_result_from_rep(object_writer.follow_capture(store_key_to_rep(
-        store_key_from_rep(latest.store)), take built, resident, Some(remote), 0,
+        store_key_from_rep(latest.store)), take built, resident, Some(remote), source.replay_domain,
         failure_result_from_rep(catalog.stamp_after(next_node))?))?))
 }

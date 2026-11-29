@@ -231,7 +231,11 @@ pub fn look[E: inert, R](r: Reader, s: Snapshot, steps: Option[u64], env: E, bod
     let mut pending: Option[(format.TieredTarget, types.Failure)] = None
     let witness = look_witness(r, s)
     loop {
-        let attempt = pager.call_attempt(tiered, partition, pager.tiered_window(pins))
+        let attempt = if tiered {
+            Some(pager.reader_attempt(partition, pager.tiered_window(pins)))
+        } else {
+            None
+        }
         let looked = look_attempt(s, steps, env, body, attempt, pins.frames)
         let Some(state) = pager.call_attempt_finish(take attempt) else {
             return Ok(take looked)
@@ -240,9 +244,9 @@ pub fn look[E: inert, R](r: Reader, s: Snapshot, steps: Option[u64], env: E, bod
             None => {
                 // The deciding attempt's Cold touches, pin-map hits included,
                 // are decided at this waiting boundary (§13.5 "Cost").
-                if map.len(state.stamps) != 0 {
+                if state.cold {
                     if let Some((w, packs)) = view witness {
-                        failure_result_from_rep(read.decide_cold(w, packs, Ok(())))?
+                        failure_result_from_rep(read.decide_cold(w, packs, None, Ok(())))?
                     }
                 }
                 return Ok(take looked)
@@ -250,12 +254,12 @@ pub fn look[E: inert, R](r: Reader, s: Snapshot, steps: Option[u64], env: E, bod
             Some(AttemptPinLimit(problem)) => return Ok(Refused(Cache(problem), list.new())),
             Some(AttemptAllocation(problem)) => return Ok(Refused(Allocation(problem), list.new())),
             Some(AttemptFold(_)) => fail("store: a read attempt cannot wait for a fold"),
-            Some(AttemptMiss(_)) => {
+            Some(AttemptMiss(target)) => {
                 let SeekKey(sought) = view state.seek else {
                     fail("store: a look's miss has no seek key")
                 }
                 let Some(grant) = read.reader_grant(r.inner) else {
-                    return Error(Io(Closed))
+                    return Error(Missing("pin_bytes"))
                 }
                 let pager_link = read.reader_requests(r.inner)
                 let source = capture_page_source(pager_link, s.roots.collections, s.bases,
@@ -263,7 +267,8 @@ pub fn look[E: inert, R](r: Reader, s: Snapshot, steps: Option[u64], env: E, bod
                 if let Error(problem) = object_writer.serve_tiered_miss(source, clone(pins.root),
                     state, sought, TieredPoint, Some(arc.share(grant)), mut pins, mut pending) {
                     return failure_result_from_rep(match view witness {
-                        Some((w, packs)) => read.decide_cold(w, packs, Error(problem)),
+                        Some((w, packs)) => read.decide_cold(w, packs, Some(format.tiered_frame_id(
+                            target)), Error(problem)),
                         None => Error(problem),
                     })
                 }
@@ -274,17 +279,17 @@ pub fn look[E: inert, R](r: Reader, s: Snapshot, steps: Option[u64], env: E, bod
 
 // The identity a follower capture's Cold roots came from, its primary's or a
 // tail base's, with the reader's directory authority.
-fn look_witness(r: Reader, s: Snapshot) -> Option[(pager.DirectoryWitness, std.omap.OMap[u64,
+fn look_witness(r: Reader, s: Snapshot) -> Option[(read.ColdWitness, std.omap.OMap[u64,
     pages.TieredPagerPack])] {
     if let Some(inventory) = view s.roots.collections.paging {
-        if let Some(w) = read.reader_witness(r.inner, inventory) {
+        if let Some(w) = read.reader_witness(r.inner, inventory, s.lease) {
             return Some((w, std.omap.snapshot(inventory.packs)))
         }
     }
     if let Some(held) = view s.bases {
         for at in 0u64 .. list.len(held) {
             if let Some(inventory) = view held[at].roots.collections.paging {
-                if let Some(w) = read.reader_witness(r.inner, inventory) {
+                if let Some(w) = read.reader_witness(r.inner, inventory, s.lease) {
                     return Some((w, std.omap.snapshot(inventory.packs)))
                 }
             }

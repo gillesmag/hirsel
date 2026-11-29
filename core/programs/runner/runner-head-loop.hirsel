@@ -23,7 +23,7 @@ fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take i
         }
         if let Some(limit) = group_limit {
             if list.len(head.group) >= limit {
-                close_group(mut head)
+                close_group(mut head)?
                 release_held(mut head, false)?
             }
         }
@@ -310,7 +310,7 @@ fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take i
         if list.len(head.group) > 0u64 {
             // The group's sync runs while the head takes later work; its replies wait
             // for that sync (release_held), behind every earlier group's.
-            close_group(mut head)
+            close_group(mut head)?
             let blocking = !head.wakes
             release_held(mut head, blocking)?
             if !closed && none(pause) {

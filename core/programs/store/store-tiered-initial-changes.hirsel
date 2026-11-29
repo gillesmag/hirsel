@@ -51,9 +51,9 @@ fn tiered_initial_changes(attempt: core.Cell[pager.TieredTouchSet], visible: Map
 
 fn snapshot_tiered_initial_changes(r: Reader, s: Snapshot, inventory: pages.TieredReadInventory,
     low: Bytes, high: Bytes, limits: Limits) -> Result[ChangePage, Error] waits {
-    let (take source, take grant, root) = snapshot_pager(r, s, inventory)?
+    let (take source, take witness, take grant, root) = snapshot_pager(r, s, inventory)?
     let empty_hint: Bytes = list.new()
-    retry_tiered_read(source, grant, root, empty_hint, None, TieredForward, scoped fn(
+    retry_tiered_read(source, witness, grant, root, empty_hint, None, TieredForward, scoped fn(
         attempt: core.Cell[pager.TieredTouchSet], visible: Map[pager.TieredCacheKey, Arc[
         format.TieredFrame]]) -> Result[ChangePage, Error] {
         tiered_initial_changes(attempt, visible, s.roots.collections, low, high, limits)

@@ -55,6 +55,7 @@ fn seal_before_events[G: send, H: shareable + inert + send](mut hd: Head[G, H],
 // Capture v before releasing any held workers: stream retirement can write to the head.
 fn release_events[G: send, H: shareable + inert + send](mut hd: Head[G, H], take tail: Arc[
     Emission]) -> Result[(), store.Error] waits {
+    fund_publisher(mut hd)?
     let image = store.snapshot(hd.db)
     let ticket = option.unwrap(replace(mut hd.last, None))
     let group = replace(mut hd.group, list.new())

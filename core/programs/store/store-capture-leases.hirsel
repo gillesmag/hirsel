@@ -1,0 +1,153 @@
+type HolderLeases {
+    floor: Latest[pages.LeaseFloor],
+    live: core.Cell[List[HeldCapture]]
+}
+
+type HeldCapture {
+    token: Arc[pages.CaptureLease],
+    checkpoint: pages.HistoryRef,
+    inventories: List[Arc[pages.TieredReadInventory]]
+}
+
+fn keep_capture_inventory(mut inventories: List[Arc[pages.TieredReadInventory]],
+    tree: pages.PageTree) {
+    if let Some(paging) = view tree.paging {
+        if pages.inventory_reachable(tree.root, true, scoped fn(seq: u64) -> bool {
+            if let Some(pack) = std.omap.get(paging.packs, seq) {
+                return pack.inventory.class == 4
+            }
+            false
+        }) || pages.has_direct_overlay(tree) {
+            list.push(mut inventories, arc.share(paging))
+        }
+    }
+}
+
+fn capture_lease(db: Db, primary: pages.PageTree, bases: pages.TailBases, branch_id: u32) -> Option[
+    Arc[pages.CaptureLease]] {
+    let Some(disk) = view db.disk else {
+        return None
+    }
+    let Some(leases) = view disk.leases else {
+        return None
+    }
+    let mut inventories: List[Arc[pages.TieredReadInventory]] = list.new()
+    keep_capture_inventory(mut inventories, primary)
+    if let Some(tails) = view bases {
+        for i in 0u64 .. list.len(tails) {
+            let tail = view tails[i]
+            if tail.branch == branch_id {
+                keep_capture_inventory(mut inventories, tail.roots.collections)
+            }
+        }
+    }
+    if list.len(inventories) == 0 {
+        return None
+    }
+    let now = host.mono_ns(db.clock)
+    let generation = db.accounting.checkpointed
+    let token = arc.new(pages.CaptureLease(generation,
+        deadline: if disk.options.lease_generations == 0 {
+        now
+    } else {
+        clock.deadline_after_ms(now, disk.options.lease_ms)
+    }))
+    let held = HeldCapture(token: arc.share(token), checkpoint: object_writer.installed_checkpoint(
+        object_state(db)), inventories: take inventories)
+    let evicted = cell.with(leases.live, (take held, now, disk.options.lease_generations),
+        register_capture)
+    if let Some(take next_floor) = take evicted {
+        latest.publish(leases.floor, take next_floor)
+    }
+    Some(take token)
+}
+
+fn prune_captures(mut held: List[HeldCapture], now: u64) {
+    let mut k = 0u64
+    while k < list.len(held) {
+        let ended = now >= held[k].token.deadline || match arc.with_unique(mut held[k].token, fn(
+            mut _token: pages.CaptureLease) {}) {
+            Some(()) => true,
+            None => false,
+        }
+        if ended {
+            let _ = list.remove(mut held, k)
+        } else {
+            k += 1
+        }
+    }
+}
+
+fn register_capture(mut active: List[HeldCapture], take input: (HeldCapture, u64, u64)) -> Option[
+    Arc[pages.LeaseFloor]] {
+    let (take capture, now, limit) = take input
+    prune_captures(mut active, now)
+    if limit == 0 || capture.token.deadline <= now {
+        return None
+    }
+    let mut generations = 1u64
+    let mut previous = capture.token.generation
+    let mut k = list.len(active)
+    while k != 0 {
+        k -= 1
+        if active[k].token.generation != previous {
+            previous = active[k].token.generation
+            generations += 1
+        }
+    }
+    list.push(mut active, take capture)
+    if generations > limit {
+        let oldest = active[0u64].token.generation
+        let next_floor = arc.new(pages.LeaseFloor(generation: int.saturating_add(oldest, 1u64)))
+        while list.len(active) != 0 && active[0u64].token.generation == oldest {
+            let _ = list.remove(mut active, 0)
+        }
+        return Some(take next_floor)
+    }
+    None
+}
+
+fn check_capture_lease(db: Db, s: Snapshot) -> Result[(), Error] {
+    if let Some(token) = s.lease {
+        let state = disk_state(db)
+        let Some(leases) = view state.leases else {
+            return Error(Foreign)
+        }
+        failure_result_from_rep(read.check_holder_lease(token, db.clock, leases.floor))?
+    }
+    Ok(())
+}
+
+fn capture_protection(db: Db) -> Result[object_writer.ReadPackMaps, Error] {
+    let state = disk_state(db)
+    let Some(leases) = view state.leases else {
+        fail("Bucket reclaim needs a lease registry")
+    }
+    let mut held = failure_result_from_rep(cell.with(leases.live, host.mono_ns(db.clock),
+        copy_live_protection))?
+    let tours = manifest.pack_scrubs(state.packs)
+    failure_result_from_rep(types.capacity(list.try_reserve(mut held, list.len(tours))))?
+    for tour in tours {
+        list.push(mut held, ReadPacks(std.omap.snapshot(tour.objects)))
+    }
+    Ok(take held)
+}
+
+fn copy_live_protection(mut active: List[HeldCapture], take now: u64) -> Result[
+    object_writer.ReadPackMaps, types.Failure] {
+    prune_captures(mut active, now)
+    manifest.disk_allocation(scoped fn() -> Result[object_writer.ReadPackMaps, types.Failure] {
+        let mut held: object_writer.ReadPackMaps = list.new()
+        let mut previous: Option[pages.HistoryRef] = None
+        for cap in active {
+            if previous != Some(cap.checkpoint) {
+                list.push(mut held, ReadCheckpoint(cap.checkpoint))
+                previous = Some(cap.checkpoint)
+            }
+            for inventory in cap.inventories {
+                list.push(mut held, ReadPacks(std.omap.snapshot(inventory.packs)))
+            }
+        }
+        Ok(take held)
+    })
+}

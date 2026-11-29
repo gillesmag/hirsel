@@ -427,6 +427,7 @@ fn stream_load_settled(mut read_source: history.ObjectPackRead, head: history.Hi
         head.checkpoint, deadline))?
     let (take mark, take checkpoint_data) = failure_result_from_rep(history.history_checkpoint(
         mut read_source.client, head, deadline))?
+    failure_result_from_rep(history.observe_checkpoint(mut read_source, head, mark))?
     let page_record = failure_result_from_rep(history.history_read_manifest(mut read_source.client,
         head.store, mark, head.checkpoint.seq, deadline))?
     let (take replay, take checkpoint_state) = failure_result_from_rep(
@@ -647,9 +648,10 @@ fn stream_claim_live_attempt[T](take input: history.ObjectPackRead,
         Error(take problem) => return (take input, take side, Error(failure_from_rep(
             take problem))),
     }
-    let history.ObjectPackRead(direct_floor, writer_claim, preview: take preview, archiving,
-        authority_kind, client: take transport, locator: take locator, deadline,
-        admitted_base: take base, stream_root: take stream_root, cache) = take input
+    let history.ObjectPackRead(following, last_domain, replay_domain, observed: take observed,
+        direct_floor, writer_claim, preview: take preview, archiving, authority_kind,
+        client: take transport, locator: take locator, deadline, admitted_base: take base,
+        stream_root: take stream_root, cache) = take input
     let (take client, take reused, take step) = host_stream.stream_claim_live(take transport,
         take side, head.store, head.pair.epoch, tail.inc, no_hold, token, cleanup_ms, deadline,
         take replay, mut link, mut work, scoped fn(mut c: std.object.Client,
@@ -695,8 +697,9 @@ fn stream_claim_live_attempt[T](take input: history.ObjectPackRead,
         ClaimRestart => Ok(None),
         ClaimConflict => stream_claim_conflict(client, head, work.witness),
     }
-    let restored = history.ObjectPackRead(direct_floor, writer_claim, preview: take preview,
-        archiving, authority_kind, client: take client, locator: take locator, deadline,
+    let restored = history.ObjectPackRead(following, last_domain, replay_domain,
+        observed: take observed, direct_floor, writer_claim, preview: take preview, archiving,
+        authority_kind, client: take client, locator: take locator, deadline,
         admitted_base: take base, stream_root: take stream_root, cache)
     (take restored, take reused, take outcome)
 }

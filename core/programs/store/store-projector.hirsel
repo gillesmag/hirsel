@@ -880,8 +880,10 @@ fn owned_pin(db: Db, owner: pages.PinOwner, name: String) -> Option[Snapshot] {
         return None
     }
     let p = pages.holder_pins(db.holders)[k]
-    Some(Snapshot(store: db.store, open: open_number(db), branch: p.branch, head: p.version,
-        roots: pages.share_roots(p.roots), watermark: p.watermark, bases: pages.no_tail_bases()))
+    let lease = capture_lease(db, p.roots.collections, None, p.branch)
+    Some(Snapshot(domain: 0, lease: take lease, store: db.store, open: open_number(db),
+        branch: p.branch, head: p.version, roots: pages.share_roots(p.roots),
+        watermark: p.watermark, bases: pages.no_tail_bases()))
 }
 
 pub fn pin(mut db: Db, name: String, s: Snapshot) -> Result[Ticket, Error] waits {
@@ -930,6 +932,13 @@ fn pin_delta(mut db: Db, owner: pages.PinOwner, name: String, s: Snapshot) -> Re
             db.holders)[slot].roots.keyed)))?
     } else {
         check_manifest_addition(db, manifest.pin_root_bytes(name, s.roots))?
+    }
+    let live_head = match branch_slot(db, s.branch) {
+        Ok(i) => capture_matches_head(s, pages.holder_heads(db.holders)[i]),
+        Error(_) => false,
+    }
+    if !live_head {
+        check_capture_lease(db, s)?
     }
     let serial = pages.holder_next_pin(db.holders)
     let Some(following) = int.checked_add(serial, 1) else {

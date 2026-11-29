@@ -528,9 +528,10 @@ fn run_deferred_migrates(mut ctx: transfer.ChildCutContext, opened: u64, mut pla
         loop {
             let mut batch: List[(Bytes, Bytes)] = list.new()
             {
-                let snap = Snapshot(store: store_key_from_rep(ctx.store), open: opened,
-                    branch: 0u32, head: 0u64, roots: pages.share_roots(plan.schema.roots),
-                    watermark: plan.schema.next_node + 1, bases: pages.no_tail_bases())
+                let snap = Snapshot(domain: 0, lease: None, store: store_key_from_rep(ctx.store),
+                    open: opened, branch: 0u32, head: 0u64, roots: pages.share_roots(
+                    plan.schema.roots), watermark: plan.schema.next_node + 1,
+                    bases: pages.no_tail_bases())
                 let Some(inventory) = view plan.schema.roots.collections.paging else {
                     return Error(Io(Closed))
                 }
@@ -638,8 +639,8 @@ fn run_deferred_index_builds_roots(mut ctx: transfer.ChildCutContext, opened: u6
         loop {
             let mut batch: List[(Bytes, Bytes)] = list.new()
             if source_tiered {
-                let snap = Snapshot(store: store_key_from_rep(ctx.store), open: opened,
-                    branch: 0u32, head: 0u64, roots: pages.share_roots(roots),
+                let snap = Snapshot(domain: 0, lease: None, store: store_key_from_rep(ctx.store),
+                    open: opened, branch: 0u32, head: 0u64, roots: pages.share_roots(roots),
                     watermark: next_node + 1, bases: pages.no_tail_bases())
                 let Some(inventory) = view roots.collections.paging else {
                     return Error(Io(Closed))

@@ -382,11 +382,12 @@ fn start_head[G: send, H: shareable + inert + send](take db: store.Db, take r: R
     }
     let mut reg = take r
     prepare_event_writers(mut reg)
-    let hd = Head(db: take owned, publish_images: images, anonymous: anonymous_streams(),
-        r: take reg, h: take shared, out: take out, busy: map.new(), waiting: list.new(),
-        group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64, cut: false,
-        trigger_drive: take trigger_drive, parked: list.new(), recovery: take recovery,
-        session: take session, upkeep: upkeep(operator.idle_pack_scrub(placing.settings)))
+    let hd = Head(publisher_funded: store.reader_pins_active(owned), db: take owned,
+        publish_images: images, anonymous: anonymous_streams(), r: take reg, h: take shared,
+        out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
+        held: list.new(), wakes: false, minted: 0u64, cut: false, trigger_drive: take trigger_drive,
+        parked: list.new(), recovery: take recovery, session: take session, upkeep: upkeep(
+        operator.idle_pack_scrub(placing.settings)))
     Ok((take hd, take publisher_task))
 }
 

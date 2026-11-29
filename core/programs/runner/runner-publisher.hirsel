@@ -46,6 +46,11 @@ fn run_publisher[G: send, H: shareable + inert + send, T](take r: Registry[G, H]
         let previous = replace(mut staged, None)
         let mut owes: List[Owe] = list.new()
         match take e {
+            RebindReader(take funded) => {
+                b.read_handle = box.unbox(take funded)
+                staged = take previous
+                continue
+            },
             Staged(take candidate) => {
                 let _ = take previous
                 let mut newest = take candidate

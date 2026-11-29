@@ -136,9 +136,9 @@ pub fn stream_follow_make_capture(head: history.HistoryHead, tag: std.object.ETa
     take attach: Option[format.Attach], take head_bytes: Bytes, live_next_seq: u64,
     take replay: pager.JournalReplay) -> Result[StreamFollowMaterial, types.Failure] {
     let resident = journal.journal_account(replay)?
-    let pager.JournalReplay(state: take state, next_node, ..) = take replay
-    let remote = ObjectFollowHead(current: head, tag, next_node, attach: take attach,
-        head_bytes: take head_bytes, live_next_seq)
+    let pager.JournalReplay(state: take state, next_node, tiered, limits, ..) = take replay
+    let remote = ObjectFollowHead(current: head, tag, next_node, tiered, limits,
+        attach: take attach, head_bytes: take head_bytes, live_next_seq)
     Ok(StreamFollowMaterial(store: head.store, state: take state, resident, remote: take remote,
         watermark: catalog.stamp_after(next_node)?))
 }

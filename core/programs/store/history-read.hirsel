@@ -188,6 +188,12 @@ pub fn history_checkpoint(mut client: std.object.Client, head: HistoryHead, dead
     Result[(HistoryMark, Bytes), types.Failure] waits {
     let name = history_read_key("e-", head.checkpoint)?
     let raw = history_read_object(mut client, name, head.checkpoint, deadline)?
+    let mark = checked_checkpoint(name, head, raw)?
+    Ok((take mark, take raw))
+}
+
+fn checked_checkpoint(name: String, head: HistoryHead, raw: Bytes) -> Result[HistoryMark,
+    types.Failure] {
     let mark = manifest.disk_allocation(scoped fn() -> Result[HistoryMark, types.Failure] {
         history_read_mark(name, head.store, head.checkpoint, raw)
     })?
@@ -195,7 +201,7 @@ pub fn history_checkpoint(mut client: std.object.Client, head: HistoryHead, dead
         mark.activation.binding != head.binding {
         return Error(format.disk_fault(name, 112, Malformed))
     }
-    Ok((take mark, take raw))
+    Ok(take mark)
 }
 
 pub fn history_decode_manifest(name: String, id: types.StoreKey, mark: HistoryMark,

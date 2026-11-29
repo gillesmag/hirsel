@@ -1,5 +1,5 @@
-pub type JournalMsg: send = Frame(Bytes, u64) | Barrier | IdleCheck | ObjectPause(Sender[
-    ObjectJournalStart], Receiver[ObjectJournalStart]) | ObjectFresh(Sender[Result[(),
+pub type JournalMsg: send = Frame(Bytes, u64) | Barrier | ObjectStop | IdleCheck | ObjectPause(
+    Sender[ObjectJournalStart], Receiver[ObjectJournalStart]) | ObjectFresh(Sender[Result[(),
     types.Failure]], u64) | ObjectSkipFence(Sender[Result[(), types.Failure]]) | ObjectExportRead(
     journal.ObjectExportFetch) | ObjectArchiveFetch(history.ArchiveFetchReq) | StreamAnswer(
     journal.SlotAck) | ObjectClose(Sender[Result[(), types.Failure]]) | ArchiveSettleTick

@@ -528,7 +528,7 @@ fn follower_request_charge(d: Dir, c: Clock) -> u64 {
     let room = follower_law_room()
     let (outlet, inbox): (Sender[Result[FollowerResponse, Error]], Receiver[Result[FollowerResponse,
         Error]]) = channel.new(1)
-    let command = FollowerCommand(request: box.new(Bind(DirectoryFollow(d, c, 0), None, 0)),
+    let command = FollowerCommand(request: box.new(Bind(DirectoryFollow(d, c), None, 0, 0)),
         reply: take outlet)
     let charge = room - follower_law_room()
     let _ = take command
@@ -989,4 +989,67 @@ fn l66_scan_first(reading: Reader, s: Snapshot, rows: Table[u64, Bytes]) -> Resu
     Bytes)], Error] waits {
     let mut scanned = scan(reading, s, rows, Unbounded, Unbounded)?
     next(reading, mut scanned)
+}
+
+fn witness_law_put(mut client: std.object.Client, key: String, take raw: Bytes) -> Result[(),
+    Error] waits {
+    let due = std.object.deadline_after_ms(client, DF_OP_MS)
+    let (take written, _) = std.object.store(mut client, key, take raw, due)
+    let _ = written ?=> Remote
+    Ok(())
+}
+
+fn restored_witness_faults(sim: BucketSim, tasks: Tasks, mut client: std.object.Client, f: Follower,
+    at: Snapshot, rows: Table[u64, Bytes], path: String, offset: u64) -> Result[(), Error] waits {
+    let mut head_wire: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let due = std.object.deadline_after_ms(client, DF_OP_MS)
+    let _ = failure_result_from_rep(history.history_fetch(mut client, "head", mut head_wire, due))?
+    let capture = failure_result_from_rep(history.history_decode_head(head_wire))?
+    let head = capture.head
+    let name = history.history_key("e-", head.checkpoint)
+    let marker = failure_result_from_rep(history.history_read_object(mut client, name,
+        head.checkpoint, due))?
+    let reading = follower_reader(f, READER_PIN_MIN)?
+    let mut damaged: Bytes = clone(marker)
+    damaged[list.len(damaged) - 1] ^= 1u8
+    witness_law_put(mut client, name, take damaged)?
+    match get(reading, at, rows, 7) {
+        Error(Corrupt(Fault(file: file, why: Checksum, ..))) if file == name => (),
+        _ => fail("invalid MARK digest certified a missing pack"),
+    }
+    witness_law_put(mut client, name, take marker)?
+    let authority = failure_result_from_rep(history.history_config_bytes(capture.config))?
+    let mut changed = head
+    changed.store.hi ^= 1u64
+    let mut amended: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    failure_result_from_rep(history.history_encode_head(mut amended, changed, authority))?
+    witness_law_put(mut client, "head", take amended)?
+    match get(reading, at, rows, 7) {
+        Error(Foreign) => (),
+        _ => fail("foreign HEAD certified a missing pack"),
+    }
+    let _ = std.object.erase(mut client, "head", due) ?=> Remote
+    match get(reading, at, rows, 7) {
+        Error(Remote(NotFound)) => (),
+        _ => fail("unavailable HEAD certified a missing pack"),
+    }
+    let mut missed = head
+    missed.checkpoint.digest ^= 1u64
+    if head.checkpoint.seq == head.entry.seq {
+        missed.entry = missed.checkpoint
+    }
+    let mut unseen: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    failure_result_from_rep(history.history_encode_head(mut unseen, missed, authority))?
+    witness_law_put(mut client, "head", take unseen)?
+    let mut full_key = string.from("cold-reader/")
+    string.push(mut full_key, history.history_key("e-", missed.checkpoint))
+    let work: (Reader, Snapshot, Table[u64, Bytes]) = (take reading, clone(at), clone(rows))
+    let call = task.spawn(tasks, bytes 4194304u64, take work, parked_bucket_read)
+    result.unwrap(std.sim.s3.requested(sim.endpoint, "GET", full_key, 1))
+    witness_law_put(mut client, "head", take head_wire)?
+    match result.unwrap(task.join(take call)) {
+        Error(Corrupt(Fault(file: file, offset: pos, why: Absent))) if file == path && pos ==
+            offset => Ok(()),
+        _ => fail("missed MARK did not retry the retained checkpoint"),
+    }
 }

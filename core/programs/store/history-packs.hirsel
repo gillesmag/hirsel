@@ -13,6 +13,7 @@ type HistoryChunk: send {
 }
 
 pub opaque type HistoryLocator: send {
+    checkpoint: Option[pages.HistoryRef],
     rows: Map[u64, pages.HistoryRef],
     chunks: List[pages.HistoryRef],
     reuse: Map[HistoryChunkKey, HistoryChunk],
@@ -20,7 +21,8 @@ pub opaque type HistoryLocator: send {
 }
 
 pub fn empty_history_locator() -> HistoryLocator {
-    HistoryLocator(rows: map.new(), chunks: list.new(), reuse: map.new(), last_pack: 0)
+    HistoryLocator(checkpoint: None, rows: map.new(), chunks: list.new(), reuse: map.new(),
+        last_pack: 0)
 }
 
 pub fn locator_rows(located: HistoryLocator) -> View[Map[u64, pages.HistoryRef]] in located {
@@ -124,6 +126,7 @@ pub fn history_locator_at(mut client: std.object.Client, id: types.StoreKey,
     checkpoint: pages.HistoryRef, mark: HistoryMark, raw: Bytes, deadline: u64) -> Result[
     HistoryLocator, types.Failure] waits {
     let mut state = empty_history_locator()
+    state.checkpoint = Some(checkpoint)
     let file = history_read_key("e-", checkpoint)?
     history_locator_rows(mut client, id, checkpoint, file, mark.depth, list.slice(raw,
         mark.locate_at, mark.locate_end), mut state, deadline)?
@@ -131,6 +134,10 @@ pub fn history_locator_at(mut client: std.object.Client, id: types.StoreKey,
 }
 
 pub type ObjectPackRead {
+    following: bool,
+    last_domain: u64,
+    replay_domain: u64,
+    observed: Option[pages.BucketObservations],
     direct_floor: core.Cell[u64],
     writer_claim: bool,
     preview: Option[pager.PreviewRead],
@@ -145,9 +152,10 @@ pub type ObjectPackRead {
 }
 
 pub fn history_reader(take client: std.object.Client, deadline: u64) -> ObjectPackRead {
-    ObjectPackRead(direct_floor: cell.new(0u64), writer_claim: false, preview: None,
-        archiving: false, authority_kind: 1, client: take client, locator: empty_history_locator(),
-        deadline, admitted_base: None, stream_root: None, cache: None)
+    ObjectPackRead(following: false, last_domain: 0, replay_domain: 0, observed: None,
+        direct_floor: cell.new(0u64), writer_claim: false, preview: None, archiving: false,
+        authority_kind: 1, client: take client, locator: empty_history_locator(), deadline,
+        admitted_base: None, stream_root: None, cache: None)
 }
 
 pub fn history_list_page(mut client: std.object.Client, locator: HistoryLocator, deadline: u64,

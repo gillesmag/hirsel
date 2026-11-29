@@ -373,6 +373,22 @@ pub fn history_fill_key(mut key: String, lead: String, reference: pages.HistoryR
     std.hex.push_u64(mut key, reference.digest)
 }
 
+pub fn holder_frame_fault(problem: types.Failure, object: Option[pages.HistoryRef], offset: u64) ->
+    Option[types.Failure] {
+    match problem {
+        HistoryMissing(file, None) => Some(format.disk_fault(file, offset, Absent)),
+        Remote(Fatal(Status(403, _))) => {
+            let Some(ref) = object else {
+                return None
+            }
+            let mut name = string.with_capacity(60)
+            history_fill_key(mut name, "p-", ref)
+            Some(format.disk_fault(name, offset, Absent))
+        },
+        _ => None,
+    }
+}
+
 pub fn history_missing_object(path: String, reference: pages.HistoryRef) -> types.Failure {
     let missing_seq = if string.starts_with(path, "e-") {
         Some(reference.seq)

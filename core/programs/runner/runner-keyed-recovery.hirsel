@@ -194,10 +194,12 @@ fn startup_claims[G: send, H: shareable + inert + send](mut db: store.Db, reg: R
 }
 
 fn finish_recovered[G: send, H: shareable + inert + send](mut hd: Head[G, H], mut queue: ClaimQueue,
-    claim: Bytes, settled: store.Receipt) {
+    claim: Bytes, settled: store.Receipt) -> Result[(), store.Error] waits {
+    fund_publisher(mut hd)?
     recovery_replied(mut queue, claim)
     let at = publisher_base(hd.db, hd.publish_images)
     list.push(mut hd.held, Sealed(settled.ticket, take at, list.new()))
+    Ok(())
 }
 
 fn answer_claim_waiters[G: send, H: shareable + inert + send](mut hd: Head[G, H],
@@ -211,7 +213,7 @@ fn answer_claim_waiters[G: send, H: shareable + inert + send](mut hd: Head[G, H]
 
 fn finish_claim_run[G: send, H: shareable + inert + send](mut hd: Head[G, H], mut queue: ClaimQueue,
     take run: ClaimRun, take receipt: store.Receipt) -> Result[(), store.Error] waits {
-    finish_recovered(mut hd, mut queue, run.claim, receipt)
+    finish_recovered(mut hd, mut queue, run.claim, receipt)?
     if list.len(run.waiters) == 0 {
         return Ok(())
     }
@@ -412,7 +414,7 @@ fn begin_keyed_request[G: send, H: shareable + inert + send](mut hd: Head[G, H],
     let Some(take boxed) = replace(mut hd.recovery, None) else {
         return commitless(mut hd, take request, Refused(NoEntry))
     }
-    close_group(mut hd)
+    close_group(mut hd)?
     let mut state = box.unbox(take boxed)
     let outcome = start_keyed_request(mut hd, mut state, take request)
     hd.recovery = Some(box.new(take state))
@@ -448,7 +450,7 @@ fn advance_recovery[G: send, H: shareable + inert + send](mut hd: Head[G, H]) ->
         return Ok(())
     }
     let mut state = box.unbox(take active)
-    close_group(mut hd)
+    close_group(mut hd)?
     let ran = recovery_turn(mut hd, mut state)
     hd.recovery = Some(box.new(take state))
     take ran
@@ -482,7 +484,7 @@ fn resume_recovery[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> 
     let mut state = box.unbox(option.unwrap(replace(mut hd.recovery, None)))
     let ParkedRecovery(run: take run, served: take parked_call) = list.remove(mut state.parked,
         index)
-    close_group(mut hd)
+    close_group(mut hd)?
     let ran: Result[(), store.Error] = if timed_out {
         let _ = store.cancel_parked(mut hd.db, take parked_call)
         enqueue_recovery(mut state.queue, run.claim)

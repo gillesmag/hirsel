@@ -104,8 +104,12 @@ fn stage_tiered_cut(db: Db, delta: HolderDelta, take participants: List[pages.Ro
     let mut packs = failure_result_from_rep(pager.relocate_resident_chunks(resident, disk_state(
         db).packs, compacted, store_key_to_rep(db.store), mut roots, mut next_stamp,
         mut pack_start))?
-    let leases = failure_result_from_rep(pager.lease_cut_inventories(pager.disk_compaction(
-        disk_state(db).tiered), roots))?
+    let leases: List[Arc[pages.TieredReadInventory]] = if object_writer_open(db) {
+        list.new()
+    } else {
+        failure_result_from_rep(pager.lease_cut_inventories(pager.disk_compaction(disk_state(
+            db).tiered), roots))?
+    }
     let pager.TieredCompactStep(probes: take probes, retiring: take retiring, moved: take moved,
         queue: take moving) = take compacted
     let journal = manifest.direct_packs(disk_state(db).packs)
@@ -174,8 +178,7 @@ fn drain_cut(db: Db, pager_link: Option[View[Sender[pager.TieredPagerMessage]]],
         next_stamp)) {
         Ok(paging) => {
             let source = pager.TieredPageSource(pager: Some(channel.sender(requests)),
-                packs: std.omap.snapshot(paging.packs), next_stamp: next_stamp, deadline: 0,
-                witness: None)
+                packs: std.omap.snapshot(paging.packs), next_stamp: next_stamp, deadline: 0)
             failure_result_from_rep(pager.drain_cut_queue(source, manifest.pack_lists(
                 installed).deferred, manifest.pack_lists(installed).deferred_next, mut queue,
                 moving, budget))

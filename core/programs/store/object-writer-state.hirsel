@@ -16,6 +16,7 @@ pub opaque type ObjectWriterState {
     authority_kind: u8,
     origin: Option[history.HistoryOrigin],
     recovered: pages.HistoryRef,
+    installed_checkpoint: pages.HistoryRef,
     entries: u64,
     failed: Option[types.Failure],
     // The host stream the Place is attached to (§12.11.5).
@@ -213,12 +214,12 @@ pub fn activate_worker(take opening: ObjectWorkerOpen, take requests: std.object
         take health_rx), export_lifetime: None, watch: None, terminal: take health_tx,
         locator: take locator, levels: take names_in_order, weak: take waiters, pair: head.pair,
         authority_kind: head.authority_kind, origin: head.origin, recovered: head.checkpoint,
-        entries: head.entry.seq - head.checkpoint.seq, failed: None, stream: attached_sid, attached,
-        has_sealed, drop_attach_on_cut: false, cache, head_entry_seq: head.entry.seq,
-        draft_offset: 72, journal: take frames, acks: take journal_received,
-        accounting: journal.queue_accounting(uncovered), written: take written_receive,
-        written_send: take written_send, synced: Some(take synced_receive), writer: take work,
-        timer: take timer)
+        installed_checkpoint: head.checkpoint, entries: head.entry.seq - head.checkpoint.seq,
+        failed: None, stream: attached_sid, attached, has_sealed, drop_attach_on_cut: false, cache,
+        head_entry_seq: head.entry.seq, draft_offset: 72, journal: take frames,
+        acks: take journal_received, accounting: journal.queue_accounting(uncovered),
+        written: take written_receive, written_send: take written_send, synced: Some(
+        take synced_receive), writer: take work, timer: take timer)
     Ok((take object, force_open_cut))
 }
 
@@ -439,7 +440,7 @@ pub fn set_export_lifetime(mut writer: ObjectWriterState, take lifetime: Option[
 }
 
 pub fn install_cut(mut writer: ObjectWriterState, take cut: PublishedCut) {
-    let PublishedCut(seq, locator: take locator, sid, dropped_attach) = take cut
+    let PublishedCut(checkpoint, locator: take locator, sid, dropped_attach) = take cut
     writer.accounting.uncovered = 0
     writer.accounting.since_cut = 0
     writer.entries = 0
@@ -449,7 +450,8 @@ pub fn install_cut(mut writer: ObjectWriterState, take cut: PublishedCut) {
     if dropped_attach {
         writer.attached = false
     }
-    writer.head_entry_seq = seq
+    writer.installed_checkpoint = checkpoint
+    writer.head_entry_seq = checkpoint.seq
     writer.draft_offset = 72
 }
 
@@ -474,6 +476,8 @@ pub fn close_worker(take state: ObjectWriterState, take prior: Option[types.Fail
         task.cancel(mut t)
         let _ = task.join(take t)
     }
+    // A surviving Reader can still own a fence-request sender.
+    let _ = channel.send(frames, ObjectStop)
     let _ = take frames
     let mut poison = accounting.poison
     let remaining: Option[Receiver[ObjectAck]] = if let Some(_) = poison {
@@ -518,4 +522,8 @@ pub fn close_worker(take state: ObjectWriterState, take prior: Option[types.Fail
 
 pub fn direct_seal_authority(writer: ObjectWriterState) -> (u64, u8) {
     (writer.pair.epoch, writer.authority_kind)
+}
+
+pub fn installed_checkpoint(writer: ObjectWriterState) -> pages.HistoryRef {
+    writer.installed_checkpoint
 }

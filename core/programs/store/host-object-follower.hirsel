@@ -2,6 +2,8 @@ pub type ObjectFollowHead: shareable + send {
     current: history.HistoryHead,
     tag: std.object.ETag,
     next_node: u64,
+    tiered: pager.ReplayTieredAccount,
+    limits: types.LimitsRep,
     attach: Option[format.Attach],
     head_bytes: Bytes,
     live_next_seq: u64
@@ -22,4 +24,12 @@ pub fn copy_follow_state(previous: pages.State) -> Result[pages.State, types.Fai
         Ok(pages.State(tips: take tips, pins: take pins, next_branch: previous.next_branch,
             next_table: previous.next_table))
     })
+}
+
+pub fn resume_follow_state(previous: pages.State, base: ObjectFollowHead) -> Result[
+    pager.JournalReplay, types.Failure] {
+    let mut replay = pager.journal_replay(copy_follow_state(previous)?, base.next_node,
+        base.limits)?
+    replay.tiered = base.tiered
+    Ok(take replay)
 }

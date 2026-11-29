@@ -237,19 +237,32 @@ fn reaches_chunk(page: Arc[std.page.Page], listed: scoped fn(u64) -> bool) -> bo
 }
 
 pub fn needs_read_inventory(root: Arc[std.page.Page], listed: scoped fn(u64) -> bool) -> bool {
+    inventory_reachable(root, false, listed)
+}
+
+// Recovery attaches Memory chunks Hot. A holder still leases their backing
+// for promotion. A follower needs a pager only for actual Cold demands.
+pub fn inventory_reachable(root: Arc[std.page.Page], cold_only: bool, listed: scoped fn(u64) ->
+    bool) -> bool {
     let image = std.page.image_of(root)
     for slot in 0u64 .. std.page.count(image) {
         if std.page.level(image) != 0 {
-            if needs_read_inventory(option.unwrap(std.page.child(root, slot)), listed) {
+            if inventory_reachable(option.unwrap(std.page.child(root, slot)), cold_only, listed) {
                 return true
             }
         } else {
             let desc = unwrap_collection_descriptor(std.page.value_at(root, slot))
             if desc.residency == ResidentTiered {
-                return true
-            }
-            if desc.kind == BlobsCollection && reaches_chunk(option.unwrap(std.page.child(root,
-                slot)), listed) {
+                if !cold_only {
+                    return true
+                }
+                if let Some(child) = std.page.child_slot(root, slot) {
+                    if cold_data_slot(child) {
+                        return true
+                    }
+                }
+            } else if desc.kind == BlobsCollection && reaches_chunk(option.unwrap(std.page.child(
+                root, slot)), listed) {
                 return true
             }
         }
@@ -257,17 +270,26 @@ pub fn needs_read_inventory(root: Arc[std.page.Page], listed: scoped fn(u64) -> 
     false
 }
 
-// Recovery attaches a Memory collection (including its direct chunks) Hot.
-// An empty Tiered collection also has a Hot, empty root.
 pub fn cold_collection_root(root: Arc[std.page.Page]) -> bool {
-    let image = std.page.image_of(root)
-    for slot in 0u64 .. std.page.count(image) {
-        if std.page.level(image) == 0 {
-            if let Some(ColdPage(_)) = std.page.child_slot(root, slot) {
+    inventory_reachable(root, true, fn(_seq: u64) -> bool {
+        false
+    })
+}
+
+fn cold_data_slot(slot: std.page.Slot) -> bool {
+    let HotPage(page) = view slot else {
+        return true
+    }
+    let image = std.page.image_of(page)
+    for i in 0u64 .. std.page.count(image) {
+        if let Some(child) = std.page.child_slot(page, i) {
+            if cold_data_slot(child) {
                 return true
             }
-        } else if cold_collection_root(option.unwrap(std.page.child(root, slot))) {
-            return true
+        } else if let Some(BlobEdge(edge)) = std.page.owning_edge(image, i) {
+            if let Some(ColdBlob(_)) = std.page.blob_slot(page, edge.body) {
+                return true
+            }
         }
     }
     false

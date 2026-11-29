@@ -250,6 +250,18 @@ Store binds this `u64` at open. Bucket writers. Defaults to 4096 entries. Requir
 
 Store binds this `u8` at open. Bucket writers. Defaults to 2 checkpoints. Accepts 1 through 255. Leases and pins still protect their roots.
 
+<a id="store-lease-ms"></a>
+
+## `store.lease_ms`
+
+Store binds this `u64` at open. Bucket writers. A capture's generation lease expires after this many milliseconds. Defaults to 300000. Zero expires it immediately.
+
+<a id="store-lease-generations"></a>
+
+## `store.lease_generations`
+
+Store binds this `u64` at open. Bucket writers. The maximum number of distinct generations protected by live captures. Defaults to 8. Zero disables protection.
+
 <a id="store-stream-retention-ms"></a>
 
 ## `store.stream_retention_ms`

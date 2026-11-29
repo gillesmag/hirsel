@@ -93,6 +93,14 @@ fn tiered_pager_handle(mut input: pager.TieredPagerInput, mut private_cache: pag
             let delivered = read_tiered_index_frame(mut input, owner, request)
             let _ = channel.send(answer, take delivered)
         },
+        PagerWitness(observed, answer) => {
+            let result = match input {
+                PagerObjects(client, op_ms, _, _) => history.refresh_missing_capture(client, op_ms,
+                    owner, observed),
+                PagerLocal(..) => Error(Foreign),
+            }
+            let _ = channel.try_send(answer, take result)
+        },
         PagerKick => (),
     }
 }

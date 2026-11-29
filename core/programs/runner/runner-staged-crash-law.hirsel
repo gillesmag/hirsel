@@ -179,12 +179,12 @@ pub fn staged_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, 
         fail("L61: effect did not commit")
     }
     let Mailbox(to: take held_to, from: take held, ..) = result.unwrap(mailbox(8u64))
-    let mut hd: Head[(), ()] = Head(db: take db, publish_images: true,
-        anonymous: anonymous_streams(), r: registry(), h: arc.new(()), out: take held_to,
-        busy: map.new(), waiting: list.new(), group: list.new(), last: Some(ticket),
-        held: list.new(), wakes: false, minted: 0u64, cut: false, trigger_drive: None,
+    let mut hd: Head[(), ()] = Head(publisher_funded: store.reader_pins_active(db), db: take db,
+        publish_images: true, anonymous: anonymous_streams(), r: registry(), h: arc.new(()),
+        out: take held_to, busy: map.new(), waiting: list.new(), group: list.new(), last: Some(
+        ticket), held: list.new(), wakes: false, minted: 0u64, cut: false, trigger_drive: None,
         parked: list.new(), recovery: None, session: None, upkeep: upkeep(true))
-    close_group(mut hd)
+    result.unwrap(close_group(mut hd))
     let Ok(PubIn(e: Staged(take next))) = channel.try_receive(held) else {
         fail("L61: effect did not stage")
     }

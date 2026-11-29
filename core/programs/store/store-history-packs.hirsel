@@ -6,10 +6,11 @@ fn history_paged_capture(mut source: history.ObjectPackRead, head: history.Histo
 
 fn history_paged_load(mut source: history.ObjectPackRead, head: history.HistoryHead,
     ceiling: Option[u64]) -> Result[(pager.JournalReplay, manifest.LoadedPageStore), Error] waits {
-    let chain = failure_result_from_rep(history.history_suffix(mut source.client, head,
-        head.checkpoint, source.deadline))?
     let (take mark, take checkpoint_data) = failure_result_from_rep(history.history_checkpoint(
         mut source.client, head, source.deadline))?
+    failure_result_from_rep(history.observe_checkpoint(mut source, head, mark))?
+    let chain = failure_result_from_rep(history.history_suffix(mut source.client, head,
+        head.checkpoint, source.deadline))?
     let page_record = failure_result_from_rep(history.history_read_manifest(mut source.client,
         head.store, mark, head.checkpoint.seq, source.deadline))?
     let (take replay, take loaded) = failure_result_from_rep(object_writer.history_open_checkpoint(

@@ -28,7 +28,8 @@ type TieredIntent: send {
 type TieredTouch {
     stamp: u64,
     payload: u64,
-    miss: Option[format.TieredTarget]
+    miss: Option[format.TieredTarget],
+    cold: bool
 }
 
 // One more key path a batch demands: the Cold target a key missed at, the
@@ -56,6 +57,8 @@ type TieredGather: send {
 pub type TieredTouchSet: send {
     stamps: Map[u64, ()],
     touched_bytes: u64,
+    cold: bool,
+    resident_only: bool,
     partition: u64,
     seek: TieredSeek,
     values: TieredValues,
@@ -73,15 +76,23 @@ pub type TieredTouchSet: send {
 }
 
 fn tiered_touch_set(partition: u64) -> TieredTouchSet {
-    TieredTouchSet(stamps: map.new(), touched_bytes: 0, partition: partition, seek: SeekOperation,
-        values: ValuesNone, sibling_window: 0, ahead: NoAhead, siblings: list.new(),
-        gather: TieredGather(on: false, full: false, seek: list.new(), values: ValuesNone,
-        paths: list.new()), stopped: None, intent: None, source: 0, miss_source: 0)
+    TieredTouchSet(stamps: map.new(), touched_bytes: 0, cold: false, resident_only: false,
+        partition: partition, seek: SeekOperation, values: ValuesNone, sibling_window: 0,
+        ahead: NoAhead, siblings: list.new(), gather: TieredGather(on: false, full: false,
+        seek: list.new(), values: ValuesNone, paths: list.new()), stopped: None, intent: None,
+        source: 0, miss_source: 0)
 }
 
 pub fn tiered_attempt(partition: u64, window: u64) -> core.Cell[TieredTouchSet] {
     let mut state = tiered_touch_set(partition)
     state.sibling_window = window
+    cell.new(take state)
+}
+
+pub fn reader_attempt(partition: u64, window: u64) -> core.Cell[TieredTouchSet] {
+    let mut state = tiered_touch_set(partition)
+    state.sibling_window = window
+    state.resident_only = partition == 0
     cell.new(take state)
 }
 
@@ -140,10 +151,21 @@ pub fn call_attempt_finish(take attempt: Option[core.Cell[TieredTouchSet]]) -> O
 }
 
 fn tiered_touch_entry(mut a: TieredTouchSet, take t: TieredTouch) -> bool {
-    let TieredTouch(stamp: stamp, payload: payload, miss: take miss) = take t
+    let TieredTouch(stamp: stamp, payload: payload, miss: take miss, cold: cold) = take t
     tiered_settle(mut a)
     if let Some(_) = a.stopped {
         return tiered_gather_touch(mut a, stamp, payload, take miss)
+    }
+    if cold {
+        a.cold = true
+    }
+    if a.resident_only {
+        if let Some(take target) = take miss {
+            a.miss_source = a.source
+            a.stopped = Some(AttemptMiss(take target))
+            return false
+        }
+        return true
     }
     if map.contains(a.stamps, stamp) {
         return true
@@ -268,7 +290,7 @@ pub fn tiered_blocked(attempt: core.Cell[TieredTouchSet]) -> bool {
 // image length, a Hot BLOB passes 8 + value length, and Cold uses the edge.
 pub fn tiered_touch(attempt: core.Cell[TieredTouchSet], stamp: u64, payload: u64, take miss: Option[
     format.TieredTarget]) -> bool {
-    cell.with(attempt, TieredTouch(stamp: stamp, payload: payload, miss: take miss),
+    cell.with(attempt, TieredTouch(stamp: stamp, payload: payload, miss: take miss, cold: false),
         tiered_touch_entry)
 }
 
@@ -385,7 +407,8 @@ pub fn tiered_resolve_cold(attempt: core.Cell[TieredTouchSet], visible: Map[Tier
         Some(_) => None,
         None => Some(take owned),
     }
-    if !tiered_touch(attempt, facts.stamp, facts.len, take miss) {
+    if !cell.with(attempt, TieredTouch(stamp: facts.stamp, payload: facts.len, miss: take miss,
+        cold: true), tiered_touch_entry) {
         return Ok(None)
     }
     let frame = option.unwrap(found)

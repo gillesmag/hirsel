@@ -1,4 +1,5 @@
 type DiskState {
+    leases: Option[HolderLeases],
     scrub_reader: Option[(std.object.Opener, u64)],
     preview: Option[pager.PreviewRead],
     random: Random,
@@ -132,6 +133,7 @@ fn start_bound_archive(take opened: Db, d: Dir, take sink: std.object.Client,
 
 type ObjectWriterOpen {
     uncovered: u64,
+    leases: HolderLeases,
     db: Db,
     register: history.HistoryRegister,
     metadata: Bytes,
@@ -178,6 +180,10 @@ fn prepare_object_writer(tasks: Tasks, mut opening: Option[history.ObjectPackRea
             None => fail("object writer requires a source"),
         }
         Ok(history.HistoryConfig(place: take place, levels: take names_in_order))
+    })?
+    let leases = disk_allocation(fn() -> Result[HolderLeases, Error] {
+        Ok(HolderLeases(floor: latest.new(arc.new(pages.LeaseFloor(generation: 0))), live: cell.new(
+            list.new())))
     })?
     let genesis_authority = failure_result_from_rep(history.history_config_bytes(declaration))?
     let mut workspace = failure_result_from_rep(history.history_buffers(
@@ -257,7 +263,7 @@ fn prepare_object_writer(tasks: Tasks, mut opening: Option[history.ObjectPackRea
         history.set_open_base_forks(mut blank, take forks)
     }
     let history.HistoryConfig(levels: take names_in_order, ..) = take declaration
-    Ok(ObjectWriterOpen(uncovered, db: take started, register: take register,
+    Ok(ObjectWriterOpen(uncovered, leases: take leases, db: take started, register: take register,
         metadata: take metadata, workspace: take workspace, blank: take blank,
         journal_worker: take journal_worker, tiered: take tiered, claim: take claim,
         options: take held_options, levels: take names_in_order, link: take link))
@@ -412,7 +418,7 @@ fn open_bucket_writer(tasks: Tasks, take config: ObjectAuthorityConfig, c: Clock
                 archive: take archive), authority_kind)))
         },
     }
-    let ObjectWriterOpen(uncovered, db: take started, register: take register,
+    let ObjectWriterOpen(uncovered, leases: take leases, db: take started, register: take register,
         metadata: take metadata, workspace: take workspace, blank: take blank,
         journal_worker: take journal_worker, tiered: take tiered, claim: take claim,
         options: take held_options, levels: take names_in_order, link: take link) = take prepared
@@ -452,12 +458,13 @@ fn open_bucket_writer(tasks: Tasks, take config: ObjectAuthorityConfig, c: Clock
     db.accounting.checkpointed = generation
     catalog.restore_fence(mut db.schema, fence)
     db.accounting.page_resident = manifest.resident_location_charge(manifest.pack_locations(pages))
-    db.disk = Some(DiskState(scrub_reader: Some((take scrub_reader, op_ms)),
-        preview: take source_preview, random: r, open: head.pair.epoch, options: take held_options,
-        transfer: transfer.new_state(), retention: journal.record_retention(head.checkpoint.seq),
-        packs: take pages, archive_hold: manifest.recovered_archive_hold(binding_id, None,
-        head.checkpoint.seq, list.new()), pending_binding: None, archiver: None,
-        backend: ObjectBackend(take object), tasks, tiered: take tiered))
+    db.disk = Some(DiskState(leases: Some(take leases), scrub_reader: Some((take scrub_reader,
+        op_ms)), preview: take source_preview, random: r, open: head.pair.epoch,
+        options: take held_options, transfer: transfer.new_state(),
+        retention: journal.record_retention(head.checkpoint.seq), packs: take pages,
+        archive_hold: manifest.recovered_archive_hold(binding_id, None, head.checkpoint.seq,
+        list.new()), pending_binding: None, archiver: None, backend: ObjectBackend(take object),
+        tasks, tiered: take tiered))
     // Forced open-time cut (§12.11.5 step 7, AP16): a refused cut does not fail open.
     if force_open_cut {
         if let Ok(cut_ticket) = checkpoint(mut db) {
@@ -672,14 +679,24 @@ fn object_cut_work(mut db: Db, mut lane: object_writer.ObjectJournalSession,
         manifest.prune_pack_scrubs(mut state.packs)
         pager.prune_leases(mut state.tiered)
     })
-    let mut staged = stage_tiered_cut(db, delta, take roots, branches, heads, promote, pack_bytes,
+    let staging = stage_tiered_cut(db, delta, take roots, branches, heads, promote, pack_bytes,
         order.max(object_writer.cut_next_pack(lane), manifest.pack_allocation_next(disk_state(
-        db).packs)))?
+        db).packs)))
+    if let Error(Corrupt(fault)) = view staging {
+        if let Absent = fault.why {
+            if let Some(name) = object_writer.history_parse_name(fault.file) {
+                if name.kind == b'p' {
+                    let deadline = object_writer.paused_deadline(lane)
+                    failure_result_from_rep(object_writer.probe_paused_writer(mut lane, deadline))?
+                }
+            }
+        }
+    }
+    let mut staged = staging?
     pages.set_next_node(mut db.holders, staged.stamp_end - 1)
     raise_materialized_pin(mut delta, staged)
     let holders = failure_result_from_rep(pager.sealed_cut_holders(take participants_held, staged))?
-    let read_packs = failure_result_from_rep(object_writer.reclaim_read_packs(
-        staged.compaction.held, manifest.pack_scrubs(disk_state(db).packs)))?
+    let read_packs = capture_protection(db)?
     let mut base = cut_page_base(db, holders, staged)?
     let lineage_rows = settle_lineage_kills(cut_lineage_rows(db, delta, branches,
         staged.queue.added)?, db, delta, staged.queue, mut base.locations.packs)?
@@ -734,7 +751,7 @@ fn object_cut_work(mut db: Db, mut lane: object_writer.ObjectJournalSession,
             object_writer.object_locator(object_state(db)), mut locator, check_target,
             mut workspace, now))?
         let ordinary_keys = failure_result_from_rep(object_writer.ordinary_cut_names(mut lane,
-            locator, read_packs, cut_binding != 0))?
+            locator, read_packs, cut_binding != 0, now))?
         let retained = failure_result_from_rep(object_writer.archive_retain_for_cut_with_live(
             mut lane, previous, old.checkpoint, seq, disk_state(db).options.retain, cut_binding,
             disk_state(db).archive_hold.hold_bytes, disk_state(db).archive_hold.hold_bytes_explicit,

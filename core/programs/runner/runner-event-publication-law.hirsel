@@ -162,11 +162,11 @@ fn board_socket_trial(d: Dir, clock: Clock, random: Random, tasks: Tasks, poison
     }
     let _ = result.unwrap(channel.receive(writes))
     let (hold, pending): (Sender[PubIn], Receiver[PubIn]) = channel.new(3u64)
-    let mut hd = Head(db: take db, publish_images: true, anonymous: anonymous_streams(),
-        r: take reg, h: arc.new(take handles), out: take hold, busy: map.new(), waiting: list.new(),
-        group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64, cut: false,
-        trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
-        true))
+    let mut hd = Head(publisher_funded: store.reader_pins_active(db), db: take db,
+        publish_images: true, anonymous: anonymous_streams(), r: take reg, h: arc.new(take handles),
+        out: take hold, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
+        held: list.new(), wakes: false, minted: 0u64, cut: false, trigger_drive: None,
+        parked: list.new(), recovery: None, session: None, upkeep: upkeep(true))
     if poison {
         let handles_at_commit = Qh(t: clone(hd.h.t))
         let decided = result.unwrap(store.run(mut hd.db, None, handles_at_commit, crash_event_body))

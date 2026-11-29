@@ -333,6 +333,85 @@ fn restart_cache_config(c: Clock, r: Random, tasks: Tasks, n: Net, endpoint: Str
     take config
 }
 
+fn cold_budget_backing(c: Clock, r: Random, tasks: Tasks, n: Net, endpoint: String, key: Secret,
+    cache: Option[Dir]) -> BucketBacking {
+    let PlaceConfig(backing: take source, ..) = capture_budget_config(c, r, tasks, n, endpoint, key)
+    let Bucket(take backing) = take source else {
+        fail("expected a Bucket backing")
+    }
+    let mut selected = take backing
+    selected.place.prefix = "cold-publisher/"
+    if let Some(d) = cache {
+        selected.cache = Some((d, 1048576u64))
+    }
+    take selected
+}
+
+fn restored_publisher_rows(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, endpoint: String,
+    key: Secret) -> Result[(), String] waits {
+    let mut sizes = store.default_settings()
+    sizes.resident_limit = Some(182375272u64)
+    sizes.pack_bytes = Some(65536u64)
+    sizes.group_bytes = Some(65536u64)
+    sizes.checkpoint_bytes = Some(65536u64)
+    let directory = store.writer_opening(Directory, 2147483648u64, sizes)
+    let backup = triggers.law_directory(d)
+    let mut parent = result.unwrap(store.open(tasks, triggers.law_directory(d), c, r, directory))
+    let data = result.unwrap(install_subs_data(mut parent))
+    set(mut parent, data.t, 0, 1)
+    set(mut parent, data.t, 1, 27)
+    set(mut parent, data.t, 2, 38)
+    let (_, id) = store.table_identity(data.t)
+    result.unwrap(store.set_residency(mut parent, id, Tiered))
+    let attempt = backup_law_attempt(7)
+    let job = result.unwrap(store.begin_backup(mut parent, backup, clone(attempt)))
+    let _ = result.unwrap(store.export_copy(take job))
+    store.release_export(mut parent, attempt)
+    result.unwrap(store.close(take parent))
+    let BucketBacking(place: take place, credentials: take credentials, lanes: lanes, op_ms: op_ms,
+        ..) = cold_budget_backing(c, r, tasks, n, endpoint, key, None)
+    let mut dst = result.unwrap(std.object.start(n, tasks, take place, take credentials, None,
+        System, c, r, lanes, std.clock.deadline_after_ms(host.mono_ns(c), op_ms)))
+    let child = result.unwrap(store.restore_to_bucket(tasks, StampedBackup(backup), mut dst,
+        "bucket", store.RestoreNamespaces(source_place: None, host_stream: None),
+        triggers.law_directory(d), c, r, directory, Latest, store.restore_attempt(r), 30000u64,
+        store.plain_restore_release))
+    let _ = take dst
+    sizes.create = Some(false)
+    let mut options = store.writer_opening(Bucket(lanes), 2147483648u64, sizes)
+    options.expect = Some(child.child)
+    let mounts: Inline[Option[Dir], 2] =[None, Some(d)]
+    for cache in mounts {
+        let backing = cold_budget_backing(c, r, tasks, n, endpoint, key, cache)
+        let (take db, _) = open_backing(Bucket(take backing), options, tasks, c,
+            r) ?=> |problem| start_text(backing_start_error(take problem))
+        let mut owned = take db
+        let rows = result.unwrap(store.table(mut owned, "data", std.codec.key_u64(),
+            std.codec.of_u64()))
+        let at = store.main_commit_version(owned)
+        let (take to, take publisher_task) = start_publisher(owned, true, placing_at(code.describe(
+            subs_place), 1048576u64), 1048576u64, arc.new(Qh(t: take rows)), result.unwrap(mailbox(
+            8)), tasks, 4194304u64) ?=> |problem| start_text(Open(take problem))
+        let who = fixture_owner(to, law_caller(1))
+        fixture_subscribe(who, 1, query_key(code.describe(q1)), no_arg())
+        let reply = result.unwrap(fixture_receive(who))
+        fixture_close(take who)
+        let _ = channel.send(to, PubIn(e: Halt))
+        result.unwrap(task.join(take publisher_task))
+        result.unwrap(store.close(take owned))
+        let Batched(batch) = take reply else {
+            return Error("Cold publication did not deliver a Batch")
+        }
+        if batch.version != at || list.len(batch.complete) != 1 || batch.complete[0] != 1 ||
+            list.len(batch.rows) != 2 || batch.rows[0].value != Some(sim_release_bytes(
+            std.codec.of_u64(), 27u64)) || batch.rows[1].value != Some(sim_release_bytes(
+            std.codec.of_u64(), 38u64)) {
+            return Error("published Cold rows differ from the restored source")
+        }
+    }
+    Ok(())
+}
+
 @test
 fn bucket_reopens_without_objects_cache(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) ->
     Result[(), String] waits {
@@ -358,6 +437,7 @@ fn bucket_reopens_without_objects_cache(d: Dir, c: Clock, r: Random, tasks: Task
     reopen_cached_bucket(restart_cache_config(c, r, tasks, n, endpoint, key, dir), id)?
     result.unwrap(std.dir.remove_all(dir, "objects-cache"))
     reopen_cached_bucket(restart_cache_config(c, r, tasks, n, endpoint, key, dir), id)?
+    restored_publisher_rows(dir, c, r, tasks, n, endpoint, key)?
     result.unwrap(std.dir.remove_all(d, leaf))
     let _ = task.cancel_join(take server)
     Ok(())

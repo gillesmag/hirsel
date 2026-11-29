@@ -9,6 +9,9 @@ fn fold_frame(source: TieredPageSource, target: format.TieredTarget) -> Result[A
     let fetched = fold_frame_at(source, target)
     match take fetched {
         Error(Corrupt(take fault)) => {
+            if let Absent = fault.why {
+                return Error(Corrupt(take fault))
+            }
             let mut malformed_fault = take fault
             malformed_fault.why = Malformed
             Error(Corrupt(take malformed_fault))
@@ -39,8 +42,23 @@ pub fn fold_frame_at(source: TieredPageSource, target: format.TieredTarget) -> R
     let Some(requests) = view source.pager else {
         return Error(Io(Closed))
     }
+    let object = request.object
     channel.send(requests, PagerRead(take request, take answer)) ?=> |_| Io(Closed)
-    channel.receive(delivered) ?=> |_| Io(Closed)
+    cut_frame_reply(channel.receive(delivered) ?=> |_| Io(Closed), object, format.tiered_frame_id(
+        target).offset)
+}
+
+// A pack GET has released its transport lane before the paused journal owner
+// decides whether the missing object belongs to its current writer pair.
+fn cut_frame_reply[T](take reply: Result[T, types.Failure], object: Option[pages.HistoryRef],
+    offset: u64) -> Result[T, types.Failure] {
+    match take reply {
+        Error(take problem) => match holder_frame_fault(problem, object, offset) {
+            Some(take absent) => Error(take absent),
+            None => Error(take problem),
+        },
+        Ok(take value) => Ok(take value),
+    }
 }
 
 fn fold_cold_path(cut: TieredPageSource, base: std.page.PagePtr, key: Bytes) -> Result[List[Arc[

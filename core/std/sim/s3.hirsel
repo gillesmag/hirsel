@@ -30,7 +30,7 @@ pub type Hold: send {
 pub type Until: send = Requested(String, String, u64) | Applied(String, String, u64) | At(u64)
     | Never
 
-pub type Then: send = Apply | Drop | ApplyLoseReply
+pub type Then: send = Apply | Drop | ApplyLoseReply | DenyAccess
 
 /// A decision in application order. Status zero denotes a pre-dispatch reset.
 pub type Request: send {
@@ -1307,6 +1307,11 @@ fn flush(config: Config, gate: Gate, mut schedule: Schedule, mut bucket: Bucket,
         let Pending(peer: id, nth, fault, spare, incoming: take input, then, ..) = take saved
         let decision = match then {
             Drop => Decision(response: None, reset: true, applied: false, head: false),
+            DenyAccess => {
+                record(mut bucket, id, input.target, 403, false, clock)
+                Decision(response: Some(error(403, "AccessDenied")), reset: false, applied: false,
+                    head: input.target.method == "HEAD")
+            },
             _ => {
                 let target = RequestKey(method: clone(input.target.method), key: clone(
                     input.target.key))

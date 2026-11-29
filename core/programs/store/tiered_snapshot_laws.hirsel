@@ -45,8 +45,8 @@ fn l62_prepare_snapshot_pages(mut db: Db, d: Dir, collection: u32, pack_seq: u64
     }
     let (take packs, _) = std.omap.insert(mut ids, initial, pack_seq, pages.TieredPagerPack(
         inventory: inventory, object: None))
-    tree.paging = Some(arc.new(pages.TieredReadInventory(directory: None, packs: take packs,
-        generation: 1, next_stamp: 1u64 << 62)))
+    tree.paging = Some(arc.new(pages.TieredReadInventory(checkpoint: None, directory: None,
+        packs: take packs, generation: 1, next_stamp: 1u64 << 62)))
     pages.set_head_collection(mut db.holders, 0u64, take tree)
     pages.set_next_node(mut db.holders, draw - 1)
     // The collection's row charge moves from the Memory account to the

@@ -160,10 +160,11 @@ fn trigger_law_head(take db: store.Db, c: Clock, tasks: Tasks, take to: Sender[H
         take config, trigger_law_attempts(running)))
     let reg = result.unwrap(placed(code.describe(trigger_law_places), 1048576u64))
     let (out, from): (Sender[PubIn], Receiver[PubIn]) = channel.new(32u64)
-    let head = Head(db: take db, publish_images: true, anonymous: anonymous_streams(), r: take reg,
-        h: arc.new(take h), out: take out, busy: map.new(), waiting: list.new(), group: list.new(),
-        last: None, held: list.new(), wakes: false, minted: 0u64, cut: false, trigger_drive: Some(
-        take drive), parked: list.new(), recovery: None, session: None, upkeep: upkeep(true))
+    let head = Head(publisher_funded: store.reader_pins_active(db), db: take db,
+        publish_images: true, anonymous: anonymous_streams(), r: take reg, h: arc.new(take h),
+        out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
+        held: list.new(), wakes: false, minted: 0u64, cut: false, trigger_drive: Some(take drive),
+        parked: list.new(), recovery: None, session: None, upkeep: upkeep(true))
     (take head, take from, take running)
 }
 

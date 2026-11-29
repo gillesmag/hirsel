@@ -188,13 +188,13 @@ fn follower_pager_store(response: FollowerResponse) -> Option[types.StoreKey] {
 
 fn follower_needs_pager(tree: pages.PageTree) -> bool {
     if let Some(_) = tree.paging {
-        return pages.cold_collection_root(tree.root)
+        return pages.cold_collection_root(tree.root) || pages.has_direct_overlay(tree)
     }
     false
 }
 
 fn follower_reply(source: object_writer.FollowerSource, tasks: Tasks,
-    funding: pager.TieredPagerFunding, opened: u64, mut local: Option[(Sender[
+    funding: pager.TieredPagerFunding, opened: u64, op_ms: u64, mut local: Option[(Sender[
     pager.TieredPagerMessage], Task[()])], outlet: Sender[Result[FollowerResponse, Error]],
     take candidate: Result[FollowerResponse, Error]) -> bool waits {
     let response = match take candidate {
@@ -205,31 +205,52 @@ fn follower_reply(source: object_writer.FollowerSource, tasks: Tasks,
         },
     }
     if let None = local {
-        if let DirectorySource(d, _) = source {
-            if let Some(id) = follower_pager_store(response) {
-                let started: Result[(Sender[pager.TieredPagerMessage], Task[()]), Error] =
-                    if funding.cache_bytes == 0 {
-                    Error(Missing("cache_bytes"))
-                } else {
-                    failure_result_from_rep(object_writer.start_tiered_pager(tasks, id, opened,
-                        PagerDirectory(d), funding, pager.TIERED_PAGER_QUEUE))
+        if let Some(id) = follower_pager_store(response) {
+            let started: Result[(Sender[pager.TieredPagerMessage], Task[()]), Error] =
+                if funding.cache_bytes == 0 {
+                Error(Missing("cache_bytes"))
+            } else {
+                let authority = disk_allocation(scoped fn() -> Result[pager.TieredPagerSource,
+                    Error] {
+                    match source {
+                        DirectorySource(d, _) => Ok(PagerDirectory(d)),
+                        ObjectSource(remote) => match view remote.preview {
+                            Some(preview) => Ok(PreviewBucket(std.object.opener(remote.client),
+                                op_ms, remote.cache, pager.share_preview(preview))),
+                            None => Ok(PagerBucket(std.object.opener(remote.client), op_ms,
+                                remote.cache)),
+                        },
+                    }
+                })
+                match take authority {
+                    Ok(take prepared) => failure_result_from_rep(object_writer.start_tiered_pager(
+                        tasks, id, opened, take prepared, funding, pager.TIERED_PAGER_QUEUE)),
+                    Error(take problem) => Error(take problem),
                 }
-                match take started {
-                    Ok(take link) => {
-                        local = Some(take link)
-                    },
-                    Error(take problem) => {
-                        let _ = channel.send(outlet, Error(take problem))
-                        return false
-                    },
-                }
+            }
+            match take started {
+                Ok(take link) => {
+                    local = Some(take link)
+                },
+                Error(take problem) => {
+                    let _ = channel.send(outlet, Error(take problem))
+                    return false
+                },
             }
         }
     }
     // Both messages use the caller's single reply slot. The sender does not
     // enlarge the §12.5 request charge, including for a resident follower.
     if let Some(pair) = local {
-        if let Error(_) = channel.send(outlet, Ok(PagerReady(channel.sender(pair.0)))) {
+        let observed = match source {
+            ObjectSource(remote) => match remote.observed {
+                Some(shared) => Some(pages.share_observations(shared)),
+                None => None,
+            },
+            DirectorySource(..) => None,
+        }
+        if let Error(_) = channel.send(outlet, Ok(PagerReady(FollowerPager(requests: channel.sender(
+            pair.0), observed: take observed)))) {
             return false
         }
     }

@@ -72,8 +72,13 @@ fn extend_direct_inventory(mut tree: pages.PageTree, edits: pages.DataRows, gene
             manifest.direct_pack_row(place))
         packs = take revised
     }
-    tree.paging = Some(arc.new(pages.TieredReadInventory(directory: None, packs: take packs,
-        generation: generation, next_stamp: next_stamp)))
+    tree.paging = Some(arc.new(pages.TieredReadInventory(checkpoint: match tree.paging {
+        Some(base) => base.checkpoint,
+        None => None
+    }, directory: match tree.paging {
+        Some(base) => base.directory,
+        None => None
+    }, packs: take packs, generation: generation, next_stamp: next_stamp)))
     Ok(())
 }
 

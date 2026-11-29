@@ -17,8 +17,9 @@ fn wrap_reader(take inner: read.ReaderState) -> Result[Reader, Error] {
 }
 
 fn snapshot_pager(r: Reader, s: Snapshot, inventory: pages.TieredReadInventory) -> Result[(
-    pager.TieredPageSource, Arc[pager.TieredReaderGrant], pager.TieredPinRoot), Error] {
-    failure_result_from_rep(read.snapshot_pager(r.inner, inventory, s.open, s.branch,
+    pager.TieredPageSource, Option[read.ColdWitness], Arc[pager.TieredReaderGrant],
+    pager.TieredPinRoot), Error] {
+    failure_result_from_rep(read.snapshot_pager(r.inner, s.lease, inventory, s.open, s.branch,
         pages.tree_stamp(s.roots.collections)))
 }
 
@@ -85,16 +86,37 @@ pub opaque resource type Reader: send {
     retiring: Option[Sender[()]]
 } drop(owned_reader) {}
 
+/// Whether this open reserves pin bytes when creating a Reader.
+pub fn reader_pins_active(db: Db) -> bool {
+    if let Some(_) = pager.pager_requests(db.pager) {
+        return true
+    }
+    false
+}
+
 pub fn reader(db: Db, pin_bytes: u64) -> Result[Reader, Error] waits {
-    open_reader(db.store, open_number(db), pager.pager_requests(db.pager), pin_bytes)
+    let mut r = open_reader(db.store, open_number(db), pager.pager_requests(db.pager), pin_bytes)?
+    if let Some(disk) = view db.disk {
+        if let Some(leases) = view disk.leases {
+            read.witness_holder(mut r.inner, db.clock, leases.floor, object_sender(disk))
+        }
+    }
+    Ok(take r)
 }
 
 pub fn follower_reader(f: Follower, pin_bytes: u64) -> Result[Reader, Error] waits {
-    let mut reading = open_reader(store_key_from_rep(f.capture.store), f.open, f.pager, pin_bytes)?
+    let requests = match f.pager {
+        Some(link) => Some(channel.sender(link.requests)),
+        None => None,
+    }
+    let mut reading = open_reader(store_key_from_rep(f.capture.store), f.open, requests, pin_bytes)?
     if let Some(d) = f.directory {
         read.witness_directory(mut reading.inner, d)
     }
-    if let Some(_) = f.pager {
+    if let Some(link) = f.pager {
+        if let Some(shared) = link.observed {
+            read.witness_bucket(mut reading.inner, shared)
+        }
         reading.retiring = Some(channel.sender(f.slot.retiring))
     }
     Ok(take reading)
@@ -235,8 +257,9 @@ pub fn count_at[K, V](r: Reader, s: Snapshot, t: Table[K, V], lo: Bound[K], hi: 
                 if low == id && list.slice(high, 0, 4) != id {
                     return Ok(fields.rows)
                 }
-                let (take source, take grant, root) = snapshot_pager(r, s, inventory)?
-                return read_tiered_count(source, grant, root, tree, edge, descriptor, id, low, high)
+                let (take source, take witness, take grant, root) = snapshot_pager(r, s, inventory)?
+                return read_tiered_count(source, witness, grant, root, tree, edge, descriptor, id,
+                    low, high)
             }
         }
     }
@@ -281,14 +304,14 @@ pub fn find[J, K, V, P](r: Reader, s: Snapshot, ix: Index[J, K, V, P], lo: Bound
 fn snapshot_scan_step[K, V](r: Reader, rows: Rows[K, V], tree: pages.PageTree,
     inventory: pages.TieredReadInventory, edge: std.page.Slot, descriptor: Bytes) -> Result[Option[(
     Bytes, (K, V))], Error] waits {
-    failure_result_from_rep(read.snapshot_scan_step(r.inner, tree, inventory, rows.capture.open,
-        rows.capture.branch, edge, descriptor, rows.source, rows.low, rows.high, rows.last,
-        rows.reverse, rows.decoder, read_row_value))
+    failure_result_from_rep(read.snapshot_scan_step(r.inner, rows.capture.lease, tree, inventory,
+        rows.capture.open, rows.capture.branch, edge, descriptor, rows.source, rows.low, rows.high,
+        rows.last, rows.reverse, rows.decoder, read_row_value))
 }
 
 fn decode_snapshot_next[K, V](r: Reader, s: Snapshot, decoder: RowDecoder[K, V], key: Bytes,
     raw: Bytes) -> Result[(K, V), Error] waits {
-    failure_result_from_rep(read.decode_snapshot_next(r.inner, s.roots.collections, s.open,
+    failure_result_from_rep(read.decode_snapshot_next(r.inner, s.lease, s.roots.collections, s.open,
         s.branch, decoder, key, raw, read_row_value))
 }
 
@@ -743,7 +766,7 @@ pub fn read_only_get[K, V](read_source: ReadOnly, t: Table[K, V], key: K) -> Res
 
 pub fn read_only_snapshot(read_source: ReadOnly) -> Snapshot {
     let (id, head, watermark) = read.read_only_identity(read_source.inner)
-    Snapshot(store: store_key_from_rep(id), open: 0, branch: 0, head: head,
+    Snapshot(domain: 0, lease: None, store: store_key_from_rep(id), open: 0, branch: 0, head: head,
         roots: pages.share_roots(read.read_only_roots(read_source.inner)), watermark: watermark,
         bases: pages.share_tail_bases(read.read_only_bases(read_source.inner)))
 }
@@ -855,8 +878,8 @@ fn decode_table_row[K, V](decoder: RowDecoder[K, V], suffix: Bytes, raw: Bytes) 
 
 fn snapshot_point[R](r: Reader, s: Snapshot, logical: Bytes, decode_row: scoped[view] fn(Option[
     View[Bytes]]) -> Result[R, Error]) -> Result[R, Error] waits {
-    failure_result_from_rep(read.snapshot_point(r.inner, s.roots.collections, s.open, s.branch,
-        logical, scoped fn(row: Option[View[Bytes]]) -> Result[R, types.Failure] {
+    failure_result_from_rep(read.snapshot_point(r.inner, s.lease, s.roots.collections, s.open,
+        s.branch, logical, scoped fn(row: Option[View[Bytes]]) -> Result[R, types.Failure] {
         failure_result_to_rep(decode_row(row))
     }))
 }

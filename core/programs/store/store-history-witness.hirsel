@@ -41,3 +41,97 @@ pub fn history_witness(mut client: std.object.Client, capture: HistoryHead, requ
     }
     Ok(HistoryWitnessDeadline)
 }
+
+// Only the apply worker publishes its verified HEAD and MARK. A floor lookup
+// can load several older checkpoints without selecting any of their MARKs.
+pub fn observe_checkpoint(mut source: ObjectPackRead, head: HistoryHead, mark: HistoryMark) ->
+    Result[(), types.Failure] {
+    if !source.following {
+        return Ok(())
+    }
+    if let Some(shared) = source.observed {
+        let next = checkpoint_observation(head, mark.retained)?
+        return publish_checkpoint(shared.apply, take next)
+    }
+    let value = checkpoint_observation(head, mark.retained)?
+    source.observed = Some(manifest.disk_allocation(scoped fn() -> Result[pages.BucketObservations,
+        types.Failure] {
+        let place = std.object.bucket_config(source.client)
+        Ok(pages.BucketObservations(namespace: arc.new((string.from(place.bucket), string.from(
+            place.prefix), head.authority_kind)), apply: latest.new(arc.share(value)),
+            missing: latest.new(arc.share(value))))
+    })?)
+    Ok(())
+}
+
+// A journal suffix can reuse a previously verified immutable MARK. A new
+// checkpoint needs its own MARK before any admission or freshness decision.
+pub fn observe_follow_head(mut source: ObjectPackRead, head: HistoryHead) -> Result[(),
+    types.Failure] waits {
+    let Some(shared) = view source.observed else {
+        return Ok(())
+    }
+    if head.authority_kind != source.authority_kind {
+        return Error(Unsupported(int.widen(head.authority_kind)))
+    }
+    let prior = pages.newest_observation(shared)?
+    if head.checkpoint == prior.checkpoint {
+        let next = checkpoint_observation(head, prior.older)?
+        return publish_checkpoint(shared.apply, take next)
+    }
+    let (take mark, _) = history_checkpoint(mut source.client, head, source.deadline)?
+    publish_checkpoint(shared.apply, checkpoint_observation(head, mark.retained)?)
+}
+
+fn checkpoint_observation(head: HistoryHead, retained: List[pages.HistoryRef]) -> Result[Arc[
+    pages.RetainedCheckpoints], types.Failure] {
+    manifest.disk_allocation(scoped fn() -> Result[Arc[pages.RetainedCheckpoints], types.Failure] {
+        Ok(arc.new(pages.RetainedCheckpoints(store: head.store, activation: head.activation,
+            binding: head.binding, epoch: head.pair.epoch, holder: head.pair.holder,
+            tip: head.entry, floor: head.floor, checkpoint: head.checkpoint, older: clone(
+            retained))))
+    })
+}
+
+fn publish_checkpoint(slot: Latest[pages.RetainedCheckpoints], take next: Arc[
+    pages.RetainedCheckpoints]) -> Result[(), types.Failure] {
+    pages.check_observation_order(latest.read(slot), next)?
+    latest.publish(slot, take next)
+    Ok(())
+}
+
+fn witness_bytes(opener: std.object.Opener, name: String, capacity: u64, due: u64) -> Result[Bytes,
+    types.Failure] waits {
+    let request = std.object.GetRange(key: string.from(name), lo: 0, hi: 18446744073709551615u64,
+        buffer: manifest.disk_read_buffer(capacity)?, deadline: due)
+    let (take outcome, take raw) = std.object.read_range(opener, take request)
+    match take outcome {
+        Ok(meta) if meta.size == list.len(raw) && meta.etag.len != 0 => Ok(take raw),
+        Ok(_) => Error(format.disk_fault(name, 0, Truncated)),
+        Error(take problem) => Error(Remote(take problem)),
+    }
+}
+
+pub fn refresh_missing_capture(opener: std.object.Opener, op_ms: u64, owner: types.StoreKey,
+    observed: pages.BucketObservations) -> Result[(), types.Failure] waits {
+    let due = std.object.opener_deadline_ms(opener, op_ms)
+    while std.object.opener_deadline_ms(opener, 0) < due {
+        let bytes_in = witness_bytes(opener, "head", HISTORY_HEAD_LIMIT, due)?
+        let (take capture, _) = history_decode_head_attach(bytes_in)?
+        manifest.check_expected_store(Some(owner), capture.head.store)?
+        if capture.config.place.bucket != observed.namespace.0 || capture.config.place.prefix !=
+            observed.namespace.1 || capture.head.authority_kind != observed.namespace.2 {
+            return Error(Foreign)
+        }
+        let head = capture.head
+        let name = history_read_key("e-", head.checkpoint)?
+        let raw = match witness_bytes(opener, name, head.checkpoint.len, due) {
+            Ok(take loaded) => take loaded,
+            Error(Remote(NotFound)) => continue,
+            Error(take problem) => return Error(take problem),
+        }
+        let mark = checked_checkpoint(name, head, raw)?
+        return publish_checkpoint(observed.missing, checkpoint_observation(head, mark.retained)?)
+    }
+    Error(Remote(Retriable(Deadline)))
+}

@@ -234,9 +234,12 @@ fn head_snapshot(db: Db, i: u64) -> Snapshot {
 }
 
 fn snapshot_from(db: Db, i: u64, head: u64, roots: pages.Roots, watermark: u64) -> Snapshot {
-    Snapshot(store: db.store, open: open_number(db), branch: pages.holder_heads(db.holders)[i].id,
-        head: head, roots: pages.share_roots(roots), watermark: watermark,
-        bases: pages.share_tail_bases(pages.holder_bases(db.holders)))
+    let branch_id = pages.holder_heads(db.holders)[i].id
+    let bases = pages.share_tail_bases(pages.holder_bases(db.holders))
+    let lease = capture_lease(db, roots.collections, bases, branch_id)
+    Snapshot(domain: 0, lease: take lease, store: db.store, open: open_number(db),
+        branch: branch_id, head: head, roots: pages.share_roots(roots), watermark: watermark,
+        bases: take bases)
 }
 
 pub type CallId {
@@ -304,6 +307,8 @@ pub type Page[K, V]: send {
 pub type Resumed[K, V]: send = Paged(Page[K, V]) | Moved(u64)
 
 pub opaque type Snapshot: shareable + send {
+    domain: u64,
+    lease: Option[Arc[pages.CaptureLease]],
     store: StoreId,
     open: u64,
     branch: u32,
@@ -1469,7 +1474,8 @@ pub type Change {
 pub fn changes(r: Reader, a: Snapshot, b: Snapshot) -> Result[Changes, Error] waits {
     read_access(r, a)?
     read_access(r, b)?
-    if !types.same(a.store.hi, a.store.lo, b.store.hi, b.store.lo) || a.open != b.open {
+    if !types.same(a.store.hi, a.store.lo, b.store.hi, b.store.lo) || a.open != b.open ||
+        a.domain != b.domain {
         return Error(Foreign)
     }
     snapshot_changes(r, a, b)

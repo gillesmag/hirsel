@@ -254,9 +254,9 @@ fn tiered_diff_expand(r: Reader, s: Snapshot, take edges: List[pager.TieredDiffE
     let Some(inventory) = view s.roots.collections.paging else {
         fail("store: a pruned Tiered diff reads a paged Snapshot")
     }
-    let (take source, take grant, root) = snapshot_pager(r, s, inventory)?
+    let (take source, take witness, take grant, root) = snapshot_pager(r, s, inventory)?
     let empty_hint: Bytes = list.new()
-    retry_tiered_read(source, grant, root, empty_hint, None, TieredForward, scoped fn(
+    retry_tiered_read(source, witness, grant, root, empty_hint, None, TieredForward, scoped fn(
         attempt: core.Cell[pager.TieredTouchSet], visible: Map[pager.TieredCacheKey, Arc[
         format.TieredFrame]]) -> Result[List[pager.TieredDiffEdge], Error] {
         let mut out: List[pager.TieredDiffEdge] = list.new()
@@ -300,9 +300,9 @@ fn snapshot_collection_rows(r: Reader, s: Snapshot, id: u32, low: Bytes, high: B
     }
     if let Some(inventory) = view tree.paging {
         if pages.collection_descriptor(descriptor).residency != ResidentMemory {
-            let (take source, take grant, root) = snapshot_pager(r, s, inventory)?
+            let (take source, take witness, take grant, root) = snapshot_pager(r, s, inventory)?
             let empty_hint: Bytes = list.new()
-            return retry_tiered_read(source, grant, root, empty_hint, None, TieredForward,
+            return retry_tiered_read(source, witness, grant, root, empty_hint, None, TieredForward,
                 scoped fn(attempt: core.Cell[pager.TieredTouchSet], visible: Map[
                 pager.TieredCacheKey, Arc[format.TieredFrame]]) -> Result[List[(Bytes, Arc[Bytes])],
                 Error] {

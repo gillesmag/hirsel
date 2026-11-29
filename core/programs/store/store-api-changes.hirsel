@@ -77,7 +77,7 @@ pub fn changes_page(r: Reader, a: Option[Snapshot], b: Snapshot, lo: Bytes, hi: 
     page_limits(l)?
     if let Some(base) = a {
         if !types.same(base.store.hi, base.store.lo, b.store.hi, b.store.lo) || base.open !=
-            b.open {
+            b.open || base.domain != b.domain {
             return Error(Foreign)
         }
         if snapshot_paged(base) || snapshot_paged(b) {

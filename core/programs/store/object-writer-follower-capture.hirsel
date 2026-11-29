@@ -49,8 +49,8 @@ fn object_floor_loaded(mut source: history.ObjectPackRead, captured: history.His
         take manifest, Some(ceiling))?
     let resident = journal.journal_account(recovered)?
     let pager.JournalReplay(state: take state, next_node: stamp, ..) = take recovered
-    Ok(Some(follow_capture(captured.store, take state, resident, None, 0, catalog.stamp_after(
-        stamp)?)?))
+    Ok(Some(follow_capture(captured.store, take state, resident, None, source.replay_domain,
+        catalog.stamp_after(stamp)?)?))
 }
 
 fn check_floor_missing[T](mut source: history.ObjectPackRead, captured: history.HistoryHead,
@@ -83,6 +83,7 @@ pub fn object_follow_floor(mut source: history.ObjectPackRead, expected: Option[
     let latest_mark = history.history_checkpoint(mut source.client, head, source.deadline)
     let (take mark, take raw) = check_floor_missing(mut source, head, take latest_mark,
         mut scratch)?
+    history.observe_checkpoint(mut source, head, mark)?
     let latest = object_floor_loaded(mut source, head, mark, raw, at_most, ceiling)
     if let Some(take chosen) = check_floor_missing(mut source, head, take latest, mut scratch)? {
         return Ok(Some(take chosen))

@@ -221,8 +221,7 @@ pub fn reclaim_preview(mut db: Db, max_items: u64) -> Result[ReclaimList, Error]
     durable(mut db, latest_receipt)?
     let recovered = object_writer.recovered_checkpoint(object_state(db))
     let generation = db.accounting.checkpointed
-    let read_packs = failure_result_from_rep(object_writer.reclaim_read_packs(pager.disk_compaction(
-        disk_state(db).tiered).held, manifest.pack_scrubs(disk_state(db).packs)))?
+    let read_packs = capture_protection(db)?
     let next_pack = manifest.pack_next(disk_state(db).packs)
     let store_id = db.store
     let (take paused, take resume) = take_object_journal(mut db)?
@@ -340,8 +339,7 @@ pub fn reclaim_purge(mut db: Db, plan: ReclaimList) -> Result[PurgeReport, Recla
     durable(mut db, latest_receipt) ?=> Store
     let recovered = object_writer.recovered_checkpoint(object_state(db))
     let generation = db.accounting.checkpointed
-    let read_packs = failure_result_from_rep(object_writer.reclaim_read_packs(pager.disk_compaction(
-        disk_state(db).tiered).held, manifest.pack_scrubs(disk_state(db).packs))) ?=> Store
+    let read_packs = capture_protection(db) ?=> Store
     let next_pack = manifest.pack_next(disk_state(db).packs)
     let (take paused, take resume) = take_object_journal(mut db) ?=> Store
     let mut lane = take paused

@@ -113,7 +113,7 @@ fn history_write_page_cut_direct(mut client: std.object.Client, id: types.StoreK
 }
 
 pub opaque type PublishedCut {
-    seq: u64,
+    checkpoint: pages.HistoryRef,
     locator: history.HistoryLocator,
     sid: Option[types.HostStreamIdRep],
     dropped_attach: bool
@@ -164,8 +164,9 @@ pub fn publish_cut(mut lane: ObjectJournalSession, installed: pages.HistoryRef,
                 },
                 None => None,
             }
-            let seq = history.register_head(lane.register).checkpoint.seq
-            Ok(PublishedCut(seq, locator: take candidate_locator, sid, dropped_attach: drop_on_cut))
+            let checkpoint = history.register_head(lane.register).checkpoint
+            Ok(PublishedCut(checkpoint, locator: take candidate_locator, sid,
+                dropped_attach: drop_on_cut))
         },
         Ok(_) => Error(Undecided),
         Error(take problem) => Error(take problem),

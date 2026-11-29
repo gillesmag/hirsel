@@ -4,6 +4,7 @@ pub type TieredPagerPack: shareable + send {
 }
 
 pub type TieredReadInventory: shareable + send {
+    checkpoint: Option[HistoryRef],
     directory: Option[(types.StoreKey, Inline[u8, 32])],
     packs: std.omap.OMap[u64, TieredPagerPack],
     generation: u64,
@@ -75,9 +76,87 @@ pub type LocatedRoots: shareable + send {
     keyed: List[std.page.PagePtr]
 }
 
-pub type HistoryRef {
+pub type HistoryRef: key {
     seq: u64,
     epoch: u64,
     len: u64,
     digest: u64
+}
+
+pub type RetainedCheckpoints: shareable + send {
+    store: types.StoreKey,
+    activation: u64,
+    binding: Inline[u8, 32],
+    epoch: u64,
+    holder: types.StoreKey,
+    tip: HistoryRef,
+    floor: u64,
+    checkpoint: HistoryRef,
+    older: List[HistoryRef]
+}
+
+// Apply and the pager are independent observers. Each publishes only its own
+// verified prefix, so a delayed reply cannot overwrite the other's evidence.
+pub type BucketObservations: send {
+    namespace: Arc[(String, String, u8)],
+    apply: Latest[RetainedCheckpoints],
+    missing: Latest[RetainedCheckpoints]
+}
+
+pub fn share_observations(o: BucketObservations) -> BucketObservations {
+    BucketObservations(namespace: arc.share(o.namespace), apply: latest.handle(o.apply),
+        missing: latest.handle(o.missing))
+}
+
+pub fn check_observation_order(earlier: RetainedCheckpoints, later: RetainedCheckpoints) -> Result[
+    (), types.Failure] {
+    if earlier.store != later.store {
+        return Error(Foreign)
+    }
+    if later.epoch < earlier.epoch || later.tip.seq < earlier.tip.seq || later.floor <
+        earlier.floor || later.checkpoint.seq < earlier.checkpoint.seq || (later.epoch ==
+        earlier.epoch && later.holder != earlier.holder) || (later.tip.seq == earlier.tip.seq &&
+        later.tip != earlier.tip) || (later.checkpoint.seq == earlier.checkpoint.seq &&
+        (later.checkpoint != earlier.checkpoint || later.activation != earlier.activation ||
+        later.binding != earlier.binding || later.floor != earlier.floor)) {
+        return Error(format.disk_fault("head", 72, Regressed))
+    }
+    Ok(())
+}
+
+pub fn newest_observation(o: BucketObservations) -> Result[Arc[RetainedCheckpoints],
+    types.Failure] {
+    let a = latest.read(o.apply)
+    let b = latest.read(o.missing)
+    if (b.epoch, b.tip.seq) > (a.epoch, a.tip.seq) {
+        check_observation_order(a, b)?
+        return Ok(take b)
+    }
+    check_observation_order(b, a)?
+    Ok(take a)
+}
+
+pub type CaptureLease: shareable + send {
+    generation: u64,
+    deadline: u64
+}
+
+pub fn has_direct_overlay(tree: PageTree) -> bool {
+    let Some(replay) = view tree.replay else {
+        return false
+    }
+    let mut collections = std.omap.range(replay.collections, Unbounded, Unbounded)
+    while let Some((_, overlay)) = std.omap.next(mut collections) {
+        let mut rows = std.omap.range(overlay.entries, Unbounded, Unbounded)
+        while let Some((_, row)) = std.omap.next(mut rows) {
+            if let ReplayDirect(_) = row.now {
+                return true
+            }
+        }
+    }
+    false
+}
+
+pub type LeaseFloor: shareable + send {
+    generation: u64
 }

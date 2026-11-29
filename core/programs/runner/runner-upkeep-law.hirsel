@@ -61,11 +61,11 @@ fn test_head_builds_demoted_index(random: Random, tasks: Tasks) -> Result[(), st
     let (to_head, from_head): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(2u64)
     let Mailbox(to: take out, from: take published, ..) = result.unwrap(mailbox(8u64))
     let entries: Registry[(), ()] = registry()
-    let mut hd = Head(db: take db, publish_images: true, anonymous: anonymous_streams(),
-        r: take entries, h: arc.new(()), out: take out, busy: map.new(), waiting: list.new(),
-        group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64, cut: false,
-        trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
-        true))
+    let mut hd = Head(publisher_funded: store.reader_pins_active(db), db: take db,
+        publish_images: true, anonymous: anonymous_streams(), r: take entries, h: arc.new(()),
+        out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
+        held: list.new(), wakes: false, minted: 0u64, cut: false, trigger_drive: None,
+        parked: list.new(), recovery: None, session: None, upkeep: upkeep(true))
     let driving = task.spawn(tasks, bytes 65536u64, (take clock_handle, take to_head),
         upkeep_law_finish)
     let mut no_triggers: Option[triggers.Tables] = None
@@ -112,11 +112,11 @@ fn test_head_sweeps_log_retention(random: Random, tasks: Tasks) -> Result[(), st
     let (to_head, from_head): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(2u64)
     let Mailbox(to: take out, from: take published, ..) = result.unwrap(mailbox(8u64))
     let entries: Registry[(), ()] = registry()
-    let mut hd = Head(db: take db, publish_images: true, anonymous: anonymous_streams(),
-        r: take entries, h: arc.new(()), out: take out, busy: map.new(), waiting: list.new(),
-        group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64, cut: false,
-        trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
-        true))
+    let mut hd = Head(publisher_funded: store.reader_pins_active(db), db: take db,
+        publish_images: true, anonymous: anonymous_streams(), r: take entries, h: arc.new(()),
+        out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
+        held: list.new(), wakes: false, minted: 0u64, cut: false, trigger_drive: None,
+        parked: list.new(), recovery: None, session: None, upkeep: upkeep(true))
     let driving = task.spawn(tasks, bytes 65536u64, (take clock_handle, take to_head),
         upkeep_law_finish)
     let mut no_triggers: Option[triggers.Tables] = None
@@ -205,11 +205,12 @@ fn test_upkeep_rest_at_max_store_time(d: Dir, random: Random, tasks: Tasks) -> R
     list.push(mut declared_places, string.from("checkout"))
     let settings = result.unwrap(operator.read(input, recovery_settings_limits(), "serving.hcfg",
         "checkout", declared_places, 0))
-    let mut hd = Head(db: take db, publish_images: true, anonymous: anonymous_streams(),
-        r: take entries, h: arc.new(()), out: take out, busy: map.new(), waiting: list.new(),
-        group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64, cut: false,
-        trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
-        operator.idle_pack_scrub(settings)))
+    let mut hd = Head(publisher_funded: store.reader_pins_active(db), db: take db,
+        publish_images: true, anonymous: anonymous_streams(), r: take entries, h: arc.new(()),
+        out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
+        held: list.new(), wakes: false, minted: 0u64, cut: false, trigger_drive: None,
+        parked: list.new(), recovery: None, session: None, upkeep: upkeep(operator.idle_pack_scrub(
+        settings)))
     clock.advance_to(mut wall, 37471)
     let _ = host.mono_ns(time)
     let worked = upkeep_scrub(mut hd)?
@@ -265,11 +266,11 @@ fn upkeep_law_serve(take db: store.Db, take clock_handle: ClockHand, tasks: Task
     let (to_head, from_head): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(2u64)
     let Mailbox(to: take out, from: take published, ..) = result.unwrap(mailbox(8u64))
     let entries: Registry[(), ()] = registry()
-    let mut hd = Head(db: take db, publish_images: true, anonymous: anonymous_streams(),
-        r: take entries, h: arc.new(()), out: take out, busy: map.new(), waiting: list.new(),
-        group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64, cut: false,
-        trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
-        true))
+    let mut hd = Head(publisher_funded: store.reader_pins_active(db), db: take db,
+        publish_images: true, anonymous: anonymous_streams(), r: take entries, h: arc.new(()),
+        out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
+        held: list.new(), wakes: false, minted: 0u64, cut: false, trigger_drive: None,
+        parked: list.new(), recovery: None, session: None, upkeep: upkeep(true))
     let driving = task.spawn(tasks, bytes 65536u64, (take clock_handle, take to_head),
         upkeep_law_finish)
     let mut no_triggers: Option[triggers.Tables] = None
@@ -422,11 +423,12 @@ fn head_interleaves_projector_under_load(random: Random) -> Result[(), store.Err
     }
     result.unwrap(channel.send(to_head, HeadFinish))
     let (out, published): (Sender[PubIn], Receiver[PubIn]) = channel.new(128)
-    let mut head = Head(db: take db, publish_images: true, anonymous: anonymous_streams(),
-        r: take entries, h: arc.new(store.copy_env(rows)), out: take out, busy: map.new(),
-        waiting: list.new(), group: list.new(), last: None, held: list.new(), wakes: false,
-        minted: 0u64, cut: false, trigger_drive: None, parked: list.new(), recovery: None,
-        session: None, upkeep: upkeep(true))
+    let mut head = Head(publisher_funded: store.reader_pins_active(db), db: take db,
+        publish_images: true, anonymous: anonymous_streams(), r: take entries, h: arc.new(
+        store.copy_env(rows)), out: take out, busy: map.new(), waiting: list.new(),
+        group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64, cut: false,
+        trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
+        true))
     let mut no_triggers: Option[triggers.Tables] = None
     let _ = serve_head(mut head, take from_head, None, mut no_triggers)?
     let Head(db: take kept, ..) = take head

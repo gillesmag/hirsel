@@ -454,6 +454,7 @@ fn object_journal_loop(take input: ObjectJournalTask, take initial: ObjectJourna
                     SlotGranted(_, _) => (),
                 }
             },
+            ObjectStop => return Ok(()),
             ObjectClose(take close_reply) => {
                 let close_info: Option[u64] = match lane.stream {
                     Some(link) => match history.register_attach(lane.register) {

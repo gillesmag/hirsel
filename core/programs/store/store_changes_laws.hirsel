@@ -669,19 +669,19 @@ pub fn law_changes(c: Clock) -> bool waits {
         },
         _ => return false
     }
-    let other_branch = Snapshot(store: b.store, open: b.open, branch: 9, head: b.head,
-        roots: pages.share_roots(b.roots), watermark: 1, bases: pages.no_tail_bases())
+    let other_branch = Snapshot(domain: 0, lease: None, store: b.store, open: b.open, branch: 9,
+        head: b.head, roots: pages.share_roots(b.roots), watermark: 1, bases: pages.no_tail_bases())
     if !check_delta(a, other_branch, before, after) {
         return false
     }
-    let other_open = Snapshot(store: b.store, open: 1, branch: 0, head: b.head,
-        roots: pages.share_roots(b.roots), watermark: 1, bases: pages.no_tail_bases())
+    let other_open = Snapshot(domain: 0, lease: None, store: b.store, open: 1, branch: 0,
+        head: b.head, roots: pages.share_roots(b.roots), watermark: 1, bases: pages.no_tail_bases())
     if !is_foreign(changes(law_reader(a), a, other_open)) {
         return false
     }
     let foreign = raw_test_db(c, 1073741824)
-    let other_store = Snapshot(store: StoreId(hi: 9, lo: 9), open: 0, branch: 0,
-        head: pages.holder_heads(foreign.holders)[0].head, roots: pages.share_roots(
+    let other_store = Snapshot(domain: 0, lease: None, store: StoreId(hi: 9, lo: 9), open: 0,
+        branch: 0, head: pages.holder_heads(foreign.holders)[0].head, roots: pages.share_roots(
         pages.holder_heads(foreign.holders)[0].roots), watermark: 1, bases: pages.no_tail_bases())
     if !is_foreign(changes(law_reader(a), a, other_store)) {
         return false
@@ -808,12 +808,12 @@ fn test_look_task(c: Clock, tasks: Tasks) -> Result[(), ()] waits {
 pub fn law_changes_identity(c: Clock) -> bool waits {
     let db = test_db(c, 1073741824)
     let a = snapshot(db)
-    let other_open = Snapshot(store: a.store, open: 1, branch: 0, head: 0,
+    let other_open = Snapshot(domain: 0, lease: None, store: a.store, open: 1, branch: 0, head: 0,
         roots: pages.empty_roots(), watermark: 1, bases: pages.no_tail_bases())
-    let other_store = Snapshot(store: StoreId(hi: 9, lo: 9), open: 0, branch: 0, head: 0,
+    let other_store = Snapshot(domain: 0, lease: None, store: StoreId(hi: 9, lo: 9), open: 0,
+        branch: 0, head: 0, roots: pages.empty_roots(), watermark: 1, bases: pages.no_tail_bases())
+    let br = Snapshot(domain: 0, lease: None, store: a.store, open: a.open, branch: 9, head: 0,
         roots: pages.empty_roots(), watermark: 1, bases: pages.no_tail_bases())
-    let br = Snapshot(store: a.store, open: a.open, branch: 9, head: 0, roots: pages.empty_roots(),
-        watermark: 1, bases: pages.no_tail_bases())
     if !is_foreign(changes(law_reader(a), a, other_open)) || !is_foreign(changes(law_reader(a), a,
         other_store)) {
         return false

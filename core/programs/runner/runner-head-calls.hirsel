@@ -327,9 +327,26 @@ fn publish_reply_with_expiry[G: send, H: shareable + inert + send](mut hd: Head[
     Ok(())
 }
 
+// The head owns the pager grant. Send it through the same FIFO before a
+// first Tiered image, including when the optional staging slot is full.
+fn fund_publisher[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Result[(),
+    store.Error] waits {
+    if hd.publish_images && !hd.publisher_funded && store.reader_pins_active(hd.db) {
+        let reading = store.reader(hd.db, store.READER_PIN_MIN)?
+        let transfer = box.new(take reading)
+        channel.send(hd.out, PubIn(e: RebindReader(take transfer))) ?=> |_| Io(Closed)
+        hd.publisher_funded = true
+    }
+    Ok(())
+}
+
 // H3: the open group closes behind the held ones with the version and snapshot it
 // committed; later commits never reach its Release.
-fn close_group[G: send, H: shareable + inert + send](mut hd: Head[G, H]) {
+fn close_group[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Result[(),
+    store.Error] waits {
+    if let Some(_) = hd.last {
+        fund_publisher(mut hd)?
+    }
     if let Some(t) = replace(mut hd.last, None) {
         let at = publisher_base(hd.db, hd.publish_images)
         let group = replace(mut hd.group, list.new())
@@ -340,6 +357,7 @@ fn close_group[G: send, H: shareable + inert + send](mut hd: Head[G, H]) {
         }
         list.push(mut hd.held, Sealed(t, take at, take group))
     }
+    Ok(())
 }
 
 fn head_arrival[G: send, H: shareable + inert + send](mut hd: Head[G, H], take message: Req,
@@ -392,4 +410,10 @@ fn refresh_waiting[G: send, H: shareable + inert + send](mut hd: Head[G, H], unp
             i += 1u64
         }
     }
+}
+
+// H3, V4: every commit so far is durable and released, in commit order.
+fn gate[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Result[(), store.Error] waits {
+    close_group(mut hd)?
+    release_held(mut hd, true)
 }

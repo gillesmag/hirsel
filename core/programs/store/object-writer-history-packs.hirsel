@@ -245,6 +245,10 @@ pub fn history_open_checkpoint(mut source: history.ObjectPackRead, head: history
     if let Some(ceiling_bytes) = ceiling {
         catalog.over_ceiling(journal.journal_account(replay)?, ceiling_bytes)?
     }
+    if source.following {
+        source.last_domain = history.history_next_id(source.last_domain)?
+        source.replay_domain = source.last_domain
+    }
     Ok((take replay, take loaded))
 }
 

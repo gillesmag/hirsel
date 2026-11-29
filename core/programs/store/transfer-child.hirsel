@@ -46,8 +46,8 @@ pub fn child_cut_tiered(mut tree: pages.PageTree, d: Dir, id: types.StoreKey, mu
         Some(inv) => order.max(inv.next_stamp, next_stamp + 1),
         None => next_stamp + 1,
     }
-    sealed.paging = Some(arc.new(pages.TieredReadInventory(directory: None, packs: take existing,
-        generation: gen, next_stamp: highest)))
+    sealed.paging = Some(arc.new(pages.TieredReadInventory(checkpoint: None, directory: None,
+        packs: take existing, generation: gen, next_stamp: highest)))
     tree = take sealed
     next_pack = page_run.next_pack
     Ok(())

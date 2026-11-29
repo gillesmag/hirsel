@@ -89,8 +89,8 @@ pub fn manifest_tiered_inventory(directory: Option[(types.StoreKey, Inline[u8, 3
             pages.TieredPagerPack(inventory: clone(pack), object: None))
         packs = take revised
     }
-    Ok(arc.new(pages.TieredReadInventory(directory, packs: take packs, generation: generation,
-        next_stamp: next_stamp)))
+    Ok(arc.new(pages.TieredReadInventory(checkpoint: None, directory, packs: take packs,
+        generation: generation, next_stamp: next_stamp)))
 }
 
 pub type PackObjectRef = pages.HistoryRef

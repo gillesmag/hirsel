@@ -1,9 +1,9 @@
 fn snapshot_tiered_span_step(r: Reader, s: Snapshot, inventory: pages.TieredReadInventory,
     low: Bytes, high: Bytes, previous: Option[Bytes]) -> Result[Option[(Bytes, Arc[Bytes], Bytes)],
     Error] waits {
-    let (take source, take grant, root) = snapshot_pager(r, s, inventory)?
+    let (take source, take witness, take grant, root) = snapshot_pager(r, s, inventory)?
     snapshot_tiered_span_step_with(pager.page_backend(source), source.packs, source.next_stamp,
-        source.deadline, source.witness, take grant, root, s, low, high, previous)
+        source.deadline, witness, take grant, root, s, low, high, previous)
 }
 
 fn snapshot_tiered_span_step_direct(d: Dir, owner: StoreId, pin_bytes: u64, s: Snapshot,
@@ -21,7 +21,7 @@ fn snapshot_tiered_span_step_direct(d: Dir, owner: StoreId, pin_bytes: u64, s: S
 }
 
 fn snapshot_tiered_span_step_with(take backend: pager.TieredPageBackend, packs: std.omap.OMap[u64,
-    pages.TieredPagerPack], next_stamp: u64, deadline: u64, witness: Option[pager.DirectoryWitness],
+    pages.TieredPagerPack], next_stamp: u64, deadline: u64, witness: Option[read.ColdWitness],
     grant: Arc[pager.TieredReaderGrant], root: pager.TieredPinRoot, s: Snapshot, low: Bytes,
     high: Bytes, previous: Option[Bytes]) -> Result[Option[(Bytes, Arc[Bytes], Bytes)],
     Error] waits {
@@ -47,9 +47,9 @@ fn snapshot_tiered_span_step_with(take backend: pager.TieredPageBackend, packs: 
 
 fn snapshot_tiered_span(r: Reader, s: Snapshot, inventory: pages.TieredReadInventory, low: Bytes,
     high: Bytes) -> Result[List[Change], Error] waits {
-    let (take source, take grant, root) = snapshot_pager(r, s, inventory)?
+    let (take source, take witness, take grant, root) = snapshot_pager(r, s, inventory)?
     let empty_hint: Bytes = list.new()
-    retry_tiered_read(source, grant, root, empty_hint, None, TieredForward, scoped fn(
+    retry_tiered_read(source, witness, grant, root, empty_hint, None, TieredForward, scoped fn(
         attempt: core.Cell[pager.TieredTouchSet], visible: Map[pager.TieredCacheKey, Arc[
         format.TieredFrame]]) -> Result[List[Change], Error] {
         let mut out: List[Change] = list.new()

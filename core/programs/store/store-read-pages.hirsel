@@ -8,10 +8,11 @@ pub fn page_limits(rows: u64, byte_limit: u64) -> Result[(), types.Failure] {
     Ok(())
 }
 
-pub fn read_snapshot_collection_page[K, V, R: shareable + send](r: ReaderState,
-    data: pages.PageTree, opened: u64, branch: u32, source: u32, decoder: RowDecoder[K, R],
-    take low: std.omap.Bound[Bytes], take high: Bytes, row_limit: u64, byte_limit: u64, decode: fn(
-    R, u32, Bytes) -> Result[V, types.Failure]) -> Result[SnapshotPage[K, V], types.Failure] waits {
+pub fn read_snapshot_collection_page[K, V, R: shareable + send](r: ReaderState, lease: Option[Arc[
+    pages.CaptureLease]], data: pages.PageTree, opened: u64, branch: u32, source: u32,
+    decoder: RowDecoder[K, R], take low: std.omap.Bound[Bytes], take high: Bytes, row_limit: u64,
+    byte_limit: u64, decode: fn(R, u32, Bytes) -> Result[V, types.Failure]) -> Result[SnapshotPage[
+    K, V], types.Failure] waits {
     if let Some(inventory) = view data.paging {
         let id = catalog.prefix(source)?
         if let Some((edge, descriptor)) = std.page.collection_slot(data.root, id) {
@@ -26,8 +27,8 @@ pub fn read_snapshot_collection_page[K, V, R: shareable + send](r: ReaderState,
                 }
             }
             if tiered_rows || tiered_owner {
-                let (take input, take grant, root) = snapshot_pager(r, inventory, opened, branch,
-                    pages.tree_stamp(data))?
+                let (take input, take witness, take grant, root) = snapshot_pager(r, lease,
+                    inventory, opened, branch, pages.tree_stamp(data))?
                 let start = scan_page_start(low, id)?
                 if list.len(start) < 4 || start >= high {
                     return Ok(SnapshotPage(rows: list.new(), byte_count: 0, next: None))
@@ -37,9 +38,10 @@ pub fn read_snapshot_collection_page[K, V, R: shareable + send](r: ReaderState,
                     Some(replay) => std.omap.get(replay.collections, source),
                     None => None,
                 }
-                return retry_tiered_read(input, grant, root, hint, None, TieredForward, scoped fn(
-                    attempt: core.Cell[pager.TieredTouchSet], visible: Map[pager.TieredCacheKey,
-                    Arc[format.TieredFrame]]) -> Result[SnapshotPage[K, V], types.Failure] {
+                return retry_tiered_read(input, witness, grant, root, hint, None, TieredForward,
+                    scoped fn(attempt: core.Cell[pager.TieredTouchSet], visible: Map[
+                    pager.TieredCacheKey, Arc[format.TieredFrame]]) -> Result[SnapshotPage[K, V],
+                    types.Failure] {
                     let mut walk = ()
                     read_snapshot_page(types.copied(high)?, row_limit, byte_limit, mut walk,
                         scoped fn(mut _walk: (), previous: Option[Bytes], full: bool,

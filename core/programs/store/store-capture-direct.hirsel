@@ -230,8 +230,14 @@ fn seed_direct_snapshots(disk: manifest.PackDiskState, checkpoint_inventory: Opt
         let (take revised, _) = std.omap.insert_owned(mut ids, take packs, seq, clone(row.pack))
         packs = take revised
     }
-    let lease = arc.new(pages.TieredReadInventory(directory: None, packs: take packs, generation,
-        next_stamp: failure_result_from_rep(catalog.stamp_after(next_node))?))
+    let lease = arc.new(pages.TieredReadInventory(checkpoint: match checkpoint_inventory {
+        Some(base) => base.checkpoint,
+        None => None
+    }, directory: match checkpoint_inventory {
+        Some(base) => base.directory,
+        None => None
+    }, packs: take packs, generation, next_stamp: failure_result_from_rep(catalog.stamp_after(
+        next_node))?))
     failure_result_from_rep(pager.reserve_direct_lease(mut tiered))?
     pager.hold_direct_lease(mut tiered, lease)
     for i in 0u64 .. list.len(state.tips) {

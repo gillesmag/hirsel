@@ -32,7 +32,7 @@ fn pin_tiered_index(cut: TieredPageSource, pack: u64, offset: u64, listed: pages
         return Error(Io(Closed))
     }
     channel.send(requests, PagerIndex(take request, take answer)) ?=> |_| Io(Closed)
-    channel.receive(delivered) ?=> |_| Io(Closed)
+    cut_frame_reply(channel.receive(delivered) ?=> |_| Io(Closed), listed.object, offset)
 }
 
 // The cursor retains positions and the front-coded predecessor key. A cut

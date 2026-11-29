@@ -13,9 +13,14 @@ pub fn followers() -> Followers {
     Followers(issued: 0)
 }
 
+type FollowerPager: send {
+    requests: Sender[pager.TieredPagerMessage],
+    observed: Option[pages.BucketObservations]
+}
+
 pub opaque type Follower {
     open: u64,
-    pager: Option[Sender[pager.TieredPagerMessage]],
+    pager: Option[FollowerPager],
     slot: FollowerSlot,
     workers: Option[std.object.Workers],
     on_log: bool,
@@ -32,14 +37,14 @@ type FollowerObservation: send = FollowerReached(Option[Arc[object_writer.Follow
     Option[Position]) | FollowerWaiting(Option[Position])
 
 type FollowerResponse: send = Captured(Option[Arc[object_writer.FollowCapture]]) | Historical(
-    Option[Snapshot]) | Observed(FollowerObservation) | PagerReady(Sender[pager.TieredPagerMessage])
+    Option[Snapshot]) | Observed(FollowerObservation) | PagerReady(FollowerPager)
 
 type FollowerCommand: send {
     request: Box[object_writer.FollowerRequest],
     reply: Sender[Result[FollowerResponse, Error]]
 }
 
-fn request_follower(slot: FollowerSlot, mut offered: Option[Sender[pager.TieredPagerMessage]],
+fn request_follower(slot: FollowerSlot, mut offered: Option[FollowerPager],
     take request: object_writer.FollowerRequest) -> Result[FollowerResponse, Error] waits {
     let (take command, take answer) = failure_result_from_rep(types.capacity(
         bound bytes follower_request_bytes() {
@@ -220,7 +225,11 @@ fn floor_follow_capture(mut source: object_writer.FollowerSource,
         return Ok(None)
     }
     let tip = view capture.state.tips[0u64]
-    Ok(Some(follower_snapshot(capture, tip, opened)))
+    let mut historical = follower_snapshot(capture, tip, opened)
+    if let ObjectSource(_) = source {
+        historical.domain = capture.log_id
+    }
+    Ok(Some(take historical))
 }
 
 fn follower_step(mut source: object_writer.FollowerSource,
@@ -245,17 +254,18 @@ fn follower_apply(commands: Receiver[FollowerCommand], ceiling: u64, tasks: Task
         return
     }
     let FollowerCommand(request: take request, reply: take reply_to) = take first
-    let Bind(take transport, expect, due) = box.unbox(take request) else {
+    let Bind(take transport, expect, due, opened) = box.unbox(take request) else {
         return
     }
-    let opened = match transport {
-        DirectoryFollow(_, _, domain) => domain,
-        _ => 0u64,
+    let op_ms = match transport {
+        ObjectFollow(_, _, _, _, duration) => duration,
+        DirectoryFollow(..) => 0u64,
     }
     let mut source: object_writer.FollowerSource = match take transport {
-        DirectoryFollow(directory, c, _) => DirectorySource(directory, c),
-        ObjectFollow(take requests, kind, take stream_root, cache) => {
+        DirectoryFollow(directory, c) => DirectorySource(directory, c),
+        ObjectFollow(take requests, kind, take stream_root, cache, _) => {
             let mut remote = history.history_reader(std.object.attach(take requests, None), due)
+            remote.following = true
             remote.authority_kind = kind
             remote.stream_root = take stream_root
             remote.cache = cache
@@ -273,7 +283,7 @@ fn follower_apply(commands: Receiver[FollowerCommand], ceiling: u64, tasks: Task
         Ok(take capture) => Ok(Captured(take capture)),
         Error(take problem) => Error(take problem),
     }
-    let admitted = follower_reply(source, tasks, funding, opened, mut local, reply_to,
+    let admitted = follower_reply(source, tasks, funding, opened, op_ms, mut local, reply_to,
         take first_capture)
     let _ = take reply_to
     if admitted {
@@ -281,7 +291,7 @@ fn follower_apply(commands: Receiver[FollowerCommand], ceiling: u64, tasks: Task
             let FollowerCommand(request: take requested, reply: take outlet) = take next_command
             let candidate = follower_step(mut source, mut progress, ceiling, box.unbox(
                 take requested))
-            let _ = follower_reply(source, tasks, funding, opened, mut local, outlet,
+            let _ = follower_reply(source, tasks, funding, opened, op_ms, mut local, outlet,
                 take candidate)
         }
     } else {
@@ -303,7 +313,7 @@ pub fn follower(mut source: Followers, take slot: FollowerSlot, take authority: 
         Option[std.object.Workers], bool, u64, u64) = match (slot.plan.kind, take authority) {
         (Directory, LogAuthority(directory, _)) => {
             witnessed = Some(directory)
-            (DirectoryFollow(directory, c, opened), None, true, 0u64, 0u64)
+            (DirectoryFollow(directory, c), None, true, 0u64, 0u64)
         },
         (Bucket(lanes), ObjectAuthority(take config)) => object_follow_transport(take config, lanes,
             1)?,
@@ -311,9 +321,9 @@ pub fn follower(mut source: Followers, take slot: FollowerSlot, take authority: 
             2)?,
         _ => return Error(Missing("follower_kind")),
     }
-    let mut requests: Option[Sender[pager.TieredPagerMessage]] = None
+    let mut requests: Option[FollowerPager] = None
     let recovered = request_follower(slot, mut requests, Bind(take transport,
-        optional_store_key_to_rep(expect), due))?
+        optional_store_key_to_rep(expect), due, opened))?
     let Captured(Some(take captured)) = take recovered else {
         return Error(NotFound)
     }
@@ -336,8 +346,8 @@ fn object_follow_transport(take config: ObjectAuthorityConfig, lanes: std.object
     }
     let deadline = std.object.deadline_after_ms(client, op_ms)
     let (take requests, take workers) = std.object.split(take client)
-    Ok((ObjectFollow(take requests, kind, take stream_root, cache), take workers, false, op_ms,
-        deadline))
+    Ok((ObjectFollow(take requests, kind, take stream_root, cache, op_ms), take workers, false,
+        op_ms, deadline))
 }
 
 pub fn follower_branch(f: Follower, name: String) -> Option[Branch] {
@@ -373,9 +383,13 @@ fn follower_tip(f: Follower, b: Branch) -> Result[View[pages.Tip], Error] in f {
 
 fn follower_snapshot(captured: object_writer.FollowCapture, tip: pages.Tip, opened: u64) ->
     Snapshot {
-    Snapshot(store: store_key_from_rep(captured.store), open: opened, branch: tip.id,
-        head: tip.head, roots: pages.share_roots(tip.roots), watermark: captured.watermark,
-        bases: pages.tail_bases(captured.state.pins))
+    let domain = match captured.remote {
+        Some(_) => captured.log_id,
+        None => 0u64
+    }
+    Snapshot(domain, lease: None, store: store_key_from_rep(captured.store), open: opened,
+        branch: tip.id, head: tip.head, roots: pages.share_roots(tip.roots),
+        watermark: captured.watermark, bases: pages.tail_bases(captured.state.pins))
 }
 
 pub fn snapshot_follower(f: Follower, b: Branch) -> Result[Snapshot, Error] {
@@ -405,7 +419,7 @@ pub fn catch_up(mut f: Follower, deadline_ns: u64) -> Result[Position, Error] wa
     } else {
         order.min(deadline_ns, clock.deadline_after_ms(host.mono_ns(f.clock), f.op_ms))
     }
-    let mut offered: Option[Sender[pager.TieredPagerMessage]] = None
+    let mut offered: Option[FollowerPager] = None
     let update = request_follower(f.slot, mut offered, Apply(arc.share(f.capture), due))
     let newer = match take update {
         Ok(Captured(Some(take minted))) => take minted,
@@ -460,7 +474,7 @@ pub fn fresh(mut f: Follower, deadline_ns: u64) -> Result[Snapshot, Error] waits
     } else {
         order.min(deadline_ns, clock.deadline_after_ms(host.mono_ns(f.clock), f.op_ms))
     }
-    let mut offered: Option[Sender[pager.TieredPagerMessage]] = None
+    let mut offered: Option[FollowerPager] = None
     let result = request_follower(f.slot, mut offered, Fresh(arc.share(f.capture), due, f.open))
     match take result {
         Ok(Observed(FollowerReached(take advanced, take ready, _))) => {
@@ -545,7 +559,7 @@ pub fn at_least(mut f: Follower, p: Position, deadline_ns: u64) -> Result[Snapsh
         } else {
             Some(order.min(deadline_ns, clock.deadline_after_ms(now, f.op_ms)))
         }
-        let mut offered: Option[Sender[pager.TieredPagerMessage]] = None
+        let mut offered: Option[FollowerPager] = None
         let response = request_follower(f.slot, mut offered, Await(arc.share(f.capture),
             position_to_rep(p), f.open, due))
         let observed = match take response {

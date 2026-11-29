@@ -514,3 +514,70 @@ fn test_tiered_log_range_reads_cold_leaves_and_staged_tail(d: Dir, c: Clock, r: 
     log_ranges_look(reopened, events, 150, 320)?
     close(take reopened)
 }
+
+fn parked_bucket_read(take job: (Reader, Snapshot, Table[u64, Bytes])) -> Result[Option[Bytes],
+    Error] waits {
+    let (take handle, take at, take rows) = take job
+    get(handle, at, rows, 7)
+}
+
+fn restored_bucket_delivery(d: Dir, sim: BucketSim, r: Random, tasks: Tasks, rows: Table[u64,
+    Bytes], key: String, take objects: std.sim.s3.Report) -> Result[(), DeployError] waits {
+    let mut seed = deploy_result(arch_law_sink_client(sim, tasks, 37313, ""))?
+    deploy_result(restore_parallel_seed(take objects, mut seed, ""))?
+    let (time, take controller) = provide.clock(0, 1369353600000)
+    let mut ticks = take controller
+    let cache = disk_test_directory(d)
+    let mut opts = exit_open_opts(false, 1)
+    opts.expect = Some(rows.store)
+    opts.lease_ms = 10
+    for pass in 0u64 .. 3 {
+        let peer = deploy_result(df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 37314 +
+            pass, "first-cold/", 1))?
+        let remote = object_authority(take peer, "bucket", DF_OP_MS)
+        let authority = if pass == 0 {
+            take remote
+        } else {
+            objects_cache(take remote, cache, 1048576)
+        }
+        let db = match open_authority_funded(tasks, take authority, time, r, opts) {
+            Ok(take opened) => take opened,
+            Error(Refusal(error: take e, ..)) => return Error(Store(take e)),
+        }
+        let reading = deploy_result(reader(db, READER_PIN_MIN))?
+        let captured = snapshot(db)
+        if pass == 0 {
+            let work: (Reader, Snapshot, Table[u64, Bytes]) = (take reading, take captured, clone(
+                rows))
+            let call = task.spawn(tasks, bytes 4194304u64, take work, parked_bucket_read)
+            result.unwrap(std.sim.s3.requested(sim.endpoint, "GET", key, 1))
+            clock.advance_to(mut ticks, 10000000)
+            deploy_result(arch_law_put_garbage(mut seed, "first-cold/release", 0, 1, DF_OP_MS))?
+            match result.unwrap(task.join(take call)) {
+                Error(Reclaimed(_)) => (),
+                _ => fail("parked Cold result survived expiry"),
+            }
+        } else {
+            if pass == 1 {
+                let edge = deploy_result(captured_cold_root(captured, rows.id))?
+                match get(reading, captured, rows, 7) {
+                    Error(Corrupt(Fault(file: name, offset: offset,
+                        why: Absent))) if string.ends_with(key, name) && offset == edge.offset =>
+                        (),
+                    _ => fail("403 on live holder did not take the journal witness"),
+                }
+            }
+            if deploy_result(get(reading, captured, rows, 7))? != Some(b"new main") ||
+                deploy_result(get(reading, captured, rows, 7))? != Some(b"new main") {
+                fail("stored and cached frames disagree with the source row")
+            }
+            clock.advance_to(mut ticks, host.mono_ns(time) + 10000000)
+            match get(reading, captured, rows, 7) {
+                Error(Reclaimed(_)) => (),
+                _ => fail("cached delivery escaped expiry"),
+            }
+        }
+        deploy_result(close(take db))?
+    }
+    Ok(())
+}

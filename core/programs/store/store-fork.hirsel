@@ -42,6 +42,7 @@ fn plan_fork(mut db: Db, name: String, from: Snapshot) -> Result[ForkPlan, Error
     if let Some(slot) = live_bytes {
         return Ok(LiveFork(slot))
     }
+    check_capture_lease(db, from)?
     let (take head, take indexed_name) = disk_allocation(scoped fn() -> Result[(pages.Head, String),
         Error] {
         Ok((pages.Head(bank: head_directory.empty(), id: id, name: string.from(name),

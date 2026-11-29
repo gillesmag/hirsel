@@ -104,13 +104,13 @@ fn upkeep_build[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Res
             Ok(true)
         },
         Ok(None) => {
-            upkeep_built(mut hd)
+            upkeep_built(mut hd)?
             Ok(false)
         },
         Error(Poisoned(e)) => Error(Poisoned(e)),
         Error(_) => {
             hd.upkeep.building = false
-            upkeep_built(mut hd)
+            upkeep_built(mut hd)?
             Ok(false)
         },
     }
@@ -118,20 +118,25 @@ fn upkeep_build[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Res
 
 // Readers serve from the last released snapshot, so a finished build is
 // released for them to serve its index. Chunks before it change no row.
-fn upkeep_built[G: send, H: shareable + inert + send](mut hd: Head[G, H]) waits {
+fn upkeep_built[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Result[(),
+    store.Error] waits {
     if hd.upkeep.built {
         hd.upkeep.built = false
-        upkeep_release(mut hd)
+        upkeep_release(mut hd)?
     }
+    Ok(())
 }
 
-fn upkeep_release[G: send, H: shareable + inert + send](mut hd: Head[G, H]) waits {
+fn upkeep_release[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Result[(),
+    store.Error] waits {
+    fund_publisher(mut hd)?
     let release = durable_release(publisher_base(hd.db, hd.publish_images), list.new())
     if list.len(hd.held) != 0u64 {
         list.push(mut hd.held, Loose(take release))
     } else {
         publish_release(mut hd, take release)
     }
+    Ok(())
 }
 
 // A sweep's commit is a data commit like a group's: it is released to
@@ -148,14 +153,14 @@ fn upkeep_sweep[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Res
         Ok(store.Swept(rows: rows, ticket: Some(ticket))) => {
             hd.upkeep.swept = int.saturating_add(hd.upkeep.swept, rows)
             hd.last = Some(ticket)
-            close_group(mut hd)
+            close_group(mut hd)?
             Ok(true)
         },
         Ok(_) => {
             if store.main_commit_version(hd.db) == before {
                 return Ok(false)
             }
-            upkeep_release(mut hd)
+            upkeep_release(mut hd)?
             Ok(true)
         },
         Error(Poisoned(e)) => Error(Poisoned(e)),
@@ -176,7 +181,7 @@ fn upkeep_retain[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Re
     match store.retain_step(mut hd.db, UPKEEP_ROWS) {
         Ok(Some(ticket)) => {
             hd.last = Some(ticket)
-            close_group(mut hd)
+            close_group(mut hd)?
             Ok(true)
         },
         Ok(None) => Ok(false),
@@ -241,7 +246,7 @@ fn projector_turn[G: send, H: shareable + inert + send](mut hd: Head[G, H], inte
                 hd.upkeep.project_from = (at + 1u64) % n
                 hd.upkeep.projected += 1u64
                 if store.main_commit_version(hd.db) != before {
-                    upkeep_release(mut hd)
+                    upkeep_release(mut hd)?
                 }
                 return Ok(true)
             },
@@ -340,7 +345,7 @@ fn upkeep_walk[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Resu
                 report.findings))
             // A demotion: readers must stop serving the index it proved wrong.
             if store.main_commit_version(hd.db) != before {
-                upkeep_release(mut hd)
+                upkeep_release(mut hd)?
             }
             Ok(true)
         },
