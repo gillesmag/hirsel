@@ -149,7 +149,7 @@ fn index_build_sums_match(db: Db, schema: IndexBuildSchema) -> Result[bool, Erro
             sums[5 + k % 3] += v
         }
     }
-    let id = schema.by_sum.id
+    let id = schema.by_sum.groups.id
     let mut stored = byte_cursor(image.roots.collections, Included(failure_result_from_rep(
         catalog.prefix(id))?), failure_result_from_rep(catalog.prefix(id + 1))?)?
     for group in 0u64 .. 8 {
@@ -452,8 +452,8 @@ fn d7_check_chunk_capacity(mut db: Db) -> Result[(), Error] waits {
 
 fn d7_check_tiered_sums(mut db: Db, schema: IndexBuildSchema) -> Result[(), Error] waits {
     d7_index_write(mut db, schema.rows, 6u64, 40u64)?
-    residency_to_tiered(mut db, schema.by_sum.id, failure_result_from_rep(catalog.prefix(
-        schema.by_sum.id))?)?
+    residency_to_tiered(mut db, schema.by_sum.groups.id, failure_result_from_rep(catalog.prefix(
+        schema.by_sum.groups.id))?)?
     rebuild_aggregate(mut db, schema.by_sum)?
     d7_finish_index(mut db)?
     let Seen(Seen(value: Ok(Totals(count: 2, sum: 72)), ..)) = look(reader(db, READER_PIN_MIN)?,

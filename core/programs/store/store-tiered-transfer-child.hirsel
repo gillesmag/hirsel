@@ -713,15 +713,15 @@ fn run_deferred_index_builds_roots(mut ctx: transfer.ChildCutContext, opened: u6
                             failure_result_from_rep(types.copied(payload))?
                         },
                         Entries(ManyEntry) => failure_result_from_rep(types.copied(payload))?,
-                        Sums => {
+                        Groups(encoding) => {
                             let (members, sum) = match prior {
-                                Some(body) => group_totals(body)?,
+                                Some(body) => group_totals(encoding, body)?,
                                 None => (0u64, 0u64),
                             }
                             let Some(total) = int.checked_add(sum, sums[part]) else {
                                 return Error(Limit(Value))
                             }
-                            totals_bytes(members + 1, total)?
+                            totals_bytes(encoding, members + 1, total)?
                         },
                     }
                     part += 1

@@ -639,8 +639,7 @@ fn d9_store_put_100000_paths(clock: Clock, random: Random) -> Result[(), store.E
     let mut d = store.declare(db, Migrate)?
     let c: std.codec.Codec[doc.Doc] = std.codec.of()
     let mut decl = store.declare_table(mut d, "docs", std.codec.key_u64(), c)?
-    let ix = store.index(mut d, mut decl, "terms", Many, code.describe(default_terms),
-        std.codec.key_of())?
+    let ix = store.postings(mut d, mut decl, "terms", code.describe(default_terms))?
     let table = store.finish(mut d, take decl)?
     let _ = store.seal(mut db, take d)?
     let huge = result.unwrap(doc.admit(indexed_object(100000)))
@@ -653,11 +652,11 @@ fn d9_store_put_100000_paths(clock: Clock, random: Random) -> Result[(), store.E
     }
     let Committed(_) = store.run(mut db, None, (table, ix), fn(mut tx, env) -> Result[(),
         store.Error] {
-        let mut postings = store.entries(tx, env.1, Unbounded, Unbounded)?
-        let Some((term, k, _)) = store.next_entry(mut postings)? else {
+        let mut postings = store.posting_entries(tx, env.1, Unbounded, Unbounded)?
+        let Some((term, k)) = store.next_posting(mut postings)? else {
             fail("missing overflow posting")
         }
-        if k != 61 || term != ("", b"\xff") || store.next_entry(mut postings)? != None {
+        if k != 61 || term != ("", b"\xff") || store.next_posting(mut postings)? != None {
             fail("overflow posting must stand alone")
         }
         let pattern = result.unwrap(doc.from_json("{\"99999\":31}", Interop, doc.limits()))

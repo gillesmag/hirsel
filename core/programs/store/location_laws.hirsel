@@ -740,7 +740,7 @@ fn walk_corrupt_case(c: Clock, which: u64, edited: Bytes, val: Option[Bytes], fa
     } else if which == 2 {
         (fx.cover.id, "cover")
     } else {
-        (fx.sums_index.id, "totals")
+        (fx.sums_index.groups.id, "totals")
     }
     walk_edit(mut fx.db, id, edited, val)?
     match trust_store(mut fx.db) {

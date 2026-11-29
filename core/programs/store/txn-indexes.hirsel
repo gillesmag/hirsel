@@ -200,13 +200,13 @@ pub fn put_impl[Event: inert + shareable + send, V](mut tx: TxState[Event], id: 
                 if list.len(incoming.payload) > tx.limits.value {
                     return Error(Limit(Value))
                 }
-                if let Sums = indexes.catalog_index(ix)?.shape {
+                if let Groups(encoding) = indexes.catalog_index(ix)?.shape {
                     let old = match previous {
                         Some(value) => Some(indexes.extract_row(bound_index, value, primary)?),
                         None => None,
                     }
-                    plan_aggregate_edit(tx, mut pending, mut frame, ix, primary, take old, Some(
-                        take incoming))?
+                    plan_aggregate_edit(tx, mut pending, mut frame, ix, encoding, primary, take old,
+                        Some(take incoming))?
                     continue
                 }
                 let old_keys = match previous {
@@ -297,8 +297,9 @@ pub fn plan_delete[Event: inert + shareable + send](tx: TxState[Event], table_id
     for (_, ix) in bound_records {
         let bound_index = registered_index(tx, table_id, schema, ix)?
         let removed = indexes.extract_row(bound_index, old, key)?
-        if let Sums = indexes.catalog_index(ix)?.shape {
-            plan_aggregate_edit(tx, mut pending, mut frame, ix, key, Some(take removed), None)?
+        if let Groups(encoding) = indexes.catalog_index(ix)?.shape {
+            plan_aggregate_edit(tx, mut pending, mut frame, ix, encoding, key, Some(take removed),
+                None)?
             continue
         }
         let indexes.IndexValue(keys: take keys, ..) = take removed
@@ -335,9 +336,9 @@ pub fn apply_delete_plan[Event: inert + shareable + send](mut tx: TxState[Event]
 // edits are planned against the transaction's rows before any is applied;
 // a claimed row whose old part is not in its group's totals is drift.
 fn plan_aggregate_edit[Event: inert + shareable + send](tx: TxState[Event],
-    mut edits: indexes.IndexEdits, mut frame: Option[u64], record: indexes.Catalog, primary: Bytes,
-    take old: Option[indexes.IndexValue], take new: Option[indexes.IndexValue]) -> Result[(),
-    types.Failure] {
+    mut edits: indexes.IndexEdits, mut frame: Option[u64], record: indexes.Catalog,
+    encoding: indexes.GroupFormat, primary: Bytes, take old: Option[indexes.IndexValue],
+    take new: Option[indexes.IndexValue]) -> Result[(), types.Failure] {
     if !indexes.index_claims(indexes.catalog_index(record)?.state, primary) {
         return Ok(())
     }
@@ -381,10 +382,14 @@ fn plan_aggregate_edit[Event: inert + shareable + send](tx: TxState[Event],
             continue
         }
         let (members, sum) = match transaction_row(tx, key)? {
-            Some(raw) => indexes.group_totals(raw)?,
+            Some(raw) => indexes.group_totals(encoding, raw)?,
             None => (0u64, 0u64),
         }
-        if less_count > members || less_sum > sum {
+        let invalid_membership = match encoding {
+            CountSum => false,
+            _ => (sum & less_sum) != less_sum || ((sum - (sum & less_sum)) & more_sum) != 0,
+        }
+        if invalid_membership || less_count > members || less_sum > sum {
             indexes.stage_index_drift(mut edits, record)
             return Ok(())
         }
@@ -404,7 +409,7 @@ fn plan_aggregate_edit[Event: inert + shareable + send](tx: TxState[Event],
             }
             continue
         }
-        let value = indexes.totals_bytes(next_count, next_sum)?
+        let value = indexes.totals_bytes(encoding, next_count, next_sum)?
         frame = put_frame(tx, key, value, frame)?
         indexes.push_index_edit(mut edits, StoreRow(take key, take value))
     }
@@ -418,8 +423,14 @@ pub fn read_totals[Event: inert + shareable + send, G](tx: TxState[Event],
     check_index_read(tx, store_key, catalog_key, catalog_page, id, visible)?
     let mut encoded = catalog.prefix(id)?
     std.codec.encode_key(key, group, mut encoded)
+    read_group(tx, CountSum, take encoded, notify)
+}
+
+pub fn read_group[Event: inert + shareable + send](tx: TxState[Event],
+    encoding: indexes.GroupFormat, take encoded: Bytes, notify: fn(take Bytes) -> Event) -> Result[(
+    u64, u64), types.Failure] {
     match fetch_logical(tx, take encoded, notify)? {
-        Some(raw) => indexes.group_totals(raw),
+        Some(raw) => indexes.group_totals(encoding, raw),
         None => Ok((0u64, 0u64)),
     }
 }

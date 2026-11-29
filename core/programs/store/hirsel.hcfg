@@ -22,6 +22,7 @@ pkg_v1.Package(
     version: "1.0.0",
     charge: ChargeV1,
     sources: [
+        ("store-postings.hirsel", "store"),
         ("archive-restore-upload.hirsel", "store"),
         ("archive-restore-release.hirsel", "store"),
         ("archive-restore-bucket.hirsel", "store"),

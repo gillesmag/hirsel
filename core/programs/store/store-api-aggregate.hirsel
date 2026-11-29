@@ -2,7 +2,7 @@
 // sum of their values, kept by every put and delete and built through the
 // index states and builder of §I.3.
 //
-// An aggregate is an index record (catalog kind 2) of shape Sums. Its
+// An aggregate is an index record (catalog kind 2) of group format CountSum. Its
 // collection holds one row per group with rows: key `id u32 BE ‖ G`, value
 // `count u64 LE ‖ sum u64 LE`. A group whose count reaches 0 has no row.
 // The extractor gives each row its (group, value) pairs; a row counts once
@@ -13,14 +13,19 @@
 // cursor is counted when the builder reaches it, so no row counts twice.
 // Every group is one row, so a hot group is a point every writer to it
 // touches; the store's one writer serialises them.
-pub opaque type Aggregate[G]: shareable + send {
+type GroupIndex: shareable + send {
+    encoding: indexes.GroupFormat,
     store: StoreId,
     id: u32,
     catalog_key: Arc[Bytes],
     catalog_page: Arc[Bytes],
-    key: std.codec.Key[G],
     // The record was Public in the catalog root page `catalog_page` names.
     public: bool
+}
+
+pub opaque type Aggregate[G]: shareable + send {
+    groups: GroupIndex,
+    key: std.codec.Key[G]
 }
 
 /// A group's totals: how many rows it holds and the sum of their values.
@@ -42,30 +47,41 @@ type AggregateExtractor[G, K, V]: send {
 pub fn aggregate[G, K, V](mut d: Declare, mut t: TableDecl[K, V], name: String, by: StaticFn[fn(K,
     V) -> Result[List[(G, u64)], Capacity]], take key: std.codec.Key[G]) -> Result[Aggregate[G],
     Error] {
+    let groups = declare_groups(mut d, t, name, by, key, CountSum, scoped fn(
+        record: indexes.Catalog) -> indexes.IndexRegistration {
+        aggregate_binding(t.handle, record, by, key)
+    })?
+    Ok(Aggregate(groups: take groups, key: key))
+}
+
+fn declare_groups[K, V, F, D](mut d: Declare, t: TableDecl[K, V], name: String, by: StaticFn[F],
+    description: std.codec.Key[D], encoding: indexes.GroupFormat, bind: scoped fn(
+    indexes.Catalog) -> indexes.IndexRegistration) -> Result[GroupIndex, Error] {
     active_table(d, t)?
     d.failed = true
     failure_result_from_rep(catalog.declaration_name(name))?
     let lookup_key = failure_result_from_rep(catalog.catalog_index_key(t.handle.id, name))?
-    let (take revision, ends) = index_revision(d.versioned, by, t.handle, key, std.codec.of_unit())?
-    let mut proposed = indexes.Catalog(record: CatalogIndex(indexes.IndexRecord(shape: Sums,
-        payload_schemas: list.new(), projection: None, state: Backfilling(None))),
+    let (take revision, ends) = index_revision(d.versioned, by, t.handle, description,
+        std.codec.of_unit())?
+    let mut proposed = indexes.Catalog(record: CatalogIndex(indexes.IndexRecord(shape: Groups(
+        encoding), payload_schemas: list.new(), projection: None, state: Backfilling(None))),
         id: d.plan.schema.next_table, owner: t.handle.id, epoch: 1, key: (std.codec.key_schema(
-        key) ?=> |_| Schema(0)), schemas: list.new(), next: 0, by: failure_result_from_rep(
+        description) ?=> |_| Schema(0)), schemas: list.new(), next: 0, by: failure_result_from_rep(
         types.copied(code.identity(by)))?, revision: take revision)
     let existing = existing_index_record(d, lookup_key, name)?
     let rebuilt_for = settle_index_record(mut d, lookup_key, name, take existing, mut proposed,
         ends)?
-    let schema_binding = aggregate_binding(t.handle, proposed, by, key)
+    let schema_binding = bind(proposed)
     build_declared_record(mut d, t.handle, lookup_key, name, proposed, indexes.binding_extractor(
         schema_binding), take rebuilt_for)?
     let public = match pages.get_page_row(d.plan.schema.roots.catalog, lookup_key) {
         Some(raw) => catalog.record_public(raw),
         None => false,
     }
-    let handle = Aggregate(store: t.handle.store, id: proposed.id,
+    let handle = GroupIndex(encoding: encoding, store: t.handle.store, id: proposed.id,
         catalog_key: failure_result_from_rep(catalog.catalog_key_handle(take lookup_key))?,
         catalog_page: failure_result_from_rep(catalog.catalog_page(d.plan.schema.roots.catalog))?,
-        key: key, public: public)
+        public: public)
     if let Follower = d.mode {} else {
         indexes.add_binding(mut d.plan.bindings, take schema_binding)
     }
@@ -77,8 +93,8 @@ pub fn aggregate[G, K, V](mut d: Declare, mut t: TableDecl[K, V], name: String, 
 /// The totals of group `g`; a group no row is in has count and sum 0.
 pub fn totals[G](tx: Tx, a: Aggregate[G], g: G) -> Result[Totals, Error] {
     let (members, sum) = failure_result_from_rep(txn.read_totals(tx.inner, types.StoreKey(
-        hi: a.store.hi, lo: a.store.lo), a.catalog_key, a.catalog_page, a.id, a.public, a.key, g,
-        point_event))?
+        hi: a.groups.store.hi, lo: a.groups.store.lo), a.groups.catalog_key, a.groups.catalog_page,
+        a.groups.id, a.groups.public, a.key, g, point_event))?
     Ok(Totals(count: members, sum: sum))
 }
 
@@ -86,15 +102,15 @@ pub fn totals[G](tx: Tx, a: Aggregate[G], g: G) -> Result[Totals, Error] {
 /// reads refuse until the builder finishes it.
 pub fn rebuild_aggregate[G](mut db: Db, a: Aggregate[G]) -> Result[(), Error] waits {
     healthy(db)?
-    if !types.same(db.store.hi, db.store.lo, a.store.hi, a.store.lo) {
+    if !types.same(db.store.hi, db.store.lo, a.groups.store.hi, a.groups.store.lo) {
         return Error(Foreign)
     }
     let mut plan = schema_plan(db)
-    let record = catalog_entry_in(plan.schema.roots.catalog, a.catalog_key)?
-    if record.id != a.id {
-        return Error(Stale(a.id))
+    let record = catalog_entry_in(plan.schema.roots.catalog, a.groups.catalog_key)?
+    if record.id != a.groups.id {
+        return Error(Stale(a.groups.id))
     }
-    failure_result_from_rep(maintenance.demote_index(mut plan.schema, a.catalog_key))?
+    failure_result_from_rep(maintenance.demote_index(mut plan.schema, a.groups.catalog_key))?
     if plan.schema.changed {
         let _ = publish_schema_plan(mut db, take plan)?
     }

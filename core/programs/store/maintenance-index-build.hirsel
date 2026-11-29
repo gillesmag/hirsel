@@ -66,9 +66,9 @@ pub fn index_chunk(mut plan: catalog.SchemaPlan, key: Bytes, take chunk_record: 
     } else {
         None
     }
-    if let Sums = indexes.catalog_index(record)?.shape {
-        add_chunk_totals(mut roots.collections, mut live_bytes, plan.retained, plan.ceiling, first,
-            mut next_stamp, extractor, rows, mut chunk_steps)?
+    if let Groups(encoding) = indexes.catalog_index(record)?.shape {
+        add_chunk_totals(encoding, mut roots.collections, mut live_bytes, plan.retained,
+            plan.ceiling, first, mut next_stamp, extractor, rows, mut chunk_steps)?
         if let Some((logical, _)) = list.last(rows) {
             cursor = Some(types.copied(list.slice(logical, 4, list.len(logical)))?)
         }
@@ -145,7 +145,7 @@ pub fn index_chunk(mut plan: catalog.SchemaPlan, key: Bytes, take chunk_record: 
 pub fn build_declared_index(mut plan: catalog.SchemaPlan, key: Bytes, record: indexes.Catalog,
     extractor: indexes.RegisteredIndex, preview: bool) -> Result[(Option[(Bytes, Bytes)], u64, u64),
     types.Failure] {
-    if let Sums = indexes.catalog_index(record)?.shape {
+    if let Groups(_) = indexes.catalog_index(record)?.shape {
         return chunked_declared_index(mut plan, key, record, extractor, preview)
     }
     let unique = if let Entries(UniqueEntry) = indexes.catalog_index(record)?.shape {
@@ -416,9 +416,10 @@ pub fn sort_bulk_rows(mut rows: List[std.page.Row]) -> Result[(), types.Failure]
 
 // A build chunk's totals: each row's groups and values, gathered and
 // sorted by group, then added to each group's totals in one write.
-fn add_chunk_totals(mut collections: pages.PageTree, mut live_bytes: u64, retained: bool,
-    ceiling: u64, first: u64, mut next_stamp: u64, extractor: indexes.RegisteredIndex, rows: List[(
-    Bytes, Bytes)], mut written_ops: Option[List[transfer.StepOp]]) -> Result[(), types.Failure] {
+fn add_chunk_totals(encoding: indexes.GroupFormat, mut collections: pages.PageTree,
+    mut live_bytes: u64, retained: bool, ceiling: u64, first: u64, mut next_stamp: u64,
+    extractor: indexes.RegisteredIndex, rows: List[(Bytes, Bytes)], mut written_ops: Option[List[
+    transfer.StepOp]]) -> Result[(), types.Failure] {
     let mut parts: List[indexes.GroupPart] = list.new()
     for (logical, raw) in rows {
         let primary = list.slice(logical, 4, list.len(logical))
@@ -441,14 +442,14 @@ fn add_chunk_totals(mut collections: pages.PageTree, mut live_bytes: u64, retain
                 if !retained {
                     live_bytes = int.saturating_sub(live_bytes, txn.entry(group, prior))
                 }
-                indexes.group_totals(prior)?
+                indexes.group_totals(encoding, prior)?
             },
             None => (0u64, 0u64),
         }
         let Some(next_sum) = int.checked_add(sum, total) else {
             return Error(Limit(Value))
         }
-        let value = indexes.totals_bytes(members + added, next_sum)?
+        let value = indexes.totals_bytes(encoding, members + added, next_sum)?
         live_bytes = int.saturating_add(live_bytes, txn.entry(group, value))
         catalog.over_ceiling(live_bytes, ceiling)?
         pages.put_page_row(mut collections, group, value, first, mut next_stamp)?

@@ -789,6 +789,24 @@ fn diff_history(clock: Clock, random: Random, seed: u64, mut tally: Diff) waits 
                 model[key] = Some(take body)
             }
         }
+        // The keys span two adjacent posting blocks. Move their
+        // boundary keys between terms after the first generation publishes.
+        if round == 0 || round == 4 {
+            for key in[62u64, 63u64, 64u64, 65u64] {
+                if round == 4 && key == 63 {
+                    list.push(mut steps, Delete(key))
+                    model[key] = None
+                } else {
+                    let body = if round == 4 && key == 64 {
+                        "blue blue"
+                    } else {
+                        "red red"
+                    }
+                    list.push(mut steps, Put(key, string.from(body)))
+                    model[key] = Some(string.from(body))
+                }
+            }
+        }
         let q = draw_query(mut state)
         let k = match draw(mut state) % 4 {
             0 => 1 + draw(mut state) % 10,

@@ -106,8 +106,8 @@ fn verify_step_read(db: Db, mut walk: IndexWalk, limit: u64, direct: bool) -> Re
     }
     let name = failure_result_from_rep(catalog.declaration_index_name(key))?
     let mut findings: List[WalkFinding] = list.new()
-    if let Sums = catalog_index(record)?.shape {
-        walk_sums(db, mut walk, record, name, limit, mut findings, direct)?
+    if let Groups(encoding) = catalog_index(record)?.shape {
+        walk_sums(db, mut walk, record, encoding, name, limit, mut findings, direct)?
     } else if maintenance.walking_entries(walk.inner) {
         walk_entries(db, mut walk, record, name, limit, mut findings, direct)?
     } else {
@@ -139,12 +139,13 @@ fn walk_resume(walk: IndexWalk) -> Result[Option[Bytes], Error] {
 
 // The fold may span slices. Restart it if a commit changed the head,
 // so comparisons and repair never use totals from different versions.
-fn walk_sums(db: Db, mut walk: IndexWalk, record: indexes.Catalog, name: String, limit: u64,
-    mut findings: List[WalkFinding], direct: bool) -> Result[(), Error] waits {
+fn walk_sums(db: Db, mut walk: IndexWalk, record: indexes.Catalog, encoding: indexes.GroupFormat,
+    name: String, limit: u64, mut findings: List[WalkFinding], direct: bool) -> Result[(),
+    Error] waits {
     let head = pages.holder_heads(db.holders)[0].head
     maintenance.begin_sum_walk(mut walk.inner, head)
     if maintenance.walking_entries(walk.inner) {
-        return walk_sum_entries(db, mut walk, record, name, limit, mut findings, direct)
+        return walk_sum_entries(db, mut walk, record, encoding, name, limit, mut findings, direct)
     }
     let Some(extractor) = indexes.walk_extractor(db.indexes, record, !maintenance.walk_repairs(
         walk.inner)) else {
@@ -207,8 +208,9 @@ fn walk_point[R](db: Db, s: Snapshot, source: WalkPoint, key: Bytes, visit: scop
 
 // Merge the sorted expected groups and stored entries so a missing group
 // is found even when the aggregate has no entries.
-fn walk_sum_entries(db: Db, mut walk: IndexWalk, record: indexes.Catalog, name: String, limit: u64,
-    mut findings: List[WalkFinding], direct: bool) -> Result[(), Error] waits {
+fn walk_sum_entries(db: Db, mut walk: IndexWalk, record: indexes.Catalog,
+    encoding: indexes.GroupFormat, name: String, limit: u64, mut findings: List[WalkFinding],
+    direct: bool) -> Result[(), Error] waits {
     let mut groups = failure_result_from_rep(maintenance.sum_groups(walk.inner))?
     let after = match maintenance.walk_cursor(walk.inner) {
         Some(final_key) => Some(failure_result_from_rep(types.copied(list.slice(final_key, 4,
@@ -239,7 +241,8 @@ fn walk_sum_entries(db: Db, mut walk: IndexWalk, record: indexes.Catalog, name: 
                 walk_finding(mut findings, name, key, Extra)?
             } else {
                 let (_, wanted) = option.unwrap(replace(mut expected, None))
-                if !failure_result_from_rep(maintenance.sum_payload_matches(raw, wanted))? {
+                if !failure_result_from_rep(maintenance.sum_payload_matches(encoding, raw,
+                    wanted))? {
                     walk_finding(mut findings, name, key, Payload)?
                 }
             }

@@ -41,16 +41,67 @@ pub fn merged_groups(take parts: List[GroupPart]) -> Result[(List[Bytes], List[u
     Ok((take keys, take counts, take sums))
 }
 
-pub fn group_totals(raw: Bytes) -> Result[(u64, u64), types.Failure] {
-    if list.len(raw) != 16 {
-        return Error(pages.malformed(0))
+pub fn group_totals(encoding: GroupFormat, raw: Bytes) -> Result[(u64, u64), types.Failure] {
+    let n = list.len(raw)
+    match encoding {
+        CountSum => {
+            if n != 16 {
+                return Error(pages.malformed(0))
+            }
+            Ok((format.read_le(raw, 0, 8), format.read_le(raw, 8, 8)))
+        },
+        PostingSingleton => {
+            if n != 0 {
+                return Error(pages.malformed(0))
+            }
+            Ok((1u64, 1u64))
+        },
+        PostingMask => {
+            if n == 8 {
+                let mask: u64 = list.word_le(raw, 0)
+                let members: u64 = int.widen(int.count_ones(mask))
+                if members < 8 {
+                    return Error(pages.malformed(0))
+                }
+                return Ok((members, mask))
+            }
+            if n == 0 || n > 7 {
+                return Error(pages.malformed(0))
+            }
+            let mut mask = 0u64
+            for i in 0u64 .. n {
+                let slot = raw[i]
+                if slot > 63 || (i != 0 && slot <= raw[i - 1]) {
+                    return Error(pages.malformed(i))
+                }
+                mask = mask | (1u64 << int.widen(slot))
+            }
+            Ok((n, mask))
+        },
     }
-    Ok((format.read_le(raw, 0, 8), format.read_le(raw, 8, 8)))
 }
 
-pub fn totals_bytes(members: u64, sum: u64) -> Result[Bytes, types.Failure] {
-    let mut raw: Bytes = list.with_capacity(16)
-    types.capacity(format.le(mut raw, members, 8))?
-    types.capacity(format.le(mut raw, sum, 8))?
-    Ok(take raw)
+pub fn totals_bytes(encoding: GroupFormat, members: u64, sum: u64) -> Result[Bytes, types.Failure] {
+    match encoding {
+        CountSum => {
+            let mut raw: Bytes = list.with_capacity(16)
+            types.capacity(format.le(mut raw, members, 8))?
+            types.capacity(format.le(mut raw, sum, 8))?
+            Ok(take raw)
+        },
+        PostingSingleton => Ok(list.new()),
+        PostingMask => {
+            let mut raw: Bytes = list.with_capacity(8)
+            if members >= 8 {
+                list.put_word_le(mut raw, sum)
+            } else {
+                let mut mask = sum
+                while mask != 0 {
+                    list.push(mut raw, int.truncate(int.trailing_zeros(mask)))
+                    mask = mask & (mask - 1)
+                }
+            }
+            Ok(take raw)
+        },
+    }
 }

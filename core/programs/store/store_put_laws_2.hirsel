@@ -77,7 +77,8 @@ fn agg_stored(db: Db, id: u32) -> Result[List[(Bytes, Bytes)], Error] {
 // The rows the aggregate claims: None for all (Public), Some(c) for rows
 // k <= c, and an empty model before the first chunk.
 fn agg_claimed(db: Db, a: Aggregate[u64]) -> Result[Option[Option[u64]], Error] {
-    let record = catalog_entry_in(pages.holder_heads(db.holders)[0].roots.catalog, a.catalog_key)?
+    let record = catalog_entry_in(pages.holder_heads(db.holders)[0].roots.catalog,
+        a.groups.catalog_key)?
     match catalog_index(record)?.state {
         Public => Ok(None),
         Backfilling(Some(cursor)) => {
@@ -91,11 +92,11 @@ fn agg_claimed(db: Db, a: Aggregate[u64]) -> Result[Option[Option[u64]], Error] 
 fn agg_check(db: Db, a: Aggregate[u64], model: List[Option[u64]], take what: String) -> Result[(),
     Error] {
     let expected = match agg_claimed(db, a)? {
-        None => agg_expected(a.id, model, None)?,
-        Some(Some(cursor_key)) => agg_expected(a.id, model, Some(cursor_key))?,
+        None => agg_expected(a.groups.id, model, None)?,
+        Some(Some(cursor_key)) => agg_expected(a.groups.id, model, Some(cursor_key))?,
         Some(None) => list.new(),
     }
-    if agg_stored(db, a.id)? != expected {
+    if agg_stored(db, a.groups.id)? != expected {
         fail(take what)
     }
     Ok(())
@@ -250,11 +251,11 @@ fn test_aggregate_moves_and_empties_groups(c: Clock) -> Result[(), Error] waits 
     agg_write(mut db, t, 3, Some(5))?
     agg_write(mut db, t, 3, Some(7))?
     let mut expected: List[(Bytes, Bytes)] = list.new()
-    list.push(mut expected, agg_row(a.id, 1, 1, 8)?)
-    list.push(mut expected, agg_row(a.id, 2, 1, 3)?)
-    list.push(mut expected, agg_row(a.id, 12, 1, 1)?)
-    list.push(mut expected, agg_row(a.id, 13, 1, 3)?)
-    if agg_stored(db, a.id)? != expected {
+    list.push(mut expected, agg_row(a.groups.id, 1, 1, 8)?)
+    list.push(mut expected, agg_row(a.groups.id, 2, 1, 3)?)
+    list.push(mut expected, agg_row(a.groups.id, 12, 1, 1)?)
+    list.push(mut expected, agg_row(a.groups.id, 13, 1, 3)?)
+    if agg_stored(db, a.groups.id)? != expected {
         fail("L-AG: moved and emptied groups hold the hand totals")
     }
     let hand: Inline[(u64, u64, u64), 7] =[(0, 0, 0), (1, 1, 8), (2, 1, 3), (10, 0, 0), (11, 0, 0),
@@ -269,7 +270,7 @@ fn test_aggregate_moves_and_empties_groups(c: Clock) -> Result[(), Error] waits 
     }
     agg_write(mut db, t, 1, None)?
     agg_write(mut db, t, 3, None)?
-    if list.len(agg_stored(db, a.id)?) != 0 {
+    if list.len(agg_stored(db, a.groups.id)?) != 0 {
         fail("L-AG: deleting every row leaves no group")
     }
     Ok(())

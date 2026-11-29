@@ -137,8 +137,7 @@ fn d8_index_recheck(clock: Clock, random: Random) -> Result[(), store.Error] wai
     let mut d = store.declare(db, Migrate)?
     let c: std.codec.Codec[doc.Doc] = std.codec.of()
     let mut t = store.declare_table(mut d, "documents", std.codec.key_u64(), c)?
-    let ix = store.index(mut d, mut t, "terms", Many, code.describe(index_terms),
-        std.codec.key_of())?
+    let ix = store.postings(mut d, mut t, "terms", code.describe(index_terms))?
     let rows = store.finish(mut d, take t)?
     let _ = store.seal(mut db, take d)?
     let Committed(_) = store.run(mut db, None, (rows, ix), fn(mut tx, env) -> Result[(),
@@ -310,21 +309,37 @@ fn d8_generated_pairs_match_scan(clock: Clock, random: Random) -> Result[(), sto
     let mut decl = store.declare(db, Migrate)?
     let c: std.codec.Codec[doc.Doc] = std.codec.of()
     let mut t = store.declare_table(mut decl, "pairs", std.codec.key_u64(), c)?
-    let ix = store.index(mut decl, mut t, "terms", Many, code.describe(index_terms),
-        std.codec.key_of())?
+    let ix = store.postings(mut decl, mut t, "terms", code.describe(index_terms))?
     let rows = store.finish(mut decl, take t)?
     let _ = store.seal(mut db, take decl)?
     let Committed(_) = store.run(mut db, None, (rows, ix), fn(mut tx, env) -> Result[(),
         store.Error] {
-        for k in 0u64 .. 24 {
-            let mut b = doc.builder(doc.limits())
-            doc.array(mut b)
-            for j in 0u64 .. k % 5 {
-                pair(mut b, (k + j) % 3, (k / 3 + 2 * j) % 3)
+        for start in[0u64, 52u64] {
+            for k in start .. start + 24 {
+                let mut b = doc.builder(doc.limits())
+                doc.array(mut b)
+                for j in 0u64 .. k % 5 {
+                    pair(mut b, (k + j) % 3, (k / 3 + 2 * j) % 3)
+                }
+                doc.end(mut b)
+                store.put(mut tx, env.0, k, result.unwrap(doc.finish(take b)))?
             }
-            doc.end(mut b)
-            store.put(mut tx, env.0, k, result.unwrap(doc.finish(take b)))?
         }
+        let _ = store.delete(mut tx, env.0, 63u64)?
+        let mut changed = doc.builder(doc.limits())
+        doc.array(mut changed)
+        pair(mut changed, 2, 1)
+        doc.end(mut changed)
+        let replacement = result.unwrap(doc.finish(take changed))
+        store.put(mut tx, env.0, 64u64, replacement)?
+        // Eight adjacent members fill a mask. Deleting one returns it to
+        // the seven-slot form. The last delete below empties another block.
+        for k in 128u64 .. 136 {
+            store.put(mut tx, env.0, k, replacement)?
+        }
+        let _ = store.delete(mut tx, env.0, 135u64)?
+        store.put(mut tx, env.0, 192u64, replacement)?
+        let _ = store.delete(mut tx, env.0, 192u64)?
         for needle in 0u64 .. 9 {
             let a = needle / 3
             let z = needle % 3

@@ -133,9 +133,10 @@ pub fn set_index_state(mut catalog: Catalog, take state: BuildState) -> Result[(
     Error(pages.malformed(0))
 }
 
-// What an index record's collection holds (§1.2): the entries of a Many or
-// Unique index, or an aggregate's one count-and-sum row per group.
-pub type IndexShape: send = Entries(EntryKind) | Sums
+// The catalog shape selects entry rows, grouped totals or posting blocks (§1.2).
+pub type IndexShape: send = Entries(EntryKind) | Groups(GroupFormat)
+
+pub type GroupFormat: shareable + send = CountSum | PostingMask | PostingSingleton
 
 pub type EntryKind: send = ManyEntry | UniqueEntry
 
@@ -157,7 +158,9 @@ pub fn shape_byte(shape: IndexShape) -> u64 {
     match shape {
         Entries(ManyEntry) => 0,
         Entries(UniqueEntry) => 1,
-        Sums => 2,
+        Groups(CountSum) => 2,
+        Groups(PostingMask) => 3,
+        Groups(PostingSingleton) => 4,
     }
 }
 
@@ -165,7 +168,7 @@ pub fn shape_byte(shape: IndexShape) -> u64 {
 pub fn entry_kind(shape: IndexShape) -> Result[EntryKind, types.Failure] {
     match shape {
         Entries(kind) => Ok(kind),
-        Sums => Error(Schema(0)),
+        Groups(_) => Error(Schema(0)),
     }
 }
 
@@ -249,7 +252,9 @@ fn decode_index_record(raw: Bytes, mut at: u64) -> Result[IndexRecord, types.Fai
     let shape: IndexShape = match take_le(raw, mut at, 1)? {
         0 => Entries(ManyEntry),
         1 => Entries(UniqueEntry),
-        2 => Sums,
+        2 => Groups(CountSum),
+        3 => Groups(PostingMask),
+        4 => Groups(PostingSingleton),
         _ => return Error(pages.malformed(at - 1)),
     }
     let mut payload_schemas: List[Bytes] = list.new()
@@ -268,7 +273,7 @@ fn decode_index_record(raw: Bytes, mut at: u64) -> Result[IndexRecord, types.Fai
         None
     }
     // An aggregate's rows carry totals, never a payload.
-    if let Sums = shape {
+    if let Groups(_) = shape {
         let projected = if let Some(_) = projection_record {
             true
         } else {

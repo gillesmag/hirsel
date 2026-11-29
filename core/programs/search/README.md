@@ -29,15 +29,7 @@ Its analyzer must use the same `stop_words` that `declare` receives, because
   changes in the same transaction as the row. The store records the
   revision of `terms`, so a changed analyzer, row codec or default rebuilds
   it at the next `Migrate`.
-- `name`, a projector over the table, and its tables `name.blocks`,
-  `name.postings`, `name.heads` and `name.mentions`. Each generation holds, per term,
-  blocks of up to 128 postings in key order: a header with the block's last
-  key and, per distinct term frequency, the least token count of a row with
-  it; the block's postings packed into one byte string (offsets, term
-  frequencies and token counts, eight-byte key heads, then the keys); and
-  each term's newest block number, so a fold appends without a range read. It also holds
-  each row's mention (its token count and terms), or a mask where the row
-  was deleted.
+- `name`, a projector over the table, with `name.mentions` recording each generation's row analyses and delete masks. Its Store posting index `name.postings` groups member keys by generation and term. For integer keys it packs up to 64 keys under one base. `name.blocks` stores the last key, count and scoring frontier at each base. `name.scores` stores each member's term frequency and token count in key order. A query reads the header before deciding whether it needs that block's keys and scores.
 
 The application or the runner's head steps the projector with
 `store.project_step(mut db, name, limits)` (STORE-SPEC §1.14 "Driving").
@@ -106,8 +98,8 @@ A write analyzes the old and the new row and changes the groups of the
 terms that differ. The corpus group is one row, so every insert, delete and change of
 a token count rewrites it, and the store's one writer serializes those
 writes. A projector step folds a page of changed rows into a generation,
-appending each row's postings to its terms' last blocks; a merge rewrites
-its inputs' newest mentions into one generation.
+recording each row's membership and appending its scores at the block base.
+A merge writes the newest mention of each key into one generation.
 
 A query reads one group per distinct query term and scores the tail's rows.
 Then, over each generation oldest first, it reads the query terms'
@@ -124,10 +116,7 @@ never drops a row that form A would rank. A row that would enter the top
 `k` is checked against the tail's keys and every newer generation's
 mentions before `allows`.
 
-At 1,000,000 rows, top 10, a query takes 5.5 to 41 times fewer steps than
-form A on the STORE-SPEC v2.144 queries. Step the projector often: every
-query reads and scores the whole tail, at about 8,600 steps per changed row
-at that size, so 1,000 unprojected rows cost more than form A's whole query.
+Each query scores every row in the unprojected tail. Projector steps move those rows into generations that the query can prune.
 
 ## Laws
 

@@ -189,7 +189,7 @@ fn capture_catalog_fields[T, S](mut target: T, mut source: S, path: String, offs
     if kind == 2 {
         shape = int.truncate(number(mut target, mut source, capture_catalog_advance(path, offset,
             mut pos, 1)?, 1)?)
-        if shape > 2 {
+        if shape > 4 {
             return Error(format.disk_fault(path, offset + pos.at - 1, Malformed))
         }
         let payloads = number(mut target, mut source, capture_catalog_advance(path, offset, mut pos,

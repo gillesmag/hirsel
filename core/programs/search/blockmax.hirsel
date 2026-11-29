@@ -23,7 +23,8 @@ type Cursor {
     maximum: f64,
     bounded: bool,
     loaded: bool,
-    data: PostingBlock,
+    keys: List[Bytes],
+    scores: Bytes,
     pos: u64,
     stop: u64,
     head: u64
@@ -34,8 +35,8 @@ fn term_cursor[K, V](tx: store.Tx, s: Text[K, V], g: u32, term: String) -> Resul
     let mut headers: List[Header] = list.new()
     let mut last_keys: Bytes = list.new()
     let mut frontiers: List[(u64, u64)] = list.new()
-    let mut rows = store.range(tx, s.derived.blocks, Included((g, clone(term), 0u32)), Included((g,
-        clone(term), LAST_BLOCK)))?
+    let prefix: std.codec.Key[(u32, String)] = std.codec.key_of()
+    let mut rows = store.range_prefix(tx, s.derived.blocks, (g, string.from(term)), prefix)?
     while let Some((_, take block)) = store.next_in(tx, mut rows)? {
         let last_at = list.len(last_keys)
         list.append(mut last_keys, block.last)
@@ -44,9 +45,9 @@ fn term_cursor[K, V](tx: store.Tx, s: Text[K, V], g: u32, term: String) -> Resul
         list.push(mut headers, Header(last_at: last_at, last_end: list.len(last_keys),
             frontier_at: frontier_at, count: block.count, head: key_head(block.last)))
     }
-    let empty = PostingBlock(raw: list.new(), pairs_at: 0, heads_at: 0, keys_at: 0)
     Ok(Cursor(headers: take headers, last_keys: take last_keys, frontiers: take frontiers, at: 0,
-        maximum: 0.0, bounded: false, loaded: false, data: take empty, pos: 0, stop: 0, head: 0))
+        maximum: 0.0, bounded: false, loaded: false, keys: list.new(), scores: list.new(), pos: 0,
+        stop: 0, head: 0))
 }
 
 fn last_key(c: Cursor, i: u64) -> View[Bytes] in c {
@@ -84,14 +85,11 @@ fn next_block(mut c: Cursor) {
 }
 
 fn posting_key(c: Cursor, p: u64) -> View[Bytes] in c {
-    let offsets = list.slice(c.data.raw, 8, c.data.pairs_at)
-    let start: u64 = list.word_le(offsets, p * 8)
-    let end: u64 = list.word_le(offsets, p * 8 + 8)
-    list.slice(list.slice(c.data.raw, c.data.keys_at, list.len(c.data.raw)), start, end)
+    view c.keys[p]
 }
 
 fn posting_head(c: Cursor, p: u64) -> u64 {
-    list.word_le(list.slice(c.data.raw, c.data.heads_at, c.data.keys_at), p * 8)
+    key_head(c.keys[p])
 }
 
 fn compare_posting(c: Cursor, p: u64, head: u64, target: Bytes) -> Order {
@@ -175,7 +173,7 @@ fn set_pos(mut c: Cursor, p: u64) {
 
 // The current posting's contribution.
 fn posting_contribution(scoring: Scoring, weight: f64, c: Cursor) -> f64 {
-    let pairs = list.slice(c.data.raw, c.data.pairs_at, c.data.heads_at)
+    let pairs = view c.scores
     let tf: u64 = list.word_le(pairs, c.pos * 16)
     let length: u64 = list.word_le(pairs, c.pos * 16 + 8)
     contribution(scoring.params, length_norm(scoring, length), weight, tf)
@@ -199,11 +197,13 @@ fn ready_cursor[K, V](tx: store.Tx, s: Text[K, V], g: u32, term: String, mut c: 
 // Reads block `at` and stands on its first posting past `low`.
 fn load[K, V](tx: store.Tx, s: Text[K, V], g: u32, term: String, mut c: Cursor, low: Option[
     Bytes]) -> Result[(), store.Error] {
-    let number: u32 = int.narrow(c.at)
-    let Some(take raw) = store.fetch(tx, s.derived.postings, (g, clone(term), number))? else {
+    let base = store.posting_base(s.derived.postings, last_key(c, c.at))?
+    let key = (g, string.from(term))
+    c.keys = store.posting_keys(tx, s.derived.postings, take key, base)?
+    let Some(take scores) = store.fetch(tx, s.derived.scores, (g, clone(term), take base))? else {
         return Error(MigrationFault)
     }
-    c.data = posting_block(take raw)?
+    c.scores = take scores
     c.loaded = true
     let from = match low {
         Some(after) => first_after(c, 0, key_head(after), after),

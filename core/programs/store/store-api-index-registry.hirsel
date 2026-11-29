@@ -158,10 +158,10 @@ fn extract_index(extractor: indexes.RegisteredIndex, raw: Bytes, primary: Bytes)
     failure_result_from_rep(indexes.extract_row(extractor, raw, primary))
 }
 
-fn group_totals(raw: Bytes) -> Result[(u64, u64), Error] {
-    failure_result_from_rep(indexes.group_totals(raw))
+fn group_totals(encoding: indexes.GroupFormat, raw: Bytes) -> Result[(u64, u64), Error] {
+    failure_result_from_rep(indexes.group_totals(encoding, raw))
 }
 
-fn totals_bytes(members: u64, sum: u64) -> Result[Bytes, Error] {
-    failure_result_from_rep(indexes.totals_bytes(members, sum))
+fn totals_bytes(encoding: indexes.GroupFormat, members: u64, sum: u64) -> Result[Bytes, Error] {
+    failure_result_from_rep(indexes.totals_bytes(encoding, members, sum))
 }

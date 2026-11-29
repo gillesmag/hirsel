@@ -588,9 +588,9 @@ fn tiered_posting_batch_progress(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
     }
     let Committed(done) = run(mut db, Some(1000000000), copy_env(ix), fn(mut tx, index_handle) ->
         Result[u64, Error] {
-        let mut postings = entries(tx, index_handle, Unbounded, Unbounded)?
+        let mut term_entries = entries(tx, index_handle, Unbounded, Unbounded)?
         let mut seen = 0u64
-        while let Some((term, k, _)) = next_entry(mut postings)? {
+        while let Some((term, k, _)) = next_entry(mut term_entries)? {
             let expected = if seen < 9 * 512 {
                 (seen / 512, seen % 512)
             } else {

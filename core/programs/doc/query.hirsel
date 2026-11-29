@@ -21,11 +21,11 @@ fn alternatives(term: Term, scalar_root: bool) -> List[Term] {
     take out
 }
 
-fn scan_postings[K, V](tx: store.Tx, ix: store.Index[Term, K, V, ()], terms_to_read: List[Term],
+fn scan_postings[K](tx: store.Tx, ix: store.Postings[Term, K], terms_to_read: List[Term],
     visit: scoped fn(take K) -> bool) -> Result[bool, store.Error] {
     for term in terms_to_read {
-        let mut cur = store.entries(tx, ix, Included(clone(term)), Included(clone(term)))?
-        while let Some((_, take k, _)) = store.next_entry(mut cur)? {
+        let mut cur = store.posting_entries(tx, ix, Included(clone(term)), Included(clone(term)))?
+        while let Some((_, take k)) = store.next_posting(mut cur)? {
             if !visit(take k) {
                 return Ok(false)
             }
@@ -36,8 +36,8 @@ fn scan_postings[K, V](tx: store.Tx, ix: store.Index[Term, K, V, ()], terms_to_r
 
 // Scoped Store cursors cannot live in a List. Double the sample until a list
 // ends, then finish the round with its length as the upper bound.
-fn driver_term[K, V](tx: store.Tx, ix: store.Index[Term, K, V, ()], options: List[List[Term]]) ->
-    Result[u64, store.Error] {
+fn driver_term[K](tx: store.Tx, ix: store.Postings[Term, K], options: List[List[Term]]) -> Result[
+    u64, store.Error] {
     if list.len(options) == 1 {
         return Ok(0)
     }
@@ -73,7 +73,7 @@ fn vacant[T](x: Option[T]) -> bool {
     }
 }
 
-fn union_postings[K, V](tx: store.Tx, ix: store.Index[Term, K, V, ()], scans: List[Term], i: u64,
+fn union_postings[K](tx: store.Tx, ix: store.Postings[Term, K], scans: List[Term], i: u64,
     next: scoped fn() -> Result[Option[(Bytes, K)], store.Error], visit: scoped fn(K) -> Result[
     bool, store.Error]) -> Result[(), store.Error] {
     if i == list.len(scans) {
@@ -84,8 +84,9 @@ fn union_postings[K, V](tx: store.Tx, ix: store.Index[Term, K, V, ()], scans: Li
         }
         return Ok(())
     }
-    let mut cur = store.entries(tx, ix, Included(clone(scans[i])), Included(clone(scans[i])))?
-    let codec = store.primary_key(ix)
+    let mut cur = store.posting_entries(tx, ix, Included(clone(scans[i])), Included(clone(
+        scans[i])))?
+    let codec = store.posting_primary(ix)
     let mut left: Option[(Bytes, K)] = None
     let mut right: Option[(Bytes, K)] = None
     let mut left_done = false
@@ -96,7 +97,7 @@ fn union_postings[K, V](tx: store.Tx, ix: store.Index[Term, K, V, ()], scans: Li
             left_done = vacant(left)
         }
         if !right_done && vacant(right) {
-            if let Some((_, take k, _)) = store.next_entry(mut cur)? {
+            if let Some((_, take k)) = store.next_posting(mut cur)? {
                 let mut raw: Bytes = list.new()
                 std.codec.encode_key(codec, k, mut raw)
                 right = Some((take raw, take k))
@@ -119,8 +120,8 @@ fn union_postings[K, V](tx: store.Tx, ix: store.Index[Term, K, V, ()], scans: Li
     }, visit)
 }
 
-pub fn candidates[K, V](tx: store.Tx, ix: store.Index[Term, K, V, ()], want: DocView,
-    visit: scoped fn(K) -> Result[bool, store.Error]) -> Result[(), store.Error] {
+pub fn candidates[K](tx: store.Tx, ix: store.Postings[Term, K], want: DocView, visit: scoped fn(
+    K) -> Result[bool, store.Error]) -> Result[(), store.Error] {
     let mut options: List[List[Term]] = list.new()
     let scalar_root = !is_container(want.raw[want.at])
     // Beyond the Store key ceiling only a clip or row-overflow posting can
@@ -137,7 +138,7 @@ pub fn candidates[K, V](tx: store.Tx, ix: store.Index[Term, K, V, ()], want: Doc
     }, visit)
 }
 
-pub fn select[K](tx: store.Tx, table: store.Table[K, Doc], ix: store.Index[Term, K, Doc, ()],
+pub fn select[K](tx: store.Tx, table: store.Table[K, Doc], ix: store.Postings[Term, K],
     want: DocView, visit: scoped fn(K, DocView) -> Result[bool, store.Error]) -> Result[(),
     store.Error] {
     candidates(tx, ix, want, scoped fn(k: K) -> Result[bool, store.Error] {

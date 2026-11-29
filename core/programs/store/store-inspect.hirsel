@@ -47,7 +47,7 @@ pub fn catalog_entries(s: Snapshot) -> Result[List[CatalogEntry], Error] {
                 }
                 let form = match index_meta.shape {
                     Entries(kind) => IndexForm(public_index_kind(kind)),
-                    Sums => AggregateForm,
+                    Groups(_) => AggregateForm,
                 }
                 (take index_name, take table_name, form, public_index_state(index_meta.state)?)
             } else {

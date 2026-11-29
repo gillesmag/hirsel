@@ -155,7 +155,7 @@ fn hot_put(mut db: Db, mut builder: transfer.StreamBuilder, mut map: pages.PageT
 // duplicate is `Exists(target name)`; an entry index keeps the first, and a
 // `Unique` index whose two rows name different owners is `Conflict(name)`;
 // an aggregate's equal group keys combine, as `merged_groups` combines them.
-type HotKeys = MigrateKeys | EntryKeys(bool) | GroupKeys
+type HotKeys = MigrateKeys | EntryKeys(bool) | GroupKeys(indexes.GroupFormat)
 
 // The row kept for a key met twice, or the refusal.
 fn hot_combine(keys: HotKeys, name: String, take kept: Bytes, again: Bytes) -> Result[Bytes,
@@ -170,13 +170,13 @@ fn hot_combine(keys: HotKeys, name: String, take kept: Bytes, again: Bytes) -> R
             }
             Ok(take kept)
         },
-        GroupKeys => {
-            let (members, sum) = group_totals(kept)?
-            let (more, part) = group_totals(again)?
+        GroupKeys(encoding) => {
+            let (members, sum) = group_totals(encoding, kept)?
+            let (more, part) = group_totals(encoding, again)?
             let Some(total) = int.checked_add(sum, part) else {
                 return Error(Limit(Value))
             }
-            totals_bytes(members + more, total)
+            totals_bytes(encoding, members + more, total)
         },
     }
 }
@@ -569,7 +569,7 @@ fn hot_build_index(mut db: Db, mut work: HotBuild, mut plan: SchemaPlan,
     let keys = match catalog_index(record)?.shape {
         Entries(UniqueEntry) => EntryKeys(true),
         Entries(ManyEntry) => EntryKeys(false),
-        Sums => GroupKeys,
+        Groups(encoding) => GroupKeys(encoding),
     }
     let dirty = disk_state(db).options.dirty_bytes
     let mut target = hot_target(db, work.map, record.id, job.scratch, 2u8, job.name, keys)
@@ -599,8 +599,8 @@ fn hot_build_index(mut db: Db, mut work: HotBuild, mut plan: SchemaPlan,
                 if list.len(entry_key) > 4096 {
                     return Error(Limit(Key))
                 }
-                let value = if let GroupKeys = keys {
-                    totals_bytes(1u64, sums[part])?
+                let value = if let GroupKeys(encoding) = keys {
+                    totals_bytes(encoding, 1u64, sums[part])?
                 } else {
                     failure_result_from_rep(types.copied(payload))?
                 }
@@ -655,7 +655,7 @@ fn hot_memory_index(mut db: Db, mut plan: SchemaPlan, take job: transfer.Deferre
     let slot = find_binding_index(bindings, record.owner, record.id)?
     let shape = catalog_index(record)?.shape
     let mut cursor: Option[Bytes] = None
-    if let Sums = shape {
+    if let Groups(_) = shape {
         loop {
             let current = catalog_entry_in(plan.schema.roots.catalog, job.catalog_key)?
             if let Public = catalog_index(current)?.state {

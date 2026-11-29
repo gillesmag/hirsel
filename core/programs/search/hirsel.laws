@@ -1,6 +1,6 @@
 hirsel.laws 1
 search@1/example/find_document src=1126b4a6d37e5a7a sig=bf3c4b494477f4e5 run=b1818af2b24835d3 bug=- oracle=- rows=pending
-search@1/tests/block_max_differential src=1dba350966629e8d sig=817841d23d304b44 run=b1818af2b24835d3 bug=3227d9ee6098eb7d oracle=3198b63929895f76 rows=pending
+search@1/tests/block_max_differential src=627308ecad3a3273 sig=817841d23d304b44 run=b1818af2b24835d3 bug=3227d9ee6098eb7d oracle=3198b63929895f76 rows=pending
 search@1/tests/bm25_histories src=f8865b7444b5f9dd sig=ce37df69aa0e1898 run=b1818af2b24835d3 bug=0c5220c1d57d6b6f oracle=3198b63929895f76 rows=pending
 search@1/tests/filtered_top_k src=d6de66ac5dbd8b23 sig=5799a0571a6cc6a8 run=b1818af2b24835d3 bug=- oracle=- rows=pending
 search@1/tests/read_only_search_form_b_law src=b568418771b34295 sig=caac7b0a0db89bdc run=ea720f3846592392 bug=7f2ff24c33aaa243 oracle=86f8a649ffeff023 rows=pending

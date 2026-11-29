@@ -194,8 +194,9 @@ pub fn sum_groups(walk: IndexWalk) -> Result[std.omap.Cursor[Bytes, (u64, u64)],
     Ok(std.omap.range(folded, lower, Unbounded))
 }
 
-pub fn sum_payload_matches(raw: Bytes, expected: (u64, u64)) -> Result[bool, types.Failure] {
-    Ok(list.len(raw) == 16 && indexes.group_totals(raw)? == expected)
+pub fn sum_payload_matches(encoding: indexes.GroupFormat, raw: Bytes, expected: (u64, u64)) ->
+    Result[bool, types.Failure] {
+    Ok(raw == indexes.totals_bytes(encoding, expected.0, expected.1)?)
 }
 
 pub type VerifyEntries = VerifyMemoryEntries(pages.PageRange) | VerifyTieredEntries(List[(Bytes,
