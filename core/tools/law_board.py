@@ -363,7 +363,8 @@ def main():
     parser.add_argument("--test-cache", type=Path,
                         default=user_cache / "hirsel/core-packages/test-results")
     parser.add_argument("--compiler-scratch", type=Path,
-                        help="Parent directory for build stores and caches. Test directories still use TMPDIR.")
+                        help="Parent directory for build stores and caches. Law scratch uses "
+                             "HIRSEL_LAWS_SCRATCH_DIR or /dev/shm.")
     args = parser.parse_args()
     if args.mode != "check" and args.logs is None:
         parser.error("--logs is required for seed, nightly and s4")
@@ -378,7 +379,8 @@ def main():
         ).strip()
     status = 0
     with ExitStack() as stack:
-        temp = stack.enter_context(tempfile.TemporaryDirectory(prefix="hirsel-laws-", dir=os.getenv("TMPDIR", "/dev/shm")))
+        temp = stack.enter_context(tempfile.TemporaryDirectory(
+            prefix="hirsel-laws-", dir=os.getenv("HIRSEL_LAWS_SCRATCH_DIR", "/dev/shm")))
         compiler_scratch = None
         if args.compiler_scratch is not None:
             compiler_scratch = Path(stack.enter_context(tempfile.TemporaryDirectory(

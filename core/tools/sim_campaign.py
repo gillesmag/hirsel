@@ -11,6 +11,7 @@ import re
 import shutil
 import signal
 import subprocess
+import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/toolchain-dist'))
 import hcfg
@@ -372,9 +373,8 @@ def staged_libraries(work):
     return libraries
 
 
-def prepare(compiler, work, kind, group, jobs, seeds, build, runtime, recording_runtime,
-            results=None, attempt=0, probes=None, *, defer_probe_gate=False):
-    """Build a covered normal leg and a recording leg for SEM-8 replay."""
+def _prepare(compiler, work, kind, group, jobs, seeds, build, runtime, recording_runtime,
+             results=None, attempt=0, probes=None, *, defer_probe_gate=False, objects):
     scratch = work / (kind if not attempt else f'{kind}-{attempt}')
     scratch.mkdir()
     reports = scratch if results is None else results / 'prepared' / kind
@@ -382,7 +382,7 @@ def prepare(compiler, work, kind, group, jobs, seeds, build, runtime, recording_
     prefix = '' if not attempt else f'retry-{attempt}-'
     base = [str(compiler), 'test', '--release', '--backend', 'llvm', '-j', str(jobs), '--seed', '0',
             '--test-timeout', str(SEED_TIMEOUT_SECONDS),
-            '--store', str(scratch / 'objects'), '--json']
+            '--store', str(objects), '--json']
     normal = ['--runtime', str(runtime)] if runtime else []
     source_libraries = ['--libraries', str(ROOT / 'core')] if runtime else []
     recording = ['--laws', *(['--runtime', str(recording_runtime)] if recording_runtime else [])]
@@ -439,8 +439,8 @@ def prepare(compiler, work, kind, group, jobs, seeds, build, runtime, recording_
                 # input files and prepare the other fixtures in a fresh directory.
                 for law in sorted(rejected):
                     prepare_outcome(results, build, law, 'prepare_red', '; '.join(errors[entries[law]]))
-                if (scratch / 'objects').exists():
-                    shutil.rmtree(scratch / 'objects')
+                if objects.exists():
+                    shutil.rmtree(objects)
                 remaining = {law: case for law, case in group.items() if law not in rejected}
                 return prepare(compiler, work, kind, remaining, jobs, seeds, build, runtime,
                                recording_runtime, results, attempt + 1, probes,
@@ -468,9 +468,18 @@ def prepare(compiler, work, kind, group, jobs, seeds, build, runtime, recording_
                      'seed_zero': seed_zero, 'min_traces': min(count, TRACE_FLOORS.get(law, 0)),
                      'required_witnesses': list(probes.get(law, {})), 'defer_probe_gate': defer_probe_gate,
                      'coverage': {'group': kind, 'map': f'{binary}.covmap', 'tool': str(compiler)}})
-    if (scratch / 'objects').exists():
-        shutil.rmtree(scratch / 'objects')
+    if objects.exists():
+        shutil.rmtree(objects)
     return laws
+
+
+def prepare(compiler, work, kind, group, jobs, seeds, build, runtime, recording_runtime,
+            results=None, attempt=0, probes=None, *, defer_probe_gate=False):
+    """Build a covered normal leg and a recording leg for SEM-8 replay."""
+    with tempfile.TemporaryDirectory(prefix=f'hirsel-vopr-{kind}-', dir='/dev/shm') as parent:
+        return _prepare(compiler, work, kind, group, jobs, seeds, build, runtime, recording_runtime,
+                        results, attempt, probes, defer_probe_gate=defer_probe_gate,
+                        objects=Path(parent) / 'objects')
 
 
 def prepare_outcome(results, build, law, kind, reason):
