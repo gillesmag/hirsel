@@ -258,9 +258,9 @@ fn masked[K, V](tx: store.Tx, s: Text[K, V], generations: List[store.Generation]
 // are read only at rows the others hold, and only when the row's bound with
 // them can still enter; each row read is scored exactly as form A scores it.
 // A block is read only when a window needs it.
-fn block_max_generation[K, V](mut best: List[(Bytes, Hit[K])], k: u64, tx: store.Tx, s: Text[K, V],
+fn block_max_generation[K, V](mut best: List[RankedHit[K]], k: u64, tx: store.Tx, s: Text[K, V],
     scoring: Scoring, generations: List[store.Generation], at: u64, tail: std.set.Set[Bytes],
-    allows: scoped fn(K) -> bool) -> Result[(), store.Error] {
+    qualify: scoped fn(K) -> Result[Membership, store.Error]) -> Result[(), store.Error] {
     let g = generations[at].id
     let terms = list.len(scoring.terms)
     let mut cursors: List[Cursor] = list.with_capacity(terms)
@@ -305,10 +305,10 @@ fn block_max_generation[K, V](mut best: List[(Bytes, Hit[K])], k: u64, tx: store
         let mut ties_lose = false
         if full {
             if let Some(after) = view low {
-                ties_lose = list.compare_bytes(after, best[0].0) != Less
+                ties_lose = list.compare_bytes(after, best[0].raw) != Less
             }
         }
-        if full && cannot_enter(limit, best[0].1 .score, ties_lose) {
+        if full && cannot_enter(limit, best[0].hit.score, ties_lose) {
             for i in 0u64 .. terms {
                 if inside[i] {
                     if ends_at(cursors[i], end_head, end) {
@@ -345,7 +345,7 @@ fn block_max_generation[K, V](mut best: List[(Bytes, Hit[K])], k: u64, tx: store
                         alone += cursors[i].maximum
                     }
                 }
-                if !cannot_enter(alone, best[0].1 .score, ties_lose) {
+                if !cannot_enter(alone, best[0].hit.score, ties_lose) {
                     lead[pick] = true
                     break
                 }
@@ -384,7 +384,7 @@ fn block_max_generation[K, V](mut best: List[(Bytes, Hit[K])], k: u64, tx: store
                         most += cursors[i].maximum
                     }
                 }
-                passes = cannot_enter(most, best[0].1 .score, ties_lose)
+                passes = cannot_enter(most, best[0].hit.score, ties_lose)
             }
             if !passes {
                 let key: Bytes = clone(posting_key(cursors[m], cursors[m].pos))
@@ -410,14 +410,19 @@ fn block_max_generation[K, V](mut best: List[(Bytes, Hit[K])], k: u64, tx: store
                 }
                 if enters(best, k, key, score) && !masked(tx, s, generations, at, tail, key)? {
                     let decoded = std.codec.decode_key(s.derived.primary, key) ?=> Decode
-                    if allows(decoded) {
+                    let member = qualify(decoded)?
+                    if (match member {
+                        Excluded => false,
+                        _ => true
+                    }) {
                         // Later rows of the window have greater keys than
                         // this one, so they lose a tie to the worst hit
                         // exactly when this key is not less than its key.
                         let tie_key: Bytes = clone(key)
-                        keep_hit(mut best, k, (take key, Hit(key: take decoded, score: score)))
+                        keep_hit(mut best, k, RankedHit(raw: take key, hit: Hit(key: take decoded,
+                            score: score), member: take member))
                         if list.len(best) == k {
-                            ties_lose = list.compare_bytes(tie_key, best[0].0) != Less
+                            ties_lose = list.compare_bytes(tie_key, best[0].raw) != Less
                         }
                     }
                 }

@@ -459,14 +459,23 @@ pub fn rank(texts: List[String], text: String) -> List[Hit[u64]] {
     take hits
 }
 
+/// A qualifying row can rank by itself or represent a group with one retained hit.
+pub type Membership = Excluded | Individual | Group(String)
+
+type RankedHit[K] {
+    raw: Bytes,
+    hit: Hit[K],
+    member: Membership
+}
+
 // Ranked first is the greater score, then the smaller key bytes.
-fn ranked[K](left: (Bytes, Hit[K]), right: (Bytes, Hit[K])) -> Order {
-    if float.gt(left.1 .score, right.1 .score) {
+fn ranked[K](left: RankedHit[K], right: RankedHit[K]) -> Order {
+    if float.gt(left.hit.score, right.hit.score) {
         Less
-    } else if float.lt(left.1 .score, right.1 .score) {
+    } else if float.lt(left.hit.score, right.hit.score) {
         Greater
     } else {
-        list.compare_bytes(left.0, right.0)
+        list.compare_bytes(left.raw, right.raw)
     }
 }
 
@@ -482,9 +491,22 @@ fn position_order(left: Hit[u64], right: Hit[u64]) -> Order {
 }
 
 // The root of this heap is the worst retained hit.
-fn keep_hit[K](mut hits: List[(Bytes, Hit[K])], k: u64, take hit: (Bytes, Hit[K])) {
+fn keep_hit[K](mut hits: List[RankedHit[K]], k: u64, take hit: RankedHit[K]) {
     let n = list.len(hits)
-    if n < k {
+    let mut slot = 0u64
+    let mut same_group = false
+    if let Group(group) = view hit.member {
+        for i in 0u64 .. n {
+            if let Group(previous) = view hits[i].member {
+                if previous == group {
+                    slot = i
+                    same_group = true
+                    break
+                }
+            }
+        }
+    }
+    if !same_group && n < k {
         list.push(mut hits, take hit)
         let mut child = n
         while child != 0 {
@@ -495,9 +517,9 @@ fn keep_hit[K](mut hits: List[(Bytes, Hit[K])], k: u64, take hit: (Bytes, Hit[K]
             list.swap(mut hits, child, parent)
             child = parent
         }
-    } else if ranked(hit, hits[0]) == Less {
-        let _ = list.set(mut hits, 0, take hit)
-        let mut parent: u64 = 0
+    } else if ranked(hit, hits[slot]) == Less {
+        let _ = list.set(mut hits, slot, take hit)
+        let mut parent = slot
         while parent < n / 2 {
             let mut child = 2 * parent + 1
             if child + 1 < n && ranked(hits[child + 1], hits[child]) == Greater {
@@ -555,24 +577,30 @@ fn row_score(scoring: Scoring, mention: Mention) -> Option[f64] {
 }
 
 // Whether a hit of `score` at `raw` would enter the heap.
-fn enters[K](best: List[(Bytes, Hit[K])], k: u64, raw: Bytes, score: f64) -> bool {
+fn enters[K](best: List[RankedHit[K]], k: u64, raw: Bytes, score: f64) -> bool {
     if list.len(best) < k {
         return true
     }
     let worst = view best[0]
-    float.gt(score, worst.1 .score) || (float.eq(score, worst.1 .score) && list.compare_bytes(raw,
-        worst.0) == Less)
+    float.gt(score, worst.hit.score) || (float.eq(score, worst.hit.score) && list.compare_bytes(raw,
+        worst.raw) == Less)
 }
 
 // Scores a row read from the source: the tail's rows, or every row when the
 // transaction has no published base.
-fn score_row[K, V](mut best: List[(Bytes, Hit[K])], k: u64, s: Text[K, V], scoring: Scoring,
-    take key: K, value: V, allows: scoped fn(K) -> bool) -> Result[(), store.Error] {
+fn score_row[K, V](mut best: List[RankedHit[K]], k: u64, s: Text[K, V], scoring: Scoring,
+    take key: K, value: V, qualify: scoped fn(K) -> Result[Membership, store.Error]) -> Result[(),
+    store.Error] {
     let mention = mention_of((code.callable(s.derived.terms))(key, value))?
     if let Some(score) = row_score(scoring, mention) {
         let raw = key_bytes(s.derived.primary, key)
-        if enters(best, k, raw, score) && allows(key) {
-            keep_hit(mut best, k, (take raw, Hit(key: take key, score: score)))
+        if enters(best, k, raw, score) {
+            let member = qualify(key)?
+            if let Excluded = member {
+                return Ok(())
+            }
+            keep_hit(mut best, k, RankedHit(raw: take raw, hit: Hit(key: take key, score: score),
+                member: take member))
         }
     }
     Ok(())
@@ -588,6 +616,19 @@ const TAIL_PAGE: store.Limits = store.Limits(rows: 256, byte_limit: 1048576)
 /// statistics build the query answers `NotReady` with their name.
 pub fn query[K, V](tx: store.Tx, s: Text[K, V], text: String, k: u64, params: Bm25,
     allows: scoped fn(K) -> bool) -> Result[List[Hit[K]], store.Error] {
+    query_groups(tx, s, text, k, params, scoped fn(key: K) -> Result[Membership, store.Error] {
+        if allows(key) {
+            Ok(Individual)
+        } else {
+            Ok(Excluded)
+        }
+    })
+}
+
+/// Rank the best eligible representative of each group. A full heap contains k
+/// distinct representatives, so its worst hit also bounds unseen groups.
+pub fn query_groups[K, V](tx: store.Tx, s: Text[K, V], text: String, k: u64, params: Bm25,
+    qualify: scoped fn(K) -> Result[Membership, store.Error]) -> Result[List[Hit[K]], store.Error] {
     let corpus = store.totals(tx, s.stats, Corpus)?
     let mut hits: List[Hit[K]] = list.new()
     if k == 0 || corpus.sum == 0 {
@@ -611,7 +652,7 @@ pub fn query[K, V](tx: store.Tx, s: Text[K, V], text: String, k: u64, params: Bm
         return Ok(take hits)
     }
     let scoring = Scoring(terms: take terms, params: params, mean: tokens / n)
-    let mut best: List[(Bytes, Hit[K])] = list.new()
+    let mut best: List[RankedHit[K]] = list.new()
     let mut tail: std.set.Set[Bytes] = std.set.new()
     let mut resume: Option[Bytes] = None
     loop {
@@ -620,7 +661,7 @@ pub fn query[K, V](tx: store.Tx, s: Text[K, V], text: String, k: u64, params: Bm
             // No published base for this transaction: score every row.
             let mut rows = store.range(tx, s.docs, Unbounded, Unbounded)?
             while let Some((take key, take value)) = store.next_in(tx, mut rows)? {
-                score_row(mut best, k, s, scoring, take key, value, allows)?
+                score_row(mut best, k, s, scoring, take key, value, qualify)?
             }
             return Ok(ranked_hits(take best))
         }
@@ -628,7 +669,7 @@ pub fn query[K, V](tx: store.Tx, s: Text[K, V], text: String, k: u64, params: Bm
         for take (take key, take value) in take rows {
             let _ = std.set.insert(mut tail, key_bytes(s.derived.primary, key))
             if let Some(row) = value {
-                score_row(mut best, k, s, scoring, take key, row, allows)?
+                score_row(mut best, k, s, scoring, take key, row, qualify)?
             }
         }
         let Some(take at) = take after else {
@@ -638,16 +679,16 @@ pub fn query[K, V](tx: store.Tx, s: Text[K, V], text: String, k: u64, params: Bm
     }
     let generations = store.projection_row(tx, s.projection)?.generations
     for at in 0u64 .. list.len(generations) {
-        block_max_generation(mut best, k, tx, s, scoring, generations, at, tail, allows)?
+        block_max_generation(mut best, k, tx, s, scoring, generations, at, tail, qualify)?
     }
     Ok(ranked_hits(take best))
 }
 
-fn ranked_hits[K](take best: List[(Bytes, Hit[K])]) -> List[Hit[K]] {
+fn ranked_hits[K](take best: List[RankedHit[K]]) -> List[Hit[K]] {
     let mut sorted = take best
     std.list.sort(mut sorted, ranked)
     let mut hits: List[Hit[K]] = list.with_capacity(list.len(sorted))
-    for take (_, take hit) in take sorted {
+    for take RankedHit(hit: take hit, ..) in take sorted {
         list.push(mut hits, take hit)
     }
     take hits

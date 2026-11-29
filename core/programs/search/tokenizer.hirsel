@@ -59,12 +59,22 @@ fn next_base(text: String, at: u64) -> WordClass {
 
 fn words(text: String) -> List[String] {
     let mut result: List[String] = list.new()
+    visit_words(text, scoped fn(take word: String, _start: u64, _end: u64) {
+        list.push(mut result, take word)
+    })
+    take result
+}
+
+/// Visit folded words with their original, half-open UTF-8 byte ranges.
+pub fn visit_words(text: String, visit: scoped fn(take String, u64, u64)) {
+    let mut start = 0u64
     let mut word = string.new()
     let mut prior: WordClass = Other
     let mut joined = false
     let mut has_word = false
     let mut at: u64 = 0
     while let Some((scalar, next)) = string.next_scalar(text, at) {
+        let offset = at
         at = next
         let kind = word_class(scalar)
         if kind == Ignore {
@@ -91,11 +101,12 @@ fn words(text: String) -> List[String] {
         }
         if !linked {
             if has_word {
-                list.push(mut result, take word)
+                visit(take word, start, offset)
                 word = string.new()
             } else {
                 std.string.clear(mut word)
             }
+            start = offset
             has_word = false
         }
         if regular(kind) || kind == Single || kind == Connector {
@@ -107,9 +118,8 @@ fn words(text: String) -> List[String] {
         }
     }
     if has_word {
-        list.push(mut result, take word)
+        visit(take word, start, string.byte_len(text))
     }
-    take result
 }
 
 fn word_class(c: char) -> WordClass {
