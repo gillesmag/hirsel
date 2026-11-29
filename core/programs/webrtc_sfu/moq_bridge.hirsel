@@ -138,11 +138,11 @@ pub fn bridge_room_cost(limits: router.RoomLimits, window: u64, max_frame_bytes:
 /// this broadcast endpoint. Its room attachments determine which tracks it offers.
 pub fn bridge(clock: Clock, config: BridgeConfig, take q: quic.Endpoint, take w: Option[
     webtransport.Endpoint], mtu: u16, limits: moq.Limits, most: u64, take authority: String,
-    take path: String) -> Bridge {
+    take path: String) -> Result[Bridge, moq.OpenError] {
     let empty: Bytes = list.new()
-    let p = moq.publisher(limits, most, clone(string.as_bytes(authority)), clone(string.as_bytes(
-        path)))
-    Bridge(
+    let p = moq.publisher(limits, most, moq.publisher_bytes(limits, most), clone(string.as_bytes(
+        authority)), clone(string.as_bytes(path)))?
+    Ok(Bridge(
         clock: clock,
         r: router.new_observer(config.unit),
         rooms: list.new(),
@@ -161,7 +161,7 @@ pub fn bridge(clock: Clock, config: BridgeConfig, take q: quic.Endpoint, take w:
         counts: BridgeCounts(stale: 0, unwanted: 0, oversized: 0, window_overflow: 0, published: 0,
             fenced_tracks: 0, fenced_streams: 0, dropped_datagrams: 0, discarded_staged: 0,
             keys: 0),
-    )
+    ))
 }
 
 pub fn counts(b: Bridge) -> BridgeCounts {

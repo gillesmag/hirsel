@@ -221,8 +221,8 @@ pub fn transport_config(limits: Limits) -> quic.TransportConfig {
     let mut alpn: List[String] = list.with_capacity(1)
     list.push(mut alpn, ALPN)
     let reqs: u64 = int.widen(limits.requests)
-    let ctrl: u64 = order.max(int.widen(limits.control_bytes), codec.DEFAULT_MAX_CONTROL)
-    let tracks: u64 = order.max(int.widen(limits.tracks), 1)
+    let ctrl: u64 = int.widen(limits.control_bytes)
+    let tracks: u64 = int.widen(limits.tracks)
     let early: u64 = int.widen(limits.max_early_streams)
     let uni: u64 = 1 + tracks * 8 + early + 16
     let window: u64 = order.max(ctrl * 4, 262144)

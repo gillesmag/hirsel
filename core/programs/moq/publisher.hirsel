@@ -8,9 +8,22 @@ pub opaque type Publisher {
     path: Bytes
 }
 
-pub fn publisher(limits: Limits, most: u64, take authority: Bytes, take path: Bytes) -> Publisher {
-    Publisher(sessions: list.new(), limits: limits, most: most, authority: take authority,
-        path: take path)
+/// Price `most` sessions at these limits.
+pub fn publisher_bytes(limits: Limits, most: u64) -> u64 {
+    int.saturating_mul(most, session_bytes(limits))
+}
+
+/// Open a publisher for at most `most` sessions. The limits are checked and
+/// `publisher_bytes(limits, most)` is compared with the grant before any session.
+pub fn publisher(limits: Limits, most: u64, grant: u64, take authority: Bytes, take path: Bytes) ->
+    Result[Publisher, OpenError] {
+    check_limits(limits) ?=> |take key| Setting(take key)
+    let price = publisher_bytes(limits, most)
+    if price > grant {
+        return Error(Grant(Capacity(requested: price, available: grant)))
+    }
+    Ok(Publisher(sessions: list.new(), limits: limits, most: most, authority: take authority,
+        path: take path))
 }
 
 fn publisher_at(p: Publisher, link: LinkId) -> Option[u64] {
@@ -29,7 +42,8 @@ pub fn publisher_add[D](mut p: Publisher, io: LinkIo[D], link: LinkId) -> bool {
     if list.len(p.sessions) >= p.most {
         return false
     }
-    let Some(take s) = link_session(io, link, Server, Publisher, p.limits) else {
+    let Ok(take s) = link_session(io, link, Server, Publisher, p.limits, session_bytes(
+        p.limits)) else {
         return false
     }
     list.push(mut p.sessions, take s)

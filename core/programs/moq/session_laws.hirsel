@@ -77,13 +77,13 @@ type Peer {
 fn native_session(mut io: moq.LinkIo[moq.MixedDriver], c: quic.ConnectionHandle,
     side: schedule.Side, role: moq.Role, limits: moq.Limits) -> moq.Session {
     let link = option.unwrap(moq.native_link(mut io.driver, c))
-    option.unwrap(moq.link_session(io, link, side, role, limits))
+    result.unwrap(moq.link_session(io, link, side, role, limits, moq.session_bytes(limits)))
 }
 
 fn web_session(mut io: moq.LinkIo[moq.MixedDriver], s: webtransport.SessionHandle,
     side: schedule.Side, role: moq.Role, limits: moq.Limits) -> moq.Session {
     let link = option.unwrap(moq.web_link(mut io.driver, s))
-    option.unwrap(moq.link_session(io, link, side, role, limits))
+    result.unwrap(moq.link_session(io, link, side, role, limits, moq.session_bytes(limits)))
 }
 
 fn native_server(seed: u64, limits: moq.Limits) -> Peer {
@@ -1524,14 +1524,14 @@ fn two_sessions_preserve_peer(tasks: Tasks) -> Result[(), ()] waits {
 /// oracle: MOQ-7. Entry and byte exhaustion close the receiving session with INTERNAL_ERROR before delivering the object. An identical duplicate does not consume an entry.
 @test
 fn duplicate_evidence_settings() -> Result[(), ()] {
-    let decode = std.data.Limits(input_bytes: 256, depth: 8, nodes: 16, collection: 8,
+    let decode = std.data.Limits(input_bytes: 256, depth: 8, nodes: 32, collection: 16,
         decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1)
-    match moq.read_duplicate_policy(b"moq.DuplicateSettings(duplicate_entries: Some(0))", decode) {
+    match moq.read_limits(b"moq.SessionSettings(duplicate_entries: Some(0))", decode) {
         Error(Range(key)) if key == "place.moq.duplicate_entries" => {},
         _ => fail("a zero-entry evidence limit was accepted"),
     }
-    let one = result.unwrap(moq.read_duplicate_policy(
-        b"moq.DuplicateSettings(duplicate_entries: Some(1))", decode))
+    let one = result.unwrap(moq.read_limits(b"moq.SessionSettings(duplicate_entries: Some(1))",
+        decode)).duplicate
     for byte_bound in[false, true] {
         let mut limits = moq_limits()
         limits.duplicate = one
@@ -1578,6 +1578,74 @@ fn duplicate_evidence_settings() -> Result[(), ()] {
                 fail("entry exhaustion retired live evidence or delivered another object")
             }
         }
+    }
+    Ok(())
+}
+
+fn refused_setting(text: Bytes, name: String) {
+    let decode = std.data.Limits(input_bytes: 256, depth: 8, nodes: 32, collection: 16,
+        decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1)
+    match moq.read_limits(text, decode) {
+        Error(Range(key)) if key == name => {},
+        _ => fail("a MoQ session bound was accepted or refused under another name"),
+    }
+}
+
+/// bug: A session opens on a grant smaller than its buffers, or a clamped limit hides a profile the session cannot honour.
+/// oracle: MOQ-7. The reservation holds both max_buffered allowances and a control buffer for the peer control stream and each request, so three requests at 65,535 control bytes and 1,000 buffered bytes cost at least 2 x 1,000 + 4 x 65,535 = 264,140 bytes, and one more buffered byte costs exactly two. A grant one byte short refuses with the price. Each bound refuses by name.
+@test
+fn funded_session() -> Result[(), ()] {
+    let decode = std.data.Limits(input_bytes: 256, depth: 8, nodes: 32, collection: 16,
+        decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1)
+    refused_setting(b"moq.SessionSettings(tracks: Some(0))", "place.moq.tracks")
+    refused_setting(b"moq.SessionSettings(control_bytes: Some(65534))", "place.moq.control_bytes")
+    refused_setting(b"moq.SessionSettings(object_bytes: Some(0))", "place.moq.object_bytes")
+    refused_setting(b"moq.SessionSettings(max_timeout_ms: Some(0))", "place.moq.max_timeout_ms")
+    refused_setting(b"moq.SessionSettings(max_buffered: Some(0))", "place.moq.max_buffered")
+    let limits = result.unwrap(moq.read_limits(
+        b"moq.SessionSettings(requests: Some(3), control_bytes: Some(65535), max_buffered: Some(1000))",
+        decode))
+    if limits.requests != 3 || limits.control_bytes != 65535 || limits.max_buffered != 1000 ||
+        limits.tracks != 16 || limits.object_bytes != 262144 || limits.max_timeout_ms != 5000 {
+        fail("the session profile did not bind its settings over the documented defaults")
+    }
+    let price = moq.session_bytes(limits)
+    if price < 264140 {
+        fail("the reservation omits a buffered allowance or a control buffer")
+    }
+    let mut wider = limits
+    wider.max_buffered = 1001
+    if moq.session_bytes(wider) != price + 2 {
+        fail("one buffered byte did not cost one outbound and one evidence byte")
+    }
+    let mut c = native_client(4101)
+    let conn = result.unwrap(quic.connect(mut c.io.driver.q, 0, MOQ_SERVER_ADDR, "server",
+        moq_pins(), None, moq.transport_config(limits)))
+    let link = option.unwrap(moq.native_link(mut c.io.driver, conn))
+    match moq.link_session(c.io, link, Client, Subscriber, limits, price - 1) {
+        Error(Grant(Capacity(requested: asked, available: had))) => {
+            if asked != price || had != price - 1 {
+                fail("the capacity refusal did not carry the price and the grant")
+            }
+        },
+        _ => fail("a session opened on a grant one byte short of its reservation"),
+    }
+    let mut unbounded = limits
+    unbounded.max_timeout_ms = 0
+    match moq.link_session(c.io, link, Client, Subscriber, unbounded, price) {
+        Error(Setting(key)) if key == "place.moq.max_timeout_ms" => {},
+        _ => fail("a session opened without a delivery time bound"),
+    }
+    match moq.publisher(limits, 2, 2 * price - 1, b"moq.test", b"/funded") {
+        Error(Grant(Capacity(requested: asked, ..))) if asked == 2 * price => {},
+        _ => fail("a two-session publisher opened on less than two reservations"),
+    }
+    if let Error(_) = moq.publisher(limits, 2, 2 * price, b"moq.test", b"/funded") {
+        fail("an exactly funded publisher was refused")
+    }
+    let s = result.unwrap(moq.link_session(c.io, link, Client, Subscriber, limits, price))
+    if moq.is_closed(s) {
+        fail("an exactly funded session opened closed")
     }
     Ok(())
 }

@@ -24,8 +24,8 @@ pub type BridgeLink: cross {
     transport_bytes: u64
 }
 
-pub type StartError: cross = Config | Bind(NetError) | Capacity(Capacity) | Quic(quic.QuicError)
-    | WebTransport(webtransport.SettingsError) | Router(router.RouterError) | Spawn
+pub type StartError: cross = Config | Setting(String) | Bind(NetError) | Capacity(Capacity) | Quic(
+    quic.QuicError) | WebTransport(webtransport.SettingsError) | Router(router.RouterError) | Spawn
 
 pub type Running {
     doors: units.Doors,
@@ -51,7 +51,7 @@ type Start: cross {
     until: u64
 }
 
-/// Price the bridge's fixed buffers and caller-funded transport state.
+/// Price the bridge's fixed buffers, its MoQ sessions and caller-funded transport state.
 pub fn listener_bytes(l: BridgeLink, plane: units.Plane, queues: units.MediaQueues, total: u16) ->
     u64 {
     let depth = units.control_slots(l.config.unit, total, plane)
@@ -66,7 +66,8 @@ pub fn listener_bytes(l: BridgeLink, plane: units.Plane, queues: units.MediaQueu
     let buffers = seq_price(1, 64 * width) + seq_price(bytes[UdpPacket], 64) + seq_price(1,
         SEND_BATCH * int.widen(l.endpoint.max_mtu)) + seq_price(bytes[UdpTx], SEND_BATCH) +
         seq_price(bytes[quic.Output], SEND_BATCH)
-    int.saturating_add(l.transport_bytes, rings + net_bytes + buffers + controls + 65536)
+    int.saturating_add(int.saturating_add(l.transport_bytes, moq.publisher_bytes(l.moq, int.widen(
+        l.links))), rings + net_bytes + buffers + controls + 65536)
 }
 
 pub fn listener_valid(l: BridgeLink, index: u16, queues: units.MediaQueues) -> bool {
@@ -78,6 +79,11 @@ pub fn listener_valid(l: BridgeLink, index: u16, queues: units.MediaQueues) -> b
 pub fn start(tasks: Tasks, net: Net, clock: Clock, random: Random, take listener: BridgeLink,
     plane: units.Plane, queues: units.MediaQueues, timing: units.Timing, total: u16, grant: u64,
     until: u64) -> Result[Running, StartError] waits {
+    moq.check_limits(listener.moq) ?=> |take key| Setting(take key)
+    let price = listener_bytes(listener, plane, queues, total)
+    if price > grant {
+        return Error(Capacity(Capacity(requested: price, available: grant)))
+    }
     let c: Result[(Client[Result[Hello, StartError]], Inbox[Result[Hello, StartError]]), Capacity] =
         conn.new(1, bytes 0)
     let (hello, take inbox) = c ?=> |cap| Capacity(cap)
@@ -152,8 +158,13 @@ fn bind(take l: BridgeLink, n: Net, clock: Clock, r: Random, q: units.MediaQueue
         plane, q) ?=> |e| Router(e)
     let c: Result[(Client[units.Doors], Inbox[units.Doors]), Capacity] = conn.new(64, bytes 0)
     let (roster, take siblings) = c ?=> |cap| Capacity(cap)
-    let b = bridge(clock, cfg, take server, take web, mtu, limits, int.widen(links), take authority,
-        take path)
+    let b = match bridge(clock, cfg, take server, take web, mtu, limits, int.widen(links),
+        take authority, take path) {
+        Ok(take b) => take b,
+        Error(Setting(take key)) => return Error(Setting(take key)),
+        Error(Grant(cap)) => return Error(Capacity(cap)),
+        Error(Unbound) => return Error(Config),
+    }
     Ok(Bound(b: take b, socket: take socket, control: take control_in, media: take media,
         siblings: take siblings, hello: Hello(doors: take doors, roster: roster)))
 }

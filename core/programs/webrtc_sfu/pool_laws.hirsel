@@ -372,7 +372,7 @@ fn m12_web_endpoint() -> webtransport.Endpoint {
 
 fn m12_moq_limits() -> moq.Limits {
     moq.Limits(requests: 32, tracks: 16, control_bytes: 65536, object_bytes: 262144,
-        filter_ranges: 8, max_early_streams: 16, max_timeout_ms: 0, max_buffered: 8388608,
+        filter_ranges: 8, max_early_streams: 16, max_timeout_ms: 5000, max_buffered: 4194304,
         duplicate: moq.DEFAULT_DUPLICATES)
 }
 
@@ -692,8 +692,8 @@ fn m12_transport(tasks: Tasks, web: bool) -> Result[(), router.RouterError] wait
     }
     let b_quic = result.unwrap(quic.endpoint(provide.random(8803), m12_ep_cfg(), Some((
         m12_identity(), take transport))))
-    let br = bridge.bridge(clock, b_cfg, take b_quic, take server_w, 1200, mlim, 4, "sfu.bridge",
-        "/room")
+    let br = result.unwrap(bridge.bridge(clock, b_cfg, take b_quic, take server_w, 1200, mlim, 4,
+        "sfu.bridge", "/room"))
     let sub_q = result.unwrap(quic.endpoint(provide.random(8805), m12_ep_cfg(), None))
     let mut sub_io = moq.mixed_driver(take sub_q, take client_w, 1)
     let web_session = if let Some(mut endpoint) = sub_io.driver.w {
@@ -711,7 +711,8 @@ fn m12_transport(tasks: Tasks, web: bool) -> Result[(), router.RouterError] wait
             "server", m12_pins(), None, moq.transport_config(mlim)))
         option.unwrap(moq.native_link(mut sub_io.driver, conn_id))
     }
-    let sub_sess = option.unwrap(moq.link_session(sub_io, sub_link, Client, Subscriber, mlim))
+    let sub_sess = result.unwrap(moq.link_session(sub_io, sub_link, Client, Subscriber, mlim,
+        moq.session_bytes(mlim)))
     // Two WebRTC publishers: X on unit 1, Y on unit 2.
     let room = room_id()
     let x = gen_of(1)

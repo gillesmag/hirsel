@@ -106,7 +106,12 @@ pub type Limits: key {
     duplicate: DuplicatePolicy
 }
 pub opaque type DuplicatePolicy: key
-pub fn read_duplicate_policy(input: Bytes, envelope: std.data.Limits) -> Result[DuplicatePolicy, DuplicateSettingsError]
+pub type SettingsError = Data(std.data.DataError) | Range(String)
+pub type OpenError = Unbound | Setting(String) | Grant(Capacity)
+pub fn default_limits() -> Limits
+pub fn read_limits(input: Bytes, envelope: std.data.Limits) -> Result[Limits, SettingsError]
+pub fn check_limits(limits: Limits) -> Result[(), String]
+pub fn session_bytes(limits: Limits) -> u64
 pub type RelayLimits: key {
     cache_groups: u32,
     cache_bytes: u64,
@@ -125,7 +130,7 @@ pub fn web_link(mut d: MixedDriver, s: webtransport.SessionHandle) -> Option[Lin
 pub fn retire_link(mut d: MixedDriver, id: LinkId)
 pub fn native_events(mut d: MixedDriver, events: List[quic.Event], mut out: List[AddressedEvent])
 pub fn web_events(mut d: MixedDriver, events: List[webtransport.Event], mut out: List[AddressedEvent])
-pub fn link_session[D](io: LinkIo[D], link: LinkId, side: schedule.Side, role: Role, limits: Limits) -> Option[Session]
+pub fn link_session[D](io: LinkIo[D], link: LinkId, side: schedule.Side, role: Role, limits: Limits, grant: u64) -> Result[Session, OpenError]
 pub fn receive[D](mut s: Session, mut io: LinkIo[D], now: u64, events: List[AddressedEvent], mut out: List[Event])
 pub fn poll[D](mut s: Session, mut io: LinkIo[D], now: u64) -> Option[u64]
 pub fn accept_setup[D](mut s: Session, mut io: LinkIo[D], take ok: Result[Scope, u64])
@@ -274,8 +279,11 @@ earliest pending deadline of a stream governs both `poll` and that stream's
 next write (`queued_object_deadlines`). Once it resets an expired
 subgroup with DELIVERY_TIMEOUT it opens no further stream for that subgroup.
 The subgroup deadline runs until the owning stream's `LinkEvent.Acked`.
-A relay caps each effective timeout at `Limits.max_timeout_ms`, including when
-neither peer requests a timeout, to bound retention for an unacknowledged send.
+The session caps each effective timeout at
+[`place.moq.max_timeout_ms`](../operator-settings.md#place-moq-max-timeout-ms),
+including when neither peer requests a timeout, to bound retention for an
+unacknowledged send. The opener refuses a zero cap, so every send has a
+deadline.
 `poll` returns the next deadline on the session clock for the QUIC wakeup.
 
 ## MOQ-6: The relay
@@ -347,10 +355,51 @@ The session or track pays for each table at creation. Every table has a bound fr
 `Limits` or `RelayLimits`. The caller supplies both and the driver's `max_links`. The session bounds tracks with
 `Limits.tracks`, filter ranges per subscription with `Limits.filter_ranges`
 and outstanding updates per request with MAX_REQUEST_UPDATES. The control
-limit in MOQ-2 uses `Limits.control_bytes` subject to the §9.1.8 floor.
+limit in MOQ-2 is `Limits.control_bytes`.
+
+`read_limits` resolves `Limits` once from the Place's settings, over the
+defaults below, and refuses a value outside its bound by name
+(SPEC-RULE-1128). `link_session` runs the same check, then compares
+`session_bytes(limits)` with the caller's grant and returns
+`Grant(Capacity)` with the price and the grant before any session state
+exists. No limit is clamped: a control limit below the §9.1.8 minimum of
+65,535 bytes, zero tracks, a zero object size, a zero buffer allowance and a
+zero timeout cap are each refused. Zero requests and zero early streams are
+accepted profiles (`funded_session`).
+
+`session_bytes` is the sum of:
+
+- two `max_buffered` allowances, one for pending writes and one for duplicate
+  evidence;
+- one `control_bytes` buffer for the peer control stream;
+- a request record and a `control_bytes` buffer for each of `requests`;
+- a parked stream record for each of `max_early_streams`;
+- a guard record and a publisher record for each of `tracks`.
+
+`publisher` prices `most` sessions at `publisher_bytes(limits, most)` and
+refuses a smaller grant. The MOQ-8 bridge includes that price in its unit
+reservation and the pool refuses the listener before it spawns.
+
+The reservation does not cover inbound object reassembly or the tombstones
+of finished and timed-out subgroups. The session bounds each stream's buffer
+by `object_bytes`, but the number of open data streams is the link's stream
+credit, which the driver registration owns. Pricing them needs a per-session
+stream bound, which this profile does not have. The relay has no opener
+grant for the same reason: `RelayLimits` bounds the cache, not the relay's
+session, track, advertisement and subscription tables. Its cache split
+(equal share by track, lowest group evicted first) and the order between
+subscriptions (MOQ-5, QUIC scheduler ties) stay fixed.
 
 | Limit with a profile default | Default | Applies to |
 | --- | ---: | --- |
+| [`place.moq.requests`](../operator-settings.md#place-moq-requests) | 32 | Live request streams |
+| [`place.moq.tracks`](../operator-settings.md#place-moq-tracks) | 16 | Published tracks and guarded tracks |
+| [`place.moq.control_bytes`](../operator-settings.md#place-moq-control-bytes) | 65,536 bytes | One control message |
+| [`place.moq.object_bytes`](../operator-settings.md#place-moq-object-bytes) | 262,144 bytes | One object payload |
+| [`place.moq.filter_ranges`](../operator-settings.md#place-moq-filter-ranges) | 8 | Filter ranges on one subscription |
+| [`place.moq.early_streams`](../operator-settings.md#place-moq-early-streams) | 16 | Data streams parked before their request |
+| [`place.moq.max_timeout_ms`](../operator-settings.md#place-moq-max-timeout-ms) | 5,000 ms | Every delivery timeout |
+| [`place.moq.max_buffered`](../operator-settings.md#place-moq-max-buffered) | 8,388,608 bytes | Pending writes, and separately duplicate evidence |
 | [`place.moq.duplicate_entries`](../operator-settings.md#place-moq-duplicate-entries) | 1,024 | Retained object evidence per track |
 | MAX_REQUEST_UPDATES advertised in SETUP | 16 | Outstanding updates per request |
 | `MAX_PROPERTIES` | 65535 bytes | Encoded properties on one object |
@@ -376,8 +425,8 @@ for the backing it retains. If a write cannot fit, MoQ resets the stream with
 DELIVERY_TIMEOUT and drops its queue. The FETCH writer reports `Limit`.
 MOQ-5 deadlines still apply.
 
-Pass `read_duplicate_policy`'s result as `Limits.duplicate` to the session
-opener. The guard binds the entry limit at session creation and charges the
+`read_limits` sets `Limits.duplicate` from `place.moq.duplicate_entries`.
+The guard binds the entry limit at session creation and charges the
 whole backing, properties and record until retirement, independently of relay
 eviction. It compares a duplicate against retained evidence before admitting
 a new entry. If the entry limit or byte limit cannot fund new evidence, the

@@ -79,8 +79,7 @@ pub fn session_scope(s: Session) -> Option[Scope] {
 }
 
 fn local_max_control(s: Session) -> u64 {
-    let lim: u64 = int.widen(s.limits.control_bytes)
-    order.max(lim, codec.DEFAULT_MAX_CONTROL)
+    int.widen(s.limits.control_bytes)
 }
 
 fn is_client(s: Session) -> bool {

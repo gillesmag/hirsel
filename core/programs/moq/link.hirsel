@@ -40,13 +40,20 @@ pub type LinkIo[D] {
 }
 
 /// Bind a session to a driver registration and capture its SETUP address rule.
-pub fn link_session[D](io: LinkIo[D], link: LinkId, side: schedule.Side, role: Role,
-    limits: Limits) -> Option[Session] {
+/// The limits are checked and `session_bytes(limits)` is compared with the
+/// caller's grant before any session state exists (MOQ-7).
+pub fn link_session[D](io: LinkIo[D], link: LinkId, side: schedule.Side, role: Role, limits: Limits,
+    grant: u64) -> Result[Session, OpenError] {
+    check_limits(limits) ?=> |take key| Setting(take key)
+    let price = session_bytes(limits)
+    if price > grant {
+        return Error(Grant(Capacity(requested: price, available: grant)))
+    }
     let mode = io.ops.address_mode
     let Some(address_mode) = mode(io.driver, link) else {
-        return None
+        return Error(Unbound)
     }
-    Some(session(side, role, link, address_mode, limits))
+    Ok(session(side, role, link, address_mode, limits))
 }
 
 fn tx_open[D](link: LinkId, mut io: LinkIo[D], bidi: bool) -> Result[LinkStream, MoqError] {

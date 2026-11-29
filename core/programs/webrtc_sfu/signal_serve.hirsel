@@ -419,6 +419,7 @@ pub fn serve_pool[M: codec + send](take p: Pool[M]) -> Result[(), ServeError] wa
         if !bridge.listener_valid(l, units.virtual_index(v), queues) {
             return Error(Bridge(Config))
         }
+        moq.check_limits(l.moq) ?=> |take key| Bridge(Setting(take key))
         roster_limits.units += 1
         bridge_window = l.config.window
         virtual_door = Some(v)

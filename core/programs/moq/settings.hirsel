@@ -1,4 +1,31 @@
-pub type DuplicateSettings {
+pub type SessionSettings {
+    /// Defaults to 32 live requests. Zero grants the peer no request stream.
+    /// The session grant must fund this many request records and one control
+    /// buffer for each.
+    requests: Option[u32],
+    /// Defaults to 16 tracks. Refuses zero.
+    /// Bounds published tracks and tracks with retained object evidence.
+    tracks: Option[u32],
+    /// Defaults to 65,536 bytes. Refuses less than 65,535, the smallest control
+    /// message limit a peer may assume.
+    /// A longer control message closes the session.
+    control_bytes: Option[u32],
+    /// Defaults to 262,144 bytes. Refuses zero.
+    /// A declared payload above it is refused at header decode with
+    /// FIELD_LENGTH_EXCEEDED, so no truncated object is delivered.
+    object_bytes: Option[u64],
+    /// Defaults to 8 ranges on one subscription. Zero advertises no filter ranges.
+    filter_ranges: Option[u16],
+    /// Defaults to 16 data streams parked before their request is known.
+    /// A stream past this count is stopped.
+    early_streams: Option[u16],
+    /// Defaults to 5,000 milliseconds. Refuses zero.
+    /// Caps every delivery timeout, and applies when neither peer asked for one.
+    max_timeout_ms: Option[u64],
+    /// Defaults to 8,388,608 bytes. Refuses zero.
+    /// Bounds queued outbound objects, and separately the retained object
+    /// evidence. The session grant must fund both.
+    max_buffered: Option[u64],
     /// Defaults to 1,024 retained entries per track. Refuses zero.
     /// A new entry beyond this count or the session's evidence byte budget closes
     /// the session with INTERNAL_ERROR before delivering the object.
@@ -9,20 +36,101 @@ pub opaque type DuplicatePolicy: key = DuplicatePolicy(u32)
 
 pub const DEFAULT_DUPLICATES: DuplicatePolicy = DuplicatePolicy(1024)
 
-pub type DuplicateSettingsError = Data(std.data.DataError) | Range(String)
+pub type SettingsError = Data(std.data.DataError) | Range(String)
 
-pub fn duplicate_policy(settings: DuplicateSettings) -> Result[DuplicatePolicy,
-    DuplicateSettingsError] {
-    match settings.duplicate_entries {
-        None => Ok(DEFAULT_DUPLICATES),
-        Some(0) => Error(Range(string.from("place.moq.duplicate_entries"))),
-        Some(count) => Ok(DuplicatePolicy(count)),
+/// Why a session could not be opened. No session state exists after a refusal.
+pub type OpenError = Unbound | Setting(String) | Grant(Capacity)
+
+pub fn default_limits() -> Limits {
+    Limits(requests: 32, tracks: 16, control_bytes: 65536, object_bytes: 262144, filter_ranges: 8,
+        max_early_streams: 16, max_timeout_ms: 5000, max_buffered: 8388608,
+        duplicate: DEFAULT_DUPLICATES)
+}
+
+/// Refuse a profile the session cannot honour, naming the setting.
+pub fn check_limits(limits: Limits) -> Result[(), String] {
+    let DuplicatePolicy(entries) = limits.duplicate
+    if limits.tracks == 0 {
+        return Error(string.from("place.moq.tracks"))
+    }
+    let control: u64 = int.widen(limits.control_bytes)
+    if control < codec.DEFAULT_MAX_CONTROL {
+        return Error(string.from("place.moq.control_bytes"))
+    }
+    if limits.object_bytes == 0 {
+        return Error(string.from("place.moq.object_bytes"))
+    }
+    if limits.max_timeout_ms == 0 {
+        return Error(string.from("place.moq.max_timeout_ms"))
+    }
+    if limits.max_buffered == 0 {
+        return Error(string.from("place.moq.max_buffered"))
+    }
+    if entries == 0 {
+        return Error(string.from("place.moq.duplicate_entries"))
+    }
+    Ok(())
+}
+
+pub fn session_limits(settings: SessionSettings) -> Result[Limits, SettingsError] {
+    let mut limits = default_limits()
+    if let Some(n) = settings.requests {
+        limits.requests = n
+    }
+    if let Some(n) = settings.tracks {
+        limits.tracks = n
+    }
+    if let Some(n) = settings.control_bytes {
+        limits.control_bytes = n
+    }
+    if let Some(n) = settings.object_bytes {
+        limits.object_bytes = n
+    }
+    if let Some(n) = settings.filter_ranges {
+        limits.filter_ranges = n
+    }
+    if let Some(n) = settings.early_streams {
+        limits.max_early_streams = n
+    }
+    if let Some(n) = settings.max_timeout_ms {
+        limits.max_timeout_ms = n
+    }
+    if let Some(n) = settings.max_buffered {
+        limits.max_buffered = n
+    }
+    if let Some(n) = settings.duplicate_entries {
+        limits.duplicate = DuplicatePolicy(n)
+    }
+    check_limits(limits) ?=> |take key| Range(take key)
+    Ok(limits)
+}
+
+pub fn read_limits(input: Bytes, envelope: std.data.Limits) -> Result[Limits, SettingsError] {
+    let witness: std.data.Witness[SessionSettings] = std.data.witness("moq")
+    let settings = std.data.decode(witness, input, envelope) ?=> |take e| Data(take e)
+    session_limits(settings)
+}
+
+fn table_bytes(element: u64, slots: u64) -> u64 {
+    match charge.seq(element, slots) {
+        Some(v) => v,
+        None => 0xffffffffffffffff,
     }
 }
 
-pub fn read_duplicate_policy(input: Bytes, envelope: std.data.Limits) -> Result[DuplicatePolicy,
-    DuplicateSettingsError] {
-    let witness: std.data.Witness[DuplicateSettings] = std.data.witness("moq")
-    let settings = std.data.decode(witness, input, envelope) ?=> |take e| Data(take e)
-    duplicate_policy(settings)
+/// Price one session's reservation from its limits (MOQ-7): both `max_buffered`
+/// allowances, the peer control buffer, a record and control buffer per request,
+/// the parked stream records, and the per-track guard and publisher records.
+pub fn session_bytes(limits: Limits) -> u64 {
+    let requests: u64 = int.widen(limits.requests)
+    let tracks: u64 = int.widen(limits.tracks)
+    let control = table_bytes(1, int.widen(limits.control_bytes))
+    let buffered = int.saturating_mul(2, limits.max_buffered)
+    let request_state = int.saturating_add(table_bytes(bytes[ReqStream], requests),
+        int.saturating_mul(requests, control))
+    let parked = table_bytes(bytes[EarlyStream], int.widen(limits.max_early_streams))
+    let track_state = int.saturating_add(table_bytes(bytes[TrackGuard], tracks), table_bytes(
+        bytes[PubTrack], tracks))
+    int.saturating_add(int.saturating_add(buffered, control), int.saturating_add(request_state,
+        int.saturating_add(parked, track_state)))
 }

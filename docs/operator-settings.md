@@ -814,6 +814,54 @@ The SFU binds this `u64` at open. Defaults to 8,000,000,000 nanoseconds. Refuses
 
 The SFU binds this `u64` at open. Defaults to 30,000,000,000 nanoseconds. Zero reports an empty room immediately. Accepts the full u64 duration range. The clock is compared by elapsed time.
 
+<a id="place-moq-requests"></a>
+
+## `place.moq.requests`
+
+MoQ binds this `u32` at open. Defaults to 32 live requests. Zero grants the peer no request stream. The session grant must fund this many request records and one control buffer for each.
+
+<a id="place-moq-tracks"></a>
+
+## `place.moq.tracks`
+
+MoQ binds this `u32` at open. Defaults to 16 tracks. Refuses zero. Bounds published tracks and tracks with retained object evidence.
+
+<a id="place-moq-control-bytes"></a>
+
+## `place.moq.control_bytes`
+
+MoQ binds this `u32` at open. Defaults to 65,536 bytes. Refuses less than 65,535, the smallest control message limit a peer may assume. A longer control message closes the session.
+
+<a id="place-moq-object-bytes"></a>
+
+## `place.moq.object_bytes`
+
+MoQ binds this `u64` at open. Defaults to 262,144 bytes. Refuses zero. A declared payload above it is refused at header decode with FIELD_LENGTH_EXCEEDED, so no truncated object is delivered.
+
+<a id="place-moq-filter-ranges"></a>
+
+## `place.moq.filter_ranges`
+
+MoQ binds this `u16` at open. Defaults to 8 ranges on one subscription. Zero advertises no filter ranges.
+
+<a id="place-moq-early-streams"></a>
+
+## `place.moq.early_streams`
+
+MoQ binds this `u16` at open. Defaults to 16 data streams parked before their request is known. A stream past this count is stopped.
+
+<a id="place-moq-max-timeout-ms"></a>
+
+## `place.moq.max_timeout_ms`
+
+MoQ binds this `u64` at open. Defaults to 5,000 milliseconds. Refuses zero. Caps every delivery timeout, and applies when neither peer asked for one.
+
+<a id="place-moq-max-buffered"></a>
+
+## `place.moq.max_buffered`
+
+MoQ binds this `u64` at open. Defaults to 8,388,608 bytes. Refuses zero. Bounds queued outbound objects, and separately the retained object evidence. The session grant must fund both.
+
 <a id="place-moq-duplicate-entries"></a>
 
 ## `place.moq.duplicate_entries`

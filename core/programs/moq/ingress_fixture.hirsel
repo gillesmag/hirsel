@@ -124,7 +124,7 @@ fn fixture_request(mut a: Session, mut io: LinkIo[MixedDriver], row: IngressRow,
 pub fn ingress_fixture(mut io: LinkIo[MixedDriver], limits: Limits, row: IngressRow,
     expected_site: Site) {
     let link = option.unwrap(native_link(mut io.driver, ConnectionHandle(3375)))
-    let mut a = option.unwrap(link_session(io, link, Server, Both, limits))
+    let mut a = result.unwrap(link_session(io, link, Server, Both, limits, session_bytes(limits)))
     let stream: LinkStream = if row == ShortFin {
         LinkStream(6)
     } else {
