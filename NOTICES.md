@@ -114,6 +114,7 @@ Every registry package in Cargo.lock that the shipped files' workspace packages 
 | fastrand-2.5.0 | Apache-2.0 OR MIT | `hirsel`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223` |
 | ff-0.14.0 | MIT/Apache-2.0 | `hirsel`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `a1f686ab92a9fb0eaf188f6c6c87b89490baa6fdb0db4544ba4dc47f7942489f` |
 | fiat-crypto-0.3.0 | MIT OR Apache-2.0 OR BSD-1-Clause | none | `64cd1e32ddd350061ae6edb1b082d7c54915b5c672c389143b9a63403a109f24` |
+| filetime-0.2.30 | MIT/Apache-2.0 | `hirsel` | `e1255e7a9f1902190d4c10a75f2f7f495d3d3ce13e9ba26e6c48683a0f4dbed7` |
 | find-msvc-tools-0.1.14 | MIT OR Apache-2.0 | none | `aedcfb3409746eddb02b9e19ebda1c3394f759a152e48ee875a0844d1b955484` |
 | flate2-1.1.11 | MIT OR Apache-2.0 | `hirsel` | `626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4` |
 | fnv-1.0.7 | Apache-2.0 / MIT | `hirsel` | `3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1` |
@@ -218,6 +219,7 @@ Every registry package in Cargo.lock that the shipped files' workspace packages 
 | subtle-2.6.1 | BSD-3-Clause | `hirsel`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292` |
 | syn-2.0.119 | MIT OR Apache-2.0 | none | `872831b642d1a07999a962a351ed35b955ea2cfc8f3862091e2a240a84f17297` |
 | syn-3.0.6 | MIT OR Apache-2.0 | none | `8593e8e72159ed2257d083c7a454a85cbf854f37a0966d8d483aff8c8a3ebcee` |
+| tar-0.4.46 | MIT OR Apache-2.0 | `hirsel` | `3f6221d9a6003c78398e3b239969f352578258df48c8eb051caadae0015bc840` |
 | target-lexicon-0.13.5 | Apache-2.0 WITH LLVM-exception | `hirsel`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `adb6935a6f5c20170eeceb1a3835a49e12e19d792f6dd344ccc76a985ca5a6ca` |
 | tempfile-3.27.0 | MIT OR Apache-2.0 | `hirsel`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd` |
 | termcolor-1.4.1 | Unlicense OR MIT | `hirsel` | `06794f8f6c5c898b3275aebefa6b8a1cb24cd2c6c79397ab15774837a0bc5755` |
@@ -276,7 +278,7 @@ Every registry package in Cargo.lock that the shipped files' workspace packages 
 | wnaf-0.14.1 | Apache-2.0 OR MIT | `hirsel`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `795ca18b3fdb5e62bf982199278341ddcf7ebf7d32e25e212ad05d496e95f6fa` |
 | x25519-dalek-3.0.0 | BSD-3-Clause | `hirsel`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `e7e8131a03190127fb2263afc72b322ecadae46b6ff8c6f399ff5d02f5559af6` |
 | zeroize-1.9.2 | Apache-2.0 OR MIT | `hirsel`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa` |
-| zlib-rs-0.6.9 | Zlib | none | `aa76918995d776d9dd34d371030be228d021137449771493d56e29f77e4148ac` |
+| zlib-rs-0.6.9 | Zlib | `hirsel` | `aa76918995d776d9dd34d371030be228d021137449771493d56e29f77e4148ac` |
 | zmij-1.0.23 | MIT | `hirsel`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b` |
 | zstd-safe-7.2.4 | MIT OR Apache-2.0 | `hirsel` | `8f49c4d5f0abb602a93fb8736af2a4f4dd9512e36f7f570d66e65ff867ed3b9d` |
 | zstd-sys-2.1.3+zstd.1.5.7 | BSD-3-Clause AND BSD-2-Clause | `hirsel` | `f729a06d0257428fd9d997ac8db7e1407bd0262ab016b085b36bc52957c0052d` |
@@ -1068,6 +1070,14 @@ LLVM compiler-rt and libunwind 23.1.5. The locked LLVM source archive supplies t
    "crate": "fiat-crypto-0.3.0",
    "license": "MIT OR Apache-2.0 OR BSD-1-Clause",
    "linked": []
+  },
+  {
+   "checksum": "e1255e7a9f1902190d4c10a75f2f7f495d3d3ce13e9ba26e6c48683a0f4dbed7",
+   "crate": "filetime-0.2.30",
+   "license": "MIT/Apache-2.0",
+   "linked": [
+    "hirsel"
+   ]
   },
   {
    "checksum": "aedcfb3409746eddb02b9e19ebda1c3394f759a152e48ee875a0844d1b955484",
@@ -1950,6 +1960,14 @@ LLVM compiler-rt and libunwind 23.1.5. The locked LLVM source archive supplies t
    "linked": []
   },
   {
+   "checksum": "3f6221d9a6003c78398e3b239969f352578258df48c8eb051caadae0015bc840",
+   "crate": "tar-0.4.46",
+   "license": "MIT OR Apache-2.0",
+   "linked": [
+    "hirsel"
+   ]
+  },
+  {
    "checksum": "adb6935a6f5c20170eeceb1a3835a49e12e19d792f6dd344ccc76a985ca5a6ca",
    "crate": "target-lexicon-0.13.5",
    "license": "Apache-2.0 WITH LLVM-exception",
@@ -2407,7 +2425,9 @@ LLVM compiler-rt and libunwind 23.1.5. The locked LLVM source archive supplies t
    "checksum": "aa76918995d776d9dd34d371030be228d021137449771493d56e29f77e4148ac",
    "crate": "zlib-rs-0.6.9",
    "license": "Zlib",
-   "linked": []
+   "linked": [
+    "hirsel"
+   ]
   },
   {
    "checksum": "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b",
