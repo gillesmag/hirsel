@@ -194,6 +194,8 @@ def probe_home(root):
 
 
 def unqualified_rows(reviewed_rows, candidate):
+    if isinstance(candidate, dict) and candidate.get('version') == 1:
+        candidate = candidate.get('rows')
     if not isinstance(candidate, list):
         raise Refused('contract-mismatch', 'candidate has no canary row list')
     reviewed = {row['id']: row for row in reviewed_rows}

@@ -346,7 +346,7 @@ class CanaryLaw(unittest.TestCase):
 
         added = dict(id='store/insert', selector='insert', group='store-insert')
         changed = PLAN[0] | {'oracle': {'answer': 8}}
-        write_json(candidate, [changed, *PLAN[1:], added])
+        write_json(candidate, {'version': 1, 'rows': [changed, *PLAN[1:], added]})
         c.wall = lambda: self.now + 6
         write_json(c.active, c.new('hourly', 'main'))
         c.work()
