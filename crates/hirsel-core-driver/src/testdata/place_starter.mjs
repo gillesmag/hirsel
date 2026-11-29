@@ -53,9 +53,19 @@ const within = (answer, what) => Promise.race([answer, new Promise((_, fail) => 
 })]);
 await assert.rejects(connect(origin, 'invalid'), /Unbound/);
 
-const login = () => execFileSync(process.execPath, ['login.mjs'], {encoding: 'utf8'}).trim();
+const login = () => execFileSync(process.env.HIRSEL_BIN, ['dev', 'token'], {encoding: 'utf8'}).trim();
 const started = performance.now();
+const beforeMint = Math.floor(Date.now() / 1000);
 const credential = login();
+const afterMint = Math.floor(Date.now() / 1000);
+const [header, payload, signature] = credential.split('.');
+const decode = part => JSON.parse(Buffer.from(part, 'base64url').toString('utf8'));
+assert.deepEqual(decode(header), {alg: 'EdDSA', kid: 'local'});
+const {exp, ...identity} = decode(payload);
+assert.deepEqual(identity, {iss: 'https://place.local.invalid', aud: 'place-starter', sub: 'local'});
+assert(Number.isInteger(exp) && exp >= beforeMint + 600 && exp <= afterMint + 600);
+const tampered = Buffer.from(JSON.stringify({...identity, exp: exp + 1})).toString('base64url');
+await assert.rejects(connect(origin, `${header}.${tampered}.${signature}`), /Unbound/);
 const writer = await connect(origin, credential);
 try {
   stage('login (token and authenticated Welcome)', started);
@@ -79,14 +89,6 @@ try {
       const {note, at} = await update;
       assert.deepEqual(note, {owner: 'local', text: 'hello Place'});
       console.log(`second-session live update: ${(at - writeStart).toFixed(1)} ms`);
-
-      const blobStart = performance.now();
-      const bytes = Uint8Array.from([0, 255, 104, 105]);
-      assert.equal(returned(await writer.api.call.blobs.upload(bytes)).tag, 'Ok');
-      const read = returned(await reader.api.call.blobs.download(undefined));
-      assert.equal(read.tag, 'Ok');
-      assert.deepEqual(read.value, bytes);
-      stage('blob round trip', blobStart);
     } finally {
       sub.unsubscribe();
     }

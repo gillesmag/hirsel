@@ -241,6 +241,11 @@ pub enum DevControlOption {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DevTokenOption {
+    TokenLifetime(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StoreOption {
     Deep,
     KeepFrom(String),

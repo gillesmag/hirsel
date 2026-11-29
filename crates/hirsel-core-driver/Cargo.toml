@@ -26,6 +26,7 @@ mimalloc = ["dep:mimalloc"]
 comptime-g1 = ["hirsel-core-eval/host-instructions"]
 
 [dependencies]
+base64 = "=0.23.1"
 hirsel-cli-args = { path = "../hirsel-cli-args" }
 hirsel-distribution = { path = "../hirsel-distribution" }
 hirsel-native-link = { path = "../hirsel-native-link" }
@@ -87,7 +88,6 @@ hirsel-pkg = { path = "../hirsel-pkg", features = ["registry-test-clock"] }
 # Git sources (packages.md GIT-9): SHA-1 with collision detection, and pack inflate.
 sha1-checked = { version = "=0.11.0-rc.0", default-features = false }
 miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-alloc"] }
-base64 = "=0.23.1"
 hirsel-reviewed-corpus = { path = "../hirsel-reviewed-corpus" }
 hirsel-code = { path = "../hirsel-code" }
 hirsel-core-rt = { path = "../hirsel-core-rt", features = ["record"] }

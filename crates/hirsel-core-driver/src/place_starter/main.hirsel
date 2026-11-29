@@ -16,8 +16,6 @@ type Tables: shareable + send {
     notes: store.Table[u32, Note],
 }
 
-pub type Grant: send = Verify(jwtbind.Grant) | Blob(blobs.Endpoint)
-
 fn schema(mut declaration: store.Declare) -> Result[Tables, store.Error] {
     let codec: std.codec.Codec[Note] = std.codec.of()
     let table = store.declare_table(mut declaration, "notes", std.codec.key_u32(), codec)?
@@ -46,48 +44,29 @@ fn notes(tx: store.Tx, tables: Tables, take _input: ()) -> Result[runner.Answer[
     runner.table_answer("notes", tables.notes, Unbounded, Unbounded)
 }
 
-fn register(mut entries: runner.Registry[Grant, Tables]) -> Result[(), runner.RegisterError] {
+fn register(mut entries: runner.Registry[jwtbind.Grant, Tables]) -> Result[(), runner.RegisterError] {
     runner.transact_recovered(mut entries, code.describe(write_note), 65536u64,
         runner.DEFAULT_STEPS)?
     let slots = runner.table_slot("notes", code.describe(note_table))?
-    runner.query(mut entries, code.describe(notes), take slots, 1048576u64, runner.DEFAULT_STEPS)?
-    runner.granted(mut entries, code.describe(blobs.upload), blobs.job_bytes(),
-        runner.DEFAULT_STEPS)?
-    runner.granted(mut entries, code.describe(blobs.download), blobs.job_bytes(),
-        runner.DEFAULT_STEPS)
+    runner.query(mut entries, code.describe(notes), take slots, 1048576u64, runner.DEFAULT_STEPS)
 }
 
-fn mint(seed: Grant, tables: Tables, input: ()) -> Result[Grant, Capacity] {
-    match view seed {
-        Verify(jwt) => Ok(Verify(jwtbind.share(jwt))),
-        Blob(endpoint) => Ok(Blob(blobs.share(endpoint))),
-    }
+fn mint(seed: jwtbind.Grant, _tables: Tables, _input: ()) -> Result[jwtbind.Grant, Capacity] {
+    Ok(jwtbind.share(seed))
 }
 
-fn bind(grant: Grant, credential: Bytes) -> Result[runner.BoundCaller, runner.BindRefusal] {
-    let Verify(jwt) = view grant else {
-        return Error(Rejected)
-    }
-    let checked = jwtbind.bind(jwt, credential)?
+fn bind(grant: jwtbind.Grant, credential: Bytes) -> Result[runner.BoundCaller, runner.BindRefusal] {
+    let checked = jwtbind.bind(grant, credential)?
     if !auth.can_edit(checked.caller) {
         return Error(Rejected)
     }
     Ok(take checked)
 }
 
-fn grants(verifier: jwtbind.Verifier, take endpoint: blobs.Endpoint) -> runner.Grants[Grant, Tables,
-    Grant] {
-    let mut entries = runner.triggers.empty_entries()
-    result.unwrap(runner.triggers.allow(mut entries, result.unwrap(runner.triggers.granted(
-        code.describe(blobs.upload)))))
-    result.unwrap(runner.triggers.allow(mut entries, result.unwrap(runner.triggers.granted(
-        code.describe(blobs.download)))))
-    let for_bind = runner.Mint(seed: Verify(jwtbind.grant(verifier)), mint: mint,
+fn grants(verifier: jwtbind.Verifier) -> runner.Grants[jwtbind.Grant, Tables, jwtbind.Grant] {
+    let for_bind = runner.Mint(seed: jwtbind.grant(verifier), mint: mint,
         mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS)
-    let for_call = runner.Mint(seed: Blob(take endpoint), mint: mint, mint_bytes: 65536u64,
-        mint_steps: runner.DEFAULT_STEPS)
-    runner.Grants(attempt: None, call: Some(runner.CallMint(mint: take for_call,
-        entries: take entries)), claim: None, bind: Some(take for_bind))
+    runner.Grants(attempt: None, call: None, claim: None, bind: Some(take for_bind))
 }
 
 fn asset(path: Bytes) -> Option[std.wsock.Asset] {
@@ -109,7 +88,7 @@ fn asset(path: Bytes) -> Option[std.wsock.Asset] {
     None
 }
 
-pub fn replay() -> runner.ReplayEntry[Grant, Tables] {
+pub fn replay() -> runner.ReplayEntry[jwtbind.Grant, Tables] {
     runner.replay_entry(code.describe(register), code.describe(schema), PLACE_BYTES)
 }
 
@@ -119,10 +98,8 @@ pub fn main(directory: Dir, web: Dir, net: Net, clock: Clock, random: Random, ta
         scoped fn(take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
         let selected = runner.launch_selection(args) ?=> Usage
         let verifier = auth.local_verifier(net, clock, random, tasks)
-        let (take endpoint, take simulator, take simulator_clock) = blobs.start(random, tasks)
         let mut session = runner.wire_defaults(65536u64)
         session.site = Some(std.wsock.Site(dir: web, find: asset))
-        session.n_granted = blobs.job_bytes()
         let config = runner.PlaceConfig(backing: Disk(directory), sizes: store.default_settings(),
             selection: take selected, place: code.describe(register), n_place: PLACE_BYTES,
             on_migrate: None, schema: code.describe(schema), session: take session,
@@ -130,11 +107,8 @@ pub fn main(directory: Dir, web: Dir, net: Net, clock: Clock, random: Random, ta
             Addr(ip: V4(0x7f000001u32), port: 0u16)), net: net, tasks: tasks, clock: clock,
             random: random, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(
             runner.wire(code.describe(bind), jwtbind.BIND_BYTES, jwtbind.BIND_STEPS)), grants: Some(
-            grants(verifier, take endpoint)), triggers: None, idle: None)
-        let served = runner.operate_report(take config, take stop, result.unwrap(
-            runner.status_root()), None, errors)
-        let _ = task.cancel_join(take simulator)
-        let _ = task.cancel_join(take simulator_clock)
-        Ok(served ?=> Start)
+            grants(verifier)), triggers: None, idle: None)
+        Ok(runner.operate_report(take config, take stop, result.unwrap(
+            runner.status_root()), None, errors) ?=> Start)
     })
 }

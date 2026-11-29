@@ -17,7 +17,7 @@ fn checked(command: &mut Command) {
 }
 
 #[test]
-fn generated_place_serves_authenticated_rows_and_blobs() {
+fn generated_place_serves_authenticated_rows() {
     let law = PackageLaw::new();
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let driver = workspace

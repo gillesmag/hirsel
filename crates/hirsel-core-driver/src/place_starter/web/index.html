@@ -13,11 +13,11 @@
 </style>
 <h1>Hirsel Place</h1>
 <form id="login">
-  <label for="token">Token from <code>node login.mjs</code></label>
+  <label for="token">Token from <code>hirsel dev token</code></label>
   <input id="token" type="password" required autocomplete="off">
   <button>Sign in</button>
 </form>
-<p id="status" role="status">Sign in to edit notes and try the blob store.</p>
+<p id="status" role="status">Sign in to edit notes.</p>
 <div id="workspace" hidden>
   <section>
     <h2>Live notes</h2>
@@ -27,14 +27,6 @@
       <label>Note <input id="note" maxlength="512" required></label>
       <button>Save note</button>
     </form>
-  </section>
-  <section>
-    <h2>Sample blob</h2>
-    <form id="upload">
-      <label>File (1 to 4,096 bytes) <input id="file" type="file" required></label>
-      <button>Upload</button>
-    </form>
-    <button id="download" type="button">Download latest blob</button>
   </section>
 </div>
 <script type="module" src="/app.js"></script>

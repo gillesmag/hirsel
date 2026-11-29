@@ -82,6 +82,7 @@ pub enum Invocation {
     Mcp(Request<McpOption>),
     Dev(Request<DevOption>),
     DevControl(Request<DevControlOption>),
+    DevToken(Request<DevTokenOption>),
     Store(Request<StoreOption>),
     Serve(Request<ServeOption>),
     Sdk(Request<SdkOption>),

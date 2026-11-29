@@ -169,6 +169,10 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
         Invocation::DevControl(request) => {
             conclude(Outcome::Exit(launch::dev::control::run(request)))
         }
+        Invocation::DevToken(request) => {
+            crate::cli_tools::place_starter::print_token(request)?;
+            conclude(Outcome::Exit(0))
+        }
         Invocation::Store(request) => launch::store_tool(request),
         Invocation::Sdk(mut request) => {
             use hirsel_cli_args::SdkOption;

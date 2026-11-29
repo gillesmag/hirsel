@@ -271,7 +271,7 @@ pub enum Scaffold {
 }
 
 #[path = "place_starter/mod.rs"]
-mod place_starter;
+pub(crate) mod place_starter;
 
 /// Scaffold a Hirsel package into a new or existing directory without clobbering existing files.
 pub fn scaffold(directory: &Path, template: Scaffold) -> std::io::Result<()> {
@@ -395,7 +395,7 @@ pub(crate) fn print_scaffold_summary(directory: &str, template: Scaffold) {
         println!("  hirsel sdk ts . --output .bindings");
         println!("  npm run web");
         println!("  hirsel dev");
-        println!("  node login.mjs       # Paste the token into the local page");
+        println!("  hirsel dev token     # Paste the token into the local page");
     }
 }
 

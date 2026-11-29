@@ -422,7 +422,7 @@ request at the same time; there is no process-wide offline switch.
 
 | Form | Does |
 |---|---|
-| `hirsel new DIR [--lib \| --place]` | Creates an application, a library with a runnable main (`--lib`), or a Runner Place with a local issuer, simulated object storage, a browser client, tests, and a group descriptor (`--place`). The flags are mutually exclusive. |
+| `hirsel new DIR [--lib \| --place]` | Creates an application, a library with a runnable main (`--lib`), or a Runner Place with live notes, a local issuer, a browser client, tests, and a group descriptor (`--place`). The flags are mutually exclusive. |
 
 ## Dev loop
 
@@ -432,6 +432,7 @@ sessions. A failed compile leaves the last activated edit serving.
 | Form | Does |
 |---|---|
 | `hirsel dev [DIR] [--listen ADDR] [--store DIR] [--fresh] [--link ADDR] [--set place.n_place=BYTES] [--json] [-- ARGS...]` | Runs the session. In JSON mode it streams edit receipts with attempted, active and superseded identities. |
+| `hirsel dev token [DIR] [--lifetime SECONDS]` | Prints a signed local Place starter token. |
 | `hirsel dev link hold in\|out\|both [DIR] [--json]` | Holds relayed bytes travelling toward the client, toward the Place, or both. |
 | `hirsel dev link open [DIR] [--json]` | Releases every held byte in order. |
 | `hirsel dev link cut [DIR] [--json]` | Closes every relayed connection and clears both holds. |
@@ -440,6 +441,11 @@ sessions. A failed compile leaves the last activated edit serving.
 | `hirsel dev stop [DIR] [--json]` | Stops the session for the selected package. |
 
 `--link ADDR` is off by default. When present it binds a second loopback listener at `ADDR` and runs a protocol-blind byte relay between that listener and the Place's ordinary listener. The relay copies bytes only; it never parses, rewrites, injects or drops an individual frame. It refuses a non-loopback address, and `--link` is accepted only on `hirsel dev`. Clients under test connect to the link address; tools that must stay healthy keep using the ordinary `--listen` address. A session started without `--link` refuses the `link` verbs as unavailable. With `--json`, each verb returns only after the relay has applied the requested state. Because the relay never parses the wire, client outcomes such as `InDoubt`, `Gap` and `Reset` remain Runner-produced states rather than test doubles.
+
+`hirsel dev token` reads the owner-only `.dev-issuer.jwk` in `DIR`, which
+defaults to the current directory. It works without a running dev session. Paste
+the token into the starter's sign-in form. The token expires after 600 seconds
+by default. Use `--lifetime` to set a whole number from 1 to 3600 seconds.
 
 The [`place.n_place`](../launch-settings.md#place-n-place) setting binds at session start. The session uses this allowance for describe, install and
 serve. `--fresh` starts a new dev-owned store generation. A user-supplied `--store DIR`

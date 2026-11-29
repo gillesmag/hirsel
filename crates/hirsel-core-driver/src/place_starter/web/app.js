@@ -4,10 +4,10 @@ const byId = id => document.getElementById(id);
 const status = byId('status');
 let api;
 
-function action(id, event, run) {
+function submit(id, run) {
   const element = byId(id);
-  const button = event === 'submit' ? element.querySelector('button') : element;
-  element.addEventListener(event, async input => {
+  const button = element.querySelector('button');
+  element.addEventListener('submit', async input => {
     input.preventDefault();
     button.disabled = true;
     try {
@@ -20,7 +20,7 @@ function action(id, event, run) {
   });
 }
 
-action('login', 'submit', async () => {
+submit('login', async () => {
   ({api} = await connect(location.origin, byId('token').value.trim()));
   byId('token').value = '';
   byId('login').hidden = true;
@@ -42,26 +42,8 @@ action('login', 'submit', async () => {
   });
 });
 
-action('edit', 'submit', async () => {
+submit('edit', async () => {
   const id = byId('number').valueAsNumber;
   ok(returned(await api.call.main.write_note({id, text: byId('note').value})));
   status.textContent = `Saved note ${id}.`;
-});
-
-action('upload', 'submit', async () => {
-  const file = byId('file').files[0];
-  if (!file || file.size === 0 || file.size > 4096) throw new Error('Choose a file of 1 to 4,096 bytes.');
-  ok(returned(await api.call.blobs.upload(new Uint8Array(await file.arrayBuffer()))));
-  status.textContent = 'Blob uploaded.';
-});
-
-action('download', 'click', async () => {
-  const bytes = ok(returned(await api.call.blobs.download(undefined)));
-  const url = URL.createObjectURL(new Blob([bytes]));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = 'sample.bin';
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-  status.textContent = `Downloaded ${bytes.length} bytes.`;
 });

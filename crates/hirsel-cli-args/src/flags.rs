@@ -144,6 +144,7 @@ flags! {
     Entry ["--entry"] "DEFINITION" => "Select an entry by its full definition path. Repeat to export multiple compute functions.";
     Libraries ["--libraries"] "ROOT" => "Select a root containing core/ and std/.";
     Fresh ["--fresh"] => "Start a new dev-owned store generation.";
+    TokenLifetime ["--lifetime"] "SECONDS" => "Set the local token lifetime, from 1 to 3600 seconds (default 600).";
     Store ["--store"] "DIRECTORY" => "Select the database for dry-run, or the request or product store.";
     Deep ["--deep"] => "Walk every reachable page graph.";
     KeepFrom ["--keep-from"] "BASE" => "Keep the selected base and its successors.";

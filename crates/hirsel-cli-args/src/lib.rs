@@ -204,6 +204,8 @@ commands! {
         DevControl(DevControlOption), One: HELP, Json;
     "dev link cut", "dev link cut [DIR] [--json]", "Close every relayed connection and clear the holds.";
         DevControl(DevControlOption), One: HELP, Json;
+    "dev token", "dev token [DIR] [--lifetime SECONDS]", "Print a signed token for a local Place starter.";
+        DevToken(DevTokenOption), One: HELP, TokenLifetime as Once;
     "dev wait", "dev wait [DIR] [--json]", "Wait for the edit present at invocation to finish.";
         [DevWait] DevControl(DevControlOption), One: HELP, Json;
     "dev stop", "dev stop [DIR] [--json]", "Stop this package's running dev session.";

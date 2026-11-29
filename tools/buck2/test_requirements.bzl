@@ -68,7 +68,7 @@ NATIVE_EXEC_TEST_CASES = [
 # Dev builds launch a Place with a real Dir. The process must use openat2
 # even when the fixture's input and content stores come from the pool.
 DEV_TEST_CASES = ["native::tests::dev_laws::" + case for case in [
-    "place_starter::generated_place_serves_authenticated_rows_and_blobs",
+    "place_starter::generated_place_serves_authenticated_rows",
     "package_dev_public_identity_vectors",
     "package_dev_releases_held_runs",
     "package_dev_s1_excludes_conflicting_store_supervisors",
