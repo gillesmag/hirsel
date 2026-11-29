@@ -14,7 +14,7 @@ mod descriptor;
 mod frame;
 pub mod metering;
 mod own;
-mod own_flow;
+pub(crate) mod own_flow;
 mod own_names;
 mod places;
 mod simd;
@@ -695,7 +695,7 @@ fn body_with_layouts(
     available::check(b, budget)?;
     frame::obligations(m, b, budget)?;
     written::check(m, b, budget)?;
-    own::check(m, sig, b, layouts, budget)?;
+    own_flow::check(m, sig, b, layouts, budget)?;
     own::ended(b, budget)
 }
 

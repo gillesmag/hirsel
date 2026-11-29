@@ -84,7 +84,9 @@ Rust, or says less than a reader may expect.
 are computed from), `tracked`, `cells` (`pairs`, `guards` and `binds`), `borrows` and
 `reads`. Reading a CoreIR body into a `Prog` is not modelled: the bodies of
 `Examples.lean` are transcribed by hand. `Prog.wf` states what the proof needs of the
-tables, each a property `names` or `check` establishes at the cited lines. The kernel
+tables, each a property `names` or `check` establishes at the cited lines. The view-copy
+fixture comes from the Rust checker's own actions and tables. The Rust test checks
+that projection against the Lean fixture on every run. The kernel
 checks `wf` for every accepted body here; that the Rust tables satisfy it for every body
 is read off the Rust, not proved.
 
@@ -133,6 +135,11 @@ the place it points at, or nothing.
   may take any of its edges, and an instruction with a failure edge may fail.
 - **Failure edges.** An instruction that fails leaves the store as it was; a failing
   `drop` has done its acts (own_flow.rs:94-104).
+- **View-derived places.** `derive` sets the analysis bit on tracked whole destinations
+  and their shadows when a copy reads a view or a view-derived place. Whole writes
+  and slot lifetime changes clear the bit. Joins can carry it across edges. The
+  analysis refuses a drop that reaches a set bit. The machine models the copy with
+  `use` and `write`, and the view-copy fixture checks the analysis verdict separately.
 - **`sole` is given.** Whether a place is a single-field record that is no resource
   comes from the module's types (own_names.rs:53-90); the model takes it as a table.
 
@@ -181,6 +188,11 @@ third bodies of `ownership_rejects_dead_anchor_and_escaping_local_returns` (the 
 at a `return`), `wf_module_with_budget_bounds_scratch_and_deadline` (496),
 `memmove_requires_plain_operands_and_preserves_plain_sources` (556) and
 `mutable_call_checks_the_places_carried_by_block_parameters` (585).
+
+`OwnSoundness/ViewCopy.lean` checks the normal drop and the drop reached through
+the call's failure edge of `tests/own_view.rs`. `ViewFixture.lean` records the
+Rust projection. The action projection names `CopyToDest` as the return-view
+escape exclusion and requires an explicit decision for each new Rust action.
 
 ## Traceability
 

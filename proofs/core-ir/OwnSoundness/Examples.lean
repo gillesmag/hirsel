@@ -18,7 +18,8 @@ def Bits.ofNat (n : Nat) : Bits := ⟨n.testBit 0, n.testBit 1, n.testBit 2, n.t
 abbrev Row := List Nat × List Bool × List Bool
 
 def Row.state (r : Row) : AState :=
-  ⟨fun x => .ofNat (r.1.getD x 0), fun k => r.2.1.getD k false, fun ri => r.2.2.getD ri false⟩
+  ⟨fun x => .ofNat (r.1.getD x 0), fun k => r.2.1.getD k false, fun ri => r.2.2.getD ri false,
+    fun _ => false⟩
 
 /-- Start states for the blocks the analysis reaches: a fixed point of the model's
 analysis, found by a worklist over `blockOuts`. -/

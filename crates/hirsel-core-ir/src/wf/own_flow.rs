@@ -1,7 +1,25 @@
-use super::own::{Act, D, F, Own, T, Z, begun, dropped, halves};
-use super::own_names::{Pl, covers, overlap, ptr_args};
+use super::own::{Act, D, F, Own, T, Z, begun, dropped, halves, prepare};
+use super::own_names::{Layouts, Pl, covers, overlap, ptr_args};
 use super::*;
 use crate::decode::Debit;
+
+#[cfg(test)]
+#[path = "own_proof.rs"]
+pub(crate) mod proof;
+
+pub(super) fn check(
+    m: &Module,
+    sig: &Signature,
+    b: &Body,
+    layouts: &mut Layouts<'_, '_>,
+    budget: &Debit<'_>,
+) -> Result<(), Error> {
+    let scratch = budget.scratch();
+    if let Some((own, width)) = prepare(m, sig, b, layouts, &scratch)? {
+        own.solve(m, width, &scratch)?;
+    }
+    Ok(())
+}
 
 /// Per address, whether its type needs cleanup: only computed when some `copy` or
 /// `move` reads a `view` parameter's place, since only that starts a view-derived one.

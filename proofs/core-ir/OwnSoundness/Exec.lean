@@ -317,6 +317,7 @@ def execAct (P : Prog) (wr : Bool) (σ : Store) : Act → Option Res
     some (.ok { σ with
       read := fun r => if r == ri then σ.flag (P.reads.getD ri 0) else σ.read r })
   | .lend k => some (.ok { σ with loan := fun j => j == k || σ.loan j })
+  | .derive .. => some (.ok σ)
 
 theorem execAct_sound {P : Prog} {wr : Bool} {σ : Store} {act : Act} {res : Res}
     (h : execAct P wr σ act = some res) : ActStep P σ act res := by
@@ -338,6 +339,9 @@ theorem execAct_sound {P : Prog} {wr : Bool} {σ : Store} {act : Act} {res : Res
   | lend k =>
     obtain rfl : Res.ok _ = res := Option.some.inj h
     exact .lend
+  | derive dest source =>
+    obtain rfl : Res.ok _ = res := Option.some.inj h
+    exact .derive
 
 def execActs (P : Prog) (wr : Bool) : Store → List Act → Option Res
   | σ, [] => some (.ok σ)

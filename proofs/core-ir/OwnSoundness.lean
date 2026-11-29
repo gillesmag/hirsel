@@ -1,4 +1,5 @@
 import OwnSoundness.Witness
+import OwnSoundness.ViewCopy
 
 /-!
 # Soundness of the CoreIR ownership pass, joins included

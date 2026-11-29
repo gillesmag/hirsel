@@ -110,7 +110,7 @@ theorem Sub.of_bits {P : Prog} {s s' : AState}
 theorem AState.le.sub {P : Prog} {s t : AState} (h : s.le P t = true) : Sub P s t := by
   simp only [AState.le, Bool.and_eq_true, List.all_eq_true, List.mem_range, Bool.or_eq_true,
     Bool.not_eq_true'] at h
-  obtain ⟨⟨h1, h2⟩, h3⟩ := h
+  obtain ⟨⟨⟨h1, h2⟩, h3⟩, _⟩ := h
   refine ⟨fun x b hx hh => Bits.le_half (h1 x hx) hh, fun x b hx hd => Bits.le_d (h1 x hx) hd,
     fun k hk hl => ?_, fun ri hr hst => ?_⟩
   · rcases h2 k hk with h | h

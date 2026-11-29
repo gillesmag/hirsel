@@ -109,21 +109,21 @@ theorem act_sound {P : Prog} {σ : Store} {s : AState} {act : Act} {res : Res}
     cases this
   | drop_view hd hv =>
     simp only [checkAct, Bool.and_eq_true, List.all_eq_true] at hc
-    have := hc.1 _ (den_names h (hw _ (Or.inr (Or.inl rfl))) hd)
+    have := hc.1.1 _ (den_names h (hw _ (Or.inr (Or.inl rfl))) hd)
     rw [hv] at this
     cases this
   | drop_dropped hd hin hp =>
     simp only [checkAct, Bool.and_eq_true, List.all_eq_true] at hc
     obtain ⟨q, hq, hm⟩ := stuck h (hw _ (Or.inr (Or.inl rfl))) hd hin
       (by rw [hp]; exact fun hl => nomatch hl)
-    have := hc.2 q hq
+    have := hc.1.2 q hq
     rw [hm] at this
     cases this
   | drop_dangling hd hin hp =>
     simp only [checkAct, Bool.and_eq_true, List.all_eq_true] at hc
     obtain ⟨q, hq, hm⟩ := stuck h (hw _ (Or.inr (Or.inl rfl))) hd hin
       (by rw [hp]; exact fun hl => nomatch hl)
-    have := hc.2 q hq
+    have := hc.1.2 q hq
     rw [hm] at this
     cases this
   | drop_none _ => exact h.grow (applyDrop_sub P s _)
@@ -141,6 +141,11 @@ theorem act_sound {P : Prog} {σ : Store} {s : AState} {act : Act} {res : Res}
   | flag hv => exact flag_sound h hv
   | fresh => exact fresh_sound h
   | lend => exact lend_sound h
+  | derive =>
+    simp only [applyAct, applyDerive]
+    split
+    · exact h.grow (Sub.of_bits (fun _ _ => ⟨id, id⟩) (fun _ => id) (fun _ => id))
+    · exact h
 
 /-- The acts of an instruction, in order. -/
 theorem acts_sound {P : Prog} (hwf : P.wf = true) {acts : List Act} {σ : Store} {s : AState}

@@ -540,14 +540,13 @@ pub(super) fn ended(b: &Body, budget: &Debit<'_>) -> Result<(), Error> {
     }
 }
 
-pub(super) fn check(
+pub(super) fn prepare<'a>(
     m: &Module,
     sig: &Signature,
-    b: &Body,
+    b: &'a Body,
     layouts: &mut Layouts<'_, '_>,
-    budget: &Debit<'_>,
-) -> Result<(), Error> {
-    let scratch = budget.scratch();
+    scratch: &Debit<'_>,
+) -> Result<Option<(Own<'a>, usize)>, Error> {
     scratch.check()?;
     let entry = b
         .blocks
@@ -571,7 +570,7 @@ pub(super) fn check(
         }
     }
     check_moves(b, layouts)?;
-    let (n, j, joins) = names(m, b, entry, layouts, &scratch)?;
+    let (n, j, joins) = names(m, b, entry, layouts, scratch)?;
     let mut routed = Vec::new();
     scratch.reserve(&mut routed, b.addresses.len())?;
     for a in 0..b.addresses.len() {
@@ -603,7 +602,7 @@ pub(super) fn check(
     for i in &b.insts {
         let Inst::Call { call } = *i else { continue };
         let site = &b.calls[call.index()];
-        check_call(m, b, site, &n, &scratch)?;
+        check_call(m, b, site, &n, scratch)?;
         let csig = &m.signatures[site.signature.index()];
         let args = site.args.get(&b.pools.args).unwrap_or_default();
         if csig.anchors.is_empty() {
@@ -690,7 +689,7 @@ pub(super) fn check(
         }))
     });
     if !dropping && !any_view_drop && borrows.is_empty() && !has_slot_return {
-        return Ok(());
+        return Ok(None);
     }
     let mut hits: Vec<Vec<usize>> = Vec::new();
     scratch.reserve(&mut hits, b.addresses.len())?;
@@ -734,8 +733,8 @@ pub(super) fn check(
             }
         }
     }
-    let local_owned = local_owned_slots(m, sig, b, &n, &scratch)?;
-    let cleans = cleaning(b, &n, &views, dropping, layouts, &scratch)?;
+    let local_owned = local_owned_slots(m, sig, b, &n, scratch)?;
+    let cleans = cleaning(b, &n, &views, dropping, layouts, scratch)?;
     let mut lent: Vec<Vec<usize>> = Vec::new();
     scratch.reserve(&mut lent, tracked.len())?;
     lent.resize_with(tracked.len(), Vec::new);
@@ -995,5 +994,5 @@ pub(super) fn check(
     width += usize::from(has_dest);
     own.derived = width;
     width += own.tracked.len();
-    own.solve(m, width, &scratch)
+    Ok(Some((own, width)))
 }

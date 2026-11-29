@@ -2,9 +2,7 @@ use super::*;
 
 #[test]
 fn ownership_refuses_to_drop_a_copy_of_a_view_payload() {
-    let module = load(
-        "view_payload_copy",
-        r#"core v1
+    let source = r#"core v1
 type t0 = resource "p@0/m/Resource" { id: u64 }
 type t1 = own "p@0/m/Inner" { resource: t0 }
 type t2 = own "p@0/m/Holder" { inner: t1 }
@@ -52,8 +50,32 @@ b3:
   return
 }
 fn f1 = n1 g1 extern
-"#,
-    );
-    let error = wf::module(&module).expect_err("the drop would clean up the view's resource");
+"#;
+    for (other_drop, block) in [
+        ("b2:\n  drop a5 t2\n", "b1"),
+        ("  drop a5 t2\n  jump b3\n", "b2"),
+    ] {
+        let text = source.replacen(other_drop, &other_drop.replace("  drop a5 t2\n", ""), 1);
+        assert_ne!(text, source);
+        let module = load("view_payload_copy", &text);
+        let error = wf::module(&module).expect_err("the drop would clean up the view's resource");
+        assert!(
+            error.contains(&format!("{block}: a5: drops a view-derived place")),
+            "{error}"
+        );
+    }
+
+    let module = load("view_payload_copy", source);
+    let error = wf::module(&module).expect_err("the projected body drops a view-derived place");
     assert!(error.contains("drops a view-derived place"), "{error}");
+    let actual = wf::own_flow::proof::view_fixture(&module);
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../proofs/core-ir/OwnSoundness/ViewFixture.lean"
+    );
+    let expected = std::fs::read_to_string(path).unwrap();
+    assert!(
+        actual == expected,
+        "the Lean fixture must match the Rust projection:\n{actual}"
+    );
 }

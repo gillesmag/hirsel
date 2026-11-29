@@ -41,6 +41,7 @@ RUNTIME_DATA = {
 # invalidate another binary's passing verdicts. A source change still reruns
 # every test whose harness it changes.
 TEST_DATA = {
+    "hirsel-core-ir-unittest": ["proofs/core-ir/OwnSoundness/ViewFixture.lean"],
     "hirsel-core-syntax-unittest": [
         "core/core/**", "core/std/**", "core/front/cases/**", "core/front/fixtures/**",
         "core/programs/m1/**", "core/programs/m2b/**", "core/corpus/m2b/**",

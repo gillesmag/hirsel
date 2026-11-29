@@ -302,9 +302,9 @@ theorem mem_addrs {P : Prog} {a : Nat} {act : Act} (h : act ∈ P.allActs)
     (ha : act = .use a ∨ act = .drop a ∨ act = .write a ∨ act = .invalidate a) :
     a ∈ P.addrs := by
   unfold Prog.addrs
-  rw [List.mem_filterMap]
+  rw [List.mem_flatMap]
   refine ⟨act, h, ?_⟩
-  rcases ha with rfl | rfl | rfl | rfl <;> rfl
+  rcases ha with rfl | rfl | rfl | rfl <;> simp
 
 theorem mem_of_lookup {α : Type} : ∀ {l : List (Nat × α)} {w : Nat} {s : α},
     l.lookup w = some s → (w, s) ∈ l

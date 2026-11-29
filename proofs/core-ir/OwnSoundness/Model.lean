@@ -121,6 +121,7 @@ inductive Act where
   | flag (f : Nat) (v : Option Bool)
   | fresh (ri : Nat)
   | lend (k : Nat)
+  | derive (dest source : Nat)
 deriving DecidableEq, Repr
 
 /-- An instruction: its acts (`own.rs` `acts`), the failure block it names, and whether it
@@ -241,6 +242,10 @@ def places (P : Prog) (a : Nat) : List Pl :=
 def hits (P : Prog) (a : Nat) : List Pl :=
   P.tracked.filter fun q => (P.places a).any fun r => overlap r q
 
+/-- `own.rs` `reach`: routed hits and exact tracked names under the join. -/
+def reaches (P : Prog) (a : Nat) : List Pl :=
+  P.hits a ++ (P.names a).filter P.tracked.contains
+
 /-- `check`'s `expand`: the places a join place stands for. -/
 def expand (P : Prog) (t : Pl) : List Pl :=
   match P.paramOf t with
@@ -324,9 +329,10 @@ def allEdges (P : Prog) : List Edge := P.blocks.flatMap fun b => b.term.edges
 
 /-- The addresses the body's acts go through. -/
 def addrs (P : Prog) : List Nat :=
-  P.allActs.filterMap fun
-    | .use a | .drop a | .write a | .invalidate a => some a
-    | _ => none
+  P.allActs.flatMap fun
+    | .use a | .drop a | .write a | .invalidate a => [a]
+    | .derive dest source => [dest, source]
+    | _ => []
 
 /-- An edge argument that names a place and is not made from a join: not `mixed` in
 `own_names.rs` `names`. -/
@@ -418,20 +424,23 @@ end Prog
 
 /-! ## The analysis (`own.rs` `apply`, `own_flow.rs` `solve`, `transfer`) -/
 
-/-- The analysis state: `bits x` is `now[x]` for cell `x`, `lend k` is `now[base + k] != 0`
-and `stale ri` is `now[stale_base + ri] != 0`. -/
+/-- The analysis state: `bits x` is `now[x]` for cell `x`, `lend k` is `now[base + k] != 0`,
+`stale ri` is `now[stale_base + ri] != 0`, and `derived` is the may-view-derived bit
+for a tracked place. -/
 structure AState where
   bits : Nat → Bits
   lend : Nat → Bool
   stale : Nat → Bool
+  derived : Pl → Bool
 
 /-- `solve`'s `init`: every cell `Z`, no borrow in force, every flag read stale. -/
-def AState.init : AState := ⟨fun _ => Bits.Z, fun _ => false, fun _ => true⟩
+def AState.init : AState := ⟨fun _ => Bits.Z, fun _ => false, fun _ => true, fun _ => false⟩
 
 def AState.le (P : Prog) (s t : AState) : Bool :=
   ((List.range P.cells.length).all fun x => (s.bits x).le (t.bits x)) &&
   ((List.range P.borrows.length).all fun k => !s.lend k || t.lend k) &&
-  (List.range P.reads.length).all fun ri => !s.stale ri || t.stale ri
+  ((List.range P.reads.length).all fun ri => !s.stale ri || t.stale ri) &&
+  (P.tracked.all fun q => !s.derived q || t.derived q)
 
 /-- `own.rs` `may_drop`: every pairing of `q` has a dropped state. -/
 def mayDrop (P : Prog) (s : AState) (q : Pl) : Bool :=
@@ -565,7 +574,8 @@ def renew (P : Prog) (s : AState) (Q : List Pl) (f : Bits → Bits) : AState :=
         else s.bits x
       | none => s.bits x
     lend := endAll P s.lend Q
-    stale := s.stale }
+    stale := s.stale
+    derived := fun q => s.derived q && !Q.contains q }
 
 /-- `rewrites[a]`: the borrows a write through `a` rewrites an anchor of. -/
 def rewrites (P : Prog) (a : Nat) (b : Borrow) : Bool :=
@@ -603,6 +613,17 @@ def applyWrite (P : Prog) (s : AState) (a : Nat) : AState :=
 def applySlot (P : Prog) (s : AState) (slot : Nat) (f : Bits → Bits) : AState :=
   renew P (invalidate P s (anchored slot)) (P.tracked.filter fun q => q.root == slot) f
 
+/-- A cleanup-bearing copy from a view or a view-derived place marks the tracked places
+it writes whole and their shadows. -/
+def applyDerive (P : Prog) (s : AState) (dest source : Nat) : AState :=
+  if (P.names source).any (fun r => P.isView r.root) ||
+      (P.reaches source).any s.derived then
+    let written := (P.reaches dest).filter fun q =>
+      (P.places dest ++ P.names dest).any fun r => !r.cut && P.covers r q
+    { s with derived := fun q => s.derived q || written.contains q ||
+        (written.flatMap P.shadow).contains q }
+  else s
+
 /-- `own.rs` `apply`, without its checks. -/
 def applyAct (P : Prog) (s : AState) : Act → AState
   | .use _ => s
@@ -617,12 +638,15 @@ def applyAct (P : Prog) (s : AState) : Act → AState
       stale := fun ri => s.stale ri || P.reads[ri]? == some f }
   | .fresh ri => { s with stale := fun r => if r == ri then false else s.stale r }
   | .lend k => { s with lend := fun j => j == k || s.lend j }
+  | .derive dest source => applyDerive P s dest source
 
 /-- The checks of `own.rs` `apply`. -/
 def checkAct (P : Prog) (s : AState) : Act → Bool
   | .use a => (P.hits a).all fun q => !mayDrop P s q
   | .drop a =>
-    ((P.names a).all fun r => !P.isView r.root) && (P.hits a).all fun q => !mayDrop P s q
+    ((P.names a).all fun r => !P.isView r.root) &&
+    ((P.hits a).all fun q => !mayDrop P s q) &&
+    ((P.reaches a).all fun q => !s.derived q)
   | _ => true
 
 def applyActs (P : Prog) (s : AState) (acts : List Act) : AState := acts.foldl (applyAct P) s
@@ -690,7 +714,13 @@ def bindBits (P : Prog) (s : AState) (src : Src) (q t : Pl) (p x : Nat) : Bits :
 
 /-- `own_flow.rs` `transfer`: an edge binds each join parameter it gives an argument. -/
 def transfer (P : Prog) (s : AState) (args : List (Nat × Src)) : AState :=
-  { s with bits := fun x =>
+  { s with
+    derived := fun t =>
+      match P.argOf args t with
+      | some src => (P.srcs src).any fun x =>
+          P.tracked.any fun q => overlap (x.app t.path) q && s.derived q
+      | none => s.derived t
+    bits := fun x =>
       match P.cells[x]? with
       | some (.pair t _) =>
         (match P.argOf args t with
@@ -875,6 +905,8 @@ inductive ActStep (P : Prog) : Store → Act → Res → Prop where
           read := fun r => if r == ri then σ.flag (P.reads.getD ri 0) else σ.read r })
   | lend {σ k} :
       ActStep P σ (.lend k) (.ok { σ with loan := fun j => j == k || σ.loan j })
+  -- The preceding use and write account for the copy in the machine.
+  | derive {σ dest source} : ActStep P σ (.derive dest source) (.ok σ)
 
 /-- The acts of one instruction, in order, stopping at a fault. -/
 inductive ActsStep (P : Prog) : Store → List Act → Res → Prop where
