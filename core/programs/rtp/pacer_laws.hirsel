@@ -14,7 +14,8 @@ fn expect_next(mut p: pacer.Pacer[u64], now: u64, expected: pacer.Next[u64]) {
 }
 
 fn three_video(slots: u32) -> pacer.Pacer[u64] {
-    let mut p: pacer.Pacer[u64] = result.unwrap(pacer.pacer(slots, 2.5, 100000000, 20))
+    let mut p: pacer.Pacer[u64] = result.unwrap(pacer.pacer(slots, 2.5, 100000000, 20,
+        profile.DEFAULT))
     pacer.set_rate(mut p, 400000, 0)
     let mut i = 1u64
     while i <= 3 {
@@ -28,7 +29,7 @@ fn three_video(slots: u32) -> pacer.Pacer[u64] {
 /// oracle: RTP-10 and RTP-12. The short output retains its sentinel and a single retry returns 11 and 12, leaving only the other stream's 21 queued.
 @test
 fn pacer_remove_refusal_preserves_queue() -> Result[(), ()] {
-    let mut p: pacer.Pacer[u64] = result.unwrap(pacer.pacer(3, 2.5, 0, 20))
+    let mut p: pacer.Pacer[u64] = result.unwrap(pacer.pacer(3, 2.5, 0, 20, profile.DEFAULT))
     pacer.set_rate(mut p, 400000, 0)
     result.unwrap(pacer.push(mut p, 1, Audio, 100, 0, 11))
     result.unwrap(pacer.push(mut p, 2, Video, 100, 0, 21))
@@ -82,7 +83,8 @@ fn pacer_spacing() -> Result[(), ()] {
     expect_next(mut q, 12 * ms, Wait(22 * ms))
     expect_next(mut q, 22 * ms, Send(3))
     expect_next(mut q, 22 * ms, Idle)
-    let mut full: pacer.Pacer[u64] = result.unwrap(pacer.pacer(2, 2.5, 100000000, 20))
+    let mut full: pacer.Pacer[u64] = result.unwrap(pacer.pacer(2, 2.5, 100000000, 20,
+        profile.DEFAULT))
     pacer.set_rate(mut full, 400000, 0)
     result.unwrap(pacer.push(mut full, 7, Video, 1250, 0, 1u64))
     result.unwrap(pacer.push(mut full, 9, Audio, 250, 0, 2))
@@ -99,7 +101,7 @@ fn pacer_spacing() -> Result[(), ()] {
     expect_next(mut full, 0, Wait(2 * ms))
     expect_next(mut full, 2 * ms, Send(4))
     expect_next(mut full, 2 * ms, Idle)
-    let mut halted: pacer.Pacer[u64] = result.unwrap(pacer.pacer(4, 2.5, 0, 20))
+    let mut halted: pacer.Pacer[u64] = result.unwrap(pacer.pacer(4, 2.5, 0, 20, profile.DEFAULT))
     pacer.set_rate(mut halted, 400000, 400000)
     result.unwrap(pacer.push(mut halted, 7, Video, 1250, 0, 1u64))
     result.unwrap(pacer.push(mut halted, 7, Video, 1250, 0, 2u64))
@@ -118,7 +120,7 @@ fn pacer_spacing() -> Result[(), ()] {
 /// oracle: RTP-10 with no queue-time boost and a zero media rate. Poll returns Idle even with video queued and positive padding rate. Both slots stay subject to admission, and the queued audio can leave ahead of the video. Restoring a positive media rate releases the video.
 @test
 fn zero_rate_holds_video() -> Result[(), ()] {
-    let mut p: pacer.Pacer[u64] = result.unwrap(pacer.pacer(2, 2.5, 0, 20))
+    let mut p: pacer.Pacer[u64] = result.unwrap(pacer.pacer(2, 2.5, 0, 20, profile.DEFAULT))
     pacer.set_rate(mut p, 0, 400000)
     result.unwrap(pacer.push(mut p, 7, Video, 1250, 0, 1u64))
     expect_next(mut p, 0, Idle)
@@ -140,7 +142,7 @@ fn zero_rate_holds_video() -> Result[(), ()] {
 @test
 fn reclaimed_audio_sends_at_arrival() -> Result[(), ()] {
     let ms = 1000000u64
-    let mut p: pacer.Pacer[u64] = result.unwrap(pacer.pacer(3, 2.5, 0, 20))
+    let mut p: pacer.Pacer[u64] = result.unwrap(pacer.pacer(3, 2.5, 0, 20, profile.DEFAULT))
     pacer.set_rate(mut p, 400000, 0)
     result.unwrap(pacer.push(mut p, 1, Video, 1250, 0, 1))
     expect_next(mut p, 0, Send(1))
@@ -163,10 +165,78 @@ fn reclaimed_audio_sends_at_arrival() -> Result[(), ()] {
     expect_next(mut p, 12 * ms, Send(4))
     expect_next(mut p, 22 * ms, Send(3))
     expect_next(mut p, 22 * ms, Idle)
-    let mut one: pacer.Pacer[u64] = result.unwrap(pacer.pacer(1, 2.5, 0, 20))
+    let mut one: pacer.Pacer[u64] = result.unwrap(pacer.pacer(1, 2.5, 0, 20, profile.DEFAULT))
     result.unwrap(pacer.push(mut one, 2, Retransmit, 1250, 0, 6))
     if pacer.reclaim_for_audio(mut one) != Some(6) {
         fail("RTX kept the only slot")
+    }
+    Ok(())
+}
+
+fn rtp_profile(input: Bytes) -> Result[profile.Profile, profile.Error] {
+    profile.read(input, std.data.Limits(input_bytes: 1024, depth: 8, nodes: 64, collection: 16,
+        decoded_bytes: 2048, comparison_bytes: 2048, diagnostics: 1))
+}
+
+/// bug: A profile can admit an inverted RED threshold or zero time, or accepted values can be ignored by the packet policies.
+/// oracle: RTP-10 caps debt to rate times the selected interval. RTP-13 steps down after dwell without a holding sample. RTP-14 raises an intermediate level at the selected RTT.
+@test
+fn rtp_operator_profile() -> Result[(), ()] {
+    let rejected =[
+        (b"profile.Settings(pacer: Some(Pacing(max_debt_ns: Some(0))))",
+            "place.rtp.pacer.max_debt_ns"),
+        (b"profile.Settings(red: Some(Red(rise_1: Some(13))))", "place.rtp.red.rise_1"),
+        (b"profile.Settings(red: Some(Red(rise_2: Some(3))))", "place.rtp.red.rise_1"),
+        (b"profile.Settings(red: Some(Red(hold_1: Some(4), hold_2: Some(5))))",
+            "place.rtp.red.hold_1"),
+        (b"profile.Settings(red: Some(Red(hold_1: Some(3), hold_2: Some(2))))",
+            "place.rtp.red.hold_1"),
+        (b"profile.Settings(red: Some(Red(hold_2: Some(14))))", "place.rtp.red.hold_2"),
+        (b"profile.Settings(red: Some(Red(dwell_ns: Some(0))))", "place.rtp.red.dwell_ns"),
+        (b"profile.Settings(fec: Some(Fec(slow_rtt_ns: Some(0))))", "place.rtp.fec.slow_rtt_ns"),
+    ]
+    for (input, expected) in rejected {
+        match rtp_profile(input) {
+            Error(Bound(key)) if key == expected => {},
+            _ => fail("an invalid RTP profile did not identify the failed bound"),
+        }
+    }
+    let selected = result.unwrap(rtp_profile(
+        b"profile.Settings(pacer: Some(Pacing(max_debt_ns: Some(1000000))), red: Some(Red(rise_1: Some(5), dwell_ns: Some(100))), fec: Some(Fec(slow_rtt_ns: Some(50000000))))"))
+    let short = result.unwrap(bound bytes 0 {
+        let p: Result[pacer.Pacer[u64], Capacity] = pacer.pacer(2, 2.5, 0, 20, selected)
+        match take p {
+            Error(_) => true,
+            _ => false,
+        }
+    })
+    if !short {
+        fail("a pacer opened without funding its queue")
+    }
+    let mut p: pacer.Pacer[u64] = result.unwrap(pacer.pacer(2, 2.5, 0, 20, selected))
+    pacer.set_rate(mut p, 400000, 0)
+    result.unwrap(pacer.push(mut p, 1, Video, 1250, 0, 1))
+    result.unwrap(pacer.push(mut p, 1, Video, 1250, 0, 2))
+    expect_next(mut p, 0, Send(1))
+    expect_next(mut p, 0, Wait(1000000))
+    expect_next(mut p, 1000000, Send(2))
+    let mut redundancy = red.policy(selected)
+    red.on_loss(mut redundancy, 4, 0)
+    if red.distance(redundancy) != 0 {
+        fail("a loss below the selected rise raised RED")
+    }
+    red.on_loss(mut redundancy, 5, 10)
+    if red.distance(redundancy) != 1 {
+        fail("a loss at the selected rise did not raise RED")
+    }
+    red.on_loss(mut redundancy, 0, 110)
+    if red.distance(redundancy) != 0 {
+        fail("RED stayed active past the selected dwell")
+    }
+    let mut protection = fec.policy(selected)
+    fec.on_report(mut protection, 1, Some(50000000))
+    if fec.size(protection, Key) != 2 {
+        fail("FEC ignored the selected slow RTT")
     }
     Ok(())
 }

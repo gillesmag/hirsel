@@ -32,6 +32,7 @@ type Ends {
 
 pub opaque type Pacer[Q] {
     factor: f64,
+    max_debt_ns: f64,
     queue_limit_ns: u64,
     header: u32,
     target_bps: u64,
@@ -55,9 +56,6 @@ const NIL: u32 = 0xffffffff
 
 const CLASSES: u64 = 4
 
-// The debt holds at most 500 ms at the pacing rate.
-const MAX_DEBT_NS: f64 = 500000000.0
-
 const SECOND_NS: f64 = 1000000000.0
 
 fn order(c: Class) -> u64 {
@@ -69,8 +67,8 @@ fn order(c: Class) -> u64 {
     }
 }
 
-pub fn pacer[Q](slots: u32, factor: f64, queue_limit_ns: u64, header: u32) -> Result[Pacer[Q],
-    Capacity] {
+pub fn pacer[Q](slots: u32, factor: f64, queue_limit_ns: u64, header: u32,
+    settings: profile.Profile) -> Result[Pacer[Q], Capacity] {
     let n: u64 = int.widen(slots)
     if n == 0 || slots == NIL {
         return Error(Capacity(requested: n, available: 0))
@@ -90,9 +88,10 @@ pub fn pacer[Q](slots: u32, factor: f64, queue_limit_ns: u64, header: u32) -> Re
         i += 1
     }
     columns.fill(mut ends, CLASSES, Ends(head: NIL, tail: NIL))
-    Ok(Pacer(factor: factor, queue_limit_ns: queue_limit_ns, header: header, target_bps: 0,
-        padding_bps: 0, debt: 0.0, padding_debt: 0.0, last_ns: None, cluster: None, queued: 0,
-        count: 0, pushed_hi: 0, pushed_lo: 0, entries: entries, ends: ends, free: 0))
+    Ok(Pacer(factor: factor, max_debt_ns: float.from_int(profile.max_debt_ns(settings)),
+        queue_limit_ns: queue_limit_ns, header: header, target_bps: 0, padding_bps: 0, debt: 0.0,
+        padding_debt: 0.0, last_ns: None, cluster: None, queued: 0, count: 0, pushed_hi: 0,
+        pushed_lo: 0, entries: entries, ends: ends, free: 0))
 }
 
 /// The heap bytes `pacer(slots, ..)` reserves beyond the `Pacer[Q]` value (RTC-10
@@ -227,17 +226,17 @@ fn drain(debt: f64, last: u64, now_ns: u64, r: f64) -> f64 {
     debt - elapsed * r / (8.0 * SECOND_NS)
 }
 
-// Charge one answered send to both debts, the media debt capped at 500 ms at r.
+// Charge one answered send to both debts, the media debt capped to the bound interval at r.
 fn charge[Q](mut p: Pacer[Q], size: u32, r: f64) {
     let s: f64 = float.from_int(size)
-    let cap = r * MAX_DEBT_NS / (8.0 * SECOND_NS)
+    let cap = r * p.max_debt_ns / (8.0 * SECOND_NS)
     p.debt = p.debt + s
     if float.gt(p.debt, cap) {
         p.debt = cap
     }
     p.padding_debt = p.padding_debt + s
     let padding: f64 = float.from_int(p.padding_bps)
-    let padding_cap = padding * MAX_DEBT_NS / (8.0 * SECOND_NS)
+    let padding_cap = padding * p.max_debt_ns / (8.0 * SECOND_NS)
     if float.gt(p.padding_debt, padding_cap) {
         p.padding_debt = padding_cap
     }

@@ -367,7 +367,8 @@ fn m12_web_limits() -> webtransport.Limits {
 
 fn m12_moq_limits() -> moq.Limits {
     moq.Limits(requests: 32, tracks: 16, control_bytes: 65536, object_bytes: 262144,
-        filter_ranges: 8, max_early_streams: 16, max_timeout_ms: 0, max_buffered: 8388608)
+        filter_ranges: 8, max_early_streams: 16, max_timeout_ms: 0, max_buffered: 8388608,
+        duplicate: moq.DEFAULT_DUPLICATES)
 }
 
 fn m12_vp8_frame(mark: u8, seq: u16, key: bool, body_len: u64) -> Bytes {
@@ -627,7 +628,8 @@ fn m12_transport(tasks: Tasks, web: bool) -> Result[(), router.RouterError] wait
     // 0. Verify MOQ-8 budgeted reassembly pricing & ledger reservation in RoomCost.bridge.
     let lim_room = revoke_limits()
     let sess_lim = peer.PeerLimits(sections: 4, down_tracks: 8, rtx_bytes: 65536, pacer_packets: 64,
-        start_bps: 300000, dtls_transport: peer.DTLS_DEFAULT, repair_profile: peer.DEFAULT_REPAIR)
+        start_bps: 300000, dtls_transport: peer.DTLS_DEFAULT, repair_profile: peer.DEFAULT_REPAIR,
+        rtp_profile: peer.DEFAULT_RTP_PROFILE)
     let cost_b = signal.room_cost_bridge(lim_room, sess_lim, 128, 4096)
     if cost_b.bridge == 0 {
         fail("M12: room_cost_bridge returned zero bridge reassembly cost")

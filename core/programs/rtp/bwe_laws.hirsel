@@ -166,7 +166,7 @@ fn probe_case(limited: bool, lost: u64) -> Bwe {
         b.loss.estimate = 900000
         b.loss.bw = 900000
     }
-    let mut p: pacer.Pacer[u64] = result.unwrap(pacer.pacer(4, 2.5, 100000000, 20))
+    let mut p: pacer.Pacer[u64] = result.unwrap(pacer.pacer(4, 2.5, 100000000, 20, profile.DEFAULT))
     pacer.set_rate(mut p, target(b), 0)
     pacer.probe(mut p, c, 0)
     let mut acked: List[twcc.Acked] = list.with_capacity(16)

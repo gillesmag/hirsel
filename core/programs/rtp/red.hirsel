@@ -210,26 +210,14 @@ pub fn write(mut out: Bytes, pt: u8, r: Ring, index: u64, ts: u32, pkt: Bytes, f
 pub type Redundancy: key = Off | Distance(u8)
 
 /// A down-track's redundancy and when a report last held it there.
-pub type Policy: key {
+pub opaque type Policy: key {
+    thresholds: profile.RedThresholds,
     level: Redundancy,
     held: u64
 }
 
-/// A report holds a level for this long after it; then the level steps down one.
-pub const DWELL_NS: u64 = 2000000000
-
-// Loss in 1/256 (RTP-5's fraction) that raises the level to distance 1 and 2, and
-// that holds distance 1 and 2.
-const RISE_1: u8 = 3
-
-const RISE_2: u8 = 13
-
-const HOLD_1: u8 = 1
-
-const HOLD_2: u8 = 3
-
-pub fn policy() -> Policy {
-    Policy(level: Off, held: 0)
+pub fn policy(settings: profile.Profile) -> Policy {
+    Policy(thresholds: profile.red_thresholds(settings), level: Off, held: 0)
 }
 
 pub fn distance(p: Policy) -> u8 {
@@ -241,12 +229,12 @@ pub fn distance(p: Policy) -> u8 {
 
 /// Take one loss sample at `now`, in 1/256: a sample at a level's rise raises to it at
 /// once; one at the current level's hold keeps it; a level no sample held for
-/// `DWELL_NS` steps down one.
+/// the bound dwell interval steps down one.
 pub fn on_loss(mut p: Policy, loss: u8, now: u64) {
     let d = distance(p)
-    let rise = if loss >= RISE_2 {
+    let rise = if loss >= p.thresholds.rise_2 {
         2u8
-    } else if loss >= RISE_1 {
+    } else if loss >= p.thresholds.rise_1 {
         1u8
     } else {
         0u8
@@ -260,15 +248,15 @@ pub fn on_loss(mut p: Policy, loss: u8, now: u64) {
         return
     }
     let hold = if d >= 2 {
-        HOLD_2
+        p.thresholds.hold_2
     } else {
-        HOLD_1
+        p.thresholds.hold_1
     }
     if loss >= hold {
         p.held = now
         return
     }
-    if now >= p.held && now - p.held >= DWELL_NS {
+    if now >= p.held && now - p.held >= p.thresholds.dwell_ns {
         p.level = if d >= 2 {
             Distance(1)
         } else {

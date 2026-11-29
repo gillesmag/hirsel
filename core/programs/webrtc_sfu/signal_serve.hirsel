@@ -38,29 +38,8 @@ pub type RelayLink {
     revokes: Sender[RelayRevoke]
 }
 
-pub type ServeError = Router(router.RouterError) | Bind(NetError) | Identity | Spawn | Units
-    | Timers | Queues | Bridge(bridge.StartError) | CascadeUnavailable
-
-/// The pool's unit deadlines, active polling interval, signaling retry policy, and
-/// how long a room stays continuously empty before `PoolReport.Empty` is raised.
-pub type ServiceTiming: key {
-    udp: units.Timing,
-    active_tick_ns: u64,
-    rejoin_initial_ns: u64,
-    rejoin_max_ns: u64,
-    empty_idle_ns: u64
-}
-
-pub const DEFAULT_TIMING: ServiceTiming = ServiceTiming(udp: units.DEFAULT_TIMING,
-    active_tick_ns: 5000000, rejoin_initial_ns: 1000000000, rejoin_max_ns: 8000000000,
-    empty_idle_ns: 30000000000)
-
-fn timing_valid(t: ServiceTiming) -> bool {
-    t.udp.control_send_ns != 0 && t.udp.media_send_ns != 0 && t.active_tick_ns != 0 &&
-        t.active_tick_ns <= t.udp.idle_poll_ns && t.udp.idle_poll_ns <=
-        units.DEFAULT_TIMING.idle_poll_ns && t.rejoin_initial_ns != 0 && t.rejoin_initial_ns <=
-        t.rejoin_max_ns
-}
+pub type ServeError: cross + send = Router(router.RouterError) | Bind(NetError) | Identity | Spawn
+    | Units | Timers(TimingError) | Queues | Bridge(bridge.StartError) | CascadeUnavailable
 
 // What the entry moves into unit `index`'s task.
 type Start: cross {
@@ -417,9 +396,7 @@ pub fn serve_pool[M: codec + send](take p: Pool[M]) -> Result[(), ServeError] wa
     if peer.repair_slots(session.repair_profile) == None {
         return Error(Router(Peer(RepairConfig)))
     }
-    if !timing_valid(timing) {
-        return Error(Timers)
-    }
+    check_timing(timing) ?=> |take e| Timers(take e)
     if !units.queues_valid(queues) || queues.datagram_bytes < session.dtls_transport.mtu {
         return Error(Queues)
     }

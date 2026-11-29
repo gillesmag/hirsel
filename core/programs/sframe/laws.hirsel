@@ -799,7 +799,8 @@ fn replay_window() -> Result[(), ()] {
                 0
             }
             let floor: u64 = 1000 + below(mut g, 50)
-            let l = sframe.Limits(frame: 4096, window: size, keys: 4, ranges: 4, jump)
+            let l = sframe.Limits(frame_bytes: 4096, window: size, keys: 4, ranges: 4, jump,
+                kept_steps: 0)
             let mut r = receiver_for(Rfc, 5, base_of(3), floor, l)
             let mut m = Model(floor, top: None, seen: map.new())
             // The walk starts at the floor; the picks below it reach under the floor too.
@@ -843,7 +844,8 @@ fn replay_window() -> Result[(), ()] {
 
 // SFRAME-7's floors and jump bound on an empty window, and SFRAME-8's refused reinstall.
 fn floor_cases() {
-    let l = sframe.Limits(frame: 4096, window: 64, keys: 16, ranges: 4, jump: 64)
+    let l = sframe.Limits(frame_bytes: 4096, window: 64, keys: 16, ranges: 4, jump: 64,
+        kept_steps: 0)
     {
         let mut r = receiver_for(Rfc, 5, base_of(3), 10, l)
         check(too_far(open_rfc(mut r, b"", frame_at(75))),
@@ -851,10 +853,10 @@ fn floor_cases() {
         check(opened(open_rfc(mut r, b"", frame_at(74))),
             "a first frame jump above the floor does not open")
     }
-    let open_l = sframe.limits()
+    let mut open_l = sframe.limits()
+    open_l.kept_steps = 2
     {
-        let follow = sframe.Follow(generation: 3, bits: 4, step: 5, at: 5, forward: 2, keep: 2,
-            floor: 4)
+        let follow = sframe.Follow(generation: 3, bits: 4, step: 5, at: 5, forward: 2, floor: 4)
         let mut r = follower(follow, steps(counting(), 5), open_l)
         check(too_old(open_rfc(mut r, b"", step_frame(5, 3))),
             "install_ratcheted ignores Follow.floor")

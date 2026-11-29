@@ -282,7 +282,8 @@ pub type PeerLimits {
     pacer_packets: u32,
     start_bps: u64,
     dtls_transport: dtls.Transport,
-    repair_profile: RepairProfile
+    repair_profile: RepairProfile,
+    rtp_profile: rtp.profile.Profile
 }
 pub type PeerError = Sdp(sdp.SdpError) | Fenced | Closed | Ice(stun_ice.IceError) | Dtls(dtls.DtlsError) | Srtp(srtp.SrtpError) | Rtp(rtp.header.WriteError) | Capacity(Capacity) | RepairConfig | IngressFailure
 pub type Class: key = Stun | Dtls | Rtp | Rtcp | Drop
@@ -1135,6 +1136,7 @@ pub type ServiceTiming: key {
     empty_idle_ns: u64
 }
 
+pub fn read_timing(input: Bytes, envelope: std.data.Limits) -> Result[ServiceTiming, TimingReadError]
 pub fn serve_pool[M: codec + send](take p: Pool[M]) -> Result[(), ServeError] waits
 pub type RoomCost {
     replicated: u64,
@@ -1340,6 +1342,10 @@ calls subject to RTC-5 admission bounds. The idle receive wait is bounded by
 
 ## Settings
 
+Pass `signal.read_timing`'s result as `Pool.timing`. The pool checks the
+effective intervals before opening sockets or starting units. An invalid
+interval returns `Timers` with the failed range or relation.
+
 Service and constructor settings name their fields. Uppercase names identify
 package bounds. Other rows identify the policy quantity used in the rule.
 
@@ -1363,8 +1369,10 @@ package bounds. Other rows identify the policy quantity used in the rule.
 | `SILENT_NS`, `TICK_NS` | 800 ms silence expiry, 400 ms speaker notification grid |
 | Score smoothing weight, missing audio level | Two thirds, level 80 |
 | `AUDIBLE_LEVEL` | Greatest level with nonzero Q16 amplitude |
-| `Timing.idle_poll_ns`, `ServiceTiming.active_tick_ns` | 50 ms idle default and ceiling, 5 ms pool tick |
-| `ServiceTiming.empty_idle_ns` | 30 s |
+| [`place.sfu.idle_poll`](../operator-settings.md#place-sfu-idle-poll), [`place.sfu.active_tick`](../operator-settings.md#place-sfu-active-tick) | Unit recovery poll and active pool tick |
+| [`place.sfu.media_send`](../operator-settings.md#place-sfu-media-send), [`place.sfu.control_send`](../operator-settings.md#place-sfu-control-send) | Send timeouts |
+| [`place.sfu.rejoin_min`](../operator-settings.md#place-sfu-rejoin-min), [`place.sfu.rejoin_max`](../operator-settings.md#place-sfu-rejoin-max) | Rejoin backoff |
+| [`place.sfu.empty_idle`](../operator-settings.md#place-sfu-empty-idle) | Empty room reporting interval |
 | `RepairProfile.packets_per_second`, `history_ns`, `feedback_ns` | 1,024 packets/s, 1 s retention, 50 ms feedback |
 | Publisher ingress burst depth | One second of `room_pps` |
 

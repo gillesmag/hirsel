@@ -69,7 +69,7 @@ pub fn seal_ranged(mut s: Sender, layout: ranges.Layout, metadata: Bytes, frame:
     if is_rfc(s.framing) {
         return Error(Framing)
     }
-    if list.len(frame) > s.limits.frame {
+    if list.len(frame) > s.limits.frame_bytes {
         return Error(Invalid)
     }
     if is_annexb(s.framing) {
@@ -139,7 +139,7 @@ pub fn open_ranged(mut r: Receiver, metadata: Bytes, frame: Bytes, mut out: Byte
     if is_rfc(r.framing) {
         return Error(Discarded(Malformed))
     }
-    if list.len(frame) > ranges.wire_bound(r.framing, r.limits.frame + ranges.trailer_bound(
+    if list.len(frame) > ranges.wire_bound(r.framing, r.limits.frame_bytes + ranges.trailer_bound(
         r.limits)) {
         return Error(Discarded(Malformed))
     }

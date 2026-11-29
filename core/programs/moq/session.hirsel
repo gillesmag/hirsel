@@ -5,15 +5,15 @@ fn session(side: schedule.Side, role: Role, link: LinkId, address_mode: AddressM
         Client => (0u64, 1u64),
         Server => (1u64, 0u64),
     }
-    let ctrl_lim: u64 = int.widen(limits.control_bytes)
-    let _ = ctrl_lim
+    let DuplicatePolicy(entries) = limits.duplicate
     Session(side: side, role: role, link: link, address_mode: address_mode, limits: limits,
-        phase: Connecting, ingress_failure: None, scope: None, setup_authority: b"",
-        setup_path: b"", setup_token: None, setup_sent: false, setup_received: false,
-        goaway_received: false, goaway_sent: false, peer_max_control: codec.DEFAULT_MAX_CONTROL,
-        peer_max_filter_ranges: 0, peer_max_request_updates: 0, local_control: None,
-        peer_control: None, peer_control_buf: list.with_capacity(256), next_req_id: next_req,
-        next_alias: 0, next_tag: 1, peer_watermark: peer_water, peer_seen_ids: std.set.new(),
+        duplicate_entries: int.widen(entries), phase: Connecting, ingress_failure: None,
+        scope: None, setup_authority: b"", setup_path: b"", setup_token: None, setup_sent: false,
+        setup_received: false, goaway_received: false, goaway_sent: false,
+        peer_max_control: codec.DEFAULT_MAX_CONTROL, peer_max_filter_ranges: 0,
+        peer_max_request_updates: 0, local_control: None, peer_control: None,
+        peer_control_buf: list.with_capacity(256), next_req_id: next_req, next_alias: 0,
+        next_tag: 1, peer_watermark: peer_water, peer_seen_ids: std.set.new(),
         peer_bidi_heads: list.new(), requests: list.new(), uni_heads: list.new(),
         early_streams: list.new(), dropped_early_datagrams: 0, padding_streams: list.new(),
         rx_subgroups: list.new(), finished_rx_subgroups: list.new(), rx_fetches: list.new(),

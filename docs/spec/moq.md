@@ -102,8 +102,11 @@ pub type Limits: key {
     filter_ranges: u16,
     max_early_streams: u16,
     max_timeout_ms: u64,
-    max_buffered: u64
+    max_buffered: u64,
+    duplicate: DuplicatePolicy
 }
+pub opaque type DuplicatePolicy: key
+pub fn read_duplicate_policy(input: Bytes, envelope: std.data.Limits) -> Result[DuplicatePolicy, DuplicateSettingsError]
 pub type RelayLimits: key {
     cache_groups: u32,
     cache_bytes: u64,
@@ -348,7 +351,7 @@ limit in MOQ-2 uses `Limits.control_bytes` subject to the §9.1.8 floor.
 
 | Limit with a profile default | Default | Applies to |
 | --- | ---: | --- |
-| Duplicate entries per track | 1024 | Recent objects available for comparison |
+| [`place.moq.duplicate_entries`](../operator-settings.md#place-moq-duplicate-entries) | 1,024 | Retained object evidence per track |
 | MAX_REQUEST_UPDATES advertised in SETUP | 16 | Outstanding updates per request |
 | `MAX_PROPERTIES` | 65535 bytes | Encoded properties on one object |
 | Payload read-ahead | 256 bytes | Stream buffer growth after object header decode |
@@ -373,11 +376,13 @@ for the backing it retains. If a write cannot fit, MoQ resets the stream with
 DELIVERY_TIMEOUT and drops its queue. The FETCH writer reports `Limit`.
 MOQ-5 deadlines still apply.
 
-The duplicate guard compares selected bytes within the per-track entry limit.
-It charges the whole backing, properties and record until retirement,
-independently of relay eviction. If new evidence exceeds the byte limit, the
-session closes with INTERNAL_ERROR. A malformed track releases its held object
-bytes. Closing the session releases both budgets.
+Pass `read_duplicate_policy`'s result as `Limits.duplicate` to the session
+opener. The guard binds the entry limit at session creation and charges the
+whole backing, properties and record until retirement, independently of relay
+eviction. It compares a duplicate against retained evidence before admitting
+a new entry. If the entry limit or byte limit cannot fund new evidence, the
+session closes with INTERNAL_ERROR before delivering the object. A malformed
+track releases its held object bytes. Closing the session releases both budgets.
 
 ## MOQ-8: The SFU bridge
 

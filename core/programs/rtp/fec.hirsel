@@ -164,7 +164,8 @@ pub fn write(mut g: Group, mut out: Bytes) -> Result[u64, Capacity] {
 pub type Class: key = Key | Base | Upper
 
 /// A down-track's protection level, 0 to 3, from its last report.
-pub type Policy: key {
+pub opaque type Policy: key {
+    slow_rtt_ns: u64,
     level: u8
 }
 
@@ -172,17 +173,13 @@ const KEY_SIZE: Inline[u8, 4] =[8, 4, 2, 2]
 
 const BASE_SIZE: Inline[u8, 4] =[0, 15, 8, 4]
 
-/// A round trip this long makes repair by NACK cost a frame, so protection steps
-/// up one level.
-pub const SLOW_RTT_NS: u64 = 100000000
-
-pub fn policy() -> Policy {
-    Policy(level: 0)
+pub fn policy(settings: profile.Profile) -> Policy {
+    Policy(slow_rtt_ns: profile.slow_rtt_ns(settings), level: 0)
 }
 
 /// Take one report's loss fraction (in 1/256) and round trip: no loss is level 0,
 /// under 3/256 level 1, under 13/256 level 2 and more level 3; a round trip of
-/// `SLOW_RTT_NS` or more steps a level from 1 or 2 one up.
+/// the selected slow RTT or more steps a level from 1 or 2 one up.
 pub fn on_report(mut p: Policy, fraction: u8, rtt_ns: Option[u64]) {
     let mut level = if fraction == 0 {
         0u8
@@ -194,7 +191,7 @@ pub fn on_report(mut p: Policy, fraction: u8, rtt_ns: Option[u64]) {
         3u8
     }
     if let Some(rtt) = rtt_ns {
-        if rtt >= SLOW_RTT_NS && level > 0 && level < 3 {
+        if rtt >= p.slow_rtt_ns && level > 0 && level < 3 {
             level += 1
         }
     }

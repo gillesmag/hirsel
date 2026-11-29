@@ -278,7 +278,7 @@ fn close_leaves_nothing() -> Result[(), ()] {
     let mut h2: history.History[u64] = result.unwrap(history.history(8, 2000 * MS))
     drop(history.put(mut h1, 1000, 0, 101))
     drop(history.put(mut h2, 5000, 0, 201))
-    let mut p: pacer.Pacer[u64] = result.unwrap(pacer.pacer(8, 2.5, 0, 20))
+    let mut p: pacer.Pacer[u64] = result.unwrap(pacer.pacer(8, 2.5, 0, 20, profile.DEFAULT))
     pacer.set_rate(mut p, 400000, 0)
     result.unwrap(pacer.push(mut p, 1, Video, 100, 0, 101))
     result.unwrap(pacer.push(mut p, 2, Video, 100, 0, 201))

@@ -68,7 +68,8 @@ fn admit_with(mut r: router.Router, seed: u64, offer: Bytes, id: u64, pacer_pack
     Client {
     admit_limits(mut r, seed, offer, id, peer.PeerLimits(sections: 8, down_tracks: 4,
         rtx_bytes: 1048576, pacer_packets: pacer_packets, start_bps: 300000,
-        dtls_transport: peer.DTLS_DEFAULT, repair_profile: peer.DEFAULT_REPAIR))
+        dtls_transport: peer.DTLS_DEFAULT, repair_profile: peer.DEFAULT_REPAIR,
+        rtp_profile: peer.DEFAULT_RTP_PROFILE))
 }
 
 fn admit_limits(mut r: router.Router, seed: u64, offer: Bytes, id: u64, limits: peer.PeerLimits) ->
@@ -585,7 +586,8 @@ fn repair_keeps_the_first_packet_at_high_rate() -> Result[(), router.RouterError
     let mut profile = peer.DEFAULT_REPAIR
     profile.packets_per_second = 2500
     let limits = peer.PeerLimits(sections: 8, down_tracks: 4, rtx_bytes: 4194304, pacer_packets: 64,
-        start_bps: 20000000, dtls_transport: peer.DTLS_DEFAULT, repair_profile: profile)
+        start_bps: 20000000, dtls_transport: peer.DTLS_DEFAULT, repair_profile: profile,
+        rtp_profile: peer.DEFAULT_RTP_PROFILE)
     let mut publisher = admit_limits(mut r, 35012, session_offer(), 1, limits)
     let mut offer = minimal_head(b" d")
     recv_section(mut offer, b"d", b"96", b"97", b"1", b"3")

@@ -48,8 +48,10 @@ feedback and FEC other than Opus RED and FlexFEC-03.
 ## Settings
 
 Constructor arguments such as history age, NACK retry limits, log capacity,
-pacing factor and rewrite depth belong to the caller. The table gives the
-profile's policy values. The signature listings identify which values callers can supply.
+pacing factor and rewrite depth belong to the caller. Pass the result of
+`profile.read` to the pacer and to RED and FEC policy constructors.
+The SFU supplies the profile through `PeerLimits.rtp_profile`. Each
+constructor binds the effective policy for the lifetime of its state.
 
 | Owner | Setting | Default |
 |---|---|---|
@@ -78,12 +80,15 @@ profile's policy values. The signature listings identify which values callers ca
 | RTP-9 | Acked growth factor / held growth factor / hold comparison factor | 1.5 / 1.2 / 1.3 |
 | RTP-9 | Start phase / start loss ceiling | 2 s / 0.1% of reported packets |
 | RTP-9 | Probe rate factor / packet minimum / duration / lifetime / received fraction | 2 / 5 / 15 ms / 1 s / 80% |
-| RTP-10 | Pacing factor / maximum debt interval | 2.5 / 500 ms |
+| RTP-10 | Pacing factor | 2.5 in the SFU |
+| RTP-10 | [`place.rtp.pacer.max_debt_ns`](../operator-settings.md#place-rtp-pacer-max-debt-ns) | Debt interval |
 | RTP-10 | Minimum probe size / probe sizing interval / queue drain interval floor | 200 bytes / 1 ms / 1 ms |
 | RTP-13 | Maximum ring depth / maximum redundancy distance (`red.MAX_DISTANCE`) | 8 / 2 primaries |
-| RTP-13 | Rise thresholds / hold thresholds in order of increasing distance | 3, 13 / 1, 3 (loss in 1/256 units) |
-| RTP-13 | Redundancy dwell (`red.DWELL_NS`) | 2 s |
-| RTP-14 | Longest protected packet (`fec.LONGEST`) / slow RTT (`fec.SLOW_RTT_NS`) | 1,400 bytes / 100 ms |
+| RTP-13 | [`place.rtp.red.rise_1`](../operator-settings.md#place-rtp-red-rise-1), [`place.rtp.red.rise_2`](../operator-settings.md#place-rtp-red-rise-2) | Rise thresholds |
+| RTP-13 | [`place.rtp.red.hold_1`](../operator-settings.md#place-rtp-red-hold-1), [`place.rtp.red.hold_2`](../operator-settings.md#place-rtp-red-hold-2) | Hold thresholds |
+| RTP-13 | [`place.rtp.red.dwell_ns`](../operator-settings.md#place-rtp-red-dwell-ns) | Redundancy dwell |
+| RTP-14 | Longest protected packet (`fec.LONGEST`) | 1,400 bytes |
+| RTP-14 | [`place.rtp.fec.slow_rtt_ns`](../operator-settings.md#place-rtp-fec-slow-rtt-ns) | Slow RTT threshold |
 | RTP-14 | Positive loss boundaries for increased protection | 3, 13 (loss in 1/256 units) |
 | RTP-14 | Keyframe group sizes by level, starting at zero | 8, 4, 2, 2 |
 | RTP-14 | Base-layer group sizes by level, starting at zero | off, 15, 8, 4 |
@@ -814,7 +819,7 @@ pub type Class: key = Audio | Retransmit | Video | Padding
 pub type Next[Q] = Send(Q) | Probe(u32, u8) | Pad(u8) | Wait(u64) | Idle
 pub opaque type Pacer[Q]
 
-pub fn pacer[Q](slots: u32, factor: f64, queue_limit_ns: u64, header: u32) -> Result[Pacer[Q], Capacity]
+pub fn pacer[Q](slots: u32, factor: f64, queue_limit_ns: u64, header: u32, settings: profile.Profile) -> Result[Pacer[Q], Capacity]
 pub fn set_rate[Q](mut p: Pacer[Q], target_bps: u64, padding_bps: u64)
 pub fn probe[Q](mut p: Pacer[Q], c: bwe.Cluster, now_ns: u64)
 pub fn cluster[Q](p: Pacer[Q]) -> Option[u32]
@@ -1082,8 +1087,8 @@ pub fn keep(mut r: Ring, index: u64, ts: u32, pkt: Bytes, from: u64, len: u64)
 pub fn write(mut out: Bytes, pt: u8, r: Ring, index: u64, ts: u32, pkt: Bytes, from: u64, len: u64, most: u8, since: u64) -> Result[u64, Capacity]
 
 pub type Redundancy: key = Off | Distance(u8)
-pub type Policy: key { level: Redundancy, held: u64 }
-pub fn policy() -> Policy
+pub opaque type Policy: key
+pub fn policy(settings: profile.Profile) -> Policy
 pub fn distance(p: Policy) -> u8
 pub fn on_loss(mut p: Policy, loss: u8, now: u64)
 ```
@@ -1141,8 +1146,8 @@ pub fn timestamp(g: Group) -> u32
 pub fn write(mut g: Group, mut out: Bytes) -> Result[u64, Capacity]
 
 pub type Class: key = Key | Base | Upper
-pub type Policy: key { level: u8 }
-pub fn policy() -> Policy
+pub opaque type Policy: key
+pub fn policy(settings: profile.Profile) -> Policy
 pub fn on_report(mut p: Policy, fraction: u8, rtt_ns: Option[u64])
 pub fn size(p: Policy, c: Class) -> u8
 ```

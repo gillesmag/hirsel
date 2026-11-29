@@ -48,7 +48,8 @@ type K9EdgePlan: send {
     home_pin: quic.handshake.Pin,
     rogue_id: cascade.NodeId,
     rogue_addr: Addr,
-    expected_rogue_pin: quic.handshake.Pin
+    expected_rogue_pin: quic.handshake.Pin,
+    limits: cascade.LinkLimits
 }
 
 type K9RoguePlan: send {
@@ -151,13 +152,14 @@ fn k9_home_task(take cfg: K9HomePlan) -> K9HomeOut waits {
 fn k9_edge_task(take cfg: K9EdgePlan) -> Result[K9EdgeOut, String] waits {
     let K9EdgePlan(clock: clock, socket: take given, edge_id: edge_id, edge_key: take ek,
         edge_cert: take ec, home_id: home_id, home_addr: home_addr, home_pin: home_pin,
-        rogue_id: rogue_id, rogue_addr: rogue_addr, expected_rogue_pin: bad_pin) = take cfg
+        rogue_id: rogue_id, rogue_addr: rogue_addr, expected_rogue_pin: bad_pin, limits: limits) =
+        take cfg
     let mut sock = take given
     let id1 = rebuild_id(secret.share(ek), clone(ec))
     let id2 = rebuild_id(secret.share(ek), clone(ec))
     let id3 = rebuild_id(take ek, take ec)
-    let mut hub = cascade.link_hub(edge_id, provide.random(902), cascade.default_link_limits(),
-        take id1, node_pins(home_id, clone(home_pin)), 8) ?=> |_| "link_hub"
+    let mut hub = cascade.link_hub(edge_id, provide.random(902), limits, take id1, node_pins(
+        home_id, clone(home_pin)), 8) ?=> |_| "link_hub"
     let h_home = cascade.dial_addr(mut hub, home_id, home_addr, single_pin(home_pin), 0,
         take id2) ?=> |_| "dial_home"
     let h_rogue = cascade.dial_addr(mut hub, rogue_id, rogue_addr, single_pin(bad_pin), 0,
@@ -165,6 +167,7 @@ fn k9_edge_task(take cfg: K9EdgePlan) -> Result[K9EdgeOut, String] waits {
     let mut out = K9EdgeOut(connected: false, mtu_ready: false, dial_rogue_refused_pin: false,
         dial_rogue_streams: 0)
     let mut sent = false
+    let mut media_after = 0u64
     let mut events: List[cascade.LinkEvent] = list.new()
     let mut done_at: Option[u64] = None
     while host.mono_ns(clock) < K_END {
@@ -181,6 +184,15 @@ fn k9_edge_task(take cfg: K9EdgePlan) -> Result[K9EdgeOut, String] waits {
                 LinkUp(handle: h, ..) => {
                     if h == h_home {
                         out.connected = true
+                        if limits.mtu == 1100 {
+                            if !cascade.mtu_ready(hub, h_home) {
+                                return Error(
+                                    "the link waited for MTU discovery after meeting the bound floor")
+                            }
+                            // Allow the layer announcement to cross the simulated link before
+                            // exercising the shared media delivery assertions.
+                            media_after = now + 30 * MS
+                        }
                         cascade.attach_room_stream(mut hub, h_home, 1, 1,
                             true) ?=> |_| "attach_room"
                         let ln = cascade.announce_layer(mut hub, h_home, 1, 1, 1, 7, 1, Vp8,
@@ -212,7 +224,7 @@ fn k9_edge_task(take cfg: K9EdgePlan) -> Result[K9EdgeOut, String] waits {
             }
         }
         events = list.new()
-        if out.connected && out.mtu_ready && !sent {
+        if out.connected && out.mtu_ready && !sent && now >= media_after {
             // Rewrite a publisher packet (PT 120, AudioLevel ext id 9) to canonical table.
             let mut src_map = rtp.ext.map(OneOnly)
             let _ = rtp.ext.bind(mut src_map, 9, AudioLevel)
@@ -319,6 +331,10 @@ fn k9_rogue_task(take cfg: K9RoguePlan) -> bool waits {
 /// larger than the validated QUIC payload is counted and refused without a readiness change.
 @test
 fn unpinned_node_refused(tasks: Tasks) -> Result[(), ()] waits {
+    cascade_path_case(tasks, cascade.default_link_limits())
+}
+
+fn cascade_path_case(tasks: Tasks, limits: cascade.LinkLimits) -> Result[(), ()] waits {
     let script = std.sim.world.Script(tail_seed: 909, streams: list.new())
     let mut config = std.sim.udp.defaults()
     config.delay_ns = 5 * MS
@@ -364,7 +380,8 @@ fn unpinned_node_refused(tasks: Tasks) -> Result[(), ()] waits {
     let t_edge = task.spawn(tasks, bytes 16777216, K9EdgePlan(clock: clock, socket: take s_edge,
         edge_id: edge_id, edge_key: take ek, edge_cert: take ec, home_id: home_id,
         home_addr: K_HOME_ADDR, home_pin: clone(home_pin), rogue_id: rogue_id,
-        rogue_addr: K_ROGUE_ADDR, expected_rogue_pin: clone(edge_pin)), k9_edge_task)
+        rogue_addr: K_ROGUE_ADDR, expected_rogue_pin: clone(edge_pin), limits: limits),
+        k9_edge_task)
     let t_rogue = task.spawn(tasks, bytes 16777216, K9RoguePlan(clock: clock, socket: take s_rogue,
         rogue_id: rogue_id, rogue_key: take rk, rogue_cert: take rc, home_id: home_id,
         home_addr: K_HOME_ADDR, home_pin: take home_pin, edge_pin: take edge_pin), k9_rogue_task)
@@ -589,4 +606,30 @@ fn listed_node_hello_bound_to_pin(tasks: Tasks) -> Result[(), ()] waits {
         fail("home passed up a control message from an unbound link")
     }
     Ok(())
+}
+
+/// bug: The standalone link ignores a configured path floor or admits a floor that can never carry RTP.
+/// oracle: CAS-2, RTP-1 and QUIC-7. A floor below the 20-byte framed base header or above
+/// the 1,440-byte endpoint payload refuses at open. A 1,100-byte floor is met at link-up
+/// on a fresh 1,200-byte QUIC path, which cannot meet the default 1,400-byte floor.
+@test
+fn cascade_path_floor(tasks: Tasks) -> Result[(), ()] waits {
+    let (_, clock) = std.sim.world.new(918, 0, 0)
+    let decode = std.data.Limits(input_bytes: 256, depth: 8, nodes: 16, collection: 8,
+        decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1)
+    let lower = result.unwrap(cascade.read_path(b"cascade.PathSettings(mtu: Some(19))", decode))
+    let upper = result.unwrap(cascade.read_path(b"cascade.PathSettings(mtu: Some(1441))", decode))
+    let node = cascade.node_id(b"unusable")
+    for limits in[lower, upper] {
+        let rand = provide.random(918)
+        let (take key, take cert) = result.unwrap(signal.unit_certificate(rand, clock))
+        let opened = cascade.link_hub(node, rand, limits, rebuild_id(take key, take cert),
+            list.new(), 8)
+        match take opened {
+            Error(Setting(name)) if name == "place.cascade.mtu" => {},
+            _ => fail("the path floor outside the endpoint envelope was accepted"),
+        }
+    }
+    cascade_path_case(tasks, result.unwrap(cascade.read_path(
+        b"cascade.PathSettings(mtu: Some(1100))", decode)))
 }

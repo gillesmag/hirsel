@@ -107,10 +107,10 @@ def local_reference():
     return "".join(rows).encode()
 
 
-def webtransport_reference():
-    source = (ROOT / "core/programs/webtransport/endpoint.hirsel").read_text()
-    record = source.split("pub type Settings {", 1)[1].split("}", 1)[0]
-    rows = []
+def optional_reference(path, record_name, prefix, owner, boundary="at open"):
+    source = (ROOT / path).read_text()
+    record = source.split(f"pub type {record_name} {{", 1)[1].split("}", 1)[0]
+    sections = []
     description = []
     for line in map(str.strip, record.splitlines()):
         if line.startswith("/// "):
@@ -118,15 +118,30 @@ def webtransport_reference():
         elif line:
             field = re.fullmatch(r"(\w+): Option\[(\w+)\],", line)
             if not field or not description:
-                raise ValueError(f"undocumented WebTransport setting at {line}")
+                raise ValueError(f"undocumented setting at {path}: {line}")
             name, kind = field.groups()
-            key = f"place.webtransport.{name}"
+            key = f"{prefix}.{name}"
             anchor = key.replace("_", "-").replace(".", "-")
-            rows.append(f'\n<a id="{anchor}"></a>\n\n## `{key}`\n\n'
-                        f'WebTransport binds this `{kind}` at endpoint creation. '
-                        f'{" ".join(description)}\n')
+            sections.append(f'\n<a id="{anchor}"></a>\n\n## `{key}`\n\n'
+                            f'{owner} binds this `{kind}` {boundary}. {" ".join(description)}\n')
             description.clear()
-    return "".join(rows).encode()
+    return "".join(sections).encode()
+
+
+def place_references():
+    rtp = "core/programs/rtp/profile.hirsel"
+    return b"".join(optional_reference(*declaration) for declaration in (
+        ("core/programs/webtransport/endpoint.hirsel", "Settings", "place.webtransport",
+         "WebTransport", "at endpoint creation"),
+        ("core/programs/sframe/settings.hirsel", "Settings", "place.sframe", "SFrame"),
+        ("core/programs/webrtc_sfu/signal_timing.hirsel", "TimingSettings", "place.sfu", "The SFU"),
+        ("core/programs/moq/settings.hirsel", "DuplicateSettings", "place.moq", "MoQ"),
+        (rtp, "Pacing", "place.rtp.pacer", "The pacer"),
+        (rtp, "Red", "place.rtp.red", "RED"),
+        (rtp, "Fec", "place.rtp.fec", "FEC"),
+        ("core/programs/webrtc_sfu/cascade/settings.hirsel", "PathSettings",
+         "place.cascade", "The standalone cascade link"),
+    ))
 
 
 def main():
@@ -139,7 +154,7 @@ def main():
     runtime = args.runtime.resolve() if args.runtime else None
     documents = (
         (ROOT / "docs/operator-settings.md",
-         generate(compiler, runtime) + store_reference() + local_reference() + webtransport_reference()),
+         generate(compiler, runtime) + store_reference() + local_reference() + place_references()),
         (ROOT / "docs/launch-settings.md",
          subprocess.check_output([compiler, "settings", "describe", "launch"])),
     )

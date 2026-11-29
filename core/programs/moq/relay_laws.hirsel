@@ -472,7 +472,8 @@ fn relay_preserves_stream_order() -> Result[(), ()] {
 @test
 fn one_upstream_per_track() -> Result[(), ()] {
     let lim = moq.Limits(requests: 1200, tracks: 16, control_bytes: 65535, object_bytes: 65536,
-        filter_ranges: 8, max_early_streams: 4, max_timeout_ms: 5000, max_buffered: 8388608)
+        filter_ranges: 8, max_early_streams: 4, max_timeout_ms: 5000, max_buffered: 8388608,
+        duplicate: moq.DEFAULT_DUPLICATES)
     let rlim = moq.RelayLimits(cache_groups: 8, cache_bytes: 262144, per_track_cache_bytes: 262144,
         max_objects_per_group: 64, max_object_bytes: 16384)
     let mut rig = new_relay_rig(1101, lim, rlim, 32)
@@ -573,7 +574,8 @@ fn one_upstream_per_track() -> Result[(), ()] {
     //    open, so its downstream SUBSCRIBE fails with UNAVAILABLE instead of being accepted.
     let sc_c = moq.default_scope(b"tenant-c", b"/live")
     let one_req = moq.Limits(requests: 1, tracks: 16, control_bytes: 65535, object_bytes: 65536,
-        filter_ranges: 8, max_early_streams: 4, max_timeout_ms: 5000, max_buffered: 8388608)
+        filter_ranges: 8, max_early_streams: 4, max_timeout_ms: 5000, max_buffered: 8388608,
+        duplicate: moq.DEFAULT_DUPLICATES)
     batch_t += 20 * MS_NS
     let _ = rig_add_peer(mut rig, 1107, Publisher, clone(sc_c), one_req, batch_t)
     batch_t += 20 * MS_NS
@@ -607,7 +609,8 @@ fn one_upstream_per_track() -> Result[(), ()] {
 @test
 fn slow_subscriber_costs_only_itself() -> Result[(), ()] {
     let lim = moq.Limits(requests: 16, tracks: 16, control_bytes: 65535, object_bytes: 65536,
-        filter_ranges: 8, max_early_streams: 4, max_timeout_ms: 80, max_buffered: 8388608)
+        filter_ranges: 8, max_early_streams: 4, max_timeout_ms: 80, max_buffered: 8388608,
+        duplicate: moq.DEFAULT_DUPLICATES)
     let rlim = moq.RelayLimits(cache_groups: 32, cache_bytes: 524288, per_track_cache_bytes: 524288,
         max_objects_per_group: 64, max_object_bytes: 16384)
     let mut rig = new_relay_rig(1201, lim, rlim, 16)
@@ -1492,7 +1495,8 @@ fn relay_request_decisions() -> Result[(), ()] {
     let advertiser = rig_add_peer(mut rig, 4184, Both, clone(sc), lim, 20)
     // The relay's session toward the asker holds one publisher record (MOQ-11).
     let one = moq.Limits(requests: 16, tracks: 1, control_bytes: 65535, object_bytes: 65536,
-        filter_ranges: 8, max_early_streams: 4, max_timeout_ms: 5000, max_buffered: 8388608)
+        filter_ranges: 8, max_early_streams: 4, max_timeout_ms: 5000, max_buffered: 8388608,
+        duplicate: moq.DEFAULT_DUPLICATES)
     let asker = rig_add_peer(mut rig, 4185, Both, clone(sc), one, 30)
     let source = rig_add_peer(mut rig, 4186, Both, clone(sc), lim, 40)
     let outsider = rig_add_peer(mut rig, 4187, Both, clone(other), lim, 50)

@@ -1,0 +1,87 @@
+/// The pool's unit deadlines, active polling interval, signaling retry policy, and
+/// how long a room stays continuously empty before `PoolReport.Empty` is raised.
+pub type ServiceTiming: key {
+    udp: units.Timing,
+    active_tick_ns: u64,
+    rejoin_initial_ns: u64,
+    rejoin_max_ns: u64,
+    empty_idle_ns: u64
+}
+
+pub const DEFAULT_TIMING: ServiceTiming = ServiceTiming(udp: units.DEFAULT_TIMING,
+    active_tick_ns: 5000000, rejoin_initial_ns: 1000000000, rejoin_max_ns: 8000000000,
+    empty_idle_ns: 30000000000)
+
+pub type TimingSettings {
+    /// Defaults to 50,000,000 nanoseconds. Refuses zero or a value above 50,000,000.
+    /// The unit rechecks work on this interval if a doorbell is lost.
+    idle_poll: Option[u64],
+    /// Defaults to 5,000,000 nanoseconds. Refuses zero. Bounds a media send wait.
+    media_send: Option[u64],
+    /// Defaults to 5,000,000 nanoseconds. Refuses zero. Bounds a control send wait.
+    control_send: Option[u64],
+    /// Defaults to 5,000,000 nanoseconds. Refuses zero or a value greater than the idle poll.
+    active_tick: Option[u64],
+    /// Defaults to 1,000,000,000 nanoseconds. Refuses zero or a value above the maximum retry.
+    rejoin_min: Option[u64],
+    /// Defaults to 8,000,000,000 nanoseconds. Refuses zero or a value below the initial retry.
+    rejoin_max: Option[u64],
+    /// Defaults to 30,000,000,000 nanoseconds. Zero reports an empty room immediately.
+    /// Accepts the full u64 duration range. The clock is compared by elapsed time.
+    empty_idle: Option[u64],
+}
+
+pub type TimingError: cross + send = Range(String) | Relation(String)
+
+pub type TimingReadError = Data(std.data.DataError) | InvalidTiming(TimingError)
+
+fn timing_value(value: Option[u64], default_value: u64) -> u64 {
+    match value {
+        Some(n) => n,
+        None => default_value,
+    }
+}
+
+pub fn read_timing(input: Bytes, envelope: std.data.Limits) -> Result[ServiceTiming,
+    TimingReadError] {
+    let witness: std.data.Witness[TimingSettings] = std.data.witness("signal")
+    let settings = std.data.decode(witness, input, envelope) ?=> |take e| Data(take e)
+    let d = DEFAULT_TIMING
+    let timing = ServiceTiming(udp: units.Timing(idle_poll_ns: timing_value(settings.idle_poll,
+        d.udp.idle_poll_ns), media_send_ns: timing_value(settings.media_send, d.udp.media_send_ns),
+        control_send_ns: timing_value(settings.control_send, d.udp.control_send_ns)),
+        active_tick_ns: timing_value(settings.active_tick, d.active_tick_ns),
+        rejoin_initial_ns: timing_value(settings.rejoin_min, d.rejoin_initial_ns),
+        rejoin_max_ns: timing_value(settings.rejoin_max, d.rejoin_max_ns),
+        empty_idle_ns: timing_value(settings.empty_idle, d.empty_idle_ns))
+    check_timing(timing) ?=> |take e| InvalidTiming(take e)
+    Ok(timing)
+}
+
+fn check_timing(t: ServiceTiming) -> Result[(), TimingError] {
+    if t.udp.idle_poll_ns == 0 || t.udp.idle_poll_ns > units.MAX_IDLE_POLL_NS {
+        return Error(Range(string.from("place.sfu.idle_poll")))
+    }
+    if t.udp.media_send_ns == 0 {
+        return Error(Range(string.from("place.sfu.media_send")))
+    }
+    if t.udp.control_send_ns == 0 {
+        return Error(Range(string.from("place.sfu.control_send")))
+    }
+    if t.active_tick_ns == 0 {
+        return Error(Range(string.from("place.sfu.active_tick")))
+    }
+    if t.active_tick_ns > t.udp.idle_poll_ns {
+        return Error(Relation(string.from("place.sfu.active_tick")))
+    }
+    if t.rejoin_initial_ns == 0 {
+        return Error(Range(string.from("place.sfu.rejoin_min")))
+    }
+    if t.rejoin_max_ns == 0 {
+        return Error(Range(string.from("place.sfu.rejoin_max")))
+    }
+    if t.rejoin_initial_ns > t.rejoin_max_ns {
+        return Error(Relation(string.from("place.sfu.rejoin_min")))
+    }
+    Ok(())
+}

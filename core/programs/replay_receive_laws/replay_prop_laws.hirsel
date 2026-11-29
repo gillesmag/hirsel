@@ -706,7 +706,7 @@ fn sframe_code(r: Result[sframe.Opened, sframe.OpenError]) -> u64 {
 /// the floor before the first frame and at the highest CTR after, then the window, then
 /// the tag; commit only an authenticated frame.
 fn sframe_trace(ops: List[Offer], width: u64, floor: u64, jump: u64) -> Result[(), String] {
-    let l = sframe.Limits(frame: 4096, window: width, keys: 4, ranges: 4, jump)
+    let l = sframe.Limits(frame_bytes: 4096, window: width, keys: 4, ranges: 4, jump, kept_steps: 0)
     let mut r = result.unwrap(sframe.receiver(Aes128GcmSha256_128(), Rfc, l))
     result.unwrap(sframe.install(mut r, 5, sframe_receiving(), floor))
     result.unwrap(sframe.install(mut r, 6, sframe_receiving(), 0))

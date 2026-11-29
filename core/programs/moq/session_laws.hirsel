@@ -45,7 +45,8 @@ fn moq_endpoint_config() -> quic.EndpointConfig {
 
 fn moq_limits() -> moq.Limits {
     moq.Limits(requests: 16, tracks: 16, control_bytes: 65535, object_bytes: 65536,
-        filter_ranges: 8, max_early_streams: 4, max_timeout_ms: 5000, max_buffered: 8388608)
+        filter_ranges: 8, max_early_streams: 4, max_timeout_ms: 5000, max_buffered: 8388608,
+        duplicate: moq.DEFAULT_DUPLICATES)
 }
 
 fn wt_limits() -> webtransport.Limits {
@@ -752,7 +753,8 @@ fn session_native_webtransport_and_refusals() -> Result[(), ()] {
     // 6b. A server whose Limits.requests is zero grants no bidirectional stream: the client
     //     cannot open a request at all.
     let none_lim = moq.Limits(requests: 0, tracks: 16, control_bytes: 65535, object_bytes: 65536,
-        filter_ranges: 8, max_early_streams: 4, max_timeout_ms: 5000, max_buffered: 8388608)
+        filter_ranges: 8, max_early_streams: 4, max_timeout_ms: 5000, max_buffered: 8388608,
+        duplicate: moq.DEFAULT_DUPLICATES)
     let mut zc = native_client(131)
     let mut zs = native_server(132, none_lim)
     establish_native(mut zc, mut zs, lim, b"moq.test", b"/zero", None)
@@ -919,7 +921,8 @@ fn session_object_limits_and_fetch_extremes() -> Result[(), ()] {
     }
     // 4. A FETCH reply whose range entries no longer fit max_buffered reports Limit.
     let wlim = moq.Limits(requests: 16, tracks: 16, control_bytes: 65535, object_bytes: 262144,
-        filter_ranges: 8, max_early_streams: 4, max_timeout_ms: 5000, max_buffered: 300000)
+        filter_ranges: 8, max_early_streams: 4, max_timeout_ms: 5000, max_buffered: 300000,
+        duplicate: moq.DEFAULT_DUPLICATES)
     let mut wc = native_client(2401)
     let mut ws = native_server(2402, wlim)
     establish_native(mut wc, mut ws, wlim, b"sec.test", b"/fetch-limit", None)
@@ -986,7 +989,8 @@ fn subscribed_tracks(events: List[moq.Event]) -> List[codec.TrackName] {
 fn session_track_record_lifetimes() -> Result[(), ()] {
     let wide = moq_limits()
     let two = moq.Limits(requests: 16, tracks: 2, control_bytes: 65535, object_bytes: 65536,
-        filter_ranges: 8, max_early_streams: 4, max_timeout_ms: 5000, max_buffered: 8388608)
+        filter_ranges: 8, max_early_streams: 4, max_timeout_ms: 5000, max_buffered: 8388608,
+        duplicate: moq.DEFAULT_DUPLICATES)
     let t1 = track(ns1(b"p11"), b"one")
     let t2 = track(ns1(b"p11"), b"two")
     let t3 = track(ns1(b"p11"), b"three")
@@ -1244,7 +1248,8 @@ fn moq_room_left(most: u64) -> u64 {
 fn object_bytes_and_no_preread_reserve() -> Result[(), ()] {
     // 1. Subgroup header declaring object_bytes + 1 is refused and reserved bytes do not rise.
     let lim_a = moq.Limits(requests: 16, tracks: 16, control_bytes: 65535, object_bytes: 262144,
-        filter_ranges: 8, max_early_streams: 4, max_timeout_ms: 5000, max_buffered: 8388608)
+        filter_ranges: 8, max_early_streams: 4, max_timeout_ms: 5000, max_buffered: 8388608,
+        duplicate: moq.DEFAULT_DUPLICATES)
     let mut ca = native_client(2501)
     let mut sa = native_server(2502, lim_a)
     establish_native(mut ca, mut sa, lim_a, b"sec.test", b"/p1-1a", None)
@@ -1287,7 +1292,8 @@ fn object_bytes_and_no_preread_reserve() -> Result[(), ()] {
     // 2. Subgroup and fetch headers declaring 1 MiB (<= object_bytes) with 0 payload bytes
     //    do NOT pre-reserve 1 MiB before payload bytes arrive.
     let lim_b = moq.Limits(requests: 16, tracks: 16, control_bytes: 65535, object_bytes: 1048576,
-        filter_ranges: 8, max_early_streams: 4, max_timeout_ms: 5000, max_buffered: 8388608)
+        filter_ranges: 8, max_early_streams: 4, max_timeout_ms: 5000, max_buffered: 8388608,
+        duplicate: moq.DEFAULT_DUPLICATES)
     let mut cb = native_client(2601)
     let mut sb = native_server(2602, lim_b)
     establish_native(mut cb, mut sb, lim_b, b"sec.test", b"/p1-1b", None)
@@ -1347,7 +1353,8 @@ fn object_bytes_and_no_preread_reserve() -> Result[(), ()] {
     }
     // 3. A legitimate 70 KiB object within object_bytes grows on demand and delivers intact.
     let lim_c = moq.Limits(requests: 16, tracks: 16, control_bytes: 65535, object_bytes: 131072,
-        filter_ranges: 8, max_early_streams: 4, max_timeout_ms: 5000, max_buffered: 8388608)
+        filter_ranges: 8, max_early_streams: 4, max_timeout_ms: 5000, max_buffered: 8388608,
+        duplicate: moq.DEFAULT_DUPLICATES)
     let mut cc = native_client(2701)
     let mut sc = native_server(2702, lim_c)
     establish_native(mut cc, mut sc, lim_c, b"sec.test", b"/p1-1c", None)
@@ -1505,6 +1512,68 @@ fn two_sessions_preserve_peer(tasks: Tasks) -> Result[(), ()] waits {
         if actual != control {
             fail(
                 "B events, committed requests, subscriptions or available bytes differ from the control")
+        }
+    }
+    Ok(())
+}
+
+/// bug: A smaller duplicate-evidence limit evicts live evidence and accepts another object.
+/// oracle: MOQ-7. Entry and byte exhaustion close the receiving session with INTERNAL_ERROR before delivering the object. An identical duplicate does not consume an entry.
+@test
+fn duplicate_evidence_settings() -> Result[(), ()] {
+    let decode = std.data.Limits(input_bytes: 256, depth: 8, nodes: 16, collection: 8,
+        decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1)
+    match moq.read_duplicate_policy(b"moq.DuplicateSettings(duplicate_entries: Some(0))", decode) {
+        Error(Range(key)) if key == "place.moq.duplicate_entries" => {},
+        _ => fail("a zero-entry evidence limit was accepted"),
+    }
+    let one = result.unwrap(moq.read_duplicate_policy(
+        b"moq.DuplicateSettings(duplicate_entries: Some(1))", decode))
+    for byte_bound in[false, true] {
+        let mut limits = moq_limits()
+        limits.duplicate = one
+        if byte_bound {
+            limits.max_buffered = 1
+        }
+        let mut c = native_client(4001)
+        let mut s = native_server(4002, moq_limits())
+        establish_native_limits(mut c, mut s, limits, moq_limits(), b"moq.test", b"/evidence", None)
+        let tr = track(ns1(b"bounded"), b"objects")
+        if let Some(mut cs) = c.sess {
+            let _ = result.unwrap(moq.subscribe(mut cs, mut c.io, 10, clone(tr), NoFilter, 32,
+                None))
+        } else {
+            fail("missing subscriber session")
+        }
+        settle_pair(mut c, mut s, 11)
+        let id = first_subscribe_id(s.events)
+        if let Some(mut ss) = s.sess {
+            moq.accept(mut ss, mut s.io, id, Ok(()))
+        }
+        settle_pair(mut c, mut s, 12)
+        if let Some(mut ss) = s.sess {
+            for _ in 0u64 .. 2 {
+                result.unwrap(moq.publish(mut ss, mut s.io, 13, make_obj(clone(tr), 2, 0, 0,
+                    Datagram, 40, b"first")))
+            }
+        }
+        settle_pair(mut c, mut s, 14)
+        if byte_bound {
+            if !has_closed(c.events, 1) || list.len(received_objects(c.events)) != 0 {
+                fail("an object was delivered without space for its evidence")
+            }
+        } else {
+            if has_closed(c.events, 1) || list.len(received_objects(c.events)) != 1 {
+                fail("an identical duplicate used the remaining evidence budget")
+            }
+            if let Some(mut ss) = s.sess {
+                result.unwrap(moq.publish(mut ss, mut s.io, 15, make_obj(clone(tr), 2, 0, 1,
+                    Datagram, 40, b"second")))
+            }
+            settle_pair(mut c, mut s, 16)
+            if !has_closed(c.events, 1) || list.len(received_objects(c.events)) != 1 {
+                fail("entry exhaustion retired live evidence or delivered another object")
+            }
         }
     }
     Ok(())

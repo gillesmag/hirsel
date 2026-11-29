@@ -226,7 +226,7 @@ fn count_empty(reports: List[signal.PoolReport], from: u64, room: peer.RoomId, m
 fn empty_reclaim_run(net: Net, clock: Clock) waits {
     let session = peer.PeerLimits(sections: 8, down_tracks: 4, rtx_bytes: 1048576,
         pacer_packets: 64, start_bps: 300000, dtls_transport: peer.DTLS_DEFAULT,
-        repair_profile: peer.DEFAULT_REPAIR)
+        repair_profile: peer.DEFAULT_REPAIR, rtp_profile: peer.DEFAULT_RTP_PROFILE)
     let limits = revoke_limits()
     let cost = signal.room_cost(limits, session)
     let on0 = cost.replicated + cost.control + cost.bridge + cost.cascade
@@ -240,7 +240,9 @@ fn empty_reclaim_run(net: Net, clock: Clock) waits {
         stalled: None, answered: list.new(), pubs: list.new(), offers: list.new(),
         refused: list.new(), fenced: list.new(), refused_out: 0)
     let idle_ns = 300 * MS
-    signal.empty_idle(mut t.p, idle_ns)
+    let configured = result.unwrap(pool_timing(
+        b"signal.TimingSettings(empty_idle: Some(300000000))"))
+    signal.empty_idle(mut t.p, configured.empty_idle_ns)
     let base = both_free(t)
     let name = signal.room_name(b"idle-room")
     let a = option.unwrap(signal.open_room(mut t.p, mut t.h.w.u0, name, limits, echo_embed()))
@@ -395,5 +397,35 @@ fn pool_empty_room_reclaimed(tasks: Tasks) -> Result[(), router.RouterError] wai
     let (net, clock, take served) = sim_net(tasks, 39200)
     empty_reclaim_run(net, clock)
     result.unwrap(task.join(take served))
+    Ok(())
+}
+
+fn pool_timing(input: Bytes) -> Result[signal.ServiceTiming, signal.TimingReadError] {
+    signal.read_timing(input, std.data.Limits(input_bytes: 1024, depth: 8, nodes: 32,
+        collection: 16, decoded_bytes: 2048, comparison_bytes: 2048, diagnostics: 1))
+}
+
+/// bug: Invalid intervals can stall recovery after a lost unit doorbell or delay rejoin past its configured backoff.
+/// oracle: RTC-10. The idle poll is positive and at most 50 ms, the active poll is positive and no slower than idle, sends have positive timeouts, and the initial retry is positive and at most the maximum.
+@test
+fn pool_timing_refusals() -> Result[(), ()] {
+    let cases =[
+        (b"signal.TimingSettings(idle_poll: Some(0))", "place.sfu.idle_poll", false),
+        (b"signal.TimingSettings(idle_poll: Some(50000001))", "place.sfu.idle_poll", false),
+        (b"signal.TimingSettings(media_send: Some(0))", "place.sfu.media_send", false),
+        (b"signal.TimingSettings(control_send: Some(0))", "place.sfu.control_send", false),
+        (b"signal.TimingSettings(active_tick: Some(0))", "place.sfu.active_tick", false),
+        (b"signal.TimingSettings(active_tick: Some(50000001))", "place.sfu.active_tick", true),
+        (b"signal.TimingSettings(rejoin_min: Some(0))", "place.sfu.rejoin_min", false),
+        (b"signal.TimingSettings(rejoin_max: Some(0))", "place.sfu.rejoin_max", false),
+        (b"signal.TimingSettings(rejoin_min: Some(8000000001))", "place.sfu.rejoin_min", true),
+    ]
+    for (input, expected, relation) in cases {
+        match pool_timing(input) {
+            Error(InvalidTiming(Range(key))) if !relation && key == expected => {},
+            Error(InvalidTiming(Relation(key))) if relation && key == expected => {},
+            _ => fail("invalid pool timing did not report the failed bound"),
+        }
+    }
     Ok(())
 }

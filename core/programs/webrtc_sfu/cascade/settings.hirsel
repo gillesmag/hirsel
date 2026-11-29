@@ -1,0 +1,32 @@
+pub type PathSettings {
+    /// Defaults to 1,400 bytes of validated QUIC payload, including the eight-byte cascade header.
+    /// Refuses a value below 20 or above 1,440 bytes, the payload that fits the standalone QUIC endpoint.
+    /// Actual datagrams still have to fit the peer's current validated path.
+    mtu: Option[u64],
+}
+
+pub fn read_path(input: Bytes, envelope: std.data.Limits) -> Result[LinkLimits,
+    std.data.DataError] {
+    let witness: std.data.Witness[PathSettings] = std.data.witness("cascade")
+    let settings = std.data.decode(witness, input, envelope)?
+    let mut limits = default_link_limits()
+    if let Some(mtu) = settings.mtu {
+        limits.mtu = mtu
+    }
+    Ok(limits)
+}
+
+const LINK_UDP_MTU: u16 = 1472
+
+const LINK_CID_BYTES: u8 = 8
+
+// QUIC short header (flags, destination CID, packet number), tag, DATAGRAM type and length.
+const LINK_DATAGRAM_OVERHEAD: u64 = 1u64 + (int.widen(LINK_CID_BYTES) : u64) + 4 + 16 + 1 + 2
+
+fn check_path(limits: LinkLimits) -> Result[(), LinkError] {
+    let udp: u64 = int.widen(LINK_UDP_MTU)
+    if limits.mtu < MEDIA_HEADER_LEN + 12 || limits.mtu > udp - LINK_DATAGRAM_OVERHEAD {
+        return Error(Setting(string.from("place.cascade.mtu")))
+    }
+    Ok(())
+}

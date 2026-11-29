@@ -33,9 +33,11 @@ fn ranged_lengths() -> Result[(), ()] {
     let mut zback = room(4096)
     let _ = open_ok(sframe.open_ranged(mut r, b"", zout, mut zback))
     check(zback == zframe, "an all-zero frame does not round-trip")
-    // Bare, l.frame 64 and 4 ranges: the open bound is 64 + 80 = 144; a frame f bytes long seals to f + 20.
-    let small = sframe.Limits(frame: 64, window: 64, keys: 4, ranges: 4, jump: 0)
-    let wide = sframe.Limits(frame: 400, window: 64, keys: 4, ranges: 4, jump: 0)
+    // Bare, l.frame_bytes 64 and 4 ranges: the open bound is 64 + 80 = 144; a frame f bytes long seals to f + 20.
+    let small = sframe.Limits(frame_bytes: 64, window: 64, keys: 4, ranges: 4, jump: 0,
+        kept_steps: 0)
+    let wide = sframe.Limits(frame_bytes: 400, window: 64, keys: 4, ranges: 4, jump: 0,
+        kept_steps: 0)
     let mut b = sender_at(Ranged(Bare), 2, 0, base_of(2), wide)
     let mut rb = receiver_for(Ranged(Bare), 2, base_of(2), 0, small)
     for f in[124u64, 125u64] {

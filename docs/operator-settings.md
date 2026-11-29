@@ -465,3 +465,135 @@ WebTransport binds this `u8` at endpoint creation. Default 3 PTOs. Zero refuses 
 ## `place.webtransport.cert_rotate`
 
 WebTransport binds this `u32` at endpoint creation. Default 13 days or one second before actual credential expiry, whichever comes first. An explicit age in seconds must be positive and below 14 days or opening refuses with CertRotate. An age at or beyond actual expiry refuses issuance with Rotation.
+
+<a id="place-sframe-frame-bytes"></a>
+
+## `place.sframe.frame_bytes`
+
+SFrame binds this `u64` at open. Defaults to 4,194,304 bytes. Refuses zero or values above 2^30. Caps seal input. Open bounds the wire envelope including its framing overhead.
+
+<a id="place-sframe-window"></a>
+
+## `place.sframe.window`
+
+SFrame binds this `u64` at open. Defaults to 128 counters per receiving key. Refuses widths outside 64 through 4,096.
+
+<a id="place-sframe-keys"></a>
+
+## `place.sframe.keys`
+
+SFrame binds this `u64` at open. Defaults to 16 receiving key slots. Refuses counts outside 1 through 256. A ratcheted generation's retained steps and current key must fit the available slots.
+
+<a id="place-sframe-ranges"></a>
+
+## `place.sframe.ranges`
+
+SFrame binds this `u64` at open. Defaults to 256 clear ranges. Refuses values above 1,024.
+
+<a id="place-sframe-jump"></a>
+
+## `place.sframe.jump`
+
+SFrame binds this `u64` at open. Defaults to zero, which allows any forward counter gap. Refuses a positive jump below the replay window width.
+
+<a id="place-sframe-kept-steps"></a>
+
+## `place.sframe.kept_steps`
+
+SFrame binds this `u8` at open. Defaults to zero for a receiver that only opens fixed keys. Refuses values above 16 or retention plus its current key above the key slot limit. A ratcheted generation requires retention at least as large as its forward allowance and space for both in its KID span.
+
+<a id="place-sfu-idle-poll"></a>
+
+## `place.sfu.idle_poll`
+
+The SFU binds this `u64` at open. Defaults to 50,000,000 nanoseconds. Refuses zero or a value above 50,000,000. The unit rechecks work on this interval if a doorbell is lost.
+
+<a id="place-sfu-media-send"></a>
+
+## `place.sfu.media_send`
+
+The SFU binds this `u64` at open. Defaults to 5,000,000 nanoseconds. Refuses zero. Bounds a media send wait.
+
+<a id="place-sfu-control-send"></a>
+
+## `place.sfu.control_send`
+
+The SFU binds this `u64` at open. Defaults to 5,000,000 nanoseconds. Refuses zero. Bounds a control send wait.
+
+<a id="place-sfu-active-tick"></a>
+
+## `place.sfu.active_tick`
+
+The SFU binds this `u64` at open. Defaults to 5,000,000 nanoseconds. Refuses zero or a value greater than the idle poll.
+
+<a id="place-sfu-rejoin-min"></a>
+
+## `place.sfu.rejoin_min`
+
+The SFU binds this `u64` at open. Defaults to 1,000,000,000 nanoseconds. Refuses zero or a value above the maximum retry.
+
+<a id="place-sfu-rejoin-max"></a>
+
+## `place.sfu.rejoin_max`
+
+The SFU binds this `u64` at open. Defaults to 8,000,000,000 nanoseconds. Refuses zero or a value below the initial retry.
+
+<a id="place-sfu-empty-idle"></a>
+
+## `place.sfu.empty_idle`
+
+The SFU binds this `u64` at open. Defaults to 30,000,000,000 nanoseconds. Zero reports an empty room immediately. Accepts the full u64 duration range. The clock is compared by elapsed time.
+
+<a id="place-moq-duplicate-entries"></a>
+
+## `place.moq.duplicate_entries`
+
+MoQ binds this `u32` at open. Defaults to 1,024 retained entries per track. Refuses zero. A new entry beyond this count or the session's evidence byte budget closes the session with INTERNAL_ERROR before delivering the object.
+
+<a id="place-rtp-pacer-max-debt-ns"></a>
+
+## `place.rtp.pacer.max_debt_ns`
+
+The pacer binds this `u64` at open. Defaults to 500,000,000 nanoseconds. Refuses zero. Caps media and padding debt at the selected rate times this duration.
+
+<a id="place-rtp-red-rise-1"></a>
+
+## `place.rtp.red.rise_1`
+
+RED binds this `u8` at open. Defaults to 3 in units of 1/256 loss. Refuses a value at or above the distance-two rise.
+
+<a id="place-rtp-red-rise-2"></a>
+
+## `place.rtp.red.rise_2`
+
+RED binds this `u8` at open. Defaults to 13 in units of 1/256 loss. This threshold must exceed the distance-one rise.
+
+<a id="place-rtp-red-hold-1"></a>
+
+## `place.rtp.red.hold_1`
+
+RED binds this `u8` at open. Defaults to 1 in units of 1/256 loss. Refuses values above the distance-one rise or distance-two hold.
+
+<a id="place-rtp-red-hold-2"></a>
+
+## `place.rtp.red.hold_2`
+
+RED binds this `u8` at open. Defaults to 3 in units of 1/256 loss. Refuses values above the distance-two rise.
+
+<a id="place-rtp-red-dwell-ns"></a>
+
+## `place.rtp.red.dwell_ns`
+
+RED binds this `u64` at open. Defaults to 2,000,000,000 nanoseconds. Refuses zero.
+
+<a id="place-rtp-fec-slow-rtt-ns"></a>
+
+## `place.rtp.fec.slow_rtt_ns`
+
+FEC binds this `u64` at open. Defaults to 100,000,000 nanoseconds. Refuses zero. An intermediate protection level rises at this round-trip time.
+
+<a id="place-cascade-mtu"></a>
+
+## `place.cascade.mtu`
+
+The standalone cascade link binds this `u64` at open. Defaults to 1,400 bytes of validated QUIC payload, including the eight-byte cascade header. Refuses a value below 20 or above 1,440 bytes, the payload that fits the standalone QUIC endpoint. Actual datagrams still have to fit the peer's current validated path.

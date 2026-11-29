@@ -68,6 +68,7 @@ pub type PeerPins: send {
     pins: List[quic.handshake.Pin]
 }
 pub type LinkLimits: key + cross {
+    mtu: u64,
     rooms: u32,
     layers: u32,
     link_bytes: u64,
@@ -91,6 +92,7 @@ pub opaque type LinkHub
 pub opaque type CascadeAdapter
 pub type CascadeError = Term(u64) | Router(router.RouterError)
 
+pub fn read_path(input: Bytes, envelope: std.data.Limits) -> Result[LinkLimits, std.data.DataError]
 pub fn link_hub(local_node: NodeId, r: Random, limits: LinkLimits, take identity: quic.handshake.Identity, take bindings: List[PeerPins], max_connections: u32) -> Result[LinkHub, LinkError]
 pub fn cascade_adapter(clock: Clock, unit: u16, local_node: NodeId, limits: LinkLimits) -> CascadeAdapter
 pub fn begin_revoke(mut a: CascadeAdapter, mut hub: LinkHub, mut dir: RoomDirectory, room_name: Bytes, participant: u64, epoch: u64, head_boot_ns: u64) -> Result[u64, CascadeError]
@@ -156,9 +158,11 @@ rewrites to this [canonical table](../../core/programs/webrtc_sfu/cascade/canon.
 The receiver treats the layer as a publication negotiated with that table
 and applies the RTC-5 subscriber rewrite.
 
-The link's DPLPMTUD-validated payload must reach `MIN_MTU_PAYLOAD` to carry
-media. The sender admits a room datagram only if the RTP packet plus its
-cascade header fits the link's validated QUIC-7 `max_datagram_payload`.
+The link's DPLPMTUD-validated payload must reach
+[`place.cascade.mtu`](../operator-settings.md#place-cascade-mtu) to carry
+media. The standalone link opener binds that path floor after validating it.
+The sender also checks that the RTP packet plus its cascade header fits the
+link's validated QUIC-7 `max_datagram_payload`.
 If either check fails, the sender refuses and reports the media. It neither
 splits the packet nor carries it on a stream.
 
@@ -370,7 +374,7 @@ The serving Place belongs with the SFU in the realtime repository after cut 3.
 | Edge renewal interval | `lease_ms / 3` | Time between renewal requests |
 | `LinkLimits.drift_ppm` | 1,000 ppm | Assumed rate bound for directory, home and every edge |
 | `LinkLimits.guard_ms` | 5 ms | UDP send guard and transitive lease margin |
-| `MIN_MTU_PAYLOAD` | 1,400 bytes | Minimum validated datagram payload |
+| [`place.cascade.mtu`](../operator-settings.md#place-cascade-mtu) | 1,400 bytes | Minimum validated datagram payload |
 | `MAX_EVENTS_PER_DRAIN` | 256 | Events per readable stream per call |
 
 The common drift default allows for the Linux NTP frequency term of ±500 ppm.

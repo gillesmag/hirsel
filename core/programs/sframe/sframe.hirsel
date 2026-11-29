@@ -28,24 +28,11 @@ pub type Follow {
     step: u64,
     at: u64,
     forward: u8,
-    keep: u8,
     floor: u64
 }
 
-pub type Limits {
-    frame: u64,
-    window: u64,
-    keys: u64,
-    ranges: u64,
-    jump: u64
-}
-
-pub fn limits() -> Limits {
-    Limits(frame: 4194304, window: 128, keys: 16, ranges: 256, jump: 0)
-}
-
-pub type SframeError = Invalid | Framing | Unreserved | Exhausted | Keys | Schedule(
-    schedule.ScheduleError) | Capacity(Capacity)
+pub type SframeError = Invalid | Setting(String) | Framing | Unreserved | Exhausted | Keys
+    | Schedule(schedule.ScheduleError) | Capacity(Capacity)
 
 pub type Discard: key = Malformed | Replayed | TooOld | TooFar | Tampered
 
@@ -211,14 +198,6 @@ type Slot {
     opener: packet.Opener,
     floor: u64,
     window: std.replay.Window
-}
-
-fn check_limits(l: Limits) -> Result[(), SframeError] {
-    if l.frame < 1 || l.frame > (1 << 30) || l.window < 64 || l.window > 4096 || l.keys < 1 ||
-        l.keys > 256 || l.ranges > 1024 || (l.jump != 0 && l.jump < l.window) {
-        return Error(Invalid)
-    }
-    Ok(())
 }
 
 // The most steps one call moves a schedule from the step of its imported bytes (TLS-8).
@@ -410,7 +389,7 @@ pub fn seal(mut s: Sender, metadata: Bytes, plain: Bytes, mut out: Bytes) -> Res
     if !is_rfc(s.framing) {
         return Error(Framing)
     }
-    if list.len(plain) > s.limits.frame {
+    if list.len(plain) > s.limits.frame_bytes {
         return Error(Invalid)
     }
     let h = Header(kid: s.kid, ctr: s.next)
@@ -559,9 +538,12 @@ fn follow_check(r: Receiver, f: Follow) -> Result[u64, SframeError] {
     check_generation(f.generation, f.bits)?
     let span: u64 = 1 << w8(f.bits)
     let forward: u64 = w8(f.forward)
-    let keep: u64 = w8(f.keep)
-    if forward < 1 || forward > 16 || keep < forward || keep > 16 || keep + 1 + forward > span {
+    let keep: u64 = w8(r.limits.kept_steps)
+    if forward < 1 || forward > 16 {
         return Error(Invalid)
+    }
+    if keep < forward || keep + 1 + forward > span {
+        return Error(Setting(string.from("place.sframe.kept_steps")))
     }
     let ahead = distance(f.at, f.step)?
     let first = f.generation << w8(f.bits)
@@ -628,8 +610,8 @@ pub fn install_ratcheted(mut r: Receiver, f: Follow, take keys: schedule.Schedul
     map.insert(mut r.slots, id, take slot)
     list.push(mut r.claims, Claim(first, bits: f.bits))
     map.insert(mut r.generations, first, Generation(first, bits: f.bits, forward: f.forward,
-        keep: f.keep, step: f.step, keys: take owned))
-    r.used += w8(f.keep) + 1
+        keep: r.limits.kept_steps, step: f.step, keys: take owned))
+    r.used += w8(r.limits.kept_steps) + 1
     Ok(())
 }
 
@@ -950,7 +932,7 @@ pub fn open(mut r: Receiver, metadata: Bytes, frame: Bytes, mut out: Bytes) -> R
         return Error(Discarded(Malformed))
     }
     let n = list.len(frame)
-    if n > r.limits.frame + 17 + TAG {
+    if n > r.limits.frame_bytes + 17 + TAG {
         return Error(Discarded(Malformed))
     }
     let (h, hlen) = decode_header(frame, 0) ?=> |_| Discarded(Malformed)

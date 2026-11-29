@@ -53,7 +53,7 @@ fn sender(take end: Sender) -> u64 waits {
     let Sender(socket: take owned, clock) = take end
     let mut socket = take owned
     let mut sent: history.History[Bytes] = result.unwrap(history.history(128, 2000 * MS))
-    let mut p: pacer.Pacer[Queued] = result.unwrap(pacer.pacer(256, 2.5, 0, 12))
+    let mut p: pacer.Pacer[Queued] = result.unwrap(pacer.pacer(256, 2.5, 0, 12, profile.DEFAULT))
     pacer.set_rate(mut p, 4000000, 0)
     let empty = ext.writer()
     let mut next = 0u64
@@ -428,7 +428,8 @@ fn cc_sender(take end: CcSender) -> Targets waits {
     let mut log = result.unwrap(twcc.send_log(slots))
     let mut b = result.unwrap(bwe.bwe(bwe.Config(start_bps: 300000, min_bps: 30000,
         max_bps: 10000000, arrival_slots: slots)))
-    let mut p: pacer.Pacer[u64] = result.unwrap(pacer.pacer(1024, 2.5, 0, int.truncate(HEADER)))
+    let mut p: pacer.Pacer[u64] = result.unwrap(pacer.pacer(1024, 2.5, 0, int.truncate(HEADER),
+        profile.DEFAULT))
     pacer.set_rate(mut p, bwe.target(b), 0)
     let mut targets = Targets(at: list.new(), bps: list.new())
     let mut offer = 0u64

@@ -325,7 +325,8 @@ fn established_as(seed: u64, offer_bytes: Bytes, who: peer.Participant, client: 
     pacer_packets: u32, ufrag: Bytes) -> Rig {
     established_limits(seed, offer_bytes, who, client, peer.PeerLimits(sections: 8, down_tracks: 4,
         rtx_bytes: 1048576, pacer_packets: pacer_packets, start_bps: 300000,
-        dtls_transport: peer.DTLS_DEFAULT, repair_profile: peer.DEFAULT_REPAIR), ufrag)
+        dtls_transport: peer.DTLS_DEFAULT, repair_profile: peer.DEFAULT_REPAIR,
+        rtp_profile: peer.DEFAULT_RTP_PROFILE), ufrag)
 }
 
 /// The same, with the session's `limits`.
@@ -424,7 +425,8 @@ fn handshake(seed: u64, offer_bytes: Bytes, who: peer.Participant, client: Addr,
 @test
 fn sfu_srtp_startup_refusal_is_terminal() -> Result[(), ()] {
     let limits = peer.PeerLimits(sections: 8, down_tracks: 4, rtx_bytes: 1048576, pacer_packets: 64,
-        start_bps: 300000, dtls_transport: peer.DTLS_DEFAULT, repair_profile: peer.DEFAULT_REPAIR)
+        start_bps: 300000, dtls_transport: peer.DTLS_DEFAULT, repair_profile: peer.DEFAULT_REPAIR,
+        rtp_profile: peer.DEFAULT_RTP_PROFILE)
     let who = peer.Participant(gen: Gen(id: 1, epoch: 1), room: RoomId(7))
     let (take rig, Some(reason)) = handshake(45, session_offer(), who, client_addr(), limits,
         b"server", true) else {
@@ -467,7 +469,8 @@ fn sfu_dtls_fragments_to_the_session_mtu() -> Result[(), ()] {
     transport.mtu = 256
     transport.max_message = 65536
     let limits = peer.PeerLimits(sections: 8, down_tracks: 4, rtx_bytes: 1048576, pacer_packets: 64,
-        start_bps: 300000, dtls_transport: transport, repair_profile: peer.DEFAULT_REPAIR)
+        start_bps: 300000, dtls_transport: transport, repair_profile: peer.DEFAULT_REPAIR,
+        rtp_profile: peer.DEFAULT_RTP_PROFILE)
     let who = peer.Participant(gen: Gen(id: 1, epoch: 1), room: RoomId(7))
     let _ = established_limits(44, session_offer(), who, client_addr(), limits, b"server")
     Ok(())

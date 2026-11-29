@@ -9,6 +9,7 @@ pkg_v1.Package(
         ("data.hirsel", "codec"),
         ("datagram_prefix.hirsel", "codec"),
         ("types.hirsel", "moq"),
+        ("settings.hirsel", "moq"),
         ("link.hirsel", "moq"),
         ("transport_native.hirsel", "moq"),
         ("transport_web.hirsel", "moq"),

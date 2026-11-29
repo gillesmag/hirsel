@@ -61,19 +61,20 @@ pub fn listener_bytes(l: CascadeLink, plane: units.Plane, queues: units.MediaQue
     let net_bytes: u64 = (int.widen(slots) : u64) * int.widen(stride)
     let rings = units.virtual_inbox_bytes(l.unit, total, plane, queues)
     let buffers = io_seq_price(1, 64 * width) + io_seq_price(bytes[UdpPacket], 64) + io_seq_price(1,
-        LINK_SEND_BATCH * 1472) + io_seq_price(bytes[UdpTx], LINK_SEND_BATCH) + io_seq_price(
-        bytes[quic.Output], LINK_SEND_BATCH)
+        LINK_SEND_BATCH * int.widen(LINK_UDP_MTU)) + io_seq_price(bytes[UdpTx], LINK_SEND_BATCH) +
+        io_seq_price(bytes[quic.Output], LINK_SEND_BATCH)
     int.saturating_add(l.transport_bytes, rings + net_bytes + buffers + controls + 65536)
 }
 
 pub fn listener_valid(l: CascadeLink, index: u16, queues: units.MediaQueues) -> bool {
     l.unit == index && l.limits.rooms != 0 && l.limits.layers != 0 && l.limits.lease_ms != 0 &&
-        l.max_connections != 0 && l.transport_bytes != 0 && queues.datagram_bytes >= 1472
+        l.max_connections != 0 && l.transport_bytes != 0 && queues.datagram_bytes >= LINK_UDP_MTU
 }
 
 pub fn start_cascade(tasks: Tasks, net: Net, clock: Clock, random: Random,
     take listener: CascadeLink, plane: units.Plane, queues: units.MediaQueues, timing: units.Timing,
     total: u16, grant: u64, until: u64) -> Result[Running, StartError] waits {
+    check_path(listener.limits) ?=> |take e| Link(take e)
     let c: Result[(Client[Result[Hello, StartError]], Inbox[Result[Hello, StartError]]), Capacity] =
         conn.new(1, bytes 0)
     let (hello, take inbox) = c ?=> |cap| Capacity(cap)

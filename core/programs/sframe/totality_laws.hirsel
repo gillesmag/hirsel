@@ -75,14 +75,15 @@ fn sframe_total_law(wire: Bytes) -> Result[(), String] {
         }
     }
     // 3. The receivers return for every frame, under fixed and ratcheted key ids.
-    let l = sframe.limits()
+    let mut l = sframe.limits()
+    l.kept_steps = 1
     for k in 0u64 .. 3 {
         let framing = framing_of(k)
         let mut r = receiver_for(framing, 300, base_of(1), 0, l)
         let mut out = room(len + 16)
         let _ = open_any(mut r, framing, unhex("0a0b"), wire, mut out)
     }
-    let mut f = follower(sframe.Follow(generation: 1, bits: 2, step: 3, at: 0, forward: 1, keep: 1,
+    let mut f = follower(sframe.Follow(generation: 1, bits: 2, step: 3, at: 0, forward: 1,
         floor: 0), counting(), l)
     let mut out = room(len + 16)
     let _ = sframe.open(mut f, unhex("0a0b"), wire, mut out)

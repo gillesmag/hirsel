@@ -842,9 +842,9 @@ fn deliver_object[D](mut s: Session, mut io: LinkIo[D], take obj: Object, props_
             return
         }
     }
-    if list.len(s.guards[gi].seen) >= 1024 {
-        let old = list.remove(mut s.guards[gi].seen, 0)
-        s.seen_bytes -= old.charge
+    if list.len(s.guards[gi].seen) >= s.duplicate_entries {
+        fail_session(mut s, mut io, ERR_INTERNAL_ERROR, b"duplicate guard entry limit", mut out)
+        return
     }
     let charge = 4 * bytes[SeenObj] + rounded_bytes(list.len(obj.properties)) +
         quic.payload_retained_bytes(obj.payload)

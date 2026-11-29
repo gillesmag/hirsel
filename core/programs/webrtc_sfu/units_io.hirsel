@@ -5,7 +5,10 @@ pub type Timing: key {
     control_send_ns: u64
 }
 
-pub const DEFAULT_TIMING: Timing = Timing(idle_poll_ns: 50000000, media_send_ns: 5000000,
+/// The maximum delay for rechecking work after a lost unit doorbell.
+pub const MAX_IDLE_POLL_NS: u64 = 50000000
+
+pub const DEFAULT_TIMING: Timing = Timing(idle_poll_ns: MAX_IDLE_POLL_NS, media_send_ns: 5000000,
     control_send_ns: 5000000)
 
 pub fn set_timing(mut u: Unit, timing: Timing) {

@@ -27,7 +27,8 @@ pub type Limits: key {
     filter_ranges: u16,
     max_early_streams: u16,
     max_timeout_ms: u64,
-    max_buffered: u64
+    max_buffered: u64,
+    duplicate: DuplicatePolicy
 }
 
 pub type MoqError = Closed | Role | State | Limit | Track | InvalidParam | Wire(codec.WireError)
@@ -401,6 +402,7 @@ pub opaque type Session {
     link: LinkId,
     address_mode: AddressMode,
     limits: Limits,
+    duplicate_entries: u64,
     phase: SessionPhase,
     ingress_failure: Option[Causes],
     scope: Option[Scope],

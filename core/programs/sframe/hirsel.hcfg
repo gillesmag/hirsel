@@ -4,6 +4,7 @@ pkg_v1.Package(
     charge: ChargeV1,
     sources: [
         ("sframe.hirsel", "sframe"),
+        ("settings.hirsel", "sframe"),
         ("ranged.hirsel", "sframe"),
         ("ranges.hirsel", "ranges"),
     ],

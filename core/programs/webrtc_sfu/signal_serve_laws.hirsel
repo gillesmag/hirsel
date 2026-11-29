@@ -176,9 +176,10 @@ fn service_answers_over_the_room(c: Clock, random: Random, tasks: Tasks, net: Ne
     let pool = signal.Pool(tasks: tasks, net: net, clock: c, random: random, binds: binds,
         policy: sdp.default_policy(), session: peer.PeerLimits(sections: 8, down_tracks: 4,
         rtx_bytes: 1048576, pacer_packets: 64, start_bps: 300000, dtls_transport: peer.DTLS_DEFAULT,
-        repair_profile: peer.DEFAULT_REPAIR), limits: limits, timing: signal.DEFAULT_TIMING,
-        queues: units.DEFAULT_MEDIA_QUEUES, orders: take orders, reports: take reports,
-        until: until, relay: None, bridge: Some(take bridge_link), cascade: None)
+        repair_profile: peer.DEFAULT_REPAIR, rtp_profile: peer.DEFAULT_RTP_PROFILE), limits: limits,
+        timing: signal.DEFAULT_TIMING, queues: units.DEFAULT_MEDIA_QUEUES, orders: take orders,
+        reports: take reports, until: until, relay: None, bridge: Some(take bridge_link),
+        cascade: None)
     let served = signal.serve_pool(take pool)
     let answer = result.unwrap(task.join(take browser))
     let bridge_ok = result.unwrap(task.join(take bridge_orders))
@@ -249,9 +250,10 @@ fn pool_cascade_refused_before_configuration(c: Clock, random: Random, tasks: Ta
     let pool = signal.Pool(tasks: tasks, net: net, clock: c, random: random, binds: binds,
         policy: sdp.default_policy(), session: peer.PeerLimits(sections: 1, down_tracks: 1,
         rtx_bytes: 65536, pacer_packets: 8, start_bps: 300000, dtls_transport: peer.DTLS_DEFAULT,
-        repair_profile: peer.DEFAULT_REPAIR), limits: limits, timing: signal.DEFAULT_TIMING,
-        queues: units.DEFAULT_MEDIA_QUEUES, orders: take orders, reports: take reports,
-        until: host.mono_ns(c), relay: None, bridge: None, cascade: Some(take cascade_link))
+        repair_profile: peer.DEFAULT_REPAIR, rtp_profile: peer.DEFAULT_RTP_PROFILE), limits: limits,
+        timing: signal.DEFAULT_TIMING, queues: units.DEFAULT_MEDIA_QUEUES, orders: take orders,
+        reports: take reports, until: host.mono_ns(c), relay: None, bridge: None, cascade: Some(
+        take cascade_link))
     match signal.serve_pool(take pool) {
         Error(CascadeUnavailable) => (),
         Ok(()) => fail("serving pool accepted a cascade link without a term authority"),

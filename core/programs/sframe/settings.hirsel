@@ -1,0 +1,77 @@
+pub type Limits {
+    frame_bytes: u64,
+    window: u64,
+    keys: u64,
+    ranges: u64,
+    jump: u64,
+    kept_steps: u8
+}
+
+pub type Settings {
+    /// Defaults to 4,194,304 bytes. Refuses zero or values above 2^30.
+    /// Caps seal input. Open bounds the wire envelope including its framing overhead.
+    frame_bytes: Option[u64],
+    /// Defaults to 128 counters per receiving key. Refuses widths outside 64 through 4,096.
+    window: Option[u64],
+    /// Defaults to 16 receiving key slots. Refuses counts outside 1 through 256.
+    /// A ratcheted generation's retained steps and current key must fit the available slots.
+    keys: Option[u64],
+    /// Defaults to 256 clear ranges. Refuses values above 1,024.
+    ranges: Option[u64],
+    /// Defaults to zero, which allows any forward counter gap.
+    /// Refuses a positive jump below the replay window width.
+    jump: Option[u64],
+    /// Defaults to zero for a receiver that only opens fixed keys. Refuses values above 16
+    /// or retention plus its current key above the key slot limit. A ratcheted generation
+    /// requires retention at least as large as its forward allowance and space for both in its KID span.
+    kept_steps: Option[u8],
+}
+
+pub fn limits() -> Limits {
+    resolve_limits(Settings(frame_bytes: None, window: None, keys: None, ranges: None, jump: None,
+        kept_steps: None))
+}
+
+fn configured[T: plain](setting: Option[T], default_value: T) -> T {
+    match setting {
+        Some(value) => value,
+        None => default_value,
+    }
+}
+
+fn resolve_limits(settings: Settings) -> Limits {
+    Limits(frame_bytes: configured(settings.frame_bytes, 4194304), window: configured(
+        settings.window, 128), keys: configured(settings.keys, 16), ranges: configured(
+        settings.ranges, 256), jump: configured(settings.jump, 0), kept_steps: configured(
+        settings.kept_steps, 0))
+}
+
+pub fn read_limits(input: Bytes, envelope: std.data.Limits) -> Result[Limits, std.data.DataError] {
+    let witness: std.data.Witness[Settings] = std.data.witness("sframe")
+    Ok(resolve_limits(std.data.decode(witness, input, envelope)?))
+}
+
+fn check_limits(l: Limits) -> Result[(), SframeError] {
+    if l.frame_bytes < 1 || l.frame_bytes > (1 << 30) {
+        return Error(Setting(string.from("place.sframe.frame_bytes")))
+    }
+    if l.window < 64 || l.window > 4096 {
+        return Error(Setting(string.from("place.sframe.window")))
+    }
+    if l.keys < 1 || l.keys > 256 {
+        return Error(Setting(string.from("place.sframe.keys")))
+    }
+    if l.ranges > 1024 {
+        return Error(Setting(string.from("place.sframe.ranges")))
+    }
+    if l.jump != 0 && l.jump < l.window {
+        return Error(Setting(string.from("place.sframe.jump")))
+    }
+    if l.kept_steps > 16 {
+        return Error(Setting(string.from("place.sframe.kept_steps")))
+    }
+    if w8(l.kept_steps) + 1 > l.keys {
+        return Error(Keys)
+    }
+    Ok(())
+}

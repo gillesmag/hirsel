@@ -1,0 +1,28 @@
+pub type DuplicateSettings {
+    /// Defaults to 1,024 retained entries per track. Refuses zero.
+    /// A new entry beyond this count or the session's evidence byte budget closes
+    /// the session with INTERNAL_ERROR before delivering the object.
+    duplicate_entries: Option[u32],
+}
+
+pub opaque type DuplicatePolicy: key = DuplicatePolicy(u32)
+
+pub const DEFAULT_DUPLICATES: DuplicatePolicy = DuplicatePolicy(1024)
+
+pub type DuplicateSettingsError = Data(std.data.DataError) | Range(String)
+
+pub fn duplicate_policy(settings: DuplicateSettings) -> Result[DuplicatePolicy,
+    DuplicateSettingsError] {
+    match settings.duplicate_entries {
+        None => Ok(DEFAULT_DUPLICATES),
+        Some(0) => Error(Range(string.from("place.moq.duplicate_entries"))),
+        Some(count) => Ok(DuplicatePolicy(count)),
+    }
+}
+
+pub fn read_duplicate_policy(input: Bytes, envelope: std.data.Limits) -> Result[DuplicatePolicy,
+    DuplicateSettingsError] {
+    let witness: std.data.Witness[DuplicateSettings] = std.data.witness("moq")
+    let settings = std.data.decode(witness, input, envelope) ?=> |take e| Data(take e)
+    duplicate_policy(settings)
+}

@@ -5,11 +5,11 @@
 /// oracle: Python hmac over RFC 9605 §5.1: base_key[1] for base 00..0f.
 @test
 fn ratchet_steps() -> Result[(), ()] {
-    let l = sframe.limits()
+    let mut l = sframe.limits()
+    l.kept_steps = 1
     let one = unhex("fb75d8d5782da6c6cbf18ac43eca5da9e47f7e6ac7926a78e486226bd2af0f87")
     check(sframe.ratchet_key(counting()) == one, "base_key[1] differs from RFC 9605 §5.1")
-    let follow = sframe.Follow(generation: 1, bits: 2, step: 0, at: 0, forward: 1, keep: 1,
-        floor: 0)
+    let follow = sframe.Follow(generation: 1, bits: 2, step: 0, at: 0, forward: 1, floor: 0)
     {
         let mut s = ratchet_sender(1, 2, 1, 1, one, l)
         let mut r = follower(follow, counting(), l)
@@ -33,7 +33,8 @@ fn ratchet_steps() -> Result[(), ()] {
 /// oracle: oracle.py (Python hmac and cryptography over RFC 9605 §§4.4 and 5.1): "hirsel" at step 3, KID 7, CTR 0 from 00..0f.
 @test
 fn ratchet_resume() -> Result[(), ()] {
-    let l = sframe.limits()
+    let mut l = sframe.limits()
+    l.kept_steps = 1
     let scheme: sframe.Scheme = Ratcheted(sframe.Ratchet(generation: 1, bits: 2, step: 3))
     let back = match sframe.sender(suite(), Rfc, scheme, sending(counting(), 4, 2), 4, sframe.Mark(
         ctr: 0, volume: 0), l) {
@@ -48,11 +49,11 @@ fn ratchet_resume() -> Result[(), ()] {
         "a sender resumed at step 3 differs from oracle.py's frame")
     let mut q = result.unwrap(sframe.receiver(suite(), Rfc, l))
     match sframe.install_ratcheted(mut q, sframe.Follow(generation: 1, bits: 2, step: 3, at: 4,
-        forward: 1, keep: 1, floor: 0), receiving(counting())) {
+        forward: 1, floor: 0), receiving(counting())) {
         Error((Invalid, _)) => {},
         _ => fail("a Follow with at past its step is not Invalid"),
     }
-    let mut r = follower(sframe.Follow(generation: 1, bits: 2, step: 3, at: 0, forward: 1, keep: 1,
+    let mut r = follower(sframe.Follow(generation: 1, bits: 2, step: 3, at: 0, forward: 1,
         floor: 0), counting(), l)
     let mut back_out = room(64)
     let o = open_ok(sframe.open(mut r, b"", wire, mut back_out))
@@ -95,9 +96,9 @@ fn step_frame(step: u64, ctr: u64) -> Bytes {
 /// oracle: SFRAME-8's bounds: 1 <= d <= forward, keep steps retained, keep >= forward, keep + 1 + forward <= 2^bits, and a generation is generation << bits with generation < 2^(64 - bits).
 @test
 fn forward_bounds() -> Result[(), ()] {
-    let l = sframe.limits()
-    let follow = sframe.Follow(generation: 3, bits: 4, step: 5, at: 5, forward: 2, keep: 2,
-        floor: 0)
+    let mut l = sframe.limits()
+    l.kept_steps = 2
+    let follow = sframe.Follow(generation: 3, bits: 4, step: 5, at: 5, forward: 2, floor: 0)
     let mut r = follower(follow, steps(counting(), 5), l)
     let mut forged = step_frame(7, 0)
     let n = list.len(forged)
@@ -113,15 +114,18 @@ fn forward_bounds() -> Result[(), ()] {
         "a removal of an oversized generation answers true")
     check(opened(open_rfc(mut r, b"", step_frame(5, 3))),
         "a removal of an oversized generation removed generation 3")
-    let unsound =[sframe.Follow(generation: 1, bits: 4, step: 0, at: 0, forward: 2, keep: 1,
-        floor: 0), sframe.Follow(generation: 9, bits: 2, step: 0, at: 0, forward: 2, keep: 2,
-        floor: 0)]
-    for bad in unsound {
-        let mut q = result.unwrap(sframe.receiver(suite(), Rfc, l))
-        match sframe.install_ratcheted(mut q, bad, receiving(counting())) {
-            Error((Invalid, _)) => {},
-            _ => fail("an unsound Follow is accepted"),
-        }
+    let mut short = l
+    short.kept_steps = 1
+    let mut short_receiver = result.unwrap(sframe.receiver(suite(), Rfc, short))
+    match sframe.install_ratcheted(mut short_receiver, follow, receiving(counting())) {
+        Error((Setting(key), _)) if key == "place.sframe.kept_steps" => {},
+        _ => fail("a generation admitted retention below its forward allowance"),
+    }
+    let mut narrow = result.unwrap(sframe.receiver(suite(), Rfc, l))
+    let bad = sframe.Follow(generation: 9, bits: 2, step: 0, at: 0, forward: 2, floor: 0)
+    match sframe.install_ratcheted(mut narrow, bad, receiving(counting())) {
+        Error((Setting(key), _)) if key == "place.sframe.kept_steps" => {},
+        _ => fail("a generation admitted a retention and forward span that aliases KIDs"),
     }
     held(sframe.advance(mut r, 4, 3, 8, receiving(counting()), 0, 0))
     check(opened(open_rfc(mut r, b"", step_frame(6, 1))), "advance dropped a step within keep")
@@ -132,7 +136,8 @@ fn forward_bounds() -> Result[(), ()] {
     held(sframe.advance(mut r, 4, 3, 13, receiving(steps(counting(), 10)), 10, 0))
     check(opened(open_rfc(mut r, b"", step_frame(13, 0))),
         "advance does not re-key a lagging receiver")
-    let jl = sframe.Limits(frame: 4096, window: 64, keys: 16, ranges: 4, jump: 64)
+    let jl = sframe.Limits(frame_bytes: 4096, window: 64, keys: 16, ranges: 4, jump: 64,
+        kept_steps: 2)
     let mut j = follower(follow, steps(counting(), 5), jl)
     check(too_far(open_rfc(mut j, b"", step_frame(7, 65))),
         "a step's first frame more than jump above 0 is not TooFar")
@@ -151,9 +156,9 @@ fn forward_bounds() -> Result[(), ()] {
 /// oracle: SFRAME-14's candidate rules: one kept candidate per generation, the openers max(1, d - keep) <= j < d issued all or nothing, and an opener is 1024 bytes (TLS-8's charges).
 @test
 fn candidate_cases() -> Result[(), ()] {
-    let l = sframe.limits()
-    let follow = sframe.Follow(generation: 3, bits: 4, step: 5, at: 5, forward: 2, keep: 2,
-        floor: 0)
+    let mut l = sframe.limits()
+    l.kept_steps = 2
+    let follow = sframe.Follow(generation: 3, bits: 4, step: 5, at: 5, forward: 2, floor: 0)
     let mut r = follower(follow, steps(counting(), 5), l)
     let mut forged = step_frame(7, 0)
     let n = list.len(forged)
@@ -190,9 +195,9 @@ fn candidate_cases() -> Result[(), ()] {
 /// oracle: SFRAME-8: any overlap of the schedule's send block with the generation block is Invalid before opener issue; edge-adjacent blocks do not overlap, and a generation ending at u64::MAX is a valid block.
 @test
 fn send_block_overlap() -> Result[(), ()] {
-    let l = sframe.limits()
-    let follow = sframe.Follow(generation: 3, bits: 4, step: 5, at: 5, forward: 2, keep: 2,
-        floor: 0)
+    let mut l = sframe.limits()
+    l.kept_steps = 2
+    let follow = sframe.Follow(generation: 3, bits: 4, step: 5, at: 5, forward: 2, floor: 0)
     let mut q = result.unwrap(sframe.receiver(suite(), Rfc, l))
     let install_keys = sending(base_of(70), 49, 0)
     let install_refused = result.unwrap(bound bytes 0 {
@@ -214,8 +219,77 @@ fn send_block_overlap() -> Result[(), ()] {
     let mut edge_receiver = result.unwrap(sframe.receiver(suite(), Rfc, l))
     held(sframe.install_ratcheted(mut edge_receiver, follow, sending(base_of(74), 64, 4)))
     let top = sframe.Follow(generation: 0x0fffffffffffffff, bits: 4, step: 0, at: 0, forward: 1,
-        keep: 1, floor: 0)
+        floor: 0)
     let mut highest = result.unwrap(sframe.receiver(suite(), Rfc, l))
     held(sframe.install_ratcheted(mut highest, top, receiving(base_of(75))))
+    Ok(())
+}
+
+/// bug: A settings document can admit an unsafe receiver window or bypass the configured frame and retention bounds.
+/// oracle: SFRAME-2 and SFRAME-7. The receiver refuses widths outside 64 through 4096 and a bounded jump smaller than the window. A frame beyond the configured wire envelope is malformed even with a valid tag.
+@test
+fn receiver_operator_settings() -> Result[(), ()] {
+    let mut limits = sframe.limits()
+    limits.window = 63
+    match sframe.receiver(suite(), Rfc, limits) {
+        Error(Setting(key)) if key == "place.sframe.window" => {},
+        _ => fail("a receiver admitted a window below 64"),
+    }
+    limits.window = 4097
+    match sframe.receiver(suite(), Rfc, limits) {
+        Error(Setting(key)) if key == "place.sframe.window" => {},
+        _ => fail("a receiver admitted a window above 4096"),
+    }
+    limits.window = 64
+    limits.jump = 63
+    match sframe.receiver(suite(), Rfc, limits) {
+        Error(Setting(key)) if key == "place.sframe.jump" => {},
+        _ => fail("a finite jump admitted a value smaller than the window"),
+    }
+    limits.jump = 0
+    for frame_bytes in[0u64, (1u64 << 30) + 1] {
+        limits.frame_bytes = frame_bytes
+        match sframe.receiver(suite(), Rfc, limits) {
+            Error(Setting(key)) if key == "place.sframe.frame_bytes" => {},
+            _ => fail("a receiver admitted an unrepresentable frame limit"),
+        }
+    }
+    limits.frame_bytes = 1
+    for keys in[0u64, 257u64] {
+        limits.keys = keys
+        match sframe.receiver(suite(), Rfc, limits) {
+            Error(Setting(key)) if key == "place.sframe.keys" => {},
+            _ => fail("a receiver admitted an invalid key slot limit"),
+        }
+    }
+    limits.keys = 2
+    limits.ranges = 1025
+    match sframe.receiver(suite(), Rfc, limits) {
+        Error(Setting(key)) if key == "place.sframe.ranges" => {},
+        _ => fail("a receiver admitted an unrepresentable layout"),
+    }
+    limits.ranges = 0
+    limits.kept_steps = 17
+    match sframe.receiver(suite(), Rfc, limits) {
+        Error(Setting(key)) if key == "place.sframe.kept_steps" => {},
+        _ => fail("a receiver admitted retention above 16"),
+    }
+    limits.kept_steps = 2
+    match sframe.receiver(suite(), Rfc, limits) {
+        Error(Keys) => {},
+        _ => fail("a receiver admitted more retained keys than slots"),
+    }
+    let decode = std.data.Limits(input_bytes: 256, depth: 8, nodes: 16, collection: 8,
+        decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1)
+    let decoded = result.unwrap(sframe.read_limits(b"sframe.Settings(frame_bytes: Some(1))",
+        decode))
+    let base = base_of(5)
+    let mut recv = receiver_for(Rfc, 5, base, 0, decoded)
+    let mut send = sender_at(Rfc, 5, 0, base, sframe.limits())
+    let wire = seal_rfc(mut send, b"", b"an authenticated frame past the receiver wire bound")
+    match open_rfc(mut recv, b"", wire) {
+        Error(Discarded(Malformed)) => {},
+        _ => fail("a frame beyond the configured wire envelope opened"),
+    }
     Ok(())
 }

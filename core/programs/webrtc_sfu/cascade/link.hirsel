@@ -3,9 +3,6 @@
 // datagram framing.
 pub const ALPN: String = "hirsel-cascade-1"
 
-/// CAS-2 / O5: minimum validated QUIC datagram payload before a link carries media.
-pub const MIN_MTU_PAYLOAD: u64 = 1400
-
 pub const MAX_LAYER_NUM: u32 = 0xffffffff
 
 /// CAS-6: maximum stream/media `LinkEvent`s emitted by one `process_events` / `drive_links` drain.
@@ -24,6 +21,7 @@ pub const ERR_ALPN: u64 = 0xca03
 pub const ERR_BAD_PEER: u64 = 0xca04
 
 pub type LinkLimits: key + cross {
+    mtu: u64,
     rooms: u32,
     layers: u32,
     link_bytes: u64,
@@ -34,8 +32,9 @@ pub type LinkLimits: key + cross {
 
 pub type CascadeError = Term(u64) | Router(router.RouterError)
 
-pub type LinkError = UnknownLink | NotReady | MtuTooSmall | RoomsLimit | LayersLimit | RoomExists
-    | UnknownRoom | LayerRollover | Quic(quic.QuicError) | Wire(WireError) | Dir(DirError)
+pub type LinkError: cross + send = UnknownLink | NotReady | MtuTooSmall | RoomsLimit | LayersLimit
+    | RoomExists | UnknownRoom | LayerRollover | Setting(String) | Quic(quic.QuicError) | Wire(
+    WireError) | Dir(DirError)
 
 pub type LayerInfo {
     room_num: u32,
@@ -126,7 +125,7 @@ pub opaque type LinkHub {
 }
 
 pub fn default_link_limits() -> LinkLimits {
-    LinkLimits(rooms: 64, layers: 256, link_bytes: 1048576, lease_ms: DEFAULT_LEASE_MS,
+    LinkLimits(mtu: 1400, rooms: 64, layers: 256, link_bytes: 1048576, lease_ms: DEFAULT_LEASE_MS,
         drift_ppm: DEFAULT_DRIFT_PPM, guard_ms: DEFAULT_GUARD_MS)
 }
 
@@ -144,8 +143,7 @@ pub fn cascade_transport(limits: LinkLimits, take client_pins: Option[List[quic.
         alpn: take alpn, client_pins: take client_pins)
 }
 
-/// Build the QUIC endpoint config for a cascade node, with `max_mtu >= 1500` so
-/// DPLPMTUD can validate at least `MIN_MTU_PAYLOAD` (1,400 B) of datagram payload.
+/// Build the standalone endpoint whose MTU bounds the cascade path setting.
 pub fn cascade_endpoint_config(r: Random, max_connections: u32) -> quic.EndpointConfig {
     let mut k1: Bytes = list.with_capacity(32)
     host.random(r, mut k1)
@@ -153,9 +151,10 @@ pub fn cascade_endpoint_config(r: Random, max_connections: u32) -> quic.Endpoint
     host.random(r, mut k2)
     let reset_key = result.unwrap(secret.seal(take k1, "mac"))
     let token_key = result.unwrap(secret.seal(take k2, "kdf"))
-    quic.EndpointConfig(member: 0, members: 1, cid_len: 8, max_mtu: 1472, retry: Never,
-        reset_key: take reset_key, token_key: take token_key, limits: quic.EndpointLimits(
-        connections: max_connections, unvalidated: max_connections, datagram_bytes: 1048576))
+    quic.EndpointConfig(member: 0, members: 1, cid_len: LINK_CID_BYTES, max_mtu: LINK_UDP_MTU,
+        retry: Never, reset_key: take reset_key, token_key: take token_key,
+        limits: quic.EndpointLimits(connections: max_connections, unvalidated: max_connections,
+        datagram_bytes: 1048576))
 }
 
 fn flatten_peer_pins(bindings: List[PeerPins]) -> List[quic.handshake.Pin] {
@@ -216,6 +215,7 @@ fn hello_allowed(hub: LinkHub, i: u64, claimed: NodeId) -> bool {
 pub fn link_hub(local_node: NodeId, r: Random, limits: LinkLimits,
     take identity: quic.handshake.Identity, take bindings: List[PeerPins], max_connections: u32) ->
     Result[LinkHub, LinkError] {
+    check_path(limits)?
     let cfg = cascade_endpoint_config(r, max_connections)
     let mtu: u64 = int.widen(cfg.max_mtu)
     let flat_pins = flatten_peer_pins(bindings)
@@ -447,12 +447,12 @@ fn media_capacity(hub: LinkHub, i: u64) -> u64 {
     quic.max_datagram_payload(hub.ep, hub.links[i].handle)
 }
 
-/// Whether link `h` currently meets the 1,400-byte validated payload floor.
+/// Whether link `h` currently meets its configured validated payload floor.
 pub fn mtu_ready(hub: LinkHub, h: quic.ConnectionHandle) -> bool {
     let Some(i) = link_at(hub, h) else {
         return false
     }
-    media_capacity(hub, i) >= MIN_MTU_PAYLOAD
+    media_capacity(hub, i) >= hub.limits.mtu
 }
 
 /// Send one canonical RTP packet as a QUIC datagram tagged with `room_num` (CAS-2, QUIC-7).
@@ -465,7 +465,7 @@ pub fn send_media(mut hub: LinkHub, h: quic.ConnectionHandle, room_num: u32, lay
         Some(i) => media_capacity(hub, i),
         None => 0,
     }
-    if capacity < MIN_MTU_PAYLOAD || quic.payload_len(rtp) > capacity - MEDIA_HEADER_LEN {
+    if capacity < hub.limits.mtu || quic.payload_len(rtp) > capacity - MEDIA_HEADER_LEN {
         hub.counts.mtu_refused += 1
         return Error(MtuTooSmall)
     }
@@ -657,7 +657,7 @@ pub fn process_events(mut hub: LinkHub, take raw: List[quic.Event], mut out: Lis
     }
     // Report transitions to ready, including after the path falls below the floor.
     for i in 0u64 .. list.len(hub.links) {
-        let ready = media_capacity(hub, i) >= MIN_MTU_PAYLOAD
+        let ready = media_capacity(hub, i) >= hub.limits.mtu
         if ready && !hub.links[i].mtu_ready {
             let h = hub.links[i].handle
             list.push(mut out, LinkMtuReady(handle: h))

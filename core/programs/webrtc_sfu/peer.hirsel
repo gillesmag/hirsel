@@ -31,8 +31,11 @@ pub type PeerLimits {
     // (libwebrtc's and LiveKit's default is 300,000).
     start_bps: u64,
     dtls_transport: dtls.Transport,
-    repair_profile: RepairProfile
+    repair_profile: RepairProfile,
+    rtp_profile: rtp.profile.Profile
 }
+
+pub const DEFAULT_RTP_PROFILE: rtp.profile.Profile = rtp.profile.DEFAULT
 
 pub const DTLS_DEFAULT: dtls.Transport = dtls.DEFAULT_TRANSPORT
 
@@ -614,7 +617,7 @@ pub fn open(take local: sdp.LocalEnd, take cert: dtls.Identity, r: Random, base:
     let mut cname: Bytes = list.with_capacity(CNAME_BYTES)
     list.append(mut cname, b"hirsel-sfu")
     let pacer: rtp.pacer.Pacer[Paced] = rtp.pacer.pacer(limits.pacer_packets, PACE_FACTOR,
-        QUEUE_LIMIT_NS, RTP_HEADER) ?=> |c| Capacity(c)
+        QUEUE_LIMIT_NS, RTP_HEADER, limits.rtp_profile) ?=> |c| Capacity(c)
     let n: u64 = int.widen(limits.pacer_packets)
     let mut slab: List[Bytes] = list.new()
     let mut free: List[u32] = list.new()

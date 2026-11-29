@@ -1,0 +1,109 @@
+pub type Settings {
+    pacer: Option[Pacing],
+    red: Option[Red],
+    fec: Option[Fec],
+}
+
+pub type Pacing {
+    /// Defaults to 500,000,000 nanoseconds. Refuses zero.
+    /// Caps media and padding debt at the selected rate times this duration.
+    max_debt_ns: Option[u64],
+}
+
+pub type Red {
+    /// Defaults to 3 in units of 1/256 loss. Refuses a value at or above the distance-two rise.
+    rise_1: Option[u8],
+    /// Defaults to 13 in units of 1/256 loss. This threshold must exceed the distance-one rise.
+    rise_2: Option[u8],
+    /// Defaults to 1 in units of 1/256 loss. Refuses values above the distance-one rise or distance-two hold.
+    hold_1: Option[u8],
+    /// Defaults to 3 in units of 1/256 loss. Refuses values above the distance-two rise.
+    hold_2: Option[u8],
+    /// Defaults to 2,000,000,000 nanoseconds. Refuses zero.
+    dwell_ns: Option[u64],
+}
+
+pub type Fec {
+    /// Defaults to 100,000,000 nanoseconds. Refuses zero.
+    /// An intermediate protection level rises at this round-trip time.
+    slow_rtt_ns: Option[u64],
+}
+
+pub type RedThresholds: key + cross {
+    rise_1: u8,
+    rise_2: u8,
+    hold_1: u8,
+    hold_2: u8,
+    dwell_ns: u64,
+}
+
+pub opaque type Profile: key + cross {
+    max_debt_ns: u64,
+    red: RedThresholds,
+    slow_rtt_ns: u64,
+}
+
+pub const DEFAULT: Profile = Profile(max_debt_ns: 500000000, red: RedThresholds(rise_1: 3,
+    rise_2: 13, hold_1: 1, hold_2: 3, dwell_ns: 2000000000), slow_rtt_ns: 100000000)
+
+pub type Error = Data(std.data.DataError) | Bound(String)
+
+fn value[T: plain](selected: Option[T], default_value: T) -> T {
+    match selected {
+        Some(n) => n,
+        None => default_value,
+    }
+}
+
+pub fn resolve(settings: Settings) -> Result[Profile, Error] {
+    let mut chosen = DEFAULT
+    if let Some(pacer) = settings.pacer {
+        chosen.max_debt_ns = value(pacer.max_debt_ns, chosen.max_debt_ns)
+    }
+    if let Some(red) = settings.red {
+        chosen.red = RedThresholds(rise_1: value(red.rise_1, chosen.red.rise_1), rise_2: value(
+            red.rise_2, chosen.red.rise_2), hold_1: value(red.hold_1, chosen.red.hold_1),
+            hold_2: value(red.hold_2, chosen.red.hold_2), dwell_ns: value(red.dwell_ns,
+            chosen.red.dwell_ns))
+    }
+    if let Some(fec) = settings.fec {
+        chosen.slow_rtt_ns = value(fec.slow_rtt_ns, chosen.slow_rtt_ns)
+    }
+    if chosen.max_debt_ns == 0 {
+        return Error(Bound(string.from("place.rtp.pacer.max_debt_ns")))
+    }
+    if chosen.red.rise_1 >= chosen.red.rise_2 {
+        return Error(Bound(string.from("place.rtp.red.rise_1")))
+    }
+    if chosen.red.hold_1 > chosen.red.rise_1 || chosen.red.hold_1 > chosen.red.hold_2 {
+        return Error(Bound(string.from("place.rtp.red.hold_1")))
+    }
+    if chosen.red.hold_2 > chosen.red.rise_2 {
+        return Error(Bound(string.from("place.rtp.red.hold_2")))
+    }
+    if chosen.red.dwell_ns == 0 {
+        return Error(Bound(string.from("place.rtp.red.dwell_ns")))
+    }
+    if chosen.slow_rtt_ns == 0 {
+        return Error(Bound(string.from("place.rtp.fec.slow_rtt_ns")))
+    }
+    Ok(chosen)
+}
+
+pub fn read(input: Bytes, envelope: std.data.Limits) -> Result[Profile, Error] {
+    let witness: std.data.Witness[Settings] = std.data.witness("profile")
+    let settings = std.data.decode(witness, input, envelope) ?=> |take e| Data(take e)
+    resolve(settings)
+}
+
+pub fn max_debt_ns(p: Profile) -> u64 {
+    p.max_debt_ns
+}
+
+pub fn red_thresholds(p: Profile) -> RedThresholds {
+    p.red
+}
+
+pub fn slow_rtt_ns(p: Profile) -> u64 {
+    p.slow_rtt_ns
+}

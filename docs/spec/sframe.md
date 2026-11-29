@@ -40,12 +40,14 @@ pub fn decode_header(b: Bytes, at: u64) -> Result[(Header, u64), HeaderError]
 
 pub type Scheme = Fixed(u64) | Ratcheted(Ratchet)
 pub type Ratchet { generation: u64, bits: u8, step: u64 }
-pub type Follow { generation: u64, bits: u8, step: u64, at: u64, forward: u8, keep: u8, floor: u64 }
+pub type Follow { generation: u64, bits: u8, step: u64, at: u64, forward: u8, floor: u64 }
 
-pub type Limits { frame: u64, window: u64, keys: u64, ranges: u64, jump: u64 }
+pub type Limits { frame_bytes: u64, window: u64, keys: u64, ranges: u64, jump: u64, kept_steps: u8 }
+pub type Settings { frame_bytes: Option[u64], window: Option[u64], keys: Option[u64], ranges: Option[u64], jump: Option[u64], kept_steps: Option[u8] }
 pub fn limits() -> Limits
+pub fn read_limits(input: Bytes, envelope: std.data.Limits) -> Result[Limits, std.data.DataError]
 
-pub type SframeError = Invalid | Framing | Unreserved | Exhausted | Keys | Schedule(schedule.ScheduleError) | Capacity(Capacity)
+pub type SframeError = Invalid | Setting(String) | Framing | Unreserved | Exhausted | Keys | Schedule(schedule.ScheduleError) | Capacity(Capacity)
 pub type Discard: key = Malformed | Replayed | TooOld | TooFar | Tampered
 pub type OpenError = NoKey(u64) | Discarded(Discard) | Capacity(Capacity)
 pub type Sealed { kid: u64, ctr: u64, len: u64 }
@@ -111,20 +113,23 @@ life of each value.
 
 ### Settings
 
-`limits()` supplies the defaults for `Limits`. The caller supplies the
-ratchet settings explicitly. Constructors return `Invalid` for values
-outside the accepted domains. SFRAME-8 gives the joint constraints.
+Pass the settings decoded by `read_limits` to the sender or receiver opener.
+`limits()` selects the declared defaults. The opener binds the limits for
+the life of the value. Range and replay-jump refusals use `Setting` with
+the qualified name. An impossible key slot reservation returns `Keys`.
 
-| Setting | Default | Accepted values and unit |
-| --- | --- | --- |
-| `Limits.frame` | 4 MiB | 1 through `2^30` input frame bytes |
-| `Limits.window` | 128 | 64 through 4096 counters per receiving key |
-| `Limits.keys` | 16 | 1 through 256 key slots per receiver |
-| `Limits.ranges` | 256 | 0 through 1024 clear ranges per layout |
-| `Limits.jump` | off (0) | off or at least `Limits.window` counters |
-| `Ratchet.bits`, `Follow.bits` | explicit | 1 through 16 low KID bits |
-| `Follow.forward` | explicit | 1 through 16 steps ahead |
-| `Follow.keep` | explicit | `Follow.forward` through 16 steps behind |
+| Setting | Binding |
+| --- | --- |
+| [`place.sframe.frame_bytes`](../operator-settings.md#place-sframe-frame-bytes) | Input frame and wire envelope |
+| [`place.sframe.window`](../operator-settings.md#place-sframe-window) | Replay counters per receiving key |
+| [`place.sframe.keys`](../operator-settings.md#place-sframe-keys) | Key slots per receiver |
+| [`place.sframe.ranges`](../operator-settings.md#place-sframe-ranges) | Clear ranges per layout |
+| [`place.sframe.jump`](../operator-settings.md#place-sframe-jump) | Maximum forward counter gap |
+| [`place.sframe.kept_steps`](../operator-settings.md#place-sframe-kept-steps) | Retained steps behind each generation's current key |
+
+`Ratchet.bits` and `Follow.bits` supply one through sixteen low KID bits.
+`Follow.forward` supplies one through sixteen steps of permitted forward
+distance. SFRAME-8 checks that the generation fits the bound retention.
 
 ## SFRAME-3: The header
 
@@ -174,7 +179,7 @@ length. Success consumes one counter and the frame's volume. A refusal
 leaves the sender and output unchanged. The first applicable refusal wins.
 
 1. `Framing` for the wrong sealing operation.
-2. `Invalid` if the plaintext exceeds `Limits.frame`.
+2. `Invalid` if the plaintext exceeds `Limits.frame_bytes`.
 3. `Exhausted` if the next CTR is `2^64 − 1`, the volume is at or above its
    limit, or this seal would exceed it. A mark already at exhaustion also
    makes `reserve` return `Exhausted`.
@@ -193,7 +198,7 @@ order. On refusal the caller receives no plaintext, and the replay window
 and current ratchet step remain unchanged.
 
 1. Return `Discarded(Malformed)` for the wrong framing, a frame longer
-   than `Limits.frame + max_header_len + tag_len`, a header that fails
+   than `Limits.frame_bytes + max_header_len + tag_len`, a header that fails
    SFRAME-3, or an incomplete tag. The maximum header length is 17 bytes
    and the suite's tag is 16 bytes.
 2. Select the SFRAME-8 key by KID. If none matches, return `NoKey(kid)`.
@@ -269,10 +274,11 @@ An overlapping claim is `Invalid`, including a duplicate fixed KID,
 a fixed KID inside a generation, or an overlapping generation.
 
 `install_ratcheted` takes a schedule and a `Follow`. The generation starts
-at `Follow.step` with `Follow.floor`. The accepted settings are in
-SFRAME-2. Require `keep + 1 + forward ≤ 2^bits` so each low KID selects
-at most one retained, current or forward step. An invalid combination is
-`Invalid`. Both `install_ratcheted` and `advance` return `Invalid`
+at `Follow.step` with `Follow.floor`. Its `keep` is the receiver's
+bound `kept_steps`. Require `forward ≤ keep` and
+`keep + 1 + forward ≤ 2^bits` so each low KID selects at most one retained,
+current or forward step. These constraints refuse with
+`Setting("place.sframe.kept_steps")`. Both `install_ratcheted` and `advance` return `Invalid`
 before issuing an opener if the supplied schedule's send block overlaps
 the generation's KID block. SFRAME-14 applies to the step of the imported
 bytes.
@@ -361,7 +367,7 @@ Capacity checks use two bounds.
 ### Sealing
 
 1. Use SFRAME-5's refusal order. A sender with RFC framing returns
-   `Framing`. Return `Invalid` for an input longer than `Limits.frame`,
+   `Framing`. Return `Invalid` for an input longer than `Limits.frame_bytes`,
    a noncanonical layout, or a violation of the Annex B input rules.
    Apply the exhaustion and reservation checks to the hidden plaintext
    and full AAD. The final output-space check requests
@@ -384,7 +390,7 @@ Capacity checks use two bounds.
 ### Opening
 
 1. Refuse the wrong framing or a frame longer than
-   `wire_bound(framing, Limits.frame + T(l))` as `Discarded(Malformed)`.
+   `wire_bound(framing, Limits.frame_bytes + T(l))` as `Discarded(Malformed)`.
 2. Under Annex B, find the start codes and wire-unescape each NAL.
    Refuse a NAL outside the image of the wire escape.
 3. Let `n` be the resulting length. Require `n ≥ 20`. Read `L` from the

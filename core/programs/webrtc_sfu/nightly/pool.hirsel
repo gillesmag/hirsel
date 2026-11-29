@@ -16,7 +16,7 @@ const N3_AUDIO_SSRC: u32 = 0x71000002
 
 const N3_SESSION: peer.PeerLimits = peer.PeerLimits(sections: 2, down_tracks: 2, rtx_bytes: 1500,
     pacer_packets: 16, start_bps: 2000000, dtls_transport: peer.DTLS_DEFAULT,
-    repair_profile: peer.DEFAULT_REPAIR)
+    repair_profile: peer.DEFAULT_REPAIR, rtp_profile: peer.DEFAULT_RTP_PROFILE)
 
 const N3_ROOM: router.RoomLimits = router.RoomLimits(participants: 4, ids: 5, publications: 2,
     down_tracks: 2, audio_forward: 0, pause_delay_ms: 5000, pause: false)

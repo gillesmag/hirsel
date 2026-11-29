@@ -13,6 +13,7 @@ pkg_v1.Package(
         ("bwe.hirsel", "bwe"),
         ("bwe_loss.hirsel", "bwe"),
         ("pacer.hirsel", "pacer"),
+        ("profile.hirsel", "profile"),
         ("stats.hirsel", "stats"),
         ("loss.hirsel", "loss"),
         ("rewrite.hirsel", "rewrite"),
