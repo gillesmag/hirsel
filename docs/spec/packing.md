@@ -950,6 +950,12 @@ no listener grant. Only the serving endpoint may enter the factory. A request fo
 a published function cannot select either root. PACK-7 admits their combined imports
 before activation. A process-hosted Place enters through the Serve root.
 
+The launcher keeps a stop handle for each installed Place. For a registration
+whose captures freeze into host storage, that handle names the dormant successor.
+Taking the handle or checking for a stop leaves the Place dormant. A Kill before
+its first call reaches the same execution that a concurrent first call would
+enter. A sibling checkout has its own stop domain.
+
 The launcher supplies the admitted release recipe
 ([launch](launch.md#release-recipe-and-host-assembly)). Assembly checks the recipe's
 registration and schema as a pair. The schema takes `mut store.Declare` and returns

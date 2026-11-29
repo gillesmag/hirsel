@@ -44,11 +44,16 @@ fn dormant_dispatch_places() {
         let install = |worker: &mut ContainedWorker| {
             let slot = PackedSlot::new(loader).unwrap();
             slot.install(worker, 0, &image, schema, 16 << 20, 1 << 20)
-                .map(|place| (slot, place))
+                .map(|place| {
+                    let stop = place.stop_handle();
+                    assert_eq!(stop.end_reason(), None);
+                    (slot, place, stop)
+                })
         };
-        let (warm, place) = install(worker).unwrap();
+        let (warm, place, warm_stop) = install(worker).unwrap();
         assert_eq!(place.entries().len(), 1);
         place.retire(worker).unwrap();
+        drop(warm_stop);
         drop(warm);
         loader.reclaim().unwrap();
         let resident = || {
@@ -76,6 +81,13 @@ fn dormant_dispatch_places() {
             hirsel_rt_kernel::extent::page_bytes(),
             delta as f64 / COUNT as f64
         );
+        assert!(places[1].2.request_host_stop());
+        assert!(!places[1].2.request_host_stop());
+        assert_eq!(
+            places[1].1.execution().end_reason(),
+            Some(hirsel_rt_kernel::run_stop::EndReason::HostStop)
+        );
+        assert_eq!(places[0].2.end_reason(), None);
         // Dispatch after measuring, when all the later activations have released their builders.
         assert_eq!(
             serving::served(
@@ -89,7 +101,7 @@ fn dormant_dispatch_places() {
             ),
             Ok(7),
         );
-        for (_, place) in places {
+        for (_, place, _) in places {
             place.retire(worker).unwrap();
         }
         assert!(

@@ -35,15 +35,23 @@ impl PackedImage {
         &self.bindings.registration
     }
 
-    fn routes(&self, rows: Vec<BoundRow>) -> (Arc<Routes>, Box<[Capture]>) {
+    fn routes(&self, rows: Vec<BoundRow>, frozen: bool) -> (Arc<Routes>, Box<[Capture]>) {
         let mut entries = Vec::with_capacity(rows.len());
-        let mut captures = Vec::with_capacity(rows.len());
+        let mut captures = Vec::new();
+        let mut offset = 0;
         for row in rows {
-            captures.push(Capture {
-                address: row.capture,
-                declarations: row.declarations,
-            });
+            let capture_offset = offset;
+            if frozen {
+                // FrozenCaptures has already checked the total of these slot sizes.
+                offset += row.candidate.size as usize + row.candidate.align as usize - 1;
+            } else {
+                captures.push(Capture {
+                    address: row.capture,
+                    declarations: row.declarations,
+                });
+            }
             entries.push(Entry {
+                capture_offset,
                 key: row.key,
                 candidate: row.candidate,
                 adapter: row.adapter,
@@ -75,6 +83,7 @@ impl PackedImage {
 /// An immutable row in the activation's registration order.
 #[derive(Eq, PartialEq)]
 pub struct Entry {
+    capture_offset: usize,
     pub key: Vec<u8>,
     pub candidate: BindingCandidate,
     pub bytes: u64,
@@ -113,7 +122,7 @@ pub struct PackedSlot {
 
 struct Activation {
     // A stopped execution reclaims its guest owners before storage drops its image.
-    execution: Box<Execution>,
+    execution: Arc<Execution>,
     storage: Storage,
     limit: u64,
 }
@@ -169,7 +178,7 @@ impl PackedSlot {
         let execution =
             Execution::in_pool(self.pool).ok_or(PackedError::Slot(hirsel_code::Stop::WrongPool))?;
         let mut activation = Activation {
-            execution: Box::new(execution),
+            execution: Arc::new(execution),
             storage: Storage::new(image.bindings.clone()).map_err(PackedError::Activation)?,
             limit: root_limit,
         };
@@ -180,7 +189,7 @@ impl PackedSlot {
             unsafe {
                 activation.storage.initialize(ctx, n_place)?;
                 activation.storage.read_rows(ctx, &mut rows)?;
-                frozen = FrozenCaptures::from_rows(&mut rows)?;
+                frozen = FrozenCaptures::from_rows(&rows)?;
                 if frozen.is_some() {
                     activation.storage.finish(ctx)?;
                 }
@@ -193,15 +202,20 @@ impl PackedSlot {
             activation.close(worker)?;
             return Err(error);
         }
-        let (routes, captures) = image.routes(rows);
+        let (routes, captures) = image.routes(rows, frozen.is_some());
         let mut instance = match frozen {
             Some(data) => Instance::Frozen {
-                execution: activation.execution.dormant_successor(),
-                _captures: data,
+                execution: Arc::new(activation.execution.dormant_successor()),
+                captures: data,
             },
             None => {
-                activation.execution.park();
-                Instance::Guest(activation)
+                Arc::get_mut(&mut activation.execution)
+                    .expect("activation is private until installation publishes")
+                    .park();
+                Instance::Guest {
+                    activation: Box::new(activation),
+                    captures,
+                }
             }
         };
         let checkout = match self.slot.publish(expected, &image.bindings) {
@@ -214,7 +228,6 @@ impl PackedSlot {
         Ok(PackedPlace {
             instance,
             routes,
-            captures,
             checkout,
         })
     }
@@ -222,16 +235,46 @@ impl PackedSlot {
 
 enum Instance {
     Frozen {
-        execution: DormantExecution,
-        _captures: FrozenCaptures,
+        execution: Arc<DormantExecution>,
+        captures: FrozenCaptures,
     },
-    Guest(Activation),
+    Guest {
+        activation: Box<Activation>,
+        captures: Box<[Capture]>,
+    },
+}
+
+/// A launcher may stop this checkout while its factory is running on a pool worker.
+/// Taking a handle neither starts a dormant Place nor pins its image or its captures.
+#[derive(Clone)]
+pub struct PlaceStop(StopDomain);
+
+#[derive(Clone)]
+enum StopDomain {
+    Frozen(Arc<DormantExecution>),
+    Guest(Arc<Execution>),
+}
+
+impl PlaceStop {
+    pub fn request_host_stop(&self) -> bool {
+        match &self.0 {
+            StopDomain::Frozen(domain) => domain.execution().request_host_stop(),
+            StopDomain::Guest(execution) => execution.request_host_stop(),
+        }
+    }
+
+    pub fn end_reason(&self) -> Option<hirsel_rt_kernel::run_stop::EndReason> {
+        match &self.0 {
+            StopDomain::Frozen(domain) => domain.end_reason(),
+            StopDomain::Guest(execution) => execution.end_reason(),
+        }
+    }
 }
 
 impl Instance {
     fn close(&mut self, worker: &mut ContainedWorker) -> Result<(), PackedError> {
         match self {
-            Self::Guest(activation) => activation.close(worker),
+            Self::Guest { activation, .. } => activation.close(worker),
             Self::Frozen { .. } => Ok(()),
         }
     }
@@ -242,7 +285,6 @@ impl Instance {
 pub struct PackedPlace {
     instance: Instance,
     routes: Arc<Routes>,
-    captures: Box<[Capture]>,
     checkout: Checkout,
 }
 
@@ -253,10 +295,17 @@ impl PackedPlace {
     pub fn entries(&self) -> &[Entry] {
         &self.routes.entries
     }
+    pub fn stop_handle(&self) -> PlaceStop {
+        PlaceStop(match &self.instance {
+            Instance::Frozen { execution, .. } => StopDomain::Frozen(execution.clone()),
+            Instance::Guest { activation, .. } => StopDomain::Guest(activation.execution.clone()),
+        })
+    }
+
     pub fn execution(&self) -> &Execution {
         match &self.instance {
             Instance::Frozen { execution, .. } => execution.execution(),
-            Instance::Guest(activation) => &activation.execution,
+            Instance::Guest { activation, .. } => &activation.execution,
         }
     }
 
@@ -285,7 +334,15 @@ impl PackedPlace {
         }
         let result = worker
             .with_checkout(&self.checkout, || {
-                let mut call = RunnerCall::new(execution, entry, self.captures[index]);
+                let capture = match &self.instance {
+                    Instance::Frozen { captures, .. } => Capture {
+                        address: captures
+                            .capture(entry.capture_offset, entry.candidate.align as usize),
+                        declarations: None,
+                    },
+                    Instance::Guest { captures, .. } => captures[index],
+                };
+                let mut call = RunnerCall::new(execution, entry, capture);
                 run(&mut call)
             })
             .map_err(PackedError::Entry)?

@@ -69,16 +69,22 @@ where
 
 /// The live, native capture values of a registration that needs no guest owners.
 pub(super) struct FrozenCaptures {
-    _storage: Vec<MaybeUninit<u8>>,
+    storage: Box<[MaybeUninit<u8>]>,
 }
 
 impl FrozenCaptures {
+    /// Each route reserves its native size plus alignment padding at its shared offset.
+    pub(super) fn capture(&self, offset: usize, align: usize) -> usize {
+        let at = self.storage[offset..].as_ptr();
+        at.wrapping_add(at.align_offset(align)).expose_provenance()
+    }
+
     /// Rebind each plain value to aligned host storage. Padding may be uninitialized.
     ///
     /// # Safety
     /// Each address must borrow its candidate's initialized capture from the live table.
     pub(super) unsafe fn from_rows(
-        rows: &mut [crate::BoundRow],
+        rows: &[crate::BoundRow],
     ) -> Result<Option<Self>, crate::ActivationError> {
         if rows
             .iter()
@@ -99,11 +105,14 @@ impl FrozenCaptures {
             .try_reserve_exact(size)
             .map_err(|_| crate::ActivationError::Layout)?;
         storage.resize(size, MaybeUninit::uninit());
+        let mut storage = storage.into_boxed_slice();
         let mut remaining = &mut storage[..];
         for row in rows {
             let align = row.candidate.align as usize;
-            let padding = remaining.as_ptr().align_offset(align);
-            let (target, rest) = remaining[padding..].split_at_mut(row.candidate.size as usize);
+            let size = row.candidate.size as usize;
+            let (slot, rest) = remaining.split_at_mut(size + align - 1);
+            let padding = slot.as_ptr().align_offset(align);
+            let target = &mut slot[padding..padding + size];
             if !target.is_empty() {
                 // SAFETY: the plain recipe permits copying padding. The source is
                 // live, and this disjoint target has its native size and alignment.
@@ -115,9 +124,8 @@ impl FrozenCaptures {
                     );
                 }
             }
-            row.capture = target.as_mut_ptr().expose_provenance();
             remaining = rest;
         }
-        Ok(Some(Self { _storage: storage }))
+        Ok(Some(Self { storage }))
     }
 }

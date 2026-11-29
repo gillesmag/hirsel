@@ -64,6 +64,11 @@ pub struct DormantExecution {
 }
 
 impl DormantExecution {
+    /// Observe a stop without materializing an unused serving domain.
+    pub fn end_reason(&self) -> Option<EndReason> {
+        self.active.get().and_then(|active| active.end_reason())
+    }
+
     pub fn execution(&self) -> &Execution {
         self.active.get_or_init(|| {
             let mut execution = Execution::contained();
