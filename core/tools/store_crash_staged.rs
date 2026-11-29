@@ -104,7 +104,11 @@ pub(super) fn fork_frame_start(frames: &[u8]) -> Option<usize> {
             let put_height = 2;
             let put_reservation = 6 * put_height + 2;
             let next_stamp: u64 = 1 + schema_pages + pack_list_pages + put_reservation;
-            assert_eq!(watermark, next_stamp.to_le_bytes(), "journal FORK watermark");
+            assert_eq!(
+                watermark,
+                next_stamp.to_le_bytes(),
+                "journal FORK watermark"
+            );
             return Some(offset);
         }
         offset += 16 + len;
