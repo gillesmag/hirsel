@@ -1,7 +1,7 @@
 use crate::native::tests::process::{CHILD_MARK, request_command_at};
-use crate::registry_route::laws::{bundle, merkle, note, route};
-use crate::registry_verify::notes::Log;
+use crate::registry_laws::{bundle, merkle, note, route};
 use hirsel_pkg::package_content::{Binding, Content, Root};
+use hirsel_pkg::registry_verify::notes::Log;
 use ring::signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
 use serde_json::{Value, json};
@@ -557,9 +557,10 @@ impl State {
         assert_eq!(metadata, serde_json::to_vec(&parsed).unwrap());
         let [intent, subject, proof, frame_roots, children] = parsed;
         assert_eq!(subject[0], "ed25519");
-        let key = crate::registry_verify::decode_base64(subject[1].as_str().unwrap()).unwrap();
+        let key = hirsel_pkg::registry_verify::decode_base64(subject[1].as_str().unwrap()).unwrap();
         let signed = serde_json::to_vec(&intent).unwrap();
-        let signature = crate::registry_verify::decode_base64(proof.as_str().unwrap()).unwrap();
+        let signature =
+            hirsel_pkg::registry_verify::decode_base64(proof.as_str().unwrap()).unwrap();
         UnparsedPublicKey::new(&ED25519, &key)
             .verify(&signed, &signature)
             .unwrap();

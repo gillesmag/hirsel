@@ -2,19 +2,20 @@
 //! the members it reaches read from the snapshot, and the bundle `hirsel pack` writes for
 //! it, packed by the resolver's own encoding and closure and verified before anything is kept.
 
-use super::snapshot::{Dir, Missed, Snapshot};
-use super::transport::{self, Remote};
-use super::{Budget, Failure, Session};
-use crate::package_resolve::{FetchRequest, Libraries, Members, pack_members};
-use crate::package_store::{PackageStore, decode, fetch_https};
+use crate::package_resolve::{FetchRequest, Members, pack_members};
 use hirsel_pkg::package_content::{
     ARCHIVE_LIMIT_MIB, ArchiveRow, Content, ForeignCode, ForeignModule, Id, PackageArchive, Root,
     Source,
 };
 use hirsel_pkg::package_dir::MANIFEST;
+use hirsel_pkg::package_git::Remote;
+use hirsel_pkg::package_git::snapshot::{Dir, Missed, Snapshot};
+use hirsel_pkg::package_git::{Budget, Failure, Session, commit_pack};
 use hirsel_pkg::package_manifest::{
     Dependency, GitSource, Manifest, Package, Selections, SourceLocation,
 };
+use hirsel_pkg::package_store::Libraries;
+use hirsel_pkg::package_store::{PackageStore, decode, fetch_https};
 use hirsel_pkg::package_workspace::{Edge, Member, archive_path, cycles};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -24,30 +25,6 @@ use std::sync::Arc;
 pub(crate) struct Acquired {
     pub(crate) archive: PackageArchive,
     pub(crate) fetched: Vec<String>,
-}
-
-/// The pack of commit `git.rev`, from this command's session or fetched once.
-fn commit_pack(
-    store: &PackageStore,
-    session: &Session,
-    budget: &mut Budget,
-    git: &GitSource,
-    remote: Option<&Remote>,
-) -> Result<Arc<super::pack::Pack>, Failure> {
-    if let Some(pack) = session.get(git) {
-        return Ok(pack);
-    }
-    budget.fetch()?;
-    let pack = match remote {
-        Some(remote) => transport::fetch(remote, &git.rev, budget)?,
-        None => {
-            let remote = transport::connect(&store.transport, &git.url, budget)?;
-            transport::fetch(&remote, &git.rev, budget)?
-        }
-    };
-    let pack = Arc::new(pack);
-    session.put(git, pack.clone());
-    Ok(pack)
 }
 
 /// Packs `git` for the binding `id` pinned to `pin` and verifies the bundle (GIT-2 to GIT-6).
@@ -82,8 +59,8 @@ pub(crate) fn pack_listed(
     let pack = commit_pack(store, session, budget, git, remote).map_err(explain)?;
     if let Some(named) = &git.reference
         && let Some((kind, _)) =
-            pack.header(&super::Oid::parse(&git.rev).expect("rev is a commit id"))
-        && kind != super::pack::Kind::Commit
+            pack.header(&hirsel_pkg::package_git::Oid::parse(&git.rev).expect("rev is a commit id"))
+        && kind != hirsel_pkg::package_git::pack::Kind::Commit
     {
         return Err(format!(
             "{}: {named} names a {}, not a commit",

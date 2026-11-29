@@ -1,10 +1,8 @@
 use crate::native::tests::process::{request_command_at, tape_request_output};
-use crate::registry_route::laws::{
-    Server, auth, bundle, compress, frame_path, hex, merkle, note, route,
-};
-use crate::registry_verify::notes::Log;
+use crate::registry_laws::{Server, auth, bundle, compress, frame_path, hex, merkle, note, route};
 use hirsel_pkg::package_content::{Binding, Content, Id, Root, Source};
 use hirsel_pkg::package_manifest::name::Version;
+use hirsel_pkg::registry_verify::notes::Log;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -466,10 +464,10 @@ fn g6_cli_named_add_update_audit() {
     let preview = run(&["audit"], 0);
     let label = "single-operator signed-log wipeable preview (quorum 0), unwitnessed";
     assert!(preview.contains(label), "{preview}");
-    let (row, intent) = crate::registry_route::laws::signed_takedown(
+    let (row, intent) = crate::registry_laws::signed_takedown(
         HOST,
         "fixture.test",
-        fix,
+        fix.0,
         prior,
         "fixture removal",
         3,
@@ -561,7 +559,7 @@ fn cold_floor_proofs_reuse_the_authenticated_release_bundle() {
         1
     );
     assert!(
-        (2..=crate::package_store::REGISTRY_WORKERS).contains(&connections),
+        (2..=hirsel_pkg::package_store::REGISTRY_WORKERS).contains(&connections),
         "{connections} connections"
     );
 }

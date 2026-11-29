@@ -10,14 +10,14 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct StatusReplay {
+pub struct StatusReplay {
     head: Option<Checkpoint>,
     frontier: Frontier,
     states: BTreeMap<Root, Status>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum Disposition {
+pub enum Disposition {
     #[default]
     Active,
     Retired {
@@ -31,23 +31,23 @@ pub(crate) enum Disposition {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Status {
+pub struct Status {
     last: Option<Hash>,
-    pub(crate) disposition: Disposition,
+    pub disposition: Disposition,
     /// Current canonical OSV documents, preserving all advisory fields.
-    pub(crate) advisories: BTreeMap<String, Arc<[u8]>>,
+    pub advisories: BTreeMap<String, Arc<[u8]>>,
 }
 
 impl StatusReplay {
-    pub(crate) fn checkpoint(&self) -> Option<&Checkpoint> {
+    pub fn checkpoint(&self) -> Option<&Checkpoint> {
         self.head.as_ref()
     }
 
-    pub(crate) fn state(&self, root: Root) -> Option<&Status> {
+    pub fn state(&self, root: Root) -> Option<&Status> {
         self.states.get(&root)
     }
 
-    pub(crate) fn snapshot(&self) -> Result<Vec<u8>, serde_json::Error> {
+    pub fn snapshot(&self) -> Result<Vec<u8>, serde_json::Error> {
         let levels = self.frontier.levels();
         let states: Vec<_> = self
             .states
@@ -57,7 +57,7 @@ impl StatusReplay {
         serde_json::to_vec(&(levels.as_slice(), states))
     }
 
-    pub(crate) fn restore(head: Checkpoint, snapshot: &[u8]) -> Result<Self, Error> {
+    pub fn restore(head: Checkpoint, snapshot: &[u8]) -> Result<Self, Error> {
         type Snapshot = (Vec<Option<Hash>>, Vec<(Hash, Status)>);
         let (levels, records): Snapshot =
             serde_json::from_slice(snapshot).map_err(|_| Error::Entry)?;
@@ -81,7 +81,7 @@ impl StatusReplay {
     /// Replays every entry through the accepted status checkpoint. The evidence
     /// callback supplies the release and the cited OSV document or takedown intent.
     /// Retains the prior frontier, statuses and note on every refusal.
-    pub(crate) fn advance<R: Borrow<Release>>(
+    pub fn advance<R: Borrow<Release>>(
         &mut self,
         head: &Checkpoint,
         now: u64,

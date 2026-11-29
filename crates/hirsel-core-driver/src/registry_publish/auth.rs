@@ -1,6 +1,6 @@
 use super::{Failure, METADATA_LIMIT, decimal, hex};
 use crate::call::base64;
-use crate::registry_verify::valid_subject;
+use hirsel_pkg::registry_verify::valid_subject;
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};

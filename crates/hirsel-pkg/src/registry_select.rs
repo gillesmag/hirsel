@@ -1,13 +1,14 @@
 //! Named commands share one accepted pair of checkpoints per trust domain.
-use crate::package_resolve::{Libraries, Resolution};
+use crate::origin::Origin;
+use crate::package_content::{Binding, Id, Library, Root};
+use crate::package_dir::ResolvedInputs;
+use crate::package_manifest::{SourceLocation, name::Version};
+use crate::package_store::Libraries;
 use crate::package_store::{Entry, PackageStore, REGISTRY_WORKERS};
+use crate::package_workspace::{Edge, Workspace};
 use crate::registry_verify::Release;
 use crate::registry_verify::notes::Checkpoint;
 use crate::registry_verify::status::{Disposition, Status, StatusReplay};
-use hirsel_pkg::origin::Origin;
-use hirsel_pkg::package_content::{Binding, Id, Library, Root};
-use hirsel_pkg::package_manifest::{SourceLocation, name::Version};
-use hirsel_pkg::package_workspace::{Edge, Workspace};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,7 +17,7 @@ type Failure = Box<dyn std::error::Error>;
 const WAIT: u64 = 72 * 3600;
 
 #[derive(Debug)]
-pub(crate) struct NoEligible(String);
+pub struct NoEligible(String);
 
 impl std::fmt::Display for NoEligible {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
@@ -25,18 +26,34 @@ impl std::fmt::Display for NoEligible {
 }
 impl std::error::Error for NoEligible {}
 
-pub(crate) struct Query {
-    pub(crate) name: String,
-    pub(crate) major: Option<u32>,
-    pub(crate) exact: Option<Version>,
+#[derive(Debug)]
+pub struct RegistryCooldown {
+    pub origin: Origin,
+    pub package: String,
+}
+impl std::fmt::Display for RegistryCooldown {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "no eligible registry release for {} is outside the 72 h wait",
+            self.package
+        )
+    }
+}
+impl std::error::Error for RegistryCooldown {}
+
+pub struct Query {
+    pub name: String,
+    pub major: Option<u32>,
+    pub exact: Option<Version>,
 }
 
 impl Query {
-    pub(crate) fn parse(text: &str) -> Result<Option<Self>, Failure> {
+    pub fn parse(text: &str) -> Result<Option<Self>, Failure> {
         let (name, suffix) = text
             .split_once('@')
             .map_or((text, None), |(n, v)| (n, Some(v)));
-        if !hirsel_pkg::package_manifest::name::scoped(name) {
+        if !crate::package_manifest::name::scoped(name) {
             return Ok(None);
         }
         let (major, exact) = match suffix {
@@ -74,10 +91,10 @@ struct Candidate {
 
 /// Incoming edges in the proposed graph, excluding manifest rows the command may rebind.
 #[derive(Default)]
-pub(crate) struct Constraints(BTreeMap<Id, Vec<Binding>>);
+pub struct Constraints(BTreeMap<Id, Vec<Binding>>);
 
 impl Constraints {
-    pub(crate) fn from_graph(
+    pub fn from_graph(
         workspace: &Workspace,
         libs: &Libraries,
         mutable: impl Fn(&Id, &str) -> bool,
@@ -105,14 +122,14 @@ impl Constraints {
         Self(edges)
     }
 
-    pub(crate) fn accepts(&self, id: &Id, root: Root, version: &Version) -> bool {
+    pub fn accepts(&self, id: &Id, root: Root, version: &Version) -> bool {
         self.0
             .get(id)
             .is_none_or(|edges| edges.iter().all(|b| b.accepts(root, version)))
     }
 }
 
-pub(crate) struct Registry {
+pub struct Registry {
     store: PackageStore,
     now: u64,
     logs: BTreeMap<Origin, LogState>,
@@ -123,37 +140,46 @@ pub(crate) struct Registry {
 
 /// Young replacements participate in graph and authority checks in memory.
 #[derive(Default, Clone)]
-pub(crate) struct YoungTrials(BTreeMap<Root, YoungRelease>);
+pub struct YoungTrials(BTreeMap<Root, YoungRelease>);
+
+#[derive(Clone)]
+pub struct RetiredRelease {
+    pub alias: String,
+    pub previous: Version,
+    pub reason: String,
+    pub message: String,
+    pub only_replacement: Option<(Version, u64)>,
+}
 
 #[derive(Clone)]
 struct YoungRelease {
-    reason: String,
+    reason: RetiredRelease,
     encoded: bytes::Bytes,
 }
 
 impl YoungRelease {
     fn library(&self) -> Result<Library, Failure> {
         Ok(Library {
-            content: hirsel_pkg::package_content::Content::decode_as(&self.encoded, false)?,
+            content: crate::package_content::Content::decode_as(&self.encoded, false)?,
             encoded: self.encoded.clone(),
         })
     }
 }
 
 impl YoungTrials {
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 
-    pub(crate) fn reason(self) -> Option<String> {
+    pub fn reason(self) -> Option<RetiredRelease> {
         self.0.into_values().next().map(|release| release.reason)
     }
 
-    pub(crate) fn library(&self, root: Root) -> Result<Option<Library>, Failure> {
+    pub fn library(&self, root: Root) -> Result<Option<Library>, Failure> {
         self.0.get(&root).map(YoungRelease::library).transpose()
     }
 
-    pub(crate) fn inputs(&self) -> Result<Libraries, Failure> {
+    pub fn inputs(&self) -> Result<Libraries, Failure> {
         self.0
             .iter()
             .map(|(root, release)| Ok((*root, release.library()?)))
@@ -161,13 +187,16 @@ impl YoungTrials {
     }
 }
 
-pub(crate) enum Selection {
+pub enum Selection {
     Eligible(Selected),
-    YoungOnly { trial: Selected, reason: String },
+    YoungOnly {
+        trial: Selected,
+        reason: RetiredRelease,
+    },
 }
 
 impl Selection {
-    pub(crate) fn for_trial(
+    pub fn for_trial(
         self,
         store: &PackageStore,
         young: &mut YoungTrials,
@@ -188,14 +217,18 @@ impl Selection {
     }
 }
 
-pub(crate) struct Selected {
-    pub(crate) root: Root,
-    pub(crate) library: Library,
-    pub(crate) origin: Origin,
+pub struct Selected {
+    pub root: Root,
+    pub library: Library,
+    pub origin: Origin,
 }
 
 impl Registry {
-    pub(crate) fn new(store: &PackageStore) -> Result<Self, Failure> {
+    pub fn store(&self) -> &PackageStore {
+        &self.store
+    }
+
+    pub fn new(store: &PackageStore) -> Result<Self, Failure> {
         let now = crate::registry_fetch::now().map_err(boxed)?;
         Ok(Self {
             store: store.clone(),
@@ -207,26 +240,13 @@ impl Registry {
         })
     }
 
-    pub(crate) fn plan_heads(&self) -> Vec<serde_json::Value> {
-        let head = |head: &Checkpoint| {
-            serde_json::json!({
-                "root": hirsel_core_ids::hex::encode(&head.root()), "size": head.size().to_string(),
-                "evidence": crate::package_update::plan::digest(head.note()),
-                "policy": if head.is_preview() {"preview"} else {"witnessed"},
-            })
-        };
+    pub fn heads(&self) -> impl Iterator<Item = (&Origin, &Checkpoint, Option<&Checkpoint>)> {
         self.logs
             .iter()
-            .map(|(origin, state)| {
-                serde_json::json!({
-                    "origin": origin.to_string(), "release": head(&state.release),
-                    "status": state.statuses.checkpoint().map(head),
-                })
-            })
-            .collect()
+            .map(|(origin, state)| (origin, &state.release, state.statuses.checkpoint()))
     }
 
-    pub(crate) fn open(&mut self, name: &str, pin: Option<&Origin>) -> Result<Origin, Failure> {
+    pub fn open(&mut self, name: &str, pin: Option<&Origin>) -> Result<Origin, Failure> {
         self.open_logs(name, pin, true)
     }
 
@@ -316,7 +336,7 @@ impl Registry {
             .collect()
     }
 
-    pub(crate) fn select(
+    pub fn select(
         &mut self,
         query: &Query,
         pin: Option<(&Origin, Root, &str)>,
@@ -382,31 +402,23 @@ impl Registry {
             )) = before
             && let Some((candidate, age)) = young.first()
         {
-            let hint = if young.len() == 1 {
-                let fix = candidate.leaf.version();
-                let age = if *age >= 3600 {
-                    format!("{} h", age / 3600)
-                } else {
-                    format!("{} s", age)
-                };
-                format!(
-                    "{alias} {old} is retired ({reason}: {message}).\n{alias} {fix} was published {age} ago, inside the 72 h wait.\nTo take it now: hirsel update {alias}@{fix}"
-                )
-            } else {
-                format!(
-                    "{alias} {old} is retired ({reason}: {message}). No eligible release is outside the 72 h wait."
-                )
-            };
             selected = Some(candidate);
-            Some(hint)
+            Some(RetiredRelease {
+                alias: alias.to_owned(),
+                previous: old.clone(),
+                reason: reason.clone(),
+                message: message.clone(),
+                only_replacement: (young.len() == 1)
+                    .then(|| (candidate.leaf.version().clone(), *age)),
+            })
         } else {
             None
         };
         if selected.is_none() && pin.is_none() && !young.is_empty() {
-            return Err(crate::operator_cli::finite::Failure::blocked(
-                "RegistryCooldown",
-                &format!("no eligible registry release for {name} is outside the 72 h wait"),
-            )
+            return Err(RegistryCooldown {
+                origin,
+                package: name.clone(),
+            }
             .into());
         }
         let candidate = selected.ok_or_else(|| NoEligible(name.clone()))?;
@@ -433,31 +445,26 @@ impl Registry {
         })
     }
 
-    pub(crate) fn deny(&mut self, root: Root) -> bool {
+    pub fn deny(&mut self, root: Root) -> bool {
         self.denied.insert(root)
     }
 
-    pub(crate) fn add_candidate(
+    pub fn add_candidate(
         &mut self,
         query: &Query,
+        libs: &Libraries,
         options_alias: Option<&str>,
         shared: bool,
         workspace: &Workspace,
     ) -> Result<Selected, Failure> {
-        let libs = crate::package_resolve::registry_inputs(
-            workspace,
-            &self.store,
-            BTreeMap::new(),
-            &mut BTreeSet::new(),
-        )?;
         let alias = options_alias.unwrap_or_else(|| hirsel_core_resolve::short_name(&query.name));
-        let constraints = Constraints::from_graph(workspace, &libs, |id, a| {
+        let constraints = Constraints::from_graph(workspace, libs, |id, a| {
             a == alias
                 && (workspace.member.as_ref() == Some(id)
                     || (shared
                         && matches!(
                             workspace.members[id].package.dependencies.get(a),
-                            Some(hirsel_pkg::package_manifest::Dependency::Inherited)
+                            Some(crate::package_manifest::Dependency::Inherited)
                         )))
         });
         match self.select(query, None, |r, v| {
@@ -475,83 +482,7 @@ impl Registry {
         }
     }
 
-    pub(crate) fn check_add(
-        &mut self,
-        trial: &Resolution,
-        id: &Id,
-        root: Option<Root>,
-        locator: Option<&SourceLocation>,
-        shared: Option<&hirsel_pkg::package_manifest::Workspace>,
-        alias: &str,
-    ) -> Result<(BTreeMap<String, Finding>, crate::package_audit::Checked), Failure> {
-        use hirsel_pkg::package_manifest::Dependency;
-        let mut findings = self.graph(trial, None)?;
-        require_active(&findings)?;
-        let mut checked = crate::package_audit::check(trial, None)?;
-        if let (Some(SourceLocation::Registry(origin)), Some(root)) = (locator, root)
-            && shared.is_some()
-            && !trial.workspace.members.values().any(|m| {
-                matches!(
-                    m.package.dependencies.get(alias),
-                    Some(Dependency::Inherited)
-                )
-            })
-        {
-            let ceiling = match shared.as_ref().and_then(|w| w.dependencies.get(alias)) {
-                Some(Dependency::Published(_, _, _, mask)) => *mask,
-                _ => 0,
-            };
-            let (unused, authority) = self.unbound(id, root, origin, ceiling, None)?;
-            findings.extend(unused);
-            checked.authority.extend(authority);
-        }
-        let report = findings
-            .into_iter()
-            .map(|(id, f)| (id.to_string(), f))
-            .collect();
-        Ok((report, checked))
-    }
-
-    pub(crate) fn unbound(
-        &mut self,
-        id: &Id,
-        root: Root,
-        origin: &Origin,
-        ceiling: u16,
-        trial: Option<Library>,
-    ) -> Result<(BTreeMap<Id, Finding>, Vec<String>), Failure> {
-        // The workspace lock omits unused shared rows. Resolve this declaration with
-        // the same carrier walk and compiler checks as a member inheriting the row.
-        let dir = tempfile::tempdir()?;
-        let kinds = crate::reachability::authority::names(ceiling.into());
-        let manifest = format!(
-            "pkg_v1.Package(name: \"local/consumer\", version: \"1.0.0\", charge: ChargeV1, sources: [(\"main.hirsel\", \"main\")], dependencies: [(\"subject\", Published(package: {}, major: {}, root: \"{root}\", locator: Registry(\"{origin}\"), authority: [{}]))])",
-            hirsel_config_schema::quote(&id.name),
-            id.major,
-            kinds.join(", ")
-        );
-        std::fs::write(dir.path().join(hirsel_pkg::package_dir::MANIFEST), manifest)?;
-        std::fs::write(
-            dir.path().join("main.hirsel"),
-            "pub fn main() -> Result[(), Exit] { Ok(()) }\n",
-        )?;
-        let workspace = Workspace::discover_for(dir.path(), true)?
-            .ok_or("missing declaration check workspace")?;
-        let cached = trial.into_iter().map(|lib| (root, lib)).collect();
-        let res = Resolution::resolve_cached(
-            workspace,
-            self.store.clone(),
-            false,
-            cached,
-            &mut BTreeSet::new(),
-        )?;
-        let findings = self.graph(&res, None)?;
-        require_active(&findings)?;
-        let checked = crate::package_audit::check(&res, None)?;
-        Ok((findings, checked.authority))
-    }
-
-    pub(crate) fn finding(&self, origin: &Origin, root: Root) -> Result<Finding, Failure> {
+    pub fn finding(&self, origin: &Origin, root: Root) -> Result<Finding, Failure> {
         let log = &self.logs[origin];
         Finding::new(log.release.is_preview(), log.statuses.state(root))
     }
@@ -603,13 +534,12 @@ impl Registry {
         Ok(())
     }
 
-    pub(crate) fn resolve_add(
+    pub fn resolve_add<T>(
         &mut self,
-        overlay: Workspace,
         entries: Libraries,
         named_root: Option<Root>,
-        fetched: &mut BTreeSet<String>,
-    ) -> Result<Resolution, Failure> {
+        resolve: impl FnOnce(PackageStore, Libraries) -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
         // A named release must prove its direct floor bindings even when the
         // consumer selects a different effective root. Those claims are known
         // before resolving the rest of the graph.
@@ -645,13 +575,7 @@ impl Registry {
                 .is_some_and(|known| required.is_subset(known))
         });
         if pins.is_empty() {
-            return Resolution::resolve_cached(
-                overlay,
-                self.store.clone(),
-                false,
-                entries,
-                fetched,
-            );
+            return resolve(self.store.clone(), entries);
         }
         let hint_workers = pins.len().min(REGISTRY_WORKERS / 3);
         let store = self
@@ -662,7 +586,7 @@ impl Registry {
                 self.verify_pins(&pins, hint_workers)
                     .map_err(|e| e.to_string())
             });
-            let trial = Resolution::resolve_cached(overlay, store, false, entries, fetched);
+            let trial = resolve(store, entries);
             (trial, proof.join().expect("registry floor proof worker"))
         });
         let trial = trial?;
@@ -674,9 +598,9 @@ impl Registry {
     }
 
     /// Follow the effective roots, retaining the carrier of an unlogged exact child.
-    pub(crate) fn graph(
+    pub fn graph(
         &mut self,
-        res: &Resolution,
+        res: ResolvedInputs<'_>,
         selected: Option<&Id>,
     ) -> Result<BTreeMap<Id, Finding>, Failure> {
         let mut work: Vec<(Id, Option<Origin>, bool)> = res
@@ -776,14 +700,14 @@ fn boxed(e: Box<dyn std::error::Error + Send + Sync>) -> Failure {
 }
 
 #[derive(Default, Serialize)]
-pub(crate) struct Finding {
-    pub(crate) status: &'static str,
+pub struct Finding {
+    pub status: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    reason: Option<String>,
+    pub reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    message: Option<String>,
-    pub(crate) trust: Option<&'static str>,
-    pub(crate) advisories: BTreeMap<String, Value>,
+    pub message: Option<String>,
+    pub trust: Option<&'static str>,
+    pub advisories: BTreeMap<String, Value>,
 }
 impl Finding {
     fn new(preview: bool, state: Option<&Status>) -> Result<Self, Failure> {
@@ -826,26 +750,9 @@ impl Finding {
         }
         merged
     }
-
-    pub(crate) fn report(&self, id: impl std::fmt::Display) {
-        print!("{id}: {}", self.status.replace('-', " "));
-        if let (Some(reason), Some(message)) = (&self.reason, &self.message) {
-            print!(" ({reason}: {message})");
-        }
-        if let Some(trust) = self.trust {
-            print!("; {trust}");
-        }
-        println!();
-        for (osv, doc) in &self.advisories {
-            println!(
-                "{id}: {osv} (severity {}, aliases {}, modified {})",
-                doc["severity"], doc["aliases"], doc["modified"]
-            );
-        }
-    }
 }
 
-pub(crate) fn require_active(findings: &BTreeMap<Id, Finding>) -> Result<(), Failure> {
+pub fn require_active(findings: &BTreeMap<Id, Finding>) -> Result<(), Failure> {
     for (id, finding) in findings {
         if finding.status != "active" {
             return Err(format!(

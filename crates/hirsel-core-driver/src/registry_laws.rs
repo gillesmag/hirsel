@@ -1,17 +1,22 @@
-use super::*;
 use crate::native::tests::{fixtures::native_options, process, start_resident, stop_resident};
-use crate::package_store::Transport;
-use crate::registry_fetch::Client;
-use crate::registry_verify::status::Disposition;
+use hirsel_pkg::origin::Origin;
 use hirsel_pkg::package_content::{Binding, Content, Id, Library, Root, Source};
 use hirsel_pkg::package_manifest::name::Version;
+use hirsel_pkg::package_store::Transport;
+use hirsel_pkg::registry_fetch::Client;
+use hirsel_pkg::registry_route::Routes;
+use hirsel_pkg::registry_verify::status::Disposition;
+use hirsel_pkg::registry_verify::{Hash, notes::Log};
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
 use serde_json::json;
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
@@ -20,7 +25,7 @@ const ALPHA: &str = "alpha.test";
 const BETA: &str = "beta.test";
 const TARGET: &str = "fixture.test/tenant/wrap";
 const NOW: u64 = 400_000;
-const TLS_CA: &[u8] = include_bytes!("../../../hirsel-core-rt/testdata/tls/ca.pem");
+const TLS_CA: &[u8] = include_bytes!("../../hirsel-core-rt/testdata/tls/ca.pem");
 
 type Key<'a> = (&'a str, u8, u8);
 
@@ -90,48 +95,13 @@ pub(crate) fn auth() -> serde_json::Value {
     ])
 }
 
-pub(crate) fn signed_takedown(
-    authority: &str,
-    scope: &str,
-    root: Root,
-    previous: serde_json::Value,
-    message: &str,
-    seed: u8,
-) -> (serde_json::Value, Vec<u8>) {
-    let key = signer(seed);
-    let intent = serde_json::to_vec(&json!([
-        "hirsel-intent-v1",
-        format!("https://{authority}"),
-        "takedown",
-        scope,
-        "0",
-        hex(&root.0),
-        [previous, ["legal", message]]
-    ]))
-    .unwrap();
-    let auth = json!([
-        ["ed25519", b64(key.public_key().as_ref())],
-        hex(&Sha256::digest(&intent)),
-        null,
-        b64(key.sign(&intent).as_ref())
-    ]);
-    (
-        json!([
-            "takedown",
-            hex(&root.0),
-            previous,
-            "legal",
-            message,
-            "30",
-            auth
-        ]),
-        intent,
-    )
-}
+#[path = "../../hirsel-pkg/src/registry_verify/laws/takedown.rs"]
+mod takedown;
+pub(crate) use takedown::signed_takedown;
 
 #[test]
 fn legal_takedown_requires_pinned_signature_and_exact_intent() {
-    let routes = Routes::parse(&route("*", ALPHA, true, 3)).unwrap();
+    let routes = parse_routes(&route("*", ALPHA, true, 3)).unwrap();
     let server = Server::start();
     let transport = server.transport();
     serve_target_release(&server, Root([3; 32]));
@@ -153,7 +123,7 @@ fn legal_takedown_requires_pinned_signature_and_exact_intent() {
         let (mut row, mut intent) = signed_takedown(
             ALPHA,
             "fixture.test/tenant",
-            Root([3; 32]),
+            [3; 32],
             json!(null),
             "removed",
             if case == "wrong key" { 4 } else { 3 },
@@ -255,10 +225,10 @@ pub(crate) fn merkle(rows: &[Vec<u8>]) -> Hash {
 }
 
 fn proofs(server: &Server, cache: &Path, target: Root) {
-    let witnessed = Routes::parse(&route("*", ALPHA, false, 3)).unwrap();
-    let preview = Routes::parse(&route("*", ALPHA, true, 3)).unwrap();
-    let changed = Routes::parse(&route("*", ALPHA, false, 4)).unwrap();
-    let other = Routes::parse(&route("*", BETA, false, 3)).unwrap();
+    let witnessed = parse_routes(&route("*", ALPHA, false, 3)).unwrap();
+    let preview = parse_routes(&route("*", ALPHA, true, 3)).unwrap();
+    let changed = parse_routes(&route("*", ALPHA, false, 4)).unwrap();
+    let other = parse_routes(&route("*", BETA, false, 3)).unwrap();
     let online = server.transport();
     let offline = Transport::offline();
     fn client<'a>(routes: &'a Routes, transport: &'a Transport, cache: &'a Path) -> Client<'a> {
@@ -596,7 +566,7 @@ fn builds(server: &Server, dir: &Path, target: Root, child: Root, target_c: &[u8
     let (row, intent) = signed_takedown(
         ALPHA,
         "fixture.test/tenant",
-        target,
+        target.0,
         json!(null),
         "removed",
         3,
@@ -745,15 +715,15 @@ impl Server {
             (
                 ALPHA,
                 tls_config(
-                    include_bytes!("../../../hirsel-core-rt/testdata/tls/alpha.pem"),
-                    include_bytes!("../../../hirsel-core-rt/testdata/tls/alpha.key.pem"),
+                    include_bytes!("../../hirsel-core-rt/testdata/tls/alpha.pem"),
+                    include_bytes!("../../hirsel-core-rt/testdata/tls/alpha.key.pem"),
                 ),
             ),
             (
                 BETA,
                 tls_config(
-                    include_bytes!("../../../hirsel-core-rt/testdata/tls/beta.pem"),
-                    include_bytes!("../../../hirsel-core-rt/testdata/tls/beta.key.pem"),
+                    include_bytes!("../../hirsel-core-rt/testdata/tls/beta.pem"),
+                    include_bytes!("../../hirsel-core-rt/testdata/tls/beta.key.pem"),
                 ),
             ),
         ]));
@@ -961,4 +931,8 @@ fn handle(
             break;
         }
     }
+}
+
+fn parse_routes(config: &str) -> Result<Routes, String> {
+    Routes::from_rows(hirsel_pkg::user_config::decode(config.as_bytes())?.routes)
 }

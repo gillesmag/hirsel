@@ -1,6 +1,6 @@
 use super::{Failure, auth, decimal, now, wire};
 use crate::cli::{RegistryRebindOption, Request};
-use crate::package_store::PackageStore;
+use hirsel_pkg::package_store::PackageStore;
 use serde_json::json;
 
 pub(crate) fn run(request: Request<RegistryRebindOption>) -> Result<(), Failure> {

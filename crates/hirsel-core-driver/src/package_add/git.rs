@@ -3,8 +3,8 @@
 //! it would replace (GIT-11).
 
 use super::Failure;
-use crate::package_git::{Budget, Listed, Remote, list_refs};
 use hirsel_pkg::package_content::Root;
+use hirsel_pkg::package_git::{Budget, Listed, Remote, list_refs};
 use hirsel_pkg::package_manifest::{GitSource, git_dir_rule, git_rev_rule, git_url_rule};
 
 const FORMS: &str = "git+https://HOST/PATH[?dir=DIR][#REF] or github:OWNER/REPO[/DIR][@REF]";
@@ -111,7 +111,7 @@ impl Request {
     /// opened (GIT-10). A commit id is taken as written and nothing is listed.
     pub(super) fn resolve(
         &self,
-        transport: &crate::package_store::Transport,
+        transport: &hirsel_pkg::package_store::Transport,
         budget: &mut Budget,
     ) -> Result<(GitSource, Option<Remote>, Option<String>), Failure> {
         let source = |rev: String, reference: Option<String>| GitSource {

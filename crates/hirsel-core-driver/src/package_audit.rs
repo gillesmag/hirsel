@@ -3,9 +3,9 @@ use hirsel_pkg::package_content::{Id, Root};
 
 use crate::package_lock::make_rows;
 use crate::package_resolve::Resolution;
-use crate::package_store::PackageStore;
 use crate::reachability::authority::{Card, Cards, carried_names, names};
 use crate::{CheckRequest, Driver};
+use hirsel_pkg::package_store::PackageStore;
 use hirsel_pkg::package_workspace::Workspace;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -310,10 +310,10 @@ pub(crate) fn run(request: Request<AuditOption>) -> Result<i32, Failure> {
         crate::package_lock::Mode::Update
     };
     let store = PackageStore::with_transport(path, mode.transport());
-    let mut registry = crate::package_add::registry_select::Registry::new(&store)?;
+    let mut registry = hirsel_pkg::registry_select::Registry::new(&store)?;
     let resolution = Resolution::resolve(workspace, store, frozen)?;
     let selected = resolution.workspace.member.as_ref();
-    let findings = registry.graph(&resolution, selected)?;
+    let findings = registry.graph(resolution.inputs(), selected)?;
     let affected = findings
         .values()
         .any(|f| f.status != "active" || !f.advisories.is_empty());
@@ -357,7 +357,7 @@ pub(crate) fn run(request: Request<AuditOption>) -> Result<i32, Failure> {
                 println!("  tested: {tested}");
             }
             if let Some(finding) = finding {
-                finding.report(&id);
+                crate::package_audit::registry::report(&finding, &id);
             }
             if let Some(card) = card {
                 print_card(&card);
@@ -376,3 +376,5 @@ pub(crate) fn run(request: Request<AuditOption>) -> Result<i32, Failure> {
         2
     })
 }
+
+pub(crate) mod registry;

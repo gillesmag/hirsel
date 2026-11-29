@@ -1,20 +1,21 @@
 use crate::cli::{AddOption, Request};
+use crate::git_package::pack_listed;
 use crate::operator_cli::{finite::Failure as EditFailure, package::EditReceipt};
-use crate::package_git::{Budget, pack_listed};
 use crate::package_lock::{Lock, Mode, NAME as LOCK};
 use crate::package_resolve::Resolution;
-use crate::package_store::{Entry, PackageStore, fetch_https};
 use crate::package_update::plan::Plan;
+use hirsel_host_tools::fd_path;
 use hirsel_pkg::package_content::{ARCHIVE_LIMIT, Library, PackageArchive, Root, toolchain_major};
 use hirsel_pkg::package_dir::MANIFEST;
 use hirsel_pkg::package_files::{Captured, open_directory, walk};
+use hirsel_pkg::package_git::Budget;
 use hirsel_pkg::package_manifest::{Dependency, Manifest, SourceLocation};
+use hirsel_pkg::package_store::{Entry, PackageStore, fetch_https};
 use hirsel_pkg::package_workspace::{Edge, Workspace, archive_path, identity, read_manifest};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{self, Write};
-use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
@@ -24,11 +25,10 @@ pub(crate) mod git;
 mod laws_registry;
 pub(crate) mod options;
 pub(crate) mod paths;
-#[path = "registry_select.rs"]
-pub(crate) mod registry_select;
+use hirsel_pkg::registry_select;
 
 use options::{Options, Source};
-use paths::{find_member, relative_to, root_relative};
+use paths::{find_member, lock_scope, relative_to, root_relative};
 
 type Failure = Box<dyn std::error::Error>;
 
@@ -84,24 +84,6 @@ impl Report {
         } else {
             let sources = self.fetched.iter().cloned().collect::<Vec<_>>().join(", ");
             format!("{error}\n  fetched: {sources}").into()
-        }
-    }
-}
-
-fn fd_path(directory: &File) -> io::Result<PathBuf> {
-    hirsel_host_tools::fd_path(directory)
-}
-
-pub(crate) fn lock_scope(cwd: &Path) -> Result<File, Failure> {
-    let scope = open_directory(&fd_path(&Workspace::scope(cwd)?)?)?;
-    loop {
-        // SAFETY: scope is a live, readable descriptor for the workspace root.
-        if unsafe { libc::flock(scope.as_raw_fd(), libc::LOCK_EX) } == 0 {
-            return Ok(scope);
-        }
-        let error = io::Error::last_os_error();
-        if error.kind() != io::ErrorKind::Interrupted {
-            return Err(error.into());
         }
     }
 }
@@ -569,8 +551,15 @@ fn add(
     let (mut fetched_early, mut chose) = (Vec::new(), None);
     let (archive, locator, _len, local) = match &options.source {
         Source::Registry(query) => {
+            let libs = crate::package_resolve::registry_inputs(
+                workspace,
+                registry.store(),
+                BTreeMap::new(),
+                &mut BTreeSet::new(),
+            )?;
             let chosen = registry.add_candidate(
                 query,
+                &libs,
                 options.alias.as_deref(),
                 options.workspace,
                 workspace,
@@ -878,12 +867,21 @@ fn add(
         .ok_or("the workspace changed while hirsel add ran")?;
     let named_root = root.filter(|_| matches!(options.source, Source::Registry(_)));
     let trial = registry
-        .resolve_add(overlay, entries, named_root, &mut report.fetched)
+        .resolve_add(entries, named_root, |store, entries| {
+            Resolution::resolve_cached(overlay, store, false, entries, &mut report.fetched)
+        })
         .map_err(|error| report.with_fetches(error))?;
     let mut checked = None;
     if matches!(options.source, Source::Registry(_)) {
-        let (findings, audit) =
-            registry.check_add(&trial, &id, root, locator.as_ref(), shared.as_ref(), alias)?;
+        let (findings, audit) = crate::package_audit::registry::check_add(
+            registry,
+            &trial,
+            &id,
+            root,
+            locator.as_ref(),
+            shared.as_ref(),
+            alias,
+        )?;
         report.registry = findings;
         if !audit.authority.is_empty() {
             let error =
@@ -927,7 +925,7 @@ fn add(
                 EditFailure::negative("PackageCheckFailed", &error.to_string())
             })?);
     }
-    plan.registry = registry.plan_heads();
+    plan.registry = crate::package_update::plan::registry_heads(&registry);
     let mut denial = Vec::new();
     let expansion = if let Some(checked) = checked {
         denial = checked.authority;

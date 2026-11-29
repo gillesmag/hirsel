@@ -29,19 +29,19 @@ struct TreeEntry {
 
 /// A directory of the snapshot: the names from the top and the tree at each step.
 #[derive(Clone)]
-pub(crate) struct Dir {
-    pub(crate) names: Vec<String>,
+pub struct Dir {
+    pub names: Vec<String>,
     trees: Vec<Oid>,
 }
 
 impl Dir {
     /// The directory's path from the top of the tree, `/`-separated, empty at the top.
-    pub(crate) fn path(&self) -> String {
+    pub fn path(&self) -> String {
         self.names.join("/")
     }
 
     /// The directory `depth` names from the top on this walk.
-    pub(crate) fn ancestor(&self, depth: usize) -> Dir {
+    pub fn ancestor(&self, depth: usize) -> Dir {
         Dir {
             names: self.names[..depth].to_vec(),
             trees: self.trees[..=depth].to_vec(),
@@ -56,7 +56,7 @@ impl PartialEq for Dir {
 }
 
 /// Why a walk did not reach what it wanted.
-pub(crate) enum Missed {
+pub enum Missed {
     Outside,
     Missing,
     WrongType,
@@ -66,7 +66,7 @@ pub(crate) enum Missed {
 
 impl Missed {
     /// The walk's failure in section 9's words, as a `WalkError` explains a host walk.
-    pub(crate) fn explain(self, boundary: &str, object: &str) -> Result<String, Failure> {
+    pub fn explain(self, boundary: &str, object: &str) -> Result<String, Failure> {
         Ok(match self {
             Self::Outside => format!("resolves outside the {boundary}"),
             Self::Missing => "does not exist".into(),
@@ -85,7 +85,7 @@ impl From<Failure> for Missed {
     }
 }
 
-pub(crate) struct Snapshot {
+pub struct Snapshot {
     pack: Arc<Pack>,
     top: Dir,
     trees: RefCell<HashMap<Oid, Rc<Vec<TreeEntry>>>>,
@@ -122,7 +122,7 @@ enum Object {
 
 impl Snapshot {
     /// Opens commit `rev` of `pack`: the commit and its tree, checked as GIT-9 step 4 says.
-    pub(crate) fn open(pack: Arc<Pack>, rev: &str) -> Result<Self, Failure> {
+    pub fn open(pack: Arc<Pack>, rev: &str) -> Result<Self, Failure> {
         let id = Oid::parse(rev).expect("a binding's rev is a full commit id");
         if pack.header(&id).is_none() {
             return Err(bad(format!("commit {rev} is not in the pack")));
@@ -151,7 +151,7 @@ impl Snapshot {
         })
     }
 
-    pub(crate) fn top(&self) -> Dir {
+    pub fn top(&self) -> Dir {
         self.top.clone()
     }
 
@@ -273,12 +273,7 @@ impl Snapshot {
     }
 
     /// The bytes of the regular file `path` names from `from`, inside `within`.
-    pub(crate) fn file(
-        &self,
-        within: &Dir,
-        from: &Dir,
-        path: &str,
-    ) -> Result<Arc<Vec<u8>>, Missed> {
+    pub fn file(&self, within: &Dir, from: &Dir, path: &str) -> Result<Arc<Vec<u8>>, Missed> {
         let (_, mut open) = self.walk(within, from, path)?;
         match open.pop() {
             Some(Object::Blob(id)) => Ok(self.pack.read(&id, Kind::Blob)?),
@@ -287,7 +282,7 @@ impl Snapshot {
     }
 
     /// The directory `path` names from `from`, inside `within`.
-    pub(crate) fn dir(&self, within: &Dir, from: &Dir, path: &str) -> Result<Dir, Missed> {
+    pub fn dir(&self, within: &Dir, from: &Dir, path: &str) -> Result<Dir, Missed> {
         let (names, open) = self.walk(within, from, path)?;
         let trees = open
             .into_iter()
@@ -300,8 +295,8 @@ impl Snapshot {
     }
 
     /// The bytes of `hirsel.hcfg` in `dir`, `None` when it has none.
-    pub(crate) fn manifest(&self, dir: &Dir) -> Result<Option<Arc<Vec<u8>>>, Missed> {
-        match self.file(dir, dir, hirsel_pkg::package_dir::MANIFEST) {
+    pub fn manifest(&self, dir: &Dir) -> Result<Option<Arc<Vec<u8>>>, Missed> {
+        match self.file(dir, dir, crate::package_dir::MANIFEST) {
             Ok(bytes) => Ok(Some(bytes)),
             Err(Missed::Missing) => Ok(None),
             Err(other) => Err(other),

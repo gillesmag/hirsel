@@ -4,35 +4,35 @@
 use super::{Failure, quote_text};
 use std::io::Read;
 
-pub(crate) enum Packet {
+pub enum Packet {
     Data(Vec<u8>),
     Flush,
     Delim,
     End,
 }
 
-pub(crate) fn line(out: &mut Vec<u8>, text: &str) {
+pub fn line(out: &mut Vec<u8>, text: &str) {
     out.extend_from_slice(format!("{:04x}", text.len() + 5).as_bytes());
     out.extend_from_slice(text.as_bytes());
     out.push(b'\n');
 }
 
-pub(crate) fn flush(out: &mut Vec<u8>) {
+pub fn flush(out: &mut Vec<u8>) {
     out.extend_from_slice(b"0000");
 }
 
-pub(crate) fn delim(out: &mut Vec<u8>) {
+pub fn delim(out: &mut Vec<u8>) {
     out.extend_from_slice(b"0001");
 }
 
 /// Reads packets from a response body. `bad` words a framing failure.
-pub(crate) struct Reader<R> {
+pub struct Reader<R> {
     inner: R,
     bad: fn() -> Failure,
 }
 
 impl<R: Read> Reader<R> {
-    pub(crate) fn new(inner: R, bad: fn() -> Failure) -> Self {
+    pub fn new(inner: R, bad: fn() -> Failure) -> Self {
         Self { inner, bad }
     }
 
@@ -51,7 +51,7 @@ impl<R: Read> Reader<R> {
     }
 
     /// The next packet, or `None` at a clean end of the body.
-    pub(crate) fn next(&mut self) -> Result<Option<Packet>, Failure> {
+    pub fn next(&mut self) -> Result<Option<Packet>, Failure> {
         let mut head = [0u8; 4];
         if !self.exact(&mut head)? {
             return Ok(None);
@@ -79,12 +79,12 @@ impl<R: Read> Reader<R> {
 }
 
 /// A refusal carrying a server's text, `not our ref` mapped to its own cause by the caller.
-pub(crate) fn server_said(text: &[u8]) -> Failure {
+pub fn server_said(text: &[u8]) -> Failure {
     let text = text.strip_suffix(b"\n").unwrap_or(text);
     Failure::Fetch(format!("the server said: {}", quote_text(text)))
 }
 
 /// A data line without its trailing line feed.
-pub(crate) fn text(data: &[u8]) -> &[u8] {
+pub fn text(data: &[u8]) -> &[u8] {
     data.strip_suffix(b"\n").unwrap_or(data)
 }

@@ -3,24 +3,24 @@
 // Slices H/I supply the production callers.
 #![allow(dead_code)]
 
-pub(crate) mod notes;
-pub(crate) mod status;
+pub mod notes;
+pub mod status;
 mod tiles;
 
 #[cfg(test)]
 mod laws;
 
-use hirsel_pkg::package_content::{Id, Root, parse_digest};
-use hirsel_pkg::package_manifest::name::{Version, registry_scope, scoped};
+use crate::package_content::{Id, Root, parse_digest};
+use crate::package_manifest::name::{Version, registry_scope, scoped};
 use notes::{Checkpoint, Log};
 use serde_json::Value;
 use std::fmt;
 use ureq::http::Uri;
 
-pub(crate) type Hash = [u8; 32];
+pub type Hash = [u8; 32];
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Error {
+pub enum Error {
     Trust,
     Note,
     Origin,
@@ -69,15 +69,15 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 #[derive(Clone, Copy)]
-pub(crate) struct ReleaseClaim<'a> {
-    pub(crate) identity: &'a str,
-    pub(crate) version: &'a str,
-    pub(crate) root: Root,
-    pub(crate) facts: Option<Hash>,
+pub struct ReleaseClaim<'a> {
+    pub identity: &'a str,
+    pub version: &'a str,
+    pub root: Root,
+    pub facts: Option<Hash>,
 }
 
 #[derive(Debug)]
-pub(crate) struct Release {
+pub struct Release {
     authority: String,
     checkpoint: Checkpoint,
     index: u64,
@@ -89,38 +89,38 @@ pub(crate) struct Release {
 }
 
 impl Release {
-    pub(crate) fn id(&self) -> &Id {
+    pub fn id(&self) -> &Id {
         &self.identity
     }
 
-    pub(crate) fn version(&self) -> &Version {
+    pub fn version(&self) -> &Version {
         &self.version
     }
 
-    pub(crate) fn root(&self) -> Root {
+    pub fn root(&self) -> Root {
         self.root
     }
 
-    pub(crate) fn facts(&self) -> Hash {
+    pub fn facts(&self) -> Hash {
         self.facts
     }
 
-    pub(crate) fn checkpoint(&self) -> &Checkpoint {
+    pub fn checkpoint(&self) -> &Checkpoint {
         &self.checkpoint
     }
 
-    pub(crate) fn index(&self) -> u64 {
+    pub fn index(&self) -> u64 {
         self.index
     }
 
-    pub(crate) fn time(&self) -> u64 {
+    pub fn time(&self) -> u64 {
         self.time
     }
 }
 
 impl Checkpoint {
     /// Reads a release bundle and its proof from paths relative to the trusted log.
-    pub(crate) fn release(
+    pub fn release(
         &self,
         index: u64,
         claim: ReleaseClaim<'_>,
@@ -137,7 +137,7 @@ impl Checkpoint {
         Ok(release)
     }
 
-    pub(crate) fn locate_release(
+    pub fn locate_release(
         &self,
         index: u64,
         expected_id: &str,
@@ -151,7 +151,7 @@ impl Checkpoint {
         self.parse_release(index, &row)
     }
 
-    pub(crate) fn release_entry(
+    pub fn release_entry(
         &self,
         index: u64,
         mut read: impl FnMut(&str) -> Result<Vec<u8>, Error>,
@@ -205,7 +205,7 @@ impl Checkpoint {
         tiles::included_bundle(self.size(), self.root(), 0, &mut read)
     }
 
-    pub(crate) fn release_tile(
+    pub fn release_tile(
         &self,
         read: impl FnMut(&str) -> Result<Vec<u8>, Error>,
     ) -> Result<Vec<u8>, Error> {
@@ -216,7 +216,7 @@ impl Checkpoint {
             .collect())
     }
 
-    pub(crate) fn bundle_releases(
+    pub fn bundle_releases(
         &self,
         read: impl FnMut(&str) -> Result<Vec<u8>, Error>,
     ) -> Result<Vec<Release>, Error> {
@@ -240,7 +240,7 @@ impl Checkpoint {
     }
 
     /// Recover a locator from authenticated history when a derived hint is absent.
-    pub(crate) fn release_by_root(
+    pub fn release_by_root(
         &self,
         root: Root,
         mut read: impl FnMut(&str) -> Result<Vec<u8>, Error>,
@@ -322,7 +322,7 @@ fn git_object_name(text: &str) -> bool {
             .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
 }
 
-pub(crate) fn decimal(text: &str) -> Option<u64> {
+pub fn decimal(text: &str) -> Option<u64> {
     if text.is_empty()
         || (text.len() > 1 && text.starts_with('0'))
         || !text.bytes().all(|b| b.is_ascii_digit())
@@ -397,7 +397,7 @@ fn valid_scope_subjects(subjects: &Value) -> bool {
         && encoded.is_ok_and(|rows| rows.windows(2).all(|pair| pair[0] < pair[1]))
 }
 
-pub(crate) fn valid_subject(subject: &Value) -> bool {
+pub fn valid_subject(subject: &Value) -> bool {
     let Some(fields) = subject.as_array().map(Vec::as_slice) else {
         return false;
     };
@@ -452,7 +452,7 @@ fn canonical_base64(value: &Value, length: usize) -> bool {
         .is_some_and(|bytes| bytes.len() == length)
 }
 
-pub(crate) fn decode_base64(text: &str) -> Option<Vec<u8>> {
+pub fn decode_base64(text: &str) -> Option<Vec<u8>> {
     fn digit(byte: u8) -> Option<u32> {
         Some(u32::from(match byte {
             b'A'..=b'Z' => byte - b'A',

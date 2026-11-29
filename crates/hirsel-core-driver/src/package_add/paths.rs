@@ -1,11 +1,13 @@
 //! Spelling and locating the paths `hirsel add` writes.
 
 use super::Failure;
+use hirsel_host_tools::fd_path;
 use hirsel_pkg::package_content::Id;
-use hirsel_pkg::package_files::walk;
+use hirsel_pkg::package_files::{open_directory, walk};
 use hirsel_pkg::package_manifest::SourceLocation;
 use hirsel_pkg::package_workspace::{Member, Workspace, archive_path, identity};
 use std::path::{Path, PathBuf};
+use std::{fs::File, io, os::fd::AsRawFd};
 
 /// `to` spelled relative to `from`; both are workspace-relative directories.
 pub(crate) fn relative_to(from: &Path, to: &Path) -> String {
@@ -83,5 +85,19 @@ pub(super) fn root_relative(source: &SourceLocation) -> Option<SourceLocation> {
             archive_path(Path::new(""), path).map(SourceLocation::Archive)
         }
         url => Some(url.clone()),
+    }
+}
+
+pub(crate) fn lock_scope(cwd: &Path) -> Result<File, Failure> {
+    let scope = open_directory(&fd_path(&Workspace::scope(cwd)?)?)?;
+    loop {
+        // SAFETY: scope is a live, readable descriptor for the workspace root.
+        if unsafe { libc::flock(scope.as_raw_fd(), libc::LOCK_EX) } == 0 {
+            return Ok(scope);
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error.into());
+        }
     }
 }

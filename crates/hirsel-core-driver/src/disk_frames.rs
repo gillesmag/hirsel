@@ -221,7 +221,7 @@ fn remote_bytes_and_records_are_used_only_when_they_check() {
         ).as_bytes()).unwrap().cache.unwrap();
         let remote = Remote::new(
             config,
-            &crate::package_store::Transport::online(),
+            &hirsel_pkg::package_store::Transport::online(),
             Default::default(),
         )
         .unwrap()
@@ -297,7 +297,7 @@ fn remote_transfer_policy_bounds_both_directions() {
             .unwrap();
         Remote::new(
             config,
-            &crate::package_store::Transport::online(),
+            &hirsel_pkg::package_store::Transport::online(),
             Default::default(),
         )
     };
@@ -366,7 +366,7 @@ fn remote_transfer_policy_bounds_both_directions() {
         ).as_bytes()).unwrap().cache.unwrap();
         Remote::new(
             config,
-            &crate::package_store::Transport::online(),
+            &hirsel_pkg::package_store::Transport::online(),
             Default::default(),
         )
     };

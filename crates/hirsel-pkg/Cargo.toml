@@ -6,7 +6,17 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
+[features]
+registry-test-clock = []
+
 [dependencies]
+hirsel-guard = { path = "../hirsel-guard" }
+serde_json = "1"
+miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-alloc"] }
+sha1-checked = { version = "=0.11.0-rc.0", default-features = false }
+rustls-native-certs = "=0.8.5"
+rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+rustix = { version = "1.1.6", features = ["fs"] }
 bytes = "1"
 ring = "=0.17.14"
 hirsel-bundled = { path = "../hirsel-bundled" }
@@ -26,6 +36,5 @@ libc = { version = "0.2", default-features = false }
 tempfile = "3"
 
 [dev-dependencies]
+base64 = "=0.23.1"
 hirsel-reviewed-corpus = { path = "../hirsel-reviewed-corpus" }
-serde_json = "1"
-hirsel-guard = { path = "../hirsel-guard" }

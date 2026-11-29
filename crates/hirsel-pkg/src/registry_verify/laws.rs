@@ -1,7 +1,11 @@
 use super::notes::{Trust, Witnesses};
 use super::status::{Disposition, StatusReplay};
 use super::*;
-use crate::call::base64;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+mod takedown;
+fn base64(bytes: &[u8]) -> String {
+    STANDARD.encode(bytes)
+}
 use hirsel_core_net::key_wrap::{SignAlg, SigningRandom, ed25519_public, sign};
 use serde::Deserialize;
 use serde_json::json;
@@ -628,10 +632,10 @@ fn full_and_incremental_status_replay_refuse_omission() {
         rows.last(),
         &[json!("other"), json!("final retirement")],
     ));
-    let (row, intent) = crate::registry_route::laws::signed_takedown(
+    let (row, intent) = takedown::signed_takedown(
         AUTHORITY,
         "fixture.test",
-        other,
+        other.0,
         Value::Null,
         "removed",
         FIRST.seed,

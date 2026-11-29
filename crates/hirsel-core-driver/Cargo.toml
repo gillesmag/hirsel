@@ -74,14 +74,16 @@ object = { version = "=0.40.0", default-features = false, features = ["archive",
 iced-x86 = { version = "=1.21.0", default-features = false, features = ["std", "decoder"] }
 gimli = { version = "=0.33.0", default-features = false, features = ["read", "write", "std"] }
 sha2 = "0.11"
-# Git sources (packages.md GIT-9): SHA-1 with collision detection, and pack inflate.
-sha1-checked = { version = "=0.11.0-rc.0", default-features = false }
-miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-alloc"] }
 tempfile = "3"
 zstd-safe = { version = "=7.2.4", default-features = false, features = ["std"] }
 twox-hash = { version = "=2.1.5", default-features = false, features = ["std", "xxhash3_64"] }
 
 [dev-dependencies]
+hirsel-pkg = { path = "../hirsel-pkg", features = ["registry-test-clock"] }
+# Git sources (packages.md GIT-9): SHA-1 with collision detection, and pack inflate.
+sha1-checked = { version = "=0.11.0-rc.0", default-features = false }
+miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-alloc"] }
+base64 = "=0.23.1"
 hirsel-reviewed-corpus = { path = "../hirsel-reviewed-corpus" }
 hirsel-code = { path = "../hirsel-code" }
 hirsel-core-rt = { path = "../hirsel-core-rt", features = ["record"] }

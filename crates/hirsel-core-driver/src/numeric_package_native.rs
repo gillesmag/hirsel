@@ -2,7 +2,7 @@
 #[test]
 fn bounded_numeric_package_artifacts() {
     use crate::package_resolve::Resolution;
-    use crate::package_store::PackageStore;
+    use hirsel_pkg::package_store::PackageStore;
     use hirsel_pkg::package_workspace::Workspace;
     let law = PackageLaw::new();
     let fixture = law.libraries.join("front/fixtures/numeric-generics");

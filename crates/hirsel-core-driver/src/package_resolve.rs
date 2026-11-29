@@ -1,26 +1,15 @@
-use crate::package_store::{Entry, PackageStore};
 use bytes::Bytes;
-use hirsel_pkg::origin::Origin;
 use hirsel_pkg::package_content::{Binding, Id, Library, PackageArchive, Root, check_identity};
 use hirsel_pkg::package_manifest::{Selections, SourceLocation, name::Version};
+use hirsel_pkg::package_store::{Entry, Frame, Libraries, PackageStore};
 use hirsel_pkg::package_workspace::{Edge, Member, Workspace};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
 
 type Failure = Box<dyn std::error::Error>;
-pub(crate) type Libraries = BTreeMap<Root, Library>;
 type Declarations = BTreeMap<Root, (Id, SourceLocation)>;
 pub(crate) type Members = BTreeMap<Id, Member>;
 type Encoded = BTreeMap<Id, (Root, Library)>;
-
-pub(crate) struct Frame<'a> {
-    pub(crate) id: &'a Id,
-    pub(crate) root: Root,
-    pub(crate) carrier: &'a Id,
-    pub(crate) origin: &'a Origin,
-    /// The nearest logged floor on the path from the carrier, if any.
-    pub(crate) floor: Option<&'a Id>,
-}
 
 pub(crate) enum FetchRequest<'a> {
     Bundle(&'a Id, Root, &'a SourceLocation),
@@ -542,10 +531,13 @@ pub(crate) fn registry_inputs(
         selections: &workspace.selections,
     };
     let mut fetch = |request: FetchRequest<'_>| match request {
-        FetchRequest::Bundle(id, root, source) => Ok(store
-            .fetch(&workspace.root, id, root, source, fetched)?
-            .0
-            .entries),
+        FetchRequest::Bundle(id, root, source) => {
+            Ok(
+                crate::package_acquire::fetch(store, &workspace.root, id, root, source, fetched)?
+                    .0
+                    .entries,
+            )
+        }
         FetchRequest::Frames(frames) => store.fetch_frames(frames, fetched),
     };
     Ok(acquire(&graph, store, false, cached, &mut fetch)?.0)
@@ -901,7 +893,9 @@ impl Resolution {
             let directory = &workspace.root;
             let mut fetch = |request: FetchRequest<'_>| match request {
                 FetchRequest::Bundle(id, root, source) => {
-                    let (archive, identity) = store.fetch(directory, id, root, source, fetched)?;
+                    let (archive, identity) = crate::package_acquire::fetch(
+                        &store, directory, id, root, source, fetched,
+                    )?;
                     inputs.extend(identity);
                     Ok(archive.entries)
                 }

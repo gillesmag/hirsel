@@ -1,19 +1,16 @@
 //! Local trust and longest-match routing for scoped packages.
 
+use crate::origin::Origin;
+use crate::package_manifest::name::{registry_scope, scoped};
 use crate::registry_verify::notes::{Log, Trust, Witnesses};
 use crate::registry_verify::{Hash, decode_base64};
 use hirsel_config_schema::user_v1::{self, Prefix, Quorum};
-use hirsel_pkg::origin::Origin;
-use hirsel_pkg::package_manifest::name::{registry_scope, scoped};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-#[cfg(test)]
-pub(crate) mod laws;
-
 #[derive(Clone)]
-pub(crate) struct Route {
+pub struct Route {
     origin: Origin,
     release: Trust,
     status: Trust,
@@ -23,26 +20,26 @@ pub(crate) struct Route {
 }
 
 impl Route {
-    pub(crate) fn origin(&self) -> &Origin {
+    pub fn origin(&self) -> &Origin {
         &self.origin
     }
 
-    pub(crate) fn trust(&self, log: Log) -> &Trust {
+    pub fn trust(&self, log: Log) -> &Trust {
         match log {
             Log::Release => &self.release,
             Log::Status => &self.status,
         }
     }
 
-    pub(crate) fn legal_key(&self) -> Hash {
+    pub fn legal_key(&self) -> Hash {
         self.legal
     }
 
-    pub(crate) fn trust_digest(&self) -> Hash {
+    pub fn trust_digest(&self) -> Hash {
         self.digest
     }
 
-    pub(crate) fn preview(&self) -> bool {
+    pub fn preview(&self) -> bool {
         self.preview
     }
 }
@@ -111,23 +108,18 @@ impl Pin {
 }
 
 #[derive(Default)]
-pub(crate) struct Routes(BTreeMap<String, Arc<Route>>);
+pub struct Routes(BTreeMap<String, Arc<Route>>);
 
 impl Routes {
-    pub(crate) fn load() -> Result<Self, String> {
+    pub fn load() -> Result<Self, String> {
         Self::from_rows(
-            hirsel_pkg::user_config::load()?
+            crate::user_config::load()?
                 .map(|config| config.routes)
                 .unwrap_or_default(),
         )
     }
 
-    #[cfg(test)]
-    pub(crate) fn parse(input: &str) -> Result<Self, String> {
-        Self::from_rows(hirsel_pkg::user_config::decode(input.as_bytes())?.routes)
-    }
-
-    fn from_rows(rows: Vec<user_v1::Route>) -> Result<Self, String> {
+    pub fn from_rows(rows: Vec<user_v1::Route>) -> Result<Self, String> {
         let mut routes = BTreeMap::new();
         let mut origins = BTreeMap::<Origin, Arc<Route>>::new();
         for row in rows {
@@ -180,7 +172,7 @@ impl Routes {
         Ok(Self(routes))
     }
 
-    pub(crate) fn for_name(&self, name: &str) -> Result<&Route, String> {
+    pub fn for_name(&self, name: &str) -> Result<&Route, String> {
         if !scoped(name) {
             return Err(format!("{name:?} is not a canonical scoped package name"));
         }
@@ -188,7 +180,7 @@ impl Routes {
         self.match_scope(scope).ok_or_else(|| no_route(name))
     }
 
-    pub(crate) fn for_scope(&self, scope: &str) -> Result<&Route, String> {
+    pub fn for_scope(&self, scope: &str) -> Result<&Route, String> {
         if !registry_scope(scope) {
             return Err(format!("{scope:?} is not a canonical registry scope"));
         }
@@ -204,7 +196,7 @@ impl Routes {
             .map(AsRef::as_ref)
     }
 
-    pub(crate) fn for_pin(&self, name: &str, origin: &Origin) -> Result<&Route, String> {
+    pub fn for_pin(&self, name: &str, origin: &Origin) -> Result<&Route, String> {
         let selected = self.for_name(name)?;
         if selected.origin() != origin {
             return Err(format!(

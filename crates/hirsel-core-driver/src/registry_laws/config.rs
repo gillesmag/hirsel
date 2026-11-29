@@ -1,4 +1,5 @@
 use super::*;
+use hirsel_pkg::registry_verify::decode_base64;
 
 pub(crate) fn route(prefix: &str, authority: &str, preview: bool, legal: u8) -> String {
     routes(&route_row(prefix, authority, preview, legal))
@@ -37,7 +38,7 @@ pub(super) fn route_checks() {
         + &route_row("fixture.test/*", BETA, false, 3)
         + &route_row("fixture.test/tenant/*", ALPHA, true, 3);
     let text = routes(&rows);
-    let routes = Routes::parse(&text).unwrap();
+    let routes = parse_routes(&text).unwrap();
     for (name, origin) in [
         (TARGET, ALPHA),
         ("fixture.test/tenant", BETA),
@@ -56,37 +57,37 @@ pub(super) fn route_checks() {
             .is_err()
     );
     assert!(
-        Routes::parse(&self::routes(
+        parse_routes(&self::routes(
             &(rows.clone() + &route_row("*", ALPHA, true, 3))
         ))
         .is_err()
     );
     assert!(
-        Routes::parse(&self::routes(
+        parse_routes(&self::routes(
             &(rows.clone() + &route_row("another.test/*", ALPHA, false, 3))
         ))
         .is_err()
     );
-    assert!(Routes::parse(&text.replace("Witnessed(first:", "Preview(first:")).is_err());
-    assert!(Routes::parse(&text.replace("quorum: Preview", "quorum: 1")).is_err());
-    assert!(Routes::parse(&text.replace("https://alpha.test", "https://alpha.test/path")).is_err());
+    assert!(parse_routes(&text.replace("Witnessed(first:", "Preview(first:")).is_err());
+    assert!(parse_routes(&text.replace("quorum: Preview", "quorum: 1")).is_err());
+    assert!(parse_routes(&text.replace("https://alpha.test", "https://alpha.test/path")).is_err());
     let witness = c2sp_key(("another.test/witness", 7, 4)).0;
-    assert!(Routes::parse(&text.replace(&c2sp_key(witnesses()[1]).0, &witness)).is_err());
+    assert!(parse_routes(&text.replace(&c2sp_key(witnesses()[1]).0, &witness)).is_err());
 }
 
 #[test]
 fn public_preview_requires_the_operator_signature_and_release_proof() {
-    use crate::registry_verify::{Error, ReleaseClaim};
+    use hirsel_pkg::registry_verify::{Error, ReleaseClaim};
 
     let authority = "pkg.hirsel.ai";
-    let configured =
-        route("*", authority, true, 3).replace(PUBLIC_ORIGIN, "https://PKG.HIRSEL.AI:443");
-    let preview = Routes::parse(&configured).unwrap();
+    let configured = route("*", authority, true, 3)
+        .replace("https://pkg.hirsel.ai", "https://PKG.HIRSEL.AI:443");
+    let preview = parse_routes(&configured).unwrap();
     let preview = preview.for_name(TARGET).unwrap();
-    assert_eq!(preview.origin().to_string(), PUBLIC_ORIGIN);
+    assert_eq!(preview.origin().to_string(), "https://pkg.hirsel.ai");
     assert!(preview.preview());
 
-    let witnessed = Routes::parse(&route("*", authority, false, 3)).unwrap();
+    let witnessed = parse_routes(&route("*", authority, false, 3)).unwrap();
     let witnessed = witnessed.for_name(TARGET).unwrap();
     assert_ne!(preview.trust_digest(), witnessed.trust_digest());
 

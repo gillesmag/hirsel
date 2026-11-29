@@ -7,6 +7,7 @@
     "hirsel-core-front/cost-profile": "test-only",
     "hirsel-core-eval/map-observation": "test-only",
     "hirsel-core-eval/host-instructions": "test-only",
+    "hirsel-pkg/registry-test-clock": "test-only",
     "hirsel-core-driver/comptime-g1": "test-only",
     "hirsel-core-driver/default": "runtime-option",
     "hirsel-core-driver/mimalloc": "runtime-option",

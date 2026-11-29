@@ -86,7 +86,7 @@ fn restored_publication_keeps_its_member_and_refuses_private_hashes() {
         OwnerPublications::open_with_tool(&store, 1 << 29, tool.clone(), helper.clone()).unwrap();
     let limits = limits();
     let (dependency, take_down) =
-        crate::registry_route::laws::publication_dependency(&work.join("registry-cache"));
+        crate::registry_laws::publication_dependency(&work.join("registry-cache"));
     let checked_source = |label: &str, add: u64| {
         let directory = work.join(label);
         fs::create_dir(&directory).unwrap();

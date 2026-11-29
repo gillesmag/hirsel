@@ -4,14 +4,14 @@
 use std::fmt;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Format {
+pub enum Format {
     Sha1,
     Sha256,
 }
 
 impl Format {
     /// The format a full commit id names: 40 hex digits for SHA-1, 64 for SHA-256.
-    pub(crate) fn of_rev(rev: &str) -> Option<Self> {
+    pub fn of_rev(rev: &str) -> Option<Self> {
         match rev.len() {
             40 => Some(Self::Sha1),
             64 => Some(Self::Sha256),
@@ -19,14 +19,14 @@ impl Format {
         }
     }
 
-    pub(crate) fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::Sha1 => "sha1",
             Self::Sha256 => "sha256",
         }
     }
 
-    pub(crate) fn len(self) -> usize {
+    pub fn len(self) -> usize {
         match self {
             Self::Sha1 => 20,
             Self::Sha256 => 32,
@@ -35,13 +35,13 @@ impl Format {
 }
 
 #[derive(Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub(crate) struct Oid {
+pub struct Oid {
     bytes: [u8; 32],
     len: u8,
 }
 
 impl Oid {
-    pub(crate) fn from_bytes(bytes: &[u8]) -> Self {
+    pub fn from_bytes(bytes: &[u8]) -> Self {
         let mut id = Self {
             bytes: [0; 32],
             len: bytes.len() as u8,
@@ -51,7 +51,7 @@ impl Oid {
     }
 
     /// A full lower-case hex id of either format.
-    pub(crate) fn parse(text: &str) -> Option<Self> {
+    pub fn parse(text: &str) -> Option<Self> {
         if Format::of_rev(text).is_none()
             || !text
                 .bytes()
@@ -65,7 +65,7 @@ impl Oid {
         Some(Self::from_bytes(&bytes))
     }
 
-    pub(crate) fn as_bytes(&self) -> &[u8] {
+    pub fn as_bytes(&self) -> &[u8] {
         &self.bytes[..self.len as usize]
     }
 }
@@ -86,16 +86,16 @@ impl fmt::Debug for Oid {
 }
 
 /// The one hash function every object id and pack checksum goes through.
-pub(crate) enum Hasher {
+pub enum Hasher {
     Sha1(Box<sha1_checked::Sha1>),
     Sha256(sha2::Sha256),
 }
 
 /// A digest whose input the SHA-1 collision detector flagged as an attack.
-pub(crate) struct Collision(pub(crate) Oid);
+pub struct Collision(pub Oid);
 
 impl Hasher {
-    pub(crate) fn new(format: Format) -> Self {
+    pub fn new(format: Format) -> Self {
         use sha2::Digest;
         match format {
             Format::Sha1 => Self::Sha1(Box::default()),
@@ -103,20 +103,20 @@ impl Hasher {
         }
     }
 
-    pub(crate) fn object(format: Format, kind: &str, size: u64) -> Self {
+    pub fn object(format: Format, kind: &str, size: u64) -> Self {
         let mut hasher = Self::new(format);
         hasher.update(format!("{kind} {size}\0").as_bytes());
         hasher
     }
 
-    pub(crate) fn update(&mut self, bytes: &[u8]) {
+    pub fn update(&mut self, bytes: &[u8]) {
         match self {
             Self::Sha1(hash) => sha1_checked::Digest::update(hash.as_mut(), bytes),
             Self::Sha256(hash) => sha2::Digest::update(hash, bytes),
         }
     }
 
-    pub(crate) fn finish(self) -> Result<Oid, Collision> {
+    pub fn finish(self) -> Result<Oid, Collision> {
         match self {
             Self::Sha1(hash) => {
                 let result = hash.try_finalize();
@@ -133,7 +133,7 @@ impl Hasher {
 }
 
 /// A Git object's id: the hash of `<kind> <size>\0` and its bytes.
-pub(crate) fn object_id(format: Format, kind: &str, bytes: &[u8]) -> Result<Oid, Collision> {
+pub fn object_id(format: Format, kind: &str, bytes: &[u8]) -> Result<Oid, Collision> {
     let mut hasher = Hasher::object(format, kind, bytes.len() as u64);
     hasher.update(bytes);
     hasher.finish()

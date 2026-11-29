@@ -6,24 +6,24 @@
 
 use super::Failure;
 use super::hash::{Format, Hasher, Oid, object_id};
-use hirsel_pkg::package_content::{ARCHIVE_LIMIT, ARCHIVE_LIMIT_MIB};
+use crate::package_content::{ARCHIVE_LIMIT, ARCHIVE_LIMIT_MIB};
 use miniz_oxide::inflate::stream::{InflateState, inflate};
 use miniz_oxide::{DataFormat, MZError, MZFlush, MZStatus};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
-pub(crate) const OBJECT_COUNT_LIMIT: u64 = 4_194_304;
-pub(crate) const OBJECT_LIMIT: u64 = ARCHIVE_LIMIT as u64;
-pub(crate) const TOTAL_LIMIT: u64 = 4 << 30;
-pub(crate) const DEPTH_LIMIT: u32 = 4095;
+pub const OBJECT_COUNT_LIMIT: u64 = 4_194_304;
+pub const OBJECT_LIMIT: u64 = ARCHIVE_LIMIT as u64;
+pub const TOTAL_LIMIT: u64 = 4 << 30;
+pub const DEPTH_LIMIT: u32 = 4095;
 
 /// The bytes of a pack as a response delivers them.
-pub(crate) trait Incoming {
+pub trait Incoming {
     fn next(&mut self) -> Result<Option<Vec<u8>>, Failure>;
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Kind {
+pub enum Kind {
     Commit,
     Tree,
     Blob,
@@ -31,7 +31,7 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
-    pub(crate) fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::Commit => "commit",
             Self::Tree => "tree",
@@ -58,7 +58,7 @@ struct Entry {
     depth: u32,
 }
 
-pub(crate) struct Pack {
+pub struct Pack {
     format: Format,
     bytes: Vec<u8>,
     entries: Vec<Entry>,
@@ -181,7 +181,7 @@ fn delta_sizes(head: &[u8]) -> Option<(u64, u64, usize)> {
     Some((base, result, pos))
 }
 
-pub(crate) fn parse(format: Format, incoming: &mut dyn Incoming) -> Result<Pack, Failure> {
+pub fn parse(format: Format, incoming: &mut dyn Incoming) -> Result<Pack, Failure> {
     let mut input = Input {
         incoming,
         bytes: Vec::new(),
@@ -555,18 +555,18 @@ impl Pack {
         Ok(())
     }
 
-    pub(crate) fn format(&self) -> Format {
+    pub fn format(&self) -> Format {
         self.format
     }
 
     /// The kind and size of object `id`, without building it.
-    pub(crate) fn header(&self, id: &Oid) -> Option<(Kind, u64)> {
+    pub fn header(&self, id: &Oid) -> Option<(Kind, u64)> {
         let index = *self.ids.get(id)?;
         Some((self.kinds[index], self.entries[index].result))
     }
 
     /// Object `id` of kind `kind`, refused as a bad pack when it is absent or another kind.
-    pub(crate) fn read(&self, id: &Oid, kind: Kind) -> Result<Arc<Vec<u8>>, Failure> {
+    pub fn read(&self, id: &Oid, kind: Kind) -> Result<Arc<Vec<u8>>, Failure> {
         let index = *self
             .ids
             .get(id)

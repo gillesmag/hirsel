@@ -1,12 +1,12 @@
+use crate::package_content::{
+    ARCHIVE_LIMIT, CONTENT_LIMIT, Content, Id, Library, PackageArchive, Root,
+};
+
+use crate::origin::Origin;
+use crate::package_files::{FileId, open_directory, walk};
 use crate::registry_route::Routes;
 use crate::registry_verify::status::StatusReplay;
 use bytes::BytesMut;
-use hirsel_pkg::origin::Origin;
-use hirsel_pkg::package_content::{
-    ARCHIVE_LIMIT, CONTENT_LIMIT, Content, Id, Library, PackageArchive, Root,
-};
-use hirsel_pkg::package_files::{FileId, open_directory, walk};
-use hirsel_pkg::package_manifest::SourceLocation;
 use rustix::fs::{Mode, OFlags, mkdirat, openat};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
@@ -15,41 +15,40 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 #[derive(Clone)]
-pub(crate) struct PackageStore {
+pub struct PackageStore {
     path: PathBuf,
     frame_workers: usize,
-    pub(crate) transport: Transport,
+    pub transport: Transport,
     routes: Arc<OnceLock<Result<Routes, String>>>,
     statuses: Arc<Mutex<BTreeMap<Origin, Arc<StatusReplay>>>>,
     /// The commits this command has fetched (GIT-6).
-    pub(crate) session: crate::package_git::Session,
+    pub session: crate::package_git::Session,
 }
 
-pub(crate) enum Entry {
+pub enum Entry {
     Present(Library),
     Missing,
     Damaged,
 }
 
 impl PackageStore {
-    pub(crate) fn new(path: Option<PathBuf>) -> Self {
+    pub fn new(path: Option<PathBuf>) -> Self {
         Self::with_transport(path, Transport::online())
     }
 
-    pub(crate) fn with_transport(path: Option<PathBuf>, transport: Transport) -> Self {
+    pub fn with_transport(path: Option<PathBuf>, transport: Transport) -> Self {
         Self {
             frame_workers: REGISTRY_WORKERS,
             transport,
             routes: Arc::new(OnceLock::new()),
             statuses: Default::default(),
-            path: path.unwrap_or_else(|| {
-                hirsel_pkg::user_config::default_cache().with_file_name("packages")
-            }),
+            path: path
+                .unwrap_or_else(|| crate::user_config::default_cache().with_file_name("packages")),
             session: crate::package_git::Session::default(),
         }
     }
 
-    pub(crate) fn read(&self, root: Root) -> io::Result<Entry> {
+    pub fn read(&self, root: Root) -> io::Result<Entry> {
         self.read_batch(&[root])
             .remove(&root)
             .expect("requested entry")
@@ -57,7 +56,7 @@ impl PackageStore {
 
     /// Independent captures may finish out of order. The resolver consumes their results
     /// in graph order, including I/O and validation errors.
-    pub(crate) fn read_batch(&self, roots: &[Root]) -> BTreeMap<Root, io::Result<Entry>> {
+    pub fn read_batch(&self, roots: &[Root]) -> BTreeMap<Root, io::Result<Entry>> {
         let workers = if roots.len() < 4 {
             1
         } else {
@@ -79,14 +78,14 @@ impl PackageStore {
         })
     }
 
-    pub(crate) fn install(&self, archive: &PackageArchive) -> io::Result<()> {
+    pub fn install(&self, archive: &PackageArchive) -> io::Result<()> {
         for (root, library) in &archive.entries {
             self.install_entry(*root, &library.encoded)?;
         }
         Ok(())
     }
 
-    pub(crate) fn install_entry(&self, root: Root, encoded: &[u8]) -> io::Result<bool> {
+    pub fn install_entry(&self, root: Root, encoded: &[u8]) -> io::Result<bool> {
         fs::create_dir_all(&self.path)?;
         let directory = open_directory(&self.path)?;
         let path = entry_path(root);
@@ -111,12 +110,12 @@ impl PackageStore {
             }
         }
         let path = hirsel_host_tools::fd_path(&shard)?.join(name);
-        hirsel_pkg::fs::atomic_write(&path, encoded)?;
+        crate::fs::atomic_write(&path, encoded)?;
         directory.sync_all()?;
         Ok(true)
     }
 
-    pub(crate) fn output_alias(
+    pub fn output_alias(
         &self,
         parent: FileId,
         name: &std::ffi::OsStr,
@@ -133,7 +132,7 @@ impl PackageStore {
         })
     }
 
-    pub(crate) fn identities_include(&self, id: FileId) -> io::Result<bool> {
+    pub fn identities_include(&self, id: FileId) -> io::Result<bool> {
         let files = match fs::read_dir(&self.path) {
             Ok(files) => files,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
@@ -156,7 +155,7 @@ impl PackageStore {
         Ok(false)
     }
 
-    pub(crate) fn registry(
+    pub fn registry(
         &self,
         name: &str,
         pin: Option<&Origin>,
@@ -167,10 +166,7 @@ impl PackageStore {
         })
     }
 
-    pub(crate) fn registry_scope(
-        &self,
-        scope: &str,
-    ) -> Result<crate::registry_fetch::Client<'_>, String> {
+    pub fn registry_scope(&self, scope: &str) -> Result<crate::registry_fetch::Client<'_>, String> {
         self.registry_client(|routes| routes.for_scope(scope))
     }
 
@@ -194,7 +190,7 @@ impl PackageStore {
 
     /// This store and its clones belong to one resolver request. Frame workers
     /// share one accepted status head per serving route, including exact children.
-    pub(crate) fn status_for(
+    pub fn status_for(
         &self,
         client: &crate::registry_fetch::Client<'_>,
         now: u64,
@@ -210,9 +206,9 @@ impl PackageStore {
         Ok(replay)
     }
 
-    pub(crate) fn registry_frame(
+    pub fn registry_frame(
         &self,
-        frame: &crate::package_resolve::Frame<'_>,
+        frame: &Frame<'_>,
         receive: impl FnMut(usize) -> io::Result<()>,
     ) -> Result<(Library, String), Box<dyn std::error::Error + Send + Sync>> {
         if self.transport.is_offline() {
@@ -231,19 +227,19 @@ impl PackageStore {
         Ok((library, format!("registry:{}", client.route().origin())))
     }
 
-    pub(crate) fn with_frame_workers(&self, frame_workers: usize) -> Self {
+    pub fn with_frame_workers(&self, frame_workers: usize) -> Self {
         Self {
             frame_workers,
             ..self.clone()
         }
     }
 
-    pub(crate) fn fetch_frames(
+    pub fn fetch_frames(
         &self,
-        frames: &[crate::package_resolve::Frame<'_>],
+        frames: &[Frame<'_>],
         fetched: &mut BTreeSet<String>,
-    ) -> Result<crate::package_resolve::Libraries, Box<dyn std::error::Error>> {
-        let mut libraries = crate::package_resolve::Libraries::new();
+    ) -> Result<Libraries, Box<dyn std::error::Error>> {
+        let mut libraries = Libraries::new();
         let next = std::sync::atomic::AtomicUsize::new(0);
         let mut results = std::thread::scope(|scope| {
             let worker = || {
@@ -282,79 +278,6 @@ impl PackageStore {
             fetched.insert(source);
         }
         Ok(libraries)
-    }
-
-    /// Fetches `source`'s bundle for `id` pinned to `pin`, verifies it and admits every entry.
-    /// Each source contacted, nested ones a git snapshot declares included, joins `fetched`.
-    pub(crate) fn fetch(
-        &self,
-        directory: &File,
-        id: &Id,
-        pin: Root,
-        source: &SourceLocation,
-        fetched: &mut BTreeSet<String>,
-    ) -> Result<(PackageArchive, Option<FileId>), Box<dyn std::error::Error>> {
-        if self.transport.is_offline() {
-            return Err("--frozen does not fetch".into());
-        }
-        let spelling = source.to_string();
-        let (archive, identity) = match source {
-            SourceLocation::Archive(path) => {
-                let file = walk(directory, Path::new(path))
-                    .and_then(|file| file.read_vec(ARCHIVE_LIMIT))
-                    .map_err(|error| {
-                        format!(
-                            "{id}: {source} {}",
-                            error.explain("workspace", "a regular file")
-                        )
-                    })?;
-                (decode(id, pin, &spelling, file.0)?, Some(file.1))
-            }
-            SourceLocation::Url(url) => {
-                let (archive, _) =
-                    fetch_https(&self.transport, url, &mut |_| Ok(()), &format!("{id}: "))?;
-                archive.expect_root(id, pin, &spelling)?;
-                (archive, None)
-            }
-            SourceLocation::Registry(origin) => {
-                let client = self.registry(&id.name, Some(origin))?;
-                let replay = self
-                    .status_for(
-                        &client,
-                        crate::registry_fetch::now()
-                            .map_err(|e| -> Box<dyn std::error::Error> { e })?,
-                        None,
-                    )
-                    .map_err(|e| -> Box<dyn std::error::Error> { e })?;
-                let library = client
-                    .frame(&replay, id, pin, |_| Ok(()))
-                    .map_err(|error| -> Box<dyn std::error::Error> { error })?;
-                (
-                    PackageArchive {
-                        head: pin,
-                        entries: [(pin, library)].into(),
-                    },
-                    None,
-                )
-            }
-            SourceLocation::Git(git) => {
-                let mut budget = crate::package_git::Budget::new(format!("{id}: {spelling}"));
-                let acquired = crate::package_git::pack_commit(
-                    self,
-                    &self.session,
-                    &mut budget,
-                    id,
-                    pin,
-                    git,
-                )?;
-                fetched.extend(acquired.fetched);
-                (acquired.archive, None)
-            }
-        };
-        self.install(&archive)
-            .map_err(|error| format!("{id}: admitting {source}: {error}\n  cache: partial"))?;
-        fetched.insert(spelling);
-        Ok((archive, identity))
     }
 }
 
@@ -473,12 +396,7 @@ fn capture(file: File, length: usize, root: Root, mut buffer: BytesMut) -> Entry
 }
 
 /// Decodes and verifies a fetched archive's bytes (section 7 steps 1 to 3).
-pub(crate) fn decode(
-    id: &Id,
-    pin: Root,
-    source: &str,
-    bytes: Vec<u8>,
-) -> Result<PackageArchive, String> {
+pub fn decode(id: &Id, pin: Root, source: &str, bytes: Vec<u8>) -> Result<PackageArchive, String> {
     let archive = PackageArchive::decode_as(bytes.into(), false)
         .map_err(|error| format!("{id}: {source} is not a package archive: {error}"))?;
     archive.expect_root(id, pin, source)?;
@@ -518,31 +436,30 @@ fn hex_name(name: &std::ffi::OsStr, len: usize) -> bool {
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 
-pub(crate) const REGISTRY_WORKERS: usize = 8;
+pub const REGISTRY_WORKERS: usize = 8;
 
 /// A request's authority to use HTTP and its lazy connection pool.
 #[derive(Clone)]
-pub(crate) struct Transport(Option<Arc<OnceLock<ureq::Agent>>>);
+pub struct Transport(Option<Arc<OnceLock<ureq::Agent>>>);
 
 impl Transport {
-    pub(crate) fn offline() -> Self {
+    pub fn offline() -> Self {
         Self(None)
     }
 
-    pub(crate) fn online() -> Self {
+    pub fn online() -> Self {
         Self(Some(Arc::new(OnceLock::new())))
     }
 
-    #[cfg(test)]
-    pub(crate) fn with_agent(agent: ureq::Agent) -> Self {
+    pub fn with_agent(agent: ureq::Agent) -> Self {
         Self(Some(Arc::new(OnceLock::from(agent))))
     }
 
-    pub(crate) fn is_offline(&self) -> bool {
+    pub fn is_offline(&self) -> bool {
         self.0.is_none()
     }
 
-    pub(crate) fn agent(&self) -> Option<&ureq::Agent> {
+    pub fn agent(&self) -> Option<&ureq::Agent> {
         Some(self.0.as_ref()?.get_or_init(http_agent))
     }
 }
@@ -571,7 +488,7 @@ fn http_agent() -> ureq::Agent {
 
 /// One GET of a URL source, following only HTTPS redirects. The archive reader
 /// inflates and hashes each entry directly from the bounded response body.
-pub(crate) fn fetch_https(
+pub fn fetch_https(
     transport: &Transport,
     url: &str,
     receive: &mut dyn FnMut(usize) -> Result<(), String>,
@@ -647,4 +564,15 @@ impl<R: Read> Read for CountedBody<'_, R> {
         }
         result
     }
+}
+
+pub type Libraries = BTreeMap<Root, Library>;
+
+pub struct Frame<'a> {
+    pub id: &'a Id,
+    pub root: Root,
+    pub carrier: &'a Id,
+    pub origin: &'a Origin,
+    /// The nearest logged floor on the path from the carrier, if any.
+    pub floor: Option<&'a Id>,
 }

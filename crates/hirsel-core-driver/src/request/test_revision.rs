@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 
 pub(super) struct Inputs {
     request: Request<Opt>,
-    store: Option<crate::package_store::PackageStore>,
+    store: Option<hirsel_pkg::package_store::PackageStore>,
 }
 
 impl Inputs {

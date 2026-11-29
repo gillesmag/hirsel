@@ -1,7 +1,7 @@
 use crate::package_resolve::Resolution;
-use crate::package_store::PackageStore;
 use hirsel_pkg::package_content::Id;
 use hirsel_pkg::package_dir::{PackageDir, ResolvedInputs};
+use hirsel_pkg::package_store::PackageStore;
 use hirsel_pkg::package_workspace::Workspace;
 use std::path::Path;
 pub(crate) fn open_directory(dir: &Path) -> std::io::Result<PackageDir> {
@@ -22,17 +22,19 @@ impl Resolution {
         selected: &Id,
         include_tests: bool,
     ) -> std::io::Result<PackageDir> {
-        let inputs = ResolvedInputs {
-            workspace: &self.workspace,
-            libraries: &self.libraries,
-            toolchain: &self.toolchain,
-            published: &self.published,
-        };
         PackageDir::from_resolution(
-            inputs,
+            self.inputs(),
             selected,
             include_tests,
             crate::installation::installed_packages,
         )
+    }
+    pub(crate) fn inputs(&self) -> ResolvedInputs<'_> {
+        ResolvedInputs {
+            workspace: &self.workspace,
+            libraries: &self.libraries,
+            toolchain: &self.toolchain,
+            published: &self.published,
+        }
     }
 }

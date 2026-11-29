@@ -159,7 +159,7 @@ fn verdict(value: Option<&Verdict>) -> String {
 }
 
 pub(super) struct Report {
-    pub(super) registry: BTreeMap<String, crate::package_add::registry_select::Finding>,
+    pub(super) registry: BTreeMap<String, hirsel_pkg::registry_select::Finding>,
     changes: BTreeMap<Id, Change>,
     written: BTreeMap<String, String>,
     removed: Vec<String>,
@@ -298,7 +298,7 @@ impl Report {
 
     pub(super) fn print(&self, result: &str) {
         for (id, finding) in &self.registry {
-            finding.report(id);
+            crate::package_audit::registry::report(&finding, id);
         }
         for change in self.changes.values() {
             let old = change.before.as_ref().map_or_else(
@@ -329,5 +329,29 @@ impl Report {
         if result == "unchanged" {
             println!("hirsel: dependencies unchanged");
         }
+    }
+}
+
+pub(super) fn cooldown(retired: hirsel_pkg::registry_select::RetiredRelease) -> String {
+    let hirsel_pkg::registry_select::RetiredRelease {
+        alias,
+        previous,
+        reason,
+        message,
+        only_replacement,
+    } = retired;
+    let status = format!("{alias} {previous} is retired ({reason}: {message}).");
+    match only_replacement {
+        Some((fix, seconds)) => {
+            let age = if seconds >= 3600 {
+                format!("{} h", seconds / 3600)
+            } else {
+                format!("{seconds} s")
+            };
+            format!(
+                "{status}\n{alias} {fix} was published {age} ago, inside the 72 h wait.\nTo take it now: hirsel update {alias}@{fix}"
+            )
+        }
+        None => format!("{status} No eligible release is outside the 72 h wait."),
     }
 }

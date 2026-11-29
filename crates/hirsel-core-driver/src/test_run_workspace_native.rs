@@ -170,8 +170,8 @@ fn inspect_reads_a_package_archive_and_a_named_dependency() {
 #[test]
 fn package_member_root_enforces_content_file_limit() {
     use crate::package_resolve::Resolution;
-    use crate::package_store::PackageStore;
     use hirsel_pkg::package_content::{Root, Source};
+    use hirsel_pkg::package_store::PackageStore;
     use hirsel_pkg::package_workspace::Workspace;
 
     let law = PackageLaw::new();
@@ -773,7 +773,7 @@ fn package_foreign_sources_are_marked_in_both_origins() {
     let selected = workspace.selected().unwrap().clone();
     let library = crate::package_resolve::Resolution::resolve(
         workspace,
-        crate::package_store::PackageStore::new(Some(law.path("packages"))),
+        hirsel_pkg::package_store::PackageStore::new(Some(law.path("packages"))),
         false,
     )
     .unwrap();

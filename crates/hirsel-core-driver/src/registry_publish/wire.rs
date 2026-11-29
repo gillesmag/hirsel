@@ -1,10 +1,10 @@
 use super::{Failure, METADATA_LIMIT, decimal, hex, now};
-use crate::package_store::PackageStore;
-use crate::registry_fetch::Client;
-use crate::registry_verify::notes::Checkpoint;
-use crate::registry_verify::{Release, ReleaseClaim};
 use hirsel_pkg::package_content::{ARCHIVE_LIMIT, CONTENT_LIMIT, Id, Root};
 use hirsel_pkg::package_manifest::name::Version;
+use hirsel_pkg::package_store::PackageStore;
+use hirsel_pkg::registry_fetch::Client;
+use hirsel_pkg::registry_verify::notes::Checkpoint;
+use hirsel_pkg::registry_verify::{Release, ReleaseClaim};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs::File;

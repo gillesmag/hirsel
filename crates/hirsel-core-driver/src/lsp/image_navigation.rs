@@ -14,9 +14,9 @@ fn image_definition_requires_available_source() {
 
     use crate::package_lock::Mode;
     use crate::package_resolve::Resolution;
-    use crate::package_store::PackageStore;
     use crate::{CheckRequest, Driver, LibraryInput, Meter, PackageProduct};
     use hirsel_core_resolve::{CapturedSource, CorpusManifest, ModuleSource, PackageManifest};
+    use hirsel_pkg::package_store::PackageStore;
     use hirsel_pkg::package_workspace::Workspace;
     use std::collections::BTreeSet;
     use std::sync::Arc;

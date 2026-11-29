@@ -29,8 +29,8 @@ impl Mode {
         }
     }
 
-    pub(crate) fn transport(self) -> crate::package_store::Transport {
-        use crate::package_store::Transport;
+    pub(crate) fn transport(self) -> hirsel_pkg::package_store::Transport {
+        use hirsel_pkg::package_store::Transport;
         match self {
             Self::Frozen => Transport::offline(),
             Self::Locked | Self::Update => Transport::online(),

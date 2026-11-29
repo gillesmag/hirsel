@@ -2,12 +2,12 @@
 
 use crate::cli::{RegistryPublishOption, Request};
 use crate::package_resolve::Resolution;
-use crate::package_store::PackageStore;
-use crate::registry_fetch::now;
-use crate::registry_verify::{Release, decimal};
 use hirsel_pkg::package_content::Id;
 use hirsel_pkg::package_manifest::name::scoped;
+use hirsel_pkg::package_store::PackageStore;
 use hirsel_pkg::package_workspace::Workspace;
+use hirsel_pkg::registry_fetch::now;
+use hirsel_pkg::registry_verify::{Release, decimal};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

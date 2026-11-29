@@ -1,12 +1,12 @@
 //! Pinned registry transport and verified local log state.
 
+use crate::package_content::{Id, Library, Root, check_identity};
+use crate::package_manifest::name::Version;
 use crate::package_store::Transport;
 use crate::registry_route::{Route, Routes};
 use crate::registry_verify::notes::{Checkpoint, Log, Trust};
 use crate::registry_verify::status::{Disposition, StatusReplay};
 use crate::registry_verify::{Error, Hash, Release, ReleaseClaim};
-use hirsel_pkg::package_content::{Id, Library, Root, check_identity};
-use hirsel_pkg::package_manifest::name::Version;
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
@@ -16,21 +16,21 @@ use std::time::{SystemTime, UNIX_EPOCH};
 type Failure = Box<dyn std::error::Error + Send + Sync>;
 type Result<T, E = Failure> = std::result::Result<T, E>;
 
-pub(crate) type ReleaseHead<'a> = dyn Fn() -> Result<Checkpoint> + 'a;
+pub type ReleaseHead<'a> = dyn Fn() -> Result<Checkpoint> + 'a;
 
 const NOTE_LIMIT: usize = 128 << 10;
 const BUNDLE_LIMIT: usize = (u16::MAX as usize + 2) * 256;
 const EVIDENCE_LIMIT: usize = 64 << 20;
 
-pub(crate) struct Client<'a> {
+pub struct Client<'a> {
     routes: &'a Routes,
     route: &'a Route,
     transport: &'a Transport,
     cache: &'a Path,
 }
 
-pub(crate) fn now() -> Result<u64> {
-    #[cfg(test)]
+pub fn now() -> Result<u64> {
+    #[cfg(any(test, feature = "registry-test-clock"))]
     if let Ok(value) = std::env::var("HIRSEL_TEST_REGISTRY_SECONDS") {
         return Ok(value.parse()?);
     }
@@ -38,7 +38,7 @@ pub(crate) fn now() -> Result<u64> {
 }
 
 impl<'a> Client<'a> {
-    pub(crate) fn new(
+    pub fn new(
         routes: &'a Routes,
         route: &'a Route,
         transport: &'a Transport,
@@ -52,11 +52,11 @@ impl<'a> Client<'a> {
         }
     }
 
-    pub(crate) fn route(&self) -> &Route {
+    pub fn route(&self) -> &Route {
         self.route
     }
 
-    pub(crate) fn frame(
+    pub fn frame(
         &self,
         status: &StatusReplay,
         id: &Id,
@@ -98,11 +98,7 @@ impl<'a> Client<'a> {
         Ok(library)
     }
 
-    pub(crate) fn verified_hints(
-        &self,
-        head: &Checkpoint,
-        name: &str,
-    ) -> Result<Vec<(Hint, Release)>> {
+    pub fn verified_hints(&self, head: &Checkpoint, name: &str) -> Result<Vec<(Hint, Release)>> {
         self.hints(head, name, self.transport.is_offline())
     }
 
@@ -112,7 +108,7 @@ impl<'a> Client<'a> {
         self.check_hints(head, name, cached, bytes)
     }
 
-    pub(crate) fn hint_bytes(&self, name: &str, cached: bool) -> Result<Vec<u8>> {
+    pub fn hint_bytes(&self, name: &str, cached: bool) -> Result<Vec<u8>> {
         self.require_name(name)?;
         let bytes = if cached {
             self.log(Log::Release)
@@ -128,7 +124,7 @@ impl<'a> Client<'a> {
         format!("versions/{}", hex(&Sha256::digest(name)))
     }
 
-    pub(crate) fn check_hints(
+    pub fn check_hints(
         &self,
         head: &Checkpoint,
         name: &str,
@@ -177,7 +173,7 @@ impl<'a> Client<'a> {
 
     /// A graph edge pins a specific release. Cached locators suffice only if
     /// their inclusion against this command's accepted head proves every pin.
-    pub(crate) fn verify_pins(
+    pub fn verify_pins(
         &self,
         head: &Checkpoint,
         name: &str,
@@ -205,11 +201,11 @@ impl<'a> Client<'a> {
         )
     }
 
-    pub(crate) fn release_checkpoint(&self, now: u64) -> Result<Checkpoint> {
+    pub fn release_checkpoint(&self, now: u64) -> Result<Checkpoint> {
         self.release_head(now, false)
     }
 
-    pub(crate) fn release_head(&self, now: u64, selecting: bool) -> Result<Checkpoint> {
+    pub fn release_head(&self, now: u64, selecting: bool) -> Result<Checkpoint> {
         let log = self.log(Log::Release);
         if self.transport.is_offline() {
             let (head, _) = log
@@ -228,7 +224,7 @@ impl<'a> Client<'a> {
         Ok(current)
     }
 
-    pub(crate) fn cached_releases(&self, head: &Checkpoint) -> Result<Vec<Release>> {
+    pub fn cached_releases(&self, head: &Checkpoint) -> Result<Vec<Release>> {
         let log = self.release_log(head)?;
         if !head.single_bundle() {
             return Ok(Vec::new());
@@ -243,7 +239,7 @@ impl<'a> Client<'a> {
             .unwrap_or_default())
     }
 
-    pub(crate) fn release(
+    pub fn release(
         &self,
         head: &Checkpoint,
         index: u64,
@@ -256,24 +252,19 @@ impl<'a> Client<'a> {
             .map_err(Into::into)
     }
 
-    pub(crate) fn release_entry(&self, head: &Checkpoint, index: u64) -> Result<serde_json::Value> {
+    pub fn release_entry(&self, head: &Checkpoint, index: u64) -> Result<serde_json::Value> {
         self.release_log(head)?
             .prove(|objects| head.release_entry(index, |path| objects.read(path)))
             .map_err(Into::into)
     }
 
-    pub(crate) fn scope_generation(&self, head: &Checkpoint, scope: &str) -> Result<Option<u64>> {
+    pub fn scope_generation(&self, head: &Checkpoint, scope: &str) -> Result<Option<u64>> {
         self.release_log(head)?
             .prove(|objects| head.scope_generation(scope, |path| objects.read(path)))
             .map_err(Into::into)
     }
 
-    pub(crate) fn release_from_hint(
-        &self,
-        head: &Checkpoint,
-        name: &str,
-        hint: &Hint,
-    ) -> Result<Release> {
+    pub fn release_from_hint(&self, head: &Checkpoint, name: &str, hint: &Hint) -> Result<Release> {
         self.require_name(name)?;
         let log = self.release_log(head)?;
         let id = format!("{name}@{}", hint.version.major);
@@ -285,7 +276,7 @@ impl<'a> Client<'a> {
     }
 
     /// Verifies a covering historical head. A later usable head gives a conservative age.
-    pub(crate) fn publication_time(
+    pub fn publication_time(
         &self,
         release: &Release,
         covering_size: Option<u64>,
@@ -344,7 +335,7 @@ impl<'a> Client<'a> {
         Ok(release.time().max(times[0]).max(times[1]))
     }
 
-    pub(crate) fn status_replay(
+    pub fn status_replay(
         &self,
         now: u64,
         release_head: Option<&ReleaseHead<'_>>,
@@ -440,7 +431,7 @@ impl<'a> Client<'a> {
         Ok(release)
     }
 
-    pub(crate) fn evidence(&self, digest: Hash, limit: usize) -> Result<Vec<u8>> {
+    pub fn evidence(&self, digest: Hash, limit: usize) -> Result<Vec<u8>> {
         let limit = limit.min(EVIDENCE_LIMIT);
         let path = format!("e/{}", hex(&digest));
         // e/ objects are public and immutable. Their digest is their authentication.
@@ -548,10 +539,10 @@ impl<'a> Client<'a> {
 }
 
 #[derive(Debug)]
-pub(crate) struct Hint {
-    pub(crate) version: Version,
-    pub(crate) index: u64,
-    pub(crate) covering_size: u64,
+pub struct Hint {
+    pub version: Version,
+    pub index: u64,
+    pub covering_size: u64,
 }
 
 struct Counted<F>(F);
@@ -771,7 +762,7 @@ fn write_checked(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut payload = Vec::with_capacity(32 + bytes.len());
     payload.extend_from_slice(&Sha256::digest(bytes));
     payload.extend_from_slice(bytes);
-    hirsel_pkg::fs::atomic_write(path, &payload)
+    crate::fs::atomic_write(path, &payload)
 }
 
 fn ensure_directory(path: &Path) -> io::Result<()> {

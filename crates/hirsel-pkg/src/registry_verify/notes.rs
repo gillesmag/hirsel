@@ -8,13 +8,13 @@ const FRESHNESS: u64 = 86_400;
 const NOTE_LIMIT: usize = 128 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Log {
+pub enum Log {
     Release,
     Status,
 }
 
 impl Log {
-    pub(crate) fn prefix(self) -> &'static str {
+    pub fn prefix(self) -> &'static str {
         match self {
             Self::Release => "log",
             Self::Status => "status",
@@ -23,7 +23,7 @@ impl Log {
 }
 
 /// Operator names come from the local trust configuration independently of note key names.
-pub(crate) enum Witnesses<'a> {
+pub enum Witnesses<'a> {
     Preview,
     Pinned([(&'a str, &'a str); 2]),
 }
@@ -89,10 +89,10 @@ struct Policy {
 }
 
 #[derive(Clone)]
-pub(crate) struct Trust(Arc<Policy>);
+pub struct Trust(Arc<Policy>);
 
 impl Trust {
-    pub(crate) fn new(
+    pub fn new(
         authority: &str,
         log: Log,
         signer: &str,
@@ -132,14 +132,14 @@ impl Trust {
         })))
     }
 
-    pub(crate) fn in_namespace(mut self, digest: Hash) -> Self {
+    pub fn in_namespace(mut self, digest: Hash) -> Self {
         Arc::get_mut(&mut self.0)
             .expect("new registry trust")
             .namespace = Some(digest);
         self
     }
 
-    pub(crate) fn accept(
+    pub fn accept(
         &self,
         note: &[u8],
         previous: Option<&Checkpoint>,
@@ -150,12 +150,12 @@ impl Trust {
             .accept_after(previous, now, &mut read_tile)
     }
 
-    pub(crate) fn owns(&self, checkpoint: &Checkpoint) -> bool {
+    pub fn owns(&self, checkpoint: &Checkpoint) -> bool {
         self.0 == checkpoint.policy
     }
 
     /// Checks signatures without requiring a historical envelope to be fresh.
-    pub(crate) fn authenticate(&self, note: &[u8]) -> Result<Checkpoint, Error> {
+    pub fn authenticate(&self, note: &[u8]) -> Result<Checkpoint, Error> {
         if note.len() > NOTE_LIMIT || note.iter().any(|&byte| byte < b' ' && byte != b'\n') {
             return Err(Error::Note);
         }
@@ -238,7 +238,7 @@ impl Trust {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Checkpoint {
+pub struct Checkpoint {
     policy: Arc<Policy>,
     size: u64,
     root: Hash,
@@ -247,39 +247,43 @@ pub(crate) struct Checkpoint {
 }
 
 impl Checkpoint {
-    pub(crate) fn log(&self) -> Log {
+    pub fn log(&self) -> Log {
         self.policy.log
     }
 
-    pub(crate) fn authority(&self) -> &str {
+    pub fn authority(&self) -> &str {
         &self.policy.authority
     }
 
-    pub(crate) fn same_trust(&self, other: &Self) -> bool {
+    pub fn same_trust(&self, other: &Self) -> bool {
         self.policy == other.policy
     }
 
-    pub(crate) fn size(&self) -> u64 {
+    pub fn size(&self) -> u64 {
         self.size
     }
 
-    pub(crate) fn root(&self) -> Hash {
+    pub fn root(&self) -> Hash {
         self.root
     }
 
-    pub(crate) fn note(&self) -> &[u8] {
+    pub fn note(&self) -> &[u8] {
         &self.note
     }
 
-    pub(crate) fn is_preview(&self) -> bool {
+    pub fn evidence_digest(&self) -> Hash {
+        crate::package_content::archive_digest(self.note())
+    }
+
+    pub fn is_preview(&self) -> bool {
         self.times.is_none()
     }
 
-    pub(crate) fn witness_times(&self) -> Option<[u64; 2]> {
+    pub fn witness_times(&self) -> Option<[u64; 2]> {
         self.times
     }
 
-    pub(crate) fn accept_after(
+    pub fn accept_after(
         &self,
         previous: Option<&Self>,
         now: u64,
@@ -302,7 +306,7 @@ impl Checkpoint {
         Ok(self.clone())
     }
 
-    pub(crate) fn extends(
+    pub fn extends(
         &self,
         previous: &Self,
         mut read_tile: impl FnMut(&str) -> Result<Vec<u8>, Error>,
@@ -324,7 +328,7 @@ impl Checkpoint {
         Ok(())
     }
 
-    pub(crate) fn check_fresh(&self, now: u64) -> Result<(), Error> {
+    pub fn check_fresh(&self, now: u64) -> Result<(), Error> {
         if self.times.is_some_and(|times| {
             times
                 .into_iter()

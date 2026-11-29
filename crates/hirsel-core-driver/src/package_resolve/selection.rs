@@ -1,5 +1,5 @@
 use super::*;
-use crate::package_add::registry_select::YoungTrials;
+use hirsel_pkg::registry_select::YoungTrials;
 
 pub(crate) fn select(
     workspace: &Workspace,
@@ -7,7 +7,7 @@ pub(crate) fn select(
     trial: (Libraries, YoungTrials),
     requested: Option<(&Id, &Version)>,
     fetched: &mut BTreeSet<String>,
-    registry: &mut crate::package_add::registry_select::Registry,
+    registry: &mut hirsel_pkg::registry_select::Registry,
     named: impl Fn(&Id) -> bool,
 ) -> Result<(Selections, Libraries, YoungTrials), Failure> {
     let (cached, direct_trials) = trial;
@@ -19,10 +19,13 @@ pub(crate) fn select(
         selections: &Selections::new(),
     };
     let mut fetch = |request: FetchRequest<'_>| match request {
-        FetchRequest::Bundle(id, root, source) => Ok(store
-            .fetch(&workspace.root, id, root, source, fetched)?
-            .0
-            .entries),
+        FetchRequest::Bundle(id, root, source) => {
+            Ok(
+                crate::package_acquire::fetch(store, &workspace.root, id, root, source, fetched)?
+                    .0
+                    .entries,
+            )
+        }
         FetchRequest::Frames(frames) => store.fetch_frames(frames, fetched),
     };
     let (mut libraries, mut declared) = acquire(&graph, store, false, cached, &mut fetch)?;
@@ -61,7 +64,7 @@ pub(crate) fn select(
                         .expect("incoming floors")
                         .root;
                     let current = prior.map_or(tested, |(root, _)| *root);
-                    let query = crate::package_add::registry_select::Query {
+                    let query = hirsel_pkg::registry_select::Query {
                         name: id.name.clone(),
                         major: Some(id.major),
                         exact: version.cloned(),

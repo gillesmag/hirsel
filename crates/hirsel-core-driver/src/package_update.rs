@@ -1,15 +1,18 @@
 use crate::cli::{Request, UpdateOption};
 use crate::operator_cli::{finite::Failure as EditFailure, package::EditReceipt};
-use crate::package_add::registry_select::YoungTrials;
-use crate::package_add::{acquire_any, current_scope, edit, git, lock_scope, options::Source};
+use crate::package_add::{
+    acquire_any, current_scope, edit, git, options::Source, paths::lock_scope,
+};
 use crate::package_lock::{Lock, Mode};
-use crate::package_resolve::{Libraries, Resolution, select};
-use crate::package_store::PackageStore;
+use crate::package_resolve::{Resolution, select};
 use hirsel_pkg::package_content::{Id, Root};
 use hirsel_pkg::package_dir::MANIFEST;
 use hirsel_pkg::package_files::{Captured, open_directory, walk};
 use hirsel_pkg::package_manifest::{Dependency, Manifest, SourceLocation, name};
+use hirsel_pkg::package_store::Libraries;
+use hirsel_pkg::package_store::PackageStore;
 use hirsel_pkg::package_workspace::{Workspace, archive_path};
+use hirsel_pkg::registry_select::YoungTrials;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
@@ -97,8 +100,8 @@ struct Rebound {
 }
 
 struct Refresh<'a> {
-    registry: crate::package_add::registry_select::Registry,
-    constraints: crate::package_add::registry_select::Constraints,
+    registry: hirsel_pkg::registry_select::Registry,
+    constraints: hirsel_pkg::registry_select::Constraints,
     choices: BTreeMap<Id, BTreeSet<Root>>,
     editable: BTreeSet<(PathBuf, String, bool)>,
     workspace: &'a Workspace,
@@ -182,7 +185,7 @@ impl Refresh<'_> {
                     Target::Version(_, v) | Target::AliasVersion(_, v) => Some(v.clone()),
                     _ => None,
                 };
-                let query = crate::package_add::registry_select::Query {
+                let query = hirsel_pkg::registry_select::Query {
                     name: id.name.clone(),
                     major: Some(id.major),
                     exact,
@@ -325,7 +328,7 @@ pub(crate) fn execute(
         }
     }
     let mut refresh = Refresh {
-        registry: crate::package_add::registry_select::Registry::new(&store)?,
+        registry: hirsel_pkg::registry_select::Registry::new(&store)?,
         choices: Default::default(),
         editable: Default::default(),
         constraints: Default::default(),
@@ -410,10 +413,8 @@ pub(crate) fn execute(
             std::mem::take(&mut refresh.libraries),
             &mut refresh.fetched,
         )?;
-        let constraints = crate::package_add::registry_select::Constraints::from_graph(
-            &rebound,
-            &libs,
-            |id, alias| {
+        let constraints =
+            hirsel_pkg::registry_select::Constraints::from_graph(&rebound, &libs, |id, alias| {
                 let member = &rebound.members[id];
                 let inherited = matches!(
                     member.package.dependencies.get(alias),
@@ -427,8 +428,7 @@ pub(crate) fn execute(
                 refresh
                     .editable
                     .contains(&(at, alias.to_owned(), inherited))
-            },
-        );
+            });
         let fits = refresh.choices.iter().all(|(id, roots)| {
             roots.iter().all(|root| {
                 libs.get(root)
@@ -480,8 +480,8 @@ pub(crate) fn execute(
     {
         return Err(format!("no dependency binds {name}").into());
     }
-    let mut findings = refresh.registry.graph(&trial, None)?;
-    crate::package_add::registry_select::require_active(&findings)?;
+    let mut findings = refresh.registry.graph(trial.inputs(), None)?;
+    hirsel_pkg::registry_select::require_active(&findings)?;
     let mut checked = crate::package_audit::check(&trial, None)?;
     if let Some(shared) = Manifest::parse(
         &edits.last().unwrap().after.bytes,
@@ -502,10 +502,14 @@ pub(crate) fn execute(
                     )
                 })
             {
-                let (unused, authority) =
-                    refresh
-                        .registry
-                        .unbound(id, *root, origin, *mask, young.library(*root)?)?;
+                let (unused, authority) = crate::package_audit::registry::unbound(
+                    &mut refresh.registry,
+                    id,
+                    *root,
+                    origin,
+                    *mask,
+                    young.library(*root)?,
+                )?;
                 findings.extend(unused);
                 checked.authority.extend(authority);
             }
@@ -559,7 +563,7 @@ pub(crate) fn execute(
         &lock,
         old.as_ref(),
     )?;
-    plan.registry = refresh.registry.plan_heads();
+    plan.registry = plan::registry_heads(&refresh.registry);
     let expansion = plan.authority(prior.as_ref().map(|old| &old.cards), &checked.cards);
     let change = if plan.files.is_empty() {
         "unchanged"
@@ -578,7 +582,7 @@ pub(crate) fn execute(
         .into());
     }
     if let Some(hint) = young.reason() {
-        return Err(EditFailure::blocked("RegistryCooldown", &hint).into());
+        return Err(EditFailure::blocked("RegistryCooldown", &report::cooldown(hint)).into());
     }
     if plan_only {
         receipt.review(expansion);

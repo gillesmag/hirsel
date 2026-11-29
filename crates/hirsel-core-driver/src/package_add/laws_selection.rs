@@ -222,7 +222,7 @@ fn l39_selection_rechecks_the_reader() {
         lock.contains(&format!("tested = [\"fixture.test/num@0 {tested}\"]")),
         "{lock}"
     );
-    let store = crate::package_store::PackageStore::new(Some(law.path("selected-only")));
+    let store = hirsel_pkg::package_store::PackageStore::new(Some(law.path("selected-only")));
     for content in [&reader, &good] {
         let root = hirsel_pkg::package_content::Root::parse(&fixture_root(content)).unwrap();
         store.install_entry(root, content).unwrap();

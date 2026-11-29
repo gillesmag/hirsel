@@ -256,7 +256,7 @@ impl Plan {
                         .or_else(|| trial.libraries.get(&root))
                         .map(|library| interface(&library.content))
                         .or_else(|| match trial.store.read(root).ok()? {
-                            crate::package_store::Entry::Present(library)
+                            hirsel_pkg::package_store::Entry::Present(library)
                                 if library.content.id == *id =>
                             {
                                 Some(interface(&library.content))
@@ -394,6 +394,27 @@ fn export_changes(
                     after: after.cloned(),
                 },
             ))
+        })
+        .collect()
+}
+
+pub(crate) fn registry_heads(
+    registry: &hirsel_pkg::registry_select::Registry,
+) -> Vec<serde_json::Value> {
+    let head = |head: &hirsel_pkg::registry_verify::notes::Checkpoint| {
+        serde_json::json!({
+            "root": hirsel_core_ids::hex::encode(&head.root()), "size": head.size().to_string(),
+            "evidence": Root(head.evidence_digest()).to_string(),
+            "policy": if head.is_preview() {"preview"} else {"witnessed"},
+        })
+    };
+    registry
+        .heads()
+        .map(|(origin, release, status)| {
+            serde_json::json!({
+                "origin": origin.to_string(), "release": head(release),
+                "status": status.map(head),
+            })
         })
         .collect()
 }

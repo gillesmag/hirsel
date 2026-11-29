@@ -6,7 +6,7 @@ use super::hash::{Format, Oid};
 use super::pack::{self, Incoming, Pack};
 use super::pkt::{self, Packet, Reader};
 use super::{Budget, Failure, quote_text};
-use hirsel_pkg::package_content::{ARCHIVE_LIMIT, ARCHIVE_LIMIT_MIB};
+use crate::package_content::{ARCHIVE_LIMIT, ARCHIVE_LIMIT_MIB};
 use std::io::{self, Read};
 
 const ADVERTISEMENT_LIMIT: u64 = 64 << 10;
@@ -43,7 +43,7 @@ fn timed_out(error: &io::Error) -> bool {
 }
 
 /// A read failure of a response body, a stopped limit passed through unchanged.
-pub(crate) fn io_failure(error: io::Error) -> Failure {
+pub fn io_failure(error: io::Error) -> Failure {
     if timed_out(&error) {
         return cause("the server sent nothing for 60 s");
     }
@@ -154,7 +154,7 @@ fn endpoint(url: &str) -> Option<&str> {
     url.split_once('?')?.0.strip_suffix("/info/refs")
 }
 
-pub(crate) struct Remote {
+pub struct Remote {
     agent: ureq::Agent,
     base: String,
     format: Format,
@@ -164,7 +164,7 @@ pub(crate) struct Remote {
 }
 
 /// Opens a git source: one `info/refs` GET, redirects to `https` info/refs only, at most 3.
-pub(crate) fn connect(
+pub fn connect(
     transport: &crate::package_store::Transport,
     git: &str,
     budget: &mut Budget,
@@ -302,16 +302,16 @@ fn packet_request(remote: &Remote, command: &str) -> Vec<u8> {
 }
 
 /// One reference as `ls-refs` lists it.
-pub(crate) struct Listed {
-    pub(crate) name: String,
-    pub(crate) id: Oid,
+pub struct Listed {
+    pub name: String,
+    pub id: Oid,
     /// The object an annotated tag peels to.
-    pub(crate) peeled: Option<Oid>,
-    pub(crate) symref: Option<String>,
+    pub peeled: Option<Oid>,
+    pub symref: Option<String>,
 }
 
 /// One `ls-refs` request with `symrefs`, `peel` and a `ref-prefix` per candidate (GIT-10).
-pub(crate) fn list_refs(
+pub fn list_refs(
     transport: &crate::package_store::Transport,
     git: &str,
     prefixes: &[String],
@@ -385,7 +385,7 @@ impl<R: Read> Incoming for Band<'_, R> {
 }
 
 /// Fetches commit `rev` alone (GIT-7 step 2, GIT-8) and checks its pack (GIT-9).
-pub(crate) fn fetch(remote: &Remote, rev: &str, budget: &mut Budget) -> Result<Pack, Failure> {
+pub fn fetch(remote: &Remote, rev: &str, budget: &mut Budget) -> Result<Pack, Failure> {
     let wanted = Format::of_rev(rev).expect("a binding's rev is a full commit id");
     if wanted != remote.format {
         return Err(cause(format!(

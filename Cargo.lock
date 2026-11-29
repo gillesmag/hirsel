@@ -1015,6 +1015,7 @@ dependencies = [
 name = "hirsel-core-driver"
 version = "0.2.0-pre"
 dependencies = [
+ "base64",
  "bytes",
  "cranelift-codegen 0.136.3",
  "cranelift-frontend 0.136.3",
@@ -1398,6 +1399,7 @@ dependencies = [
 name = "hirsel-pkg"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "bytes",
  "hirsel-bundled",
  "hirsel-compiler",
@@ -1411,9 +1413,14 @@ dependencies = [
  "hirsel-host-tools",
  "hirsel-reviewed-corpus",
  "libc",
+ "miniz_oxide",
  "ring",
+ "rustix",
+ "rustls",
+ "rustls-native-certs",
  "serde",
  "serde_json",
+ "sha1-checked",
  "sha2 0.11.1",
  "tempfile",
  "ureq",

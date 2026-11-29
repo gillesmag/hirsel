@@ -9,7 +9,7 @@ pub(crate) fn publication_dependency(
     let (id, root, encoded) = content(TARGET, BTreeMap::new());
     let server = Server::start();
     let transport = server.transport();
-    let routes = Routes::parse(&route("*", ALPHA, true, 3)).unwrap();
+    let routes = parse_routes(&route("*", ALPHA, true, 3)).unwrap();
     serve_target_release(&server, root);
     let path = frame_path(root);
     server.serve(ALPHA, &path, compress(&encoded, 1, false));
@@ -35,7 +35,7 @@ pub(crate) fn publication_dependency(
         let (row, intent) = signed_takedown(
             ALPHA,
             "fixture.test/tenant",
-            root,
+            root.0,
             json!(null),
             "removed",
             3,

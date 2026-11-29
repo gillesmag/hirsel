@@ -568,7 +568,7 @@ fn run_compiler(
         .and_then(|c| c.cache)
         .filter(|_| !transport.is_offline());
     let remote = crate::store::remote::for_request(&transport, cache, remote_settings)?;
-    let store = crate::package_store::PackageStore::with_transport(package_store, transport);
+    let store = hirsel_pkg::package_store::PackageStore::with_transport(package_store, transport);
     if matches!(command, "lock" | "fetch" | "pack") {
         return packages::run(invocation, store, package_mode, pack_out, remote);
     }
