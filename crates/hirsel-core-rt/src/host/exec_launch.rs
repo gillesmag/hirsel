@@ -3,6 +3,7 @@ use super::Grant;
 use super::probe;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use crate::host::{exec::Supervisor, exec_helper::Custody};
+use crate::installed::Installed;
 use crate::{
     entry::{OsConfig, StartupError},
     process::View,
@@ -35,7 +36,7 @@ pub struct Operations {
 pub static hirsel_core_os_exec_ops: Operations = Operations { load };
 
 pub(crate) struct Launch {
-    grants: Vec<Grant>,
+    grants: Installed<Vec<Grant>>,
     pub(crate) lines: Vec<String>,
 }
 
@@ -100,7 +101,7 @@ unsafe fn load(
     }
     if preview {
         return Ok(Launch {
-            grants: vec![],
+            grants: Installed::new(vec![]),
             lines: vec![],
         });
     }
@@ -117,7 +118,10 @@ unsafe fn load(
         grants.push(grant);
         lines.extend(approval);
     }
-    Ok(Launch { grants, lines })
+    Ok(Launch {
+        grants: Installed::new(grants),
+        lines,
+    })
 }
 
 /// The policy file `file` names under the inherited workdir `dir`, as a path

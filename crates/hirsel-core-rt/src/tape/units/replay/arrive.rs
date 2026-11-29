@@ -62,7 +62,7 @@ pub(in crate::tape) fn word(
                 .ok_or(Unpacked::Layout)?;
             let grants = grants.ok_or(Unpacked::Unsupported(NO_FILES))?;
             Ok(grants
-                .secrets
+                .secrets()
                 .lock()
                 .unwrap()
                 .arrived(Origin { made, stream }, policy))

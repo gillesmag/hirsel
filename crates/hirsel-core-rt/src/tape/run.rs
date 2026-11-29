@@ -468,7 +468,7 @@ unsafe extern "C" fn invoke(
                             (*files)
                                 .registry
                                 .run_grants()
-                                .secrets
+                                .secrets()
                                 .lock()
                                 .unwrap()
                                 .register(secret)

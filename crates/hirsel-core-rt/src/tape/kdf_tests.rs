@@ -103,7 +103,7 @@ fn kdf_grants_charge_before_issue_and_replay_without_keys() {
                     (*(*context).host_files)
                         .registry
                         .run_grants()
-                        .secrets
+                        .secrets()
                         .lock()
                         .unwrap()
                         .register(secret)
@@ -336,7 +336,7 @@ fn no_key_in_recording() {
                 let master = (*(*context).host_files)
                     .registry
                     .run_grants()
-                    .secrets
+                    .secrets()
                     .lock()
                     .unwrap()
                     .register(master);

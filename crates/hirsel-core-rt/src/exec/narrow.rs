@@ -114,16 +114,11 @@ pub unsafe extern "C" fn hirsel_core_exec_narrow(
         #[cfg(not(feature = "record"))]
         let handle = handle.unwrap();
         let registry = &(*(*context).host_files).registry;
-        registry
-            .run_grants()
-            .exec_grants
-            .lock()
-            .unwrap()
-            .push(NarrowedGrant {
-                _grant: grant,
-                payer,
-                charge: charge.unwrap(),
-            });
+        registry.run_grants().exec_grants.push(NarrowedGrant {
+            _grant: grant,
+            payer,
+            charge: charge.unwrap(),
+        });
         if !crate::provide::grant_child(&provider, key, handle) {
             return crate::provide::withdrawn(context, site);
         }

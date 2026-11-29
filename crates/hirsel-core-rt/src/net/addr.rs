@@ -365,17 +365,11 @@ pub(crate) unsafe fn narrow(
         let rules = RulesStorage::new(intersections);
         let handle = rules.handle();
         let files = (*context).host_files;
-        (*files)
-            .registry
-            .run_grants()
-            .net_grants
-            .lock()
-            .unwrap()
-            .push(Grant {
-                _rules: rules,
-                payer,
-                charge: charge.unwrap(),
-            });
+        (*files).registry.run_grants().net_grants.push(Grant {
+            _rules: rules,
+            payer,
+            charge: charge.unwrap(),
+        });
         if !crate::provide::grant_child(&provider, parent, handle) {
             return crate::provide::withdrawn(context, site);
         }

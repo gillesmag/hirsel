@@ -443,6 +443,14 @@ pub(crate) struct Secrets {
     free: Vec<usize>,
 }
 
+impl crate::host_file::RunPart for Mutex<Secrets> {
+    fn hand_over(&self, payer: Payer) -> HandedOver {
+        let (charges, refunds) = self.lock().unwrap().hand_over(payer);
+        drop(refunds);
+        charges
+    }
+}
+
 impl Secrets {
     pub(crate) fn register(&mut self, secret: Secret) -> u64 {
         self.insert(Entry {
@@ -579,7 +587,7 @@ pub unsafe extern "C" fn hirsel_core_secret_drop(context: *mut Context, handle: 
         (*(*context).host_files)
             .registry
             .run_grants()
-            .secrets
+            .secrets()
             .lock()
             .unwrap()
             .try_release(handle)
@@ -601,7 +609,7 @@ pub unsafe extern "C" fn hirsel_core_secret_share(context: *mut Context, handle:
             (*(*context).host_files)
                 .registry
                 .run_grants()
-                .secrets
+                .secrets()
                 .lock()
                 .unwrap()
         };
@@ -626,7 +634,7 @@ pub(crate) unsafe fn resolve(context: *const Context, handle: u64) -> Secret {
             let mut secrets = (*(*context).host_files)
                 .registry
                 .run_grants()
-                .secrets
+                .secrets()
                 .lock()
                 .unwrap();
             match secrets.try_entry(handle) {
@@ -654,7 +662,7 @@ pub(crate) unsafe fn designate(context: *mut Context, secret: Secret) -> Outcome
         let value = (*(*context).host_files)
             .registry
             .run_grants()
-            .secrets
+            .secrets()
             .lock()
             .unwrap()
             .push(secret, Some(charge));
@@ -713,7 +721,7 @@ pub(crate) unsafe fn store_sealed(
         (*(*context).host_files)
             .registry
             .run_grants()
-            .secrets
+            .secrets()
             .lock()
             .unwrap()
     };
@@ -783,7 +791,7 @@ pub unsafe extern "C" fn hirsel_core_secret_narrow(
         let value = (*(*context).host_files)
             .registry
             .run_grants()
-            .secrets
+            .secrets()
             .lock()
             .unwrap()
             .push(secret, Some(charge));

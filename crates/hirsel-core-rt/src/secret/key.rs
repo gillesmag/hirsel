@@ -277,7 +277,7 @@ pub unsafe extern "C" fn hirsel_core_secret_unwrap(
         let mut secrets = (*(*context).host_files)
             .registry
             .run_grants()
-            .secrets
+            .secrets()
             .lock()
             .unwrap();
         let value = secrets.push(

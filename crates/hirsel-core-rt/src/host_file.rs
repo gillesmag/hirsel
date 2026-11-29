@@ -1,9 +1,8 @@
 //! Provider-aware ownership of mechanical files and listings. The carrier is a u64
 //! run-local key; provider metadata is private and never read inline by emitters.
-use crate::{Context, provide::RETIRED, provider::*};
+use crate::{Context, installed::Installed, provide::RETIRED, provider::*};
 use std::{
     collections::BTreeMap,
-    mem::ManuallyDrop,
     ptr,
     sync::{Arc, Mutex, OnceLock, Weak},
 };
@@ -77,32 +76,21 @@ struct Designations {
 /// Install cleanup together with the first owned resource. A run that never
 /// publishes this kind carries neither its close path nor its map destructor.
 struct Resources<T> {
-    values: ManuallyDrop<BTreeMap<u64, T>>,
+    values: Installed<BTreeMap<u64, T>>,
     close: unsafe fn(&mut BTreeMap<u64, T>, *mut Context),
-    drop_values: fn(&mut ManuallyDrop<BTreeMap<u64, T>>),
 }
 
 impl<T> Resources<T> {
     fn new(close: unsafe fn(&mut BTreeMap<u64, T>, *mut Context)) -> Self {
         Self {
-            values: ManuallyDrop::new(BTreeMap::new()),
+            values: Installed::new(BTreeMap::new()),
             close,
-            drop_values: |values| {
-                // SAFETY: Drop owns the map and invokes this once.
-                unsafe { ManuallyDrop::drop(values) }
-            },
         }
     }
 
     unsafe fn close(&mut self, context: *mut Context) {
         // SAFETY: the run owns the registry and pins the context through cleanup.
         unsafe { (self.close)(&mut self.values, context) }
-    }
-}
-
-impl<T> Drop for Resources<T> {
-    fn drop(&mut self) {
-        (self.drop_values)(&mut self.values)
     }
 }
 
@@ -198,18 +186,41 @@ const RETIRED_FILE: File = File {
     close_op: CLOSE,
 };
 
+/// Capability storage pinned from the first narrowing through run close.
+pub(crate) struct Narrowed<T>(Mutex<Option<Installed<Vec<T>>>>);
+
+impl<T> Default for Narrowed<T> {
+    fn default() -> Self {
+        Self(Mutex::default())
+    }
+}
+
+impl<T> Narrowed<T> {
+    pub(crate) fn push(&self, value: T) {
+        self.0
+            .lock()
+            .unwrap()
+            .get_or_insert_with(|| Installed::new(Vec::new()))
+            .push(value);
+    }
+
+    fn clear(&mut self) {
+        self.0.get_mut().unwrap().take();
+    }
+}
+
 /// Run-wide designations and their backing storage. Secret slots are released by
 /// their last holder (TLS-5); the rest live through the run.
 #[derive(Default)]
 pub(crate) struct RunGrants {
     designations: Arc<Mutex<Designations>>,
-    pub(crate) net_grants: Mutex<Vec<crate::net::Grant>>,
+    pub(crate) net_grants: Narrowed<crate::net::Grant>,
     /// The UDP rules cache, host allowance and waiters, built by the run's first UDP
     /// socket, so a run without UDP carries none of their code.
     pub(crate) udp: OnceLock<Box<dyn RunPart>>,
-    pub(crate) exec_grants: Mutex<Vec<crate::exec::NarrowedGrant>>,
-    pub(crate) env_grants: Mutex<Vec<crate::env::Grant>>,
-    pub(crate) secrets: Mutex<crate::secret::Secrets>,
+    pub(crate) exec_grants: Narrowed<crate::exec::NarrowedGrant>,
+    pub(crate) env_grants: Narrowed<crate::env::Grant>,
+    secrets: OnceLock<Box<dyn RunPart>>,
     /// Live media charges and key-share agreements, built by the run's first
     /// media resource (`media::run_state`).
     pub(crate) media: OnceLock<Box<dyn RunPart>>,
@@ -234,9 +245,15 @@ pub(crate) struct RunGrants {
 }
 
 impl RunGrants {
+    pub(crate) fn secrets(&self) -> &Mutex<crate::secret::Secrets> {
+        run_part(&self.secrets)
+    }
+
     pub(crate) fn hand_over(&self, payer: crate::limit::Payer) -> crate::secret::HandedOver {
-        let (mut charges, refunds) = self.secrets.lock().unwrap().hand_over(payer);
-        drop(refunds);
+        let mut charges = self
+            .secrets
+            .get()
+            .map_or_else(Vec::new, |part| part.hand_over(payer));
         for part in [&self.udp, &self.media] {
             if let Some(part) = part.get() {
                 charges.extend(part.hand_over(payer));
@@ -524,10 +541,10 @@ impl Files {
             unsafe { files.close(context) };
         }
         if let Some(run) = Arc::get_mut(&mut self.registry.run) {
-            run.net_grants.get_mut().unwrap().clear();
-            run.env_grants.get_mut().unwrap().clear();
-            run.exec_grants.get_mut().unwrap().clear();
-            *run.secrets.get_mut().unwrap() = crate::secret::Secrets::default();
+            run.net_grants.clear();
+            run.env_grants.clear();
+            run.exec_grants.clear();
+            run.secrets.take();
             crate::provide::forget(&mut run.cells);
         }
     }

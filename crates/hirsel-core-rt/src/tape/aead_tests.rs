@@ -63,7 +63,7 @@ fn aead_grant_uses_and_refusals_record_and_replay() {
                     )
                 };
                 key.origin = Origin::root(Made::Granted(ordinal_of(handle) as u64));
-                let mut registry = files.registry.run_grants().secrets.lock().unwrap();
+                let mut registry = files.registry.run_grants().secrets().lock().unwrap();
                 let allowed = registry.register(key.clone());
                 let denied = registry.register(Secret {
                     policy: SecretPolicy::parse("mac").unwrap(),

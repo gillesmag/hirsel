@@ -90,7 +90,7 @@ fn sframe_send_import_replays_without_its_key() {
                     (*(*context).host_files)
                         .registry
                         .run_grants()
-                        .secrets
+                        .secrets()
                         .lock()
                         .unwrap()
                         .register(secret)
