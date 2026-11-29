@@ -72,19 +72,16 @@ impl EmbedStopProvider {
     pub(crate) fn provider_ptr(&self) -> *const Provider {
         &self.provider
     }
+}
 
-    pub(crate) fn trigger_stop(&self) {
-        let tokens = {
-            let mut g = self.state.lock().unwrap();
-            if g.stopped {
-                return;
-            }
-            g.stopped = true;
-            std::mem::take(&mut g.tokens)
-        };
-        for token in tokens {
-            hirsel_rt_kernel::readiness::hirsel_core_ready(token);
-        }
+fn notify_process_stop(state: &Mutex<StopState>, owner: &Execution) {
+    let tokens = {
+        let mut state = state.lock().unwrap();
+        state.stopped = true;
+        std::mem::take(&mut state.tokens)
+    };
+    for token in tokens {
+        hirsel_rt_kernel::readiness::ready_execution(&owner.generation.end, token);
     }
 }
 
@@ -726,16 +723,7 @@ impl LaunchedPlace {
     /// commits finish and the store closes cleanly before joining.
     pub(crate) fn stop_gracefully_and_join(&self) {
         self.bridge.host_stopping.store(true, Ordering::Release);
-        {
-            let tokens = {
-                let mut g = self.stop_trigger.lock().unwrap();
-                g.stopped = true;
-                std::mem::take(&mut g.tokens)
-            };
-            for token in tokens {
-                hirsel_rt_kernel::readiness::hirsel_core_ready(token);
-            }
-        }
+        notify_process_stop(&self.stop_trigger, &self.generation_end);
         if let Some(join) = self.worker.lock().unwrap().take() {
             let _ = join.join();
         }
@@ -746,16 +734,7 @@ impl LaunchedPlace {
     pub(crate) fn force_stop_and_join(&self) {
         self.bridge.host_stopping.store(true, Ordering::Release);
         self.generation_end.request_host_stop();
-        {
-            let tokens = {
-                let mut g = self.stop_trigger.lock().unwrap();
-                g.stopped = true;
-                std::mem::take(&mut g.tokens)
-            };
-            for token in tokens {
-                hirsel_rt_kernel::readiness::hirsel_core_ready(token);
-            }
-        }
+        notify_process_stop(&self.stop_trigger, &self.generation_end);
         if let Some(join) = self.worker.lock().unwrap().take() {
             let _ = join.join();
         }
@@ -765,5 +744,40 @@ impl LaunchedPlace {
         if let Some(join) = self.worker.lock().unwrap().take() {
             let _ = join.join();
         }
+    }
+}
+
+#[test]
+fn stopping_a_place_posts_process_tokens_only_to_its_execution() {
+    use hirsel_rt_kernel::readiness::{Readies, Registered};
+    let register = |execution: &Execution| {
+        let waiter = Readies::for_unit(hirsel_rt_kernel::unit::NONE);
+        // SAFETY: the caller holds both executions until both registrations drop.
+        let _scope = unsafe { crate::run_stop::ExecutionScope::enter(execution) };
+        let registered = Registered::new(waiter.clone());
+        (waiter, registered)
+    };
+    let sibling = Execution::contained();
+    let (other, _registered) = register(&sibling);
+    for force in [false, true] {
+        let place = LaunchedPlace {
+            generation_end: Arc::new(Execution::contained()),
+            stop_trigger: Arc::new(Mutex::new(StopState::default())),
+            worker: Mutex::new(None),
+            bridge: LifecycleBridge::new(),
+        };
+        let (own, _registered) = register(&place.generation_end);
+        let token = u64::MAX - u64::from(force);
+        place.stop_trigger.lock().unwrap().tokens.insert(token);
+        if force {
+            place.force_stop_and_join();
+        } else {
+            place.stop_gracefully_and_join();
+        }
+        assert!(own.posted.take(token));
+        assert!(
+            !other.posted.take(token),
+            "Process stop token reached a sibling"
+        );
     }
 }

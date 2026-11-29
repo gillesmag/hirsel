@@ -141,10 +141,19 @@ impl Readies {
 }
 
 pub(crate) fn wake_execution(end: &crate::run_stop::RunEnd) {
+    for_execution(end, Readies::notify);
+}
+
+/// Post a Process stop token to schedulers of the Place that issued it.
+pub fn ready_execution(end: &crate::run_stop::RunEnd, token: u64) {
+    for_execution(end, |waiter| waiter.push(token));
+}
+
+fn for_execution(end: &crate::run_stop::RunEnd, visit: impl Fn(&Readies)) {
     let key = Some(std::ptr::from_ref(end).addr());
     let waiters = WAITERS.lock().unwrap_or_else(|e| e.into_inner());
     for registration in waiters.iter().filter(|r| r.execution == key) {
-        registration.waiter.notify();
+        visit(&registration.waiter);
     }
 }
 
