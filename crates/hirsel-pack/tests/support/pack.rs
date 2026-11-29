@@ -227,7 +227,7 @@ fn configured_worker<F>(
     root_limit: u64,
     grants: &[hirsel_rt_kernel::entry::Grant],
     body: F,
-    run: impl FnOnce(&process::Config, process::Entry) -> Result<u8, EndReason>,
+    run: impl FnOnce(&hirsel_rt_kernel::process::Config, process::Entry) -> Result<u8, EndReason>,
 ) -> Result<u8, EndReason>
 where
     F: FnOnce(*mut Context) -> u8,

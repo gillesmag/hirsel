@@ -7,7 +7,7 @@
 
 use hirsel_code::{CauseDataHandle, CauseDataOps, Config, Loader, Refusal};
 use hirsel_core_ids::ContentHash;
-use hirsel_core_rt::{code, run_stop::Execution};
+use hirsel_core_rt::run_stop::Execution;
 use hirsel_mod::Mask;
 use hirsel_rt_kernel::cause_data::{CauseData, CauseDataRef};
 use hirsel_rt_kernel::fiber::ArmError;

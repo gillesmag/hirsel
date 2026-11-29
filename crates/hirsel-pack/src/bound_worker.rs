@@ -1,10 +1,12 @@
 //! Enter a synchronous Place's execution. The operation and result live on the
 //! host stack, which a contained stop always returns to.
-use hirsel_core_rt::{
-    Context, process,
-    run_stop::{ContainedWorker, Execution},
+use hirsel_core_rt::run_stop::{ContainedWorker, Execution};
+use hirsel_rt_kernel::{
+    Context,
+    process::{self, MainResult},
+    run_stop::EndReason,
+    tasks::SchedulerProvider,
 };
-use hirsel_rt_kernel::{process::MainResult, run_stop::EndReason, tasks::SchedulerProvider};
 use std::ptr;
 
 #[derive(Debug, PartialEq, Eq)]

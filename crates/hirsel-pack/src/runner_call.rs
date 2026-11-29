@@ -2,8 +2,9 @@
 //! checked Hirsel caller constructs Store drafts, handles, grants and results.
 use crate::packed_place::{Capture, Entry, PackedError};
 use hirsel_code::Refusal;
-use hirsel_core_rt::{Context, run_stop::Execution};
+use hirsel_core_rt::run_stop::Execution;
 use hirsel_mod::RegistrationKind;
+use hirsel_rt_kernel::Context;
 use std::ffi::c_void;
 
 /// PACK-15 operand places lent by the checked Runner caller. The write call
