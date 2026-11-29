@@ -4,7 +4,6 @@
 //! publishes the recorded result to the unit's port, where the take, the
 //! join and the charges run as they do for a helper that ran.
 use super::*;
-use crate::host_file;
 use hirsel_rt_kernel::recording::units::replay as tape;
 use hirsel_rt_kernel::recording::{
     group::Turn,
@@ -281,11 +280,7 @@ pub(crate) unsafe fn start_helper(
             (*context).run,
             (*context).foreign,
             (*context).map_keys(),
-            host_file::files(context)
-                .as_ref()
-                .map_or_else(host_file::Registry::default, |files| {
-                    files.registry.for_unit()
-                }),
+            hirsel_rt_kernel::unit::files::grants(context),
         )
     };
     let start = helper_job(

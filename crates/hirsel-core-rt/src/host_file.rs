@@ -578,6 +578,72 @@ pub(crate) unsafe fn files(context: *const Context) -> *mut Files {
     Files::from_handle(unsafe { (*context).host_files })
 }
 
+/// # Safety
+/// `context` is the spawning Unit's live context.
+#[unsafe(export_name = "hirsel_rt_unit_files_grants")]
+unsafe fn unit_grants(context: *const Context) -> hirsel_rt_kernel::unit::files::Grants {
+    // SAFETY: by the contract; a context without files grants nothing.
+    let registry = unsafe { files(context).as_ref() }
+        .map_or_else(Registry::default, |files| files.registry.for_unit());
+    hirsel_rt_kernel::unit::files::Grants(Box::new(registry))
+}
+
+#[unsafe(export_name = "hirsel_rt_unit_files_open")]
+fn unit_open(grants: hirsel_rt_kernel::unit::files::Grants) -> *mut hirsel_core_net::Sockets {
+    let registry = *grants.0.downcast::<Registry>().unwrap();
+    Box::into_raw(Box::new(Files::with_registry(registry))).cast()
+}
+
+/// # Safety
+/// `files` came from `unit_open` and is not closed.
+#[unsafe(export_name = "hirsel_rt_unit_files_hand_over")]
+unsafe fn unit_hand_over(
+    files: *mut hirsel_core_net::Sockets,
+    payer: hirsel_rt_kernel::funding::Payer,
+) -> hirsel_rt_kernel::funding::charge::HandedOver {
+    // SAFETY: by the contract.
+    unsafe {
+        (*Files::from_handle(files))
+            .registry
+            .run_grants()
+            .hand_over(payer)
+    }
+}
+
+/// # Safety
+/// `files` came from `unit_open`; `context` is its Unit's, and neither is used again.
+#[unsafe(export_name = "hirsel_rt_unit_files_close")]
+unsafe fn unit_close(files: *mut hirsel_core_net::Sockets, context: *mut Context) {
+    // SAFETY: by the contract.
+    unsafe {
+        let mut files = Box::from_raw(Files::from_handle(files));
+        files.close_all(context);
+    }
+}
+
+/// # Safety
+/// `files` is the running Unit's, which exclusively owns each socket.
+#[unsafe(export_name = "hirsel_rt_unit_files_detach")]
+unsafe fn unit_detach(
+    files: *mut hirsel_core_net::Sockets,
+    keys: &[u64],
+) -> Option<hirsel_rt_kernel::unit::sockets::CrossingSockets> {
+    use crate::net::CrossedSocket;
+    // A context without host files holds no socket.
+    if keys.is_empty() {
+        return None;
+    }
+    // SAFETY: by the contract.
+    let files = unsafe { &mut *Files::from_handle(files) };
+    keys.iter()
+        .for_each(|&key| CrossedSocket::check(files, key));
+    Some(CrossedSocket::transfer(
+        keys.iter()
+            .map(|&key| CrossedSocket::detach(files, key))
+            .collect(),
+    ))
+}
+
 impl Files {
     pub(crate) fn handle(&mut self) -> *mut hirsel_core_net::Sockets {
         std::ptr::from_mut(self).cast()

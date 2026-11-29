@@ -5,7 +5,7 @@ use super::*;
 /// addresses, so the Unit holds no stack while its run waits (PACK-18).
 pub(super) struct Helper {
     context: Box<Context>,
-    files: Box<host_file::Files>,
+    files: *mut hirsel_core_net::Sockets,
     lu: Box<LangUnit>,
     run: Box<tasks::RootRun>,
     grant: Option<Arc<hirsel_rt_kernel::steps::Account>>,
@@ -30,7 +30,7 @@ pub(super) fn helper_job(
     run: *const hirsel_rt_kernel::process::Config,
     foreign: *const std::ffi::c_void,
     map_keys: hirsel_rt_kernel::MapKeys,
-    registry: host_file::Registry,
+    registry: hirsel_rt_kernel::unit::files::Grants,
     body: Body,
     layout: TaskLayout,
     n: u64,
@@ -108,7 +108,7 @@ pub(super) fn helper_begin(
     run: *const hirsel_rt_kernel::process::Config,
     foreign: *const std::ffi::c_void,
     map_keys: hirsel_rt_kernel::MapKeys,
-    registry: host_file::Registry,
+    registry: hirsel_rt_kernel::unit::files::Grants,
     body: Body,
     layout: TaskLayout,
     n: u64,
@@ -123,10 +123,10 @@ pub(super) fn helper_begin(
         let grant = crate::steps::install_grant(&mut *context, steps);
         context.run = run;
         context.foreign = foreign;
-        let mut files = Box::new(host_file::Files::with_registry(registry));
+        let files = hirsel_rt_kernel::unit::files::open(registry);
         #[cfg(feature = "record")]
-        tape.iter().for_each(|tape| tape.bind_files(files.handle()));
-        context.host_files = files.handle();
+        tape.iter().for_each(|tape| tape.bind_files(files));
+        context.host_files = files;
         if causes::task_start(&mut *context).is_err() {
             stop_static(b"UnitLedger");
         }
@@ -149,7 +149,7 @@ pub(super) fn helper_begin(
         let mut lu = LangUnit::new(hctx, Some(shared));
         #[cfg(feature = "record")]
         {
-            lu.files = &raw mut *files;
+            lu.files = files;
             lu.set_tape(tape_group(&tape));
         }
         let mut result = vec![0u8; layout.result.bytes.max(rb as usize)];
@@ -174,7 +174,7 @@ pub(super) fn helper_begin(
                 if let hirsel_rt_kernel::run_stop::EndReason::RunStop(stop) = end {
                     hirsel_rt_kernel::run_stop::record(stop);
                 }
-                files.close_all(&mut *context);
+                hirsel_rt_kernel::unit::files::close(files, &mut *context);
                 return None;
             }
         };
@@ -196,7 +196,7 @@ pub(super) fn helper_begin(
 pub(super) fn helper_end(helper: Helper) {
     let Helper {
         mut context,
-        mut files,
+        files,
         mut lu,
         run,
         grant,
@@ -219,7 +219,7 @@ pub(super) fn helper_end(helper: Helper) {
                 if let hirsel_rt_kernel::run_stop::EndReason::RunStop(stop) = end {
                     hirsel_rt_kernel::run_stop::record(stop);
                 }
-                files.close_all(&mut *context);
+                hirsel_rt_kernel::unit::files::close(files, &mut *context);
                 return;
             }
         };
@@ -232,7 +232,7 @@ pub(super) fn helper_end(helper: Helper) {
             .chain(lu.homed.drain())
             .collect();
         let payer = context.current.payer();
-        let charges = files.registry.run_grants().hand_over(payer);
+        let charges = hirsel_rt_kernel::unit::files::hand_over(files, payer);
         let residual = grant.as_deref().map_or(0, crate::steps::residual);
         let rl = live_rows(result.as_ptr(), if failed == 0 { &ro } else { &[] });
         // The END writes each socket in the result as it leaves: detached first.
@@ -281,8 +281,7 @@ pub(super) fn helper_end(helper: Helper) {
             .lock()
             .unwrap()
             .insert(Arc::as_ptr(&lu.ctx.port) as usize, ended);
-        files.close_all(&mut *context);
-        drop(files);
+        hirsel_rt_kernel::unit::files::close(files, &mut *context);
         #[cfg(feature = "record")]
         hirsel_rt_kernel::recording::units::replay::drain_survivors(lu.tape);
         // Its registry designated through the helper's sources until here.

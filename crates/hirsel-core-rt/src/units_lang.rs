@@ -20,8 +20,7 @@
 //! (a `List` of plain elements or a `String`) occupies the room at length
 //! capacity. Clients move as handles. Sockets move with their registrations detached.
 use crate::{
-    context, host_file,
-    net::CrossedSocket,
+    context,
     tasks::{self, Body, TaskLayout, Waiters},
 };
 use hirsel_core_layout::{
@@ -121,7 +120,7 @@ pub(crate) struct LangUnit {
     /// The host files of the context that bound the unit's recording, whose
     /// run's `Secret`s an arriving one joins on replay.
     #[cfg(feature = "record")]
-    files: *mut host_file::Files,
+    files: *mut hirsel_core_net::Sockets,
     /// Replay: the own connection whose `LastRelease` was just admitted at
     /// this pump, so `inbox_drop` knows whether `on_released` ran at record.
     #[cfg(feature = "record")]
@@ -288,7 +287,7 @@ unsafe fn unit() -> &'static mut LangUnit {
 // ---------------------------------------------------------------------------
 
 pub struct InboxH {
-    files: *mut host_file::Files,
+    files: *mut hirsel_core_net::Sockets,
     inbox: Inbox,
     waiters: Waiters,
     owners: Vec<[u64; 4]>,
@@ -356,7 +355,7 @@ pub unsafe extern "C" fn hirsel_core_conn_new(
         crate::embed::maybe_capture_dialer(&client);
         let key = Arc::as_ptr(&inbox.0) as usize;
         let ih = Box::into_raw(Box::new(InboxH {
-            files: host_file::files(context),
+            files: (*context).host_files,
             inbox,
             waiters: Waiters::default(),
             owners: inbox_owners(owners),
@@ -659,7 +658,7 @@ pub struct HelperH {
     /// The owner's host files, whose registry designates a capability the
     /// helper's result hands back.
     #[cfg(feature = "record")]
-    files: *mut host_file::Files,
+    files: *mut hirsel_core_net::Sockets,
 }
 
 #[derive(Clone)]
@@ -786,7 +785,7 @@ pub unsafe extern "C" fn hirsel_core_spawn_unit(
                 owners: rx.owned(),
             },
             #[cfg(feature = "record")]
-            files: host_file::files(context),
+            files: (*context).host_files,
         }));
         u.helpers.insert(k, h);
         let task = (h as usize | 1) as *mut tasks::Task;
@@ -809,11 +808,7 @@ pub unsafe extern "C" fn hirsel_core_spawn_unit(
         let run = (*context).run;
         let foreign = (*context).foreign;
         let map_keys = (*context).map_keys();
-        let registry = host_file::files(context)
-            .as_ref()
-            .map_or_else(host_file::Registry::default, |files| {
-                files.registry.for_unit()
-            });
+        let registry = hirsel_rt_kernel::unit::files::grants(context);
         // PACK-14: a Unit owns its loaded code generation from spawn through end
         // publication. Pin the bridge and the entry's code word if in the slab.
         let mut unit_pins = Vec::new();
