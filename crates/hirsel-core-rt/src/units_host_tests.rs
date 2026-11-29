@@ -377,7 +377,7 @@ fn exercise_stack_budget(mut plan: UntiedPlan, pollers: Vec<Arc<hirsel_core_net:
 
 #[test]
 fn stack_budget_exhaustion_stops_only_its_own_place() {
-    check_place_stop("stack-budget");
+    check_host_case("stack-budget");
 }
 
 #[test]
