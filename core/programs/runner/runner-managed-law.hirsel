@@ -92,7 +92,9 @@ fn test_stop_unstarted(parent: Dir, clock: Clock, random: Random, tasks: Tasks, 
         Error(Full(cap)) if cap.requested == need && cap.available == need - 1 => (),
         _ => fail("stop: sizing refusal lost before the phase handoff"),
     }
-    let config = managed_settings(dir, clock, random, tasks, net, listen, stop)
+    // Exercise a stop before the grace deadline. Recovery at the deadline may return Forced(0).
+    let (time, take held_time) = provide.clock(0u64, 0u64)
+    let config = managed_settings(dir, time, random, tasks, net, listen, stop)
     let (running, stop_to, phases, _) = start_managed(tasks, take config, true)
     if let Ok(Ok(Unstarted)) = task.join(take running) {} else {
         fail("stop: expected Unstarted")
