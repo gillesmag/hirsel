@@ -1367,9 +1367,9 @@ wakeable. It does not mean 10,000 processes. At most `max_places` groups are liv
 listening socket that the launcher holds.
 
 **Routing.** Each group has one TCP listener, created by the launcher when the group is
-added and held by it for the group's whole life. A serving child receives it as its
-inherited listener ([net](net.md), `LISTEN_FDS`). Dropping it in the child closes only the
-child's descriptor, so the accept queue outlives the child. Cutover and a restart therefore
+added and held by it for the group's whole life. The host-side Front accepts HTTP and
+SSE and dispatches through the serving Place's router in either executor. The group's
+listening descriptor stays at ingress, so the accept queue outlives the child. Cutover and a restart therefore
 lose no connection that is in the backlog. A connection to a group that is not live waits in
 that backlog. This holds across a child's end and a host restart; a launcher loss loses
 the backlog with its only holder (RUNNER-SPEC §14.5). The launcher reports the first readable listener of a cold group to the host
@@ -2199,7 +2199,8 @@ child endpoints, pidfds and cgroup population changes.
 
 **Serving executor.** The launcher resolves the admitted recipe named by the selected
 assembly. A release that reaches Foreign or Exec, carries a secret, requires independent
-OS hard-kill, or needs confidentiality across organizations runs in a dedicated process.
+OS hard-kill, needs confidentiality across organizations, or requires a raw TCP or UDP
+listener outside the Front's protocols runs in a dedicated process.
 For a shared launch the launcher selects a pack host for the same owner, trust domain
 and policy bits. The host must admit the serving module's complete import table under
 [PACK-7](packing.md#pack-7-the-import-mask). The launcher supplies the release and
@@ -2211,8 +2212,9 @@ The packed endpoint keys starts, commands, stops and end reports by the same chi
 identity as a process launch. A repeated start of a live child returns its existing
 phase. `Stop` requests the Place's ordinary drain. `Kill` requests a run stop on its
 execution. The launcher reports `Ended` after the tasks of that execution have ended
-and released their Store and listener. A forced end supplies no clean report. Other
-Places in the pool retain their listeners, Store handles and executions. A pool process
+and released their Store and router. Ingress keeps the group's listener across a stop
+or replacement. A forced end supplies no clean report. Other Places in the pool retain
+their routes, Store handles and executions. A pool process
 loss ends each of its live children without a clean report.
 
 **Move envelope.** For install mode (tag 0), the fields are the generation, install
@@ -2374,8 +2376,8 @@ are:
   as the parent, a host crash ends only the host: live groups keep serving, cold groups'
   listeners keep their backlogs, and the restarted host adopts the live children (above).
 - **Descriptors.** An `Exec` child receives only descriptors 0, 1 and 2 (EXEC-1, EXEC-3).
-  The launcher must hold one listener per group and pass each to its serving child, which
-  no `Exec` spawn can carry.
+  The launcher retains the group's listening descriptor for ingress and passes the
+  serving child's private control and wake-report descriptors at launch.
 
 A trusted group may hold an approved `Exec` grant to run tools. The launcher's control
 socket belongs to the host. No group child inherits it.
@@ -2383,8 +2385,9 @@ socket belongs to the host. No group child inherits it.
 **Dedicated child lifecycle.** The launcher starts the image directly in a
 new session, enters its working directory by descriptor, and passes only its mode's
 descriptors. Standard streams use files or `/dev/null`. The runtime consumes the
-verified image descriptor at entry. A serving child receives the socket activation
-metadata and descriptors 3 through 5.
+verified image descriptor at entry. A serving child receives its private endpoint and
+wake-report descriptors. HTTP and SSE reach its router through host ingress. A dedicated
+raw protocol service may receive a separate listener under its declared network grants.
 
 On Linux, `--set host.lifecycle=MODE` is required; the launcher never falls back silently
 from cgroup containment to leader-only tracking. Neither mode uses a pidfile.
@@ -2414,7 +2417,7 @@ Darwin executes by path only, so a verified image runs from a private clone of e
 file the launcher verified (`fclonefileat`, else a copy, mode 0500 in a 0700 directory),
 which is also the child's image descriptor; the clone lives as long as the child. Each
 clone is a new file, and macOS charges about 130 ms on the first exec of a file.
-`posix_spawn` fixes the environment before the child has a PID, so a serving child's
+`posix_spawn` fixes the environment before the child has a PID, so a raw protocol service's
 `LISTEN_PID` names the launcher, its parent (net.md, inherited listener).
 A descendant that starts its own session escapes the group kill and can outlive `Ended`.
 That is the same limit as Linux `--set host.lifecycle=leader`, stated here for operators. The
@@ -2429,7 +2432,7 @@ apply. Directory watches use `EVFILT_VNODE` on directory descriptors where Linux
 | describe | `place` | none | none | its answer on stdout |
 | preview | `place` | none | none | its answer on stdout |
 | prepare | `place`, `migrate`, `handles` | the export directory | none | none |
-| serving | the place | the group's store | the group's listener (3) | its private endpoint (4) and wake report (5) |
+| serving | the place | the group's store | none for HTTP/SSE | its private endpoint (4) and wake report (5) |
 
 The image's recipe declares its Hirsel grants. The launcher runs children under its
 OS user and uses cgroups for lifecycle management in `--set host.lifecycle=managed` mode. The serving child's private endpoint
@@ -2557,7 +2560,7 @@ Why this is the end-state, and an in-process terminator is not:
 
 A place opens its stream listener as it opens any listener: `host.listen` under its `Net`
 `Listen` rule ([NET-1](net.md#net-1-socket-operation-declarations)), or the inherited listener
-a hosted group receives from the launcher. What makes it an H1 listener is that the program
+a dedicated raw protocol service receives from the launcher. What makes it an H1 listener is that the program
 accepts on it through `proxy.accept` (below), configured with the trusted front prefixes.
 Those prefixes come from the same place configuration as HTTP's `ingress` field (HTTP-1
 `Config.ingress`, "configured proxies").

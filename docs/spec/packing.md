@@ -893,8 +893,10 @@ calls use PACK-15 directly. A wire or journal boundary still runs its declared c
 
 For a packed Place, assembly selects two closed PACK-3 roots: the registration
 function and the package's checked serving factory. The factory runs the package's
-ordinary serving callback, including its Store open and listener setup, under the
-Place's own grants. Only the serving endpoint may enter the factory. A request for
+Store open and constructs its router and handlers under the Place's own grants.
+It hands its router to the host's Front. The Front owns the group listener and
+dispatches HTTP requests and SSE sessions to that router. The factory receives
+no listener grant. Only the serving endpoint may enter the factory. A request for
 a published function cannot select either root. PACK-7 admits their combined imports
 before activation. A process-hosted Place enters through the Serve root.
 
