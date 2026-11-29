@@ -15,6 +15,7 @@ pkg_v1.Package(
         sources: [
             ("tests/rpc.hirsel", "laws"),
             ("tests/legacy.hirsel", "laws"),
+            ("tests/composition.hirsel", "laws"),
             ("example.hirsel", "example"),
         ],
         root_limit: Some(33554432),

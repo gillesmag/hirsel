@@ -1,0 +1,209 @@
+type Player: key + send = North | South
+
+type VisibilityInput: codec {
+    player: String
+}
+
+type Visibility: send {
+    player: Player,
+    calls: Sender[Player]
+}
+
+fn verify_player(token: Option[String], calls: Sender[Player]) -> Option[Visibility] {
+    let player: Player = if token == Some("north-key") {
+        North
+    } else if token == Some("south-key") {
+        South
+    } else {
+        return None
+    }
+    Some(Visibility(player, calls: channel.sender(calls)))
+}
+
+fn visibility(mut call: server.Call, clock: Clock, caller: server.Caller[Visibility]) ->
+    server.Step {
+    let ctx = server.context(caller)
+    result.unwrap(channel.try_send(ctx.calls, ctx.player))
+    match ctx.player {
+        North => Text("north private map"),
+        South => Text("south private map"),
+    }
+}
+
+type GameConnection: send {
+    mcp: server.Endpoint[Sender[Player], Visibility],
+    title: String
+}
+
+fn mcp_route(req: std.http.Request, scratch: Region, mut resp: std.http.Responder,
+    game: GameConnection) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+    server.handle(req, scratch, mut resp, game.mcp)
+}
+
+fn game_route(req: std.http.Request, scratch: Region, mut resp: std.http.Responder,
+    game: GameConnection) -> Result[std.http.Outcome, std.http.HandlerError] {
+    Ok(Reply(std.http.response(200, std.http.copy_bytes(string.as_bytes(game.title)), false)?))
+}
+
+fn accept_socket(take socket: std.upgrade.Taken) waits {
+    let started: Result[std.upgrade.Started[()], std.upgrade.StartError] = std.upgrade.start(
+        take socket)
+    if let Ok(take ready) = take started {
+        let mut connected = take ready
+        let _ = std.upgrade.established(mut connected.socket)
+    }
+}
+
+fn game_socket(req: std.http.Request, scratch: Region, mut resp: std.http.Responder,
+    game: GameConnection) -> Result[std.http.Outcome, std.http.HandlerError] {
+    std.http.websocket_upgrade(req, None, 4096, (), accept_socket)
+}
+
+fn serve_game(take job: (LiveServer, Sender[Player])) waits {
+    let (take live, take calls) = take job
+    let LiveServer(listener: take listener, clock, tasks, registry: take registry,
+        stop: take stop) = take live
+    let mut listeners: List[Listener] = list.new()
+    list.push(mut listeners, take listener)
+    let mut tools: List[server.Tool[Visibility]] = list.new()
+    let shape: std.json.Format[VisibilityInput] = result.unwrap(std.json.interop())
+    list.push(mut tools, server.Tool(name: "visibility", description: "My map",
+        input_schema: result.unwrap(server.schema(shape, list.new())), call: visibility))
+    let state = arc.new(server.Server(identity: rpc.Identity(name: "ExampleServer",
+        version: "1.0.0"), origins: list.new(), tools: Fixed(take tools), resources: list.new(),
+        event_max: 4096, producer_bytes: 65536, producer_steps: 1000000))
+    let mut routes: std.router.Builder[GameConnection] = std.router.builder()
+    result.unwrap(server.mount(mut routes, "/mcp", 8192, 262144, mcp_route))
+    result.unwrap(std.router.add(mut routes, "GET", "/game", std.router.raw(game_route)))
+    result.unwrap(std.router.add(mut routes, "GET", "/socket", std.router.Route(
+        handler: game_socket, body_max: None, upgrade_bytes: Some(4096), stream_bytes: None,
+        steps: None)))
+    let make: scoped[view] fn() -> std.http.ConnectionPlan[GameConnection, Receiver[
+        server.Invocation[Visibility]]] = fn() -> std.http.ConnectionPlan[GameConnection, Receiver[
+        server.Invocation[Visibility]]] {
+        let std.http.ConnectionPlan(state: take endpoint, retire: take retire) = server.connection(
+            state, registry, channel.sender(calls), verify_player)
+        std.http.ConnectionPlan(state: GameConnection(mcp: take endpoint, title: "arena"),
+            retire: take retire)
+    }
+    let mut cfg = live_config()
+    cfg.upgrades_max = 1
+    cfg.state_max = 64
+    result.unwrap(std.http.serve_with_stream_context(take listeners, clock, tasks, take cfg,
+        result.unwrap(std.router.build(take routes)), 4096, make, fn(_site: GameConnection,
+        _end: std.http.RequestEnd) {}, fn(_from: Receiver[server.Invocation[Visibility]]) -> bool {
+        false
+    }, fn(take _from: Receiver[server.Invocation[Visibility]]) {}, 0, server.promote, server.drive,
+        fn() {}, Some(take stop)))
+}
+
+fn expect_upgrade(peer: WirePeer) waits {
+    let until = At(peer.clock, peer.deadline)
+    let (take read_half, take write_half) = net.split(result.unwrap(host.connect(peer.net,
+        peer.address, until)))
+    let mut reader = take read_half
+    let mut writer = take write_half
+    let request =
+        b"GET /socket HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+    let mut sent = 0u64
+    while sent < list.len(request) {
+        let wrote = result.unwrap(host.send_pair(mut writer, list.slice(request, sent, list.len(
+            request)), b"", until))
+        if wrote == 0 {
+            fail("upgrade request closed")
+        }
+        sent += wrote
+    }
+    let mut wire: Bytes = list.with_capacity(1024)
+    let mut head = std.http1.head()
+    loop {
+        match std.http1.response(wire, mut head) {
+            Complete => break,
+            Partial => {
+                if result.unwrap(host.recv_bounded(mut reader, mut wire, 1024 - list.len(wire),
+                    until)) == 0 {
+                    fail("upgrade response closed")
+                }
+            },
+            _ => fail("invalid upgrade response"),
+        }
+    }
+    if head.status != 101 || sim_field(wire, head, b"sec-websocket-accept") != Some(
+        b"s3pPLMBiTxaQ9kYGzzhZRbK+xOo=") {
+        fail("expected the RFC 6455 example handshake")
+    }
+}
+
+@test
+fn players_share_one_listener(n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+    let (listener, address) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 4))
+    let end = std.clock.deadline_after_ms(host.mono_ns(c), 5000)
+    let mut authority = string.from("127.0.0.1:")
+    string.push_u64(mut authority, int.widen(address.port))
+    let mut peer = WirePeer(net: n, clock: c, address, authority: take authority, target: "/mcp",
+        authorization: Some("Bearer north-key"), deadline: end)
+    let (take registry, owner) = result.unwrap(sessions.start(tasks, c, provide.random(17), 1,
+        60000))
+    let (stop, stopping): (Sender[u64], Receiver[u64]) = channel.new(1)
+    let (calls, seen): (Sender[Player], Receiver[Player]) = channel.new(8)
+    let live = LiveServer(listener: take listener, clock: c, tasks, registry: take registry,
+        stop: take stopping)
+    let running = task.spawn(tasks, bytes 16777216, (take live, take calls), serve_game)
+    let version = Some("2025-06-18")
+    let session = Some(open_weather_session(peer, LEGACY_INITIALIZE, "2025-06-18"))
+    if wire_request(peer, "POST", LEGACY_INITIALIZED, version, session, false).status != 202 {
+        fail("session did not become ready")
+    }
+    let request =
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"visibility\",\"arguments\":{\"player\":\"north\"}}}"
+    expect_tool_text(wire_request(peer, "POST", request, version, session, false), false,
+        "north private map", false)
+    peer.authorization = Some("Bearer south-key")
+    expect_tool_text(wire_request(peer, "POST", request, version, session, false), false,
+        "south private map", false)
+    peer.authorization = Some("Bearer wrong")
+    if wire_request(peer, "POST", request, version, session, false).status != 401 {
+        fail("bad bearer reached a ready session")
+    }
+    peer.authorization = None
+    let missing = wire_request(peer, "POST", request, version, session, false)
+    if missing.status != 401 || missing.challenge != Some("Bearer") {
+        fail("missing bearer reached a ready session")
+    }
+    if wire_request(peer, "DELETE", "", version, session, false).status != 401 {
+        fail("missing bearer could delete the session")
+    }
+    peer.target = "/mcp?token=north%2Dkey"
+    expect_tool_text(wire_request(peer, "POST", request, version, session, false), false,
+        "north private map", false)
+    peer.authorization = Some("Bearer south-key")
+    if wire_request(peer, "POST", request, version, session, false).status != 401 {
+        fail("ambiguous credentials reached the tool")
+    }
+    peer.authorization = None
+    let ended = wire_request(peer, "DELETE", "", version, session, false)
+    if ended.status != 204 || ended.body != "" {
+        fail("expected an empty DELETE response")
+    }
+    if wire_request(peer, "POST", request, version, session, false).status != 404 {
+        fail("deleted session was used")
+    }
+    peer.target = "/game"
+    let game = wire_request(peer, "GET", "", None, None, false)
+    if game.status != 200 || game.body != "arena" {
+        fail("app route did not serve the game")
+    }
+    expect_upgrade(peer)
+    result.unwrap(channel.send(stop, end))
+    result.unwrap(task.join(take running))
+    result.unwrap(task.join(take owner))
+    for player in[North, South, North] {
+        if result.unwrap(channel.try_receive(seen)) != player {
+            fail("wrong tool caller")
+        }
+    }
+    if let Ok(_) = channel.try_receive(seen) {
+        fail("a refused call ran the tool")
+    }
+    Ok(())
+}

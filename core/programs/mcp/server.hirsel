@@ -2,7 +2,7 @@ pub type Tool[Ctx: send]: shareable + send {
     name: String,
     description: String,
     input_schema: InputSchema,
-    call: fn(mut Call, Clock, mut Ctx) -> Step waits
+    call: fn(mut Call, Clock, Caller[Ctx]) -> Step waits
 }
 
 pub opaque type InputSchema: shareable + send {
@@ -59,43 +59,57 @@ pub type Server[Ctx: send]: shareable + send {
     producer_steps: u64
 }
 
-pub opaque type Endpoint[Ctx: send]: send {
+pub opaque type Caller[Ctx: send]: send {
+    value: Ctx
+}
+
+pub fn context[Ctx: send](caller: Caller[Ctx]) -> View[Ctx] in caller {
+    view caller.value
+}
+
+pub opaque type Endpoint[App: send, Ctx: send]: send {
     state: Arc[Server[Ctx]],
     sessions: sessions.Registry,
-    handoff: Sender[Invocation[Ctx]]
+    handoff: Sender[Invocation[Ctx]],
+    app: App,
+    verify: fn(Option[String], App) -> Option[Ctx] waits
 }
 
-/// Serves MCP routes and constructs a fresh context for each admitted tool call.
-pub fn serve[Ctx: send](take listeners: List[Listener], clock: Clock, tasks: Tasks,
-    take cfg: std.http.Config, take routes: std.router.Router[Endpoint[Ctx]], take state: Server[
-    Ctx], take registry: sessions.Registry, connection_bytes: u64, context_bytes: u64,
-    make_context: scoped[view] fn() -> Ctx, take stop: Option[Receiver[u64]]) -> Result[(),
-    std.http.ServeError] waits {
+pub fn connection[App: send, Ctx: send](state: Arc[Server[Ctx]], registry: sessions.Registry,
+    take app: App, verify: fn(Option[String], App) -> Option[Ctx] waits) -> std.http.ConnectionPlan[
+    Endpoint[App, Ctx], Receiver[Invocation[Ctx]]] {
+    let (to, from): (Sender[Invocation[Ctx]], Receiver[Invocation[Ctx]]) = channel.new(1)
+    let endpoint = Endpoint(state: arc.share(state), sessions: sessions.handle(registry),
+        handoff: take to, app: take app, verify)
+    std.http.ConnectionPlan(state: take endpoint, retire: Some(take from))
+}
+
+pub fn promote[Ctx: send](handoff: Option[Receiver[Invocation[Ctx]]]) -> Option[Invocation[Ctx]] {
+    let Some(from) = view handoff else {
+        return None
+    }
+    match channel.try_receive(from) {
+        Ok(take invocation) => Some(take invocation),
+        Error(_) => None,
+    }
+}
+
+pub fn serve[App: send, Ctx: send](take listeners: List[Listener], clock: Clock, tasks: Tasks,
+    take cfg: std.http.Config, take routes: std.router.Router[Endpoint[App, Ctx]],
+    take state: Server[Ctx], take registry: sessions.Registry, connection_bytes: u64,
+    make_app: scoped[view] fn() -> App, verify: fn(Option[String], App) -> Option[Ctx] waits,
+    take stop: Option[Receiver[u64]]) -> Result[(), std.http.ServeError] waits {
     let shared = arc.new(take state)
-    let connection: scoped[view] fn() -> std.http.ConnectionPlan[Endpoint[Ctx], Receiver[Invocation[
-        Ctx]]] = fn() -> std.http.ConnectionPlan[Endpoint[Ctx], Receiver[Invocation[Ctx]]] {
-        let (to, from): (Sender[Invocation[Ctx]], Receiver[Invocation[Ctx]]) = channel.new(1)
-        let endpoint = Endpoint(state: arc.share(shared), sessions: sessions.handle(registry),
-            handoff: take to)
-        std.http.ConnectionPlan(state: take endpoint, retire: Some(take from))
+    let make: scoped[view] fn() -> std.http.ConnectionPlan[Endpoint[App, Ctx], Receiver[Invocation[
+        Ctx]]] = fn() -> std.http.ConnectionPlan[Endpoint[App, Ctx], Receiver[Invocation[Ctx]]] {
+        connection(shared, registry, make_app(), verify)
     }
-    let stream: scoped[view] fn(Option[Receiver[Invocation[Ctx]]]) -> Option[(Invocation[Ctx],
-        Ctx)] = fn(handoff: Option[Receiver[Invocation[Ctx]]]) -> Option[(Invocation[Ctx], Ctx)] {
-        let Some(from) = view handoff else {
-            return None
-        }
-        let Ok(take invocation) = channel.try_receive(from) else {
-            return None
-        }
-        Some((take invocation, make_context()))
-    }
-    let retired: scoped[view] fn() = fn() {}
     std.http.serve_with_stream_context(take listeners, clock, tasks, take cfg, take routes,
-        connection_bytes, connection, request_done, no_retirement, drop_handoff, context_bytes,
-        stream, drive_tool, retired, take stop)
+        connection_bytes, make, request_done, no_retirement, drop_handoff, 0, promote, drive,
+        fn() {}, take stop)
 }
 
-fn request_done[Ctx: send](_endpoint: Endpoint[Ctx], _end: std.http.RequestEnd) {}
+fn request_done[App: send, Ctx: send](_endpoint: Endpoint[App, Ctx], _end: std.http.RequestEnd) {}
 
 fn no_retirement[Ctx: send](_handoff: Receiver[Invocation[Ctx]]) -> bool {
     false
@@ -309,9 +323,10 @@ fn tool_result(text: String, failed: bool) -> rpc.Fields {
     take body
 }
 
-type Invocation[Ctx: send]: send {
+pub opaque type Invocation[Ctx: send]: send {
+    caller: Caller[Ctx],
     call: Call,
-    handler: fn(mut Call, Clock, mut Ctx) -> Step waits,
+    handler: fn(mut Call, Clock, Caller[Ctx]) -> Step waits,
     id: rpc.Id,
     token: String,
     info: String
@@ -319,7 +334,6 @@ type Invocation[Ctx: send]: send {
 
 type ToolRun[Ctx: send]: send {
     invocation: Invocation[Ctx],
-    ctx: Ctx,
     clock: Clock,
     done: bool,
     last: Option[u64]
@@ -331,7 +345,7 @@ fn next_tool[Ctx: send](mut job: ToolRun[Ctx]) -> Result[Option[Bytes], std.sse.
     }
     let handler = job.invocation.handler
     loop {
-        match handler(mut job.invocation.call, job.clock, mut job.ctx) {
+        match handler(mut job.invocation.call, job.clock, job.invocation.caller) {
             Progress(progress, total, take message) => {
                 if job.invocation.token == "" {
                     continue
@@ -367,31 +381,30 @@ fn finish_tool[Ctx: send](mut job: ToolRun[Ctx], text: String, failed: bool) -> 
     event(rpc.encode_result(job.invocation.id, fields))
 }
 
-fn tool_source[Ctx: send](take seed: std.stream.Seed, clock: Clock, take context: (Invocation[Ctx],
-    Ctx)) waits {
-    let (take invocation, take ctx) = take context
-    let run = ToolRun(invocation: take invocation, ctx: take ctx, clock, done: false, last: None)
+fn tool_source[Ctx: send](take seed: std.stream.Seed, clock: Clock, take invocation: Invocation[
+    Ctx]) waits {
+    let run = ToolRun(invocation: take invocation, clock, done: false, last: None)
     std.stream.produce_owned(take seed, take run, next_tool)
 }
 
-fn drive_tool[Ctx: send](take work: std.stream.Work, take context: (Invocation[Ctx], Ctx)) waits {
-    std.stream.drive_contextual(take work, take context, tool_source)
+pub fn drive[Ctx: send](take work: std.stream.Work, take invocation: Invocation[Ctx]) waits {
+    std.stream.drive_contextual(take work, take invocation, tool_source)
 }
 
-fn with_tools[Ctx: send, R](catalog: Catalog[Ctx], handle: scoped fn(List[Tool[Ctx]]) -> R) ->
+fn with_tools[Ctx: send, R](catalog: Catalog[Ctx], visit: scoped fn(List[Tool[Ctx]]) -> R) ->
     R waits {
     match catalog {
-        Fixed(tools) => handle(tools),
+        Fixed(tools) => visit(tools),
         Dynamic(dir, path, _, loader) => {
             let tools = loader(dir, path)
-            handle(tools)
+            visit(tools)
         },
     }
 }
 
 fn call_tool[Ctx: send](req: std.http.Request, state: Server[Ctx], id: rpc.Id, params: rpc.Fields,
-    tools: List[Tool[Ctx]], handoff: Sender[Invocation[Ctx]]) -> Result[std.http.Outcome,
-    std.http.HandlerError] {
+    take caller: Caller[Ctx], handoff: Sender[Invocation[Ctx]]) -> Result[std.http.Outcome,
+    std.http.HandlerError] waits {
     let Some(take name) = rpc.field_text(params, "name") else {
         return failure(400, id, -32602, "Invalid tool name")
     }
@@ -402,22 +415,29 @@ fn call_tool[Ctx: send](req: std.http.Request, state: Server[Ctx], id: rpc.Id, p
     if let Error(_) = rpc.object(arguments) {
         return failure(400, id, -32602, "Invalid tool arguments")
     }
-    for tool in tools {
-        if tool.name == name {
-            let room = stream_bounds(state)
-            let mut spec = std.stream.spec_contextual(req, 200, room)?
-            std.stream.header(mut spec, b"Content-Type", b"text/event-stream")?
-            std.stream.header(mut spec, b"Cache-Control", b"no-store")?
-            let call = Call(arguments: take arguments, scratch: list.new())
-            let invocation = Invocation(call: take call, handler: tool.call, id: option.unwrap(
-                rpc.id_value(id_json(id))), token: progress_token(params), info: server_info(state))
-            if let Error(_) = channel.try_send(handoff, take invocation) {
-                return Error(InvalidStream)
+    let selected = with_tools(state.tools, fn(tools: List[Tool[Ctx]]) -> Option[fn(mut Call, Clock,
+        Caller[Ctx]) -> Step waits] {
+        for tool in tools {
+            if tool.name == name {
+                return Some(tool.call)
             }
-            return Ok(Stream(take spec))
         }
+        None
+    })
+    let Some(handler) = selected else {
+        return failure(400, id, -32602, "Unknown tool")
     }
-    failure(400, id, -32602, "Unknown tool")
+    let room = stream_bounds(state)
+    let mut spec = std.stream.spec_contextual(req, 200, room)?
+    std.stream.header(mut spec, b"Content-Type", b"text/event-stream")?
+    std.stream.header(mut spec, b"Cache-Control", b"no-store")?
+    let call = Call(arguments: take arguments, scratch: list.new())
+    let invocation = Invocation(caller: take caller, call: take call, handler, id: option.unwrap(
+        rpc.id_value(id_json(id))), token: progress_token(params), info: server_info(state))
+    if let Error(_) = channel.try_send(handoff, take invocation) {
+        return Error(InvalidStream)
+    }
+    Ok(Stream(take spec))
 }
 
 fn progress_token(params: rpc.Fields) -> String {
@@ -560,8 +580,8 @@ fn subscription[Ctx: send](req: std.http.Request, state: Server[Ctx], id: rpc.Id
 }
 
 fn dispatch[Ctx: send](req: std.http.Request, state: Server[Ctx], id: rpc.Id, method: String,
-    params: rpc.Fields, handoff: Sender[Invocation[Ctx]]) -> Result[std.http.Outcome,
-    std.http.HandlerError] waits {
+    params: rpc.Fields, take caller: Caller[Ctx], handoff: Sender[Invocation[Ctx]]) -> Result[
+    std.http.Outcome, std.http.HandlerError] waits {
     let mut body: rpc.Fields = map.new()
     rpc.put(mut body, "_meta", server_info(state))
     if method == "server/discover" || method == "tools/list" || method == "resources/list" ||
@@ -579,10 +599,7 @@ fn dispatch[Ctx: send](req: std.http.Request, state: Server[Ctx], id: rpc.Id, me
     } else if method == "ping" {} else if method == "tools/list" {
         rpc.put(mut body, "tools", with_tools(state.tools, tools_json))
     } else if method == "tools/call" {
-        return with_tools(state.tools, fn(tools: List[Tool[Ctx]]) -> Result[std.http.Outcome,
-            std.http.HandlerError] {
-            call_tool(req, state, id, params, tools, handoff)
-        })
+        return call_tool(req, state, id, params, take caller, handoff)
     } else if method == "subscriptions/listen" {
         return subscription(req, state, id, params)
     } else if method == "resources/list" {
@@ -688,11 +705,59 @@ fn has_request_version(params: rpc.Fields) -> bool {
     false
 }
 
-pub fn post[Ctx: send](req: std.http.Request, scratch_region: Region,
-    mut responder: std.http.Responder, site: Endpoint[Ctx]) -> Result[std.http.Outcome,
+fn credential(req: std.http.Request) -> Result[Option[String], ()] {
+    let query = std.http.query_param(req, "token") ?=> |_| ()
+    let Some(raw) = std.http.field(req, b"authorization") else {
+        if query == Some("") {
+            return Error(())
+        }
+        return Ok(take query)
+    }
+    if query != None || std.http.field_at(req, b"authorization", 1) != None || list.len(raw) < 8 ||
+        !std.http1.equal_ascii(list.slice(raw, 0, 7), b"Bearer ") {
+        return Error(())
+    }
+    let mut at = 7u64
+    while at < list.len(raw) && raw[at] == b' ' {
+        at += 1
+    }
+    if at == list.len(raw) || raw[at] == b'=' {
+        return Error(())
+    }
+    let token = list.slice(raw, at, list.len(raw))
+    let mut padding = false
+    for byte in token {
+        if byte == b'=' {
+            padding = true
+        } else if padding || !(std.int.is_ascii_alpha(byte) || std.int.is_ascii_digit(byte) ||
+            list.contains(b"-._~+/", byte)) {
+            return Error(())
+        }
+    }
+    Ok(Some(string.from_utf8(std.http.copy_bytes(token)) ?=> |_| ()))
+}
+
+fn unauthorized() -> Result[std.http.Outcome, std.http.HandlerError] {
+    let mut reply = std.http.response(401, list.new(), false)?
+    std.http.header(mut reply, b"WWW-Authenticate", b"Bearer")?
+    Ok(Reply(take reply))
+}
+
+pub fn handle[App: send, Ctx: send](req: std.http.Request, scratch: Region,
+    mut responder: std.http.Responder, site: Endpoint[App, Ctx]) -> Result[std.http.Outcome,
     std.http.HandlerError] waits {
     if !ok_headers(req, site.state) {
         return empty(403)
+    }
+    let Ok(take token) = credential(req) else {
+        return unauthorized()
+    }
+    let verify = site.verify
+    let Some(take value) = verify(token, site.app) else {
+        return unauthorized()
+    }
+    if std.http.method(req) != b"POST" {
+        return other_method(req, site.sessions)
     }
     if !request_media(req, b"content-type", "application/json") {
         return empty(415)
@@ -754,15 +819,11 @@ pub fn post[Ctx: send](req: std.http.Request, scratch_region: Region,
     } else if let Error(take fault) = metadata_check(req, id, method, params) {
         return response(400, rpc.encode_fault(fault))
     }
-    dispatch(req, site.state, id, method, params, site.handoff)
+    dispatch(req, site.state, id, method, params, Caller(value: take value), site.handoff)
 }
 
-fn other_method[Ctx: send](req: std.http.Request, scratch_region: Region,
-    mut responder: std.http.Responder, site: Endpoint[Ctx]) -> Result[std.http.Outcome,
+fn other_method(req: std.http.Request, registry: sessions.Registry) -> Result[std.http.Outcome,
     std.http.HandlerError] waits {
-    if !ok_headers(req, site.state) {
-        return empty(403)
-    }
     let mut allow = "POST"
     if let Some(id) = std.http.field(req, b"mcp-session-id") {
         let deleting = std.http.method(req) == b"DELETE"
@@ -771,7 +832,7 @@ fn other_method[Ctx: send](req: std.http.Request, scratch_region: Region,
         } else {
             Inspect
         }
-        if let Error(status) = session_access(req, site.sessions, id, action) {
+        if let Error(status) = session_access(req, registry, id, action) {
             return empty(status)
         }
         if deleting {
@@ -784,11 +845,12 @@ fn other_method[Ctx: send](req: std.http.Request, scratch_region: Region,
     Ok(Reply(take reply))
 }
 
-pub fn mount[Ctx: send](mut routes: std.router.Builder[Endpoint[Ctx]], path: String, body_max: u64,
-    stream_bytes: u64) -> Result[(), std.router.AddError] {
-    let route: std.router.Route[Endpoint[Ctx]] = std.router.Route(handler: post, body_max: Some(
-        body_max), upgrade_bytes: None, stream_bytes: Some(stream_bytes), steps: None)
+pub fn mount[S: send](mut routes: std.router.Builder[S], path: String, body_max: u64,
+    stream_bytes: u64, handler: fn(std.http.Request, Region, mut std.http.Responder, S) -> Result[
+    std.http.Outcome, std.http.HandlerError] waits) -> Result[(), std.router.AddError] {
+    let route: std.router.Route[S] = std.router.Route(handler, body_max: Some(body_max),
+        upgrade_bytes: None, stream_bytes: Some(stream_bytes), steps: None)
     std.router.add(mut routes, "POST", path, take route)?
-    std.router.add(mut routes, "GET", path, std.router.raw(other_method))?
-    std.router.add(mut routes, "DELETE", path, std.router.raw(other_method))
+    std.router.add(mut routes, "GET", path, std.router.raw(handler))?
+    std.router.add(mut routes, "DELETE", path, std.router.raw(handler))
 }

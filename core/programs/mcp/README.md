@@ -33,24 +33,34 @@ looks one up) and the result. The client does not open the GET stream,
 resume with `Last-Event-ID` or use the HTTP+SSE transport.
 [2025-11-25 transports](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
 
-Start the bounded session registry with `sessions.start`, giving it Clock and
-Random capabilities, a session limit and a lifetime in milliseconds. Keep its
-task alive while serving. Combine the registry and the server configuration
-with `server.serve`. Add the MCP routes with `server.mount` on a
-`std.router.Builder[server.Endpoint[Ctx]]` and pass the built router to `serve`.
-The server checks each supplied Origin against its configured allowlist.
-Bind loopback for local use. A server exposed to a network needs authentication
-at its deployment boundary. The client can pass a `Secret` bearer credential
-over verified HTTPS. The HTTP library refuses protected headers on plain TCP.
+## Request identity and mounting (SPEC-RULE-1128)
 
-Declare tools as `server.Tool[Ctx]` with a plain handler of type
-`fn(mut server.Call, Clock, mut Ctx) -> server.Step waits`. `server.serve`
-constructs a fresh `Ctx: send` through the supplied scoped factory for each
-admitted tool stream. The producer passes that same mutable context to each
-step until the call completes or the client closes the stream. The context can
-hold explicit authority such as `Dir` or `Foreign[Sqlite]`. Use `()` and
-`fn() {}` for tools that need no application state. The connection and context
-factory allocations have separate `connection_bytes` and `context_bytes` bounds.
+Each mounted POST, GET and DELETE checks the Origin allowlist and verifies the
+credential on that request before touching a session or dispatching an RPC.
+Supply a verifier of type `fn(Option[String], App) -> Option[Ctx] waits`.
+It receives the bearer from Authorization or the decoded `token` query
+parameter. Missing credentials reach the verifier as `None`. A public
+endpoint may admit an anonymous caller. Malformed or multiple credentials and
+a verifier refusal return HTTP 401 with a Bearer challenge. Session IDs and progress tokens play no
+part in verification. Use verified HTTPS when sending credentials.
+
+A tool takes `(mut server.Call, Clock, server.Caller[Ctx])`. Only the server
+can construct a Caller. `server.context(caller)` borrows the verifier's result,
+which can include a player identity and the handles that player may use.
+Every progress step of the invocation receives the same caller. Keep mutable
+per-call state in `call.scratch`.
+
+Start the bounded session registry with `sessions.start` and keep its owner
+alive while serving. Register the three methods with `server.mount` on the
+application's router. Its handler delegates to `server.handle` with the
+connection's MCP endpoint. In the application's connection factory,
+`server.connection` creates that endpoint and its private invocation channel.
+Keep its receiver with this connection's supervisor state. On stream
+admission, `server.promote` takes the verified invocation from that receiver.
+Pass it and the admitted stream work to `server.drive`. Other routes may
+supply their own stream context and driver. HTTP owns stream admission,
+cancellation and backpressure. MCP-only listeners can pass the same routes
+and verifier to `server.serve`, which installs these hooks.
 
 Create tool input schemas from external-API `std.json.Format` values using
 `server.schema`. Handlers may yield progress steps before a final text result

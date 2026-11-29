@@ -14,7 +14,7 @@ fn input_schema[T: codec](format: std.json.Format[T]) -> server.InputSchema {
     result.unwrap(server.schema(format, list.new()))
 }
 
-fn echo(mut call: server.Call, clock: Clock, mut ctx: ()) -> server.Step {
+fn echo(mut call: server.Call, clock: Clock, _caller: server.Caller[()]) -> server.Step {
     let values = result.unwrap(rpc.object(call.arguments))
     match rpc.field_text(values, "text") {
         Some(take value) => Text(take value),
@@ -22,7 +22,7 @@ fn echo(mut call: server.Call, clock: Clock, mut ctx: ()) -> server.Step {
     }
 }
 
-fn progress(mut call: server.Call, clock: Clock, mut ctx: ()) -> server.Step waits {
+fn progress(mut call: server.Call, clock: Clock, _caller: server.Caller[()]) -> server.Step waits {
     if list.len(call.scratch) == 0 {
         list.push(mut call.scratch, 1u8)
         return Progress(1, Some(2), Some(string.from("started")))
@@ -77,14 +77,17 @@ fn serve(n: Net, c: Clock, tasks: Tasks, random: Random, dir: Dir, out: Stdout) 
         "catalog.changed"), 100u64, loader), resources: take resources, event_max: 65536,
         producer_bytes: MEMORY, producer_steps: 10000000)
     let (take registry, _owner) = result.unwrap(sessions.start(tasks, c, random, 256, 3600000))
-    let mut routes: std.router.Builder[server.Endpoint[()]] = std.router.builder()
-    result.unwrap(server.mount(mut routes, "/mcp", MEMORY, 2 * MEMORY))
+    let mut routes: std.router.Builder[server.Endpoint[(), ()]] = std.router.builder()
+    result.unwrap(server.mount(mut routes, "/mcp", MEMORY, 2 * MEMORY, server.handle))
     let mut ready = string.new()
     string.push_u64(mut ready, int.widen(addr.port))
     string.push(mut ready, "\n")
     result.unwrap(stdout.write(out, ready))
     result.unwrap(server.serve(take listeners, c, tasks, config(), result.unwrap(std.router.build(
-        take routes)), take state, take registry, 4096, 0, fn() {}, None))
+        take routes)), take state, take registry, 4096, fn() {}, fn(_token: Option[String],
+        _app: ()) -> Option[()] {
+        Some(())
+    }, None))
 }
 
 fn invoke(n: Net, c: Clock, peer: client.Endpoint, session: client.Session, method: String,
