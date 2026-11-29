@@ -1,5 +1,12 @@
 # Hirsel decisions
 
+## 2026-11-30 — Store TLS refusal settings
+
+The Store hook allowlist includes `core@1/core/TlsSetting`, the payload of the
+`Settings` case in the already allowed `TlsFailure`. The
+[TLS settings contract](docs/spec/tls.md#profile-settings) reports the malformed
+setting on first use. The payload names the setting without granting authority.
+
 ## 2026-11-29 — Store integer helpers
 
 Lane 3785 permits `core@1/int/div_ceil` and `core@1/int/next_power_of_two` in

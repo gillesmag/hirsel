@@ -511,6 +511,8 @@ core@1/host/recv_bounded
 core@1/host/send_pair
 core@1/core/TlsFailure
 core@1/core/CertFailure
+# DECISIONS.md 2026-11-30 (Store TLS refusal settings).
+core@1/core/TlsSetting
 # DECISIONS.md 2026-11-17: W3d's loopback wire client and fixture listeners.
 core@1/host/connect
 core@1/host/listen
