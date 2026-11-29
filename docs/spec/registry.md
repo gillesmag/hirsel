@@ -153,7 +153,7 @@ to `{takes,returns}`, `reached` maps export to `{kinds,provided,contained,unreso
 checked program. Later instantiations and consumer ceilings still get checked on every build.
 Publish the RFC 8785 encoding of the success object as a sidecar. Discovery checks the digest of the intent at `e/<intent-digest>`, its canonical envelope,
 registry origin, action, release fields and checked alias coverage before exposing declarations.
-A verified historical five-field publish body yields `unrecorded` on registry bindings.
+Replay refuses a publish body without the version tag and ceilings.
 Missing or corrupt evidence refuses replay. The log binds the sidecar digest
 and the compiler build identity. The service never implements a second Hirsel decoder for C.
 
@@ -219,7 +219,7 @@ indexed roots and reasons for excluded roots. A current release is the highest a
 stable version, or the highest active prerelease if all active versions are prereleases.
 
 `dependencies` lists checked bindings of a release by alias, including their tested
-roots, floor versions and declared, unrecorded or toolchain ceilings. `dependents` lists
+roots, floor versions and declared or toolchain ceilings. `dependents` lists
 each active dependent identity once with its highest qualifying version. Continuations
 bind the query to its target and the verified release and status heads. Release search
 accepts either `depends_on` for an exact tested root or `depends_on_identity` across
