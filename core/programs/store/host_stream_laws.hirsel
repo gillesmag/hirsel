@@ -552,3 +552,36 @@ fn bucket_stream_delayed_hold_stays_unknown(real: Clock, tasks: Tasks, r: Random
     }
     Ok(())
 }
+
+pub opaque type PausedLawReport {
+    inbox: Inbox[SlotReport],
+    target: Client[SlotReport],
+    bell: Client[u32],
+    slot: u32
+}
+
+pub fn pause_law_report(mut link: SlotLink) -> Result[PausedLawReport, types.Failure] {
+    let made: Result[(Client[SlotReport], Inbox[SlotReport]), Capacity] = conn.new(2, bytes 0)
+    let (take sending, take inbox) = types.capacity(take made)?
+    let target = replace(mut link.reports, take sending)
+    Ok(PausedLawReport(inbox: take inbox, target: take target, bell: conn.client(link.bell),
+        slot: link.slot))
+}
+
+pub fn finish_law_report(take paused: PausedLawReport, store: types.StoreKey, deliver: bool) {
+    let Ok(take actual) = conn.try_receive(paused.inbox) else {
+        fail("missing residency cut report")
+    }
+    {
+        let ReportHead(slot, hi, lo, ..) = view actual else {
+            fail("wrong residency cut report")
+        }
+        if slot != paused.slot || hi != store.hi || lo != store.lo {
+            fail("cut reported another Place")
+        }
+    }
+    if deliver {
+        result.unwrap(conn.try_send(paused.target, take actual))
+        result.unwrap(conn.try_send(paused.bell, paused.slot))
+    }
+}

@@ -276,6 +276,16 @@ fn la14_directory(d: Dir, c: Clock, sim: BucketSim, r: Random, tasks: Tasks, out
     }
     {
         let held = snapshot(bucket_child)
+        let before_version = version(held)
+        deploy_result(set_residency(mut bucket_child, bt.id, Memory))?
+        if deploy_result(residency_mode(bucket_child, bt.id))? != (TableCollection,
+            ResidentMemory) || version(snapshot(bucket_child)) != before_version + 1 ||
+            deploy_result(get(deploy_result(reader(bucket_child, READER_PIN_MIN))?, snapshot(
+            bucket_child), bt, 7u64))? != Some(clone(payload)) || deploy_result(get(deploy_result(
+            reader(bucket_child, READER_PIN_MIN))?, held, bt, 7u64))? != Some(clone(payload)) {
+            fail("Preview demotion lost the foreign capture or failed to install Memory rows")
+        }
+        deploy_result(set_residency(mut bucket_child, bt.id, Tiered))?
         let changed = l96_blob_value(18, 8192)
         deploy_result(l96_put_bytes(mut bucket_child, bt, 7u64, changed))?
         for _ in 0u64 .. 3 {
@@ -307,6 +317,12 @@ fn la14_directory(d: Dir, c: Clock, sim: BucketSim, r: Random, tasks: Tasks, out
     }
     deploy_result(close(take reopened))?
     result.unwrap(preview_release(mut sink, other_hold, DF_OP_MS))
+    let expired_client = deploy_result(arch_law_sink_client(sim, tasks, 3491, "preview-child/"))?
+    match open_preview_bucket_funded(tasks, take expired_client, "bucket", opener, sim.time, r,
+        object_opts, DF_OP_MS) {
+        Error(PreviewExpired) => (),
+        _ => fail("converted Bucket Preview reopened after release"),
+    }
     deploy_result(la14_crash_cut(d, dst, opener, sim.time, r, tasks, opts, payload))?
     let successor_dir = disk_test_directory(d)
     let grant = deploy_result(arch_law_sink_client(sim, tasks, 3481, "preview/"))?

@@ -942,6 +942,9 @@ fn l70_noop(mut _phase: Migration) -> Result[(), Error] {
 @test
 fn tiered_l70_refusals(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     l70_collection_ids()?
+    for cache_mode in 0u64 .. 4 {
+        residency_cache_case(d, c, r, tasks, cache_mode)?
+    }
     l70_pack_room()?
     let store_dir = disk_test_directory(d)
     let scratch = disk_test_directory(d)

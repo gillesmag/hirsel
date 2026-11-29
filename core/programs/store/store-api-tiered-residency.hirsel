@@ -25,14 +25,6 @@ pub fn set_residency(mut db: Db, id: u32, r: Residency) -> Result[(), Error] wai
         Memory if residency == ResidentMemory => return Ok(()),
         _ => (),
     }
-    if object_writer_open(db) {
-        if let Some(_) = disk_state(db).preview {
-            return Error(Tiered(Install))
-        }
-        if disk_state(db).archive_hold.binding_id != 0 {
-            return Error(Tiered(Install))
-        }
-    }
     let key = disk_allocation(scoped fn() -> Result[Bytes, Error] {
         failure_result_from_rep(catalog.prefix(id))
     })?

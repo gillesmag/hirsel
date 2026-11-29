@@ -261,6 +261,7 @@ fn test_l96_a_tiered_table_backup_restore_and_offline(d: Dir, c: Clock, r: Rando
 @test
 fn test_l96_b_leased_tiered_pack_survives_retiring_cut(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
     Result[(), Error] waits {
+    residency_export_law(d, c, r, tasks)?
     let floor = 182375272u64
     // Path 1: Tiered-idle retirement while export lease holds pack P.
     let s1 = disk_test_directory(d)
@@ -783,4 +784,74 @@ fn test_l100_c_backup_restore_zero_live_pin_and_idle(d: Dir, c: Clock, r: Random
         _ => fail(
             "L100 (c): R4 did not refuse image missing listed class-3 pack P with Unsupported(0x0023)"),
     }
+}
+
+fn residency_export_law(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+    let sim = df_complete_expired_sim(tasks, c, 37589)
+    let auth = bucket_law_authority(sim, tasks, "spare.test", 72)?
+    let opts = exit_open_opts(true, 1)
+    let mut db = open_authority_funded(tasks, take auth, sim.time, r, opts) ?=> |Refusal(
+        error: take e, ..)| take e
+    let rows = residency_rows(mut db, 20)?
+    let mut schema = declare(db, Migrate)?
+    let old_rows = declare_table(mut schema, "rows", std.codec.key_u64(), std.codec.of_bytes())?
+    let _ = finish(mut schema, take old_rows)?
+    let files = declare_blobs(mut schema, "direct", std.codec.key_u64(), BlobLimits(chunk: 4096,
+        max: 8192))?
+    let _ = seal(mut db, take schema)?
+    let upload = blob_law_begin(mut db, files)?
+    let held = checkpoint(mut db)?
+    durable(mut db, held)?
+    let _ = blob_law_append(mut db, files, upload, 0, 1, 4096)?
+    let named = blob_law_attach(mut db, files, 11, upload)?
+    let export_attempt = b"residency-export"
+    let dest = disk_test_directory(d)
+    let job = result.unwrap(begin_export_copy(mut db, dest, clone(export_attempt), 0))
+    set_residency(mut db, rows.id, Tiered)?
+    match advance_export(mut db, dest, export_attempt) {
+        Error(Drift) => (),
+        _ => fail("a Bucket export spanning a residency change did not report Drift"),
+    }
+    let exported = result.unwrap(export_copy(take job))
+    release_export(mut db, export_attempt)
+    let backup_dir = disk_test_directory(d)
+    let backup_attempt = b"residency-backup"
+    let backup = result.unwrap(begin_backup(mut db, backup_dir, clone(backup_attempt)))
+    set_residency(mut db, rows.id, Memory)?
+    reclaim_barrier(db)?
+    let _ = result.unwrap(export_copy(take backup))
+    release_export(mut db, backup_attempt)
+    close(take db)?
+    let _ = bucket_law_finish(take sim)
+    for tiered in[false, true] {
+        let source = if tiered {
+            backup_dir
+        } else {
+            exported.dir
+        }
+        let child_dir = disk_test_directory(d)
+        let _ = result.unwrap(restore_funded(tasks, source, child_dir, c, r, opts, Latest,
+            restore_attempt(r)))
+        let mut child = open_funded(tasks, child_dir, c, r, opts)?
+        let rebuilt = table(mut child, "rows", std.codec.key_u64(), std.codec.of_bytes())?
+        if (residency_mode(child, rebuilt.id)? == (TableCollection, ResidentTiered)) != tiered {
+            fail("copy across a residency cut lost its captured descriptor")
+        }
+        let mut check_schema = declare(child, Open)?
+        let checked_files = declare_blobs(mut check_schema, "direct", std.codec.key_u64(),
+            BlobLimits(chunk: 4096, max: 8192))?
+        let rows_schema = declare_table(mut check_schema, "rows", std.codec.key_u64(),
+            std.codec.of_bytes())?
+        let _ = finish(mut check_schema, take rows_schema)?
+        let _ = seal(mut child, take check_schema)?
+        let rd = reader(child, READER_PIN_MIN)?
+        let image = snapshot(child)
+        if blob_info(rd, image, checked_files, 11)? != Some(clone(named)) {
+            fail("copy across a conversion lost the suffix-only direct chunk")
+        }
+        blob_law_reads(rd, image, checked_files, named, blob_law_widths(1, 4096, 0))?
+        residency_check_rows(child, snapshot(child), rebuilt, 20)?
+        close(take child)?
+    }
+    Ok(())
 }

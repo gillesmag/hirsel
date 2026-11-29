@@ -24,6 +24,7 @@ pub type ObjectExportCopy: send {
     manifest: pages.HistoryRef,
     packs: List[pages.HistoryRef],
     entries: List[pages.HistoryRef],
+    direct_suffix: bool,
 }
 
 pub fn copy_export_file(from: Dir, to: Dir, name: String, end: Option[u64]) -> Result[(),
@@ -33,8 +34,8 @@ pub fn copy_export_file(from: Dir, to: Dir, name: String, end: Option[u64]) -> R
     manifest.disk_io(host.close(take input))
 }
 
-fn object_export_fetch(plan: ObjectExportCopy, lead: String, reference: pages.HistoryRef) -> Result[
-    Bytes, types.Failure] waits {
+pub fn object_export_fetch(plan: ObjectExportCopy, lead: String, reference: pages.HistoryRef) ->
+    Result[Bytes, types.Failure] waits {
     let (take key, take buffer) = manifest.disk_allocation(scoped fn() -> Result[(String, Bytes),
         types.Failure] {
         Ok((history.history_key(lead, reference), list.with_capacity(reference.len)))

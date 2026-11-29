@@ -53,7 +53,7 @@ pub type HostStreamIdRep: shareable + cross {
     lo: u64
 }
 
-pub type TieredRefusalRep: shareable + cross = Memory | Export | Install
+pub type TieredRefusalRep: shareable + cross = Memory | Export
 
 pub type StreamRefusalRep: shareable + cross = WeakLevels | Overlap | Bound(StreamFieldRep)
 

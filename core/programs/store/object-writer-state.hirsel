@@ -6,6 +6,7 @@ pub opaque type ObjectWriterState {
     archive_observed: Latest[ArchiveObservedState],
     unhealthy: Option[Receiver[()]],
     export_lifetime: Option[Sender[()]],
+    export_drifted: bool,
     watch: Option[Task[()]],
     terminal: Sender[()],
     locator: history.HistoryLocator,
@@ -206,8 +207,8 @@ pub fn stage_worker(take opening: ObjectWorkerOpen, take requests: std.object.Re
     let object = ObjectWriterState(workers: take workers, source_bucket: take src_bucket,
         health: take health_state, reclaims: take reclaims_state,
         archive_observed: take archive_observed_state, unhealthy: Some(take health_rx),
-        export_lifetime: None, watch: None, terminal: take health_tx, locator: take locator,
-        levels: take names_in_order, weak: take waiters, pair: head.pair,
+        export_lifetime: None, export_drifted: false, watch: None, terminal: take health_tx,
+        locator: take locator, levels: take names_in_order, weak: take waiters, pair: head.pair,
         authority_kind: head.authority_kind, origin: head.origin, recovered: head.checkpoint,
         installed_checkpoint: head.checkpoint, entries: head.entry.seq - head.checkpoint.seq,
         failed: None, stream: attached_sid, attached, has_sealed, drop_attach_on_cut: false, cache,
@@ -417,10 +418,20 @@ pub fn weak_waiters(writer: ObjectWriterState) -> View[Option[WeakWaiters]] in w
 }
 
 pub fn set_export_lifetime(mut writer: ObjectWriterState, take lifetime: Option[Sender[()]]) {
+    writer.export_drifted = false
     writer.export_lifetime = take lifetime
 }
 
-pub fn install_cut(mut writer: ObjectWriterState, take cut: PublishedCut) {
+pub fn export_drifted(writer: ObjectWriterState) -> bool {
+    writer.export_drifted
+}
+
+pub fn install_cut(mut writer: ObjectWriterState, take cut: PublishedCut, schema_drift: bool) {
+    if schema_drift {
+        if let Some(_) = writer.export_lifetime {
+            writer.export_drifted = true
+        }
+    }
     let PublishedCut(checkpoint, locator: take locator, sid, dropped_attach) = take cut
     writer.accounting.uncovered = 0
     writer.accounting.since_cut = 0

@@ -465,8 +465,8 @@ fn residency_overtake(take claim: ResidencyClaim) -> Result[(), Error] waits {
 }
 
 fn residency_crash_case(c: Clock, tasks: Tasks, promote: bool, after: u64, take cut_holds: List[
-    std.sim.s3.Hold], overtake: Option[u64], attached: bool) -> Result[std.sim.s3.Report,
-    Error] waits {
+    std.sim.s3.Hold], overtake: Option[u64], attached: bool, local_boundary: Option[bool]) ->
+    Result[std.sim.s3.Report, Error] waits {
     let seed = 3758u64
     let sim = bucket_law_sim_holds(tasks, c, seed, Some(bucket_law_wire_cut(0xffffffffffffffffu64,
         false)), list.new(), take cut_holds, std.sim.world.plan(seed))
@@ -511,6 +511,15 @@ fn residency_crash_case(c: Clock, tasks: Tasks, promote: bool, after: u64, take 
     } else {
         Ok(())
     }
+    let report_pause: Option[host_stream.PausedLawReport] = if attached && local_boundary != None {
+        let (take paused, take resume) = take_object_journal_with(mut db, true)?
+        let mut lane = take paused
+        let deferred = failure_result_from_rep(object_writer.pause_residency_report(mut lane))?
+        failure_result_from_rep(object_writer.return_object_journal(take lane, resume))?
+        Some(take deferred)
+    } else {
+        None
+    }
     let outcome = match take settled {
         Ok(()) => set_residency(mut db, rows.id, desired),
         Error(take problem) => Error(take problem),
@@ -526,7 +535,17 @@ fn residency_crash_case(c: Clock, tasks: Tasks, promote: bool, after: u64, take 
             _ => fail("overtaken residency issuer did not stay fenced"),
         }
     }
-    if ack {
+    if let Some(after_local) = local_boundary {
+        if !ack {
+            fail("the local crash boundary must follow an installed cut")
+        }
+        if let Some(take deferred) = take report_pause {
+            host_stream.finish_law_report(take deferred, store_key_to_rep(db.store), after_local)
+        }
+        failure_result_from_rep(object_writer.residency_cache_eviction(object_state(db),
+            after_local))?
+    }
+    if ack && local_boundary == None {
         let _ = reclaim_barrier(db)
     }
     drop(take db)
@@ -647,7 +666,15 @@ fn tiered_residency_object_crash(d: Dir, c: Clock, tasks: Tasks, out: Stdout) ->
     for attached in[false, true] {
         for promote in[true, false] {
             let trace = residency_crash_case(c, tasks, promote, 0xffffffffffffffffu64, list.new(),
-                None, attached)?
+                None, attached, None)?
+            // Both runs lose the process after install. Interrupt the real cache evictor
+            // and the attached service's receipt of the cut report on opposite sides.
+            for delivered in[false, true] {
+                let local = residency_crash_case(c, tasks, promote, 0xffffffffffffffffu64,
+                    list.new(), None, attached, Some(delivered))?
+                let mut local_witness = string.new()
+                residency_history_walk(local, d, attached, mut local_witness)?
+            }
             let mut inside = false
             let mut cuts: List[u64] = list.new()
             let mut prior = 0u64
@@ -705,7 +732,7 @@ fn tiered_residency_object_crash(d: Dir, c: Clock, tasks: Tasks, out: Stdout) ->
                             Some(nth)
                         } else {
                             None
-                        }, false)?
+                        }, false, None)?
                         let mut witness = string.from("")
                         residency_history_walk(result, d, false, mut witness)?
                     }
@@ -715,7 +742,7 @@ fn tiered_residency_object_crash(d: Dir, c: Clock, tasks: Tasks, out: Stdout) ->
                     list.push(mut holds, std.sim.s3.Hold(method: clone(expected.method), key: clone(
                         expected.key), from: nth, count: 1, until: At(0), then: CutWire(apply)))
                     let cut = residency_crash_case(c, tasks, promote, at, take holds, None,
-                        attached)?
+                        attached, None)?
                     let mut occurrences = 0u64
                     let mut reached = false
                     for witness in cut.requests {

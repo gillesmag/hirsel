@@ -102,8 +102,19 @@ pub fn export_copy(take job: ExportCopy) -> Result[Exported, DeployError] waits 
         ExportLog(from, raw) => transfer_result(transfer.copy_log_export(from, raw, to, job.lease,
             types.StoreKey(hi: job.stamp.store_hi, lo: job.stamp.store_lo), job.stamp.terminal,
             job.stamp.end))?,
-        ExportObject(plan) => transfer_result(transfer.object_export_copy(plan, to, types.StoreKey(
-            hi: job.stamp.store_hi, lo: job.stamp.store_lo), job.stamp.terminal, job.stamp.end))?,
+        ExportObject(plan) => {
+            let id = types.StoreKey(hi: job.stamp.store_hi, lo: job.stamp.store_lo)
+            transfer_result(transfer.object_export_copy(plan, to, id, job.stamp.terminal,
+                job.stamp.end))?
+            if plan.direct_suffix {
+                deploy_result(restore_direct_prefix(to, id, job.stamp.terminal, job.stamp.terminal,
+                    job.stamp.end, true, scoped fn(place: format.DirectBlob) -> Result[Bytes,
+                    Error] waits {
+                    failure_result_from_rep(transfer.object_export_fetch(plan, "p-",
+                        history.direct_history_ref(place)))
+                }))?
+            }
+        },
     }
     scratch_result(failure_result_from_rep(manifest.disk_write_synced(to, "EXPORT", raw_stamp)))?
     scratch_result(failure_result_from_rep(manifest.disk_io(host.sync_dir(to))))?
@@ -229,7 +240,7 @@ pub type ExportRound: send = Tail(ExportTail) | Full(ExportCopy)
 pub fn advance_export(mut db: Db, scratch: Dir, attempt: Bytes) -> Result[ExportRound,
     DeployError] waits {
     deploy_result(healthy(db))?
-    if !is_disk(db) || object_writer_open(db) {
+    if !is_disk(db) {
         return Error(ExportMismatch)
     }
     let lease: Arc[manifest.ExportLease] = match transfer.active_lease(disk_state(db).transfer) {
@@ -237,6 +248,12 @@ pub fn advance_export(mut db: Db, scratch: Dir, attempt: Bytes) -> Result[Export
         None => return Error(ExportMismatch),
     }
     if lease.attempt != attempt {
+        return Error(ExportMismatch)
+    }
+    if object_writer_open(db) {
+        if object_writer.export_drifted(object_state(db)) {
+            return Error(Drift)
+        }
         return Error(ExportMismatch)
     }
     let final_item = Ticket(store: db.store, open: open_number(db), mark: Journal(db.frame_seq, 0,

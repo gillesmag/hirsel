@@ -128,6 +128,14 @@ fn object_export_capture(db: Db, mut lane: object_writer.ObjectJournalSession,
             list.push(mut packs, item)
             failure_result_from_rep(object_writer.live_reclaim_name(mut names, "p-", item))?
         }
+        let mut direct_rows = std.omap.range(manifest.direct_packs(disk_state(
+            db).packs).rows.values, Unbounded, Unbounded)
+        while let Some((_, row)) = std.omap.next(mut direct_rows) {
+            let Some(reference) = row.pack.object else {
+                return Error(Lost)
+            }
+            failure_result_from_rep(object_writer.live_reclaim_name(mut names, "p-", reference))?
+        }
         for suffix_index in 0u64 .. list.len(suffix) {
             let item = history.history_length(suffix[suffix_index], head.checkpoint.seq + 1 +
                 suffix_index)
@@ -153,7 +161,8 @@ fn object_export_capture(db: Db, mut lane: object_writer.ObjectJournalSession,
     }
     let source = transfer.ObjectExportCopy(journal: channel.sender(object_sender(disk_state(db))),
         health: object_writer.health_handle(object_state(db)), manifest: mark.manifest,
-        packs: take packs, entries: take history_entries)
+        packs: take packs, entries: take history_entries, direct_suffix: std.omap.len(
+        manifest.direct_packs(disk_state(db).packs).rows.values) != 0)
     let retained = deploy_result(failure_result_from_rep(types.copied(attempt)))?
     let stamp = ExportStamp(attempt: take attempt, store_hi: db.store.hi, store_lo: db.store.lo,
         opened: open_number(db), branch: 0, head: pages.holder_heads(db.holders)[0].head,

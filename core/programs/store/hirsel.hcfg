@@ -787,7 +787,10 @@ pkg_v1.Package(
             ("store@1/store/test_la1_named_after_stored_and_no_relisting", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_la3_typed_gap_mandatory_and_attention", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_la6_stale_archiver_fenced", TestRun(root_limit: Some(536870912))),
-            ("store@1/store/test_la8_attached_place_settle_then_archive", TestRun(root_limit: Some(536870912))),
+            ("store@1/store/test_la8_attached_place_settle_then_archive", TestRun(
+                root_limit: Some(536870912),
+                grant_change: Some(ReplaceNonDir([Clock, Random, Tasks, Stdout])),
+            )),
             ("store@1/store/test_local_tiered_pager_batch_opens", TestRun(grant_change: Some(ReplaceNonDir([Tasks, Stdout])))),
             ("store@1/store/test_la14_foreign_pack_mount", TestRun(
                 root_limit: Some(536870912),

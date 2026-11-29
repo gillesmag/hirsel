@@ -1141,11 +1141,12 @@ fn l70_direct_cycle(sim: BucketSim, tasks: Tasks, r: Random, checkpointed: bool)
         let released = unpin(mut reopened, "cold-chunks")?
         durable(mut reopened, released)?
         for seq in start .. start + 2 {
-            if let Some(pack) = manifest.disk_index_get(manifest.pack_locations(disk_state(
-                reopened).packs).packs, seq) {
-                if pack.live != 0 {
-                    fail("released direct frame still charged")
-                }
+            let Some(pack) = manifest.disk_index_get(manifest.pack_locations(disk_state(
+                reopened).packs).packs, seq) else {
+                fail("a direct pack was delisted while its probe budget was zero")
+            }
+            if pack.class != 4 || pack.live != 0 {
+                fail("released direct frame still charged")
             }
         }
         let again_cold = pin(mut reopened, "returned-cold", kept)?
@@ -1405,4 +1406,177 @@ fn l70_bucket_funding(sim: BucketSim, tasks: Tasks, r: Random, mode: u64) -> Res
         durable(mut db, done)?
     }
     close(take db)
+}
+
+fn residency_cache_open(model: BucketSim, tasks: Tasks, r: Random, cache: Option[Dir],
+    create: bool) -> Result[Db, Error] waits {
+    let client = df_client_host(model.endpoint, model.time, tasks, "spare.test", 37581,
+        "cache-place/", 2)?
+    let source = object_authority(take client, "bucket", DF_OP_MS)
+    let auth = match cache {
+        Some(dir) => objects_cache(take source, dir, 1048576),
+        None => take source,
+    }
+    let mut options = exit_open_opts(create, 1)
+    options.retain = 1
+    options.probe_budget = 65536
+    options.free_budget = 65536
+    options.lease_generations = 32
+    Ok(open_authority_funded(tasks, take auth, model.time, r, options) ?=> |Refusal(error: take e,
+        ..)| take e)
+}
+
+fn residency_cache_case(d: Dir, c: Clock, r: Random, tasks: Tasks, mode: u64) -> Result[(),
+    Error] waits {
+    let model = df_complete_expired_sim(tasks, c, 375820 + mode)
+    let cache: Option[Dir] = if mode == 0 {
+        None
+    } else {
+        Some(disk_test_directory(d))
+    }
+    let mut db = residency_cache_open(model, tasks, r, cache, true)?
+    let rows = residency_rows(mut db, 20)?
+    let start = version(snapshot(db))
+    set_residency(mut db, rows.id, Tiered)?
+    let root = captured_cold_root(snapshot(db), rows.id)?
+    let item: pages.HistoryRef = {
+        let located = history.locator_rows(object_writer.object_locator(object_state(db)))
+        clone(option.unwrap(map.get(located, root.pack)))
+    }
+    let key = history.history_key("p-", item)
+    residency_check_rows(db, snapshot(db), rows, 20)?
+    close(take db)?
+    if let Some(local) = cache {
+        if mode == 1 {
+            result.unwrap(std.dir.remove_all(local, history.OBJECTS_CACHE_DIR))
+        }
+        if mode == 3 {
+            let folder = result.unwrap(std.dir.narrow(local, history.OBJECTS_CACHE_DIR))
+            let mut damaged = 0u64
+            for entry in result.unwrap(std.dir.list(folder, None)) {
+                if string.starts_with(entry.name, key) {
+                    let mut file = result.unwrap(host.open(folder, entry.name, ReadWrite))
+                    let offset = if entry.name == key {
+                        root.offset + 16
+                    } else {
+                        0u64
+                    }
+                    let mut byte: Bytes = list.with_capacity(1)
+                    result.unwrap(host.read_at(mut file, offset, mut byte))
+                    byte[0] ^= 1u8
+                    result.unwrap(std.file.write_at(mut file, offset, byte))
+                    damaged += 1
+                }
+            }
+            if damaged == 0 {
+                fail("no local copy of the promoted root to damage")
+            }
+        }
+    }
+    df_marker(model, tasks, "spare.test", "cache-reopen")?
+    let mut cold = residency_cache_open(model, tasks, r, cache, false)?
+    if let Error(Missing(field)) = reader(cold, READER_PIN_MIN - 1) {
+        if field != "pin_bytes" {
+            fail("incorrect short pin refusal")
+        }
+    } else {
+        fail("one-byte-short Cold reader admitted")
+    }
+    let at = snapshot(cold)
+    residency_check_rows(cold, at, rows, 20)?
+    df_marker(model, tasks, "spare.test", "cache-read")?
+    set_residency(mut cold, rows.id, Memory)?
+    if version(snapshot(cold)) != start + 2 || residency_mode(cold, rows.id)? != (TableCollection,
+        ResidentMemory) {
+        fail("cache changed conversion outcome")
+    }
+    residency_check_rows(cold, snapshot(cold), rows, 20)?
+    for _ in 0u64 .. 4 {
+        let _ = checkpoint(mut cold)?
+    }
+    if compact_listed(cold, item.seq) {
+        fail("demoted root still listed after drain")
+    }
+    let restored = pin(mut cold, "retired", at)?
+    durable(mut cold, restored)?
+    let (resurrected, fork_ticket) = fork(mut cold, "retired-fork", at)?
+    durable(mut cold, fork_ticket)?
+    // Each pair has an inline row charged 134 bytes and a BLOB row charged 1,190.
+    // Only the retired Snapshot and its fork have the Cold descriptor.
+    if cold.accounting.tiered != 10 * (134 + 1190) {
+        fail("Cold holders lost their settled row charge")
+    }
+    residency_check_rows(cold, snapshot_of(cold, resurrected)?, rows, 20)?
+    let reinstated = option.unwrap(pinned(cold, "retired"))
+    residency_check_rows(cold, reinstated, rows, 20)?
+    drop(take reinstated)
+    drop(take at)
+    let removed_fork = delete_branch(mut cold, resurrected)?
+    durable(mut cold, removed_fork)?
+    let released = unpin(mut cold, "retired")?
+    durable(mut cold, released)?
+    for _ in 0u64 .. 4 {
+        let _ = checkpoint(mut cold)?
+    }
+    reclaim_barrier(cold)?
+    let mut probe = df_client_host(model.endpoint, model.time, tasks, "spare.test", 37582,
+        "cache-place/", 1)?
+    match std.object.stat(std.object.opener(probe), key, std.object.deadline_after_ms(probe,
+        DF_OP_MS)) {
+        Error(NotFound) => (),
+        _ => fail("retired pack survived its last lease and reclaim"),
+    }
+    set_residency(mut cold, rows.id, Tiered)?
+    let damaged_root = captured_cold_root(snapshot(cold), rows.id)?
+    let authoritative: pages.HistoryRef = {
+        let located = history.locator_rows(object_writer.object_locator(object_state(cold)))
+        clone(option.unwrap(map.get(located, damaged_root.pack)))
+    }
+    close(take cold)?
+    let damaged_name = history.history_key("p-", authoritative)
+    let due = std.object.deadline_after_ms(probe, DF_OP_MS)
+    let mut raw = failure_result_from_rep(history.history_read_object(mut probe, damaged_name,
+        authoritative, due))?
+    raw[damaged_root.offset + 16] ^= 1u8
+    let (take written, _) = std.object.store(mut probe, damaged_name, take raw, due)
+    let _ = (take written) ?=> Remote
+    drop(take probe)
+    let mut broken = residency_cache_open(model, tasks, r, None, false)?
+    let rd = reader(broken, READER_PIN_MIN)?
+    match get(rd, snapshot(broken), rows, 0) {
+        Error(Corrupt(Fault(why: Checksum, ..))) => (),
+        _ => fail("promoted frame damage did not produce a verified fault"),
+    }
+    let prior_version = version(snapshot(broken))
+    match set_residency(mut broken, rows.id, Memory) {
+        Error(Corrupt(Fault(why: Checksum, ..))) => (),
+        _ => fail("demotion accepted a damaged authoritative frame"),
+    }
+    if version(snapshot(broken)) != prior_version || residency_mode(broken, rows.id)? != (
+        TableCollection, ResidentTiered) {
+        fail("damage published a partial demotion")
+    }
+    drop(take broken)
+    let report = bucket_law_finish(take model)
+    if mode == 3 {
+        let mut reading = false
+        let mut fetched = false
+        let mut cache_key = string.from("cache-place/")
+        string.push(mut cache_key, key)
+        for req in report.requests {
+            if req.key == "cache-reopen" {
+                reading = true
+            }
+            if req.key == "cache-read" {
+                reading = false
+            }
+            if reading && req.key == cache_key && req.method == "GET" && req.status == 206 {
+                fetched = true
+            }
+        }
+        if !fetched {
+            fail("damaged cached root was not refetched from the Bucket")
+        }
+    }
+    Ok(())
 }

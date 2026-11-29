@@ -5,8 +5,16 @@
 // - zero `b-` batch keys or Place B bytes ever appear in the archive sink;
 // - unsettled stream acknowledgements appear ONLY as lag on `Attention.archive`.
 @test
-fn test_la8_attached_place_settle_then_archive(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
-    (), Error] waits {
+fn test_la8_attached_place_settle_then_archive(d: Dir, c: Clock, r: Random, tasks: Tasks,
+    out: Stdout) -> Result[(), Error] waits {
+    let (exact, head_key, reconnect_write) = residency_hold_case(d, c, tasks, 0xffffffffffffffffu64,
+        false, "", 0)?
+    let _ = residency_hold_case(d, c, tasks, exact, false, head_key, reconnect_write)?
+    let _ = residency_hold_case(d, c, tasks, exact - 1, true, "", 0)?
+    let mut message = string.from("archive hold bytes=")
+    string.push_u64(mut message, exact)
+    string.push_char(mut message, '\n')
+    let _ = stdout.write(out, message)
     let sim = df_complete_expired_sim(tasks, c, 33278)
     let outcome = la8_run(d, sim, tasks, c, r)
     let report = bucket_law_report(take sim)
@@ -60,7 +68,7 @@ fn la8_run(d: Dir, sim: BucketSim, tasks: Tasks, c: Clock, r: Random) -> Result[
     let slot_a3 = journal_slot(mut svc)?
     let cl_a3 = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 807, string.from(
         "la8-a/"), 2)?
-    let sink_a3 = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 808, string.from(
+    let sink_a3 = df_client_host(sim.endpoint, sim.time, tasks, "s3.test", 808, string.from(
         "la8-arch/"), 2)?
     let auth_a3 = archived(streamed(object_authority(take cl_a3, "bucket", DF_OP_MS),
         take slot_a3)?, take sink_a3, 1)?
@@ -106,10 +114,30 @@ fn la8_run(d: Dir, sim: BucketSim, tasks: Tasks, c: Clock, r: Random) -> Result[
         fail("L-A8: acked_unsettled did not clear after settle tick")
     }
     // Commit row 5 on live stream tail, then run a bound cut (must settle live tail BEFORE cutting!).
+    let _ = archive_drain(mut pA3, 32)?
+    let link = Addr(ip: V4(2130706433), port: 8080)
+    result.unwrap(std.sim.s3_node.cut(sim.network, link))
+    if let Ok(_) = archive_step(mut pA3) {
+        fail("disconnected archive completed a publication")
+    }
     bucket_law_commit(mut pA3, 5)?
+    let rows = bucket_law_rows_table(mut pA3)?
+    let before = version(snapshot(pA3))
+    set_residency(mut pA3, rows.id, Tiered)?
+    let cold_version = version(snapshot(pA3))
+    if cold_version != before + 1 || get(reader(pA3, READER_PIN_MIN)?, snapshot(pA3), rows, 5)? !=
+        Some(bucket_law_value(5)) {
+        fail("bound promotion failed to settle the attached prefix")
+    }
+    set_residency(mut pA3, rows.id, Memory)?
+    let hot_version = version(snapshot(pA3))
+    if hot_version != cold_version + 1 {
+        fail("bound demotion did not advance main once")
+    }
+    result.unwrap(std.sim.s3_node.restore(sim.network, link))
     let cut_t = checkpoint(mut pA3)?
     durable(mut pA3, cut_t)?
-    if bucket_law_rows(mut pA3)? != 5 {
+    if get(reader(pA3, READER_PIN_MIN)?, snapshot(pA3), rows, 5)? != Some(bucket_law_value(5)) {
         fail("L-A8: Place A missing rows after settle-first bound cut")
     }
     // Drain archiver and verify exact-GET closure on sink!
@@ -133,6 +161,288 @@ fn la8_run(d: Dir, sim: BucketSim, tasks: Tasks, c: Clock, r: Random) -> Result[
     close(take pA3)?
     close(take pB)?
     close_journal_service(take svc)?
+    for wanted in[before, cold_version, hot_version] {
+        let dst = disk_test_directory(d)
+        let source = arch_law_sink_client(sim, tasks, 811, "la8-arch/")?
+        let opts = exit_open_opts(false, 1)
+        let restored = match restore_from_archive_funded(tasks, take source, id_a, dst, sim.time, r,
+            opts, Version(0, wanted),[18; 16], DF_OP_MS) {
+            Ok(take restored_child) => take restored_child,
+            Error(Store(take problem)) => return Error(take problem),
+            Error(Scratch(take problem)) => return Error(take problem),
+            _ => fail("restore refused the archived residency boundary"),
+        }
+        let mut child = open_funded(tasks, dst, sim.time, r, opts)?
+        let restored_rows = table(mut child, "rows", std.codec.key_u64(), std.codec.of_bytes())?
+        let handle = reader(child, READER_PIN_MIN)?
+        let captured = snapshot(child)
+        for k in 1u64 .. 6 {
+            if get(handle, captured, restored_rows, k)? != Some(bucket_law_value(k)) {
+                fail("archive boundary lost an acknowledged attached row")
+            }
+        }
+        if restored.point.main_version != wanted || (residency_mode(child, restored_rows.id)? == (
+            TableCollection, ResidentTiered)) != (wanted == cold_version) {
+            fail("restore selected the wrong residency boundary")
+        }
+        close(take child)?
+    }
     let _ = d
+    Ok(())
+}
+
+// The fixture creates exactly one journal-only class-4 pack between two marks.
+// Collect the MARK, MANIFEST and flat LOCATE names directly from the control's wire.
+fn residency_hold_closure(objects: Map[String, std.sim.s3.Object], entry: pages.HistoryRef,
+    mut names: Map[String, ()]) {
+    let key = residency_hold_name("e-", entry)
+    let Some(member) = map.get(objects, key) else {
+        fail(clone(key))
+    }
+    let raw = view member.data
+    map.insert(mut names, take key, ())
+    map.insert(mut names, residency_hold_name("m-", residency_wire_ref(raw, 128, true)), ())
+    let loc = 128 + format.read_le(raw, 116, 4)
+    if raw[168] != 0 || format.read_le(raw, loc, 2) != 0xc0 {
+        fail("expected flat LOCATE")
+    }
+    let pack_count = format.read_le(raw, loc + 4, 4) / 32
+    for i in 0u64 .. pack_count {
+        map.insert(mut names, residency_hold_name("p-", residency_wire_ref(raw, loc + 16 + 32 * i,
+            false)), ())
+    }
+}
+
+fn residency_hold_name(lead: String, item: pages.HistoryRef) -> String {
+    let mut key = string.from("hold-place/")
+    string.push(mut key, history.history_key(lead, item))
+    take key
+}
+
+fn residency_hold_price(report: std.sim.s3.Report, a: pages.HistoryRef, b: pages.HistoryRef,
+    newest: pages.HistoryRef) -> u64 {
+    let mut ordinary: Map[String, ()] = map.new()
+    residency_hold_closure(report.objects, b, mut ordinary)
+    residency_hold_closure(report.objects, newest, mut ordinary)
+    let mut extra: Map[String, ()] = map.new()
+    residency_hold_closure(report.objects, a, mut extra)
+    let mut common = false
+    for (name, _) in extra {
+        if string.starts_with(name, "hold-place/p-") && map.contains(ordinary, name) {
+            common = true
+        }
+    }
+    if !common {
+        fail("no shared pack in the archive budget fixture")
+    }
+    let mut link = b
+    while link.seq > a.seq {
+        let key = residency_hold_name("e-", link)
+        let Some(member) = map.get(report.objects, key) else {
+            fail(clone(key))
+        }
+        let raw = view member.data
+        map.insert(mut extra, take key, ())
+        link = pages.HistoryRef(seq: link.seq - 1, epoch: list.word_le(raw, 88), len: list.word_le(
+            raw, 96), digest: list.word_le(raw, 104))
+    }
+    if link != a {
+        fail("suffix crossed the old archive boundary")
+    }
+    let mut writing = false
+    let mut introduced: Map[String, ()] = map.new()
+    for req in report.requests {
+        if req.key == "direct-begin" {
+            writing = true
+        }
+        if req.key == "direct-done" {
+            writing = false
+        }
+        if writing && req.applied && req.method == "POST" && string.starts_with(req.key,
+            "hold-place/p-") {
+            map.insert(mut introduced, clone(req.key), ())
+        }
+    }
+    if map.len(introduced) != 1 {
+        fail("expected one suffix-only direct pack")
+    }
+    for (name, _) in introduced {
+        if map.contains(ordinary, name) || map.contains(extra, name) {
+            fail("direct pack already present in a MARK")
+        }
+        map.insert(mut extra, clone(name), ())
+    }
+    let mut width = 0u64
+    for (name, _) in extra {
+        if !map.contains(ordinary, name) {
+            width += list.len(option.unwrap(map.get(report.objects, name)).data)
+        }
+    }
+    width
+}
+
+fn residency_hold_case(d: Dir, c: Clock, tasks: Tasks, budget: u64, short: bool, lose_key: String,
+    lose_at: u64) -> Result[(u64, String, u64), Error] waits {
+    let seed = 375815u64
+    let mut holds: List[std.sim.s3.Hold] = list.new()
+    if lose_key != "" {
+        list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: clone(lose_key), from: lose_at,
+            count: 1, until: At(0), then: ApplyLoseReply))
+    }
+    let sim = bucket_law_sim_holds(tasks, c, seed, Some(bucket_law_wire_cut(0xffffffffffffffffu64,
+        false)), list.new(), take holds, std.sim.world.plan(seed))
+    let r = provide.random(seed)
+    let source = arch_law_sink_client(sim, tasks, 41, "hold-place/")?
+    let sink = df_client_host(sim.endpoint, sim.time, tasks, "s3.test", 42, "hold-sink/", 2)?
+    let policy = ArchiveSettings(binding: Some(1u64), op_ms: Some(DF_OP_MS), tick_ms: Some(
+        600000u64), hold_bytes: Some(budget), task_bytes: None)
+    let mut options = exit_open_opts(true, 1)
+    options.retain = 2
+    let authority = archived(object_authority(take source, "bucket", DF_OP_MS), take sink, 1)?
+    let mut db = open_authority_funded(tasks, take authority, sim.time, r, archive_law_plan(options,
+        policy)) ?=> |Refusal(error: take e, ..)| take e
+    let mut schema = declare(db, Migrate)?
+    let named = declare_table(mut schema, "rows", std.codec.key_u64(), std.codec.of_bytes())?
+    let rows = finish(mut schema, take named)?
+    let files = declare_blobs(mut schema, "files", std.codec.key_u64(), BlobLimits(chunk: 4096,
+        max: 8192))?
+    let _ = seal(mut db, take schema)?
+    l96_put_bytes(mut db, rows, 1, residency_value(0))?
+    let initial = checkpoint(mut db)?
+    durable(mut db, initial)?
+    let _ = archive_drain(mut db, 32)?
+    let (a, _) = df_head_attach_live(sim, tasks, "spare.test", 43, "hold-place/")?
+    let address = Addr(ip: V4(2130706433), port: 8080)
+    result.unwrap(std.sim.s3_node.cut(sim.network, address))
+    let upload = blob_law_begin(mut db, files)?
+    df_marker(sim, tasks, "spare.test", "direct-begin")?
+    let _ = blob_law_append(mut db, files, upload, 0, 1, 4096)?
+    df_marker(sim, tasks, "spare.test", "direct-done")?
+    let _ = blob_law_attach(mut db, files, 19, upload)?
+    let _ = blob_law_erase(mut db, files, 19)?
+    let _ = blob_law_sweep(mut db, files, 0, 16)?
+    set_residency(mut db, rows.id, Tiered)?
+    let (b, _) = df_head_attach_live(sim, tasks, "spare.test", 44, "hold-place/")?
+    set_residency(mut db, rows.id, Memory)?
+    let (newest, _) = df_head_attach_live(sim, tasks, "spare.test", 45, "hold-place/")?
+    if newest.floor != (if short {
+        b.checkpoint.seq
+    } else {
+        a.checkpoint.seq
+    }) {
+        let mut message = string.from("archive retention floor ")
+        string.push_u64(mut message, newest.floor)
+        string.push(mut message, " at budget ")
+        string.push_u64(mut message, budget)
+        string.push(mut message, " wanted ")
+        string.push_u64(mut message, if short {
+            b.checkpoint.seq
+        } else {
+            a.checkpoint.seq
+        })
+        fail(take message)
+    }
+    reclaim_barrier(db)?
+    df_marker(sim, tasks, "spare.test", "archive-reconnect")?
+    if budget != 0xffffffffffffffffu64 {
+        result.unwrap(std.sim.s3_node.restore(sim.network, address))
+        let mut probe = arch_law_sink_client(sim, tasks, 46, "hold-sink/")?
+        if short {
+            let _ = archive_step(mut db)?
+            let gap = option.unwrap(archive_read_head(mut probe, db.store, DF_OP_MS)?)
+            if !gap.open_gap {
+                fail("lost source suffix did not close the archive interval")
+            }
+        }
+        let _ = archive_drain(mut db, 32)?
+        let h = archive_verify_closure(mut probe, db.store, DF_OP_MS)?
+        if h.open_gap || list.len(h.intervals) != (if short {
+            2u64
+        } else {
+            1u64
+        }) {
+            fail("reconnected archive selected the wrong intervals")
+        }
+    }
+    let mut head_key = string.from("hold-sink/")
+    string.push(mut head_key, format.archive_head_key(store_key_to_rep(db.store)))
+    if lose_key != "" {
+        if lose_key != head_key {
+            fail("lost-reply schedule selected another archive")
+        }
+        let mut inspect = arch_law_sink_client(sim, tasks, 47, "hold-sink/")?
+        residency_archive_eraser(d, mut db, mut inspect, b.checkpoint)?
+    }
+    drop(take db)
+    let report = bucket_law_finish(take sim)
+    let mut puts = 0u64
+    let mut next_write = 0u64
+    let mut reconciled = false
+    for req in report.requests {
+        if req.key == "archive-reconnect" {
+            next_write = puts + 1
+        }
+        if req.key == head_key {
+            if req.method == "PUT" {
+                puts += 1
+            }
+            if lose_at != 0 && puts >= lose_at && req.method == "GET" && req.status == 200 {
+                reconciled = true
+            }
+        }
+    }
+    if next_write == 0 || lose_at != 0 && (next_write != lose_at || !reconciled) {
+        fail("the archive did not witness the interrupted head publication after reconnect")
+    }
+    if budget == 0xffffffffffffffffu64 {
+        return Ok((residency_hold_price(report, a.checkpoint, b.checkpoint, newest.checkpoint),
+            take head_key, next_write))
+    }
+    Ok((budget, take head_key, next_write))
+}
+
+fn residency_archive_eraser(d: Dir, mut db: Db, mut sink: std.object.Client, b: pages.HistoryRef) ->
+    Result[(), Error] waits {
+    let id = store_key_to_rep(db.store)
+    let due = std.object.deadline_after_ms(sink, DF_OP_MS)
+    let (take old_head, tag) = preview_head(mut sink, db.store, due)?
+    let idx = failure_result_from_rep(history.archive_restore_index(mut sink, old_head, due))?
+    let rows = restore_base_rows(mut sink, old_head, idx, due)?
+    let floor = expiry_select(rows, KeepFromBase(b.seq), None)?
+    if floor.base_ordinal != b.seq {
+        fail("archive floor missed the promotion")
+    }
+    let candidate = expiry_candidate(old_head, floor)?
+    let survivors = expiry_verify_survivors(mut sink, candidate, db.store, disk_test_directory(d),
+        due)?
+    let ArchiveCasApplied(_) = failure_result_from_rep(history.archive_head_cas(mut sink, id, Match(
+        tag), candidate, due))? else {
+        fail("floor CAS failed to reconcile")
+    }
+    let ArchiveCasConflict(observed, _) = failure_result_from_rep(history.archive_head_cas(mut sink,
+        id, Match(tag), old_head, due))? else {
+        fail("stale archive head update missed its conflict")
+    }
+    if observed.rev != candidate.rev {
+        fail("conflict did not observe the installed floor")
+    }
+    // The old floor's eraser is paused. Recreate the archive at the demoted head.
+    std.object.erase(mut sink, format.archive_head_key(id), due) ?=> Remote
+    let _ = archive_drain(mut db, 32)?
+    let recreated = archive_verify_closure(mut sink, db.store, DF_OP_MS)?
+    if recreated.incarnation == old_head.incarnation {
+        fail("recreated archive reused old incarnation")
+    }
+    let prefix = expiry_push_namespace(mut sink, id, candidate.incarnation)
+    let removed = expiry_erase(mut sink, old_head.source_kind, floor, survivors, due)?
+    if removed == 0 {
+        fail("the delayed eraser did not delete any old objects")
+    }
+    let _ = std.object.set_prefix(mut sink, take prefix)
+    let kept = archive_verify_closure(mut sink, db.store, DF_OP_MS)?
+    if kept.incarnation != recreated.incarnation || option.unwrap(kept.through).main_version !=
+        version(snapshot(db)) {
+        fail("stale floor eraser damaged the recreated demotion")
+    }
     Ok(())
 }

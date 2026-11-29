@@ -1,10 +1,9 @@
-pub type TieredRefusal: shareable + cross = Memory | Export | Install
+pub type TieredRefusal: shareable + cross = Memory | Export
 
 pub fn tiered_refusal_text(reason: TieredRefusal) -> String {
     string.from(match reason {
         Memory => "a memory store cannot use Tiered residency",
         Export => "a store with Tiered collections cannot export",
-        Install => "a store with Tiered collections cannot install a release",
     })
 }
 

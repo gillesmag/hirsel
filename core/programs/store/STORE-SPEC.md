@@ -4668,7 +4668,7 @@ A failure is `Corrupt` for that read. It is never a value, and nothing is delete
 ### 13.10 Backend and residency refusals
 
 ```hirsel
-pub type TieredRefusal = Memory | Export | Install | Shared | Scan   // Shared and Scan are planned
+pub type TieredRefusal = Memory | Export | Shared | Scan   // Shared and Scan are planned
 // Error gains:  | Tiered(TieredRefusal)
 ```
 
@@ -4741,7 +4741,7 @@ pub type TieredRefusal = Memory | Export | Install | Shared | Scan   // Shared a
   - **OLD's leased-base check** runs the same way in pass 1, at the lease's captured roots, as a call attempt on OLD's writer partition. `reserve_import` keeps no Cold read.
   - **The activation cut's own read** stays a cut read on K.
 - Directory supports the following operations on Tiered collections.
-  - `Tiered(Install)`: `install_activation`, `install_bound_activation`, `reserve_import` and `perform_cutover`, and the runner's explicit and implicit install checks (`activation_install_allowed` is deleted);
+  - `install_activation`, `install_bound_activation`, `reserve_import`, `perform_cutover`, and the runner's explicit and implicit install checks;
   - the prepare child's Tiered builds: `declare_export` with or without a `Migration`, including chunked Tiered `migrate_table` targets (`run_deferred_migrates`) and Tiered index builds (`write_prepared`);
   - in a hot `Migrate`: `drop_named_table`, `rename_table`, `list_collections`, removing an index, and every step on a Memory collection.
   - Apply the superseded-id rule in §13.7 after the child has read the Tiered migrate source.

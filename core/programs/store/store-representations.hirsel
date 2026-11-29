@@ -266,7 +266,6 @@ fn tiered_refusal_to_rep(take value: TieredRefusal) -> types.TieredRefusalRep {
     match take value {
         Memory => Memory,
         Export => Export,
-        Install => Install,
     }
 }
 
@@ -274,7 +273,6 @@ fn tiered_refusal_from_rep(take value: types.TieredRefusalRep) -> TieredRefusal 
     match take value {
         Memory => Memory,
         Export => Export,
-        Install => Install,
     }
 }
 

@@ -727,9 +727,10 @@ fn object_cut_work(mut db: Db, mut lane: object_writer.ObjectJournalSession,
     let slots = prepare_holder_slot(mut db, delta)?
     let old = object_writer.paused_head(lane)
     let seq = failure_result_from_rep(history.history_next_id(old.entry.seq))?
-    let activation = match delta {
-        ReplaceMain(main, _) => main.activation,
-        _ => None,
+    let (activation, schema_drift) = match delta {
+        ReplaceMain(main, _) => (main.activation, main.step_drift && main.head !=
+            pages.holder_heads(db.holders)[0].head),
+        _ => (None, false),
     }
     let now = object_writer.paused_deadline(lane)
     let (take previous, _) = failure_result_from_rep(object_writer.read_checkpoint(mut lane, old,
@@ -845,7 +846,7 @@ fn object_cut_work(mut db: Db, mut lane: object_writer.ObjectJournalSession,
             state.archive_hold.binding_id = next_binding
         }
         if let ObjectBackend(mut writer) = state.backend {
-            object_writer.install_cut(mut writer, take installed_cut)
+            object_writer.install_cut(mut writer, take installed_cut, schema_drift)
         }
     })
     write_disk(mut db.disk, take compaction, scoped fn(mut state: DiskState,
