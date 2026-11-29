@@ -326,8 +326,11 @@ impl Walk<'_> {
             .product
             .demand_body(&id.definition)
             .map_err(|e| e.to_string())?;
-        if !body.check.refusals.is_empty() || !body.incomplete.is_empty() {
-            return Err("definition did not lower completely".into());
+        if let Some(refusal) = body.check.refusals.first() {
+            return Err(format!("{}: {}", refusal.rule, refusal.message));
+        }
+        if let Some(gap) = body.incomplete.first() {
+            return Err(gap.message.clone());
         }
         let root = body
             .check

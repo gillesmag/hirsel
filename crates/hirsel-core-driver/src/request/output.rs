@@ -51,17 +51,20 @@ pub(super) fn check_result(
     command: &str,
     json: bool,
 ) -> std::io::Result<crate::Checked> {
-    if command == "check"
-        && let Err(error) = &checked
+    // Every command prints the source diagnostics behind a refused check: a build
+    // reads only what its program reaches, so the error alone can cite a body
+    // whose refusal was never shown.
+    if let Err(error) = &checked
         && let Some(refusal) = error
             .get_ref()
             .and_then(|cause| cause.downcast_ref::<crate::RejectedCheck>())
     {
-        if json {
+        if !json {
+            render_check_diagnostics(&refusal.product, sources)?;
+        } else if command == "check" {
             super::launch::report_request_error(error);
             return Ok(crate::Checked::Product(refusal.product.clone(), None));
         }
-        render_check_diagnostics(&refusal.product, sources)?;
     }
     checked
 }

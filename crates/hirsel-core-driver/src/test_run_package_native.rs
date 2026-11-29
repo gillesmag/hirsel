@@ -940,6 +940,28 @@ dependencies: [("gen", Published(package: "fixture.test/gen", major: 1, root: "{
     assert!(!law.path("forbidden.hpkg").exists());
     assert!(!law.path("narrow").exists());
 
+    // An export the program never reaches names a type its dependency lacks.
+    // The build reports that name, not only a row that could not walk the body.
+    law.write(
+        "m/hirsel.hcfg",
+        "pkg_v1.Workspace(members: [\"app\", \"dep\"])\n",
+    );
+    law.library(
+        "m/dep",
+        "fixture.test/dep",
+        "1.0.0",
+        "pub type Gone = A(std.file.Absent) | B\npub fn stale[T: send](take x: T) -> Result[u64, Gone] { Ok(1u64) }\n",
+        "dependencies: [(\"std\", Toolchain(package: \"std\", major: 1, authority: []))],",
+    );
+    law.app("m/app", "dependencies: [(\"dep\", Path(package: \"fixture.test/dep\", major: 1, path: \"../dep\", authority: [Dir]))],");
+    let (status, _, stderr) = law.run(&["build", "m/app", "--output", "stale"]);
+    assert_eq!(status, Some(2), "{stderr}");
+    assert!(
+        stderr.contains("dep.hirsel:1:19-34: LANG-7 name `std.file.Absent` was not found"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("did not lower completely"), "{stderr}");
+
     for (name, contained) in [("native", false), ("contained", true)] {
         let foreign = if contained {
             law.write("contained/empty.wasm", b"\0asm\x01\0\0\0");
