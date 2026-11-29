@@ -1,12 +1,119 @@
 use hirsel_build_inputs::{compiler_source, operator_schema};
+use object::read::archive::ArchiveFile;
+use object::{Object, ObjectSymbol, SymbolKind};
 use sha2::{Digest, Sha256};
 use std::{
     env, fs,
     path::{Path, PathBuf},
+    process::Command,
 };
 
-// Buck supplies the object from its pinned toolchain action. The Cargo build uses
-// the same extractor over the Rust and LLVM toolchains already selected for the build.
+struct Body<'a> {
+    fallback: &'static str,
+    symbol: &'a str,
+    object: &'a [u8],
+}
+
+fn software_fma_bodies(bytes: &[u8]) -> Vec<Body<'_>> {
+    let archive = ArchiveFile::parse(bytes).expect("read the compiler-builtins archive");
+    let mut bodies = Vec::new();
+    for member in archive.members() {
+        let member = member.expect("read a compiler-builtins archive member");
+        let data = member
+            .data(bytes)
+            .expect("read a compiler-builtins archive member");
+        let Ok(file) = object::File::parse(data) else {
+            continue;
+        };
+        for symbol in file.symbols() {
+            if symbol.kind() != SymbolKind::Text || !symbol.is_definition() || !symbol.is_local() {
+                continue;
+            }
+            let Ok(name) = symbol.name() else {
+                continue;
+            };
+            if !name.contains("compiler_builtins")
+                || !name.contains("libm_math4arch3x863fma")
+                || !(name.ends_with("fma_fallback") || name.ends_with("fmaf_fallback"))
+            {
+                continue;
+            }
+            let fallback = if name.ends_with("fmaf_fallback") {
+                "fmaf"
+            } else {
+                "fma"
+            };
+            assert!(
+                !bodies.iter().any(|body: &Body| body.fallback == fallback),
+                "duplicate software body for {fallback}"
+            );
+            bodies.push(Body {
+                fallback,
+                symbol: name,
+                object: data,
+            });
+        }
+    }
+    assert!(
+        bodies.len() == 2
+            && bodies.iter().any(|body| body.fallback == "fma")
+            && bodies.iter().any(|body| body.fallback == "fmaf"),
+        "runtime lacks the expected software FMA bodies"
+    );
+    bodies
+}
+
+fn passed(command: &mut Command, error: &str) {
+    let output = command.output().unwrap();
+    assert!(
+        output.status.success(),
+        "{error}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn extract_baseline_fma(archive: &Path, output: &Path, tool_dir: &Path) {
+    let bytes = fs::read(archive).expect("read the compiler-builtins archive");
+    let work = output.with_extension(format!("work-{}", std::process::id()));
+    fs::create_dir(&work).unwrap();
+    let mut objects = Vec::new();
+    for body in software_fma_bodies(&bytes) {
+        let whole = work.join(format!("{}.o", body.fallback));
+        let section = work.join(format!("{}.part", body.fallback));
+        let renamed = work.join(format!("{}.public", body.fallback));
+        fs::write(&whole, body.object).unwrap();
+        let text = format!(".text.{}", body.symbol);
+        let mut copy = Command::new(tool_dir.join("llvm-objcopy"));
+        copy.arg(format!("--only-section={text}"))
+            .arg(format!("--only-section=.rela{text}"))
+            .arg("--only-section=.rodata*")
+            .arg("--redefine-sym")
+            .arg(format!("{}={}", body.symbol, body.fallback))
+            .arg(&whole)
+            .arg(&section);
+        passed(&mut copy, "extract a baseline software FMA body");
+        let mut globalize = Command::new(tool_dir.join("llvm-objcopy"));
+        globalize
+            .arg(format!("--globalize-symbol={}", body.fallback))
+            .arg(&section)
+            .arg(&renamed);
+        passed(&mut globalize, "publish a baseline software FMA body");
+        objects.push(renamed);
+    }
+    let mut link = Command::new(tool_dir.join("ld.lld"));
+    link.arg("-r").args(&objects).arg("-o").arg(output);
+    passed(&mut link, "link the baseline software FMA bodies");
+    fs::remove_dir_all(&work).unwrap();
+    let written = fs::read(output).unwrap();
+    let object = object::File::parse(written.as_slice()).unwrap();
+    assert!(
+        !object.symbols().any(|symbol| symbol.is_undefined()),
+        "baseline helper requires another symbol"
+    );
+}
+
+// Buck supplies the object from its pinned toolchain action. The Cargo build extracts
+// it over the Rust and LLVM toolchains already selected for the build.
 fn baseline_fma(root: &Path, out: &Path) {
     let output = out.join("baseline-fma.o");
     let staged = root.join(".hirsel-native-inputs/baseline-fma.o");
@@ -14,8 +121,6 @@ fn baseline_fma(root: &Path, out: &Path) {
         fs::copy(staged, output).unwrap();
         return;
     }
-    let script = root.join("tools/buck2/native-toolchain/private_fma.py");
-    println!("cargo:rerun-if-changed={}", script.display());
     println!("cargo:rerun-if-env-changed=LLVM_SYS_231_PREFIX");
     let rust = std::process::Command::new(env::var_os("RUSTC").unwrap())
         .args([
@@ -44,14 +149,7 @@ fn baseline_fma(root: &Path, out: &Path) {
     let llvm = env::var_os("LLVM_SYS_231_PREFIX")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("tools/buck2/toolchains/llvm-files"));
-    let status = std::process::Command::new("python3")
-        .arg(script)
-        .arg(archive)
-        .arg(output)
-        .arg(llvm.join("bin"))
-        .status()
-        .unwrap();
-    assert!(status.success(), "extract the pinned software FMA bodies");
+    extract_baseline_fma(&archive, &output, &llvm.join("bin"));
 }
 
 fn main() {
