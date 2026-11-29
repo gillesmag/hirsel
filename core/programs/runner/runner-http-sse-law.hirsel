@@ -178,13 +178,15 @@ fn sse_law_render(batch: HttpRenderBatch, previous: Bytes) -> HttpRendered {
 fn sse_law_handlers(key: Bytes) -> List[HttpHandlerRoute] {
     let mut handlers: List[HttpHandlerRoute] = list.new()
     if key == operate_http_law_query_key() {
-        // A render takes 216 B: a 128 B image, a 32 B event, the isolate's 32 B cell and 24 B
-        // for the returned pair. A delta also keeps the 128 B previous image. A staged batch
-        // is charged its 32 B payload plus 60 B when complete and 56 B otherwise.
-        // "/render" fits one delta (344 + 88). "/short-delta" fits a complete (216 + 92) and
-        // no delta. "/stall" fits a delta rendered while two are staged (344 + 2 * 88).
-        for (path, allowance) in[("/render", 432u64), ("/short-initial", 8u64), ("/short-delta",
-            312u64), ("/stall", 520u64)] {
+        // A render uses 216 B (128 B image, 32 B event, 32 B isolate cell, 24 B returned pair).
+        // A delta retains the 128 B previous image, so its render uses 344 B.
+        // The one-row complete stages at 32 + 60 = 92 B. The insert delta stages at
+        // 40 + 56 = 96 B. A delete omits the value length, so its delta stages at 32 + 56 = 88 B.
+        // "/short-delta" fits the complete at 216 + 92 = 308 B and leaves no room for a delta.
+        // "/short-initial" is 8 B below that. "/render" fits the insert at 344 + 96 = 440 B.
+        // "/stall" fits a delete rendered while two deletes are staged (344 + 2 * 88 = 520 B).
+        for (path, allowance) in[("/render", 440u64), ("/short-initial", 300u64), ("/short-delta",
+            308u64), ("/stall", 520u64)] {
             let selected = HttpRenderer(allowance, steps: DEFAULT_STEPS, render: sse_law_render,
                 withdraw: arc.new(std.http.copy_bytes(string.as_bytes(SSE_LAW_WITHDRAW))))
             let mut allowed: List[Bytes] = list.new()
