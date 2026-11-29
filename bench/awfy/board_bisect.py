@@ -20,6 +20,10 @@ ROOT = Path(__file__).resolve().parents[2]
 PREPARE = ("import runpy,sys; sys.path.insert(0, 'bench/awfy'); "
            "sys.argv.pop(0); runpy.run_path(sys.argv[0], run_name='__main__')")
 FAILED = re.compile(r"(.+) ([\d,]+) -> ([\d,]+) \([+-][\d.]+%\) FAIL")
+# Each commit's build.py points XDG_CACHE_HOME and XDG_DATA_HOME into its image
+# directory. They hold that commit's compiled package products, about 2 GB, and
+# the screen stages only the linked images, so each prepare drops them.
+BUILD_STATE = ("cache", "data")
 
 
 def git(*args, cwd=ROOT):
@@ -83,6 +87,8 @@ class ScreenProbes:
                         subprocess.run([buck, "kill"], cwd=checkout, check=True)
                 finally:
                     git("worktree", "remove", "--force", checkout)
+            for name in BUILD_STATE:
+                remove_tree(out / name)
             yield out
 
     def measure(self, base, candidate, commit, rows, tag):
@@ -106,6 +112,18 @@ class ScreenProbes:
                 shutil.copyfile(receipt, staged)
                 staged.replace(retained / receipt.name)
             return counts
+
+
+def remove_tree(path):
+    def writable(function, failed, error):
+        if not isinstance(error, PermissionError):
+            raise error
+        for target in {Path(failed), Path(failed).parent}:
+            target.chmod(target.stat().st_mode | 0o700)
+        function(failed)
+
+    if path.exists():
+        shutil.rmtree(path, onexc=writable)
 
 
 def read_counts(path, commits, rows):
@@ -158,7 +176,8 @@ def bisect(commits, rows, measure, limit):
 def run(args, good, bad, rows):
     commits = revisions(good, bad)
     args.out.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="board-bisect-") as temporary:
+    # The caller's out directory holds the scratch so commit trees never land in a tmpfs TMPDIR.
+    with tempfile.TemporaryDirectory(prefix=".board-bisect-", dir=args.out) as temporary:
         probes = ScreenProbes(args, commits[0], Path(temporary))
         with probes.prepare(commits[0], rows) as base:
             job = 0

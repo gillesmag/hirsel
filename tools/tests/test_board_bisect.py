@@ -21,9 +21,8 @@ class BoardBisectTest(unittest.TestCase):
         for malformed in (False, True):
             with self.subTest(malformed=malformed), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
-                scratch = root / "scratch"
-                scratch.mkdir()
-                args = argparse.Namespace(out=root / "evidence", awfy=root, langarena=root,
+                scratch = root / "evidence"
+                args = argparse.Namespace(out=scratch, awfy=root, langarena=root,
                                           limit=Decimal(2))
                 images = []
                 checkouts = []
@@ -47,16 +46,18 @@ class BoardBisectTest(unittest.TestCase):
                     self.assertTrue(all(not checkout.exists() for checkout in checkouts))
                     for arm in (arms.base, arms.candidate):
                         self.assertTrue(arm.is_relative_to(scratch))
-                        self.assertTrue((arm / "cache" / "image").is_file())
+                        self.assertTrue((arm / "image").is_file())
+                        self.assertFalse((arm / "cache").exists())
                     (bundle / "candidate").write_text(arms.candidate.parent.name.split("-")[0])
                     return dict(lane="board-screen", bundle=bundle, command="sample")
 
                 def invoke(command, **kwargs):
                     if kwargs.get("cwd"):
                         out = command[5]
-                        cache = out / "cache"
+                        cache = out / "cache" / "hirsel"
                         cache.mkdir(parents=True)
-                        (cache / "image").write_text("prepared")
+                        (out / "image").write_text("linked")
+                        (cache / "product").write_text("compiled")
                         cache.chmod(0o500)
                         images.append(out)
                         return
@@ -75,8 +76,7 @@ class BoardBisectTest(unittest.TestCase):
                         contents.append(f"arena/Json::ParseMapping\tcandidate\t{commit}\t{count}")
                     (fetch / "instructions.tsv").write_text("\n".join(contents) + "\n")
 
-                with (patch.object(tempfile, "tempdir", str(scratch)),
-                      patch.object(board_bisect, "revisions", return_value=[base, midpoint, tip]),
+                with (patch.object(board_bisect, "revisions", return_value=[base, midpoint, tip]),
                       patch.object(board_bisect, "git", side_effect=git),
                       patch.object(board_bisect.screen, "screen_job", side_effect=stage),
                       patch.object(board_bisect.subprocess, "run", side_effect=invoke)):
@@ -96,7 +96,6 @@ class BoardBisectTest(unittest.TestCase):
                 if not malformed:
                     expected.append(f"probe-002-{midpoint[:12]}/instructions.tsv")
                 self.assertEqual(retained, expected)
-                self.assertEqual(list(scratch.iterdir()), [])
 
 
 if __name__ == "__main__":
