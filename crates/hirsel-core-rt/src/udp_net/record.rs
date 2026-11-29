@@ -189,6 +189,11 @@ pub(crate) unsafe fn replay(
                     return Ok(0);
                 }
                 let count = call.group.map_or(1, |(n, _)| usize::from(n.get()));
+                if request.operation != UDP_OPEN
+                    && call.rules.bind_denial(endpoint.into()).is_some()
+                {
+                    return Err(Corrupt);
+                }
                 if !valid_creation(
                     call.endpoint,
                     endpoint,

@@ -234,8 +234,7 @@ pub type Addr: key {
 pub type Until = Never | At(Clock, u64)
 
 pub type NetError = Denied | Refused | Unreachable | InUse | Reset | TimedOut | Aborted | Other(u32)
-    | Tls(TlsFailure) | BoundNotListening(u32) | EphemeralOutsideNetGrant | Oversize(max: u32)
-    | Exhausted
+    | Tls(TlsFailure) | BoundNotListening(u32) | Oversize(max: u32) | Exhausted
 
 pub type Trust: send = System | Roots(Bytes)
 
@@ -272,9 +271,16 @@ pub type AddressClass = Public | Unspecified | ThisNetwork | Private | SharedCgn
     | Broadcast | UniqueLocal | Nat64Local | NotGlobal6
 
 // NET-18: the connects a provider refused, by part of the public-only check.
+pub type NetRuleMiss {
+    direction: NetDirection,
+    address: Addr
+}
+
 pub type NetDenials {
     not_public: u64,
-    own_address: u64
+    own_address: u64,
+    missing_rule: u64,
+    last_missing: Option[NetRuleMiss]
 }
 
 pub opaque resource type HostFile

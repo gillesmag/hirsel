@@ -2,7 +2,10 @@
 use crate::host_file;
 use hirsel_rt_kernel::cause;
 mod addr;
-pub(crate) use addr::{Denials, authorize, permits_address};
+use addr::address_op;
+pub(crate) use addr::{
+    Counts, Denials, Refusal, authorize, denials, listen_ports, permits_address,
+};
 #[cfg(feature = "record")]
 pub(crate) use addr::{address_bytes, denial};
 pub use addr::{
@@ -349,91 +352,6 @@ pub unsafe extern "C" fn hirsel_core_host_listen(
         address_op(
             context, LISTEN, n, family, hi, lo, port, 0, 0, 0, backlog, site,
         )
-    }
-}
-#[allow(clippy::too_many_arguments)]
-unsafe fn address_op(
-    context: *mut Context,
-    op: u8,
-    n: u64,
-    family: u8,
-    hi: u64,
-    lo: u64,
-    port: u16,
-    until_kind: u8,
-    clock: u64,
-    deadline_ns: u64,
-    backlog: u16,
-    site: u64,
-) -> AddressOutcome {
-    unsafe {
-        let address = Address {
-            family,
-            hi,
-            lo,
-            port,
-        };
-        let files = host_file::files(context);
-        let mut network = NetworkRequest {
-            send_tail: ptr::null(),
-            address,
-            sockets: &raw mut (*files).sockets,
-            until: deadline(context, until_kind, clock, deadline_ns),
-            backlog,
-            connecting: None,
-            denial: None,
-            public: false,
-            direction: 0,
-            os: &crate::os_net::OPERATIONS,
-            tls: &raw mut (*files).tls_sessions,
-            tls_send_pending: false,
-            max_receive: 0,
-        };
-        let mut request = Request {
-            operation: op,
-            mode: 0,
-            handle: hirsel_core_capability_handle(context, n),
-            path: (&mut network as *mut NetworkRequest).cast(),
-            path_len: size_of::<NetworkRequest>(),
-            buffer: empty_buffer(),
-            site,
-        };
-        let provider = hirsel_core_capability_provider(context, n);
-        #[cfg_attr(not(feature = "record"), allow(unused_mut))]
-        let mut outcome = hirsel_core_host(context, provider, &mut request);
-        // A served Net's keys are its own, never a tape's carriers.
-        let served = hirsel_rt_kernel::cell::owns(&*provider);
-        #[cfg(feature = "record")]
-        if let Some(tape) = (*files).net_tape
-            && !served
-        {
-            outcome = tape.carrier(outcome);
-        }
-        addr::count_own_address(
-            &*files,
-            &*provider,
-            &network,
-            &outcome,
-            served,
-            request.handle,
-        );
-        let ok = outcome.status == 0 && outcome.error == IoError::OK;
-        if ok && (op == CONNECT || served) {
-            // A served Net's listeners route to it too.
-            let origin = if op == CONNECT {
-                TcpOrigin::Connected(address)
-            } else {
-                TcpOrigin::Listener
-            };
-            (*files).tcp_routes.insert(
-                outcome.value,
-                TcpRoute {
-                    provider: *provider,
-                    origin,
-                },
-            );
-        }
-        AddressOutcome::new(outcome, network.address)
     }
 }
 /// An owned network operation's state: the request and everything it

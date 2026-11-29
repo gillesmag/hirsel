@@ -352,7 +352,15 @@ impl Machine<'_> {
             HostOp::NetClass => unreachable!("net.class runs on the pure core"),
             HostOp::NetDenials => {
                 let provider = self.host.world.port_grants.get(&a[0]).copied();
-                ok(
+                let (count, last) = self
+                    .host
+                    .world
+                    .missing_rule
+                    .get(&provider)
+                    .copied()
+                    .unwrap_or_default();
+                self.store(a[1], 8, count);
+                let mut row = ok(
                     self.host
                         .world
                         .not_public
@@ -365,7 +373,10 @@ impl Machine<'_> {
                         .get(&provider)
                         .copied()
                         .unwrap_or(0),
-                )
+                );
+                row[2] = last[0];
+                row.extend_from_slice(&last[1..]);
+                row
             }
             HostOp::NetNarrow => {
                 let rule = hirsel_core_net::Rule::from_core(hirsel_core_net::RuleRow {

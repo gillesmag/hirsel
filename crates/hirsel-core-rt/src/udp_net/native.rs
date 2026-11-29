@@ -86,7 +86,16 @@ impl Call {
                 Err(problem) => return transport(problem),
             };
             if bind {
-                match socket.bind(self.endpoint.into()) {
+                let mut addr = std::net::SocketAddr::from(self.endpoint);
+                let bound = if addr.port() == 0 {
+                    self.rules.bind_ports(addr).bind(|port| {
+                        addr.set_port(port);
+                        socket.bind(addr)
+                    })
+                } else {
+                    socket.bind(addr)
+                };
+                match bound {
                     Ok(endpoint) => self.endpoint = endpoint.into(),
                     Err(problem) => return transport(problem),
                 }

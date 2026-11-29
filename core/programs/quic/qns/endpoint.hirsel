@@ -198,7 +198,6 @@ fn bind(n: Net, out: Stdout, port: u16) -> UdpSocket waits {
             string.push(mut line, match err {
                 Denied => "denied",
                 InUse => "in use",
-                EphemeralOutsideNetGrant => "outside the Net grant",
                 Exhausted => "exhausted",
                 _ => "other",
             })

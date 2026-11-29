@@ -39,10 +39,9 @@ stream has an error. On a pipe served by an Exec port, which has no readiness ca
 ready at once and the next receive waits.
 
 An address argument outside the grant returns `Denied` before issue.
-An ephemeral listen whose matching rules leave a nonzero port uncovered returns
-`EphemeralOutsideNetGrant` before issue. `listen` has a backlog, with no
+`listen` has a backlog, with no
 `Until` parameter.
-`NetError = Denied | Refused | Unreachable | InUse | Reset | TimedOut | Aborted | Other(u32) | Tls(TlsFailure) | BoundNotListening(u32) | EphemeralOutsideNetGrant | Oversize(max: u32) | Exhausted`.
+`NetError = Denied | Refused | Unreachable | InUse | Reset | TimedOut | Aborted | Other(u32) | Tls(TlsFailure) | BoundNotListening(u32) | Oversize(max: u32) | Exhausted`.
 [TLS-1](tls.md#tls-1-client-handshake) defines `Tls`. On a TLS stream, receive and send
 move plaintext ([TLS-2](tls.md#tls-2-plaintext-on-a-tls-stream)).
 
@@ -186,9 +185,11 @@ with the `public` reach permits only public addresses within them (NET-18). A wi
 listen requires a `/0` rule of the same family. For every address direction, a rule that
 names the unspecified address must spell the wildcard as `0.0.0.0/0` or `::/0`.
 A bind rule must include a nonzero port. A prefix wholly within unscoped link-local
-IPv6, and a UDP send rule for the IPv4 limited broadcast alone, are invalid. Listen port 0 lets the kernel
-choose a port. The matching Listen rules must together cover every nonzero port
-(`1-65535`) so the kernel cannot bind outside the grant. IPv4-mapped IPv6 and
+IPv6, and a UDP send rule for the IPv4 limited broadcast alone, are invalid.
+Listen port 0 requests a free port in the union of matching rules. If that union covers
+`1-65535`, the kernel selects the port. Otherwise the runtime tries granted nonzero
+ports in randomized order until a bind succeeds. Exhausting occupied ports returns
+`InUse`. The bound endpoint contains the selected port (SPEC-RULE-1128). IPv4-mapped IPv6 and
 unscoped `fe80::/10` are denied.
 The unspecified address is denied as a connect target. Accepted peers inherit
 the listener's authority; there is no peer rule check. Handles cannot become Net
@@ -275,7 +276,8 @@ the grant, not authentication. It says where a socket may go and nothing about w
 pub type Reach = Any | Public
 pub type AddressClass = Public | Unspecified | ThisNetwork | Private | SharedCgnat | Loopback | LinkLocal | Protocol | Documentation | Relay6to4 | Benchmarking | Multicast | Reserved | Broadcast | UniqueLocal | Nat64Local | NotGlobal6
 pub fn class(ip: Ip) -> AddressClass
-pub type NetDenials { not_public: u64, own_address: u64 }
+pub type NetRuleMiss { direction: NetDirection, address: Addr }
+pub type NetDenials { not_public: u64, own_address: u64, missing_rule: u64, last_missing: Option[NetRuleMiss] }
 pub fn denials(n: Net) -> NetDenials
 ```
 
@@ -381,8 +383,12 @@ The check has two parts, kept apart because they depend on different things.
 **What the program sees.** A connect refused by either part returns `NetError.Denied`,
 the same value as an address no rule covers. The recovery is the same (the address is
 outside the grant), and a distinct variant would add a match arm to every caller for no
-different action. `net.denials(n)` returns the counts of the two refusals made by `n`'s
-provider for the run: `not_public` (part 1) and `own_address` (part 2). Every `Net` value
+different action. `net.denials(n)` returns the counts of refusals made by `n`'s
+provider for the run: `not_public` (part 1), `own_address` (part 2) and `missing_rule`
+(a connect, listen, UDP bind or UDP send outside its address rules). The same snapshot
+contains `last_missing`, the most recent uncovered direction and endpoint, or `None`
+before the first missing rule. `std.net.error_text(error, dir, addr)` formats the error
+with the operation's direction, address family, IP literal and port. Every `Net` value
 from one provider shares the counts. It is a capability query, answered at issue without
 waiting, and its value is a function of the run's checks and recorded deliveries, so a
 replay reads the same counts. Operators read it in the program's trace.
@@ -768,9 +774,8 @@ permits a UDP operation, and a UDP rule never permits a TCP one.
 
 - `UdpBind` permits binding a socket to a local endpoint, which then receives from any
   source ([NET-16](#net-16-udp-sockets-and-batches)). It follows `Listen`'s rules exactly: a
-  wildcard bind needs a `/0` rule of the same family, and a bind to port 0 needs the
-  matching `UdpBind` rules to cover every nonzero port (`1-65535`) or it returns
-  `EphemeralOutsideNetGrant` before issue.
+  wildcard bind needs a `/0` rule of the same family. For port 0, the runtime uses the
+  union of the matching `UdpBind` port intervals as for `Listen`.
 - `UdpSend` permits sending to a destination endpoint. Every datagram's destination is
   checked, in every batch. The unspecified address, IPv4-mapped IPv6, unscoped
   `fe80::/10` and the IPv4 limited broadcast `255.255.255.255` are denied as destinations.
@@ -1322,7 +1327,7 @@ holds the Net or socket ordinal, the endpoint or family, the options, `members` 
 the spare capacities of `buf` and `out`, the packets and their bytes for a send, and the
 deadline. A delivery holds one of:
 
-- the new ordinals and bound endpoint;
+- the new ordinals and bound endpoint, including the port selected for a port-zero bind;
 - the delivered datagrams (peer, length, truncation, ECN and appended bytes);
 - `k`;
 - the endpoint a `udp_local_addr` returns, since creation recorded port 0 for an opened

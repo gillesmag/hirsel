@@ -376,6 +376,43 @@ pub fn push_ip(mut out: String, ip: Ip) {
     append_spelling(mut out, ascii, at)
 }
 
+/// Formats an address operation's error with its direction, IP family, address and port.
+pub fn error_text(e: NetError, dir: NetDirection, addr: Addr) -> String {
+    let (name, detail): (String, Option[u32]) = match e {
+        Denied => ("Denied", None),
+        Refused => ("Refused", None),
+        Unreachable => ("Unreachable", None),
+        InUse => ("InUse", None),
+        Reset => ("Reset", None),
+        TimedOut => ("TimedOut", None),
+        Aborted => ("Aborted", None),
+        Other(code) => ("Other", Some(code)),
+        Tls(_) => ("Tls", None),
+        BoundNotListening(code) => ("BoundNotListening", Some(code)),
+        Oversize(max) => ("Oversize", Some(max)),
+        Exhausted => ("Exhausted", None),
+    }
+    let mut text = string.from(name)
+    if let Some(code) = detail {
+        string.push(mut text, " ")
+        string.push_u64(mut text, int.widen(code))
+    }
+    string.push(mut text, match dir {
+        Listen => ": Listen ",
+        Connect => ": Connect ",
+        UdpBind => ": UdpBind ",
+        UdpSend => ": UdpSend ",
+    })
+    string.push(mut text, match addr.ip {
+        V4(_) => "IPv4 ",
+        V6(_, _) => "IPv6 "
+    })
+    push_ip(mut text, addr.ip)
+    string.push(mut text, " port ")
+    string.push_u64(mut text, int.widen(addr.port))
+    text
+}
+
 /// Appends p's canonical network address, '/' and decimal prefix length.
 pub fn push_prefix(mut out: String, p: Prefix) {
     let mut ascii: Inline[u8, 64] =[0; 64]

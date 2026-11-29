@@ -247,6 +247,7 @@ struct World {
     /// NET-18's `not_public` refusals per provider: a served Net's port, or
     /// `None` for the run's own provider. Every Net from one provider shares it.
     not_public: BTreeMap<Option<usize>, u64>,
+    missing_rule: BTreeMap<Option<usize>, (u64, [u64; 5])>,
     /// `net.narrow`'s list in progress, by builder: the parent Net, the rules
     /// read so far, and whether one was invalid (NET-6).
     narrowing: BTreeMap<u64, (u64, Vec<hirsel_core_net::GrantRule>, bool)>,
@@ -2415,10 +2416,7 @@ impl Machine<'_> {
             }
             1 => {
                 let max = if op == NET_UNIX_LISTEN { 10 } else { 9 };
-                let ephemeral = (op, call.words[4]) == (2, 0)
-                    && w[0] == u64::from(hirsel_core_net::EPHEMERAL_OUTSIDE_NET_GRANT)
-                    && w[1] == 0;
-                ((1..=max).contains(&w[0]) || ephemeral).then_some(())?;
+                (1..=max).contains(&w[0]).then_some(())?;
                 ([0, w[0], w[1] & 0xffff_ffff, 0, 0], None)
             }
             3 => {
@@ -2473,6 +2471,9 @@ impl Machine<'_> {
             _ => {
                 let v4 = w[1] == 0 && w[2] == 0 && w[3] <= u64::from(u32::MAX);
                 if !(v4 || w[1] == 1) || w[4] > 0xffff {
+                    return None;
+                }
+                if op == 2 && call.words[8] != 0 && w[1..5] != call.words[1..5] {
                     return None;
                 }
                 if tag == 16 {
@@ -2908,90 +2909,6 @@ impl Machine<'_> {
         Some((c, id, live))
     }
 
-    /// A Net operation on a served Net or its socket: its words and data
-    /// fields (native `Port::net_words`, `field_bytes`).
-    fn net_call(
-        &mut self,
-        t: &Task,
-        op: HostOp,
-        c: usize,
-        id: u64,
-        live: bool,
-        a: &[u64],
-    ) -> X<Vec<u64>> {
-        self.check_cancel(t)?;
-        let served_exec = matches!(
-            self.host.world.cells[c],
-            VirtualCell::Port {
-                vocab: Vocab::Exec,
-                ..
-            }
-        );
-        let public = op == HostOp::Connect && self.public_only(a);
-        let (words, fields, out): (Vec<u64>, Vec<Vec<u8>>, Option<u64>) = match op {
-            HostOp::Connect => (vec![0, a[1], a[2], a[3], a[4], public.into()], vec![], None),
-            HostOp::Listen => (vec![2, a[1], a[2], a[3], a[4], a[5]], vec![], None),
-            HostOp::Accept => (vec![3, id], vec![], None),
-            HostOp::LocalAddr => (vec![NET_LOCAL_ADDR, id], vec![], None),
-            HostOp::PeerAddr => (vec![NET_PEER_ADDR, id], vec![], None),
-            HostOp::Resolve => {
-                // The name as written and room for the caller's spare Ip
-                // slots as address records (NOTES 34).
-                let name = self.carrier_bytes(a[1]).to_vec();
-                let (_, _, len, cap) = self.carrier(a[2]);
-                let room = cap
-                    .saturating_sub(len)
-                    .saturating_mul(hirsel_core_net::IP_RECORD_LEN as u64);
-                (vec![1, name.len() as u64, room], vec![name], Some(a[2]))
-            }
-            HostOp::RecvBounded => {
-                let (_, _, len, cap) = self.carrier(a[1]);
-                let room = cap.saturating_sub(len);
-                let (tag, room) = if served_exec {
-                    (exec::RECV, room)
-                } else {
-                    (4, room.min(a[2]))
-                };
-                (vec![tag, id, room, a[2]], vec![], Some(a[1]))
-            }
-            HostOp::RecvReady => (vec![NET_READY, id], vec![], None),
-            HostOp::SendPair => {
-                let prefix = self.carrier(a[1]).0;
-                let tail = self.carrier(a[2]).0;
-                (
-                    vec![
-                        if served_exec { exec::SEND } else { 5 },
-                        id,
-                        prefix.len() as u64,
-                        tail.len() as u64,
-                    ],
-                    vec![vec![], prefix, tail],
-                    None,
-                )
-            }
-            _ => unreachable!("a TCP operation"),
-        };
-        let mut w = [0; 9];
-        w[..words.len()].copy_from_slice(&words);
-        // Each operation's `until` operand (Listen has none).
-        let deadline = match op {
-            HostOp::Connect => self.until(a, 5),
-            HostOp::Accept | HostOp::RecvReady => self.until(a, 1),
-            HostOp::Resolve | HostOp::RecvBounded | HostOp::SendPair => self.until(a, 3),
-            _ => None,
-        };
-        let row = self.port_call_with(t, c, w, fields, out, live, &mut None, deadline);
-        row.map(|row| {
-            self.own_address(
-                public && self.host.world.port_grants.get(&a[0]) == Some(&c),
-                c,
-                row,
-            )
-        })
-    }
-
-    /// `net.join` on a served Net socket's live halves (native
-    /// `provide::join_socket`): whole again, the server asked nothing.
     fn port_join(&mut self, key: u64) -> bool {
         let Some(&(c, id, _)) = self.host.world.port_keys.get(&(key & !3)) else {
             return false;

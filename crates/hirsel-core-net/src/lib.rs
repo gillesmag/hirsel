@@ -256,7 +256,7 @@ impl Rule {
 
     fn ports_permit(self, port: u16) -> bool {
         if self.dir.is_bind() && port == 0 {
-            self.first <= 1 && self.last == u16::MAX
+            self.last != 0
         } else {
             (self.first..=self.last).contains(&port)
         }
@@ -386,43 +386,27 @@ pub fn public_only(
 /// the caller counts the code as `own_address`, so a replay counts it again.
 pub const OWN_ADDRESS: u32 = 1;
 
-/// Refusal specific to an ephemeral listen whose matching rules leave a port uncovered.
-pub const EPHEMERAL_OUTSIDE_NET_GRANT: u8 = 11;
-
-/// A kernel-selected port can be any nonzero port, including when the host's
-/// ephemeral range is changed concurrently. Matching rules together must
-/// cover that interval before a port-zero bind can be issued.
 pub fn address_denial(
-    mut rules: impl Iterator<Item = Rule> + Clone,
+    mut rules: impl Iterator<Item = Rule>,
     dir: AddressDirection,
     family: u8,
     hi: u64,
     lo: u64,
     port: u16,
 ) -> Option<u8> {
-    if !dir.is_bind() || port != 0 {
-        return (!rules.any(|rule| rule.permits(dir, family, hi, lo, port))).then_some(1);
-    }
-    let matching = rules.filter(|rule| rule.covers_address(dir, family, hi, lo));
-    if matching.clone().next().is_none() {
-        return Some(1);
-    }
-    let mut next = 1;
-    loop {
-        let Some(last) = matching
-            .clone()
-            .filter(|rule| rule.first <= next && rule.last >= next)
-            .map(|rule| rule.last)
-            .max()
-        else {
-            return Some(EPHEMERAL_OUTSIDE_NET_GRANT);
-        };
-        if last == u16::MAX {
-            return None;
-        }
-        next = last + 1;
-    }
+    (!rules.any(|rule| rule.permits(dir, family, hi, lo, port))).then_some(1)
 }
+
+pub fn listen_ports(rules: impl Iterator<Item = Rule>, family: u8, hi: u64, lo: u64) -> BindPorts {
+    BindPorts::from_ranges(
+        rules
+            .filter(|r| r.covers_address(AddressDirection::Listen, family, hi, lo))
+            .map(|r| (r.first, r.last)),
+    )
+}
+
+mod bind_ports;
+pub use bind_ports::BindPorts;
 
 pub mod class;
 pub use class::AddressClass;

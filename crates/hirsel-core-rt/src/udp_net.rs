@@ -756,9 +756,20 @@ unsafe fn create(
                 .clone()
         };
         if operation != UDP_OPEN
-            && let Some(tag) = rules.bind_denial(endpoint.into())
+            && let Some(reason) = rules.bind_denial(endpoint.into())
         {
-            return fail(signal(tag));
+            if reason == udp::BindDenial::MissingRule {
+                let _ = crate::net::denials(
+                    &*files,
+                    &provider,
+                    Some(handle),
+                    Some(crate::net::Refusal::Missing(
+                        hirsel_core_net::AddressDirection::UdpBind,
+                        endpoint,
+                    )),
+                );
+            }
+            return fail(DENIED);
         }
         let members = group.map(|(members, _)| members);
         let bytes = options.charge(members) + 8 * members.map_or(1, |n| u64::from(n.get()));
@@ -804,7 +815,23 @@ unsafe fn create(
             #[cfg(feature = "record")]
             tape_start: (0, if output.is_null() { 0 } else { (*output).len }),
         };
-        let mut outcome = call.run(context, operation, handle, site);
+        let mut outcome = if served && operation != UDP_OPEN && endpoint.port == 0 {
+            let mut outcome = signal(4);
+            for candidate in call
+                .rules
+                .bind_ports(endpoint.into())
+                .candidates(endpoint.hi ^ endpoint.lo)
+            {
+                call.endpoint.port = candidate;
+                outcome = call.run(context, operation, handle, site);
+                if outcome.status != 0 || outcome.error.tag != 4 {
+                    break;
+                }
+            }
+            outcome
+        } else {
+            call.run(context, operation, handle, site)
+        };
         if served && outcome.status == 0 && outcome.error == IoError::OK {
             outcome = call.install_served(operation);
         }
@@ -873,6 +900,18 @@ unsafe fn existing(
                 &resource.rules,
             ) {
                 Ok(steps) => steps,
+                Err(udp::SendRefusal::MissingRule(address)) => {
+                    let _ = crate::net::denials(
+                        &*files,
+                        &resource.provider,
+                        None,
+                        Some(crate::net::Refusal::Missing(
+                            hirsel_core_net::AddressDirection::UdpSend,
+                            address.into(),
+                        )),
+                    );
+                    return fail(DENIED);
+                }
                 Err(udp::SendRefusal::Denied) => return fail(DENIED),
                 Err(udp::SendRefusal::Oversize(max)) => return fail(oversize(max)),
             };

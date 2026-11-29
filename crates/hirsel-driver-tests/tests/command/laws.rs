@@ -224,7 +224,7 @@ fn laws_check_dot_inside_a_package_matches_the_path_form() {
     assert!(!law.path("work/app/app/hirsel.laws").exists());
 }
 
-fn run_http_contract(selector: &str) {
+fn run_std_contract(selector: &str, timeout: &str) {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let status = std::process::Command::new("python3")
         .current_dir(root)
@@ -235,7 +235,14 @@ fn run_http_contract(selector: &str) {
         .arg(std::env::var_os("HIRSEL_CORE_RT_ARCHIVE").unwrap())
         .arg("--cc")
         .arg(hirsel_driver_fixtures::test_cc())
-        .args(["--backend", "cranelift", "--filter", selector])
+        .args([
+            "--backend",
+            "cranelift",
+            "--filter",
+            selector,
+            "--timeout",
+            timeout,
+        ])
         .status()
         .unwrap();
     assert!(status.success(), "{selector}");
@@ -243,20 +250,33 @@ fn run_http_contract(selector: &str) {
 
 #[test]
 fn http_asset_validators() {
-    run_http_contract("http_connection:http_asset_validators");
+    run_std_contract("http_connection:http_asset_validators", "30");
 }
 
 #[test]
 fn http_stream_allowance_message() {
-    run_http_contract("http_connection_request:http_stream_allowance_message");
+    run_std_contract(
+        "http_connection_request:http_stream_allowance_message",
+        "30",
+    );
 }
 
 #[test]
 fn http_dir_asset_ranges() {
-    run_http_contract("http_assets:http_dir_asset_ranges");
+    run_std_contract("http_assets:http_dir_asset_ranges", "30");
 }
 
 #[test]
 fn http_disk_asset_budget() {
-    run_http_contract("http_connection_request:http_disk_asset_budget");
+    run_std_contract("http_connection_request:http_disk_asset_budget", "30");
+}
+
+#[test]
+fn narrow_udp_bind_and_denied_connect() {
+    run_std_contract("net:udp_gro_first_truncates", "300");
+}
+
+#[test]
+fn net_socket_served_by_receiving_unit() {
+    run_std_contract("net:socket_served_by_receiving_unit", "300");
 }

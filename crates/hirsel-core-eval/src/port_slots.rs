@@ -45,6 +45,7 @@ impl World {
             false
         });
         self.not_public.remove(&Some(slot));
+        self.missing_rule.remove(&Some(slot));
         self.own_address.remove(&Some(slot));
     }
 }

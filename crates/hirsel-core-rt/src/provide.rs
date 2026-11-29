@@ -71,7 +71,7 @@ struct Port {
     grants: std::collections::BTreeSet<u64>,
     first_call: u64,
     derived_words: Vec<host_file::CellWords>,
-    denials: [u64; 2],
+    denials: crate::net::Counts,
     /// Cleaning the `Served` end seals the port: every unsettled and later
     /// call completes as `sealed` answers.
     sealed: bool,

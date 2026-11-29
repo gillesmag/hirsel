@@ -125,6 +125,9 @@ pub(super) fn answer(
             if !(v4 || w[1] == 1) || w[4] > 0xffff {
                 return None;
             }
+            if tag == R_LISTENER && call.words[8] != 0 && w[1..5] != call.words[1..5] {
+                return None;
+            }
             if tag != R_ADDRESS {
                 if w[0] == 0 || p.handles.contains_key(&w[0]) {
                     return None;

@@ -200,7 +200,8 @@ impl HostOp {
     pub const fn address_outcome(self) -> bool {
         matches!(
             self,
-            Self::Listen
+            Self::NetDenials
+                | Self::Listen
                 | Self::Accept
                 | Self::LocalAddr
                 | Self::PeerAddr
@@ -229,6 +230,7 @@ impl HostOp {
                     }
                 }
             }
+            Self::NetDenials => args.push(V(Ty::Ptr)),
             Self::Accept => args.extend([V(byte), V(long), V(long)]),
             Self::LocalAddr | Self::PeerAddr | Self::UdpLocalAddr => {}
             _ => unreachable!(),
@@ -449,7 +451,8 @@ impl HostOp {
             | HostOp::PeerAddr
             | HostOp::UdpBind
             | HostOp::UdpBindGroup
-            | HostOp::UdpLocalAddr => op.address_signature(),
+            | HostOp::UdpLocalAddr
+            | HostOp::NetDenials => op.address_signature(),
             HostOp::UdpOpen => (
                 vec![
                     V(u64_),
@@ -490,9 +493,7 @@ impl HostOp {
             ),
             HostOp::NetNarrowUnix => (vec![V(u64_), V(u8_), V(p), V(p)], outcome),
             HostOp::NetClass => (vec![V(u8_), V(u64_), V(u64_)], outcome),
-            HostOp::NetDenials | HostOp::NetNarrowBegin | HostOp::NetNarrowEnd => {
-                (vec![V(u64_)], outcome)
-            }
+            HostOp::NetNarrowBegin | HostOp::NetNarrowEnd => (vec![V(u64_)], outcome),
             HostOp::NetNarrow => (
                 vec![
                     V(u64_),

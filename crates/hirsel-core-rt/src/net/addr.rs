@@ -6,26 +6,63 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 
-/// A provider's first refusal installs the counter storage for this run.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Counts {
+    not_public: u64,
+    own_address: u64,
+    missing: u64,
+    last: Option<(AddressDirection, Address)>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Refusal {
+    NotPublic,
+    OwnAddress,
+    Missing(AddressDirection, Address),
+}
+
+impl Counts {
+    pub(crate) fn record(&mut self, refusal: Refusal) {
+        match refusal {
+            Refusal::NotPublic => self.not_public += 1,
+            Refusal::OwnAddress => self.own_address += 1,
+            Refusal::Missing(dir, addr) => {
+                self.missing += 1;
+                self.last = Some((dir, addr));
+            }
+        }
+    }
+}
+
+/// A provider's first refusal installs its counters for this run.
 #[derive(Default)]
 pub(crate) struct Denials(
-    OnceLock<hirsel_rt_kernel::installed::Installed<Mutex<BTreeMap<usize, u64>>>>,
+    OnceLock<hirsel_rt_kernel::installed::Installed<Mutex<BTreeMap<usize, Counts>>>>,
 );
 
-impl Denials {
-    fn record(&self, provider: usize) {
-        let counts = self
-            .0
-            .get_or_init(|| hirsel_rt_kernel::installed::Installed::new(Mutex::default()));
-        *counts.lock().unwrap().entry(provider).or_default() += 1;
+pub(crate) fn denials(
+    files: &host_file::Files,
+    provider: &Provider,
+    grant: Option<u64>,
+    refusal: Option<Refusal>,
+) -> Result<Counts, ()> {
+    if let Some(counts) = crate::provide::port_denials(provider, grant, refusal) {
+        return counts;
     }
-
-    fn count(&self, provider: usize) -> u64 {
-        self.0
-            .get()
-            .and_then(|counts| counts.lock().unwrap().get(&provider).copied())
-            .unwrap_or(0)
+    let table = &files.registry.run_grants().denials.0;
+    let key = provider.state as usize;
+    if let Some(refusal) = refusal {
+        let table =
+            table.get_or_init(|| hirsel_rt_kernel::installed::Installed::new(Mutex::default()));
+        let mut table = table.lock().unwrap();
+        let counts = table.entry(key).or_default();
+        counts.record(refusal);
+        return Ok(*counts);
     }
+    Ok(table
+        .get()
+        .and_then(|table| table.lock().unwrap().get(&key).copied())
+        .unwrap_or_default())
 }
 
 /// Check an address before issue. A tape records the denial for its inner grant
@@ -53,7 +90,7 @@ pub(crate) unsafe fn authorize(
         if crate::tape::owns(provider) {
             if let Some((_, handle)) = crate::tape::source(provider, request.handle) {
                 let denial = request_denial(request, handle);
-                count_not_public(context, provider, request, handle, denial);
+                count_refusal(context, provider, request, handle, denial);
                 mark_public(request, handle, denial);
                 (*request.path.cast_mut().cast::<NetworkRequest>()).denial = denial;
             } else {
@@ -61,13 +98,13 @@ pub(crate) unsafe fn authorize(
                 // public-only mark come from the same check on the recorded rules.
                 let handle = crate::tape::net_rules(provider, request.handle);
                 let denial = request_denial(request, handle);
-                count_not_public(context, provider, request, handle, denial);
+                count_refusal(context, provider, request, handle, denial);
                 mark_public(request, handle, denial);
             }
             return None;
         }
         let denial = request_denial(request, request.handle);
-        count_not_public(context, provider, request, request.handle, denial);
+        count_refusal(context, provider, request, request.handle, denial);
         mark_public(request, request.handle, denial);
         denial.map(crate::os_net::signal)
     }
@@ -109,44 +146,50 @@ pub(super) fn count_own_address(
         && outcome.error.tag == 1
         && (served || outcome.error.code == hirsel_core_net::OWN_ADDRESS)
     {
-        if crate::provide::port_denials(provider, handle, Some(1)).is_some() {
-            return;
-        }
-        let run = files.registry.run_grants();
-        run.own_address.record(provider.state as usize);
+        let _ = denials(files, provider, Some(handle), Some(Refusal::OwnAddress));
     }
 }
 
 /// NET-18: a connect refused because its address is not public, though a rule
 /// covers its address and port, counts once against the provider's `not_public`.
-unsafe fn count_not_public(
+unsafe fn count_refusal(
     context: *mut Context,
     provider: &Provider,
     request: &Request,
     handle: u64,
     denial: Option<u8>,
 ) {
-    if request.operation != CONNECT || denial != Some(1) {
+    if denial != Some(1) {
         return;
     }
     // SAFETY: network adapters pin the scalar address and the grant's Rules.
     unsafe {
         let address = &(*request.path.cast::<NetworkRequest>()).address;
         let rules = Rules::from_handle(handle).as_slice();
-        if hirsel_core_net::not_public(
-            rules.iter().filter_map(GrantRule::as_address),
-            AddressDirection::Connect,
-            address.family,
-            address.hi,
-            address.lo,
-            address.port,
-        ) {
-            if crate::provide::port_denials(provider, handle, Some(0)).is_some() {
-                return;
-            }
-            let run = (*host_file::files(context)).registry.run_grants();
-            run.not_public.record(provider.state as usize);
-        }
+        let refusal = if request.operation == CONNECT
+            && hirsel_core_net::not_public(
+                rules.iter().filter_map(GrantRule::as_address),
+                AddressDirection::Connect,
+                address.family,
+                address.hi,
+                address.lo,
+                address.port,
+            ) {
+            Refusal::NotPublic
+        } else {
+            let dir = if request.operation == CONNECT {
+                AddressDirection::Connect
+            } else {
+                AddressDirection::Listen
+            };
+            Refusal::Missing(dir, *address)
+        };
+        let _ = denials(
+            &*host_file::files(context),
+            provider,
+            Some(handle),
+            Some(refusal),
+        );
     }
 }
 
@@ -167,38 +210,55 @@ pub unsafe extern "C" fn hirsel_core_net_class(
 }
 
 /// # Safety
-/// `n` is a live Net designation of this run. Its provider's `not_public`
-/// count, in `value`, and its `own_address` count, in `written`.
+/// `n` is a live Net designation. `missing` points to a writable u64.
+/// The outcome snapshots counts and the last missing rule under one lock.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_net_denials(
     context: *mut Context,
     n: u64,
+    missing: *mut u64,
     site: u64,
-) -> Outcome {
+) -> AddressOutcome {
     unsafe {
         hirsel_rt_kernel::process::deny_describe_capability(context);
         let provider = &*crate::entry::hirsel_core_capability_provider(context, n);
-        let run = (*host_file::files(context)).registry.run_grants();
         let handle = crate::entry::hirsel_core_capability_handle(context, n);
         if crate::provide::retired(provider) {
-            return crate::provide::withdrawn(context, site);
+            return AddressOutcome::new(
+                crate::provide::withdrawn(context, site),
+                Address::default(),
+            );
         }
-        if let Some(counts) = crate::provide::port_denials(provider, handle, None) {
-            let Ok([value, written]) = counts else {
-                return crate::provide::withdrawn(context, site);
-            };
-            return Outcome {
-                value,
-                written,
+        let Ok(counts) = denials(&*host_file::files(context), provider, Some(handle), None) else {
+            return AddressOutcome::new(
+                crate::provide::withdrawn(context, site),
+                Address::default(),
+            );
+        };
+        missing.write(counts.missing);
+        let (direction, address) = counts.last.map_or((0, Address::default()), |(dir, addr)| {
+            (
+                match dir {
+                    AddressDirection::Connect => 1,
+                    AddressDirection::Listen => 2,
+                    AddressDirection::UdpBind => 3,
+                    AddressDirection::UdpSend => 4,
+                },
+                addr,
+            )
+        });
+        AddressOutcome::new(
+            Outcome {
+                value: counts.not_public,
+                written: counts.own_address,
+                error: IoError {
+                    tag: 0,
+                    code: direction,
+                },
                 ..Outcome::default()
-            };
-        }
-        let key = provider.state as usize;
-        Outcome {
-            value: run.not_public.count(key),
-            written: run.own_address.count(key),
-            ..Outcome::default()
-        }
+            },
+            address,
+        )
     }
 }
 
@@ -400,5 +460,123 @@ pub(crate) unsafe fn narrow(
             value,
             ..Outcome::default()
         }
+    }
+}
+
+/// The request pins the validated grant through bind.
+pub(crate) unsafe fn listen_ports(handle: u64, addr: Address) -> hirsel_core_net::BindPorts {
+    let rules = unsafe { Rules::from_handle(handle).as_slice() };
+    hirsel_core_net::listen_ports(
+        rules.iter().filter_map(GrantRule::as_address),
+        addr.family,
+        addr.hi,
+        addr.lo,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) unsafe fn address_op(
+    context: *mut Context,
+    op: u8,
+    n: u64,
+    family: u8,
+    hi: u64,
+    lo: u64,
+    port: u16,
+    until_kind: u8,
+    clock: u64,
+    deadline_ns: u64,
+    backlog: u16,
+    site: u64,
+) -> AddressOutcome {
+    unsafe {
+        let address = Address {
+            family,
+            hi,
+            lo,
+            port,
+        };
+        let files = host_file::files(context);
+        let mut network = NetworkRequest {
+            send_tail: ptr::null(),
+            address,
+            sockets: &raw mut (*files).sockets,
+            until: deadline(context, until_kind, clock, deadline_ns),
+            backlog,
+            connecting: None,
+            denial: None,
+            public: false,
+            direction: 0,
+            os: &crate::os_net::OPERATIONS,
+            tls: &raw mut (*files).tls_sessions,
+            tls_send_pending: false,
+            max_receive: 0,
+        };
+        let mut request = Request {
+            operation: op,
+            mode: 0,
+            handle: hirsel_core_capability_handle(context, n),
+            path: (&mut network as *mut NetworkRequest).cast(),
+            path_len: size_of::<NetworkRequest>(),
+            buffer: empty_buffer(),
+            site,
+        };
+        let provider = hirsel_core_capability_provider(context, n);
+        let served = hirsel_rt_kernel::cell::owns(&*provider);
+        let mut issue = |port| {
+            request.mode = u8::from(served && op == LISTEN && address.port == 0 && port != 0);
+            network.address.port = port;
+            hirsel_core_host(context, provider, &mut request)
+        };
+        #[cfg_attr(not(feature = "record"), allow(unused_mut))]
+        let mut outcome = if served && op == LISTEN && port == 0 {
+            let handle = hirsel_core_capability_handle(context, n);
+            if !crate::provide::grant_live(&*provider, handle) {
+                return AddressOutcome::new(crate::provide::withdrawn(context, site), address);
+            }
+            let mut outcome = DENIED;
+            let mut attempted = false;
+            for candidate in listen_ports(handle, address).candidates(hi ^ lo) {
+                attempted = true;
+                outcome = issue(candidate);
+                if outcome.status != 0 || outcome.error.tag != 4 {
+                    break;
+                }
+            }
+            if attempted { outcome } else { issue(0) }
+        } else {
+            issue(port)
+        };
+        #[cfg(feature = "record")]
+        if let Some(tape) = (*files).net_tape
+            && !served
+        {
+            outcome = tape.carrier(outcome);
+        }
+        addr::count_own_address(
+            &*files,
+            &*provider,
+            &network,
+            &outcome,
+            served,
+            request.handle,
+        );
+        let ok = outcome.status == 0 && outcome.error == IoError::OK;
+        if ok && (op == CONNECT || served) {
+            // A served Net's listeners route to it too.
+            let origin = if op == CONNECT {
+                TcpOrigin::Connected(address)
+            } else {
+                TcpOrigin::Listener
+            };
+            (*files).tcp_routes.insert(
+                outcome.value,
+                TcpRoute {
+                    provider: *provider,
+                    origin,
+                },
+            );
+        }
+        AddressOutcome::new(outcome, network.address)
     }
 }

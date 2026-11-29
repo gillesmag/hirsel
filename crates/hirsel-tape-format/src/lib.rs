@@ -388,9 +388,7 @@ impl Out {
         {
             return Err(Corrupt);
         }
-        if (error.0 == 10 && op != op::UNIX_LISTEN)
-            || (error.0 == 11 && (op != op::LISTEN || error.1 != 0))
-        {
+        if (error.0 == 10 && op != op::UNIX_LISTEN) || error.0 == 11 {
             return Err(Corrupt);
         }
         let written = if writes(op) || (matches!(op, op::SEND_SECRET | op::SCRAM) && status != OK) {

@@ -265,12 +265,30 @@ pub(super) unsafe fn replay_out(
             // SAFETY: this request pins the writable address through delivery.
             let network = unsafe { &mut *r.path.cast_mut().cast::<crate::net::NetworkRequest>() };
             let mut bytes = Cursor::new(&out.payload);
-            network.address = crate::net::Address {
+            let actual = crate::net::Address {
                 family: bytes.u8()?,
                 hi: u64::from_le_bytes(bytes.fixed()?),
                 lo: u64::from_le_bytes(bytes.fixed()?),
                 port: u16::from_le_bytes(bytes.fixed()?),
             };
+            if op == LISTEN {
+                let rules = *live
+                    .replay_net_rules
+                    .get(&(object as usize))
+                    .ok_or(Fault::Corrupt)?;
+                if actual.port == 0
+                    || !unsafe {
+                        crate::net::permits_address(
+                            rules,
+                            &actual,
+                            hirsel_core_net::AddressDirection::Listen,
+                        )
+                    }
+                {
+                    return Err(Fault::Corrupt);
+                }
+            }
+            network.address = actual;
         }
     } else if matches!(op, STAT | STAT_FILE) {
         if ok {

@@ -2,6 +2,94 @@ use super::*;
 use hirsel_core_net::{AddressDirection, GrantRule};
 
 impl Machine<'_> {
+    /// A Net operation on a served Net or its socket: its words and data
+    /// fields (native `Port::net_words`, `field_bytes`).
+    pub(super) fn net_call(
+        &mut self,
+        t: &Task,
+        op: HostOp,
+        c: usize,
+        id: u64,
+        live: bool,
+        a: &[u64],
+    ) -> X<Vec<u64>> {
+        self.check_cancel(t)?;
+        let served_exec = matches!(
+            self.host.world.cells[c],
+            VirtualCell::Port {
+                vocab: Vocab::Exec,
+                ..
+            }
+        );
+        let public = op == HostOp::Connect && self.public_only(a);
+        let (words, fields, out): (Vec<u64>, Vec<Vec<u8>>, Option<u64>) = match op {
+            HostOp::Connect => (vec![0, a[1], a[2], a[3], a[4], public.into()], vec![], None),
+            HostOp::Listen => (
+                vec![2, a[1], a[2], a[3], a[4], a[5], 0, 0, id],
+                vec![],
+                None,
+            ),
+            HostOp::Accept => (vec![3, id], vec![], None),
+            HostOp::LocalAddr => (vec![NET_LOCAL_ADDR, id], vec![], None),
+            HostOp::PeerAddr => (vec![NET_PEER_ADDR, id], vec![], None),
+            HostOp::Resolve => {
+                // The name as written and room for the caller's spare Ip
+                // slots as address records (NOTES 34).
+                let name = self.carrier_bytes(a[1]).to_vec();
+                let (_, _, len, cap) = self.carrier(a[2]);
+                let room = cap
+                    .saturating_sub(len)
+                    .saturating_mul(hirsel_core_net::IP_RECORD_LEN as u64);
+                (vec![1, name.len() as u64, room], vec![name], Some(a[2]))
+            }
+            HostOp::RecvBounded => {
+                let (_, _, len, cap) = self.carrier(a[1]);
+                let room = cap.saturating_sub(len);
+                let (tag, room) = if served_exec {
+                    (exec::RECV, room)
+                } else {
+                    (4, room.min(a[2]))
+                };
+                (vec![tag, id, room, a[2]], vec![], Some(a[1]))
+            }
+            HostOp::RecvReady => (vec![NET_READY, id], vec![], None),
+            HostOp::SendPair => {
+                let prefix = self.carrier(a[1]).0;
+                let tail = self.carrier(a[2]).0;
+                (
+                    vec![
+                        if served_exec { exec::SEND } else { 5 },
+                        id,
+                        prefix.len() as u64,
+                        tail.len() as u64,
+                    ],
+                    vec![vec![], prefix, tail],
+                    None,
+                )
+            }
+            _ => unreachable!("a TCP operation"),
+        };
+        let mut w = [0; 9];
+        w[..words.len()].copy_from_slice(&words);
+        // Each operation's `until` operand (Listen has none).
+        let deadline = match op {
+            HostOp::Connect => self.until(a, 5),
+            HostOp::Accept | HostOp::RecvReady => self.until(a, 1),
+            HostOp::Resolve | HostOp::RecvBounded | HostOp::SendPair => self.until(a, 3),
+            _ => None,
+        };
+        let row = self.port_call_with(t, c, w, fields, out, live, &mut None, deadline);
+        row.map(|row| {
+            self.own_address(
+                public && self.host.world.port_grants.get(&a[0]) == Some(&c),
+                c,
+                row,
+            )
+        })
+    }
+
+    /// `net.join` on a served Net socket's live halves (native
+    /// `provide::join_socket`): whole again, the server asked nothing.
     pub(super) fn network_host(&mut self, t: &Task, op: HostOp, a: &[u64]) -> X<Vec<u64>> {
         match op {
             HostOp::Connect | HostOp::Listen => {
@@ -32,6 +120,18 @@ impl Machine<'_> {
                         {
                             let provider = self.host.world.port_grants.get(&a[0]).copied();
                             *self.host.world.not_public.entry(provider).or_default() += 1;
+                        } else {
+                            let provider = self.host.world.port_grants.get(&a[0]).copied();
+                            let (count, last) =
+                                self.host.world.missing_rule.entry(provider).or_default();
+                            *count += 1;
+                            *last = [
+                                if op == HostOp::Listen { 2 } else { 1 },
+                                a[1],
+                                a[2],
+                                a[3],
+                                a[4],
+                            ];
                         }
                         let mut row = vec![0, u64::from(tag), 0, 0];
                         if op == HostOp::Listen {
@@ -40,6 +140,24 @@ impl Machine<'_> {
                         return Ok(row);
                     }
                     if let Some(&c) = self.host.world.port_grants.get(&a[0]) {
+                        if op == HostOp::Listen && a[4] == 0 {
+                            let candidates = hirsel_core_net::listen_ports(
+                                rules.iter().filter_map(GrantRule::as_address),
+                                a[1] as u8,
+                                a[2],
+                                a[3],
+                            );
+                            let mut args = a.to_vec();
+                            for port in candidates.candidates(a[2] ^ a[3]) {
+                                args[4] = u64::from(port);
+                                let row =
+                                    self.net_call(t, op, c, u64::from(port != 0), true, &args)?;
+                                if row[1] != 4 {
+                                    return Ok(row);
+                                }
+                            }
+                            return Ok(vec![0, 4, 0, 0, 0, 0, 0, 0]);
+                        }
                         return self.net_call(t, op, c, 0, true, a);
                     }
                 }

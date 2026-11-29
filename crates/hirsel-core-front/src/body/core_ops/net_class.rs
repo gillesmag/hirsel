@@ -52,12 +52,71 @@ impl Cx<'_, '_, '_> {
         n: NodeId,
     ) -> Option<ValueId> {
         let u = Ty::Scalar(Scalar::U64);
-        let [not_public, _, _, own_address] =
-            self.runtime_row(RtOp::Host(HostOp::NetDenials), &[Arg::Value(vals[0]?)], n)?;
+        let missing = self.new_slot(PlaceTy::Value(u), n);
+        let ptr = self.pointer(missing, n);
+        let row = self.runtime_outputs::<8>(
+            RtOp::Host(HostOp::NetDenials),
+            &[Arg::Value(vals[0]?), Arg::Value(ptr)],
+            n,
+        )?;
         let id = self.runtime_type(result, n)?;
         let to = self.new_slot(PlaceTy::Declared(id), n);
-        self.runtime_store(to, &[Step::Field(0)], u, not_public, n);
-        self.runtime_store(to, &[Step::Field(1)], u, own_address, n);
+        self.runtime_store(to, &[Step::Field(0)], u, row[0], n);
+        self.runtime_store(to, &[Step::Field(1)], u, row[3], n);
+        let count = self.read_bits(missing, u, n);
+        self.runtime_store(to, &[Step::Field(2)], u, count, n);
+        let (last_ty, last) = self.net_field(result, to, 3, n)?;
+        let join = self.new_block(&[]);
+        let absent = self.new_block(&[]);
+        let present = self.new_block(&[]);
+        let empty = self.runtime_compare(Ty::Scalar(Scalar::U32), row[2], 0, n)?;
+        self.runtime_branch(empty, absent, present, n);
+        self.start(absent);
+        self.inst(
+            Inst::SetCase {
+                address: last,
+                case: 0,
+            },
+            n,
+        );
+        self.jump(join, &[], n);
+        self.start(present);
+        self.inst(
+            Inst::SetCase {
+                address: last,
+                case: 1,
+            },
+            n,
+        );
+        let TyKind::Adt(_, types) = self.t.kind(last_ty) else {
+            return None;
+        };
+        let miss_ty = types[0];
+        let miss =
+            self.runtime_field(last, &[Step::CaseField { case: 1, field: 0 }], miss_ty, n)?;
+        let (_, dir) = self.net_field(miss_ty, miss, 0, n)?;
+        let (addr_ty, addr) = self.net_field(miss_ty, miss, 1, n)?;
+        self.net_store_address(addr, addr_ty, &row[4..], n);
+        for case in 0..3 {
+            let on =
+                self.runtime_compare(Ty::Scalar(Scalar::U32), row[2], u64::from(case + 1), n)?;
+            let yes = self.new_block(&[]);
+            let no = self.new_block(&[]);
+            self.runtime_branch(on, yes, no, n);
+            self.start(yes);
+            self.inst(Inst::SetCase { address: dir, case }, n);
+            self.jump(join, &[], n);
+            self.start(no);
+        }
+        self.inst(
+            Inst::SetCase {
+                address: dir,
+                case: 3,
+            },
+            n,
+        );
+        self.jump(join, &[], n);
+        self.start(join);
         let value = self.pointer(to, n);
         self.temp(result, Some(value));
         Some(value)

@@ -25,7 +25,7 @@ Goose's hypothetical socket sketch has no graceful completion operation.
 
 `net.local_addr(socket)` and `net.peer_addr(socket)` return the connection's
 local and remote IP address and port. `net.listener_addr(listener)` returns the
-listener's bound address, including the kernel-selected port after a port-zero
+listener's bound address, including the port selected from the matching grant after a port-zero
 listen. These operations borrow their handles
 ([socket operations](../../../docs/spec/net.md#net-1-socket-operation-declarations)).
 
@@ -67,3 +67,10 @@ the address family and clear host bits. `net.network` and
 `net.contains` and `net.overlaps` compare addresses only within one
 family. `net.push_prefix` appends the canonical network address and
 decimal length. Ingress's mapped-peer trust policy uses these operations.
+
+## Address refusals
+
+`std.net.error_text(error, direction, address)` formats the attempted endpoint, for
+example `Denied: Connect IPv4 192.0.2.7 port 443`. For a rejected UDP batch,
+`net.denials(n).last_missing` identifies the first uncovered destination in that batch
+until another missing-rule refusal on the same provider replaces it.

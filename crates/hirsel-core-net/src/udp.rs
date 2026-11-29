@@ -3,7 +3,7 @@
 use std::{io, net::SocketAddr, num::NonZeroU16};
 
 mod rules;
-pub use rules::UdpRules;
+pub use rules::{BindDenial, UdpRules};
 pub(crate) mod measure;
 mod members;
 mod receive;
@@ -77,6 +77,7 @@ pub struct TxPacket {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SendRefusal {
     Denied,
+    MissingRule(SocketAddr),
     Oversize(u32),
 }
 
@@ -93,8 +94,11 @@ pub fn send_byte_steps(
     let mut sum = 0u128;
     let limit = max_payload(v6);
     for packet in packets {
-        if packet.to.is_ipv6() != v6 || packet.ecn > 3 || !rules.permits_send(packet.to) {
+        if packet.to.is_ipv6() != v6 || packet.ecn > 3 {
             return Err(SendRefusal::Denied);
+        }
+        if let Some(refusal) = rules.send_denial(packet.to) {
+            return Err(refusal);
         }
         if packet.len > u64::from(limit) {
             return Err(SendRefusal::Oversize(limit));

@@ -15,7 +15,7 @@ pub fn narrow(n: Net, rules: List[Rule]) -> Result[Net, RuleError]
 /// The class of an address under NET-18's table, which the `Public` reach reads.
 pub fn class(ip: Ip) -> AddressClass
 
-/// The connects `n`'s provider refused for the run under the `Public` reach (NET-18).
+/// The provider's run counters and the endpoint of its most recent missing address rule.
 pub fn denials(n: Net) -> NetDenials
 
 pub fn split(take s: Socket) -> (ReadHalf, WriteHalf)

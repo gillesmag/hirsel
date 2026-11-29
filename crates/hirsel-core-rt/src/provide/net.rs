@@ -107,6 +107,7 @@ impl Port {
                 w[0] = NET_LISTEN;
                 w[1..5].copy_from_slice(&address);
                 w[5] = u64::from(n.backlog);
+                w[8] = u64::from(request.mode);
             }
             ACCEPT => {
                 let id = self.socket(request.handle, Kind::Listener)?;
@@ -195,10 +196,7 @@ pub(super) fn reply_error(vocab: Vocab, call: &PortCall, tag: u64, code: u64) ->
         (Vocab::Net, _) => 9,
         _ => 5,
     };
-    let ephemeral = (vocab, op, call.words[4]) == (Vocab::Net, NET_LISTEN, 0)
-        && tag == u64::from(hirsel_core_net::EPHEMERAL_OUTSIDE_NET_GRANT)
-        && code == 0;
-    ((1..=tags).contains(&tag) || ephemeral).then_some(IoError {
+    (1..=tags).contains(&tag).then_some(IoError {
         tag: tag as u8,
         code: code as u32,
     })
@@ -340,15 +338,15 @@ pub(crate) fn socket_live(provider: &Provider, key: u64) -> bool {
 /// NET-18 counts belong to the generation that authorized the connect.
 pub(crate) fn port_denials(
     provider: &Provider,
-    handle: u64,
-    increment: Option<usize>,
-) -> Option<Result<[u64; 2], ()>> {
+    handle: Option<u64>,
+    increment: Option<crate::net::Refusal>,
+) -> Option<Result<crate::net::Counts, ()>> {
     let mut p = lock(net_port(provider)?);
-    if !p.admits_grant(handle) {
+    if handle.is_some_and(|handle| !p.admits_grant(handle)) {
         return Some(Err(()));
     }
-    if let Some(index) = increment {
-        p.denials[index] += 1;
+    if let Some(refusal) = increment {
+        p.denials.record(refusal);
     }
     Some(Ok(p.denials))
 }

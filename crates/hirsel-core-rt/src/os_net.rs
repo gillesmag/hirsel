@@ -252,27 +252,35 @@ unsafe fn attempt(request: &mut Request, n: &mut NetworkRequest, first: bool) ->
                 };
                 (*n.sockets).mark_own_listener(key);
                 let fd = (*n.sockets).fd(key);
-                let (a, len) = address(n.address);
-                let result = retry(|| {
-                    libc::bind(fd, (&a as *const libc::sockaddr_storage).cast(), len) as isize
-                })
-                .and_then(|_| retry(|| libc::listen(fd, i32::from(n.backlog)) as isize))
-                .and_then(|_| {
-                    let mut a = zeroed();
-                    let mut len = size_of::<libc::sockaddr_storage>() as u32;
-                    retry(|| {
-                        libc::getsockname(
-                            fd,
-                            (&mut a as *mut libc::sockaddr_storage).cast(),
-                            &mut len,
-                        ) as isize
-                    })?;
-                    n.address = decoded(&mut a);
-                    Ok(Outcome {
-                        value: key,
-                        ..Outcome::default()
-                    })
-                });
+                let bind = |port| {
+                    let (a, len) = address(Address { port, ..n.address });
+                    retry(|| libc::bind(fd, (&raw const a).cast(), len) as isize)
+                        .map_err(std::io::Error::from_raw_os_error)
+                };
+                let bound = if n.address.port == 0 {
+                    crate::net::listen_ports(request.handle, n.address).bind(bind)
+                } else {
+                    bind(n.address.port)
+                };
+                let result = bound
+                    .map_err(|e| e.raw_os_error().unwrap_or(libc::EIO))
+                    .and_then(|_| retry(|| libc::listen(fd, i32::from(n.backlog)) as isize))
+                    .and_then(|_| {
+                        let mut a = zeroed();
+                        let mut len = size_of::<libc::sockaddr_storage>() as u32;
+                        retry(|| {
+                            libc::getsockname(
+                                fd,
+                                (&mut a as *mut libc::sockaddr_storage).cast(),
+                                &mut len,
+                            ) as isize
+                        })?;
+                        n.address = decoded(&mut a);
+                        Ok(Outcome {
+                            value: key,
+                            ..Outcome::default()
+                        })
+                    });
                 if result.is_err() {
                     (*n.sockets).release(key);
                 }

@@ -55,7 +55,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.jump(join, &[], n);
             self.start(no);
         }
-        for (tag, case) in [(11, 10), (12, 11), (13, 12)] {
+        for (tag, case) in [(12, 10), (13, 11)] {
             let on = self
                 .runtime_compare(Ty::Scalar(Scalar::U8), error, tag, n)
                 .unwrap();

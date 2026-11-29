@@ -152,13 +152,6 @@ fn socket_served_by_receiving_unit(n: Net, clock: Clock, tasks: Tasks) -> bool w
     let (listening, addr) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 8))
     let owner = result.unwrap(task.spawn_unit(tasks, bytes 4096, take listening, return_listener))
     let mut listener = result.unwrap(task.join(take owner))
-    let loopback = V4(2130706433)
-    let narrower = result.unwrap(net.narrow(n, one_rule(Rule(dir: Listen, prefix: loopback,
-        bits: 32, ports: (80u16, 80u16), reach: Any))))
-    match host.listen(narrower, Addr(ip: loopback, port: 0), 8) {
-        Error(EphemeralOutsideNetGrant) => {},
-        _ => return false
-    }
     let until = At(clock, host.mono_ns(clock) + 5000000000u64)
     let stray = result.unwrap(host.connect(n, addr, until))
     let client = result.unwrap(host.connect(n, addr, until))
@@ -270,6 +263,36 @@ fn shared_receive_takes_each_socket_in_order(n: Net, _clock: Clock, _tasks: Task
 
 // expect: run udp_gro_first_truncates(network) = true
 fn udp_gro_first_truncates(n: Net, clock: Clock, _tasks: Tasks) -> bool waits {
+    let target = Addr(ip: V4(0xc0000207), port: 443)
+    let Error(e) = host.connect(n, target, Never) else {
+        return false
+    }
+    let counts = net.denials(n)
+    let Some(miss) = counts.last_missing else {
+        return false
+    }
+    if counts.missing_rule != 1 || miss.address != target || net.error_text(e, miss.direction,
+        miss.address) != "Denied: Connect IPv4 192.0.2.7 port 443" {
+        return false
+    }
+    let loopback = V4(0x7f000001)
+    let narrow = result.unwrap(net.narrow(n, one_rule(Rule(dir: UdpBind, prefix: loopback, bits: 32,
+        ports: (40000u16, 40003u16), reach: Any))))
+    let requested = Addr(ip: loopback, port: 0)
+    let opts = UdpOptions(slots: 1, slot_bytes: 1536)
+    let mut held: List[UdpSocket] = list.with_capacity(4)
+    for _ in 0u64 .. 4u64 {
+        let (take socket, addr) = result.unwrap(host.udp_bind(narrow, requested, opts))
+        if addr.port < 40000 || addr.port > 40003 || result.unwrap(host.udp_local_addr(socket)) !=
+            addr {
+            return false
+        }
+        list.push(mut held, take socket)
+    }
+    let Error(InUse) = host.udp_bind(narrow, requested, opts) else {
+        return false
+    }
+    let _ = take held
     let (take socket, addr) = result.unwrap(host.udp_bind(n, Addr(ip: V4(0x7f000001), port: 0),
         UdpOptions(slots: 2, slot_bytes: 65792)))
     let mut receiver = take socket

@@ -260,10 +260,7 @@ pub(crate) struct RunGrants {
     pub(crate) media: OnceLock<Box<dyn RunPart>>,
     pub(crate) cells: OnceLock<Box<dyn hirsel_rt_kernel::cell::CellState>>,
     pub(crate) next_port_key: std::sync::atomic::AtomicU64,
-    /// NET-18's `not_public` refusals per provider (its `state` address).
-    pub(crate) not_public: crate::net::Denials,
-    /// NET-18's `own_address` refusals per provider, counted from deliveries.
-    pub(crate) own_address: crate::net::Denials,
+    pub(crate) denials: crate::net::Denials,
     /// The kind of each `Env` and `Cred` word, whose registry handle is the
     /// run's own grant (an `Env` or a `cred::Granted`), not a tape handle.
     #[cfg(feature = "record")]

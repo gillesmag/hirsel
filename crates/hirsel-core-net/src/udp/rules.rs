@@ -1,9 +1,15 @@
-use crate::{AddressDirection, EPHEMERAL_OUTSIDE_NET_GRANT, Rule};
+use crate::{AddressDirection, BindPorts, Rule};
 use std::{
     collections::{BTreeMap, HashMap},
     net::{IpAddr, Ipv4Addr, SocketAddr},
     sync::atomic::{AtomicU64, Ordering::Relaxed},
 };
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum BindDenial {
+    InvalidAddress,
+    MissingRule,
+}
 
 type Ports = Vec<(u16, u16)>;
 type Family = BTreeMap<u8, HashMap<u128, Ports>>;
@@ -56,13 +62,18 @@ impl UdpRules {
     }
 
     pub fn permits_send(&self, addr: SocketAddr) -> bool {
+        self.send_denial(addr).is_none()
+    }
+
+    pub(super) fn send_denial(&self, addr: SocketAddr) -> Option<super::SendRefusal> {
         if addr.ip().is_unspecified()
             || addr.ip() == IpAddr::V4(Ipv4Addr::BROADCAST)
             || invalid_v6(addr)
         {
-            return false;
+            return Some(super::SendRefusal::Denied);
         }
-        matching(&self.send, addr, false).any(|ports| interval_end(ports, addr.port()).is_some())
+        (!matching(&self.send, addr, false).any(|ports| interval_end(ports, addr.port()).is_some()))
+            .then_some(super::SendRefusal::MissingRule(addr))
     }
 
     pub fn permits_ingress(&self, addr: SocketAddr, datagrams: impl FnOnce() -> u64) -> bool {
@@ -75,36 +86,26 @@ impl UdpRules {
         false
     }
 
-    pub fn bind_denial(&self, addr: SocketAddr) -> Option<u8> {
+    pub fn bind_denial(&self, addr: SocketAddr) -> Option<BindDenial> {
         if invalid_v6(addr) {
-            return Some(1);
+            return Some(BindDenial::InvalidAddress);
         }
-        let wildcard = addr.ip().is_unspecified();
-        let spans = matching(&self.bind, addr, wildcard);
-        if addr.port() != 0 {
-            return (!spans
-                .into_iter()
-                .any(|ports| interval_end(ports, addr.port()).is_some()))
-            .then_some(1);
-        }
-        let spans: Vec<_> = spans.collect();
-        if spans.is_empty() {
-            return Some(1);
-        }
-        let mut next = 1;
-        loop {
-            let Some(end) = spans
-                .iter()
-                .filter_map(|ports| interval_end(ports, next))
-                .max()
-            else {
-                return Some(EPHEMERAL_OUTSIDE_NET_GRANT);
-            };
-            if end == u16::MAX {
-                return None;
+        (!matching(&self.bind, addr, addr.ip().is_unspecified()).any(|ports| {
+            if addr.port() == 0 {
+                ports.iter().any(|&(_, end)| end > 0)
+            } else {
+                interval_end(ports, addr.port()).is_some()
             }
-            next = end + 1;
-        }
+        }))
+        .then_some(BindDenial::MissingRule)
+    }
+
+    pub fn bind_ports(&self, addr: SocketAddr) -> BindPorts {
+        BindPorts::from_ranges(
+            matching(&self.bind, addr, addr.ip().is_unspecified())
+                .flatten()
+                .copied(),
+        )
     }
 }
 

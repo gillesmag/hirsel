@@ -102,7 +102,7 @@ fn udp_grants_bind_and_send_with_distinct_authority() {
     assert_eq!(bind.intersect(loopback).unwrap().last, 1023);
     assert_eq!(
         address_denial([bind, send, tcp].into_iter(), bind.dir, 0, 0, 0, 0),
-        Some(EPHEMERAL_OUTSIDE_NET_GRANT),
+        None,
     );
     assert_eq!(
         address_denial([bind, remaining].into_iter(), bind.dir, 0, 0, 0, 0),
@@ -207,7 +207,7 @@ fn rules_intersect_directions_prefixes_ports_and_validate_boundaries() {
     assert!(!v6.permits(AddressDirection::Connect, 1, 0, 0, 80));
     let listen = Rule::parse("Listen 0.0.0.0/0 0-65535").unwrap();
     assert!(listen.permits(AddressDirection::Listen, 0, 0, 0, 0));
-    assert!(!Rule { last: 80, ..listen }.permits(AddressDirection::Listen, 0, 0, 0x7f000001, 0));
+    assert!(Rule { last: 80, ..listen }.permits(AddressDirection::Listen, 0, 0, 0x7f000001, 0));
     assert!(!Rule::parse("Listen 127.0.0.0/8 0-65535").unwrap().permits(
         AddressDirection::Listen,
         0,
