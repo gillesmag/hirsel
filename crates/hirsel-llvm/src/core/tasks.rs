@@ -505,6 +505,9 @@ impl FunctionEmitter<'_> {
                 &[],
                 &[ptr(CONTEXT), p(&args[0])],
             ),
+            RtOp::FrontSession => {
+                self.native_call("hirsel_core_front_session", &[U], &[ptr(CONTEXT)])
+            }
             RtOp::LaunchHandle => self.native_call(
                 "hirsel_core_launch_handle",
                 &[U],

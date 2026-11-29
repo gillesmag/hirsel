@@ -6,7 +6,7 @@ use crate::foreign_header::Abi;
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::address::{Binding, Group, contained_address, foreign_address};
 use hirsel_core_ir::decode::Debit;
-use hirsel_core_ir::normal::{DecodedBody, Slot};
+use hirsel_core_ir::normal::Slot;
 use hirsel_core_ir::release_recipe::{
     Backend, Export, ForeignFunction, GrantKind, ObjectRef, Recipe, Role,
 };
@@ -416,7 +416,7 @@ pub(super) fn check_bindings(
         return Err(AdmissionError::Unsupported(reason));
     }
     for body in bodies {
-        check_engine_tags(&body.decoded, backend, semantics, budget)?;
+        check_engine_tags(body, recipe, backend, semantics, budget)?;
     }
     export_groups(dispatch_roots, &out, retained)
 }
@@ -696,7 +696,8 @@ fn check_launch(
 }
 
 fn check_engine_tags(
-    body: &DecodedBody,
+    member: &Body,
+    recipe: &Recipe,
     backend: Backend,
     semantics: &impl BackendSemantics,
     budget: &Debit<'_>,
@@ -712,7 +713,14 @@ fn check_engine_tags(
             Err(AdmissionError::Unsupported("engine operation tag"))
         }
     };
-    for body in body.module.functions.iter().filter_map(|f| f.body.as_ref()) {
+    let definition = &member.identity.definition.0;
+    for body in member
+        .decoded
+        .module
+        .functions
+        .iter()
+        .filter_map(|f| f.body.as_ref())
+    {
         for inst in &body.insts {
             check(EngineTag::Instruction(normal::instruction_tag(inst)))?;
         }
@@ -723,6 +731,16 @@ fn check_engine_tags(
             if let Callee::Runtime(operation) = &call.callee {
                 check(EngineTag::Runtime(normal::runtime_tag(operation)))?;
                 match operation {
+                    RtOp::FrontSession
+                        if definition.modules != ["runner"]
+                            || !definition.package.is_toolchain_runner(
+                                recipe.toolchain.binary_search(&definition.package).is_ok(),
+                            ) =>
+                    {
+                        return Err(AdmissionError::Binding(
+                            "Front session requires the toolchain Runner",
+                        ));
+                    }
                     RtOp::Returnable(Wait::Host(host)) if host.returnable_symbol().is_none() => {
                         return Err(AdmissionError::Unsupported("returnable host operation"));
                     }

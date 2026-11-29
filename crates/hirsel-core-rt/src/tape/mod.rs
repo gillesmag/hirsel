@@ -20,7 +20,7 @@ mod error;
 mod exec;
 mod file;
 pub(crate) mod helper;
-mod managed;
+pub(crate) mod managed;
 mod observations;
 mod record_delivery;
 pub(crate) use observations::{observe_deadline, observe_handles};

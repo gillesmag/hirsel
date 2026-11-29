@@ -195,6 +195,11 @@ impl Function<'_, '_, '_> {
                 outputs[0] = self.c_call("hirsel_core_root_limit", &[P], &[U], &[self.context])?[0];
                 1
             }
+            RtOp::FrontSession => {
+                outputs[0] =
+                    self.c_call("hirsel_core_front_session", &[P], &[U], &[self.context])?[0];
+                1
+            }
             RtOp::LaunchWord => {
                 outputs[0] = self.c_call(
                     "hirsel_core_launch_word",

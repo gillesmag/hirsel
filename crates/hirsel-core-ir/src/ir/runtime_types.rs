@@ -159,6 +159,8 @@ pub enum RtOp {
     Xxh3Stripes,
     /// Take the socket or read the scratch grant designated by the place host.
     LaunchHandle,
+    /// Take this Place's connected Front stream once.
+    FrontSession,
     /// Extend a finalized Castagnoli CRC over a readable byte range.
     Crc32c,
     /// Extend a finalized NVME CRC over a readable byte range.
@@ -474,7 +476,7 @@ impl RtOp {
             RtOp::CauseNext | RtOp::CauseValue => (vec![V(p)], vec![p]),
             RtOp::ArgsLen => (vec![V(u64_)], vec![u64_]),
             RtOp::ArgsGet => (vec![V(u64_), V(u64_)], vec![p]),
-            RtOp::RootLimit => (vec![], vec![u64_]),
+            RtOp::RootLimit | RtOp::FrontSession => (vec![], vec![u64_]),
             RtOp::LaunchWord => (vec![V(u64_), V(u64_)], vec![u64_]),
             RtOp::LaunchHandle | RtOp::SecretShare => (vec![V(u64_)], vec![u64_]),
             RtOp::FrameRecord => (vec![V(u64_), V(u8_), V(u8_)], vec![p]),
@@ -614,6 +616,7 @@ impl RtOp {
             | RtOp::ArgsGet
             | RtOp::RootLimit
             | RtOp::LaunchWord
+            | RtOp::FrontSession
             | RtOp::LaunchHandle
             | RtOp::SecretShare
             | RtOp::DescribeEmit

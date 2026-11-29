@@ -554,9 +554,15 @@ operations! {
 pub(crate) fn binding(f: &FnDecl, toolchain: bool) -> Option<u16> {
     if f.path.0.package.is_toolchain_runner(toolchain)
         && f.path.0.modules == ["runner"]
+        && f.visibility == hirsel_core_resolve::Visibility::Module
         && matches!(
             f.path.0.name.as_str(),
-            "launch_word" | "launch_text" | "launch_emit" | "launch_socket" | "launch_scratch"
+            "launch_word"
+                | "launch_text"
+                | "launch_emit"
+                | "launch_socket"
+                | "launch_scratch"
+                | "front_session"
         )
     {
         return Some(match f.path.0.name.as_str() {
@@ -564,7 +570,8 @@ pub(crate) fn binding(f: &FnDecl, toolchain: bool) -> Option<u16> {
             "launch_text" => u16::MAX - 1,
             "launch_emit" => u16::MAX - 2,
             "launch_socket" => u16::MAX - 3,
-            _ => u16::MAX - 4,
+            "launch_scratch" => u16::MAX - 4,
+            _ => u16::MAX - 5,
         });
     }
     if !f.path.package_is("core", "1") || f.body.is_some() {

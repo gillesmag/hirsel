@@ -2212,7 +2212,10 @@ and policy bits. The host must admit the serving module's complete import table 
 [PACK-7](packing.md#pack-7-the-import-mask). The launcher supplies the release and
 its recipe under the group's approved grants. The endpoint starts the package's
 [serving factory](packing.md#pack-17-runner-installed-image-and-place-instance)
-in that Place's execution. Describe, preview, prepare and install use their process modes.
+in that Place's execution. Both serving executors give the Place one connected
+duplex stream to the Front. Only the toolchain Runner can take it. Release
+admission checks the enclosing definition's toolchain package and module for
+this operation. Describe, preview, prepare and install use their process modes.
 
 The packed endpoint keys starts, commands, stops and end reports by the same child
 identity as a process launch. A repeated start of a live child returns its existing
@@ -2383,7 +2386,7 @@ are:
   listeners keep their backlogs, and the restarted host adopts the live children (above).
 - **Descriptors.** An `Exec` child receives only descriptors 0, 1 and 2 (EXEC-1, EXEC-3).
   The launcher retains the group's listening descriptor for ingress and passes the
-  serving child's private control and wake-report descriptors at launch.
+  serving child's private control, wake-report and Front descriptors at launch.
 
 A trusted group may hold an approved `Exec` grant to run tools. The launcher's control
 socket belongs to the host. No group child inherits it.
@@ -2391,8 +2394,8 @@ socket belongs to the host. No group child inherits it.
 **Dedicated child lifecycle.** The launcher starts the image directly in a
 new session, enters its working directory by descriptor, and passes only its mode's
 descriptors. Standard streams use files or `/dev/null`. The runtime consumes the
-verified image descriptor at entry. A serving child receives its private endpoint and
-wake-report descriptors. HTTP and SSE reach its router through host ingress. A dedicated
+verified image descriptor at entry. A serving child receives its private control endpoint (descriptor 4),
+wake report (5), and connected Front stream (7). HTTP and SSE reach its router through host ingress. A dedicated
 raw protocol service may receive a separate listener under its declared network grants.
 
 On Linux, `--set host.lifecycle=MODE` is required; the launcher never falls back silently

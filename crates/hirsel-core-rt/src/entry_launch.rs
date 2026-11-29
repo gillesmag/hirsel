@@ -1,7 +1,21 @@
 //! Options read before the first program argument.
-use super::{
-    FromRawFd, Metadata, OsConfig, OsStr, OsStrExt, OwnedFd, Path, StartupError, bytes, io,
-};
+use super::{Metadata, OsConfig, OsStr, OsStrExt, OwnedFd, Path, StartupError, bytes, io};
+
+pub(crate) struct HostLaunch {
+    pub(crate) control: std::sync::Mutex<Option<OwnedFd>>,
+    pub(crate) front: std::sync::Mutex<Option<OwnedFd>>,
+    pub(crate) scratch: u64,
+}
+
+impl HostLaunch {
+    pub(super) fn new((control, front): (OwnedFd, OwnedFd), scratch: u64) -> Self {
+        Self {
+            control: Some(control).into(),
+            front: Some(front).into(),
+            scratch,
+        }
+    }
+}
 
 pub(super) struct LaunchOptions<'a> {
     pub(super) foreign: hirsel_core_ids::foreign_settings::ForeignSettings,
@@ -317,33 +331,49 @@ pub(crate) fn prepare_hex<const N: usize>(text: &[u8]) -> io::Result<[u8; N]> {
     Ok(out)
 }
 
-pub(super) fn receive_host_control() -> io::Result<Option<OwnedFd>> {
+pub(super) fn receive_host_control() -> io::Result<Option<(OwnedFd, OwnedFd)>> {
     let Some(control) = std::env::var_os("HIRSEL_CONTROL_FD") else {
         return Ok(None);
     };
     if control != "4" || std::env::var_os("HIRSEL_HOST_PID").is_none() {
         return Err(io::Error::from_raw_os_error(libc::EINVAL));
     }
-    // SAFETY: the host transfers fd 4. Check its peer before taking ownership.
+    Ok(Some((
+        connected_stream(4)?,
+        connected_stream(hirsel_core_ids::launch::FRONT_SESSION_FD)?,
+    )))
+}
+
+fn connected_stream(slot: i32) -> io::Result<OwnedFd> {
+    let fd = super::startup::take_inherited(slot)?;
+    // SAFETY: the launcher transfers this slot. The option and address outputs are writable.
     unsafe {
-        let mut peer: libc::sockaddr_un = std::mem::zeroed();
+        let mut peer: libc::sockaddr_storage = std::mem::zeroed();
         let mut len = std::mem::size_of_val(&peer) as libc::socklen_t;
-        if libc::getpeername(4, (&raw mut peer).cast(), &mut len) < 0 {
+        if libc::getpeername(slot, (&raw mut peer).cast(), &mut len) < 0 {
             return Err(io::Error::last_os_error());
         }
-        if i32::from(peer.sun_family) != libc::AF_UNIX {
+        let mut kind = 0i32;
+        let mut len = std::mem::size_of_val(&kind) as libc::socklen_t;
+        if libc::getsockopt(
+            slot,
+            libc::SOL_SOCKET,
+            libc::SO_TYPE,
+            (&raw mut kind).cast(),
+            &mut len,
+        ) < 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        if i32::from(peer.ss_family) != libc::AF_UNIX || kind != libc::SOCK_STREAM {
             return Err(io::Error::from_raw_os_error(libc::EINVAL));
         }
-        if libc::fcntl(4, libc::F_SETFD, libc::FD_CLOEXEC) < 0 {
+        let flags = libc::fcntl(slot, libc::F_GETFL);
+        if flags < 0 || libc::fcntl(slot, libc::F_SETFL, flags | libc::O_NONBLOCK) < 0 {
             return Err(io::Error::last_os_error());
         }
-        let fd = OwnedFd::from_raw_fd(4);
-        let flags = libc::fcntl(4, libc::F_GETFL);
-        if flags < 0 || libc::fcntl(4, libc::F_SETFL, flags | libc::O_NONBLOCK) < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(Some(fd))
     }
+    Ok(fd)
 }
 
 /// `--hirsel-prepare DIR ATTEMPT IMAGE FATES`: the attempt, the image digest and the fates.

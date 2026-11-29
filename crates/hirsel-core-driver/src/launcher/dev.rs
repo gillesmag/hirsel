@@ -18,6 +18,7 @@ pub(crate) struct DevChild {
     timing: DevTiming,
     child: RunningChild,
     endpoint: Option<Conn>,
+    _front: Option<UnixStream>,
 }
 
 impl DevChild {
@@ -77,6 +78,7 @@ fn spawn_child(
         (above_launch_slots(stdout)?, 1),
         (above_launch_slots(store_fd)?, 5),
     ];
+    let mut front = None;
     let endpoint = if let Some(listener) = listener {
         let (ours, theirs) = UnixStream::pair()?;
         slots.push((above_launch_slots(listener.as_raw_fd())?, 3));
@@ -86,6 +88,7 @@ fn spawn_child(
             .env("HIRSEL_CONTROL_FD", "4")
             .env("HIRSEL_HOST_PID", std::process::id().to_string())
             .env("HIRSEL_SCRATCH", scratch);
+        front = Some(spawn::front_session_pair(&mut slots)?);
         Some(Conn::new(&Readiness::new()?, ours)?)
     } else {
         None
@@ -99,6 +102,7 @@ fn spawn_child(
             status: None,
         },
         endpoint,
+        _front: front,
     })
 }
 

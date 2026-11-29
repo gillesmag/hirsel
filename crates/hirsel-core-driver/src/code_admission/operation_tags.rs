@@ -52,6 +52,7 @@ fn runtime_probes() -> Module {
         RtOp::Xxh3Short,
         RtOp::Xxh3Stripes,
         RtOp::LaunchHandle,
+        RtOp::FrontSession,
         RtOp::MapHashBytes,
         RtOp::MapHashWord,
         RtOp::MapHashStart,

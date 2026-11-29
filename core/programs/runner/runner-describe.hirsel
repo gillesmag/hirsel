@@ -1,3 +1,7 @@
+fn front_session() -> Option[Socket] {
+    None
+}
+
 // The export list in registration order: the codec of List[Described].
 pub fn describe[G: send, H: shareable + inert + send](r: Registry[G, H], mut out: Bytes) -> Result[
     (), std.codec.EncodeError] {

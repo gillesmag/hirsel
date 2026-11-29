@@ -19,6 +19,7 @@ mod net_error;
 mod provide;
 mod secret_kdf;
 mod secret_key;
+mod startup;
 mod stdin_secret;
 mod target_unsupported;
 mod tls_result;
@@ -139,24 +140,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         n: NodeId,
     ) -> Option<Option<ValueId>> {
         let binding = self.p.core_operations[f]?;
-        if matches!(binding, i if i == u16::MAX - 3 || i == u16::MAX - 4) {
-            let u = Ty::Scalar(Scalar::U64);
-            let field = self.konst(u, u64::from(binding == u16::MAX - 4), n)?;
-            let [handle, ..] = self.runtime_row(RtOp::LaunchHandle, &[Arg::Value(field)], n)?;
-            let has_handle = self.runtime_nonzero(u, handle, n)?;
-            return Some(self.runtime_result(
-                result,
-                has_handle,
-                n,
-                |cx, to, ty| {
-                    if let Some(at) =
-                        cx.runtime_field(to, &[Step::CaseField { case: 1, field: 0 }], ty, n)
-                    {
-                        cx.runtime_store(at, &[], u, handle, n);
-                    }
-                },
-                |_, _, _| {},
-            ));
+        if (u16::MAX - 5..=u16::MAX - 3).contains(&binding) {
+            return self.startup_handle(binding, result, n);
         }
         if binding == u16::MAX - 2 {
             return Some(

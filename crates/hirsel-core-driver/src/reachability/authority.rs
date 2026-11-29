@@ -109,6 +109,7 @@ impl Node {
             | RtOp::ZeroBytes
             | RtOp::Xxh3Short
             | RtOp::Xxh3Stripes
+            | RtOp::FrontSession
             | RtOp::LaunchHandle
             | RtOp::Crc32c
             | RtOp::Crc64Nvme

@@ -33,6 +33,7 @@ pub struct Execution {
     pub(crate) worst: AtomicU8,
     // A synchronous Place can lend a guest Map to a later root in this execution.
     map_seed: std::sync::OnceLock<[u8; 16]>,
+    front: std::sync::OnceLock<std::sync::Mutex<Option<std::os::fd::OwnedFd>>>,
 }
 
 const _: () = assert!(std::mem::offset_of!(Execution, generation) == 0);
@@ -65,7 +66,24 @@ impl Execution {
                 None
             }),
             map_seed: std::sync::OnceLock::new(),
+            front: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Attach the connected stream before entering the packed serving factory.
+    pub fn install_front_session(
+        &self,
+        stream: std::os::unix::net::UnixStream,
+    ) -> std::io::Result<()> {
+        stream.peer_addr()?;
+        stream.set_nonblocking(true)?;
+        self.front
+            .set(std::sync::Mutex::new(Some(stream.into())))
+            .map_err(|_| std::io::ErrorKind::AlreadyExists.into())
+    }
+
+    pub(crate) fn take_front_session(&self) -> Option<std::os::fd::OwnedFd> {
+        self.front.get()?.lock().unwrap().take()
     }
 
     /// Release registration scratch when a synchronous execution goes dormant.

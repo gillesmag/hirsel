@@ -529,6 +529,7 @@ unsafe extern "C" fn invoke(
         if secret_grants.next().is_some() || cred_grants.next().is_some() {
             return stopped(run, Fault::Corrupt);
         }
+        let tape = std::sync::Arc::new(tape);
         if managed
             && let Err(fault) = super::managed::install(context, config, run.host.as_ref(), &tape)
         {
@@ -539,6 +540,8 @@ unsafe extern "C" fn invoke(
         substituted.grants_len = run.grants.len();
         substituted.launch = &*run.launch;
         let failed = (run.entry)(context, &substituted, result);
+        (*files).managed_front = None;
+        let tape = std::sync::Arc::into_inner(tape).expect("guest returned its tape");
         run.ending = Some((tape, ending(context, failed, &*result)));
         failed
     }

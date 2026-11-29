@@ -178,7 +178,13 @@ fn readable(fd: RawFd) -> bool {
 
 pub(crate) fn above_launch_slots(fd: RawFd) -> io::Result<OwnedFd> {
     // SAFETY: fcntl returns a fresh close-on-exec descriptor above every launch slot.
-    let raw = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, spawn::IMAGE_FD + 1) };
+    let raw = unsafe {
+        libc::fcntl(
+            fd,
+            libc::F_DUPFD_CLOEXEC,
+            hirsel_core_ids::launch::FRONT_SESSION_FD + 1,
+        )
+    };
     if raw < 0 {
         return Err(io::Error::last_os_error());
     }

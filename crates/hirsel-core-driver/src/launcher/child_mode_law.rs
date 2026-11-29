@@ -1,5 +1,5 @@
 /// `child_mode_authority`, launcher half (launch.md "Child modes"): the serving child holds
-/// the listener on 3, its endpoint on 4 and its report on 5; no other mode holds a
+/// the listener on 3, its endpoint on 4, its report on 5 and its Front on 7; no other mode holds a
 /// descriptor past 2; no child holds the control socket; a prepare child is pointed at its
 /// export directory in the group's scratch; describe and preview answer on standard output.
 #[test]
@@ -18,6 +18,11 @@ endpoint = socket.socket(fileno=4)
 assert endpoint.family == socket.AF_UNIX
 endpoint.getpeername()
 print("connected Unix endpoint")
+front = socket.socket(fileno=7)
+assert front.family == socket.AF_UNIX and front.type == socket.SOCK_STREAM
+front.getpeername()
+front.sendall(b"place ready")
+print("connected Front stream")
 ' >> "$out" 2>&1
 "#;
     // Each stand-in writes its inherited descriptors 3-9 with what they are, then its
@@ -113,13 +118,15 @@ print("connected Unix endpoint")
         rig.launcher.turn(Duration::from_millis(20)).unwrap();
     }
     let lines = held("serving");
-    assert_eq!(lines.len(), 6, "{lines:?}");
+    assert_eq!(lines.len(), 8, "{lines:?}");
     assert!(lines[0].starts_with("3 socket:[") && lines[1].starts_with("4 socket:["));
     assert!(lines[2].starts_with("5 pipe:["));
-    assert_eq!(lines[3], format!("listener {address}"), "control {control}");
-    assert_eq!(lines[4], "connected Unix endpoint", "control {control}");
-    assert!(lines[5].starts_with("args --hirsel-wake --hirsel-idle=250 "));
-    assert!(lines[5].ends_with("--hirsel-activation=5 app"));
+    assert!(lines[3].starts_with("7 socket:["));
+    assert_eq!(lines[4], format!("listener {address}"), "control {control}");
+    assert_eq!(lines[5], "connected Unix endpoint", "control {control}");
+    assert_eq!(lines[6], "connected Front stream");
+    assert!(lines[7].starts_with("args --hirsel-wake --hirsel-idle=250 "));
+    assert!(lines[7].ends_with("--hirsel-activation=5 app"));
     rig.ask(Request::Kill(serving(1)));
     rig.until(|e| ended(e, &serving(1)));
 }

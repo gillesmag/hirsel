@@ -340,6 +340,11 @@ pub(crate) struct Files {
     pub(crate) secret_mac_tape: Option<crate::host_input::MacTape>,
     #[cfg(feature = "record")]
     pub(crate) managed_control: (u64, u64),
+    #[cfg(feature = "record")]
+    pub(crate) managed_front: Option<(
+        std::sync::Arc<crate::tape::Tape>,
+        Option<std::os::fd::OwnedFd>,
+    )>,
     pub(crate) tls_writes: LazyMap<crate::secret::TlsWrite>,
     /// TLS-9: each live `Hello`, keyed by its socket's key.
     pub(crate) tls_hellos: LazyMap<Box<crate::tls_server::Hello>>,
@@ -610,6 +615,8 @@ impl Files {
             secret_mac_tape: None,
             #[cfg(feature = "record")]
             managed_control: (0, 0),
+            #[cfg(feature = "record")]
+            managed_front: None,
             registry,
         }
     }

@@ -93,6 +93,24 @@ pub(super) fn replay_declaration() -> normal::ExportDeclaration {
 }
 
 #[test]
+fn front_session_requires_toolchain_runner() {
+    let harness = Harness::new(LARGE);
+    let mut fixture = Fixture::new("entry");
+    let entry = fixture.body(
+        "entry",
+        "()",
+        "sig g1 = () -> (u64)",
+        "v0: u64 = call rt.front_session g1 ()\nreturn",
+    );
+    fixture.recipe.exports[0].address = fixture.group(&[(entry, vec![])], 0);
+    fixture.recipe.toolchain.push(crate::package("runner"));
+    assert!(matches!(
+        failure(harness.admit(&fixture)),
+        AdmissionError::Binding("Front session requires the toolchain Runner")
+    ));
+}
+
+#[test]
 fn replay_export_roles() {
     use hirsel_core_ir::release_recipe::Role::{Publish, Replay};
     let harness = Harness::new(LARGE);

@@ -50,6 +50,52 @@ fn test_config(state: *mut u8) -> Config {
     }
 }
 
+#[test]
+fn front_stream_is_taken_once_by_its_place() {
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixStream;
+
+    unsafe extern "C" fn echo(ctx: *mut Context, _: *const Config, _: *mut MainResult) -> u8 {
+        // SAFETY: the run pins its registry and stream through this call.
+        unsafe {
+            let first = crate::process::hirsel_core_front_session(ctx);
+            if first == 0 || crate::process::hirsel_core_front_session(ctx) != 0 {
+                return 1;
+            }
+            let fd = (*(*ctx).host_files).fd(first);
+            let mut byte = 0u8;
+            u8::from(
+                libc::read(fd, (&raw mut byte).cast(), 1) != 1
+                    || libc::write(fd, (&raw const byte).cast(), 1) != 1,
+            )
+        }
+    }
+    let a = Execution::contained();
+    let b = Execution::contained();
+    let (mut x, sx) = UnixStream::pair().unwrap();
+    let (mut y, sy) = UnixStream::pair().unwrap();
+    a.install_front_session(sx).unwrap();
+    b.install_front_session(sy).unwrap();
+    x.write_all(b"x").unwrap();
+    y.write_all(b"y").unwrap();
+    let config = test_config(ptr::null_mut());
+    for (owner, front, expected) in [(&b, &mut y, b'y'), (&a, &mut x, b'x')] {
+        // SAFETY: both Place and config outlive the worker's invocation.
+        assert_eq!(unsafe { run_contained_worker(owner, &config, echo) }, Ok(0));
+        front.set_nonblocking(true).unwrap();
+        let mut echoed = [0];
+        front.read_exact(&mut echoed).unwrap();
+        assert_eq!(echoed, [expected]);
+        assert_eq!(
+            owner
+                .install_front_session(UnixStream::pair().unwrap().0)
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::AlreadyExists
+        );
+    }
+}
+
 #[inline(never)]
 fn recurse_forever(depth: usize) -> usize {
     let mut buf = [0u8; 4096];

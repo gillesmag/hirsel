@@ -34,11 +34,10 @@ use std::{
     ffi::OsStr,
     io,
     os::{
-        fd::{AsRawFd, FromRawFd, OwnedFd},
+        fd::{AsRawFd, OwnedFd},
         unix::ffi::OsStrExt,
     },
     path::Path,
-    sync::Mutex,
 };
 
 /// Look up an explicitly configured kind/ordinal before entry. Zero is missing.
@@ -183,10 +182,7 @@ pub struct OsProcess {
     host: Option<HostLaunch>,
 }
 
-pub(crate) struct HostLaunch {
-    pub(crate) control: Mutex<Option<OwnedFd>>,
-    pub(crate) scratch: u64,
-}
+pub(crate) use launch_options::HostLaunch;
 
 /// The callback and its state are installed together by the OS launcher.
 pub(crate) unsafe fn launch_host<'a>(run: *const Config) -> Option<&'a HostLaunch> {
@@ -564,17 +560,14 @@ impl OsProcess {
                 handle: 0,
                 terminal: false,
             });
-            let host = host_control.zip(host_scratch).map(|(control, handle)| {
+            let host = host_control.zip(host_scratch).map(|(streams, handle)| {
                 metadata.push(Grant {
                     kind: DIR,
                     provider: provider_pointer,
                     handle,
                     terminal: false,
                 });
-                HostLaunch {
-                    control: Mutex::new(Some(control)),
-                    scratch: metadata.len() as u64,
-                }
+                HostLaunch::new(streams, metadata.len() as u64)
             });
             let metadata = metadata.into_boxed_slice();
             let config = Config {

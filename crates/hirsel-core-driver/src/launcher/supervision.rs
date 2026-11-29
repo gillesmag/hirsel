@@ -60,6 +60,7 @@ struct Process {
     child: Option<RunningChild>,
     /// A serving child's private endpoint (descriptor 4).
     endpoint: Option<Conn>,
+    _front: Option<std::os::unix::net::UnixStream>,
     /// A serving open awaiting the host's durable acceptance. Replay it after Hello.
     opened: Option<HostReply>,
     /// A serving child's wake report (descriptor 5), the launcher's read end.
@@ -468,6 +469,7 @@ impl ChildSupervisor {
             watch: Some(watch),
             child: Some(running),
             endpoint: prepared.endpoint.take(),
+            _front: prepared.front.take(),
             opened: None,
             report: prepared.report.take(),
             answer: prepared.answer.take(),

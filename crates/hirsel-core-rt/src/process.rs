@@ -60,6 +60,33 @@ use hirsel_rt_kernel::process::Config;
 
 pub const NOT_STARTED: u8 = 103;
 
+/// Transfer the connected ingress stream into the current run's socket registry.
+/// # Safety
+/// The guest entry pins the context and its host files on this worker.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_front_session(context: *mut Context) -> u64 {
+    #[cfg(feature = "record")]
+    unsafe {
+        let files = &mut *host_file::files(context);
+        if files.managed_control.1 != 0 {
+            return crate::tape::managed::take_front(context);
+        }
+    }
+    let fd = if let Some(execution) =
+        crate::run_stop::current_execution().filter(|e| e.is_contained())
+    {
+        execution.take_front_session()
+    } else {
+        // SAFETY: the run pins its configuration and its OS launch state.
+        unsafe { crate::entry::launch_host((*context).run) }
+            .and_then(|host| host.front.lock().unwrap().take())
+    };
+    let Some(fd) = fd else { return 0 };
+    // SAFETY: this worker owns the socket registry through guest return.
+    unsafe { crate::os_net::adopt_socket((*context).host_files, fd) }
+        .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"HostHandles"))
+}
+
 /// Take the place control socket once (field 0) or read the scratch grant (1).
 /// # Safety
 /// The context and its configuration are pinned for the current run.

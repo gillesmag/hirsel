@@ -166,10 +166,21 @@ pub(super) fn cleanup_cgroup(group: cgroup::Group) -> io::Result<()> {
     group.remove()
 }
 
+/// Reserve the child end in the launcher's private descriptor table.
+pub(super) fn front_session_pair(slots: &mut Vec<(OwnedFd, RawFd)>) -> io::Result<UnixStream> {
+    let (front, place) = UnixStream::pair()?;
+    slots.push((
+        above_launch_slots(place.as_raw_fd())?,
+        hirsel_core_ids::launch::FRONT_SESSION_FD,
+    ));
+    Ok(front)
+}
+
 /// Prepared resources for a child whose exec acknowledgement is pending or just completed.
 pub(super) struct PreparedChild {
     pub(super) selection: Option<Selection>,
     pub(super) endpoint: Option<Conn>,
+    pub(super) front: Option<UnixStream>,
     pub(super) report: Option<File>,
     pub(super) answer: Option<(File, u64)>,
     pub(super) install_target: Option<u64>,
@@ -193,6 +204,7 @@ pub(super) fn spawn_child(
     let mut command = Command::new(&image.path);
     let mut slots: Vec<(OwnedFd, RawFd)> = Vec::new();
     let mut endpoint = None;
+    let mut front = None;
     let mut report = None;
     let mut answer = None;
     let mut install_target = None;
@@ -232,6 +244,7 @@ pub(super) fn spawn_child(
             slots.push((above_launch_slots(listener_fd)?, 3));
             slots.push((above_launch_slots(theirs.as_raw_fd())?, 4));
             slots.push((above_launch_slots(write.as_raw_fd())?, 5));
+            front = Some(front_session_pair(&mut slots)?);
             endpoint = Some(Conn::new(poll, ours)?);
             report = Some(read);
         }
@@ -344,6 +357,7 @@ pub(super) fn spawn_child(
                     _ => None,
                 },
                 endpoint,
+                front,
                 report,
                 answer,
                 install_target,

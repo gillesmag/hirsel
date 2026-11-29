@@ -92,6 +92,7 @@ macro_rules! rows {
             hirsel_core_frame_refund Metered,
             hirsel_core_free_box Metered,
             hirsel_core_free_value Metered,
+            hirsel_core_front_session Provider,
             hirsel_core_glue_cut Metered,
             hirsel_core_glue_mark Metered,
             hirsel_core_glue_pop Metered,

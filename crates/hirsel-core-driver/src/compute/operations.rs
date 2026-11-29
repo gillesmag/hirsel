@@ -114,6 +114,7 @@ fn runtime(op: RtOp) -> Result<Runtime, String> {
         | RtOp::LaunchTarget { .. }
         | RtOp::DescribeEmit
         | RtOp::Flow(_)
+        | RtOp::FrontSession
         | RtOp::LaunchHandle
         | RtOp::Ed25519Verify
         | RtOp::P256Verify

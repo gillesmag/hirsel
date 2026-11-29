@@ -382,20 +382,16 @@ unsafe fn exec(
                 failed(report, *libc::__errno_location());
             }
         }
-        // The report pipe goes above every launch slot: 6 for a serving child, 4 for the
-        // platform host (whose operator listener is 3), 3 otherwise.
-        let mut first = if serving { 6 } else { 3 };
-        for &(_, target) in fds {
-            if target >= first && target < IMAGE_FD {
-                first = target + 1;
-            }
-        }
-        let report_slot = if image { IMAGE_FD + 1 } else { first };
+        // Keep the exec-error pipe above all inherited targets.
+        let report_slot = fds.iter().map(|&(_, target)| target).max().unwrap_or(2) + 1;
         if report != report_slot && libc::dup3(report, report_slot, libc::O_CLOEXEC) < 0 {
             failed(report, *libc::__errno_location());
         }
-        if image && !serving && libc::syscall(libc::SYS_close_range, 3u32, 5u32, 0u32) < 0 {
-            failed(report_slot, *libc::__errno_location());
+        // No undesignated descriptor below the report pipe survives exec.
+        for fd in 3..report_slot {
+            if !fds.iter().any(|&(_, target)| target == fd) {
+                libc::close(fd);
+            }
         }
         if libc::syscall(
             libc::SYS_close_range,

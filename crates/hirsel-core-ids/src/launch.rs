@@ -153,6 +153,9 @@ pub fn dir_display(slot: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// The serving child's private connected stream to its Front.
+pub const FRONT_SESSION_FD: i32 = 7;
+
 /// The descriptor of the first inherited slot. Directory slots come first in
 /// grant order, then each Exec binding's workdir; a slot sealed as a path
 /// still takes its number. Fds 3 to 7 belong to the launcher.

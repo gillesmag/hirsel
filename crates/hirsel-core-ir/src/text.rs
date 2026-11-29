@@ -28,8 +28,7 @@ mod runtime;
 mod simd_text;
 mod value_text;
 use runtime::rt;
-use value_text::constant;
-use value_text::static_value;
+use value_text::{constant, static_value};
 
 use crate::ir::*;
 use hirsel_core_ids::DefPath;
@@ -1796,6 +1795,7 @@ impl BodyParser {
                 "args_get" => RtOp::ArgsGet,
                 "root_limit" => RtOp::RootLimit,
                 "launch_word" => RtOp::LaunchWord,
+                "front_session" => RtOp::FrontSession,
                 "launch_handle" => RtOp::LaunchHandle,
                 "secret_share" => RtOp::SecretShare,
                 "describe_emit" => RtOp::DescribeEmit,

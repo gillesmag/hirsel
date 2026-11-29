@@ -933,8 +933,11 @@ calls use PACK-15 directly. A wire or journal boundary still runs its declared c
 For a packed Place, assembly selects two closed PACK-3 roots: the registration
 function and the package's checked serving factory. The factory runs the package's
 Store open and constructs its router and handlers under the Place's own grants.
-It hands its router to the host's Front. The Front owns the group listener and
-dispatches HTTP requests and SSE sessions to that router. The factory receives
+The factory publishes its route table to the Front. The Front owns the group
+listener and uses the table to choose a Place. The Place matches routes and runs
+handlers. The toolchain Runner's private `front_session()` takes the connected
+stream to that Place's Front once. Its PACK-7 import class is Provider. It has
+no operands and returns an empty option when the stream is absent or already taken. The factory receives
 no listener grant. Only the serving endpoint may enter the factory. A request for
 a published function cannot select either root. PACK-7 admits their combined imports
 before activation. A process-hosted Place enters through the Serve root.

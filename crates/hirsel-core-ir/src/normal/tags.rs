@@ -481,6 +481,7 @@ tags!(RtOp {
     107 => ByteCapacity { carrier },
     108 => ShareStaticFrozen,
     109 => DropStaticStrings,
+    110 => FrontSession,
 });
 
 tags!(Wait {

@@ -142,6 +142,7 @@ pub(super) fn rt(op: RtOp) -> String {
         RtOp::ArgsGet => "rt.args_get".into(),
         RtOp::RootLimit => "rt.root_limit".into(),
         RtOp::LaunchWord => "rt.launch_word".into(),
+        RtOp::FrontSession => "rt.front_session".into(),
         RtOp::LaunchHandle => "rt.launch_handle".into(),
         RtOp::SecretShare => "rt.secret_share".into(),
         RtOp::DescribeEmit => "rt.describe_emit".into(),
