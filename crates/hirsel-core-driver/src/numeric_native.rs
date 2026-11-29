@@ -88,3 +88,12 @@ fn generic_numeric_cranelift() {
 fn generic_numeric_llvm() {
     generic_numeric(Backend::Llvm);
 }
+
+#[test]
+#[ignore = "explicit native integration target"]
+fn numeric_float_controls() {
+    let source = include_str!("../../../core/front/cases/body/numeric-float.hirsel");
+    for backend in [Backend::Cranelift, Backend::Llvm] {
+        run_lines_native(backend, source);
+    }
+}

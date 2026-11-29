@@ -39,7 +39,7 @@ mod frame;
 mod scalar;
 use blocks::{Blk, Blocks};
 use footprint::Footprint;
-use scalar::int_binary;
+use scalar::{float_binary, int_binary};
 mod host;
 mod key_share;
 mod launch;
@@ -4954,7 +4954,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 let [a, c, d] = [left, right, addend].map(|v| vals[v.index()]);
                 vals[result.index()] = if is_f32(t) {
                     let f = |x: u64| f32::from_bits(x as u32);
-                    bits(t, f64::from(f(a).mul_add(f(c), f(d))))
+                    bits32(f(a).mul_add(f(c), f(d)))
                 } else {
                     bits(
                         t,
@@ -4969,15 +4969,16 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             } => {
                 let (t, x) = (ty(operand), vals[operand.index()]);
                 let w = width(t);
-                let f = float(t, x);
+                let f = || float(t, x);
                 vals[result.index()] = match op {
-                    ScalarUnaryOp::Sqrt => bits(t, f.sqrt()),
-                    ScalarUnaryOp::Floor => bits(t, f.floor()),
-                    ScalarUnaryOp::Ceil => bits(t, f.ceil()),
-                    ScalarUnaryOp::Trunc => bits(t, f.trunc()),
-                    ScalarUnaryOp::Round => bits(t, f.round()),
-                    ScalarUnaryOp::RoundEven => bits(t, f.round_ties_even()),
-                    ScalarUnaryOp::Abs => bits(t, f.abs()),
+                    ScalarUnaryOp::Sqrt if is_f32(t) => bits32(f32::from_bits(x as u32).sqrt()),
+                    ScalarUnaryOp::Sqrt => bits(t, f().sqrt()),
+                    ScalarUnaryOp::Floor => bits(t, f().floor()),
+                    ScalarUnaryOp::Ceil => bits(t, f().ceil()),
+                    ScalarUnaryOp::Trunc => bits(t, f().trunc()),
+                    ScalarUnaryOp::Round => bits(t, f().round()),
+                    ScalarUnaryOp::RoundEven => bits(t, f().round_ties_even()),
+                    ScalarUnaryOp::Abs => bits(t, f().abs()),
                     ScalarUnaryOp::LeadingZeros => u64::from(x.leading_zeros() - (64 - w)),
                     ScalarUnaryOp::TrailingZeros => u64::from(x.trailing_zeros().min(w)),
                     ScalarUnaryOp::CountOnes => u64::from(x.count_ones()),
@@ -5446,10 +5447,11 @@ pub fn observed(t: Ty, x: u64) -> u64 {
 /// A run-line literal of type `t`: decimal floats or the constant syntax.
 pub fn scalar(t: Ty, s: &str) -> u64 {
     if t.is_float() && !s.starts_with("0x") {
-        let f: f64 = s.parse().unwrap_or_else(|_| panic!("bad float `{s}`"));
-        return if t == Ty::Scalar(Scalar::F32) {
-            u64::from((f as f32).to_bits())
+        return if is_f32(t) {
+            let f: f32 = s.parse().unwrap_or_else(|_| panic!("bad float `{s}`"));
+            u64::from(f.to_bits())
         } else {
+            let f: f64 = s.parse().unwrap_or_else(|_| panic!("bad float `{s}`"));
             f.to_bits()
         };
     }
@@ -5494,13 +5496,23 @@ fn float(t: Ty, x: u64) -> f64 {
         f64::from_bits(x)
     }
 }
+/// A binary32 result as bits with the canonical NaN (SEM-2).
+fn bits32(f: f32) -> u64 {
+    if f.is_nan() {
+        0x7fc0_0000
+    } else {
+        u64::from(f.to_bits())
+    }
+}
+
 /// A float result as bits, a NaN as the kind's one observable NaN (SEM-2).
 fn bits(t: Ty, f: f64) -> u64 {
-    match (is_f32(t), f.is_nan()) {
-        (true, true) => 0x7fc0_0000,
-        (true, false) => u64::from((f as f32).to_bits()),
-        (false, true) => 0x7ff8_0000_0000_0000,
-        (false, false) => f.to_bits(),
+    if is_f32(t) {
+        bits32(f as f32)
+    } else if f.is_nan() {
+        0x7ff8_0000_0000_0000
+    } else {
+        f.to_bits()
     }
 }
 
@@ -5511,45 +5523,5 @@ fn scrambled(t: Ty, k: u64) -> u64 {
         0x7fc0_0000 | (k & 1) << 31 | (1 + k % ((1 << 22) - 1))
     } else {
         0x7ff8_0000_0000_0000 | (k & 1) << 63 | (1 + k % ((1 << 51) - 1))
-    }
-}
-
-fn float_binary(t: Ty, op: BinaryOp, a: u64, c: u64) -> u64 {
-    let (x, y) = (float(t, a), float(t, c));
-    let r = match op {
-        BinaryOp::Add => x + y,
-        BinaryOp::Sub => x - y,
-        BinaryOp::Mul => x * y,
-        BinaryOp::Div => x / y,
-        BinaryOp::Min | BinaryOp::Max if x.is_nan() || y.is_nan() => f64::NAN,
-        BinaryOp::Min | BinaryOp::MinNumber => x.minimum_or_number(y, op == BinaryOp::Min),
-        BinaryOp::Max | BinaryOp::MaxNumber => -(-x).minimum_or_number(-y, op == BinaryOp::Max),
-        _ => unreachable!("integer only"),
-    };
-    // f32 arithmetic done in f64 is exact before the one rounding in `bits` for
-    // + - * (24-bit significands); `/` is not used on f32 by any sample.
-    bits(t, r)
-}
-
-trait MinimumOrNumber {
-    fn minimum_or_number(self, y: f64, propagate: bool) -> f64;
-}
-impl MinimumOrNumber for f64 {
-    /// IEEE 754-2019 minimum (`propagate`) or minimumNumber; -0 < +0.
-    fn minimum_or_number(self, y: f64, propagate: bool) -> f64 {
-        let x = self;
-        if x.is_nan() || y.is_nan() {
-            return if propagate {
-                f64::NAN
-            } else if x.is_nan() {
-                y
-            } else {
-                x
-            };
-        }
-        if x == y {
-            return if x.is_sign_negative() { x } else { y };
-        }
-        x.min(y)
     }
 }

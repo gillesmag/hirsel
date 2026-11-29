@@ -1,3 +1,52 @@
+// SEM-1/2: exact words and failure sites for concrete scalar bodies.
+// Above 1 + 2^-24, the decimal rounds up to 0x3f800001. Above 2^63 + 2^39,
+// the integer rounds up to 0x5f000001. Widening first loses the increment.
+// expect: run operand32(1.0000000596046447753906250001) = 1065353217
+// expect: run folded_literal32() = 1065353217
+// expect: run unsigned32(9223372586610589696) = 1593835520
+// expect: run unsigned32(9223372586610589697) = 1593835521
+// expect: run folded_unsigned32() = 1593835521
+// With d = 2^-13 or 2^-27, the exact product is 1 - d². It rounds to 1
+// before a separate subtraction. Fusing retains -d² (0xb2800000 / 0xbc90000000000000).
+// expect: run separate32(1.0001220703125,0.9998779296875) = 0
+// expect: run fused32(1.0001220703125,0.9998779296875) = 2994733056
+// expect: run separate64(1.000000007450580596923828125,0.999999992549419403076171875) = 0
+// expect: run fused64(1.000000007450580596923828125,0.999999992549419403076171875) = 13587360075776786432
+// expect: run folded_fma_split() = true
+// The least subnormal is 2^-149. Adding it to itself gives word 2.
+// Dividing word 3 by 2 ties between words 1 and 2, and 2 is even.
+// expect: run subtract32(8388608,8388607) = 1
+// expect: run add32(1,1) = 2
+// expect: run divide32(3,1073741824) = 2
+// expect: run divide32(1065353216,1077936128) = 1051372203
+// expect: run divide32(1065353216,2147483648) = 4286578688
+// expect: run divide32(0,0) = 2143289344
+// expect: run sqrt_word32(2147483648) = 2147483648
+// expect: run sqrt_word32(2139095040) = 2139095040
+// expect: run sqrt_word32(4286578689) = 2143289344
+// expect: run sqrt_word32(1) = 439682291
+// expect: run folded_sqrt32() = 1068827891
+// Order is encoded below as Less = 1, Equal = 2, Greater = 3.
+// A signed NaN payload canonicalizes before it is observed or ordered.
+// expect: run compare_order32(2147483648,0) = 9
+// expect: run compare_order32(4286578689,2143289344) = 2
+// expect: run compare_order32(4286578689,2139095040) = 3
+// expect: run compare_order32(1,0) = 7
+// Float-to-int truncates before checking the range. Test success and both errors.
+// expect: run unsigned_trunc32(3208642560) = 1
+// expect: run unsigned_trunc32(3212836864) = 2
+// expect: run signed_trunc32(3271606272) = -128
+// expect: run signed_trunc32(3271622656) = -130
+// expect: run signed_trunc32(1124007936) = 127
+// expect: run signed_trunc32(1124073472) = -130
+// expect: run signed_trunc32(4286578689) = -129
+// expect: run signed_trunc32(2139095040) = -130
+// expect: run u64_boundary32(1602224127) = 1
+// expect: run u64_boundary32(1602224128) = 2
+// expect: run folded_trunc32() = true
+// expect: run checked_sum(255) = fail Overflow@239:5
+// expect: run checked_div(-9223372036854775808,-1) = fail Overflow@243:5
+// expect: run checked_div(1,0) = fail Division@243:5
 // expect: run bits32(2147483648) = 2147483648
 // expect: run bits32(2147483647) = 2143289344
 // expect: run bits64(18446744073709551615) = 9221120237041090560
@@ -6,9 +55,9 @@
 // expect: run convert(128.0) = 22
 // expect: run convert_bits(9221120237041090561) = 11
 // expect: run convert_bits(9218868437227405312) = 22
-// expect: run fused(2.0,3.0,4.0) = 10.0
-// expect: run resize(1.5) = 1.5
-// expect: run integer(16777217) = 16777216.0
+// expect: run fused(2.0,3.0,4.0) = 4621819117588971520
+// expect: run resize(1.5) = 1069547520
+// expect: run integer(16777217) = 1266679808
 // expect: run order(9223372036854775808,0) = 1
 // expect: run order(13830554455654793216,0) = 1
 // expect: run order(9221120237041090560,9218868437227405312) = 3
@@ -21,11 +70,11 @@ fn bits64(x: u64) -> u64 {
 }
 
 fn convert(x: f64) -> i8 {
-    let result: Result[i8, FloatError] = float.to_int(x);
+    let result: Result[i8, FloatError] = float.to_int(x)
     match result {
         Ok(v) => v,
         Error(NaN) => 11,
-        Error(OutOfRange) => 22
+        Error(OutOfRange) => 22,
     }
 }
 
@@ -33,16 +82,16 @@ fn convert_bits(x: u64) -> i8 {
     convert(float.from_bits64(x))
 }
 
-fn fused(a: f64, b: f64, c: f64) -> f64 {
-    float.mul_add(a, b, c)
+fn fused(a: f64, b: f64, c: f64) -> u64 {
+    float.to_bits64(float.mul_add(a, b, c))
 }
 
-fn resize(x: f32) -> f32 {
-    float.narrow(float.widen(x))
+fn resize(x: f32) -> u32 {
+    float.to_bits32(float.narrow(float.widen(x)))
 }
 
-fn integer(x: u32) -> f32 {
-    float.from_int(x)
+fn integer(x: u32) -> u32 {
+    float.to_bits32(float.from_int(x))
 }
 
 fn order(a: u64, b: u64) -> u8 {
@@ -51,4 +100,145 @@ fn order(a: u64, b: u64) -> u8 {
         Equal => 2,
         Greater => 3
     }
+}
+
+fn operand32(x: f32) -> u32 {
+    float.to_bits32(x)
+}
+
+const ABOVE_MIDPOINT: f32 = 1.0000000596046447753906250001 + 0.0
+
+fn folded_literal32() -> u32 {
+    float.to_bits32(ABOVE_MIDPOINT)
+}
+
+fn unsigned32(x: u64) -> u32 {
+    let y: f32 = float.from_int(x)
+    float.to_bits32(y)
+}
+
+fn folded_unsigned32() -> u32 {
+    let y: f32 = float.from_int(9223372036854775808u64 + 549755813888 + 1)
+    float.to_bits32(y)
+}
+
+fn separate32(a: f32, b: f32) -> u32 {
+    float.to_bits32(a * b - 1.0)
+}
+
+fn fused32(a: f32, b: f32) -> u32 {
+    float.to_bits32(float.mul_add(a, b, -1.0))
+}
+
+fn separate64(a: f64, b: f64) -> u64 {
+    float.to_bits64(a * b - 1.0)
+}
+
+fn fused64(a: f64, b: f64) -> u64 {
+    float.to_bits64(float.mul_add(a, b, -1.0))
+}
+
+fn folded_fma_split() -> bool {
+    let a32: f32 = 1.0 + 0.0001220703125
+    let b32: f32 = 1.0 - 0.0001220703125
+    let a64: f64 = 1.0 + 0.000000007450580596923828125
+    let b64: f64 = 1.0 - 0.000000007450580596923828125
+    let rounded32 = (1.0001220703125f32 * 0.9998779296875) - 1.0
+    let rounded64 = (1.000000007450580596923828125f64 * 0.999999992549419403076171875) - 1.0
+    float.to_bits32(rounded32) == 0 && float.to_bits64(rounded64) == 0 && float.to_bits32(
+        float.mul_add(a32, b32, -1.0)) == 0xb2800000 && float.to_bits64(float.mul_add(a64, b64,
+        -1.0)) == 0xbc90000000000000
+}
+
+fn subtract32(a: u32, b: u32) -> u32 {
+    float.to_bits32(float.from_bits32(a) - float.from_bits32(b))
+}
+
+fn add32(a: u32, b: u32) -> u32 {
+    float.to_bits32(float.from_bits32(a) + float.from_bits32(b))
+}
+
+fn divide32(a: u32, b: u32) -> u32 {
+    float.to_bits32(float.from_bits32(a) / float.from_bits32(b))
+}
+
+fn sqrt_word32(a: u32) -> u32 {
+    float.to_bits32(float.sqrt(float.from_bits32(a)))
+}
+
+fn folded_sqrt32() -> u32 {
+    let x: f32 = 4.0 / 2.0
+    float.to_bits32(float.sqrt(x))
+}
+
+fn compare_order32(a_bits: u32, b_bits: u32) -> u8 {
+    let a = float.from_bits32(a_bits)
+    let b = float.from_bits32(b_bits)
+    let quiet: u8 = if float.eq(a, b) {
+        8
+    } else if float.lt(a, b) {
+        16
+    } else if float.gt(a, b) {
+        4
+    } else {
+        0
+    }
+    let relation: u8 = match float.total_order(a, b) {
+        Less => 1,
+        Equal => 2,
+        Greater => 3,
+    }
+    quiet + relation
+}
+
+fn unsigned_trunc32(bits: u32) -> u8 {
+    let r: Result[u8, FloatError] = float.to_int(float.from_bits32(bits))
+    match r {
+        Ok(x) => if x == 0 {
+            1
+        } else {
+            0
+        },
+        Error(OutOfRange) => 2,
+        Error(NaN) => 3,
+    }
+}
+
+fn signed_trunc32(bits: u32) -> i16 {
+    let r: Result[i8, FloatError] = float.to_int(float.from_bits32(bits))
+    match r {
+        Ok(x) => int.widen(x),
+        Error(NaN) => -129,
+        Error(OutOfRange) => -130,
+    }
+}
+
+fn u64_boundary32(bits: u32) -> u8 {
+    let r: Result[u64, FloatError] = float.to_int(float.from_bits32(bits))
+    match r {
+        Ok(x) => if x == 18446742974197923840 {
+            1
+        } else {
+            0
+        },
+        Error(OutOfRange) => 2,
+        Error(NaN) => 3,
+    }
+}
+
+fn folded_trunc32() -> bool {
+    let x: f32 = -1.5 / 2.0
+    let r: Result[u8, FloatError] = float.to_int(x)
+    match r {
+        Ok(n) => n == 0,
+        Error(_) => false,
+    }
+}
+
+fn checked_sum(x: u8) -> u8 {
+    x + 1
+}
+
+fn checked_div(x: i64, y: i64) -> i64 {
+    x / y
 }

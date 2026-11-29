@@ -1935,11 +1935,7 @@ fn expected_site(source: &str, at: &str) -> usize {
             .0
 }
 
-#[test]
-fn float_contract() {
-    let failures = run_case(&root().join("cases/body/float-unary.hirsel"));
-    assert!(failures.is_empty(), "{failures:#?}");
-}
+include!("cases/float_contract.rs");
 
 #[test]
 fn expression_ascription() {
