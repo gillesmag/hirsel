@@ -1,4 +1,5 @@
 """The board history should ignore flat counters and short wall-time series."""
+import importlib.util
 import json
 from pathlib import Path
 import subprocess
@@ -7,6 +8,16 @@ import tempfile
 import unittest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "board-history.py"
+# Cut from the board's 2026-11-29T02:29Z toolchain build log: the header, an unrelated
+# write action and the toolchain_packages action, verbatim.
+TOOLCHAIN_EVENTS = Path(__file__).resolve().parent / "fixtures/board-toolchain-events.json-lines"
+
+
+def board_history():
+    spec = importlib.util.spec_from_file_location("board_history", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 class BoardHistoryTest(unittest.TestCase):
@@ -39,6 +50,15 @@ class BoardHistoryTest(unittest.TestCase):
             changes = [json.loads(line) for line in history("detect").splitlines()]
             self.assertEqual([(c["row"], c["kind"], c["before"], c["after"]) for c in changes],
                              [("trend", "trend", 1, 7)])
+
+    def test_packing_duration_from_a_recorded_toolchain_event_log(self):
+        history = board_history()
+        rows = {row: seconds for _, row, _, _, _, seconds, _ in history.build_samples(TOOLCHAIN_EVENTS)}
+        # 5041 measured packing at 903.689 s; upload is wall 1336.539317 s less execution
+        # 903.689909 s, input materialization 0.213833 s and queue 0.005860 s.
+        self.assertEqual(rows, {"packing execute": 903.689909, "packing upload": 432.629715})
+        # 5045 then saw 1448 s; the history detector's step test must flag it.
+        self.assertTrue(history.step(history.BUILD_METRIC, rows["packing execute"], 1448))
 
 
 if __name__ == "__main__":

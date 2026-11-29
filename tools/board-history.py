@@ -11,7 +11,11 @@ from pathlib import Path
 import re
 import sqlite3
 from statistics import median
+import subprocess
 import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "buck2"))
+import event_logs  # noqa: E402
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
@@ -31,6 +35,20 @@ NUMERIC = r"([0-9,.]+)"
 COMPARE = re.compile(rf"(.+) {NUMERIC} -> {NUMERIC}( B/session| B| KiB)? \(.*")
 TIME_WINDOW = 7
 WEEKLY_GOAL = "Weekly capacity"
+# The nightly toolchain build's Buck event log (tools/nightly-board.sh) yields one row per
+# executed action phase. Cached actions did not run and yield no row.
+BUILD_GOAL = "Toolchain build"
+BUILD_EVENTS = "toolchain-events.pb.zst"
+BUILD_METRIC = "build_seconds"
+BUILD_CONTRACT = json.dumps(["root//:hirsel-toolchain"])
+BUILD_ACTIONS = {  # (owner target, category, identifier) -> row stem
+    ("hirsel-core-driver", "rustc", "rlib [pic]"): "driver rlib",
+    ("toolchain-packages", "toolchain_packages", ""): "packing",
+    ("hirsel-toolchain", "toolchain_bundle", ""): "toolchain_bundle",
+}
+# Remote build durations swing with pool load; flag a step of a quarter and at least 30 s.
+BUILD_STEP_PERCENT = 25
+BUILD_STEP_SECONDS = 30
 # Noisy metrics go through the seven-sample trend test instead of the step test.
 # Hardware counters ride beside instructions:u without a gate, so the trend test is their only detector.
 HARDWARE = ("cycles", "cache_misses", "dtlb_load_misses")
@@ -117,6 +135,25 @@ def weekly_samples(report):
             yield WEEKLY_GOAL, row, "observed", metric, contract, value, None
 
 
+def build_samples(path):
+    """Execution and output upload seconds of each executed action in BUILD_ACTIONS.
+
+    A missing or undecodable log costs only the build rows; the board rows still append.
+    """
+    rows = []
+    try:
+        for command in event_logs.commands([path]) if path.is_file() else ():
+            stem = BUILD_ACTIONS.get((command["target"], command["category"], command["phase"]))
+            if stem is None or command["cached"] or command["failed"]:
+                continue
+            for phase, seconds in (("execute", command["wall"]), ("upload", command["upload"])):
+                rows.append((BUILD_GOAL, f"{stem} {phase}", "hirsel", BUILD_METRIC, BUILD_CONTRACT, seconds, None))
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        print(f"board-history: {path}: build durations skipped: {error}", file=sys.stderr)
+        return []
+    return rows
+
+
 def append(db, runs):
     for run in runs:
         if not run.is_dir():
@@ -147,14 +184,16 @@ def append(db, runs):
                 report.get("complete") is True, status,
             ))
             db.executemany("INSERT INTO samples VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                           ((run.name, *sample) for sample in samples(report)))
+                           ((run.name, *sample) for sample in [*samples(report), *build_samples(run / BUILD_EVENTS)]))
 
 
 def step(metric, before, after):
     change = abs(after - before)
     if metric == "bytes":
         return change >= 2048
-    limit = {"rss_bytes_per_session": 10, "max_rss_kib": 5}.get(metric, 2)
+    if metric == BUILD_METRIC and change < BUILD_STEP_SECONDS:
+        return False
+    limit = {"rss_bytes_per_session": 10, "max_rss_kib": 5, BUILD_METRIC: BUILD_STEP_PERCENT}.get(metric, 2)
     return 100 * change > limit * before
 
 

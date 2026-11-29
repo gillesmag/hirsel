@@ -141,7 +141,9 @@ board_environment
 build_toolchain() {
   local output
   taskset -c 8-11 python3 tools/buck2/prepare.py >&2 || return
-  output=$(taskset -c 8-11 .buck2/bin/buck2 build -j4 --show-json-output //:hirsel-toolchain) || return
+  # board-history.py append reads the event log for the build and upload duration rows.
+  output=$(taskset -c 8-11 .buck2/bin/buck2 build -j4 --show-json-output //:hirsel-toolchain \
+    --event-log "$run/toolchain-events.pb.zst") || return
   python3 -c 'import json, sys; print(json.load(sys.stdin)["root//:hirsel-toolchain"])' <<<"$output"
 }
 

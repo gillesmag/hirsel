@@ -214,11 +214,15 @@ def commands(paths):
                     continue
                 seen.add(key)
                 wall = metadata['execution_time_us'] / 1e6
+                # Output upload: the command's wall time less execution, input materialization and queue.
+                upload = (metadata['wall_time_us'] - metadata['execution_time_us']
+                          - metadata.get('input_materialization_duration_us', 0)
+                          - (metadata.get('queue_duration_us') or 0)) / 1e6
                 props = {p['name']: p['value'] for p in remote['details']['platform']['properties']}
                 yield dict(target=target, display=display, profile=profile, phase=phase,
                            category=category, digest=remote['action_digest'], cached=remote['cache_hit'],
                            failed=failed or details.get('signed_exit_code', 0) != 0,
-                           wall=wall, end=start[0] + start[1] / 1e9 + wall,
+                           wall=wall, upload=max(upload, 0), end=start[0] + start[1] / 1e9 + wall,
                            cpu=int(props.get('cpu_count', 1)), memory_kb=int(props.get('memory_kb', 0)))
 
 
