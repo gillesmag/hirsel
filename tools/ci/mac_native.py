@@ -18,6 +18,14 @@ SUITES = {
     "hirsel-core-rt": ("--lib", (
         "tls::tests::platform::system_trust_laws",
     )),
+    "hirsel-native-link": ("--lib", (
+        "module_link::tests::a_link_resolves_each_reference_kind_to_its_laid_out_target",
+        "module_link::tests::a_link_resolves_the_aarch64_reference_forms",
+        "module_link::tests::a_link_refuses_what_a_module_cannot_hold",
+        "module_link::tests::local_data_aarch64_relocations_keep_the_symbol_offset",
+        "module_link::tests::local_data_pc32_uses_instruction_end_and_checks_target",
+        "module_link::tests::pc32_text_accepts_both_signed_limits_and_refuses_overflow",
+    )),
     "hirsel-llvm": ("--lib", (
         "core::target_tests::linux_c_results_execute_with_mixed_fields_padding_and_hfas",
         "core::target_tests::checked_arithmetic_preserves_status_context_and_cause_copies",

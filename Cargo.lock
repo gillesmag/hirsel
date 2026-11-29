@@ -1058,6 +1058,7 @@ dependencies = [
  "hirsel-intern",
  "hirsel-llvm-lazy",
  "hirsel-mod",
+ "hirsel-native-link",
  "hirsel-pack",
  "hirsel-pkg",
  "hirsel-prof",
@@ -1065,7 +1066,6 @@ dependencies = [
  "hirsel-rt-kernel",
  "hirsel-sdk",
  "hirsel-tape-format",
- "iced-x86",
  "libc",
  "mimalloc",
  "miniz_oxide",
@@ -1408,6 +1408,19 @@ dependencies = [
  "hirsel-guard",
  "hirsel-reviewed-corpus",
  "serde",
+]
+
+[[package]]
+name = "hirsel-native-link"
+version = "0.2.0-pre"
+dependencies = [
+ "hirsel-core-ids",
+ "hirsel-core-ir",
+ "hirsel-core-layout",
+ "hirsel-guard",
+ "hirsel-mod",
+ "iced-x86",
+ "object 0.40.0",
 ]
 
 [[package]]

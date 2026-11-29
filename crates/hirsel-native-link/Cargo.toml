@@ -1,0 +1,18 @@
+[package]
+name = "hirsel-native-link"
+version = "0.2.0-pre"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+hirsel-core-ids = { path = "../hirsel-core-ids" }
+hirsel-core-ir = { path = "../hirsel-core-ir" }
+hirsel-core-layout = { path = "../hirsel-core-layout" }
+hirsel-mod = { path = "../hirsel-mod" }
+iced-x86 = { version = "=1.21.0", default-features = false, features = ["std", "decoder"] }
+object = { version = "=0.40.0", default-features = false, features = ["archive", "elf", "macho", "names", "read_core", "std", "write"] }
+
+[dev-dependencies]
+hirsel-guard = { path = "../hirsel-guard" }

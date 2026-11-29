@@ -5,14 +5,13 @@ use crate::{CheckProduct, NativeStop, PackExportDecl};
 use hirsel_core_ids::{ContentHash, DefPath};
 use hirsel_core_ir::Identity;
 use hirsel_core_layout::{Arch, Target};
+use hirsel_native_link::module_link as link;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::sync::Arc;
 
 #[path = "native_module/activation.rs"]
 mod activation;
-#[path = "module_link.rs"]
-pub(super) mod link;
 
 fn baseline_fma(target: Target) -> Option<&'static [u8]> {
     match target.arch() {

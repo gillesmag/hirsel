@@ -1,7 +1,7 @@
 use super::*;
 use crate::code_admission::admit_bundle;
-use crate::native::module::link;
 use hirsel_compiler::PublishRequest;
+use hirsel_native_link::module_link as link;
 use std::io::{BufRead, Read, Write};
 
 /// Resolve a Store export under ordinary admission, then check the exact file-declared

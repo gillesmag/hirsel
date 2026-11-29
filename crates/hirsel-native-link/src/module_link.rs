@@ -18,13 +18,12 @@ use object::{
 use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(test)]
-#[path = "module_link/tests.rs"]
 mod tests;
 
 /// An entry the image exports: optional explicit entry identity (else derived from
 /// `symbol`), its exported function symbol, optional PROG-9 descriptor symbol, the
 /// PACK-14 `hirsel.pack-export.v1` signature digest, and whether it waits.
-pub(crate) struct Root<'a> {
+pub struct Root<'a> {
     pub role: hirsel_mod::EntryRole,
     pub identity: Option<ContentHash>,
     pub symbol: &'a str,
@@ -36,7 +35,7 @@ pub(crate) struct Root<'a> {
 /// The closed adapters a Place's instances define for its binding table, named
 /// by the code identity of each one's local callable descriptor.
 #[derive(Default)]
-pub(crate) struct Binding {
+pub struct Binding {
     /// One row per closed adapter; its text offset is filled at link.
     pub candidates: Vec<hirsel_mod::BindingCandidate>,
     /// The table's `fact`, `key` and `release` adapters.
@@ -328,7 +327,7 @@ fn data_target(
 }
 
 /// Link `objects` into an image whose entries are `roots`.
-pub(crate) fn link(
+pub fn link(
     header: Header,
     objects: &[&[u8]],
     roots: &[Root<'_>],

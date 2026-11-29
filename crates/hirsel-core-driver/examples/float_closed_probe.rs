@@ -1,7 +1,6 @@
 //! Link a native FMA probe with private helper objects using the PACK-2 module linker.
 //! The control module supplies the host ABI, target and program-root signature.
-#[path = "../src/module_link.rs"]
-mod module_link;
+use hirsel_native_link::module_link;
 hirsel_guard::install!();
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -28,6 +27,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut header = module.header;
     header.coreir = hirsel_core_ids::ContentHash::of_parts("float probe", inputs.iter().copied());
     let root = module_link::Root {
+        role: entry.role,
         identity: Some(entry.identity),
         symbol: "probe",
         descriptor: None,
