@@ -1,7 +1,7 @@
 use hirsel_wire_bench::Result;
 use hirsel_wire_bench::codec::{
     self, Bad, CallCredit, Caller, Done, Entry, Fault, Frame, Group, LocalDone, LocalItem, Outcome,
-    Part, Recovery, Refusal, Room, Row, StreamId, Want, WindowWant,
+    Part, PartKind, Recovery, Refusal, Room, Row, StreamId, Want, WindowWant,
 };
 
 const N: u32 = 0x01020304;
@@ -220,8 +220,7 @@ fn frame(name: &str) -> Frame {
         "send_direct" => Frame::Send(7, Some(8), bytes("aabb")),
         "live_all_fields" => Frame::Live(vec![Part {
             sub: 7,
-            complete: true,
-            you: Some(8),
+            kind: PartKind::Complete(Some(8)),
             incarnation: (0x0706050403020100, 0x0f0e0d0c0b0a0908),
             revision: V,
             snapshot: true,
@@ -231,7 +230,6 @@ fn frame(name: &str) -> Frame {
             left: vec![10],
             gap: 11,
             lost: 12,
-            full: true,
         }]),
         other => {
             let outcome = match other {
@@ -336,7 +334,7 @@ fn frame_vectors_match_w3a_and_decode_strictly() -> Result<()> {
             );
         }
     }
-    println!("matched {} canonical hirsel.6 vectors", vectors.len());
+    println!("matched {} canonical hirsel.7 vectors", vectors.len());
     assert!(codec::decode(&[255; 16]).is_err());
     assert!(codec::decode(&bytes("0000000000000000ffffffff")).is_err());
     Ok(())

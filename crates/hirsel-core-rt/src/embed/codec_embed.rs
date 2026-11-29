@@ -282,7 +282,7 @@ impl SessionEnd {
 
 #[cfg(test)]
 mod tests {
-    use super::super::codec::{Caller, Entry, Frame, Part, StreamId, Want};
+    use super::super::codec::{Caller, Entry, Frame, Part, PartKind, StreamId, Want};
     use super::*;
 
     fn hex(s: &str) -> Vec<u8> {
@@ -359,8 +359,7 @@ mod tests {
             (
                 Frame::Live(vec![Part {
                     sub: 7,
-                    complete: true,
-                    you: Some(8),
+                    kind: PartKind::Complete(Some(8)),
                     incarnation: (0x0706050403020100, 0x0f0e0d0c0b0a0908),
                     revision: 0x0102030405060708,
                     snapshot: true,
@@ -376,9 +375,8 @@ mod tests {
                     left: vec![10],
                     gap: 11,
                     lost: 12,
-                    full: true,
                 }]),
-                "0b000000 01000000 07000000 01 01000000 08000000 000102030405060708090a0b0c0d0e0f 0807060504030201 01 01000000 09000000 02 10000000 000102030405060708090a0b0c0d0e0f 01000000 09000000 01000000 02000000 aabb 01000000 09000000 01 02000000 cafe 01000000 0a000000 0b000000 0c000000 01",
+                "0b000000 01000000 07000000 00000000 01000000 08000000 000102030405060708090a0b0c0d0e0f 0807060504030201 01 01000000 09000000 02 10000000 000102030405060708090a0b0c0d0e0f 01000000 09000000 01000000 02000000 aabb 01000000 09000000 01 02000000 cafe 01000000 0a000000 0b000000 0c000000",
             ),
             // frame-vectors.json `window_refused`: tag 14, epoch, head bytes, maximum bytes.
             (

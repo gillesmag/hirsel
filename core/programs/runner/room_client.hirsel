@@ -1,5 +1,5 @@
 // The Hirsel-side room client (docs/spec/webrtc.md RTC-8, follow-up F1): one runner.room
-// membership on a hirsel.6 session (wire_client), the roster as the relay tells it, and the
+// membership on a hirsel.7 session (wire_client), the roster as the relay tells it, and the
 // RoomIn and RoomOut the signaling adapter reads and writes. The roster follows the SDK's
 // (sdk/client/room.ts, docs/spec/sdk.md#rooms), so both clients agree on every Part.
 // One life of a room's roster: the 16 bytes the relay drew, in order.
@@ -8,8 +8,8 @@ pub type Incarnation: key + send = Incarnation(Inline[u8, 16])
 // Each room Part is its head, then its Joined, Message and Left entries in that order, then
 // PartEnd. Lost says messages were dropped: before a Part's head when the relay reports a gap,
 // or alone when the session or membership ended, after which nothing more of it arrives.
-pub type RoomIn[M]: send = Part(Incarnation, u64, bool, bool) | PartEnd | Joined(u32, store.Caller)
-    | Left(u32) | Message(u32, M) | Lost
+pub type RoomIn[M]: send = Part(Incarnation, u64, runner.PartKind, bool) | PartEnd | Joined(u32,
+    store.Caller) | Left(u32) | Message(u32, M) | Lost
 
 pub type RoomOut[M]: send = ToPeer(u32, M) | ToRoom(M)
 
@@ -17,7 +17,7 @@ pub type RoomError: send = Connect(std.wsock.Error) | Encode(std.codec.EncodeErr
     std.codec.DecodeError) | Disorder(u64, u64) | Closed
 
 // The roster as the relay has told it. A Part from another incarnation replaces it. A
-// `complete` Part on the same incarnation starts a new membership's image: each peer it shows
+// `Complete` Part on the same incarnation starts a new membership's image: each peer it shows
 // continues, and a peer it has not shown by the Part with `snapshot` set has left. `revision`
 // is the membership revision at which `peers` is complete, None while an image is partial;
 // `at` is the newest revision told in this incarnation, which a later Part never lowers.
@@ -107,7 +107,7 @@ fn forget(mut pending: Option[List[u32]], peer: u32) {
 // already told is out of order, and nothing of it is applied.
 pub fn apply(mut r: Roster, part: runner.Part) -> Result[Change, RoomError] {
     let mut change = Change(renewed: false, joined: list.new(), left: list.new())
-    if part.full {
+    if part.kind == Delta(true) {
         return Ok(take change)
     }
     if r.incarnation != Some(part.incarnation) {
@@ -123,7 +123,7 @@ pub fn apply(mut r: Roster, part: runner.Part) -> Result[Change, RoomError] {
         if part.revision < r.at {
             return Error(Disorder(r.at, part.revision))
         }
-        if part.complete {
+        if let Complete(_) = part.kind {
             let mut shown: List[u32] = list.with_capacity(list.len(r.peers))
             for (peer, _) in r.peers {
                 list.push(mut shown, peer)
@@ -169,11 +169,7 @@ pub fn apply(mut r: Roster, part: runner.Part) -> Result[Change, RoomError] {
 // so a Part that fails applies nothing.
 pub fn take_part[M: codec](mut m: Member, message: std.codec.Codec[M], part: runner.Part,
     mut into: List[RoomIn[M]]) -> Result[(), RoomError] {
-    if part.complete {
-        m.you = None
-        m.full = false
-    }
-    if part.full {
+    if part.kind == Delta(true) {
         m.full = true
         m.you = None
         return Ok(())
@@ -184,14 +180,14 @@ pub fn take_part[M: codec](mut m: Member, message: std.codec.Codec[M], part: run
         list.push(mut messages, Message(from, take value))
     }
     let _ = apply(mut m.roster, part)?
-    if let Some(peer) = part.you {
-        m.you = Some(peer)
+    if let Complete(you) = part.kind {
+        m.you = you
         m.full = false
     }
     if part.gap != 0u32 {
         list.push(mut into, Lost)
     }
-    list.push(mut into, Part(incarnation_of(part.incarnation), part.revision, part.complete,
+    list.push(mut into, Part(incarnation_of(part.incarnation), part.revision, part.kind,
         part.snapshot))
     for (peer, caller) in part.joined {
         list.push(mut into, Joined(peer, clone(caller)))

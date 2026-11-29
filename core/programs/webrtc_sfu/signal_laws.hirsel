@@ -215,7 +215,7 @@ fn base_layer() -> router.Target {
 // session but takes every control call and fence.
 fn opened_room(net: Net, clock: Clock, seed: u64, loss: Loss) -> Sig waits {
     let mut r = adapter_room(net, clock, seed, loss)
-    enter_room(mut r, Part(inc_of(1), 5, true, true))
+    enter_room(mut r, Part(inc_of(1), 5, Complete(None), true))
     enter_room(mut r, Joined(YOU, anon_caller()))
     for p in 1u32 .. 4u32 {
         enter_room(mut r, Joined(p, anon_caller()))
@@ -517,18 +517,18 @@ fn loss_run(net: Net, clock: Clock, loss: Loss) waits {
     }
     match loss {
         Continued => {
-            enter_room(mut r, Part(inc_of(1), 6, false, false))
+            enter_room(mut r, Part(inc_of(1), 6, Delta(false), false))
             enter_room(mut r, Left(1))
             enter_room(mut r, PartEnd)
             chatter_all(mut r, 8)
-            enter_room(mut r, Part(inc_of(1), 7, false, true))
+            enter_room(mut r, Part(inc_of(1), 7, Delta(false), true))
             enter_room(mut r, PartEnd)
         },
         Image => {
             // The service rejoined as peer 10, and the image still lists its old 9.
             signal.you(mut r.a, None)
             signal.you(mut r.a, Some(10))
-            enter_room(mut r, Part(inc_of(1), 6, true, true))
+            enter_room(mut r, Part(inc_of(1), 6, Complete(None), true))
             enter_room(mut r, Joined(YOU, anon_caller()))
             enter_room(mut r, Joined(2, anon_caller()))
             enter_room(mut r, Joined(3, anon_caller()))
@@ -539,22 +539,22 @@ fn loss_run(net: Net, clock: Clock, loss: Loss) waits {
             }
         },
         LeftInSnapshot => {
-            enter_room(mut r, Part(inc_of(1), 6, false, true))
+            enter_room(mut r, Part(inc_of(1), 6, Delta(false), true))
             enter_room(mut r, Left(1))
             enter_room(mut r, PartEnd)
         },
         Stale => {
-            enter_room(mut r, Part(inc_of(1), 4, false, true))
+            enter_room(mut r, Part(inc_of(1), 4, Delta(false), true))
             enter_room(mut r, PartEnd)
             chatter_all(mut r, 40)
             if !signal.lost(r.a) {
                 fail_in(loss, "a stale snapshot resumed the room")
             }
-            enter_room(mut r, Part(inc_of(1), 6, false, true))
+            enter_room(mut r, Part(inc_of(1), 6, Delta(false), true))
             enter_room(mut r, PartEnd)
         },
         Incarnation => {
-            enter_room(mut r, Part(inc_of(2), 1, true, true))
+            enter_room(mut r, Part(inc_of(2), 1, Complete(None), true))
             enter_room(mut r, Joined(YOU, anon_caller()))
             for p in 1u32 .. 4u32 {
                 enter_room(mut r, Joined(p, anon_caller()))
@@ -563,11 +563,11 @@ fn loss_run(net: Net, clock: Clock, loss: Loss) waits {
         },
         Headless => {
             enter_room(mut r, Joined(4, anon_caller()))
-            enter_room(mut r, Part(inc_of(1), 6, false, true))
+            enter_room(mut r, Part(inc_of(1), 6, Delta(false), true))
             enter_room(mut r, PartEnd)
         },
         Unheralded => {
-            enter_room(mut r, Part(inc_of(1), 6, true, true))
+            enter_room(mut r, Part(inc_of(1), 6, Complete(None), true))
             step_now(mut r)
             let PublicationId(gone) = pub_for(r, 1)
             say_as(mut r, 2, Unsubscribe(gone))
@@ -757,7 +757,7 @@ fn reoffer_run(net: Net, clock: Clock) waits {
 /// snapshot, a scratch roster seeded from the pre-gap one under a new membership, a
 /// comparison made at the Part head before the Part's own entries, entries with no
 /// head, or a different incarnation's wrap_signal-numbered peer), resumes before a gone
-/// peer's revoke returns, applies an entry of an unheralded `complete` Part before
+/// peer's revoke returns, applies an entry of an unheralded `Complete` Part before
 /// suspending, or admits the service's own number from before its rejoin.
 /// oracle: RTC-8 by hand, from captures at each unit's writer read by the browsers'
 /// own SRTP ends and from each unit's router after every turn. From `Lost` no RTP is

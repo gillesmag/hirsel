@@ -45,7 +45,7 @@ fn client_agrees(relay: RoomRelay, m: room_client.Member) -> bool {
 
 // Flushes one Part to the watcher, gives it to the client and checks it. Returns the Part.
 // After a Part without `snapshot`, the revision is None while a new image is partial (a
-// `complete` Part, or a new incarnation) and otherwise stays at the last snapshot, as in F2.
+// `Complete` Part, or a new incarnation) and otherwise stays at the last snapshot, as in F2.
 fn client_take(mut relay: RoomRelay, rounds: Latest[RoundAt], mut watcher: RoomOwner,
     mut m: room_client.Member, mut into: List[room_client.RoomIn[u32]], code: u64) -> Result[Part,
     u64] {
@@ -53,7 +53,10 @@ fn client_take(mut relay: RoomRelay, rounds: Latest[RoundAt], mut watcher: RoomO
         return Error(code)
     }
     let before = m.roster.revision
-    let image = part.complete || m.roster.incarnation != Some(part.incarnation)
+    let image = match part.kind {
+        Complete(_) => true,
+        Delta(_) => m.roster.incarnation != Some(part.incarnation),
+    }
     if let Error(_) = room_client.take_part(mut m, std.codec.of_u32(), part, mut into) {
         return Error(code + 1u64)
     }
@@ -127,8 +130,9 @@ fn room_client_follows_relay_roster() -> Result[(), u64] {
     let mut back = room_law_seed_desk(mut relay, rounds, RoomSession(low: 5u64, high: 0u64), to,
         inbox, owner, seat)
     let image = client_take(mut relay, rounds, mut back, mut m, mut into, 140u64)?
-    if !image.complete || !image.snapshot || m.you != Some(5u32) || m.roster.revision != Some(
-        9u64) || m.roster.incarnation != Some((0x0706050403020100u64, 0x0f0e0d0c0b0a0908u64)) {
+    if image.kind != Complete(Some(5u32)) || !image.snapshot || m.you != Some(5u32) ||
+        m.roster.revision != Some(9u64) || m.roster.incarnation != Some((0x0706050403020100u64,
+        0x0f0e0d0c0b0a0908u64)) {
         return Error(3u64)
     }
     // A Part replayed from before the gap is out of order and changes nothing.
@@ -148,7 +152,7 @@ fn room_client_follows_relay_roster() -> Result[(), u64] {
         return Error(6u64)
     }
     // Three members refill it as peers 1 to 3, then the watcher returns as peer 4. Its image
-    // of four joins takes two Parts at a 146-byte Live limit (8 Live, 59 Part, then 23 per
+    // of four joins takes two Parts at a 146-byte Live limit (8 Live, 65 Complete, then 23 per
     // join: three, then one): the revision is None after the first and 5 (the roster's 1 and
     // four admissions) at the second. The old roster's peer 5 is in no new Part, so a client
     // that kept the old roster would still hold it.

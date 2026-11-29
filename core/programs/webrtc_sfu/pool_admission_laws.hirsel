@@ -85,7 +85,7 @@ fn viewer_publish_run(net: Net, clock: Clock) waits {
         revoke_limits(), role_embed()))
     signal.you_in(mut t.p, room, Some(YOU))
     // Peer 1 joins as a publisher; peer 2 joins as a read-only viewer.
-    signal.enter(mut t.p, room, Part(inc_of(1), 2, true, true))
+    signal.enter(mut t.p, room, Part(inc_of(1), 2, Complete(None), true))
     signal.enter(mut t.p, room, Joined(YOU, law_caller(b"sfu")))
     signal.enter(mut t.p, room, Joined(1, law_caller(b"publisher")))
     signal.enter(mut t.p, room, Joined(2, law_caller(b"viewer")))
@@ -118,7 +118,7 @@ fn viewer_publish_run(net: Net, clock: Clock) waits {
     }
     // Peer 3 ("capped") joins after peer 1: Embed.admit inspects PeerJoin.roster, sees
     // peer 1 already holds publish rights, and denies publish to peer 3 as well.
-    signal.enter(mut t.p, room, Part(inc_of(1), 3, false, false))
+    signal.enter(mut t.p, room, Part(inc_of(1), 3, Delta(false), false))
     signal.enter(mut t.p, room, Joined(3, law_caller(b"capped")))
     signal.enter(mut t.p, room, PartEnd)
     if signal.room_rights(t.p, room, 3) != Some(signal.PeerRights(publish: false)) {
@@ -158,7 +158,7 @@ fn viewer_publish_run(net: Net, clock: Clock) waits {
     }
     // Same-incarnation signaling recovery preserves each surviving seat's capability.
     signal.enter(mut t.p, room, Lost)
-    signal.enter(mut t.p, room, Part(inc_of(1), 4, true, true))
+    signal.enter(mut t.p, room, Part(inc_of(1), 4, Complete(None), true))
     signal.enter(mut t.p, room, Joined(YOU, law_caller(b"sfu")))
     signal.enter(mut t.p, room, Joined(1, law_caller(b"publisher")))
     signal.enter(mut t.p, room, Joined(2, law_caller(b"viewer")))
@@ -269,7 +269,7 @@ fn empty_reclaim_run(net: Net, clock: Clock) waits {
     }
     // Peer 2 joins: still occupied, no duplicate Occupied.
     let mark1 = list.len(reports)
-    signal.enter(mut t.p, a, Part(inc_of(1), 3, false, false))
+    signal.enter(mut t.p, a, Part(inc_of(1), 3, Delta(false), false))
     signal.enter(mut t.p, a, Joined(2, anon_caller()))
     signal.enter(mut t.p, a, PartEnd)
     pool_tick(mut t)
@@ -298,7 +298,7 @@ fn empty_reclaim_run(net: Net, clock: Clock) waits {
         fail("Empty fired before idle_ns elapsed after last peer left")
     }
     // Peer 3 joins before idle_ns expires: cancels the idle timer without flicker.
-    signal.enter(mut t.p, a, Part(inc_of(1), 4, false, false))
+    signal.enter(mut t.p, a, Part(inc_of(1), 4, Delta(false), false))
     signal.enter(mut t.p, a, Joined(3, anon_caller()))
     signal.enter(mut t.p, a, PartEnd)
     for _ in 0u64 .. 80 {
@@ -337,7 +337,7 @@ fn empty_reclaim_run(net: Net, clock: Clock) waits {
     }
     // Peer 4 joins after Empty: raises Occupied; leaves -> raises Empty again after idle_ns.
     let mark6 = list.len(reports)
-    signal.enter(mut t.p, a, Part(inc_of(1), 5, false, false))
+    signal.enter(mut t.p, a, Part(inc_of(1), 5, Delta(false), false))
     signal.enter(mut t.p, a, Joined(4, anon_caller()))
     signal.enter(mut t.p, a, PartEnd)
     pool_tick(mut t)

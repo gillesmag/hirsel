@@ -1,6 +1,6 @@
 import type {Caller, StreamId} from './persistence.js';
 
-// The wire frames and the values they carry (hirsel.6).
+// The wire frames and the values they carry (hirsel.7).
 export type Option<T> = {tag: 'None'} | {tag: 'Some'; value: T};
 export type Recovery = {tag: 'Recovered' | 'Unrecovered' | 'Participating'};
 export interface Want {
@@ -28,12 +28,13 @@ export type Group = {tag: 'Complete'; values: [number, Uint8Array, SlotRow[]]}
 export interface Done {stream: StreamId; p: bigint; outcome: Outcome<Uint8Array>}
 export interface LocalDone {id: bigint; outcome: Outcome<Uint8Array>}
 export type Entry = {tag: 'Ready'; value: number} | {tag: 'Resolve'; values: [number, Uint8Array]} | {tag: 'Gone'};
+export type PartKind = {tag: 'Complete'; value: Option<number>} | {tag: 'Delta'; value: boolean};
 export interface Part {
-  sub: number; complete: boolean; you: Option<number>;
+  sub: number; kind: PartKind;
   incarnation: [bigint, bigint]; revision: bigint; snapshot: boolean;
   joined: [number, Caller][];
   states: [number, Option<Uint8Array>][]; msgs: [number, boolean, Uint8Array][];
-  left: number[]; gap: number; lost: number; full: boolean;
+  left: number[]; gap: number; lost: number;
 }
 export type Frame = {tag: 'Hello'; values: [Option<Uint8Array>, Want[], WindowWant]}
   | {tag: 'Call'; values: [CallItem[], LocalItem[]]}

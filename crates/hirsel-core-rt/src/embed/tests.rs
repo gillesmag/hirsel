@@ -5,8 +5,8 @@ use super::{
     abi::*,
     account::{CALL_BASE_BYTES, PROGRESS_RESERVE, SESSION_BASE_BYTES},
     codec::{
-        Caller, Change, Entry, Frame, Group, KeyedDone, MessageIn, Outcome, Part, RoomEvent, Row,
-        SessionEnd, StreamId, SubEnd, Want,
+        Caller, Change, Entry, Frame, Group, KeyedDone, MessageIn, Outcome, Part, PartKind,
+        RoomEvent, Row, SessionEnd, StreamId, SubEnd, Want,
     },
     registry::{RuntimeState, registry, test_hooks::PauseHandle},
     ws,
@@ -579,8 +579,7 @@ unsafe extern "C" fn mock_place_entry(
                                 // Room join: emit initial membership Part.
                                 let live = Frame::Live(vec![Part {
                                     sub,
-                                    complete: true,
-                                    you: Some(1),
+                                    kind: PartKind::Complete(Some(1)),
                                     incarnation: (10, 20),
                                     revision: 1,
                                     snapshot: true,
@@ -596,7 +595,6 @@ unsafe extern "C" fn mock_place_entry(
                                     left: vec![],
                                     gap: 0,
                                     lost: 0,
-                                    full: false,
                                 }]);
                                 send_ws_bytes(
                                     &mut unit,
@@ -608,8 +606,7 @@ unsafe extern "C" fn mock_place_entry(
                         Frame::Send(sub, to, msg) => {
                             let live = Frame::Live(vec![Part {
                                 sub,
-                                complete: false,
-                                you: None,
+                                kind: PartKind::Delta(false),
                                 incarnation: (10, 20),
                                 revision: 2,
                                 snapshot: false,
@@ -619,7 +616,6 @@ unsafe extern "C" fn mock_place_entry(
                                 left: vec![],
                                 gap: 0,
                                 lost: 0,
-                                full: false,
                             }]);
                             send_ws_bytes(
                                 &mut unit,
@@ -630,8 +626,7 @@ unsafe extern "C" fn mock_place_entry(
                         Frame::Set(sub, st) => {
                             let live = Frame::Live(vec![Part {
                                 sub,
-                                complete: false,
-                                you: None,
+                                kind: PartKind::Delta(false),
                                 incarnation: (10, 20),
                                 revision: 2,
                                 snapshot: false,
@@ -641,7 +636,6 @@ unsafe extern "C" fn mock_place_entry(
                                 left: vec![],
                                 gap: 0,
                                 lost: 0,
-                                full: false,
                             }]);
                             send_ws_bytes(
                                 &mut unit,

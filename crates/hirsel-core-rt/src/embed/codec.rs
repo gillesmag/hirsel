@@ -477,10 +477,15 @@ pub struct KeyedDone {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PartKind {
+    Complete(Option<u32>),
+    Delta(bool),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Part {
     pub sub: u32,
-    pub complete: bool,
-    pub you: Option<u32>,
+    pub kind: PartKind,
     pub incarnation: (u64, u64),
     pub revision: u64,
     pub snapshot: bool,
@@ -490,7 +495,6 @@ pub struct Part {
     pub left: Vec<u32>,
     pub gap: u32,
     pub lost: u32,
-    pub full: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -714,8 +718,16 @@ impl Frame {
                 w.put_u32(11);
                 w.put_list(parts, |w, p| {
                     w.put_u32(p.sub);
-                    w.put_bool(p.complete);
-                    w.put_option(p.you.as_ref(), |w, &id| w.put_u32(id));
+                    match p.kind {
+                        PartKind::Complete(you) => {
+                            w.put_u32(0);
+                            w.put_option(you.as_ref(), |w, &id| w.put_u32(id));
+                        }
+                        PartKind::Delta(full) => {
+                            w.put_u32(1);
+                            w.put_bool(full);
+                        }
+                    }
                     w.put_u64(p.incarnation.0);
                     w.put_u64(p.incarnation.1);
                     w.put_u64(p.revision);
@@ -736,7 +748,6 @@ impl Frame {
                     w.put_list(&p.left, |w, &id| w.put_u32(id));
                     w.put_u32(p.gap);
                     w.put_u32(p.lost);
-                    w.put_bool(p.full);
                 });
             }
             Self::Window(epoch, demand, calls, bytes) => {
@@ -900,8 +911,11 @@ impl Frame {
                 let parts = r.take_list(|r| {
                     Ok(Part {
                         sub: r.take_u32()?,
-                        complete: r.take_bool()?,
-                        you: r.take_option(|r| r.take_u32())?,
+                        kind: match r.take_u32()? {
+                            0 => PartKind::Complete(r.take_option(|r| r.take_u32())?),
+                            1 => PartKind::Delta(r.take_bool()?),
+                            _ => return Err(DecodeErr("invalid room part tag")),
+                        },
                         incarnation: (r.take_u64()?, r.take_u64()?),
                         revision: r.take_u64()?,
                         snapshot: r.take_bool()?,
@@ -914,7 +928,6 @@ impl Frame {
                         left: r.take_list(|r| r.take_u32())?,
                         gap: r.take_u32()?,
                         lost: r.take_u32()?,
-                        full: r.take_bool()?,
                     })
                 })?;
                 Self::Live(parts)

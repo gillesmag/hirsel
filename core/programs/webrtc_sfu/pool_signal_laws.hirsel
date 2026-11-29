@@ -143,7 +143,7 @@ fn pub_in(t: PoolSig, room: peer.RoomId, p: u32) -> u64 {
 
 // The roster of `room` at `revision` of incarnation 1: the service, `first` and `second`.
 fn pool_roster(mut t: PoolSig, room: peer.RoomId, revision: u64, first: u32, second: Option[u32]) {
-    signal.enter(mut t.p, room, Part(inc_of(1), revision, true, true))
+    signal.enter(mut t.p, room, Part(inc_of(1), revision, Complete(None), true))
     signal.enter(mut t.p, room, Joined(YOU, anon_caller()))
     signal.enter(mut t.p, room, Joined(first, anon_caller()))
     if let Some(p) = second {
@@ -250,7 +250,7 @@ fn per_room_loss_run(net: Net, clock: Clock) waits {
         }
         // A new peer of b joins and offers a second into the loss.
         if k == 200 {
-            signal.enter(mut t.p, b, Part(inc_of(1), 6, false, false))
+            signal.enter(mut t.p, b, Part(inc_of(1), 6, Delta(false), false))
             signal.enter(mut t.p, b, Joined(4, anon_caller()))
             signal.enter(mut t.p, b, PartEnd)
             pool_say(mut t, b, 4, Offer(1, unit_offer(2, b"96", b"97", b"1", b"3")))

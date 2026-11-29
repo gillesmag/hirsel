@@ -1,5 +1,5 @@
 //! Room peer roster and state machine matching `sdk/client/room.ts` + EMB-4.
-use super::codec::{MessageIn, Part, Peer, PeerState, PeersChange, RoomEvent};
+use super::codec::{MessageIn, Part, PartKind, Peer, PeerState, PeersChange, RoomEvent};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Room peer roster and state machine matching `sdk/client/room.ts` + EMB-4.
@@ -36,11 +36,15 @@ impl RoomState {
         let mut renewed = false;
         let mut pre_left: Vec<u64> = Vec::new();
 
-        if part.complete {
-            self.self_peer = None;
+        let full = matches!(part.kind, PartKind::Delta(true));
+        if let PartKind::Complete(you) = part.kind {
+            self.self_peer = you.map(u64::from);
+            if you.is_some() {
+                self.owed_state = self.stored_state.is_some();
+            }
             self.full = false;
         }
-        if !part.full {
+        if !full {
             let mut inc = [0u8; 16];
             inc[..8].copy_from_slice(&part.incarnation.0.to_le_bytes());
             inc[8..16].copy_from_slice(&part.incarnation.1.to_le_bytes());
@@ -51,15 +55,10 @@ impl RoomState {
                 self.unconfirmed = None;
                 self.incarnation = Some(inc);
                 self.revision = None;
-            } else if part.complete {
+            } else if matches!(part.kind, PartKind::Complete(_)) {
                 self.unconfirmed = Some(self.peers.keys().copied().collect());
                 self.revision = None;
             }
-        }
-        if let Some(you) = part.you {
-            self.self_peer = Some(u64::from(you));
-            self.full = false;
-            self.owed_state = self.stored_state.is_some();
         }
         let mut joined_peers: Vec<Peer> = Vec::new();
         let mut state_changes: Vec<PeerState> = Vec::new();
@@ -129,7 +128,7 @@ impl RoomState {
                     post_left.push(pid);
                 }
             }
-            if part.snapshot && !part.full {
+            if part.snapshot && !full {
                 if let Some(unc) = self.unconfirmed.take() {
                     for pid in unc {
                         if self.peers.remove(&pid).is_some() {
@@ -139,7 +138,7 @@ impl RoomState {
                 }
                 self.revision = Some(part.revision);
             }
-            if part.full {
+            if full {
                 self.full = true;
                 self.self_peer = None;
             }
@@ -162,7 +161,7 @@ impl RoomState {
                     all_left.push(pid);
                 }
             }
-            if part.snapshot && !part.full {
+            if part.snapshot && !full {
                 if let Some(unc) = self.unconfirmed.take() {
                     for pid in unc {
                         if self.peers.remove(&pid).is_some() {
@@ -172,7 +171,7 @@ impl RoomState {
                 }
                 self.revision = Some(part.revision);
             }
-            if part.full {
+            if full {
                 self.full = true;
                 self.self_peer = None;
             }
@@ -201,7 +200,7 @@ impl RoomState {
         if part.lost > 0 {
             events.push(RoomEvent::Lost(u64::from(part.lost)));
         }
-        if part.full {
+        if full {
             events.push(RoomEvent::Full);
         }
         events
@@ -219,8 +218,7 @@ mod tests {
         // First Full Part (zero incarnation): must emit Full ONLY, no Peers event.
         let full_part = Part {
             sub: 1,
-            complete: true,
-            you: None,
+            kind: PartKind::Delta(true),
             incarnation: (0, 0),
             revision: 0,
             snapshot: false,
@@ -230,7 +228,6 @@ mod tests {
             left: vec![],
             gap: 0,
             lost: 0,
-            full: true,
         };
         assert_eq!(room.apply_part(&full_part), vec![RoomEvent::Full]);
         assert_eq!(room.incarnation, None);
@@ -239,8 +236,7 @@ mod tests {
         // must emit pre-message Peers -> Message -> post-message Peers -> Gap -> Lost.
         let mixed = Part {
             sub: 1,
-            complete: true,
-            you: Some(2),
+            kind: PartKind::Complete(Some(2)),
             incarnation: (1, 2),
             revision: 7,
             snapshot: true,
@@ -256,7 +252,6 @@ mod tests {
             left: vec![2],
             gap: 3,
             lost: 4,
-            full: false,
         };
         let events = room.apply_part(&mixed);
         assert_eq!(events.len(), 5);

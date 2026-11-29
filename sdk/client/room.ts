@@ -89,15 +89,21 @@ export class RoomMember {
       part.msgs.map(([from, direct, raw]) => [from, this.codec.message.decode(raw), direct])];
   }
   // Joined, then states, then messages, then left (one Part, in order). A Part from
-  // another incarnation replaces the roster. A `complete` Part on the same incarnation
+  // another incarnation replaces the roster. A `Complete` Part on the same incarnation
   // starts a new membership's image: a peer it shows continues, and one it has not shown
   // by the Part with `snapshot` set has left.
   apply(part: Part, [states, msgs]: Decoded): void {
     const joined: number[] = [], set = new Set<number>(), left: number[] = [];
     let renewed = false;
     const before = this.revision, seatBefore = this.self;
-    if (part.complete) { this.self = undefined; this.full = false; }
-    if (!part.full) {
+    const full = part.kind.tag === 'Delta' && part.kind.value;
+    if (part.kind.tag === 'Complete') {
+      const you = part.kind.value;
+      this.self = you.tag === 'Some' ? you.value : undefined;
+      this.full = false;
+      if (you.tag === 'Some') this.owed = this.stored !== undefined;
+    }
+    if (!full) {
       const incarnation = incarnationHex(part.incarnation);
       if (incarnation !== this.incarnation) {
         renewed = true;
@@ -106,12 +112,11 @@ export class RoomMember {
         this.unconfirmed = undefined;
         this.incarnation = incarnation;
         this.revision = undefined;
-      } else if (part.complete) {
+      } else if (part.kind.tag === 'Complete') {
         this.unconfirmed = new Set(this.peers.keys());
         this.revision = undefined;
       }
     }
-    if (part.you.tag === 'Some') { this.self = part.you.value; this.full = false; this.owed = this.stored !== undefined; }
     for (const [peer, caller] of part.joined) {
       // A continued peer is shown again with its current state, so the old one is dropped.
       const known = this.peers.get(peer);
@@ -128,12 +133,12 @@ export class RoomMember {
       this.handlers.onMessage?.(from, message, direct);
     }
     for (const peer of part.left) if (this.peers.delete(peer)) { left.push(peer); set.delete(peer); }
-    if (part.snapshot && !part.full) {
+    if (part.snapshot && !full) {
       for (const peer of this.unconfirmed ?? []) { this.peers.delete(peer); left.push(peer); set.delete(peer); }
       this.unconfirmed = undefined;
       this.revision = part.revision;
     }
-    if (part.full) { this.full = true; this.self = undefined; }
+    if (full) { this.full = true; this.self = undefined; }
     if (!this.sub.active) return;
     const selfChanged = seatBefore !== this.self;
     if (selfChanged) this.handlers.onSeat?.(this.self, seatBefore);
@@ -142,7 +147,7 @@ export class RoomMember {
     }
     if (part.gap > 0) this.handlers.onGap?.(part.gap);
     if (part.lost > 0) this.handlers.onLost?.(part.lost);
-    if (part.full) this.handlers.onFull?.();
+    if (full) this.handlers.onFull?.();
     this.flush();
   }
   // A membership ends with its session. The roster stays as last told until the next

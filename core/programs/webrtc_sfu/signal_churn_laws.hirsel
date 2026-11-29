@@ -49,7 +49,7 @@ fn browser_offer() -> Bytes {
 // unit 0 and publishing.
 fn subscriber_room(net: Net, clock: Clock) -> Sig waits {
     let mut r = adapter_room(net, clock, 16000, Continued)
-    enter_room(mut r, Part(inc_of(1), 5, true, true))
+    enter_room(mut r, Part(inc_of(1), 5, Complete(None), true))
     enter_room(mut r, Joined(YOU, anon_caller()))
     enter_room(mut r, Joined(SUBSCRIBER, anon_caller()))
     enter_room(mut r, PartEnd)
@@ -63,7 +63,7 @@ fn subscriber_room(net: Net, clock: Clock) -> Sig waits {
 
 // Peer `p` joins in a Part at `revision`.
 fn join_at(mut r: Sig, p: u32, revision: u64) {
-    enter_room(mut r, Part(inc_of(1), revision, false, false))
+    enter_room(mut r, Part(inc_of(1), revision, Delta(false), false))
     enter_room(mut r, Joined(p, anon_caller()))
     enter_room(mut r, PartEnd)
 }
@@ -144,14 +144,14 @@ fn churn_run(net: Net, clock: Clock) waits {
         match d {
             Leaves => {
                 revision += 1
-                enter_room(mut r, Part(inc_of(1), revision, false, false))
+                enter_room(mut r, Part(inc_of(1), revision, Delta(false), false))
                 enter_room(mut r, Left(p))
                 enter_room(mut r, PartEnd)
             },
             Dropped => {
                 revision += 1
                 enter_room(mut r, Lost)
-                enter_room(mut r, Part(inc_of(1), revision, true, true))
+                enter_room(mut r, Part(inc_of(1), revision, Complete(None), true))
                 enter_room(mut r, Joined(YOU, anon_caller()))
                 enter_room(mut r, Joined(SUBSCRIBER, anon_caller()))
                 enter_room(mut r, PartEnd)
@@ -174,7 +174,7 @@ fn churn_run(net: Net, clock: Clock) waits {
         }
         if d == Refuses {
             revision += 1
-            enter_room(mut r, Part(inc_of(1), revision, false, false))
+            enter_room(mut r, Part(inc_of(1), revision, Delta(false), false))
             enter_room(mut r, Left(p))
             enter_room(mut r, PartEnd)
             until_idle(mut r)
@@ -316,7 +316,7 @@ fn subscribed_reports_reused_section(tasks: Tasks) -> Result[(), router.RouterEr
     }
     until_idle(mut r)
     let PublicationId(old) = pub_for(r, 2)
-    enter_room(mut r, Part(inc_of(1), 8u64, false, false))
+    enter_room(mut r, Part(inc_of(1), 8u64, Delta(false), false))
     enter_room(mut r, Left(2))
     enter_room(mut r, PartEnd)
     join_at(mut r, 4, 9)

@@ -100,9 +100,9 @@ pub fn room[G: send, H: shareable + inert + send, A: codec, S: codec, M: codec](
 fn room_live_minimum(state: u32, message: u32) -> u64 {
     let s: u64 = int.widen(state)
     let m: u64 = int.widen(message)
-    // Frame prefix, fixed Part, you 4, left 4, joined 9 + 64,
+    // Frame prefix, Complete Part with a seat, left 4, joined 9 + 64,
     // state tags and length 12, message peer, flag and length 9.
-    ROOM_LIVE_PREFIX + ROOM_PART_FIXED + 102u64 + s + m
+    ROOM_LIVE_PREFIX + room_part_fixed(Complete(Some(1u32))) + 98u64 + s + m
 }
 
 fn decode_room_value[V: codec](format: std.codec.Codec[V], raw: Bytes) -> RoomCodecCheck {

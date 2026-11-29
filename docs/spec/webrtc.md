@@ -993,7 +993,7 @@ pub fn rights[M](a: Adapter[M], number: u32) -> Option[PeerRights]
 
 ```hirsel signatures runner/room_client
 pub type Incarnation: key + send = Incarnation(Inline[u8, 16])
-pub type RoomIn[M]: send = Part(Incarnation, u64, bool, bool) | PartEnd | Joined(u32, store.Caller) | Left(u32) | Message(u32, M) | Lost
+pub type RoomIn[M]: send = Part(Incarnation, u64, runner.PartKind, bool) | PartEnd | Joined(u32, store.Caller) | Left(u32) | Message(u32, M) | Lost
 pub type RoomOut[M]: send = ToPeer(u32, M) | ToRoom(M)
 ```
 
@@ -1013,10 +1013,10 @@ The [Runner room protocol](../../core/programs/runner/RUNNER-SPEC.md) owns admis
 identity, roster revision and relay permissions. A roster incarnation is a fresh
 16-byte identity for the room lifetime, including after an empty interval. Peer
 numbers are unique within it. Revision starts at one and counts admissions and
-removals. `room_client.next` delivers a `Part(incarnation, revision, complete,
+removals. `room_client.next` delivers a `Part(incarnation, revision, kind,
 snapshot)` head, then `Joined`, `Message`, `Left` entries, then `PartEnd`. A gap
 produces `Lost` before the head. Session or membership end also produces `Lost`.
-`complete` starts a full roster image. `snapshot` means all members at the revision
+`Complete` starts a full roster image. `snapshot` means all members at the revision
 have been delivered when the Part ends. `room_client.send` accepts one `RoomOut`.
 
 In a local room each new admission gets the lowest free ID below `RoomLimits.ids`
@@ -1111,8 +1111,8 @@ On `Lost`, put `Suspend(Signaling)` ahead of waiting changes, discard any pendin
 resume and establish the RTC-7 suspension before processing further input. Until
 resume, answer every message `Refused(Suspended, request)`. Other rooms continue.
 
-Start from the pre-gap roster for exact membership diffs. A `complete` Part starts
-an empty scratch roster, so absence is meaningful. Treat a `complete` Part or a
+Start from the pre-gap roster for exact membership diffs. A `Complete` Part starts
+an empty scratch roster, so absence is meaningful. Treat a `Complete` Part or a
 changed incarnation without a preceding `Lost` as loss first. Only the `PartEnd`
 of a `snapshot` Part can establish continuity after all its entries are applied.
 

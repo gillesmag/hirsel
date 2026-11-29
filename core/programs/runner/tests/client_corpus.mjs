@@ -192,5 +192,20 @@ export function corpusLaws({setup,ready,settle,streamKey,codec,corpus}) {
       assert.equal(p.h.client.state,'Incompatible',`${shape}: the unit is a protocol error`);
     }
   };
+  out.corpus_unknown_room_part=async()=>{
+    const p=await peer(true);
+    const part={sub:0, kind:{tag:'Delta',value:true}, incarnation:[0n,0n], revision:0n,
+      snapshot:false, joined:[], states:[], msgs:[], left:[], gap:0, lost:0};
+    const frame={tag:'Live',value:[part]}, raw=codec.encode(frame);
+    assert.deepEqual(codec.decode(raw),frame);
+    // Live tag, part count and subscription ID precede the u32 variant tag.
+    const words=new DataView(raw.buffer,raw.byteOffset,raw.byteLength);
+    assert.equal(words.getUint32(12,true),1);
+    words.setUint32(12,2,true);
+    assert.throws(()=>codec.decode(raw));
+    p.socket().onmessage({data:raw});
+    await settle();
+    assert.equal(p.h.client.state,'Incompatible','unknown Room part tag refuses the session');
+  };
   return out;
 }

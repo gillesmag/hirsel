@@ -171,12 +171,17 @@ pub struct Caller {
     pub issuer: u8,
     pub subject: Vec<u8>,
 }
-/// One room's delta in a Live frame (RUNNER-SPEC §3, hirsel.6).
+/// Only Complete carries the recipient's seat. Delta reports whether a waiter lacks a seat.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PartKind {
+    Complete(Option<u32>),
+    Delta(bool),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Part {
     pub sub: u32,
-    pub complete: bool,
-    pub you: Option<u32>,
+    pub kind: PartKind,
     pub incarnation: (u64, u64),
     pub revision: u64,
     pub snapshot: bool,
@@ -186,7 +191,6 @@ pub struct Part {
     pub left: Vec<u32>,
     pub gap: u32,
     pub lost: u32,
-    pub full: bool,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Frame {
@@ -399,8 +403,7 @@ record!(StreamId { t, n });
 record!(Done { stream, p, outcome });
 record!(Part {
     sub,
-    complete,
-    you,
+    kind,
     incarnation,
     revision,
     snapshot,
@@ -409,8 +412,7 @@ record!(Part {
     msgs,
     left,
     gap,
-    lost,
-    full
+    lost
 });
 macro_rules! sum {
     ($t:ident { $($tag:literal => $variant:ident $(($($field:ident),+))?),* $(,)? }) => { impl Wire for $t {
@@ -419,6 +421,7 @@ macro_rules! sum {
     }};
 }
 sum!(Recovery { 0 => Recovered, 1 => Unrecovered, 2 => Participating });
+sum!(PartKind { 0 => Complete(you), 1 => Delta(full) });
 sum!(Group { 0 => Complete(sub, value, rows), 1 => Delta(sub, value, rows, events) });
 sum!(Entry { 0 => Ready(slot), 1 => Resolve(slot, args), 2 => Gone });
 sum!(Refusal { 0 => NoEntry, 1 => Malformed(bad), 2 => Overloaded, 3 => Deadline, 4 => Budget(room), 5 => NotAllowed, 6 => RequestMismatch, 7 => HistoryUnavailable, 8 => StreamFuture(at) });

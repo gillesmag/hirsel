@@ -10,7 +10,7 @@ const wantHex = '02000000 8c00000000000000 5a000000';
 const creditHex = '0400000000000000 c800000000000000 03000000 7800000000000000';
 
 export async function vectors(c,frame,entries,http) {
-  assert.equal(frame.subprotocol,'hirsel.6');
+  assert.equal(frame.subprotocol,'hirsel.7');
   assert.strictEqual(frame.Frame,c.Frame);
   assert.deepEqual(frame.Raised,{Overflow:1,Bounds:2,Division:3,Unwrap:4,Fail:5,Cancelled:6,Capacity:7,OutOfTime:8,Stack:10});
   assert.deepEqual(frame.BadKind,{Truncated:0,Invalid:1,Utf8:2,Duplicate:3,Trailing:4,Schema:5,Value:6});
@@ -111,12 +111,12 @@ export async function vectors(c,frame,entries,http) {
   ]) vector({tag:'Ended',values:[3,outcome]},'07000000 03000000 '+hex);
   vector({tag:'Set',values:[7,{tag:'Some',value:bytes('aabb')}]},'09000000 07000000 01000000 02000000 aabb');
   vector({tag:'Send',values:[7,{tag:'Some',value:8},bytes('aabb')]},'0a000000 07000000 01000000 08000000 02000000 aabb');
-  vector({tag:'Live',value:[{sub:7,complete:true,you:{tag:'Some',value:8},
+  vector({tag:'Live',value:[{sub:7,kind:{tag:'Complete',value:{tag:'Some',value:8}},
     incarnation:[0x0706050403020100n,0x0f0e0d0c0b0a0908n],revision:0x0102030405060708n,snapshot:true,
     joined:[[9,{issuer:2,subject:bytes('000102030405060708090a0b0c0d0e0f')}]],
     states:[[9,{tag:'Some',value:bytes('aabb')}]],msgs:[[9,true,bytes('cafe')]],
-    left:[10],gap:11,lost:12,full:true}]},
-    '0b000000 01000000 07000000 01 01000000 08000000 000102030405060708090a0b0c0d0e0f 0807060504030201 01 01000000 09000000 02 10000000 000102030405060708090a0b0c0d0e0f 01000000 09000000 01000000 02000000 aabb 01000000 09000000 01 02000000 cafe 01000000 0a000000 0b000000 0c000000 01');
+    left:[10],gap:11,lost:12}]},
+    '0b000000 01000000 07000000 00000000 01000000 08000000 000102030405060708090a0b0c0d0e0f 0807060504030201 01 01000000 09000000 02 10000000 000102030405060708090a0b0c0d0e0f 01000000 09000000 01000000 02000000 aabb 01000000 09000000 01 02000000 cafe 01000000 0a000000 0b000000 0c000000');
   vector({tag:'Window',values:[2n,want,1n,50n]},'0c000000 0200000000000000 '+wantHex+' 0100000000000000 3200000000000000');
   vector({tag:'Credit',values:[2n,windowGrant]},'0d000000 0200000000000000 '+creditHex);
   vector({tag:'WindowRefused',values:[2n,100,90]},'0e000000 0200000000000000 64000000 5a000000');

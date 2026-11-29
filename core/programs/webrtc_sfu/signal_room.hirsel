@@ -74,21 +74,25 @@ pub fn room_in[M: codec](mut a: Adapter[M], take input: runner.room_client.RoomI
     }
     match take input {
         Lost => lose(mut a),
-        Part(inc, revision, complete, snapshot) => {
+        Part(inc, revision, kind, snapshot) => {
+            let starts_image = match kind {
+                Complete(_) => true,
+                Delta(_) => false
+            }
             // Peer numbers belong to an incarnation.
             if a.incarnation != None && a.incarnation != Some(inc) {
                 list.clear(mut a.former)
             }
             if !lost(a) {
                 if let Some(known) = a.incarnation {
-                    if complete || known != inc {
+                    if starts_image || known != inc {
                         lose(mut a)
                     }
                 }
             }
             if let Lost(mut r) = a.signaling {
                 r.headed = true
-                if complete || r.incarnation != Some(inc) {
+                if starts_image || r.incarnation != Some(inc) {
                     list.clear(mut r.scratch)
                 }
                 r.incarnation = Some(inc)

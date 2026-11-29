@@ -440,7 +440,7 @@ A generated binding (Swift in EMB-5, any later language the same way) is a codec
 of typed stubs over these calls, with no protocol logic of its own.
 
 Embedded sessions use the [Runner frame types](../../core/programs/runner/runner-wire-protocol.hirsel)
-for `hirsel.6`. The embedded client spends the session's call and byte grants and
+for `hirsel.7`. The embedded client spends the session's call and byte grants and
 queues later work in submission order. A recovered call holds its stream position
 until its reply settles. An unrecovered call uses a session-local item and sends
 once. Each call keeps its own `deadline_ms` and host observer, which `abandon`

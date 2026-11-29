@@ -290,7 +290,7 @@ export class Client implements EventTransport {
   }
   private openSocket(epoch: number): void {
     let socket: Socket;
-    try { socket = (this.options.socket ?? ((url, protocol) => new WebSocket(url, protocol) as unknown as Socket))(this.options.url, 'hirsel.6'); }
+    try { socket = (this.options.socket ?? ((url, protocol) => new WebSocket(url, protocol) as unknown as Socket))(this.options.url, 'hirsel.7'); }
     catch { void this.run({tag: 'Transient', epoch}); return; }
     this.socket = socket; socket.binaryType = 'arraybuffer';
     socket.onopen = () => this.post({tag: 'SocketOpen', epoch});

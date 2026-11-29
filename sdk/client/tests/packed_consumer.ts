@@ -354,8 +354,8 @@ const roomSocket = (): Socket => {
   return socket;
 };
 const live = (part: Partial<Part> & {sub: number}): Frame => ({tag: 'Live', value: [{
-  complete: false, you: {tag: 'None'}, incarnation: [1n, 2n], revision: 1n, snapshot: true,
-  joined: [], states: [], msgs: [], left: [], gap: 0, lost: 0, full: false, ...part,
+  kind: {tag: 'Delta', value: false}, incarnation: [1n, 2n], revision: 1n, snapshot: true,
+  joined: [], states: [], msgs: [], left: [], gap: 0, lost: 0, ...part,
 }]});
 const deliver = async (frame: Frame) => {
   sockets.at(-1)!.onmessage?.({data: Frame.encode(frame)});
@@ -409,7 +409,7 @@ try {
   if (false) room.set({x: 'left'});
   assert.throws(() => room.send({tag: 'Text', value: 'x'.repeat(64)}), RangeError);
 
-  await deliver(live({sub: first, complete: true, you: {tag: 'Some', value: 5}, joined: [[5, caller]]}));
+  await deliver(live({sub: first, kind: {tag: 'Complete', value: {tag: 'Some', value: 5}}, joined: [[5, caller]]}));
   assert.equal(room.self, 5);
   assert.deepEqual(sent.slice(1), [{tag: 'Set', values: [first, {tag: 'Some', value: codec.State2.encode({x: 3, y: 4})}]}]);
 
@@ -440,7 +440,7 @@ try {
   assert.equal(heard.at(-1), 'peers 5:-', 'the roster stays as last told across a session end');
   const again = sent.slice(before).find(f => f.tag === 'Subscribe') as Extract<Sent, {tag: 'Subscribe'}>;
   assert(again.values[0] > first);
-  await deliver(live({sub: again.values[0], complete: true, you: {tag: 'Some', value: 6}, joined: [[6, caller]]}));
+  await deliver(live({sub: again.values[0], kind: {tag: 'Complete', value: {tag: 'Some', value: 6}}, joined: [[6, caller]]}));
   assert.equal(room.self, 6);
   assert.deepEqual(seatEvents, ['none>5', '5>none', 'none>6'], 'rejoining with a new peer id reports the new seat');
   assert.deepEqual(peerSeat, ['renewed:self-changed', 'continued:self-same', 'continued:self-changed'],
@@ -469,7 +469,7 @@ try {
   const reconnect = async () => { const at = sent.length; sockets.at(-1)!.onclose?.({code: 1006}); return subscribed(at); };
   let id = await subscribed(sent.length - 1);
   const s11 = {tag: 'Some' as const, value: codec.State2.encode({x: 1, y: 1})};
-  await deliver(live({sub: id, complete: true, you: {tag: 'Some', value: 1}, incarnation: a, revision: 2n, joined: [[1, caller]]}));
+  await deliver(live({sub: id, kind: {tag: 'Complete', value: {tag: 'Some', value: 1}}, incarnation: a, revision: 2n, joined: [[1, caller]]}));
   await deliver(live({sub: id, incarnation: a, revision: 3n, joined: [[2, other]], states: [[2, s11]]}));
   await deliver(live({sub: id, incarnation: a, revision: 4n, joined: [[3, other]]}));
   await deliver(live({sub: id, incarnation: a, revision: 5n, left: [3]}));
@@ -482,7 +482,7 @@ try {
   changes.length = 0;
   id = await reconnect();
   assert.deepEqual([life.self, life.incarnation, life.revision, roster(life.peers())], [undefined, aHex, 5n, '1:- 2:1,1']);
-  await deliver(live({sub: id, complete: true, you: {tag: 'Some', value: 4}, incarnation: a, revision: 7n, snapshot: false,
+  await deliver(live({sub: id, kind: {tag: 'Complete', value: {tag: 'Some', value: 4}}, incarnation: a, revision: 7n, snapshot: false,
     joined: [[2, other], [4, caller]], states: [[2, s11]]}));
   assert.equal(life.revision, undefined, 'an image is partial until its snapshot');
   assert.deepEqual(roster(life.peers()), '1:- 2:1,1 4:-');
@@ -495,7 +495,7 @@ try {
   // peer 2 again. The roster is replaced, never merged; revision 3 is two admissions.
   changes.length = 0;
   id = await reconnect();
-  await deliver(live({sub: id, complete: true, you: {tag: 'Some', value: 1}, incarnation: b, revision: 3n,
+  await deliver(live({sub: id, kind: {tag: 'Complete', value: {tag: 'Some', value: 1}}, incarnation: b, revision: 3n,
     joined: [[1, caller], [2, caller]]}));
   assert.deepEqual([life.self, life.incarnation, life.revision], [1, bHex, 3n]);
   assert.deepEqual(changes, ['B@3 renewed +1,2 -2,4 ~ [1:- 2:-]']);

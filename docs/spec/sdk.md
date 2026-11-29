@@ -185,7 +185,7 @@ once after the server's `Ended`. The SDK applies each Part's `joined`, then
 
 A Part whose incarnation differs from the room's replaces the roster, never
 merges with it: every earlier peer is in `left`, with `renewed` set, even
-without `complete`. A `complete` Part on the same incarnation starts a new
+on a `Delta`. A `Complete` Part on the same incarnation starts a new
 membership's image, which may span several Parts. A peer it shows continues
 with its caller and the state the image carries, and is not reported as
 joined. A peer it has not shown by the Part with `snapshot` set has left, and
@@ -255,14 +255,14 @@ The launch identity contains digest bytes, target and `n_place`. Fingerprints
 come from the described program; the generator does not implement fingerprinting.
 
 `frame.js` exports the Frame, Outcome, Fault and Refusal codecs, the fixed Raised
-and BadKind number tables, and `subprotocol = "hirsel.6"`. Frame is a protocol
+and BadKind number tables, and `subprotocol = "hirsel.7"`. Frame is a protocol
 type shared by every executable. The schema `std.codec.schema(of[runner.Frame]())`
 is generated from the Runner and std sources by `core/tools/frame_schema.py`
 and checked in as `core/programs/runner/frame-schema.bin`. The
 `core-runner-frame-schema` CI target regenerates it and compares the bytes. The generator reads that file, and
 Describe contains only per-program data. A Frame change requires a subprotocol
 change. The client checks the negotiated subprotocol. The server answers HTTP
-400 if the offer omits `hirsel.6`. The SDK reports Close 1009 as `ReplyTooLarge`.
+400 if the offer omits `hirsel.7`. The SDK reports Close 1009 as `ReplyTooLarge`.
 Outcome has Returned, Failed, Refused, Abandoned and InDoubt at tags 0 through
 4. Fault appends Conflict at tag 4 (RUNNER-SPEC §1.1). Refusal appends RequestMismatch at tag 6, HistoryUnavailable at tag 7 and StreamFuture at tag 8. StreamFuture carries the store's keyed time as a u64 in milliseconds (RUNNER-SPEC §1.1).
 Superseded is absent. The generated codecs follow the bundled declarations.
@@ -507,7 +507,7 @@ VAR. If omitted, Hello carries no credential.
 It mints a fresh stream ID from the keyed time in Welcome and a random nonce,
 sends one Call at position zero, and reads Batch and Reset frames until the
 matching Done arrives. The Place applies its normal credential binding.
-The upgrade offers `hirsel.6`
+The upgrade offers `hirsel.7`
 and checks `Sec-WebSocket-Accept` and the selected subprotocol. The CLI sends
 one call within the window advertised by Welcome. [`cli.call_timeout_ms`](../launch-settings.md#cli-call-timeout-ms) bounds the
 connection and supplies the Call's `deadline_ms`. A session that
