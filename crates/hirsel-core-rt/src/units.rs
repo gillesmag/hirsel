@@ -48,7 +48,6 @@ pub(crate) use launch::launch;
 mod plan;
 use hirsel_rt_kernel::unit::untied;
 use hooks::{install_pool, pool_hooks};
-pub(crate) use hooks::{return_root_stack, take_root_stack};
 use plan::UntiedPlan;
 #[path = "units_reply.rs"]
 mod reply;
@@ -870,9 +869,9 @@ fn run_slot(p: &'static Pool, ix: usize) {
 fn worker_main(p: &'static Pool, ix: usize) {
     #[cfg(feature = "prof")]
     let _worker_profile = crate::prof::Worker::enter();
-    crate::fiber::arm();
-    let _alt =
-        crate::fiber::Alternate::install().unwrap_or_else(|s| hirsel_rt_kernel::run_stop::raise(s));
+    hirsel_rt_kernel::fiber::arm();
+    let _alt = hirsel_rt_kernel::fiber::Alternate::install()
+        .unwrap_or_else(|s| hirsel_rt_kernel::run_stop::raise(s));
     run_slot(p, ix);
     if p.slots[ix].poller.drain_files().is_err() {
         std::process::abort();

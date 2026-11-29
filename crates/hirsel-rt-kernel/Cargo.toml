@@ -30,3 +30,6 @@ hirsel-core-net = { path = "../hirsel-core-net" }
 
 [dev-dependencies]
 hirsel-guard = { path = "../hirsel-guard" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(hirsel_runtime_size)"] }

@@ -1,5 +1,5 @@
 #[cfg(test)]
-use super::ReadyArm;
+use hirsel_rt_kernel::readiness::arms::ReadyArm;
 
 pub(crate) fn ready_scratch_bytes() -> usize {
     crate::units::memory().map_or(4096, |memory| memory.ready_scratch_bytes())

@@ -5,14 +5,12 @@ use super::{
     POOL, Pool, Ready, SharedMemory, cur, park_unit, pool_memory, reply, wake_unit_by_id,
     yield_unit_if_needed,
 };
-use crate::fiber::Stack;
-use hirsel_rt_kernel::unit::untied;
+use hirsel_rt_kernel::fiber::Stack;
+use hirsel_rt_kernel::fiber::stock;
 use std::sync::OnceLock;
 
 pub(super) struct PoolHooks {
     pub(super) memory: fn() -> Option<&'static dyn SharedMemory>,
-    pub(super) take_root_stack: fn() -> Option<Stack>,
-    pub(super) return_root_stack: fn(Stack) -> Result<(), Stack>,
     pub(super) park: fn(Option<u64>),
     pub(super) maybe_yield: fn(),
     pub(super) off_slot: fn(HostCall, &mut (dyn FnMut() + Send)) -> bool,
@@ -26,14 +24,17 @@ static POOL_HOOKS: OnceLock<PoolHooks> = OnceLock::new();
 pub(super) fn install_pool(pool: Pool) {
     let _ = POOL_HOOKS.set(PoolHooks {
         memory: pool_memory,
-        take_root_stack: take_unit_root_stack,
-        return_root_stack: return_unit_root_stack,
         park: park_unit,
         maybe_yield: yield_unit_if_needed,
         off_slot: run_off_slot,
         take_ready: super::poll::take_ready,
         file_poller: reply::current_file_poller,
         file_request: reply::file_request_pool,
+    });
+    stock::install_pool(stock::PoolStacks {
+        memory: || pool_memory().map(|memory| memory as &dyn stock::StackStock),
+        take_root: take_unit_root_stack,
+        return_root: return_unit_root_stack,
     });
     hirsel_rt_kernel::extent::install_stock(|| {
         pool_memory().map(|memory| memory as &dyn hirsel_rt_kernel::extent::HeapStock)
@@ -54,18 +55,6 @@ pub(super) fn pool_hooks() -> &'static PoolHooks {
 
 pub(crate) fn take_xready(mut each: impl FnMut(u64, Ready)) {
     (pool_hooks().take_ready)(&mut each);
-}
-
-pub(crate) fn take_root_stack() -> Option<Stack> {
-    untied().then(|| (pool_hooks().take_root_stack)()).flatten()
-}
-
-pub(crate) fn return_root_stack(stack: Stack) -> Result<(), Stack> {
-    if untied() {
-        (pool_hooks().return_root_stack)(stack)
-    } else {
-        Err(stack)
-    }
 }
 
 fn take_unit_root_stack() -> Option<Stack> {

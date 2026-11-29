@@ -124,3 +124,49 @@ pub struct Provider {
     pub abort: unsafe extern "C" fn(*mut u8, *mut Request, u64, u8) -> Outcome,
     pub deliver: unsafe extern "C" fn(*mut u8, *mut Request, Outcome) -> Outcome,
 }
+
+pub mod operation;
+/// Whether an operation of this kind is a cancellation point: every `waits`
+/// operation except the clock reads (CONC-7; REPLAY-SPEC section 3, C).
+#[inline(always)]
+pub fn cancellation_point(operation: u8) -> bool {
+    use hirsel_core_ids::host_op::*;
+    !matches!(
+        operation,
+        WALL_MS
+            | MONO_NS
+            | BOOT_NS
+            | SECRET_MAC
+            | SECRET_KDF
+            | MEDIA_P256_KEY
+            | MEDIA_KEY_SHARE
+            | MEDIA_AGREEMENT
+            | MEDIA_CAPTURE
+            | SCRAM_VERIFY
+            | TERM_SIZE
+            | crate::foreign::RELEASE_WAIT_OP
+    )
+}
+/// Installation is where a provider is refused: a C provider with a NULL
+/// callback stops the run (`Provider`) before main, never at an operation.
+/// # Safety
+/// A non-null provider points at six readable pointer-sized words.
+#[cfg_attr(hirsel_runtime_size, optimize(size))]
+pub unsafe fn try_install(provider: *const Provider) -> Result<(), crate::run_stop::Stop> {
+    if provider.is_null() {
+        return Ok(());
+    }
+    // SAFETY: read as plain words, so a NULL never becomes a Rust fn value.
+    let words = unsafe { provider.cast::<[usize; 6]>().read() };
+    if words[1..].contains(&0) {
+        return Err(crate::run_stop::Stop::from_static(b"Provider"));
+    }
+    Ok(())
+}
+
+#[cfg_attr(hirsel_runtime_size, optimize(size))]
+pub unsafe fn install(provider: *const Provider) {
+    if let Err(stop) = unsafe { try_install(provider) } {
+        crate::run_stop::raise(stop);
+    }
+}

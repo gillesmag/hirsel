@@ -11,30 +11,28 @@
 //! The top 16 bytes hold two words: the low-water address (`top - 8`) and the
 //! async-signal-safe retired flag (`top - 16`).
 use crate::retention::{Budget, RETENTION, Retained};
-use hirsel_rt_kernel::{
+use crate::{
     run_stop::Stop,
     stack_guard::{StackKind, low_word, retired_word},
     worker_fault::{current_slot, current_slot_here, current_slot_or_acquire, maybe_release_slot},
 };
 use std::{
     ptr::NonNull,
-    sync::atomic::{
-        AtomicUsize,
-        Ordering::{Acquire, Relaxed, Release},
-    },
+    sync::atomic::Ordering::{Acquire, Relaxed, Release},
 };
 
 #[path = "fiber_fault.rs"]
 mod fault;
+pub mod stock;
 pub use fault::arm_code;
-#[cfg(test)]
-pub(self) use fault::fault;
+#[cfg(feature = "unit-check")]
+pub use fault::fault as check_fault;
 pub use fault::{
     Alternate, ArmError, arm_embedded, growth_faults, guard_hits, reset_fault_counters,
 };
 
 // The scripted runtime exercises the minimum admitted task mapping.
-pub(crate) const RESERVE: usize = {
+pub const RESERVE: usize = {
     use hirsel_core_layout::stack;
     let bytes = if cfg!(feature = "testing") {
         stack::RESERVATION_FLOOR
@@ -44,20 +42,17 @@ pub(crate) const RESERVE: usize = {
     assert!(stack::admits_reservation(bytes, 4096) && stack::admits_reservation(bytes, 16384));
     bytes as usize
 };
-pub(crate) const COMMIT: usize = 64 << 10;
-pub(crate) fn commit_for_page(page: usize) -> usize {
+pub const COMMIT: usize = 64 << 10;
+pub fn commit_for_page(page: usize) -> usize {
     COMMIT.max(4 * page)
 }
 
 const GROW: usize = 256 << 10;
 /// Bytes kept at the top for the low-water and retired words; a multiple of 16.
 const HEADER: usize = 16;
-#[cfg(test)]
-#[path = "fiber_stop_tests.rs"]
-mod stop_tests;
 
 #[cfg(feature = "prof")]
-pub(crate) fn profile_stack_top(sp: usize) -> Option<usize> {
+pub fn profile_stack_top(sp: usize) -> Option<usize> {
     let (_, guard_end, top) = guarded();
     if guard_end == 0 {
         return None;
@@ -71,16 +66,18 @@ pub(crate) fn profile_stack_top(sp: usize) -> Option<usize> {
     (sp >= committed).then_some(top - HEADER)
 }
 
-pub(crate) fn guard(bounds: (usize, usize, usize)) {
+/// # Safety
+/// The worker must keep these stack bounds mapped until its guard changes.
+pub unsafe fn guard(bounds: (usize, usize, usize)) {
     let kind = if bounds.1 == 0 {
         StackKind::None
     } else {
         StackKind::Recoverable
     };
-    guard_full((bounds, kind));
+    unsafe { guard_full((bounds, kind)) };
 }
 
-pub(crate) fn guard_full((bounds, kind): ((usize, usize, usize), StackKind)) {
+unsafe fn guard_full((bounds, kind): ((usize, usize, usize), StackKind)) {
     if kind == StackKind::None {
         if let Some(slot) = current_slot() {
             // SAFETY: the current worker is clearing its own stack registration.
@@ -110,7 +107,7 @@ pub fn current_low_water() -> usize {
     unsafe { *low_word(top) }
 }
 
-pub(crate) fn guarded_full() -> ((usize, usize, usize), StackKind) {
+fn guarded_full() -> ((usize, usize, usize), StackKind) {
     let (b, g, t, k) = guarded_full_raw();
     ((b, g, t), k)
 }
@@ -122,9 +119,11 @@ fn guarded_full_raw() -> (usize, usize, usize, StackKind) {
     }
 }
 
-/// `guard` from code that does not cross a stack switch before returning.
+/// Install a guard without migrating the worker.
+/// # Safety
+/// The worker pins the mapping and does not switch stacks before returning.
 #[inline(always)]
-pub(crate) fn guard_here(bounds: (usize, usize, usize)) {
+pub unsafe fn guard_here(bounds: (usize, usize, usize)) {
     let kind = if bounds.1 == 0 {
         StackKind::None
     } else {
@@ -145,52 +144,57 @@ pub(crate) fn guard_here(bounds: (usize, usize, usize)) {
 
 /// Install the process fault handler if not yet installed (never touches the
 /// calling thread's alternate signal stack).
-pub(crate) fn arm() {
+pub fn arm() {
     if let Err(stop) = fault::arm() {
-        hirsel_rt_kernel::run_stop::raise(stop);
+        crate::run_stop::raise(stop);
     }
 }
 
-pub(crate) fn try_page() -> Result<usize, Stop> {
+pub fn try_page() -> Result<usize, Stop> {
     // SAFETY: sysconf reads the kernel's immutable page size.
     try_page_bytes(unsafe { libc::sysconf(libc::_SC_PAGESIZE) })
 }
 
-#[cfg(test)]
-fn page() -> usize {
-    try_page().unwrap_or_else(|stop| hirsel_rt_kernel::run_stop::raise(stop))
+#[cfg(feature = "unit-check")]
+pub fn page() -> usize {
+    try_page().unwrap_or_else(|stop| crate::run_stop::raise(stop))
 }
 
-pub(crate) fn try_page_bytes(value: libc::c_long) -> Result<usize, Stop> {
+pub fn try_page_bytes(value: libc::c_long) -> Result<usize, Stop> {
     match usize::try_from(value) {
         Ok(bytes) if bytes != 0 => Ok(bytes),
         _ => Err(Stop::from_static(b"PageSize")),
     }
 }
 
-#[cfg(test)]
-fn page_bytes(value: libc::c_long) -> usize {
-    try_page_bytes(value).unwrap_or_else(|stop| hirsel_rt_kernel::run_stop::raise(stop))
+#[cfg(feature = "unit-check")]
+pub fn page_bytes(value: libc::c_long) -> usize {
+    try_page_bytes(value).unwrap_or_else(|stop| crate::run_stop::raise(stop))
 }
 
-pub(crate) struct Stack {
+pub struct Stack {
     base: NonNull<u8>,
     len: usize,
     guard_end: usize,
-    #[cfg(any(test, feature = "memcheck"))]
+    #[cfg(any(test, feature = "unit-check", feature = "memcheck"))]
     valgrind: u64,
 }
 
 impl Stack {
-    pub(crate) fn new() -> Self {
-        Self::try_new().unwrap_or_else(|stop| hirsel_rt_kernel::run_stop::raise(stop))
+    #[cfg(feature = "unit-check")]
+    pub fn mapping(&self) -> (NonNull<u8>, usize) {
+        (self.base, self.len)
     }
 
-    pub(crate) fn try_new() -> Result<Self, Stop> {
+    pub fn new() -> Self {
+        Self::try_new().unwrap_or_else(|stop| crate::run_stop::raise(stop))
+    }
+
+    pub fn try_new() -> Result<Self, Stop> {
         Self::try_new_with_reserve(RESERVE)
     }
 
-    pub(crate) fn try_new_with_reserve(reserve: usize) -> Result<Self, Stop> {
+    fn try_new_with_reserve(reserve: usize) -> Result<Self, Stop> {
         let page_bytes = try_page()?;
         let commit = commit_for_page(page_bytes);
         let len = page_bytes + reserve;
@@ -223,7 +227,7 @@ impl Stack {
                 base: NonNull::new_unchecked(raw.cast()),
                 len,
                 guard_end: raw.addr() + page_bytes,
-                #[cfg(any(test, feature = "memcheck"))]
+                #[cfg(any(test, feature = "unit-check", feature = "memcheck"))]
                 valgrind: hirsel_stack::stack_register(
                     raw.cast::<u8>().add(page_bytes),
                     raw.cast::<u8>().add(len),
@@ -289,7 +293,7 @@ impl Stack {
                     base: NonNull::new_unchecked(base),
                     len,
                     guard_end: base.addr() + page_bytes,
-                    #[cfg(any(test, feature = "memcheck"))]
+                    #[cfg(any(test, feature = "unit-check", feature = "memcheck"))]
                     valgrind: hirsel_stack::stack_register(base.add(page_bytes), base.add(len)),
                 });
             }
@@ -297,15 +301,15 @@ impl Stack {
         }
     }
 
-    pub(crate) fn new_batch(count: usize) -> Vec<Self> {
-        Self::try_new_batch(count).unwrap_or_else(|stop| hirsel_rt_kernel::run_stop::raise(stop))
+    pub fn new_batch(count: usize) -> Vec<Self> {
+        Self::try_new_batch(count).unwrap_or_else(|stop| crate::run_stop::raise(stop))
     }
 
-    pub(crate) fn bounds(&self) -> (usize, usize, usize) {
+    pub fn bounds(&self) -> (usize, usize, usize) {
         (self.base.as_ptr().addr(), self.guard_end, self.top())
     }
 
-    pub(crate) fn sanitizer_bounds(&self) -> hirsel_stack::sanitizer::StackBounds {
+    pub fn sanitizer_bounds(&self) -> hirsel_stack::sanitizer::StackBounds {
         let guard = self.guard_bytes();
         // SAFETY: `guard` lies within this stack's mapping.
         let bottom = unsafe { self.base.as_ptr().add(guard) };
@@ -314,12 +318,12 @@ impl Stack {
 
     /// True when an `mprotect` growth failure retired this stack (EMB-3). A
     /// retired stack is never trimmed or recycled; it is unmapped whole on drop.
-    pub(crate) fn is_retired(&self) -> bool {
+    pub fn is_retired(&self) -> bool {
         // SAFETY: top header page is always writable while `self` is live.
         unsafe { (*retired_word(self.top())).load(Acquire) != 0 }
     }
 
-    fn guard_bytes(&self) -> usize {
+    pub fn guard_bytes(&self) -> usize {
         self.guard_end - self.base.as_ptr().addr()
     }
 
@@ -330,7 +334,7 @@ impl Stack {
     /// # Safety
     /// The caller exclusively owns the idle stack. The callback must finish
     /// synchronously and must not switch or unwind across the stack boundary.
-    pub(crate) unsafe fn call<T, F: FnOnce() -> T>(&self, call: F) -> T {
+    pub unsafe fn call<T, F: FnOnce() -> T>(&self, call: F) -> T {
         struct Frame<T, F> {
             call: Option<F>,
             previous: *mut u8,
@@ -391,7 +395,7 @@ impl Stack {
 
     /// # Safety
     /// Stack is idle, entry never returns, and its operands remain live until completion.
-    pub(crate) unsafe fn prepare(
+    pub unsafe fn prepare(
         &self,
         entry: hirsel_stack::Entry,
         first: *mut u8,
@@ -414,8 +418,10 @@ impl Stack {
     /// Overwrite what a fiber that returned its stack left above `sp`, so a
     /// pointer into the released stack reads garbage in debug and checker
     /// builds instead of the stale frame (the returnable form keeps none).
-    #[cfg(any(test, debug_assertions, feature = "testing"))]
-    pub(crate) fn poison_above(&self, sp: *mut u8) {
+    #[cfg(any(test, feature = "unit-check", debug_assertions, feature = "testing"))]
+    /// # Safety
+    /// The stack is idle. Its saved pointer lies inside the live mapping.
+    pub unsafe fn poison_above(&self, sp: *mut u8) {
         if self.is_retired() {
             return;
         }
@@ -432,17 +438,17 @@ impl Stack {
     }
 
     /// The end of the reservation, where the low-water word sits.
-    pub(crate) fn top(&self) -> usize {
+    pub fn top(&self) -> usize {
         self.base.as_ptr().addr() + self.len
     }
 
     /// Bytes an idle, trimmed stack keeps writable: its guard page and first `COMMIT`.
-    fn retained(&self) -> usize {
+    pub fn retained(&self) -> usize {
         self.guard_bytes() + commit_for_page(self.guard_bytes())
     }
 
     /// Upper bound on resident bytes while this idle mapping is cached.
-    pub(crate) fn committed_bytes(&self) -> usize {
+    pub fn committed_bytes(&self) -> usize {
         let top = self.top();
         // SAFETY: this stack is idle and its low-water word is writable.
         top - unsafe { *low_word(top) } + self.guard_bytes()
@@ -450,7 +456,7 @@ impl Stack {
 
     /// Return a stack that grew to its first `COMMIT` bytes. A stack that never
     /// left them costs one load and compare, inlined into recycling.
-    pub(crate) fn try_trim(&self) -> Result<(), Stop> {
+    pub fn try_trim(&self) -> Result<(), Stop> {
         if self.is_retired() {
             return Ok(());
         }
@@ -463,16 +469,16 @@ impl Stack {
         Ok(())
     }
 
-    pub(crate) fn trim(&self) {
+    pub fn trim(&self) {
         if let Err(stop) = self.try_trim() {
-            hirsel_rt_kernel::run_stop::raise(stop);
+            crate::run_stop::raise(stop);
         }
     }
 
     /// # Safety
     /// The caller exclusively owns this off-CPU stack and every page below
     /// the page containing `sp` has no live frame.
-    pub(crate) unsafe fn discard_below(&self, sp: usize) {
+    pub unsafe fn discard_below(&self, sp: usize) {
         if self.is_retired() {
             return;
         }
@@ -486,8 +492,8 @@ impl Stack {
             // SAFETY: the caller owns these complete writable pages, none of
             // which contains the cut point or the stack header.
             unsafe {
-                hirsel_rt_kernel::host::discard(low, end - low)
-                    .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"HostMemory"))
+                crate::host::discard(low, end - low)
+                    .unwrap_or_else(|_| crate::run_stop::stop_static(b"HostMemory"))
             };
         }
     }
@@ -521,7 +527,7 @@ fn release(guard_end: usize, top: usize, committed: usize) -> Result<(), Stop> {
 
 impl Drop for Stack {
     fn drop(&mut self) {
-        #[cfg(any(test, feature = "memcheck"))]
+        #[cfg(any(test, feature = "unit-check", feature = "memcheck"))]
         hirsel_stack::stack_deregister(self.valgrind);
         // SAFETY: the scheduler unmaps only a stack whose fiber ended permanently.
         unsafe {
@@ -530,147 +536,6 @@ impl Drop for Stack {
     }
 }
 
-/// Idle stacks a worker's or run's spawns reuse.
-pub(crate) struct Stock {
-    budget: &'static Budget,
-    kept: Vec<(Stack, Retained<'static>)>,
-    // The prefix whose stack pages have already been returned during idle.
-    cooled: usize,
-    surplus: Vec<Stack>,
-}
-
-impl Default for Stock {
-    fn default() -> Self {
-        Self::with_budget(&RETENTION)
-    }
-}
-
-/// Surplus stacks held by every stock, so an idle worker with none skips the release.
-static SURPLUS: AtomicUsize = AtomicUsize::new(0);
-
-/// Whether some stock holds surplus stacks for an idle worker to release.
-pub(crate) fn surplus() -> bool {
-    SURPLUS.load(Relaxed) != 0
-}
-
 // SAFETY: an idle stack holds no live frame or thread-local address; only its
 // mapping moves between workers.
 unsafe impl Send for Stack {}
-
-impl Stock {
-    fn with_budget(budget: &'static Budget) -> Self {
-        Self {
-            budget,
-            kept: Vec::new(),
-            cooled: 0,
-            surplus: Vec::new(),
-        }
-    }
-
-    pub(crate) fn try_take(&mut self) -> Result<Stack, Stop> {
-        if let Some(memory) = crate::units::memory() {
-            return Ok(memory.take_task_stack());
-        }
-        if let Some(stack) = self.surplus.pop() {
-            SURPLUS.fetch_sub(1, Relaxed);
-            return Ok(stack);
-        }
-        match self.kept.pop() {
-            Some((stack, _)) => Ok(stack),
-            None => Stack::try_new(),
-        }
-    }
-
-    pub(crate) fn take(&mut self) -> Stack {
-        self.try_take()
-            .unwrap_or_else(|stop| hirsel_rt_kernel::run_stop::raise(stop))
-    }
-
-    pub(crate) fn recycle(&mut self, stack: Stack) {
-        if stack.is_retired() || hirsel_rt_kernel::run_stop::is_ended() {
-            // Retired stacks or ended-generation stacks are never trimmed or
-            // recycled: Drop unmaps the entire reservation whole with munmap.
-            drop(stack);
-            return;
-        }
-        if let Err(stop) = stack.try_trim() {
-            drop(stack);
-            hirsel_rt_kernel::run_stop::raise(stop);
-        }
-        self.recycle_trimmed(stack);
-    }
-
-    /// Recycle a finished task's stack. A root task returns its trimmed stack
-    /// to its owning unit so the unit can recycle the guarded pair together.
-    pub(crate) fn recycle_ended(&mut self, is_root: bool, stack: Stack) {
-        if stack.is_retired() || hirsel_rt_kernel::run_stop::is_ended() {
-            drop(stack);
-            return;
-        }
-        if let Err(stop) = stack.try_trim() {
-            drop(stack);
-            hirsel_rt_kernel::run_stop::raise(stop);
-        }
-        let stack = if is_root {
-            match crate::units::return_root_stack(stack) {
-                Ok(()) => return,
-                Err(stack) => stack,
-            }
-        } else {
-            stack
-        };
-        self.recycle_trimmed(stack);
-    }
-
-    fn recycle_trimmed(&mut self, stack: Stack) {
-        if let Some(memory) = crate::units::memory() {
-            memory.put_task_stack(stack);
-            return;
-        }
-        match self.budget.retain(stack.retained()) {
-            Some(held) => {
-                self.cooled = self.cooled.min(self.kept.len());
-                self.kept.push((stack, held));
-            }
-            None => {
-                SURPLUS.fetch_add(1, Relaxed);
-                self.surplus.push(stack);
-            }
-        }
-    }
-
-    /// Unmap the surplus; kept stacks stay for the next spawns.
-    pub(crate) fn release(&mut self) {
-        SURPLUS.fetch_sub(self.surplus.len(), Relaxed);
-        self.surplus.clear();
-    }
-
-    /// Drop every kept and surplus stack whole (used at generation teardown).
-    pub(crate) fn clear_all(&mut self) {
-        self.release();
-        self.kept.clear();
-        self.cooled = 0;
-    }
-
-    pub(crate) fn has_warm_kept(&self) -> bool {
-        self.kept.len() > self.cooled
-    }
-
-    /// Keep each reservation and its low-water word. The ended task owns no
-    /// frames, so the rest of its writable pages can return to the host.
-    pub(crate) fn cool_kept(&mut self) {
-        for (stack, _) in self.kept.iter().skip(self.cooled) {
-            let page = stack.guard_bytes();
-            // SAFETY: the stock owns this idle stack. Recycling trimmed
-            // it to COMMIT, and the last native page holds its low word.
-            unsafe { stack.discard_below(stack.top() - page) };
-        }
-        self.cooled = self.kept.len();
-    }
-}
-
-impl Drop for Stock {
-    fn drop(&mut self) {
-        self.release();
-    }
-}

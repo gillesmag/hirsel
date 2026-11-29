@@ -35,3 +35,7 @@ const _: () = {
     assert!(std::mem::size_of::<Parameter>() == abi_layout::FOREIGN_PARAMETER_BYTES);
     assert!(std::mem::offset_of!(Parameter, dir) == abi_layout::FOREIGN_PARAMETER_DIR);
 };
+
+/// The helper protocol uses the scheduler's parking adapter privately.
+pub const WAIT_OP: u8 = u8::MAX;
+pub const RELEASE_WAIT_OP: u8 = u8::MAX - 1;

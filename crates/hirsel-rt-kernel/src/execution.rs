@@ -24,6 +24,8 @@ struct AllocationCustody {
 #[repr(C)]
 pub struct Generation {
     pub end: RunEnd,
+    /// The first hardware fault in loaded code (PACK-9).
+    pub code_fault: crate::code::Record,
     pub pool: std::sync::OnceLock<u64>,
     custody: Option<AllocationCustody>,
     pins: std::sync::OnceLock<Box<std::sync::Mutex<PinTable>>>,
@@ -37,6 +39,7 @@ impl Generation {
     pub const fn new(frames: Option<crate::frame_list::MakeCharges>) -> Self {
         Self {
             end: RunEnd::new(),
+            code_fault: crate::code::Record::new(),
             pool: std::sync::OnceLock::new(),
             custody: match frames {
                 Some(frames) => Some(AllocationCustody {

@@ -51,7 +51,7 @@ pub(crate) fn capture(kind: Kind, words: &[u64]) {
         );
     }
 
-    let top = crate::fiber::profile_stack_top(sp).or_else(|| {
+    let top = hirsel_rt_kernel::fiber::profile_stack_top(sp).or_else(|| {
         let (base, end) = HOST.get();
         (base <= sp && sp < end).then_some(end)
     });

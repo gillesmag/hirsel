@@ -3,7 +3,7 @@
 use super::{Readies, Task, Timer};
 use std::ptr;
 
-pub(crate) const TOKEN_TAG: u64 = 1 << 63;
+use hirsel_rt_kernel::readiness::arms::CHANNEL_TOKEN_TAG;
 
 pub(crate) struct Arm {
     next: *mut Arm,
@@ -14,8 +14,8 @@ pub(crate) struct Arm {
 }
 
 const _: () = {
-    assert!(size_of::<Arm>() == size_of::<Timer>());
-    assert!(align_of::<Arm>() == align_of::<Timer>());
+    assert!(size_of::<Arm>() == size_of::<Timer<Task>>());
+    assert!(align_of::<Arm>() == align_of::<Timer<Task>>());
 };
 
 pub(crate) type Link = *mut Arm;
@@ -44,7 +44,7 @@ impl Arms {
                 next: ptr::null_mut(),
                 at,
                 sequence: 0,
-                token: token | TOKEN_TAG,
+                token: token | CHANNEL_TOKEN_TAG,
                 readies: std::sync::Arc::as_ptr(&(*(*task).run).readies),
             });
             arm

@@ -4,7 +4,6 @@
 use crate::prof::{self, Kind as ProfKind, Reason, WakeSource};
 use crate::{
     abi_tasks as abi,
-    fiber::{Stack, Stock},
     host_input::{HostDeadline, TimerSample},
 };
 use hirsel_core_layout::{abi_layout, charge};
@@ -13,6 +12,7 @@ use hirsel_rt_kernel::{
     block::{self, Block},
     cause::{self, Cause},
     causes::{self, Causes, Cell},
+    fiber::{Stack, stock::Stock},
     limit::Capacity,
     stack,
 };
@@ -33,13 +33,12 @@ pub(crate) mod host_input;
 mod quiet;
 mod stop;
 mod storage;
-mod timers;
+use hirsel_rt_kernel::tasks::timers::{Timed, Timer, TimerHeap};
 pub use stop::run_root;
 pub(crate) use stop::{
     UnitGroup, host_operation, on_host_stack, run_root_contained, run_root_with_unit_contained,
     spawn_unit_thread,
 };
-use timers::{Timer, TimerHeap};
 mod transfer;
 use frame::FrameRecord;
 pub(crate) use frame::held_wait;
@@ -136,7 +135,7 @@ pub struct Task {
     waiting_on: *mut Waiters,
     wait_previous: *mut Task,
     wait_next: *mut Task,
-    timer: std::cell::UnsafeCell<Timer>,
+    timer: std::cell::UnsafeCell<Timer<Task>>,
     operation: *mut Operation,
     /// The scheduler's creation list, newest first, linked both ways so a
     /// retire unlinks in O(1) however many tasks are live.
@@ -181,32 +180,16 @@ pub struct Task {
     _recipe_pins: Box<[hirsel_rt_kernel::code::ExecutionPin]>,
     sanitizer: hirsel_stack::sanitizer::FiberState,
 }
-#[derive(Clone, Copy, Eq)]
-struct ReadyToken(u64);
-impl PartialEq for ReadyToken {
-    fn eq(&self, other: &Self) -> bool {
-        #[cfg(test)]
-        ROUTE_WORK.set(ROUTE_WORK.get() + 1);
-        self.0 == other.0
+// SAFETY: the dispatcher pins the task and owns its timer links during each turn.
+unsafe impl Timed for Task {
+    unsafe fn timer(task: *mut Self) -> *mut Timer<Self> {
+        unsafe { (*task).timer.get() }
     }
 }
-impl std::hash::Hash for ReadyToken {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        #[cfg(test)]
-        ROUTE_WORK.set(ROUTE_WORK.get() + 1);
-        self.0.hash(state);
-    }
-}
+use hirsel_rt_kernel::readiness::arms::{CHANNEL_TOKEN_TAG, ReadyArm, WaitArms};
 #[cfg(test)]
 thread_local! {
-    static ROUTE_WORK: Local<usize> = const { Local::new(0) };
     static ROUTE_WAKES: Local<usize> = const { Local::new(0) };
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct ReadyArm {
-    token: u64,
-    identity: u64,
 }
 
 #[path = "tasks_ready.rs"]
@@ -215,79 +198,6 @@ mod ready;
 pub(crate) use ready::check_ready_scratch;
 pub(crate) use ready::clear_alone;
 use ready::{ready_scratch_bytes, release_ready_scratch};
-
-struct Arm<T> {
-    task: T,
-    identity: u64,
-    last_turn: u64,
-}
-
-#[derive(Default)]
-pub(crate) struct WaitArms<T> {
-    // Only runtime-issued tokens become keys. Providers can submit lookups.
-    live: std::collections::HashMap<ReadyToken, Arm<T>, foldhash::fast::RandomState>,
-    next_identity: u64,
-    turn: u64,
-}
-
-impl<T> WaitArms<T> {
-    pub(crate) fn insert(&mut self, token: u64, task: T) {
-        let identity = self.next_identity;
-        self.next_identity = identity
-            .checked_add(1)
-            .unwrap_or_else(|| hirsel_rt_kernel::run_stop::stop_static(b"HostHandles"));
-        self.live.insert(
-            ReadyToken(token),
-            Arm {
-                task,
-                identity,
-                last_turn: 0,
-            },
-        );
-    }
-
-    pub(crate) fn capture(
-        &mut self,
-        tokens: impl IntoIterator<Item = u64>,
-        captured: &mut Vec<ReadyArm>,
-    ) {
-        self.turn = self
-            .turn
-            .checked_add(1)
-            .unwrap_or_else(|| hirsel_rt_kernel::run_stop::stop_static(b"HostHandles"));
-        captured.extend(tokens.into_iter().filter_map(|token| {
-            if token & channel_clock::TOKEN_TAG != 0 {
-                return Some(ReadyArm { token, identity: 0 });
-            }
-            let arm = self.live.get_mut(&ReadyToken(token))?;
-            if arm.last_turn == self.turn {
-                return None;
-            }
-            arm.last_turn = self.turn;
-            Some(ReadyArm {
-                token,
-                identity: arm.identity,
-            })
-        }));
-    }
-
-    pub(crate) fn take_captured(&mut self, ready: ReadyArm) -> Option<T> {
-        use std::collections::hash_map::Entry;
-        match self.live.entry(ReadyToken(ready.token)) {
-            Entry::Occupied(arm) if arm.get().identity == ready.identity => Some(arm.remove().task),
-            _ => None,
-        }
-    }
-
-    fn remove(&mut self, token: u64) {
-        self.live.remove(&ReadyToken(token));
-    }
-
-    #[cfg(test)]
-    fn peek(&self, token: u64) -> Option<&T> {
-        self.live.get(&ReadyToken(token)).map(|arm| &arm.task)
-    }
-}
 
 /// FIFO waiters on one task or channel condition. The owner stays pinned
 /// by every waiter, and registration lasts until a wake or cancellation.
@@ -393,7 +303,7 @@ struct Scheduler {
     idle: *mut u8,
     head: *mut Task,
     tail: *mut Task,
-    timers: TimerHeap,
+    timers: TimerHeap<Task>,
     all: *mut Task,
     next: u64,
     /// Tasks dispatched since the last network idle, whose parked stacks may
@@ -484,6 +394,17 @@ macro_rules! provider_callback {
         let _callback = prof::Callback::begin($token, prof::Phase::$phase);
         $call
     }};
+}
+
+impl hirsel_rt_kernel::provider::operation::Issue for ProviderPort {
+    #[inline(always)]
+    unsafe fn issue_parked(
+        &self,
+        request: *mut hirsel_rt_kernel::provider::Request,
+        token: u64,
+    ) -> Step {
+        provider_callback!(token, Issue, unsafe { self.issue(request, token) })
+    }
 }
 
 impl Scheduler {
@@ -602,14 +523,14 @@ impl Scheduler {
     }
 
     unsafe fn apply_ready(&mut self, ready: ReadyArm) {
-        if ready.token & channel_clock::TOKEN_TAG != 0 {
+        if ready.token() & CHANNEL_TOKEN_TAG != 0 {
             // SAFETY: this turn owns the task list. A token only wakes its
             // original arm, which is live exactly in a cell deadline wait.
             unsafe {
                 let mut task = self.all;
                 while !task.is_null() {
                     if (*task).state.cell_channel_deadline()
-                        && channel_clock::token(task) == ready.token
+                        && channel_clock::token(task) == ready.token()
                     {
                         self.wake_channel_deadline(task);
                         break;
@@ -653,7 +574,7 @@ impl Scheduler {
                 .deadline()
                 .is_some_and(|deadline| sample.includes(deadline))
             {
-                let task = self.timers.root;
+                let task = self.timers.root();
                 self.timers.remove(task);
                 *tail = task;
                 tail = &raw mut (*(*task).timer.get()).parent;
@@ -672,7 +593,7 @@ impl Scheduler {
     }
 
     unsafe fn take_timers(&mut self) {
-        if !self.timers.root.is_null() {
+        if !self.timers.root().is_null() {
             // SAFETY: the scheduler owns the timer heap during this turn.
             unsafe { self.take_timers_at(TimerSample::now()) };
         }
@@ -684,8 +605,7 @@ impl Scheduler {
         {
             self.readies.outside()
                 // SAFETY: each entry points to its pinned provider operation.
-                || self.parked.live.values().any(|arm| unsafe {
-                    let task = arm.task;
+                || self.parked.tasks().any(|&task| unsafe {
                     let provider = &(*(*task).operation).provider;
                     !provider.is_served()
                         && !(*task).running.group
@@ -696,8 +616,8 @@ impl Scheduler {
         {
             self.readies.outside()
                 // SAFETY: each entry points to its pinned provider operation.
-                || self.parked.live.values().any(|arm| unsafe {
-                    !(*(*arm.task).operation).provider.is_served()
+                || self.parked.tasks().any(|&task| unsafe {
+                    !(*(*task).operation).provider.is_served()
                 })
         }
     }
@@ -941,7 +861,8 @@ impl Scheduler {
                     // Cancellation wins even if the callback returns Ready.
                     if wake == Wake::Cancel {
                         // A cell forgets the wait's registration (FAIL-15).
-                        if (*request).operation == crate::foreign::helpers::WAIT_OP || p.is_served()
+                        if (*request).operation == hirsel_rt_kernel::foreign::WAIT_OP
+                            || p.is_served()
                         {
                             provider_callback!(token, Abort, p.abort(request, token, ABORT_CANCEL));
                         }
@@ -1097,30 +1018,6 @@ impl Scheduler {
     }
 }
 
-/// One provider operation, stored on its task's pinned stack. Each transition
-/// owns the right to issue, resume, abort or deliver through this state.
-pub(crate) struct Operation {
-    #[cfg(feature = "prof")]
-    prof_pending: u64,
-    provider: ProviderPort,
-    request: *mut hirsel_rt_kernel::provider::Request,
-    token: u64,
-    state: OperationState,
-    /// A parked fiber cannot change its shield or operation kind.
-    observes_cancel: bool,
-    /// The first W answer when the fiber called wait before it parked.
-    entered: Option<hirsel_rt_kernel::provider::Wait>,
-}
-#[derive(Clone, Copy)]
-enum OperationState {
-    Waiting,
-    ReadyToIssue,
-    Issued {
-        deadline: u64,
-    },
-    /// A missing outcome is the unissued operation's cancellation.
-    ReadyToDeliver(Option<hirsel_rt_kernel::provider::Outcome>),
-}
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Wake {
     /// The task has just parked its operation.
@@ -1129,10 +1026,9 @@ enum Wake {
     Cancel,
     Timer,
 }
-use crate::{
-    host_input::ProviderPort,
-    provider::{SYNC, SYNC_DIR},
-};
+use crate::host_input::ProviderPort;
+use hirsel_rt_kernel::provider::operation::{Next, OperationState, Start};
+type Operation = hirsel_rt_kernel::provider::operation::Operation<ProviderPort>;
 use hirsel_rt_kernel::provider::{
     ABORT_CANCEL, ABORT_DEADLINE, STEP_DONE, STEP_PENDING, Step, WAIT_PARK, WAIT_READY, WAIT_UNTIL,
 };
@@ -1154,10 +1050,9 @@ pub(crate) fn call_cancelled(token: u64) -> bool {
     }
     // SAFETY: the running task pins its run; a parked task pins its operation.
     unsafe {
-        let Some(arm) = (*(*task).run).parked.live.get(&ReadyToken(token)) else {
+        let Some(&caller) = (*(*task).run).parked.get(token) else {
             return false;
         };
-        let caller = arm.task;
         let op = (*caller).operation;
         !op.is_null() && (*op).observes_cancel && cancel_flag(caller).load(Ordering::Acquire)
     }
@@ -1187,7 +1082,7 @@ static TOKENS: AtomicU64 = AtomicU64::new(1);
 
 pub(crate) fn operation_token() -> u64 {
     let token = TOKENS.fetch_add(1, Ordering::Relaxed);
-    if token >= channel_clock::TOKEN_TAG {
+    if token >= CHANNEL_TOKEN_TAG {
         hirsel_rt_kernel::run_stop::stop_static(b"HostHandles");
     }
     token
@@ -1610,7 +1505,12 @@ unsafe fn returnable(
             .as_ref()
             .unwrap_or_else(|| hirsel_rt_kernel::run_stop::stop_static(b"FrameRecord"))
             .operation();
-        op.write(Operation::new(task, provider, request, token));
+        op.write(Operation::new(
+            (*task).running.context,
+            provider,
+            request,
+            token,
+        ));
         match (*op).begin(start) {
             Next::Park => {
                 park_returnable(task, op);
@@ -1680,16 +1580,6 @@ unsafe fn give_back(task: *mut Task) {
     // SAFETY: the active task owns its record.
     unsafe { (*task).stackless = true };
 }
-/// Where an operation that does not finish at once leaves the fast path.
-enum Start {
-    /// No scheduler: the thread waits itself (`alone`).
-    Alone,
-    /// Its first `wait` answered Until or Park (Some), or, test-only, the
-    /// scheduler is to make that call (None).
-    Entry(Option<hirsel_rt_kernel::provider::Wait>),
-    /// `issue` answered this step, which is not Done.
-    Issued(hirsel_rt_kernel::provider::Step),
-}
 /// The rest of an operation that parks: in W after its first wait, or in I
 /// after its issue. The provider is copied before the first park.
 #[cold]
@@ -1702,7 +1592,7 @@ unsafe fn parked(
     start: Start,
 ) -> Option<hirsel_rt_kernel::provider::Outcome> {
     // SAFETY: the current fiber owns the context and the request.
-    let mut op = unsafe { Operation::new(task, provider, request, token) };
+    let mut op = unsafe { Operation::new((*task).running.context, provider, request, token) };
     // SAFETY: the frame outlives every park; the scheduler clears no field.
     unsafe {
         let mut next = op.begin(start);
@@ -1717,96 +1607,6 @@ unsafe fn parked(
                     (*task).operation = ptr::null_mut();
                     return produced;
                 }
-            }
-        }
-    }
-}
-/// Where one step of a parked operation leaves it.
-enum Next {
-    /// It waits for the scheduler's next verdict.
-    Park,
-    /// It ended: a missing outcome is the unissued operation's cancellation.
-    Done(Option<hirsel_rt_kernel::provider::Outcome>),
-}
-impl Operation {
-    /// # Safety
-    /// The current fiber owns the task's context and the request.
-    unsafe fn new(
-        task: *mut Task,
-        provider: &ProviderPort,
-        request: *mut hirsel_rt_kernel::provider::Request,
-        token: u64,
-    ) -> Self {
-        Self {
-            #[cfg(feature = "prof")]
-            prof_pending: 0,
-            provider: *provider,
-            request,
-            token,
-            state: OperationState::Waiting,
-            // SAFETY: by the contract.
-            observes_cancel: unsafe {
-                crate::provider::cancellation_point((*request).operation)
-                    && (*(*task).running.context).cancel_shield == 0
-                    && (*(*task).running.context).finalizing == 0
-            },
-            entered: None,
-        }
-    }
-    /// The operation's first step off the fast path.
-    /// # Safety
-    /// The request is pinned; the operation is not yet parked.
-    unsafe fn begin(&mut self, start: Start) -> Next {
-        match start {
-            Start::Entry(entered) => {
-                self.entered = entered;
-                Next::Park
-            }
-            // SAFETY: forwarded.
-            Start::Issued(step) => unsafe { self.advance(Some(step)) },
-            Start::Alone => unreachable!("an operation alone never parks"),
-        }
-    }
-    /// One step of a parked operation, from `step` or, with none, from the
-    /// scheduler's verdict: both forms (stackful and returnable) take it.
-    /// # Safety
-    /// The request is pinned; the scheduler has made the task runnable.
-    unsafe fn advance(&mut self, step: Option<Step>) -> Next {
-        // SAFETY: by the contract.
-        unsafe {
-            let step = match step {
-                Some(step) => step,
-                None => match self.state {
-                    OperationState::ReadyToIssue => {
-                        provider_callback!(
-                            self.token,
-                            Issue,
-                            self.provider.issue(self.request, self.token)
-                        )
-                    }
-                    OperationState::ReadyToDeliver(outcome) => return Next::Done(outcome),
-                    _ => unreachable!("resumed provider operation has no next action"),
-                },
-            };
-            match step.kind {
-                STEP_DONE => Next::Done(Some(step.outcome)),
-                STEP_PENDING => {
-                    // An issued sync is not cancellable (a provider that
-                    // parks one, or its replay from a tape). A submitted
-                    // foreign call decides the race with cancellation when
-                    // its helper takes custody of the pinned frame.
-                    if matches!(
-                        (*self.request).operation,
-                        SYNC | SYNC_DIR | crate::foreign::helpers::WAIT_OP
-                    ) {
-                        self.observes_cancel = false;
-                    }
-                    self.state = OperationState::Issued {
-                        deadline: step.deadline_ns,
-                    };
-                    Next::Park
-                }
-                _ => hirsel_rt_kernel::run_stop::stop_static(b"Provider"),
             }
         }
     }
@@ -2393,7 +2193,8 @@ fn leave_task_tls() {
         unsafe { prof_dispatch(task, false) };
     }
     unsafe { hirsel_rt_kernel::tasks::running::bind_here(ptr::null_mut()) };
-    crate::fiber::guard_here((0, 0, 0));
+    // SAFETY: unbinding clears the outgoing worker guard.
+    unsafe { hirsel_rt_kernel::fiber::guard_here((0, 0, 0)) };
 }
 /// # Safety
 /// `task` is the resuming task, pinned by its run.
@@ -2406,7 +2207,7 @@ unsafe fn enter_task_tls(task: *mut Task) {
     };
     unsafe { hirsel_rt_kernel::tasks::running::bind_here(task.cast()) };
     // SAFETY: by the contract.
-    crate::fiber::guard_here(unsafe { (*task).stack.as_ref().unwrap().bounds() });
+    unsafe { hirsel_rt_kernel::fiber::guard_here((*task).stack.as_ref().unwrap().bounds()) };
 }
 
 #[path = "tasks_beside.rs"]
@@ -2483,8 +2284,8 @@ pub(crate) unsafe fn park_unit_alone(task: *mut Task, spin: impl FnOnce() -> boo
             || !run.head.is_null()
             || !run.deferred.is_null()
             || !run.cancels.is_empty()
-            || !run.timers.root.is_null()
-            || !run.parked.live.is_empty()
+            || !run.timers.root().is_null()
+            || !run.parked.is_empty()
             || run.readies.outside()
             || run.readies.has_pending()
         {
@@ -2910,8 +2711,9 @@ unsafe fn run_root_scheduler(
     use hirsel_rt_kernel::run_stop::EndReason;
     #[cfg(feature = "prof")]
     let _worker_profile = prof::Worker::enter();
-    crate::fiber::arm_embedded().map_err(|e| EndReason::RunStop(e.into()))?;
-    let _alt = crate::fiber::Alternate::install_if_needed().map_err(EndReason::RunStop)?;
+    hirsel_rt_kernel::fiber::arm_embedded().map_err(|e| EndReason::RunStop(e.into()))?;
+    let _alt =
+        hirsel_rt_kernel::fiber::Alternate::install_if_needed().map_err(EndReason::RunStop)?;
     let view = unit.as_ref().and_then(|u| u.run_view());
     let root_member = view.is_none().then(|| Member::of(RunView::new()));
     let mut run = Scheduler {
@@ -2980,7 +2782,7 @@ unsafe fn run_root_scheduler(
     };
     let input_storage = Storage::try_new(input_bytes, 16).map_err(EndReason::RunStop)?;
     let result_storage = Storage::try_new(result_bytes, 16).map_err(EndReason::RunStop)?;
-    let root_stack = match crate::units::take_root_stack() {
+    let root_stack = match hirsel_rt_kernel::fiber::stock::take_root() {
         Some(stack) => stack,
         None => run.stacks.try_take().map_err(EndReason::RunStop)?,
     };
@@ -3190,7 +2992,7 @@ impl RunPtr {
                 }
                 #[cfg(feature = "prof")]
                 prof_dispatch(task, false);
-                crate::fiber::guard((0, 0, 0));
+                hirsel_rt_kernel::fiber::guard((0, 0, 0));
                 hirsel_rt_kernel::worker_fault::set_idle_ptr(prev_idle);
                 hirsel_rt_kernel::funding::Funding::unbind();
                 unsafe { hirsel_rt_kernel::tasks::running::bind(previous.cast()) };

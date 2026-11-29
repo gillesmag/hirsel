@@ -612,7 +612,7 @@ fn an_old_readiness_cannot_resume_a_rearmed_operation() {
     use std::sync::{Barrier, Mutex};
 
     const TOKEN: u64 = 47;
-    let arms = Mutex::new(WaitArms::default());
+    let arms = Mutex::new(hirsel_rt_kernel::readiness::arms::WaitArms::default());
     arms.lock().unwrap().insert(TOKEN, ());
     let taken = Arc::new(Barrier::new(2));
     let rearmed = Arc::new(Barrier::new(2));

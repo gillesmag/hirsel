@@ -24,6 +24,7 @@ pub mod data_decode;
 pub mod entry;
 pub mod execution;
 pub mod extent;
+pub mod fiber;
 pub mod foreign;
 pub mod frame_list;
 pub mod funding;
@@ -42,6 +43,7 @@ pub mod readiness;
 #[cfg(feature = "record")]
 pub mod recording;
 pub mod region;
+pub mod retention;
 mod returns;
 pub mod run_stop;
 pub mod shards;

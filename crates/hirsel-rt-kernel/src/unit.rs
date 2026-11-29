@@ -80,3 +80,5 @@ pub fn wake_all_for_stop() {
 }
 
 pub const NONE: u32 = u32::MAX;
+
+pub mod room;

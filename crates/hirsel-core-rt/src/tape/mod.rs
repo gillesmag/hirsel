@@ -58,7 +58,6 @@ mod tests;
 use crate::net::{address_bytes, denial};
 use crate::{
     provider::*,
-    retention::{RETENTION, Retained},
     unix_net::{UnixOperation, UnixReply},
 };
 use arguments::canonical;
@@ -66,6 +65,7 @@ use close_replay::{CloseKey, Closes, is_close, replay_close};
 use file::ProviderFile;
 use format::*;
 use hirsel_rt_kernel::provider::*;
+use hirsel_rt_kernel::retention::{RETENTION, Retained};
 use record_delivery::record_out;
 use replay_delivery::{ReadSpace, replay_out};
 use std::{collections::BTreeMap, ptr, sync::Mutex};

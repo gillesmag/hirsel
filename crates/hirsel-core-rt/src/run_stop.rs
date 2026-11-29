@@ -37,8 +37,6 @@ pub struct Execution {
     pub(crate) launch: Option<Box<Launch>>,
     /// The worst status any unit of a pool run has returned.
     pub(crate) worst: AtomicU8,
-    /// The first hardware fault in loaded code (PACK-9).
-    pub(crate) code_fault: hirsel_rt_kernel::code::Record,
 }
 
 const _: () = assert!(std::mem::offset_of!(Execution, generation) == 0);
@@ -70,7 +68,6 @@ impl Execution {
             } else {
                 None
             }),
-            code_fault: hirsel_rt_kernel::code::Record::new(),
         }
     }
 
@@ -83,7 +80,7 @@ impl Execution {
     /// The hardware fault in loaded code that stopped this execution with `Code`, for
     /// the reporter to read after the pool has stopped (PACK-9).
     pub fn code_fault(&self) -> Option<hirsel_rt_kernel::code::Fault> {
-        self.code_fault.get()
+        self.generation.code_fault.get()
     }
 
     /// A contained execution in the named registered pool and its admitted ABI.
@@ -170,20 +167,20 @@ pub fn is_contained() -> bool {
 
 /// Access to a dedicated runtime thread with its own alternate signal stack.
 pub struct ContainedWorker {
-    _alternate: crate::fiber::Alternate,
+    _alternate: hirsel_rt_kernel::fiber::Alternate,
 }
 
 impl ContainedWorker {
     /// Run a host dispatch loop on one runtime thread. The alternate signal
     /// stack stays installed until the loop exits, across execution changes.
     pub fn scope<R: Send>(body: impl FnOnce(&mut Self) -> R + Send) -> Result<R, Stop> {
-        crate::fiber::arm_embedded().map_err(Stop::from)?;
+        hirsel_rt_kernel::fiber::arm_embedded().map_err(Stop::from)?;
         std::thread::scope(|scope| {
             std::thread::Builder::new()
                 .name("hirsel-embed-worker".into())
                 .spawn_scoped(scope, || {
                     let mut worker = Self {
-                        _alternate: crate::fiber::Alternate::install()?,
+                        _alternate: hirsel_rt_kernel::fiber::Alternate::install()?,
                     };
                     Ok(body(&mut worker))
                 })

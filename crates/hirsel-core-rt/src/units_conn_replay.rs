@@ -54,7 +54,7 @@ impl UnitCtx {
     ) -> bool {
         self.hold_published();
         let item = Outgoing::Cross(source);
-        let sent = match c.admit_fast(bytes) {
+        let sent = match c.room.admit_fast(&c.hot.word, bytes) {
             Ok(w) => {
                 Self::publish_item(c, w, item, bytes);
                 Sent::Accepted

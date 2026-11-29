@@ -209,9 +209,9 @@ pub(crate) unsafe fn on_host_stack<T>(
         if !require_stack {
             return call();
         }
-        crate::fiber::arm();
+        hirsel_rt_kernel::fiber::arm();
         // SAFETY: this fresh stack belongs to this call alone.
-        return unsafe { crate::fiber::Stack::new().call(call) };
+        return unsafe { hirsel_rt_kernel::fiber::Stack::new().call(call) };
     }
     if let Err(stop) =
         hirsel_rt_kernel::worker_fault::room(hirsel_rt_kernel::worker_fault::RUNTIME_ROOM)
@@ -308,7 +308,7 @@ pub(super) unsafe fn switch_to_task(task: *mut Task, idle: *mut *mut u8) {
     // SAFETY: task stack is mounted and pinned while the dispatcher switches in.
     unsafe {
         let task_stack = (*task).stack.as_ref().unwrap();
-        crate::fiber::guard(task_stack.bounds());
+        hirsel_rt_kernel::fiber::guard(task_stack.bounds());
         (*task)
             .sanitizer
             .switch_in(idle, (*task).sp, task_stack.sanitizer_bounds());

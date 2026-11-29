@@ -27,18 +27,7 @@ use std::{
     sync::{Arc, atomic::Ordering},
 };
 
-const SEALED: u64 = 1 << 63;
-const WAITERS: u64 = 1 << 62;
-const SLOT_SHIFT: u32 = 40;
-const SLOT: u64 = 1 << SLOT_SHIFT;
-const BYTES: u64 = MAX_ROOM;
-const BITMAP_CAP: u32 = 22;
-const SLOTS: u64 = MAX_CAP << SLOT_SHIFT;
-
-fn first_free_bit(w: u64) -> u64 {
-    let free = !w & SLOTS;
-    free & free.wrapping_neg()
-}
+use hirsel_rt_kernel::unit::room::{BITMAP_CAP, Room, SEALED, WAITERS};
 
 struct Waiter {
     id: u32,
@@ -213,8 +202,7 @@ pub(crate) struct ConnCore {
     pub(crate) seqs: Box<[[u64; 4]]>,
     pub(crate) socket_offsets: Box<[u64]>,
     free: Option<Box<Mutex<FreeArrivals>>>,
-    cap: u64,
-    b: u64,
+    room: Room,
     h: u64,
     owner: Arc<super::Port>,
     /// The record a model unit admitted `h + b` from; none when the
@@ -239,7 +227,7 @@ impl ConnCore {
     /// The room `b`: an item whose charge exceeds it fails `Bounds`, which
     /// writes no frame, so a replay recomputes it.
     pub(crate) fn room(&self) -> u64 {
-        self.b
+        self.room.bytes
     }
 
     fn arrival_slot(&self, before: u64) -> (u32, *mut Arrival) {
@@ -251,7 +239,7 @@ impl ConnCore {
                 i
             })
         } else {
-            first_free_bit(before).trailing_zeros() - SLOT_SHIFT
+            Room::first_free_slot(before)
         };
         let node = if i == 0 {
             self.hot.first.get().cast()
@@ -279,79 +267,27 @@ impl ConnCore {
         }
     }
 
-    fn admit_fast(&self, bytes: u64) -> Result<u64, u64> {
-        self.hot
-            .word
-            .compare_exchange(0, SLOT + bytes, Ordering::AcqRel, Ordering::Acquire)
-            .or_else(|w| {
-                if w & (SEALED | WAITERS) != 0 {
-                    return Err(w);
-                }
-                self.hot
-                    .word
-                    .try_update(Ordering::AcqRel, Ordering::Acquire, |w| {
-                        if w & (SEALED | WAITERS) == 0 {
-                            self.admit_item(w, bytes)
-                        } else {
-                            None
-                        }
-                    })
-            })
-    }
-
-    fn occupied(&self, w: u64) -> u64 {
-        let field = (w & SLOTS) >> SLOT_SHIFT;
-        if self.cap <= u64::from(BITMAP_CAP) {
-            u64::from(field.count_ones())
-        } else {
-            field
-        }
-    }
-
-    fn admit_item(&self, w: u64, bytes: u64) -> Option<u64> {
-        let bit = if self.cap <= u64::from(BITMAP_CAP) {
-            let bit = first_free_bit(w);
-            if bit == 0 || bit.trailing_zeros() - SLOT_SHIFT >= self.cap as u32 {
-                return None;
-            }
-            bit
-        } else {
-            if self.occupied(w) >= self.cap {
-                return None;
-            }
-            SLOT
-        };
-        ((w & BYTES) + bytes <= self.b).then(|| w + bit + bytes)
-    }
-
     fn release_item(&self, index: u32, bytes: u64) -> u64 {
         // A slot stays reserved through take. Receive or cleaning releases it
         // only after all reads of the node have finished.
-        let bit = if let Some(free) = &self.free {
+        if let Some(free) = &self.free {
             free.lock().unwrap().returned.push(index);
-            SLOT
-        } else {
-            SLOT << index
-        };
-        self.hot.word.fetch_sub(bit + bytes, Ordering::AcqRel)
+        }
+        self.room.release(&self.hot.word, index, bytes)
     }
-
+    #[cfg(test)]
     pub(crate) fn room_used(&self) -> u64 {
-        self.hot.word.load(Ordering::Acquire) & BYTES
-    }
-    pub(crate) fn room_sub(&self, n: u64) {
-        let w = self.hot.word.fetch_sub(n, Ordering::AcqRel);
-        assert!(w & BYTES >= n, "a negative room balance");
+        Room::used(&self.hot.word)
     }
     #[cfg(test)]
     pub(crate) fn room_limit(&self) -> u64 {
-        self.b
+        self.room.bytes
     }
     /// A refund to the room: to its word until the clean, then to the
     /// record that admitted the connection.
     pub(super) fn room_repay(&self, n: u64) {
         if self.room_open.get() {
-            self.room_sub(n);
+            Room::refund(&self.hot.word, n);
         } else {
             self.admitting
                 .expect("a room survivor of a connection the program's limits hold")
@@ -569,8 +505,10 @@ impl UnitCtx {
                     next: 0,
                 }))
             }),
-            cap,
-            b,
+            room: Room {
+                slots: cap,
+                bytes: b,
+            },
             h,
             owner,
             admitting,
@@ -644,11 +582,11 @@ impl UnitCtx {
     pub(crate) fn send(&mut self, to: &Client, mut v: Value, blocking: bool) -> Sent {
         let c = &*to.0;
         let bytes = v.bytes();
-        if bytes > c.b {
+        if bytes > c.room.bytes {
             self.drop_value(v);
             return Sent::Bounds;
         }
-        match c.admit_fast(bytes) {
+        match c.room.admit_fast(&c.hot.word, bytes) {
             Ok(w) => {
                 Self::pay_into_room(c, &mut v);
                 Self::publish_item(c, w, Outgoing::Ledger(v), bytes);
@@ -669,11 +607,11 @@ impl UnitCtx {
         unit: impl FnOnce() -> &'a mut UnitCtx,
     ) -> Sent {
         let c = &*to.0;
-        if bytes > c.b {
+        if bytes > c.room.bytes {
             return Sent::Bounds;
         }
         let item = Outgoing::Cross(source);
-        match c.admit_fast(bytes) {
+        match c.room.admit_fast(&c.hot.word, bytes) {
             Ok(w) => {
                 Self::publish_item(c, w, item, bytes);
                 Sent::Accepted
@@ -692,7 +630,7 @@ impl UnitCtx {
                 return Sent::Closed(item.rejected());
             }
             if w & WAITERS == 0
-                && let Some(updated) = c.admit_item(w, bytes)
+                && let Some(updated) = c.room.admit_item(w, bytes)
             {
                 match c
                     .hot
@@ -760,7 +698,7 @@ impl UnitCtx {
                 .word
                 .try_update(Ordering::AcqRel, Ordering::Acquire, |w| {
                     if w & SEALED == 0 {
-                        c.admit_item(w, bytes)
+                        c.room.admit_item(w, bytes)
                     } else {
                         None
                     }
@@ -872,7 +810,7 @@ impl UnitCtx {
             wt.sender.publish(a);
         }
         drop(s);
-        let due = c.occupied(w) - (side.intaken - side.freed);
+        let due = c.room.occupied(w) - (side.intaken - side.freed);
         side.seal_due = due;
         if due == 0 {
             self.seal_answer(c);
@@ -916,7 +854,7 @@ impl UnitCtx {
             }
         }
         side.cleaned = true;
-        let retained = c.h + (c.b - c.room_used());
+        let retained = c.h + (c.room.bytes - Room::used(&c.hot.word));
         c.room_open.set(false);
         #[cfg(test)]
         self.close_room(c);

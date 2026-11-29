@@ -1,7 +1,7 @@
 //! Fault handler installation, per-worker alternate signal stacks, signal
 //! chaining with flags, and async-signal-safe `ucontext` redirection (EMB-3).
 use super::{GROW, HEADER, Stack, commit_for_page, try_page};
-use hirsel_rt_kernel::{
+use crate::{
     run_stop::Stop,
     stack_guard::{StackKind, low_word, retired_word},
     worker_fault::find_current_slot_signal_safe,
@@ -18,16 +18,16 @@ use std::{
 /// The signals the handler takes: first those a touch of an inaccessible stack page
 /// raises (`host::sys::FAULT_SIGNALS`), then the others a fault or a trap in loaded code
 /// raises (`host::sys::CODE_SIGNALS`), which only a process with a code band arms.
-const STACK_COUNT: usize = crate::host::sys::FAULT_SIGNALS.len();
-const FAULT_COUNT: usize = STACK_COUNT + crate::host::sys::CODE_SIGNALS.len();
+const STACK_COUNT: usize = crate::host::fault::FAULT_SIGNALS.len();
+const FAULT_COUNT: usize = STACK_COUNT + crate::host::fault::CODE_SIGNALS.len();
 const FAULTS: [libc::c_int; FAULT_COUNT] = {
     let mut all = [0; FAULT_COUNT];
     let mut i = 0;
     while i < FAULT_COUNT {
         all[i] = if i < STACK_COUNT {
-            crate::host::sys::FAULT_SIGNALS[i]
+            crate::host::fault::FAULT_SIGNALS[i]
         } else {
-            crate::host::sys::CODE_SIGNALS[i - STACK_COUNT]
+            crate::host::fault::CODE_SIGNALS[i - STACK_COUNT]
         };
         i += 1;
     }
@@ -184,7 +184,10 @@ fn arm_through(count: usize) -> Result<(), ArmError> {
 /// and never touches the host thread's alternate signal stack.
 pub(crate) fn arm() -> Result<(), Stop> {
     arm_embedded().map_err(Stop::from)?;
-    if !crate::run_stop::is_contained() && !HAS_ALTERNATE.get() {
+    if !crate::execution::Generation::current()
+        .is_some_and(crate::execution::Generation::is_contained)
+        && !HAS_ALTERNATE.get()
+    {
         thread_local! {
             static STANDALONE_ALTERNATE: std::cell::RefCell<Option<Alternate>> =
                 const { std::cell::RefCell::new(None) };
@@ -241,7 +244,7 @@ impl Alternate {
 
     /// Install an alternate signal stack only if this thread does not already
     /// have one installed by its worker entry.
-    pub(crate) fn install_if_needed() -> Result<Option<Self>, Stop> {
+    pub fn install_if_needed() -> Result<Option<Self>, Stop> {
         if HAS_ALTERNATE.get() {
             Ok(None)
         } else {
@@ -274,7 +277,7 @@ fn fault_index(signal: libc::c_int) -> Option<usize> {
 /// Distinguish synchronous hardware faults from software-raised signals
 /// (`kill`, `raise`, `pthread_kill`, `sigqueue`).
 fn is_hardware_fault(signal: libc::c_int, info: *const libc::siginfo_t) -> bool {
-    crate::host::sys::is_hardware_fault(signal, info)
+    crate::host::fault::is_hardware_fault(signal, info)
 }
 
 /// Rewrite the interrupted `ucontext` so returning from the signal handler
@@ -286,7 +289,7 @@ fn is_hardware_fault(signal: libc::c_int, info: *const libc::siginfo_t) -> bool 
 unsafe fn rewrite_ucontext(context: *mut libc::c_void, resume_sp: usize) -> bool {
     let resume_pc = hirsel_stack::resume_saved as *const () as usize;
     // SAFETY: delegated to the host-seam ucontext helper.
-    unsafe { crate::host::sys::rewrite_ucontext(context, resume_sp, resume_pc) }
+    unsafe { crate::host::fault::rewrite_ucontext(context, resume_sp, resume_pc) }
 }
 
 /// Redirect a recoverable fiber fault to the worker's stop entry via `ucontext`
@@ -295,7 +298,7 @@ unsafe fn rewrite_ucontext(context: *mut libc::c_void, resume_sp: usize) -> bool
 #[cold]
 #[inline(never)]
 unsafe fn redirect_recoverable_stop(
-    slot: &hirsel_rt_kernel::worker_fault::WorkerFaultSlot,
+    slot: &crate::worker_fault::WorkerFaultSlot,
     context: *mut libc::c_void,
     name: &'static [u8],
 ) {
@@ -315,7 +318,7 @@ unsafe fn redirect_recoverable_stop(
     }
     // No active worker stop entry (e.g. standalone direct unit test):
     // standalone process stop via process.rs.
-    hirsel_rt_kernel::process::uncontained_stop(Stop::from_static(name));
+    crate::process::uncontained_stop(Stop::from_static(name));
 }
 
 #[cold]
@@ -327,12 +330,12 @@ unsafe fn chain_previous(
     hardware_fault: bool,
 ) {
     let Some(idx) = fault_index(signal) else {
-        hirsel_rt_kernel::process::uncontained_stop(Stop::from_static(b"Signal"));
+        crate::process::uncontained_stop(Stop::from_static(b"Signal"));
     };
     let prev_slot = &PREVIOUS_SLOT[idx];
     let mut prev_ptr = prev_slot.load(Ordering::Acquire);
     if prev_ptr.is_null() {
-        hirsel_rt_kernel::process::uncontained_stop(Stop::from_static(b"Signal"));
+        crate::process::uncontained_stop(Stop::from_static(b"Signal"));
     }
 
     // SAFETY: every published pointer in PREVIOUS_SLOT points to a static
@@ -410,7 +413,7 @@ unsafe fn chain_previous(
     }
 }
 
-pub(super) unsafe extern "C" fn fault(
+pub unsafe extern "C" fn fault(
     signal: i32,
     info: *mut libc::siginfo_t,
     context: *mut libc::c_void,
@@ -472,17 +475,17 @@ pub(super) unsafe extern "C" fn fault(
         // A fault whose PC is in the code band is a fault in loaded code (PACK-9).
         // SAFETY: `context` is the kernel's live ucontext for this fault.
         if kind == StackKind::Recoverable
-            && let Some(pc) = unsafe { crate::host::sys::fault_pc(signal, context) }
+            && let Some(pc) = unsafe { crate::host::fault::fault_pc(signal, context) }
         {
             let generation = slot.generation();
-            if let Some(hit) = hirsel_rt_kernel::code::locate(pc)
+            if let Some(hit) = crate::code::locate(pc)
                 && !generation.is_null()
             {
                 // SAFETY: ExecutionScope pins `generation` while its slot names it.
                 unsafe {
-                    (*generation.cast::<crate::run_stop::Execution>())
+                    (*generation.cast::<crate::execution::Generation>())
                         .code_fault
-                        .set(hirsel_rt_kernel::code::Fault { pc, hit });
+                        .set(crate::code::Fault { pc, hit });
                     redirect_recoverable_stop(slot, context, b"Code");
                 }
                 return;

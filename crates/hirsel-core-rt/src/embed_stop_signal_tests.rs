@@ -1,9 +1,7 @@
 //! Signal chaining, publication race, and replaced-handler laws for Slice 2s.
 use super::{recurse_bytes, test_config};
-use crate::{
-    fiber::{self, ArmError},
-    run_stop::{Execution, run_contained_worker},
-};
+use crate::run_stop::{Execution, run_contained_worker};
+use hirsel_rt_kernel::fiber::{self, ArmError};
 use hirsel_rt_kernel::{
     Context,
     process::{Config, MainResult},

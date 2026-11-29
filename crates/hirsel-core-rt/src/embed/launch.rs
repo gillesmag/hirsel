@@ -552,9 +552,11 @@ impl LaunchedPlace {
         )?;
 
         // 3. Arm embedded fault handler (EMB-3: verifies no replacement).
-        crate::fiber::arm_embedded().map_err(|e| match e {
-            crate::fiber::ArmError::FaultHandlerReplaced => "FaultHandlerReplaced".to_owned(),
-            crate::fiber::ArmError::SignalStack => "SignalStack".to_owned(),
+        hirsel_rt_kernel::fiber::arm_embedded().map_err(|e| match e {
+            hirsel_rt_kernel::fiber::ArmError::FaultHandlerReplaced => {
+                "FaultHandlerReplaced".to_owned()
+            }
+            hirsel_rt_kernel::fiber::ArmError::SignalStack => "SignalStack".to_owned(),
         })?;
 
         let bridge = LifecycleBridge::new();
@@ -571,7 +573,7 @@ impl LaunchedPlace {
             .spawn(move || {
                 // Install a per-worker alternate signal stack so fiber faults never
                 // touch any host thread's signal stack (EMB-3).
-                let _alt = match crate::fiber::Alternate::install() {
+                let _alt = match hirsel_rt_kernel::fiber::Alternate::install() {
                     Ok(a) => a,
                     Err(stop) => {
                         let hook = {

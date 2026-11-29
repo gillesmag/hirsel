@@ -1,5 +1,5 @@
 //! Guarded unit-stack and root-task-stack pair backing for untied pool units.
-use crate::fiber::Stack;
+use hirsel_rt_kernel::fiber::Stack;
 use std::ptr::NonNull;
 
 pub(crate) struct UnitStack {

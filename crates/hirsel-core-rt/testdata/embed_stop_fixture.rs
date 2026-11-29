@@ -4,7 +4,6 @@
 use hirsel_core_rt::channel::hirsel_core_channel_new;
 use hirsel_core_rt::channel::hirsel_core_receive;
 use hirsel_core_rt::counted;
-use hirsel_core_rt::fiber;
 use hirsel_core_rt::isa;
 use hirsel_core_rt::run_stop::Execution;
 use hirsel_core_rt::run_stop::run_contained_worker;
@@ -13,6 +12,7 @@ use hirsel_core_rt::tasks::ValueLayout;
 use hirsel_rt_kernel::Context;
 use hirsel_rt_kernel::allocator::try_allocate_raw;
 use hirsel_rt_kernel::block::Block;
+use hirsel_rt_kernel::fiber;
 use hirsel_rt_kernel::process::Config;
 use hirsel_rt_kernel::run_stop::EndReason;
 use hirsel_rt_kernel::steps::EMBED_QUANTUM;

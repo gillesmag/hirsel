@@ -17,9 +17,9 @@ fn headroom() -> usize {
             .map_or(HEADROOM, |mb| mb << 20)
     })
 }
-pub(crate) static RETENTION: Budget = Budget::new();
+pub static RETENTION: Budget = Budget::new();
 
-pub(crate) struct Budget {
+pub struct Budget {
     used: AtomicUsize,
     headroom: usize,
 }
@@ -29,19 +29,19 @@ impl Budget {
         Self::with_headroom(HEADROOM)
     }
 
-    pub(crate) const fn with_headroom(headroom: usize) -> Self {
+    pub const fn with_headroom(headroom: usize) -> Self {
         Self {
             used: AtomicUsize::new(0),
             headroom,
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn used(&self) -> usize {
+    #[cfg(any(test, feature = "unit-check"))]
+    pub fn used(&self) -> usize {
         self.used.load(Relaxed)
     }
 
-    pub(crate) fn retain(&self, bytes: usize) -> Option<Retained<'_>> {
+    pub fn retain(&self, bytes: usize) -> Option<Retained<'_>> {
         let headroom = if std::ptr::eq(self, &RETENTION) {
             headroom()
         } else {
@@ -60,7 +60,7 @@ impl Budget {
 }
 
 /// Held until stock is discarded or moved back into active use.
-pub(crate) struct Retained<'a> {
+pub struct Retained<'a> {
     budget: &'a Budget,
     bytes: usize,
 }

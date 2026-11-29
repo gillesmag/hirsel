@@ -29,9 +29,9 @@ pub(crate) unsafe fn enter_root(
     result: &mut MainResult,
 ) -> Result<u8, EndReason> {
     unsafe {
-        crate::provider::try_install(config.provider).map_err(EndReason::RunStop)?;
+        hirsel_rt_kernel::provider::try_install(config.provider).map_err(EndReason::RunStop)?;
         for i in 0..config.capabilities_len {
-            crate::provider::try_install((*config.capabilities.add(i)).provider)
+            hirsel_rt_kernel::provider::try_install((*config.capabilities.add(i)).provider)
                 .map_err(EndReason::RunStop)?;
         }
         let mut call = RootCall { entry, config };

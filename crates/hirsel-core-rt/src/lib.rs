@@ -35,7 +35,12 @@ mod env;
 mod exec;
 #[path = "host/exec_runtime.rs"]
 mod exec_runtime;
-pub mod fiber;
+#[cfg(test)]
+mod fiber {
+    mod stop_tests {
+        include!("fiber_stop_tests.rs");
+    }
+}
 pub mod flow;
 pub mod foreign;
 
@@ -68,7 +73,6 @@ mod prof_stack;
 mod provide;
 pub mod provider;
 mod resolve;
-mod retention;
 pub mod run_stop;
 #[cfg(any(test, feature = "testing"))]
 pub mod schedule_script;

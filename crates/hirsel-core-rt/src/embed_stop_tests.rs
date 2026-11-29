@@ -2,10 +2,10 @@
 //! with flags, guard rule (already-writable room), embed-safe pipes, and busy
 //! pure-code peer worker teardown (EMB-3).
 use crate::{
-    fiber,
     run_stop::{Execution, run_contained_worker},
     steps,
 };
+use hirsel_rt_kernel::fiber;
 use hirsel_rt_kernel::{Context, cause, isolate, object_abi, process::Config};
 
 use hirsel_rt_kernel::{

@@ -1,4 +1,5 @@
 //! Provider arrivals and stop notifications shared by all live waiters.
+pub mod arms;
 pub mod posted;
 pub mod quiescence;
 use quiescence::RunView;

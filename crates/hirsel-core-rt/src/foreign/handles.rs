@@ -16,7 +16,7 @@ use std::{
     sync::Mutex,
 };
 
-use hirsel_rt_kernel::foreign::{Kind, Parameter};
+use hirsel_rt_kernel::foreign::{Kind, Parameter, RELEASE_WAIT_OP};
 /// A thunk takes a pair of words per argument. Scalars use the first,
 /// loans use both, and handles start with the ordinal in the first word and
 /// are passed to C using the pointer resolved into the second.
@@ -29,7 +29,6 @@ pub const ALREADY_HELD: u8 = 5;
 pub const NEEDS_HOST_DIR: u8 = 6;
 /// FFI-13: the handle's instance was discarded.
 pub const DISCARDED: u8 = 7;
-pub(crate) const RELEASE_WAIT_OP: u8 = u8::MAX - 1;
 
 #[derive(Default)]
 pub(crate) struct Handles(Mutex<Table>);

@@ -2,9 +2,9 @@
 //! guarded unit-stack and root-task-stack pairs, refilled in batches on the
 //! memory thread. Reclamation runs under its own bounded budget so releases
 //! never stall cold-start refills.
-use crate::fiber::Stack;
 use hirsel_core_ids::launch::Metadata;
 use hirsel_rt_kernel::extent::Extent;
+use hirsel_rt_kernel::fiber::{Stack, stock::StackStock};
 use hirsel_rt_kernel::shards::Slab;
 use std::{
     collections::VecDeque,
@@ -104,15 +104,15 @@ pub(crate) struct Memory {
 }
 
 /// The storage operations a running task can request from its unit pool.
-pub(crate) trait SharedMemory: hirsel_rt_kernel::extent::HeapStock {
+pub(crate) trait SharedMemory:
+    hirsel_rt_kernel::extent::HeapStock + hirsel_rt_kernel::fiber::stock::StackStock
+{
     fn ready_scratch_bytes(&self) -> usize;
     #[cfg(feature = "record")]
     fn take_tape_buffer(&self) -> Vec<u8>;
     #[cfg(feature = "record")]
     fn put_tape_buffer(&self, bytes: Vec<u8>);
     fn native_metadata(&self, target: &str, n_place: u64, describe: bool) -> Metadata;
-    fn take_task_stack(&self) -> Stack;
-    fn put_task_stack(&self, stack: Stack);
 }
 
 impl Memory {
@@ -181,7 +181,8 @@ impl Memory {
 
     fn pair_retained_bytes(&self) -> usize {
         let page = hirsel_rt_kernel::extent::page_bytes();
-        (self.plan.unit_stack_bytes + page) + (crate::fiber::commit_for_page(page) + page)
+        (self.plan.unit_stack_bytes + page)
+            + (hirsel_rt_kernel::fiber::commit_for_page(page) + page)
     }
 
     fn stock_headroom_pairs(&self) -> usize {
@@ -888,7 +889,9 @@ impl SharedMemory for Memory {
                 .clone()
         })
     }
+}
 
+impl StackStock for Memory {
     fn take_task_stack(&self) -> Stack {
         self.take(|stock| &mut stock.task_stacks, |_| true)
             .unwrap_or_else(|| self.map(Stack::new))

@@ -112,8 +112,8 @@ impl Reply {
         use crate::tasks::CALLBACK_TASK;
         let task = hirsel_rt_kernel::tasks::running::unbind();
         let callback = CALLBACK_TASK.replace(ptr::null_mut());
-        let guard = crate::fiber::guarded();
-        crate::fiber::guard((0, 0, 0));
+        let guard = hirsel_rt_kernel::fiber::guarded();
+        unsafe { hirsel_rt_kernel::fiber::guard((0, 0, 0)) };
         // SAFETY: the parked owner retains its funding handle until this wait returns.
         unsafe {
             hirsel_rt_kernel::funding::preserve_binding(|| {
@@ -122,7 +122,7 @@ impl Reply {
                 }
             })
         };
-        crate::fiber::guard(guard);
+        unsafe { hirsel_rt_kernel::fiber::guard(guard) };
         CALLBACK_TASK.set(callback);
         unsafe { hirsel_rt_kernel::tasks::running::bind(task.cast()) };
     }

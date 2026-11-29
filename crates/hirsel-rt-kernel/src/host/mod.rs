@@ -1,5 +1,11 @@
 //! Task heap operations that depend on the host kernel.
 use crate::heap::HostMemory;
+#[cfg(target_os = "linux")]
+#[path = "fault_linux.rs"]
+pub(crate) mod fault;
+#[cfg(target_vendor = "apple")]
+#[path = "fault_darwin.rs"]
+pub(crate) mod fault;
 pub(crate) mod page_backing;
 
 #[cfg(target_os = "linux")]

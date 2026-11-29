@@ -7,9 +7,10 @@
 
 use hirsel_code::{CauseDataHandle, CauseDataOps, Config, Loader, Refusal};
 use hirsel_core_ids::ContentHash;
-use hirsel_core_rt::{code, fiber::ArmError, run_stop::Execution};
+use hirsel_core_rt::{code, run_stop::Execution};
 use hirsel_mod::Mask;
 use hirsel_rt_kernel::cause_data::{CauseData, CauseDataRef};
+use hirsel_rt_kernel::fiber::ArmError;
 
 mod binding;
 mod place;
@@ -137,7 +138,7 @@ pub fn start(config: Config) -> Result<&'static Loader, Refused> {
             bind: runtime::bind,
             prelinked_bind: runtime::prelinked_bind,
         })),
-        hirsel_core_rt::fiber::arm_code,
+        hirsel_rt_kernel::fiber::arm_code,
     )
     .map_err(Refused::Signals)?;
     Ok(loader)

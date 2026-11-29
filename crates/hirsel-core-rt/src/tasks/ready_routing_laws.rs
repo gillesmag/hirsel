@@ -1,6 +1,7 @@
 use super::*;
 use crate::{context, provider::*};
 use hirsel_rt_kernel::provider::*;
+use hirsel_rt_kernel::readiness::arms::ROUTE_WORK;
 use std::{io::Write, os::unix::net::UnixStream};
 unsafe extern "C" fn no_body(_: *mut Context, _: *mut u8, _: *mut u8) -> u8 {
     0
@@ -184,7 +185,7 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
             != 0
         {}
         run.net = &mut sockets;
-        assert!(run.parked.peek(1).is_some());
+        assert!(run.parked.get(1).is_some());
         let selected = if n == 3 { 1 } else { n - 1 };
         peers[selected].write_all(b"x").unwrap();
         ROUTE_WORK.set(0);
@@ -221,7 +222,7 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
             panic!("the ready operation did not deliver");
         }
         assert_eq!(counters, [1, 1]);
-        assert_eq!(run.parked.live.len(), n - 1, "entry_kept_after_wake");
+        assert_eq!(run.parked.len(), n - 1, "entry_kept_after_wake");
         assert!(
             work <= 8,
             "ready routing scanned parked tasks: {work} for {n}"
@@ -236,7 +237,7 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
             }
             assert_eq!(ROUTE_WAKES.get(), 3, "dedup_dropped");
             assert_eq!(counters[0], 3);
-            assert!(run.parked.live.is_empty());
+            assert!(run.parked.is_empty());
             for i in [0, 2] {
                 if let OperationState::ReadyToDeliver(Some(outcome)) = operations[i].state {
                     unsafe {
@@ -265,14 +266,14 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
                 run.take_wakes(0);
             }
             assert_eq!(ROUTE_WAKES.get(), 3, "route_ignores_generation");
-            assert_eq!(run.parked.live.len(), 1);
+            assert_eq!(run.parked.len(), 1);
             peer.write_all(b"new").unwrap();
             unsafe {
                 run.take_wakes(0);
             }
             assert_eq!(ROUTE_WAKES.get(), 4);
             assert_eq!(counters[0], 4);
-            assert!(run.parked.live.is_empty());
+            assert!(run.parked.is_empty());
         } else {
             ROUTE_WORK.set(0);
             for token in 1..=n as u64 {
@@ -293,7 +294,7 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
                 "linear dedup wakes each parked operation once"
             );
             assert_eq!(counters[0], n);
-            assert!(run.parked.live.is_empty());
+            assert!(run.parked.is_empty());
             assert!(
                 ROUTE_WORK.get() <= 16 * n,
                 "wide-turn dedup must do linear key work"

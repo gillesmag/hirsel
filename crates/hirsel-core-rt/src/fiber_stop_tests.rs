@@ -11,23 +11,27 @@ fn startup_stop_child() {
     let _cleanup = Cleanup;
     match std::env::var("HIRSEL_STARTUP_STOP").unwrap().as_str() {
         "negative page" => {
-            std::hint::black_box(super::page_bytes(-1));
+            std::hint::black_box(hirsel_rt_kernel::fiber::page_bytes(-1));
         }
         "zero page" => {
-            std::hint::black_box(super::page_bytes(0));
+            std::hint::black_box(hirsel_rt_kernel::fiber::page_bytes(0));
         }
         "missing action" => {
             // SAFETY: initialized siginfo/context for direct handler testing;
             // no action has been installed in this isolated child.
             unsafe {
                 let mut info = std::mem::zeroed();
-                super::fault(libc::SIGSEGV, &mut info, std::ptr::null_mut());
+                hirsel_rt_kernel::fiber::check_fault(
+                    libc::SIGSEGV,
+                    &mut info,
+                    std::ptr::null_mut(),
+                );
             }
         }
         "refused growth" => {
-            super::arm();
-            let stack = super::Stack::new();
-            super::guard(stack.bounds());
+            hirsel_rt_kernel::fiber::arm();
+            let stack = hirsel_rt_kernel::fiber::Stack::new();
+            unsafe { hirsel_rt_kernel::fiber::guard(stack.bounds()) };
             let none = libc::rlimit {
                 rlim_cur: 0,
                 rlim_max: 0,
@@ -42,9 +46,10 @@ fn startup_stop_child() {
             // guard page; the fault handler either commits it or stops the run.
             unsafe {
                 stack
-                    .base
+                    .mapping()
+                    .0
                     .as_ptr()
-                    .add(stack.len / 2)
+                    .add(stack.mapping().1 / 2)
                     .cast::<u64>()
                     .write_volatile(7);
             }
@@ -56,7 +61,7 @@ fn startup_stop_child() {
 
 #[test]
 fn host_stops_have_exact_names_and_skip_cleanup() {
-    assert_eq!(super::page_bytes(4096), 4096);
+    assert_eq!(hirsel_rt_kernel::fiber::page_bytes(4096), 4096);
     let mut modes = vec![
         ("negative page", b"run stop: PageSize\n".as_slice()),
         ("zero page", b"run stop: PageSize\n".as_slice()),
@@ -103,15 +108,24 @@ fn host_stops_have_exact_names_and_skip_cleanup() {
 /// a retention share leaves the allowance unbalanced.
 #[test]
 fn recycled_stacks_come_back_trimmed_whether_kept_or_surplus() {
-    super::arm();
-    let page = super::page();
-    let one = page + super::COMMIT;
-    let budget: &'static _ = Box::leak(Box::new(crate::retention::Budget::with_headroom(one)));
-    let mut stock = super::Stock::with_budget(budget);
-    let touch = |stack: &super::Stack, value: Option<u64>| {
-        super::guard(stack.bounds());
+    hirsel_rt_kernel::fiber::arm();
+    let page = hirsel_rt_kernel::fiber::page();
+    let one = page + hirsel_rt_kernel::fiber::COMMIT;
+    let budget: &'static _ = Box::leak(Box::new(
+        hirsel_rt_kernel::retention::Budget::with_headroom(one),
+    ));
+    let mut stock = hirsel_rt_kernel::fiber::stock::Stock::with_budget(budget);
+    let touch = |stack: &hirsel_rt_kernel::fiber::Stack, value: Option<u64>| {
+        unsafe { hirsel_rt_kernel::fiber::guard(stack.bounds()) };
         // SAFETY: half way down the current stack's reservation, above its guard page.
-        let deep = unsafe { stack.base.as_ptr().add(stack.len / 2).cast::<u64>() };
+        let deep = unsafe {
+            stack
+                .mapping()
+                .0
+                .as_ptr()
+                .add(stack.mapping().1 / 2)
+                .cast::<u64>()
+        };
         // SAFETY: the fault handler commits the page before the access resumes.
         let seen = unsafe {
             let seen = deep.read_volatile();
@@ -120,16 +134,20 @@ fn recycled_stacks_come_back_trimmed_whether_kept_or_surplus() {
             }
             seen
         };
-        super::guard((0, 0, 0));
+        unsafe { hirsel_rt_kernel::fiber::guard((0, 0, 0)) };
         seen
     };
-    let shape = |stack: &super::Stack| {
+    let shape = |stack: &hirsel_rt_kernel::fiber::Stack| {
         let (base, guard_end, _) = stack.bounds();
         // SAFETY: an idle stack's top word is always writable.
         let low = unsafe { *hirsel_rt_kernel::stack_guard::low_word(stack.top()) };
-        (stack.len, guard_end - base, stack.top() - low)
+        (stack.mapping().1, guard_end - base, stack.top() - low)
     };
-    let fresh = (page + super::RESERVE, page, super::COMMIT);
+    let fresh = (
+        page + hirsel_rt_kernel::fiber::RESERVE,
+        page,
+        hirsel_rt_kernel::fiber::COMMIT,
+    );
     let mut mapped: Vec<usize> = Vec::new();
     for round in 0..2 {
         let stacks: Vec<_> = (0..3).map(|_| stock.take()).collect();
@@ -159,11 +177,11 @@ fn recycled_stacks_come_back_trimmed_whether_kept_or_surplus() {
         for stack in stacks {
             stock.recycle(stack);
         }
-        assert_eq!((stock.kept.len(), stock.surplus.len()), (1, 2));
+        assert_eq!(stock.counts(), (1, 2));
         assert_eq!(budget.used(), one, "only the kept stack holds a share");
     }
     stock.release();
-    assert_eq!((stock.kept.len(), stock.surplus.len()), (1, 0));
+    assert_eq!(stock.counts(), (1, 0));
     assert_eq!(
         budget.used(),
         one,
@@ -179,20 +197,32 @@ fn recycled_stacks_come_back_trimmed_whether_kept_or_surplus() {
 
 #[test]
 fn network_idle_returns_cached_stack_pages_and_keeps_the_reservations() {
-    let page = super::page();
-    if page == super::COMMIT {
+    let page = hirsel_rt_kernel::fiber::page();
+    if page == hirsel_rt_kernel::fiber::COMMIT {
         return;
     }
-    let reservation = page + super::COMMIT;
-    let budget = Box::leak(Box::new(crate::retention::Budget::with_headroom(
-        2 * reservation,
-    )));
-    let mut stock = super::Stock::with_budget(budget);
+    let reservation = page + hirsel_rt_kernel::fiber::COMMIT;
+    let budget = Box::leak(Box::new(
+        hirsel_rt_kernel::retention::Budget::with_headroom(2 * reservation),
+    ));
+    let mut stock = hirsel_rt_kernel::fiber::stock::Stock::with_budget(budget);
     let stack = stock.take();
     let other = stock.take();
     // SAFETY: the test owns the two idle stacks and these pages are writable.
-    let bottom = unsafe { stack.base.as_ptr().add(stack.len - super::COMMIT) };
-    let other_bottom = unsafe { other.base.as_ptr().add(other.len - super::COMMIT) };
+    let bottom = unsafe {
+        stack
+            .mapping()
+            .0
+            .as_ptr()
+            .add(stack.mapping().1 - hirsel_rt_kernel::fiber::COMMIT)
+    };
+    let other_bottom = unsafe {
+        other
+            .mapping()
+            .0
+            .as_ptr()
+            .add(other.mapping().1 - hirsel_rt_kernel::fiber::COMMIT)
+    };
     unsafe {
         bottom.write_volatile(7);
         other_bottom.write_volatile(9);
@@ -206,8 +236,11 @@ fn network_idle_returns_cached_stack_pages_and_keeps_the_reservations() {
 
     let other = stock.take();
     let stack = stock.take();
-    assert_eq!(stack.top() - super::COMMIT, bottom.addr());
-    assert_eq!(other.top() - super::COMMIT, other_bottom.addr());
+    assert_eq!(stack.top() - hirsel_rt_kernel::fiber::COMMIT, bottom.addr());
+    assert_eq!(
+        other.top() - hirsel_rt_kernel::fiber::COMMIT,
+        other_bottom.addr()
+    );
     // SAFETY: take retained the mappings. A discarded private anonymous page
     // reads zero on its next access, and the header page is intact.
     unsafe {
@@ -223,14 +256,14 @@ fn network_idle_returns_cached_stack_pages_and_keeps_the_reservations() {
     assert!(stock.has_warm_kept());
     stock.cool_kept();
     let stack = stock.take();
-    assert_eq!(stack.top() - super::COMMIT, bottom.addr());
+    assert_eq!(stack.top() - hirsel_rt_kernel::fiber::COMMIT, bottom.addr());
     // SAFETY: the retained mapping still owns this writable page.
     assert_eq!(unsafe { bottom.read_volatile() }, 0);
 }
 
 #[test]
 fn discarding_below_a_parked_stack_keeps_its_live_frames() {
-    if super::page() == super::COMMIT {
+    if hirsel_rt_kernel::fiber::page() == hirsel_rt_kernel::fiber::COMMIT {
         return;
     }
     struct Parked {
@@ -259,9 +292,15 @@ fn discarding_below_a_parked_stack_keeps_its_live_frames() {
         unreachable!()
     }
 
-    let stack = super::Stack::new();
+    let stack = hirsel_rt_kernel::fiber::Stack::new();
     // SAFETY: this address lies in the initial writable stack extent.
-    let bottom = unsafe { stack.base.as_ptr().add(stack.len - super::COMMIT) };
+    let bottom = unsafe {
+        stack
+            .mapping()
+            .0
+            .as_ptr()
+            .add(stack.mapping().1 - hirsel_rt_kernel::fiber::COMMIT)
+    };
     let sanitizer = hirsel_stack::sanitizer::FiberState::new();
     // SAFETY: fresh fiber state has no active TSan fiber.
     unsafe { sanitizer.reset() };
@@ -318,7 +357,7 @@ fn a_call_from_a_task_at_its_commit_edge_grows_the_caller() {
 #[ignore = "isolated commit-edge calls, invoked by the named parent"]
 fn commit_edge_call_child() {
     struct Edge {
-        callee: *const super::Stack,
+        callee: *const hirsel_rt_kernel::fiber::Stack,
         caller: *mut u8,
         sanitizer: hirsel_stack::sanitizer::FiberState,
         result: u64,
@@ -333,10 +372,10 @@ fn commit_edge_call_child() {
             (*edge).sanitizer.switch_abandon((*edge).caller)
         }
     }
-    super::arm();
+    hirsel_rt_kernel::fiber::arm();
     for offset in (0..16 << 10).step_by(16) {
-        let caller = super::Stack::new();
-        let callee = super::Stack::new();
+        let caller = hirsel_rt_kernel::fiber::Stack::new();
+        let callee = hirsel_rt_kernel::fiber::Stack::new();
         let sanitizer = hirsel_stack::sanitizer::FiberState::new();
         // SAFETY: fresh fiber state has no active TSan fiber.
         unsafe { sanitizer.reset() };
@@ -347,18 +386,18 @@ fn commit_edge_call_child() {
             result: 0,
         };
         let words = hirsel_stack::initial_frame(body, (&raw mut edge).cast(), std::ptr::null_mut());
-        let edge_address = caller.top() - super::COMMIT;
+        let edge_address = caller.top() - hirsel_rt_kernel::fiber::COMMIT;
         // SAFETY: the frame lies in the caller's writable part, 16-aligned.
         // Only one stack runs at a time, and the body switches back once.
         unsafe {
             let start = std::ptr::with_exposed_provenance_mut::<u8>(edge_address + offset);
             std::ptr::copy_nonoverlapping(words.as_ptr().cast::<u8>(), start, size_of_val(&words));
-            super::guard(caller.bounds());
+            unsafe { hirsel_rt_kernel::fiber::guard(caller.bounds()) };
             edge.sanitizer
                 .switch_in(&raw mut edge.caller, start, caller.sanitizer_bounds());
             edge.sanitizer.clear();
         }
-        super::guard((0, 0, 0));
+        unsafe { hirsel_rt_kernel::fiber::guard((0, 0, 0)) };
         assert_eq!(edge.result, 7, "offset {offset}");
     }
 }

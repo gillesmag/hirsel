@@ -8,6 +8,7 @@ use crate::{
     },
 };
 use hirsel_rt_kernel::extent::HeapStock;
+use hirsel_rt_kernel::fiber::stock::StackStock;
 
 const MIB: usize = 1 << 20;
 
@@ -68,11 +69,11 @@ fn shared_retention_cross_stock_eviction_and_idle_purge() {
             stack.call(|| grow(128));
         }
         assert!(stack.committed_bytes() >= 2 * MIB);
-        let mut fibers = crate::fiber::Stock::default();
+        let mut fibers = hirsel_rt_kernel::fiber::stock::Stock::default();
         fibers.recycle(stack);
         assert_eq!(
             memory.retention.lock().unwrap().used,
-            crate::fiber::COMMIT + hirsel_rt_kernel::extent::page_bytes()
+            hirsel_rt_kernel::fiber::COMMIT + hirsel_rt_kernel::extent::page_bytes()
         );
 
         for _ in 0..3 {
@@ -337,7 +338,7 @@ fn batched_refill_coalescing_and_cross_unit_stack_scrub() {
                 // Grow the root task stack well past COMMIT, inspect deep slot,
                 // then write SENTINEL when mode == 0.
                 let mode = unsafe { *input };
-                let (base, guard_end, top) = crate::fiber::guarded();
+                let (base, guard_end, top) = hirsel_rt_kernel::fiber::guarded();
                 assert!(guard_end > base && top > guard_end);
                 let deep = std::ptr::with_exposed_provenance_mut::<u64>(top - 512 * 1024);
                 // SAFETY: inside the active guarded stack reservation; fault
@@ -358,7 +359,7 @@ fn batched_refill_coalescing_and_cross_unit_stack_scrub() {
             let owner = super::super::running().unwrap();
             let pair_bytes = memory.pair_retained_bytes();
             let committed_fresh =
-                crate::fiber::commit_for_page(hirsel_rt_kernel::extent::page_bytes())
+                hirsel_rt_kernel::fiber::commit_for_page(hirsel_rt_kernel::extent::page_bytes())
                     + hirsel_rt_kernel::extent::page_bytes();
 
             // Wave 1: 16 cold helpers grow their root task stacks deep and exit.

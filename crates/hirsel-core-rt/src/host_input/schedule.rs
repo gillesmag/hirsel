@@ -40,7 +40,7 @@ impl Scheduler {
                 #[cfg(any(test, feature = "testing"))]
                 if let Some(script) = &self.script {
                     script.pause(crate::schedule_script::PausePoint::ReadinessTaken {
-                        token: ready.token,
+                        token: ready.token(),
                     });
                 }
                 self.apply_ready(ready);

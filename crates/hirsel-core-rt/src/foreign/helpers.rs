@@ -1,10 +1,11 @@
 //! One run owns its helpers. Scheduler callbacks reserve a lane in FIFO order;
 //! the helper itself checks cancellation at issue and delivers before freeing it.
-use super::{Invocation, handles::RELEASE_WAIT_OP};
+use super::Invocation;
 use crate::{
     provider,
     tasks::{self, Outside},
 };
+use hirsel_rt_kernel::foreign::{RELEASE_WAIT_OP, WAIT_OP};
 use hirsel_rt_kernel::{
     Context,
     provider::{Outcome, Provider, Request, Step, Wait},
@@ -20,9 +21,6 @@ use std::{
 
 use crate::host::envelope::HostEnvelope;
 use hirsel_core_ids::foreign_settings::ForeignSettings;
-/// The helper protocol uses the scheduler's parking adapter privately.
-pub(crate) const WAIT_OP: u8 = u8::MAX;
-
 pub(crate) struct Helpers {
     shared: Arc<Shared>,
     workers: Vec<JoinHandle<()>>,
