@@ -153,7 +153,11 @@ def _release_codegen_units(name):
     # 2.92-4.17K instructions/line; both all-source controls improve. This
     # release-only exception retains the measured compile reservations.
     # The four support libraries add 0.05-0.15K savings per product line.
-    if name in ["hirsel-core-front", "hirsel-core-driver", "hirsel-core-materialize", "hirsel-core-ir", "hirsel-core-syntax", "hirsel-core-resolve", "hirsel-core-ids", "hirsel-core-layout"]:
+    # The driver is not in it: its one unit cost a 7:25 RE rlib compile at the
+    # head of every driver-changing build, and reservation-sized units take
+    # 4:06 while the paired product requests change -0.15..+0.08% marginal
+    # instructions/token and the M1 and std corpora -0.1%.
+    if name in ["hirsel-core-front", "hirsel-core-materialize", "hirsel-core-ir", "hirsel-core-syntax", "hirsel-core-resolve", "hirsel-core-ids", "hirsel-core-layout"]:
         return ["-Ccodegen-units=1"]
     if name not in COMPILE_REQUESTS["release"] and not (PROBE_CPUS and name in COMPILE_CLASSES["release"]):
         return []
