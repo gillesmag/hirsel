@@ -18,7 +18,7 @@ mod link;
 #[path = "link_input.rs"]
 pub(crate) mod link_input;
 #[path = "native_module.rs"]
-mod module;
+pub(super) mod module;
 #[path = "object_product.rs"]
 mod object_product;
 #[path = "release_publication.rs"]

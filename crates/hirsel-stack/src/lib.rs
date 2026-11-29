@@ -132,10 +132,11 @@ unsafe extern "C" fn fiber_start() {
 }
 
 #[cfg(target_arch = "aarch64")]
-pub fn initial_frame(entry: Entry, first: *mut u8, second: *mut u8) -> [u64; 20] {
+pub fn initial_frame(entry: Entry, first: *mut u8, second: *mut u8) -> [u64; 22] {
     // From the stack pointer up: x19 .. x28, x29 (frame pointer), x30 (return address),
-    // d8 .. d15. x19, x20 and x21 carry the entry's arguments and the entry.
-    let mut words = [0u64; 20];
+    // d8 .. d15, FPCR and padding. FPCR=0 selects nearest-even, gradual underflow
+    // and masked exceptions. x19, x20 and x21 carry the arguments and the entry.
+    let mut words = [0u64; 22];
     words[0] = first as u64;
     words[1] = second as u64;
     words[2] = entry as usize as u64;
@@ -152,7 +153,7 @@ pub unsafe extern "C" fn switch(_save: *mut *mut u8, _to: *mut u8) {
         ".cfi_startproc",
         ".cfi_def_cfa sp, 0",
         ".cfi_undefined x30",
-        "sub sp, sp, #160",
+        "sub sp, sp, #176",
         "stp x19, x20, [sp, #0]",
         "stp x21, x22, [sp, #16]",
         "stp x23, x24, [sp, #32]",
@@ -163,6 +164,8 @@ pub unsafe extern "C" fn switch(_save: *mut *mut u8, _to: *mut u8) {
         "stp d10, d11, [sp, #112]",
         "stp d12, d13, [sp, #128]",
         "stp d14, d15, [sp, #144]",
+        "mrs x2, fpcr",
+        "str x2, [sp, #160]",
         "mov x2, sp",
         "str x2, [x0]",
         "mov sp, x1",
@@ -176,7 +179,10 @@ pub unsafe extern "C" fn switch(_save: *mut *mut u8, _to: *mut u8) {
         "ldp d10, d11, [sp, #112]",
         "ldp d12, d13, [sp, #128]",
         "ldp d14, d15, [sp, #144]",
-        "add sp, sp, #160",
+        "ldr x2, [sp, #160]",
+        "msr fpcr, x2",
+        "isb",
+        "add sp, sp, #176",
         "ret",
         ".cfi_endproc",
     )
@@ -205,7 +211,10 @@ pub unsafe extern "C" fn switch_abandon(_to: *mut u8) -> ! {
         "ldp d10, d11, [sp, #112]",
         "ldp d12, d13, [sp, #128]",
         "ldp d14, d15, [sp, #144]",
-        "add sp, sp, #160",
+        "ldr x2, [sp, #160]",
+        "msr fpcr, x2",
+        "isb",
+        "add sp, sp, #176",
         "ret",
         ".cfi_endproc",
     )
@@ -234,7 +243,10 @@ pub unsafe extern "C" fn resume_saved() -> ! {
         "ldp d10, d11, [sp, #112]",
         "ldp d12, d13, [sp, #128]",
         "ldp d14, d15, [sp, #144]",
-        "add sp, sp, #160",
+        "ldr x2, [sp, #160]",
+        "msr fpcr, x2",
+        "isb",
+        "add sp, sp, #176",
         "ret",
         ".cfi_endproc",
     )

@@ -1,5 +1,4 @@
-use super::{MODES, Outcome, Shape, run_nans};
-use hirsel_core_ir::FuncId;
+use super::Shape;
 
 pub(super) fn source(shape: Shape) -> String {
     let Shape { width, lanes } = shape;
@@ -106,11 +105,7 @@ fn prefix(k: u64, index: u64) -> u{width} {{
     )
 }
 
-pub(super) fn check(
-    module: &crate::SourceProgram,
-    names: &std::collections::HashMap<String, FuncId>,
-    shape: Shape,
-) -> usize {
+pub(super) fn cases(shape: Shape, mut check: impl FnMut(&str, &[u64], Option<&[u64]>)) {
     let Shape { width, lanes } = shape;
     let n = lanes as u64;
     let (raw, canonical, negative_zero) = if width == 32 {
@@ -122,54 +117,37 @@ pub(super) fn check(
             0x8000_0000_0000_0000,
         )
     };
-    let ret = |lanes: &[u64]| Outcome::Returned(shape.pack_words(lanes));
-    let bounds = || Outcome::Failed(vec!["Bounds".to_owned()]);
-    let mut executed = 0;
-    for mode in MODES {
-        let mut check = |name: &str, args: &[u64], want| {
-            let (report, _) = run_nans(module, names[name], args, 4096, mode);
-            assert_eq!(
-                report.outcome, want,
-                "f{width}x{lanes} {name}{args:?}, {mode:?}"
-            );
-            executed += 1;
-        };
-        check("return_packet", &[raw], ret(&vec![canonical; lanes]));
-        check("transport", &[raw, 0], ret(&vec![canonical; lanes]));
-        let rotated: Vec<_> = (0..lanes)
-            .map(|i| if i % 2 == 0 { negative_zero } else { canonical })
-            .collect();
-        check("transport", &[raw, 1], ret(&rotated));
-        check("transport", &[raw, 2], ret(&vec![negative_zero; lanes]));
-        let tagged: Vec<_> = (0..n)
-            .map(|i| if i % 2 == 0 { negative_zero } else { 100 + i })
-            .collect();
-        check("transport", &[100, 1], ret(&tagged));
+    check("return_packet", &[raw], Some(&vec![canonical; lanes]));
+    check("transport", &[raw, 0], Some(&vec![canonical; lanes]));
+    let rotated: Vec<_> = (0..lanes)
+        .map(|i| if i % 2 == 0 { negative_zero } else { canonical })
+        .collect();
+    check("transport", &[raw, 1], Some(&rotated));
+    check("transport", &[raw, 2], Some(&vec![negative_zero; lanes]));
+    let tagged: Vec<_> = (0..n)
+        .map(|i| if i % 2 == 0 { negative_zero } else { 100 + i })
+        .collect();
+    check("transport", &[100, 1], Some(&tagged));
 
-        for len in [0, n - 1, n, n + 1] {
-            for at in [0, 1, 2, u64::MAX] {
-                let want = if at <= len && n <= len - at {
-                    let words: Vec<_> = (0..n).map(|i| 101 + at + i).collect();
-                    ret(&words)
-                } else {
-                    bounds()
-                };
-                check("tail_read", &[len, at], want);
-            }
-        }
+    for len in [0, n - 1, n, n + 1] {
         for at in [0, 1, 2, u64::MAX] {
-            let want = if at <= 1 {
-                ret(&vec![canonical; lanes])
+            let want = if at <= len && n <= len - at {
+                let words: Vec<_> = (0..n).map(|i| 101 + at + i).collect();
+                check("tail_read", &[len, at], Some(&words));
+                continue;
             } else {
-                bounds()
+                None
             };
-            check("tail_write", &[at], want);
+            check("tail_read", &[len, at], want);
         }
-        check("prefix", &[0, 0], Outcome::Returned(vec![17]));
-        check("prefix", &[0, 1], bounds());
-        check("prefix", &[1, 1], Outcome::Returned(vec![canonical]));
-        check("prefix", &[n, n], Outcome::Returned(vec![canonical]));
-        check("prefix", &[n + 1, 0], bounds());
     }
-    executed
+    for at in [0, 1, 2, u64::MAX] {
+        let words = vec![canonical; lanes];
+        check("tail_write", &[at], (at <= 1).then_some(&words));
+    }
+    check("prefix", &[0, 0], Some(&[17]));
+    check("prefix", &[0, 1], None);
+    check("prefix", &[1, 1], Some(&[canonical]));
+    check("prefix", &[n, n], Some(&[canonical]));
+    check("prefix", &[n + 1, 0], None);
 }

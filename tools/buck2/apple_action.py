@@ -39,6 +39,7 @@ def check(out, cargo, sysroot, clang, registry, target, *args):
             'CARGO_ENCODED_RUSTFLAGS': '\x1f'.join(('-Awarnings', '--sysroot', str(sysroot))),
             'CRATE_CC_NO_DEFAULTS': '1',
             'HIRSEL_METADATA_CHECK': '1',
+            'LLVM_SYS_231_PREFIX': str(clang),
             'RUSTC': str(sysroot / 'bin/rustc'),
             f'CC_{triple}': 'true',
             f'CXX_{triple}': 'true',

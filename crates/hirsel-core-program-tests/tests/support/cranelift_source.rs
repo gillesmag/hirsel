@@ -1,5 +1,7 @@
 include!("../../../hirsel-cranelift/tests/support/native.rs");
 include!("front_cases.rs");
+#[path = "float_simd.rs"]
+mod float_simd;
 impl NativeInput for hirsel_core_program_tests::SourceProgram {
     fn module(&self) -> &c::Module {
         self

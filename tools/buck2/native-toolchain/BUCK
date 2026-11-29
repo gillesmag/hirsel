@@ -45,3 +45,5 @@ export_file(name = "ios_proof.py", mode = "reference")
 toolchain_proof(name = "proof", tools = [":llvm", ":arm", ":qemu", ":valgrind", ":kit"], script = "proof.sh")
 export_file(name = "environment.tsv", visibility = ["PUBLIC"])
 
+
+export_file(name = "private_fma.py", mode = "reference", visibility = ["PUBLIC"])

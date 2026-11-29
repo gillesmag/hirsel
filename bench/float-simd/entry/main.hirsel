@@ -11,12 +11,16 @@ fn sample(bits: u64) -> u8 {
     failures
 }
 
-pub fn main(clock: Clock) -> Result[(), Exit] waits {
+fn fp_checks(clock: Clock) -> u8 waits {
     let at = host.mono_ns(clock)
     let before = sample(1 + (at & 1))
     host.sleep_until(clock, at + 5000000)
     let after = sample(1 + (host.mono_ns(clock) & 1))
-    let status = before + 4 * after
+    before + 4 * after
+}
+
+pub fn main(clock: Clock) -> Result[(), Exit] waits {
+    let status = fp_checks(clock)
     if status == 0 {
         Ok(())
     } else {

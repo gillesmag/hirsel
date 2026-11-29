@@ -1,4 +1,4 @@
-"""Extract the two baseline software bodies and their constants from the x86 runtime archive."""
+"""Extract the two baseline software bodies and their constants from the pinned x86 Rust compiler-builtins archive."""
 from pathlib import Path
 import argparse
 import subprocess
@@ -17,9 +17,11 @@ def extract(archive, output, tool_dir):
     for line in run(nm, "-A", "--defined-only", archive).decode().splitlines():
         if " t " in line:
             sym = line.rsplit(" ", 1)[-1]
-            if "compiler_builtins" in sym and sym.endswith(("fma_fallback", "fmaf_fallback")):
+            if "compiler_builtins" in sym and "libm_math4arch3x863fma" in sym and sym.endswith(("fma_fallback", "fmaf_fallback")):
                 name = "fmaf" if sym.endswith("fmaf_fallback") else "fma"
                 member = line.removeprefix(str(archive) + ":").split(":", 1)[0]
+                if name in hits:
+                    raise ValueError(f"duplicate software body for {name}")
                 hits[name] = (member, sym)
     if set(hits) != {"fma", "fmaf"}:
         raise ValueError("runtime lacks the expected software FMA bodies")
@@ -29,8 +31,10 @@ def extract(archive, output, tool_dir):
         for name, (member, sym) in hits.items():
             whole, section, renamed = [tmp / (name + ext) for ext in (".o", ".part", ".public")]
             whole.write_bytes(run(ar, "p", archive, member))
-            run(objcopy, "--only-section=.text." + sym, "--only-section=.rodata*",
-                "--redefine-sym", sym + "=" + name, whole, section)
+            text = ".text." + sym
+            run(objcopy, "--only-section=" + text, "--only-section=.rela" + text,
+                "--only-section=.rodata*", "--redefine-sym", sym + "=" + name,
+                whole, section)
             run(objcopy, "--globalize-symbol=" + name, section, renamed)
             objects.append(renamed)
         run(tool_dir / "ld.lld", "-r", *objects, "-o", output)

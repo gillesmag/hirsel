@@ -105,9 +105,9 @@ pub(super) fn emit(
     for (i, block) in body.blocks.iter().enumerate().skip(1) {
         for v in block.params.get(&body.pools.values).unwrap() {
             let t = body.values[v.index()];
-            b.append_block_param(blocks[i], ty(t));
+            b.append_block_param(blocks[i], super::float_simd::ssa_type(t));
             if simd::two_halves(t) {
-                b.append_block_param(blocks[i], ty(t));
+                b.append_block_param(blocks[i], super::float_simd::ssa_type(t));
             }
         }
     }
@@ -276,7 +276,12 @@ pub(super) fn emit(
             if simd::two_halves(body.values[id.index()]) {
                 high[id.index()] = physical.next().unwrap();
             }
-            low
+            let t = body.values[id.index()];
+            let native = super::float_simd::ssa_type(t);
+            if simd::two_halves(t) {
+                high[id.index()] = super::float_simd::reinterpret(&mut b, native, high[id.index()]);
+            }
+            super::float_simd::reinterpret(&mut b, native, low)
         };
     }
     let coverage = coverage.map(|record| super::coverage::Flags::new(record, object, b.func));
@@ -404,13 +409,9 @@ pub(super) fn emit(
                 }
                 let mut results = std::mem::take(&mut f.calls.results);
                 results.clear();
-                results.extend(
-                    range
-                        .get(&body.pools.values)
-                        .unwrap()
-                        .iter()
-                        .flat_map(|&v| f.parts(v)),
-                );
+                for &v in range.get(&body.pools.values).unwrap() {
+                    f.push_abi_parts(v, &mut results, true);
+                }
                 if let Some(record) = signature.record {
                     if body.parked_returns.contains(&BlockId(i as u32)) {
                         results.extend(record.fields().iter().map(|&(_, t)| f.bits(t, 0)));
@@ -575,18 +576,10 @@ impl Function<'_, '_, '_> {
     }
     fn instruction(&mut self, inst: &Inst) -> Result<()> {
         match *inst {
-            Inst::SimdTernary { .. } | Inst::SimdShuffle { .. } | Inst::SimdExtract { .. } => {
-                return Err(unsupported("float SIMD operation"));
-            }
-            Inst::Simd {
-                result,
-                op,
-                first,
-                second,
-                fail,
-            } => {
-                self.simd(result, op, first, second, fail)?;
-            }
+            Inst::Simd { .. }
+            | Inst::SimdTernary { .. }
+            | Inst::SimdShuffle { .. }
+            | Inst::SimdExtract { .. } => self.simd_instruction(inst)?,
             Inst::PutLanes { to, vector, count } => self.put_lanes(to, vector, count)?,
             Inst::Const { result, bits } => {
                 let v = self.bits(self.body.values[result.index()], bits);
@@ -822,7 +815,7 @@ impl Function<'_, '_, '_> {
                     };
                     for &arg in rest {
                         match arg {
-                            Arg::Value(v) => args.extend(self.parts(v)),
+                            Arg::Value(v) => self.push_abi_parts(v, &mut args, false),
                             Arg::Address(a) => args.push(self.addr(a)),
                         }
                     }
@@ -865,7 +858,7 @@ impl Function<'_, '_, '_> {
                     .zip(&signature.param_records)
                 {
                     match arg {
-                        Arg::Value(v) => args.extend(self.parts(v)),
+                        Arg::Value(v) => self.push_abi_parts(v, &mut args, false),
                         Arg::Address(a) => {
                             let address = self.addr(a);
                             if let Some(record) = *record {
@@ -933,9 +926,15 @@ impl Function<'_, '_, '_> {
                 }
                 let mut physical = results.iter().copied();
                 for &v in call.results.get(&self.body.pools.values).unwrap() {
-                    self.set(v, physical.next().unwrap());
-                    if simd::two_halves(self.body.values[v.index()]) {
-                        self.high[v.index()] = physical.next().unwrap();
+                    let t = self.body.values[v.index()];
+                    let native = super::float_simd::ssa_type(t);
+                    for part in 0..=usize::from(simd::two_halves(t)) {
+                        let value = super::float_simd::reinterpret(
+                            &mut self.b,
+                            native,
+                            physical.next().unwrap(),
+                        );
+                        self.set_vector_part(v, part, value);
                     }
                 }
                 self.calls.results = results;

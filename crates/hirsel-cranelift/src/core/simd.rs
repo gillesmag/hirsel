@@ -1,3 +1,4 @@
+use super::float_simd::{reinterpret, ssa_type};
 use super::function::{Address, Function};
 use super::*;
 use cranelift_codegen::ir::{
@@ -9,33 +10,110 @@ pub(super) fn two_halves(ty: Ty) -> bool {
 }
 
 impl Function<'_, '_, '_> {
+    pub(super) fn simd_instruction(&mut self, inst: &Inst) -> Result<()> {
+        match *inst {
+            Inst::SimdTernary {
+                result,
+                op,
+                left,
+                right,
+                third,
+            } => {
+                self.simd_ternary(result, op, left, right, third);
+            }
+            Inst::SimdShuffle {
+                result,
+                left,
+                right,
+                lanes,
+            } => {
+                self.simd_shuffle(result, left, right, lanes);
+            }
+            Inst::SimdExtract {
+                result,
+                operand,
+                index,
+            } => self.simd_extract(result, operand, index),
+            Inst::Simd {
+                result,
+                op,
+                first,
+                second,
+                fail,
+            } => {
+                self.simd(result, op, first, second, fail)?;
+            }
+            _ => unreachable!("SIMD instruction"),
+        }
+        Ok(())
+    }
+
+    pub(super) fn push_abi_parts(
+        &mut self,
+        value: ValueId,
+        into: &mut Vec<Value>,
+        returning: bool,
+    ) {
+        let t = self.body.values[value.index()];
+        for part in 0..=usize::from(simd::two_halves(t)) {
+            let mut value = self.vector_part(value, part);
+            if returning && matches!(t, Ty::Vector(shape) if !shape.is_integer()) {
+                value = self.canonical_packet(value);
+            }
+            into.push(reinterpret(&mut self.b, ty(t), value));
+        }
+    }
+    pub(super) fn vector_part(&self, value: ValueId, part: usize) -> Value {
+        if part == 0 {
+            self.get(value)
+        } else {
+            self.high[value.index()]
+        }
+    }
+
+    pub(super) fn set_vector_part(&mut self, result: ValueId, part: usize, value: Value) {
+        if part == 0 {
+            self.set(result, value);
+        } else {
+            self.high[result.index()] = value;
+        }
+    }
+
     pub(super) fn load_vector(&mut self, result: ValueId, at: Address) {
+        let native = ssa_type(self.body.values[result.index()]);
         let low = self
             .b
             .ins()
-            .load(types::I8X16, MemFlags::new(), at.base, at.offset);
+            .load(native, MemFlags::new(), at.base, at.offset);
         self.set(result, low);
         if two_halves(self.body.values[result.index()]) {
             let upper = self.offset_address(at, 16);
             let high = self
                 .b
                 .ins()
-                .load(types::I8X16, MemFlags::new(), upper.base, upper.offset);
+                .load(native, MemFlags::new(), upper.base, upper.offset);
             self.high[result.index()] = high;
         }
     }
 
     pub(super) fn store_vector(&mut self, value: ValueId, at: Address) {
-        let low = self.get(value);
+        let low = self.vector_store_part(value, 0);
         self.b.ins().store(MemFlags::new(), low, at.base, at.offset);
         if two_halves(self.body.values[value.index()]) {
             let upper = self.offset_address(at, 16);
-            self.b.ins().store(
-                MemFlags::new(),
-                self.high[value.index()],
-                upper.base,
-                upper.offset,
-            );
+            let high = self.vector_store_part(value, 1);
+            self.b
+                .ins()
+                .store(MemFlags::new(), high, upper.base, upper.offset);
+        }
+    }
+
+    fn vector_store_part(&mut self, value: ValueId, part: usize) -> Value {
+        let bits = self.vector_part(value, part);
+        if matches!(self.body.values[value.index()], Ty::Vector(shape) if !shape.is_integer()) {
+            self.canonical_packet(bits)
+        } else {
+            bits
         }
     }
 
@@ -52,12 +130,11 @@ impl Function<'_, '_, '_> {
             unreachable!()
         };
         let slot = self.vector_slot(shape);
-        let low = self.get(v);
+        let low = self.vector_store_part(v, 0);
         self.b.ins().stack_store(types::I64, low, slot, 0);
         if shape.size() == 32 {
-            self.b
-                .ins()
-                .stack_store(types::I64, self.high[v.index()], slot, 16);
+            let high = self.vector_store_part(v, 1);
+            self.b.ins().stack_store(types::I64, high, slot, 16);
         }
         slot
     }
@@ -85,17 +162,18 @@ impl Function<'_, '_, '_> {
             (Ty::Vector(shape), _) | (_, Ty::Vector(shape)) => shape,
             _ => unreachable!(),
         };
+        if matches!(op, From | Lanes) {
+            self.load_vector(result, self.get(first).into());
+            return Ok(());
+        }
         if [first_ty, result_ty]
             .iter()
             .any(|t| matches!(t, Ty::Vector(v) if !v.is_integer()))
         {
-            return Err(unsupported("float SIMD operation"));
+            self.float_simd(result, op, first, second);
+            return Ok(());
         }
         match op {
-            From | Lanes => {
-                self.load_vector(result, self.get(first).into());
-                return Ok(());
-            }
             Cast => {
                 self.set(result, self.get(first));
                 if shape.size() == 32 {

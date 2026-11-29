@@ -62,6 +62,7 @@ def apple_metadata_checks(targets):
         "tools/native-toolchain/native.lock.json",
         "tools/test_support/loopback.rs",
         "//tools/decoder-fuzz:host_target.rs",
+        "//tools/buck2/native-toolchain:private_fma.py",
         "//tools/toolchain-dist:product.hcfg",
     ]
     checks = []

@@ -26,6 +26,7 @@ mod debug;
 mod drop;
 mod failure;
 mod fast;
+mod float_simd;
 mod function;
 mod growth;
 mod held;

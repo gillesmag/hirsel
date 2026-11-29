@@ -4,7 +4,7 @@ use crate::native::NativeOptions;
 use crate::{CheckProduct, NativeStop, PackExportDecl};
 use hirsel_core_ids::{ContentHash, DefPath};
 use hirsel_core_ir::Identity;
-use hirsel_core_layout::Target;
+use hirsel_core_layout::{Arch, Target};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::sync::Arc;
@@ -13,6 +13,23 @@ use std::sync::Arc;
 mod activation;
 #[path = "module_link.rs"]
 pub(super) mod link;
+
+fn baseline_fma(target: Target) -> Option<&'static [u8]> {
+    match target.arch() {
+        Arch::X86_64 => Some(include_bytes!(concat!(env!("OUT_DIR"), "/baseline-fma.o"))),
+        Arch::Aarch64 => None,
+    }
+}
+
+pub(crate) fn toolchain_identity(triple: &str, abi: ContentHash) -> ContentHash {
+    let helpers = Target::from_triple(triple)
+        .and_then(baseline_fma)
+        .unwrap_or_default();
+    ContentHash::of_parts(
+        "hirsel.module-toolchain.v2",
+        [triple.as_bytes(), &abi.0, helpers],
+    )
+}
 
 fn build_error(error: impl std::fmt::Display) -> NativeStop {
     NativeStop::Link(format!("module: {error}"))
@@ -159,6 +176,7 @@ pub(super) fn pack(
                 data_align: 64,
             };
             let mut inputs: Vec<&[u8]> = vec![&support];
+            inputs.extend(baseline_fma(target));
             inputs.extend(adapter_objects.iter().map(|b| b.as_slice()));
             inputs.extend(members.iter().map(|member| &member[..]));
             let roots: Vec<link::Root<'_>> = if exports.is_empty() {
@@ -345,6 +363,7 @@ impl CheckProduct {
             data_align: 64,
         };
         let mut inputs: Vec<&[u8]> = vec![&support];
+        inputs.extend(baseline_fma(target));
         inputs.extend(adapter_objects.iter().map(|b| b.as_slice()));
         inputs.extend(seen_instances.values().map(AsRef::as_ref));
         let roots: Vec<link::Root<'_>> = decls.iter().map(|decl| decl.link_root()).collect();

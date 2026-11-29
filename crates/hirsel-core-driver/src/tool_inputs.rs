@@ -322,7 +322,7 @@ pub(crate) fn toolchain(
 /// which links with no C driver and no runtime archive.
 pub(crate) fn module_toolchain(target: &str) -> (Toolchain, LinkRecipe) {
     let abi = hirsel_mod::abi();
-    let image = ContentHash::of_parts("hirsel.module-toolchain.v1", [target.as_bytes(), &abi.0]);
+    let image = crate::native::module::toolchain_identity(target, abi);
     let runtime = runtime_identity(abi);
     let environment = ContentHash::of_parts("hirsel.module-environment.v1", [target.as_bytes()]);
     let recipe = LinkRecipe {

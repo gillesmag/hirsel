@@ -190,6 +190,53 @@ impl SourceProgram {
             .collect::<Vec<_>>();
         combine(&objects, Target::from_triple(target).unwrap())
     }
+    pub fn verified_cranelift_object(&self, target: Target, support: Option<Vec<u8>>) -> Vec<u8> {
+        use cranelift_module::{FuncId, Module as _, ModuleResult};
+        use hirsel_cranelift::core::{Options, emit_object_profiled, profile::Observer};
+
+        struct Verify;
+        impl Observer for Verify {
+            type Span = ();
+
+            fn enter(&self, _: &'static str) {}
+
+            fn define(
+                &self,
+                object: &mut cranelift_object::ObjectModule,
+                function: FuncId,
+                context: &mut cranelift_codegen::Context,
+            ) -> ModuleResult<()> {
+                cranelift_codegen::verify_function(&context.func, object.isa())
+                    .unwrap_or_else(|errors| panic!("{errors}\n{}", context.func.display()));
+                object.define_function(function, context)
+            }
+        }
+
+        let options = Options {
+            target: target.triple(),
+            optimize: true,
+            debug_lines: false,
+        };
+        let mut objects = self
+            .modules
+            .iter()
+            .enumerate()
+            .map(|(i, module)| {
+                emit_object_profiled(
+                    module,
+                    &hirsel_core_layout::compute(&module.types).unwrap(),
+                    &options,
+                    hirsel_core_ids::ContentHash::of_bytes(&i.to_le_bytes()),
+                    &Verify,
+                )
+                .unwrap()
+                .bytes
+            })
+            .collect::<Vec<_>>();
+        objects.extend(support);
+        combine(&objects, target)
+    }
+
     pub fn llvm_texts(&self, target: Target, observe: bool, debug: bool) -> Vec<String> {
         self.modules
             .iter()

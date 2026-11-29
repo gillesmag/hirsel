@@ -80,7 +80,10 @@ def identity_inputs(reads, root: pathlib.Path, start: str, nodes: dict, packages
     roots = closure(root, start, nodes, packages, members) + extra
     globs = [OPERATOR] + [path for path in pins if path != PRODUCT] + [f"{r}/**" for r in roots]
     exclude = [f"{r}/{skip}/**" for r in roots for skip in skipped]
-    paths = {PRODUCT: "//tools/toolchain-dist:product.hcfg"}
+    paths = {
+        PRODUCT: "//tools/toolchain-dist:product.hcfg",
+        ".hirsel-native-inputs/baseline-fma.o": "toolchains//:baseline-fma",
+    }
     for r in roots:
         for package in reads.glob(root / r, "**/BUCK"):
             directory = str(package.parent.relative_to(root))

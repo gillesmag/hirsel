@@ -1,0 +1,251 @@
+#[path = "../../src/float_simd/replay/corpus.rs"]
+mod corpus;
+#[path = "float_simd_fp_controls.rs"]
+mod fp_controls;
+#[path = "float_simd_memory.rs"]
+mod memory;
+#[path = "../../src/float_simd/replay/transport.rs"]
+mod transport;
+
+use super::*;
+use corpus::{SHAPES, Shape};
+use hirsel_core_layout::Arch;
+use std::collections::BTreeMap;
+
+const WORDS: &str = include_str!("../../../../core/front/fixtures/float-simd/words.jsonl");
+
+fn transport_wrappers(source: &mut String, shape: Shape) {
+    let Shape { width, .. } = shape;
+    for (name, args) in [
+        ("return_packet", "raw"),
+        ("transport", "raw, args[1]"),
+        ("tail_read", "args[0], args[1]"),
+        ("tail_write", "args[0]"),
+        ("prefix", "args[0], args[1]"),
+    ] {
+        writeln!(
+            source,
+            "fn native_{name}(args: Inline[u64, 24]) -> Inline[u64, 9] {{"
+        )
+        .unwrap();
+        if args.starts_with("raw") {
+            let value = if width == 32 {
+                "int.truncate(args[0])"
+            } else {
+                "args[0]"
+            };
+            writeln!(source, "    let raw: u{width} = {value}").unwrap();
+        }
+        let mut words = match name {
+            "return_packet" => {
+                writeln!(source, "    let result = simd.to_bits({name}({args}))").unwrap();
+                corpus::packet_words(source, shape)
+            }
+            "prefix" => {
+                let value = format!("{name}({args})");
+                vec![if width == 32 {
+                    format!("int.widen({value})")
+                } else {
+                    value
+                }]
+            }
+            _ => {
+                writeln!(source, "    let result = {name}({args})").unwrap();
+                corpus::packet_words(source, shape)
+            }
+        };
+        words.resize(9, "0u64".into());
+        writeln!(source, "    [{}]\n}}", words.join(", ")).unwrap();
+    }
+}
+
+struct Case {
+    name: String,
+    label: String,
+    args: Vec<u64>,
+    want: Option<Vec<u64>>,
+}
+
+#[test]
+fn float_simd_stored_oracle() {
+    if EMULATED {
+        fp_controls::verify();
+    }
+    let values: Vec<_> = WORDS
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let mut rows = 0;
+    for (key, shape) in SHAPES {
+        let corpus::Replay { mut source, cases } = corpus::replay(&values, key, shape, true);
+        let mut operations = BTreeMap::new();
+        let mut cases: Vec<Case> = cases
+            .into_iter()
+            .map(|(i, name, row)| {
+                if !name.ends_with("_packet") {
+                    rows += 1;
+                    *operations.entry(row.op).or_insert(0) += 1;
+                }
+                let want = match row.error {
+                    Some("NaN") => vec![1; shape.lanes + 1],
+                    Some("OutOfRange") => vec![2; shape.lanes + 1],
+                    None if row.op == "to_int" => [vec![0], row.want].concat(),
+                    None => row.want,
+                    Some(error) => panic!("unexpected error in oracle: {error}"),
+                };
+                Case {
+                    label: format!("row {} {name}", i + 1),
+                    name,
+                    args: row.args.into_iter().flatten().collect(),
+                    want: Some(want),
+                }
+            })
+            .collect();
+        let word_runs = cases.len();
+        source.push_str(&transport::source(shape));
+        transport_wrappers(&mut source, shape);
+        source.push_str(&memory::source(shape));
+        transport::cases(shape, |name, args, want| {
+            cases.push(Case {
+                name: name.to_owned(),
+                label: format!("{name}{args:?}"),
+                args: args.to_vec(),
+                want: want.map(<[u64]>::to_vec),
+            });
+        });
+        let (program, names) = hirsel_core_program_tests::SourceProgram::lower(&source, None);
+        let scratch = NativeArtifacts::new();
+        let support = match NATIVE.arch() {
+            Arch::X86_64 => Some(fs::read(input_path("HIRSEL_BASELINE_FMA")).unwrap()),
+            Arch::Aarch64 => None,
+        };
+        fs::write(
+            scratch.path().join("input.o"),
+            program.verified_cranelift_object(NATIVE, support),
+        )
+        .unwrap();
+        let mut caller = String::from(CALLER);
+        caller.push_str(&program.site_bindings());
+        caller.push_str(&memory::caller(&program, &names, shape));
+        let functions: BTreeMap<_, _> = cases
+            .iter()
+            .map(|case| {
+                let func = &program.functions[names[&format!("native_{}", case.name)].index()];
+                (case.name.as_str(), program.identity(func.instance).symbol())
+            })
+            .collect();
+        for symbol in functions.values() {
+            writeln!(caller, "extern uint8_t {symbol}(HirselCoreContext *, uint64_t *, const uint64_t *, uint64_t);").unwrap();
+        }
+        caller.push_str("static const Case cases[] = {\n");
+        for case in &cases {
+            let symbol = &functions[case.name.as_str()];
+            let args = c_words(&case.args);
+            writeln!(
+                caller,
+                "{{{symbol}, {{{args}}}, {}}},",
+                u8::from(case.want.is_none())
+            )
+            .unwrap();
+        }
+        caller.push_str(
+            "};\nint main(void) { check_memory(); return check(cases, sizeof(cases)/sizeof(*cases)); }\n",
+        );
+        let binary = link_program(&scratch, &caller);
+        let output = match NATIVE.arch() {
+            Arch::X86_64 => {
+                let qemu = input_path("HIRSEL_QEMU_X86_64");
+                Command::new(qemu)
+                    .args(["-cpu", "Nehalem"])
+                    .arg(binary)
+                    .output()
+                    .unwrap()
+            }
+            Arch::Aarch64 => native_command(&binary, false).output().unwrap(),
+        };
+        assert!(
+            output.status.success(),
+            "{key}: {:?}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let actual: Vec<_> = output
+            .stdout
+            .chunks_exact(8)
+            .map(|part| u64::from_le_bytes(part.try_into().unwrap()))
+            .collect();
+        assert_eq!(actual.len(), cases.len() * 10, "{key}");
+        for (case, got) in cases.iter().zip(actual.chunks_exact(10)) {
+            if let Some(want) = &case.want {
+                assert_eq!(got[0], 0, "{key} {} status", case.label);
+                assert_eq!(&got[1..1 + want.len()], want, "{key} {}", case.label);
+                assert!(
+                    got[1 + want.len()..].iter().all(|&word| word == 0),
+                    "{key} {} trailing words",
+                    case.label
+                );
+            } else {
+                assert_eq!(got[0], 1, "{key} {} status", case.label);
+                assert!(
+                    got[1..].iter().all(|&word| word == SENTINEL),
+                    "{key} {} destination changed on Bounds",
+                    case.label
+                );
+            }
+        }
+        println!(
+            "{NATIVE_TARGET} {key}: {word_runs} word runs, {} transport and bounds runs; {operations:?}",
+            cases.len() - word_runs
+        );
+    }
+    assert_eq!(rows, values.len(), "each stored oracle row must run");
+}
+
+fn c_words(words: &[u64]) -> String {
+    words
+        .iter()
+        .map(|word| format!("UINT64_C({word})"))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+const SENTINEL: u64 = 0xa3;
+const CALLER: &str = r#"
+#include <stdint.h>
+#include <stdio.h>
+#include <assert.h>
+#include "hirsel_core_rt.h"
+extern HirselCoreContext *hirsel_core_test_context_new(uint64_t);
+extern uint64_t hirsel_core_test_available(const HirselCoreContext *);
+void hirsel_core_test_drop_trace(uint64_t n) { (void)n; }
+typedef struct {
+    uint8_t (*run)(HirselCoreContext *, uint64_t *, const uint64_t *, uint64_t);
+    uint64_t args[24];
+    uint8_t bounds;
+} Case;
+static int check(const Case *cases, size_t len) {
+    for (size_t i = 0; i < len; i++) {
+        const Case *c = cases + i;
+        HirselCoreContext *ctx = hirsel_core_test_context_new(4096);
+        uint64_t available = hirsel_core_test_available(ctx);
+        uint64_t out[10];
+        for (size_t j = 1; j < 10; j++) out[j] = 0xa3;
+        out[0] = c->run(ctx, out + 1, c->args, 0);
+        if (out[0] != c->bounds) {
+            fprintf(stderr, "case %zu: status %lu, want %u\n", i, (unsigned long)out[0], c->bounds);
+            return 1;
+        }
+        if (c->bounds) {
+            HirselCoreCauseCell *cell = hirsel_core_causes_take(ctx);
+            assert(cell && !hirsel_core_cause_next(cell));
+            const HirselCoreCause *cause = hirsel_core_cause_value(cell);
+            assert(hirsel_core_cause_kind(cause) == 1 && cause->site);
+            hirsel_core_causes_drop(cell);
+        }
+        assert(hirsel_core_test_available(ctx) == available);
+        assert(fwrite(out, sizeof(uint64_t), 10, stdout) == 10);
+        hirsel_core_context_free(ctx);
+    }
+    return 0;
+}
+"#;

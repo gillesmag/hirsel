@@ -309,7 +309,7 @@ impl Function<'_, '_, '_> {
                 } else {
                     v
                 };
-                let v = self.b.ins().bitcast(target, MemFlags::trusted(), v);
+                let v = self.b.ins().bitcast(target, MemFlags::new(), v);
                 (v, None)
             }
             ConvertMode::FloatToInt => {
