@@ -34,7 +34,10 @@ pub(super) fn values(inst: &mut Inst, definitions: bool, f: &mut impl FnMut(&mut
                 f(result)
             }
         }
-        Inst::Unary {
+        Inst::SimdExtract {
+            result, operand, ..
+        }
+        | Inst::Unary {
             result, operand, ..
         }
         | Inst::CompactWidth {
@@ -50,7 +53,13 @@ pub(super) fn values(inst: &mut Inst, definitions: bool, f: &mut impl FnMut(&mut
             }
             f(operand)
         }
-        Inst::Binary {
+        Inst::SimdShuffle {
+            result,
+            left,
+            right,
+            ..
+        }
+        | Inst::Binary {
             result,
             left,
             right,
@@ -98,7 +107,14 @@ pub(super) fn values(inst: &mut Inst, definitions: bool, f: &mut impl FnMut(&mut
             }
             f(operand)
         }
-        Inst::MulAdd {
+        Inst::SimdTernary {
+            result,
+            left,
+            right,
+            third: addend,
+            ..
+        }
+        | Inst::MulAdd {
             result,
             left,
             right,

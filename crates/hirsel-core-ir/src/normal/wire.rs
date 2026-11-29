@@ -332,6 +332,21 @@ macro_rules! integers {
 }
 integers!(u8, u16, u32, u64);
 
+impl Wire for LaneMap {
+    fn write(&self, out: &mut Write<'_, '_, '_>) {
+        out.count(self.indices().len());
+        out.raw(self.indices());
+    }
+
+    fn read(input: &mut Read<'_, '_>) -> DecodeResult<Self> {
+        let count = input.count()?;
+        if !matches!(count, 2 | 4 | 8) {
+            return Err(invalid("invalid vector shuffle length"));
+        }
+        Self::new(input.take(count)?).ok_or_else(|| invalid("invalid vector shuffle index"))
+    }
+}
+
 impl Wire for bool {
     fn write(&self, out: &mut Write<'_, '_, '_>) {
         u8::from(*self).write(out);

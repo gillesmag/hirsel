@@ -85,6 +85,12 @@ impl Function<'_, '_, '_> {
             (Ty::Vector(shape), _) | (_, Ty::Vector(shape)) => shape,
             _ => unreachable!(),
         };
+        if [first_ty, result_ty]
+            .iter()
+            .any(|t| matches!(t, Ty::Vector(v) if !v.is_integer()))
+        {
+            return Err(unsupported("float SIMD operation"));
+        }
         match op {
             From | Lanes => {
                 self.load_vector(result, self.get(first).into());

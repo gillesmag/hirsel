@@ -166,6 +166,8 @@ impl Checked {
 mod bytes_charge;
 #[cfg(test)]
 mod cases;
+#[cfg(test)]
+mod float_simd;
 
 #[test]
 fn steps_ctx_confinement_fixtures() {

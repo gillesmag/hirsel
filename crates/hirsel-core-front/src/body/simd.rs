@@ -1,8 +1,15 @@
 use super::*;
+mod float;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum SimdCall {
     Value(SimdOp),
+    Ternary(SimdTernaryOp),
+    Shuffle,
+    Extract,
+    ToInt,
+    ColumnsLanes,
+    ColumnsSetLanes,
     PutLanes,
     SetLanes,
     InlineLanes,
@@ -24,7 +31,7 @@ impl Cx<'_, '_, '_> {
     fn require_vector(&mut self, ty: TyId, n: NodeId) -> Option<Vector> {
         let shape = self.vector_shape(ty);
         if shape.is_none() && !matches!(ty, ERROR | NEVER) {
-            self.refuse("SEM-11", n, "this operand must be an integer vector");
+            self.refuse("SEM-11", n, "this operand must be a vector");
         }
         shape
     }
@@ -53,6 +60,22 @@ impl Cx<'_, '_, '_> {
             let shape = expected;
             return self.inline_lane_call(op == SimdCall::InlineSetLanes, f, n, args, shape);
         }
+        if matches!(
+            op,
+            SimdCall::Ternary(_)
+                | SimdCall::Shuffle
+                | SimdCall::Extract
+                | SimdCall::ToInt
+                | SimdCall::Value(SimdOp::FromInt)
+        ) {
+            return self.float_call(op, f, n, args, want);
+        }
+        let columns = matches!(op, SimdCall::ColumnsLanes | SimdCall::ColumnsSetLanes);
+        let op = match op {
+            SimdCall::ColumnsLanes => SimdCall::Value(SimdOp::Lanes),
+            SimdCall::ColumnsSetLanes => SimdCall::SetLanes,
+            other => other,
+        };
         let SimdCall::Value(op) = op else {
             if self.patterns.guard {
                 self.refuse("LANG-17", n, "a match guard cannot call a mut parameter");
@@ -80,7 +103,7 @@ impl Cx<'_, '_, '_> {
                     let shape = self.require_vector(ty, args[2]);
                     (args[2], value, at, shape, "set_lanes")
                 }
-                SimdCall::Value(_) | SimdCall::InlineLanes | SimdCall::InlineSetLanes => {
+                _ => {
                     unreachable!()
                 }
             };
@@ -101,10 +124,11 @@ impl Cx<'_, '_, '_> {
             };
             self.builtin_use(f, n);
             self.source_step(n);
+            let header = self.lane_header(columns, item, header, n);
             let value = match op {
                 SimdCall::PutLanes => self.put_lanes(item, header, value, other, shape, n),
                 SimdCall::SetLanes => self.set_lanes(item, header, other, value, shape, n),
-                SimdCall::Value(_) | SimdCall::InlineLanes | SimdCall::InlineSetLanes => {
+                _ => {
                     unreachable!()
                 }
             };
@@ -128,7 +152,7 @@ impl Cx<'_, '_, '_> {
                         self.refuse(
                             "SEM-11",
                             a,
-                            "simd.from takes an Inline array of integer lanes",
+                            "simd.from takes an Inline array of numeric lanes",
                         );
                     }
                     return (ERROR, None);
@@ -149,8 +173,12 @@ impl Cx<'_, '_, '_> {
                 let Some(from) = self.require_vector(input, a) else {
                     return (ERROR, None);
                 };
-                if from.size() != shape.size() {
-                    self.refuse("SEM-11", n, "simd.cast preserves the vector's byte width");
+                if !from.is_integer() || !shape.is_integer() || from.size() != shape.size() {
+                    self.refuse(
+                        "SEM-11",
+                        n,
+                        "simd.cast requires integer vectors of equal byte width",
+                    );
                     return (ERROR, None);
                 }
                 (self.vector_type(shape), value, None)
@@ -186,13 +214,20 @@ impl Cx<'_, '_, '_> {
                 };
                 self.builtin_use(f, n);
                 self.source_step(n);
+                let header = self.lane_header(columns, item, header, n);
                 let address = self.lanes_address(item, header, offset, shape, n);
                 let ty = self.vector_type(shape);
                 return (ty, self.emit_simd(op, ty, address, None, n));
             }
             Any | Bitmask => {
                 let (input, value) = self.expr(a, None);
-                if self.require_vector(input, a).is_none() {
+                if !self
+                    .require_vector(input, a)
+                    .is_some_and(Vector::is_integer)
+                {
+                    if self.vector_shape(input).is_some() {
+                        self.refuse("SEM-11", a, "this reduction requires integer lanes");
+                    }
                     return (ERROR, None);
                 }
                 (g.result, value, None)
@@ -224,13 +259,16 @@ impl Cx<'_, '_, '_> {
                 let shape = Vector::new(table_shape.lane(), index_shape.lanes()).unwrap();
                 (self.vector_type(shape), table, indices)
             }
-            WrappingAdd | WrappingSub | WrappingMul | SaturatingAdd | SaturatingSub | Eq | Lt
-            | MulhiI16 => {
+            WrappingAdd | WrappingSub | WrappingMul | SaturatingAdd | SaturatingSub | MulhiI16 => {
                 let hint = expected.map(|v| self.vector_type(v));
                 let (ty, left) = self.expr(a, hint.and_then(expect));
                 let Some(shape) = self.require_vector(ty, a) else {
                     return (ERROR, None);
                 };
+                if !shape.is_integer() {
+                    self.refuse("SEM-11", a, "this operation requires integer lanes");
+                    return (ERROR, None);
+                }
                 if op == MulhiI16 && shape.lane() != Scalar::I16 {
                     self.refuse("SEM-11", a, "simd.mulhi_i16 takes vectors of i16 lanes");
                     return (ERROR, None);
@@ -277,11 +315,88 @@ impl Cx<'_, '_, '_> {
                 let (_, right) = self.expr(args[1], expect(input));
                 (self.vector_type(out), left, right)
             }
-            BitAnd | BitOr | BitXor | BitNot | Shl | Shr => unreachable!(),
+            FAdd | FSub | FMul | FDiv | MinNumber | MaxNumber | FNeg | FAbs | FSqrt | IsNan
+            | IsFinite | Eq | Lt | Ne | Le | Gt | Ge | Sum | ReduceMin | ReduceMax | Dot
+            | ToBits | FromBits | FWiden | FWidenLow | FWidenHigh | FNarrow | FNarrowPair => {
+                // Eq and Lt can have either integer or float inputs for the same mask.
+                // A typed right-hand local supplies a hint without evaluating it early.
+                let hint = match op {
+                    FAdd | FSub | FMul | FDiv | MinNumber | MaxNumber | FNeg | FAbs | FSqrt => {
+                        expected
+                            .filter(|v| !v.is_integer())
+                            .map(|v| self.vector_type(v))
+                    }
+                    Eq | Lt => self.packet_local(args[1]).or_else(|| {
+                        expected
+                            .filter(|v| v.is_integer())
+                            .map(|v| self.vector_type(v))
+                    }),
+                    Ne | Le | Gt | Ge | Dot | FNarrowPair => self.packet_local(args[1]),
+                    _ => None,
+                };
+                let (input, left) = self.expr_hinted(a, hint.and_then(expect));
+                let Some(shape) = self.require_vector(input, a) else {
+                    return (ERROR, None);
+                };
+                let Some(result) = op.packet_result(shape, expected) else {
+                    self.refuse(
+                        "SEM-11",
+                        a,
+                        "invalid lane type or width for this packet operation",
+                    );
+                    return (ERROR, None);
+                };
+                let result = match result {
+                    Ty::Scalar(s) => scalar(s),
+                    Ty::Vector(s) => self.vector_type(s),
+                    Ty::Ptr => unreachable!(),
+                };
+                let right = if op.binary() {
+                    self.expr(args[1], expect(input)).1
+                } else {
+                    None
+                };
+                (result, left, right)
+            }
+            FromInt | BitAnd | BitOr | BitXor | BitNot | Shl | Shr => unreachable!(),
         };
         self.builtin_use(f, n);
         self.source_step(n);
         (result, self.emit_simd(op, result, first, second, n))
+    }
+
+    fn packet_local(&self, node: NodeId) -> Option<TyId> {
+        if self.kind(node) == NodeKind::Group {
+            return self.packet_local(self.kids(node)[0]);
+        }
+        if self.kind(node) != NodeKind::Path {
+            return None;
+        }
+        let name = self.p.resolved(self.at, node)?;
+        let Target::Binder(slot) = name.target else {
+            return None;
+        };
+        let ty = self.vars.get(slot as usize)?.as_ref()?.ty;
+        self.vector_shape(ty).map(|_| ty)
+    }
+
+    fn lane_header(
+        &mut self,
+        columns: bool,
+        item: TyId,
+        header: Option<ValueId>,
+        n: NodeId,
+    ) -> Option<ValueId> {
+        if !columns {
+            return header;
+        }
+        if !is_float(item) {
+            self.refuse("SEM-11", n, "scalar column lane access requires float rows");
+            return None;
+        }
+        let list = self.list_ty(item, n)?;
+        let at = self.column_list(item, 0, header?, list, n)?;
+        Some(self.pointer(at, n))
     }
 
     fn simd_expected(&mut self, n: NodeId) -> (TyId, Option<ValueId>) {
@@ -453,15 +568,26 @@ impl Cx<'_, '_, '_> {
             self.refuse(
                 "SEM-11",
                 args[0],
-                "an Inline lane access takes an Inline array of integer lanes",
+                "an Inline lane access takes an Inline array of numeric lanes",
             );
             return (ERROR, None);
+        };
+        let len = match *self.t.kind(array) {
+            TyKind::Array(item, len) if self.lane_element(Some(item), shape).is_some() => len,
+            _ => {
+                self.refuse(
+                    "SEM-11",
+                    n,
+                    "an Inline lane access takes an Inline array of the vector's lane type",
+                );
+                return (ERROR, None);
+            }
         };
         self.builtin_use(f, n);
         self.source_step(n);
         let vector = self.vector_type(shape);
         let value = match at {
-            Some(at) if self.live() => self.inline_lanes(array, vector, data, at, value, write, n),
+            Some(at) if self.live() => self.inline_lanes(len, vector, data, at, value, write, n),
             _ => None,
         };
         (if write { result } else { vector }, value)
@@ -473,7 +599,7 @@ impl Cx<'_, '_, '_> {
     #[allow(clippy::too_many_arguments)]
     fn inline_lanes(
         &mut self,
-        array: TyId,
+        len: u64,
         vector: TyId,
         data: Option<ValueId>,
         at: ValueId,
@@ -482,17 +608,6 @@ impl Cx<'_, '_, '_> {
         n: NodeId,
     ) -> Option<ValueId> {
         let shape = self.vector_shape(vector)?;
-        let len = match *self.t.kind(array) {
-            TyKind::Array(item, len) if self.lane_element(Some(item), shape).is_some() => len,
-            _ => {
-                self.refuse(
-                    "SEM-11",
-                    n,
-                    "an Inline lane access takes an Inline array of the vector's lane type",
-                );
-                return None;
-            }
-        };
         let u64_ty = Ty::Scalar(Scalar::U64);
         let bound = self.konst(u64_ty, len, n)?;
         self.lanes_within(at, bound, shape, n)?;

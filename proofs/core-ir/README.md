@@ -28,6 +28,7 @@ in `OwnSoundness.lean`). No file declares an axiom or uses `native_decide`.
 | Module | Holds |
 |---|---|
 | `OwnSoundness.lean` | What is proved, and the axioms each theorem rests on. |
+| `OwnSoundness/Simd.lean` | SEM-11 adjacent-pair reduction at 2, 4 and 8 lanes, bounded shuffle indices, and the stage masks for square transpose. |
 | `OwnSoundness/Model.lean` | Places, the tables `check` builds, the analysis, the machine. |
 | `OwnSoundness/Lemmas.lean`, `Abs.lean`, `Addr.lean` | The invariant `Abs` (an analysis state describes a store) and what an address denotes under it. |
 | `OwnSoundness/Drop.lean`, `Write.lean`, `Acts.lean` | Each act keeps `Abs` (`act_sound`). |

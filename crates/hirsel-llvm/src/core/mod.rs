@@ -1471,25 +1471,7 @@ fn compile_observation<R>(
     Ok((bytes, result))
 }
 
-fn ty(t: Ty) -> Type {
-    match t {
-        Ty::Ptr => Type::Ptr,
-        Ty::Scalar(Scalar::F32) => Type::Float,
-        Ty::Scalar(Scalar::F64) => Type::Double,
-        Ty::Scalar(s) => Type::Int(s.size() as u32 * 8),
-        Ty::Vector(v) => simd::vector_type(v.lanes(), v.lane().size() as u32 * 8),
-    }
-}
-fn bits_ty(t: Ty) -> Type {
-    Type::Int(size(t) as u32 * 8)
-}
-fn size(t: Ty) -> u64 {
-    match t {
-        Ty::Ptr => 8,
-        Ty::Scalar(s) => s.size(),
-        Ty::Vector(v) => v.size(),
-    }
-}
+use values::{bits_ty, size, ty};
 /// A typed call argument.
 type CArg = (Parameter, Value);
 fn arg(ty: Type, value: impl Into<Value>) -> CArg {
@@ -2149,6 +2131,9 @@ impl FunctionEmitter<'_> {
                     &[arg(lt.clone(), a), arg(lt.clone(), b), arg(lt, c)],
                 );
                 self.put(result, &x);
+            }
+            Inst::SimdTernary { .. } | Inst::SimdShuffle { .. } | Inst::SimdExtract { .. } => {
+                return Err(Error::Unsupported("float SIMD operation".into()));
             }
             Inst::Simd {
                 result,

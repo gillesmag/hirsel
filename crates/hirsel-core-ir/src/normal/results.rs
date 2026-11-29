@@ -21,6 +21,9 @@ pub(super) fn results<'a>(inst: &'a Inst, body: &'a Body) -> impl Iterator<Item 
         | Inst::LayoutConst { result, .. }
         | Inst::CompactWidth { result, .. }
         | Inst::FrameActive { result, .. }
+        | Inst::SimdTernary { result, .. }
+        | Inst::SimdShuffle { result, .. }
+        | Inst::SimdExtract { result, .. }
         | Inst::Simd { result, .. } => pair(result, None),
         Inst::IntArith { result, flag, .. } | Inst::Convert { result, flag, .. } => {
             pair(result, flag)
@@ -86,4 +89,62 @@ pub fn abi_signature(module: &Module, signature: &Signature) -> ContentHash {
     out.abi = true;
     signature.write(&mut out);
     ContentHash::of_parts(SIGNATURE_DOMAIN, [&out.bytes[..]])
+}
+
+pub(super) fn validate_definitions(module: &Module, budget: &Debit<'_>) -> DecodeResult<()> {
+    let malformed = || DecodeError::Malformed("noncanonical body");
+    if module.functions.first().is_none_or(|f| f.body.is_none()) {
+        return Err(malformed());
+    }
+    for f in &module.functions {
+        if let Some(body) = &f.body {
+            if body.blocks.is_empty() {
+                return Err(malformed());
+            }
+            for term in &body.terminators {
+                budget.check()?;
+                if let Terminator::Switch { arms, .. } = term {
+                    let arms = arms.get(&body.pools.arms).unwrap();
+                    let scratch = budget.scratch();
+                    let mut values = Vec::new();
+                    scratch.reserve(&mut values, arms.len())?;
+                    values.extend(arms.iter().map(|arm| arm.value));
+                    values.sort_unstable();
+                    if values.windows(2).any(|pair| pair[0] == pair[1]) {
+                        return Err(malformed());
+                    }
+                }
+            }
+            let scratch = budget.scratch();
+            let mut definitions = Vec::new();
+            scratch.reserve(&mut definitions, body.values.len())?;
+            definitions.resize(body.values.len(), false);
+            let mut define = |v: ValueId| {
+                budget.check()?;
+                if std::mem::replace(&mut definitions[v.index()], true) {
+                    return Err(malformed());
+                }
+                Ok(())
+            };
+            for block in &body.blocks {
+                for &v in block.params.get(&body.pools.values).unwrap() {
+                    define(v)?;
+                }
+                for inst in block.insts.get(&body.insts).unwrap() {
+                    if let Inst::SimdShuffle { result, lanes, .. } = inst
+                        && !lanes.fits(body.values[result.index()])
+                    {
+                        return Err(malformed());
+                    }
+                    for v in results(inst, body) {
+                        define(v)?;
+                    }
+                }
+            }
+            if definitions.contains(&false) {
+                return Err(malformed());
+            }
+        }
+    }
+    Ok(())
 }

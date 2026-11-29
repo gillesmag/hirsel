@@ -320,7 +320,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     self.refuse(
                         "SEM-11",
                         n,
-                        "Simd takes an integer lane type and a literal lane count",
+                        "Simd takes a numeric lane type and a literal lane count",
                     );
                     return ERROR;
                 }
@@ -442,7 +442,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     self.refuse(
                         "SEM-11",
                         path,
-                        "Simd takes an integer lane type and a literal lane count",
+                        "Simd takes a numeric lane type and a literal lane count",
                     );
                     return ERROR;
                 }

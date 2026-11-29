@@ -45,6 +45,12 @@ impl FunctionEmitter<'_> {
             (Ty::Vector(v), _) | (_, Ty::Vector(v)) => v,
             _ => unreachable!(),
         };
+        if [first_ty, result_ty]
+            .iter()
+            .any(|t| matches!(t, Ty::Vector(v) if !v.is_integer()))
+        {
+            return Err(Error::Unsupported("float SIMD operation".into()));
+        }
         let ty = ty(Ty::Vector(shape));
         let lane = Ty::Scalar(shape.lane());
         let (signed, bits) = lane.int().unwrap();
@@ -192,6 +198,7 @@ impl FunctionEmitter<'_> {
                 let mask = self.cast(LlvmCast::Bitcast, &vector_type(count, 1), &top, &compact);
                 self.zext(&compact, &mask, &Type::I64)
             }
+            _ => return Err(Error::Unsupported("float SIMD operation".into())),
         };
         self.put(result, &value);
         Ok(())

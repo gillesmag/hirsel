@@ -2,7 +2,7 @@ fn sum(a: Simd[u8, 16], b: Simd[u8, 16]) -> Simd[u8, 16] { a + b }
 type Block { lanes: Simd[u8, 16] }
 fn wide(v: Simd[u64, 8]) -> u64 { 0 }
 fn pick(t: Simd[u16, 16], i: Simd[u8, 16]) -> Simd[u16, 16] { simd.swizzle(t, i) }
-fn float_lanes(v: Simd[f32, 4]) {}
+fn float_lanes(v: Simd[f32, 2]) {}
 fn length_parameter[N](v: Simd[u8, N]) {}
 fn short(v: Simd[u8, 8]) {}
 fn tuple_type(v: (Simd[u8, 16], u8)) {}

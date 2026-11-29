@@ -48,3 +48,54 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.numeric_option(result_ty, scalar(Scalar::U32), log, nonzero, n)
     }
 }
+
+impl Cx<'_, '_, '_> {
+    pub(in crate::body) fn float_conversion_error(
+        &mut self,
+        to: AddressId,
+        flag: ValueId,
+        join: BlockId,
+        n: NodeId,
+    ) -> Option<()> {
+        self.inst(
+            Inst::SetCase {
+                address: to,
+                case: 1,
+            },
+            n,
+        );
+        let error = self.prelude("FloatError", n)?;
+        let error = self.t.mk(TyKind::Adt(error, vec![]));
+        let place = self.place_ty(error, n)?;
+        let at = self.address(
+            AddressBase::Address(to),
+            &[Step::CaseField { case: 1, field: 0 }],
+            place,
+            n,
+        );
+        let one = self.konst(Ty::Scalar(Scalar::U8), 1, n)?;
+        let nan = self.numeric_compare(CompareOp::Eq, flag, one, n);
+        let nan_block = self.new_block(&[]);
+        let range_block = self.new_block(&[]);
+        self.numeric_branch(nan, nan_block, range_block, n);
+        self.start(nan_block);
+        self.inst(
+            Inst::SetCase {
+                address: at,
+                case: 0,
+            },
+            n,
+        );
+        self.jump(join, &[], n);
+        self.start(range_block);
+        self.inst(
+            Inst::SetCase {
+                address: at,
+                case: 1,
+            },
+            n,
+        );
+        self.jump(join, &[], n);
+        Some(())
+    }
+}

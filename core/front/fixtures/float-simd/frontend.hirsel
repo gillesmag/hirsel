@@ -1,0 +1,57 @@
+fn float_lanes(v: Simd[f32, 4]) -> Simd[f32, 4] {
+    simd.mul_add(v, v, v)
+}
+
+fn arithmetic(x: Simd[f32, 8], y: Simd[f32, 8]) -> f32 {
+    let a = simd.abs(simd.neg(simd.add(x, y)))
+    let b = simd.sqrt(simd.div(simd.sub(x, y), simd.mul(x, y)))
+    let c = simd.min(simd.max(a, b), x)
+    let mask = simd.eq(x, y) | simd.lt(x, y) | simd.le(x, y) | simd.ge(x, y) | simd.ne(x, y) |
+        simd.gt(x, y)
+    let d = simd.select(mask & simd.is_finite(x) | simd.is_nan(y), c, y)
+    simd.sum(d) + simd.reduce_min(d) + simd.reduce_max(d) + simd.dot(x, y)
+}
+
+fn widths(x: Simd[f32, 4]) -> Simd[f32, 4] {
+    let lo: Simd[f64, 2] = simd.widen_low(x)
+    let hi: Simd[f64, 2] = simd.widen_high(x)
+    let pair = simd.narrow_pair(hi, lo)
+    let wide: Simd[f64, 4] = simd.widen(pair)
+    simd.narrow(wide)
+}
+
+fn convert(x: Inline[i8, 4], y: Simd[u64, 4]) -> Result[Inline[u16, 4], FloatError] {
+    let a: Simd[f64, 4] = simd.from_int(x)
+    let b: Simd[f64, 4] = simd.from_int(y)
+    simd.to_int(simd.mul_add(a, b, a))
+}
+
+type Row {
+    x: f32,
+    y: f64
+}
+
+fn memory(mut rows: Columns[Row], mut xs: List[f32], mut col: Columns[f32], at: u64) -> f32 {
+    let a: Simd[f32, 4] = list.lanes(rows.x, at)
+    let b: Simd[f32, 4] = columns.lanes(col, at)
+    let c: Simd[f32, 4] = list.lanes(xs, at)
+    list.set_lanes(mut rows.x, at, b)
+    list.set_lanes(mut xs, at, b)
+    columns.set_lanes(mut col, at, c)
+    list.put_lanes(mut xs, a, 2)
+    simd.extract(simd.from_bits(simd.to_bits(a)), 3)
+}
+
+fn right_hint(a: Simd[f32, 4]) -> Simd[u32, 4] {
+    simd.eq(simd.splat(1.0f32), a)
+}
+
+fn half_load(mut rows: Columns[Row], v: Simd[f32, 4]) -> f64 {
+    let other = view rows.y
+    list.set_lanes(mut rows.x, 1, v)
+    other[0]
+}
+
+fn integer_mask() -> Simd[u32, 4] {
+    simd.eq(simd.splat(1u32), simd.splat(2u32))
+}

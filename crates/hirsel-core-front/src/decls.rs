@@ -1134,7 +1134,7 @@ impl Program<'_> {
                     self.refusals.push(refusal(
                         "SEM-11",
                         self.site(at, n),
-                        "Simd takes an integer lane type and a literal lane count",
+                        "Simd takes a numeric lane type and a literal lane count",
                     ));
                     return ERROR;
                 }
@@ -1336,7 +1336,7 @@ impl Program<'_> {
                         self.refusals.push(refusal(
                             "SEM-11",
                             site,
-                            "Simd takes an integer lane type and a literal lane count",
+                            "Simd takes a numeric lane type and a literal lane count",
                         ));
                         return ERROR;
                     }
@@ -2673,11 +2673,11 @@ pub(crate) fn vector_shape(
     count: Option<u64>,
 ) -> Result<hirsel_core_layout::Vector, &'static str> {
     let TyKind::Scalar(lane) = *types.kind(lane) else {
-        return Err("a vector lane must be an integer type");
+        return Err("a vector lane must be a numeric type");
     };
     let count = count.ok_or("a vector lane count must be an integer literal")?;
     hirsel_core_layout::Vector::new(lane, count)
-        .ok_or("a vector must have integer lanes and occupy 16 or 32 bytes")
+        .ok_or("a vector must have numeric lanes and occupy 16 or 32 bytes")
 }
 
 /// The nominal declarations that prevent this field type from satisfying `codec`.

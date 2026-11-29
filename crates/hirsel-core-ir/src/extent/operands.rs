@@ -49,7 +49,10 @@ pub(crate) fn visit_operands(
             defs.push(v(result));
         }
         Inst::PutLanes { to, vector, count } => uses.extend([a(to), v(vector), v(count)]),
-        Inst::Unary {
+        Inst::SimdExtract {
+            result, operand, ..
+        }
+        | Inst::Unary {
             result, operand, ..
         }
         | Inst::CompactWidth {
@@ -63,7 +66,13 @@ pub(crate) fn visit_operands(
             uses.push(v(operand));
             defs.push(v(result));
         }
-        Inst::Binary {
+        Inst::SimdShuffle {
+            result,
+            left,
+            right,
+            ..
+        }
+        | Inst::Binary {
             result,
             left,
             right,
@@ -97,7 +106,14 @@ pub(crate) fn visit_operands(
             uses.extend([v(left), v(right)]);
             defs.extend([result].into_iter().chain(flag).map(v));
         }
-        Inst::MulAdd {
+        Inst::SimdTernary {
+            result,
+            left,
+            right,
+            third: addend,
+            ..
+        }
+        | Inst::MulAdd {
             result,
             left,
             right,

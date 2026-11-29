@@ -15,6 +15,9 @@ pub(super) fn slots(body: &Body, flow: &flow::Flow<'_>) -> Vec<bool> {
                 | Inst::IntArith { result, .. }
                 | Inst::MulAdd { result, .. }
                 | Inst::ScalarUnary { result, .. }
+                | Inst::SimdTernary { result, .. }
+                | Inst::SimdShuffle { result, .. }
+                | Inst::SimdExtract { result, .. }
                 | Inst::Simd { result, .. }
                 | Inst::Read { result, .. }
                 | Inst::ReadStatic { result, .. }
@@ -130,17 +133,25 @@ pub(super) fn slots(body: &Body, flow: &flow::Flow<'_>) -> Vec<bool> {
                     read(data);
                     read(offset);
                 }
-                Inst::Unary { operand, .. }
+                Inst::SimdExtract { operand, .. }
+                | Inst::Unary { operand, .. }
                 | Inst::CompactWidth { word: operand, .. }
                 | Inst::ScalarUnary { operand, .. }
                 | Inst::Convert { operand, .. } => read(operand),
-                Inst::Binary { left, right, .. }
+                Inst::SimdShuffle { left, right, .. }
+                | Inst::Binary { left, right, .. }
                 | Inst::Compare { left, right, .. }
                 | Inst::IntArith { left, right, .. } => {
                     read(left);
                     read(right);
                 }
-                Inst::MulAdd {
+                Inst::SimdTernary {
+                    left,
+                    right,
+                    third: addend,
+                    ..
+                }
+                | Inst::MulAdd {
                     left,
                     right,
                     addend,
@@ -401,6 +412,9 @@ pub(super) fn address_slots(body: &Body, flow: &flow::Flow<'_>) -> Vec<bool> {
                 | Inst::IntArith { .. }
                 | Inst::MulAdd { .. }
                 | Inst::ScalarUnary { .. }
+                | Inst::SimdTernary { .. }
+                | Inst::SimdShuffle { .. }
+                | Inst::SimdExtract { .. }
                 | Inst::Simd { .. }
                 | Inst::StorageLive { .. }
                 | Inst::StorageDead { .. }
@@ -456,4 +470,24 @@ pub(super) fn address_slots(body: &Body, flow: &flow::Flow<'_>) -> Vec<bool> {
         }
     }
     slots
+}
+
+pub(super) fn ty(t: Ty) -> Type {
+    match t {
+        Ty::Ptr => Type::Ptr,
+        Ty::Scalar(Scalar::F32) => Type::Float,
+        Ty::Scalar(Scalar::F64) => Type::Double,
+        Ty::Scalar(s) => Type::Int(s.size() as u32 * 8),
+        Ty::Vector(v) => simd::vector_type(v.lanes(), v.lane().size() as u32 * 8),
+    }
+}
+pub(super) fn bits_ty(t: Ty) -> Type {
+    Type::Int(size(t) as u32 * 8)
+}
+pub(super) fn size(t: Ty) -> u64 {
+    match t {
+        Ty::Ptr => 8,
+        Ty::Scalar(s) => s.size(),
+        Ty::Vector(v) => v.size(),
+    }
 }

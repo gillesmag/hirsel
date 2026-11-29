@@ -25,15 +25,19 @@ to the next model event or deadline. Network harnesses configure the shared
 model through `Network.sockets`; descriptor-only ownership fixtures remain
 supported by the same registry.
 
-SEM-11 vectors are 16- or 32-byte values of a fixed integer lane type. The
-text form prints them as `v16xu8`, `v8xi16`, and so on. Each vector value
-operation has its own `SimdOp`, and `PutLanes` writes a prefix of a byte vector.
-The front end emits one bounds check for each list block operation before
-the load or store. The store reserves only the appended length.
+SEM-11 vectors occupy 16 or 32 bytes. The lane type is an integer, f32 or f64.
+The text form includes the count and type, for example `v4xf32`. Arithmetic
+and comparisons use `Simd`. Fused multiply-add and select use `SimdTernary`.
+`SimdShuffle` stores the complete lane map and `SimdExtract` stores a literal
+lane index. Both immediates enter the body hash. Checked float-to-integer
+conversion branches on scalar conversion status before publishing the result.
+
+List, Inline and scalar Columns access checks the whole interval before
+reading or writing. `PutLanes` counts bytes and supports a prefix append.
 
 A function's text header carries `versioned` when the checker finds a vector
 type after typing, including those it inferred. Closures carry their own
-marks. The evaluator and Cranelift operate lane by lane. LLVM emits fixed
+marks. For integer packets the evaluator and Cranelift operate lane by lane. LLVM emits fixed
 vector IR. In x86-64 release builds, it emits each versioned body for the
 psABI levels in the shared detection table. Calls between those bodies use
 the same level. A vector-free entry stub reads the level chosen at executable

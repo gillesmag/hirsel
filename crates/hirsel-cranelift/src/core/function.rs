@@ -575,6 +575,9 @@ impl Function<'_, '_, '_> {
     }
     fn instruction(&mut self, inst: &Inst) -> Result<()> {
         match *inst {
+            Inst::SimdTernary { .. } | Inst::SimdShuffle { .. } | Inst::SimdExtract { .. } => {
+                return Err(unsupported("float SIMD operation"));
+            }
             Inst::Simd {
                 result,
                 op,

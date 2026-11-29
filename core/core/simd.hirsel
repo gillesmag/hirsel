@@ -31,3 +31,67 @@ pub fn cast(v: Simd[u8, 16]) -> Simd[u8, 16]
 pub fn any(v: Simd[u8, 16]) -> bool
 
 pub fn bitmask(v: Simd[u8, 16]) -> u64
+
+pub fn neg(a: Simd[f32, 4]) -> Simd[f32, 4]
+
+pub fn abs(a: Simd[f32, 4]) -> Simd[f32, 4]
+
+pub fn sqrt(a: Simd[f32, 4]) -> Simd[f32, 4]
+
+pub fn is_nan(a: Simd[f32, 4]) -> Simd[u32, 4]
+
+pub fn is_finite(a: Simd[f32, 4]) -> Simd[u32, 4]
+
+pub fn sum(a: Simd[f32, 4]) -> f32
+
+pub fn reduce_min(a: Simd[f32, 4]) -> f32
+
+pub fn reduce_max(a: Simd[f32, 4]) -> f32
+
+pub fn to_bits(a: Simd[f32, 4]) -> Simd[u32, 4]
+
+pub fn from_bits(a: Simd[u32, 4]) -> Simd[f32, 4]
+
+pub fn widen(a: Simd[f32, 4]) -> Simd[f64, 4]
+
+pub fn widen_low(a: Simd[f32, 4]) -> Simd[f64, 2]
+
+pub fn widen_high(a: Simd[f32, 4]) -> Simd[f64, 2]
+
+pub fn narrow(a: Simd[f64, 4]) -> Simd[f32, 4]
+
+pub fn from_int(a: Simd[u32, 4]) -> Simd[f32, 4]
+
+pub fn add(a: Simd[f32, 4], b: Simd[f32, 4]) -> Simd[f32, 4]
+
+pub fn sub(a: Simd[f32, 4], b: Simd[f32, 4]) -> Simd[f32, 4]
+
+pub fn mul(a: Simd[f32, 4], b: Simd[f32, 4]) -> Simd[f32, 4]
+
+pub fn div(a: Simd[f32, 4], b: Simd[f32, 4]) -> Simd[f32, 4]
+
+pub fn min(a: Simd[f32, 4], b: Simd[f32, 4]) -> Simd[f32, 4]
+
+pub fn max(a: Simd[f32, 4], b: Simd[f32, 4]) -> Simd[f32, 4]
+
+pub fn ne(a: Simd[f32, 4], b: Simd[f32, 4]) -> Simd[u32, 4]
+
+pub fn le(a: Simd[f32, 4], b: Simd[f32, 4]) -> Simd[u32, 4]
+
+pub fn gt(a: Simd[f32, 4], b: Simd[f32, 4]) -> Simd[u32, 4]
+
+pub fn ge(a: Simd[f32, 4], b: Simd[f32, 4]) -> Simd[u32, 4]
+
+pub fn dot(a: Simd[f32, 4], b: Simd[f32, 4]) -> f32
+
+pub fn narrow_pair(a: Simd[f64, 2], b: Simd[f64, 2]) -> Simd[f32, 4]
+
+pub fn mul_add(a: Simd[f32, 4], b: Simd[f32, 4], c: Simd[f32, 4]) -> Simd[f32, 4]
+
+pub fn select(a: Simd[u32, 4], b: Simd[f32, 4], c: Simd[f32, 4]) -> Simd[f32, 4]
+
+pub fn shuffle(a: Simd[f32, 4], b: Simd[f32, 4], c: Inline[u8, 4]) -> Simd[f32, 4]
+
+pub fn extract(a: Simd[f32, 4], b: u8) -> f32
+
+pub fn to_int(a: Simd[f32, 4]) -> Result[Inline[i32, 4], FloatError]

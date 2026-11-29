@@ -39,3 +39,7 @@ pub fn clear[T](mut c: Columns[T])
 // Keep the first n rows and clean the rest in ascending index order, as clear
 // does; no change when n >= len. The capacity stays.
 pub fn truncate[T](mut c: Columns[T], n: u64)
+
+pub fn lanes[T: plain](c: Columns[T], at: u64) -> Simd[f32, 4]
+
+pub fn set_lanes[T: plain](mut c: Columns[T], at: u64, v: Simd[f32, 4])

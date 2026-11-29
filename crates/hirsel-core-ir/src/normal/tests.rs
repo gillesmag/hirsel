@@ -929,3 +929,5 @@ fn decoded_bytes_bound_held_memory_not_hashing_work() {
         "64 wrappers cost {shallow} at depth 64, {deep} at 256"
     );
 }
+
+mod float_simd;

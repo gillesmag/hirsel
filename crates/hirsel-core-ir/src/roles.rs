@@ -877,15 +877,24 @@ impl<'a> Seal<'a> {
                 self.whole(address);
                 self.used(count, Use::Other);
             }
-            Inst::Unary { operand, .. }
+            Inst::SimdExtract { operand, .. }
+            | Inst::Unary { operand, .. }
             | Inst::CompactWidth { word: operand, .. }
             | Inst::Convert { operand, .. }
             | Inst::ScalarUnary { operand, .. } => self.used(operand, Use::Other),
-            Inst::Binary { left, right, .. } | Inst::IntArith { left, right, .. } => {
+            Inst::SimdShuffle { left, right, .. }
+            | Inst::Binary { left, right, .. }
+            | Inst::IntArith { left, right, .. } => {
                 self.used(left, Use::Other);
                 self.used(right, Use::Other);
             }
-            Inst::MulAdd {
+            Inst::SimdTernary {
+                left,
+                right,
+                third: addend,
+                ..
+            }
+            | Inst::MulAdd {
                 left,
                 right,
                 addend,

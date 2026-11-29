@@ -943,59 +943,7 @@ fn cached_closure_hash(
 pub fn decode(bytes: &[u8], budget: &Debit<'_>) -> DecodeResult<DecodedBody> {
     let (module, closures) = decode_payload(bytes, budget)?;
     let malformed = || DecodeError::Malformed("noncanonical body");
-    if module.functions.first().is_none_or(|f| f.body.is_none()) {
-        return Err(malformed());
-    }
-    for f in &module.functions {
-        if let Some(body) = &f.body {
-            if body.blocks.is_empty() {
-                return Err(malformed());
-            }
-            for term in &body.terminators {
-                budget.check()?;
-                if let Terminator::Switch { arms, .. } = term {
-                    let arms = arms.get(&body.pools.arms).unwrap();
-                    let scratch = budget.scratch();
-                    let mut values = Vec::new();
-                    scratch.reserve(&mut values, arms.len())?;
-                    values.extend(arms.iter().map(|arm| arm.value));
-                    values.sort_unstable();
-                    if values.windows(2).any(|pair| pair[0] == pair[1]) {
-                        return Err(malformed());
-                    }
-                }
-            }
-            let scratch = budget.scratch();
-            let mut definitions = Vec::new();
-            scratch.reserve(&mut definitions, body.values.len())?;
-            definitions.resize(body.values.len(), false);
-            for block in &body.blocks {
-                let values = block
-                    .params
-                    .get(&body.pools.values)
-                    .unwrap()
-                    .iter()
-                    .copied()
-                    .chain(
-                        block
-                            .insts
-                            .get(&body.insts)
-                            .unwrap()
-                            .iter()
-                            .flat_map(|i| results(i, body)),
-                    );
-                for v in values {
-                    budget.check()?;
-                    if std::mem::replace(&mut definitions[v.index()], true) {
-                        return Err(malformed());
-                    }
-                }
-            }
-            if definitions.contains(&false) {
-                return Err(malformed());
-            }
-        }
-    }
+    results::validate_definitions(&module, budget)?;
     // The plan is freed here but for its live-function bitmap and builtin
     // slots, whose payers outlive it.
     let meter = PlanMeter::new(budget);

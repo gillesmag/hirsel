@@ -46,6 +46,8 @@
 //! view-derived) place makes the tracked places it writes whole view-derived; their
 //! drop is R3 ([`Own::derive`]). Covering writes, `live` and `dead` clear the bit.
 
+mod acts;
+
 use super::own_flow::cleaning;
 use super::own_names::{
     Layouts, Names, Pl, check_call, check_moves, covers, local_owned_slots, names, overlap,
@@ -89,6 +91,7 @@ fn flag(s: u8, value: Option<bool>) -> u8 {
 /// What an instruction does to the tracked places, by address.
 pub(super) enum Act {
     Use(AddressId),
+    ReadPacket(ValueId),
     Drop(AddressId),
     Write(AddressId),
     Invalidate(AddressId),
@@ -202,88 +205,6 @@ impl Own<'_> {
             _ => None,
         }
     }
-    pub(super) fn acts(&self, m: &Module, i: &Inst, out: &mut Vec<Act>) {
-        out.clear();
-        match *i {
-            Inst::Address { address, .. } => {
-                if !self.deref_hits[address.index()].is_empty() {
-                    out.push(Act::Use(address));
-                }
-            }
-            Inst::Read {
-                result, address, ..
-            } => {
-                out.push(Act::Use(address));
-                if let Some(&ri) = self.read_idx.get(&result.index()) {
-                    out.push(Act::Fresh(ri));
-                }
-            }
-            Inst::Case { address, .. } => out.push(Act::Use(address)),
-            Inst::Drop { address, .. } => out.push(Act::Drop(address)),
-            Inst::Store { address, value } => {
-                out.push(Act::Write(address));
-                if let Some(f) = self.whole_flag(address) {
-                    out.push(Act::Flag(
-                        f,
-                        self.consts.get(&value.index()).map(|&c| c != 0),
-                    ));
-                }
-            }
-            Inst::SetCase { address, .. } | Inst::PutLanes { to: address, .. } => {
-                out.push(Act::Write(address))
-            }
-            Inst::Copy { to, from, .. } | Inst::Move { to, from, .. } => {
-                out.push(Act::Use(from));
-                out.push(Act::Write(to));
-                if self.has_dest
-                    && self.n.addrs[to.index()]
-                        .iter()
-                        .any(|p| p.root == self.slots)
-                {
-                    out.push(Act::CopyToDest(from));
-                }
-                if self.cleans[to.index()] || self.cleans[from.index()] {
-                    out.push(Act::Derive(to, from));
-                }
-            }
-            Inst::Grow { carrier, .. } | Inst::PromoteFrame { carrier } => {
-                out.push(Act::Use(carrier));
-                out.push(Act::Invalidate(carrier));
-            }
-            Inst::StorageLive { slot } | Inst::StorageDead { slot } => {
-                out.push(if matches!(i, Inst::StorageLive { .. }) {
-                    Act::Begin(slot.index())
-                } else {
-                    Act::Dead(slot.index())
-                });
-                if self.guards.contains_key(&slot.index())
-                    || self.reads_of_flag.contains_key(&slot.index())
-                {
-                    out.push(Act::Flag(slot.index(), None));
-                }
-            }
-            Inst::Call { call } => {
-                let site = &self.b.calls[call.index()];
-                let sig = &m.signatures[site.signature.index()];
-                let args = site.args.get(&self.b.pools.args).unwrap_or_default();
-                let dest = usize::from(sig.dest.is_some());
-                for (k, arg) in args.iter().enumerate() {
-                    let Arg::Address(a) = *arg else { continue };
-                    match k.checked_sub(dest).map(|k| sig.params.get(k)) {
-                        None
-                        | Some(Some(Param::Address {
-                            loan: Loan::Mut, ..
-                        })) => out.push(Act::Write(a)),
-                        _ => out.push(Act::Use(a)),
-                    }
-                }
-                if let Some(&k) = self.lends.get(&call.index()) {
-                    out.push(Act::Lend(k));
-                }
-            }
-            _ => {}
-        }
-    }
     pub(super) fn may_drop(&self, now: &[u8], q: usize) -> bool {
         self.pairs[q].iter().all(|&p| now[p] & D != 0)
     }
@@ -319,6 +240,26 @@ impl Own<'_> {
                     }
                 }
             }
+            Act::ReadPacket(v) if check => {
+                let joined = &self.j.vals[v.index()];
+                let places = if joined.is_empty() {
+                    &self.n.vals[v.index()]
+                } else {
+                    joined
+                };
+                for (q, place) in self.tracked.iter().enumerate() {
+                    if places.iter().any(|p| overlap(p, place)) {
+                        need(!self.may_drop(now, q), || {
+                            format!(
+                                "v{}: packet reads {} where it may be dropped",
+                                v.0,
+                                self.show(place)
+                            )
+                        })?;
+                    }
+                }
+            }
+            Act::ReadPacket(_) => {}
             Act::Drop(a) => {
                 let roots = &self.n.addrs[a.index()];
                 if check {
@@ -635,18 +576,31 @@ pub(super) fn prepare<'a>(
             })
             .collect()
     };
-    for a in (0..b.addresses.len()).filter(|&a| routed[a]) {
+    let address_joins = (0..b.addresses.len())
+        .filter(|&a| routed[a])
+        .flat_map(|a| j.addrs[a].iter().chain(&j.derefs[a]));
+    let packet_joins = b
+        .insts
+        .iter()
+        .filter_map(|inst| match inst {
+            Inst::Simd {
+                op: SimdOp::From | SimdOp::Lanes,
+                first,
+                ..
+            } => Some(&j.vals[first.index()]),
+            _ => None,
+        })
+        .flatten();
+    for r in address_joins.chain(packet_joins) {
         scratch.check()?;
-        for r in j.addrs[a].iter().chain(&j.derefs[a]) {
-            let r = Pl {
-                cut: false,
-                ..r.clone()
-            };
-            let under = |x: &Pl| tracked.iter().any(|t| t.root < roots && overlap(x, t));
-            if !tracked.contains(&r) && expand(&r).iter().any(under) {
-                scratch.reserve(&mut tracked, 1)?;
-                tracked.push(r);
-            }
+        let r = Pl {
+            cut: false,
+            ..r.clone()
+        };
+        let under = |x: &Pl| tracked.iter().any(|t| t.root < roots && overlap(x, t));
+        if !tracked.contains(&r) && expand(&r).iter().any(under) {
+            scratch.reserve(&mut tracked, 1)?;
+            tracked.push(r);
         }
     }
     // An edge that gives one join's pointer to another reads the first join's state,

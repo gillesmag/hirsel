@@ -106,7 +106,7 @@ pub enum TyKind {
     Fn(Vec<(Mode, TyId)>, TyId, bool, Callable),
     /// A part of a call's expected type not fixed yet; it constrains nothing (LANG-11).
     Hole,
-    /// A first-class integer vector (SEM-11).
+    /// A first-class vector (SEM-11).
     Vector(Vector),
 }
 

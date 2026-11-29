@@ -31,6 +31,10 @@ tags!(Vector {
     13 => U16x16,
     14 => U32x8,
     15 => U64x4,
+    16 => F32x4,
+    17 => F32x8,
+    18 => F64x2,
+    19 => F64x4,
 });
 
 tags!(Ty {
@@ -249,7 +253,36 @@ tags!(SimdOp {
     20 => MaddI16,
     21 => MulhiI16,
     22 => PackSaturating,
+    23 => FNeg,
+    24 => FAbs,
+    25 => FSqrt,
+    26 => IsNan,
+    27 => IsFinite,
+    28 => Sum,
+    29 => ReduceMin,
+    30 => ReduceMax,
+    31 => ToBits,
+    32 => FromBits,
+    33 => FWiden,
+    34 => FWidenLow,
+    35 => FWidenHigh,
+    36 => FNarrow,
+    37 => FromInt,
+    38 => FAdd,
+    39 => FSub,
+    40 => FMul,
+    41 => FDiv,
+    42 => MinNumber,
+    43 => MaxNumber,
+    44 => Ne,
+    45 => Le,
+    46 => Gt,
+    47 => Ge,
+    48 => Dot,
+    49 => FNarrowPair,
 });
+
+tags!(SimdTernaryOp { 0 => FMulAdd, 1 => Select, });
 
 tags!(Inst {
     0 => Const { result, bits },
@@ -303,6 +336,9 @@ tags!(Inst {
     48 => Prefetch { data, offset },
     49 => StackCheck { fail },
     50 => LoopIteration,
+    51 => SimdTernary { result, op, left, right, third },
+    52 => SimdShuffle { result, left, right, lanes },
+    53 => SimdExtract { result, operand, index },
 });
 
 tags!(LayoutQuery {

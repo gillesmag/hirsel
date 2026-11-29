@@ -819,22 +819,11 @@ fn no_catch(b: &Body, budget: &Debit<'_>) -> Result<(), Error> {
 fn inst_wf(c: &mut Ctx, inst: &Inst) -> R {
     let bool_ty = Ty::Scalar(Scalar::Bool);
     match *inst {
-        Inst::Simd {
-            result,
-            op,
-            first,
-            second,
-            fail,
-        } => simd::simd(c, result, op, first, second, fail),
-        Inst::PutLanes { to, vector, count } => {
-            c.writes(to)?;
-            c.is(count, Ty::Scalar(Scalar::U64))?;
-            need(
-                c.place(to)? == PlaceTy::Value(Ty::Scalar(Scalar::U8))
-                    && matches!(c.ty(vector)?, Ty::Vector(_)),
-                || "put_lanes operand types".into(),
-            )
-        }
+        Inst::Simd { .. }
+        | Inst::SimdTernary { .. }
+        | Inst::SimdShuffle { .. }
+        | Inst::SimdExtract { .. }
+        | Inst::PutLanes { .. } => simd::instruction(c, inst),
         Inst::Const { result, bits } => {
             c.def(result)?;
             let fits = match c.ty(result)? {

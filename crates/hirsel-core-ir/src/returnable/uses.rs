@@ -35,17 +35,25 @@ pub(super) fn map_uses(inst: &Inst, f: &mut impl FnMut(ValueId) -> ValueId) -> I
             *vector = f(*vector);
             *count = f(*count);
         }
-        Inst::Unary { operand, .. }
+        Inst::SimdExtract { operand, .. }
+        | Inst::Unary { operand, .. }
         | Inst::CompactWidth { word: operand, .. }
         | Inst::ScalarUnary { operand, .. }
         | Inst::Convert { operand, .. } => *operand = f(*operand),
-        Inst::Binary { left, right, .. }
+        Inst::SimdShuffle { left, right, .. }
+        | Inst::Binary { left, right, .. }
         | Inst::Compare { left, right, .. }
         | Inst::IntArith { left, right, .. } => {
             *left = f(*left);
             *right = f(*right);
         }
-        Inst::MulAdd {
+        Inst::SimdTernary {
+            left,
+            right,
+            third: addend,
+            ..
+        }
+        | Inst::MulAdd {
             left,
             right,
             addend,

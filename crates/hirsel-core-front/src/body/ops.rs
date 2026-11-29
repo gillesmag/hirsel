@@ -52,7 +52,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                         || self.vector_shape(w.ty).is_some()
                 });
                 let (t, v) = self.expr(e, hint);
-                if self.vector_shape(t).is_some() {
+                if self.vector_shape(t).is_some_and(Vector::is_integer) {
                     return (t, self.emit_simd(SimdOp::BitNot, t, v, None, n));
                 }
                 if int_of(t).is_none()
@@ -163,6 +163,17 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         let (op, a) = (self.token_text(n), self.shown(t));
         let message = match (op.trim_end_matches('='), self.vector_shape(t)) {
+            ("+", Some(v)) if !v.is_integer() => {
+                format!("`{op}` does not apply to `{a}`. Use simd.add")
+            }
+            ("-", Some(v)) if !v.is_integer() => format!(
+                "`{op}` does not apply to `{a}`. Use simd.{}",
+                if self.kind(n) == NodeKind::Unary {
+                    "neg"
+                } else {
+                    "sub"
+                }
+            ),
             ("+", Some(_)) => format!("`{op}` does not apply to `{a}`. Use simd.wrapping_add"),
             ("-", Some(_)) if self.kind(n) == NodeKind::Binary || op == "-=" => {
                 format!("`{op}` does not apply to `{a}`. Use simd.wrapping_sub")
@@ -504,7 +515,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         r: Option<ValueId>,
         n: NodeId,
     ) -> Option<ValueId> {
-        if self.vector_shape(t).is_some() {
+        if let Some(shape) = self.vector_shape(t) {
+            if !shape.is_integer() {
+                return self.no_operator(n, t).1;
+            }
             let op = match op {
                 "&" => SimdOp::BitAnd,
                 "|" => SimdOp::BitOr,

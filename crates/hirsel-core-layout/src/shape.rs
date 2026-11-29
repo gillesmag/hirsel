@@ -82,7 +82,7 @@ impl Scalar {
     }
 }
 
-/// A SEM-11 integer vector. Each variant occupies exactly 16 or 32 bytes in a
+/// A SEM-11 vector. Each variant occupies exactly 16 or 32 bytes in a
 /// frame. Keeping both properties in one byte also keeps scalar CoreIR rows small.
 #[derive(
     serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd,
@@ -104,6 +104,10 @@ pub enum Vector {
     U16x16,
     U32x8,
     U64x4,
+    F32x4,
+    F32x8,
+    F64x2,
+    F64x4,
 }
 impl Vector {
     pub fn new(lane: Scalar, lanes: u64) -> Option<Self> {
@@ -125,6 +129,10 @@ impl Vector {
             (U16, 16) => Self::U16x16,
             (U32, 8) => Self::U32x8,
             (U64, 4) => Self::U64x4,
+            (F32, 4) => Self::F32x4,
+            (F32, 8) => Self::F32x8,
+            (F64, 2) => Self::F64x2,
+            (F64, 4) => Self::F64x4,
             _ => return None,
         })
     }
@@ -139,6 +147,8 @@ impl Vector {
             Self::U16x8 | Self::U16x16 => Scalar::U16,
             Self::U32x4 | Self::U32x8 => Scalar::U32,
             Self::U64x2 | Self::U64x4 => Scalar::U64,
+            Self::F32x4 | Self::F32x8 => Scalar::F32,
+            Self::F64x2 | Self::F64x4 => Scalar::F64,
         }
     }
 
@@ -151,9 +161,24 @@ impl Vector {
             | Self::U8x16
             | Self::U16x8
             | Self::U32x4
-            | Self::U64x2 => 16,
+            | Self::U64x2
+            | Self::F32x4
+            | Self::F64x2 => 16,
             _ => 32,
         }
+    }
+
+    pub fn float_mask(self) -> Option<Self> {
+        let unsigned = match self.lane() {
+            Scalar::F32 => Scalar::U32,
+            Scalar::F64 => Scalar::U64,
+            _ => return None,
+        };
+        Self::new(unsigned, self.lanes())
+    }
+
+    pub fn is_integer(self) -> bool {
+        Ty::Scalar(self.lane()).int().is_some()
     }
 
     pub const fn lanes(self) -> u64 {

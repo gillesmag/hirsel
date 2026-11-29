@@ -1797,7 +1797,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let payload = self.t.mk(TyKind::Scalar(Scalar::Char));
         self.numeric_option(result, payload, value, ok, n)
     }
-    fn numeric_convert(
+    pub(super) fn numeric_convert(
         &mut self,
         ty: Ty,
         mode: ConvertMode,
@@ -1873,7 +1873,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         );
         Some(result)
     }
-    fn numeric_compare(
+    pub(super) fn numeric_compare(
         &mut self,
         op: CompareOp,
         left: ValueId,
@@ -1892,7 +1892,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         );
         result
     }
-    fn numeric_branch(&mut self, condition: ValueId, yes: BlockId, no: BlockId, n: NodeId) {
+    pub(super) fn numeric_branch(&mut self, condition: ValueId, yes: BlockId, no: BlockId, n: NodeId) {
         let (yes, no) = (self.edge(yes, &[]), self.edge(no, &[]));
         self.end(Terminator::Branch { condition, yes, no }, Some(n));
     }

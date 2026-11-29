@@ -25,6 +25,7 @@
 mod allocation;
 mod descriptor_text;
 mod runtime;
+mod simd_text;
 mod value_text;
 use runtime::rt;
 use value_text::constant;
@@ -365,22 +366,10 @@ impl Printer {
             {
                 let v = |v: &ValueId| format!("v{}", v.0);
                 let text = match inst {
-                    Inst::Simd {
-                        result,
-                        op,
-                        first,
-                        second,
-                        fail: target,
-                    } => {
-                        let args = second.map(|s| format!(", v{}", s.0)).unwrap_or_default();
-                        format!(
-                            "{} = simd {} {}{args}{}",
-                            def(*result),
-                            op.name(),
-                            v(first),
-                            fail(*target)
-                        )
-                    }
+                    Inst::Simd { .. }
+                    | Inst::SimdTernary { .. }
+                    | Inst::SimdShuffle { .. }
+                    | Inst::SimdExtract { .. } => simd_text::print(inst, &def, &fail),
                     Inst::PutLanes { to, vector, count } => {
                         format!("put_lanes a{}, {}, {}", to.0, v(vector), v(count))
                     }
@@ -1497,27 +1486,12 @@ impl BodyParser {
             [a, b] => Ok((*a, *b)),
             _ => Err(format!("`{op}` takes 2 results")),
         };
-        let inst = if op == "simd" {
+        let inst = if matches!(
+            op,
+            "simd" | "simd_mul_add" | "simd_select" | "simd_shuffle" | "simd_extract"
+        ) {
             one(&defs)?;
-            let name = l.next()?;
-            let op = SimdOp::ALL
-                .into_iter()
-                .find(|op| op.name() == name)
-                .ok_or_else(|| format!("unknown vector operation `{name}`"))?;
-            let first = l.value()?;
-            let second = if op.binary() {
-                l.expect(",")?;
-                Some(l.value()?)
-            } else {
-                None
-            };
-            Inst::Simd {
-                result: defs[0],
-                op,
-                first,
-                second,
-                fail: l.fail()?,
-            }
+            self.parse_simd(op, result, l)?
         } else if op == "alloc" {
             allocation::parse(l, &defs)?
         } else if op == "frame_admit" {

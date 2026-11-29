@@ -20,8 +20,10 @@ pub(super) fn simd(
     };
     use SimdOp::*;
     let ok = match op {
-        WrappingAdd | WrappingSub | WrappingMul | SaturatingAdd | SaturatingSub | Eq | Lt
-        | BitAnd | BitOr | BitXor => vector(to).is_some() && from == to && second == Some(to),
+        WrappingAdd | WrappingSub | WrappingMul | SaturatingAdd | SaturatingSub | BitAnd
+        | BitOr | BitXor => {
+            vector(to).is_some_and(Vector::is_integer) && from == to && second == Some(to)
+        }
         MulhiI16 => {
             vector(to).is_some_and(|v| v.lane() == Scalar::I16) && from == to && second == Some(to)
         }
@@ -39,23 +41,102 @@ pub(super) fn simd(
                         | (Scalar::I32, Scalar::I16 | Scalar::U16)
                 )
         }),
-        BitNot => vector(to).is_some() && from == to,
-        Shl | Shr => vector(to).is_some_and(|v| second == Some(Ty::Scalar(v.lane()))) && from == to,
+        BitNot => vector(to).is_some_and(Vector::is_integer) && from == to,
+        Shl | Shr => {
+            vector(to).is_some_and(|v| v.is_integer() && second == Some(Ty::Scalar(v.lane())))
+                && from == to
+        }
         Splat => vector(to).is_some_and(|v| from == Ty::Scalar(v.lane())),
         From => from == Ty::Ptr && vector(to).is_some(),
         Lanes => from == Ty::Ptr && vector(to).is_some(),
         Cast => vector(from)
             .zip(vector(to))
-            .is_some_and(|(a, b)| a.size() == b.size()),
+            .is_some_and(|(a, b)| a.is_integer() && b.is_integer() && a.size() == b.size()),
         Swizzle => vector(from).zip(vector(to)).is_some_and(|(a, b)| {
             matches!(a.lane(), Scalar::U8 | Scalar::I8)
                 && a.lane() == b.lane()
                 && second == Vector::new(Scalar::U8, b.lanes()).map(Ty::Vector)
         }),
-        Any => vector(from).is_some() && to == bool_ty,
-        Bitmask => vector(from).is_some() && to == Ty::Scalar(Scalar::U64),
+        Any => vector(from).is_some_and(Vector::is_integer) && to == bool_ty,
+        Bitmask => vector(from).is_some_and(Vector::is_integer) && to == Ty::Scalar(Scalar::U64),
+        _ => {
+            vector(from).and_then(|shape| op.packet_result(shape, vector(to))) == Some(to)
+                && (!op.binary() || second == Some(from))
+        }
     };
     need(ok && op.binary() == second.is_some(), || {
         "vector operand types".into()
     })
+}
+
+pub(super) fn instruction(c: &mut Ctx, inst: &Inst) -> R {
+    match *inst {
+        Inst::Simd {
+            result,
+            op,
+            first,
+            second,
+            fail,
+        } => simd(c, result, op, first, second, fail),
+        Inst::SimdTernary {
+            result,
+            op,
+            left,
+            right,
+            third,
+        } => {
+            c.def(result)?;
+            let to = c.ty(result)?;
+            let Ty::Vector(v) = to else {
+                return Err("expected float vector".into());
+            };
+            let mask = v.float_mask().ok_or("expected float vector")?;
+            c.is(
+                left,
+                if op == SimdTernaryOp::Select {
+                    Ty::Vector(mask)
+                } else {
+                    to
+                },
+            )?;
+            c.is(right, to)?;
+            c.is(third, to)
+        }
+        Inst::SimdShuffle {
+            result,
+            left,
+            right,
+            ref lanes,
+        } => {
+            c.def(result)?;
+            let ty = c.ty(result)?;
+            c.is(left, ty)?;
+            c.is(right, ty)?;
+            need(lanes.fits(ty), || "invalid vector shuffle".into())
+        }
+        Inst::SimdExtract {
+            result,
+            operand,
+            index,
+        } => {
+            c.def(result)?;
+            let Ty::Vector(v) = c.ty(operand)? else {
+                return Err("expected vector".into());
+            };
+            c.is(result, Ty::Scalar(v.lane()))?;
+            need(!v.is_integer() && u64::from(index) < v.lanes(), || {
+                "invalid vector index".into()
+            })
+        }
+        Inst::PutLanes { to, vector, count } => {
+            c.writes(to)?;
+            c.is(count, Ty::Scalar(Scalar::U64))?;
+            need(
+                c.place(to)? == PlaceTy::Value(Ty::Scalar(Scalar::U8))
+                    && matches!(c.ty(vector)?, Ty::Vector(_)),
+                || "put_lanes operand types".into(),
+            )
+        }
+        _ => unreachable!(),
+    }
 }

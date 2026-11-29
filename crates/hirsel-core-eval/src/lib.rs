@@ -4721,15 +4721,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         Ok((p, at))
     }
 
-    fn load_vector(&self, ptr: u64, len: usize) -> [u8; 32] {
-        self.read_marked(ptr, len);
-        let mut bytes = [0; 32];
-        for (i, chunk) in bytes[..len].chunks_exact_mut(8).enumerate() {
-            chunk.copy_from_slice(&self.load(ptr + 8 * i as u64, 8).to_le_bytes());
-        }
-        bytes
-    }
-
     fn call_inst(
         &mut self,
         t: &mut Task,
@@ -4789,6 +4780,9 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         let ty = |v: ValueId| b.values[v.index()];
         match *inst {
             Inst::Const { result, bits } => vals[result.index()] = bits,
+            Inst::SimdTernary { .. } | Inst::SimdShuffle { .. } | Inst::SimdExtract { .. } => {
+                return Err(Stop::Cause("unsupported float SIMD operation"));
+            }
             Inst::Simd {
                 result,
                 op,

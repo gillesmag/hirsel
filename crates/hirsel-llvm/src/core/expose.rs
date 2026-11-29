@@ -50,6 +50,9 @@ fn supported(i: &Inst) -> bool {
             | Inst::Step { .. }
             | Inst::StackCheck { .. }
             | Inst::Simd { .. }
+            | Inst::SimdTernary { .. }
+            | Inst::SimdShuffle { .. }
+            | Inst::SimdExtract { .. }
             | Inst::PutLanes { .. }
     )
 }
@@ -125,7 +128,13 @@ impl Rename {
                 v(right);
                 *fail = self.f(*fail);
             }
-            Inst::Compare {
+            Inst::SimdShuffle {
+                result,
+                left,
+                right,
+                ..
+            }
+            | Inst::Compare {
                 result,
                 left,
                 right,
@@ -161,7 +170,14 @@ impl Rename {
                     v(flag);
                 }
             }
-            Inst::MulAdd {
+            Inst::SimdTernary {
+                result,
+                left,
+                right,
+                third: addend,
+                ..
+            }
+            | Inst::MulAdd {
                 result,
                 left,
                 right,
@@ -172,7 +188,10 @@ impl Rename {
                 v(right);
                 v(addend);
             }
-            Inst::ScalarUnary {
+            Inst::SimdExtract {
+                result, operand, ..
+            }
+            | Inst::ScalarUnary {
                 result, operand, ..
             } => {
                 v(result);

@@ -26,8 +26,8 @@
 //! `rt.latest_handle`, `rt.latest_publish`, `rt.latest_read`, CONC-13). Rule texts: failure.md, budgets.md and
 //! tasks.md (FAIL-2..14, MEM-14..16, MEM-19..28, CONC-3..9).
 //!
-//! **SEM-11 vectors (header `core v1`).** A value or frame slot can have an
-//! integer vector type, written `v16xu8`, `v8xi16`, and so on. The lane count
+//! **SEM-11 vectors (header `core v1`).** A value or frame slot can have a
+//! vector type such as `v16xu8`, `v4xf32` or `v4xf64`. The lane count
 //! times the lane size is 16 or 32. Vector values can cross direct calls and
 //! control-flow edges. They cannot be stored in declared fields or used in
 //! callable signatures. The function row's `versioned` marker is set after

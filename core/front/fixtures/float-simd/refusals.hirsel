@@ -1,4 +1,4 @@
-// Each declaration is a separate check-time refusal under SEM-11 or LANG-21.
+// Each declaration is a separate check-time refusal under the packet and operator typing rules.
 fn signed_mask(m: Simd[i32, 4], a: Simd[f32, 4]) -> Simd[f32, 4] {
     simd.select(m, a, a)
 }
@@ -46,3 +46,47 @@ fn field(v: List[Simd[f32, 4]]) {}
 fn bad_int_result(v: Simd[f32, 8]) -> Result[Inline[i32, 4], FloatError] {
     simd.to_int(v)
 }
+
+fn generic_mismatch[T: plain](xs: List[T]) -> Simd[f32, 4] { list.lanes(xs, 0) }
+fn integer_cast(v: Simd[u32, 4]) -> Simd[f32, 4] { simd.cast(v) }
+fn shifted(v: Simd[f32, 4]) -> Simd[f32, 4] { v << 1.0f32 }
+fn inverted(v: Simd[f32, 4]) -> Simd[f32, 4] { ~v }
+fn wrapping(v: Simd[f32, 4]) -> Simd[f32, 4] { simd.wrapping_add(v, v) }
+fn imm_type(v: Simd[f32, 4]) -> f32 { simd.extract(v, 1u32) }
+fn dynamic_shuffle(v: Simd[f32, 4], p: Inline[u8, 4]) -> Simd[f32, 4] { simd.shuffle(v, v, p) }
+type Row { x: f32 }
+fn held(mut c: Columns[Row], v: Simd[f32, 4]) { let h = view c.x; list.set_lanes(mut c.x, 0, v); let _ = h }
+fn append_column(mut c: Columns[Row], v: Simd[f32, 4]) { list.put_lanes(mut c.x, v, 1) }
+fn integer_add(v: Simd[u8, 16]) -> Simd[u8, 16] { v + v }
+
+// expect: refuse LANG-11 at 3:17
+// expect: refuse LANG-11 at 7:17
+// expect: refuse LANG-11 at 11:17
+// expect: refuse SEM-11 at 14:16
+// expect: refuse SEM-11 at 17:23
+// expect: refuse SEM-11 at 21:33
+// expect: refuse SEM-11 at 25:21
+// expect: refuse SEM-11 at 29:21
+// expect: refuse SEM-11 at 33:5
+// expect: refuse SEM-11 at 37:18
+// expect: refuse LANG-21 at 41:7
+// expect: refuse SEM-11 at 44:18
+// expect: refuse SEM-11 at 47:5
+// expect: refuse SEM-11 at 50:62
+// expect: refuse SEM-11 at 51:52
+// expect: refuse LANG-21 at 52:49
+// expect: refuse LANG-21 at 53:48
+// expect: refuse SEM-11 at 54:66
+// expect: refuse SEM-11 at 55:55
+// expect: refuse SEM-11 at 56:92
+// expect: refuse OWN-10 at 58:82
+// expect: refuse MEM-24 at 59:73
+// expect: refuse LANG-21 at 60:53
+// expect: cause OWN-10 at 58:82 from 58:57
+// expect: compared LANG-11 at 3:17 | Simd[i32, 4] | Simd[u32, 4]
+// expect: compared LANG-11 at 7:17 | Simd[u64, 2] | Simd[u32, 4]
+// expect: compared LANG-11 at 11:17 | Simd[f32, 4] | Simd[f64, 2]
+// expect: compared LANG-21 at 41:7 | Simd[f64, 4] | an operand type of `&`
+// expect: compared LANG-21 at 52:49 | Simd[f32, 4] | an operand type of `<<`
+// expect: compared LANG-21 at 53:48 | Simd[f32, 4] | an operand type of `~`
+// expect: compared LANG-21 at 60:53 | Simd[u8, 16] | an operand type of `+`

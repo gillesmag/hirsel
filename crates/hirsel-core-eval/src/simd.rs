@@ -88,6 +88,12 @@ pub(super) fn apply(
         _ => unreachable!("integer vector"),
     };
     use SimdOp::*;
+    if [first, result]
+        .iter()
+        .any(|t| matches!(t, Ty::Vector(v) if !v.is_integer()))
+    {
+        return Err(Stop::Cause("unsupported float SIMD operation"));
+    }
     let bytes = match op {
         From | Lanes => unreachable!("vector loads are handled by the evaluator's memory"),
         Cast => a,
@@ -191,4 +197,15 @@ pub(super) fn apply(
         }
     };
     Ok(ResultValue::Vector(bytes))
+}
+
+impl<'m, H: Host<'m>> Machine<'m, H> {
+    pub(super) fn load_vector(&self, ptr: u64, len: usize) -> [u8; 32] {
+        self.read_marked(ptr, len);
+        let mut bytes = [0; 32];
+        for (i, chunk) in bytes[..len].chunks_exact_mut(8).enumerate() {
+            chunk.copy_from_slice(&self.load(ptr + 8 * i as u64, 8).to_le_bytes());
+        }
+        bytes
+    }
 }
