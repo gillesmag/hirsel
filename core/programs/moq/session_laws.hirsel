@@ -99,17 +99,17 @@ fn wt_server(seed: u64) -> Peer {
     let t = webtransport.transport(l)
     let q = result.unwrap(quic.endpoint(provide.random(seed), moq_endpoint_config(), Some((
         moq_identity(), take t))))
-    Peer(io: moq.mixed_driver(take q, Some(webtransport.endpoint(take l)), 32), sess: None,
-        pooled: None, pooled_events: list.new(), events: list.new(), raw: list.new(),
-        wt_events: list.new())
+    let wt = result.unwrap(webtransport.endpoint(take l, webtransport.default_settings()))
+    Peer(io: moq.mixed_driver(take q, Some(take wt), 32), sess: None, pooled: None,
+        pooled_events: list.new(), events: list.new(), raw: list.new(), wt_events: list.new())
 }
 
 fn wt_client(seed: u64) -> Peer {
     let l = wt_limits()
     let q = result.unwrap(quic.endpoint(provide.random(seed), moq_endpoint_config(), None))
-    Peer(io: moq.mixed_driver(take q, Some(webtransport.endpoint(take l)), 32), sess: None,
-        pooled: None, pooled_events: list.new(), events: list.new(), raw: list.new(),
-        wt_events: list.new())
+    let wt = result.unwrap(webtransport.endpoint(take l, webtransport.default_settings()))
+    Peer(io: moq.mixed_driver(take q, Some(take wt), 32), sess: None, pooled: None,
+        pooled_events: list.new(), events: list.new(), raw: list.new(), wt_events: list.new())
 }
 
 fn deliver_peer(mut from: Peer, mut to: Peer, from_addr: Addr, now: u64, mut wire: Bytes,

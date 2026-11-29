@@ -143,7 +143,9 @@ fn bind(take l: BridgeLink, n: Net, clock: Clock, r: Random, q: units.MediaQueue
                 buffered_datagrams: limits.max_early_streams, header_bytes: limits.control_bytes)
             let mut t = webtransport.transport(web_limits)
             list.push(mut t.alpn, moq.ALPN)
-            (Some(webtransport.endpoint(take web_limits)), take t)
+            let wt = webtransport.endpoint(take web_limits,
+                webtransport.default_settings()) ?=> |_| Config
+            (Some(take wt), take t)
         },
         None => (None, moq.transport_config(limits)),
     }

@@ -3,8 +3,8 @@ const MAX_CERT_SECONDS: i64 = 14 * 86400
 
 const ROTATE_SECONDS: i64 = 13 * 86400
 
-pub type CertificateError = Lifetime | Key(KeyError) | Certificate(std.x509_build.BuildError)
-    | State | Quic(quic.QuicError)
+pub type CertificateError = Lifetime | Rotation | Key(KeyError) | Certificate(
+    std.x509_build.BuildError) | State | Quic(quic.QuicError)
 
 pub opaque type BrowserIdentity {
     identity: quic.handshake.Identity,
@@ -21,12 +21,23 @@ type BrowserRotation {
 /// Mint a browser identity. W3C WebTransport §6.4 permits P-256 and a validity
 /// period of at most two weeks for serverCertificateHashes. name is a DNS name
 /// or IP address and appears in subjectAltName.
-pub fn browser_identity(r: Random, serial: u64, name: String, not_before: std.time.Timestamp,
-    not_after: std.time.Timestamp) -> Result[BrowserIdentity, CertificateError] {
+pub fn browser_identity(w: Endpoint, r: Random, serial: u64, name: String,
+    not_before: std.time.Timestamp, not_after: std.time.Timestamp) -> Result[BrowserIdentity,
+    CertificateError] {
     let first_second = std.time.unix_secs(not_before)
     let end = std.time.unix_secs(not_after)
-    if end <= first_second || end - first_second > MAX_CERT_SECONDS {
+    let Some(lifetime) = int.checked_sub(end, first_second) else {
         return Error(Lifetime)
+    }
+    if lifetime <= 0 || lifetime > MAX_CERT_SECONDS {
+        return Error(Lifetime)
+    }
+    let age: i64 = match w.cert_rotate {
+        Some(value) => int.widen(value),
+        None => order.min(ROTATE_SECONDS, lifetime - 1),
+    }
+    if age >= lifetime {
+        return Error(Rotation)
     }
     let mut public: Bytes = list.with_capacity(65)
     let key = match secret.p256_key(r, "sign(p256)", mut public) {
@@ -53,8 +64,7 @@ pub fn browser_identity(r: Random, serial: u64, name: String, not_before: std.ti
     list.push(mut chain, take der)
     let identity: quic.handshake.Identity = Identity(chain: take chain, key: take identity_key,
         alg: P256)
-    Ok(BrowserIdentity(identity: take identity, digest: digest, rotate_at: order.min(first_second +
-        ROTATE_SECONDS, end)))
+    Ok(BrowserIdentity(identity: take identity, digest: digest, rotate_at: first_second + age))
 }
 
 /// Start a QUIC server with the current identity and publish both certificate pins.

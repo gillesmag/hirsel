@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the references from the Store, Runner and launch settings declarations."""
+"""Generate the references from the operator settings declarations."""
 import argparse
 import json
 import os
@@ -107,6 +107,28 @@ def local_reference():
     return "".join(rows).encode()
 
 
+def webtransport_reference():
+    source = (ROOT / "core/programs/webtransport/endpoint.hirsel").read_text()
+    record = source.split("pub type Settings {", 1)[1].split("}", 1)[0]
+    rows = []
+    description = []
+    for line in map(str.strip, record.splitlines()):
+        if line.startswith("/// "):
+            description.append(line[4:])
+        elif line:
+            field = re.fullmatch(r"(\w+): Option\[(\w+)\],", line)
+            if not field or not description:
+                raise ValueError(f"undocumented WebTransport setting at {line}")
+            name, kind = field.groups()
+            key = f"place.webtransport.{name}"
+            anchor = key.replace("_", "-").replace(".", "-")
+            rows.append(f'\n<a id="{anchor}"></a>\n\n## `{key}`\n\n'
+                        f'WebTransport binds this `{kind}` at endpoint creation. '
+                        f'{" ".join(description)}\n')
+            description.clear()
+    return "".join(rows).encode()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compiler", type=Path, required=True)
@@ -116,7 +138,8 @@ def main():
     compiler = args.compiler.resolve()
     runtime = args.runtime.resolve() if args.runtime else None
     documents = (
-        (ROOT / "docs/operator-settings.md", generate(compiler, runtime) + store_reference() + local_reference()),
+        (ROOT / "docs/operator-settings.md",
+         generate(compiler, runtime) + store_reference() + local_reference() + webtransport_reference()),
         (ROOT / "docs/launch-settings.md",
          subprocess.check_output([compiler, "settings", "describe", "launch"])),
     )

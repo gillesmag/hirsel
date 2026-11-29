@@ -2,11 +2,11 @@ const CERT_START: i64 = 1795651200
 
 const DAY: i64 = 86400
 
-fn certificate(serial: u64, days: i64) -> Result[webtransport.BrowserIdentity,
-    webtransport.CertificateError] {
+fn certificate(wt: webtransport.Endpoint, serial: u64, days: i64) -> Result[
+    webtransport.BrowserIdentity, webtransport.CertificateError] {
     let start = option.unwrap(std.time.from_unix(CERT_START, 0))
     let end = option.unwrap(std.time.from_unix(CERT_START + days * DAY, 0))
-    webtransport.browser_identity(provide.random(serial), serial, "server", start, end)
+    webtransport.browser_identity(wt, provide.random(serial), serial, "server", start, end)
 }
 
 fn rotation_address(port: u16) -> Addr {
@@ -55,18 +55,29 @@ fn old_only(both: List[quic.handshake.Pin]) -> List[quic.handshake.Pin] {
 /// oracle: W3C WebTransport §6.4 and QUIC-3's any-pin rule, on four distinct connections.
 @test
 fn certificate_rotation_accepts_either() -> Result[(), ()] {
-    if let Error(Lifetime) = certificate(101, 15) {
+    let l = limits(1024, 4, false)
+    for age in[0u32, 14u32 * 86400u32] {
+        if let Error(CertRotate) = webtransport.endpoint(clone(l), webtransport.Settings(
+            early_expiry: None, cert_rotate: Some(age))) {} else {
+            fail("an invalid rotation age must refuse at endpoint creation")
+        }
+    }
+    let mut wt = result.unwrap(webtransport.endpoint(take l, webtransport.Settings(
+        early_expiry: None, cert_rotate: Some(12u32 * 86400u32))))
+    if let Error(Lifetime) = certificate(wt, 101, 15) {
         ()
     } else {
         fail("a 15-day certificate must be refused before serving")
     }
-    let mut wt = webtransport.endpoint(limits(1024, 4, false))
-    let current = result.unwrap(certificate(102, 14))
-    let next = result.unwrap(certificate(103, 14))
+    if let Error(Rotation) = certificate(wt, 101, 12) {} else {
+        fail("a rotation at the credential expiry must refuse before minting")
+    }
+    let current = result.unwrap(certificate(wt, 102, 14))
+    let next = result.unwrap(certificate(wt, 103, 14))
     let q = result.unwrap(webtransport.browser_server(mut wt, provide.random(17), endpoint_config(),
         take current, take next))
-    if webtransport.certificate_rotation_at(wt) != Some(CERT_START + 13 * DAY) {
-        fail("the rotation deadline is at 13 days")
+    if webtransport.certificate_rotation_at(wt) != Some(CERT_START + 12 * DAY) {
+        fail("the configured rotation deadline is at 12 days")
     }
     let before = webtransport.certificate_hashes(wt)
     expect(list.len(before), 2, "both certificate hashes are published")
@@ -75,8 +86,8 @@ fn certificate_rotation_accepts_either() -> Result[(), ()] {
         true)
     let mut first = take first_client
     let _ = fresh_rotation_client(mut server, old_only(before), 24212, true)
-    result.unwrap(webtransport.rotate(mut server.wt, mut server.q, result.unwrap(certificate(104,
-        14))))
+    let successor = result.unwrap(certificate(server.wt, 104, 14))
+    result.unwrap(webtransport.rotate(mut server.wt, mut server.q, take successor))
     let after = webtransport.certificate_hashes(server.wt)
     expect(list.len(after), 2, "both pins are still published after rotation")
     if let (Cert(want), Cert(got)) = (before[1], after[0]) {

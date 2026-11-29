@@ -86,8 +86,8 @@ fn server_with_transport(take l: webtransport.Limits, driven: bool, take t: quic
     Side {
     let q = result.unwrap(quic.endpoint(provide.random(17), endpoint_config(), Some((identity(),
         take t))))
-    Side(q: take q, wt: webtransport.endpoint(take l), driven: driven, raw: list.new(),
-        app: list.new())
+    let wt = result.unwrap(webtransport.endpoint(take l, webtransport.default_settings()))
+    Side(q: take q, wt: take wt, driven: driven, raw: list.new(), app: list.new())
 }
 
 fn client_side(take l: webtransport.Limits, driven: bool) -> Side {
@@ -96,8 +96,8 @@ fn client_side(take l: webtransport.Limits, driven: bool) -> Side {
 
 fn client_side_seed(take l: webtransport.Limits, driven: bool, seed: u64) -> Side {
     let q = result.unwrap(quic.endpoint(provide.random(seed), endpoint_config(), None))
-    Side(q: take q, wt: webtransport.endpoint(take l), driven: driven, raw: list.new(),
-        app: list.new())
+    let wt = result.unwrap(webtransport.endpoint(take l, webtransport.default_settings()))
+    Side(q: take q, wt: take wt, driven: driven, raw: list.new(), app: list.new())
 }
 
 /// One poll of from, every datagram delivered to `to`, whose events go to its webtransport

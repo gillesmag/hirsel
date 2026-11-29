@@ -453,3 +453,15 @@ Platform binds this `u64` when opening an in-process host. Required positive wir
 ## `host.journal`
 
 Platform binds this `JournalBinding` when opening an in-process host. Required explicit Standalone or Streamed journal. A stream plan requires Bucket authority. Omission refuses with `host.journal`.
+
+<a id="place-webtransport-early-expiry"></a>
+
+## `place.webtransport.early_expiry`
+
+WebTransport binds this `u8` at endpoint creation. Default 3 PTOs. Zero refuses with EarlyExpiry before creating the endpoint. The count is a positive u8. Pending stream and datagram limits still apply.
+
+<a id="place-webtransport-cert-rotate"></a>
+
+## `place.webtransport.cert_rotate`
+
+WebTransport binds this `u32` at endpoint creation. Default 13 days or one second before actual credential expiry, whichever comes first. An explicit age in seconds must be positive and below 14 days or opening refuses with CertRotate. An age at or beyond actual expiry refuses issuance with Rotation.

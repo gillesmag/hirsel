@@ -37,6 +37,44 @@ fn stopped_code(events: List[quic.Event], id: quic.StreamId) -> u64 {
     0
 }
 
+/// A one-PTO setting stops an unknown-session stream on the timer boundary.
+@test
+fn early_stream_settings_deadline() -> Result[(), ()] {
+    let l = limits(1024, 4, false)
+    let input_limits = std.data.Limits(input_bytes: 1024, depth: 16, nodes: 64, collection: 16,
+        decoded_bytes: 1024, comparison_bytes: 1024, diagnostics: 1)
+    let invalid = result.unwrap(webtransport.read_settings(
+        b"webtransport.Settings(early_expiry: Some(0))", input_limits))
+    if let Error(EarlyExpiry) = webtransport.endpoint(clone(l), invalid) {} else {
+        fail("zero PTOs must refuse at endpoint creation")
+    }
+    let settings = result.unwrap(webtransport.read_settings(
+        b"webtransport.Settings(early_expiry: Some(1))", input_limits))
+    let mut server = server_side(clone(l), true)
+    server.wt = result.unwrap(webtransport.endpoint(clone(l), settings))
+    let mut client = client_side(clone(l), false)
+    let c = raw_client(mut client, mut server, l)
+    let _ = raw_streams(mut client, c, hex_text(CLIENT_CONTROL_FLOW), false)
+    let _ = send_request(mut client, c, connect_good())
+    settle(mut client, mut server, 2)
+    let webtransport.SessionHandle(conn: server_conn, ..) = requested_handles(server.app)[0]
+    let stream = raw_wt_uni(mut client, c, 4, b"pending", false)
+    let parked_at = 3u64
+    settle(mut client, mut server, parked_at)
+    let next = option.unwrap(webtransport.poll(mut server.wt, mut server.q, parked_at,
+        mut server.app))
+    let due = parked_at + quic.pto_ns(server.q, server_conn)
+    expect(next, due, "exactly one PTO is scheduled")
+    let _ = webtransport.poll(mut server.wt, mut server.q, due - 1, mut server.app)
+    settle(mut client, mut server, due - 1)
+    expect(stopped_code(client.raw, stream), 0, "the stream waits until its deadline")
+    let _ = webtransport.poll(mut server.wt, mut server.q, due, mut server.app)
+    settle(mut client, mut server, due)
+    expect(stopped_code(client.raw, stream), WT_BUFFERED_STREAM_REJECTED,
+        "the one-PTO deadline stops the stream")
+    Ok(())
+}
+
 /// The streams the application was handed, in order.
 fn streams_of(events: List[webtransport.Event], s: webtransport.SessionHandle) -> List[
     quic.StreamId] {

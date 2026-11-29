@@ -18,6 +18,28 @@ pub type Limits {
     header_bytes: u32
 }
 
+pub type Settings {
+    /// Default 3 PTOs. Zero refuses with EarlyExpiry before creating the endpoint.
+    /// The count is a positive u8. Pending stream and datagram limits still apply.
+    early_expiry: Option[u8],
+    /// Default 13 days or one second before actual credential expiry, whichever comes first.
+    /// An explicit age in seconds must be positive and below 14 days or opening refuses with
+    /// CertRotate. An age at or beyond actual expiry refuses issuance with Rotation.
+    cert_rotate: Option[u32],
+}
+
+pub type SettingsError = EarlyExpiry | CertRotate
+
+pub fn default_settings() -> Settings {
+    Settings(early_expiry: None, cert_rotate: None)
+}
+
+pub fn read_settings(input: Bytes, limits: std.data.Limits) -> Result[Settings,
+    std.data.DataError] {
+    let witness: std.data.Witness[Settings] = std.data.witness("webtransport")
+    std.data.decode(witness, input, limits)
+}
+
 pub type Request {
     authority: String,
     path: String,
@@ -156,6 +178,8 @@ type Conn {
 
 pub opaque type Endpoint {
     limits: Limits,
+    early_expiry: u64,
+    cert_rotate: Option[u32],
     conns: List[Conn],
     live: u64,
     now: u64,
@@ -167,9 +191,23 @@ pub opaque type Endpoint {
 /// The largest SETTINGS payload read; a larger one is H3_EXCESSIVE_LOAD.
 const SETTINGS_MAX: u64 = 4096
 
-pub fn endpoint(take limits: Limits) -> Endpoint {
-    Endpoint(limits: take limits, conns: list.new(), live: 0, now: 0, backlog: list.new(),
-        dropped: 0, certificates: None)
+pub fn endpoint(take limits: Limits, settings: Settings) -> Result[Endpoint, SettingsError] {
+    let expiry = match settings.early_expiry {
+        Some(value) => value,
+        None => 3u8,
+    }
+    if expiry == 0 {
+        return Error(EarlyExpiry)
+    }
+    if let Some(age) = settings.cert_rotate {
+        let seconds: i64 = int.widen(age)
+        if seconds == 0 || seconds >= MAX_CERT_SECONDS {
+            return Error(CertRotate)
+        }
+    }
+    Ok(Endpoint(limits: take limits, early_expiry: int.widen(expiry),
+        cert_rotate: settings.cert_rotate, conns: list.new(), live: 0, now: 0, backlog: list.new(),
+        dropped: 0, certificates: None))
 }
 
 /// The QUIC transport both roles use: draft-17 §3.1 needs QUIC datagrams and RESET_STREAM_AT;
@@ -486,7 +524,7 @@ fn take_backlog(mut w: Endpoint, mut out: List[Event]) {
     }
 }
 
-/// The package's own timers (WT-2): a stream or datagram buffered for 3 PTOs without its
+/// The package's own timers (WT-2): a stream or datagram buffered past its lifetime without its
 /// session is rejected (WT-4). Returns the next deadline.
 pub fn poll(mut w: Endpoint, mut e: quic.Endpoint, now: u64, mut out: List[Event]) -> Option[u64] {
     w.now = now

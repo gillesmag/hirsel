@@ -54,6 +54,11 @@ pub type Limits {
     buffered_datagrams: u16,
     header_bytes: u32
 }
+pub type Settings {
+    early_expiry: Option[u8],
+    cert_rotate: Option[u32],
+}
+pub type SettingsError = EarlyExpiry | CertRotate
 pub type Request {
     authority: String,
     path: String,
@@ -66,7 +71,9 @@ pub type Refusal = Status(u16) | Pin
 pub type Event = Requested(SessionHandle, Request) | Ready(s: SessionHandle, protocol: Option[String]) | Refused(s: SessionHandle, reason: Refusal) | Stream(s: SessionHandle, stream: quic.StreamId, bidi: bool) | Readable(SessionHandle, quic.StreamId) | Writable(SessionHandle, quic.StreamId) | Reset(s: SessionHandle, stream: quic.StreamId, code: Option[u32], final_size: u64) | Stopped(s: SessionHandle, stream: quic.StreamId, code: Option[u32]) | Acked(SessionHandle, quic.StreamId) | Datagram(SessionHandle, quic.PayloadSlice) | Draining(SessionHandle) | Closed(s: SessionHandle, code: u32, reason: Bytes)
 pub type WtError = UnknownSession | State | Url | Blocked | Quic(quic.QuicError)
 
-pub fn endpoint(take limits: Limits) -> Endpoint
+pub fn default_settings() -> Settings
+pub fn read_settings(input: Bytes, limits: std.data.Limits) -> Result[Settings, std.data.DataError]
+pub fn endpoint(take limits: Limits, settings: Settings) -> Result[Endpoint, SettingsError]
 pub fn transport(limits: Limits) -> quic.TransportConfig
 pub fn receive(mut w: Endpoint, mut e: quic.Endpoint, now: u64, events: List[quic.Event], mut out: List[Event])
 pub fn poll(mut w: Endpoint, mut e: quic.Endpoint, now: u64, mut out: List[Event]) -> Option[u64]
@@ -87,8 +94,8 @@ pub fn close(mut w: Endpoint, mut e: quic.Endpoint, s: SessionHandle, code: u32,
 pub fn dropped_datagrams(w: Endpoint) -> u64
 
 pub opaque type BrowserIdentity
-pub type CertificateError = Lifetime | Key(KeyError) | Certificate(std.x509_build.BuildError) | State | Quic(quic.QuicError)
-pub fn browser_identity(r: Random, serial: u64, name: String, not_before: std.time.Timestamp, not_after: std.time.Timestamp) -> Result[BrowserIdentity, CertificateError]
+pub type CertificateError = Lifetime | Rotation | Key(KeyError) | Certificate(std.x509_build.BuildError) | State | Quic(quic.QuicError)
+pub fn browser_identity(w: Endpoint, r: Random, serial: u64, name: String, not_before: std.time.Timestamp, not_after: std.time.Timestamp) -> Result[BrowserIdentity, CertificateError]
 pub fn browser_server(mut w: Endpoint, r: Random, take config: quic.EndpointConfig, take current: BrowserIdentity, take next: BrowserIdentity) -> Result[quic.Endpoint, CertificateError]
 pub fn rotate(mut w: Endpoint, mut e: quic.Endpoint, take next: BrowserIdentity) -> Result[(), CertificateError]
 pub fn certificate_rotation_at(w: Endpoint) -> Option[i64]
@@ -174,7 +181,8 @@ for a closed session receives `WT_SESSION_GONE`.
 Draft 17 §4.6 leaves the choice of which input to discard to the endpoint. Per connection,
 `buffered` limits pending streams and `buffered_datagrams` limits pending datagrams.
 At capacity the endpoint resets the newest stream with `WT_BUFFERED_STREAM_REJECTED`
-or drops the newest datagram. Pending input expires after the **pending input lifetime**.
+or drops the newest datagram. Pending input expires after the configured number of QUIC PTOs
+([`place.webtransport.early_expiry`](../operator-settings.md#place-webtransport-early-expiry)).
 Expiry or closure of the pending CONNECT rejects buffered streams with the same code
 and drops buffered datagrams.
 
@@ -237,22 +245,22 @@ address in subjectAltName.
 
 `browser_server` serves the current identity. The page or signaling service publishes
 `certificate_hashes` in order, current pin then next pin. `certificate_rotation_at` gives
-the Unix second before which the server rotates, the earlier of expiry and the start of
-validity plus the **rotation age**. `rotate` promotes the next identity for new handshakes
+the Unix second before which the server rotates. The deadline derives from the credential's
+validity and [`place.webtransport.cert_rotate`](../operator-settings.md#place-webtransport-cert-rotate).
+An explicit age at or after expiry refuses before minting a key. `rotate` promotes the next identity for new handshakes
 and installs the supplied successor. Established connections retain their identity.
 A new connection pinned only to the retired certificate receives `Refused(Pin)`.
 
 ## Settings
 
-Callers supply all fields of `Limits` (WT-2). The following policy values are built into
-the package.
+Callers supply all fields of `Limits` (WT-2). Use `read_settings` to decode a typed
+`webtransport.Settings` document or pass `default_settings()` to use declared defaults.
+The endpoint validates its settings at creation.
 
-| Policy | Default |
+| Derived quantity | Rule |
 | --- | --- |
-| Pending input lifetime (WT-4) | 3 × the connection's `quic.pto_ns` |
 | Window update threshold (WT-5) | Half the initial window, rounded down, with a minimum of one unit |
 | Encoded header bound (WT-6) | `4 × header_bytes + 64` bytes |
-| Rotation age (WT-7) | 13 days |
 
 ## Laws
 

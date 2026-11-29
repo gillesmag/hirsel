@@ -136,7 +136,8 @@ fn mixed_relay_routes_pooled_sessions_and_fences_track() -> Result[(), ()] {
         max_objects_per_group: 4, max_object_bytes: 4096)
     let mut rig = new_relay_rig(9401, lim, rlim, 8)
     let sub = rig_add_peer(mut rig, 9402, Subscriber, clone(sc), lim, 0)
-    rig.io.driver.w = Some(webtransport.endpoint(wt_limits()))
+    rig.io.driver.w = Some(result.unwrap(webtransport.endpoint(wt_limits(),
+        webtransport.default_settings())))
     let wi = list.len(rig.peers)
     list.push(mut rig.peers, wt_server(9403))
     list.push(mut rig.peer_addrs, peer_addr(int.narrow(wi)))

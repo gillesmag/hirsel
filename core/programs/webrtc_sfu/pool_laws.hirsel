@@ -678,8 +678,10 @@ fn m12_transport(tasks: Tasks, web: bool) -> Result[(), router.RouterError] wait
         let wl = m12_web_limits()
         let mut wire = webtransport.transport(wl)
         list.push(mut wire.alpn, moq.ALPN)
-        (take wire, Some(webtransport.endpoint(take wl)), Some(webtransport.endpoint(
-            m12_web_limits())))
+        let server = result.unwrap(webtransport.endpoint(take wl, webtransport.default_settings()))
+        let client = result.unwrap(webtransport.endpoint(m12_web_limits(),
+            webtransport.default_settings()))
+        (take wire, Some(take server), Some(take client))
     } else {
         (moq.transport_config(mlim), None, None)
     }

@@ -245,15 +245,15 @@ fn unpark(mut w: Endpoint, mut e: quic.Endpoint, i: u64, sid: u64) {
     }
 }
 
-/// Reject what has waited 3 PTOs for its session (WT-4); returns the next such deadline.
+/// Reject what has waited the configured number of PTOs for its session (WT-4).
 fn expire(mut w: Endpoint, mut e: quic.Endpoint, now: u64) -> Option[u64] {
     let mut next: Option[u64] = None
     for i in 0u64 .. list.len(w.conns) {
         let c = w.conns[i].handle
-        let wait = 3 * quic.pto_ns(e, c)
+        let wait = int.saturating_mul(w.early_expiry, quic.pto_ns(e, c))
         let mut j = 0u64
         while j < list.len(w.conns[i].parked) {
-            let due = w.conns[i].parked[j].since + wait
+            let due = int.saturating_add(w.conns[i].parked[j].since, wait)
             if due <= now {
                 let Parked(id: id, ..) = list.remove(mut w.conns[i].parked, j)
                 refuse_stream(mut e, c, id, h3_wire.WT_BUFFERED_STREAM_REJECTED)
@@ -264,7 +264,7 @@ fn expire(mut w: Endpoint, mut e: quic.Endpoint, now: u64) -> Option[u64] {
         }
         j = 0
         while j < list.len(w.conns[i].parked_datagrams) {
-            let due = w.conns[i].parked_datagrams[j].since + wait
+            let due = int.saturating_add(w.conns[i].parked_datagrams[j].since, wait)
             if due <= now {
                 let _ = list.remove(mut w.conns[i].parked_datagrams, j)
                 w.dropped += 1
