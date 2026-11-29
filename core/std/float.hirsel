@@ -2188,84 +2188,28 @@ const PIO2_3: f64 = 2.02226624871116645580e-21
 
 const PIO2_3T: f64 = 8.47842766036889956997e-32
 
-const TWO_OVER_PI: Inline[i32, 66] =[
-    0xA2F983,
-    0x6E4E44,
-    0x1529FC,
-    0x2757D1,
-    0xF534DD,
-    0xC0DB62,
-    0x95993C,
-    0x439041,
-    0xFE5163,
-    0xABDEBB,
-    0xC561B7,
-    0x246E3A,
-    0x424DD2,
-    0xE00649,
-    0x2EEA09,
-    0xD1921C,
-    0xFE1DEB,
-    0x1CB129,
-    0xA73EE8,
-    0x8235F5,
-    0x2EBB44,
-    0x84E99C,
-    0x7026B4,
-    0x5F7E41,
-    0x3991D6,
-    0x398353,
-    0x39F49C,
-    0x845F8B,
-    0xBDF928,
-    0x3B1FF8,
-    0x97FFDE,
-    0x05980F,
-    0xEF2F11,
-    0x8B5A0A,
-    0x6D1F6D,
-    0x367ECF,
-    0x27CB09,
-    0xB74F46,
-    0x3F669E,
-    0x5FEA2D,
-    0x7527BA,
-    0xC7EBE5,
-    0xF17B3D,
-    0x0739F7,
-    0x8A5292,
-    0xEA6BFB,
-    0x5FB11F,
-    0x8D5D08,
-    0x560330,
-    0x46FC7B,
-    0x6BABF0,
-    0xCFBC20,
-    0x9AF436,
-    0x1DA9E3,
-    0x91615E,
-    0xE61B08,
-    0x659985,
-    0x5F14A0,
-    0x68408D,
-    0xFFD880,
-    0x4D7327,
-    0x310606,
-    0x1556CA,
-    0x73A8C9,
-    0x60E27B,
-    0xC08C6B,
-]
-
-const PIO2_CHUNKS: Inline[f64, 8] =[
-    1.57079625129699707031e+00, // 0x3FF921FB, 0x40000000
-    7.54978941586159635335e-08, // 0x3E74442D, 0x00000000
-    5.39030252995776476554e-15, // 0x3CF84698, 0x80000000
-    3.28200341580791294123e-22, // 0x3B78CC51, 0x60000000
-    1.27065575308067607349e-29, // 0x39F01B83, 0x80000000
-    1.22933308981111328932e-36, // 0x387A2520, 0x40000000
-    2.73370053816464559624e-44, // 0x36E38222, 0x80000000
-    2.16741683877804819444e-51, // 0x3569F31D, 0x00000000
+// floor((2/pi) * 2^1280), least significant limb first.
+const TWO_OVER_PI: Inline[u64, 20] =[
+    0xf0cfbc209af4361d,
+    0x56033046fc7b6bab,
+    0x6bfb5fb11f8d5d08,
+    0x3d0739f78a5292ea,
+    0x7527bac7ebe5f17b,
+    0x4f463f669e5fea2d,
+    0x6d367ecf27cb09b7,
+    0xef2f118b5a0a6d1f,
+    0x1ff897ffde05980f,
+    0x9c845f8bbdf9283b,
+    0x3991d639835339f4,
+    0xe99c7026b45f7e41,
+    0xe88235f52ebb4484,
+    0xfe1deb1cb129a73e,
+    0x06492eea09d1921c,
+    0xb7246e3a424dd2e0,
+    0xfe5163abdebbc561,
+    0xdb6295993c439041,
+    0xfc2757d1f534ddc0,
+    0xa2f9836e4e441529,
 ]
 
 fn trig_high(x: f64) -> u32 {
@@ -2368,19 +2312,7 @@ cold fn trig_reduce(x: f64) -> (i32, f64, f64) {
     if ix < 0x413921fb {
         return trig_medium(x, ix)
     }
-    let mut z = float.from_bits64((bits & 0x000fffffffffffff) | (1046u64 << 52))
-    let mut input: Inline[f64, 3] =[0.0; 3]
-    for i in 0u64 .. 2u64 {
-        input[i] = float.from_int(trig_trunc(z))
-        z = (z - input[i]) * 16777216.0
-    }
-    input[2] = z
-    let mut last: u64 = 2
-    while last != 0 && float.eq(input[last], 0.0) {
-        last -= 1
-    }
-    let exponent: i32 = int.narrow(ix >> 20)
-    let (n, y0, y1) = trig_reduce_large(input, last, exponent - 1046)
+    let (n, y0, y1) = trig_reduce_large(bits & ~F64_SIGN)
     if negative {
         (-n, -y0, -y1)
     } else {
@@ -2388,175 +2320,56 @@ cold fn trig_reduce(x: f64) -> (i32, f64, f64) {
     }
 }
 
-// The exponent adjustments in binary64 reduction are within the normal
-// range for the scaling power. This is libm's scalbn normal-power path.
-fn trig_scale(x: f64, shift_exponent: i32) -> f64 {
-    let field: u64 = int.narrow(shift_exponent + 1023)
-    x * float.from_bits64(field << 52)
+// Extract up to 53 consecutive bits of the exact fixed-point product.
+fn trig_window(limbs: Inline[u64, 21], bit: u64, mask: u64) -> u64 {
+    let index = bit / 64
+    let shift = bit % 64
+    let low = limbs[index] >> shift
+    if shift == 0 || index == 20 {
+        return low & mask
+    }
+    (low | (limbs[index + 1] << (64 - shift))) & mask
 }
 
-// libm's binary64 precision branch. Form the needed 24-bit chunks of
-// x * (2/pi), discarding multiples of eight before multiplying by pi/2.
-cold fn trig_reduce_large(input: Inline[f64, 3], input_last: u64, exponent: i32) -> (i32, f64,
-    f64) {
-    let chunk = 16777216.0f64
-    let inverse_chunk = float.from_bits64(0x3e70000000000000)
-    let terms: u64 = 4
-    let start: i32 = order.max(0, (exponent - 3) / 24)
-    let mut scale = exponent - 24 * (start + 1)
-    let table_start: u64 = int.narrow(start)
-    let input_last_i: i32 = int.narrow(input_last)
-    let mut offset = start - input_last_i
-    let mut factors: Inline[f64, 20] =[0.0; 20]
-    let mut products: Inline[f64, 20] =[0.0; 20]
-    let mut remainder: Inline[f64, 20] =[0.0; 20]
-    let mut words: Inline[i32, 20] =[0; 20]
-    for i in 0u64 .. input_last + terms + 1 {
-        if offset >= 0 {
-            let k: u64 = int.narrow(offset)
-            factors[i] = float.from_int(TWO_OVER_PI[k])
-        }
-        offset += 1
-    }
-    for i in 0u64 .. terms + 1 {
-        let mut sum: f64 = 0.0
-        for j in 0u64 .. input_last + 1 {
-            sum += input[j] * factors[input_last + i - j]
-        }
-        products[i] = sum
-    }
-    let mut last = terms
-    let mut z: f64 = 0.0
-    let mut n: i32 = 0
-    let mut half: i32 = 0
-    loop {
-        let mut i: u64 = 0
-        z = products[last]
-        let mut j = last
-        while j > 0 {
-            let carry: f64 = float.from_int(trig_trunc(inverse_chunk * z))
-            words[i] = trig_trunc(z - chunk * carry)
-            z = products[j - 1] + carry
-            i += 1
-            j -= 1
-        }
-        z = trig_scale(z, scale)
-        z -= 8.0 * float.floor(z * 0.125)
-        n = trig_trunc(z)
-        let whole: f64 = float.from_int(n)
-        z -= whole
-        half = 0
-        if scale > 0 {
-            let hi = words[last - 1] >> (24 - scale)
-            n += hi
-            words[last - 1] -= hi << (24 - scale)
-            half = words[last - 1] >> (23 - scale)
-        } else if scale == 0 {
-            half = words[last - 1] >> 23
-        } else if float.ge(z, 0.5) {
-            half = 2
-        }
-        if half > 0 {
-            n += 1
-            let mut carry = false
-            for k in 0u64 .. last {
-                let word = words[k]
-                if carry {
-                    words[k] = 0xffffff - word
-                } else if word != 0 {
-                    carry = true
-                    words[k] = 0x1000000 - word
-                }
-            }
-            if scale == 1 {
-                words[last - 1] = words[last - 1] & 0x7fffff
-            } else if scale == 2 {
-                words[last - 1] = words[last - 1] & 0x3fffff
-            }
-            if half == 2 {
-                z = 1.0 - z
-                if carry {
-                    z -= trig_scale(1.0, scale)
-                }
-            }
-        }
-        if float.eq(z, 0.0) {
-            let mut remaining: i32 = 0
-            for k in terms .. last {
-                remaining = remaining | words[k]
-            }
-            if remaining == 0 {
-                let mut more: u64 = 1
-                while words[terms - more] == 0 {
-                    more += 1
-                }
-                for k in last + 1 .. last + more + 1 {
-                    factors[input_last + k] = float.from_int(TWO_OVER_PI[table_start + k])
-                    let mut sum: f64 = 0.0
-                    for piece in 0u64 .. input_last + 1 {
-                        sum += input[piece] * factors[input_last + k - piece]
-                    }
-                    products[k] = sum
-                }
-                last += more
-                continue
-            }
-        }
-        break
-    }
-    if float.eq(z, 0.0) {
-        last -= 1
-        scale -= 24
-        while words[last] == 0 {
-            last -= 1
-            scale -= 24
-        }
-    } else {
-        z = trig_scale(z, -scale)
-        if float.ge(z, chunk) {
-            let carry: f64 = float.from_int(trig_trunc(inverse_chunk * z))
-            words[last] = trig_trunc(z - chunk * carry)
-            last += 1
-            scale += 24
-            words[last] = trig_trunc(carry)
+// Payne-Hanek reduction. For x = m * 2^(e-52), the binary point in
+// m * floor(2^1280 * 2/pi) is at 1280+52-e. See api/float.md for
+// the full-range distance bound and error in the two-part remainder.
+cold fn trig_reduce_large(bits: u64) -> (i32, f64, f64) {
+    let m = (bits & 0xfffffffffffff) | (1u64 << 52)
+    let point = 2355u64 - (bits >> 52)
+    let mut limbs: Inline[u64, 21] =[0; 21]
+    let mut carry: u64 = 0
+    for i in 0u64 .. 20 {
+        let (hi, lo) = int.mul_wide(m, TWO_OVER_PI[i])
+        let word = int.wrapping_add(lo, carry)
+        limbs[i] = word
+        carry = hi + if word < lo {
+            1
         } else {
-            words[last] = trig_trunc(z)
+            0
         }
     }
-    let mut factor = trig_scale(1.0, scale)
-    let mut i = last + 1
-    while i > 0 {
-        i -= 1
-        let word: f64 = float.from_int(words[i])
-        products[i] = factor * word
-        factor *= inverse_chunk
-    }
-    i = last + 1
-    while i > 0 {
-        i -= 1
-        let mut sum: f64 = 0.0
-        let mut k: u64 = 0
-        while k <= terms && k <= last - i {
-            sum += PIO2_CHUNKS[k] * products[i + k]
-            k += 1
-        }
-        remainder[last - i] = sum
-    }
-    let mut sum: f64 = 0.0
-    i = last + 1
-    while i > 0 {
-        i -= 1
-        sum += remainder[i]
-    }
-    let y0 = sum
-    sum = remainder[0] - sum
-    for k in 1u64 .. last + 1 {
-        sum += remainder[k]
-    }
-    if half == 0 {
-        (n & 7, y0, sum)
+    limbs[20] = carry
+    let n: i32 = int.narrow(trig_window(limbs, point, 3))
+    let complement = trig_window(limbs, point - 1, 1) != 0
+    let mask = (1u64 << 53) - 1
+    let flip = if complement {
+        mask
     } else {
-        (n & 7, -y0, -sum)
+        0
+    }
+    let a: f64 = float.from_int(trig_window(limbs, point - 53, mask) ^ flip)
+    let b: f64 = float.from_int(trig_window(limbs, point - 106, mask) ^ flip)
+    let c: f64 = float.from_int(trig_window(limbs, point - 159, mask) ^ flip)
+    let (ab, tail) = sum_parts(ldexp(a, -53), ldexp(b, -106))
+    let (h, l) = sum_parts(ab, tail + ldexp(c, -159))
+    let head = h * FRAC_PI_2
+    let error = float.mul_add(h, FRAC_PI_2, -head) + (h * HALF_PI_LOW + l * FRAC_PI_2)
+    let (y0, y1) = sum_parts(head, error)
+    if complement {
+        (n + 1, -y0, -y1)
+    } else {
+        (n, y0, y1)
     }
 }
 
@@ -3623,4 +3436,465 @@ pub fn log_f32(x: f32, base: f32) -> f32 {
         return NAN_F32
     }
     ln_f32(x) / ln_f32(base)
+}
+
+// The low part of pi/2 after subtracting FRAC_PI_2.
+const HALF_PI_LOW: f64 = 6.123233995736766e-17
+
+// Evaluate (numerator + nlow)/(denominator + dlow), retaining the residual.
+fn angle_ratio(numerator: f64, nlow: f64, denominator: f64, dlow: f64) -> (f64, f64) {
+    let q = numerator / denominator
+    (q, (float.mul_add(-q, denominator, numerator) + (nlow - q * dlow)) / denominator)
+}
+
+const TAN_SINE: Inline[f64, 8] =[
+    -8.22063524662433e-18,
+    2.8114572543455206e-15,
+    -7.647163731819816e-13,
+    1.6059043836821613e-10,
+    -2.505210838544172e-08,
+    2.7557319223985893e-06,
+    -0.0001984126984126984,
+    0.008333333333333333,
+]
+
+const TAN_COSINE: Inline[f64, 9] =[
+    4.110317623312165e-19,
+    -1.5619206968586225e-16,
+    4.779477332387385e-14,
+    -1.1470745597729725e-11,
+    2.08767569878681e-09,
+    -2.755731922398589e-07,
+    2.48015873015873e-05,
+    -0.001388888888888889,
+    0.041666666666666664,
+]
+
+// Taylor tails through degrees 19 and 20 on the shared reduced interval.
+// Keep both sums unrounded until division, especially for the reciprocal at poles.
+fn tangent_reduced(x: f64, tail: f64, reciprocal: bool) -> f64 {
+    let z = x * x
+    let mut sp = 0.0f64
+    for c in TAN_SINE {
+        sp = float.mul_add(sp, z, c)
+    }
+    let mut cp = 0.0f64
+    for c in TAN_COSINE {
+        cp = float.mul_add(cp, z, c)
+    }
+    let zlow = float.mul_add(x, x, -z)
+    let (base, back) = sum_parts(1.0, -0.5 * z)
+    let ch_tail = (back - 0.5 * zlow) + float.mul_add(z * z, cp, -tail * x)
+    let (ch, cl) = sum_parts(base, ch_tail)
+    // Retain the rounding residuals of the linear and cubic terms.
+    let cube = x * z
+    let cube_low = float.mul_add(x, z, -cube) + x * zlow
+    let third = -0.16666666666666666f64
+    let cubic = cube * third
+    let cubic_low = float.mul_add(cube, third, -cubic) + cube_low * third
+    let (linear, back_sin) = sum_parts(x, cubic)
+    let (sh, sl) = sum_parts(linear, back_sin + (cubic_low + float.mul_add(cube * z, sp, tail *
+        ch)))
+    let (q, low) = if reciprocal {
+        angle_ratio(-ch, -cl, sh, sl)
+    } else {
+        angle_ratio(sh, sl, ch, cl)
+    }
+    q + low
+}
+
+/// Tangent in radians. Preserves signed zero. Nonfinite arguments give NaN.
+pub fn tan(x: f64) -> f64 {
+    let hi = trig_high(x)
+    if hi < 0x3e400000 {
+        return x
+    }
+    if hi <= 0x3fe921fb {
+        return tangent_reduced(x, 0.0, false)
+    }
+    if hi >= 0x7ff00000 {
+        return NAN
+    }
+    let (n, h, l) = trig_reduce(x)
+    tangent_reduced(h, l, n & 1 != 0)
+}
+
+const ASIN_TAIL: Inline[f64, 28] =[
+    0.0018622264064031275,
+    0.0019650336162772837,
+    0.0020776610325181676,
+    0.0022014739737101384,
+    0.002338091892111975,
+    0.0024894486782468836,
+    0.00265787063820729,
+    0.002846178401108942,
+    0.0030578216492580306,
+    0.003297059503473485,
+    0.0035692053938259347,
+    0.003880964558837669,
+    0.004240907093679363,
+    0.004660143486915096,
+    0.005153309682319905,
+    0.005740037670841924,
+    0.006447210311889649,
+    0.0073125258735988454,
+    0.008390335809616815,
+    0.009761609529194078,
+    0.011551800896139705,
+    0.01396484375,
+    0.017352764423076924,
+    0.022372159090909092,
+    0.030381944444444444,
+    0.044642857142857144,
+    0.075,
+    0.16666666666666666,
+]
+
+// asin(sqrt(z)) = (s + tail) * (1 + z*P(z)).
+// The caller supplies an exact half-angle square, or s itself with zero tail.
+fn asin_tail(s: f64, z: f64, tail: f64) -> f64 {
+    let mut p = 0.0f64
+    for c in ASIN_TAIL {
+        p = float.mul_add(p, z, c)
+    }
+    float.mul_add(s * z, p, tail * (1.0 + z * p))
+}
+
+fn half_asin(a: f64) -> (f64, f64) {
+    let z = (1.0 - a) * 0.5
+    let s = float.sqrt(z)
+    let low = float.mul_add(-s, s, z) / (2.0 * s)
+    (s, asin_tail(s, z, low))
+}
+
+/// Principal arcsine in radians. Outside [-1,1] returns canonical NaN.
+pub fn asin(x: f64) -> f64 {
+    let a = float.abs(x)
+    if float.le(a, 0.5) {
+        if float.eq(a, 0.0) {
+            return x
+        }
+        return x + asin_tail(x, x * x, 0.0)
+    }
+    if float.eq(a, 1.0) {
+        return copysign(FRAC_PI_2, x)
+    }
+    if !float.lt(a, 1.0) {
+        return NAN
+    }
+    let (s, t) = half_asin(a)
+    let (h, l) = sum_parts(FRAC_PI_2, -2.0 * s)
+    copysign(h + (l + (HALF_PI_LOW - 2.0 * t)), x)
+}
+
+/// Principal arccosine in [0,pi]. Outside [-1,1] returns canonical NaN.
+pub fn acos(x: f64) -> f64 {
+    let a = float.abs(x)
+    if float.le(a, 0.5) {
+        let (h, l) = sum_parts(FRAC_PI_2, -x)
+        return h + (l + (HALF_PI_LOW - asin_tail(x, x * x, 0.0)))
+    }
+    if float.eq(x, 1.0) {
+        return 0.0
+    }
+    if float.eq(x, -1.0) {
+        return PI
+    }
+    if !float.lt(a, 1.0) {
+        return NAN
+    }
+    let (s, t) = half_asin(a)
+    if float.gt(x, 0.0) {
+        return 2.0 * (s + t)
+    }
+    let (h, l) = sum_parts(PI, -2.0 * s)
+    h + (l + 2.0 * (HALF_PI_LOW - t))
+}
+
+const ATAN_TAIL: Inline[f64, 32] =[
+    0.015384615384615385,
+    -0.015873015873015872,
+    0.01639344262295082,
+    -0.01694915254237288,
+    0.017543859649122806,
+    -0.01818181818181818,
+    0.018867924528301886,
+    -0.0196078431372549,
+    0.02040816326530612,
+    -0.02127659574468085,
+    0.022222222222222223,
+    -0.023255813953488372,
+    0.024390243902439025,
+    -0.02564102564102564,
+    0.02702702702702703,
+    -0.02857142857142857,
+    0.030303030303030304,
+    -0.03225806451612903,
+    0.034482758620689655,
+    -0.037037037037037035,
+    0.04,
+    -0.043478260869565216,
+    0.047619047619047616,
+    -0.05263157894736842,
+    0.058823529411764705,
+    -0.06666666666666667,
+    0.07692307692307693,
+    -0.09090909090909091,
+    0.1111111111111111,
+    -0.14285714285714285,
+    0.2,
+    -0.3333333333333333,
+]
+
+// 0 <= a <= b, with b in [1/2,1). Above 1/2 use atan(a/b) =
+// pi/4 + atan((a-b)/(a+b)). The alternating tail is bounded by |q|^67/67.
+fn acute_atan(a: f64, b: f64) -> (f64, f64) {
+    let diagonal = float.gt(a, 0.5 * b)
+    let (q, low) = if diagonal {
+        let (den, tail) = sum_parts(a, b)
+        angle_ratio(a - b, 0.0, den, tail)
+    } else {
+        angle_ratio(a, 0.0, b, 0.0)
+    }
+    let z = q * q
+    let mut p = 0.0f64
+    for c in ATAN_TAIL {
+        p = float.mul_add(p, z, c)
+    }
+    let correction = float.mul_add(q * z, p, low / (1.0 + z))
+    if diagonal {
+        let (h, l) = sum_parts(FRAC_PI_4, q)
+        return (h, l + (0.5 * HALF_PI_LOW + correction))
+    }
+    (q, correction)
+}
+
+/// Signed principal angle of (x,y), including all signed-zero and infinite quadrants.
+pub fn atan2(y: f64, x: f64) -> f64 {
+    let a = float.abs(y)
+    let b = float.abs(x)
+    let left = is_sign_negative(x)
+    if is_nan(x) || is_nan(y) {
+        return NAN
+    }
+    if float.eq(a, 0.0) || is_infinite(x) && !is_infinite(y) {
+        return copysign(if left {
+            PI
+        } else {
+            0.0
+        }, y)
+    }
+    if is_infinite(y) && is_infinite(x) {
+        return copysign(if left {
+            3.0 * FRAC_PI_4
+        } else {
+            FRAC_PI_4
+        }, y)
+    }
+    if float.eq(b, 0.0) || is_infinite(y) {
+        return copysign(FRAC_PI_2, y)
+    }
+    let steep = float.gt(a, b)
+    let major = max(a, b)
+    let minor = min(a, b)
+    let (m, e) = frexp(major)
+    let (n, f) = frexp(minor)
+    if e - f > 60 {
+        if steep {
+            return copysign(FRAC_PI_2, y)
+        }
+        if left {
+            return copysign(PI, y)
+        }
+        return copysign(minor / major, y)
+    }
+    let (angle, tail) = acute_atan(ldexp(n, f - e), m)
+    let result = if steep {
+        let sign: f64 = if left {
+            1.0
+        } else {
+            -1.0
+        }
+        let (h, l) = sum_parts(FRAC_PI_2, sign * angle)
+        h + (l + (HALF_PI_LOW + sign * tail))
+    } else if left {
+        let (h, l) = sum_parts(PI, -angle)
+        h + (l + (2.0 * HALF_PI_LOW - tail))
+    } else {
+        angle + tail
+    }
+    copysign(result, y)
+}
+
+/// Principal arctangent in radians, including signed zero and signed pi/2 at infinity.
+pub fn atan(x: f64) -> f64 {
+    atan2(x, 1.0)
+}
+
+/// Signed real cube root. Exact on representable perfect cubes.
+pub fn cbrt(x: f64) -> f64 {
+    if float.eq(x, 0.0) || !is_finite(x) {
+        return x
+    }
+    let (m, e) = frexp(float.abs(x))
+    let k = int.div_floor(e, 3)
+    let z = ldexp(m, e - 3 * k)
+    // z in [1/2,4). Newton steps bring the estimate to working precision.
+    let mut r = (2.0 + z) / 3.0
+    for _ in 0u64 .. 6 {
+        r += (z / (r * r) - r) / 3.0
+    }
+    let square = r * r
+    let low = float.mul_add(r, r, -square)
+    let residual = float.mul_add(-r, square, z) - r * low
+    copysign(ldexp(r + residual / (3.0 * square), k), x)
+}
+
+// Compare the exact sum of squares with the square of the overflow midpoint.
+// In units of half a major-operand ulp, the deficit is (limit-a)*(limit+a).
+fn hypot_overflows(a: u64, b: u64, fraction: u64, bias: i32) -> bool {
+    let (m, e) = binary_parts(order.max(a, b), fraction, bias)
+    if e != bias || a == 0 || b == 0 {
+        return false
+    }
+    let (n, f) = binary_parts(order.min(a, b), fraction, bias)
+    let gap: u64 = int.narrow(e - f)
+    if gap > (fraction + 4) / 2 {
+        return false
+    }
+    let limit = (1u64 << (fraction + 2)) - 1
+    let (dh, dl) = int.mul_wide(limit - 2 * m, limit + 2 * m)
+    let (sh, sl) = int.mul_wide(2 * n, 2 * n)
+    let shift = 2 * gap
+    if shift == 0 {
+        return sh > dh || sh == dh && sl >= dl
+    }
+    let h = sh >> shift
+    let l = (sl >> shift) | (sh << (64 - shift))
+    h > dh || h == dh && l >= dl
+}
+
+/// Euclidean length. Infinity takes precedence over NaN. Zero returns the other magnitude.
+pub fn hypot(x: f64, y: f64) -> f64 {
+    if is_infinite(x) || is_infinite(y) {
+        return INFINITY
+    }
+    if is_nan(x) || is_nan(y) {
+        return NAN
+    }
+    let a = float.abs(x)
+    let b = float.abs(y)
+    let major = max(a, b)
+    let minor = min(a, b)
+    if float.eq(minor, 0.0) {
+        return major
+    }
+    let (m, e) = frexp(major)
+    let (n, f) = frexp(minor)
+    if e - f > 28 {
+        return major
+    }
+    let t = ldexp(n, f - e)
+    let square = m * m
+    let r = float.sqrt(float.mul_add(t, t, square))
+    let rr = r * r
+    let residual = (float.mul_add(t, t, square - rr) + float.mul_add(m, m, -square)) -
+        float.mul_add(r, r, -rr)
+    let length = ldexp(r + residual / (2.0 * r), e)
+    if float.ge(length, MAX) {
+        if hypot_overflows(float.to_bits64(major), float.to_bits64(minor), 52, 1023) {
+            INFINITY
+        } else {
+            MAX
+        }
+    } else {
+        length
+    }
+}
+
+/// Converts degrees using the mathematical factor pi/180. Preserves signed zero and infinities.
+pub fn to_radians(x: f64) -> f64 {
+    if float.eq(x, 0.0) || !is_finite(x) {
+        return x
+    }
+    float.mul_add(x, 0.017453292519943295, x * 2.9486522708701687e-19)
+}
+
+/// Converts radians using 180/pi. A magnitude beyond the RN overflow boundary gives infinity.
+pub fn to_degrees(x: f64) -> f64 {
+    if float.eq(x, 0.0) || !is_finite(x) {
+        return x
+    }
+    float.mul_add(x, 57.29577951308232, x * -1.9878495670576283e-15)
+}
+
+/// Binary32 sin, with the same domain and special results as binary64.
+pub fn sin_f32(x: f32) -> f32 {
+    float.narrow(sin(float.widen(x)))
+}
+
+/// Binary32 cos, with the same domain and special results as binary64.
+pub fn cos_f32(x: f32) -> f32 {
+    float.narrow(cos(float.widen(x)))
+}
+
+/// Binary32 sin_cos, with the same domain and special results as binary64.
+pub fn sin_cos_f32(x: f32) -> (f32, f32) {
+    let (s, c) = sin_cos(float.widen(x))
+    (float.narrow(s), float.narrow(c))
+}
+
+/// Binary32 tan, with the same domain and special results as binary64.
+pub fn tan_f32(x: f32) -> f32 {
+    float.narrow(tan(float.widen(x)))
+}
+
+/// Binary32 asin, with the same domain and special results as binary64.
+pub fn asin_f32(x: f32) -> f32 {
+    float.narrow(asin(float.widen(x)))
+}
+
+/// Binary32 acos, with the same domain and special results as binary64.
+pub fn acos_f32(x: f32) -> f32 {
+    float.narrow(acos(float.widen(x)))
+}
+
+/// Binary32 atan, with the same domain and special results as binary64.
+pub fn atan_f32(x: f32) -> f32 {
+    float.narrow(atan(float.widen(x)))
+}
+
+/// Binary32 atan2, with the same domain and special results as binary64.
+pub fn atan2_f32(y: f32, x: f32) -> f32 {
+    float.narrow(atan2(float.widen(y), float.widen(x)))
+}
+
+/// Binary32 cbrt, with the same domain and special results as binary64.
+pub fn cbrt_f32(x: f32) -> f32 {
+    float.narrow(cbrt(float.widen(x)))
+}
+
+/// Binary32 hypot, with the same domain and special results as binary64.
+pub fn hypot_f32(x: f32, y: f32) -> f32 {
+    let r: f32 = float.narrow(hypot(float.widen(x), float.widen(y)))
+    if float.ge(r, MAX_F32) && is_finite_f32(x) && is_finite_f32(y) {
+        let a: u64 = int.widen(float.to_bits32(float.abs(x)))
+        let b: u64 = int.widen(float.to_bits32(float.abs(y)))
+        return if hypot_overflows(a, b, 23, 127) {
+            INFINITY_F32
+        } else {
+            MAX_F32
+        }
+    }
+    r
+}
+
+/// Binary32 to_radians, with the same domain and special results as binary64.
+pub fn to_radians_f32(x: f32) -> f32 {
+    float.narrow(to_radians(float.widen(x)))
+}
+
+/// Binary32 to_degrees, with the same domain and special results as binary64.
+pub fn to_degrees_f32(x: f32) -> f32 {
+    float.narrow(to_degrees(float.widen(x)))
 }

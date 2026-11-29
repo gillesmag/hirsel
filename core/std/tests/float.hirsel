@@ -1099,3 +1099,33 @@ fn power64() -> u64 {
 fn hyperbolic64() -> u64 {
     hyperbolic64_check()
 }
+
+// expect: run trig32() = 2170
+fn trig32() -> u64 {
+    trig32_check()
+}
+
+// expect: run root32() = 913
+fn root32() -> u64 {
+    root32_check()
+}
+
+// expect: run angle32() = 286
+fn angle32() -> u64 {
+    angle32_check()
+}
+
+// expect: run trig64() = 2407
+fn trig64() -> u64 {
+    trig64_check()
+}
+
+// expect: run root64() = 913
+fn root64() -> u64 {
+    root64_check()
+}
+
+// expect: run angle64() = 286
+fn angle64() -> u64 {
+    angle64_check()
+}

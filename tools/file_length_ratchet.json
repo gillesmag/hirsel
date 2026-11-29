@@ -28,9 +28,9 @@
     "reason": "hirsel-fmt-width-wrap-3525"
   },
   "core/std/float.hirsel": {
-    "lines": 3626,
-    "raise_revision": 7,
-    "reason": "std-math-slice2-3720: both widths and their shared exp/log and hyperbolic reductions belong in std.float"
+    "lines": 3900,
+    "raise_revision": 8,
+    "reason": "std-math-slice3-3736: both widths share quadrant reduction and circular, root and angle kernels in std.float"
   },
   "core/std/http.hirsel": {
     "lines": 3529,

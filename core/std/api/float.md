@@ -22,11 +22,123 @@ for nonfinite values. `std.json.write_f64` uses this formatter.
 decimal. The binary32 width bounds the cost of its integer products and
 digit removal. It allocates nothing.
 
-`sin`, `cos`, and `sin_cos` take radians and use Rust libm's binary64
-kernels and argument reduction. `sin_cos` returns the sine first and shares
-one reduction. All finite inputs, including signed zero and the largest
-finite magnitudes, follow the same implementation on the evaluator,
-Cranelift, and LLVM. Infinities and NaN return canonical NaN.
+## Circular functions, roots and angles
+
+`sin`, `cos` and `tan` take radians. `sin_cos` returns sine first and
+both words match the separate calls. `asin`, `acos`, `atan` and
+`atan2(y,x)` return principal angles in radians. Each finite result,
+including each component of the pair, is within one ulp of the mathematical
+value. The same bound applies to `cbrt`, `hypot`, `to_radians` and
+`to_degrees`. Here one ulp is the spacing at the exact magnitude, floored
+at the minimum subnormal. The unsuffixed operations use binary64. Their
+`_f32` counterparts take binary32 operands and return binary32 results.
+
+- Odd unary operations preserve signed zero. Cosine returns one there.
+  Infinite direct trig arguments give canonical NaN. Arcsine and arccosine
+  accept the closed interval [−1,1] and return canonical NaN outside it.
+  Arcsine returns signed π/2 at the endpoints. Arccosine returns +0 at +1,
+  π at −1 and π/2 at either zero. Arctangent returns signed π/2 at infinity.
+- The sign of `atan2(y,x)` follows y. At either zero y its magnitude is
+  zero for positive-sign x and π for negative-sign x, including −0.
+  A nonzero y on the vertical axis gives π/2 in magnitude. Infinite x with
+  finite y gives zero or π in magnitude according to the sign of x. Infinite
+  y with finite x gives π/2 in magnitude. Two infinite operands give π/4
+  or 3π/4 in magnitude according to the sign of x. Either NaN gives NaN.
+  These special angles use the nearest value at the result width.
+- Cube root preserves signed infinities and returns representable cube
+  roots of perfect cubes exactly. Hypotenuse returns +∞ if either operand
+  is infinite, including when the other is NaN. Otherwise a NaN gives
+  canonical NaN. A zero leg gives the magnitude of the other leg.
+- Angle conversion uses the mathematical factors π/180 and 180/π. Both
+  conversions preserve signed zero and infinities. Overflow and rounding
+  to zero follow the destination format.
+
+### Full-range reduction
+
+Direct trig uses the same quadrant and two-part remainder at both widths.
+Binary32 inputs widen exactly. Small inputs go straight to the kernel.
+Near the first four quadrants the reducer subtracts split multiples of π/2.
+The libm medium reducer takes a second or third split when cancellation
+costs more than 16 or 49 exponent bits. Its three splits supply about 85,
+118 and 151 bits, respectively. High-word shortcuts at quadrant midpoints
+can select either adjacent quadrant, whose identity is valid on both sides.
+The resulting kernel argument has magnitude below 0.7854.
+
+For larger binary64 arguments write |x| = m·2^(e−52), with m a 53-bit
+integer. An exact 21-limb product of m and floor(2^1280·2/π) gives the
+quadrant and 159 fraction bits at binary point 1332−e. For e from 20 to
+1023 this point lies between 309 and 1312. The low 159 bits requested and
+the two quadrant bits therefore lie inside the product. The omitted table
+tail changes 2|x|/π by less than 2^−256. Complementing the retained
+fraction above one half gives the negative remainder with truncation
+error at most 2^−159. Multiplication by the split π/2 retains the
+product-rounding residual with fused multiply-add.
+
+The offline reduction check encloses the table constant with directed
+MPFR. For each binary exponent from −1 through 1023 it uses the last
+continued-fraction convergent with denominator at most 2^53−1. Best
+approximation of the second kind bounds the distance of 4|x|/π to an
+integer for **every** significand in that binade. After subtracting the
+table uncertainty the smallest lower bound exceeds 2^−62. Thus truncation
+cannot change the large-argument quadrant or the side of a tangent pole.
+The absolute truncation error is below 2^−95 relative to even the smallest
+nonzero reduced fraction. [Reduction check](../tests/vectors/float/reduction_bound.py)
+
+### Kernel accuracy
+
+Sine and cosine retain the binary64 libm polynomials and evaluation order.
+On the full reduced interval |x| ≤ 0.7854 the polynomial errors are
+below 1.09·2^−58 for sine divided by its argument and 0.29·2^−58 for
+cosine. Sine evaluates the correction to its linear term, cosine restores
+the low part of 1−x²/2, and both include the reduction tail before
+their final rounding. Tangent evaluates sine through degree 19 and cosine through degree 20.
+Their first omitted terms have magnitudes at most |x|^21/21! and
+|x|^22/22!. It retains the square and cubic rounding residuals and
+divides the two-part values in the order selected by the quadrant. This
+also avoids an intermediate rounded tangent at a pole.
+
+Arcsine uses its positive Taylor series through degree 57 on |s| ≤ 1/2.
+Successive omitted terms have ratio below 1/4, so the tail is at most
+4/3 times its first term. The half-angle identity maps the endpoint region
+to that interval. Fused subtraction recovers the square-root residual,
+and the π/2 reconstruction carries its low part. Arccosine uses twice the
+half-angle directly near +1. Arctangent uses its alternating series on
+|q| ≤ 1/2 with truncation at most |q|^67/67. For ratios above one half it
+subtracts the diagonal first. A fused quotient residual and split quadrant
+constants carry the small angle through reconstruction. At exponent gaps
+above 60 the cubic correction to the small ratio is below 2^−118 of it.
+
+The offline error calculation subtracts exact Taylor coefficients from the
+stored sine and cosine polynomials, translates the difference to the
+center of each interval, and bounds the omitted Taylor terms. It propagates
+binary64 rounding through the actual products, sums, fused operations
+and reconstruction using magnitude bounds. This gives pre-rounding errors
+below 0.311 ulp for sine, 0.429 for cosine, 0.397 for tangent, 0.285 for
+the arcsine/arccosine kernels and 0.401 for the arctangent kernels. Each
+has room for the final half-ulp rounding. For a tiny unreduced argument,
+the odd function's first nonlinear term is already below half an ulp.
+[Error calculation](../tests/vectors/float/trig_error.py)
+
+Cube root scales the argument to [1/2,4). Its first Newton estimate is
+(2+z)/3, with relative error below 0.26. Each exact step reduces
+that error to at most its square. After six steps a fused cubic residual supplies the last
+correction at working precision, including for perfect cubes. On this
+scaled interval its two fused products retain both rounding residuals of
+r³. The error in the correction is of order 2^−106 relative to r. Hypotenuse
+scales the larger magnitude into [1/2,1) before forming squares, then
+corrects the square root with the residual of the sum of squares. The
+subtraction of the rounded major square from the rounded root square
+is exact by Sterbenz when their ratio is at most two. Just above two
+the subtraction error is at most half an ulp of their difference. Dividing
+it by twice the root contributes at most about a quarter unit roundoff
+relative to the result. When
+the exponents differ by more than 28, the smaller leg changes the length
+by less than 2^−57 of the larger. At the overflow boundary an integer
+comparison of the exact squares distinguishes maximum finite from infinity.
+The angle factors each have a high and a low word. A single fused operation
+rounds the principal product plus the low-word correction.
+
+[Oracle, outputs and corpus coverage](../tests/vectors/float/README.md#circular-functions-roots-and-angles)
 
 ## Natural logarithms and powers
 

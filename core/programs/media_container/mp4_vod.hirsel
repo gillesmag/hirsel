@@ -210,30 +210,6 @@ fn tkhd_fields(input: Bytes, b: BoxHeader) -> Result[(u32, u64, Inline[u32, 9]),
     Ok((id, duration, matrix))
 }
 
-// atan on [0, 1], with argument reduction so the series always converges
-// on [-sqrt(2)+1, sqrt(2)-1].
-fn atan_ratio(ratio: f64) -> f64 {
-    let reduced = float.gt(ratio, 0.41421356237309505)
-    let x = if reduced {
-        (ratio - 1.0) / (ratio + 1.0)
-    } else {
-        ratio
-    }
-    let factor = -x * x
-    let mut sum = x
-    let mut term = x
-    for i in 1u64 .. 22 {
-        term *= factor
-        let denominator: f64 = float.from_int(2 * i + 1)
-        sum += term / denominator
-    }
-    if reduced {
-        0.7853981633974483 + sum
-    } else {
-        sum
-    }
-}
-
 fn matrix_rotation(m: Inline[u32, 9]) -> Option[i32] {
     let a: i32 = int.truncate(m[0])
     let b: i32 = int.truncate(m[1])
@@ -242,43 +218,13 @@ fn matrix_rotation(m: Inline[u32, 9]) -> Option[i32] {
     if (a == 0 && c == 0) || (b == 0 && d == 0) {
         return None
     }
-    if b == 0 {
-        return Some(if a < 0 {
-            -180
-        } else {
-            0
-        })
-    }
-    if a == 0 {
-        return Some(if b < 0 {
-            90
-        } else {
-            -90
-        })
-    }
     let ax: f64 = float.from_int(a)
     let bx: f64 = float.from_int(b)
     let cx: f64 = float.from_int(c)
     let dx: f64 = float.from_int(d)
-    let x = float.abs(ax) / float.sqrt(ax * ax + cx * cx)
-    let y = float.abs(bx) / float.sqrt(bx * bx + dx * dx)
-    let acute = if float.le(y, x) {
-        atan_ratio(y / x)
-    } else {
-        1.5707963267948966 - atan_ratio(x / y)
-    }
-    let angle = if a < 0 {
-        3.141592653589793 - acute
-    } else {
-        acute
-    }
-    let direction: f64 = if b < 0 {
-        1.0
-    } else {
-        -1.0
-    }
-    let to_degrees: f64 = 180.0 / 3.141592653589793
-    let degrees = direction * angle * to_degrees
+    let x = ax / float.hypot(ax, cx)
+    let y = -bx / float.hypot(bx, dx)
+    let degrees = float.to_degrees(float.atan2(y, x))
     let converted: Result[i32, FloatError] = float.to_int(degrees)
     match converted {
         Ok(n) => Some(n),

@@ -42,6 +42,16 @@ def bounds(op, x, y, precision):
         return ratio(mp.RoundDown), ratio(mp.RoundUp)
     def evaluate(mode):
         with mp.context(precision=precision, round=mode):
+            if op in ('atan2', 'hypot'):
+                return getattr(mp, op)(x, y)
+            if op in ('to_radians', 'to_degrees'):
+                # Multiplication by a negative x and division by pi each
+                # reverse the direction needed for the constant enclosure.
+                reverse = bool(mp.is_signed(x)) != (op == 'to_degrees')
+                other = mp.RoundUp if mode == mp.RoundDown else mp.RoundDown
+                with mp.context(precision=precision, round=other if reverse else mode):
+                    pi = mp.const_pi()
+                return x * pi / 180 if op == 'to_radians' else x * 180 / pi
             if op in ('pow', 'powi'):
                 return x ** y
             return getattr(mp, {'ln': 'log'}.get(op, op))(x)
@@ -117,7 +127,10 @@ def certify(f, op, a, b, start):
                     ambiguous = False
                     # Exact representable identities, signs and log's compositional
                     # RN reference get one word. For log its parity is checked separately.
-                    if lo == hi == ref or op == 'log':
+                    if (lo == hi == ref or op == 'log' or
+                            (op in ('acos', 'asin') and abs(x) in (0, 1)) or
+                            (op == 'atan' and mp.is_infinite(x)) or
+                            (op == 'atan2' and (not x or not y or mp.is_infinite(x) or mp.is_infinite(y)))):
                         accepted.append(near)
                     else:
                         for w in range(max(near - 3, near & f.sign), min(near + 3, (near & f.sign) | (f.inf-1))+1):
@@ -134,11 +147,11 @@ def certify(f, op, a, b, start):
     raise ArithmeticError(f'uncertified {f.width} {op} {a:x} {b:x}')
 
 
-def render(start):
+def render(start, corpus=cases):
     rows = []
     for width in (32, 64):
         f = IEEE(width)
-        for op, family, a, b in cases(width):
+        for op, family, a, b in corpus(width):
             rn, first, last, exp, lo, hi = certify(f, op, a, b, start)
             words = ' '.join(f'{v:0{width//4}x}' for v in (a, b, rn, first, last))
             rows.append(f'{width} {op} {family} {words} {exp} {lo} {hi}')
@@ -148,10 +161,13 @@ def render(start):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--write', action='store_true')
+    parser.add_argument('--circular', action='store_true')
     args = parser.parse_args()
-    data = render(256)
-    assert data == render(512), 'directed precision runs disagree'
-    path = Path(__file__).with_name('transcendental.txt')
+    from circular_cases import cases as circular
+    corpus = circular if args.circular else cases
+    data = render(256, corpus)
+    assert data == render(512, corpus), 'directed precision runs disagree'
+    path = Path(__file__).with_name('circular.txt' if args.circular else 'transcendental.txt')
     if args.write:
         path.write_text(data)
     elif data != path.read_text():

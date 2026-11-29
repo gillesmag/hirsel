@@ -142,3 +142,66 @@ The `libm-*` rows retain the inputs from Rust compiler-builtins contributors'
 `expf_cases`, `asinhf_cases`, `tanh_cases` and `tanhf_cases`. The oracle
 recomputes their outputs for the Hirsel destination format.
 [Source at dd361f6d](https://github.com/rust-lang/compiler-builtins/blob/dd361f6d6de551a4f41db023fbc19ac7419e272a/libm-test/src/generate/case_list.rs) · [MIT](LICENSE-compiler-builtins)
+
+## Circular functions, roots and angles
+
+Run `transcendental_oracle.py --circular` to verify the independent MPFR
+fixture, or add `--write` to regenerate it. It uses the same directed
+bounds, residual units and destination-word format as the exponential
+contracts. `circular_parity.txt` holds evaluator words admitted by that
+oracle. Each engine compares its output to both the accepted interval and
+the parity word. The two fields of `sin_cos` share the sine and cosine
+oracle rows. Both fields must equal the words for the separate calls.
+
+| Selectors | f32 rows | f64 rows |
+|---|---:|---:|
+| float:trig32 and float:trig64 | 2170 | 2407 |
+| float:root32 and float:root64 | 913 | 913 |
+| float:angle32 and float:angle64 | 286 | 286 |
+
+The finite-result ceiling is one ulp for every operation and width.
+The table gives the largest absolute endpoint of the error interval in the
+committed corpus (rounded for display). The sine and cosine maxima also
+apply to the corresponding tuple fields.
+
+| Operation | f32 rows | f32 max ulp and input words | f64 rows | f64 max ulp and input words |
+|---|---:|---|---:|---|
+| sin | 419 | 0.497430119671 at `45977360` | 498 | 0.706309616059 at `3fe921fbffffffff` |
+| cos | 419 | 0.499390457611 at `41abc9f2` | 498 | 0.608429911491 at `4002d97d00000001` |
+| tan | 337 | 0.491492660188 at `49490fc3` | 416 | 0.504961381946 at `413921fb00000001` |
+| asin | 137 | 0.493674607869 at `3f39dbb3` | 137 | 0.48282270439 at `3fe0000000000000` |
+| acos | 137 | 0.49393083069 at `b95b9b8a` | 137 | 0.489777948631 at `bfe6018526f563e0` |
+| atan | 137 | 0.49848112728 at `47f0799e` | 137 | 0.591095177284 at `3fe0000000000000` |
+| atan2 | 584 | 0.499999970198 at `3f800000, 5d7fffff` | 584 | 0.591095177284 at `0000000000000001, 0000000000000002` |
+| cbrt | 259 | 0.495069052234 at `04895001` | 259 | 0.49849250156 at `21068632efc6ed53` |
+| hypot | 654 | 0.499999962747 at `7f7fffff, 797fffff` | 654 | 0.5 at `7fefffffffffffff, 7e46a09e667f3bcc` |
+| to_radians | 145 | 0.499016843285 at `00000056` | 145 | 0.499016843285 at `0000000000000056` |
+| to_degrees | 141 | 0.496027734791 at `1032b940` | 141 | 0.513580815365 at `0000477d1a894a76` |
+
+The exponent sweep uses seed 3736 plus the width. The reduction inputs
+include both signs around exact high-precision multiples of π/2 and the
+closest continued-fraction cases identified by `reduction_bound.py`.
+The remaining inputs include scaled Pythagorean triples, the two legs
+on either side of a hypot overflow cutoff, and inverse images of rounding
+midpoints for angles. The Zig inputs come from the scalar asin, acos, atan
+and cbrt tests and the hypot cases in `lib/std/math`. MPFR supplies all
+expected values. [Zig tests](https://codeberg.org/ziglang/zig/src/commit/eb23216dd90ef2e031498c65824858720f78082c/lib/std/math) · [MIT](LICENSE-zig)
+
+| Input family | f32 rows | f64 rows |
+|---|---:|---:|
+| axis | 630 | 630 |
+| boundary | 270 | 270 |
+| closest-quadrant | 0 | 216 |
+| cube | 138 | 138 |
+| diagonal | 112 | 112 |
+| exponent-gap | 98 | 98 |
+| inverse-midpoint | 242 | 242 |
+| libm-bits | 0 | 24 |
+| overflow | 9 | 9 |
+| overflow-cut | 36 | 36 |
+| quadrant | 216 | 216 |
+| scaled-triple | 50 | 50 |
+| spread | 960 | 960 |
+| switch | 519 | 516 |
+| zig-hypot | 8 | 8 |
+| zig-scalar | 81 | 81 |
