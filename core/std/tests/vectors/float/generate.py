@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 
 from scalar_fixture import emit_scalar
+from transcendental_fixture import emit_transcendental
 
 
 def main():
@@ -27,6 +28,7 @@ def main():
         print('}')
 
     emit_scalar()
+    emit_transcendental()
 
 
 if __name__ == '__main__':

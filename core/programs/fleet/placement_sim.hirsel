@@ -241,23 +241,9 @@ fn erlang_b(capacity: u64, traffic: f64) -> f64 {
 }
 
 // Inverse CDF for the exponential distribution, rounded to microseconds.
-// Decompose U into m*2^e, then evaluate log(m) on [1, 2).
 fn exponential(mut random: std.rand.Pcg, mean: f64) -> u64 {
-    let u = 1.0 - std.rand.float64(mut random)
-    let bits = float.to_bits64(u)
-    let exponent: f64 = float.from_int(1023u64 - (bits >> 52))
-    let m = float.from_bits64((bits & 0x000fffffffffffff) | 0x3ff0000000000000)
-    let z = (m - 1.0) / (m + 1.0)
-    let r = z * z
-    let mut term = z
-    let mut sum = z
-    for i in 1u64 .. 18 {
-        term *= r
-        let denominator: f64 = float.from_int(2 * i + 1)
-        sum += term / denominator
-    }
-    let delay: Result[u64, FloatError] = float.to_int(mean * (exponent * 0.6931471805599453 - 2.0 *
-        sum) + 0.5)
+    let u = std.rand.float64(mut random)
+    let delay: Result[u64, FloatError] = float.to_int(-mean * float.log1p(-u) + 0.5)
     result.unwrap(delay)
 }
 

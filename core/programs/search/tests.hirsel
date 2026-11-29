@@ -391,30 +391,6 @@ fn run_query(mut db: store.Db, docs: Docs, text: search.Text[u64, Doc], take ste
     }
 }
 
-// ln(1 + x), written for the model: the same reduction the Python oracle's
-// constants were checked against, so the model and the index score a row
-// with the same floating-point operations.
-fn model_log_one_plus(x: f64) -> f64 {
-    let (exponent, z) = if float.le(x, 1.0) {
-        (0u64, x / (2.0 + x))
-    } else {
-        let bits = float.to_bits64(1.0 + x)
-        let exponent = (bits >> 52) - 1023
-        let mantissa = float.from_bits64((bits & 0x000fffffffffffff) | 0x3ff0000000000000)
-        (exponent, (mantissa - 1.0) / (mantissa + 1.0))
-    }
-    let ratio = z * z
-    let mut sum = z
-    let mut power = z
-    for i in 1u64 .. 18 {
-        power *= ratio
-        let denominator: f64 = float.from_int(2 * i + 1)
-        sum += power / denominator
-    }
-    let e: f64 = float.from_int(exponent)
-    e * 0.6931471805599453 + 2.0 * sum
-}
-
 // The model's brute force: tokenize every present row, count N, the token
 // sum and each query term's document frequency over the rows, score each
 // row that holds a query term (terms in first-appearance order, k1 = 1.2,
@@ -465,7 +441,7 @@ fn model_ranking(model: List[Option[String]], q: String) -> List[(u64, f64)] {
         }
         let found: f64 = float.from_int(df)
         let absent: f64 = float.from_int(list.len(rows) - df)
-        list.push(mut weights, model_log_one_plus((absent + 0.5) / (found + 0.5)))
+        list.push(mut weights, float.log1p((absent + 0.5) / (found + 0.5)))
     }
     for (key, tokens) in rows {
         let size: f64 = float.from_int(list.len(tokens))

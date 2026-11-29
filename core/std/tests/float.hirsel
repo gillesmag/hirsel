@@ -1069,3 +1069,33 @@ fn ieee64_clamp_nan() -> f64 {
 fn ieee64_clamp_inverted() -> f64 {
     float.clamp(float.NAN, 2.0, 1.0)
 }
+
+// expect: run exp_log32() = 1363
+fn exp_log32() -> u64 {
+    exp_log32_check()
+}
+
+// expect: run power32() = 507
+fn power32() -> u64 {
+    power32_check()
+}
+
+// expect: run hyperbolic32() = 801
+fn hyperbolic32() -> u64 {
+    hyperbolic32_check()
+}
+
+// expect: run exp_log64() = 1506
+fn exp_log64() -> u64 {
+    exp_log64_check()
+}
+
+// expect: run power64() = 684
+fn power64() -> u64 {
+    power64_check()
+}
+
+// expect: run hyperbolic64() = 798
+fn hyperbolic64() -> u64 {
+    hyperbolic64_check()
+}

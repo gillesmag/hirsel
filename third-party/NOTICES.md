@@ -57,6 +57,8 @@ upstream license texts under the bundle's `notices/` directory; see
 | Rust libm | Scalar fused and subnormal remainder regression inputs, with exact recomputed results. | `core/std/tests/vectors/float/scalar.txt` | rust-lang/libm `8f7436d260f000f054042545bb6e4c0d99fe35b2` | MIT, `core/std/tests/vectors/float/LICENSE-libm` |
 | Rust compiler-builtins | Two additional fused multiply-add input triples, with exact recomputed results. | `core/std/tests/vectors/float/scalar.txt` | rust-lang/compiler-builtins `dd361f6d6de551a4f41db023fbc19ac7419e272a` | MIT, `core/std/tests/vectors/float/LICENSE-compiler-builtins` |
 | Zig standard library | Binary32 and binary64 neighbor and ilogb inputs and integer gcd/lcm inputs. Zig contributors. | `core/std/tests/vectors/float/scalar.txt`, `core/std/tests/vectors/int/number_theory.txt` | ziglang/zig `eb23216dd90ef2e031498c65824858720f78082c` | MIT, `core/std/tests/vectors/float/LICENSE-zig` |
+| Rust compiler-builtins | Binary32 exp and asinh regression inputs and binary32/binary64 tanh regressions from `libm-test/src/generate/case_list.rs`. | `core/std/tests/vectors/float/transcendental_upstream.txt` | rust-lang/compiler-builtins `dd361f6d6de551a4f41db023fbc19ac7419e272a` | MIT, `core/std/tests/vectors/float/LICENSE-compiler-builtins` |
+| Zig standard library | Scalar expm1, log1p, pow and hyperbolic test inputs. Zig contributors. | `core/std/tests/vectors/float/transcendental_upstream.txt` | ziglang/zig `eb23216dd90ef2e031498c65824858720f78082c` | MIT, `core/std/tests/vectors/float/LICENSE-zig` |
 
 Where an upstream offers MIT or Apache-2.0, the MIT option is used.
 

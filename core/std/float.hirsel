@@ -1818,10 +1818,28 @@ fn exp_with_tail(x: f64, xtail: f64) -> f64 {
             float.from_bits64(0x7ff0000000000000)
         }
     }
+    let (sbits, tmp, ki) = exp_reduction(x, xtail)
+    exp_scaled(sbits, tmp, ki, large)
+}
+
+fn exp_scaled(sbits: u64, tmp: f64, ki: u64, large: bool) -> f64 {
+    if large {
+        return exp_near_range_end(tmp, sbits, ki)
+    }
+    let scale = float.from_bits64(sbits)
+    scale + scale * tmp
+}
+
+// Table scale (with a possibly wrapped exponent), relative correction, and reduction index.
+fn exp_reduction(x: f64, xtail: f64) -> (u64, f64, u64) {
     let shifted = EXP_INVLN2N * x + EXP_SHIFT
     let ki = float.to_bits64(shifted)
     let kd = shifted - EXP_SHIFT
     let r = x + kd * EXP_NEGLN2HIN + kd * EXP_NEGLN2LON + xtail
+    exp_cell(ki, r)
+}
+
+fn exp_cell(ki: u64, r: f64) -> (u64, f64, u64) {
     let idx = 2 * (ki % 128)
     let tail = float.from_bits64(EXP_TAB[idx])
     // The bits of 2^(k/N): a valid double while -1023 N < k < 1024 N.
@@ -1829,11 +1847,7 @@ fn exp_with_tail(x: f64, xtail: f64) -> f64 {
     let r2 = r * r
     // e^x = 2^(k/N) e^r ~= scale + scale x (tail + e^r - 1).
     let tmp = tail + r + r2 * (EXP_C2 + r * EXP_C3) + r2 * r2 * (EXP_C4 + r * EXP_C5)
-    if large {
-        return exp_near_range_end(tmp, sbits, ki)
-    }
-    let scale = float.from_bits64(sbits)
-    scale + scale * tmp
+    (sbits, tmp, ki)
 }
 
 // 512 <= |x| < 1024: scale's exponent may be out of range, so it is formed 2^1009 lower
@@ -3267,4 +3281,346 @@ pub fn midpoint_f32(x: f32, y: f32) -> f32 {
 /// Returns 1/x rounded once in the input width.
 pub fn recip_f32(x: f32) -> f32 {
     1.0 / x
+}
+
+// The error-free sum retains the low word even when a and b nearly cancel.
+fn sum_parts(a: f64, b: f64) -> (f64, f64) {
+    let s = a + b
+    let v = s - a
+    (s, (a - (s - v)) + (b - v))
+}
+
+// log(hi + lo), with hi positive, finite and lo at most half an ulp of hi.
+fn log_sum(hi: f64, lo: f64) -> f64 {
+    let (h, l) = log_parts(float.to_bits64(hi))
+    let r = lo / hi
+    h + (l + float.mul_add(-0.5 * r, r, r))
+}
+
+/// Two raised to x. Representable integral powers are exact.
+pub fn exp2(x: f64) -> f64 {
+    if float.le(x, -1075.0) {
+        return 0.0
+    }
+    if float.ge(x, 1024.0) {
+        return INFINITY
+    }
+    if is_nan(x) {
+        return x
+    }
+    // Reduce in base two. Integral x selects the unit table entry with r = 0.
+    let shifted = x * 128.0 + EXP_SHIFT
+    let cell = (shifted - EXP_SHIFT) / 128.0
+    let (sbits, tmp, ki) = exp_cell(float.to_bits64(shifted), (x - cell) * LN_2)
+    exp_scaled(sbits, tmp, ki, float.ge(float.abs(x), 512.0))
+}
+
+// exp(x)-1 as a sum on |x| <= 1/2. Horner evaluates the Taylor terms
+// from x^2/2 through x^17/17!, so subtraction near zero never loses x.
+fn small_expm1(x: f64) -> (f64, f64) {
+    let mut p: f64 = 1.0
+    for i in 0u64 .. 15 {
+        let n: f64 = float.from_int(17u64 - i)
+        p = float.mul_add(x / n, p, 1.0)
+    }
+    // The final linear term and its correction stay separate.
+    let square = x * x
+    let c = 0.5 * p
+    let t = square * c
+    let (h, l) = sum_parts(x, t)
+    (h, l + float.mul_add(square, c, -t) + float.mul_add(x, x, -square) * c)
+}
+
+// Return exp(x)-1 and its low word away from overflow. Form scale-1 and
+// the table's correction separately so subtracting one does not lose a bit.
+fn expm1_parts(x: f64) -> (f64, f64) {
+    if float.le(float.abs(x), 0.5) {
+        return small_expm1(x)
+    }
+    let (sbits, tmp, _) = exp_reduction(x, 0.0)
+    let scale = float.from_bits64(sbits)
+    let (h, l) = sum_parts(scale, -1.0)
+    let correction = scale * tmp
+    let (y, e) = sum_parts(h, correction)
+    (y, e + l + float.mul_add(scale, tmp, -correction))
+}
+
+/// exp(x)-1, preserving signed zero and small differences from one.
+pub fn expm1(x: f64) -> f64 {
+    if float.lt(x, -38.0) {
+        return -1.0
+    }
+    if float.gt(x, 512.0) || is_nan(x) {
+        return exp(x)
+    }
+    if float.lt(float.abs(x), 0.0000000000000001) {
+        return x
+    }
+    let (h, l) = expm1_parts(x)
+    h + l
+}
+
+fn scaled_log(x: f64, factor: f64, tail: f64) -> f64 {
+    if !float.gt(x, 0.0) || !is_finite(x) {
+        return ln(x)
+    }
+    let (h, l) = log_parts(float.to_bits64(x))
+    float.mul_add(h, factor, h * tail + l * factor)
+}
+
+/// Base-two logarithm. Powers of two have exact integer results.
+pub fn log2(x: f64) -> f64 {
+    scaled_log(x, LOG2_E, 2.0355273740931033e-17)
+}
+
+/// Base-ten logarithm.
+pub fn log10(x: f64) -> f64 {
+    scaled_log(x, LOG10_E, 1.0983196502167651e-17)
+}
+
+/// Natural logarithm of 1+x, preserving the part lost when forming 1+x.
+pub fn log1p(x: f64) -> f64 {
+    if float.eq(x, -1.0) {
+        return NEG_INFINITY
+    }
+    if float.lt(x, -1.0) {
+        return NAN
+    }
+    if !is_finite(x) || float.lt(float.abs(x), 0.0000000000000001) {
+        return x
+    }
+    let (h, l) = sum_parts(1.0, x)
+    log_sum(h, l)
+}
+
+/// ln(x)/ln(base) in the input width. The base must be finite, positive and unequal to one.
+pub fn log(x: f64, base: f64) -> f64 {
+    if !is_finite(base) || !float.gt(base, 0.0) || float.eq(base, 1.0) {
+        return NAN
+    }
+    ln(x) / ln(base)
+}
+
+/// Integer power. Every i32 exponent converts exactly to binary64.
+pub fn powi(x: f64, n: i32) -> f64 {
+    pow(x, float.from_int(n))
+}
+
+// Half of exp(a), with its low word. Adjust the table exponent before scaling,
+// including when exp(a) itself would overflow. At the last finite input
+// the table can round up to 2^1024; form that cell at half scale first.
+fn half_exp(a: f64) -> (f64, f64) {
+    let (bits, tmp, _) = exp_reduction(a, 0.0)
+    let quarter = float.from_bits64(int.wrapping_sub(bits, 2u64 << 52))
+    let q = float.mul_add(quarter, tmp, quarter)
+    let l = float.mul_add(quarter, tmp, quarter - q)
+    (2.0 * q, 2.0 * l)
+}
+
+fn hyperbolic_sum(a: f64, sign: f64) -> f64 {
+    if is_nan(a) {
+        return a
+    }
+    if float.gt(a, 711.0) {
+        return INFINITY
+    }
+    let (h, l) = half_exp(a)
+    if float.gt(a, 32.0) {
+        return h
+    }
+    let r = 0.25 / h
+    let low_r = (float.mul_add(-r, h, 0.25) - r * l) / h
+    let (s, e) = sum_parts(h, sign * r)
+    s + (e + l + sign * low_r)
+}
+
+/// Hyperbolic sine. Odd, including for signed zeros and infinities.
+pub fn sinh(x: f64) -> f64 {
+    let a = float.abs(x)
+    if float.le(a, 0.5) {
+        // sinh(x) = x + x^3/3! + ... . The next term is below 2^-73.
+        let z = x * x
+        let mut p: f64 = 1.0
+        for i in 0u64 .. 7 {
+            let n = 17u64 - 2 * i
+            let divisor: f64 = float.from_int(n * (n - 1))
+            p = float.mul_add(z / divisor, p, 1.0)
+        }
+        return copysign(float.mul_add(a * z, p / 6.0, a), x)
+    }
+    copysign(hyperbolic_sum(a, -1.0), x)
+}
+
+/// Hyperbolic cosine. The half-exponential remains finite above the exp overflow threshold.
+pub fn cosh(x: f64) -> f64 {
+    let a = float.abs(x)
+    if float.lt(a, 0.5) {
+        let (t, l) = small_expm1(a)
+        return float.mul_add(0.5 * t, (t + l) / (1.0 + t), 1.0)
+    }
+    hyperbolic_sum(a, 1.0)
+}
+
+/// Hyperbolic tangent with signed saturation at one.
+pub fn tanh(x: f64) -> f64 {
+    let a = float.abs(x)
+    if is_nan(x) || float.lt(a, 0.00000001) {
+        return x
+    }
+    if float.ge(a, 20.0) {
+        return copysign(1.0, x)
+    }
+    let (h, l) = expm1_parts(2.0 * a)
+    let (d, e) = sum_parts(2.0, h)
+    let q = h / d
+    copysign(q + (float.mul_add(-q, d, h) + l - q * (e + l)) / d, x)
+}
+
+// log(a + sqrt(a^2 +/- 1)). Large a uses ln(2a) without forming 2a.
+// For acosh, (a-1)(a+1) preserves the small radicand next to one.
+fn inverse_hyperbolic(a: f64, plus: bool) -> f64 {
+    if float.gt(a, 134217728.0) {
+        let (h, l) = log_parts(float.to_bits64(a))
+        let (s, e) = sum_parts(h, LN2_HI)
+        return s + (e + l + LN2_LO)
+    }
+    let (rad, tail) = if plus {
+        let square = a * a
+        let (s, e) = sum_parts(1.0, square)
+        (s, e + float.mul_add(a, a, -square))
+    } else {
+        let d = a - 1.0
+        let (s, e) = sum_parts(a, 1.0)
+        let prod = d * s
+        (prod, float.mul_add(d, s, -prod) + d * e)
+    }
+    let root = float.sqrt(rad)
+    let correction = (float.mul_add(-root, root, rad) + tail) / (2.0 * root)
+    let (s, e) = sum_parts(a, root)
+    log_sum(s, e + correction)
+}
+
+/// Inverse hyperbolic sine, preserving signed zero and infinity.
+pub fn asinh(x: f64) -> f64 {
+    let a = float.abs(x)
+    if !is_finite(x) || float.lt(a, 0.00000001) {
+        return x
+    }
+    copysign(inverse_hyperbolic(a, true), x)
+}
+
+/// Inverse hyperbolic cosine on [1,+infinity].
+pub fn acosh(x: f64) -> f64 {
+    if float.lt(x, 1.0) {
+        return NAN
+    }
+    if float.eq(x, 1.0) {
+        return 0.0
+    }
+    if !is_finite(x) {
+        return x
+    }
+    inverse_hyperbolic(x, false)
+}
+
+/// Inverse hyperbolic tangent. The endpoints return signed infinity.
+pub fn atanh(x: f64) -> f64 {
+    let a = float.abs(x)
+    if float.gt(a, 1.0) {
+        return NAN
+    }
+    if float.eq(a, 1.0) {
+        return copysign(INFINITY, x)
+    }
+    if is_nan(x) || float.lt(a, 0.00000001) {
+        return x
+    }
+    let (d, e) = sum_parts(1.0, -a)
+    let q = (2.0 * a) / d
+    let r = (float.mul_add(-q, d, 2.0 * a) - q * e) / d
+    let (s, l) = sum_parts(1.0, q)
+    copysign(0.5 * log_sum(s, l + r), x)
+}
+
+/// Binary32 exp, evaluated with a binary64 intermediate.
+pub fn exp_f32(x: f32) -> f32 {
+    float.narrow(exp(float.widen(x)))
+}
+
+/// Binary32 exp2, evaluated with a binary64 intermediate.
+pub fn exp2_f32(x: f32) -> f32 {
+    float.narrow(exp2(float.widen(x)))
+}
+
+/// Binary32 expm1, evaluated with a binary64 intermediate.
+pub fn expm1_f32(x: f32) -> f32 {
+    float.narrow(expm1(float.widen(x)))
+}
+
+/// Binary32 ln, evaluated with a binary64 intermediate.
+pub fn ln_f32(x: f32) -> f32 {
+    float.narrow(ln(float.widen(x)))
+}
+
+/// Binary32 log2, evaluated with a binary64 intermediate.
+pub fn log2_f32(x: f32) -> f32 {
+    float.narrow(log2(float.widen(x)))
+}
+
+/// Binary32 log10, evaluated with a binary64 intermediate.
+pub fn log10_f32(x: f32) -> f32 {
+    float.narrow(log10(float.widen(x)))
+}
+
+/// Binary32 log1p, evaluated with a binary64 intermediate.
+pub fn log1p_f32(x: f32) -> f32 {
+    float.narrow(log1p(float.widen(x)))
+}
+
+/// Binary32 pow, evaluated with a binary64 intermediate.
+pub fn pow_f32(x: f32, y: f32) -> f32 {
+    float.narrow(pow(float.widen(x), float.widen(y)))
+}
+
+/// Binary32 powi, evaluated with a binary64 intermediate.
+pub fn powi_f32(x: f32, n: i32) -> f32 {
+    float.narrow(powi(float.widen(x), n))
+}
+
+/// Binary32 sinh, evaluated with a binary64 intermediate.
+pub fn sinh_f32(x: f32) -> f32 {
+    float.narrow(sinh(float.widen(x)))
+}
+
+/// Binary32 cosh, evaluated with a binary64 intermediate.
+pub fn cosh_f32(x: f32) -> f32 {
+    float.narrow(cosh(float.widen(x)))
+}
+
+/// Binary32 tanh, evaluated with a binary64 intermediate.
+pub fn tanh_f32(x: f32) -> f32 {
+    float.narrow(tanh(float.widen(x)))
+}
+
+/// Binary32 asinh, evaluated with a binary64 intermediate.
+pub fn asinh_f32(x: f32) -> f32 {
+    float.narrow(asinh(float.widen(x)))
+}
+
+/// Binary32 acosh, evaluated with a binary64 intermediate.
+pub fn acosh_f32(x: f32) -> f32 {
+    float.narrow(acosh(float.widen(x)))
+}
+
+/// Binary32 atanh, evaluated with a binary64 intermediate.
+pub fn atanh_f32(x: f32) -> f32 {
+    float.narrow(atanh(float.widen(x)))
+}
+
+/// ln_f32(x)/ln_f32(base), including the binary32 division.
+pub fn log_f32(x: f32, base: f32) -> f32 {
+    if !is_finite_f32(base) || !float.gt(base, 0.0) || float.eq(base, 1.0) {
+        return NAN_F32
+    }
+    ln_f32(x) / ln_f32(base)
 }

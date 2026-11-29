@@ -1,7 +1,7 @@
 hirsel.laws 1
 search@1/example/find_document src=8184d73359d32b64 sig=e4abab42e0d8a7bc run=b1818af2b24835d3 bug=- oracle=- rows=pending
-search@1/tests/block_max_differential src=6c2b1f1dda83aaf6 sig=4c84b2d459f547a2 run=b1818af2b24835d3 bug=3227d9ee6098eb7d oracle=3198b63929895f76 rows=pending
-search@1/tests/bm25_histories src=c456309f25245148 sig=f5b488eede2c45fa run=b1818af2b24835d3 bug=0c5220c1d57d6b6f oracle=3198b63929895f76 rows=pending
+search@1/tests/block_max_differential src=27afb4fb0833aabd sig=a8c298334b868dc7 run=b1818af2b24835d3 bug=3227d9ee6098eb7d oracle=3198b63929895f76 rows=pending
+search@1/tests/bm25_histories src=b9c9a2391397294f sig=e55e016cb49bf044 run=b1818af2b24835d3 bug=0c5220c1d57d6b6f oracle=3198b63929895f76 rows=pending
 search@1/tests/filtered_top_k src=cba6e2a36f96ab0f sig=d4ee5c70b055ccc9 run=b1818af2b24835d3 bug=- oracle=- rows=pending
 search@1/tests/read_only_search_form_b_law src=de25685f79451411 sig=26e0d6d73e894386 run=ea720f3846592392 bug=7f2ff24c33aaa243 oracle=86f8a649ffeff023 rows=pending
 search@1/tests/search_merge_page src=d9ea3d489ce7f513 sig=8819a0d1d4e28f54 run=b1818af2b24835d3 bug=- oracle=- rows=pending

@@ -28,9 +28,9 @@
     "reason": "hirsel-fmt-width-wrap-3525"
   },
   "core/std/float.hirsel": {
-    "lines": 3270,
-    "raise_revision": 6,
-    "reason": "std-math-slice1-3701: keep both exact float widths and their shared IEEE kernels in std.float"
+    "lines": 3626,
+    "raise_revision": 7,
+    "reason": "std-math-slice2-3720: both widths and their shared exp/log and hyperbolic reductions belong in std.float"
   },
   "core/std/http.hirsel": {
     "lines": 3529,

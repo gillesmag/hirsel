@@ -568,7 +568,7 @@ fn increase(mut b: Bwe, r: f64, now_ns: u64) {
             let p = f / float.ceil(f / 9600.0)
             b.a + fmax(1000.0, 0.5 * fmin(t / response, 1.0) * p)
         }
-        None => b.a + fmax(1000.0, (float.exp(t * LN_108) - 1.0) * b.a),
+        None => b.a + fmax(1000.0, float.expm1(t * LN_108) * b.a),
     }
     let capped = fmin(next, 1.5 * r)
     set(mut b, capped, now_ns)

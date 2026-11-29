@@ -598,7 +598,7 @@ estimate `L`, truncated. Both start at `start_bps` clamped to the configured
 range. The controller uses the GCC delay model with a trendline detector,
 a windowed acknowledged rate, and the integer loss model below in place of
 draft-02 §6's classic loss rule. Given identical feedback and times,
-estimates agree to the bit. Float expressions use SEM-2 and `std.float.exp`.
+estimates agree to the bit. Float expressions use SEM-2 and `std.float.expm1`.
 Detector times are milliseconds unless stated otherwise.
 
 ### Delay estimate
@@ -659,7 +659,7 @@ Normal moves Decrease to Hold and Hold to Increase, and keeps Increase.
   Here `r` is the last supplied RTT (initially zero) plus the response
   allowance in seconds, `f = A / frame_rate`, and
   `p = f / ceil(f / packet_size_ceiling)` in bits. Away from convergence,
-  add the larger of the minimum increment and `(exp(t · log_factor) − 1) · A`.
+  add the larger of the minimum increment and `expm1(t · log_factor) · A`.
   Then cap `A` at `ceiling_factor · R`, even if that lowers it.
 - **Decrease.** Wait one RTT clamped to the decrease interval bounds, using
   the unknown-RTT interval if necessary. The first change needs no wait.

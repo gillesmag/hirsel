@@ -58,6 +58,49 @@ exactly when y is an odd integer. This sign rule includes signed zero and
 infinity, including results from underflow and overflow. Subnormal operands
 and results follow the same rules as other binary64 values.
 
+## Exponentials, logarithms and hyperbolic functions
+
+The unsuffixed functions return binary64. Their `_f32` counterparts return
+binary32. Error is measured in ulps at the magnitude of the exact result,
+with a minimum spacing of one destination subnormal. The evaluator,
+Cranelift and LLVM return the same bits.
+
+| Operations | Binary32 maximum error | Binary64 maximum error |
+|---|---|---|
+| `exp` | 1 ulp | 0.511 ulp |
+| `ln` | 1 ulp | 0.501 ulp |
+| `pow`, `powi` | 1 ulp | 0.55 ulp |
+| `exp2`, `expm1`, `log2`, `log10`, `log1p` | 1 ulp | 1 ulp |
+| `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh` | 1 ulp | 1 ulp |
+
+`exp2(n)` gives the exact power of two whenever it is representable.
+`exp` and `exp2` return one at either zero and positive zero at negative
+infinity. Both return positive infinity at positive infinity. `expm1(x)`
+computes exp(x) − 1, preserves signed zero, and returns −1 or +∞ at the
+respective infinities.
+
+`log2` and `log10` follow the domain and special values of `ln`.
+`log2` of a positive power of two is its exact exponent, including for
+subnormals. `log1p(x)` computes ln(1+x), retains signed zero, returns −∞
+at −1, and returns canonical NaN below −1. `log(x, base)` divides the two
+width-specific natural logarithms using SEM-2 division. A nonfinite base,
+a nonpositive base or a base of one gives canonical NaN. The contract for
+`log` specifies the bits of that composition.
+
+`pow_f32` follows the special-case precedence above. `powi(x, n: i32)`
+and `powi_f32` use the exact signed integer exponent, including its parity
+above 2²⁴ and at i32 MIN.
+
+The odd hyperbolic functions preserve signed zero. `sinh` and `asinh`
+preserve signed infinities. `tanh` maps the infinities to signed one.
+`cosh` gives one at either zero and +∞ at either infinity. `acosh(1)`
+is +0, `acosh(+∞)` is +∞, and arguments below one give canonical NaN.
+`atanh` returns signed infinity at ±1 and canonical NaN outside [−1,1].
+NaN inputs produce canonical NaN under the power precedence above.
+
+The corpus publishes row counts and worst measured inputs at each width.
+[Float contract vectors](../tests/vectors/float/README.md#exponentials-logarithms-and-hyperbolic-functions)
+
 ## Exact scalar operations
 
 The unsuffixed math names take f64 and return f64 where the result is a float.
