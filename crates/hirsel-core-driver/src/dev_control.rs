@@ -1,4 +1,4 @@
-use super::{CONTROL_POLL, Error, STOP, fallback_sources, source_state, sources, stopped};
+use super::{CONTROL_POLL, Error, STOP, fallback_sources, link, source_state, sources, stopped};
 use crate::operator_cli::{
     finite::{Envelope, Failure},
     wait::Wait,
@@ -38,7 +38,10 @@ pub(super) fn edit(paths: &[PathBuf]) -> String {
 }
 
 #[derive(Clone)]
-pub(super) struct State(Arc<Mutex<Session>>);
+pub(super) struct State {
+    session: Arc<Mutex<Session>>,
+    link: Option<link::Control>,
+}
 
 struct Session {
     id: String,
@@ -49,25 +52,28 @@ struct Session {
 }
 
 impl State {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(link: Option<link::Control>) -> Self {
         let started = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default();
-        Self(Arc::new(Mutex::new(Session {
-            id: format!("{}-{}", std::process::id(), started.as_nanos()),
-            counter: 0,
-            active: None,
-            receipts: VecDeque::new(),
-            stopping: false,
-        })))
+        Self {
+            session: Arc::new(Mutex::new(Session {
+                id: format!("{}-{}", std::process::id(), started.as_nanos()),
+                counter: 0,
+                active: None,
+                receipts: VecDeque::new(),
+                stopping: false,
+            })),
+            link,
+        }
     }
 
     pub(super) fn active(&self, active: Option<Value>) {
-        self.0.lock().unwrap().active = active;
+        self.session.lock().unwrap().active = active;
     }
 
     pub(super) fn begin(&self, edit: String) -> io::Result<u64> {
-        let mut state = self.0.lock().unwrap();
+        let mut state = self.session.lock().unwrap();
         let sequence = state
             .counter
             .checked_add(1)
@@ -82,7 +88,7 @@ impl State {
     }
 
     pub(super) fn finish(&self, outcome: &str, superseded: Option<Value>) -> Value {
-        let mut state = self.0.lock().unwrap();
+        let mut state = self.session.lock().unwrap();
         let active = json!(state.active);
         let receipt = state.receipts.back_mut().expect("finish follows begin");
         receipt["active"] = active;
@@ -92,7 +98,7 @@ impl State {
     }
 
     pub(super) fn snapshot(&self) -> Value {
-        let state = self.0.lock().unwrap();
+        let state = self.session.lock().unwrap();
         summary(&state, state.receipts.back())
     }
 }
@@ -192,27 +198,50 @@ fn serve(mut peer: UnixStream, state: &State) -> io::Result<()> {
     hirsel_host_tools::socket_option(peer.set_write_timeout(Some(IO_WAIT)))?;
     let mut request = Vec::new();
     (&mut peer).take(MESSAGE_BYTES).read_to_end(&mut request)?;
-    let mut state = state.0.lock().unwrap();
+    let link = state.link.clone();
     let mut reply = match request.as_slice() {
-        b"status" => summary(&state, state.receipts.back()),
+        b"status" => {
+            let session = state.session.lock().unwrap();
+            summary(&session, session.receipts.back())
+        }
         b"stop" => {
-            state.stopping = true;
+            let mut session = state.session.lock().unwrap();
+            session.stopping = true;
             STOP.store(true, Ordering::Relaxed);
-            summary(&state, state.receipts.back())
+            summary(&session, session.receipts.back())
+        }
+        b"link open" => link
+            .as_ref()
+            .map(link::Control::open)
+            .unwrap_or_else(|| json!({"address":null})),
+        b"link cut" => link
+            .as_ref()
+            .map(link::Control::cut)
+            .unwrap_or_else(|| json!({"address":null})),
+        bytes if bytes.strip_prefix(b"link hold ").is_some() => {
+            let direction =
+                std::str::from_utf8(&bytes[10..]).map_err(|_| io::ErrorKind::InvalidInput)?;
+            link.as_ref()
+                .map(|control| control.hold(direction))
+                .transpose()?
+                .unwrap_or_else(|| json!({"address":null}))
         }
         bytes if bytes.len() == 64 => {
-            let receipt = state.receipts.iter().rev().find(|entry| {
+            let session = state.session.lock().unwrap();
+            let receipt = session.receipts.iter().rev().find(|entry| {
                 entry["attempted"]["edit"]
                     .as_str()
                     .is_some_and(|edit| edit.as_bytes() == bytes)
             });
-            receipt.cloned().unwrap_or_else(|| summary(&state, None))
+            receipt.cloned().unwrap_or_else(|| summary(&session, None))
         }
         _ => return Err(io::ErrorKind::InvalidInput.into()),
     };
-    reply["stopping"] = json!(state.stopping || stopped());
-    reply["session"] = json!(state.id);
-    drop(state);
+    {
+        let session = state.session.lock().unwrap();
+        reply["stopping"] = json!(session.stopping || stopped());
+        reply["session"] = json!(session.id);
+    }
     serde_json::to_writer(&mut peer, &reply)?;
     Ok(())
 }
@@ -302,8 +331,42 @@ pub(crate) fn run(req: hirsel_cli_args::Request<hirsel_cli_args::DevControlOptio
     let mut env = Envelope::read(req.command.name);
     env.contract = "wait";
     let action = || -> Result<(), Failure> {
-        let socket = project(req.positional.as_deref(), &mut env)?;
+        let directory = if req.command.name == "dev link hold" {
+            req.arguments.first().map(String::as_str)
+        } else {
+            req.positional.as_deref()
+        };
+        let socket = project(directory, &mut env)?;
         let wait = Wait::start(None)?;
+        if req.command.name.starts_with("dev link") {
+            let command = match req.command.name {
+                "dev link hold" => match req.positional.as_deref() {
+                    Some(direction @ ("in" | "out" | "both")) => {
+                        format!("link hold {direction}").into_bytes()
+                    }
+                    _ => {
+                        return Err(Failure::input(
+                            "direction",
+                            "dev link hold expects in, out or both",
+                        ));
+                    }
+                },
+                "dev link open" => b"link open".to_vec(),
+                "dev link cut" => b"link cut".to_vec(),
+                _ => unreachable!(),
+            };
+            let reply = query(&socket, &command)?
+                .ok_or_else(|| Failure::blocked("Unavailable", "no live dev session"))?;
+            if reply["address"].is_null() {
+                return Err(Failure::blocked(
+                    "Unavailable",
+                    "the dev session was not started with --link",
+                ));
+            }
+            env.result = reply;
+            env.outcome = json!({"kind":"Link","effect":"applied"});
+            return Ok(());
+        }
         if req.command.name == "dev stop" {
             let reply = query(&socket, b"stop")?
                 .ok_or_else(|| Failure::blocked("Unavailable", "no live dev session"))?;

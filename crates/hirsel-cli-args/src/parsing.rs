@@ -119,12 +119,18 @@ impl<T: Clone + std::fmt::Debug + Sync> CommandSchema for Schema<T> {
                 request.positional = Some(argument);
             } else if matches!(self.positionals, Positionals::Many)
                 || request.arguments.is_empty()
-                    && matches!(self.positionals, Positionals::Pair | Positionals::Sql)
+                    && matches!(
+                        self.positionals,
+                        Positionals::Pair | Positionals::OneOrPair | Positionals::Sql
+                    )
             {
                 request.arguments.push(argument);
             } else {
                 return Err(format!("unexpected argument `{argument}` for {name}").into());
             }
+        }
+        if matches!(self.positionals, Positionals::OneOrPair) && request.positional.is_none() {
+            return Err(format!("{name} requires an operand").into());
         }
         if matches!(
             self.positionals,
@@ -173,6 +179,7 @@ impl<T: Clone + std::fmt::Debug + Sync> CommandSchema for Schema<T> {
             Positionals::None => "none",
             Positionals::One => "one",
             Positionals::Pair => "pair",
+            Positionals::OneOrPair => "one_or_pair",
             Positionals::Many => "many",
             Positionals::Sql => "sql",
             Positionals::Tail => "guest_tail",

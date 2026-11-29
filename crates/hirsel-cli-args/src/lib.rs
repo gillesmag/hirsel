@@ -193,7 +193,15 @@ commands! {
     "dev", "dev [DIR] [--listen ADDR] [--json] [options] [-- arguments...]", "Rebuild a local place and restore its open subscriptions.";
         [DevStream] Dev(DevOption), Tail: Setting as Repeatable, SettingsFile as Once,
             HELP, SourceCore, SourceStd, Dir as Repeatable, Grant as Repeatable, Backend, Runtime, Libraries, Fresh,
-            Store, Listen, Json;
+            Store, Listen, Link, Json;
+    "dev link", "dev link <hold|open|cut>", "Control this package's dev byte relay.";
+        Simple(NoOption), Namespace: HELP;
+    "dev link hold", "dev link hold in|out|both [DIR] [--json]", "Hold relayed bytes toward the client, toward the Place, or both.";
+        DevControl(DevControlOption), OneOrPair: HELP, Json;
+    "dev link open", "dev link open [DIR] [--json]", "Release every held byte in order.";
+        DevControl(DevControlOption), One: HELP, Json;
+    "dev link cut", "dev link cut [DIR] [--json]", "Close every relayed connection and clear the holds.";
+        DevControl(DevControlOption), One: HELP, Json;
     "dev wait", "dev wait [DIR] [--json]", "Wait for the edit present at invocation to finish.";
         [DevWait] DevControl(DevControlOption), One: HELP, Json;
     "dev stop", "dev stop [DIR] [--json]", "Stop this package's running dev session.";

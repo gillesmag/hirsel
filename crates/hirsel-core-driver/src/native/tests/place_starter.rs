@@ -98,7 +98,7 @@ fn generated_place_serves_authenticated_rows_and_blobs() {
     let starting = Instant::now();
     let mut dev = Dev {
         child: command("dev")
-            .args(["--listen", "127.0.0.1:0"])
+            .args(["--listen", "127.0.0.1:0", "--link", "127.0.0.1:0"])
             .stdout(File::create(&output).unwrap())
             .stderr(File::create(&error).unwrap())
             .spawn()
@@ -108,6 +108,7 @@ fn generated_place_serves_authenticated_rows_and_blobs() {
     };
     let prefix = "hirsel dev listening on ";
     dev.wait_for(prefix);
+    dev.wait_for("hirsel dev link listening on ");
     eprintln!(
         "first dev serving took {:.3}s",
         starting.elapsed().as_secs_f64()
@@ -116,6 +117,11 @@ fn generated_place_serves_authenticated_rows_and_blobs() {
     let address = output
         .lines()
         .find_map(|line| line.strip_prefix(prefix))
+        .unwrap();
+    let link_prefix = "hirsel dev link listening on ";
+    let link = output
+        .lines()
+        .find_map(|line| line.strip_prefix(link_prefix))
         .unwrap();
     law.write(
         "app/exercise.mjs",
@@ -130,6 +136,9 @@ fn generated_place_serves_authenticated_rows_and_blobs() {
             ])
             .arg("exercise.mjs")
             .env("HIRSEL_PLACE_URL", format!("http://{address}"))
+            .env("HIRSEL_PLACE_LINK_URL", format!("http://{link}"))
+            .env("HIRSEL_BIN", &hirsel)
+            .env("XDG_RUNTIME_DIR", law.path("run"))
             .current_dir(law.path("app")),
     );
     dev.stop();

@@ -1,12 +1,16 @@
 const LOCAL_ISSUER: u8 = 2u8
 
+// Dev credentials may choose any positive lifetime up to this cap.
+const LOCAL_CREDENTIAL_MAX_LIFE_S: u64 = 3600u64
+
 const LOCAL_KEYS: String =
     "{\"keys\":[{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"kid\":\"local\",\"alg\":\"EdDSA\",\"x\":\"LOCAL_PUBLIC_KEY\"}]}"
 
 pub fn local_verifier(net: Net, clock: Clock, random: Random, tasks: Tasks) ->
     jwtbind.Verifier waits {
-    let issuer = jwtbind.issuer_defaults("https://place.local.invalid", "place-starter",
+    let mut issuer = jwtbind.issuer_defaults("https://place.local.invalid", "place-starter",
         LOCAL_ISSUER, std.jwt.allow(EdDsa))
+    issuer.max_life_s = LOCAL_CREDENTIAL_MAX_LIFE_S
     result.unwrap(jwtbind.verifier(take issuer, Static(string.from(LOCAL_KEYS)), net, System, clock,
         random, tasks))
 }

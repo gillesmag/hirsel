@@ -6,7 +6,7 @@ use crate::launcher::{
 use hirsel_cli_args::{DevOption as Opt, Request};
 use hirsel_core_ids::ContentHash;
 use hirsel_pkg::package_workspace::Workspace;
-use hirsel_sdk::{Describe, Reader, Schema};
+use hirsel_sdk::{Describe, Reader};
 use serde::{Deserialize, Serialize};
 use std::{
     ffi::OsString,
@@ -28,6 +28,10 @@ pub(crate) mod compiler;
 pub(crate) mod control;
 #[path = "dev_directory.rs"]
 mod directory;
+#[path = "dev_link.rs"]
+mod link;
+#[path = "dev_proxy.rs"]
+mod proxy;
 #[path = "dev_session.rs"]
 mod session;
 #[path = "dev_transport.rs"]
@@ -65,6 +69,7 @@ struct Options {
     fresh: bool,
     n_place: u64,
     json: bool,
+    link: Option<SocketAddr>,
 }
 
 impl Options {
@@ -102,6 +107,7 @@ impl Options {
             fresh: false,
             n_place: settings::PLACE_DEFAULT_BYTES,
             json: false,
+            link: None,
         };
         for option in invocation.options {
             let (flag, value) = match option {
@@ -116,6 +122,10 @@ impl Options {
                 }
                 Opt::Store(value) => {
                     options.store = Some(PathBuf::from(value));
+                    continue;
+                }
+                Opt::Link(value) => {
+                    options.link = Some(value.parse()?);
                     continue;
                 }
                 Opt::Fresh => {
@@ -174,6 +184,9 @@ impl Options {
         }
         if !options.listen.ip().is_loopback() {
             return Err("dev listens on a loopback address".into());
+        }
+        if options.link.is_some_and(|link| !link.ip().is_loopback()) {
+            return Err("dev link listens on a loopback address".into());
         }
         Ok(options)
     }
@@ -269,30 +282,6 @@ fn sources(server: &Path) -> Result<Vec<PathBuf>, Error> {
 
 use directory::source_state;
 
-struct Connections(Vec<thread::JoinHandle<()>>);
-
-impl Connections {
-    fn reap(&mut self) {
-        let mut i = 0;
-        while i < self.0.len() {
-            if self.0[i].is_finished() {
-                let _ = self.0.swap_remove(i).join();
-            } else {
-                i += 1;
-            }
-        }
-    }
-}
-
-impl Drop for Connections {
-    fn drop(&mut self) {
-        STOP.store(true, Ordering::Relaxed);
-        for join in self.0.drain(..) {
-            let _ = join.join();
-        }
-    }
-}
-
 #[derive(Clone, Copy, Deserialize, Serialize)]
 struct ImageRef {
     number: u64,
@@ -387,6 +376,7 @@ struct Supervisor<'a> {
     announced: bool,
     control: control::State,
     compiler: Option<compiler::Compiler>,
+    link: Option<SocketAddr>,
 }
 
 impl Supervisor<'_> {
@@ -451,6 +441,9 @@ impl Supervisor<'_> {
         if !self.announced {
             if !self.options.json {
                 println!("hirsel dev listening on {}", self.public);
+                if let Some(link) = self.link {
+                    println!("hirsel dev link listening on {link}");
+                }
                 io::stdout().flush()?;
             }
             self.announced = true;
@@ -765,49 +758,6 @@ fn open_problem(result: Result<Open, Error>) -> String {
     }
 }
 
-struct Proxy(thread::JoinHandle<io::Result<()>>);
-
-impl Proxy {
-    fn start(
-        public: TcpListener,
-        address: SocketAddr,
-        current: session::Current,
-    ) -> Result<Self, Error> {
-        let codec = Arc::new(Schema::read(hirsel_bundled::FRAME_SCHEMA)?);
-        Ok(Self(thread::Builder::new().spawn(move || {
-            let mut connections = Connections(Vec::new());
-            while !stopped() {
-                match public.accept() {
-                    Ok((stream, _)) => {
-                        // Darwin inherits O_NONBLOCK from the listener onto accepted sockets.
-                        stream.set_nonblocking(false)?;
-                        let current = Arc::clone(&current);
-                        let codec = Arc::clone(&codec);
-                        connections.0.push(thread::Builder::new().spawn(move || {
-                            if let Err(problem) = session::serve(stream, address, current, codec) {
-                                eprintln!("hirsel dev session: {problem}");
-                            }
-                        })?);
-                    }
-                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                        thread::sleep(CONTROL_POLL)
-                    }
-                    Err(error) if error.kind() == io::ErrorKind::Interrupted => (),
-                    Err(error) => return Err(error),
-                }
-                connections.reap();
-            }
-            Ok(())
-        })?))
-    }
-
-    fn stop(self) -> Result<(), Error> {
-        STOP.store(true, Ordering::Relaxed);
-        self.0.join().map_err(|_| "dev proxy thread panicked")??;
-        Ok(())
-    }
-}
-
 pub(in crate::request) fn run(invocation: Request<Opt>) -> Result<i32, Error> {
     let structured = invocation.options.contains(&Opt::Json);
     let result = supervise(invocation);
@@ -850,14 +800,20 @@ fn supervise(invocation: Request<Opt>) -> Result<i32, Error> {
         discovery.as_deref().ok(),
     )?;
     let locator = directory.load()?;
-    let control = control::State::new();
-    let control_server = control::Server::start(&options.server, control.clone())?;
     let public = TcpListener::bind(options.listen)?;
     public.set_nonblocking(true)?;
     let address = public.local_addr()?;
     let listener = TcpListener::bind(("127.0.0.1", 0))?;
+    let backend = listener.local_addr()?;
+    let relay = options
+        .link
+        .map(|address| link::Relay::start(address, backend))
+        .transpose()?;
+    let control = control::State::new(relay.as_ref().map(link::Relay::control));
+    let control_server = control::Server::start(&options.server, control.clone())?;
     let current: session::Current = Arc::new(Mutex::new(None));
-    let proxy = Proxy::start(public, listener.local_addr()?, Arc::clone(&current))?;
+    let proxy = proxy::Proxy::start(public, backend, Arc::clone(&current))?;
+    let link_address = relay.as_ref().map(link::Relay::address);
     let mut dev = Supervisor {
         options: &options,
         directory: &directory,
@@ -869,17 +825,19 @@ fn supervise(invocation: Request<Opt>) -> Result<i32, Error> {
         announced: false,
         control,
         compiler: None,
+        link: link_address,
     };
     let result = watch(&mut dev, discovery);
     dev.stop_place();
     let interrupted = stopped();
     let proxy_result = proxy.stop();
+    let link_result = relay.map_or(Ok(()), link::Relay::stop);
     drop(control_server);
-    match (result, proxy_result) {
-        (Ok(()), Ok(())) => Ok(0),
-        (Err(_), _) if interrupted => Ok(0),
-        (Err(error), _) if error.is::<HeldStore>() => Err(error),
-        (Err(error), _) | (_, Err(error)) => {
+    match (result, proxy_result, link_result) {
+        (Ok(()), Ok(()), Ok(())) => Ok(0),
+        (Err(_), _, _) if interrupted => Ok(0),
+        (Err(error), _, _) if error.is::<HeldStore>() => Err(error),
+        (Err(error), _, _) | (_, Err(error), _) | (_, _, Err(error)) => {
             eprintln!("hirsel dev: {error}");
             Ok(1)
         }

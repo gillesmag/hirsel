@@ -174,6 +174,7 @@ pub(super) enum Positionals {
     None,
     One,
     Pair,
+    OneOrPair,
     Many,
     Operation,
     DecisionOperation,

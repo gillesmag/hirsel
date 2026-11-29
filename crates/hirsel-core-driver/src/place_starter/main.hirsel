@@ -29,8 +29,8 @@ fn write_note(mut tx: store.Tx, tables: Tables, caller: runner.Caller, take edit
     if !auth.can_edit(caller) {
         return Error(Forbidden)
     }
-    if edit.id == 0u32 || edit.id > 64u32 || string.byte_len(edit.text) == 0u64 || string.byte_len(
-        edit.text) > 512u64 {
+    if edit.id == 0u32 || edit.id > 128u32 || string.byte_len(edit.text) == 0u64 || string.byte_len(
+        edit.text) > 16384u64 {
         return Error(Invalid)
     }
     let Edit(id, text: take text) = take edit

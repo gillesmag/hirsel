@@ -222,6 +222,7 @@ pub enum DevOption {
     Grant(String),
     Libraries(String),
     Listen(String),
+    Link(String),
     Runtime(String),
     SourceCore,
     SourceStd,
