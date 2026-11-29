@@ -98,9 +98,9 @@ pub fn law_shared_view_once(clock: Clock, random: Random) -> bool waits {
     }
 }
 
-fn caller_cover(tx: store.Tx, h: Qh, caller: Caller, take topic: u8) -> Result[Access[()],
-    Capacity] {
-    let allowed = result.unwrap(store.fetch(tx, h.t, 0u64))
+fn caller_cover(tx: store.Tx, h: ImageLawHandles, caller: Caller, take topic: u8) -> Result[Access[
+    ()], Capacity] {
+    let allowed = result.unwrap(store.fetch(tx, h.rows, 0u64))
     if allowed == Some(0u64) && caller == law_caller(2u64) {
         return Ok(Deny)
     }
@@ -119,26 +119,39 @@ fn caller_cover(tx: store.Tx, h: Qh, caller: Caller, take topic: u8) -> Result[A
     } else {
         "data"
     }
-    Ok(Allow(table_answer(clone(label), h.t, Included(row), Included(high))?))
+    let mut answer = table_answer(clone(label), h.rows, Included(row), Included(high))?
+    if topic == 10u8 || topic == 11u8 {
+        let length = if topic == 10u8 {
+            1u64
+        } else {
+            3u64
+        }
+        result.unwrap(cover_tail(mut answer.covers, "history", h.first, length))
+    }
+    Ok(Allow(take answer))
 }
 
-fn caller_cover_slots() -> Result[Slots[Qh], RegisterError] {
-    let mut declared = law_query_slots()?
-    slot(mut declared, "alias", code.describe(law_query_table))?
+fn projection_table(h: ImageLawHandles) -> store.Table[u64, u64] {
+    clone(h.rows)
+}
+
+fn caller_cover_slots() -> Result[Slots[ImageLawHandles], RegisterError] {
+    let mut declared = table_slot("data", code.describe(projection_table))?
+    slot(mut declared, "alias", code.describe(projection_table))?
+    slot_log(mut declared, "history", code.describe(image_first))?
     Ok(take declared)
 }
 
-fn caller_cover_place(mut r: Registry[(), Qh]) -> Result[(), RegisterError] {
+fn caller_cover_place(mut r: Registry[(), ImageLawHandles]) -> Result[(), RegisterError] {
     event(mut r, feed(code.describe(caller_cover), std.codec.of_u8()), caller_cover_slots()?,
         131072u64, DEFAULT_STEPS)
 }
 
 @test
 fn test_caller_cover_projection(c: Clock, r: Random) -> Result[(), String] waits {
-    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 67108864u64,
-        store.default_settings())))
-    let h = result.unwrap(install_subs_data(mut db))
-    set(mut db, h.t, 0u64, 1u64)
+    let (take opened, h) = image_law_db(c, r)
+    let mut db = take opened
+    set(mut db, h.rows, 0u64, 1u64)
     let mut reg = result.unwrap(placed(code.describe(caller_cover_place), 1048576u64))
     result.unwrap(bind_query_slots(mut reg, h))
     let key = {
@@ -156,8 +169,8 @@ fn test_caller_cover_projection(c: Clock, r: Random) -> Result[(), String] waits
         return Error("caller admissions were merged")
     }
     for version in 1u64 .. 3u64 {
-        set(mut db, h.t, 1u64, version * 10u64)
-        set(mut db, h.t, 2u64, version * 20u64)
+        set(mut db, h.rows, 1u64, version * 10u64)
+        set(mut db, h.rows, 2u64, version * 20u64)
         let newest = store.snapshot(db)
         let mut fenced = Fenced(sessions: map.new())
         let dues = if version == 1u64 {
@@ -200,12 +213,12 @@ fn test_caller_cover_projection(c: Clock, r: Random) -> Result[(), String] waits
     Ok(())
 }
 
-fn alternate_cover(tx: store.Tx, h: Qh, caller: Caller, take topic: u8) -> Result[Access[()],
-    Capacity] {
+fn alternate_cover(tx: store.Tx, h: ImageLawHandles, caller: Caller, take topic: u8) -> Result[
+    Access[()], Capacity] {
     caller_cover(tx, h, caller, topic)
 }
 
-fn generated_cover_place(mut r: Registry[(), Qh]) -> Result[(), RegisterError] {
+fn generated_cover_place(mut r: Registry[(), ImageLawHandles]) -> Result[(), RegisterError] {
     caller_cover_place(mut r)?
     event(mut r, feed(code.describe(alternate_cover), std.codec.of_u8()), caller_cover_slots()?,
         131072u64, DEFAULT_STEPS)
@@ -239,8 +252,8 @@ fn projection_frames(mut peer: ProjectionPeer, outbound: std.wsock.Outbound) -> 
     take frames
 }
 
-fn projection_transcript(db: store.Db, h: Qh, images: List[store.Snapshot], seed: u64, first: u64,
-    end: u64, c: Clock, r: Random, tasks: Tasks) -> Map[(u64, u64), List[Bytes]] waits {
+fn projection_transcript(db: store.Db, h: ImageLawHandles, images: List[store.Snapshot], seed: u64,
+    first: u64, end: u64, c: Clock, r: Random, tasks: Tasks) -> Map[(u64, u64), List[Bytes]] waits {
     let mut reg = result.unwrap(placed(code.describe(generated_cover_place), 1048576u64))
     result.unwrap(bind_query_slots(mut reg, h))
     let alt = result.unwrap(feed_key(feed(code.describe(alternate_cover), std.codec.of_u8()),
@@ -266,7 +279,7 @@ fn projection_transcript(db: store.Db, h: Qh, images: List[store.Snapshot], seed
     let mut relays: List[Option[RelayTell]] = list.new()
     for who in first .. end {
         // Adjacent variants isolate the registered adapter, upper bound, lower bound and slot.
-        let variant = (who - 1u64 + seed) % 8u64
+        let variant = (who - 1u64 + seed) % 10u64
         let caller = if variant == 3u64 || variant == 4u64 {
             3u64
         } else if variant == 1u64 || variant == 6u64 {
@@ -276,6 +289,8 @@ fn projection_transcript(db: store.Db, h: Qh, images: List[store.Snapshot], seed
         }
         let topic: u8 = if variant == 2u64 || variant == 3u64 {
             8u8
+        } else if variant >= 8u64 {
+            int.narrow(variant + 2u64)
         } else if variant == 4u64 || variant == 7u64 {
             9u8
         } else {
@@ -321,23 +336,28 @@ fn projection_transcript(db: store.Db, h: Qh, images: List[store.Snapshot], seed
 @test
 fn test_caller_cover_projection_differential(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     String] waits {
-    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 67108864u64,
-        store.default_settings())))
-    let h = result.unwrap(install_subs_data(mut db))
-    set(mut db, h.t, 0u64, 1u64)
+    let (take opened, h) = image_law_db(c, r)
+    let mut db = take opened
+    set(mut db, h.rows, 0u64, 1u64)
+    image_law_write(mut db, h, Fill(5u64, 0u64))
     let mut images: List[store.Snapshot] = list.new()
     list.push(mut images, store.snapshot(db))
     for turn in 1u64 .. 5u64 {
         if turn == 3u64 {
-            set(mut db, h.t, 0u64, 0u64)
+            set(mut db, h.rows, 0u64, 0u64)
         }
-        set(mut db, h.t, 1u64, turn * 11u64)
-        set(mut db, h.t, 2u64, turn * 23u64)
+        set(mut db, h.rows, 1u64, turn * 11u64)
+        set(mut db, h.rows, 2u64, turn * 23u64)
+        image_law_write(mut db, h, Fill(2u64, 0u64))
         list.push(mut images, store.snapshot(db))
     }
     for seed in 0u64 .. 6u64 {
-        let end = 9u64 + seed % 4u64
+        let end = 11u64 + seed % 4u64
         let together = projection_transcript(db, h, images, seed, 1u64, end, c, r, tasks)
+        // These peers have equal table spans and log key bounds, but distinct moving tail lengths.
+        if seed == 0u64 && map.get(together, (1u64, 9u64)) == map.get(together, (1u64, 10u64)) {
+            return Error("moving log tails produced indistinguishable frames")
+        }
         for who in 1u64 .. end {
             let alone = projection_transcript(db, h, images, seed, who, who + 1u64, c, r, tasks)
             for turn in 1u64 .. list.len(images) {

@@ -118,8 +118,8 @@ runner@1/runner/roster_diffs_served_under_sustained_messages src=5aa0e4486824e9c
 runner@1/runner/runner_online_backup_copies_without_stopping_head src=3ff18677cc1ab590 sig=2d0daf748460b2f2 run=ea720f3846592392 bug=- oracle=- rows=pending
 runner@1/runner/test_after_publication src=9fb984c11ef9e855 sig=972a874bbf9ae60e run=ea720f3846592392 bug=- oracle=- rows=pending
 runner@1/runner/test_bounced_ended_ages src=e1d90cc5ae8c0741 sig=b94f2a5ebf6ff9c0 run=dbf6722727633166 bug=- oracle=- rows=pending
-runner@1/runner/test_caller_cover_projection src=9bbe63fb5042bdbf sig=f0fadc14cdbdce23 run=b1818af2b24835d3 bug=- oracle=- rows=pending
-runner@1/runner/test_caller_cover_projection_differential src=7cd8628b453a96b0 sig=28fe1c0c40de92e1 run=dbf6722727633166 bug=- oracle=- rows=pending
+runner@1/runner/test_caller_cover_projection src=f477be1cf6e7ad75 sig=77ffa291746f1097 run=b1818af2b24835d3 bug=- oracle=- rows=pending
+runner@1/runner/test_caller_cover_projection_differential src=025f3f1d19b3b617 sig=41a430fcf44def52 run=dbf6722727633166 bug=- oracle=- rows=pending
 runner@1/runner/test_credit_recovery_two_caller src=20b595eee42dab62 sig=de7f0ee12e136199 run=c7b2a52baff70a63 bug=- oracle=- rows=pending
 runner@1/runner/test_declaration_open src=05a489759fe4b443 sig=62bafaa0594171e5 run=ea720f3846592392 bug=- oracle=- rows=pending
 runner@1/runner/test_dropped_keeps_outcomes src=2f1d596902c7ec3f sig=8d66f18dc07fd8fd run=dbf6722727633166 bug=- oracle=- rows=pending
