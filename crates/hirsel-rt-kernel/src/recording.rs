@@ -23,6 +23,23 @@ pub const C_WRITER_CALLS: usize = 7;
 pub const C_WRITE_FAILED: usize = 8;
 
 unsafe extern "Rust" {
+    /// Whether `provider` is a tape's: a capability the recording substituted.
+    #[link_name = "hirsel_rt_recording_owns"]
+    pub safe fn owns(provider: &crate::provider::Provider) -> bool;
+
+    /// The source of a substituted capability, present only during recording.
+    #[link_name = "hirsel_rt_recording_source"]
+    pub safe fn source(
+        provider: &crate::provider::Provider,
+        handle: u64,
+    ) -> Option<(crate::provider::Provider, u64)>;
+
+    /// One stream's verdict line, `replay: VERDICT at N in UNIT`, without its
+    /// newline (docs/recording.md, "Replay of a run with helpers"). A damaged
+    /// block is the file's, so it names no unit.
+    #[link_name = "hirsel_rt_recording_format_verdict"]
+    pub safe fn format_verdict(fault: fault::Fault, at_corrupt: u64, unit: &str) -> String;
+
     /// The tape writer's drain: returns once every queued recording block
     /// is in its file. The recording provider linked into the run defines it.
     #[link_name = "hirsel_rt_recording_flush"]

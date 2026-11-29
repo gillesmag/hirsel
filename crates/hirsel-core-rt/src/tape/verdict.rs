@@ -5,6 +5,7 @@ use super::*;
 /// One stream's verdict line, `replay: VERDICT at N in UNIT`, without its
 /// newline (docs/recording.md, "Replay of a run with helpers"). A damaged
 /// block is the file's, so it names no unit.
+#[unsafe(export_name = "hirsel_rt_recording_format_verdict")]
 pub(crate) fn format_verdict(fault: Fault, at_corrupt: u64, unit: &str) -> String {
     match fault {
         Fault::Diverged(d) => format!("replay: Diverged({:?}) at {} in {unit}", d.kind, d.at),

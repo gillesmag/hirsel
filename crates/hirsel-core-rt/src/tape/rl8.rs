@@ -20,10 +20,11 @@
 //!   client the next (2553's logged reading).
 use super::*;
 use crate::units_lang::{
-    Cross, hirsel_core_client_drop, hirsel_core_conn_new, hirsel_core_conn_receive,
-    hirsel_core_conn_send, hirsel_core_inbox_drop, hold,
+    hirsel_core_client_drop, hirsel_core_conn_new, hirsel_core_conn_receive, hirsel_core_conn_send,
+    hirsel_core_inbox_drop, hold,
 };
 use format::TakePoint::{self, Operation};
+use hirsel_rt_kernel::unit::cross::Cross;
 
 const PLAIN: Cross = Cross {
     bytes: 8,

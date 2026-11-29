@@ -27,11 +27,13 @@ pub(super) trait Hooks: Sync {
 
 const ISSUE: unsafe extern "C" fn(*mut u8, *mut Request, u64) -> Step = issue;
 
+#[unsafe(export_name = "hirsel_rt_recording_owns")]
 pub(crate) fn owns(provider: &Provider) -> bool {
     ptr::fn_addr_eq(provider.issue, ISSUE)
 }
 
 /// The source of a substituted capability, present only during recording.
+#[unsafe(export_name = "hirsel_rt_recording_source")]
 pub(crate) fn source(provider: &Provider, handle: u64) -> Option<(Provider, u64)> {
     let cell = cell_of(provider.state);
     cell.hooks.source(cell, handle)

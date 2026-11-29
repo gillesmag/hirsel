@@ -112,7 +112,7 @@ pub(crate) fn code_of(identity_bytes: &[u8]) -> Option<u64> {
 mod tests {
     use super::*;
     use crate::tasks::{TaskLayout, ValueLayout};
-    use crate::units_lang::Cross;
+    use hirsel_rt_kernel::unit::cross::Cross;
 
     unsafe extern "C" fn bridge(_: *mut hirsel_rt_kernel::Context, _: *mut u8, _: *mut u8) -> u8 {
         0

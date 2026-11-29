@@ -2,10 +2,12 @@
 //! frames, and the object ordinals of connections, clients, helper handles
 //! and `Shared` nodes (docs/recording.md, "Unit recordings").
 use super::*;
-use crate::units_lang::Cross;
 use format::{TakeBody, TakePoint};
 use hirsel_core_layout::cross::{CAPABILITY, CLIENT, MEDIA, SECRET, SHARED, SOCKET};
+use hirsel_rt_kernel::Context;
 use hirsel_rt_kernel::recording::group::Group;
+use hirsel_rt_kernel::recording::units::Arrival;
+use hirsel_rt_kernel::unit::cross::Cross;
 use hirsel_rt_kernel::unit::sockets::CrossingSockets;
 use item_grants::Granted;
 use std::collections::HashMap;
@@ -93,6 +95,7 @@ fn nodes<R>(f: impl FnOnce(&mut HashMap<usize, Node>) -> R) -> R {
 
 /// `shared.new`: the node's ordinal in its home stream, and its payload's
 /// layout for the snapshots that carry it out.
+#[unsafe(export_name = "hirsel_rt_recording_shared_new")]
 pub(crate) fn shared_new(group: Option<Group>, node: usize, payload: &Cross) {
     noting(group, |live| {
         let ordinal = live.unit_object();
@@ -295,6 +298,7 @@ pub(crate) fn next_made() -> Option<(u32, u64)> {
 }
 
 /// If `conn` is a replay stand-in connection, the `(stream, ordinal)` it stands for.
+#[unsafe(export_name = "hirsel_rt_recording_stand_in_of")]
 pub(crate) fn stand_in_of(conn: usize) -> Option<(u32, u64)> {
     conns(|c| {
         c.get(&conn)
@@ -312,6 +316,7 @@ pub(super) fn point(pump: bool) -> TakePoint {
 }
 
 /// `conn.new`: the connection's ordinal, then its first client's.
+#[unsafe(export_name = "hirsel_rt_recording_conn_new")]
 pub(crate) fn conn_new(
     group: Option<Group>,
     conn: usize,
@@ -340,6 +345,7 @@ pub(crate) fn conn_new(
 }
 
 /// `conn.client`: a new client ordinal.
+#[unsafe(export_name = "hirsel_rt_recording_client_new")]
 pub(crate) fn client_new(group: Option<Group>, client: usize) {
     noting(group, |live| {
         let ordinal = live.unit_object();
@@ -365,6 +371,7 @@ fn close_frame(live: &mut Live, object: u64) {
 }
 
 /// A client's drop: its `CLOSE`.
+#[unsafe(export_name = "hirsel_rt_recording_client_drop")]
 pub(crate) fn client_drop(group: Option<Group>, client: usize) {
     noting(group, |live| {
         if let Some(ordinal) = live.takes.clients.remove(&client) {
@@ -374,6 +381,7 @@ pub(crate) fn client_drop(group: Option<Group>, client: usize) {
 }
 
 /// An inbox's drop: its `CLOSE`.
+#[unsafe(export_name = "hirsel_rt_recording_inbox_drop")]
 pub(crate) fn inbox_drop(group: Option<Group>, conn: usize) {
     noting(group, |live| {
         let own = stream(live);
@@ -388,6 +396,7 @@ pub(crate) fn inbox_drop(group: Option<Group>, conn: usize) {
 }
 
 /// A cleaned connection's retained charge, which its last release names.
+#[unsafe(export_name = "hirsel_rt_recording_retained")]
 pub(crate) fn retained(conn: usize, (header, retained): (u64, u64)) {
     conns(|c| {
         if let Some(e) = c.get_mut(&conn) {
@@ -402,11 +411,7 @@ pub(crate) fn retained(conn: usize, (header, retained): (u64, u64)) {
 /// is locked.
 /// # Safety
 /// `item` holds the connection's flat item; `content` its packed sequences.
-pub(crate) unsafe fn item_words(
-    conn: usize,
-    item: *const u8,
-    content: Option<*const u8>,
-) -> Vec<(u64, u64)> {
+unsafe fn item_words(conn: usize, item: *const u8, content: Option<*const u8>) -> Vec<(u64, u64)> {
     let Some((bytes, owners)) = layout(conn) else {
         return Vec::new();
     };
@@ -421,19 +426,49 @@ pub(crate) unsafe fn item_words(
     unsafe { helper::capability_words(item, &x, content) }
 }
 
-/// A send's item as a value, from the sender's live item; with the client's
-/// ordinal, or why the send is not recorded. `grants` are its capability
-/// words' grants.
+/// The grants of an item's capability words, read before any cell is
+/// locked. A unit without host files resolves none.
 /// # Safety
-/// `item` is the client's connection's initialized item.
+/// As `item_words`; `context` is live and `files` is null or its unit's
+/// host files.
+unsafe fn item_grants(
+    context: *const Context,
+    files: *mut hirsel_core_net::Sockets,
+    conn: usize,
+    item: *const u8,
+    content: Option<*const u8>,
+) -> Vec<Granted> {
+    // SAFETY: by the contract.
+    let words = unsafe { item_words(conn, item, content) };
+    if words.is_empty() || files.is_null() {
+        return Vec::new();
+    }
+    // SAFETY: by the contract.
+    unsafe {
+        let files = crate::host_file::Files::from_handle(files);
+        item_grants::resolve(context, &(*files).registry, &words)
+    }
+}
+
+/// A send's item as a value, from the sender's live item; with the client's
+/// ordinal, or why the send is not recorded. Its capability words resolve
+/// through `context`, the sending unit's own: a context without host files
+/// (a model unit) resolves none, and a capability word left unresolved cuts
+/// the send.
+/// # Safety
+/// `item` is the client's connection's initialized item; `context` is live.
+#[unsafe(export_name = "hirsel_rt_recording_send_item")]
 pub(crate) unsafe fn send_item(
     group: Option<Group>,
+    context: *const Context,
     client: usize,
     conn: usize,
     item: *const u8,
-    grants: &[Granted],
     sockets: Option<&CrossingSockets>,
 ) -> Option<Result<(u64, Vec<u8>), &'static str>> {
+    // SAFETY: by the contract.
+    let grants = unsafe { item_grants(context, (*context).host_files, conn, item, None) };
+    let grants = &grants[..];
     noting(group, |live| {
         let Some(&ordinal) = live.takes.clients.get(&client) else {
             return Err(UNNAMED);
@@ -592,6 +627,7 @@ pub(super) fn arrive(
 
 /// A send, or why it is not recorded: `CONN_SEND` or `CONN_TRY_SEND` as an
 /// `OP` with its outcome, or a waiting `CONN_SEND`'s `ISSUE` (`waiting` its id).
+#[unsafe(export_name = "hirsel_rt_recording_send")]
 pub(crate) fn send(
     group: Option<Group>,
     op: u8,
@@ -643,6 +679,7 @@ pub(crate) fn spawn(group: Option<Group>, key: usize, helper_stream: u32, args: 
 }
 
 /// `UNIT_CANCEL` on a helper handle.
+#[unsafe(export_name = "hirsel_rt_recording_cancel")]
 pub(crate) fn cancel(group: Option<Group>, key: usize) {
     recording(group, |live| {
         if let Some(&ordinal) = live.takes.helpers.get(&key) {
@@ -650,45 +687,6 @@ pub(crate) fn cancel(group: Option<Group>, key: usize) {
             live.unit_op(task, op::UNIT_CANCEL, ordinal, Args::Literal(Vec::new()), 0);
         }
     });
-}
-
-/// The arrivals a language unit takes, as its `TAKE` bodies need them.
-pub(crate) enum Arrival<'a> {
-    Item {
-        conn: usize,
-        flat: *const u8,
-        content: *const u8,
-        /// Its capability words' grants, and the receiving unit's registry,
-        /// which designates each on this unit's cell.
-        grants: &'a [Granted],
-        registry: *mut crate::host_file::Registry,
-        /// The item's sockets in transit.
-        sockets: Option<&'a CrossingSockets>,
-    },
-    Close(usize),
-    SealAnswer(usize),
-    /// A waiting send's settlement: 0 `Accepted`, 1 `Closed`, 2 `Withdrawn`.
-    Settlement(u32, u8),
-    HelperEnd {
-        key: usize,
-        outcome: &'a Result<super::helper::EndTake, &'static str>,
-        /// The owner's registry, where a capability in the result is
-        /// designated: reached only from the owner's thread.
-        registry: *mut crate::host_file::Registry,
-        /// Kept connections and `Shared` nodes by address, with their amounts.
-        survivors: &'a [(usize, u64)],
-        /// Kept `Secret` designations, sealed bytes, key objects, registry
-        /// entries and UDP pools, by name.
-        charges: &'a [format::Survivor],
-        /// Why other survivors cannot be named, if there are any.
-        unnamed: Option<&'static str>,
-    },
-    LastRelease(usize),
-    /// A `Shared` node's last release, by the node's address.
-    SharedRelease(usize),
-    Cancel,
-    /// What this build does not take into a recording.
-    Unrecorded(&'static str),
 }
 
 /// A unit's cell as a socket's arrival names it.
@@ -699,8 +697,39 @@ fn cell_at(group: Option<Group>) -> usize {
 /// One `TAKE`, at a scheduler pump or the in-operation point last reached.
 /// # Safety
 /// An item's `flat` and `content` are its connection's live packed item, and
-/// its `registry` the receiving unit's, reached only from that unit's thread.
+/// its `files` are null or the receiving unit's host files, reached only
+/// from that unit's thread.
+#[unsafe(export_name = "hirsel_rt_recording_take")]
 pub(crate) unsafe fn take(group: Option<Group>, pump: bool, arrival: Arrival<'_>) {
+    let registry_of = |files: *mut hirsel_core_net::Sockets| {
+        if files.is_null() {
+            std::ptr::null_mut()
+        } else {
+            // SAFETY: the unit's own host files, live while it runs.
+            unsafe { &raw mut (*crate::host_file::Files::from_handle(files)).registry }
+        }
+    };
+    let grants = match arrival {
+        // SAFETY: by the contract; this unit's running task's context is
+        // the run's.
+        Arrival::Item {
+            conn,
+            flat,
+            content,
+            files,
+            ..
+        } if group.is_some() => unsafe {
+            item_grants(
+                crate::tasks::current_context(),
+                files,
+                conn,
+                flat,
+                Some(content),
+            )
+        },
+        _ => Vec::new(),
+    };
+    let grants = &grants[..];
     recording(group, |live| {
         let own = stream(live);
         let ordinal = |conn: usize| {
@@ -716,10 +745,10 @@ pub(crate) unsafe fn take(group: Option<Group>, pump: bool, arrival: Arrival<'_>
                 conn,
                 flat,
                 content,
-                grants,
-                registry,
+                files,
                 sockets,
             } => {
+                let registry = registry_of(files);
                 let generation = group.map_or(0, |g| g.generation);
                 let at = cell_at(group);
                 let mut designations = Vec::new();
@@ -787,11 +816,12 @@ pub(crate) unsafe fn take(group: Option<Group>, pump: bool, arrival: Arrival<'_>
             Arrival::HelperEnd {
                 key,
                 outcome,
-                registry,
+                files,
                 survivors,
                 charges,
                 unnamed,
             } => {
+                let registry = registry_of(files);
                 let Some(ordinal) = live.takes.helpers.remove(&key) else {
                     return;
                 };
@@ -799,7 +829,10 @@ pub(crate) unsafe fn take(group: Option<Group>, pump: bool, arrival: Arrival<'_>
                     return live.cut(why);
                 }
                 let end = match outcome {
-                    Ok(end) => end,
+                    Ok(end) => end
+                        .0
+                        .downcast_ref::<helper::EndTake>()
+                        .expect("an end take this recorder wrote"),
                     Err(why) => return live.cut(why),
                 };
                 if let Some(written) = &end.written {

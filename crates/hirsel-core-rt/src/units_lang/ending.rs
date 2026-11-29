@@ -64,7 +64,7 @@ pub(super) unsafe fn end_take(u: &mut LangUnit, h: &mut HelperH) {
             }
         }
         if !named.is_empty() {
-            crate::tape::units::replay::keep_survivors(u.tape(), named);
+            hirsel_rt_kernel::recording::units::replay::keep_survivors(u.tape(), named);
         }
     }
     if ended.run_grants != 0 {
@@ -88,8 +88,8 @@ pub(crate) unsafe fn cancel(task: *mut tasks::Task) {
             hirsel_rt_kernel::tasks::running::current_group(),
             (*helper_of(task)).k,
         );
-        crate::tape::units::cancel(group, k);
-        crate::tape::units::replay::cancel(group, k);
+        hirsel_rt_kernel::recording::units::cancel(group, k);
+        hirsel_rt_kernel::recording::units::replay::cancel(group, k);
     }
     // SAFETY: forwarded.
     unsafe { request_cancel(task) }

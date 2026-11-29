@@ -4,11 +4,7 @@ use crate::{
 };
 use hirsel_rt_kernel::Context;
 #[cfg(feature = "record")]
-use {
-    crate::tape::units::{self as tape},
-    hirsel_rt_kernel::recording::units::ReplayedSend,
-    std::sync::Arc,
-};
+use {hirsel_rt_kernel::recording::units::ReplayedSend, std::sync::Arc};
 
 pub(crate) enum SendAdmission {
     Accepted,
@@ -99,7 +95,7 @@ impl ConnectionSend<'_> {
 pub(crate) fn withdraw_send(unit: &mut LangUnit, client: &Client, id: u32) -> bool {
     #[cfg(feature = "record")]
     if unit.ctx.parking {
-        return crate::tape::units::replay::withdraw_wins(unit.tape(), id);
+        return hirsel_rt_kernel::recording::units::replay::withdraw_wins(unit.tape(), id);
     }
     unit.ctx.withdraw(client, id)
 }
@@ -132,16 +128,14 @@ impl SendNote {
         // its context's registry resolves its own capability words.
         let item = unsafe {
             let conn = Arc::as_ptr(&(*client).client.0) as usize;
-            let words = tape::item_words(conn, value, None);
-            // A context without host files (a model unit) resolves none, and
-            // a capability word left unresolved cuts the send.
-            let files = host_file::files(context);
-            let grants = if words.is_empty() || files.is_null() {
-                Vec::new()
-            } else {
-                crate::tape::units::item_grants::resolve(context, &(*files).registry, &words)
-            };
-            tape::send_item(group, client as usize, conn, value, &grants, sockets)
+            hirsel_rt_kernel::recording::units::send_item(
+                group,
+                context,
+                client as usize,
+                conn,
+                value,
+                sockets,
+            )
         };
         let op = if wait {
             hirsel_tape_format::op::CONN_SEND
@@ -169,7 +163,7 @@ impl SendNote {
             return None;
         }
         let item = self.item.take()?;
-        let outcome = crate::tape::units::replay::send(self.group, self.op, item);
+        let outcome = hirsel_rt_kernel::recording::units::replay::send(self.group, self.op, item);
         if outcome == Some(ReplayedSend::Immediate(0)) {
             // SAFETY: by the contract; the sender's handle pins the client.
             unsafe {
@@ -188,7 +182,7 @@ impl SendNote {
     /// An outcome at once as an `OP`, or a wait as an `ISSUE`.
     fn note(&mut self, outcome: Option<u64>, waiting: Option<u32>) {
         if let Some(item) = self.item.take() {
-            tape::send(self.group, self.op, item, outcome, waiting);
+            hirsel_rt_kernel::recording::units::send(self.group, self.op, item, outcome, waiting);
         }
     }
 }

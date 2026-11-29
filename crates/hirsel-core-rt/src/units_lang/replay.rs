@@ -4,7 +4,8 @@
 //! publishes the recorded result to the unit's port, where the take, the
 //! join and the charges run as they do for a helper that ran.
 use super::*;
-use crate::{host_file, tape::units::replay as tape};
+use crate::host_file;
+use hirsel_rt_kernel::recording::units::replay as tape;
 use hirsel_rt_kernel::recording::{
     group::Turn,
     units::{Due, Notice, SettlementOutcome},
@@ -59,46 +60,6 @@ impl LangUnit {
     }
 }
 
-/// Bind a helper's recording/replay tape onto its host files and install any
-/// arrived replay socket routes.
-pub(super) unsafe fn bind_helper_files(
-    tape: &Option<crate::tape::helper::Helper>,
-    files: &mut host_file::Files,
-) {
-    if let Some(t) = tape {
-        t.designate(&mut files.registry);
-        files.net_tape = t.net_tape();
-        files.secret_mac_tape = t.secret_tape();
-        // SAFETY: `files` is live for the helper's lifetime.
-        unsafe { install_arrived_sockets(t.group(), &raw mut *files) };
-    }
-}
-
-/// Install arrived replay socket routes into `files.tcp_routes`.
-/// # Safety
-/// `files` is null or points to the unit's live host files.
-pub(super) unsafe fn install_arrived_sockets(
-    group: Option<hirsel_rt_kernel::recording::group::Group>,
-    files: *mut host_file::Files,
-) {
-    if files.is_null() {
-        return;
-    }
-    // SAFETY: host files live with the unit.
-    let files = unsafe { &mut *files };
-    if let Some(net_tape) = files.net_tape {
-        for (key, origin) in tape::take_arrived_sockets(group) {
-            files.tcp_routes.insert(
-                key,
-                crate::net::TcpRoute {
-                    provider: net_tape.provider,
-                    origin,
-                },
-            );
-        }
-    }
-}
-
 /// Apply one due recorded `TAKE` at this take point: returns `true` when one
 /// was applied (so the caller drains its ledger arrival before checking for
 /// the next `TAKE` at the same position).
@@ -115,11 +76,9 @@ pub(crate) unsafe fn take_one(u: &mut LangUnit) -> bool {
             .get(&key)
             .map(|&h| unsafe { ((*h).result.bytes, (*h).result.owners.clone()) })
     };
-    // SAFETY: the context that bound the recording pins its host files.
-    let registry = unsafe { u.files.as_ref() }.map(|f| &f.registry);
-    let due = tape::due(Some(group), u.pumping, layout, registry);
-    // SAFETY: `u.files` lives with the unit.
-    unsafe { install_arrived_sockets(Some(group), u.files) };
+    // SAFETY: the context that bound the recording pins its host files,
+    // which live with the unit.
+    let due = unsafe { tape::due(group, u.pumping, &layout, u.files.cast()) };
     let (key, outcome, residual, survivors) = match due {
         None => return false,
         Some(Due::Cancel) => {
@@ -356,7 +315,7 @@ pub(crate) unsafe fn start_helper(
                     hirsel_rt_kernel::readiness::quiescence::RunView::new(),
                 ),
             )),
-            Some(helper),
+            Some(Box::new(helper)),
         );
     };
     let start: crate::units::Job = Box::new(start);

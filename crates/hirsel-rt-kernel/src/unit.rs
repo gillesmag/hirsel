@@ -3,6 +3,7 @@
 pub mod atomics;
 #[cfg(not(feature = "unit-check"))]
 pub use std::sync::atomic as atomics;
+pub mod cross;
 
 use std::{
     cell::Cell,

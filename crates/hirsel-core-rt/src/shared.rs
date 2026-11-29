@@ -17,14 +17,12 @@
 //! it credits (MEM-20). A home helper that ends first leaves each live node's
 //! bytes to its owner, as it leaves a connection with clients elsewhere, and
 //! its port forwards the arrival there.
-use crate::{
-    tasks,
-    units_lang::{Cross, LangUnit},
-};
+use crate::{tasks, units_lang::LangUnit};
 use hirsel_core_layout::cross::{CAPABILITY, CASE, ELEMENT, FUNCTION, PADDING, SEQ, SHARED};
 use hirsel_rt_kernel::{
     Context,
     block::{self, Block},
+    unit::cross::Cross,
 };
 use std::{
     ptr::{self, NonNull},
@@ -139,7 +137,7 @@ pub unsafe extern "C" fn hirsel_core_shared_new(
         let node = header.cast::<u8>().add(COUNT);
         unit.homed.insert(node.addr(), held);
         #[cfg(feature = "record")]
-        crate::tape::units::shared_new(
+        hirsel_rt_kernel::recording::units::shared_new(
             hirsel_rt_kernel::tasks::running::current_group(),
             node.addr(),
             &*cross,

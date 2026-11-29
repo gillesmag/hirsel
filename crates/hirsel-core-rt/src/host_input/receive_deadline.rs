@@ -35,7 +35,7 @@ impl ReceiveDeadline {
             let provider = *crate::entry::hirsel_core_capability_provider(context, self.clock);
             let handle = crate::entry::hirsel_core_capability_handle(context, self.clock);
             #[cfg(feature = "record")]
-            let recorded = crate::tape::owns(&provider);
+            let recorded = hirsel_rt_kernel::recording::owns(&provider);
             #[cfg(not(feature = "record"))]
             let recorded = false;
             if recorded {
@@ -56,7 +56,7 @@ impl ReceiveDeadline {
             }
             #[cfg(feature = "record")]
             let source = if recorded {
-                crate::tape::source(&provider, handle)
+                hirsel_rt_kernel::recording::source(&provider, handle)
             } else {
                 Some((provider, handle))
             };

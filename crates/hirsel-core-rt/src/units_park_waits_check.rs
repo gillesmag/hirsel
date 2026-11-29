@@ -29,13 +29,13 @@ use crate::{
     context,
     tasks::*,
     units_lang::{
-        ClientH, Cross, InboxH, SpawnEntry, hirsel_core_client_drop, hirsel_core_conn_new,
+        ClientH, InboxH, SpawnEntry, hirsel_core_client_drop, hirsel_core_conn_new,
         hirsel_core_conn_receive, hirsel_core_conn_receive_rec, hirsel_core_conn_send,
         hirsel_core_conn_send_rec, hirsel_core_inbox_drop, hirsel_core_spawn_unit,
     },
 };
 use hirsel_core_layout::cross::CLIENT;
-use hirsel_rt_kernel::{Context, tasks::*};
+use hirsel_rt_kernel::{Context, tasks::*, unit::cross::Cross};
 use std::{
     ptr,
     sync::{Mutex, atomic::Ordering},

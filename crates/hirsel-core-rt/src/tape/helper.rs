@@ -10,10 +10,7 @@
 //! capability, a closure, a capability without a snapshot) gives the helper
 //! a stream truncated at 0 and the reason in the launcher's report.
 use super::*;
-use crate::{
-    host_file,
-    units_lang::{Cross, SpawnEntry},
-};
+use crate::{host_file, units_lang::SpawnEntry};
 use hirsel_core_layout::cross::{
     CAPABILITY, CLIENT, ELEMENT, FUNCTION, MEDIA, OTHER, PADDING, SECRET, SEQ, SHARED, SOCKET,
     elements, held_guards, inside, live, width_mask,
@@ -21,6 +18,7 @@ use hirsel_core_layout::cross::{
 use hirsel_rt_kernel::{
     cause::{CANCELLED, CAPACITY, Cause, FAIL},
     recording::group::Group,
+    unit::cross::Cross,
 };
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
@@ -55,11 +53,7 @@ impl Helper {
         }
     }
 
-    pub(crate) fn group(&self) -> Option<Group> {
-        self.group
-    }
-
-    pub(crate) fn record_spawn(&self, key: usize) {
+    fn record_spawn(&self, key: usize) {
         super::units::spawn(
             hirsel_rt_kernel::tasks::running::current_group(),
             key,
@@ -70,19 +64,19 @@ impl Helper {
 
     /// The helper's taped sockets: carriers of its own stream's objects, as
     /// the root's are of its stream's. None when its stream is cut.
-    pub(crate) fn net_tape(&self) -> Option<crate::net::SocketTape> {
+    fn net_tape(&self) -> Option<crate::net::SocketTape> {
         self.group
             .map(|g| crate::net::SocketTape::new(g.cell().provider, handle(g.generation, 0)))
     }
 
-    pub(crate) fn secret_tape(&self) -> Option<crate::host_input::MacTape> {
+    fn secret_tape(&self) -> Option<crate::host_input::MacTape> {
         self.group
             .map(|g| crate::host_input::MacTape::new(g.cell().provider, handle(g.generation, 0)))
     }
 
     /// Designate the entry's capabilities in the helper's registry: on its
     /// cell, or on their sources when its stream is cut.
-    pub(crate) fn designate(&self, registry: &mut host_file::Registry) {
+    fn designate(&self, registry: &mut host_file::Registry) {
         if let Some(group) = self.group {
             for d in &self.grants {
                 d.apply(&group.cell().provider, registry);
@@ -102,7 +96,7 @@ impl Helper {
     /// # Safety
     /// `result` holds an initialized `R` of `bytes` bytes, with `owners`,
     /// when `failed` is false; `context` and its host files are live.
-    pub(crate) unsafe fn end(
+    unsafe fn end(
         &self,
         failed: bool,
         causes: &[&Cause],
@@ -249,6 +243,47 @@ impl Helper {
 const NO_CAUSE: &str = "the helper failed without a cause its END can carry";
 const DIVERGED: &str = "the helper's replay diverged at its END";
 
+impl hirsel_rt_kernel::recording::units::Helper for Helper {
+    fn group(&self) -> Option<Group> {
+        self.group
+    }
+
+    fn record_spawn(&self, key: usize) {
+        Helper::record_spawn(self, key);
+    }
+
+    unsafe fn bind_files(&self, files: *mut hirsel_core_net::Sockets) {
+        let files = host_file::Files::from_handle(files);
+        // SAFETY: by the contract.
+        unsafe {
+            self.designate(&mut (*files).registry);
+            (*files).net_tape = self.net_tape();
+            (*files).secret_mac_tape = self.secret_tape();
+            units::replay::install_arrived_sockets(self.group, files);
+        }
+    }
+
+    unsafe fn end(
+        &self,
+        failed: bool,
+        causes: &[&Cause],
+        result: *const u8,
+        bytes: u64,
+        owners: &[[u64; 4]],
+        context: *const hirsel_rt_kernel::Context,
+        sockets: Option<&CrossingSockets>,
+        residual: u64,
+    ) -> Result<hirsel_rt_kernel::recording::units::EndTake, &'static str> {
+        // SAFETY: by the contract.
+        unsafe {
+            Helper::end(
+                self, failed, causes, result, bytes, owners, context, sockets, residual,
+            )
+        }
+        .map(|end| hirsel_rt_kernel::recording::units::EndTake(Box::new(end)))
+    }
+}
+
 /// A helper's outcome as its owner's end `TAKE` holds it: its `END`, a
 /// result as written, with its handles in the order written, each with
 /// ordinal 0 until the take gives it the owner's, and its capabilities'
@@ -299,7 +334,7 @@ pub(crate) unsafe fn spawn(
     input: *const u8,
     spawned: &SpawnEntry,
     sockets: Option<&CrossingSockets>,
-) -> Option<Helper> {
+) -> Option<Box<dyn hirsel_rt_kernel::recording::units::Helper>> {
     let spawner = hirsel_rt_kernel::tasks::running::current_group()?;
     let x = &spawned.x;
     // Resolve each capability word before any cell is locked: the registry's
@@ -406,12 +441,12 @@ pub(crate) unsafe fn spawn(
         (Ok(stream), Err(why)) => {
             writer::cut(stream.path().to_vec(), 0, writer::Cut::Entry(why));
             drop(fresh);
-            return Some(cut(cell, &resolved));
+            return Some(Box::new(cut(cell, &resolved)));
         }
         (Err((path, why)), _) => {
             writer::cut(path, 0, writer::Cut::Entry(why));
             drop(fresh);
-            return Some(cut(cell, &resolved));
+            return Some(Box::new(cut(cell, &resolved)));
         }
     };
     let mut recorder = Recorder {
@@ -445,13 +480,13 @@ pub(crate) unsafe fn spawn(
     fresh.generation = generation;
     fresh.live = Some(live);
     drop(fresh);
-    Some(Helper {
+    Some(Box::new(Helper {
         group: Some(Group::root(cell, generation)),
         stream: stream_number,
         spawn_args: Some(spawn_args),
         grants,
         sources: vec![],
-    })
+    }))
 }
 
 /// The parts of a `UNIT_SPAWN`'s arguments: the entry's code descriptor, `n`

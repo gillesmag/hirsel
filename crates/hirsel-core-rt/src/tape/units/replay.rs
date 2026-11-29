@@ -171,6 +171,7 @@ impl Live {
 /// ordinal, and the helper starts nothing: its stream replays as its own
 /// unit. A delivered stream the tape does not hold is that child's verdict
 /// `Truncated at 0`, unless the unit replays alone; the spawner goes on.
+#[unsafe(export_name = "hirsel_rt_replay_spawn")]
 pub(crate) fn spawn(group: Option<Group>, key: usize, args: Result<Vec<u8>, &'static str>) {
     replaying(group, |live| {
         let args = match args {
@@ -202,6 +203,7 @@ pub(crate) fn spawn(group: Option<Group>, key: usize, args: Result<Vec<u8>, &'st
 
 /// A replayed `UNIT_CANCEL` on helper `key`, checked as an issue. The
 /// helper's own stream holds its cancel take, so the request reaches nothing.
+#[unsafe(export_name = "hirsel_rt_replay_cancel")]
 pub(crate) fn cancel(group: Option<Group>, key: usize) {
     replaying(group, |live| {
         let Some(&ordinal) = live.takes.helpers.get(&key) else {
@@ -217,6 +219,7 @@ pub(crate) fn cancel(group: Option<Group>, key: usize) {
 /// with the item its client sends: its recorded outcome (`OP`) or waiting id
 /// (`ISSUE`), or None once the replay has ended. The send delivers nothing;
 /// the receiving unit takes the item from its own `TAKE`.
+#[unsafe(export_name = "hirsel_rt_replay_send")]
 pub(crate) fn send(
     group: Option<Group>,
     op: u8,
@@ -317,8 +320,58 @@ fn take_at(live: &mut Live, pump: bool) -> bool {
 /// The `TAKE` due at this take point (`pump`: a scheduler pump, kind 1), if
 /// the stream's next frame is one: what it delivers. `layout` gives a helper
 /// handle's result layout by its key. A take this point passed, one naming
-/// no helper of the unit, or a result of another layout are checked before delivery.
-pub(crate) fn due(
+/// no helper of the unit, or a result of another layout are checked before
+/// delivery. A capability that arrives is granted in the registry of `files`,
+/// and the routes of the sockets that arrive are installed there.
+/// # Safety
+/// `files` is null or the unit's live host files, reached only from the
+/// unit's thread.
+#[unsafe(export_name = "hirsel_rt_replay_due")]
+pub(crate) unsafe fn due_installed(
+    group: Group,
+    pump: bool,
+    layout: &dyn Fn(usize) -> Option<(u64, Vec<[u64; 4]>)>,
+    files: *mut hirsel_core_net::Sockets,
+) -> Option<Due> {
+    let files = crate::host_file::Files::from_handle(files);
+    // SAFETY: by the contract.
+    let due = due(
+        Some(group),
+        pump,
+        layout,
+        unsafe { files.as_ref() }.map(|f| &f.registry),
+    );
+    // SAFETY: by the contract.
+    unsafe { install_arrived_sockets(Some(group), files) };
+    due
+}
+
+/// Install the routes of the sockets that arrived at `group`'s entry or
+/// takes into `files.tcp_routes`.
+/// # Safety
+/// `files` is null or points to the unit's live host files.
+pub(in crate::tape) unsafe fn install_arrived_sockets(
+    group: Option<Group>,
+    files: *mut crate::host_file::Files,
+) {
+    // SAFETY: host files live with the unit.
+    let Some(files) = (unsafe { files.as_mut() }) else {
+        return;
+    };
+    if let Some(net_tape) = files.net_tape {
+        for (key, origin) in take_arrived_sockets(group) {
+            files.tcp_routes.insert(
+                key,
+                crate::net::TcpRoute {
+                    provider: net_tape.provider,
+                    origin,
+                },
+            );
+        }
+    }
+}
+
+pub(in crate::tape) fn due(
     group: Option<Group>,
     pump: bool,
     layout: impl Fn(usize) -> Option<(u64, Vec<[u64; 4]>)>,
@@ -615,11 +668,13 @@ fn own_conn(
 }
 
 /// End the replay at what this build does not replay of a take.
+#[unsafe(export_name = "hirsel_rt_replay_refuse_take")]
 pub(crate) fn refuse_take(group: Option<Group>, why: &'static str) {
     replaying(group, |live| live.refuse_replay(why));
 }
 
 /// End the replay `Diverged(Take)` at the take frame just consumed.
+#[unsafe(export_name = "hirsel_rt_replay_diverged_take")]
 pub(crate) fn diverged_take(group: Option<Group>, why: &'static str) {
     replaying(group, |live| {
         let rep = live.replayer.as_mut().unwrap();
@@ -633,6 +688,7 @@ pub(crate) fn diverged_take(group: Option<Group>, why: &'static str) {
 }
 
 /// Keep a helper end's named survivor charges in the owner's replay state.
+#[unsafe(export_name = "hirsel_rt_replay_keep_survivors")]
 pub(crate) fn keep_survivors(
     group: Option<Group>,
     survivors: Vec<(format::SurvivorName, hirsel_rt_kernel::funding::Payer, u64)>,
@@ -646,7 +702,7 @@ pub(crate) fn keep_survivors(
 
 /// Drain arrived socket `(key, origin)` pairs recorded during entry/take
 /// unpacking so the unit can register their routes in `files.tcp_routes`.
-pub(crate) fn take_arrived_sockets(group: Option<Group>) -> Vec<(u64, crate::net::TcpOrigin)> {
+fn take_arrived_sockets(group: Option<Group>) -> Vec<(u64, crate::net::TcpOrigin)> {
     replaying(group, |live| {
         std::mem::take(&mut live.takes.arrived_sockets)
     })
@@ -654,6 +710,7 @@ pub(crate) fn take_arrived_sockets(group: Option<Group>) -> Vec<(u64, crate::net
 }
 
 /// Refund any kept survivor charges still held when a replaying unit ends.
+#[unsafe(export_name = "hirsel_rt_replay_drain_survivors")]
 pub(crate) fn drain_survivors(group: Option<Group>) {
     let remaining: Vec<_> = replaying(group, |live| {
         std::mem::take(&mut live.takes.survivors)
@@ -668,6 +725,7 @@ pub(crate) fn drain_survivors(group: Option<Group>) {
 
 /// Whether a replaying waiting send `id` settled `Withdrawn` at the next frame,
 /// so the cancelled sender observes cancellation before taking the settlement.
+#[unsafe(export_name = "hirsel_rt_replay_withdraw_wins")]
 pub(crate) fn withdraw_wins(group: Option<Group>, id: u32) -> bool {
     replaying(group, |live| {
         let Some((&pos, _)) = live
@@ -692,6 +750,7 @@ pub(crate) fn withdraw_wins(group: Option<Group>, id: u32) -> bool {
 /// the last release of that connection. A client sent back to its home
 /// stream also arrives as a stand-in. Its real release has already been
 /// published by the departing client and waits for this operation's fold.
+#[unsafe(export_name = "hirsel_rt_replay_is_last_release_due")]
 pub(crate) fn is_last_release_due(group: Option<Group>, stream: u32, ordinal: u64) -> bool {
     replaying(group, |live| {
         let name = format::SurvivorName {

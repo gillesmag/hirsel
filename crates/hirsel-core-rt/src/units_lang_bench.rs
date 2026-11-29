@@ -7,6 +7,7 @@ use crate::{
     tasks::{Join, ValueLayout, run_root},
 };
 use hirsel_rt_kernel::tasks::SchedulerProvider;
+use hirsel_rt_kernel::unit::cross::Cross;
 
 /// `{ v: u64, back: Client[Item] }`, the back client possibly null.
 #[repr(C)]

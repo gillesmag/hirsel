@@ -593,7 +593,7 @@ impl Scheduler {
     fn stop_quiescent(&mut self) {
         #[cfg(feature = "record")]
         if let Some((unit, fault)) = self.tape.take().and_then(|tape| tape.seal_deadlock().err()) {
-            let mut line = crate::tape::format_verdict(fault, 0, &unit);
+            let mut line = hirsel_rt_kernel::recording::format_verdict(fault, 0, &unit);
             line.push('\n');
             // SAFETY: stderr is fd 2 and `line` is valid for its length.
             unsafe {

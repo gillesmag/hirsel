@@ -52,7 +52,7 @@ pub use inbox::{
 };
 mod crossing;
 mod ending;
-pub use crossing::{Cross, SpawnEntry};
+pub use crossing::SpawnEntry;
 use crossing::{TapeHelper, tape_group};
 use ending::{RESULTS, ResultsExt, end_take, wait_end};
 pub(crate) use ending::{abandon, cancel};
@@ -199,7 +199,7 @@ unsafe fn drop_root_unit(u: *mut LangUnit) {
     // SAFETY: made by `root_unit`.
     let mut u = unsafe { Box::from_raw(u) };
     #[cfg(feature = "record")]
-    crate::tape::units::replay::drain_survivors(u.tape);
+    hirsel_rt_kernel::recording::units::replay::drain_survivors(u.tape);
     u.ctx.end_root();
 }
 
@@ -316,7 +316,7 @@ pub unsafe extern "C" fn hirsel_core_conn_new(
     context: *mut Context,
     cap: u64,
     b: u64,
-    item: *const Cross,
+    item: *const hirsel_rt_kernel::unit::cross::Cross,
     logical: u64,
     site: u64,
 ) -> ConnNew {
@@ -686,7 +686,7 @@ struct Ended {
     /// Its outcome as the owner's end `TAKE` holds it, when it is recorded:
     /// the kind and body, or why it has none.
     #[cfg(feature = "record")]
-    tape_end: Option<Result<crate::tape::helper::EndTake, &'static str>>,
+    tape_end: Option<Result<hirsel_rt_kernel::recording::units::EndTake, &'static str>>,
     /// Replay: the survivors recorded on the owner's helper-end `TAKE`,
     /// partitioned from the helper's reservation at `end_take`.
     #[cfg(feature = "record")]
@@ -916,7 +916,7 @@ fn helper_main(
         context.foreign = foreign;
         let mut files = host_file::Files::with_registry(registry);
         #[cfg(feature = "record")]
-        replay::bind_helper_files(&tape, &mut files);
+        tape.iter().for_each(|tape| tape.bind_files(files.handle()));
         context.host_files = files.handle();
         if causes::task_start(&mut context).is_err() {
             stop_static(b"UnitLedger");
@@ -1033,7 +1033,7 @@ fn helper_main(
         files.close_all(&mut context);
         drop(files);
         #[cfg(feature = "record")]
-        crate::tape::units::replay::drain_survivors(lu.tape);
+        hirsel_rt_kernel::recording::units::replay::drain_survivors(lu.tape);
         // Its registry designated through the helper's sources until here.
         drop(tape);
         drop(context);

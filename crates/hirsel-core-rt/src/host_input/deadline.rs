@@ -66,8 +66,8 @@ impl Due {
 fn deadline_source(provider: Provider, clock: u64) -> Option<(Provider, u64)> {
     // Deadline scheduling is outside the program's taped clock reads.
     #[cfg(feature = "record")]
-    if crate::tape::owns(&provider) {
-        return crate::tape::source(&provider, clock);
+    if hirsel_rt_kernel::recording::owns(&provider) {
+        return hirsel_rt_kernel::recording::source(&provider, clock);
     }
     Some((provider, clock))
 }

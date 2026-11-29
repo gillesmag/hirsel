@@ -57,7 +57,7 @@ pub unsafe extern "C" fn hirsel_core_inbox_drop(context: *mut Context, inbox: *m
         // takes through the notice, which refunds the retained charge.
         let (_, took) = u.ctx.clean(&h.inbox);
         #[cfg(feature = "record")]
-        crate::tape::units::retained(key, h.inbox.0.retained());
+        hirsel_rt_kernel::recording::units::retained(key, h.inbox.0.retained());
         drop(h);
         #[cfg(feature = "record")]
         if u.ctx.parking {
@@ -88,12 +88,14 @@ impl LangUnit {
         let stand_in = self
             .ctx
             .parking
-            .then(|| crate::tape::units::stand_in_of(Arc::as_ptr(&client.0) as usize))
+            .then(|| {
+                hirsel_rt_kernel::recording::units::stand_in_of(Arc::as_ptr(&client.0) as usize)
+            })
             .flatten();
         let took = self.ctx.drop_client(client);
         #[cfg(feature = "record")]
         let stand_in_release = stand_in.is_some_and(|(s, o)| {
-            crate::tape::units::replay::is_last_release_due(self.tape(), s, o)
+            hirsel_rt_kernel::recording::units::replay::is_last_release_due(self.tape(), s, o)
         });
         #[cfg(not(feature = "record"))]
         let stand_in_release = false;
