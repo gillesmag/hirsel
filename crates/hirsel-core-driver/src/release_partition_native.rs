@@ -121,7 +121,8 @@ fn release_edit_is_the_cold_build() {
     const P: &str = RELEASE_SUM;
     for debug_lines in [false, true] {
         let dir = tempfile::tempdir().unwrap();
-        let [a, b] = [("core-a", 0), ("core-b", 1)].map(|(name, bump)| reach_core(dir.path(), name, bump));
+        let [a, b] =
+            [("core-a", 0), ("core-b", 1)].map(|(name, bump)| reach_core(dir.path(), name, bump));
         let body = P.replace("build(6u64)", "build(7u64)");
         let body = if debug_lines {
             body.replace("fn sum(", "\n\nfn sum(")
@@ -130,7 +131,10 @@ fn release_edit_is_the_cold_build() {
         };
         let inlined = body.replace("{ x }", "{ x * 2u64 }");
         let signature = inlined
-            .replace("fn scale(x: u64) -> u64 { x * 2u64 }", "fn scale(x: u64, m: u64) -> u64 { x * m }")
+            .replace(
+                "fn scale(x: u64) -> u64 { x * 2u64 }",
+                "fn scale(x: u64, m: u64) -> u64 { x * m }",
+            )
             .replace("scale(node.value)", "scale(node.value, 3u64)");
         let steps = [
             ("cold", P, &a, 24),
@@ -147,7 +151,8 @@ fn release_edit_is_the_cold_build() {
             if check_tails {
                 release::TAIL_FIXTURES.with(|fixtures| *fixtures.borrow_mut() = Some(Vec::new()));
             }
-            let (built, bytes, status) = reach_build(&record_check(app, core, dir.path(), "store"), &options);
+            let (built, bytes, status) =
+                reach_build(&record_check(app, core, dir.path(), "store"), &options);
             if check_tails {
                 let fixtures = release::TAIL_FIXTURES.with(|fixtures| fixtures.take().unwrap());
                 assert!(!fixtures.is_empty(), "debug release writes tail records");
@@ -164,22 +169,27 @@ fn release_edit_is_the_cold_build() {
                         ("tail-cached", fixture.cached),
                         ("tail-ir", fixture.ir.to_vec()),
                     ]
-                        .map(|(name, data)| {
-                            let path = dir.path().join(name);
-                            std::fs::write(&path, data).unwrap();
-                            path
-                        });
-                    let run = Command::new(&tool).args(paths)
+                    .map(|(name, data)| {
+                        let path = dir.path().join(name);
+                        std::fs::write(&path, data).unwrap();
+                        path
+                    });
+                    let run = Command::new(&tool)
+                        .args(paths)
                         .env("LD_LIBRARY_PATH", llvm.parent().unwrap())
                         .stderr(std::process::Stdio::inherit())
-                        .output().unwrap();
+                        .output()
+                        .unwrap();
                     assert!(
                         run.status.success(),
                         "the part's key is exact and the tail rebuilt using only the key equals the cached tail"
                     );
                     built_keys += usize::from(run.stdout == b"built key\n");
                 }
-                assert!(built_keys > 0, "some part read back has the key the build computed");
+                assert!(
+                    built_keys > 0,
+                    "some part read back has the key the build computed"
+                );
             }
             let (cold, cold_bytes, _) = reach_build(
                 &record_check(app, core, dir.path(), &format!("fresh{n}")),
@@ -191,11 +201,23 @@ fn release_edit_is_the_cold_build() {
                     ..native_options(Backend::Llvm, dir.path())
                 },
             );
-            assert_eq!(status, Some(exit), "{kind} (debug lines {debug_lines}): exit");
+            assert_eq!(
+                status,
+                Some(exit),
+                "{kind} (debug lines {debug_lines}): exit"
+            );
             if n > 0 {
-                assert!(built.compiled >= 1 && built.compiled < cold.compiled, "{kind} (debug lines {debug_lines}): {} of {} parts", built.compiled, cold.compiled);
+                assert!(
+                    built.compiled >= 1 && built.compiled < cold.compiled,
+                    "{kind} (debug lines {debug_lines}): {} of {} parts",
+                    built.compiled,
+                    cold.compiled
+                );
             }
-            assert!(bytes == cold_bytes, "{kind} (debug lines {debug_lines}): the edited build is the cold build");
+            assert!(
+                bytes == cold_bytes,
+                "{kind} (debug lines {debug_lines}): the edited build is the cold build"
+            );
         }
     }
 }
@@ -217,7 +239,36 @@ fn release_partitions_define_a_shared_descriptor_once() {
     let mut options = native_options(Backend::Llvm, dir.path());
     options.optimize = true;
     super::release::RELEASE_PARTITION.set(Some(1));
-    let (_, _, status) = reach_build(&record_check(SHARED, &core, dir.path(), "store"), &options);
+    let (_, bytes, status) =
+        reach_build(&record_check(SHARED, &core, dir.path(), "store"), &options);
     super::release::RELEASE_PARTITION.set(None);
     assert_eq!(status, Some(24));
+    let file = object::File::parse(bytes.as_slice()).unwrap();
+    if file.format() == object::BinaryFormat::Elf {
+        use object::{Object, ObjectSection, ObjectSegment};
+        let section = file.section_by_name(".rodata").unwrap();
+        let object::SectionFlags::Elf { sh_flags, .. } = section.flags() else {
+            unreachable!()
+        };
+        assert_eq!(
+            sh_flags.0 & object::elf::SHF_WRITE.0,
+            0,
+            ".rodata has SHF_WRITE"
+        );
+        let segment = file
+            .segments()
+            .find(|segment| {
+                section.address() >= segment.address()
+                    && section.address() + section.size() <= segment.address() + segment.size()
+            })
+            .unwrap();
+        let object::SegmentFlags::Elf { p_flags, .. } = segment.flags() else {
+            unreachable!()
+        };
+        assert_eq!(
+            p_flags.0 & object::elf::PF_W.0,
+            0,
+            ".rodata has a writable load segment"
+        );
+    }
 }

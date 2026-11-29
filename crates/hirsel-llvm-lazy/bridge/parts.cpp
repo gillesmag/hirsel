@@ -48,6 +48,7 @@
 #include <llvm/IR/Module.h>
 #include <llvm/IR/AssemblyAnnotationWriter.h>
 #include <llvm/MC/TargetRegistry.h>
+#include <llvm/Object/ELF.h>
 #include <llvm/Support/CBindingWrapping.h>
 #include <llvm/Support/FormattedStream.h>
 #include <llvm/Support/MemoryBuffer.h>
@@ -69,8 +70,6 @@
 #include <vector>
 
 using namespace llvm;
-extern "C" LLVMBool hirsel_llvm_emit_object(LLVMTargetMachineRef machine, LLVMModuleRef module,
-                                          char **message, LLVMMemoryBufferRef *buffer);
 
 namespace {
 
@@ -737,24 +736,43 @@ bool link_resolved(const Constant *c, SmallPtrSetImpl<const Constant *> &seen, b
     return true;
 }
 
-// LLVM files every constant that names a global under .data.rel.ro. A
-// constant whose every such word the link resolves needs no relocation at
-// load, yet there it shares pages with the pointers the loader does relocate,
-// and each such page becomes a private copy in every process. Put it in
-// .rodata, which processes share. A reference that does need a load-time
-// relocation refuses to link from a read-only section, so a wrong call here
-// fails the link.
-void link_resolved_constants_read_only(Module &part, const Triple &target) {
-    if (!target.isOSBinFormatELF()) return;
+// Give each link-resolved constant its own input section for --gc-sections.
+// An explicit name does not override LLVM's SHF_WRITE classification of an
+// initializer with relocations. Mark exactly these sections for the ELF writer.
+constexpr StringLiteral resolved_section = ".rodata.hirsel.resolved.";
+bool place_link_resolved_constants(Module &part, const Triple &target) {
+    if (!target.isOSBinFormatELF()) return false;
+    bool placed = false;
     for (GlobalVariable &g : part.globals()) {
         if (g.isDeclaration() || !g.hasName() || !g.isConstant() || g.isExternallyInitialized() ||
             g.hasSection() || g.isThreadLocal() || g.hasComdat())
             continue;
         SmallPtrSet<const Constant *, 16> seen;
         bool named = false;
-        if (link_resolved(g.getInitializer(), seen, named) && named)
-            g.setSection((".rodata." + g.getName()).str());
+        if (link_resolved(g.getInitializer(), seen, named) && named) {
+            g.setSection((resolved_section + g.getName()).str());
+            placed = true;
+        }
     }
+    return placed;
+}
+
+Error finish_resolved_sections(SmallVectorImpl<char> &bytes) {
+    auto file = object::ELF64LEFile::create(StringRef(bytes.data(), bytes.size()));
+    if (!file) return file.takeError();
+    auto sections = file->sections();
+    if (!sections) return sections.takeError();
+    auto names = file->getSectionStringTable(*sections);
+    if (!names) return names.takeError();
+    for (const auto &section : *sections) {
+        if (!(section.sh_flags & ELF::SHF_WRITE)) continue;
+        auto name = file->getSectionName(section, *names);
+        if (!name) return name.takeError();
+        // The ELF reader views our mutable output buffer.
+        if (name->starts_with(resolved_section))
+            const_cast<object::ELF64LE::Shdr &>(section).sh_flags &= ~uint64_t(ELF::SHF_WRITE);
+    }
+    return Error::success();
 }
 
 // The pass manager holds the object stream for its lifetime. LLVM runs
@@ -791,10 +809,9 @@ public:
         run(tm, **parsed, miss);
     }
 
-private:
     void run(TargetMachine &tm, Module &part, Miss &miss) {
         part.setDataLayout(tm.createDataLayout());
-        link_resolved_constants_read_only(part, tm.getTargetTriple());
+        bool resolved = place_link_resolved_constants(part, tm.getTargetTriple());
         hirsel_llvm::PassCost cost("object-emission", part);
         if (!passes) {
             passes.emplace();
@@ -806,6 +823,9 @@ private:
         }
         passes->run(part);
         if (!passes->frameError.empty()) miss.error.swap(passes->frameError);
+        else if (resolved) {
+            if (Error err = finish_resolved_sections(bytes)) miss.error = toString(std::move(err));
+        }
         miss.object = std::move(bytes);
         bytes.clear();
     }
@@ -1156,10 +1176,14 @@ extern "C" int hirsel_llvm_emit_parts(LLVMModuleRef module, LLVMTargetMachineRef
         for (Function *f : held) f->deleteBody();
     }
     if (misses.empty()) return 0;
-    LLVMMemoryBufferRef object = nullptr;
-    if (hirsel_llvm_emit_object(machine, module, error, &object)) return 1;
-    deliver(context, (const uint8_t *)LLVMGetBufferStart(object), LLVMGetBufferSize(object));
-    LLVMDisposeMemoryBuffer(object);
+    Miss &miss = misses.front();
+    ObjectEmitter emitter;
+    emitter.run(tm, m, miss);
+    if (!miss.error.empty()) {
+        *error = strdup(miss.error.c_str());
+        return 1;
+    }
+    deliver(context, (const uint8_t *)miss.object.data(), miss.object.size());
     return 0;
 }
 

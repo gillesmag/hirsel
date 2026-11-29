@@ -475,4 +475,66 @@ b0(v0: u64):
             "release code lost the inlined multiplication at byte 18"
         );
     }
+
+    #[test]
+    fn elf_release_places_only_link_resolved_constants_in_read_only_storage() {
+        use object::{Object, ObjectSection, ObjectSymbol};
+
+        let ir = r#"
+            @site = external hidden global i8, !absolute_symbol !0
+            @external = external hidden global i8
+            @sites = hidden constant [1 x i64] [i64 ptrtoint (ptr @site to i64)]
+            @descriptor = hidden constant i64 sub (i64 ptrtoint (ptr @external to i64), i64 ptrtoint (ptr @descriptor to i64))
+            @pointer = hidden constant ptr @external
+            define ptr @site_table() { ret ptr @sites }
+            define ptr @describe() { ret ptr @descriptor }
+            define ptr @load_pointer() { ret ptr @pointer }
+            !0 = !{i64 0, i64 4294967296}
+        "#;
+        let exports = [
+            "site_table",
+            "describe",
+            "load_pointer",
+            "sites",
+            "descriptor",
+            "pointer",
+        ]
+        .map(String::from);
+        let program = super::emit_program_parts(
+            &[super::Unit::Text(ir)],
+            &exports,
+            hirsel_core_layout::Target::X86_64Linux,
+            1,
+            &mut super::Unheld,
+            super::Lend::None,
+        )
+        .unwrap();
+        let mut found = std::collections::BTreeSet::new();
+        for bytes in &program.objects {
+            let file = object::File::parse(bytes.as_slice()).unwrap();
+            for symbol in file.symbols() {
+                let Some(index) = symbol.section_index() else {
+                    continue;
+                };
+                let name = symbol.name().unwrap();
+                if !matches!(name, "sites" | "descriptor" | "pointer") {
+                    continue;
+                }
+                let section = file.section_by_index(index).unwrap();
+                let object::SectionFlags::Elf { sh_flags, .. } = section.flags() else {
+                    unreachable!()
+                };
+                assert_eq!(
+                    sh_flags.0 & object::elf::SHF_WRITE.0 != 0,
+                    name == "pointer",
+                    "{name}"
+                );
+                found.insert(name.to_owned());
+            }
+        }
+        assert_eq!(
+            found,
+            ["sites", "descriptor", "pointer"].map(String::from).into()
+        );
+    }
 }
