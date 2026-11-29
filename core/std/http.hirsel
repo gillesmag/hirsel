@@ -566,7 +566,7 @@ fn request_policy(b: Bytes, h: View[http1.Head]) -> Result[(RequestHead, Framing
 }
 
 pub type Config: shareable + send {
-    ingress: List[ingress_policy.Prefix],
+    ingress: List[net.Prefix],
     sockets_max: u64,
     http_max: u64,
     upgrades_max: u64,

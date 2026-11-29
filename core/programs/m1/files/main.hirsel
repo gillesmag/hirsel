@@ -103,35 +103,33 @@ fn copy_files(d: Dir, variant: String, tx: Sender[Event]) -> Result[(), m1.suppo
     let lock_owner = acquired(None, Some(take locked), "lock", variant, tx)?
     m1.support.admission(variant, "copy.buffer", 4096)?
     let mut buf: Bytes = list.with_capacity(4096)
-    let mut copied: u64 = 0
-    loop {
-        list.clear(mut buf)
-        // The Option placeholders allow a whole-resource owner to keep fallible handles.
-        let mut src = option.unwrap(replace(mut source.handle, None))
-        let read = std.file.read_into(mut src, mut buf)
-        source.handle = Some(take src)
-        let n = io(take read, "Io@read")?
-        if n == 0 {
-            break
-        }
-        let inject = variant == "error-work" || variant == "error-cleanup-all"
-        let count: u64 = if inject && n > 17 {
-            17
-        } else {
-            n
-        }
-        let mut dst = option.unwrap(replace(mut destination.handle, None))
-        let written = std.file.write_all(mut dst, list.slice(buf, 0, count))
-        destination.handle = Some(take dst)
-        if let Error(_) = written {
-            return Error(m1.support.error("Io@write"))
-        }
-        copied += count
-        if inject {
-            return Error(m1.support.error("Io@copy"))
-        }
+    let src = option.unwrap(replace(mut source.handle, None))
+    let dst = option.unwrap(replace(mut destination.handle, None))
+    let mut input: std.io.Input = File(take src)
+    let mut output: std.io.Output = OutFile(take dst)
+    let inject = variant == "error-work" || variant == "error-cleanup-all"
+    let copied = if inject {
+        std.io.copy_n(mut input, mut output, 17, mut buf)
+    } else {
+        std.io.copy_all(mut input, mut output, mut buf)
     }
-    event(tx, "copied=", m1.support.name("", copied, ""))
+    let File(take returned_source) = take input else {
+        fail("file copy source changed")
+    }
+    let OutFile(take returned_destination) = take output else {
+        fail("file copy destination changed")
+    }
+    source.handle = Some(take returned_source)
+    destination.handle = Some(take returned_destination)
+    let count = match copied {
+        Ok(n) => n,
+        Error(CopyRead(_)) => return Error(m1.support.error("Io@read")),
+        Error(CopyWrite(_, _)) => return Error(m1.support.error("Io@write")),
+    }
+    if inject && count != 0 {
+        return Error(m1.support.error("Io@copy"))
+    }
+    event(tx, "copied=", m1.support.name("", count, ""))
     Ok(())
 }
 

@@ -226,8 +226,8 @@ fn ingress_request(extra: String) -> Bytes {
 // expect: run ingress_sanitized() = true
 fn ingress_sanitized() -> bool {
     let peer = V4(0x7f000001)
-    let mut trusted: List[ingress_policy.Prefix] = list.new()
-    list.push(mut trusted, ingress_policy.Prefix(ip: peer, bits: 32))
+    let mut trusted: List[net.Prefix] = list.new()
+    list.push(mut trusted, option.unwrap(net.prefix(peer, 32)))
     let a = ingress_request("X-Forwarded-For: 1.1.1.1\r\n")
     let b = ingress_request("X-Forwarded-For: 2.2.2.2\r\n")
     let outside = V4(0x03030303)
@@ -256,7 +256,7 @@ fn ingress_sanitized() -> bool {
         0u64)
 }
 
-fn ingress_value(b: Bytes, peer: Ip, trusted: List[ingress_policy.Prefix]) -> (u16, u64, u64) {
+fn ingress_value(b: Bytes, peer: Ip, trusted: List[net.Prefix]) -> (u16, u64, u64) {
     match ingress_policy.source(b, peer, trusted) {
         Ok(V4(v)) => (4, 0, int.widen(v)),
         Ok(V6(hi, lo)) => (6, hi, lo),

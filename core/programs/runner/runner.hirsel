@@ -131,7 +131,7 @@ pub type PlaceConfig[G: send, H: shareable + inert + send, S: send]: send {
     schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
     session: WireConfig,
     max_sessions: u64,
-    proxies: List[std.ingress_policy.Prefix],
+    proxies: List[std.net.Prefix],
     n_publisher: u64,
     listen: Listen,
     net: Net,

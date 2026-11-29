@@ -33,9 +33,10 @@ pub fn multipart(media_header: Bytes, limits: MultipartLimits) -> Result[Multipa
     if !http1.equal_ascii(media, b"multipart/form-data") {
         return Error(InvalidMultipartType)
     }
+    let parameters = media_type.parse_parameters(list.slice(media_header, at, list.len(
+        media_header))) ?=> |_| InvalidBoundary
     let mut boundary: Option[Bytes] = None
-    while at < list.len(media_header) {
-        let (take key, take value) = form_parameter(media_header, mut at, InvalidBoundary)?
+    for take (key, take value) in take parameters {
         if http1.equal_ascii(key, b"boundary") {
             if let Some(_) = boundary {
                 return Error(InvalidBoundary)
@@ -46,6 +47,16 @@ pub fn multipart(media_header: Bytes, limits: MultipartLimits) -> Result[Multipa
     let Some(take b) = boundary else {
         return Error(MissingBoundary)
     }
+    check_boundary(b)?
+    let n = list.len(b)
+    let mut delimiter: Bytes = list.with_capacity(n + 2)
+    list.append(mut delimiter, b"--")
+    list.append(mut delimiter, b)
+    Ok(Multipart(delimiter: take delimiter, limits, total: 0, phase: FormPreamble, tail: FormPrefix(
+        0), previous_cr: false, line_start: 0, buffer: list.new(), part: None, fault: None))
+}
+
+fn check_boundary(b: Bytes) -> Result[(), MultipartError] {
     let n = list.len(b)
     if n == 0 {
         return Error(MissingBoundary)
@@ -61,11 +72,7 @@ pub fn multipart(media_header: Bytes, limits: MultipartLimits) -> Result[Multipa
             return Error(InvalidBoundary)
         }
     }
-    let mut delimiter: Bytes = list.with_capacity(n + 2)
-    list.append(mut delimiter, b"--")
-    list.append(mut delimiter, b)
-    Ok(Multipart(delimiter: take delimiter, limits, total: 0, phase: FormPreamble, tail: FormPrefix(
-        0), previous_cr: false, line_start: 0, buffer: list.new(), part: None, fault: None))
+    Ok(())
 }
 
 fn form_boundary_char(ch: u8) -> bool {
@@ -100,67 +107,6 @@ fn form_kind(value: Bytes, mut at: u64) -> View[Bytes] in value {
         None => list.len(value),
     }
     form_trim(value, 0, at)
-}
-
-fn form_parameter(value: Bytes, mut at: u64, invalid: MultipartError) -> Result[(Bytes, Bytes),
-    MultipartError] {
-    if value[at] != b';' {
-        return Error(invalid)
-    }
-    at += 1
-    form_ows(value, mut at)
-    let start = at
-    let n = list.len(value)
-    while at < n && http1.token(value[at]) {
-        at += 1
-    }
-    if at == start {
-        return Error(invalid)
-    }
-    let mut key: Bytes = list.new()
-    list.append(mut key, list.slice(value, start, at))
-    form_ows(value, mut at)
-    if at == n || value[at] != b'=' {
-        return Error(invalid)
-    }
-    at += 1
-    form_ows(value, mut at)
-    if at == n {
-        return Error(invalid)
-    }
-    let mut out: Bytes = list.new()
-    if value[at] == b'"' {
-        at += 1
-        while at < n && value[at] != b'"' {
-            if value[at] == b'\\' {
-                at += 1
-                if at == n {
-                    return Error(invalid)
-                }
-            }
-            let byte = value[at]
-            if byte < 32 && byte != b'\t' || byte == 127 {
-                return Error(invalid)
-            }
-            list.push(mut out, byte)
-            at += 1
-        }
-        if at == n {
-            return Error(invalid)
-        }
-        at += 1
-    } else {
-        let begin = at
-        while at < n && http1.token(value[at]) {
-            at += 1
-        }
-        if begin == at {
-            return Error(invalid)
-        }
-        list.append(mut out, list.slice(value, begin, at))
-    }
-    form_ows(value, mut at)
-    Ok((take key, take out))
 }
 
 /// Feeds decoded HTTP body bytes. Each callback borrows the part and its body
@@ -370,8 +316,9 @@ fn form_disposition(value: Bytes) -> Result[(Bytes, Option[Bytes]), MultipartErr
     }
     let mut name: Option[Bytes] = None
     let mut filename: Option[Bytes] = None
-    while at < list.len(value) {
-        let (take key, take item) = form_parameter(value, mut at, InvalidPartHeaders)?
+    let parameters = media_type.parse_parameters(list.slice(value, at, list.len(
+        value))) ?=> |_| InvalidPartHeaders
+    for take (key, take item) in take parameters {
         if http1.equal_ascii(key, b"name") {
             if let Some(_) = name {
                 return Error(InvalidPartHeaders)
@@ -388,4 +335,89 @@ fn form_disposition(value: Bytes) -> Result[(Bytes, Option[Bytes]), MultipartErr
         return Error(InvalidPartHeaders)
     }
     Ok((take field_name, take filename))
+}
+
+type WriterPhase: key = BeforePart | InPart | Ended | SinkFailed
+
+pub opaque type Writer {
+    boundary: Bytes,
+    phase: WriterPhase
+}
+
+pub type WriteError[E] = InvalidPart | WriterState | WriterWrite(E)
+
+/// Starts a multipart/form-data writer with a boundary of 1 to 70 bytes.
+/// Choose a boundary that does not occur as a delimiter in a part body.
+pub fn writer(boundary: Bytes) -> Result[Writer, MultipartError] {
+    check_boundary(boundary)?
+    Ok(Writer(boundary: clone(boundary), phase: BeforePart))
+}
+
+/// The Content-Type value, including the writer's boundary.
+pub fn content_type(w: Writer) -> Bytes {
+    let mut out: Bytes = list.new()
+    list.append(mut out, b"multipart/form-data")
+    result.unwrap(media_type.write_parameter(mut out, b"boundary", w.boundary, false))
+    take out
+}
+
+fn write_boundary(w: Writer, mut out: Bytes) {
+    if w.phase == InPart {
+        list.append(mut out, b"\r\n")
+    }
+    list.append(mut out, b"--")
+    list.append(mut out, w.boundary)
+}
+
+fn emit_bytes[E](mut w: Writer, fragment: Bytes, next: WriterPhase, sink: scoped fn(Bytes) ->
+    Result[(), E] waits) -> Result[(), WriteError[E]] waits {
+    w.phase = SinkFailed
+    sink(fragment) ?=> WriterWrite
+    w.phase = next
+    Ok(())
+}
+
+/// Emits the next part's boundary and headers. The sink can pass each fragment
+/// to http_client.write. Invalid metadata emits nothing and leaves w unchanged.
+/// Alloc: only the current part's header. A sink error makes w unusable.
+pub fn write_part[E](mut w: Writer, name: Bytes, filename: Option[Bytes], content: Option[
+    media_type.MediaType], sink: scoped fn(Bytes) -> Result[(), E] waits) -> Result[(), WriteError[
+    E]] waits {
+    if w.phase == Ended || w.phase == SinkFailed {
+        return Error(WriterState)
+    }
+    let mut head: Bytes = list.new()
+    write_boundary(w, mut head)
+    list.append(mut head, b"\r\nContent-Disposition: form-data")
+    media_type.write_parameter(mut head, b"name", name, true) ?=> |_| InvalidPart
+    if let Some(file) = filename {
+        media_type.write_parameter(mut head, b"filename", file, true) ?=> |_| InvalidPart
+    }
+    if let Some(media) = content {
+        list.append(mut head, b"\r\nContent-Type: ")
+        media_type.write(mut head, media) ?=> |_| InvalidPart
+    }
+    list.append(mut head, b"\r\n\r\n")
+    emit_bytes(mut w, head, InPart, sink)
+}
+
+/// Emits a body fragment unchanged, borrowing it through the sink call.
+pub fn write_body[E](mut w: Writer, fragment: Bytes, sink: scoped fn(Bytes) -> Result[(),
+    E] waits) -> Result[(), WriteError[E]] waits {
+    if w.phase != InPart {
+        return Error(WriterState)
+    }
+    emit_bytes(mut w, fragment, InPart, sink)
+}
+
+/// Emits the final delimiter. Finish the underlying HTTP upload separately.
+pub fn write_end[E](mut w: Writer, sink: scoped fn(Bytes) -> Result[(), E] waits) -> Result[(),
+    WriteError[E]] waits {
+    if w.phase == Ended || w.phase == SinkFailed {
+        return Error(WriterState)
+    }
+    let mut tail: Bytes = list.new()
+    write_boundary(w, mut tail)
+    list.append(mut tail, b"--\r\n")
+    emit_bytes(mut w, tail, Ended, sink)
 }

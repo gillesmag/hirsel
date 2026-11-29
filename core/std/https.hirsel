@@ -117,19 +117,9 @@ pub fn certificate(ca: RunCa) -> View[Bytes] in ca {
 
 /// The CA certificate as one PEM block, for a client's tls Roots.
 pub fn roots(ca: RunCa) -> Bytes {
-    let mut encoded: Bytes = list.with_capacity((list.len(ca.der) + 2) / 3 * 4)
-    base64.encode(ca.der, mut encoded)
-    let mut pem: Bytes = list.with_capacity(list.len(encoded) + list.len(encoded) / 64 + 56)
-    list.append(mut pem, b"-----BEGIN CERTIFICATE-----\n")
-    let mut at = 0u64
-    while at < list.len(encoded) {
-        let end = order.min(at + 64, list.len(encoded))
-        list.append(mut pem, list.slice(encoded, at, end))
-        list.push(mut pem, b'\n')
-        at = end
-    }
-    list.append(mut pem, b"-----END CERTIFICATE-----\n")
-    take pem
+    let mut out: Bytes = list.new()
+    result.unwrap(pem.write(mut out, Certificate, ca.der, 0xffffffffffffffffu64))
+    take out
 }
 
 /// Issues a server identity for names: a fresh P-256 key whose policy is

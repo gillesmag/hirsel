@@ -604,9 +604,8 @@ pub fn refuse_socket(take socket: Socket, code: u16, deadline: Until) -> Result[
 /// Accept-to-head absolute deadline, sanitized ingress and preserved read-ahead.
 /// The lease is consumed on every error path and returned with success until
 /// Hello acceptance. The accept loop acquires it before spawning session state.
-pub fn server(take socket: Socket, take slot: Pending, peer: Ip, ingress: List[
-    ingress_policy.Prefix], config: Config, clock: Clock, accepted_ns: u64) -> Result[Upgraded,
-    Error] waits {
+pub fn server(take socket: Socket, take slot: Pending, peer: Ip, ingress: List[net.Prefix],
+    config: Config, clock: Clock, accepted_ns: u64) -> Result[Upgraded, Error] waits {
     server_with(take socket, take slot, peer, ingress, config, clock, accepted_ns, scoped fn(
         ip: Ip) -> bool {
         true
@@ -614,9 +613,9 @@ pub fn server(take socket: Socket, take slot: Pending, peer: Ip, ingress: List[
 }
 
 /// Runs the source admission policy after sanitization and before writing 101.
-pub fn server_with(take socket: Socket, take slot: Pending, peer: Ip, ingress: List[
-    ingress_policy.Prefix], config: Config, clock: Clock, accepted_ns: u64, admit: scoped fn(Ip) ->
-    bool waits) -> Result[Upgraded, Error] waits {
+pub fn server_with(take socket: Socket, take slot: Pending, peer: Ip, ingress: List[net.Prefix],
+    config: Config, clock: Clock, accepted_ns: u64, admit: scoped fn(Ip) -> bool waits) -> Result[
+    Upgraded, Error] waits {
     let request = receive_request(take socket, config, clock, accepted_ns)?
     upgrade_request(take request, take slot, peer, ingress, config, clock, admit)
 }
@@ -693,18 +692,18 @@ fn receive_request(take socket: Socket, config: Config, clock: Clock, accepted_n
 /// Serve one request. The raw GET and HEAD handler runs before the upgrade's source policy.
 /// Raw and static responses close the connection.
 pub fn server_with_site(take socket: Socket, take slot: Pending, peer: Ip, ingress: List[
-    ingress_policy.Prefix], config: Config, clock: Clock, accepted_ns: u64, site: Option[Site],
-    raw: scoped fn(Bytes) -> Result[Option[(bool, String)], Capacity], admit: scoped fn(Ip) ->
-    bool waits) -> Result[Option[Upgraded], Error] waits {
+    net.Prefix], config: Config, clock: Clock, accepted_ns: u64, site: Option[Site], raw: scoped fn(
+    Bytes) -> Result[Option[(bool, String)], Capacity], admit: scoped fn(Ip) -> bool waits) ->
+    Result[Option[Upgraded], Error] waits {
     server_with_site_report(take socket, take slot, peer, ingress, config, clock, accepted_ns, site,
         raw, admit, None)
 }
 
 /// As server_with_site, with optional stderr authority for static response failures.
 pub fn server_with_site_report(take socket: Socket, take slot: Pending, peer: Ip, ingress: List[
-    ingress_policy.Prefix], config: Config, clock: Clock, accepted_ns: u64, site: Option[Site],
-    raw: scoped fn(Bytes) -> Result[Option[(bool, String)], Capacity], admit: scoped fn(Ip) ->
-    bool waits, report: Option[Stderr]) -> Result[Option[Upgraded], Error] waits {
+    net.Prefix], config: Config, clock: Clock, accepted_ns: u64, site: Option[Site], raw: scoped fn(
+    Bytes) -> Result[Option[(bool, String)], Capacity], admit: scoped fn(Ip) -> bool waits,
+    report: Option[Stderr]) -> Result[Option[Upgraded], Error] waits {
     let request = receive_request(take socket, config, clock, accepted_ns)?
     let (head_only, fetch) = {
         let method = list.slice(request.input, request.head.method.start, request.head.method.end)
@@ -748,9 +747,9 @@ pub fn server_with_site_report(take socket: Socket, take slot: Pending, peer: Ip
     Ok(None)
 }
 
-fn upgrade_request(take request: Request, take slot: Pending, peer: Ip, ingress: List[
-    ingress_policy.Prefix], config: Config, clock: Clock, admit: scoped fn(Ip) -> bool waits) ->
-    Result[Upgraded, Error] waits {
+fn upgrade_request(take request: Request, take slot: Pending, peer: Ip, ingress: List[net.Prefix],
+    config: Config, clock: Clock, admit: scoped fn(Ip) -> bool waits) -> Result[Upgraded,
+    Error] waits {
     let Request(reader: take reader, writer: take output, input: take input, head: take parsed,
         path_end, deadline) = take request
     let mut writer = take output

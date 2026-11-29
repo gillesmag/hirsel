@@ -1,0 +1,55 @@
+pub type Width: key = ByteWidth | ScalarWidth
+
+pub type Align: key = Left | Right | Center
+
+pub type Error: key = NonAsciiFill | WidthOverflow
+
+/// Appends text padded to at least width. ByteWidth counts UTF-8 bytes and
+/// requires an ASCII fill. ScalarWidth counts Unicode scalars. Center puts
+/// odd padding on the right. Fails without changing out. Cost: O(text + fill).
+pub fn field(mut out: String, text: String, width: u64, fill: char, align: Align, units: Width) ->
+    Result[(), Error] {
+    let byte_count = list.len(string.as_bytes(text))
+    let fill_width = char.utf8_len(fill)
+    let used = match units {
+        ByteWidth => {
+            if fill_width != 1 {
+                return Error(NonAsciiFill)
+            }
+            byte_count
+        },
+        ScalarWidth => {
+            let mut count: u64 = 0
+            let mut at: u64 = 0
+            while let Some((_, next)) = string.next_scalar(text, at) {
+                count += 1
+                at = next
+            }
+            count
+        },
+    }
+    let padding = width - order.min(width, used)
+    let Some(fill_bytes) = int.checked_mul(padding, fill_width) else {
+        return Error(WidthOverflow)
+    }
+    let Some(extra) = int.checked_add(byte_count, fill_bytes) else {
+        return Error(WidthOverflow)
+    }
+    if int.checked_add(list.len(string.as_bytes(out)), extra) == None {
+        return Error(WidthOverflow)
+    }
+    string.reserve(mut out, extra)
+    let before = match align {
+        Left => 0u64,
+        Right => padding,
+        Center => padding / 2,
+    }
+    for _ in 0u64 .. before {
+        string.push_char(mut out, fill)
+    }
+    string.push(mut out, text)
+    for _ in before .. padding {
+        string.push_char(mut out, fill)
+    }
+    Ok(())
+}

@@ -21,7 +21,8 @@ common_name, names)` issues a leaf for `names`, a list of
 `x509_build.San`: a fresh P-256 key whose policy is `tls_serve` alone, the
 leaf signed by the CA with the CA's validity and the next serial, and the DNS
 names among `names` as the identity's names. `roots(ca)` gives the CA
-certificate as one PEM block, the bytes a client passes as `Roots` and pins in
-its `Tls` rule; `certificate(ca)` gives its DER. The CA key never leaves the
+certificate as one public PEM block via [pem.write](pem.md). The client passes
+those bytes as `Roots` and pins them in its `Tls` rule. `certificate(ca)`
+gives the DER. The CA key never leaves the
 run's provider, so a run's certificates are trusted only by clients handed
 that run's roots.

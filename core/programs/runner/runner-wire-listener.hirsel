@@ -9,7 +9,7 @@ type WireAccept[C: send]: send {
     arrival: Arrival,
     accepted: u64,
     wire_slot: std.wsock.Pending,
-    proxies: List[std.ingress_policy.Prefix],
+    proxies: List[std.net.Prefix],
     service: Box[Service[C]],
     publisher: Sender[PubIn],
     c: WireConfig,
@@ -193,7 +193,7 @@ type ServeTransport {
     limit: u64,
     room_owner_bytes: u64,
     bind_owner_bytes: u64,
-    proxies: List[std.ingress_policy.Prefix],
+    proxies: List[std.net.Prefix],
     publisher: Sender[PubIn],
     inbox: Receiver[ServeInput],
     to: Sender[ServeInput],
@@ -225,7 +225,7 @@ type ServePlace[G: send, H: shareable + inert + send]: send {
     wire: Option[BindGrant[G]],
     grants: Option[CallGrant[G]],
     max_sessions: u64,
-    proxies: List[std.ingress_policy.Prefix],
+    proxies: List[std.net.Prefix],
     target: String,
     publisher: Sender[PubIn],
     placing: Placing[G, H],
@@ -481,7 +481,7 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
                         continue
                     },
                 }
-                let copied: List[std.ingress_policy.Prefix] = clone(proxies)
+                let copied: List[std.net.Prefix] = clone(proxies)
                 let prefixes = take copied
                 let made = bound bytes config.n_service {
                     make()
@@ -551,7 +551,7 @@ fn start_socket_refusal(tasks: Tasks, take arrival: Arrival, clock: Clock, at: u
 
 pub fn serve_wire[C: send](take listener: Listener, tasks: Tasks, clock: Clock,
     to_publisher: Sender[PubIn], c: WireConfig, max_sessions: u64, take proxies: List[
-    std.ingress_policy.Prefix], bind_term: u64, make: scoped[view] fn() -> Service[C],
+    std.net.Prefix], bind_term: u64, make: scoped[view] fn() -> Service[C],
     take allocate: own[send] fn(mut C, take ServiceAllocation) -> Result[ServicePlan, u16]) ->
     Result[(), std.wsock.Error] waits {
     if max_sessions == 0u64 || max_sessions > WIRE_OWNER_LIMIT || !wire_configuration(c) {

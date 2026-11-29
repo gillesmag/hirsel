@@ -53,3 +53,17 @@ of `lookup` do not mistake an empty list for success. That is how Go's `LookupIP
   `Network(Other(code))`. A refused list allocation raises `Capacity`.
 - **Replay.** One `RESOLVE` issue and delivery. A replay returns the recorded addresses
   without a query.
+
+## Numeric addresses and prefixes
+
+`net.parse_ip` accepts IPv4 and IPv6 literals. `net.push_ip` appends
+dotted IPv4 or RFC 5952 IPv6 spelling, including dotted mapped IPv6.
+`net.parse_canonical_ip` also accepts mapped IPv6 in canonical all-hex
+spelling and performs no heap allocation.
+
+`net.prefix(ip, bits)` and `net.parse_prefix(text)` check the length for
+the address family and clear host bits. `net.network` and
+`net.prefix_length` give the first address and prefix length.
+`net.contains` and `net.overlaps` compare addresses only within one
+family. `net.push_prefix` appends the canonical network address and
+decimal length. Ingress's mapped-peer trust policy uses these operations.

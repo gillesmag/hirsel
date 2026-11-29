@@ -195,3 +195,221 @@ pub fn parse_ip(b: Bytes) -> Result[Ip, ParseIpError] {
     }
     Ok(V6(hi, lo))
 }
+
+/// An IPv4 or IPv6 network, with host bits cleared and a family-valid length.
+pub opaque type Prefix: key {
+    address: Ip,
+    bits: u8
+}
+
+fn mask32(bits: u8) -> u32 {
+    if bits == 0 {
+        0
+    } else {
+        0xffffffffu32 << (32 - (int.widen(bits) : u32))
+    }
+}
+
+fn mask64(bits: u8) -> u64 {
+    if bits == 0 {
+        0
+    } else {
+        0xffffffffffffffffu64 << (64 - (int.widen(bits) : u64))
+    }
+}
+
+/// Constructs an IP prefix with its host bits cleared. None for an invalid length.
+pub fn prefix(ip: Ip, bits: u8) -> Option[Prefix] {
+    let address = match ip {
+        V4(addr) => {
+            if bits > 32 {
+                return None
+            }
+            V4(addr & mask32(bits))
+        },
+        V6(hi, lo) => {
+            if bits > 128 {
+                return None
+            }
+            let high_bits = order.min(bits, 64)
+            V6(hi & mask64(high_bits), lo & mask64(bits - high_bits))
+        },
+    }
+    Some(Prefix(address, bits))
+}
+
+/// Parses an IPv4 or IPv6 literal followed by '/' and a decimal prefix length.
+pub fn parse_prefix(text: String) -> Option[Prefix] {
+    let Some((address, length)) = string.split_once(text, "/") else {
+        return None
+    }
+    let Ok(bits) = (int.parse(length) : Result[u8, ParseError]) else {
+        return None
+    }
+    let Ok(ip) = parse_ip(string.as_bytes(address)) else {
+        return None
+    }
+    prefix(ip, bits)
+}
+
+/// The first address of p's network, in the original family.
+pub fn network(p: Prefix) -> Ip {
+    p.address
+}
+
+/// The number of leading network bits.
+pub fn prefix_length(p: Prefix) -> u8 {
+    p.bits
+}
+
+/// Whether ip belongs to p. IPv4 and IPv6 remain distinct families.
+pub fn contains(p: Prefix, ip: Ip) -> bool {
+    prefix(ip, p.bits) == Some(p)
+}
+
+/// Whether any address belongs to both prefixes.
+pub fn overlaps(a: Prefix, b: Prefix) -> bool {
+    if a.bits <= b.bits {
+        contains(a, b.address)
+    } else {
+        contains(b, a.address)
+    }
+}
+
+fn append_number(mut out: Inline[u8, 64], mut at: u64, value: u64, radix: u32) {
+    let mut digits: Inline[u8, 64] =[0; 64]
+    let start = int.radix_digits(value, radix, mut digits)
+    for i in start .. 64 {
+        out[at] = digits[i]
+        at += 1
+    }
+}
+
+fn spell_ipv4(mut out: Inline[u8, 64], mut at: u64, ip: u32) {
+    for i in 0u32 .. 4 {
+        if i != 0 {
+            out[at] = b'.'
+            at += 1
+        }
+        append_number(mut out, mut at, int.widen((ip >> ((3 - i) * 8)) & 255), 10)
+    }
+}
+
+fn zero_run(words: Inline[u16, 8]) -> (u64, u64) {
+    let mut first: u64 = 8
+    let mut length: u64 = 1
+    let mut i: u64 = 0
+    while i < 8 {
+        if words[i] != 0 {
+            i += 1
+            continue
+        }
+        let start = i
+        while i < 8 && words[i] == 0 {
+            i += 1
+        }
+        if i - start > length {
+            first = start
+            length = i - start
+        }
+    }
+    (first, length)
+}
+
+fn spell_ipv6(mut out: Inline[u8, 64], mut at: u64, hi: u64, lo: u64) {
+    let mut words: Inline[u16, 8] =[0; 8]
+    for i in 0u64 .. 4 {
+        let shift = (3 - i) * 16
+        words[i] = int.truncate(hi >> shift)
+        words[4 + i] = int.truncate(lo >> shift)
+    }
+    let (gap, len) = zero_run(words)
+    let mut i: u64 = 0
+    while i < 8 {
+        if i == gap {
+            out[at] = b':'
+            out[at + 1] = b':'
+            at += 2
+            i += len
+        } else {
+            if i != 0 && i != gap + len {
+                out[at] = b':'
+                at += 1
+            }
+            append_number(mut out, mut at, int.widen(words[i]), 16)
+            i += 1
+        }
+    }
+}
+
+fn spell_ip(mut out: Inline[u8, 64], mut at: u64, ip: Ip, mixed: bool) {
+    match ip {
+        V4(addr) => spell_ipv4(mut out, mut at, addr),
+        V6(hi, lo) => {
+            if mixed && hi == 0 && lo >> 32 == 65535 {
+                let lead = string.as_bytes("::ffff:")
+                for i in 0u64 .. list.len(lead) {
+                    out[at] = lead[i]
+                    at += 1
+                }
+                spell_ipv4(mut out, mut at, int.truncate(lo))
+            } else {
+                spell_ipv6(mut out, mut at, hi, lo)
+            }
+        },
+    }
+}
+
+fn append_spelling(mut out: String, ascii: Inline[u8, 64], len: u64) {
+    string.reserve(mut out, len)
+    for i in 0u64 .. len {
+        string.push_char(mut out, option.unwrap(char.from_u32(int.widen(ascii[i]))))
+    }
+}
+
+/// Appends a canonical IP literal. Mapped IPv6 uses dotted notation per RFC 5952.
+/// Alloc: reserves the suffix before appending. Capacity leaves out unchanged.
+pub fn push_ip(mut out: String, ip: Ip) {
+    let mut ascii: Inline[u8, 64] =[0; 64]
+    let mut at: u64 = 0
+    spell_ip(mut ascii, mut at, ip, true)
+    append_spelling(mut out, ascii, at)
+}
+
+/// Appends p's canonical network address, '/' and decimal prefix length.
+pub fn push_prefix(mut out: String, p: Prefix) {
+    let mut ascii: Inline[u8, 64] =[0; 64]
+    let mut at: u64 = 0
+    spell_ip(mut ascii, mut at, p.address, true)
+    ascii[at] = b'/'
+    at += 1
+    append_number(mut ascii, mut at, int.widen(p.bits), 10)
+    append_spelling(mut out, ascii, at)
+}
+
+/// Parses canonical IPv4 and RFC 5952 IPv6 spelling. Mapped IPv6 also accepts
+/// the canonical all-hex spelling. Alloc: nothing.
+pub fn parse_canonical_ip(text: Bytes) -> Option[Ip] {
+    let n = list.len(text)
+    if n > 39 {
+        return None
+    }
+    let Ok(ip) = parse_ip(text) else {
+        return None
+    }
+    if let V4(_) = ip {
+        return Some(ip)
+    }
+    let mut ascii: Inline[u8, 64] =[0; 64]
+    let mut at: u64 = 0
+    spell_ip(mut ascii, mut at, ip, list.find_byte(text, 0, n, b'.') != None)
+    if at != n {
+        return None
+    }
+    for i in 0u64 .. at {
+        if ascii[i] != text[i] {
+            return None
+        }
+    }
+    Some(ip)
+}

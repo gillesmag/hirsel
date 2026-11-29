@@ -1,0 +1,220 @@
+// RFC 9110 sections 5.6 and 8.3. Parameter values are field bytes, including
+// obs-text, and case belongs to the parameter's own definition.
+pub type MediaType {
+    kind: Bytes,
+    subtype: Bytes,
+    parameters: List[(Bytes, Bytes)]
+}
+
+pub type Error: key = InvalidMediaType | RepeatedParameter
+
+fn is_token(value: Bytes) -> bool {
+    if list.len(value) == 0 {
+        return false
+    }
+    for byte in value {
+        if !http1.token(byte) {
+            return false
+        }
+    }
+    true
+}
+
+fn skip_ows(text: Bytes, mut at: u64) {
+    while at < list.len(text) && (text[at] == b' ' || text[at] == b'\t') {
+        at += 1
+    }
+}
+
+fn scan_token(text: Bytes, mut at: u64) {
+    while at < list.len(text) && http1.token(text[at]) {
+        at += 1
+    }
+}
+
+fn quoted_byte(byte: u8) -> bool {
+    (byte >= 32 || byte == b'\t') && byte != 127
+}
+
+fn read_quoted(text: Bytes, mut at: u64) -> Result[Bytes, Error] {
+    let n = list.len(text)
+    at += 1
+    let mut out: Bytes = list.new()
+    while at < n {
+        let byte = text[at]
+        at += 1
+        if byte == b'"' {
+            return Ok(take out)
+        }
+        if byte == b'\\' {
+            if at == n || !quoted_byte(text[at]) {
+                return Error(InvalidMediaType)
+            }
+            list.push(mut out, text[at])
+            at += 1
+        } else if quoted_byte(byte) {
+            list.push(mut out, byte)
+        } else {
+            return Error(InvalidMediaType)
+        }
+    }
+    Error(InvalidMediaType)
+}
+
+fn read_token(text: Bytes, mut at: u64) -> Result[Bytes, Error] {
+    let start = at
+    scan_token(text, mut at)
+    if start == at {
+        return Error(InvalidMediaType)
+    }
+    Ok(clone(list.slice(text, start, at)))
+}
+
+/// Parses the semicolon-delimited parameter suffix shared by media types and
+/// Content-Disposition, allowing OWS around separators. Keeps the original
+/// name spelling and order. The caller decides how to handle repeated names.
+pub fn parse_parameters(text: Bytes) -> Result[List[(Bytes, Bytes)], Error] {
+    let n = list.len(text)
+    let mut at: u64 = 0
+    let mut out: List[(Bytes, Bytes)] = list.new()
+    skip_ows(text, mut at)
+    while at < n {
+        if text[at] != b';' {
+            return Error(InvalidMediaType)
+        }
+        at += 1
+        skip_ows(text, mut at)
+        let key = read_token(text, mut at)?
+        skip_ows(text, mut at)
+        if at == n || text[at] != b'=' {
+            return Error(InvalidMediaType)
+        }
+        at += 1
+        skip_ows(text, mut at)
+        if at == n {
+            return Error(InvalidMediaType)
+        }
+        let v = if text[at] == b'"' {
+            read_quoted(text, mut at)?
+        } else {
+            read_token(text, mut at)?
+        }
+        list.push(mut out, (take key, take v))
+        skip_ows(text, mut at)
+    }
+    Ok(take out)
+}
+
+fn lower(mut text: Bytes) {
+    for i in 0u64 .. list.len(text) {
+        text[i] = int.to_ascii_lower(text[i])
+    }
+}
+
+/// Parses a whole media type. Type, subtype and parameter names are lowercase.
+/// Rejects repeated names, non-token type/subtype and malformed parameters.
+pub fn parse(text: Bytes) -> Result[MediaType, Error] {
+    let n = list.len(text)
+    let mut at: u64 = 0
+    skip_ows(text, mut at)
+    let mut kind = read_token(text, mut at)?
+    if at == n || text[at] != b'/' {
+        return Error(InvalidMediaType)
+    }
+    at += 1
+    let mut sub = read_token(text, mut at)?
+    let mut parameters = parse_parameters(list.slice(text, at, n))?
+    let mut names: Map[Bytes, ()] = map.new()
+    for i in 0u64 .. list.len(parameters) {
+        lower(mut parameters[i].0)
+        let key = parameters[i].0
+        if map.contains(names, key) {
+            return Error(RepeatedParameter)
+        }
+        map.insert(mut names, clone(key), ())
+    }
+    lower(mut kind)
+    lower(mut sub)
+    Ok(MediaType(kind: take kind, subtype: take sub, parameters: take parameters))
+}
+
+/// Borrows the first parameter with this name, ASCII case-insensitively.
+pub fn parameter(m: MediaType, name: Bytes) -> Option[View[Bytes]] in m {
+    for (key, value) in m.parameters {
+        if http1.equal_ascii(key, name) {
+            return Some(list.slice(value, 0, list.len(value)))
+        }
+    }
+    None
+}
+
+fn write_token(mut out: Bytes, text: Bytes) {
+    for byte in text {
+        list.push(mut out, int.to_ascii_lower(byte))
+    }
+}
+
+/// Appends one parameter with quoted-pair escaping when quoted is true or the
+/// value is outside the token grammar. Invalid text and Capacity leave out unchanged.
+pub fn write_parameter(mut out: Bytes, key: Bytes, value: Bytes, quoted: bool) -> Result[(),
+    Error] {
+    if !is_token(key) {
+        return Error(InvalidMediaType)
+    }
+    let wrap = quoted || !is_token(value)
+    let mut escapes: u64 = 0
+    for byte in value {
+        if !quoted_byte(byte) {
+            return Error(InvalidMediaType)
+        }
+        if byte == b'"' || byte == b'\\' {
+            escapes += 1
+        }
+    }
+    let extra = if wrap {
+        2 + escapes
+    } else {
+        0
+    }
+    list.reserve(mut out, 3 + list.len(key) + list.len(value) + extra)
+    list.append(mut out, string.as_bytes("; "))
+    write_token(mut out, key)
+    list.push(mut out, b'=')
+    if wrap {
+        list.push(mut out, b'"')
+        for byte in value {
+            if byte == b'"' || byte == b'\\' {
+                list.push(mut out, b'\\')
+            }
+            list.push(mut out, byte)
+        }
+        list.push(mut out, b'"')
+    } else {
+        list.append(mut out, value)
+    }
+    Ok(())
+}
+
+/// Appends a media type with lowercase names and token or quoted values.
+/// Invalid type, repeated names, invalid parameters and Capacity leave out unchanged.
+pub fn write(mut out: Bytes, m: MediaType) -> Result[(), Error] {
+    if !is_token(m.kind) || !is_token(m.subtype) {
+        return Error(InvalidMediaType)
+    }
+    let mut suffix: Bytes = list.new()
+    write_token(mut suffix, m.kind)
+    list.push(mut suffix, b'/')
+    write_token(mut suffix, m.subtype)
+    let mut names: Map[Bytes, ()] = map.new()
+    for (key, value) in m.parameters {
+        let mut lower_key: Bytes = clone(key)
+        lower(mut lower_key)
+        if map.contains(names, lower_key) {
+            return Error(RepeatedParameter)
+        }
+        map.insert(mut names, take lower_key, ())
+        write_parameter(mut suffix, key, value, false)?
+    }
+    list.append(mut out, suffix)
+    Ok(())
+}

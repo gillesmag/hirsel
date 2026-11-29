@@ -166,7 +166,7 @@ fn http_peer_and_relay_fields(tasks: Tasks) -> bool waits {
 
 fn peer_and_relay_fields(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let mut cfg = request_config()
-    list.push(mut cfg.ingress, ingress_policy.Prefix(ip: V4(2130706433), bits: 32))
+    list.push(mut cfg.ingress, option.unwrap(net.prefix(V4(2130706433), 32)))
     let mut routes: router.Builder[()] = router.builder()
     result.unwrap(router.add(mut routes, "POST", "/relay", router.raw(request_relay_reply)))
     let (_server, addr) = listen_requests(n, c, tasks, take cfg, take routes)

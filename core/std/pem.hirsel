@@ -1,0 +1,195 @@
+// RFC 7468 public textual encapsulations.
+pub type Label: key = Certificate | X509Crl | CertificateRequest | Pkcs7 | Cms | PublicKey
+    | AttributeCertificate
+
+pub type Block {
+    label: Label,
+    der: Bytes
+}
+
+pub type Error: key = InvalidPem | UnsupportedLabel | PemLimit
+
+pub opaque type Reader {
+    bundle: Bytes,
+    at: u64
+}
+
+fn spelling(label: Label) -> String {
+    match label {
+        Certificate => "CERTIFICATE",
+        X509Crl => "X509 CRL",
+        CertificateRequest => "CERTIFICATE REQUEST",
+        Pkcs7 => "PKCS7",
+        Cms => "CMS",
+        PublicKey => "PUBLIC KEY",
+        AttributeCertificate => "ATTRIBUTE CERTIFICATE",
+    }
+}
+
+fn public_label(raw: Bytes) -> Result[Label, Error] {
+    for label in[Certificate, X509Crl, CertificateRequest, Pkcs7, Cms, PublicKey,
+        AttributeCertificate] {
+        if raw == string.as_bytes(spelling(label)) {
+            return Ok(label)
+        }
+    }
+    Error(UnsupportedLabel)
+}
+
+fn line(raw: Bytes, mut at: u64) -> View[Bytes] in raw {
+    let n = list.len(raw)
+    let start = at
+    if let Some(lf) = list.find_byte(raw, start, n, b'\n') {
+        at = lf + 1
+        let end = if lf > start && raw[lf - 1] == b'\r' {
+            lf - 1
+        } else {
+            lf
+        }
+        return list.slice(raw, start, end)
+    }
+    at = n
+    list.slice(raw, start, n)
+}
+
+fn boundary_label(text: Bytes, prefix: Bytes) -> Result[View[Bytes], Error] in text {
+    let n = list.len(text)
+    let start = list.len(prefix)
+    if n <= start + 5 || !list.starts_with(text, prefix) || !list.starts_with_at(text, n - 5,
+        string.as_bytes("-----")) {
+        return Error(InvalidPem)
+    }
+    Ok(list.slice(text, start, n - 5))
+}
+
+fn space(byte: u8) -> bool {
+    byte == b' ' || byte == b'\t' || byte == b'\r' || byte == b'\n' || byte == b'\x0b' || byte ==
+        b'\x0c'
+}
+
+fn read_block(bundle: Bytes, mut at: u64, label: Label, max_der: u64) -> Result[Block, Error] {
+    let start = at
+    let n = list.len(bundle)
+    let mut end = at
+    let mut digits: u64 = 0
+    let mut pad: u64 = 0
+    let mut closed = false
+    while at < n {
+        end = at
+        let part = line(bundle, mut at)
+        if list.starts_with(part, string.as_bytes("-----")) {
+            if boundary_label(part, string.as_bytes("-----END "))? != string.as_bytes(spelling(
+                label)) {
+                return Error(InvalidPem)
+            }
+            closed = true
+            break
+        }
+        for byte in part {
+            if space(byte) {
+                continue
+            }
+            if byte == b'=' {
+                pad += 1
+                if pad > 2 {
+                    return Error(InvalidPem)
+                }
+            } else {
+                if pad > 0 {
+                    return Error(InvalidPem)
+                }
+                digits += 1
+                if digits / 4 * 3 + digits % 4 * 3 / 4 > max_der {
+                    return Error(PemLimit)
+                }
+            }
+        }
+    }
+    if !closed {
+        return Error(InvalidPem)
+    }
+    let mut encoded: Bytes = list.with_capacity(digits + pad)
+    for i in start .. end {
+        let byte = bundle[i]
+        if !space(byte) {
+            list.push(mut encoded, byte)
+        }
+    }
+    let Some(take der) = base64.decode(encoded) else {
+        return Error(InvalidPem)
+    }
+    Ok(Block(label, der: take der))
+}
+
+/// Owns the bundle and starts before its first block. Alloc: nothing.
+pub fn reader(take bundle: Bytes) -> Reader {
+    Reader(bundle: take bundle, at: 0)
+}
+
+/// Finds the next public block, allowing preamble and LF or CRLF.
+/// max_der bounds the decoded bytes of this block. Fails without moving r;
+/// unsupported labels are refused before payload extraction. The returned
+/// bytes are opaque to PEM: the caller validates the DER for its use.
+pub fn next(mut r: Reader, max_der: u64) -> Result[Option[Block], Error] {
+    let mut at = r.at
+    while at < list.len(r.bundle) {
+        let text = line(r.bundle, mut at)
+        if list.starts_with(text, string.as_bytes("-----BEGIN")) {
+            let raw_label = boundary_label(text, string.as_bytes("-----BEGIN "))?
+            let label = public_label(raw_label)?
+            let block = read_block(r.bundle, mut at, label, max_der)?
+            r.at = at
+            return Ok(Some(take block))
+        }
+    }
+    r.at = at
+    Ok(None)
+}
+
+fn block_size(size: u64, label: u64) -> Option[u64] {
+    let groups = size / 3 + if size % 3 != 0 {
+        1
+    } else {
+        0
+    }
+    let digits = int.checked_mul(groups, 4)?
+    let lines = digits / 64 + if digits % 64 != 0 {
+        1
+    } else {
+        0
+    }
+    let body = int.checked_add(digits, lines)?
+    int.checked_add(body, 32 + 2 * label)
+}
+
+/// Appends one public PEM block using 64 Base64 columns and LF. max_bytes
+/// bounds the encoded block. PemLimit and Capacity leave out unchanged.
+pub fn write(mut out: Bytes, label: Label, der: Bytes, max_bytes: u64) -> Result[(), Error] {
+    let name = spelling(label)
+    let label_bytes = string.as_bytes(name)
+    let n = list.len(der)
+    let Some(size) = block_size(n, list.len(label_bytes)) else {
+        return Error(PemLimit)
+    }
+    if size > max_bytes {
+        return Error(PemLimit)
+    }
+    let mut encoded: Bytes = list.with_capacity(order.min(size, 64))
+    list.reserve(mut out, size)
+    list.append(mut out, string.as_bytes("-----BEGIN "))
+    list.append(mut out, label_bytes)
+    list.append(mut out, string.as_bytes("-----\n"))
+    let mut at: u64 = 0
+    while at < n {
+        let end = at + order.min(n - at, 48)
+        list.clear(mut encoded)
+        base64.encode(list.slice(der, at, end), mut encoded)
+        list.append(mut out, encoded)
+        list.push(mut out, b'\n')
+        at = end
+    }
+    list.append(mut out, string.as_bytes("-----END "))
+    list.append(mut out, label_bytes)
+    list.append(mut out, string.as_bytes("-----\n"))
+    Ok(())
+}
