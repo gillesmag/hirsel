@@ -72,7 +72,7 @@ impl CrossedCause {
     /// A cause a replayed helper end delivers: a `Fail` message of
     /// capacity 0 is static text, run-lived as the run's own literals are.
     #[cfg(feature = "record")]
-    pub(super) fn replayed(c: crate::tape::units::replay::DueCause) -> Self {
+    pub(super) fn replayed(c: hirsel_rt_kernel::recording::units::DueCause) -> Self {
         let cause = match c.kind {
             cause::FAIL => {
                 let len = c.message.len() as u64;

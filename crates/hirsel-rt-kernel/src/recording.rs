@@ -1,6 +1,7 @@
 //! Recording coordinates carried by queued refunds across units.
 pub mod fault;
 pub mod group;
+pub mod units;
 
 use crate::limit::LimitRecord;
 use hirsel_tape_format::{SurvivorKind, SurvivorName};

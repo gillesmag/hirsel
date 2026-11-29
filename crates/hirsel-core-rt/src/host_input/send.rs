@@ -5,7 +5,8 @@ use crate::{
 use hirsel_rt_kernel::Context;
 #[cfg(feature = "record")]
 use {
-    crate::tape::units::{self as tape, replay::ReplayedSend},
+    crate::tape::units::{self as tape},
+    hirsel_rt_kernel::recording::units::ReplayedSend,
     std::sync::Arc,
 };
 

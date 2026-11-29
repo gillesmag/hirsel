@@ -57,7 +57,7 @@ fn take_position_wins_before_receiver_and_later_corruption() {
         } else {
             assert!(matches!(
                 take(),
-                Some(crate::tape::units::replay::Due::Cancel)
+                Some(hirsel_rt_kernel::recording::units::Due::Cancel)
             ));
             assert!(take().is_none());
             assert_eq!(tape.group().check(), Err(Fault::Corrupt));

@@ -5,7 +5,10 @@
 //! join and the charges run as they do for a helper that ran.
 use super::*;
 use crate::{host_file, tape::units::replay as tape};
-use hirsel_rt_kernel::recording::group::Turn;
+use hirsel_rt_kernel::recording::{
+    group::Turn,
+    units::{Due, Notice, SettlementOutcome},
+};
 use hirsel_rt_kernel::unit::ledger::Body as LBody;
 
 /// A replayed spawn's `UNIT_SPAWN` arguments, or why it is not replayed;
@@ -119,20 +122,20 @@ pub(crate) unsafe fn take_one(u: &mut LangUnit) -> bool {
     unsafe { install_arrived_sockets(Some(group), u.files) };
     let (key, outcome, residual, survivors) = match due {
         None => return false,
-        Some(tape::Due::Cancel) => {
+        Some(Due::Cancel) => {
             if !u.root.is_null() {
                 // SAFETY: the unit's root task is live while the unit runs.
                 unsafe { tasks::hirsel_core_cancel(ptr::null_mut(), u.root) };
             }
             return true;
         }
-        Some(tape::Due::End {
+        Some(Due::End {
             key,
             outcome,
             residual,
             survivors,
         }) => (key, outcome, residual, survivors),
-        Some(tape::Due::Item { conn, mut flat }) => {
+        Some(Due::Item { conn, mut flat }) => {
             let Some(&ih) = u.inboxes.get(&conn) else {
                 tape::refuse_take(Some(group), "an item for a dropped inbox");
                 return false;
@@ -156,11 +159,11 @@ pub(crate) unsafe fn take_one(u: &mut LangUnit) -> bool {
             }
             return true;
         }
-        Some(tape::Due::Notice { conn, notice }) => {
+        Some(Due::Notice { conn, notice }) => {
             let found = u.ctx.admit_parked(|b| match (b, notice) {
-                (LBody::Close(c), tape::Notice::Close) => Arc::as_ptr(c).addr() == conn,
-                (LBody::SealAnswer(c), tape::Notice::SealAnswer) => c.addr() == conn,
-                (LBody::LastRelease(r, c), tape::Notice::LastRelease { header, unused }) => {
+                (LBody::Close(c), Notice::Close) => Arc::as_ptr(c).addr() == conn,
+                (LBody::SealAnswer(c), Notice::SealAnswer) => c.addr() == conn,
+                (LBody::LastRelease(r, c), Notice::LastRelease { header, unused }) => {
                     Arc::as_ptr(c).addr() == conn
                         && c.retained().0 == header
                         && r.saturating_sub(header) == unused
@@ -169,33 +172,33 @@ pub(crate) unsafe fn take_one(u: &mut LangUnit) -> bool {
             });
             if !found {
                 let why = match notice {
-                    tape::Notice::Close => "a close another unit sent",
-                    tape::Notice::SealAnswer => "a seal answer that was not published",
-                    tape::Notice::LastRelease { .. } => "a last release another unit sent",
+                    Notice::Close => "a close another unit sent",
+                    Notice::SealAnswer => "a seal answer that was not published",
+                    Notice::LastRelease { .. } => "a last release another unit sent",
                 };
                 tape::refuse_take(Some(group), why);
                 return false;
             }
-            if matches!(notice, tape::Notice::LastRelease { .. }) {
+            if matches!(notice, Notice::LastRelease { .. }) {
                 u.last_released = Some(conn);
             }
             return true;
         }
-        Some(tape::Due::SharedRelease(node)) => {
+        Some(Due::SharedRelease(node)) => {
             // SAFETY: `node` is a homed Shared node of this unit whose last
             // release was recorded at this take point.
             unsafe { crate::shared::clean(u, tasks::current_context(), node as *mut u8) };
             return true;
         }
-        Some(tape::Due::ReleaseSurvivor { payer, bytes }) => {
+        Some(Due::ReleaseSurvivor { payer, bytes }) => {
             payer.settle_at_unit(bytes);
             return true;
         }
-        Some(tape::Due::Settlement { id, outcome }) => {
+        Some(Due::Settlement { id, outcome }) => {
             let took = match outcome {
-                tape::SettlementOutcome::Accepted => Took::Accepted(id),
-                tape::SettlementOutcome::Closed => Took::Closed(id),
-                tape::SettlementOutcome::Withdrawn => Took::Withdrawn(id),
+                SettlementOutcome::Accepted => Took::Accepted(id),
+                SettlementOutcome::Closed => Took::Closed(id),
+                SettlementOutcome::Withdrawn => Took::Withdrawn(id),
             };
             if let Some(w) = u.sends.remove(&id) {
                 // SAFETY: the waiting send pins its SendWait until settled.
