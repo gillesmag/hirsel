@@ -70,12 +70,14 @@ pub(super) fn measure<'r>(
                 ));
             }
             let (size, align, logical) = measure(physical, shapes, holder, e, get)?;
-            let native = size
-                .checked_mul(*n)
-                .ok_or_else(|| MeasureError::NativeRange(u128::from(size) * u128::from(*n)))?;
+            // OWN-2: a logical size past 2^64 - 1 is the rule's refusal; only a smaller
+            // one the engine cannot lay out is a resource refusal (PROG-6).
             let logical = logical
                 .checked_mul(*n)
                 .ok_or(MeasureError::Field("logical size exceeds 2^64 - 1 bytes"))?;
+            let native = size
+                .checked_mul(*n)
+                .ok_or_else(|| MeasureError::NativeRange(u128::from(size) * u128::from(*n)))?;
             (native, align, logical)
         }
         FieldTy::RegionRef(t) if matches!(shapes[t.index()].repr, Repr::Compact(_)) => {

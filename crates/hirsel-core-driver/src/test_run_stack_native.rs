@@ -174,7 +174,7 @@ fn fail17_stack_laws(backend: Backend) {
     let dir = tempfile::tempdir().unwrap();
     let laws = include_str!("../../../core/front/cases/rules/FAIL-17-stack.hirsel");
     // The corpus's refused frame is the build-time law; these runs exclude it.
-    let laws = &laws[..laws.find("// An 8 MiB frame").unwrap()];
+    let laws = &laws[..laws.find("// A frame of two 2 MiB locals").unwrap()];
     let source = format!("{laws}{FAIL17_TESTS}");
     let product = Driver::default()
         .check(prog4_request(&source, dir.path()), &mut Meter::new(false))
