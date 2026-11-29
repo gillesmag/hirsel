@@ -2,6 +2,7 @@ hirsel.laws 1
 webrtc_sfu@1/laws/active_speaker_scores src=0c925fb13eb98f91 sig=a6410098e3c17bb8 run=c2c0c6612d4cbb79 bug=3fb5dbb4d4e5d16d oracle=c94df2145669f389 rows=pending
 webrtc_sfu@1/laws/allocation_drops_a_stream src=9ff658ed83cf9add sig=c78b74e97073fd92 run=c2c0c6612d4cbb79 bug=373700d35286c2f3 oracle=7162f7a472bb63dc rows=pending
 webrtc_sfu@1/laws/attach_cost_is_exact src=975586b18666c57d sig=0a3b38aeccc39092 run=c2c0c6612d4cbb79 bug=b9e9a607528f353e oracle=a9299f6c5b2f6764 rows=pending
+webrtc_sfu@1/laws/audio_claims_a_full_video_slab src=45664ae4e191c673 sig=2c69e241d10f9f11 run=c2c0c6612d4cbb79 bug=7d37a9758f2b0f71 oracle=69feeeb3c8da88ce rows=pending
 webrtc_sfu@1/laws/audio_forward_gate src=aa0845caf9d1e7e7 sig=9ef6ab33625351e8 run=c2c0c6612d4cbb79 bug=868ec304fb3f43c2 oracle=bca71a86f27b3815 rows=pending
 webrtc_sfu@1/laws/audio_forward_without_level src=ac657ec391c25c40 sig=f8238cb7cfc20700 run=c2c0c6612d4cbb79 bug=450e10dd5e66f3f0 oracle=cd6f94bee1290d01 rows=pending
 webrtc_sfu@1/laws/av1_across_units src=f5ebeeb405aaa98a sig=a6041f821d73dda3 run=c7b2a52baff70a63 bug=cce8d5f2c7f0c976 oracle=3e2b42bf26a8c63f rows=pending

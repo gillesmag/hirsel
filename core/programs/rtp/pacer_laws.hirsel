@@ -132,3 +132,41 @@ fn zero_rate_holds_video() -> Result[(), ()] {
     expect_next(mut p, 0, Send(1))
     Ok(())
 }
+
+/// bug: reclaim an audio or higher-priority packet, charge the victim as a send,
+/// or hold admitted audio until the video debt clears.
+/// oracle: at 1 Mbit/s the first 1,250 bytes cost 10 ms. At 5 ms the oldest video
+/// yields its slot and 250 bytes of audio leave immediately. RTX is due at 12 ms.
+@test
+fn reclaimed_audio_sends_at_arrival() -> Result[(), ()] {
+    let ms = 1000000u64
+    let mut p: pacer.Pacer[u64] = result.unwrap(pacer.pacer(3, 2.5, 0, 20))
+    pacer.set_rate(mut p, 400000, 0)
+    result.unwrap(pacer.push(mut p, 1, Video, 1250, 0, 1))
+    expect_next(mut p, 0, Send(1))
+    result.unwrap(pacer.push(mut p, 1, Video, 1250, 0, 2))
+    result.unwrap(pacer.push(mut p, 1, Video, 1250, 0, 3))
+    if pacer.reclaim_for_audio(mut p) != None {
+        fail("reclaimed a packet when a slot was free")
+    }
+    result.unwrap(pacer.push(mut p, 2, Retransmit, 1250, 0, 4))
+    expect_next(mut p, 5 * ms, Wait(10 * ms))
+    if pacer.reclaim_for_audio(mut p) != Some(2) {
+        fail("expected the oldest video to yield to incoming audio")
+    }
+    result.unwrap(pacer.push(mut p, 3, Audio, 250, 5 * ms, 5))
+    if pacer.reclaim_for_audio(mut p) != None {
+        fail("another sender claimed a second audio reserve")
+    }
+    expect_next(mut p, 5 * ms, Send(5))
+    expect_next(mut p, 5 * ms, Wait(12 * ms))
+    expect_next(mut p, 12 * ms, Send(4))
+    expect_next(mut p, 22 * ms, Send(3))
+    expect_next(mut p, 22 * ms, Idle)
+    let mut one: pacer.Pacer[u64] = result.unwrap(pacer.pacer(1, 2.5, 0, 20))
+    result.unwrap(pacer.push(mut one, 2, Retransmit, 1250, 0, 6))
+    if pacer.reclaim_for_audio(mut one) != Some(6) {
+        fail("RTX kept the only slot")
+    }
+    Ok(())
+}

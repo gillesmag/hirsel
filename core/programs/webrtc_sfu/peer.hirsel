@@ -58,7 +58,7 @@ pub type Drops: key {
     late: u64,
     nack: u64,
     capacity: u64,
-    // A packet the session's full pacer refused (`pacer_packets`).
+    // A packet refused or displaced at the session's pacer bound.
     paced: u64,
     // A packet whose pure RTP decode raised a caught failure inside `isolate`.
     ingress_failure: u64

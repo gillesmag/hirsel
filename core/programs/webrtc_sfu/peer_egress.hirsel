@@ -374,10 +374,8 @@ fn write_rtx(mut p: PeerSession, now: u64, t: u64, index: u64, ts: u32, rec: Rec
     Ok(true)
 }
 
-// Put one packet in the pacer: its payload goes into a free slab slot now, and its
-// header is written when the pacer lets it out (`emit`). A full pacer refuses it,
-// and the refusal is counted. A section without TWCC has no estimate to pace at, so its
-// packets go out at once (RTC-5 step 2).
+// TWCC sections stage the payload now and write the header in emit.
+// Other sections send directly (RTC-5).
 fn stage(mut p: PeerSession, now: u64, mut out: Outbox, t: u64, q: Paced, class: rtp.pacer.Class,
     osn: Option[u16], payload: Bytes, from: u64, len: u64, picture: Option[u16], tl0: Option[u8],
     dd: Option[Dd]) -> Result[bool, PeerError] {
@@ -421,9 +419,22 @@ fn stage(mut p: PeerSession, now: u64, mut out: Outbox, t: u64, q: Paced, class:
         }
         return Ok(true)
     }
-    let Some(slot) = list.pop(mut p.free) else {
-        p.drops.paced += 1
-        return Ok(false)
+    let slot = match list.pop(mut p.free) {
+        Some(free) => free,
+        None => {
+            // A rejected payload must leave the queued packet and its slot intact.
+            if class == Audio && len > SLOT {
+                return Error(Capacity(Capacity(requested: len, available: SLOT)))
+            }
+            p.drops.paced += 1
+            if class != Audio {
+                return Ok(false)
+            }
+            let Some(displaced) = rtp.pacer.reclaim_for_audio(mut p.pacer) else {
+                return Ok(false)
+            }
+            displaced.slot
+        },
     }
     let at: u64 = int.widen(slot)
     let mut buf = replace(mut p.slab[at], list.new())

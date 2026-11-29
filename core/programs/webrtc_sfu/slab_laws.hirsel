@@ -1,0 +1,99 @@
+// Use the same 750-byte video packets and 750 kbit/s pace as pacer_holds_back_a_burst.
+fn slab_forward(mut p: peer.PeerSession, track: u16, n: u16, codec: sdp.Codec, body: Bytes,
+    mut out: peer.Outbox) -> Result[peer.Sent, peer.PeerError] {
+    let unit = rtp.rewrite.Unit(start: true, end: true, keyframe: true, needs: 1, switches: 1,
+        frame: 0)
+    let leg = peer.Leg(src: gen_of(2), handle: int.widen(n), source: 2, index: int.widen(n),
+        ts: int.widen(n), marker: true, codec: codec, padding_only: false, unit: unit, level: None,
+        voice: false, from: 0, len: list.len(body), closes: 0, dd_at: 0, dd_len: 0,
+        orientation: None, capture: None)
+    let none = result.unwrap(rtp.red.ring(0))
+    peer.forward(mut p, 10 * MS, track, leg, body, none, mut out)
+}
+
+fn slab_track(mut p: peer.PeerSession, section: u8, first: u16) -> u16 {
+    let track = result.unwrap(peer.add_track(mut p, section, first, 0))
+    result.unwrap(peer.set_target(mut p, track, Layer(source: 2, target: 0)))
+    track
+}
+
+fn slab_packet(mut c: Client, mut out: peer.Outbox, seq: u16, body: Bytes) {
+    let g = one(received(mut c, out), "expected one packet in the drained outbox")
+    if g.h.seq != seq || !same(payload_of(g), body) {
+        fail("the slab emitted the wrong packet")
+    }
+    peer.clear_outbox(mut out)
+}
+
+/// bug: a full video slab drops the first audio packet before the pacer can send it.
+/// oracle: RTC-5. Video may occupy every slot. Only the oldest video pays for the
+/// first paced audio. Direct audio and oversized audio cannot displace queued media.
+@test
+fn audio_claims_a_full_video_slab() -> Result[(), peer.PeerError] {
+    let mut offer = minimal_head(b" v a d")
+    recv_section(mut offer, b"v", b"96", b"97", b"1", b"3")
+    audio_section(mut offer, b"a", b"recvonly", b"", b"")
+    list.append(mut offer,
+        b"a=extmap:3 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01\n")
+    audio_section(mut offer, b"d", b"recvonly", b"", b"")
+    let who = peer.Participant(gen: gen_of(1), room: room_id())
+    let mut video: Bytes = list.with_capacity(738)
+    list.fill(mut video, 738, 0x55)
+    let mut large: Bytes = list.with_capacity(peer.SLOT + 1)
+    list.fill(mut large, peer.SLOT + 1, 0xaa)
+    for slots in[1u32, 2u32] {
+        let Rig(p: take session, c: _, cs: take cs, out: take box_) = established_with(150, offer,
+            who, client_addr(), slots)
+        let mut p = take session
+        let mut out = take box_
+        let mut c = Client(who: who.gen, at: client_addr(), cs: take cs)
+        let v = slab_track(mut p, 0, 100)
+        let last: u16 = int.narrow(slots)
+        for i in 0u16 .. last + 1 {
+            if slab_forward(mut p, v, i, Vp8, video, mut out)? != OnMedia {
+                fail("video could not use the whole slab")
+            }
+            if i == 0 {
+                slab_packet(mut c, mut out, 100, video)
+            }
+        }
+        if list.len(out.pkts) != 0 || peer.drops(p).paced != 0 {
+            fail("video did not queue behind pacing debt")
+        }
+        let direct = slab_track(mut p, 2, 200)
+        if slab_forward(mut p, direct, 0, Opus, b"direct", mut out)? != OnMedia {
+            fail("direct audio was refused")
+        }
+        slab_packet(mut c, mut out, 200, b"direct")
+        peer.end_track(mut p, direct)
+        let a = slab_track(mut p, 1, 300)
+        if slab_forward(mut p, a, 0, Opus, b"audio", mut out)? != OnMedia {
+            fail("audio joining a full video slab was refused")
+        }
+        slab_packet(mut c, mut out, 300, b"audio")
+        if peer.drops(p).paced != 1 || peer.drops(p).capacity != 0 {
+            fail("the displaced video must cost exactly one paced drop")
+        }
+        if slab_forward(mut p, v, last + 1, Vp8, video, mut out)? != OnMedia {
+            fail("the emitted audio did not release its slot")
+        }
+        let Error(Capacity(size)) = slab_forward(mut p, a, 1, Opus, large, mut out) else {
+            fail("oversize audio must return its size refusal")
+        }
+        if size.requested != peer.SLOT + 1 || size.available != peer.SLOT {
+            fail("wrong oversize refusal")
+        }
+        peer.end_track(mut p, a)
+        for i in 0u16 .. last {
+            let interval: u64 = int.widen(i + 1)
+            let _ = peer.poll(mut p, (10 + 20 * interval) * MS, mut out)
+            slab_packet(mut c, mut out, 102 + i, video)
+        }
+        if peer.drops(p).paced != 1 {
+            fail("oversize audio displaced a queued video")
+        }
+        peer.end_track(mut p, v)
+        peer.fixture_audio_slab(mut p, mut out)
+    }
+    Ok(())
+}

@@ -819,6 +819,7 @@ pub fn set_rate[Q](mut p: Pacer[Q], target_bps: u64, padding_bps: u64)
 pub fn probe[Q](mut p: Pacer[Q], c: bwe.Cluster, now_ns: u64)
 pub fn cluster[Q](p: Pacer[Q]) -> Option[u32]
 pub fn push[Q](mut p: Pacer[Q], stream: u32, class: Class, size: u32, now_ns: u64, take q: Q) -> Result[(), Q]
+pub fn reclaim_for_audio[Q](mut p: Pacer[Q]) -> Option[Q]
 pub fn poll[Q](mut p: Pacer[Q], now_ns: u64) -> Next[Q]
 pub fn remove[Q](mut p: Pacer[Q], stream: u32, max: u32, mut out: List[Q]) -> Result[u64, Capacity]
 ```
@@ -826,6 +827,8 @@ pub fn remove[Q](mut p: Pacer[Q], stream: u32, max: u32, mut out: List[Q]) -> Re
 The pacer takes RTP byte counts before protection, including headers. Admit
 a positive slot count below `2^32 − 1`, otherwise return `Capacity`.
 `push` on a full queue returns the caller's value in `Error(q)`.
+`reclaim_for_audio` returns the packet displaced under RTC-5, or `None` if
+no packet qualifies. Removal incurs no send debt.
 
 The base rate is `factor · target_bps`, or the cluster rate during a probe.
 A nonzero `queue_limit_ns` raises that rate if necessary to drain the queued

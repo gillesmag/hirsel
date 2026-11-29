@@ -75,6 +75,8 @@ pkg_v1.Package(
     tests: Some(Tests(
         sources: [
             ("ingress_fixture.hirsel", "peer"),
+            ("egress_fixture.hirsel", "peer"),
+            ("slab_laws.hirsel", "laws"),
             ("laws.hirsel", "laws"),
             ("sdp_wire_laws.hirsel", "laws"),
             ("sdp_opus_laws.hirsel", "laws"),

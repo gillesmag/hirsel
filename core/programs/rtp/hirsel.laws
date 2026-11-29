@@ -20,6 +20,7 @@ rtp@1/laws/pacer_remove_refusal_preserves_queue src=f4ac26c9e4d61c94 sig=6f53c7a
 rtp@1/laws/pacer_spacing src=f10a6c2b1ad75c7a sig=48e176ee2b6ea8ee run=c2c0c6612d4cbb79 bug=69acb14f1e32463a oracle=660d7e51f90db0c4 rows=pending
 rtp@1/laws/padding_counts src=aff74e460b677878 sig=211d7b25d8275457 run=c2c0c6612d4cbb79 bug=458edda0f4aac832 oracle=cb09ac157a61d470 rows=pending
 rtp@1/laws/reception_report src=f12aa8ea38dc41cd sig=f378f2467c633ec9 run=c2c0c6612d4cbb79 bug=a6d44245ff175dd3 oracle=3c98d995e956e2ea rows=pending
+rtp@1/laws/reclaimed_audio_sends_at_arrival src=ea8843964e2e6d3f sig=976e2b41a899d1de run=c2c0c6612d4cbb79 bug=37c599127b69f34d oracle=9a3c652244ea7d56 rows=pending
 rtp@1/laws/red_parse src=4345c2e36557a984 sig=58156c5fb86a7e3d run=c2c0c6612d4cbb79 bug=8d3e30c4f2e238b7 oracle=2bf3ad1065d46628 rows=pending
 rtp@1/laws/red_parse_refusal_preserves_output src=39aeb4de239fb183 sig=de4aaac929795f66 run=c2c0c6612d4cbb79 bug=a04f00a3d03b411a oracle=915662b5830b1d6e rows=pending
 rtp@1/laws/red_totality_and_reencode_property src=1068fbb5713cc3ba sig=1497a32369ab981c run=c2c0c6612d4cbb79 bug=cad1cb0a935abdf7 oracle=253986c546112aab rows=pending

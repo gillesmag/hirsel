@@ -514,8 +514,15 @@ in debt, video as `Video` and RTX as `Retransmit`. Each slot can hold `peer.SLOT
 payload bytes including any rewritten descriptor or RTX OSN. Payload and header
 identity survive pacing. The final header takes the session's next TWCC number at
 send, then the packet is sealed. The pace rate is the BWE target times `PACE_FACTOR`,
-raised to drain the queue within `QUEUE_LIMIT_NS`. A full pacer drops and counts
-`paced`. The outbound index stays used and available for NACK through the history.
+raised to drain the queue within `QUEUE_LIMIT_NS`.
+
+All classes can use any free slot. The subscriber reserves admission for one audio
+packet shared across all down-tracks. On a full slab with no audio queued, a fitting
+audio packet displaces the oldest packet of the lowest queued class. FlexFEC shares
+the video class. Oversize audio returns `Capacity` without displacement. Count one
+`paced` drop for a displaced packet or a packet refused for lack of a slot.
+The outbound index stays used and available for NACK through the history.
+
 The pacer drains on enqueue and poll. Its next send contributes to `WakeAt`. A full
 outbox drops and counts `capacity` and draining continues. End and collision cancel
 queued track work. A retired SSRC cannot send. RTC-6 specifies `Probe` and `Pad`.
@@ -681,7 +688,10 @@ time at the negotiated clock rate.
 
 Allocate on target, estimate, rate or structure changes and on expiry, including
 after unsubscribe, leave or revoke. Explicit `Off` stays off. Reserve audio
-first. Start video legs off and visit them in ascending publication ID, one
+first. Audio admitted under RTC-5 is eligible at the next RTP-10 poll, including
+the enqueue-time poll while video has pacing debt.
+
+Start video legs off and visit them in ascending publication ID, one
 upgrade per leg per round. Prefer higher encoding, then spatial ID, then
 temporal ID, within both requested layer bounds. Skip dropped encodings if
 a live step exists. With none available from off, use the lowest encoding.

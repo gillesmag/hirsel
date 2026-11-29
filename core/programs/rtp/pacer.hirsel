@@ -276,6 +276,22 @@ fn take_head[Q](mut p: Pacer[Q], k: u64) -> Q {
     q
 }
 
+/// Reclaim the shared audio slot in a full queue that holds no audio (RTC-5).
+/// Return the oldest entry of the lowest queued class without charging a send.
+pub fn reclaim_for_audio[Q](mut p: Pacer[Q]) -> Option[Q] {
+    if p.free != NIL || p.ends.head[order(Audio)] != NIL {
+        return None
+    }
+    let mut k = CLASSES
+    while k > 1 {
+        k -= 1
+        if p.ends.head[k] != NIL {
+            return Some(take_head(mut p, k))
+        }
+    }
+    None
+}
+
 pub fn poll[Q](mut p: Pacer[Q], now_ns: u64) -> Next[Q] {
     let r = rate(p, now_ns)
     let stopped = !float.gt(r, 0.0)

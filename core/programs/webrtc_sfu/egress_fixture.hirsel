@@ -1,0 +1,42 @@
+// Stop between stage and drain so several audio senders contend at the admission boundary.
+fn queue_audio(mut p: PeerSession, track: u16, seq: u16, src: Gen, mut out: Outbox) -> bool {
+    let t = option.unwrap(track_index(p, track))
+    let fields = rtp.header.Fields(marker: true, pt: 111, seq: seq, ts: 0, ssrc: p.tracks[t].ssrc)
+    let q = Paced(slot: 0, track: track, stream: Media(guard: 0), fields: fields, level: None,
+        voice: false, src: src, dd: 0, cvo: None, capture: None)
+    result.unwrap(stage(mut p, 100000000, mut out, t, q, Audio, None, b"a", 0, 1, None, None, None))
+}
+
+pub fn fixture_audio_slab(mut p: PeerSession, mut out: Outbox) {
+    let a = result.unwrap(add_track(mut p, 1, 1, 0))
+    let b = result.unwrap(add_track(mut p, 1, 1, 0))
+    let first = Gen(id: 3, epoch: 1)
+    let second = Gen(id: 4, epoch: 1)
+    let before = p.drops.paced
+    if !queue_audio(mut p, a, 1, first, mut out) {
+        fail("first audio refused in an empty slab")
+    }
+    if p.limits.pacer_packets == 2 && !queue_audio(mut p, b, 1, second, mut out) {
+        fail("second sender could not occupy the remaining free slot")
+    }
+    if queue_audio(mut p, b, 2, second, mut out) || p.drops.paced != before + 1 {
+        fail("full audio slab must refuse and count the arriving audio exactly once")
+    }
+    end_track(mut p, a)
+    if !queue_audio(mut p, b, 3, second, mut out) {
+        fail("removing an audio track did not release its slot")
+    }
+    bar(mut p, second)
+    let _ = drain(mut p, 100000000, mut out)
+    if list.len(out.pkts) != 0 {
+        fail("removed or revoked audio escaped the slab")
+    }
+    let fresh = Gen(id: 4, epoch: 2)
+    if !queue_audio(mut p, b, 4, fresh, mut out) {
+        fail("revoked audio retained its slot")
+    }
+    let _ = drain(mut p, 100000000, mut out)
+    if list.len(out.pkts) != 1 || p.drops.paced != before + 1 {
+        fail("live audio failed to send after a revoke")
+    }
+}
