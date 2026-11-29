@@ -49,8 +49,8 @@ fn proposal_roots() -> bool {
         "ffi_laws" && absent(w.charge) && absent(w.dependencies) && absent(w.root_package) &&
         absent(w.selections)
     let context_ok = match context {
-        Host(state: state, catalog_id: id, principal: Uid(1001)) => state == "/srv/hirsel/lab" &&
-            id == "94ca5f976fff4830bf575ca41a870fc6",
+        Host(state: state, catalog_id: id, principal: Uid(1001), group: None, incarnation: None) =>
+            state == "/srv/hirsel/lab" && id == "94ca5f976fff4830bf575ca41a870fc6",
         _ => false,
     }
     let config_ok = context_ok && map.len(c.contexts) == 1 && c.default_context == Some("lab") &&
@@ -59,11 +59,22 @@ fn proposal_roots() -> bool {
         Clock => true,
         _ => false
     }
+    let front_ok = match g.front {
+        Some(Http(domains)) => list.len(domains) == 1 && domains[0] == "orders.example",
+        _ => false,
+    }
+    let tape_ok = match g.tape {
+        Some(Tape(dir: tape_dir)) => tape_dir == "/srv/orders/recordings",
+        _ => false,
+    }
+    let policy_ok = match g.recording_policy {
+        Some(RecordingPolicy(retention_days: 30)) => true,
+        _ => false,
+    }
     let group_ok = g.name == "orders" && g.tenant == "sales" && g.listen == "127.0.0.1:8400" &&
         g.store == "/srv/orders/store" && g.workdir == "/srv/orders" && !g.trusted &&
         g.memory_bytes == Some(268435456u64) && list.len(g.grants) == 1 && clock && list.len(
-        g.package_roots) == 0 && list.len(g.args) == 0 && absent(g.front) && absent(g.recording) &&
-        absent(g.retention)
+        g.package_roots) == 0 && list.len(g.args) == 0 && front_ok && tape_ok && policy_ok
     let mut keys: List[String] = list.new()
     let mut values: List[String] = list.new()
     for (key, value) in s.labels {
