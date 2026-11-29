@@ -1,5 +1,9 @@
 // Dense radix vector of independently owned blocks. A directory version owns
 // one root. An edit copies only shared nodes on the path to its block.
+const RADIX_BITS: u64 = 3
+
+const RADIX: u64 = 1u64 << RADIX_BITS
+
 pub opaque type Blocks[T: shareable + send]: shareable + send {
     root: Option[Arc[Node[T]]],
     height: u64,
@@ -21,8 +25,8 @@ fn read_node[T: shareable + send](node: Arc[Node[T]], shift: u64, index: u64) ->
     T]] in node {
     match node {
         Block(block) => view block,
-        Children(kids) => read_node(kids[(index >> shift) & 31], int.saturating_sub(shift, 5u64),
-            index),
+        Children(kids) => read_node(kids[(index >> shift) & (RADIX - 1)], int.saturating_sub(shift,
+            RADIX_BITS), index),
     }
 }
 
@@ -33,13 +37,13 @@ pub fn get[T: shareable + send](blocks: Blocks[T], index: u64) -> View[Arc[T]] i
     read_node(root, root_shift(blocks.height), index)
 }
 
-// The first level of children uses the low five bits. Adding a root keeps
+// The first level of children uses the low three bits. Adding a root keeps
 // all existing child positions and block numbers.
 fn path[T: shareable + send](levels: u64, take block: T) -> Arc[Node[T]] {
     if levels == 0 {
         return arc.new(Block(arc.new(take block)))
     }
-    let mut kids: List[Arc[Node[T]]] = list.with_capacity(32)
+    let mut kids: List[Arc[Node[T]]] = list.with_capacity(RADIX)
     list.push(mut kids, path(levels - 1, take block))
     arc.new(Children(take kids))
 }
@@ -53,7 +57,7 @@ fn make_private[T: shareable + send](mut node: Arc[Node[T]], mut copied: Inline[
             },
             Children(children) => {
                 copied[1] += 1
-                let mut kids: List[Arc[Node[T]]] = list.with_capacity(32)
+                let mut kids: List[Arc[Node[T]]] = list.with_capacity(RADIX)
                 for child in children {
                     list.push(mut kids, arc.share(child))
                 }
@@ -69,12 +73,13 @@ fn append_node[T: shareable + send](mut node: Arc[Node[T]], shift: u64, index: u
     make_private(mut node, mut copied)
     let _ = option.unwrap(arc.with_unique(mut node, scoped fn(mut held: Node[T]) {
         if let Children(mut kids) = held {
-            let slot = (index >> shift) & 31
+            let slot = (index >> shift) & (RADIX - 1)
             if slot == list.len(kids) {
-                list.push(mut kids, path(shift / 5, option.unwrap(replace(mut pending, None))))
+                list.push(mut kids, path(shift / RADIX_BITS, option.unwrap(replace(mut pending,
+                    None))))
             } else {
-                append_node(mut kids[slot], int.saturating_sub(shift, 5u64), index, mut pending,
-                    mut copied)
+                append_node(mut kids[slot], int.saturating_sub(shift, RADIX_BITS), index,
+                    mut pending, mut copied)
             }
         } else {
             fail("append requires a directory branch")
@@ -83,14 +88,14 @@ fn append_node[T: shareable + send](mut node: Arc[Node[T]], shift: u64, index: u
 }
 
 fn root_shift(height: u64) -> u64 {
-    int.saturating_sub(height, 1u64) * 5
+    int.saturating_sub(height, 1u64) * RADIX_BITS
 }
 
 pub fn height_for(size: u64) -> u64 {
     let mut nodes = size
     let mut height = 0u64
     while nodes > 1 {
-        nodes = int.div_ceil(nodes, 32u64)
+        nodes = int.div_ceil(nodes, RADIX)
         height += 1
     }
     height
@@ -101,7 +106,7 @@ pub fn height_for(size: u64) -> u64 {
 pub fn raise[T: shareable + send](mut blocks: Blocks[T], height: u64) {
     while blocks.height < height {
         if let Some(mut root) = blocks.root {
-            let mut kids: List[Arc[Node[T]]] = list.with_capacity(32)
+            let mut kids: List[Arc[Node[T]]] = list.with_capacity(RADIX)
             list.push(mut kids, arc.share(root))
             root = arc.new(Children(take kids))
         }
@@ -111,7 +116,7 @@ pub fn raise[T: shareable + send](mut blocks: Blocks[T], height: u64) {
 
 pub fn push[T: shareable + send](mut blocks: Blocks[T], take block: T) {
     let size = blocks.size
-    if blocks.height < 13 && size == 1u64 << (5 * blocks.height) {
+    if blocks.height * RADIX_BITS < 64 && size == 1u64 << (RADIX_BITS * blocks.height) {
         let height = blocks.height + 1
         raise(mut blocks, height)
     }
@@ -131,8 +136,9 @@ fn edit_node[T: shareable + send, R](mut node: Arc[Node[T]], shift: u64, index: 
         match held {
             Block(mut block) => option.unwrap(arc.with_unique(mut block, work)),
             Children(mut kids) => {
-                let slot = (index >> shift) & 31
-                edit_node(mut kids[slot], int.saturating_sub(shift, 5u64), index, mut copied, work)
+                let slot = (index >> shift) & (RADIX - 1)
+                edit_node(mut kids[slot], int.saturating_sub(shift, RADIX_BITS), index, mut copied,
+                    work)
             },
         }
     }))
@@ -151,9 +157,9 @@ pub fn snapshot[T: shareable + send](blocks: Blocks[T]) -> Blocks[T] {
     Blocks(root: clone(blocks.root), height: blocks.height, size: blocks.size, copied: [0u64, 0u64])
 }
 
-// Every interior node has room for 32 children. The rightmost path may be partial.
+// Every interior node has room for RADIX children. The rightmost path may be partial.
 fn children_bytes() -> u64 {
-    option.unwrap(charge.seq(bytes[Arc[u64]], 32))
+    option.unwrap(charge.seq(bytes[Arc[u64]], RADIX))
 }
 
 pub fn storage(groups: u64, height: u64, node_bytes: u64, extra_leaf: u64) -> Option[u64] {
@@ -161,7 +167,7 @@ pub fn storage(groups: u64, height: u64, node_bytes: u64, extra_leaf: u64) -> Op
     let header = charge.counted(node_bytes)?
     let mut total = int.checked_mul(groups, int.checked_add(header, extra_leaf)?)?
     for _ in 0u64 .. height {
-        nodes = int.div_ceil(nodes, 32u64)
+        nodes = int.div_ceil(nodes, RADIX)
         total = int.checked_add(total, int.checked_mul(nodes, header + children_bytes())?)?
     }
     Some(total)
@@ -206,8 +212,8 @@ fn unique_node[T: shareable + send](mut node: Arc[Node[T]], shift: u64, index: u
     arc.with_unique(mut node, scoped fn(mut held: Node[T]) -> bool {
         match held {
             Block(_) => true,
-            Children(mut kids) => unique_node(mut kids[(index >> shift) & 31], int.saturating_sub(
-                shift, 5u64), index),
+            Children(mut kids) => unique_node(mut kids[(index >> shift) & (RADIX - 1)],
+                int.saturating_sub(shift, RADIX_BITS), index),
         }
     }) == Some(true)
 }
