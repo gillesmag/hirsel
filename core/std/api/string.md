@@ -9,6 +9,9 @@ Cutting helpers return anchored views without allocation and freeze their source
 Allocation and growth use the underlying list rules. Copying is explicit through
 `string.from` or clone.
 
+`string.view_utf8(b)` checks a byte span in O(len) time. It returns a borrowed
+string over the same bytes on success and `None` for invalid UTF-8.
+
 `string.find` returns the first matching byte offset at or after the given start.
 It allocates nothing and takes O(remaining bytes + pattern bytes) in the worst case.
 

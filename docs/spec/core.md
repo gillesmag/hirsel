@@ -220,7 +220,8 @@ operations it names; nothing else about them may be inferred from an implementat
 - **Strings.** `string.into_bytes(take s)` transfers `s`'s owned storage unchanged, with its
   length, capacity and charge; a static `s` is copied into newly admitted storage of capacity
   equal to its length; a refused copy has not taken `s`. `string.from_utf8` returns its
-  argument when it is not UTF-8. `string.push_u64` appends `n` in ASCII decimal, with no sign
+  argument when it is not UTF-8. `string.view_utf8(b)` checks the same UTF-8 rules and returns
+  a text view anchored to `b`, or `None` for invalid input. It admits no bytes. `string.push_u64` appends `n` in ASCII decimal, with no sign
   and no leading zeros (`0` for zero). `string.make_ascii_upper(mut s)` and
   `string.make_ascii_lower(mut s)` change `a`–`z` to `A`–`Z`, or the reverse, in place, and
   leave every other byte as it is, so `s` keeps its length and stays UTF-8 with no second
