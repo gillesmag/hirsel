@@ -539,7 +539,9 @@ impl Worker {
                     let row = &entries[index];
                     (row.signature, row.waits)
                 }
-                super::ImageEntries::Prelinked(entries) => (entries[index].1, false),
+                super::ImageEntries::Prelinked(entries) => {
+                    (entries[index].signature, entries[index].waits)
+                }
             };
             if (digest, waits) != (F::DIGEST, F::WAITS) {
                 return Err(Refusal::NoEntry);

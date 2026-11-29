@@ -56,10 +56,14 @@ pub(crate) fn bind(
         let Some(args) = em.pack_selection(p, f, selection) else {
             continue;
         };
-        if let Some(meta) = em.emit_pack_export(p, f, &args) {
-            let activation = (pack_exports == std::slice::from_ref(selection))
-                .then(|| em.emit_pack_activation(p, f, &args))
-                .flatten();
+        let activation = (pack_exports == std::slice::from_ref(selection))
+            .then(|| em.emit_pack_activation(p, f, &args))
+            .flatten();
+        let emitted = match activation {
+            Some((meta, activation)) => Some((meta, Some(activation))),
+            None => em.emit_pack_export(p, f, &args).map(|meta| (meta, None)),
+        };
+        if let Some((meta, activation)) = emitted {
             em.seal();
             result.pack_exports.insert(
                 selection.clone(),
@@ -170,6 +174,7 @@ pub(crate) fn check(
                 product
                     .pack_exports
                     .get(&ExportSelection::plain(export.path.clone()))
+                    .filter(|decl| decl.activation.is_none())
                     .ok_or_else(|| fail("Publish requires an admitted PACK-15 signature"))?
                     .signature
             }

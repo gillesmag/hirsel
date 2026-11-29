@@ -84,6 +84,7 @@ fn image() -> Image {
             addend: 0,
         }],
         entries: vec![Entry {
+            role: crate::EntryRole::Callable,
             identity: ContentHash([0x11; 32]),
             signature: ContentHash([0x22; 32]),
             text: 0,
@@ -174,7 +175,7 @@ fn a_module_that_breaks_one_rule_is_refused() {
         ("descriptor past data", 336 + 68, 16, Entries),
         ("descriptor in an import slot", 336 + 68, 0, Entries),
         ("waits", 336 + 72, 2, Entries),
-        ("entry padding", 336 + 76, 1, Entries),
+        ("unknown entry role", 336 + 76, 4, Entries),
         ("span past text", 416 + 4, 17, Spans),
         ("empty span", 416 + 4, 0, Spans),
         ("name past the names", 424, 2, Names),
@@ -357,13 +358,13 @@ fn observe(bytes: &[u8]) -> Observed {
         Err(malformed) => return Observed::Malformed(format!("{malformed:?}")),
     };
     let imports: Vec<Import> = module.imports().collect();
-    let entries: Vec<Entry> = module.entries().collect();
+    let entries: Vec<Entry> = module.entry_records().collect();
     let spans: Vec<Span> = module.spans().collect();
     let names: Vec<String> = (0..spans.len())
         .map(|index| module.name(index).to_owned())
         .collect();
-    for entry in &entries {
-        assert_eq!(module.entry(&entry.identity), Some(*entry));
+    for entry in module.entries() {
+        assert_eq!(module.entry(&entry.identity), Some(entry));
     }
     let literals = module.literals();
     assert_eq!(literals.start, 8 * imports.len());

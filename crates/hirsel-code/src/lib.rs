@@ -137,8 +137,31 @@ pub struct Prelinked {
     pub digest: ContentHash,
     /// The address of its text.
     pub text: usize,
-    /// Each entry's identity, signature and address.
-    pub entries: &'static [(ContentHash, ContentHash, usize)],
+    /// Linked code and data ranges, including private functions and descriptors.
+    pub text_bytes: usize,
+    pub data: usize,
+    pub data_bytes: usize,
+    /// The compiler's signed entry directory with final addresses.
+    pub entries: &'static [PrelinkedEntry],
+}
+
+pub struct PrelinkedEntry {
+    pub role: hirsel_mod::EntryRole,
+    pub identity: ContentHash,
+    pub signature: ContentHash,
+    pub waits: bool,
+    pub address: usize,
+    pub descriptor: usize,
+}
+
+impl PrelinkedEntry {
+    fn matches(&self, want: &Want<'_>) -> bool {
+        matches!(
+            self.role,
+            hirsel_mod::EntryRole::Callable | hirsel_mod::EntryRole::Program
+        ) && (&self.identity, &self.signature, self.waits)
+            == (want.identity, want.signature, want.waits)
+    }
 }
 
 impl Config {
@@ -225,7 +248,10 @@ pub(crate) struct Want<'a> {
 
 impl Want<'_> {
     fn names(&self, entry: &hirsel_mod::Entry) -> bool {
-        (&entry.identity, &entry.signature, entry.waits)
+        matches!(
+            entry.role,
+            hirsel_mod::EntryRole::Callable | hirsel_mod::EntryRole::Program
+        ) && (&entry.identity, &entry.signature, entry.waits)
             == (self.identity, self.signature, self.waits)
     }
 }
@@ -236,8 +262,9 @@ enum ImageEntries {
     Native {
         entries: Box<[hirsel_mod::Entry]>,
         descriptions: Box<[descriptors::Description]>,
+        bindable: Box<[(u32, u32)]>,
     },
-    Prelinked(&'static [(ContentHash, ContentHash, usize)]),
+    Prelinked(&'static [PrelinkedEntry]),
 }
 
 impl Image {
@@ -249,9 +276,7 @@ impl Image {
                     .ok()?;
                 want.names(&entries[index]).then_some(index)
             }
-            ImageEntries::Prelinked(entries) => entries.iter().position(|(id, sig, _)| {
-                !want.waits && id == want.identity && sig == want.signature
-            }),
+            ImageEntries::Prelinked(entries) => entries.iter().position(|row| row.matches(want)),
         }
     }
 
@@ -266,7 +291,7 @@ impl Image {
                 };
                 (self.text + row.text as usize, descriptor)
             }
-            ImageEntries::Prelinked(entries) => (entries[index].2, 0),
+            ImageEntries::Prelinked(entries) => (entries[index].address, entries[index].descriptor),
         }
     }
 }
@@ -634,12 +659,7 @@ impl Loader {
         let config = &self.0.config;
         let held = config.prelinked.iter().find(|held| held.key == *key);
         let held = held.ok_or(Refusal::NotPrelinked)?;
-        let has = |want: &Want<'_>| {
-            let named = |(identity, signature, _): &(ContentHash, ContentHash, usize)| {
-                (identity, signature) == (want.identity, want.signature)
-            };
-            !want.waits && held.entries.iter().any(named)
-        };
+        let has = |want: &Want<'_>| held.entries.iter().any(|row| row.matches(want));
         if want.is_some_and(|want| !has(want)) {
             return Err(Refusal::NoEntry);
         }

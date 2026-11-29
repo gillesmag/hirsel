@@ -18,7 +18,11 @@ pub struct RawCode {
 
 impl RawCode {
     /// Wrap a statically linked host entry with process-lifetime backing.
-    pub const fn static_entry(entry: usize, descriptor: usize) -> Self {
+    ///
+    /// # Safety
+    /// The native caller has established a process-lifetime PACK-15 entry and
+    /// its matching static descriptor. A loaded image requires a counted owner.
+    pub const unsafe fn static_entry(entry: usize, descriptor: usize) -> Self {
         Self {
             image: None,
             entry,
@@ -162,10 +166,35 @@ impl Loader {
     /// Bind an entry defined inside a live loaded image in this pool, retaining
     /// an owning pin on that image so the handle can never outlive it (PACK-14).
     pub fn bind_loaded(&self, entry_ptr: usize, descriptor: usize) -> Option<RawCode> {
+        let image = self.image_at(entry_ptr)?;
+        let super::ImageEntries::Native { bindable, .. } = &image.entries else {
+            return None;
+        };
+        let data = u32::try_from(descriptor.checked_sub(image.data)?).ok()?;
+        let text = u32::try_from(entry_ptr.checked_sub(image.text)?).ok()?;
+        bindable.binary_search(&(data, text)).ok()?;
         Some(RawCode {
-            image: Some(self.image_at(entry_ptr)?),
+            image: Some(image),
             entry: entry_ptr,
             descriptor,
+        })
+    }
+
+    /// Resolve native bind within signed prelinked ranges. Outside these
+    /// images the process supplies its ordinary static descriptors.
+    pub fn prelinked_bind(&self, entry: usize, descriptor: usize) -> Option<bool> {
+        let contains =
+            |base, len, address: usize| address.checked_sub(base).is_some_and(|n| n < len);
+        self.0.config.prelinked.iter().find_map(|image| {
+            (contains(image.text, image.text_bytes, entry)
+                || contains(image.data, image.data_bytes, descriptor))
+            .then(|| {
+                image.entries.iter().any(|row| {
+                    row.role.bindable()
+                        && row.descriptor != 0
+                        && (row.address, row.descriptor) == (entry, descriptor)
+                })
+            })
         })
     }
 

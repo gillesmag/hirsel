@@ -102,6 +102,7 @@ fn image(k: u64) -> hirsel_mod::Image {
         text_fixups,
         data_fixups: vec![],
         entries: vec![Entry {
+            role: hirsel_mod::EntryRole::Callable,
             identity: IDENTITY,
             signature: Leaf::DIGEST,
             text: 0,
@@ -743,11 +744,21 @@ fn a_code_address_resolves_to_its_image_and_a_fault_quarantines_it() {
 fn a_loader_without_a_slab_gives_prelinked_code_and_refuses_every_other_key() {
     let (held, other) = (image(5).encode(), image(6).encode());
     let key = |bytes: &[u8]| Module::parse(bytes).unwrap().header.key();
-    let entries = vec![(IDENTITY, Leaf::DIGEST, double as *const () as usize)];
+    let entries = vec![PrelinkedEntry {
+        role: hirsel_mod::EntryRole::Callable,
+        identity: IDENTITY,
+        signature: Leaf::DIGEST,
+        waits: false,
+        address: double as *const () as usize,
+        descriptor: 0,
+    }];
     let prelinked = vec![Prelinked {
         key: key(&held),
         digest: hirsel_mod::digest(&held),
         text: double as *const () as usize,
+        text_bytes: 1,
+        data: 0,
+        data_bytes: 0,
         entries: entries.leak(),
     }];
     let loader = Loader::new(Config {

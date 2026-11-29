@@ -3,6 +3,35 @@ use hirsel_mod::{Class, Import, ROWS, RegistrationKind};
 use std::process::{Command, Stdio};
 
 fn fixture(dir: &std::path::Path) -> PathBuf {
+    let input = |name| {
+        PathBuf::from(std::env::var_os(name).unwrap())
+            .canonicalize()
+            .unwrap()
+    };
+    let prefix = dir.join("toolchain");
+    let install = Command::new(input("HIRSEL_COMPILER_WORKER"))
+        .args(["std-product", "--install"])
+        .arg(&prefix)
+        .arg("--runtime")
+        .arg(input("HIRSEL_CORE_RT_ARCHIVE"))
+        .arg("--link-kit")
+        .arg(input("HIRSEL_LINK_KIT"))
+        .env("XDG_CACHE_HOME", dir.join("cache"))
+        .output()
+        .unwrap();
+    assert!(
+        install.status.success(),
+        "{}",
+        String::from_utf8_lossy(&install.stderr)
+    );
+    for name in ["store-1.hpkg", "runner-1.hpkg"] {
+        std::fs::copy(
+            input("HIRSEL_PLACE_TEST_PACKAGES").join(name),
+            prefix.join("core-packages").join(name),
+        )
+        .unwrap();
+    }
+
     let fixture = dir.join("mixed");
     std::fs::create_dir(&fixture).unwrap();
     for (name, contents) in [
@@ -21,8 +50,7 @@ fn compile(
     backend: &str,
     selection: &hirsel_core_driver::ExportSelection,
 ) -> Result<Vec<u8>, (String, String)> {
-    let bundle = std::env::var_os("HIRSEL_TOOLCHAIN_BUNDLE").expect("installed Hirsel toolchain");
-    let driver = PathBuf::from(bundle).join("hirsel");
+    let driver = dir.join("toolchain/hirsel");
     let request = dir.join("selection");
     hirsel_compiler::write_export_selection(std::fs::File::create(&request).unwrap(), selection)
         .unwrap();
@@ -65,6 +93,22 @@ fn closed_generic_registration_keys() {
             let bytes = compile(dir.path(), &fixture, backend, &selected).unwrap();
             let module = Module::parse(&bytes).unwrap();
             let entry = module.entries().next().unwrap();
+            assert_eq!(entry.role, hirsel_mod::EntryRole::Activation);
+            let mask =
+                hirsel_mod::Mask::of(&[Class::Pure, Class::Metered, Class::Task, Class::Provider]);
+            static LOADER: OnceLock<&'static Loader> = OnceLock::new();
+            let loader = LOADER.get_or_init(|| {
+                hirsel_pack::start(hirsel_pack::config(0, mask, 64 << 20, 32 << 20)).unwrap()
+            });
+            loader.admit_module(&bytes).unwrap();
+            let installed = loader.image(&bytes, true).unwrap();
+            let ptr = installed.descriptor(&entry.identity).unwrap();
+            // SAFETY: installed owns the validated descriptor for this call.
+            assert!(unsafe { hirsel_core_rt::code::hirsel_core_code_bind(ptr) }.is_null());
+            assert!(matches!(
+                loader.load_entry_raw(&bytes, &entry.identity, &entry.signature, entry.waits, true),
+                Err(hirsel_code::Refusal::NoEntry)
+            ));
             let descriptor = module.descriptor(&entry).unwrap().unwrap();
             assert_eq!(
                 hirsel_core_driver::ExportSelection::from_descriptor(descriptor.identity),

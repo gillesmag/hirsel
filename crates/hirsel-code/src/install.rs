@@ -153,6 +153,7 @@ impl Loader {
             });
         }
         let descriptions = super::descriptors::directory(module)?;
+        let bindable = super::descriptors::bindable(module)?;
         let aligns = (
             module.header.text_align as usize,
             module.header.data_align as usize,
@@ -242,6 +243,7 @@ impl Loader {
             cause_data,
             entries: ImageEntries::Native {
                 entries: module.entries().collect(),
+                bindable,
                 descriptions,
             },
             slots: AtomicU32::new(0),

@@ -60,8 +60,11 @@ pub struct Band {
     /// lock.
     pub pin: unsafe fn(*const (), usize) -> Option<CodePin>,
     /// A counted `Code[F]` handle for the entry address and PROG-9 descriptor of a
-    /// live image, or null when no live image holds the entry.
+    /// live image, or null when the pair does not name a callable entry.
     pub bind: unsafe fn(*const (), usize, usize) -> *mut u8,
+    /// Whether a descriptor and entry in a signed prelinked image are bindable.
+    /// None means both addresses are outside that pool's prelinked images.
+    pub prelinked_bind: unsafe fn(*const (), usize, usize) -> Option<bool>,
 }
 
 // SAFETY: a registered band is never changed, and `resolve` is async-signal-safe, so it

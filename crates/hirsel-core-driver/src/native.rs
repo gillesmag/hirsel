@@ -1253,14 +1253,13 @@ fn link_objects(
     );
     let store = Store::cas(&options.cas)?;
     if options.output_kind == OutputKind::Module {
-        let export_sigs: Vec<ContentHash> = module_exports.iter().map(|e| e.signature).collect();
         return module::pack(
             entry_plan,
             module_exports,
             objects,
             options,
             sources,
-            key("hirsel.core-module.v2", &(build, entry_plan, &export_sigs))?,
+            build,
             &store,
             counters,
             address,

@@ -149,6 +149,7 @@ fn module(
         cfi: vec![],
         sites: vec![],
         entries: vec![Entry {
+            role: hirsel_mod::EntryRole::Callable,
             identity: IDENTITY,
             signature,
             text: 0,
@@ -501,6 +502,7 @@ fn cause_module(seed: u64, literal: &[u8], sites: Vec<u8>) -> Vec<u8> {
         cfi: vec![],
         sites,
         entries: vec![Entry {
+            role: hirsel_mod::EntryRole::Callable,
             identity: IDENTITY,
             signature: RaiseEntry::DIGEST,
             text: 0,

@@ -148,7 +148,7 @@ count in replay order and returns whether the caller owns the final release.
 ABI revision 7 classifies `hirsel_core_root_limit` as `metered`. It reads the
 original byte limit of the task in the current execution. ABI revision 8 carries PROG-9
 version 2 descriptor identities. ABI revision 9 requires the PACK-15 output custody
-check. Installation requires the matching ABI digest.
+check. ABI revision 10 assigns a role to each native entry. Installation requires the matching ABI digest.
 
 ### Fixups
 
@@ -181,12 +181,19 @@ instruction is not the form its kind names.
 ### Entries
 
 An entry record is 80 bytes: `identity: [u8; 32]`, `signature: [u8; 32]`, `text: u32`,
-`descriptor: u32`, `flags: u32`, zero `u32`. `identity` is the function's instance digest
+`descriptor: u32`, `flags: u32`, `role: u32`. `identity` is the function's instance digest
 ([PROG-5](programs.md#prog-5-code-identity)), `signature` the digest of its lowered
 signature, `text` its code offset, `descriptor` the `data` offset of its PROG-9 descriptor
-(past the import slots) or `0xFFFFFFFF`, and `flags` bit 0 is set when the entry waits. Entries are sorted by
-`identity`, which is unique. `text` must be the start of a span. A module's entries are
-the roots its request names. `hirsel build --emit module` names one, the package's entry.
+(past the import slots) or `0xFFFFFFFF`, and `flags` bit 0 is set when the entry waits. The requested roots come first, sorted by unique identity. Their roles are callable (0),
+activation (1), and program entry (3). A callable names its PACK-15 adapter.
+An activation records the registration descriptor and its code offset. The loader locates
+the private activator by its separate span.
+A program entry uses the program-root ABI.
+
+Local callable records (role 2) follow the roots, sorted by unique adapter identity.
+Each records the descriptor and text offset for a reachable, checked `code.bind` adapter.
+Its signature and flags words are zero. The loader uses these rows only for descriptor
+binding inside the loaded image. Every text offset names a function start.
 
 ## PACK-3: The `Compiler` service
 
@@ -201,7 +208,8 @@ closed type arguments and bound dictionaries in PROG-9 descriptor order. A
 monomorphic selection has two empty lists. The worker checks the instance against
 the declaration. An open generic selection is refused. The encoded selections count
 toward the input cap. The worker checks the source and links the union
-of the selected functions' reachable units with their PACK-15 adapters. Reordering
+of the selected functions' reachable units. A callable export has a PACK-15 adapter.
+A sole selected Place registration has the activation role and a private activator. Reordering
 the selection preserves the module bytes and key. An empty selection builds the
 program entry. Policy bit 0 selects the same recording instrumentation as
 `hirsel build --emit module --set build.recording=true`. It participates in the module key for both
@@ -350,7 +358,8 @@ descriptor can write live code.
   host image's table by module key. `load` of a key in that table returns its `Code[F]`;
   any other key is refused `NotPrelinked`. No evaluator and no bytecode exist on these
   hosts. A table row holds the module key, the module digest, the text address and each
-  entry's identity, signature and address. A prelinked image is interned, counted and
+  entry's role, identity, signature, waits flag and code and descriptor addresses.
+  The signed text and data ranges delimit the image for native descriptor binding. A prelinked image is interned, counted and
   quarantined like an installed one, uses no budget and has no PC table row. A loader
   whose band length is zero has no slab on any host and gives prelinked images only.
 
@@ -697,7 +706,11 @@ adapter signature digest, as separate parts. Anchors and region binders use PROG
 positional spelling. For a scoped constructor, hash its compiled type row with its
 binders so named, even though its value cannot enter a Held. The entry's waits flag
 must agree. The ABI revision distinguishes these adapters from the program-root ABI.
-An image records the identities of all requested exports as PACK-2 entries.
+An image records the identities of all requested exports as PACK-2 entries. Public
+typed lookup of an activation entry returns `NoEntry`. The loader runs registration
+through private activation. Native descriptor binding in a loaded image requires the
+descriptor address and its code word to match the same callable or local callable row.
+A missing match or an activation descriptor yields no handle.
 
 **Using a handle.** `c(args)`, for `c: Code[F]`, invokes exactly that entry, with the
 call checks, argument order, loans and authority of a call of type `F`. A handle can

@@ -198,6 +198,16 @@ pub(crate) unsafe fn bind(loader: *const (), entry: usize, descriptor: usize) ->
         .map_or(ptr::null_mut(), alloc_dynamic_code)
 }
 
+/// # Safety
+/// The band supplies the loader registered by `start`.
+pub(crate) unsafe fn prelinked_bind(
+    loader: *const (),
+    entry: usize,
+    descriptor: usize,
+) -> Option<bool> {
+    unsafe { &*loader.cast::<Loader>() }.prelinked_bind(entry, descriptor)
+}
+
 /// A band's `pin`: an owning pin on the live image of `loader`'s pool that holds `pc`.
 ///
 /// # Safety
@@ -244,7 +254,9 @@ unsafe fn slot_activate(slot: *mut u8, expected: u64, code: *mut u8, out_version
         let desc = (code.addr() & !1) as *const usize;
         // SAFETY: tagged static descriptor has `entry` at word 0.
         let entry = unsafe { desc.read() };
-        RawCode::static_entry(entry, desc.addr())
+        // SAFETY: the caller supplied a live Code. Only process-lifetime
+        // descriptors receive the static tag when the handle is bound.
+        unsafe { RawCode::static_entry(entry, desc.addr()) }
     } else {
         // SAFETY: untagged handle is a live `DynamicCode`.
         unsafe { (&*code.cast::<DynamicCode>()).raw.clone() }

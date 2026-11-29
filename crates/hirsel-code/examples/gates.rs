@@ -79,6 +79,7 @@ fn shaped(n: u32, length: usize, align: u32, fixups: u32) -> Vec<u8> {
             })
             .collect(),
         entries: vec![Entry {
+            role: hirsel_mod::EntryRole::Callable,
             identity: IDENTITY,
             signature: Leaf::DIGEST,
             text: 0,

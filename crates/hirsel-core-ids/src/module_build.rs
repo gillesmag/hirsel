@@ -31,7 +31,8 @@ impl ExportSelection {
     }
 
     pub fn from_descriptor(identity: &[u8]) -> Option<Self> {
-        let text = std::str::from_utf8(identity.strip_prefix(&[crate::CODE_IDENTITY_VERSION])?).ok()?;
+        let text =
+            std::str::from_utf8(identity.strip_prefix(&[crate::CODE_IDENTITY_VERSION])?).ok()?;
         let end = text.find(['[', '('])?;
         let encoded = &text[..end];
         let mut definition = crate::DefPath::from_full(encoded)?;

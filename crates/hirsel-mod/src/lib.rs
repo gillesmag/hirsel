@@ -96,7 +96,8 @@ pub fn rows_digest() -> ContentHash {
 /// reading the current task's root byte limit under this class. Revision 8 uses
 /// PROG-9 version 2 identities in native descriptors. Revision 9 requires PACK-15
 /// callback custody for result places and mutable loans.
-pub const ABI: u32 = 9;
+/// Revision 10 records callable and activation roles in the entry table.
+pub const ABI: u32 = 10;
 
 /// The runtime ABI digest of this build: [`ABI`] and the row table.
 pub fn abi() -> ContentHash {
@@ -206,7 +207,33 @@ pub struct Fixup {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum EntryRole {
+    Callable = 0,
+    Activation = 1,
+    LocalCallable = 2,
+    Program = 3,
+}
+
+impl EntryRole {
+    pub(crate) fn decode(word: u32) -> Option<Self> {
+        Some(match word {
+            0 => Self::Callable,
+            1 => Self::Activation,
+            2 => Self::LocalCallable,
+            3 => Self::Program,
+            _ => return None,
+        })
+    }
+
+    pub fn bindable(self) -> bool {
+        matches!(self, Self::Callable | Self::LocalCallable)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Entry {
+    pub role: EntryRole,
     pub identity: ContentHash,
     pub signature: ContentHash,
     pub text: u32,

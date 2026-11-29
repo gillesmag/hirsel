@@ -85,6 +85,7 @@ fn prepare_publication_call(
     }
     let entry = request.address;
     let root = link::Root {
+        role: hirsel_mod::EntryRole::Callable,
         identity: Some(entry),
         symbol: adapter_symbol.as_deref().expect("checked adapter"),
         descriptor: descriptor.as_deref(),

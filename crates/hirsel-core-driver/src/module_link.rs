@@ -25,6 +25,7 @@ mod tests;
 /// `symbol`), its exported function symbol, optional PROG-9 descriptor symbol, the
 /// PACK-14 `hirsel.pack-export.v1` signature digest, and whether it waits.
 pub(crate) struct Root<'a> {
+    pub role: hirsel_mod::EntryRole,
     pub identity: Option<ContentHash>,
     pub symbol: &'a str,
     pub descriptor: Option<&'a str>,
@@ -321,16 +322,6 @@ pub(crate) fn link(
     roots: &[Root<'_>],
     sites: Vec<u8>,
 ) -> Result<Image, String> {
-    link_private(header, objects, roots, None, sites)
-}
-
-pub(super) fn link_private(
-    header: Header,
-    objects: &[&[u8]],
-    roots: &[Root<'_>],
-    activator: Option<&str>,
-    sites: Vec<u8>,
-) -> Result<Image, String> {
     let arch = header.target.arch();
     let mut link = Link {
         arch,
@@ -381,17 +372,6 @@ pub(super) fn link_private(
     let mut pending = Vec::new();
     let mut entries = Vec::new();
     let mut activation = None;
-    if let Some(name) = activator {
-        let &(object, symbol) = link
-            .globals
-            .get(name.as_bytes())
-            .ok_or_else(|| format!("private entry {name} is not defined"))?;
-        let Target::Place(part, _) = link.resolve(object, symbol, 0)? else {
-            return refuse(format_args!("private entry {name} is not code"));
-        };
-        pending.push(part);
-        activation = Some((object, symbol));
-    }
     for root in roots {
         let Some(&(object, symbol)) = link.globals.get(root.symbol.as_bytes()) else {
             return refuse(format_args!("entry {} is not defined", root.symbol));
@@ -399,6 +379,9 @@ pub(super) fn link_private(
         let Target::Place(part, _) = link.resolve(object, symbol, 0)? else {
             return refuse(format_args!("entry {} is not code", root.symbol));
         };
+        if root.role == hirsel_mod::EntryRole::Activation {
+            activation = Some((object, symbol));
+        }
         pending.push(part);
         let descriptor = root
             .descriptor
@@ -785,15 +768,73 @@ pub(super) fn link_private(
             Some(&(object, symbol)) => link.place(link.resolve(object, symbol, 0)?)?.1 as u32,
             None => NO_DESCRIPTOR,
         };
+        let text = if root.role == hirsel_mod::EntryRole::Activation {
+            image
+                .data_fixups
+                .iter()
+                .find(|fixup| fixup.site == descriptor && fixup.kind == Kind::Abs64Text)
+                .and_then(|fixup| u32::try_from(fixup.addend).ok())
+                .ok_or("activation descriptor lacks its registration text")?
+        } else {
+            offset32(offset, "entry text")?
+        };
         image.entries.push(Entry {
+            role: root.role,
             identity,
             signature: root.signature,
-            text: offset as u32,
+            text,
             descriptor,
             waits: root.waits,
         });
     }
+    local_callables(&link, &mut image)?;
+    if activation.is_some() {
+        image.append_bindings(&mut [])?;
+    }
     Ok(image)
+}
+
+fn local_callables(link: &Link<'_>, image: &mut Image) -> Result<(), String> {
+    let named: BTreeSet<u32> = image.entries.iter().map(|row| row.descriptor).collect();
+    let text_targets: BTreeMap<u32, i64> = image
+        .data_fixups
+        .iter()
+        .filter(|fixup| fixup.kind == Kind::Abs64Text)
+        .map(|fixup| (fixup.site, fixup.addend))
+        .collect();
+    for (&name, &(object, symbol)) in &link.globals {
+        let Some(adapter) = name.strip_suffix(hirsel_core_ir::PACK_CALLABLE_SUFFIX.as_bytes())
+        else {
+            continue;
+        };
+        let Target::Place(part, offset) = link.resolve(object, symbol, 0)? else {
+            continue;
+        };
+        let Some(start) = link.starts.get(&part) else {
+            continue;
+        };
+        let descriptor = offset32(start + offset, "local callable descriptor")?;
+        if named.contains(&descriptor) {
+            continue;
+        }
+        let text = text_targets
+            .get(&descriptor)
+            .and_then(|&n| u32::try_from(n).ok())
+            .ok_or("local callable descriptor lacks a text fixup")?;
+        let identity = std::str::from_utf8(adapter)
+            .ok()
+            .and_then(identity)
+            .ok_or("local callable has no adapter identity")?;
+        image.entries.push(Entry {
+            role: hirsel_mod::EntryRole::LocalCallable,
+            identity,
+            signature: ContentHash([0; 32]),
+            text,
+            descriptor,
+            waits: false,
+        });
+    }
+    Ok(())
 }
 
 /// The code identity a function symbol `h<64 hex digits>` spells.

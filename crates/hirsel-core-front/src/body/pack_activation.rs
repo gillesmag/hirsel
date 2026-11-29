@@ -4,7 +4,6 @@ use super::*;
 /// The private adapter, its specialized Runner dependency and its result row.
 #[derive(Clone, Copy)]
 pub struct PackActivation {
-    pub adapter: FuncId,
     pub placed: FuncId,
     pub output: TypeId,
 }
@@ -59,7 +58,7 @@ impl Emitter {
         p: &Program,
         item: usize,
         types: &[TyId],
-    ) -> Option<PackActivation> {
+    ) -> Option<(super::PackExportMeta, PackActivation)> {
         let fd = &p.fns[item];
         let mut c = Cx::new(p, item, self);
         let callable_ty = subst(&mut c.t, fd.callable, types);
@@ -118,10 +117,21 @@ impl Emitter {
         c.install(dest, rep, result, n);
         c.consume(result, n);
         c.end(Terminator::Return(PoolRange::EMPTY), Some(n));
-        c.finish().function.map(|adapter| PackActivation {
+        let adapter = c.finish().function?;
+        let symbols = self.module.link_symbols();
+        let signature = hirsel_core_ir::normal::signature(&self.module, callable);
+        let meta = super::PackExportMeta {
+            root: raw,
             adapter,
-            placed,
-            output,
-        })
+            adapter_symbol: symbols[adapter.index()].clone(),
+            entry_identity: self.module.code_identity(raw),
+            descriptor_symbol: Some(
+                self.module
+                    .descriptor_symbol(callable, &symbols[callable.index()]),
+            ),
+            signature,
+            waits: false,
+        };
+        Some((meta, PackActivation { placed, output }))
     }
 }

@@ -169,6 +169,9 @@ impl Emitter {
         } else {
             subst(&mut t, fd.callable, args)
         };
+        if registration_types(p, &t, ty).is_some() {
+            return None;
+        }
         let (adapter_sig, signature, waits) = self.pack_export_signature(p, &mut t, ty)?;
         let (raw, _) = self.instance(p, &mut t, item, args).ok()?;
         let entry_identity = self.module.code_identity(raw);

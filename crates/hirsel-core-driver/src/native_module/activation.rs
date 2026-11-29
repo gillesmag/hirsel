@@ -17,13 +17,7 @@ pub(super) fn dependencies(
     options: &NativeOptions,
     target: Target,
 ) -> Result<Dependencies, NativeStop> {
-    let mut children = hirsel_core_materialize::children(&decl.module, decl.adapter);
-    if let Some(activation) = decl.activation {
-        children.extend(hirsel_core_materialize::children(
-            &decl.module,
-            activation.adapter,
-        ));
-    }
+    let children = hirsel_core_materialize::children(&decl.module, decl.adapter);
     let mut resolver = Resolver::default();
     resolver.add(&children);
     let inputs = crate::native::native_inputs(product, options)?;

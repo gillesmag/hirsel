@@ -38,6 +38,9 @@ impl RevisionRoot {
         }
     }
 }
+/// Link marker for the descriptor of a checked PACK-15 callable.
+pub const PACK_CALLABLE_SUFFIX: &str = "$pack_callable";
+
 impl Module {
     /// The source instance behind a descriptor's callable adapter. Different
     /// bodies can prepare its callable ABI with different checked IR.
@@ -69,6 +72,18 @@ impl Module {
     /// The weak descriptor symbol. Generic descriptors share one symbol per
     /// described instance, independently of the adapter that carries its ABI.
     pub fn descriptor_symbol(&self, function: FuncId, function_symbol: &str) -> String {
+        let f = &self.functions[function.index()];
+        if self.instances[f.instance.index()]
+            .definition
+            .0
+            .name
+            .ends_with("$pack_export")
+        {
+            return format!(
+                "{}{PACK_CALLABLE_SUFFIX}",
+                symbol(self.code_identity(function))
+            );
+        }
         match self.described_instance(function) {
             Some(identity) => format!("{}$static", identity.symbol()),
             None => format!("{function_symbol}$static"),

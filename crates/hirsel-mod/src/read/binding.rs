@@ -85,10 +85,17 @@ impl Module<'_> {
             .spans()
             .enumerate()
             .filter(|(i, _)| self.name(*i) == ACTIVATOR);
-        if activators.next().is_none() {
-            return Ok(None);
-        }
-        if activators.next().is_some() {
+        let registration = self
+            .entries()
+            .find(|e| e.role == crate::EntryRole::Activation);
+        let Some(_) = activators.next() else {
+            return if registration.is_some() {
+                Err(Malformed::Bindings)
+            } else {
+                Ok(None)
+            };
+        };
+        if registration.is_none() || activators.next().is_some() {
             return Err(Malformed::Bindings);
         }
         let end = self

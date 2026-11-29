@@ -18,6 +18,23 @@ fn build_error(error: impl std::fmt::Display) -> NativeStop {
     NativeStop::Link(format!("module: {error}"))
 }
 
+impl PackExportDecl {
+    fn link_root(&self) -> link::Root<'_> {
+        link::Root {
+            role: if self.activation.is_some() {
+                hirsel_mod::EntryRole::Activation
+            } else {
+                hirsel_mod::EntryRole::Callable
+            },
+            identity: Some(self.entry_identity),
+            symbol: &self.adapter_symbol,
+            descriptor: self.descriptor_symbol.as_deref(),
+            signature: self.signature,
+            waits: self.waits,
+        }
+    }
+}
+
 fn emit_export_adapter(
     export: &PackExportDecl,
     options: &NativeOptions,
@@ -30,7 +47,9 @@ fn emit_adapter(
     options: &NativeOptions,
     symbol: &str,
 ) -> Result<Vec<u8>, NativeStop> {
-    let instance = crate::program_exports::adapter_identity(&Identity::plain(export.path.clone()));
+    let instance = export
+        .module
+        .identity(export.module.functions[export.adapter.index()].instance);
     let object_key = ContentHash::of_parts(
         "hirsel.pack-export-object.v1",
         [
@@ -61,13 +80,27 @@ pub(super) fn pack(
     objects: &[super::ObjectProduct],
     options: &NativeOptions,
     sources: impl FnOnce() -> io::Result<(Arc<hirsel_core_ir::source::SourceMap>, Option<ContentHash>)>,
-    key: ContentHash,
+    build: ContentHash,
     store: &crate::Store,
     mut counters: crate::reach::ReachCounters,
     address: ContentHash,
     revisions: impl FnOnce() -> Result<BTreeMap<Identity, ContentHash>, NativeStop>,
 ) -> Result<super::Linked, NativeStop> {
     use super::{BuildProduct, Linked};
+    let roots: Vec<_> = exports
+        .iter()
+        .map(|decl| {
+            (
+                decl.entry_identity,
+                decl.signature,
+                decl.activation.is_some(),
+            )
+        })
+        .collect();
+    let key = super::key(
+        "hirsel.core-module.v3",
+        &(build, entry, roots, hirsel_mod::abi()),
+    )?;
     let revision = hirsel_core_ir::code_revision(address);
     let compiled = objects.iter().filter(|o| o.compiled).count();
     let (bytes, linked) = match store.get(key)? {
@@ -130,6 +163,7 @@ pub(super) fn pack(
             inputs.extend(members.iter().map(|member| &member[..]));
             let roots: Vec<link::Root<'_>> = if exports.is_empty() {
                 vec![link::Root {
+                    role: hirsel_mod::EntryRole::Program,
                     identity: None,
                     symbol: entry.symbol(),
                     descriptor: None,
@@ -137,16 +171,7 @@ pub(super) fn pack(
                     waits: false,
                 }]
             } else {
-                exports
-                    .iter()
-                    .map(|e| link::Root {
-                        identity: Some(e.entry_identity),
-                        symbol: &e.adapter_symbol,
-                        descriptor: e.descriptor_symbol.as_deref(),
-                        signature: e.signature,
-                        waits: e.waits,
-                    })
-                    .collect()
+                exports.iter().map(|decl| decl.link_root()).collect()
             };
             let site_bytes =
                 crate::native_entry::encode_module_sources(&sources).map_err(build_error)?;
@@ -239,9 +264,8 @@ impl CheckProduct {
         Ok(())
     }
 
-    /// Build a multi-export `.hirsel-mod` containing every closed function listed in
-    /// `exports` with its PACK-15 typed export adapter and `PACK-14` (`hirsel.pack-export.v1`)
-    /// signature digest on either Cranelift or LLVM.
+    /// Build a PACK-3 module for the selected closed roots. A callable exports its
+    /// PACK-15 adapter. A sole Place registration selects the private activator.
     pub fn build_pack_module(
         &self,
         exports: &[crate::ExportSelection],
@@ -323,26 +347,10 @@ impl CheckProduct {
         let mut inputs: Vec<&[u8]> = vec![&support];
         inputs.extend(adapter_objects.iter().map(|b| b.as_slice()));
         inputs.extend(seen_instances.values().map(AsRef::as_ref));
-        let roots: Vec<link::Root<'_>> = decls
-            .iter()
-            .map(|e| link::Root {
-                identity: Some(e.entry_identity),
-                symbol: &e.adapter_symbol,
-                descriptor: e.descriptor_symbol.as_deref(),
-                signature: e.signature,
-                waits: e.waits,
-            })
-            .collect();
+        let roots: Vec<link::Root<'_>> = decls.iter().map(|decl| decl.link_root()).collect();
         let site_bytes =
             crate::native_entry::encode_module_sources(&sources).map_err(build_error)?;
-        let activator = decls.iter().find_map(|decl| {
-            let activation = decl.activation?;
-            Some(hirsel_core_ir::symbol(
-                decl.module.code_identity(activation.adapter),
-            ))
-        });
-        let image = link::link_private(header, &inputs, &roots, activator.as_deref(), site_bytes)
-            .map_err(NativeStop::Module)?;
+        let image = link::link(header, &inputs, &roots, site_bytes).map_err(NativeStop::Module)?;
         let bytes = image.encode();
         hirsel_mod::Module::parse(&bytes)
             .map_err(|e| build_error(format_args!("the linked image is {e:?}")))?;

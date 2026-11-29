@@ -1,8 +1,8 @@
 //! The reader: [`Module::parse`] and the checked views it gives a loader.
 
 use crate::{
-    Backend, DESCRIPTOR, ENTRY, Entry, FIXUP, Fixup, HEADER, Header, IMPORT, Import, Kind, MAGIC,
-    NO_DESCRIPTOR, POLICY, ROWS, SECTIONS, SPAN, Span,
+    Backend, DESCRIPTOR, ENTRY, Entry, EntryRole, FIXUP, Fixup, HEADER, Header, IMPORT, Import,
+    Kind, MAGIC, NO_DESCRIPTOR, POLICY, ROWS, SECTIONS, SPAN, Span,
 };
 use hirsel_core_ids::ContentHash;
 use hirsel_core_layout::Target;
@@ -183,8 +183,11 @@ impl<'a> Module<'a> {
         }
         let mut last = None;
         let starts: Vec<u32> = self.spans().map(|span| span.start).collect();
+        let mut activation_descriptor = None;
         for record in entries.chunks_exact(ENTRY) {
-            let entry = entry(record);
+            let role = EntryRole::decode(u32_at(record, 76)).ok_or(Malformed::Entries)?;
+            let entry = entry(record, role);
+            let key = (role == EntryRole::LocalCallable, entry.identity);
             let starts = starts.binary_search(&entry.text).is_ok();
             // A descriptor is whole words of the data past the import slots.
             let descriptor = u64::from(entry.descriptor);
@@ -192,15 +195,38 @@ impl<'a> Module<'a> {
                 || (descriptor.is_multiple_of(8)
                     && descriptor >= 8 * count as u64
                     && descriptor + DESCRIPTOR as u64 <= data);
-            if last >= Some(entry.identity)
+            if last >= Some(key)
                 || !starts
                 || !described
                 || u32_at(record, 72) > 1
-                || u32_at(record, 76) != 0
+                || (matches!(role, EntryRole::LocalCallable | EntryRole::Activation)
+                    && entry.descriptor == NO_DESCRIPTOR)
             {
                 return Err(Malformed::Entries);
             }
-            last = Some(entry.identity);
+            match role {
+                EntryRole::Activation => {
+                    if activation_descriptor.replace(entry.descriptor).is_some() {
+                        return Err(Malformed::Entries);
+                    }
+                }
+                EntryRole::LocalCallable
+                    if entry.signature != ContentHash([0; 32]) || entry.waits =>
+                {
+                    return Err(Malformed::Entries);
+                }
+                _ => {}
+            }
+            last = Some(key);
+        }
+
+        if activation_descriptor.is_some_and(|descriptor| {
+            self.entries().len() != 1
+                || self
+                    .entry_records()
+                    .any(|r| r.role.bindable() && r.descriptor == descriptor)
+        }) {
+            return Err(Malformed::Entries);
         }
 
         if hirsel_core_layout::source_positions::validate_source_table(self.sections[8]).is_err() {
@@ -255,20 +281,32 @@ impl<'a> Module<'a> {
     pub fn data_fixups(&self) -> impl ExactSizeIterator<Item = Fixup> + 'a {
         self.sections[4].chunks_exact(FIXUP).map(fixup)
     }
+    fn export_table(&self) -> &'a [[u8; ENTRY]] {
+        let records = self.sections[5].as_chunks::<ENTRY>().0;
+        let end = records.partition_point(|r| u32_at(r, 76) != EntryRole::LocalCallable as u32);
+        &records[..end]
+    }
+
+    /// Requested roots in identity order.
     pub fn entries(&self) -> impl ExactSizeIterator<Item = Entry> + 'a {
-        self.sections[5].chunks_exact(ENTRY).map(entry)
+        self.export_table().iter().map(|r| checked_entry(r))
+    }
+
+    /// All PACK-14 records, including descriptors bound only within this image.
+    pub fn entry_records(&self) -> impl ExactSizeIterator<Item = Entry> + 'a {
+        self.sections[5].chunks_exact(ENTRY).map(checked_entry)
     }
     /// The entry with this identity, by binary search.
     pub fn entry(&self, identity: &ContentHash) -> Option<Entry> {
-        let table = self.sections[5];
-        let (mut low, mut high) = (0, table.len() / ENTRY);
+        let table = self.export_table();
+        let (mut low, mut high) = (0, table.len());
         while low < high {
             let middle = (low + high) / 2;
-            let record = &table[ENTRY * middle..ENTRY * (middle + 1)];
+            let record = &table[middle];
             match record[..32].cmp(&identity.0[..]) {
                 std::cmp::Ordering::Less => low = middle + 1,
                 std::cmp::Ordering::Greater => high = middle,
-                std::cmp::Ordering::Equal => return Some(entry(record)),
+                std::cmp::Ordering::Equal => return Some(checked_entry(record)),
             }
         }
         None
@@ -307,8 +345,16 @@ fn fixup(record: &[u8]) -> Fixup {
     }
 }
 
-fn entry(record: &[u8]) -> Entry {
+fn checked_entry(record: &[u8]) -> Entry {
+    entry(
+        record,
+        EntryRole::decode(u32_at(record, 76)).expect("validated role"),
+    )
+}
+
+fn entry(record: &[u8], role: EntryRole) -> Entry {
     Entry {
+        role,
         identity: hash_at(record, 0),
         signature: hash_at(record, 32),
         text: u32_at(record, 64),

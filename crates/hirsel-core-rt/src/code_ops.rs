@@ -201,29 +201,44 @@ const LOAD_UNSUPPORTED: u8 = 11;
 const ACTIVATE_CAPACITY: u8 = 3;
 
 /// `code.bind(f)`: produce a `Code[F]` handle for the PROG-9 descriptor `descriptor`.
-/// An entry outside every pool's text band is statically linked and gets
-/// process-lifetime backing (`descriptor | 1`). An entry inside one gets a handle that
-/// owns a pin on its image. An entry inside a band that no live image holds is the
-/// text of an unloaded image, which only code that outlived its image can name: it
-/// gets no handle, and the process stops.
+/// A process-lifetime PACK-15 adapter uses a tagged descriptor. A loaded
+/// descriptor must match its image's callable entry record. Refusal returns null.
+/// A descriptor naming unloaded text still stops the process.
 ///
 /// # Safety
-/// `descriptor` points to a valid PROG-9 descriptor `{code, length, revision, id...}`.
+/// `descriptor` points to a live PROG-9 descriptor `{code, length, revision, id...}`.
+/// For a standalone function outside any registered image, the compiler supplies
+/// its static PACK-15 descriptor.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_code_bind(descriptor: *const u8) -> *mut u8 {
     if descriptor.is_null() {
         return ptr::null_mut();
     }
-    // SAFETY: descriptor word 0 is the PACK-15 adapter entry address.
+    // SAFETY: every PROG-9 descriptor has a code address at word zero.
     let entry = unsafe { descriptor.cast::<usize>().read() };
     let Some(band) = super::text(entry) else {
+        for (_, band) in super::pools() {
+            if (band.data_low..band.data_high).contains(&descriptor.addr()) {
+                return ptr::null_mut();
+            }
+            // SAFETY: the pool supplied this lookup and its loader together.
+            if unsafe { (band.prelinked_bind)(band.loader, entry, descriptor.addr()) }
+                == Some(false)
+            {
+                return ptr::null_mut();
+            }
+        }
         return (descriptor.addr() | 1) as *mut u8;
     };
     // SAFETY: `bind` takes the loader it was registered with.
     let handle = unsafe { (band.bind)(band.loader, entry, descriptor.addr()) };
     if handle.is_null() {
-        eprintln!("hirsel: code.bind named the entry {entry:#x} of an unloaded image");
-        std::process::abort();
+        // SAFETY: the registered lookup retains a live image through the check.
+        if unsafe { (band.pin)(band.loader, entry) }.is_none() {
+            eprintln!("hirsel: code.bind named the entry {entry:#x} of an unloaded image");
+            std::process::abort();
+        }
+        return ptr::null_mut();
     }
     Owner::Code.acquire(handle);
     handle

@@ -130,6 +130,7 @@ pub fn start(config: Config) -> Result<&'static Loader, Refused> {
         resolve_literal,
         pin: runtime::pin,
         bind: runtime::bind,
+        prelinked_bind: runtime::prelinked_bind,
     })))
     .map_err(Refused::Signals)?;
     Ok(loader)

@@ -11,9 +11,9 @@ fn store_retain_worker() -> bool {
 
 pub(super) fn exports() -> io::Result<Vec<ExportSelection>> {
     if store_retain_worker() {
-        return Ok(vec![
-            ExportSelection::plain(hirsel_core_ids::DefPath::from_full("platform@1/store_tool/retain").unwrap()),
-        ]);
+        return Ok(vec![ExportSelection::plain(
+            hirsel_core_ids::DefPath::from_full("platform@1/store_tool/retain").unwrap(),
+        )]);
     }
     if !super::launch::module_worker() {
         return Ok(Vec::new());

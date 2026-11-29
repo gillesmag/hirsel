@@ -83,6 +83,7 @@ fn x86() -> Object<'static> {
 
 fn root() -> [Root<'static>; 1] {
     [Root {
+        role: hirsel_mod::EntryRole::Program,
         identity: None,
         symbol: ENTRY,
         descriptor: None,
@@ -207,6 +208,7 @@ fn a_link_resolves_each_reference_kind_to_its_laid_out_target() {
     assert_eq!(
         module.entries().collect::<Vec<_>>(),
         [Entry {
+            role: hirsel_mod::EntryRole::Program,
             identity: ContentHash([0xaa; 32]),
             signature: ContentHash([9; 32]),
             text: 0,

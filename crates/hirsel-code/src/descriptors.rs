@@ -29,7 +29,33 @@ pub(super) fn directory(module: &Module<'_>) -> Result<Box<[Description]>, Refus
     Ok(rows.into_boxed_slice())
 }
 
+pub(super) fn bindable(module: &Module<'_>) -> Result<Box<[(u32, u32)]>, Refusal> {
+    let mut rows = Vec::new();
+    for row in module.entry_records().filter(|row| row.role.bindable()) {
+        if row.role == hirsel_mod::EntryRole::LocalCallable {
+            module.descriptor(&row).map_err(Refusal::Malformed)?;
+        }
+        if row.descriptor != hirsel_mod::NO_DESCRIPTOR {
+            rows.push((row.descriptor, row.text));
+        }
+    }
+    rows.sort_unstable();
+    Ok(rows.into_boxed_slice())
+}
+
 impl Installed {
+    /// Borrow the PROG-9 descriptor of a selected root under the installation owner.
+    pub fn descriptor(&self, identity: &ContentHash) -> Option<*const u8> {
+        let ImageEntries::Native { entries, .. } = &self.0.entries else {
+            return None;
+        };
+        let index = entries
+            .binary_search_by_key(identity, |row| row.identity)
+            .ok()?;
+        let offset = entries[index].descriptor;
+        (offset != hirsel_mod::NO_DESCRIPTOR).then(|| (self.0.data + offset as usize) as *const u8)
+    }
+
     /// Resolve the PROG-9 metadata of a registered function to a typed candidate.
     /// A missing or ambiguous match, a different revision, or another callable
     /// signature refuses binding.
@@ -41,6 +67,7 @@ impl Installed {
         let ImageEntries::Native {
             entries,
             descriptions,
+            ..
         } = &self.0.entries
         else {
             return Err(Refusal::NoEntry);
@@ -56,7 +83,10 @@ impl Installed {
             .take_while(|row| bytes(row) == identity)
             .filter(|row| {
                 let entry = &entries[row.entry];
-                row.revision == revision && entry.signature == F::DIGEST && entry.waits == F::WAITS
+                entry.role == hirsel_mod::EntryRole::Callable
+                    && row.revision == revision
+                    && entry.signature == F::DIGEST
+                    && entry.waits == F::WAITS
             });
         let index = matching.next().ok_or(Refusal::NoEntry)?.entry;
         if matching.next().is_some() {

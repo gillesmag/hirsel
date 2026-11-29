@@ -8,7 +8,8 @@ impl Image {
     pub fn encode(mut self) -> Vec<u8> {
         self.text_fixups.sort_by_key(|f| f.site);
         self.data_fixups.sort_by_key(|f| f.site);
-        self.entries.sort_by_key(|e| e.identity);
+        self.entries
+            .sort_by_key(|e| (e.role == crate::EntryRole::LocalCallable, e.identity));
         let mut order: Vec<usize> = (0..self.spans.len()).collect();
         order.sort_by_key(|&i| self.spans[i].start);
 
@@ -31,7 +32,7 @@ impl Image {
             entries.extend_from_slice(&entry.text.to_le_bytes());
             entries.extend_from_slice(&entry.descriptor.to_le_bytes());
             entries.extend_from_slice(&u32::from(entry.waits).to_le_bytes());
-            entries.extend_from_slice(&[0; 4]);
+            entries.extend_from_slice(&(entry.role as u32).to_le_bytes());
         }
         let mut spans = Vec::with_capacity(SPAN * self.spans.len());
         let mut ends = Vec::new();
