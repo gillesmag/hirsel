@@ -27,7 +27,7 @@ mod check;
 #[path = "units_directory.rs"]
 mod directory;
 use directory::{UnitDirectory, create_unit};
-pub(crate) use directory::{spawn_job, spawn_language_job};
+pub(crate) use directory::{admit_root, spawn_job, spawn_language_job};
 #[path = "units_env.rs"]
 mod env;
 pub(crate) use env::workers;
@@ -41,6 +41,7 @@ pub(crate) use host_calls::{HostCall, off_slot};
 mod launch;
 #[path = "units_ledger.rs"]
 pub(crate) mod ledger;
+pub use launch::HostPool;
 pub(crate) use launch::launch;
 #[path = "units_plan.rs"]
 mod plan;
@@ -730,6 +731,8 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UnitPointer<Unit>, host: &mu
                 .put_turn_stack(ix, (*u.stack.get()).take().unwrap());
         }
         u.inside.store(false, Ordering::Release);
+        // The next worker may finish this execution as soon as we requeue it.
+        drop(_execution);
         match after {
             After::Done => {
                 u.execution()

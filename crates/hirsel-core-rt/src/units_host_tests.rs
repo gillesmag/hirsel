@@ -57,6 +57,10 @@ fn host_pool_bounded_and_system_lane_progress() {
 #[ignore = "invoked by the host-pool law in a fresh process"]
 fn run_host_pool_case() {
     let case = std::env::var(CHILD).unwrap();
+    if case == "live-admission" {
+        exercise_live_admission();
+        return;
+    }
     let places = matches!(
         case.as_str(),
         "sibling-stop" | "reused-stop" | "stack-budget"
@@ -426,4 +430,50 @@ fn off_pool_refunds() -> bool {
         let local = check(to_right, left);
         peer.join().unwrap() && local
     })
+}
+
+#[test]
+fn admitted_root_ends_after_its_last_helper() {
+    check_host_case("live-admission");
+}
+
+fn exercise_live_admission() {
+    use crate::run_stop::{Execution, current_execution};
+    use std::sync::mpsc;
+
+    crate::HostPool::scope(1, 64 << 20, |_| {
+        let first = Arc::new(Execution::contained());
+        let (helper, started) = mpsc::channel();
+        let (first_done, first_ended) = mpsc::channel();
+        crate::units::directory::admit_root(
+            first.clone(),
+            one_turn(move || {
+                spawn(move || {
+                    helper.send(running().unwrap().id).unwrap();
+                    while !current_execution().unwrap().is_ended() {
+                        park(None);
+                    }
+                });
+            }),
+            Box::new(move || first_done.send(()).unwrap()),
+        )
+        .unwrap();
+        started.recv().unwrap();
+        assert!(crate::HostPool::scope(1, 64 << 20, |_| panic!("second pool started")).is_err());
+
+        let second = Arc::new(Execution::contained());
+        let (sibling, retired) = mpsc::channel();
+        crate::units::directory::admit_root(
+            second.clone(),
+            one_turn(|| assert!(!current_execution().unwrap().is_ended())),
+            Box::new(move || sibling.send(()).unwrap()),
+        )
+        .unwrap();
+        retired.recv().unwrap();
+        assert_eq!(first_ended.try_recv(), Err(mpsc::TryRecvError::Empty));
+        assert!(first.request_host_stop());
+        first_ended.recv().unwrap();
+        assert!(!second.is_ended());
+    })
+    .unwrap();
 }

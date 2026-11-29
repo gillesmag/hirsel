@@ -16,7 +16,15 @@ pub(super) struct UnitDirectory {
     claims: Mutex<Claims>,
 }
 
+pub(super) struct RootOwner {
+    pub(super) execution: Arc<crate::run_stop::Execution>,
+    pub(super) ended: Box<dyn FnOnce() + Send>,
+    pub(super) units: usize,
+}
+
 struct Claims {
+    hosted: std::collections::HashMap<usize, RootOwner>,
+    admitting: bool,
     next: u32,
     spare: Vec<UnitPointer<Unit>>,
 }
@@ -38,6 +46,8 @@ impl UnitDirectory {
             overflow: (0..groups).map(|_| OnceLock::new()).collect(),
             capacity,
             claims: Mutex::new(Claims {
+                hosted: Default::default(),
+                admitting: false,
                 next: initial as u32,
                 spare: Vec::new(),
             }),
@@ -97,13 +107,31 @@ impl UnitDirectory {
         }
     }
 
-    fn claim(&self) -> Result<Claim, usize> {
-        let mut claims = self.claims.lock().unwrap();
-        let live = LIVE.load(Ordering::SeqCst);
-        if live == 0 {
-            drop(claims);
-            hirsel_rt_kernel::run_stop::stop_static(b"UnitAfterStop");
+    pub(super) fn open_admission(&self) {
+        self.claims.lock().unwrap().admitting = true;
+    }
+
+    pub(super) fn close_admission(&self) {
+        let owners = {
+            let mut claims = self.claims.lock().unwrap();
+            claims.admitting = false;
+            claims
+                .hosted
+                .values()
+                .map(|root| root.execution.clone())
+                .collect::<Vec<_>>()
+        };
+        // A stop wakes through this directory, so release the claims lock first.
+        for owner in owners {
+            owner.request_host_stop();
         }
+        if LIVE.load(Ordering::SeqCst) == 0 {
+            host_calls::stop_pool(pool());
+        }
+    }
+
+    fn claim_locked(&self, claims: &mut Claims) -> Result<Claim, usize> {
+        let live = LIVE.load(Ordering::SeqCst);
         let claim = if let Some(spare) = claims.spare.pop() {
             Claim::Reuse(spare)
         } else if claims.next < self.capacity {
@@ -139,11 +167,26 @@ impl UnitDirectory {
     pub(super) fn retire(&self, up: UnitPointer<Unit>) -> bool {
         let mut claims = self.claims.lock().unwrap();
         // SAFETY: retirement owns this live record until it publishes the spare.
-        unsafe { &*up.0 }
+        let execution = unsafe { &*up.0 }
             .execution
-            .store(ptr::null_mut(), Ordering::Release);
+            .swap(ptr::null_mut(), Ordering::AcqRel);
+        let key = execution.addr();
+        let last = claims.hosted.get_mut(&key).is_some_and(|owner| {
+            owner.units -= 1;
+            owner.units == 0
+        });
+        let owner = if last {
+            claims.hosted.remove(&key)
+        } else {
+            None
+        };
         claims.spare.push(up);
-        LIVE.fetch_sub(1, Ordering::SeqCst) == 1
+        let stop = LIVE.fetch_sub(1, Ordering::SeqCst) == 1 && !claims.admitting;
+        drop(claims);
+        if let Some(owner) = owner {
+            (owner.ended)();
+        }
+        stop
     }
 }
 
@@ -165,8 +208,69 @@ pub(crate) fn spawn_job(job: Job) -> Result<(), SpawnErr> {
     let p = pool();
     // SAFETY: the caller is the running Unit until it yields.
     let execution = unsafe { &*cur() }.execution();
-    match p.units.claim() {
-        Ok(Claim::Reuse(up)) => {
+    let claim = {
+        let mut claims = p.units.claims.lock().unwrap();
+        if LIVE.load(Ordering::SeqCst) == 0 {
+            drop(claims);
+            hirsel_rt_kernel::run_stop::stop_static(b"UnitAfterStop");
+        }
+        match p.units.claim_locked(&mut claims) {
+            Ok(claim) => {
+                if let Some(root) = claims.hosted.get_mut(&ptr::from_ref(execution).addr()) {
+                    root.units += 1;
+                }
+                claim
+            }
+            Err(live) => {
+                return Err(SpawnErr::Exhausted {
+                    live,
+                    max_units: p.plan.max_units,
+                    physical: p.plan.physical_unit_limit,
+                });
+            }
+        }
+    };
+    publish_job(p, claim, execution, job);
+    Ok(())
+}
+
+/// Reserve the execution and its root id in the same admission transaction.
+pub(crate) fn admit_root(
+    execution: Arc<crate::run_stop::Execution>,
+    job: Job,
+    ended: Box<dyn FnOnce() + Send>,
+) -> std::io::Result<()> {
+    let p = pool();
+    let key = Arc::as_ptr(&execution).addr();
+    let claim = {
+        let mut claims = p.units.claims.lock().unwrap();
+        if !claims.admitting {
+            return Err(std::io::ErrorKind::BrokenPipe.into());
+        }
+        if claims.hosted.contains_key(&key) {
+            return Err(std::io::ErrorKind::AlreadyExists.into());
+        }
+        let claim = p
+            .units
+            .claim_locked(&mut claims)
+            .map_err(|_| std::io::ErrorKind::WouldBlock)?;
+        claims.hosted.insert(
+            key,
+            RootOwner {
+                execution: execution.clone(),
+                ended,
+                units: 1,
+            },
+        );
+        claim
+    };
+    publish_job(p, claim, &execution, job);
+    Ok(())
+}
+
+fn publish_job(p: &'static Pool, claim: Claim, execution: &crate::run_stop::Execution, job: Job) {
+    match claim {
+        Claim::Reuse(up) => {
             // SAFETY: this ended record was removed from the free list.
             // A late wake of its old run is a spurious turn of the new one.
             let u = unsafe { &*up.0 };
@@ -185,20 +289,12 @@ pub(crate) fn spawn_job(job: Job) -> Result<(), SpawnErr> {
             bump(S_CREATED);
             enqueue(p, u);
         }
-        Ok(Claim::Fresh(id)) => {
+        Claim::Fresh(id) => {
             let unit = new_unit(id, execution);
             unit.job.set(Some(job));
             publish_unit(unit);
         }
-        Err(live) => {
-            return Err(SpawnErr::Exhausted {
-                live,
-                max_units: p.plan.max_units,
-                physical: p.plan.physical_unit_limit,
-            });
-        }
     }
-    Ok(())
 }
 
 pub(crate) fn spawn_language_job(job: Job) {

@@ -24,13 +24,38 @@ pub(crate) fn launch(
     }
 }
 
+// Creating slot pollers publishes the process's network registry. Reserve the
+// one pool before that step so a refused second host cannot replace a live one.
+fn reserve_pool() -> Result<std::sync::MutexGuard<'static, ()>, String> {
+    static START: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let reservation = START
+        .try_lock()
+        .map_err(|_| "untied pool already starting or installed")?;
+    if POOL.get().is_some() {
+        return Err("untied pool already installed".into());
+    }
+    Ok(reservation)
+}
+
 fn try_launch(
     k: usize,
     w: usize,
     root_limit: u64,
     run: &(dyn Fn() -> u8 + Sync),
 ) -> Result<u8, String> {
-    let spin_ns = env::idle_spin_ns();
+    if k == 0 {
+        return Err("program launch requires a root Unit".into());
+    }
+    let _reservation = reserve_pool()?;
+    let (plan, pollers) = prepare_pool(k, w, root_limit)?;
+    launch_planned(plan, pollers, run, env::idle_spin_ns())
+}
+
+fn prepare_pool(
+    k: usize,
+    w: usize,
+    root_limit: u64,
+) -> Result<(UntiedPlan, Vec<Arc<hirsel_core_net::Poller>>), String> {
     let host = HostEnvelope::observe().map_err(|e| format!("untied host envelope: {e}"))?;
     let choice = ReactorChoice::configured().map_err(|e| e.to_string())?;
     let mut plan = UntiedPlan::derive(k, w, root_limit, host, choice)?;
@@ -41,7 +66,7 @@ fn try_launch(
     if !uring && !plan.reactor.force_epoll {
         plan = UntiedPlan::derive(k, w, root_limit, host, ReactorChoice::Readiness)?;
     }
-    launch_planned(plan, pollers, run, spin_ns)
+    Ok((plan, pollers))
 }
 
 pub(super) fn launch_planned(
@@ -67,19 +92,27 @@ pub(super) fn launch_executions(
     roots: &[&crate::run_stop::Execution],
     spin_ns: u64,
 ) -> Result<(), String> {
+    with_workers(plan, pollers, roots, spin_ns, || ())
+}
+
+fn with_workers<R>(
+    plan: UntiedPlan,
+    pollers: Vec<Arc<hirsel_core_net::Poller>>,
+    roots: &[&crate::run_stop::Execution],
+    spin_ns: u64,
+    body: impl FnOnce() -> R,
+) -> Result<R, String> {
     let (k, w) = (plan.initial_units, plan.workers);
     assert_eq!(roots.len(), k);
-    install_pool(new_pool(plan, pollers, spin_ns));
+    install_pool(new_pool(plan, pollers, spin_ns))?;
     LIVE.store(k, Ordering::SeqCst);
-    // SAFETY: the pool has been installed before workers can enter it.
-    unsafe { hirsel_rt_kernel::unit::enable_pool() };
     let p = pool();
     let memory_thread = p
         .memory
         .start(p.plan.memory_stack_bytes)
         .map_err(|error| format!("untied memory thread: {error}"))?;
     let start = (std::sync::Mutex::new(None), std::sync::Condvar::new());
-    std::thread::scope(|scope| {
+    let output = std::thread::scope(|scope| {
         let (ready, changed) = &start;
         let result = (0..w).try_for_each(|ix| {
             std::thread::Builder::new()
@@ -98,13 +131,15 @@ pub(super) fn launch_executions(
         });
         // Start no program work until every worker exists.
         if result.is_ok() {
+            // SAFETY: every required worker and the memory thread have started.
+            unsafe { hirsel_rt_kernel::unit::enable_pool() };
             for (i, execution) in roots.iter().enumerate() {
                 create_unit(i as u32, execution);
             }
         }
         *ready.lock().unwrap() = Some(result.is_ok());
         changed.notify_all();
-        result
+        result.map(|()| body())
     })
     .map_err(|error| format!("untied workers ({w} requested): {error}"))?;
     drop(memory_thread);
@@ -114,7 +149,35 @@ pub(super) fn launch_executions(
     if xstats_enabled() {
         report::print(p);
     }
-    Ok(())
+    Ok(output)
+}
+
+/// An independently supervised pack host owns one untied pool for its lifetime.
+/// No host capability is installed in the guest import table.
+pub struct HostPool {
+    _private: (),
+}
+
+impl HostPool {
+    pub fn scope<R>(
+        workers: usize,
+        root_limit: u64,
+        serve: impl FnOnce(&Self) -> R,
+    ) -> Result<R, String> {
+        let _reservation = reserve_pool()?;
+        let (plan, pollers) = prepare_pool(0, workers, root_limit)?;
+        with_workers(plan, pollers, &[], env::idle_spin_ns(), || {
+            pool().units.open_admission();
+            let host = Self { _private: () };
+            serve(&host)
+        })
+    }
+}
+
+impl Drop for HostPool {
+    fn drop(&mut self) {
+        pool().units.close_admission();
+    }
 }
 
 pub(super) fn new_pool(

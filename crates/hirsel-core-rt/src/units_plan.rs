@@ -122,7 +122,7 @@ impl UntiedPlan {
         host: HostEnvelope,
         choice: ReactorChoice,
     ) -> Result<Self, String> {
-        if k == 0 || k > RESERVED_UNIT as usize || w == 0 || w > usize::MAX / (4 * MIB) {
+        if k > RESERVED_UNIT as usize || w == 0 || w > usize::MAX / (4 * MIB) {
             return Err(format!("invalid untied plan for {k} roots and {w} workers"));
         }
         let page = host.page_bytes;

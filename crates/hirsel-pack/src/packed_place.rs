@@ -111,6 +111,7 @@ pub enum PackedError {
     Slot(hirsel_code::Stop),
     Worker(RunError),
     Adapter(u8),
+    Admission(std::io::ErrorKind),
 }
 
 /// Owns publication permission for a packed Place. Calls on an old checkout
@@ -309,40 +310,56 @@ impl PackedPlace {
         }
     }
 
-    /// Run the private serving factory on the installed Place's execution. Retirement
-    /// releases the registration before the launcher can report this endpoint ended.
+    /// Admit the installed factory to a running pool. The retirement callback
+    /// receives its status after its last Unit and its registration have retired.
     ///
     /// # Safety
-    /// The launcher must supply the checked factory's grant layout and keep every
-    /// pointer in the configuration valid through return. The caller owns resources
-    /// until worker entry and must also handle refusal before entry.
-    pub unsafe fn serve(
+    /// `configure` must return the checked factory's grant layout. All pointers
+    /// in that configuration must remain valid across workers with the supplied
+    /// backing until retirement. The backing owns cleanup on admission refusal.
+    pub unsafe fn serve<T: Send + 'static>(
         mut self,
         worker: &mut Worker,
-        runtime: &mut ContainedWorker,
-        config: &hirsel_rt_kernel::process::Config,
-    ) -> Result<u8, PackedError> {
+        pool: &hirsel_core_rt::HostPool,
+        backing: T,
+        configure: impl FnOnce(&mut T) -> hirsel_rt_kernel::process::Config,
+        ended: impl FnOnce(Result<u8, PackedError>) + Send + 'static,
+    ) -> Result<(), PackedError> {
         let entry = self
             .routes
             .image
             .serving_factory
             .ok_or(PackedError::Entry(Refusal::NoEntry))?;
-        let result = worker.with_checkout(&self.checkout, || {
-            // SAFETY: the loader checked the private factory ABI. The checkout
-            // pins it across guest execution, including return from a contained stop.
-            unsafe {
-                runtime.run(
-                    self.execution(),
-                    config,
-                    std::mem::transmute::<usize, hirsel_core_rt::process::Entry>(entry),
-                )
-            }
-        });
-        self.instance.close(runtime)?;
-        result
+        let execution = match &self.instance {
+            Instance::Frozen { execution, .. } => execution.share_execution(),
+            Instance::Guest { activation, .. } => activation.execution.clone(),
+        };
+        let checkout = self.checkout.clone();
+        worker
+            .with_checkout(&checkout, move || {
+                let mut backing = Box::new(backing);
+                let config = configure(&mut backing);
+                // SAFETY: the loader checked the factory ABI. The retirement callback
+                // retains the installed image and every grant through the last Unit.
+                unsafe {
+                    pool.admit_entry(
+                        execution,
+                        config,
+                        std::mem::transmute::<usize, hirsel_core_rt::process::Entry>(entry),
+                        move |worker, status| {
+                            let status = self.instance.close(worker).and_then(|()| {
+                                status.map_err(|end| PackedError::Worker(RunError::Ended(end)))
+                            });
+                            drop(self);
+                            drop(backing);
+                            ended(status);
+                        },
+                    )
+                }
+                .map_err(|err| PackedError::Admission(err.kind()))
+            })
             .map_err(PackedError::Entry)?
             .ok_or(PackedError::Entry(Refusal::NoEntry))?
-            .map_err(|end| PackedError::Worker(RunError::Ended(end)))
     }
 
     /// Lend a selected row while Runner executes its Store operation. The pin

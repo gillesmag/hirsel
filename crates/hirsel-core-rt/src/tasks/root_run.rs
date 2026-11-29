@@ -304,3 +304,83 @@ pub(super) enum Resume {
     /// After the park in `Scheduler::idle`.
     Idle,
 }
+
+impl crate::HostPool {
+    /// Start a checked root in its installed execution. Retirement runs on a worker's
+    /// host stack after the last Unit, including helpers, has left the execution.
+    ///
+    /// # Safety
+    /// The host pins the entry and every configuration pointer with the retirement
+    /// closure, including during refusal. The grants must match the checked entry.
+    /// The callback runs on a pool worker and must return without waiting for that pool.
+    pub unsafe fn admit_entry(
+        &self,
+        execution: Arc<crate::run_stop::Execution>,
+        config: hirsel_rt_kernel::process::Config,
+        entry: crate::process::Entry,
+        ended: impl FnOnce(
+            &mut crate::run_stop::ContainedWorker,
+            Result<u8, hirsel_rt_kernel::run_stop::EndReason>,
+        ) + Send
+        + 'static,
+    ) -> std::io::Result<()> {
+        use hirsel_rt_kernel::run_stop::EndReason;
+        // The child context of a helper borrows the root's configuration. Keep the
+        // configuration and the callback that closes its grants until they all retire.
+        struct Root {
+            config: hirsel_rt_kernel::process::Config,
+            result: std::sync::OnceLock<Result<u8, EndReason>>,
+        }
+        // SAFETY: admission transfers the pinned entry and grants under the caller's
+        // contract. Only the root enters the guest, and retirement follows its last user.
+        unsafe impl Send for Root {}
+        struct RootRef(std::ptr::NonNull<Root>);
+        // SAFETY: retirement owns the Box until this Unit and every helper finishes.
+        unsafe impl Send for RootRef {}
+        if !execution.is_contained() {
+            return Err(std::io::ErrorKind::InvalidInput.into());
+        }
+        let close = config.close_grants;
+        let root = Box::new(Root {
+            config: hirsel_rt_kernel::process::Config {
+                close_grants: None,
+                ..config
+            },
+            result: std::sync::OnceLock::new(),
+        });
+        let pinned = RootRef(std::ptr::NonNull::from(root.as_ref()));
+        let retiring = execution.clone();
+        crate::units::admit_root(
+            execution,
+            crate::units::one_turn(move || {
+                let pinned = pinned;
+                // SAFETY: retirement keeps the backing allocation on its host-side record.
+                let root = unsafe { pinned.0.as_ref() };
+                let domain =
+                    crate::run_stop::current_execution().expect("dispatched Unit execution");
+                let status = match domain.end_reason() {
+                    Some(reason) => Err(reason),
+                    None => unsafe { crate::process::run_pinned_root(&root.config, entry) },
+                };
+                let _ = root.result.set(status);
+            }),
+            Box::new(move || {
+                let root = root;
+                let outcome = retiring
+                    .end_reason()
+                    .map(Err)
+                    .or_else(|| root.result.get().copied());
+                // SAFETY: the caller pins the grants; all Units that used them have retired.
+                if let Some(close) = close {
+                    unsafe { close(root.config.state) }
+                }
+                crate::run_stop::ContainedWorker::on_worker(|worker| {
+                    ended(
+                        worker,
+                        outcome.expect("retired serving root returned or stopped"),
+                    );
+                });
+            }),
+        )
+    }
+}

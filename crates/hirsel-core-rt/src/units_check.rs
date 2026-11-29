@@ -1153,7 +1153,7 @@ pub(super) fn run_one(case: &Case, seed: u64, out: &str) -> ! {
         super::plan::ReactorChoice::Readiness,
     )
     .unwrap();
-    install_pool(super::launch::new_pool(plan, pollers, 5_000));
+    install_pool(super::launch::new_pool(plan, pollers, 5_000)).unwrap();
     pool().net_used.store(true, Ordering::Relaxed);
     static BODY: std::sync::OnceLock<fn(u32) -> u8> = std::sync::OnceLock::new();
     let _ = BODY.set(case.body);

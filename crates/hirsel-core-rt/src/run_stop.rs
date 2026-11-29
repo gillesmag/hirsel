@@ -60,7 +60,7 @@ impl ExecutionScope {
 pub struct DormantExecution {
     pool: u64,
     seed: Option<[u8; 16]>,
-    active: std::sync::OnceLock<Box<Execution>>,
+    active: std::sync::OnceLock<std::sync::Arc<Execution>>,
 }
 
 impl DormantExecution {
@@ -70,13 +70,21 @@ impl DormantExecution {
     }
 
     pub fn execution(&self) -> &Execution {
+        self.active_execution()
+    }
+
+    pub fn share_execution(&self) -> std::sync::Arc<Execution> {
+        self.active_execution().clone()
+    }
+
+    fn active_execution(&self) -> &std::sync::Arc<Execution> {
         self.active.get_or_init(|| {
             let mut execution = Execution::contained();
             execution.generation.pool = std::sync::OnceLock::from(self.pool);
             if let Some(seed) = self.seed {
                 execution.map_seed = std::sync::OnceLock::from(seed);
             }
-            Box::new(execution)
+            std::sync::Arc::new(execution)
         })
     }
 }
@@ -231,7 +239,7 @@ pub fn is_contained() -> bool {
 
 /// Access to a dedicated runtime thread with its own alternate signal stack.
 pub struct ContainedWorker {
-    _alternate: hirsel_rt_kernel::fiber::Alternate,
+    _thread: std::marker::PhantomData<std::rc::Rc<()>>,
 }
 
 impl ContainedWorker {
@@ -243,14 +251,19 @@ impl ContainedWorker {
             std::thread::Builder::new()
                 .name("hirsel-embed-worker".into())
                 .spawn_scoped(scope, || {
-                    let mut worker = Self {
-                        _alternate: hirsel_rt_kernel::fiber::Alternate::install()?,
-                    };
-                    Ok(body(&mut worker))
+                    let _alternate = hirsel_rt_kernel::fiber::Alternate::install()?;
+                    Ok(Self::on_worker(body))
                 })
                 .map_err(|_| Stop::from_static(b"HostThreads"))?
                 .join()
                 .map_err(|_| Stop::from_static(b"WorkerPanic"))?
+        })
+    }
+
+    // The caller is on a runtime worker's host stack with its alternate installed.
+    pub(crate) fn on_worker<R>(body: impl FnOnce(&mut Self) -> R) -> R {
+        body(&mut Self {
+            _thread: std::marker::PhantomData,
         })
     }
 

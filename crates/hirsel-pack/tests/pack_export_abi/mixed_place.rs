@@ -170,6 +170,27 @@ fn closed_generic_registration_keys() {
 
 #[test]
 fn mixed_place_registration_uses_its_activation_budget() {
+    const CHILD: &str = "HIRSEL_MIXED_PLACE_HOST_POOL";
+    if std::env::var_os(CHILD).is_none() {
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "mixed_place::mixed_place_registration_uses_its_activation_budget",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(
+            child.status.success() && String::from_utf8_lossy(&child.stdout).contains("1 passed"),
+            "{child:?}"
+        );
+        return;
+    }
+    hirsel_core_rt::HostPool::scope(2, 128 << 20, exercise_mixed_place).unwrap();
+}
+
+fn exercise_mixed_place(pool: &hirsel_core_rt::HostPool) {
     let _alone = alone();
     let dir = tempfile::tempdir().unwrap();
     let fixture = fixture(dir.path());
@@ -289,7 +310,7 @@ fn mixed_place_registration_uses_its_activation_budget() {
             identity: &identity,
             revision: Some(&revision),
         };
-        serving::exercise_factory(loader, &bytes, &image, schema_descriptor);
+        serving::exercise_factory(pool, loader, &bytes, &image, schema_descriptor);
         exercise_checkout(loader, &slot, &image, schema_descriptor, &probes);
         drop(slot);
         drop(image);

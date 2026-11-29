@@ -478,6 +478,25 @@ unsafe fn run_config_inner(
     };
     #[cfg(not(feature = "standalone"))]
     let config = measured.as_ref().unwrap_or(config);
+    unsafe { run_prepared_config(config, entry, run) }
+}
+
+/// Host admission keeps this exact configuration alive through helper retirement.
+pub(crate) unsafe fn run_pinned_root(
+    config: &Config,
+    entry: Entry,
+) -> Result<u8, hirsel_rt_kernel::run_stop::EndReason> {
+    unsafe { run_prepared_config(config, entry, run_plain) }
+}
+
+unsafe fn run_prepared_config(
+    config: &Config,
+    entry: Entry,
+    run: impl FnOnce(
+        &mut Context,
+        &mut RunMain<'_>,
+    ) -> std::io::Result<Result<(u8, i32), hirsel_rt_kernel::run_stop::EndReason>>,
+) -> Result<u8, hirsel_rt_kernel::run_stop::EndReason> {
     // SAFETY: the driver pins configuration and the generated entry thunk.
     unsafe {
         #[cfg(feature = "testing")]

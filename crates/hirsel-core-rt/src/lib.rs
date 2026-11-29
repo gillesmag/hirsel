@@ -72,6 +72,7 @@ mod provide;
 pub mod provider;
 mod resolve;
 pub mod run_stop;
+pub use units::HostPool;
 #[cfg(any(test, feature = "testing"))]
 pub mod schedule_script;
 mod scram;

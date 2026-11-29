@@ -172,7 +172,44 @@ fn store_grants(
     })
 }
 
+struct FactoryGrants {
+    os: hirsel_core_rt::os::OsProvider,
+    provider: Option<hirsel_rt_kernel::provider::Provider>,
+    grants: Option<[hirsel_rt_kernel::entry::Grant; 2]>,
+    words: [u64; 3],
+}
+
+// SAFETY: the fixture initializes pointers only after admission has boxed the
+// owner. The worker may use these grants through the final helper's retirement.
+unsafe impl Send for FactoryGrants {}
+
+impl FactoryGrants {
+    fn config(&mut self) -> hirsel_rt_kernel::process::Config {
+        let provider = self.provider.insert(self.os.provider());
+        let grants = self.grants.insert(store_grants(provider));
+        hirsel_rt_kernel::process::Config {
+            root_limit: 128 << 20,
+            args: std::ptr::null(),
+            args_len: 0,
+            grants: self.words.as_ptr(),
+            grants_len: self.words.len(),
+            provider: std::ptr::null(),
+            state: std::ptr::null_mut(),
+            diagnostic: report,
+            describe: None,
+            scheduler: Default::default(),
+            stop_fd: 2,
+            capabilities: grants.as_ptr(),
+            capabilities_len: grants.len(),
+            close_grants: None,
+            launch: std::ptr::null(),
+            describe_output: None,
+        }
+    }
+}
+
 pub(super) fn exercise_factory(
+    pool: &hirsel_core_rt::HostPool,
     loader: &Loader,
     bytes: &[u8],
     image: &PackedImage,
@@ -198,26 +235,28 @@ pub(super) fn exercise_factory(
         let place = slot
             .install(runtime, 0, image, schema, 64 << 20, 262144)
             .unwrap();
-        let mut os = os_provider();
-        let provider = os.provider();
-        let grants = store_grants(&provider);
-        let result = configured_worker(
-            128 << 20,
-            &grants,
-            |_| unreachable!(),
-            |cfg, _| {
-                let words = [0, 1, 2];
-                let cfg = hirsel_rt_kernel::process::Config {
-                    grants: words.as_ptr(),
-                    grants_len: words.len(),
-                    ..*cfg
-                };
-                // SAFETY: the factory takes Args, Clock and Random; the grants,
-                // descriptors and provider remain live through endpoint retirement.
-                let status = unsafe { place.serve(&mut loader.worker(), runtime, &cfg) }.unwrap();
-                Ok(status)
-            },
-        );
+        let (ended, receive) = std::sync::mpsc::channel();
+        let grants = FactoryGrants {
+            os: os_provider(),
+            provider: None,
+            grants: None,
+            words: [0, 1, 2],
+        };
+        // SAFETY: the checked factory takes Args, Clock and Random; its boxed
+        // grant backing lives through retirement of every Unit.
+        unsafe {
+            place.serve(
+                &mut loader.worker(),
+                pool,
+                grants,
+                FactoryGrants::config,
+                move |result| {
+                    ended.send(result).unwrap();
+                },
+            )
+        }
+        .unwrap();
+        let result = receive.recv().unwrap();
         assert_eq!(
             result,
             Ok(71),

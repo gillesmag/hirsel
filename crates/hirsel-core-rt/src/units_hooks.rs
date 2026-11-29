@@ -19,7 +19,7 @@ pub(super) struct PoolHooks {
 
 static POOL_HOOKS: OnceLock<PoolHooks> = OnceLock::new();
 
-pub(super) fn install_pool(pool: Pool) {
+pub(super) fn install_pool(pool: Pool) -> Result<(), String> {
     let _ = POOL_HOOKS.set(PoolHooks {
         memory: pool_memory,
         park: park_unit,
@@ -43,7 +43,8 @@ pub(super) fn install_pool(pool: Pool) {
         stop: super::host_calls::wake_execution,
     });
     // Publish the stop callback before the pool can be observed by another thread.
-    let _ = POOL.set(pool);
+    POOL.set(pool)
+        .map_err(|_| "untied pool already installed".to_owned())
 }
 
 // A launcher installs these callbacks before any worker starts. A tied

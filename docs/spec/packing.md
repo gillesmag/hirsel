@@ -452,7 +452,9 @@ module with an import whose class is outside the mask is refused at load with
 mask: a release that reaches them runs in its own process.
 
 The mask is checked on the import table, and PACK-2 leaves code no other way to reach the
-host, so a module cannot call a row its mask excludes.
+host, so a module cannot call a row its mask excludes. Admitting a root on the
+running Unit pool and receiving its retirement are host operations excluded from
+every Place import mask.
 
 A kind 1 import binds only when the host image holds that instance digest under the
 module's `abi` and policy; otherwise the load is refused `Unbound(instance)`.
@@ -949,6 +951,9 @@ calls use PACK-15 directly. A wire or journal boundary still runs its declared c
 For a packed Place, assembly selects two closed PACK-3 roots: the registration
 function and the package's checked serving factory. The factory runs the package's
 Store open and constructs its router and handlers under the Place's own grants.
+The pack host admits the factory as a root Unit under the installed Execution.
+Its checked image and grants remain pinned through the last helper Unit's retirement.
+Only then may the host release the registration and report Ended.
 The factory publishes its route table to the Front. The Front owns the group
 listener and uses the table to choose a Place. The Place matches routes and runs
 handlers. The toolchain Runner's private `front_session()` takes the connected
