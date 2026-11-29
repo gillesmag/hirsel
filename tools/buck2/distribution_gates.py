@@ -76,10 +76,14 @@ def runtime_product_bzl(reads, starlark, header):
                        if "embed-runtime" in row.get("slots", [])}
     exec_helper_platforms = {triple: row["platform"] for triple, row in product["runtime_targets"].items()
                              if row.get("exec_helper")}
+    built_helpers = {name: bool(helper.get("embedded")) for name, helper in product["helpers"].items()
+                     if name != "store_retain"}
     return (header + f"RUNTIME_TARGETS = {starlark(platforms, 0)}\n"
             + f"EMBED_RUNTIME_TARGETS = {starlark(embed_platforms, 0)}\n"
             + f"EXEC_HELPER_TARGETS = {starlark(exec_helper_platforms, 0)}\n"
-            + f"HOSTS = {starlark(product['hosts'], 0)}\n")
+            + f"HOSTS = {starlark(product['hosts'], 0)}\n"
+            # Each helper the installed compiler builds, and whether hirsel embeds it.
+            + f"BUILT_HELPERS = {starlark(built_helpers, 0)}\n")
 
 
 def adapted_citations_present(reads):
@@ -167,23 +171,27 @@ def distribution_gates(out, call, Raw, reads, slots):
                                 "foreign-alloc.h", "foreign-archive.sh", "foreign-cc.sh", "foreign-env.sh",
                                 "foreign-lto.cmake", "prepare-inputs.py", "zig-headers.lock.json",
                             )]))
-    out.append("\n" + call("hirsel_toolchain_bundle", name="hirsel-toolchain", hirsel="//:hirsel-core-driver-bin-hirsel",
+    out.append("\n" + call("hirsel_std_release", name="std-release", hirsel="//:hirsel-core-driver-bin-hirsel"))
+    out.append("\n" + call("hirsel_toolchain_base", name="hirsel-toolchain-base", hirsel="//:hirsel-core-driver-bin-hirsel",
                             runtimes=runtimes,
                             embed_runtime="//:hirsel-core-rt-ios-embed-archives",
                             foreign_kit="//:darwin-foreign-kit",
                             exec_helpers="//:hirsel-exec-helpers",
-                            retain_helper="//:store-retain",
-                            toolchain_packages="//:toolchain-packages",
-                            platform_sources=platform_sources,
-                            visibility=["PUBLIC"]))
-    out.append("\n" + call("hirsel_toolchain_bundle", name="hirsel-toolchain-host", hirsel="//:hirsel-core-driver-bin-hirsel",
+                            std_release="//:std-release"))
+    out.append("\n" + call("hirsel_toolchain_base", name="hirsel-toolchain-host-base", hirsel="//:hirsel-core-driver-bin-hirsel",
                             runtimes={flag: archive + "-host" for flag, archive in runtimes.items()},
                             exec_helpers="//:hirsel-exec-helpers-host",
-                            retain_helper="//:store-retain",
                             host_only=True,
+                            std_release="//:std-release"))
+    out.append("\n" + call("hirsel_toolchain_helpers", name="toolchain-helpers", base="//:hirsel-toolchain-host-base",
                             toolchain_packages="//:toolchain-packages",
-                            platform_sources=platform_sources,
-                            visibility=["PUBLIC"]))
+                            platform_sources=platform_sources))
+    for name in ("hirsel-toolchain", "hirsel-toolchain-host"):
+        out.append("\n" + call("hirsel_toolchain_bundle", name=name, base=f"//:{name}-base",
+                                helpers="//:toolchain-helpers",
+                                retain_helper="//:store-retain",
+                                toolchain_packages="//:toolchain-packages",
+                                visibility=["PUBLIC"]))
     fixture_gate(out, call, Raw, reads)
     # The installed Store helpers open Directory grants with openat2.
     out.append("\n" + call("hirsel_script_test", name="store-restore-directory", script="tools/tests/store_restore.py", host=True,

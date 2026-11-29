@@ -146,30 +146,46 @@ def store_retain(compiler, product, libraries, archive, kit, llvm_ar, work, outp
             link_kit_host(kit, target, archive, output, [native])
 
 
-def helpers(product, root, source, work, host_image, retain_image):
-    cwd, fd = ('.', '/dev/fd') if platform.system() == 'Darwin' else ('/proc/self/cwd', '/proc/self/fd')
-    product = hcfg.product(product, root / 'hirsel')
-    store_root = store_tool_root(product)
-    values = dict(product['sockets'], cwd=cwd, fd=fd)
-    staged_packages = {}
-    directory = root / 'libexec/hirsel'
-    directory.mkdir(parents=True, exist_ok=True)
-    for name, helper in product['helpers'].items():
-        if name == 'store_retain':
-            shutil.copy2(retain_image, directory / name)
-            continue
-        package_name = helper.get('package', source.name)
-        if package_name not in staged_packages:
-            staged = work / package_name
-            bound, major = place(root / 'hirsel', source.parent / package_name, staged)
-            staged_packages[package_name] = staged, f'{bound}@{major}'
-        staged, identity = staged_packages[package_name]
-        grants = helper_args(helper['grants'], values)
-        image = host_image if helper.get('embedded') else directory / name
-        limit = store_root if name in ('store_tool', 'archive_tool', 'bucket_tool') else 1 << 30
-        subprocess.run([root / 'hirsel', 'build', staged, '--entry', f"{identity}/{helper['entry']}",
+class Helpers:
+    """Build the host programs product.hcfg names with the installation at `root`."""
+
+    def __init__(self, product, root, source, work):
+        cwd, fd = ('.', '/dev/fd') if platform.system() == 'Darwin' else ('/proc/self/cwd', '/proc/self/fd')
+        self.product = hcfg.product(product, root / 'hirsel')
+        self.store_root = store_tool_root(self.product)
+        self.values = dict(self.product['sockets'], cwd=cwd, fd=fd)
+        self.root, self.source, self.work = root, source, work
+        self.staged = {}
+
+    def build(self, name, image):
+        helper = self.product['helpers'][name]
+        package_name = helper.get('package', self.source.name)
+        if package_name not in self.staged:
+            staged = self.work / package_name
+            bound, major = place(self.root / 'hirsel', self.source.parent / package_name, staged)
+            self.staged[package_name] = staged, f'{bound}@{major}'
+        staged, identity = self.staged[package_name]
+        grants = helper_args(helper['grants'], self.values)
+        limit = self.store_root if name in ('store_tool', 'archive_tool', 'bucket_tool') else 1 << 30
+        subprocess.run([self.root / 'hirsel', 'build', staged, '--entry', f"{identity}/{helper['entry']}",
                         *grants, '--set', f'build.root_limit={limit}', '-o', image],
                        stdout=subprocess.DEVNULL, check=True)
+
+
+def helpers(product, root, source, work, host_image, retain_image):
+    build = Helpers(product, root, source, work)
+    directory = root / 'libexec/hirsel'
+    directory.mkdir(parents=True, exist_ok=True)
+    for name, helper in build.product['helpers'].items():
+        if name == 'store_retain':
+            shutil.copy2(retain_image, directory / name)
+        else:
+            build.build(name, host_image if helper.get('embedded') else directory / name)
+
+
+def helper(product, root, source, work, name, output):
+    output.mkdir(parents=True, exist_ok=True)
+    Helpers(product, root, source, work).build(name, output / name)
 
 
 if __name__ == '__main__':
@@ -181,6 +197,8 @@ if __name__ == '__main__':
         pack(*map(Path, args[:4]), rest[:split], [Path(archive) for archive in rest[split + 1:]])
     elif command == 'helpers':
         helpers(*map(Path, args))
+    elif command == 'helper':
+        helper(*map(Path, args[:4]), args[4], Path(args[5]))
     elif command == 'store-retain':
         store_retain(*map(Path, args))
     else:

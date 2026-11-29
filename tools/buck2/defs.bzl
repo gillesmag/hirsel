@@ -12,7 +12,7 @@ names the crate from any package directory, locally or on the pool, and so do
 CARGO_TARGET_TMPDIR and CARGO_BIN_EXE_<name>.
 """
 
-load("@root//tools/toolchain-dist:product.bzl", "EMBED_RUNTIME_TARGETS", "EXEC_HELPER_TARGETS", "HOSTS", "RUNTIME_TARGETS")
+load("@root//tools/toolchain-dist:product.bzl", "BUILT_HELPERS", "EMBED_RUNTIME_TARGETS", "EXEC_HELPER_TARGETS", "HOSTS", "RUNTIME_TARGETS")
 load(":platforms.bzl", "CLIPPY_REQUEST", "PRECHECK_REQUEST", "PROBE_CPUS", "budget_constraint", "compile_request", "doctest_properties", "dist_compile_request", "pool_budget_name", "test_budget_name", "test_executor", "test_request", "test_memory_limit")
 load(":test_requirements.bzl", "FILE_RING_TEST_CASES", "HOST_TEST_BINARIES", "NAMESPACE_TEST_CASES", "NATIVE_EXEC_TEST_CASES", "OPENAT2_TEST_CASES", "PERF_TEST_CASES", "POOL_TEST_CASES", "USER_SCOPE_TEST_CASES")
 load(":exec_sizes.bzl", "COMPILE_CLASSES", "COMPILE_REQUESTS")
@@ -55,9 +55,6 @@ RELEASE_VERSION = read_root_config("hirsel", "release_version", "")
 DIST_BOLT = read_root_config("hirsel", "dist_bolt", "off")
 if DIST_BOLT not in ["off", "link", "use"]:
     fail("hirsel.dist_bolt must be off, link or use")
-DIST_BUNDLE_JOBS = int(read_root_config("hirsel", "dist_bundle_jobs", "1"))
-if DIST_BUNDLE_JOBS < 1:
-    fail("hirsel.dist_bundle_jobs must be positive")
 
 def _request(binary):
     return [str(field) for field in test_request(binary)]
@@ -802,33 +799,77 @@ hirsel_darwin_foreign_kit = rule(
     },
 )
 
-def _toolchain_bundle_impl(ctx):
-    # The self-contained installation the driver discovers beside itself: the
-    # compiler as `hirsel` with RPATH $ORIGIN/lib, libLLVM and the libraries it
-    # loads, ld.lld and the link kit, the runtime archive for each target, and the core and std
-    # images, recorded in hirsel-core-toolchain.json, and the toolchain package archives. The compiler copies
-    # itself in; a request from the bundle loads nothing outside it. The bundled compiler then
-    # builds the platform host for embedding in hirsel and the helpers in libexec/hirsel.
-    bundle = ctx.actions.declare_output("hirsel-toolchain", dir = True)
-    compiler = ctx.attrs.hirsel[DefaultInfo].default_outputs[0]
+# An archive whose bytes are a function of the files it holds.
+TAR_SH = "tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX "
+
+def _dist_compiler(ctx):
     if DIST_BOLT == "use":
         # Keep the build-tree RPATH valid. Install products with the final
         # compiler because BOLT changes its GNU build ID.
-        compiler = ctx.actions.copy_file("hirsel", ctx.attrs._bolt_compiler, executable_bit_override = True)
+        return ctx.actions.copy_file("hirsel", ctx.attrs._bolt_compiler, executable_bit_override = True)
+    return ctx.attrs.hirsel[DefaultInfo].default_outputs[0]
+
+DIST_COMPILER_ATTRS = {"_bolt_compiler": attrs.source(default = "root//tools/toolchain-dist:hirsel-bolt")} if DIST_BOLT == "use" else {}
+def _std_release_impl(ctx):
+    # The release std of the compiler's std image, lowered for one target per
+    # action: <image>/release-std as an archive the bundle unpacks into its
+    # core-packages, where `std-product --install` finds the side whole and
+    # lowers none of it. The side is a function of the compiler and the target
+    # alone, so every bundle of one compiler shares these actions.
+    compiler = _dist_compiler(ctx)
+    views = {}
+    for triple in RUNTIME_TARGETS:
+        archive = ctx.actions.declare_output("std-release/{}.tar".format(triple))
+        ctx.actions.run(
+            cmd_args("/bin/sh", "-c", "set -eu; " + SCRATCH_SH +
+                     'export TMPDIR="$scratch/tmp"; mkdir -p "$TMPDIR"; ' +
+                     '"$1" std-product --store "$scratch/store" --target "$2" > /dev/null; ' +
+                     TAR_SH + '-C "$scratch/store" -cf "$3" ' +
+                     '$(cd "$scratch/store" && echo */release-std)', "sh",
+                     compiler, triple, archive.as_output(),
+                     hidden = ctx.attrs._llvm_libraries[DefaultInfo].default_outputs),
+            # One job each: Buck runs the targets side by side.
+            env = {"HIRSEL_MEMORY_LIMIT": PRODUCT_MEMORY_LIMIT, "HIRSEL_JOBS": "1"},
+            category = "std_release_prebuild",
+            identifier = triple,
+        )
+        views[triple] = [DefaultInfo(default_output = archive)]
+    return [DefaultInfo(default_outputs = [view[0].default_outputs[0] for view in views.values()], sub_targets = views)]
+
+hirsel_std_release = rule(
+    impl = _std_release_impl,
+    attrs = {
+        "hirsel": attrs.dep(),
+        "_llvm_libraries": attrs.dep(default = "toolchains//:llvm-libraries"),
+    } | DIST_COMPILER_ATTRS,
+)
+
+def _toolchain_base_impl(ctx):
+    # The installation before its packages and helpers, as one archive: the
+    # compiler as `hirsel` with RPATH $ORIGIN/lib, libLLVM and the libraries it
+    # loads, ld.lld and the link kit, the runtime archive for each target, and the core and std
+    # images, recorded in hirsel-core-toolchain.json. The compiler copies
+    # itself in; a request from the installation loads nothing outside it. It
+    # reads no toolchain package, so it is built beside them.
+    base = ctx.actions.declare_output("base.tar")
     runtime_targets = [HOST_TRIPLE] if ctx.attrs.host_only else RUNTIME_TARGETS.keys()
     embed_targets = [] if ctx.attrs.host_only else EMBED_RUNTIME_TARGETS.keys()
     foreign_kit = ctx.attrs.foreign_kit[DefaultInfo].default_outputs if ctx.attrs.foreign_kit else []
     script = ctx.actions.write("install.sh", [
         "set -eu",
         SCRATCH_SH,
-        'compiler="$1"; mkdir -p "$2"; root="$(cd "$2" && pwd)"; export TMPDIR="$scratch"',
-        'kit="$3"; packages="$4"; platform="$5"; programs="$6"; product="$7"; objcopy="$8"; retain="$9"; shift 9',
+        'compiler="$1"; base="$2"; kit="$3"; shift 3',
+        'root="$scratch/root"; export TMPDIR="$scratch/tmp"; mkdir -p "$root" "$TMPDIR"',
         '"$compiler" core-product --install "$root" > /dev/null',
     ] + ([
         'foreign="$1"; shift',
         'mkdir -p "$root/libexec/hirsel"',
         'cp -R "$foreign" "$root/libexec/hirsel/darwin-foreign"',
     ] if foreign_kit else []) + [
+        # Each target's release std, prebuilt by its own action.
+        'tar -m -C "$root/core-packages" -xf "$1"; shift'
+        for _ in runtime_targets
+    ] + [
         '"$compiler" std-product --install "$root" --link-kit "$kit" --target "$1" ' +
         " ".join(['--{} "${{{}}}"'.format(slot, i + 2) for i, slot in enumerate(ctx.attrs.runtimes)]) +
         (' --exec-helper "${{{}}}"'.format(len(ctx.attrs.runtimes) + 2) if triple in EXEC_HELPER_TARGETS else '') +
@@ -838,11 +879,8 @@ def _toolchain_bundle_impl(ctx):
         '"$compiler" std-product --install "$root" --link-kit "$kit" --target "$1" --embed-runtime "$2" > /dev/null; shift 2'
         for _ in embed_targets
     ] + [
-        'cp "$packages"/*.hpkg "$root/core-packages/"',
-        'python3 "$programs" helpers "$product" "$root" "$platform/platform" "$TMPDIR" "$TMPDIR/platform_main" "$retain"',
-        '"$objcopy" --add-section ".hirsel_host=$TMPDIR/platform_main" "$root/hirsel"',
+        TAR_SH + '-C "$root" -cf "$base" .',
     ])
-    platform_sources = _program_sources(ctx, "platform-sources", ctx.attrs.platform_sources)
     runtimes = []
     for triple in runtime_targets:
         runtimes.append(triple)
@@ -853,16 +891,92 @@ def _toolchain_bundle_impl(ctx):
     for triple in embed_targets:
         runtimes.append(triple)
         runtimes.append(ctx.attrs.embed_runtime[DefaultInfo].sub_targets[runtime_target_key(triple)][DefaultInfo].default_outputs[0])
-    bundle_memory = "6G" if DIST_BUNDLE_JOBS > 1 else PRODUCT_MEMORY_LIMIT
+    std_release = [ctx.attrs.std_release[DefaultInfo].sub_targets[triple][DefaultInfo].default_outputs[0] for triple in runtime_targets]
     ctx.actions.run(
-        cmd_args("/bin/sh", script, compiler, bundle.as_output(),
-                 ctx.attrs._link_kit[DefaultInfo].default_outputs[0],
+        cmd_args("/bin/sh", script, _dist_compiler(ctx), base.as_output(),
+                 ctx.attrs._link_kit[DefaultInfo].default_outputs[0], foreign_kit, std_release, runtimes,
+                 hidden = ctx.attrs._llvm_libraries[DefaultInfo].default_outputs),
+        env = {"HIRSEL_MEMORY_LIMIT": PRODUCT_MEMORY_LIMIT, "HIRSEL_JOBS": "1"},
+        category = "toolchain_base",
+    )
+    return [DefaultInfo(default_output = base)]
+
+hirsel_toolchain_base = rule(
+    impl = _toolchain_base_impl,
+    attrs = {
+        "hirsel": attrs.dep(),
+        "runtimes": attrs.dict(attrs.string(), attrs.dep(), sorted = False),
+        "embed_runtime": attrs.option(attrs.dep(), default = None),
+        "exec_helpers": attrs.dep(),
+        "host_only": attrs.bool(default = False),
+        "foreign_kit": attrs.option(attrs.dep(), default = None),
+        "std_release": attrs.dep(),
+        "_link_kit": attrs.dep(default = "root//tools/buck2/native-toolchain:kit"),
+        "_llvm_libraries": attrs.dep(default = "toolchains//:llvm-libraries"),
+    } | DIST_COMPILER_ATTRS,
+)
+
+# Unpack a base installation at $root and add the toolchain packages.
+INSTALLED_SH = 'mkdir -p "$root"; tar -m -C "$root" -xf "$base"; cp "$packages"/*.hpkg "$root/core-packages/"'
+
+def _toolchain_helpers_impl(ctx):
+    # The host programs product.hcfg names, each built by the installed host
+    # compiler in its own action: <helper>/<helper> and the debug file the
+    # build leaves beside it. They are host programs of the host installation,
+    # so every bundle takes the same ones.
+    platform_sources = _program_sources(ctx, "platform-sources", ctx.attrs.platform_sources)
+    views = {}
+    for helper in BUILT_HELPERS:
+        output = ctx.actions.declare_output("helpers/" + helper, dir = True)
+        ctx.actions.run(
+            cmd_args("/bin/sh", "-c", "set -eu; " + SCRATCH_SH +
+                     'base="$1"; packages="$2"; root="$scratch/root"; export TMPDIR="$scratch/tmp"; mkdir -p "$TMPDIR"; ' +
+                     INSTALLED_SH + '; exec python3 "$3" helper "$4" "$root" "$5/platform" "$TMPDIR" "$6" "$7"', "sh",
+                     ctx.attrs.base[DefaultInfo].default_outputs[0],
+                     ctx.attrs.toolchain_packages[DefaultInfo].default_outputs[0],
+                     ctx.attrs._programs, ctx.attrs._product, platform_sources, helper, output.as_output(),
+                     hidden = [ctx.attrs._hcfg]),
+            env = {"HIRSEL_MEMORY_LIMIT": PRODUCT_MEMORY_LIMIT, "HIRSEL_JOBS": "1"},
+            category = "toolchain_helper",
+            identifier = helper,
+        )
+        views[helper] = [DefaultInfo(default_output = output)]
+    return [DefaultInfo(default_outputs = [view[0].default_outputs[0] for view in views.values()], sub_targets = views)]
+
+hirsel_toolchain_helpers = rule(
+    impl = _toolchain_helpers_impl,
+    attrs = {
+        "base": attrs.dep(),
+        "toolchain_packages": attrs.dep(),
+        "platform_sources": attrs.list(attrs.source()),
+        "_product": attrs.source(default = "root//tools/toolchain-dist:product.hcfg"),
+        "_hcfg": attrs.source(default = "root//tools/toolchain-dist:hcfg.py"),
+        "_programs": attrs.source(default = "root//tools/toolchain-dist:toolchain_programs.py"),
+    },
+)
+
+def _toolchain_bundle_impl(ctx):
+    # The self-contained installation the driver discovers beside itself: its
+    # base, the toolchain package archives, the helpers in libexec/hirsel, and
+    # the platform host embedded in hirsel.
+    bundle = ctx.actions.declare_output("hirsel-toolchain", dir = True)
+    helpers = ctx.attrs.helpers[DefaultInfo].sub_targets
+    embedded = [helpers[name][DefaultInfo].default_outputs[0] for name, embed in BUILT_HELPERS.items() if embed]
+    if len(embedded) != 1:
+        fail("product.hcfg must name one embedded helper")
+    ctx.actions.run(
+        cmd_args("/bin/sh", "-c", "set -eu; " +
+                 'base="$1"; mkdir -p "$2"; root="$(cd "$2" && pwd)"; packages="$3"; objcopy="$4"; retain="$5"; host="$6"; shift 6; ' +
+                 INSTALLED_SH + '; mkdir -p "$root/libexec/hirsel"; ' +
+                 'for helper in "$@"; do cp -R "$helper/." "$root/libexec/hirsel/"; done; ' +
+                 'cp "$retain" "$root/libexec/hirsel/store_retain"; ' +
+                 '"$objcopy" --add-section ".hirsel_host=$host" "$root/hirsel"', "sh",
+                 ctx.attrs.base[DefaultInfo].default_outputs[0], bundle.as_output(),
                  ctx.attrs.toolchain_packages[DefaultInfo].default_outputs[0],
-                 platform_sources, ctx.attrs._programs, ctx.attrs._product,
                  cmd_args(ctx.attrs._clang[DefaultInfo].default_outputs[0], format = "{}/bin/llvm-objcopy"),
-                 ctx.attrs.retain_helper[DefaultInfo].default_outputs[0], foreign_kit, runtimes,
-                 hidden = [ctx.attrs._hcfg] + ctx.attrs._llvm_libraries[DefaultInfo].default_outputs),
-        env = {"HIRSEL_MEMORY_LIMIT": bundle_memory, "HIRSEL_JOBS": str(DIST_BUNDLE_JOBS)},
+                 ctx.attrs.retain_helper[DefaultInfo].default_outputs[0],
+                 cmd_args(embedded[0], format = "{}/" + [name for name, embed in BUILT_HELPERS.items() if embed][0]),
+                 [helpers[name][DefaultInfo].default_outputs[0] for name, embed in BUILT_HELPERS.items() if not embed]),
         category = "toolchain_bundle",
     )
     return [
@@ -873,22 +987,12 @@ def _toolchain_bundle_impl(ctx):
 hirsel_toolchain_bundle = rule(
     impl = _toolchain_bundle_impl,
     attrs = {
-        "hirsel": attrs.dep(),
-        "runtimes": attrs.dict(attrs.string(), attrs.dep(), sorted = False),
-        "embed_runtime": attrs.option(attrs.dep(), default = None),
-        "exec_helpers": attrs.dep(),
+        "base": attrs.dep(),
+        "helpers": attrs.dep(),
         "retain_helper": attrs.dep(),
-        "host_only": attrs.bool(default = False),
-        "foreign_kit": attrs.option(attrs.dep(), default = None),
         "toolchain_packages": attrs.dep(),
-        "platform_sources": attrs.list(attrs.source()),
-        "_product": attrs.source(default = "root//tools/toolchain-dist:product.hcfg"),
-        "_link_kit": attrs.dep(default = "root//tools/buck2/native-toolchain:kit"),
         "_clang": attrs.dep(default = "toolchains//:clang"),
-        "_llvm_libraries": attrs.dep(default = "toolchains//:llvm-libraries"),
-        "_hcfg": attrs.source(default = "root//tools/toolchain-dist:hcfg.py"),
-        "_programs": attrs.source(default = "root//tools/toolchain-dist:toolchain_programs.py"),
-    } | ({"_bolt_compiler": attrs.source(default = "root//tools/toolchain-dist:hirsel-bolt")} if DIST_BOLT == "use" else {}),
+    },
 )
 
 def _workspace_build_script_run_impl(ctx):

@@ -539,8 +539,6 @@ def main():
     bundle_jobs = 1
     if args.local and args.num_threads and args.num_threads > 1:
         bundle_jobs = min(args.num_threads, len(os.sched_getaffinity(0)))
-        if bundle_jobs > 1:
-            options.extend(['-c', f'hirsel.dist_bundle_jobs={bundle_jobs}'])
     subprocess.run(prepare, cwd=ROOT, check=True)
     if args.train_profile is not None:
         with profile_lock():
