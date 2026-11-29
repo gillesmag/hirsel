@@ -168,7 +168,7 @@ impl Memory {
         else {
             return false;
         };
-        if self.stats {
+        if self.stats || cfg!(test) {
             self.retained_peak
                 .fetch_max(prev + bytes, Ordering::Relaxed);
         }
