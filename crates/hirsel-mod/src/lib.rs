@@ -209,6 +209,8 @@ pub struct Fixup {
     pub addend: i64,
 }
 
+pub const SERVING_FACTORY: &str = "hirsel_pack_serve";
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u32)]
 pub enum EntryRole {
@@ -216,6 +218,7 @@ pub enum EntryRole {
     Activation = 1,
     LocalCallable = 2,
     Program = 3,
+    ServingFactory = 4,
 }
 
 impl EntryRole {
@@ -225,6 +228,7 @@ impl EntryRole {
             1 => Self::Activation,
             2 => Self::LocalCallable,
             3 => Self::Program,
+            4 => Self::ServingFactory,
             _ => return None,
         })
     }

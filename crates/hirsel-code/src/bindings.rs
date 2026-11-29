@@ -11,6 +11,8 @@ pub struct Bindings {
     /// Closed registration named by the activation root.
     pub registration: ExportSelection,
     pub schema: Option<hirsel_core_ids::ContentHash>,
+    /// Private factory entry in the native process-entry ABI, pinned by this installation.
+    pub serving_factory: Option<usize>,
     /// `activate(context, table, n_place) -> status`.
     pub activator: usize,
     /// `fact(context, out, table, row, field) -> status`.
@@ -80,6 +82,10 @@ impl Installed {
             image: self.clone(),
             registration,
             schema: table.schema,
+            serving_factory: module
+                .entries()
+                .find(|entry| entry.role == EntryRole::ServingFactory)
+                .map(|entry| text(entry.text)),
             activator: text(activator),
             fact: text(table.fact),
             key: text(table.key),

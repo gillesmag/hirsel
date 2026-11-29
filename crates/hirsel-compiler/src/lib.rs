@@ -177,16 +177,18 @@ pub fn write_export_selection(
     out.write_all(b"\n")
 }
 
-/// Write the sole registration root and its checked schema selection for a Place.
+/// Write the private serving roots and their checked schema to the compiler worker.
 pub fn write_place_selection(
     mut out: impl Write,
     registration: &ExportSelection,
+    factory: &ExportSelection,
     schema: &ExportSelection,
 ) -> std::io::Result<()> {
     serde_json::to_writer(
         &mut out,
         &hirsel_core_ids::module_build::PlaceSelection {
             registration: registration.clone(),
+            factory: factory.clone(),
             schema: schema.clone(),
         },
     )?;
@@ -295,12 +297,12 @@ impl Service {
         self.compile_selected(request, exports, None)
     }
 
-    /// Assemble a serving image from the host's checked registration and schema
-    /// descriptors. Only the registration is an executable root.
+    /// Assemble the private serving roots selected by the host.
     pub fn compile_place(
         &self,
         request: &Request<'_>,
         registration: hirsel_mod::Descriptor<'_>,
+        factory: hirsel_mod::Descriptor<'_>,
         schema: hirsel_mod::Descriptor<'_>,
     ) -> Result<Built, Refusal> {
         let root = ExportSelection::from_descriptor(registration.identity)
@@ -310,7 +312,9 @@ impl Service {
             .ok_or_else(|| Refusal::Rejected("Store schema has no code revision".into()))?;
         let schema = ExportSelection::from_descriptor(schema.identity)
             .ok_or_else(|| Refusal::Rejected("invalid Store schema descriptor".into()))?;
-        let built = self.compile_selected(request, std::slice::from_ref(&root), Some(&schema))?;
+        let server = ExportSelection::from_descriptor(factory.identity)
+            .ok_or_else(|| Refusal::Rejected("invalid serving factory descriptor".into()))?;
+        let built = self.compile_selected(request, &[root, server], Some(&schema))?;
         let module =
             Module::parse(&built.bytes).map_err(|error| Refusal::Internal(format!("{error:?}")))?;
         if module
@@ -320,6 +324,14 @@ impl Service {
         {
             return Err(Refusal::Rejected(
                 "assembly selected a different registration revision".into(),
+            ));
+        }
+        let assembled = module
+            .serving_factory()
+            .map_err(|error| Refusal::Internal(format!("{error:?}")))?;
+        if assembled != Some(factory) {
+            return Err(Refusal::Rejected(
+                "serving factory revision differs from the assembled image".into(),
             ));
         }
         let table = module
@@ -341,7 +353,7 @@ impl Service {
     ) -> Result<Built, Refusal> {
         let write_selections = |out: &mut dyn Write| -> std::io::Result<()> {
             if let Some(schema) = schema {
-                write_place_selection(out, &exports[0], schema)
+                write_place_selection(out, &exports[0], &exports[1], schema)
             } else {
                 for export in exports {
                     write_export_selection(&mut *out, export)?;

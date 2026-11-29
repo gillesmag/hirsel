@@ -487,6 +487,23 @@ impl<'a> Plan<'a> {
 }
 
 impl Plan<'_> {
+    /// The fixed host entry ABI around a packed factory with the Serve entry's
+    /// checked grant parameters and result layout.
+    pub(crate) fn emit_serving_factory(&self, target: Target) -> Result<Vec<u8>> {
+        let mut object = object(target)?;
+        let mut unwind = Unwind::new(object.isa()).map_err(error)?;
+        let signature = signature(&object, &[I64, I64, I64], Some(I8));
+        let entry = object
+            .declare_function(hirsel_mod::SERVING_FACTORY, Linkage::Export, &signature)
+            .map_err(error)?;
+        adapter::emit(&mut object, &mut unwind, self, entry, signature)?;
+        let mut product = object.finish();
+        unwind
+            .write(&mut product, target.object_format())
+            .map_err(error)?;
+        product.object.write().map_err(error)
+    }
+
     /// The entry function's symbol.
     pub(crate) fn symbol(&self) -> &str {
         &self.symbol

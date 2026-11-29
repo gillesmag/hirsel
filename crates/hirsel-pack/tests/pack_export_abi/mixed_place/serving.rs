@@ -154,6 +154,77 @@ unsafe extern "C" fn query(
     unsafe { apply(ctx, out, binding, RunnerOperands::Query { call }) }
 }
 
+fn os_provider() -> hirsel_core_rt::os::OsProvider {
+    let null_fd = || std::fs::File::open("/dev/null").unwrap().into();
+    hirsel_core_rt::os::OsProvider::new(null_fd(), null_fd())
+}
+
+fn store_grants(
+    provider: &hirsel_rt_kernel::provider::Provider,
+) -> [hirsel_rt_kernel::entry::Grant; 2] {
+    [hirsel_core_rt::entry::CLOCK, hirsel_core_rt::entry::RANDOM].map(|kind| {
+        hirsel_rt_kernel::entry::Grant {
+            kind,
+            provider,
+            handle: 0,
+            terminal: false,
+        }
+    })
+}
+
+pub(super) fn exercise_factory(loader: &Loader, bytes: &[u8]) {
+    let module = Module::parse(bytes).unwrap();
+    let installed = loader.image(bytes, true).unwrap();
+    let bindings = installed.bindings(bytes).unwrap().unwrap();
+    let server = module
+        .entries()
+        .find(|entry| entry.role == hirsel_mod::EntryRole::ServingFactory)
+        .unwrap();
+    assert!(matches!(
+        loader.load_entry_raw(
+            bytes,
+            &server.identity,
+            &server.signature,
+            server.waits,
+            true
+        ),
+        Err(hirsel_code::Refusal::NoEntry)
+    ));
+    let execution =
+        hirsel_core_rt::run_stop::Execution::in_pool(hirsel_pack::loader_handle(loader).unwrap())
+            .unwrap();
+    let mut os = os_provider();
+    let provider = os.provider();
+    let grants = store_grants(&provider);
+    let result = configured_worker(
+        128 << 20,
+        &grants,
+        |_| unreachable!(),
+        |cfg, _| {
+            let words = [0, 1, 2];
+            let cfg = hirsel_rt_kernel::process::Config {
+                grants: words.as_ptr(),
+                grants_len: words.len(),
+                ..*cfg
+            };
+            // SAFETY: the checked factory takes Args, Clock and Random. Its admitted
+            // installation, grant descriptors and provider live through worker return.
+            unsafe {
+                hirsel_core_rt::run_stop::run_contained_worker(
+                    &execution,
+                    &cfg,
+                    std::mem::transmute::<usize, process::Entry>(bindings.serving_factory.unwrap()),
+                )
+            }
+        },
+    );
+    assert_eq!(
+        result,
+        Ok(71),
+        "package factory must open and close the Store"
+    );
+}
+
 fn served(
     runtime: &mut ContainedWorker,
     worker: &mut hirsel_code::Worker,
@@ -186,17 +257,9 @@ fn served(
             identity: *b"call\0\0\0\0",
         };
         let code = (&raw const descriptor).addr() | 1;
-        let null_fd = || std::fs::File::open("/dev/null").unwrap().into();
-        let mut os = hirsel_core_rt::os::OsProvider::new(null_fd(), null_fd());
+        let mut os = os_provider();
         let provider = os.provider();
-        let grants = [hirsel_core_rt::entry::CLOCK, hirsel_core_rt::entry::RANDOM].map(|kind| {
-            hirsel_rt_kernel::entry::Grant {
-                kind,
-                provider: &provider,
-                handle: 0,
-                terminal: false,
-            }
-        });
+        let grants = store_grants(&provider);
         let mut out = 0;
         let limit = if kind == Granted {
             call.entry().bytes

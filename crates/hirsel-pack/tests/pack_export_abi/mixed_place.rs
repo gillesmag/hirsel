@@ -63,7 +63,10 @@ fn compile(
         let [registration] = selections else {
             panic!("expected one registration")
         };
-        hirsel_compiler::write_place_selection(out, registration, schema).unwrap();
+        let factory = hirsel_compiler::ExportSelection::plain(
+            DefPath::from_full("local/mixed@1/main/serve").unwrap(),
+        );
+        hirsel_compiler::write_place_selection(out, registration, &factory, schema).unwrap();
     } else {
         for selection in selections {
             hirsel_compiler::write_export_selection(&out, selection).unwrap();
@@ -186,7 +189,20 @@ fn mixed_place_registration_uses_its_activation_budget() {
         )
         .unwrap();
         let module = Module::parse(&bytes).unwrap();
-        assert_eq!(module.entries().len(), 1, "{backend} exported extra roots");
+        assert_eq!(
+            module.entries().len(),
+            2,
+            "{backend} needs exactly the registration and factory"
+        );
+        let factory = module.serving_factory().unwrap().unwrap();
+        assert_eq!(
+            hirsel_compiler::ExportSelection::from_descriptor(factory.identity)
+                .unwrap()
+                .definition
+                .0
+                .name,
+            "serve"
+        );
         for import in module.imports() {
             if let Import::Row(i) = import {
                 let (symbol, class) = ROWS[i as usize];
@@ -220,6 +236,7 @@ fn mixed_place_registration_uses_its_activation_budget() {
         use RegistrationKind::{Compute, FencedAttempt, Granted, Query, Transact};
         let loader = place_loader();
         loader.admit_module(&bytes).unwrap();
+        serving::exercise_factory(loader, &bytes);
         let image = hirsel_pack::packed_place::PackedImage::open(loader, &bytes).unwrap();
         assert_eq!(image.registration(), &root);
         let slot = hirsel_pack::packed_place::PackedSlot::new(loader).unwrap();

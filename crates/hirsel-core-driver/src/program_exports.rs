@@ -25,6 +25,7 @@ pub struct PackExportDecl {
     pub descriptor_symbol: Option<String>,
     pub signature: ContentHash,
     pub waits: bool,
+    pub(crate) serving_factory: bool,
     pub module: Arc<hirsel_core_ir::Module>,
     pub(crate) activation: Option<hirsel_core_front::PackActivation>,
 }
@@ -43,9 +44,20 @@ pub(crate) fn bind_entries(
             let (path, decl) = crate::native::bind_entry(p, &path);
             result.test_entries.insert(path, decl);
         }
-        bind(result, p, f, entry, exports, pack.0);
+        bind(result, p, f, entry, exports, pack);
     }
-    if let ([registration], Some(schema)) = pack {
+    if let ([registration, factory], Some(schema)) = pack {
+        if let Some(main) = entry.and_then(|path| p.function(path))
+            && let Some(server) = p.function(&factory.definition)
+            && main.path.0.package == server.path.0.package
+            && server.callable == main.callable
+            && server.generics.is_empty()
+            && factory.arguments.is_empty()
+            && factory.dictionaries.is_empty()
+            && let Some(export) = result.pack_exports.get_mut(factory)
+        {
+            export.serving_factory = true;
+        }
         let mut emitter = Emitter::new();
         if let Some((function, name)) = emitter.pack_schema(p, registration, schema) {
             emitter.seal();
@@ -64,8 +76,9 @@ fn bind(
     f: usize,
     entry: Option<&DefPath>,
     program_exports: Option<&BTreeMap<String, ProgramExport>>,
-    pack_exports: &[ExportSelection],
+    pack: (&[ExportSelection], Option<&ExportSelection>),
 ) {
+    let (pack_exports, schema) = pack;
     let fd = &p.fns[f];
     if fd.body.is_none() || fd.is_test || fd.drop_of.is_some() || fd.clone_of.is_some() {
         return;
@@ -85,9 +98,10 @@ fn bind(
         let Some(args) = em.pack_selection(p, f, selection) else {
             continue;
         };
-        let activation = (pack_exports == std::slice::from_ref(selection))
-            .then(|| em.emit_pack_activation(p, f, &args))
-            .flatten();
+        let activation = (pack_exports == std::slice::from_ref(selection)
+            || (schema.is_some() && pack_exports.first() == Some(selection)))
+        .then(|| em.emit_pack_activation(p, f, &args))
+        .flatten();
         let emitted = match activation {
             Some((meta, activation)) => Some((meta, Some(activation))),
             None => em.emit_pack_export(p, f, &args).map(|meta| (meta, None)),
@@ -105,6 +119,7 @@ fn bind(
                     descriptor_symbol: meta.descriptor_symbol,
                     signature: meta.signature,
                     waits: meta.waits,
+                    serving_factory: false,
                     module: Arc::new(em.module),
                     activation,
                 },

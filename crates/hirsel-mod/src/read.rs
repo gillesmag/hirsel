@@ -184,6 +184,7 @@ impl<'a> Module<'a> {
         let mut last = None;
         let starts: Vec<u32> = self.spans().map(|span| span.start).collect();
         let mut activation_descriptor = None;
+        let mut factory_descriptor = None;
         for record in entries.chunks_exact(ENTRY) {
             let role = EntryRole::decode(u32_at(record, 76)).ok_or(Malformed::Entries)?;
             let entry = entry(record, role);
@@ -199,14 +200,21 @@ impl<'a> Module<'a> {
                 || !starts
                 || !described
                 || u32_at(record, 72) > 1
-                || (matches!(role, EntryRole::LocalCallable | EntryRole::Activation)
-                    && entry.descriptor == NO_DESCRIPTOR)
+                || (matches!(
+                    role,
+                    EntryRole::LocalCallable | EntryRole::Activation | EntryRole::ServingFactory
+                ) && entry.descriptor == NO_DESCRIPTOR)
             {
                 return Err(Malformed::Entries);
             }
             match role {
                 EntryRole::Activation => {
                     if activation_descriptor.replace(entry.descriptor).is_some() {
+                        return Err(Malformed::Entries);
+                    }
+                }
+                EntryRole::ServingFactory => {
+                    if factory_descriptor.replace(entry.descriptor).is_some() {
                         return Err(Malformed::Entries);
                     }
                 }
@@ -220,12 +228,18 @@ impl<'a> Module<'a> {
             last = Some(key);
         }
 
-        if activation_descriptor.is_some_and(|descriptor| {
-            self.entries().len() != 1
-                || self
-                    .entry_records()
-                    .any(|r| r.role.bindable() && r.descriptor == descriptor)
-        }) {
+        if factory_descriptor.is_some()
+            && (activation_descriptor.is_none() || factory_descriptor == activation_descriptor)
+        {
+            return Err(Malformed::Entries);
+        }
+        if activation_descriptor.is_some()
+            && (self.entries().len() != 1 + usize::from(factory_descriptor.is_some())
+                || self.entry_records().any(|r| {
+                    r.role.bindable()
+                        && [activation_descriptor, factory_descriptor].contains(&Some(r.descriptor))
+                }))
+        {
             return Err(Malformed::Entries);
         }
 

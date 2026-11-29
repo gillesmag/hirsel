@@ -108,16 +108,21 @@ impl Module<'_> {
     /// The closed instance a pack host selects to assemble and install this Place.
     /// Callable and program roots have no registration authority.
     pub fn registration(&self) -> Result<Option<super::Descriptor<'_>>, Malformed> {
-        let mut entries = self.entries();
-        let Some(entry) = entries.next() else {
+        self.private_descriptor(crate::EntryRole::Activation)
+    }
+
+    /// The package's checked serving entry, available only to its launch endpoint.
+    pub fn serving_factory(&self) -> Result<Option<super::Descriptor<'_>>, Malformed> {
+        self.private_descriptor(crate::EntryRole::ServingFactory)
+    }
+
+    fn private_descriptor(
+        &self,
+        role: crate::EntryRole,
+    ) -> Result<Option<super::Descriptor<'_>>, Malformed> {
+        let Some(entry) = self.entries().find(|entry| entry.role == role) else {
             return Ok(None);
         };
-        if entry.role != crate::EntryRole::Activation {
-            return Ok(None);
-        }
-        if entries.next().is_some() {
-            return Err(Malformed::Bindings);
-        }
         self.descriptor(&entry)?
             .map(Some)
             .ok_or(Malformed::Bindings)

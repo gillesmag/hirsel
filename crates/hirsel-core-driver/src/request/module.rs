@@ -46,13 +46,13 @@ pub(super) fn exports() -> io::Result<Roots> {
             match selection {
                 Selection::Place(place) if roots.exports.is_empty() => {
                     roots.schema = Some(place.schema);
-                    roots.exports.push(place.registration);
+                    roots.exports.extend([place.registration, place.factory]);
                 }
                 Selection::Export(export) if roots.schema.is_none() => roots.exports.push(export),
                 _ => {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
-                        "a packed Place has a sole registration root",
+                        "a packed Place selection must be the whole request",
                     ));
                 }
             }

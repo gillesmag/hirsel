@@ -103,10 +103,16 @@ fn schema(mut d: store.Declare) -> Result[Handles, store.Error] {
         triggers: runner.triggers.declare_tables(mut d)?))
 }
 
-pub fn main(args: Args, clock: Clock) -> Result[(), Exit] waits {
+fn serve(_a: Args, c: Clock, random: Random) -> Result[(), Exit] waits {
+    let (take db, _) = opened(c, random)
+    result.unwrap(store.close(take db))
+    Error(Exit(status: 71u8))
+}
+
+pub fn main(args: Args, clock: Clock, random: Random) -> Result[(), Exit] waits {
     runner.launch_server(args, clock, code.describe(place), code.describe(schema), scoped fn() ->
-        Result[(), Exit] {
-        Ok(())
+        Result[(), Exit] waits {
+        serve(args, clock, random)
     })
 }
 

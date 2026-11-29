@@ -21,12 +21,12 @@ pub struct ExportSelection {
     pub dictionaries: Vec<String>,
 }
 
-/// A packed serving image binds a checked schema descriptor without adding a
-/// callable export. The registration remains the module's sole executable root.
+/// The two private roots of a packed serving image and their checked Store schema.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlaceSelection {
     pub registration: ExportSelection,
+    pub factory: ExportSelection,
     pub schema: ExportSelection,
 }
 
