@@ -18,6 +18,7 @@ pub type HttpHandlerRoute: shareable + send {
     calls: List[Bytes],
     reads: List[Bytes],
     subscriptions: List[Bytes],
+    renderer: Option[HttpRenderer],
     arg_max: u64,
     body_max: Option[u64],
     steps: Option[u64],
@@ -41,16 +42,11 @@ pub fn context_subscribe(context: Ctx, take key: Bytes, take arg: Bytes) -> Resu
     (context.subscribe)(take key, take arg)
 }
 
-type HttpSseBatch = fn(Arc[std.json.JsonPlan], Arc[List[HttpSlotPlan]], Option[Arc[
-    std.json.JsonPlan]], Arc[Map[u32, String]], u64, bool, take Arc[Bytes], bool, u64, take Option[
-    std.http.ReleaseGate]) -> Result[std.stream.MeasuredEvent, std.json.TypedWriteError]
-
 type HttpQueryPlan: shareable + send {
     key: Bytes,
     output: Arc[std.json.JsonPlan],
     projections: Arc[List[HttpSlotPlan]],
     event: Option[Arc[std.json.JsonPlan]],
-    sse_batch: HttpSseBatch,
 }
 
 fn http_query_index(queries: List[HttpQueryPlan], key: Bytes) -> Option[u64] {
@@ -68,12 +64,11 @@ fn add_http_query(mut queries: List[HttpQueryPlan], key: Bytes, entry: Exported)
         return Ok(index)
     }
     let output = bind_shape(entry.value)?
-    let (take payload_plan, selected): (Option[Arc[std.json.JsonPlan]], HttpSseBatch) =
-        if entry.described.kind == Event {
+    let payload_plan = if entry.described.kind == Event {
         let payload = event_payload_schema(entry) ?=> |_| Shape(0u8, 0u8)
-        (Some(arc.new(bind_shape(payload)?)), http_sse_event_batch)
+        Some(arc.new(bind_shape(payload)?))
     } else {
-        (None, http_sse_batch)
+        None
     }
     let mut projections: List[HttpSlotPlan] = list.with_capacity(list.len(entry.slots))
     for row in entry.slots {
@@ -86,8 +81,7 @@ fn add_http_query(mut queries: List[HttpQueryPlan], key: Bytes, entry: Exported)
     }
     let index = list.len(queries)
     list.push(mut queries, HttpQueryPlan(key: std.http.copy_bytes(key), output: arc.new(
-        take output), projections: arc.new(take projections), event: take payload_plan,
-        sse_batch: selected))
+        take output), projections: arc.new(take projections), event: take payload_plan))
     Ok(index)
 }
 
@@ -96,6 +90,11 @@ fn add_http_handler[G: send, H: shareable + inert + send](mut builder: std.route
     take route: HttpHandlerRoute) -> Result[(), BindError] {
     let invalid = scoped fn(take check: BindCheck) -> BindError {
         BindError(op: string.from(route.path), check: take check)
+    }
+    if let Some(selected) = view route.renderer {
+        if list.len(route.subscriptions) == 0u64 || list.len(selected.withdraw) == 0u64 {
+            return Error(invalid(Route))
+        }
     }
     for key in route.calls {
         let index = find_binding_entry(registered.t.exported, key) ?=> |_| invalid(NoEntry)
@@ -222,7 +221,8 @@ fn http_managed_handler[G: send, H: shareable + inert + send](req: std.http.Requ
         if let Error(take why) = http_context_query(state, context, key, arg, deadline) {
             return Ok(Reply(http_refusal(take why, retry_s)?))
         }
-        Ok(Stream(http_bound_query_stream(req, context, index + 1u64, take key, take arg)?))
+        Ok(Stream(http_bound_query_stream(req, context, index + 1u64, http_render_allowance(
+            route.renderer), take key, take arg)?))
     }
     let access = Ctx(caller: view context.caller, invoke, read, subscribe)
     (route.handler)(req, scratch, mut resp, access)

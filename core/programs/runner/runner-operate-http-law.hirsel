@@ -242,8 +242,8 @@ fn operate_http_law_managed_query(req: std.http.Request, _scratch: Region,
 
 fn operate_http_law_handler(path: String, take calls: List[Bytes]) -> HttpHandlerRoute {
     HttpHandlerRoute(method: "POST", path: string.from(path), handler: operate_http_law_managed,
-        calls: take calls, reads: list.new(), subscriptions: list.new(), arg_max: 4096u64,
-        body_max: Some(0u64), steps: None)
+        calls: take calls, reads: list.new(), subscriptions: list.new(), renderer: None,
+        arg_max: 4096u64, body_max: Some(0u64), steps: None)
 }
 
 @test
@@ -261,10 +261,12 @@ fn operate_http_attenuates_managed_handlers(c: Clock, r: Random, tasks: Tasks, n
     list.push(mut reads, operate_http_law_query_key())
     list.push(mut config.managed, HttpHandlerRoute(method: "GET", path: "/managed-read",
         handler: operate_http_law_managed_query, calls: list.new(), reads: clone(reads),
-        subscriptions: list.new(), arg_max: 4096u64, body_max: Some(0u64), steps: None))
+        subscriptions: list.new(), renderer: None, arg_max: 4096u64, body_max: Some(0u64),
+        steps: None))
     list.push(mut config.managed, HttpHandlerRoute(method: "GET", path: "/managed-events",
         handler: operate_http_law_managed_query, calls: list.new(), reads: list.new(),
-        subscriptions: take reads, arg_max: 4096u64, body_max: Some(0u64), steps: None))
+        subscriptions: take reads, renderer: None, arg_max: 4096u64, body_max: Some(0u64),
+        steps: None))
     let (stop, stopping): (Sender[()], Receiver[()]) = channel.new(1u64)
     let server = task.spawn(tasks, bytes 50331648u64, HttpOperateLaw(config: take config,
         stop: take stopping), operate_http_law_run)

@@ -308,12 +308,8 @@ fn http_batch_reply(operation: HttpQueryPlan, tables: Arc[Map[u32, String]], ver
     Ok(take reply)
 }
 
-fn http_sse_batch(projected: Arc[std.json.JsonPlan], row_plans: Arc[List[HttpSlotPlan]],
-    _event_plan: Option[Arc[std.json.JsonPlan]], tables: Arc[Map[u32, String]], version: u64,
-    complete: bool, take data: Arc[Bytes], initial: bool, retry_ms: u64, take release: Option[
-    std.http.ReleaseGate]) -> Result[std.stream.MeasuredEvent, std.json.TypedWriteError] {
-    let group = HttpGroup(version: version, complete: complete, payload: take data,
-        output: arc.share(projected), slots: arc.share(row_plans), tables: arc.share(tables))
+fn http_sse_batch(take group: HttpGroup, initial: bool, retry_ms: u64) -> Result[HttpEventBody,
+    std.json.TypedWriteError] {
     let prefix = http_sse_prefix(initial, retry_ms)
     let mut length = http_group_size(group)?
     http_size_add(mut length, string.byte_len(prefix) + 2u64)?
@@ -321,7 +317,7 @@ fn http_sse_batch(projected: Arc[std.json.JsonPlan], row_plans: Arc[List[HttpSlo
         bool waits {
         flush(string.as_bytes(prefix)) && http_group_write(group, mut out, flush) && flush(b"\n\n")
     }
-    Ok(std.stream.MeasuredEvent(length: length, body: take body, gate: take release))
+    Ok(HttpEventBody(length: length, retained: 0u64, body: take body))
 }
 
 fn http_sse_prefix(initial: bool, retry_ms: u64) -> String {
@@ -335,16 +331,8 @@ fn http_sse_prefix(initial: bool, retry_ms: u64) -> String {
     }
 }
 
-fn http_sse_event_batch(projected: Arc[std.json.JsonPlan], row_plans: Arc[List[HttpSlotPlan]],
-    event_plan: Option[Arc[std.json.JsonPlan]], tables: Arc[Map[u32, String]], version: u64,
-    complete: bool, take data: Arc[Bytes], initial: bool, retry_ms: u64, take release: Option[
-    std.http.ReleaseGate]) -> Result[std.stream.MeasuredEvent, std.json.TypedWriteError] {
-    let group = HttpGroup(version: version, complete: complete, payload: take data,
-        output: arc.share(projected), slots: arc.share(row_plans), tables: arc.share(tables))
-    let Some(payload_shape) = view event_plan else {
-        fail("event SSE route has no payload codec")
-    }
-    let plan = arc.share(payload_shape)
+fn http_sse_event_batch(take group: HttpGroup, take plan: Arc[std.json.JsonPlan], initial: bool,
+    retry_ms: u64) -> Result[HttpEventBody, std.json.TypedWriteError] {
     let mut rows_at = 0u64
     let first = http_counted_span(group.payload, mut rows_at) ?=> |_| Binary(Invalid(0u64))
     let envelope = http_event_envelope(group, first)?
@@ -360,7 +348,7 @@ fn http_sse_event_batch(projected: Arc[std.json.JsonPlan], row_plans: Arc[List[H
             mut out, flush) && http_event_write(group, plan, envelope, mut out, flush) && flush(
             string.as_bytes(HTTP_GROUP_END)) && flush(b"\n\n")
     }
-    Ok(std.stream.MeasuredEvent(length: length, body: take body, gate: take release))
+    Ok(HttpEventBody(length: length, retained: 0u64, body: take body))
 }
 
 fn http_sse_reset(version: u64) -> std.stream.MeasuredEvent {

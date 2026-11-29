@@ -67,6 +67,7 @@ pkg_v1.Package(
         ("runner-http-arguments.hirsel", "runner"),
         ("runner-http-response.hirsel", "runner"),
         ("runner-http-stream.hirsel", "runner"),
+        ("runner-http-render.hirsel", "runner"),
         ("runner-http-router.hirsel", "runner"),
         ("runner-http-context.hirsel", "runner"),
         ("runner-http-ctx-api.hirsel", "ctx"),

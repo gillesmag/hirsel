@@ -145,6 +145,129 @@ fn sse_law_raw(req: std.http.Request, _scratch: Region, mut _out: std.http.Respo
     Ok(Stream(take spec))
 }
 
+const SSE_LAW_WITHDRAW: String = "event: reset\ndata: withdraw private rows\n\n"
+
+fn sse_law_render(batch: HttpRenderBatch, previous: Bytes) -> HttpRendered {
+    let mut next_image: Bytes = list.with_capacity(128u64)
+    if list.len(previous) == 0u64 {
+        list.append(mut next_image, b"--")
+    } else {
+        list.append(mut next_image, previous)
+    }
+    http_render_rows(batch, scoped fn(row: HttpRenderRow) {
+        let mut at = 0u64
+        let id = result.unwrap(std.codec.take_key_u32(row.key, mut at))
+        next_image[row.slot] = if let Some(_) = row.value {
+            b'0' + int.narrow(id)
+        } else {
+            b'-'
+        }
+    })
+    let mut event_bytes: Bytes = list.with_capacity(32u64)
+    list.append(mut event_bytes, b"event: rows\ndata: ")
+    list.push(mut event_bytes, if batch.complete {
+        b'C'
+    } else {
+        b'D'
+    })
+    list.append(mut event_bytes, next_image)
+    list.append(mut event_bytes, b"\n\n")
+    HttpRendered(image: take next_image, event: take event_bytes)
+}
+
+fn sse_law_handlers(key: Bytes) -> List[HttpHandlerRoute] {
+    let mut handlers: List[HttpHandlerRoute] = list.new()
+    if key == operate_http_law_query_key() {
+        // A render takes 216 B: a 128 B image, a 32 B event, the isolate's 32 B cell and 24 B
+        // for the returned pair. A delta also keeps the 128 B previous image. A staged batch
+        // is charged its 32 B payload plus 60 B when complete and 56 B otherwise.
+        // "/render" fits one delta (344 + 88). "/short-delta" fits a complete (216 + 92) and
+        // no delta. "/stall" fits a delta rendered while two are staged (344 + 2 * 88).
+        for (path, allowance) in[("/render", 432u64), ("/short-initial", 8u64), ("/short-delta",
+            312u64), ("/stall", 520u64)] {
+            let selected = HttpRenderer(allowance, steps: DEFAULT_STEPS, render: sse_law_render,
+                withdraw: arc.new(std.http.copy_bytes(string.as_bytes(SSE_LAW_WITHDRAW))))
+            let mut allowed: List[Bytes] = list.new()
+            list.push(mut allowed, std.http.copy_bytes(key))
+            list.push(mut handlers, HttpHandlerRoute(method: "GET", path: string.from(path),
+                handler: operate_http_law_managed_query, calls: list.new(), reads: list.new(),
+                subscriptions: take allowed, renderer: Some(take selected), arg_max: 4096u64,
+                body_max: Some(0u64), steps: None))
+        }
+    }
+    take handlers
+}
+
+fn sse_law_render_rows(to: Sender[WireEvent], at: u64, complete: bool, take rows: List[Row]) waits {
+    let mut frames: List[Owe] = list.new()
+    let index = owe(mut frames, 1u64, at)
+    if complete {
+        owe_law_push_complete(mut frames[index], 0u32)
+    }
+    owe_law_push_group(mut frames[index], OwedGroup(sub: 0u32, payload: result.unwrap(pack_group(
+        b"", rows))))
+    result.unwrap(channel.send(to, wire_event(FromRunner(update(at, Some(list.remove(mut frames,
+        index)), list.new())))))
+}
+
+fn sse_law_rendered(c: Clock, r: Random, tasks: Tasks, n: Net) waits {
+    let (to, from): (Sender[PubIn], Receiver[PubIn]) = channel.new(8u64)
+    let (addr, take stop, take server) = sse_law_start(to, n, c, r, tasks, 65536u64)
+    for path in["/render", "/short-initial", "/short-delta"] {
+        let mut client = sse_law_dial(n, c, addr, path, false)
+        let Join(to: take events, told: take answer, fence: Some(take fence), ..) =
+            sse_law_take_join(from) else {
+            fail("rendered route omitted the release fence")
+        }
+        let register = latest.new(arc.new(std.http.ReleaseRound(at: 1u64)))
+        result.unwrap(channel.send(answer, Admit(who: 1u64, round: latest.handle(register))))
+        result.unwrap(channel.send(events, wire_event(JoinReady)))
+        let mut rows: List[Row] = list.new()
+        list.push(mut rows, Row(slot: 0u16, key: b"\x00\x00\x00\x01\x00\x00\x00\x01", value: Some(
+            b"")))
+        sse_law_render_rows(events, 1u64, true, take rows)
+        result.unwrap(std.http_client.finish_request(mut client, 65536u64))
+        if path == "/short-initial" {
+            if std.http_client.status(std.http_client.head(client)) != 503u16 || sse_law_body(
+                mut client) != b"{\"refused\":\"reset\"}" {
+                fail("render overflow committed headers before the initial complete")
+            }
+            std.http_client.close(take client)
+            continue
+        }
+        if std.http_client.status(std.http_client.head(client)) != 200u16 || sse_law_event(
+            mut client) != b"event: rows\ndata: C1-\n\n" {
+            fail("route selection or complete row rendering lost the unit row")
+        }
+        let mut added: List[Row] = list.new()
+        list.push(mut added, Row(slot: 1u16, key: b"\x00\x00\x00\x02\x00\x00\x00\x02", value: Some(
+            b"")))
+        sse_law_render_rows(events, 2u64, false, take added)
+        if path == "/render" {
+            let observed = sse_law_event(mut client)
+            if observed != b"event: rows\ndata: D12\n\n" {
+                let mut diagnosis = string.from("delta after C1-: ")
+                string.push(mut diagnosis, result.unwrap(string.from_utf8(take observed)))
+                fail(take diagnosis)
+            }
+            sse_law_render_rows(events, 3u64, true, list.new())
+            if sse_law_event(mut client) != b"event: rows\ndata: C--\n\n" {
+                fail("repair retained a row absent from the replacement complete")
+            }
+            latest.publish(fence, arc.new(std.http.ReleaseFence(prior: 0u64, latest: 4u64)))
+            latest.publish(register, arc.new(std.http.ReleaseRound(at: 4u64)))
+            sse_law_render_rows(events, 3u64, false, list.new())
+        }
+        if sse_law_event(mut client) != string.as_bytes(SSE_LAW_WITHDRAW) || sse_law_body(
+            mut client) != b"" {
+            fail("stale authority or overlapping render buffers failed to withdraw the region")
+        }
+        std.http_client.close(take client)
+    }
+    result.unwrap(channel.send(stop, std.clock.deadline_after_ms(host.mono_ns(c), 1000u64)))
+    result.unwrap(result.unwrap(task.join(take server)))
+}
+
 fn sse_law_serve(take job: SseLawServer) -> Result[(), HttpServeError] waits {
     let SseLawServer(listener: take listener, place, publisher: take pub_to, clock, random, tasks,
         frame_limit, lease_ms, stop: take stop) = take job
@@ -157,7 +280,9 @@ fn sse_law_serve(take job: SseLawServer) -> Result[(), HttpServeError] waits {
     result.unwrap(std.router.add(mut builder, "GET", "/private", std.router.Route(
         handler: sse_law_raw, body_max: None, upgrade_bytes: None, stream_bytes: Some(65536u64),
         steps: None)))
-    let (take routes, take plans) = result.unwrap(http_router(reg, None, take builder))
+    let (take routes, take plans) = result.unwrap(http_router_with_policy(reg, None,
+        HttpRetirements(policies: map.new()), take builder, sse_law_handlers(http_law_key(
+        reg.t.exported[0u64])), operator.http_defaults()))
     let declarations = result.unwrap(store.describe_declarations(clock, code.describe(
         sse_law_schema)))
     let reads = http_read_access(pub_to, declarations, frame_limit)
@@ -463,6 +588,9 @@ fn test_l16(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
     result.unwrap(task.join(take publishing))
     sse_law_pre_head(c, r, tasks, n)
     sse_law_partial_reset(r, tasks, vectors.empty)
+    sse_law_rendered(c, r, tasks, n)
+    sse_law_stalled(r, tasks, 2u64)
+    sse_law_stalled(r, tasks, 3u64)
     sse_law_ended_vector(c, r, tasks, n, vectors)
     Ok(())
 }
@@ -643,6 +771,62 @@ fn sse_law_partial_reset(random: Random, tasks: Tasks, empty: String) waits {
     let _ = std.task.cancel_join(take clock_task)
 }
 
+/// The reader stops with one delta in the writer and `staged` more queued. Two fill the
+/// "/stall" allowance exactly when the first is rendered. Three exceed it.
+fn sse_law_stalled(random: Random, tasks: Tasks, staged: u64) waits {
+    let (take world, c) = std.sim.world.new(1u64, 0u64, 0u64)
+    let (n, take port) = provide.net(bytes 65536u64)
+    let clock_task = task.spawn(tasks, bytes 65536u64, take world, sse_law_sim_clock)
+    let net_task = task.spawn(tasks, bytes 4194304u64, SseLawProvider(port: take port, clock: c),
+        sse_law_sim_net)
+    let (to, from): (Sender[PubIn], Receiver[PubIn]) = channel.new(8u64)
+    let (addr, take stop, take server) = sse_law_start(to, n, c, random, tasks, 65536u64)
+    let mut client = sse_law_dial(n, c, addr, "/stall", false)
+    let Join(to: take events, told: take answer, ..) = sse_law_take_join(from)
+    let register = latest.new(arc.new(std.http.ReleaseRound(at: 1u64)))
+    result.unwrap(channel.send(answer, Admit(who: 1u64, round: take register)))
+    result.unwrap(channel.send(events, wire_event(JoinReady)))
+    let mut rows: List[Row] = list.new()
+    list.push(mut rows, Row(slot: 0u16, key: b"\x00\x00\x00\x01\x00\x00\x00\x01", value: Some(b"")))
+    sse_law_render_rows(events, 1u64, true, take rows)
+    result.unwrap(std.http_client.finish_request(mut client, 65536u64))
+    if sse_law_event(mut client) != b"event: rows\ndata: C1-\n\n" {
+        fail("stalled route lost the initial complete")
+    }
+    // The chunk carrying this 23 B event exceeds the 24 B receive queue, so its write waits.
+    let mut held: List[Row] = list.new()
+    list.push(mut held, Row(slot: 1u16, key: b"\x00\x00\x00\x02\x00\x00\x00\x02", value: Some(b"")))
+    sse_law_render_rows(events, 2u64, false, take held)
+    host.sleep_until(c, std.clock.deadline_after_ms(host.mono_ns(c), 1u64))
+    for extra in 0u64 .. staged {
+        let mut queued: List[Row] = list.new()
+        list.push(mut queued, match extra {
+            0u64 => Row(slot: 0u16, key: b"\x00\x00\x00\x01\x00\x00\x00\x01", value: None),
+            1u64 => Row(slot: 1u16, key: b"\x00\x00\x00\x02\x00\x00\x00\x02", value: None),
+            _ => Row(slot: 0u16, key: b"\x00\x00\x00\x01\x00\x00\x00\x01", value: Some(b"")),
+        })
+        sse_law_render_rows(events, 3u64 + extra, false, take queued)
+    }
+    host.sleep_until(c, std.clock.deadline_after_ms(host.mono_ns(c), 1u64))
+    if sse_law_event(mut client) != b"event: rows\ndata: D12\n\n" {
+        fail("stalled reader lost the delta held by the writer")
+    }
+    if staged == 2u64 {
+        if sse_law_event(mut client) != b"event: rows\ndata: D-2\n\n" || sse_law_event(
+            mut client) != b"event: rows\ndata: D--\n\n" {
+            fail("staged deltas at the allowance were dropped, reordered or withdrawn")
+        }
+    } else if sse_law_event(mut client) != string.as_bytes(SSE_LAW_WITHDRAW) || sse_law_body(
+        mut client) != b"" {
+        fail("staged bytes past the allowance were rendered instead of withdrawn")
+    }
+    std.http_client.close(take client)
+    result.unwrap(channel.send(stop, std.clock.deadline_after_ms(host.mono_ns(c), 1000u64)))
+    result.unwrap(result.unwrap(task.join(take server)))
+    let _ = std.task.cancel_join(take net_task)
+    let _ = std.task.cancel_join(take clock_task)
+}
+
 fn sse_law_reset_prefix(raw: Bytes) -> bool {
     let text = result.unwrap(string.from_utf8(std.http.copy_bytes(raw)))
     if !string.starts_with(text, "event: reset\ndata:") {
@@ -775,6 +959,8 @@ fn test_sse_expiry_terminal(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] w
     let mut refused = sse_law_dial_with_token(n, c, addr, "/events", false, b"short")
     sse_expiry_401(mut refused)
     std.http_client.close(take refused)
+    let mut rendered = sse_law_dial_with_token(n, c, addr, "/render", false, b"fresh")
+    let _ = sse_expiry_complete(from, mut rendered, "event: rows\ndata: C--\n\n", 1u64)
     let mut fresh = sse_law_dial_with_token(n, c, addr, "/events", true, b"fresh")
     let _ = sse_expiry_complete(from, mut fresh, vectors.empty, 1u64)
     std.http_client.close(take fresh)
@@ -786,6 +972,11 @@ fn test_sse_expiry_terminal(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] w
         fail("L63 raw body did not start")
     }
     clock.set_wall(mut wall_hand, 1100u64)
+    if sse_law_event(mut rendered) != string.as_bytes(SSE_LAW_WITHDRAW) || sse_law_body(
+        mut rendered) != b"" {
+        fail("credential expiry left the private rendered region visible")
+    }
+    std.http_client.close(take rendered)
     let tail = sse_law_body(mut raw)
     if std.http1.contains(tail, b"event:") {
         fail("L63 raw stream wrote a terminal event")

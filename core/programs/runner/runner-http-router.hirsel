@@ -434,11 +434,12 @@ fn http_bound_read[G: send, H: shareable + inert + send](req: std.http.Request,
     Ok(take response)
 }
 
-fn http_bound_query_stream(req: std.http.Request, context: Admitted, route: u64, take key: Bytes,
-    take arg: Bytes) -> Result[std.stream.Spec, std.http.HandlerError] {
-    let seed = HttpStreamSeed(route, caller: clone(context.caller), key: take key, arg: take arg,
-        budget: context.budget, expires_at_ms: context.expires_at_ms)
-    http_stream_offer(req, take seed, std.stream_watch.copy_guard(context.guard))
+fn http_bound_query_stream(req: std.http.Request, context: Admitted, route: u64, render_bytes: u64,
+    take key: Bytes, take arg: Bytes) -> Result[std.stream.Spec, std.http.HandlerError] {
+    let seed = HttpStreamSeed(route, binding: std.http.route_tag(req), caller: clone(
+        context.caller), key: take key, arg: take arg, budget: context.budget,
+        expires_at_ms: context.expires_at_ms)
+    http_stream_offer(req, take seed, render_bytes, std.stream_watch.copy_guard(context.guard))
 }
 
 fn http_generated_handler[G: send, H: shareable + inert + send](req: std.http.Request,
@@ -541,7 +542,7 @@ fn http_generated_subscription(req: std.http.Request, context: Admitted, operati
     take arg: Bytes) -> Result[std.http.Outcome, std.http.HandlerError] {
     let index = option.unwrap(operation.query)
     let key = std.http.copy_bytes(operation.binding.entry)
-    Ok(Stream(http_bound_query_stream(req, context, index + 1u64, take key, take arg)?))
+    Ok(Stream(http_bound_query_stream(req, context, index + 1u64, 0u64, take key, take arg)?))
 }
 
 fn http_accepts_events(req: std.http.Request) -> bool {

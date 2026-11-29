@@ -36,13 +36,13 @@ pub fn spec[P: codec + send](req: http.Request, response_status: u16, room: Boun
 
 /// Places a subscription's codec seed in the connection's handoff block.
 pub fn spec_managed[P: codec + send](req: http.Request, state: P, owner: StaticFn[fn()],
-    take guard: Option[stream_watch.Guard], expires_at_ms: Option[u64]) -> Result[Spec,
-    http.HandlerError] {
+    owner_bytes: u64, take guard: Option[stream_watch.Guard], expires_at_ms: Option[u64]) -> Result[
+    Spec, http.HandlerError] {
     if http.route_tag(req) == 0u64 {
         return Error(InvalidStream)
     }
     let (out_cap, state_max) = http.handover_limits(req)
-    let mut offer = encode_spec(200u16, Bounds(event_max: 0u64, producer_bytes: 0u64,
+    let mut offer = encode_spec(200u16, Bounds(event_max: 0u64, producer_bytes: owner_bytes,
         producer_steps: 0u64), state, out_cap, state_max, Managed(owner))?
     offer.guard = take guard
     offer.expires_at_ms = expires_at_ms
@@ -697,9 +697,11 @@ pub opaque type ManagedWriter {
     linger: u64,
 }
 
-pub fn managed_timing(work: Work) -> (Clock, u64, u64, u64, Option[u64]) {
+pub fn managed_timing(work: Work) -> (Clock, u64, u64, u64, Option[u64], Option[
+    stream_watch.Guard]) {
     (work.transport.clock, work.transport.offer.pre_head, work.transport.lease_ms,
-        work.transport.write_ms, work.transport.offer.expires_at_ms)
+        work.transport.write_ms, work.transport.offer.expires_at_ms, stream_watch.copy_guard(
+        work.transport.offer.guard))
 }
 
 pub fn managed_state[P: codec](packet: Bytes, start: u64) -> Result[P, codec.DecodeError] {
@@ -820,9 +822,9 @@ pub fn reservation(offer: Offer, out_cap: u64) -> u64 {
     if managed(offer) {
         // The subscription has a depth stack and an owner inbox. It has no
         // producer task, its credits or a retained producer-owned event.
-        return int.saturating_add(managed_reservation(out_cap), stream_watch.probe_bytes(
-            offer.guard) + expiry + (int.saturating_add(list.len(offer.block) - offer.state_at,
-            7u64) / 8u64) * 8u64)
+        return int.saturating_add(int.saturating_add(managed_reservation(out_cap),
+            offer.room.producer_bytes), stream_watch.probe_bytes(offer.guard) + expiry +
+            (int.saturating_add(list.len(offer.block) - offer.state_at, 7u64) / 8u64) * 8u64)
     }
     int.saturating_add(owner + children + expiry, int.saturating_add(output,
         offer.room.producer_bytes))

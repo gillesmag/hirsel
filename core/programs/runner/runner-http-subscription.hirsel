@@ -278,6 +278,7 @@ fn http_ended_reply(take outcome: Outcome, retry_s: u64) -> Result[std.http.Resp
 
 type HttpStreamSeed: codec + send {
     route: u64,
+    binding: u64,
     caller: Caller,
     key: Bytes,
     arg: Bytes,
@@ -287,10 +288,10 @@ type HttpStreamSeed: codec + send {
 
 fn http_stream_owner() {}
 
-fn http_stream_offer(req: std.http.Request, take seed: HttpStreamSeed, take guard: Option[
-    std.stream_watch.Guard]) -> Result[std.stream.Spec, std.http.HandlerError] {
+fn http_stream_offer(req: std.http.Request, take seed: HttpStreamSeed, render_bytes: u64,
+    take guard: Option[std.stream_watch.Guard]) -> Result[std.stream.Spec, std.http.HandlerError] {
     let mut stream = std.stream.spec_managed(req, seed, code.describe(http_stream_owner),
-        take guard, seed.expires_at_ms)?
+        render_bytes, take guard, seed.expires_at_ms)?
     std.stream.header(mut stream, b"Content-Type", b"text/event-stream")?
     Ok(take stream)
 }
@@ -404,7 +405,8 @@ fn http_stream_drive(take work: std.stream.Work, take site: HttpStreamSite) wait
 }
 
 fn drive_http_stream(take work: std.stream.Work, take site: HttpStreamSite) -> CloseCause waits {
-    let (clock, pre_head, lease_ms, write_ms, expires_at_ms) = std.stream.managed_timing(work)
+    let (clock, pre_head, lease_ms, write_ms, expires_at_ms, take guard) =
+        std.stream.managed_timing(work)
     let Ok((take owner, take ports)) = http_owner(site.publisher, site.inbox_size) else {
         return PeerLost
     }
@@ -414,7 +416,7 @@ fn drive_http_stream(take work: std.stream.Work, take site: HttpStreamSite) -> C
         return PeerLost
     }
     let ending = http_stream_loop(writer, mut joined, take ports, site, clock, pre_head, lease_ms,
-        write_ms, expires_at_ms)
+        write_ms, expires_at_ms, guard)
     std.stream.finish_managed(take writer)
     let _ = take joined
     ending
@@ -432,13 +434,17 @@ type HttpQueuedBatch: send {
 
 fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
     take ports: HttpJoinPorts, site: HttpStreamSite, clock: Clock, pre_head: u64, lease_ms: u64,
-    write_ms: u64, expires_at_ms: Option[u64]) -> CloseCause waits {
+    write_ms: u64, expires_at_ms: Option[u64], guard: Option[std.stream_watch.Guard]) ->
+    CloseCause waits {
     let (refund, available): (Sender[()], Receiver[()]) = channel.new(2u64)
     let _ = channel.try_send(refund, ())
     let _ = channel.try_send(refund, ())
     let mut join_ports = Some(take ports)
     let mut credit = Some(HttpBatchCredit(take_from: take available, refund: channel.sender(
         refund)))
+    let mut binding = 0u64
+    let mut image: Bytes = list.new()
+    let mut output = 0u64
     let mut operation_index = 0u64
     let mut budget = 0u64
     let retry_s = site.routes.policy.refusal_retry_s
@@ -498,6 +504,7 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
             },
             HttpStream(Sent(_)) => {
                 busy = false
+                output = 0u64
                 if sending != 0u64 {
                     held -= sending
                     sending = 0u64
@@ -507,9 +514,11 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
             },
             HttpStream(UnitExpired) => {
                 busy = false
-                if let Some((until, _)) = ending {
-                    ending = Some((until, EndWithExpiry))
-                }
+                cause = Some(AuthExpired)
+                ending = Some((match ending {
+                    Some((until, _)) => until,
+                    None => end_at
+                }, EndWithExpiry))
             },
             HttpStream(UnitDropped) => {
                 busy = false
@@ -528,9 +537,11 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
                 heartbeat = true
             },
             HttpStream(Staged(take packet, at)) if now < pre_head && http_stream_open(ending) => {
-                let HttpStreamSeed(route, caller: take caller, key: take key, arg: take arg,
-                    budget: limit, expires_at_ms: _) = result.unwrap((std.stream.managed_state(
-                    packet, at) : Result[HttpStreamSeed, std.codec.DecodeError]))
+                let HttpStreamSeed(route, binding: selected, caller: take caller, key: take key,
+                    arg: take arg, budget: limit, expires_at_ms: _) = result.unwrap(
+                    (std.stream.managed_state(packet, at) : Result[HttpStreamSeed,
+                    std.codec.DecodeError]))
+                binding = selected
                 operation_index = route - 1u64
                 budget = limit
                 let started = http_stream_join(owner, option.unwrap(replace(mut join_ports, None)),
@@ -555,7 +566,12 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
                             } else {
                                 24u64
                             })
-                            if int.saturating_add(held, charge) > budget {
+                            let rendered = match http_render_limit(site.routes, binding) {
+                                Some(allowance) => int.saturating_add(int.saturating_add(held,
+                                    charge), wire_round(list.capacity(image)) + output) > allowance,
+                                None => false,
+                            }
+                            if rendered || int.saturating_add(held, charge) > budget {
                                 ending = Some((end_at, EndWithFrame(HttpReset(at))))
                             } else {
                                 held += charge
@@ -598,10 +614,28 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
                 ending = Some((end_at, EndNormally))
             }
         }
+        let renderer = http_route_renderer(site.routes, binding)
+        if !busy && http_stream_open(ending) && list.len(batches) != 0u64 {
+            if let Some(_) = renderer {
+                let at = batches[0u64].version
+                if std.stream_watch.revoked(guard, clock) || std.stream.auth_lapsed(clock,
+                    expires_at_ms) {
+                    cause = Some(AuthExpired)
+                    ending = Some((end_at, EndWithExpiry))
+                } else if let Some(register) = view owner.round {
+                    if !std.http.read_fence(register, owner.fence, at) {
+                        ending = Some((end_at, EndWithFrame(HttpReset(at))))
+                    }
+                } else {
+                    ending = Some((end_at, EndWithFrame(HttpReset(at))))
+                }
+            }
+        }
         if let Some((until, _)) = ending {
             if now >= until {
                 return stream_close_cause(cause, TimedOut)
             }
+            image = list.new()
             list.clear(mut batches)
             if busy {
                 continue
@@ -627,7 +661,8 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
             }
             match take reason {
                 EndWithExpiry => {
-                    std.stream.managed_expired(writer, http_sse_expired(), until)
+                    std.stream.managed_expired(writer, http_render_terminal(site.routes, binding,
+                        http_sse_expired()), until)
                     ending = Some((until, EndNormally))
                 },
                 EndWithFrame(take terminal) => {
@@ -636,7 +671,8 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
                         Ok(take unit) => take unit,
                         Error(_) => http_sse_reset(version),
                     }
-                    if !std.stream.managed_offer(writer, take control, until, false) {
+                    if !std.stream.managed_offer(writer, http_render_terminal(site.routes, binding,
+                        take control), until, false) {
                         return stream_close_cause(cause, PeerLost)
                     }
                     // After the final event, close the chunked message under the same deadline.
@@ -661,11 +697,14 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
                 mut batches, 0u64)
             let spec = view site.routes.queries[operation_index]
             let initial = lease == None
-            match (spec.sse_batch)(spec.output, spec.projections, spec.event, site.tables, at,
-                complete, take payload, initial, site.routes.policy.subscription_retry_ms,
-                http_stream_gate(owner, at, retry_s)) {
+            let release = http_stream_gate(owner, at, retry_s)
+            match http_render_batch(renderer, mut image, spec, site.tables, at, complete,
+                take payload, held, initial, site.routes.policy.subscription_retry_ms) {
                 Ok(take item) => {
-                    if !std.stream.managed_offer(writer, take item, 18446744073709551615u64,
+                    let HttpEventBody(length, retained, body: take body) = take item
+                    output = retained
+                    let unit = std.stream.MeasuredEvent(length, body: take body, gate: take release)
+                    if !std.stream.managed_offer(writer, take unit, 18446744073709551615u64,
                         initial) {
                         return stream_close_cause(cause, PeerLost)
                     }
@@ -674,7 +713,9 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
                 },
                 Error(fault) => {
                     if initial {
-                        let reply = if let DepthLimit = fault {
+                        let reply = if let Some(_) = renderer {
+                            http_reset_reply(retry_s)
+                        } else if let DepthLimit = fault {
                             http_reply(500u16, "{\"fault\":\"depth\"}", false, None, false)
                         } else {
                             http_reply(500u16, "{\"fault\":\"codec\"}", false, None, false)
@@ -682,7 +723,7 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
                         std.stream.managed_failure(writer, result.unwrap(take reply), None)
                         busy = true
                     } else {
-                        let reset = http_sse_reset(at)
+                        let reset = http_render_terminal(site.routes, binding, http_sse_reset(at))
                         if !std.stream.managed_offer(writer, take reset, end_at, false) {
                             return stream_close_cause(cause, PeerLost)
                         }
