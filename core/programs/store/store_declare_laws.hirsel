@@ -909,3 +909,29 @@ fn test_index_drift_counted(c: Clock) -> Result[(), Error] waits {
     }
     Ok(())
 }
+
+fn seq_unique_case(mut db: Db, fixture: SeqFixture, model: SeqModel) -> Result[(), Error] waits {
+    let before = version(snapshot(db))
+    let outcome = run(mut db, None, (copy_env(fixture.events), copy_env(fixture.other)), fn(
+        mut tx: Tx, env: (SeqTable[u64], SeqTable[u64])) -> Result[(), Error] {
+        match put_next(mut tx, env.0, 10) {
+            Error(Conflict(name)) if name == "by_value" => (),
+            _ => fail("sequence insert did not exercise the Unique conflict"),
+        }
+        if let Error(Conflict(_)) = put_next(mut tx, env.1, 99) {} else {
+            fail("sequence draft discarded the abort-only Unique latch")
+        }
+        Ok(())
+    })?
+    if let Failed(Conflict(name)) = outcome {
+        if name != "by_value" {
+            fail("sequence draft returned the wrong Unique conflict")
+        }
+    } else {
+        fail("catching the sequence Unique error let the outer transaction commit")
+    }
+    if version(snapshot(db)) != before {
+        fail("Unique conflict created a version")
+    }
+    seq_model_fixture(reader(db, 0)?, snapshot(db), fixture, model)
+}

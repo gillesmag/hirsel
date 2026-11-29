@@ -941,3 +941,168 @@ fn journal_test_empty_commit_at_limit_and_due_cut(d: Dir, c: Clock, r: Random, t
     let _ = bucket_law_finish(take sim)
     Ok(())
 }
+
+// Keep the acknowledged END, then replay the same real commits with and
+// without the last byte of a frame. The model chooses the next ID as well as rows.
+fn seq_prefix_cuts(tasks: Tasks, c: Clock, r: Random, options: OpenPlan, take root: Dir,
+    take server: Task[std.sim.fs.Fs], take writer: Db, fixture: SeqFixture) -> Result[(),
+    Error] waits {
+    let mut db = take writer
+    let mut model = seq_model()
+    let main = main_branch(db)
+    let _ = checkpoint(mut db)?
+    if manage_journal_groups(mut db) != Some(2u64) {
+        fail("sequence prefix fixture needs a two-COMMIT group")
+    }
+    let start = file_end(db)
+    let first = seq_model_commit(mut db, main, fixture.other, mut model,[SeqInsert(80), SeqInsert(
+        81), SeqNoop, SeqNoop])?
+    durable(mut db, first)?
+    journal_law_await_end(db)?
+    let acked_end = file_end(db)
+    let file = file_seq(db)
+    let store_id = db.store
+    let acknowledged: SeqModel = clone(model)
+    let second_ticket = seq_model_one(mut db, main, fixture.other, mut model, 82)?
+    // The application abort already exercised a durable COMMIT with zero data operations.
+    let second_end = file_end(db)
+    let second_version = version(snapshot(db))
+    let second: SeqModel = clone(model)
+    let coalesced = seq_model_commit(mut db, main, fixture.other, mut model,[SeqInsert(83),
+        SeqRemove(3), SeqNoop, SeqNoop])?
+    if durable_groups(mut db, coalesced)? != 1 || durable_groups(mut db, second_ticket)? != 0 {
+        fail("the row/counter COMMIT and the insert-and-delete COMMIT did not sync together")
+    }
+    if version(snapshot(db)) != second_version + 1 {
+        fail("insert-and-delete sequence failed to commit an independent advance")
+    }
+    let last_end = file_end(db)
+    close(take db)?
+    let dir = host.open_dir(root, "sequence") ?=> |problem| Io(problem)
+    let path = failure_result_from_rep(types.capacity(manifest.disk_path("j-", file, "")))?
+    let end_path = failure_result_from_rep(types.capacity(manifest.disk_path("j-", file, ".end")))?
+    let wire = read_journal_prefix(dir, path, last_end)?
+    drop(take dir)
+    let image = sim_disk_unmount(take root, take server)
+    // The insert adds a 35-byte row and a 27-byte Cell to the 42-byte envelope.
+    if acked_end - start != 139 || second_end - acked_end != 104 || last_end <= second_end {
+        fail("row and counter did not share one ordinary COMMIT frame")
+    }
+    let counter = failure_result_from_rep(catalog.prefix(fixture.other.counter.binding.id))?
+    let first_frame = journal_decode_commit(path, list.slice(wire, start + 16, acked_end))?
+    let second_frame = journal_decode_commit(path, list.slice(wire, acked_end + 16, second_end))?
+    let last_frame = journal_decode_commit(path, list.slice(wire, second_end + 16, last_end))?
+    if list.len(first_frame.data) != 3 || list.len(second_frame.data) != 2 {
+        fail("sequence frame did not coalesce its counter edits")
+    }
+    let mut high_water = 2u64
+    for commit in[take first_frame, take second_frame, take last_frame] {
+        let mut counters = 0u64
+        for op in commit.data {
+            if op.key == counter {
+                let Some(raw) = op.value else {
+                    fail("sequence frame deleted its counter")
+                }
+                if list.len(raw) != 10 || format.read_le(raw, 0, 2) != 0 || format.read_le(raw, 2,
+                    8) != high_water {
+                    fail("sequence frame contains the wrong counter value")
+                }
+                counters += 1
+            }
+        }
+        if counters != 1 {
+            fail("sequence frame must contain one counter edit")
+        }
+        high_water += 1
+    }
+    for (cut, want) in[(second_end - 1, take acknowledged), (last_end - 1, take second), (last_end,
+        take model)] {
+        let (mounted, worker) = sim_disk_mount(tasks, c, clone(image), std.sim.world.plan(3738),
+            CSIM_ROOM)
+        let trial = host.open_dir(mounted, "sequence") ?=> |problem| Io(problem)
+        if failure_result_from_rep(manifest.disk_remove_optional(trial, path))? {
+            failure_result_from_rep(manifest.disk_write_synced(trial, path, list.slice(wire, 0,
+                cut)))?
+        } else {
+            fail("sequence journal fixture lost its segment")
+        }
+        failure_result_from_rep(manifest.disk_write_synced(trial, end_path, journal_end_bytes(
+            store_id, file, acked_end)))?
+        let mut recovered = open_directory(tasks, trial, c, r, options,
+            JOURNAL_LAW_NAMED_END_CADENCE)?
+        let recovered_tables = seq_fixture(mut recovered, Open)?
+        let capture = snapshot(recovered)
+        seq_model_rows(reader(recovered, 0)?, capture, recovered_tables.other, want)?
+        let next_id = run(mut recovered, None, copy_env(recovered_tables.other), fn(mut tx: Tx,
+            seq: SeqTable[u64]) -> Result[(), u64] {
+            Error(result.unwrap(put_next(mut tx, seq, 85)))
+        })?
+        if let Aborted(Undone(value: candidate, ticket: None)) = next_id {
+            if candidate != want.next {
+                fail("recovered sequence did not allocate the selected prefix's next ID")
+            }
+        } else {
+            fail("could not test the recovered sequence allocation")
+        }
+        close(take recovered)?
+        drop(take trial)
+        let _ = sim_disk_unmount(take mounted, take worker)
+    }
+    Ok(())
+}
+
+fn seq_journal_boundary(tasks: Tasks, root: Dir, c: Clock, r: Random) -> Result[(), Error] waits {
+    let mut options = journal_crash_options()
+    options.limits = Some(StoreLimits(frame: 69712, value: 4096, meta: 4096))
+    options.checkpoint_bytes = 4096
+    options.journal_limit = 73808
+    for room in[103u64, 104u64] {
+        let dir = disk_test_directory(root)
+        let mut db = open_funded(tasks, dir, c, r, options)?
+        let mut d = declare(db, Migrate)?
+        let seq = law_bind_seq(mut d, "sequence")?
+        let filler = declare_table(mut d, "fill", std.codec.key_u64(), std.codec.of_bytes())?
+        let fill = finish(mut d, take filler)?
+        let _ = seal(mut db, take d)?
+        let needed = options.journal_limit - accounts(db).journal - room
+        let mut remaining = needed
+        let keep: Option[fn(Error) -> bool] = None
+        for slot in 0u64 .. 24 {
+            let width = remaining / (24 - slot) - 73
+            let wrote = append_transaction_at(mut db, 0, host.wall_ms(c), None, keep, scoped fn(
+                mut tx: Tx) -> Result[(), Error] {
+                let mut raw: Bytes = list.with_capacity(width)
+                list.fill(mut raw, width, 97u8)
+                put(mut tx, fill, 0u64, raw)
+            })?
+            durable(mut db, trim_law_receipt(take wrote)?)?
+            remaining -= 73 + width
+        }
+        let before = file_end(db)
+        let tried = append_transaction_at(mut db, 0, host.wall_ms(c), None, keep, scoped fn(
+            mut tx: Tx) -> Result[u64, Error] {
+            seq_limit_insert(mut tx, seq)
+        })?
+        match tried {
+            Refused(Journal(Capacity(requested: total, available: ceiling))) if room == 103 &&
+                total == options.journal_limit + 1 && ceiling == options.journal_limit && file_end(
+                db) == before => {
+                let _ = checkpoint(mut db)?
+                let mut model = seq_model()
+                let main = main_branch(db)
+                let reused = seq_model_one(mut db, main, seq, mut model, 61)?
+                durable(mut db, reused)?
+            },
+            Committed(done) if room == 104 && done.value == 0 && file_end(db) == before + 104 => {
+                durable(mut db, done.ticket)?
+            },
+            _ => fail("the 104-byte sequence frame used the wrong journal allowance"),
+        }
+        let read_handle = reader(db, 0)?
+        if seq_get(read_handle, snapshot(db), seq, 0)? != Some(61u64) {
+            fail("journal admission lost its sequence row")
+        }
+        close(take db)?
+    }
+    Ok(())
+}

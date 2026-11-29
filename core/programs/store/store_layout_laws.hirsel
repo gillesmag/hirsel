@@ -403,3 +403,91 @@ fn migrate_workspace_ceiling(c: Clock, tasks: Tasks) -> Result[(), Error] waits 
     }
     Ok(())
 }
+
+fn seq_plain_profile[K: inert](mut db: Db, dir: Dir, t: Table[K, u64], key: K) -> Result[(u64,
+    Bytes), Error] waits {
+    let start = file_end(db)
+    let resident = db.accounting.resident
+    let job = (copy_env(t), copy_env(key))
+    let wrote = run(mut db, None, job, fn(mut tx: Tx, env: (Table[K, u64], K)) -> Result[(),
+        Error] {
+        put(mut tx, env.0, env.1, 42)
+    })?
+    durable(mut db, trim_law_receipt(take wrote)?)?
+    journal_law_await_end(db)?
+    let path = failure_result_from_rep(types.capacity(manifest.disk_path("j-", file_seq(db), "")))?
+    let wire = read_journal_prefix(dir, path, file_end(db))?
+    let data = failure_result_from_rep(types.copied(list.slice(wire, start + 42, file_end(db))))?
+    Ok((db.accounting.resident - resident, take data))
+}
+
+fn seq_plain_cost(tasks: Tasks, root: Dir, c: Clock, r: Random, opt_in: bool) -> Result[((u64,
+    Bytes), (u64, Bytes)), Error] waits {
+    let dir = disk_test_directory(root)
+    let mut db = open_directory(tasks, dir, c, r, journal_crash_options(),
+        JOURNAL_LAW_NAMED_END_CADENCE)?
+    let mut d = declare(db, Migrate)?
+    let big = declare_table(mut d, "big", std.codec.key_u64(), std.codec.of_u64())?
+    let _ = finish(mut d, take big)?
+    let small = declare_table(mut d, "small", std.codec.key_u32(), std.codec.of_u64())?
+    let _ = finish(mut d, take small)?
+    if opt_in {
+        let _ = law_bind_seq(mut d, "sequence")?
+    }
+    let _ = seal(mut db, take d)?
+    let big_rows = table(mut db, "big", std.codec.key_u64(), std.codec.of_u64())?
+    let small_rows = table(mut db, "small", std.codec.key_u32(), std.codec.of_u64())?
+    let big_cost = seq_plain_profile(mut db, dir, big_rows, 7u64)?
+    let small_cost = seq_plain_profile(mut db, dir, small_rows, 7u32)?
+    close(take db)?
+    Ok((take big_cost, take small_cost))
+}
+
+fn seq_plain_control(tasks: Tasks, root: Dir, c: Clock, r: Random) -> Result[(), Error] waits {
+    let before = seq_plain_cost(tasks, root, c, r, false)?
+    let after = seq_plain_cost(tasks, root, c, r, true)?
+    if before != after || before.0 .0 != 94 || before.1 .0 != 86 || list.len(before.0 .1) != 35 ||
+        list.len(before.1 .1) != 31 {
+        fail("ordinary put charged or encoded an unexpected row")
+    }
+    Ok(())
+}
+
+fn seq_rollback_cases(mut db: Db, fixture: SeqFixture) -> Result[(), Error] waits {
+    let before = version(snapshot(db))
+    let outcome = run(mut db, None, copy_env(fixture.events), fn(mut tx: Tx, seq: SeqTable[u64]) ->
+        Result[(), u64] {
+        let discarded = rollback_writes_on_error(mut tx, scoped fn(mut draft: Tx) -> Result[(),
+            u64] {
+            let id = result.unwrap(put_next(mut draft, seq, 41))
+            Error(id)
+        })
+        if discarded != Error(0u64) || result.unwrap(seq_fetch(tx, seq, 0)) != None {
+            fail("typed rollback retained a provisional row or changed its candidate")
+        }
+        let reached: core.Log[u64] = log.new()
+        let stopped = rollback_writes_on_overrun(mut tx, 100000, scoped fn(mut draft: Tx) -> Result[
+            (), Error] {
+            if put_next(mut draft, seq, 42)? != 0 {
+                fail("overrun setup lost the rolled-back candidate")
+            }
+            log.append(reached, 1)
+            loop {}
+        })
+        if let Ok(_) = stopped {
+            fail("nested step overrun did not stop")
+        }
+        if list.len(log.finish(take reached)) != 1 {
+            fail("nested overrun stopped before the allocation")
+        }
+        let id = result.unwrap(put_next(mut tx, seq, 43))
+        Error(id)
+    })?
+    if let Aborted(Undone(value: 0, ticket: None)) = outcome {} else {
+        fail("outer rollback did not return the provisional candidate")
+    }
+    if version(snapshot(db)) != before {
+        fail("aborting allocation advanced the branch")
+    }
+    seq_model_fixture(reader(db, 0)?, snapshot(db), fixture, seq_model())
+}

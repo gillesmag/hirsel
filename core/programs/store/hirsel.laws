@@ -597,6 +597,7 @@ store@1/store/test_seq_format18_before_opt_in src=2bbfeb5394a74b40 sig=c7e201546
 store@1/store/test_seq_format18_claim src=9a86fc782c52bf79 sig=f9e9e819fffc55ab run=3df318621522d07b bug=- oracle=- rows=pending
 store@1/store/test_seq_prepared_install src=8acd8769d0abba0d sig=07718e4394aa368b run=ea720f3846592392 bug=- oracle=- rows=pending
 store@1/store/test_seq_refused_manifest src=44f778d63794fb54 sig=9655fdbf362ffcef run=ea720f3846592392 bug=- oracle=- rows=pending
+store@1/store/test_seq_transactions src=aaea5114f985d90a sig=9f7f6c6d2168a1a2 run=aa75ab2775f5e821 bug=- oracle=- rows=pending
 store@1/store/test_set_residency_empty_table_tiered_to_memory src=82e79dfc1cc0ba99 sig=9ac1718da1f41090 run=0fbf0f9c200aa0aa bug=- oracle=- rows=pending
 store@1/store/test_set_residency_moves_a_table_back_to_memory src=ce2dd21cab956679 sig=5ed8e24bb81c729d run=0fbf0f9c200aa0aa bug=- oracle=- rows=pending
 store@1/store/test_set_residency_moves_a_table_to_tiered src=c8e7eba6d592c3f9 sig=1956073c03a1a64c run=0fbf0f9c200aa0aa bug=- oracle=- rows=pending

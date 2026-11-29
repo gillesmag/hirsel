@@ -79,11 +79,10 @@ fn validate_seq_counter(roots: pages.Roots, id: u32) -> Result[u32, Error] {
         let Some(value) = pages.inline_cell(desc) else {
             return Error(seq_malformed())
         }
-        if fields.rows != 1 || list.len(value) < 2 || format.read_le(value, 0, 2) != 0 {
+        if fields.rows != 1 {
             return Error(seq_malformed())
         }
-        let _ = std.codec.decode(codec, list.slice(value, 2, list.len(
-            value))) ?=> |_| seq_malformed()
+        let _ = decode_seq_counter(codec, value)?
     }
     let row_key = failure_result_from_rep(catalog.prefix(id))?
     let Some(row_desc) = std.page.lookup(roots.collections.root, row_key) else {
@@ -173,6 +172,69 @@ fn existing_named_key(tree: pages.PageTree, name: String) -> Result[Bytes, Error
         return Ok(take seq)
     }
     Error(Missing(failure_result_from_rep(catalog.named(name))?))
+}
+
+pub fn put_next[V](mut tx: Tx, t: SeqTable[V], v: V) -> Result[u64, Error] {
+    let indexes = check_table_write(tx, t.rows)?
+    let id = seq_next(tx, t.counter)?
+    let Some(advanced) = int.checked_add(id, 1u64) else {
+        return Error(Limit(Ids))
+    }
+    if let Some(_) = fetch_bytes(tx, t.rows, id)? {
+        return Error(seq_malformed())
+    }
+    rollback_writes_on_error(mut tx, scoped fn(mut draft: Tx) -> Result[u64, Error] {
+        stage_seq_row(mut draft, t.rows, id, v, indexes)?
+        cell_set(mut draft, t.counter, advanced)?
+        Ok(id)
+    })
+}
+
+fn seq_next(tx: Tx, c: Cell[u64]) -> Result[u64, Error] {
+    let roots = txn.tx_roots(tx.inner)
+    readable_value(tx.info.id.store, roots, c.binding)?
+    let Some(desc) = std.page.lookup(roots.collections.root, c.key) else {
+        return Error(seq_malformed())
+    }
+    let fields = std.page_descriptor.collection_descriptor(desc) ?=> |_| seq_malformed()
+    if fields.kind != CellCollection || fields.residency != ResidentMemory || (fields.rows != 0 &&
+        pages.inline_cell(desc) == None) {
+        return Error(seq_malformed())
+    }
+    let key = failure_result_from_rep(types.copied(c.key))?
+    match txn.fetch_cell(tx.inner, c.binding.id, take key, point_event) {
+        Some(raw) => decode_seq_counter(c.binding.readers.codec, raw),
+        None => Ok(0),
+    }
+}
+
+fn decode_seq_counter(codec: std.codec.Codec[u64], raw: Bytes) -> Result[u64, Error] {
+    if list.len(raw) < 2 || format.read_le(raw, 0, 2) != 0 {
+        return Error(seq_malformed())
+    }
+    Ok(std.codec.decode_at(codec, raw, 2) ?=> |_| seq_malformed())
+}
+
+fn stage_seq_row[V](mut tx: Tx, row: Table[u64, V], id: u64, v: V, registered: List[(u64,
+    indexes.Catalog)]) -> Result[(), Error] {
+    let tail = txn.tx_frame_tail(tx.inner) == pages.OPEN_FRAME_TAIL
+    let mut key = failure_result_from_rep(catalog.prefixed(row.id, 8, tail))?
+    std.codec.encode_key(row.key, id, mut key)
+    failure_result_from_rep(txn.put_impl(mut tx.inner, row.id, row.readers.current,
+        row.readers.codec, registered, take key, v, tail, point_event))
+}
+
+pub fn seq_replace[V](mut tx: Tx, t: SeqTable[V], id: u64, v: V) -> Result[bool, Error] {
+    let indexes = check_table_write(tx, t.rows)?
+    if let None = fetch_bytes(tx, t.rows, id)? {
+        return Ok(false)
+    }
+    stage_seq_row(mut tx, t.rows, id, v, indexes)?
+    Ok(true)
+}
+
+pub fn seq_delete[V](mut tx: Tx, t: SeqTable[V], id: u64) -> Result[bool, Error] {
+    delete(mut tx, t.rows, id)
 }
 
 pub fn seq_fetch[V](tx: Tx, t: SeqTable[V], id: u64) -> Result[Option[V], Error] {

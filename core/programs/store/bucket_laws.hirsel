@@ -1318,3 +1318,245 @@ fn bucket_test_pack_cache_during_fill(d: Dir, c: Clock, r: Random, tasks: Tasks)
     }
     Ok(())
 }
+
+fn seq_bucket_capture(tasks: Tasks, r: Random, sim: BucketSim) -> Result[(), Error] waits {
+    let first = bucket_law_authority(sim, tasks, "s3.test", 3737)?
+    let options = bucket_law_options(true)
+    let mut writer = open_authority_funded(tasks, take first, sim.time, r, options) ?=> |Refusal(
+        error: take problem, ..)| take problem
+    let fixture = seq_fixture(mut writer, Migrate)?
+    let mut model = seq_model()
+    let main = main_branch(writer)
+    let _ = seq_model_one(mut writer, main, fixture.events, mut model, 10)?
+    let acked = seq_model_commit(mut writer, main, fixture.events, mut model,[SeqInsert(21),
+        SeqRemove(1), SeqNoop, SeqNoop])?
+    durable(mut writer, acked)?
+    let acked_model: SeqModel = clone(model)
+    let plan = seq_follower_plan(Bucket(bucket_law_lanes(0)))?
+    let service = follower_law_service(tasks, plan, 1)?
+    let mut family = followers()
+    let source = bucket_law_authority(sim, tasks, "s3.test", 3738)?
+    let mut replica = follower(mut family, follower_slot(follower_owner(service)?, plan)?,
+        take source, sim.time, None)?
+    let mut declarations = declare_follower(replica)
+    let followed = seq_bind_fixture(mut declarations)?
+    seal_follower(replica, take declarations)?
+    let read_handle = follower_reader(replica, 0)?
+    let before = snapshot_follower(replica, follower_main(replica))?
+    seq_model_fixture(read_handle, before, followed, model)?
+    if cell_get(read_handle, before, followed.events.counter)? != Some(model.next) {
+        fail("Bucket Follower mixed the sequence counter with another prefix")
+    }
+    close(take writer)?
+    let successor = bucket_law_authority(sim, tasks, "s3.test", 3739)?
+    let mut next_writer = open_authority_funded(tasks, take successor, sim.time, r,
+        bucket_law_options(false)) ?=> |Refusal(error: take problem, ..)| take problem
+    let rebound = seq_fixture(mut next_writer, Open)?
+    seq_model_fixture(reader(next_writer, 0)?, snapshot(next_writer), rebound, model)?
+    let new_main = main_branch(next_writer)
+    let next_ack = seq_model_one(mut next_writer, new_main, rebound.events, mut model, 12)?
+    durable(mut next_writer, next_ack)?
+    bucket_law_checkpoint(mut next_writer)?
+    let current = fresh(mut replica, clock.deadline_after_ms(host.mono_ns(sim.time),
+        BUCKET_LAW_OP_MS))?
+    seq_model_fixture(read_handle, current, followed, model)?
+    if cell_get(read_handle, current, followed.events.counter)? != Some(model.next) || cell_get(
+        read_handle, before, followed.events.counter)? != Some(acked_model.next) {
+        fail("Bucket Follower refresh changed the captured sequence prefix")
+    }
+    seq_model_fixture(read_handle, before, followed, acked_model)?
+    drop(take replica)
+    close_follower_service(take service)?
+    close(take next_writer)
+}
+
+fn seq_bucket_case(tasks: Tasks, c: Clock, r: Random) -> Result[(), Error] waits {
+    let sim = bucket_law_sim(tasks, c, 3737, None, list.new())
+    let observed = seq_bucket_capture(tasks, r, sim)
+    let _ = bucket_law_finish(take sim)
+    observed?
+    let attached = df_complete_expired_sim(tasks, c, 3740)
+    let attached_ack = seq_attached_case(tasks, r, attached)
+    let _ = bucket_law_report(take attached)
+    attached_ack?
+    seq_bucket_wire_cuts(tasks, c, r)
+}
+
+fn seq_attached_case(tasks: Tasks, r: Random, sim: BucketSim) -> Result[(), Error] waits {
+    let prefix = "sequence-attached/"
+    let mut journal_svc = df_start_service_host(sim, tasks, r, "spare.test", 3740, df_sid_a(), 2, 0,
+        DF_OP_MS)?
+    let mut writer = df_open_attached_host(sim, tasks, r, mut journal_svc, "spare.test", 3741,
+        prefix, true)?
+    let fixture = seq_fixture(mut writer, Migrate)?
+    let mut model = seq_model()
+    let main = main_branch(writer)
+    let acked = seq_model_one(mut writer, main, fixture.events, mut model, 61)?
+    durable(mut writer, acked)?
+    let plan = seq_follower_plan(Bucket(bucket_law_lanes(2)))?
+    let service = follower_law_service(tasks, plan, 1)?
+    let mut family = followers()
+    let mut replica = df_open_follower(sim, tasks, mut family, follower_owner(service)?, plan,
+        "spare.test", 3742, prefix)?
+    let mut declarations = declare_follower(replica)
+    let followed = seq_bind_fixture(mut declarations)?
+    seal_follower(replica, take declarations)?
+    let _ = catch_up(mut replica, clock.deadline_after_ms(host.mono_ns(sim.time), DF_OP_MS))?
+    let read_handle = follower_reader(replica, 0)?
+    let capture = snapshot_follower(replica, follower_main(replica))?
+    seq_model_fixture(read_handle, capture, followed, model)?
+    if cell_get(read_handle, capture, followed.events.counter)? != Some(1u64) {
+        fail("attached acknowledgement missed its sequence counter")
+    }
+    drop(take replica)
+    close_follower_service(take service)?
+    bucket_law_checkpoint(mut writer)?
+    close(take writer)?
+    close_journal_service(take journal_svc)
+}
+
+type SeqCutWriter: send {
+    tasks: Tasks,
+    random: Random,
+    clock: Clock,
+    endpoint: std.sim.s3.Endpoint,
+}
+
+fn seq_cut_writer(take writer: SeqCutWriter) -> Result[(bool, bool), Error] waits {
+    let mut db = bucket_order_open(writer.tasks, writer.random, writer.clock, writer.endpoint, 3744,
+        true)?
+    let fixture = seq_fixture(mut db, Migrate)?
+    let mut model = seq_model()
+    let main = main_branch(db)
+    let first = seq_model_one(mut db, main, fixture.events, mut model, 92)?
+    durable(mut db, first)?
+    let later = seq_model_one(mut db, main, fixture.events, mut model, 93)?
+    if let Error(_) = durable(mut db, later) {
+        let _ = close(take db)
+        return Ok((false, false))
+    }
+    let checkpoint_acked = match bucket_law_checkpoint(mut db) {
+        Ok(()) => true,
+        Error(_) => false,
+    }
+    let _ = close(take db)
+    Ok((true, checkpoint_acked))
+}
+
+fn seq_cut_positions(report: std.sim.s3.Report) -> Result[(u64, u64), Error] {
+    let total = list.len(report.head_writes)
+    if total < 3 {
+        fail("sequence Bucket fixture never reached GROUP and CHECKPOINT")
+    }
+    let group = report.head_writes[total - 2]
+    let cut_write = report.head_writes[total - 1]
+    let group_head = failure_result_from_rep(history.history_decode_head(group.data))?
+    let cut_head = failure_result_from_rep(history.history_decode_head(cut_write.data))?
+    if group_head.head.entry.seq == group_head.head.checkpoint.seq || cut_head.head.entry.seq !=
+        cut_head.head.checkpoint.seq || cut_head.head.entry.seq != group_head.head.entry.seq + 1 {
+        fail("sequence Bucket fixture did not isolate two successive publication points")
+    }
+    let mut group_at = 0u64
+    let mut cut_at = 0u64
+    let mut n = 0u64
+    for request in report.requests {
+        if request.method != "PUT" || request.key != "head" {
+            continue
+        }
+        n += 1
+        if request.request == group.request {
+            group_at = n
+        }
+        if request.request == cut_write.request {
+            cut_at = n
+        }
+    }
+    if group_at == 0 || cut_at <= group_at {
+        fail("Bucket trace missed a sequence publication request")
+    }
+    Ok((group_at, cut_at))
+}
+
+fn seq_cut_recover(tasks: Tasks, r: Random, sim: BucketSim, through_second: bool) -> Result[(),
+    Error] waits {
+    let authority = bucket_law_authority(sim, tasks, "s3.test", 3745)?
+    let mut db = open_authority_funded(tasks, take authority, sim.time, r, bucket_law_options(
+        false)) ?=> |Refusal(error: take problem, ..)| take problem
+    let fixture = seq_fixture(mut db, Open)?
+    let mut model = seq_model()
+    let _ = seq_model_apply(mut model, SeqInsert(92))
+    if through_second {
+        let _ = seq_model_apply(mut model, SeqInsert(93))
+    }
+    seq_model_fixture(reader(db, 0)?, snapshot(db), fixture, model)?
+    let main = main_branch(db)
+    let next_ticket = seq_model_one(mut db, main, fixture.events, mut model, 94)?
+    durable(mut db, next_ticket)?
+    seq_model_fixture(reader(db, 0)?, snapshot(db), fixture, model)?
+    close(take db)
+}
+
+fn seq_bucket_wire_cuts(tasks: Tasks, c: Clock, r: Random) -> Result[(), Error] waits {
+    let seed = 3744u64
+    let clean = bucket_law_sim(tasks, c, seed, None, list.new())
+    let complete = seq_cut_writer(SeqCutWriter(tasks, random: r, clock: clean.time,
+        endpoint: clean.endpoint))
+    let trace = bucket_law_finish(take clean)
+    if complete? != (true, true) {
+        fail("clean sequence Bucket control failed to acknowledge")
+    }
+    let (group_at, checkpoint_at) = seq_cut_positions(trace)?
+    for target in[group_at, checkpoint_at] {
+        for applied_cut in[false, true] {
+            let mut holds: List[std.sim.s3.Hold] = list.new()
+            // Release a suspended pre-CAS writer only after its successor claims.
+            // After CAS, lose the reply and let the original writer resolve it.
+            let hold = if applied_cut {
+                std.sim.s3.Hold(method: "PUT", key: "head", from: target, count: 1, until: At(0),
+                    then: ApplyLoseReply)
+            } else {
+                std.sim.s3.Hold(method: "PUT", key: "head", from: target, count: 1, until: Applied(
+                    "PUT", "head", target + 1), then: Apply)
+            }
+            list.push(mut holds, take hold)
+            let sim = bucket_law_sim_holds(tasks, c, seed, None, list.new(), take holds,
+                std.sim.world.plan(seed))
+            let writer = SeqCutWriter(tasks, random: r, clock: sim.time, endpoint: sim.endpoint)
+            let (found_ack, recovered) = if applied_cut {
+                let done = seq_cut_writer(take writer)
+                (take done, seq_cut_recover(tasks, r, sim, true))
+            } else {
+                let running = task.spawn(tasks, bytes 33554432, take writer, seq_cut_writer)
+                result.unwrap(std.sim.s3.requested(sim.endpoint, "PUT", "head", target))
+                let checked = seq_cut_recover(tasks, r, sim, target == checkpoint_at)
+                (result.unwrap(task.join(take running)), take checked)
+            }
+            let report = bucket_law_finish(take sim)
+            recovered?
+            let mut puts = 0u64
+            let mut applied_by_original = 0u64
+            for request in report.requests {
+                if request.method == "PUT" && request.key == "head" {
+                    puts += 1
+                }
+            }
+            for replaced_head in report.head_writes {
+                if format.read_le(replaced_head.data, 88, 8) <= 1 {
+                    applied_by_original += 1
+                }
+            }
+            let expected = if applied_cut {
+                checkpoint_at
+            } else {
+                target - 1
+            }
+            if puts <= target || applied_by_original != expected {
+                fail("sequence cut did not reach and resolve the selected HEAD request")
+            }
+            if found_ack? != (target == checkpoint_at || applied_cut, applied_cut) {
+                fail("acknowledged prefix disagrees with the Bucket publication")
+            }
+        }
+    }
+    Ok(())
+}

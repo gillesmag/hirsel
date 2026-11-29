@@ -887,3 +887,164 @@ fn collection_descriptor_invalid_residency() -> Result[(), Error] {
         _ => Error(Missing("collection descriptor residency refusal")),
     }
 }
+
+const SEQ_EXHAUSTED: u64 = 18446744073709551615
+
+fn seq_tx_charge(tx: Tx) -> (u64, u64, Option[u64]) {
+    (txn.tx_rows(tx.inner), txn.tx_resident(tx.inner), txn.tx_frame_bytes(tx.inner))
+}
+
+fn seq_refuses_exhaustion(mut tx: Tx, seq: SeqTable[u64]) -> Result[(), Error] {
+    let before = seq_tx_charge(tx)
+    let stamps = txn.tx_ids(tx.inner)
+    for _ in 0u64 .. 2 {
+        if let Error(Limit(Ids)) = put_next(mut tx, seq, 77) {} else {
+            fail("exhausted sequence accepted an ID")
+        }
+    }
+    if seq_tx_charge(tx) != before || txn.tx_ids(tx.inner) != stamps {
+        fail("exhausted sequence staged data or issued stamps")
+    }
+    Ok(())
+}
+
+fn seq_overflow_case(mut db: Db, seq: SeqTable[u64]) -> Result[(), Error] waits {
+    let seeded = run(mut db, None, copy_env(seq.counter), fn(mut tx: Tx, c: Cell[u64]) -> Result[(),
+        Error] {
+        cell_set(mut tx, c, SEQ_EXHAUSTED - 1)
+    })?
+    durable(mut db, trim_law_receipt(take seeded)?)?
+    let before = snapshot(db)
+    let last_id = run(mut db, None, copy_env(seq), fn(mut tx: Tx, handle: SeqTable[u64]) -> Result[
+        (), Error] {
+        let rolled = rollback_writes_on_error(mut tx, scoped fn(mut draft: Tx) -> Result[(), u64] {
+            Error(result.unwrap(put_next(mut draft, handle, 70)))
+        })
+        if rolled != Error(SEQ_EXHAUSTED - 1) || put_next(mut tx, handle, 71)? != SEQ_EXHAUSTED -
+            1 {
+            fail("last ID was lost on rollback")
+        }
+        seq_refuses_exhaustion(mut tx, handle)?
+        if !seq_delete(mut tx, handle, SEQ_EXHAUSTED - 1)? {
+            fail("last sequence row could not be deleted")
+        }
+        seq_refuses_exhaustion(mut tx, handle)
+    })?
+    durable(mut db, trim_law_receipt(take last_id)?)?
+    let r = reader(db, 0)?
+    if cell_get(r, snapshot(db), seq.counter)? != Some(SEQ_EXHAUSTED) || seq_get(r, snapshot(db),
+        seq, SEQ_EXHAUSTED - 1)? != None {
+        fail("the last allocation did not persist exhaustion independently of its row")
+    }
+    let (old, _) = fork(mut db, "last-id-before-exhaustion", before)?
+    let after = snapshot(db)
+    let (exhausted, _) = fork(mut db, "last-id-after-exhaustion", after)?
+    let prior = run_on(mut db, old, None, copy_env(seq), fn(mut tx: Tx, handle: SeqTable[u64]) ->
+        Result[(), Error] {
+        if put_next(mut tx, handle, 72)? != SEQ_EXHAUSTED - 1 {
+            fail("old fork lost its last legal ID")
+        }
+        seq_refuses_exhaustion(mut tx, handle)
+    })?
+    durable(mut db, trim_law_receipt(take prior)?)?
+    let current = run_on(mut db, exhausted, None, copy_env(seq), seq_refuses_exhaustion)?
+    let _ = trim_law_receipt(take current)?
+    Ok(())
+}
+
+fn seq_bad_counter_cases(mut db: Db, seq: SeqTable[u64]) -> Result[(), Error] waits {
+    let tested = run(mut db, None, copy_env(seq), fn(mut tx: Tx, handle: SeqTable[u64]) -> Result[
+        (), Error] {
+        let malformed = rollback_writes_on_error(mut tx, scoped fn(mut draft: Tx) -> Result[(),
+            Error] {
+            let bad = failure_result_from_rep(types.copied(b"\x00\x00\x01"))?
+            failure_result_from_rep(txn.stage_cell(mut draft.inner, handle.counter.binding.id, Some(
+                take bad)))?
+            if let Error(Corrupt(Fault(why: Malformed, ..))) = put_next(mut draft, handle,
+                50) {} else {
+                fail("malformed counter reached allocation")
+            }
+            Error(Missing("discard malformed counter fixture"))
+        })
+        if let Error(Missing(_)) = malformed {} else {
+            fail("malformed counter fixture did not reach its check")
+        }
+        let occupied = rollback_writes_on_error(mut tx, scoped fn(mut draft: Tx) -> Result[(),
+            Error] {
+            put(mut draft, handle.rows, 1, 51)?
+            if let Error(Corrupt(Fault(why: Malformed, ..))) = put_next(mut draft, handle,
+                52) {} else {
+                fail("sequence insert overwrote an occupied candidate")
+            }
+            if seq_fetch(draft, handle, 1)? != Some(51u64) {
+                fail("occupied candidate changed")
+            }
+            Error(Missing("discard occupied candidate fixture"))
+        })
+        if let Error(Missing(_)) = occupied {} else {
+            fail("occupied candidate fixture did not reach its check")
+        }
+        Ok(())
+    })?
+    let _ = trim_law_receipt(take tested)?
+    Ok(())
+}
+
+fn seq_refused_cell(mut db: Db, fixture: SeqFixture, wanted: u64) -> Result[Ticket, Error] waits {
+    let env = (copy_env(fixture.other), copy_env(fixture.events), wanted)
+    let attempted = run(mut db, None, env, fn(mut tx: Tx, handles: (SeqTable[u64], SeqTable[u64],
+        u64)) -> Result[(), Error] {
+        let old_frame = txn.tx_frame_bytes(tx.inner)
+        let frame_cap = types.transaction_limit(txn.tx_limits(tx.inner)) + 16
+        // One 12-byte row key and 10-byte tagged value fit. The 27-byte Cell edit does not.
+        txn.set_tx_frame_bytes(mut tx.inner, Some(frame_cap - 35))
+        let before = seq_tx_charge(tx)
+        let stamps = txn.tx_ids(tx.inner)
+        if let Error(Limit(Transaction)) = put_next(mut tx, handles.0, 62) {} else {
+            fail("Cell edit fit past the transaction limit")
+        }
+        if seq_tx_charge(tx) != before || txn.tx_ids(tx.inner) == stamps || seq_fetch(tx, handles.0,
+            0)? != None {
+            fail("Cell refusal did not discard the staged row")
+        }
+        txn.set_tx_frame_bytes(mut tx.inner, old_frame)
+        if put_next(mut tx, handles.1, 63)? != handles.2 {
+            fail("unrelated allocation after Cell refusal lost its candidate")
+        }
+        Ok(())
+    })?
+    trim_law_receipt(take attempted)
+}
+
+fn seq_resident_boundary(c: Clock) -> Result[(), Error] waits {
+    let mut db = test_db(c, 1073741824)
+    let mut d = declare(db, Migrate)?
+    let seq = law_bind_seq(mut d, "sequence")?
+    let _ = seal(mut db, take d)?
+    let before = snapshot(db)
+    // Row: 62 + round8(12) + round8(10). Inline Cell: 70 + round8(10).
+    let needed = db.accounting.resident + 180
+    db.accounting.ceiling = needed - 1
+    let rejected = run(mut db, None, copy_env(seq), seq_limit_insert)?
+    if let Refused(Resident(Capacity(requested: used, available: ceiling))) = rejected {
+        if used != needed || ceiling != needed - 1 || version(snapshot(db)) != version(before) {
+            fail("sequence resident refusal changed the inspected prefix")
+        }
+    } else {
+        fail("sequence resident room one byte short was accepted")
+    }
+    db.accounting.ceiling = needed
+    let accepted = run(mut db, None, copy_env(seq), seq_limit_insert)?
+    if let Committed(done) = accepted {
+        if done.value != 0 || db.accounting.resident != needed {
+            fail("sequence resident admission did not charge exactly one row and Cell")
+        }
+    } else {
+        fail("exact sequence resident grant was refused")
+    }
+    Ok(())
+}
+
+fn seq_limit_insert(mut tx: Tx, seq: SeqTable[u64]) -> Result[u64, Error] {
+    put_next(mut tx, seq, 61)
+}

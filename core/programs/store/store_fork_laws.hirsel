@@ -844,3 +844,36 @@ fn missing_is(r: Result[(), Error], name: String) -> bool {
         _ => false
     }
 }
+
+fn seq_lineages(mut db: Db, fixture: SeqFixture, mut model: SeqModel) -> Result[(), Error] waits {
+    let base = snapshot(db)
+    let read_handle = reader(db, 0)?
+    let earlier: SeqModel = clone(model)
+    let pinned_ticket = pin(mut db, "sequence-earlier", base)?
+    durable(mut db, pinned_ticket)?
+    let (first, _) = fork(mut db, "sequence-first", base)?
+    let (sibling, _) = fork(mut db, "sequence-sibling", base)?
+    let main = main_branch(db)
+    let mut sibling_model: SeqModel = clone(model)
+    let first_id = model.next
+    let accepted = seq_model_commit(mut db, first, fixture.events, mut model,[SeqInsert(71),
+        SeqRemove(first_id), SeqNoop, SeqNoop])?
+    durable(mut db, accepted)?
+    let sibling_write = seq_model_one(mut db, sibling, fixture.events, mut sibling_model, 72)?
+    durable(mut db, sibling_write)?
+    let adopted = adopt(mut db, first)?
+    durable(mut db, adopted)?
+    let advanced = seq_model_one(mut db, main, fixture.events, mut model, 73)?
+    durable(mut db, advanced)?
+    if let Error(Diverged(_)) = adopt(mut db, sibling) {} else {
+        fail("sequence sibling adopted after main advanced")
+    }
+    let sibling_second = seq_model_one(mut db, sibling, fixture.events, mut sibling_model, 74)?
+    durable(mut db, sibling_second)?
+    seq_model_fixture(read_handle, snapshot(db), fixture, model)?
+    seq_model_fixture(read_handle, snapshot_of(db, sibling)?, fixture, sibling_model)?
+    let Some(held) = pinned(db, "sequence-earlier") else {
+        fail("sequence old pin disappeared")
+    }
+    seq_model_fixture(read_handle, held, fixture, earlier)
+}

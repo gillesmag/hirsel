@@ -270,3 +270,207 @@ fn test_seq_refused_manifest(c: Clock, r: Random, tasks: Tasks, d: Dir) -> Resul
     }
     close(take reopened)
 }
+
+type SeqModel {
+    next: u64,
+    rows: Map[u64, u64],
+}
+
+fn seq_model() -> SeqModel {
+    SeqModel(next: 0, rows: map.new())
+}
+
+type SeqEdit = SeqNoop | SeqInsert(u64) | SeqRemove(u64) | SeqChange(u64, u64)
+
+fn seq_model_apply(mut model: SeqModel, edit: SeqEdit) -> (Option[u64], bool) {
+    match edit {
+        SeqNoop => (None, false),
+        SeqInsert(value) => {
+            let id = model.next
+            model.next += 1
+            map.insert(mut model.rows, id, value)
+            (Some(id), true)
+        },
+        SeqRemove(id) => (None, map.remove(mut model.rows, id) != None),
+        SeqChange(id, value) => {
+            let present = map.contains(model.rows, id)
+            if present {
+                map.insert(mut model.rows, id, value)
+            }
+            (None, present)
+        },
+    }
+}
+
+fn seq_store_apply(mut tx: Tx, seq: SeqTable[u64], edit: SeqEdit) -> Result[(Option[u64], bool),
+    Error] {
+    match edit {
+        SeqNoop => Ok((None, false)),
+        SeqInsert(value) => Ok((Some(put_next(mut tx, seq, value)?), true)),
+        SeqRemove(id) => Ok((None, seq_delete(mut tx, seq, id)?)),
+        SeqChange(id, value) => Ok((None, seq_replace(mut tx, seq, id, value)?)),
+    }
+}
+
+fn seq_model_commit(mut db: Db, b: Branch, seq: SeqTable[u64], mut model: SeqModel, edits: Inline[
+    SeqEdit, 4]) -> Result[Ticket, Error] waits {
+    let mut expected: List[(SeqEdit, (Option[u64], bool))] = list.new()
+    for edit in edits {
+        let answer = seq_model_apply(mut model, edit)
+        list.push(mut expected, (clone(edit), answer))
+    }
+    let job = (copy_env(seq), take expected)
+    let Committed(done) = run_on(mut db, b, Some(CSIM_TX_STEPS), take job, fn(mut tx: Tx, env: (
+        SeqTable[u64], List[(SeqEdit, (Option[u64], bool))])) -> Result[(), Error] {
+        for (edit, wanted) in env.1 {
+            if seq_store_apply(mut tx, env.0, edit)? != wanted {
+                fail("sequence edit disagrees with reference model")
+            }
+        }
+        Ok(())
+    })? else {
+        fail("sequence edit transaction did not commit")
+    }
+    Ok(done.ticket)
+}
+
+fn seq_model_rows(r: Reader, s: Snapshot, seq: SeqTable[u64], model: SeqModel) -> Result[(),
+    Error] waits {
+    let mut rows = seq_scan(r, s, seq, Unbounded, Unbounded)?
+    let mut num_rows = 0u64
+    while let Some((id, value)) = next(r, mut rows)? {
+        if option.copied(map.get(model.rows, id)) != Some(value) {
+            fail("sequence row disagrees with reference model")
+        }
+        num_rows += 1
+    }
+    if num_rows != map.len(model.rows) {
+        let mut problem = string.from("missing sequence rows for collection ")
+        string.push_u64(mut problem, int.widen(seq.rows.id))
+        string.push(mut problem, " at version ")
+        string.push_u64(mut problem, version(s))
+        string.push(mut problem, " with next ID ")
+        string.push_u64(mut problem, model.next)
+        string.push(mut problem, ", expected ")
+        string.push_u64(mut problem, map.len(model.rows))
+        string.push(mut problem, ", read ")
+        string.push_u64(mut problem, num_rows)
+        fail(take problem)
+    }
+    Ok(())
+}
+
+fn seq_value_index(_id: u64, value: u64) -> Result[List[u64], Capacity] {
+    let mut keys: List[u64] = list.new()
+    list.push(mut keys, value)
+    Ok(take keys)
+}
+
+fn seq_expiry(_id: u64, value: u64) -> Option[u64] {
+    if value == 33 {
+        Some(0)
+    } else {
+        None
+    }
+}
+
+type SeqFixture {
+    events: SeqTable[u64],
+    by_value: Index[u64, u64, u64, ()],
+    other: SeqTable[u64],
+}
+
+fn seq_bind_fixture(mut d: Declare) -> Result[SeqFixture, Error] {
+    let mut builder = declare_seq_table(mut d, "events", std.codec.of_u64())?
+    let by_value = index(mut d, mut builder, "by_value", Unique, code.describe(seq_value_index),
+        std.codec.key_u64())?
+    expire_rows(mut d, mut builder, code.describe(seq_expiry))?
+    let events = finish_seq(mut d, take builder)?
+    let other = law_bind_seq(mut d, "other")?
+    Ok(SeqFixture(events: take events, by_value: take by_value, other: take other))
+}
+
+fn seq_fixture(mut db: Db, mode: Mode) -> Result[SeqFixture, Error] waits {
+    let mut d = declare(db, mode)?
+    let fixture = seq_bind_fixture(mut d)?
+    let _ = seal(mut db, take d)?
+    Ok(take fixture)
+}
+
+fn seq_follower_plan(kind: Kind) -> Result[FollowerPlan, Error] {
+    let mut settings = default_settings()
+    settings.resident_limit = Some(1048576)
+    settings.pack_bytes = Some(65536)
+    settings.checkpoint_bytes = Some(65536)
+    settings.group_bytes = Some(65536)
+    Ok(follower_plan(kind, writer_opening(kind, 536870912, settings)) ?=> |room| Full(Allocation(
+        Capacity(requested: room.need, available: room.have))))
+}
+
+fn seq_model_index(r: Reader, s: Snapshot, ix: Index[u64, u64, u64, ()], model: SeqModel) -> Result[
+    (), Error] waits {
+    for (id, value) in model.rows {
+        let mut matches = find(r, s, ix, Included(value), Included(value))?
+        if next(r, mut matches)? != Some((id, value)) || next(r, mut matches)? != None {
+            fail("sequence index disagrees with reference model")
+        }
+    }
+    let mut all = find(r, s, ix, Unbounded, Unbounded)?
+    for _ in 0u64 .. map.len(model.rows) {
+        if next(r, mut all)? == None {
+            fail("sequence index is missing a row")
+        }
+    }
+    if next(r, mut all)? != None {
+        fail("sequence index contains extra rows")
+    }
+    Ok(())
+}
+
+fn seq_model_fixture(r: Reader, s: Snapshot, fixture: SeqFixture, model: SeqModel) -> Result[(),
+    Error] waits {
+    seq_model_rows(r, s, fixture.events, model)?
+    seq_model_index(r, s, fixture.by_value, model)
+}
+
+fn seq_model_one(mut db: Db, b: Branch, seq: SeqTable[u64], mut model: SeqModel, value: u64) ->
+    Result[Ticket, Error] waits {
+    seq_model_commit(mut db, b, seq, mut model,[SeqInsert(value), SeqNoop, SeqNoop, SeqNoop])
+}
+
+@test
+fn test_seq_transactions(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+    let mut db = test_db(c, 1073741824)
+    let fixture = seq_fixture(mut db, Migrate)?
+    seq_rollback_cases(mut db, fixture)?
+    let main = main_branch(db)
+    let mut model = seq_model()
+    let mut independent = seq_model()
+    let _ = seq_model_commit(mut db, main, fixture.events, mut model,[SeqInsert(10), SeqInsert(11),
+        SeqRemove(1), SeqNoop])?
+    seq_unique_case(mut db, fixture, model)?
+    let _ = seq_model_one(mut db, main, fixture.other, mut independent, 20)?
+    let _ = seq_model_commit(mut db, main, fixture.events, mut model,[SeqInsert(12), SeqRemove(0),
+        SeqRemove(2), SeqChange(1, 31)])?
+    let _ = seq_model_commit(mut db, main, fixture.events, mut model,[SeqInsert(13), SeqChange(3,
+        33), SeqInsert(14), SeqRemove(4)])?
+    let swept = sweep_expired(mut db, Limits(rows: 1, byte_limit: 4096))?
+    if swept.rows != 1 || seq_model_apply(mut model, SeqRemove(3)) != (None, true) {
+        fail("sequence fixture did not expire the replaced row")
+    }
+    rebuild_index(mut db, fixture.by_value)?
+    let _ = index_build_step(mut db, 128)?
+    let _ = seq_model_one(mut db, main, fixture.events, mut model, 15)?
+    let read_handle = reader(db, 0)?
+    seq_model_fixture(read_handle, snapshot(db), fixture, model)?
+    seq_model_rows(read_handle, snapshot(db), fixture.other, independent)?
+    seq_bad_counter_cases(mut db, fixture.other)?
+    seq_overflow_case(mut db, fixture.other)?
+    seq_resident_boundary(c)?
+    seq_directory_prefix(tasks, c, r)?
+    seq_tiered_case(tasks, disk_test_directory(d), c, r)?
+    seq_restore_case(tasks, d, c, r)?
+    seq_plain_control(tasks, d, c, r)?
+    seq_journal_boundary(tasks, d, c, r)?
+    seq_bucket_case(tasks, c, r)
+}
