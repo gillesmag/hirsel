@@ -86,6 +86,7 @@ runner@1/runner/roster_diffs_served_under_sustained_messages src=115bf5aaaa21199
 runner@1/runner/runner_online_backup_copies_without_stopping_head src=9a955680ddf56990 sig=45221cb2b465eaed run=ea720f3846592392 bug=- oracle=- rows=pending
 runner@1/runner/test_after_publication src=c66868a98e716de6 sig=8d98135376317b45 run=ea720f3846592392 bug=- oracle=- rows=pending
 runner@1/runner/test_bounced_ended_ages src=5b1d0f2670cd38e8 sig=68b4aa6094aee24f run=dbf6722727633166 bug=- oracle=- rows=pending
+runner@1/runner/test_credit_recovery_two_caller src=6ea131cf94a20869 sig=28fee482f1209cfb run=c7b2a52baff70a63 bug=- oracle=- rows=pending
 runner@1/runner/test_declaration_open src=283266482416c111 sig=64e428d35187281c run=ea720f3846592392 bug=- oracle=- rows=pending
 runner@1/runner/test_dropped_keeps_outcomes src=dd4e40023b72f604 sig=7bf2dfa55454e98e run=dbf6722727633166 bug=- oracle=- rows=pending
 runner@1/runner/test_durable_wire_admission src=5b96d9c4a2a97dd3 sig=8fe3c61b7c7888f0 run=dbf6722727633166 bug=- oracle=- rows=pending
