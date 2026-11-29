@@ -62,7 +62,8 @@ fn collide(mut p: PeerSession, now: u64, ssrc: u32, mut out: Outbox) -> Result[(
             let first_seq: u16 = list.word_be(b, 0)
             let first_ts: u32 = list.word_be(b, 2)
             let clock = section_clock(p, p.tracks[t].section)
-            p.tracks[t].rewrite = rtp.rewrite.rewrite(clock, REWRITE_RANGES, REWRITE_FRAMES,
+            p.tracks[t].rewrite = rtp.rewrite.rewrite(clock,
+                p.limits.session_profile.rewrite_ranges, p.limits.session_profile.rewrite_frames,
                 int.widen(first_seq), first_ts) ?=> |c| Capacity(c)
             list.try_reserve(mut p.collided, 1) ?=> |c| Capacity(c)
             list.push(mut p.collided, id)
@@ -142,8 +143,8 @@ pub fn add_track(mut p: PeerSession, section: u8, first_seq: u16, first_ts: u32)
     }
     let history: rtp.history.History[Record] = rtp.history.history(p.repair_window.packets,
         p.limits.repair_profile.history_ns) ?=> |c| Capacity(c)
-    let rewrite = rtp.rewrite.rewrite(clock, REWRITE_RANGES, REWRITE_FRAMES, int.widen(first_seq),
-        first_ts) ?=> |c| Capacity(c)
+    let rewrite = rtp.rewrite.rewrite(clock, p.limits.session_profile.rewrite_ranges,
+        p.limits.session_profile.rewrite_frames, int.widen(first_seq), first_ts) ?=> |c| Capacity(c)
     let pictures = rtp.counter.counter(15, Compact, p.repair_window.counters) ?=> |c| Capacity(c)
     let tl0s = rtp.counter.counter(8, Compact, p.repair_window.counters) ?=> |c| Capacity(c)
     let frames = rtp.counter.counter(16, Translate, p.repair_window.counters) ?=> |c| Capacity(c)
@@ -605,10 +606,10 @@ pub fn probe(mut p: PeerSession, want_bps: u64, now: u64, mut out: Outbox) -> Op
     }
     let target = rtp.bwe.target(p.bwe)
     if let Some(first) = p.probe_first {
-        let gap = if now - first < PROBE_INITIAL_NS {
-            PROBE_INITIAL_RETRY_NS
+        let gap = if now - first < p.limits.session_profile.probe_initial_ns {
+            p.limits.session_profile.probe_initial_retry_ns
         } else {
-            PROBE_RETRY_NS
+            p.limits.session_profile.probe_retry_ns
         }
         if now - p.probe_last < gap && target <= p.probe_from {
             return None
@@ -943,9 +944,10 @@ fn feedback(mut p: PeerSession, now: u64, mut out: Outbox) -> Result[(), PeerErr
     let rtt = p.rtt
     for i in 0u64 .. list.len(p.inbound) {
         let ssrc = p.inbound[i].ssrc
-        let mut pairs: List[(u16, u16)] = list.with_capacity(int.widen(MAX_NACK_PAIRS))
+        let most = p.limits.session_profile.nack_pairs
+        let mut pairs: List[(u16, u16)] = list.with_capacity(int.widen(most))
         if p.inbound[i].nack {
-            let _ = rtp.loss.due(mut p.inbound[i].losses, now, rtt, MAX_NACK_PAIRS, mut pairs)
+            let _ = rtp.loss.due(mut p.inbound[i].losses, now, rtt, most, mut pairs)
         }
         if list.len(pairs) != 0 {
             let _ = rtp.rtcp.write_nack(p.control, ssrc, view pairs, mut b)
@@ -979,7 +981,7 @@ pub fn poll(mut p: PeerSession, now: u64, mut out: Outbox) -> Poll {
         paced = drain(mut p, now, mut out)
         if now >= p.next_report {
             let _ = reports(mut p, now, mut out)
-            p.next_report = now + REPORT_NS
+            p.next_report = now + p.limits.session_profile.report_ns
         }
         if now >= p.next_feedback {
             let _ = feedback(mut p, now, mut out)

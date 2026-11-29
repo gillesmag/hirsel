@@ -26,7 +26,7 @@ fn svc_plan(plain: Bytes, kbps: u16, dd: Bytes) -> Bytes {
 fn svc_leg(mut r: router.Router, id: u64, bps: u64, offer: Bytes) -> Watched {
     let limits = peer.PeerLimits(sections: 8, down_tracks: 4, rtx_bytes: 1048576, pacer_packets: 64,
         start_bps: bps, dtls_transport: peer.DTLS_DEFAULT, repair_profile: peer.DEFAULT_REPAIR,
-        rtp_profile: peer.DEFAULT_RTP_PROFILE)
+        rtp_profile: peer.DEFAULT_RTP_PROFILE, session_profile: peer.DEFAULT_SESSION)
     Watched(c: admit_limits(mut r, 4060 + id, offer, id, limits), vp8: false, dd: 3,
         t: nothing_taken())
 }

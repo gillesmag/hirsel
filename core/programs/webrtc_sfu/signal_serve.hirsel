@@ -398,6 +398,7 @@ pub fn serve_pool[M: codec + send](take p: Pool[M]) -> Result[(), ServeError] wa
     let Some(slots) = peer.repair_slots(session.repair_profile) else {
         return Error(Router(Peer(RepairConfig)))
     }
+    peer.check_session(session.session_profile) ?=> |which| Router(Peer(SessionConfig(which)))
     let _ = peer.estimator(session, slots) ?=> |take e| Router(Peer(take e))
     check_timing(timing) ?=> |take e| Timers(take e)
     if !units.queues_valid(queues) || queues.datagram_bytes < session.dtls_transport.mtu {

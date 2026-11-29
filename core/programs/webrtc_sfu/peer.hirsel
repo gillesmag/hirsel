@@ -32,7 +32,8 @@ pub type PeerLimits {
     start_bps: u64,
     dtls_transport: dtls.Transport,
     repair_profile: RepairProfile,
-    rtp_profile: rtp.profile.Profile
+    rtp_profile: rtp.profile.Profile,
+    session_profile: SessionProfile
 }
 
 pub const DEFAULT_RTP_PROFILE: rtp.profile.Profile = rtp.profile.DEFAULT
@@ -41,7 +42,7 @@ pub const DTLS_DEFAULT: dtls.Transport = dtls.DEFAULT_TRANSPORT
 
 pub type PeerError = Sdp(sdp.SdpError) | Fenced | Closed | Ice(stun_ice.IceError) | Dtls(
     dtls.DtlsError) | Srtp(srtp.SrtpError) | Rtp(rtp.header.WriteError) | Capacity(Capacity)
-    | RepairConfig | EstimatorConfig | IngressFailure
+    | RepairConfig | EstimatorConfig | SessionConfig(SessionBound) | IngressFailure
 
 /// One drop counter per reason. Every dropped datagram raises exactly one.
 pub type Drops: key {
@@ -381,36 +382,15 @@ const EMPTY: u64 = 0xffffffffffffffff
 
 const RECEIVED: u64 = 1024
 
-const MIN_RESEND_NS: u64 = 10000000
-
-const REPORT_NS: u64 = 1000000000
-
-const REWRITE_RANGES: u32 = 64
-
-const REWRITE_FRAMES: u32 = 64
-
-const MAX_NACK_PAIRS: u32 = 16
-
 pub const SLOT: u64 = 1500
 
 // A two-byte header element's longest value (RFC 8285 section 4.3).
 const DD_LIMIT: u64 = 255
 
-// RTP-10: the pacing rate is 2.5 times the estimate, and the rate rises so a queue
-// drains within 2 s (libwebrtc's kDefaultPaceMultiplier and kMaxExpectedQueueLength).
+// RTP-10: the pacing rate is 2.5 times the estimate (libwebrtc's
+// kDefaultPaceMultiplier). The pacer takes it as a float, and the session
+// profile carries integers alone, so it stays a build constant.
 const PACE_FACTOR: f64 = 2.5
-
-const QUEUE_LIMIT_NS: u64 = 2000000000
-
-// RTC-6 probing: a cluster that did not raise the target is retried after 5 s, as
-// libwebrtc's ProbeController repeats its periodic probe (kAlrPeriodicProbingInterval);
-// within 5 s of the session's first cluster, after 1 s: the window and spacing of its
-// opt-in repeated initial probing (initial_probing, kMaxWaitingTimeForProbingResult).
-const PROBE_RETRY_NS: u64 = 5000000000
-
-const PROBE_INITIAL_NS: u64 = 5000000000
-
-const PROBE_INITIAL_RETRY_NS: u64 = 1000000000
 
 const RTP_HEADER: u32 = 12
 
@@ -559,7 +539,8 @@ pub fn session_heap(limits: PeerLimits) -> u64 {
     sum += seq_of(1, SLOT + 128) + 2 * seq_of(1, SLOT) + seq_of(1, 2) + seq_of(1, DD_LIMIT)
     sum += seq_of(bytes[u32], ssrcs(limits))
     int.saturating_add(rtp.bwe.bwe_heap(plan), sum + seq_of(bytes[Track], tracks) + seq_of(
-        bytes[u16], tracks) + tracks * track_heap(window))
+        bytes[u16], tracks) + tracks * track_heap(window, limits.session_profile) + seq_of(bytes[(
+        u16, u16)], int.widen(limits.session_profile.nack_pairs)))
 }
 
 pub fn estimator(limits: PeerLimits, packets: u32) -> Result[rtp.bwe.Reservation, PeerError] {
@@ -589,10 +570,11 @@ fn ssrcs(limits: PeerLimits) -> u64 {
 
 // What one down-track's `Track` reserves beyond its value: its history, rewrite,
 // codec counters and FlexFEC group.
-fn track_heap(window: RepairWindow) -> u64 {
+fn track_heap(window: RepairWindow, profile: SessionProfile) -> u64 {
     let record: Option[Record] = None
-    rtp.history.history_heap(window.packets, record) + rtp.rewrite.rewrite_heap(REWRITE_RANGES,
-        REWRITE_FRAMES) + 3 * rtp.counter.counter_heap(window.counters) + rtp.fec.group_heap()
+    rtp.history.history_heap(window.packets, record) + rtp.rewrite.rewrite_heap(
+        profile.rewrite_ranges, profile.rewrite_frames) + 3 * rtp.counter.counter_heap(
+        window.counters) + rtp.fec.group_heap()
 }
 
 fn seq_of(element: u64, capacity: u64) -> u64 {
@@ -610,6 +592,7 @@ pub fn open(take local: sdp.LocalEnd, take cert: dtls.Identity, r: Random, base:
     let Some(window) = repair_window(limits.repair_profile) else {
         return Error(RepairConfig)
     }
+    check_session(limits.session_profile) ?=> |which| SessionConfig(which)
     let plan = estimator(limits, window.packets)?
     let sections = build_sections(agreed, limits)?
     let credentials = stun_ice.credentials(copied(local.ice_ufrag), copied(
@@ -628,7 +611,7 @@ pub fn open(take local: sdp.LocalEnd, take cert: dtls.Identity, r: Random, base:
     let mut cname: Bytes = list.with_capacity(CNAME_BYTES)
     list.append(mut cname, b"hirsel-sfu")
     let pacer: rtp.pacer.Pacer[Paced] = rtp.pacer.pacer(limits.pacer_packets, PACE_FACTOR,
-        QUEUE_LIMIT_NS, RTP_HEADER, limits.rtp_profile) ?=> |c| Capacity(c)
+        limits.session_profile.queue_limit_ns, RTP_HEADER, limits.rtp_profile) ?=> |c| Capacity(c)
     let n: u64 = int.widen(limits.pacer_packets)
     let mut slab: List[Bytes] = list.new()
     let mut free: List[u32] = list.new()

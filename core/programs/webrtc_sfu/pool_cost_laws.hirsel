@@ -68,7 +68,7 @@ fn pairs_of(from: u8, to: u8, more: Option[(u8, u8)]) -> List[(u8, u8)] {
     all
 }
 
-// The four shapes of W34: the smallest room; 256 participants of 8 publications; 2
+// The shapes of W34: the smallest room, at the default and at a wider session profile; 256 participants of 8 publications; 2
 // participants allowed 64 down-tracks each; and RED and FlexFEC on.
 fn shapes() -> List[Filled] {
     let mut all: List[Filled] = list.new()
@@ -76,8 +76,20 @@ fn shapes() -> List[Filled] {
         down_tracks: 1, audio_forward: 0, pause_delay_ms: 5000, pause: false),
         session: peer.PeerLimits(sections: 2, down_tracks: 1, rtx_bytes: 1500, pacer_packets: 8,
         start_bps: 300000, dtls_transport: peer.DTLS_DEFAULT, repair_profile: peer.DEFAULT_REPAIR,
-        rtp_profile: peer.DEFAULT_RTP_PROFILE), offer: shape_offer(1), pairs: pairs_of(0, 1, None),
-        downs: 1))
+        rtp_profile: peer.DEFAULT_RTP_PROFILE, session_profile: peer.DEFAULT_SESSION),
+        offer: shape_offer(1), pairs: pairs_of(0, 1, None), downs: 1))
+    // The smallest room again at a non-default session profile, so the price and the
+    // open follow the profile's rewrite widths.
+    let mut wide = peer.DEFAULT_SESSION
+    wide.rewrite_ranges = 256
+    wide.rewrite_frames = 16
+    wide.nack_pairs = 64
+    list.push(mut all, Filled(limits: router.RoomLimits(participants: 1, ids: 1, publications: 1,
+        down_tracks: 1, audio_forward: 0, pause_delay_ms: 5000, pause: false),
+        session: peer.PeerLimits(sections: 2, down_tracks: 1, rtx_bytes: 1500, pacer_packets: 8,
+        start_bps: 300000, dtls_transport: peer.DTLS_DEFAULT, repair_profile: peer.DEFAULT_REPAIR,
+        rtp_profile: peer.DEFAULT_RTP_PROFILE, session_profile: wide), offer: shape_offer(1),
+        pairs: pairs_of(0, 1, None), downs: 1))
     let mut eight: List[(u8, u8)] = list.new()
     for k in 0u8 .. 8u8 {
         list.push(mut eight, (k, 8u8))
@@ -86,21 +98,22 @@ fn shapes() -> List[Filled] {
         publications: 8, down_tracks: 1, audio_forward: 0, pause_delay_ms: 5000, pause: false),
         session: peer.PeerLimits(sections: 9, down_tracks: 1, rtx_bytes: 1500, pacer_packets: 8,
         start_bps: 300000, dtls_transport: peer.DTLS_DEFAULT, repair_profile: peer.DEFAULT_REPAIR,
-        rtp_profile: peer.DEFAULT_RTP_PROFILE), offer: shape_offer(8), pairs: clone(eight),
-        downs: 1))
+        rtp_profile: peer.DEFAULT_RTP_PROFILE, session_profile: peer.DEFAULT_SESSION),
+        offer: shape_offer(8), pairs: clone(eight), downs: 1))
     // Two participants publish 16 in all, so each takes every one: 16 of its 64.
     list.push(mut all, Filled(limits: router.RoomLimits(participants: 2, ids: 2, publications: 8,
         down_tracks: 64, audio_forward: 0, pause_delay_ms: 5000, pause: false),
         session: peer.PeerLimits(sections: 9, down_tracks: 64, rtx_bytes: 1048576,
         pacer_packets: 64, start_bps: 300000, dtls_transport: peer.DTLS_DEFAULT,
-        repair_profile: peer.DEFAULT_REPAIR, rtp_profile: peer.DEFAULT_RTP_PROFILE),
-        offer: shape_offer(8), pairs: take eight, downs: 16))
+        repair_profile: peer.DEFAULT_REPAIR, rtp_profile: peer.DEFAULT_RTP_PROFILE,
+        session_profile: peer.DEFAULT_SESSION), offer: shape_offer(8), pairs: take eight,
+        downs: 16))
     list.push(mut all, Filled(limits: router.RoomLimits(participants: 4, ids: 4, publications: 2,
         down_tracks: 2, audio_forward: 0, pause_delay_ms: 5000, pause: false),
         session: peer.PeerLimits(sections: 4, down_tracks: 2, rtx_bytes: 1048576, pacer_packets: 64,
         start_bps: 300000, dtls_transport: peer.DTLS_DEFAULT, repair_profile: peer.DEFAULT_REPAIR,
-        rtp_profile: peer.DEFAULT_RTP_PROFILE), offer: red_fec_offer(), pairs: pairs_of(0, 2, Some((
-        1u8, 3u8))), downs: 2))
+        rtp_profile: peer.DEFAULT_RTP_PROFILE, session_profile: peer.DEFAULT_SESSION),
+        offer: red_fec_offer(), pairs: pairs_of(0, 2, Some((1u8, 3u8))), downs: 2))
     all
 }
 
@@ -145,7 +158,7 @@ fn pool_unsubscribe_frees_down_tracks() -> Result[(), router.RouterError] {
     let mut r = router.router(provide.random(30390), test_lease_clock())
     let limits = peer.PeerLimits(sections: 3, down_tracks: 8, rtx_bytes: 1500, pacer_packets: 8,
         start_bps: 300000, dtls_transport: peer.DTLS_DEFAULT, repair_profile: peer.DEFAULT_REPAIR,
-        rtp_profile: peer.DEFAULT_RTP_PROFILE)
+        rtp_profile: peer.DEFAULT_RTP_PROFILE, session_profile: peer.DEFAULT_SESSION)
     router.reserve_pool(mut r, router.pool_bounds(1, 1, 2, limits))
     router.open_room(mut r, room, room_limits())?
     let mut offer = minimal_head(b" a b c")
@@ -416,7 +429,8 @@ fn topology_room(participants: u16, sections: u8, tracks: u16) -> Result[router.
         pause_delay_ms: 5000, pause: false)
     let session = peer.PeerLimits(sections: sections, down_tracks: tracks, rtx_bytes: 1500,
         pacer_packets: 8, start_bps: 300000, dtls_transport: peer.DTLS_DEFAULT,
-        repair_profile: peer.DEFAULT_REPAIR, rtp_profile: peer.DEFAULT_RTP_PROFILE)
+        repair_profile: peer.DEFAULT_REPAIR, rtp_profile: peer.DEFAULT_RTP_PROFILE,
+        session_profile: peer.DEFAULT_SESSION)
     let count: u64 = int.widen(participants)
     let rows = router.pool_bounds(2, 1, (count + 1) / 2, session)
     let mut r = router.on_unit(provide.random(35000), test_lease_clock(), router.UNITS_MAX)
@@ -435,4 +449,54 @@ fn topology_room(participants: u16, sections: u8, tracks: u16) -> Result[router.
             home: int.narrow(k % 2)), mut out)?
     }
     Ok(take r)
+}
+
+fn refused_session(text: Bytes, name: String) {
+    let decode = std.data.Limits(input_bytes: 256, depth: 8, nodes: 32, collection: 16,
+        decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1)
+    match peer.read_session(text, decode) {
+        Error(Range(key)) if key == name => {},
+        _ => fail("a peer session bound was accepted or refused under another name"),
+    }
+}
+
+/// bug: A session opens with a zero timer or table, or with a NACK list that cannot fit its feedback packet, and the price ignores the profile's widths.
+/// oracle: RTC-6. A 1,200-byte feedback packet less an empty receiver report (8), a 16-byte CNAME item (28) and the NACK header (12) leaves 1,152 bytes, 288 pairs of 4 bytes, so 289 is refused. Each rewrite range and frame is one more record per down-track, so the price rises with either width. Each bound refuses by name.
+@test
+fn peer_session_profile() -> Result[(), ()] {
+    refused_session(b"peer.SessionSettings(rewrite_ranges: Some(0))", "place.sfu.rewrite_ranges")
+    refused_session(b"peer.SessionSettings(rewrite_frames: Some(0))", "place.sfu.rewrite_frames")
+    refused_session(b"peer.SessionSettings(nack_pairs: Some(0))", "place.sfu.nack_pairs")
+    refused_session(b"peer.SessionSettings(nack_pairs: Some(289))", "place.sfu.nack_pairs")
+    refused_session(b"peer.SessionSettings(min_resend_ns: Some(0))", "place.sfu.min_resend_ns")
+    refused_session(b"peer.SessionSettings(report_ns: Some(0))", "place.sfu.report_ns")
+    refused_session(b"peer.SessionSettings(queue_limit_ns: Some(0))", "place.sfu.queue_limit_ns")
+    refused_session(b"peer.SessionSettings(probe_retry_ns: Some(0))", "place.sfu.probe_retry_ns")
+    refused_session(b"peer.SessionSettings(probe_initial_ns: Some(0))",
+        "place.sfu.probe_initial_ns")
+    refused_session(b"peer.SessionSettings(probe_initial_retry_ns: Some(0))",
+        "place.sfu.probe_initial_retry_ns")
+    refused_session(b"peer.SessionSettings(probe_retry_ns: Some(999999999))",
+        "place.sfu.probe_initial_retry_ns")
+    let decode = std.data.Limits(input_bytes: 256, depth: 8, nodes: 32, collection: 16,
+        decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1)
+    let most = result.unwrap(peer.read_session(
+        b"peer.SessionSettings(nack_pairs: Some(288), rewrite_ranges: Some(65))", decode))
+    if most.nack_pairs != 288 || most.rewrite_ranges != 65 || most.rewrite_frames != 64 ||
+        most.report_ns != 1000000000 {
+        fail("the session profile did not bind its settings over the documented defaults")
+    }
+    let mut limits = peer.PeerLimits(sections: 2, down_tracks: 3, rtx_bytes: 1500, pacer_packets: 8,
+        start_bps: 300000, dtls_transport: peer.DTLS_DEFAULT, repair_profile: peer.DEFAULT_REPAIR,
+        rtp_profile: peer.DEFAULT_RTP_PROFILE, session_profile: peer.DEFAULT_SESSION)
+    let base = peer.session_heap(limits)
+    limits.session_profile.rewrite_ranges = 65
+    let ranged = peer.session_heap(limits)
+    limits.session_profile.rewrite_frames = 65
+    let framed = peer.session_heap(limits)
+    if ranged <= base || framed <= ranged || (ranged - base) % 3 != 0 || (framed - ranged) % 3 !=
+        0 {
+        fail("one more rewrite record did not cost each of the three down-tracks alike")
+    }
+    Ok(())
 }

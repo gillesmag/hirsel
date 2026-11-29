@@ -169,6 +169,8 @@ def place_references():
         ("core/programs/webrtc_sfu/signal_funding.hirsel", "FundingSettings", "place.sfu", "The SFU"),
         ("core/programs/webrtc_sfu/signal_timing.hirsel", "TimingSettings", "place.sfu", "The SFU"),
         ("core/programs/moq/settings.hirsel", "SessionSettings", "place.moq", "MoQ"),
+        ("core/programs/webrtc_sfu/peer_profile.hirsel", "SessionSettings", "place.sfu",
+         "The SFU"),
         (rtp, "Estimator", "place.rtp.bwe", "The estimator"),
         (rtp, "Pacing", "place.rtp.pacer", "The pacer"),
         (rtp, "Red", "place.rtp.red", "RED"),

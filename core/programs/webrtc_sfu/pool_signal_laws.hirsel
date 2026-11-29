@@ -61,7 +61,8 @@ fn pool_builds(mut t: PoolSig) waits {
             policy: sdp.default_policy(), limits: peer.PeerLimits(sections: 8, down_tracks: 4,
             rtx_bytes: 1048576, pacer_packets: 64, start_bps: 300000,
             dtls_transport: peer.DTLS_DEFAULT, repair_profile: peer.DEFAULT_REPAIR,
-            rtp_profile: peer.DEFAULT_RTP_PROFILE)), provide.random(16200), b)
+            rtp_profile: peer.DEFAULT_RTP_PROFILE, session_profile: peer.DEFAULT_SESSION)),
+            provide.random(16200), b)
         let (_, take outcome) = result.unwrap(take built)
         let signal.Build(who: who, home: home, peer: p, version: _, offer: take offer, publish: _,
             ..) = take b

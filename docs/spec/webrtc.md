@@ -283,9 +283,24 @@ pub type PeerLimits {
     start_bps: u64,
     dtls_transport: dtls.Transport,
     repair_profile: RepairProfile,
-    rtp_profile: rtp.profile.Profile
+    rtp_profile: rtp.profile.Profile,
+    session_profile: SessionProfile
 }
-pub type PeerError = Sdp(sdp.SdpError) | Fenced | Closed | Ice(stun_ice.IceError) | Dtls(dtls.DtlsError) | Srtp(srtp.SrtpError) | Rtp(rtp.header.WriteError) | Capacity(Capacity) | RepairConfig | IngressFailure
+pub type SessionProfile: key {
+    rewrite_ranges: u32,
+    rewrite_frames: u32,
+    nack_pairs: u32,
+    min_resend_ns: u64,
+    report_ns: u64,
+    queue_limit_ns: u64,
+    probe_retry_ns: u64,
+    probe_initial_ns: u64,
+    probe_initial_retry_ns: u64
+}
+pub type SessionBound: key = RewriteRanges | RewriteFrames | NackPairs | MinResendNs | ReportNs | QueueLimitNs | ProbeRetryNs | ProbeInitialNs | ProbeInitialRetryNs
+pub fn read_session(input: Bytes, envelope: std.data.Limits) -> Result[SessionProfile, SessionSettingsError]
+pub fn check_session(p: SessionProfile) -> Result[(), SessionBound]
+pub type PeerError = Sdp(sdp.SdpError) | Fenced | Closed | Ice(stun_ice.IceError) | Dtls(dtls.DtlsError) | Srtp(srtp.SrtpError) | Rtp(rtp.header.WriteError) | Capacity(Capacity) | RepairConfig | EstimatorConfig | SessionConfig(SessionBound) | IngressFailure
 pub type Class: key = Stun | Dtls | Rtp | Rtcp | Drop
 pub type Input = Nothing | Replied | Media(MediaIn) | Repair(MediaIn) | Control(ControlIn)
 pub type Poll = Transmit | WakeAt(u64) | Idle
@@ -759,9 +774,26 @@ track is available. A pad track is live video with TWCC and either RTX or a
 media stream able to take RTP-11 `pad`. RTP-9 can refuse a cluster when one
 is outstanding, loss is decreasing the estimate, or want is at or below target.
 
-When the target has not risen since the last cluster, enforce `PROBE_RETRY_NS`
-between starts. During `PROBE_INITIAL_NS` from the first cluster use
-`PROBE_INITIAL_RETRY_NS` instead. A rise permits the next cluster immediately.
+When the target has not risen since the last cluster, enforce
+[`place.sfu.probe_retry_ns`](../operator-settings.md#place-sfu-probe-retry-ns) between starts. During
+[`place.sfu.probe_initial_ns`](../operator-settings.md#place-sfu-probe-initial-ns) from the first cluster use
+[`place.sfu.probe_initial_retry_ns`](../operator-settings.md#place-sfu-probe-initial-retry-ns) instead. A rise
+permits the next cluster immediately.
+
+`PeerLimits.session_profile` carries these timers with the session's rewrite
+widths, NACK list length, resend spacing, report interval and pacer queue
+limit. `read_session` resolves it once from the Place's settings
+(SPEC-RULE-1128). `peer.open` and the pool refuse
+`SessionConfig(bound)` before any allocation when a value is zero, when
+`nack_pairs` exceeds 288 or when the initial retry exceeds the retry. One
+stream's NACK must fit the 1,200-byte feedback packet after an empty receiver
+report (8 bytes), a 16-byte CNAME item (28) and its own header (12), which
+leaves 288 four-byte pairs. `session_heap` prices the rewrite tables at the
+profile's widths for every down-track, and one NACK list
+(`peer_session_profile`, `pool_room_cost_is_exact`). The pacing factor stays
+a build constant: the pacer takes it as a float and the profile carries
+integers alone. The receive-history width (1,024) also stays a build
+constant, because ingress takes the packet index modulo it.
 A subscriber paused by the budget can recover through probing.
 
 Send padding on the first pad track. With RTX, use RFC 4588 padding-only RTP,
@@ -1375,10 +1407,12 @@ package bounds. Other rows identify the policy quantity used in the rule.
 | `RoomLimits.participants`, `publications`, `down_tracks` | The service requires participant and down-track limits at launch and sets 8 publications per participant. |
 | `router.ENCODINGS_MAX`, `router.UNITS_MAX` | 4 encodings per publication, 64 doors total |
 | Ingress `RING_SLOT`, egress `peer.SLOT` | 1,500 bytes each |
-| `PACE_FACTOR`, `QUEUE_LIMIT_NS` | 2.5 times the estimate, 2 s drain target |
+| `PACE_FACTOR`, [`place.sfu.queue_limit_ns`](../operator-settings.md#place-sfu-queue-limit-ns) | 2.5 times the estimate, 2 s drain target |
+| [`place.sfu.rewrite_ranges`](../operator-settings.md#place-sfu-rewrite-ranges), [`rewrite_frames`](../operator-settings.md#place-sfu-rewrite-frames), [`nack_pairs`](../operator-settings.md#place-sfu-nack-pairs) | 64 ranges and 64 frames per down-track, 16 pairs per feedback |
+| [`place.sfu.min_resend_ns`](../operator-settings.md#place-sfu-min-resend-ns), [`report_ns`](../operator-settings.md#place-sfu-report-ns) | 10 ms between resends of one packet, reports every 1 s |
 | `RoomLimits.pause`, `pause_delay_ms` | Off, 5,000 ms |
 | Probe headroom | One quarter of `needed`, rounded down |
-| `PROBE_RETRY_NS`, `PROBE_INITIAL_NS`, `PROBE_INITIAL_RETRY_NS` | 5 s between clusters, 5 s initial window, 1 s initial spacing |
+| [`place.sfu.probe_retry_ns`](../operator-settings.md#place-sfu-probe-retry-ns), [`probe_initial_ns`](../operator-settings.md#place-sfu-probe-initial-ns), [`probe_initial_retry_ns`](../operator-settings.md#place-sfu-probe-initial-retry-ns) | 5 s between clusters, 5 s initial window, 1 s initial spacing |
 | `MIN_INTERVAL_NS`, RTT update threshold | 100 ms, change greater than one quarter |
 | `SVC_STRUCTURE_WINDOWS` | 2 rate windows |
 | `SVC_SPATIAL_SHIFT`, `SVC_TEMPORAL_SHIFT` | 2, 1 |

@@ -686,7 +686,8 @@ fn nack_in(mut p: PeerSession, now: u64, pkt: Bytes, r: rtp.rtcp.Packet, media: 
             let Index(index) = rtp.seq.estimate(p.tracks[t].highest, s) else {
                 continue
             }
-            if let Found(_) = rtp.history.get(mut p.tracks[t].history, index, now, MIN_RESEND_NS) {
+            if let Found(_) = rtp.history.get(mut p.tracks[t].history, index, now,
+                p.limits.session_profile.min_resend_ns) {
                 if let Some(rec) = rtp.history.entry(p.tracks[t].history, index) {
                     list.push(mut asks, RepairAsk(track: p.tracks[t].id, index: index, src: rec.src,
                         handle: rec.handle, from: rec.from, len: rec.len))

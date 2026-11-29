@@ -1,0 +1,147 @@
+/// Table widths and timers one peer session binds at open (RTC-6).
+pub type SessionProfile: key {
+    rewrite_ranges: u32,
+    rewrite_frames: u32,
+    nack_pairs: u32,
+    min_resend_ns: u64,
+    report_ns: u64,
+    queue_limit_ns: u64,
+    probe_retry_ns: u64,
+    probe_initial_ns: u64,
+    probe_initial_retry_ns: u64
+}
+
+pub const DEFAULT_SESSION: SessionProfile = SessionProfile(rewrite_ranges: 64, rewrite_frames: 64,
+    nack_pairs: 16, min_resend_ns: 10000000, report_ns: 1000000000, queue_limit_ns: 2000000000,
+    probe_retry_ns: 5000000000, probe_initial_ns: 5000000000, probe_initial_retry_ns: 1000000000)
+
+/// One stream's NACK must fit the 1,200-byte feedback packet after an empty
+/// receiver report (8 bytes), a 16-byte CNAME item (28) and its own header (12).
+pub const NACK_PAIRS_MAX: u32 = 288
+
+pub type SessionSettings {
+    /// Defaults to 64 ranges. Refuses zero.
+    /// Each down-track keeps this many sequence rewrite ranges. The session
+    /// price funds them for every down-track.
+    rewrite_ranges: Option[u32],
+    /// Defaults to 64 frames. Refuses zero.
+    /// Each down-track keeps this many rewritten frame records. The session
+    /// price funds them for every down-track.
+    rewrite_frames: Option[u32],
+    /// Defaults to 16 pairs. Refuses zero and more than 288, the most one
+    /// stream's NACK can carry in a feedback packet.
+    /// One feedback turn asks one stream for at most this many lost ranges.
+    nack_pairs: Option[u32],
+    /// Defaults to 10,000,000 nanoseconds. Refuses zero.
+    /// A packet is not resent again within this time.
+    min_resend_ns: Option[u64],
+    /// Defaults to 1,000,000,000 nanoseconds. Refuses zero.
+    /// The session sends its sender and receiver reports this often.
+    report_ns: Option[u64],
+    /// Defaults to 2,000,000,000 nanoseconds. Refuses zero.
+    /// The pacer drops media that would wait longer than this.
+    queue_limit_ns: Option[u64],
+    /// Defaults to 5,000,000,000 nanoseconds. Refuses zero.
+    /// After a probe cluster that left the target unchanged, the next waits this long.
+    probe_retry_ns: Option[u64],
+    /// Defaults to 5,000,000,000 nanoseconds. Refuses zero.
+    /// For this long after the first probe cluster the shorter initial retry applies.
+    probe_initial_ns: Option[u64],
+    /// Defaults to 1,000,000,000 nanoseconds. Refuses zero and more than
+    /// `probe_retry_ns`.
+    /// The wait between probe clusters during the initial period.
+    probe_initial_retry_ns: Option[u64],
+}
+
+/// The session profile bound a refusal names.
+pub type SessionBound: key = RewriteRanges | RewriteFrames | NackPairs | MinResendNs | ReportNs
+    | QueueLimitNs | ProbeRetryNs | ProbeInitialNs | ProbeInitialRetryNs
+
+/// The qualified setting a bound belongs to.
+pub fn bound_name(which: SessionBound) -> String {
+    match which {
+        RewriteRanges => string.from("place.sfu.rewrite_ranges"),
+        RewriteFrames => string.from("place.sfu.rewrite_frames"),
+        NackPairs => string.from("place.sfu.nack_pairs"),
+        MinResendNs => string.from("place.sfu.min_resend_ns"),
+        ReportNs => string.from("place.sfu.report_ns"),
+        QueueLimitNs => string.from("place.sfu.queue_limit_ns"),
+        ProbeRetryNs => string.from("place.sfu.probe_retry_ns"),
+        ProbeInitialNs => string.from("place.sfu.probe_initial_ns"),
+        ProbeInitialRetryNs => string.from("place.sfu.probe_initial_retry_ns"),
+    }
+}
+
+pub type SessionSettingsError = Data(std.data.DataError) | Range(String)
+
+/// Refuse a profile the session cannot honour, naming the setting.
+pub fn check_session(p: SessionProfile) -> Result[(), SessionBound] {
+    if p.rewrite_ranges == 0 {
+        return Error(RewriteRanges)
+    }
+    if p.rewrite_frames == 0 {
+        return Error(RewriteFrames)
+    }
+    if p.nack_pairs == 0 || p.nack_pairs > NACK_PAIRS_MAX {
+        return Error(NackPairs)
+    }
+    if p.min_resend_ns == 0 {
+        return Error(MinResendNs)
+    }
+    if p.report_ns == 0 {
+        return Error(ReportNs)
+    }
+    if p.queue_limit_ns == 0 {
+        return Error(QueueLimitNs)
+    }
+    if p.probe_retry_ns == 0 {
+        return Error(ProbeRetryNs)
+    }
+    if p.probe_initial_ns == 0 {
+        return Error(ProbeInitialNs)
+    }
+    if p.probe_initial_retry_ns == 0 || p.probe_initial_retry_ns > p.probe_retry_ns {
+        return Error(ProbeInitialRetryNs)
+    }
+    Ok(())
+}
+
+pub fn session_profile(settings: SessionSettings) -> Result[SessionProfile, SessionSettingsError] {
+    let mut p = DEFAULT_SESSION
+    if let Some(n) = settings.rewrite_ranges {
+        p.rewrite_ranges = n
+    }
+    if let Some(n) = settings.rewrite_frames {
+        p.rewrite_frames = n
+    }
+    if let Some(n) = settings.nack_pairs {
+        p.nack_pairs = n
+    }
+    if let Some(n) = settings.min_resend_ns {
+        p.min_resend_ns = n
+    }
+    if let Some(n) = settings.report_ns {
+        p.report_ns = n
+    }
+    if let Some(n) = settings.queue_limit_ns {
+        p.queue_limit_ns = n
+    }
+    if let Some(n) = settings.probe_retry_ns {
+        p.probe_retry_ns = n
+    }
+    if let Some(n) = settings.probe_initial_ns {
+        p.probe_initial_ns = n
+    }
+    if let Some(n) = settings.probe_initial_retry_ns {
+        p.probe_initial_retry_ns = n
+    }
+    check_session(p) ?=> |which| Range(bound_name(which))
+    Ok(p)
+}
+
+pub fn read_session(input: Bytes, envelope: std.data.Limits) -> Result[SessionProfile,
+    SessionSettingsError] {
+    let witness: std.data.Witness[SessionSettings] = std.data.witness("peer")
+    let settings = std.data.decode(witness, input, envelope) ?=> |take e| Data(take e)
+    session_profile(settings)
+}

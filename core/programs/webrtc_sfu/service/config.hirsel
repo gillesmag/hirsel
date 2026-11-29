@@ -180,7 +180,8 @@ fn media_plan(s: Settings, repair: webrtc_sfu.peer.RepairProfile, repair_slots: 
     let rtx_bytes = packets * webrtc_sfu.peer.SLOT
     let session = webrtc_sfu.peer.PeerLimits(sections: 16, down_tracks: s.down_tracks,
         rtx_bytes: rtx_bytes, pacer_packets: 256, start_bps: 300000, dtls_transport: transport,
-        repair_profile: repair, rtp_profile: webrtc_sfu.peer.DEFAULT_RTP_PROFILE)
+        repair_profile: repair, rtp_profile: webrtc_sfu.peer.DEFAULT_RTP_PROFILE,
+        session_profile: webrtc_sfu.peer.DEFAULT_SESSION)
     let units: u32 = int.widen(s.units)
     let participants: u32 = int.widen(s.participants)
     let sessions = (s.rooms * participants + units - 1) / units

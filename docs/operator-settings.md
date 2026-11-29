@@ -868,6 +868,60 @@ MoQ binds this `u64` at open. Defaults to 8,388,608 bytes. Refuses zero. Bounds 
 
 MoQ binds this `u32` at open. Defaults to 1,024 retained entries per track. Refuses zero. A new entry beyond this count or the session's evidence byte budget closes the session with INTERNAL_ERROR before delivering the object.
 
+<a id="place-sfu-rewrite-ranges"></a>
+
+## `place.sfu.rewrite_ranges`
+
+The SFU binds this `u32` at open. Defaults to 64 ranges. Refuses zero. Each down-track keeps this many sequence rewrite ranges. The session price funds them for every down-track.
+
+<a id="place-sfu-rewrite-frames"></a>
+
+## `place.sfu.rewrite_frames`
+
+The SFU binds this `u32` at open. Defaults to 64 frames. Refuses zero. Each down-track keeps this many rewritten frame records. The session price funds them for every down-track.
+
+<a id="place-sfu-nack-pairs"></a>
+
+## `place.sfu.nack_pairs`
+
+The SFU binds this `u32` at open. Defaults to 16 pairs. Refuses zero and more than 288, the most one stream's NACK can carry in a feedback packet. One feedback turn asks one stream for at most this many lost ranges.
+
+<a id="place-sfu-min-resend-ns"></a>
+
+## `place.sfu.min_resend_ns`
+
+The SFU binds this `u64` at open. Defaults to 10,000,000 nanoseconds. Refuses zero. A packet is not resent again within this time.
+
+<a id="place-sfu-report-ns"></a>
+
+## `place.sfu.report_ns`
+
+The SFU binds this `u64` at open. Defaults to 1,000,000,000 nanoseconds. Refuses zero. The session sends its sender and receiver reports this often.
+
+<a id="place-sfu-queue-limit-ns"></a>
+
+## `place.sfu.queue_limit_ns`
+
+The SFU binds this `u64` at open. Defaults to 2,000,000,000 nanoseconds. Refuses zero. The pacer drops media that would wait longer than this.
+
+<a id="place-sfu-probe-retry-ns"></a>
+
+## `place.sfu.probe_retry_ns`
+
+The SFU binds this `u64` at open. Defaults to 5,000,000,000 nanoseconds. Refuses zero. After a probe cluster that left the target unchanged, the next waits this long.
+
+<a id="place-sfu-probe-initial-ns"></a>
+
+## `place.sfu.probe_initial_ns`
+
+The SFU binds this `u64` at open. Defaults to 5,000,000,000 nanoseconds. Refuses zero. For this long after the first probe cluster the shorter initial retry applies.
+
+<a id="place-sfu-probe-initial-retry-ns"></a>
+
+## `place.sfu.probe_initial_retry_ns`
+
+The SFU binds this `u64` at open. Defaults to 1,000,000,000 nanoseconds. Refuses zero and more than `probe_retry_ns`. The wait between probe clusters during the initial period.
+
 <a id="place-rtp-bwe-start-ns"></a>
 
 ## `place.rtp.bwe.start_ns`

@@ -226,7 +226,8 @@ fn count_empty(reports: List[signal.PoolReport], from: u64, room: peer.RoomId, m
 fn empty_reclaim_run(net: Net, clock: Clock) waits {
     let session = peer.PeerLimits(sections: 8, down_tracks: 4, rtx_bytes: 1048576,
         pacer_packets: 64, start_bps: 300000, dtls_transport: peer.DTLS_DEFAULT,
-        repair_profile: peer.DEFAULT_REPAIR, rtp_profile: peer.DEFAULT_RTP_PROFILE)
+        repair_profile: peer.DEFAULT_REPAIR, rtp_profile: peer.DEFAULT_RTP_PROFILE,
+        session_profile: peer.DEFAULT_SESSION)
     let limits = revoke_limits()
     let cost = signal.room_cost(limits, session, law_client())
     let on0 = cost.replicated + cost.control + cost.bridge + cost.cascade

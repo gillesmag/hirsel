@@ -14,6 +14,7 @@ pkg_v1.Package(
         ("peer_fec.hirsel", "peer"),
         ("peer_offer.hirsel", "peer"),
         ("peer_repair.hirsel", "peer"),
+        ("peer_profile.hirsel", "peer"),
         ("router.hirsel", "router"),
         ("router_route.hirsel", "router"),
         ("router_remote.hirsel", "router"),
