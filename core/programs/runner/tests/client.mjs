@@ -464,7 +464,7 @@ export async function laws(codec, only, mutant, entries, http) {
     const args=bytes(7),a=h.client.call(want,args,x=>x);args[0]=0;
     const b=h.client.call(want,bytes(8),x=>x),c=h.client.call(want,bytes(9),x=>x);
     await settle();
-    const sent=()=>h.server.calls.map(({frame:{values:[id,p,,,arg]}})=>[streamKey(id),p,arg[0]]);
+    const sent=()=>h.server.calls.map(({frame:{stream,p,arg}})=>[streamKey(stream),p,arg[0]]);
     const [ka,kb]=sent().map(([k])=>k);
     assert.notEqual(ka,kb);
     assert.deepEqual(sent(),[[ka,0n,7],[kb,0n,8]],'the third call waits for a unit');
@@ -536,7 +536,7 @@ export async function laws(codec, only, mutant, entries, http) {
     const a=h.client.call(want,bytes(7),x=>x),b=h.client.call(want,bytes(8),x=>x,{deadlineMs:1000});
     const stop=new AbortController(),c=h.client.call(want,bytes(9),x=>x,{signal:stop.signal});
     await settle();
-    const [ia,ib,ic]=h.server.calls.map(({frame})=>frame.values[0]);
+    const [ia,ib,ic]=h.server.calls.map(({frame})=>frame.stream);
     assert.deepEqual(h.server.calls.map(({frame})=>frame),[call(ia,0n,7),call(ib,0n,8,0,1000),call(ic,0n,9)]);
     // The place refuses b's send at b's own deadline: b is refused, its position stays free,
     // and nothing is resent for it.
@@ -558,8 +558,8 @@ export async function laws(codec, only, mutant, entries, http) {
     h.server.close(h.server.sockets[0],1001);await settle();await h.time.advance(50);await settle();
     const replayed=h.server.calls.slice(3);
     assert(replayed.every(({socket})=>socket===h.server.sockets[1]));
-    assert.deepEqual(replayed.map(({frame})=>frame).sort((x,y)=>x.values[4][0]-y.values[4][0]),before,'each key once, same stream and position');
-    for(const {frame:{values:[id,p,,,arg]}} of replayed.reverse())h.server.answer(h.server.sockets[1],id,p,returned(arg[0]+10));
+    assert.deepEqual(replayed.map(({frame})=>frame).sort((x,y)=>x.arg[0]-y.arg[0]),before,'each key once, same stream and position');
+    for(const {frame:{stream,p,arg}} of replayed.reverse())h.server.answer(h.server.sockets[1],stream,p,returned(arg[0]+10));
     await settle();
     assert.deepEqual(await Promise.all(calls),[returned(17),returned(18),returned(19)]);
     await h.time.advance(60000);assert.equal(h.server.calls.length,6);h.server.check();
@@ -567,7 +567,7 @@ export async function laws(codec, only, mutant, entries, http) {
   tests.no_stale_lane_completion_after_reconnect=async()=>{
     const h=await setup();await ready(h);
     let settled=0;const calls=[7,8].map(n=>h.client.call(want,bytes(n),x=>x).then(o=>{settled++;return o;}));await settle();
-    const rows=h.server.calls.map(({frame:{values:[stream,p]}})=>({stream,p,outcome:returned(99)}));
+    const rows=h.server.calls.map(({frame:{stream,p}})=>({stream,p,outcome:returned(99)}));
     const previous=h.server.sockets[0];
     h.server.close(previous,1001);await settle();await h.time.advance(50);await settle();
     assert.equal(h.server.calls.length,4);
@@ -592,10 +592,26 @@ export async function laws(codec, only, mutant, entries, http) {
     assert.deepEqual(h.server.calls.at(-1).frame,call(savedStream(h.storage.raw).id,0n,7));
     h.server.answer(h.server.sockets.at(-1),0,0n,returned(7));await settle();await a;
     h.server.check();
-    const gone=await setup();await ready(gone);
-    gone.server.placed=false;gone.server.close(gone.server.sockets[0],1001);await settle();await gone.time.advance(50);
-    gone.server.emit(gone.server.sockets.at(-1),{tag:'Placed',value:{tag:'Gone'}});await settle();await gone.time.advance(120000);
-    assert.equal(gone.client.state,'Incompatible');assert.equal(gone.server.sockets.length,2);
+  };
+  tests.gone_entry_does_not_resend_or_disable_other_entries=async()=>{
+    const h=await setup(new Memory(),{wants:[want,other],kinds:['transact','transact']});await ready(h);
+    const pending=h.client.call(want,bytes(7),x=>x);await settle();
+    assert.equal(h.server.calls.length,1);
+    h.server.placed=false;h.server.close(h.server.sockets[0],1001);await settle();await h.time.advance(50);
+    const latest=h.server.sockets.at(-1);
+    h.server.emit(latest,{tag:'Placed',value:{tag:'Gone'}});
+    h.server.emit(latest,{tag:'Placed',value:{tag:'Ready',value:1}});
+    await ready(h);
+    const gone={tag:'Failed',value:{tag:'Gone'}};
+    assert.deepEqual(await pending,gone);
+    assert.deepEqual(await h.client.call(want,bytes(8),x=>x),gone);
+    assert.equal(h.server.calls.length,1,'the gone entry must send neither pending nor fresh calls');
+    const live=h.client.call(other,bytes(9),x=>x);await settle();
+    assert.equal(h.server.calls.length,2);
+    const {socket,frame:{stream,p,slot,arg}}=h.server.calls[1];
+    assert.equal(socket,latest);assert.equal(slot,1);assert.deepEqual(arg,bytes(9));
+    h.server.answer(latest,stream,p,returned(9));
+    assert.deepEqual(await live,returned(9));h.server.check();
   };
   // Close 1008 before Welcome is the place's binding refusing the Hello: its own terminal
   // state, not Incompatible, naming the missing credential when none was sent.
@@ -1365,7 +1381,7 @@ export async function laws(codec, only, mutant, entries, http) {
     h.server.close(h.server.sockets[0],1001);answer=true;await settle();await h.time.advance(50);await settle();
     const replayed=h.server.calls.slice(3).map(({frame})=>frame);
     assert.equal(replayed.length,3);
-    const byArg=(x,y)=>x.values[4][0]-y.values[4][0];
+    const byArg=(x,y)=>x.arg[0]-y.arg[0];
     assert.deepEqual(replayed.sort(byArg),before.sort(byArg),'each outbox key is replayed once');
     assert.deepEqual(await Promise.all(calls),[returned(7),returned(8),returned(9)]);
     assert.equal(store.effects,3);

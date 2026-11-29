@@ -93,7 +93,7 @@ export function optimisticLaws({setup,ready,want,bytes,row,group,batch,settle,re
       await settle();
     };
     // Answers the i-th Call the server received: each in-flight call has its own stream.
-    const done=(i,outcome=returned(8))=>{const [stream,p]=h.server.calls[i].frame.values;return {stream,p,outcome};};
+    const done=(i,outcome=returned(8))=>{const {stream,p}=h.server.calls[i].frame;return {stream,p,outcome};};
     await emit(1,second ? [0,1] : [0],
       [group(0,[row(0,1,10)],bytes(4)),...(second ? [group(1,[row(0,1,20)])] : [])]);
     const call=optimistic=>h.client.call(want,bytes(8),x=>x,{optimistic});

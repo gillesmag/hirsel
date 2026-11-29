@@ -671,7 +671,7 @@ The release is the place's **release identity** and the encoded `Describe` that 
   - unchanged: `Ready`;
   - a defaulted field added to A: `Resolve(slot, writer_args)`;
   - a changed R or a changed published row: requires the matching result and slot schemas under SEM-10; otherwise Gone;
-  - a renamed or removed entry, a changed type path or a package major: `Placed(Gone)` for that want. There is no `Upgrade` frame: the frame grammar has none. The TypeScript SDK client treats one `Placed(Gone)` as `Incompatible` and stops before it sends its pending call; reloading the bindings is the page's or the bundler's job.
+  - a renamed or removed entry, a changed type path or a package major: `Placed(Gone)` for that want. The TypeScript SDK resolves pending and fresh calls to that entry with `Failed(Gone)` locally. It retires the stream of a pending recovered call without resending it. Other placed entries remain usable.
 - **Rollback (D2).** An old reader must match the result and slot schemas under SEM-10. An incompatible entry is Gone. Opening a catalog whose table schema the older code cannot declare gives `Missing("schema")`; rolling back requires an explicit migration to the accepted schema.
 
 <a id="7-recording-r5"></a>
