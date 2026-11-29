@@ -500,8 +500,6 @@ def main():
     host = out / 'host'
     host.mkdir(exist_ok=True)
     identity = json.loads(args.artifacts.read_text())
-    check(identity['compiler'], identity)
-    check(identity['runtime'], identity)
     cc = ROOT / 'tools/buck2/toolchains/llvm-files/bin/hirsel-clang'
     runtime = identity['runtime']
     suffix = ''
@@ -509,12 +507,15 @@ def main():
         if 'allocation_runtime' not in identity:
             p.error('--allocations needs artifacts built with --allocation-counter')
         runtime = identity['allocation_runtime']
-        check(runtime, identity)
         suffix = '-allocations'
     env = os.environ | {'HIRSEL_MEMORY_LIMIT': '2G',
                         'LD_LIBRARY_PATH': str(ROOT / 'tools/buck2/toolchains/llvm-files/lib')}
     profiles = args.profile or PROFILES
     if args.prepare:
+        # Only preparation executes the pinned compiler and runtime. A measure run executes the
+        # prepared binaries, which may be on another host (the board measures on Boat).
+        check(identity['compiler'], identity)
+        check(runtime, identity)
         build_env = env | {'HIRSEL_MEMORY_LIMIT': os.environ.get('HIRSEL_MEMORY_LIMIT', '2G')}
         if args.allocations:
             cc = allocation_linker(cc, out)

@@ -4,6 +4,7 @@ from decimal import Decimal
 import io
 import json
 from pathlib import Path
+import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -26,6 +27,11 @@ from bench.srtp import cost as srtp
 from bench.turn import cost as turn
 
 CAP = ROOT / "tools/capped"
+BOAT = ROOT / "tools/boat-dispatch"
+# A Disk Store VM lives for every phase invocation at its deadline, plus upload and fetch.
+DISK_STORE_TTL = 900 + len(store_disk_bench.PROFILES) * int(sum(
+    store_disk_bench.DEADLINES_S[phase] * len(store_disk_bench.phase_indexes(phase))
+    for phase in store_disk_bench.PHASES))
 JOBS = 4
 BUNDLE = "//:hirsel-toolchain"
 NOTES_ORIGIN = "https://github.com/hirsel-lang/lash-hirsel.git"
@@ -208,7 +214,43 @@ def store_rows(board, out, env, artifacts, goal, name, *options):
         run_script(script, out.with_name(f"{out.name}-build"), env, *flags, "--prepare")
         run_script(script, out, env, *flags, "--measure", allow_gate_fail=True)
         samples = receipt.read(work / "samples.json")
-        receipt.write(out.with_suffix(".json"), samples)
+    store_samples(board, out, goal, samples)
+
+
+def disk_store_rows(board, out, env, artifacts):
+    """Compile here and measure on a Boat VM: store benches never run on the shared build host.
+
+    The binaries bake their host directory, so the guest copies the prepared work directory to
+    the same absolute path, on its own tmpfs like the local fixtures the phase deadlines assume.
+    """
+    with tempfile.TemporaryDirectory(prefix="hirsel-board-store-disk-", dir="/dev/shm") as scratch:
+        scratch = Path(scratch)
+        work = scratch / "work"
+        script = "core/tools/store_disk_bench.py"
+        run_script(script, out.with_name(f"{out.name}-build"), env, "--out", work, "--artifacts", artifacts,
+                   "--unshielded", "--prepare")
+        bundle = scratch / "bundle"
+        tracked = subprocess.check_output(["git", "ls-files", "-z", "--", "core/tools/*.py", "tools/*.py", "tools/capped"],
+                                          cwd=ROOT, text=True)
+        for name in [*filter(None, tracked.split("\0")), *(f"work/{name}" for name in
+                                                            ("dev", "release", "environment.json"))]:
+            (bundle / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(scratch / name if name.startswith("work/") else ROOT / name, bundle / name)
+        shutil.copy2(artifacts, bundle / "artifacts.json")
+        guest = shlex.quote(str(work))
+        command = (f"sudo -n sysctl -q kernel.perf_event_paranoid=1 && mkdir -p {guest} && cp -a work/. {guest}/ && "
+                   f"{{ HIRSEL_MEMORY_LIMIT=2G HIRSEL_JOBS={JOBS} LC_ALL=C python3 {script} --out {guest} "
+                   f"--artifacts artifacts.json --unshielded --measure; status=$?; "
+                   f"cp {guest}/samples.json work/ && exit $status; }}")
+        run_script(BOAT, out, env, "--ttl", str(DISK_STORE_TTL), "--log-dir", out.with_name(f"{out.name}-boat-logs"),
+                   "--bundle-cache", scratch / "cache", "--fetch", f"work/samples.json:{out}",
+                   "board-store-disk", bundle, command, allow_gate_fail=True)
+        samples = receipt.read(out / "samples.json")
+    store_samples(board, out, "Disk Store", samples)
+
+
+def store_samples(board, out, goal, samples):
+    receipt.write(out.with_suffix(".json"), samples)
     for row in samples:
         label = f"{row['profile']}/{row['workload']}"
         if goal == "Disk Store":
@@ -344,8 +386,7 @@ def collect(board, artifact_file, artifacts):
     board.attempt("TURN counters", media_rows, board, out / "turn", env, "TURN", "--counters-only")
     board.attempt("Memory Store counters", store_rows, board, out / "store", env,
                   artifact_file, "Memory Store", "store_bench", "--only-language", "hirsel")
-    board.attempt("Disk Store counters", store_rows, board, out / "store-disk", env,
-                  artifact_file, "Disk Store", "store_disk_bench")
+    board.attempt("Disk Store counters", disk_store_rows, board, out / "store-disk", env, artifact_file)
     board.attempt("Multicore S0 counters", multicore_rows, board, out / "s0", env, artifacts)
     toolchain = board.attempt("Counter toolchain build", lambda: build_outputs([BUNDLE], threads=JOBS)[BUNDLE])
     if toolchain:
