@@ -217,6 +217,24 @@ The `hirsel-board.timer` user unit starts the board at 03:15 UTC. A failed
 service appends an alert to `~/.local/share/hirsel-board/alerts/<UTC-date>.txt`
 and `followups.md`.
 
+### Weekly A/A noise floors
+
+`tools/board-aa-floors.sh` runs the counter tier three times at one
+origin/main commit and writes `~/.local/share/hirsel-board/floors.json`: each
+counter row's spread between its lowest and highest run, per metric, as a
+percentage of the lowest. Nothing reads it yet. It is the evidence for
+per-row limits in place of the fixed +2% and +5%, and for gating cycles and
+cache misses. The units ship disabled. To enable the job, an operator must:
+
+1. clone a clean checkout at `~/.local/share/hirsel-board/aa-main`;
+2. link `tools/hirsel-board-aa.service` and `tools/hirsel-board-aa.timer`
+   into `~/.config/systemd/user/`;
+3. run `systemctl --user daemon-reload` and
+   `systemctl --user enable --now hirsel-board-aa.timer`.
+
+The timer fires on Sundays at 12:00 UTC. The script waits on the nightly lock,
+so it never overlaps a nightly board.
+
 ## Screen two revisions on Boat
 
 The screen checks one Hirsel workload per runtime family: AWFY Bounce,

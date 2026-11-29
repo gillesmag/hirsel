@@ -32,7 +32,9 @@ COMPARE = re.compile(rf"(.+) {NUMERIC} -> {NUMERIC}( B/session| B| KiB)? \(.*")
 TIME_WINDOW = 7
 WEEKLY_GOAL = "Weekly capacity"
 # Noisy metrics go through the seven-sample trend test instead of the step test.
-TRENDED = ("seconds", "wall_seconds", "kernel_instructions")
+# Hardware counters ride beside instructions:u without a gate, so the trend test is their only detector.
+HARDWARE = ("cycles", "cache_misses", "dtlb_load_misses")
+TRENDED = ("seconds", "wall_seconds", "kernel_instructions", *HARDWARE)
 
 
 def read(path):
@@ -75,7 +77,7 @@ def samples(report):
         for side, sample in row["samples"].items():
             if sample.get("status") != "ok":
                 continue
-            fields = set(row["metrics"]) | ({"seconds", "max_rss_kib"} & sample.keys())
+            fields = set(row["metrics"]) | ({"seconds", "max_rss_kib", *HARDWARE} & sample.keys())
             contract = json.dumps([
                 report.get("pins"),
                 [receipt.get(field) for field in ("mode", "argv", "flags", "fixture_sha256")],

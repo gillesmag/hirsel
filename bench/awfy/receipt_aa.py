@@ -2,7 +2,7 @@
 from decimal import Decimal
 from statistics import median
 
-from receipt import INSTRUCTION_LIMIT, candidate_identity, change, compare, cycle_count, match_rows, read
+from receipt import GUARD_B_INSTRUCTION_LIMIT, candidate_identity, change, compare, cycle_count, match_rows, read
 
 
 def compare_command(args):
@@ -12,7 +12,7 @@ def compare_command(args):
             if args.threshold is not None:
                 raise ValueError("paired A/A reports a trend and does not take --threshold")
             return compare_aa_runs(before, after)
-    limit = INSTRUCTION_LIMIT if args.threshold is None else args.threshold
+    limit = GUARD_B_INSTRUCTION_LIMIT if args.threshold is None else args.threshold
     return compare(args.baseline, args.candidate, limit, aa=args.aa)
 
 

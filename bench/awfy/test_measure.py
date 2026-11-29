@@ -344,7 +344,7 @@ class BoardCompletion(unittest.TestCase):
                 board_counters.store_samples(board, root / name / "store", board_counters.TMPFS_STORE, [{
                     "profile": "dev", "workload": "R5", "indexes": 0, "complete": True, "censored": None,
                     "instruction_active_percent": 100, "instructions": instructions,
-                    "done_result": commits, "wall_ns": 10_000_000_000}])
+                    "done_result": commits, "wall_ns": 10_000_000_000, "counts": {}, "active": {}}])
                 reports[name] = board.report
             for name, value, status in (("faster", 10_000, "pass"), ("costlier", 10_240, "fail")):
                 gate, = (gate for gate in board_counters.compare(reports[name], reports["base"])

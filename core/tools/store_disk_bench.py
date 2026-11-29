@@ -15,7 +15,7 @@ import sys
 import time
 
 from measurement_artifacts import allocation_linker, check, phase_allocations
-from omap_bench import OutputReader, PhaseTimeout, command, kill_process_group, measure, timeout_fields, wait_process
+from omap_bench import PHASE_EVENTS, OutputReader, PhaseTimeout, command, kill_process_group, measure, timeout_fields, wait_process
 from std_native import ROOT
 from store_r6 import Manifest, check_r6
 from store_tests import inputs
@@ -60,7 +60,7 @@ FSYNC_EVENTS = 'instructions:u,instructions:k'
 def fsync_result(row):
     """Kernel instructions cover the target's fsync and write paths; both counters must run throughout."""
     kernel = row['counts'].get('instructions:k')
-    if row['complete'] and (kernel is None or row['kernel_active_percent'] != 100):
+    if row['complete'] and (kernel is None or row['active'].get('instructions:k') != 100):
         row.update(complete=False, censored='kernel instruction counter missing or multiplexed')
     row['kernel_instructions'] = kernel
 
@@ -617,7 +617,7 @@ def main():
                         with hold(REGIMES, BOARD) if args.timing_hold else nullcontext():
                             row = measure([out / (profile + suffix), mode, str(index)], out, env, tag, n,
                                           host_directory=host, events=(None if args.allocations else
-                                                                       FSYNC_EVENTS if args.fsync else 'instructions:u'),
+                                                                       FSYNC_EVENTS if args.fsync else PHASE_EVENTS),
                                           before_phase=before_phase if mode == 'R6' else None,
                                           unshielded=args.unshielded, deadline_s=deadlines[mode], phase=mode)
                         text = (out / tag / 'stdout').read_text()

@@ -9,7 +9,7 @@ from pathlib import Path
 import subprocess
 
 from measurement_artifacts import check
-from omap_bench import command, measure
+from omap_bench import PHASE_EVENTS, command, measure
 from std_native import ROOT
 from store_tests import inputs
 
@@ -101,6 +101,7 @@ def main():
                         for sample in range(args.samples):
                             row = measure(argv, out, env, tag + ('-' + str(sample) if args.samples > 1 else ''), EXPECTED[mode],
                                           recording=args.profile, host_directory=host,
+                                          events=PHASE_EVENTS,
                                           unshielded=args.unshielded)
                             row.update(language=language, profile=profile, workload=mode, artifacts=identity)
                             rows.append(row)

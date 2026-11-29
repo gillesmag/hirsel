@@ -27,8 +27,9 @@ from timing_shield import file_locks, hold, measurement_affinity
 
 VERSION = 6
 REFUSED = 2
-INSTRUCTION_LIMIT = Decimal("0.5")
+INSTRUCTION_LIMIT = Decimal(2)  # nightly board; a paired same-VM A/B uses Guard B's +0.5%
 RSS_LIMIT = 5
+GUARD_B_INSTRUCTION_LIMIT = Decimal("0.5")
 GUARD_B_CYCLE_RATIO = Decimal("1.03")
 INVALID_RECEIPT = (KeyError, OSError, ValueError, TypeError, AttributeError, re.error)
 ARTIFACT_HASHES = ("compiler_sha256", "runtime_archive_sha256")
@@ -805,7 +806,7 @@ def pair_samples(args):
     report = pair_report(args, "A/B" if comparing else "A/A", args.aa)
     out.mkdir(parents=True)
     target = out / "pairs.json"
-    limit = INSTRUCTION_LIMIT if args.threshold is None else args.threshold
+    limit = GUARD_B_INSTRUCTION_LIMIT if args.threshold is None else args.threshold
     if not comparing:
         limit = None
     failed = False

@@ -17,6 +17,7 @@ import build
 import receipt
 from measurement_artifacts import build_outputs
 from measure import sample
+from omap_bench import hardware_counts
 import store_bench
 import store_disk_bench
 
@@ -74,7 +75,8 @@ NOTE = ("The unshielded tier gates instructions (per commit for R5) at +2% and N
         "promoted baseline, or over the newest history value when no baseline has the row, packet allocations at "
         "zero, launcher and platform FDs and threads at their starting counts, and every row under its absolute "
         "ceiling (600 s wall time, 1,000,000 instructions per packet, 2 GiB Notes peak RSS). Store phases run on "
-        "tmpfs. The disk fsync row's wall time and kernel instructions and Notes patch work are trends.")
+        "tmpfs and also count cycles, cache misses and dTLB load misses as trends. The disk fsync row's wall time "
+        "and kernel instructions and Notes patch work are trends.")
 
 
 def fields_for(goal, row, values):
@@ -112,8 +114,8 @@ def limit_for(metric, sample, previous):
         return sample["starting"][metric]
     ceiling = CEILINGS.get(metric)
     if metric in RELATIVE and previous is not None and metric in previous:
-        increase = Decimal("1.05") if metric == "peak_rss_kib" else Decimal("1.02")
-        relative = Decimal(str(previous[metric])) * increase
+        percent = receipt.RSS_LIMIT if metric == "peak_rss_kib" else receipt.INSTRUCTION_LIMIT
+        relative = Decimal(str(previous[metric])) * (1 + Decimal(percent) / 100)
         return relative if ceiling is None else min(relative, Decimal(ceiling))
     return None if ceiling is None else Decimal(ceiling)
 
@@ -276,9 +278,10 @@ def store_vm_rows(board, out, env, artifacts):
 def store_values(goal, row):
     if goal == FSYNC_STORE:
         return {"wall_seconds": row["wall_ns"] / 1e9, "kernel_instructions": row["kernel_instructions"]}
+    # Cycles and cache and dTLB misses ride beside the gated instructions as history trends.
     if row["workload"] == "R5":
-        return {PER_COMMIT: row["instructions"] / row["done_result"]}
-    return {"instructions": row["instructions"]}
+        return {PER_COMMIT: row["instructions"] / row["done_result"], **hardware_counts(row)}
+    return {"instructions": row["instructions"], **hardware_counts(row)}
 
 
 def store_samples(board, out, goal, samples):

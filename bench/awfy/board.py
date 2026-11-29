@@ -54,7 +54,6 @@ STARTUP = {
     "pool": ("List", "AWFY pool/index (List)"),
     "arena": ("CLBG::Nbody", "LangArena (CLBG::Nbody)"),
 }
-INSTRUCTION_LIMIT = Decimal(2)
 SIZE_LIMIT = 2048
 CHECKBOX_METRICS = {
     "converge": "toggles_per_second",
@@ -243,7 +242,7 @@ class Board:
             absent |= measured["failures"].keys() - blocked.keys()
             with redirect_stdout(output), redirect_stderr(output):
                 instructions = receipt.compare(
-                    baseline, self.out / "board.json", INSTRUCTION_LIMIT,
+                    baseline, self.out / "board.json", receipt.INSTRUCTION_LIMIT,
                     expected=measured["expected_rows"], blocked=blocked, absent=absent)
         except receipt.OlderBoardReceipt as error:
             instructions = receipt.REFUSED
@@ -255,7 +254,7 @@ class Board:
             print(f"REFUSED ({error})", file=output)
         status = (board_baseline.COMPARISON_PASSED, "Instruction or peak RSS regression", "Refused")[instructions]
         details = output.getvalue().splitlines()
-        details += board_baseline.unpaired_changes(reference, self.report, details, INSTRUCTION_LIMIT)
+        details += board_baseline.unpaired_changes(reference, self.report, details, receipt.INSTRUCTION_LIMIT)
         self.report["instruction_comparison"] = {"status": status, "details": details, **receipt_change}
 
         size, checkbox = [], []

@@ -29,6 +29,18 @@ DEPENDENCIES = [
     ('rand_xoshiro', '0.6.0', ['rand_core'], []),
     ('im', '15.1.0', ['typenum', 'bitmaps', 'sized_chunks', 'rand_core', 'rand_xoshiro'], []),
 ]
+# Microarchitecture counters counted beside instructions:u in the Store phases. The board
+# trends them and gates none: node size and slot stride add misses, not instructions.
+HARDWARE_EVENTS = {'cycles:u': 'cycles', 'cache-misses:u': 'cache_misses', 'dTLB-load-misses:u': 'dtlb_load_misses'}
+PHASE_EVENTS = ','.join(('instructions:u', *HARDWARE_EVENTS))
+
+
+def hardware_counts(row):
+    """Hardware counts that ran for the whole phase; a multiplexed estimate is dropped."""
+    return {name: row['counts'][event] for event, name in HARDWARE_EVENTS.items()
+            if row['counts'].get(event) is not None and row['active'].get(event) == 100}
+
+
 EXPECTED = {'overwrite': 5000050000, 'insert': 100000, 'lookup': 5000050000, 'range': 5000000000, 'snapshots': 500500, 'bulk': 100000, 'unwrap': 100000, 'unique': 100000}
 
 
@@ -375,7 +387,7 @@ def measure(argv, directory, env, tag, expected, recording=False, host_directory
           and (not use_perf or recording or instructions is not None))
     row = dict(tag=tag, exit=code, complete=ok, instructions=instructions, counts=counts,
                instruction_active_percent=active.get(event),
-               kernel_active_percent=active.get('instructions:k'),
+               active=active,
                done_result=int(match[1]) if match else None,
                wall_ns=int(match[2]) if match and use_perf else None,
                resident_before_kib=start_resident['VmRSS'] if start_resident else None,

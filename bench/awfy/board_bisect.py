@@ -14,7 +14,7 @@ import sys
 import tempfile
 
 import screen
-from board import INSTRUCTION_LIMIT
+from receipt import INSTRUCTION_LIMIT
 
 ROOT = Path(__file__).resolve().parents[2]
 PREPARE = ("import runpy,sys; sys.path.insert(0, 'bench/awfy'); "
