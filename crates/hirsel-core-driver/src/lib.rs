@@ -199,6 +199,7 @@ pub struct CheckProduct {
     test_entries: BTreeMap<DefPath, Result<native::EntryDecl, String>>,
     /// Closed `pub fn` and entry PACK-14/15 exports captured during check.
     pub pack_exports: BTreeMap<DefPath, PackExportDecl>,
+    export_declarations: BTreeMap<DefPath, hirsel_core_ir::normal::ExportDeclaration>,
     pub(crate) program_exports: Option<BTreeMap<String, ProgramExport>>,
     headers: Arc<reuse::Headers>,
     /// Each computed constant's evaluation, by path and target (LANG-20).
@@ -229,6 +230,7 @@ impl CheckProduct {
             native_entry: None,
             test_entries: BTreeMap::new(),
             pack_exports: BTreeMap::new(),
+            export_declarations: BTreeMap::new(),
             program_exports: None,
             headers: Arc::default(),
             constant_values: Arc::default(),
@@ -957,34 +959,13 @@ impl Driver {
                 let fd = &p.fns[f];
                 let want_export = request.entry.as_ref() == Some(&fd.path)
                     || pack_exports.contains(&fd.path)
-                    || program_exports
-                        .as_ref()
-                        .is_some_and(|rows| rows.values().any(|row| row.path == fd.path));
-                if want_export
-                    && fd.body.is_some()
-                    && !fd.is_test
-                    && fd.drop_of.is_none()
-                    && fd.clone_of.is_none()
-                    && !fd.has_region_parameters
-                    && !fd.generics.iter().any(|g| !g.region)
-                {
-                    let mut em = Emitter::new();
-                    if let Some(meta) = em.emit_pack_export(&p, f, &[]) {
-                        em.seal();
-                        result.pack_exports.insert(
-                            fd.path.clone(),
-                            PackExportDecl {
-                                path: fd.path.clone(),
-                                adapter_symbol: meta.adapter_symbol,
-                                entry_identity: meta.entry_identity,
-                                descriptor_symbol: meta.descriptor_symbol,
-                                signature: meta.signature,
-                                waits: meta.waits,
-                                module: Arc::new(em.module),
-                                declaration: None,
-                            },
-                        );
-                    }
+                    || program_exports.as_ref().is_some_and(|rows| {
+                        rows.values().any(|row| {
+                            row.role == ProgramExportRole::Publish && row.path == fd.path
+                        })
+                    });
+                if want_export {
+                    result.collect_pack_export(&p, f);
                 }
             }
             let test_sources = modules

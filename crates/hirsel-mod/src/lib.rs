@@ -94,8 +94,9 @@ pub fn rows_digest() -> ContentHash {
 /// by an image's `CauseData` and stop custody. Revision 6 admits ordered Arc release
 /// under the same metered class as the other Arc operations. Revision 7 admits
 /// reading the current task's root byte limit under this class. Revision 8 uses
-/// PROG-9 version 2 identities in native descriptors.
-pub const ABI: u32 = 8;
+/// PROG-9 version 2 identities in native descriptors. Revision 9 requires PACK-15
+/// callback custody for result places and mutable loans.
+pub const ABI: u32 = 9;
 
 /// The runtime ABI digest of this build: [`ABI`] and the row table.
 pub fn abi() -> ContentHash {

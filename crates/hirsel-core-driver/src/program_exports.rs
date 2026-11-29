@@ -24,7 +24,6 @@ pub struct PackExportDecl {
     pub signature: ContentHash,
     pub waits: bool,
     pub module: Arc<hirsel_core_ir::Module>,
-    pub(crate) declaration: Option<hirsel_core_ir::normal::ExportDeclaration>,
 }
 
 pub(crate) fn declared(request: &crate::CheckRequest) -> Option<BTreeMap<String, ProgramExport>> {
@@ -78,11 +77,13 @@ pub(crate) fn check(
         let capabilities = function.params.iter().fold(0, |mask, p| {
             mask | crate::reachability::authority::held_capabilities(program, p.ty)
         });
-        match export.role {
+        let digest = match export.role {
             ProgramExportRole::Replay => {
                 let replay = matches!(program.types.kind(function.result),
                     TyKind::Adt(id, args) if args.len() == 2 && program.decls[id.index()].path == replay_type);
                 if !replay
+                    || function.body.is_none()
+                    || function.generics.iter().any(|g| !g.region)
                     || !function.params.is_empty()
                     || !program.index.supplied_by_toolchain(&replay_type.0.package)
                 {
@@ -90,29 +91,66 @@ pub(crate) fn check(
                         "Replay requires fn() -> runner.ReplayEntry[G, H] from the toolchain runner",
                     ));
                 }
+                hirsel_core_front::Emitter::new()
+                    .replay_factory_digest(program, function.callable)
+                    .ok_or_else(|| fail("Replay requires a closed factory signature"))?
             }
             ProgramExportRole::Publish => {
                 if capabilities != 0 {
                     return Err(fail("Publish cannot take a capability parameter"));
                 }
+                product
+                    .pack_exports
+                    .get(&export.path)
+                    .ok_or_else(|| fail("Publish requires an admitted PACK-15 signature"))?
+                    .signature
             }
-        }
-        let Some(meta) = product.pack_exports.get_mut(&export.path) else {
-            return Err(fail("export requires a closed PACK-15 signature"));
         };
-        meta.declaration = Some(hirsel_core_ir::normal::ExportDeclaration {
-            public: true,
-            waits: function.waits,
-            parameters: u32::try_from(function.params.len())
-                .map_err(|_| fail("export has too many source parameters"))?,
-            capability_kinds: capabilities,
-            adapter: meta.signature,
-        });
+        product.export_declarations.insert(
+            export.path.clone(),
+            hirsel_core_ir::normal::ExportDeclaration {
+                public: true,
+                waits: function.waits,
+                parameters: u32::try_from(function.params.len())
+                    .map_err(|_| fail("export has too many source parameters"))?,
+                capability_kinds: capabilities,
+                adapter: digest,
+            },
+        );
     }
     Ok(())
 }
 
 impl CheckProduct {
+    pub(crate) fn collect_pack_export(&mut self, program: &Program<'_>, item: usize) {
+        let fd = &program.fns[item];
+        if fd.body.is_none()
+            || fd.is_test
+            || fd.drop_of.is_some()
+            || fd.clone_of.is_some()
+            || fd.has_region_parameters
+            || fd.generics.iter().any(|g| !g.region)
+        {
+            return;
+        }
+        let mut emitter = hirsel_core_front::Emitter::new();
+        if let Some(meta) = emitter.emit_pack_export(program, item, &[]) {
+            emitter.seal();
+            self.pack_exports.insert(
+                fd.path.clone(),
+                PackExportDecl {
+                    path: fd.path.clone(),
+                    adapter_symbol: meta.adapter_symbol,
+                    entry_identity: meta.entry_identity,
+                    descriptor_symbol: meta.descriptor_symbol,
+                    signature: meta.signature,
+                    waits: meta.waits,
+                    module: Arc::new(emitter.module),
+                },
+            );
+        }
+    }
+
     pub(crate) fn walk_program_exports(
         &self,
         entry: &DefPath,

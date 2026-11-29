@@ -43,6 +43,25 @@ impl Emitter {
         t: &mut impl TyRead,
         callable: TyId,
     ) -> Option<(Signature, ContentHash, bool)> {
+        if !super::pack_witness::pack_outputs_admitted(p, t, callable, |_| false) {
+            return None;
+        }
+        self.pack_signature(p, t, callable)
+    }
+
+    /// Offline Replay links its factory and callbacks together. Its release annex
+    /// binds the source and ABI digest without making the factory loadable.
+    pub fn replay_factory_digest(&mut self, p: &Program, callable: TyId) -> Option<ContentHash> {
+        self.pack_signature(p, &mut Local::new(&p.types), callable)
+            .map(|(_, digest, _)| digest)
+    }
+
+    fn pack_signature(
+        &mut self,
+        p: &Program,
+        t: &mut impl TyRead,
+        callable: TyId,
+    ) -> Option<(Signature, ContentHash, bool)> {
         let TyKind::Fn(parameters, result, waits, Callable::Plain) = t.kind(callable).clone()
         else {
             return None;

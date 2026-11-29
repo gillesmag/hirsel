@@ -20,6 +20,60 @@ fn text(bytes: &mut Vec<u8>, s: &str) -> Option<()> {
     Some(())
 }
 
+/// Only stored values cross in the result place or through a mutable loan.
+/// A Code or CodeSlot owns its backing. Its signature is not a stored callback.
+pub(super) fn pack_outputs_admitted(
+    p: &Program,
+    t: &mut impl TyRead,
+    entry: TyId,
+    parameter_admitted: impl Fn(u32) -> bool,
+) -> bool {
+    let TyKind::Fn(params, result, ..) = t.kind(entry) else {
+        return true; // PACK-14 diagnoses the entry type.
+    };
+    let mut pending = vec![*result];
+    pending.extend(
+        params
+            .iter()
+            .filter(|(mode, _)| *mode == Mode::Mut)
+            .map(|&(_, ty)| ty),
+    );
+    let mut visited = HashSet::default();
+    while let Some(ty) = pending.pop() {
+        if !visited.insert(ty) {
+            continue;
+        }
+        match t.kind(ty).clone() {
+            TyKind::Fn(..) | TyKind::Hole => return false,
+            TyKind::Param(i) if !parameter_admitted(i) => return false,
+            TyKind::Tuple(parts) => pending.extend(parts),
+            TyKind::Anchored(inner, _) | TyKind::View(inner) => pending.push(inner),
+            TyKind::Array(inner, n) if n != 0 => pending.push(inner),
+            TyKind::Adt(id, args) => {
+                let decl = &p.decls[id.index()];
+                if decl.summary.cycle || decl.role == Some(Role::StaticFn) {
+                    return false;
+                }
+                if !decl.pack_callable_carrier() {
+                    pending.extend(decl.all_fields().map(|field| subst(t, field.ty, &args)));
+                    if decl.role.is_some() {
+                        pending.extend(args);
+                    }
+                }
+            }
+            TyKind::Error
+            | TyKind::Never
+            | TyKind::Unit
+            | TyKind::Scalar(_)
+            | TyKind::Vector(_)
+            | TyKind::Region(_)
+            | TyKind::Param(_)
+            | TyKind::Array(_, _) => {}
+        }
+    }
+    true
+}
+
 impl Emitter {
     fn pack_native_hash(
         &mut self,
@@ -144,6 +198,24 @@ impl Emitter {
 }
 
 impl Cx<'_, '_, '_> {
+    fn check_pack_outputs(&mut self, entry: TyId, admitted_handle: bool, at: NodeId) -> bool {
+        // A generic call borrows an already admitted handle. Creating a new
+        // adapter must prove its outputs for every allowed substitution (MEM-12).
+        let bounds = &self.params;
+        if pack_outputs_admitted(self.p, &mut self.t, entry, |i| {
+            admitted_handle || bounds[i as usize] & crate::decls::PACKED != 0
+        }) {
+            true
+        } else {
+            self.refuse(
+                "PACK-15",
+                at,
+                "a packed result or mutable parameter must exclude unowned callbacks",
+            );
+            false
+        }
+    }
+
     pub(super) fn pack_call_overload(&self, f: usize, want: Option<Want>) -> (usize, bool) {
         let path = &self.p.fns[f].path;
         let reflect = if path.is_core("code.identity") {
@@ -270,6 +342,9 @@ impl Cx<'_, '_, '_> {
         let args: Vec<_> = found.into_iter().map(Option::unwrap).collect();
         let ty = subst(&mut self.t, callable, &args);
         let result = subst(&mut self.t, self.p.fns[f].result, &[ty]);
+        if !self.check_pack_outputs(ty, false, n) {
+            return (ERROR, None);
+        }
         self.builtin_use(f, n);
         (result, self.lower_code_bind(item, &args, ty, result, n))
     }
@@ -286,6 +361,11 @@ impl Cx<'_, '_, '_> {
         let g = &self.p.fns[f];
         if !(g.path.0.modules == ["code"] && g.path.package_is("core", "1")) {
             return None;
+        }
+        if matches!(g.path.0.name.as_str(), "load" | "slot" | "activate")
+            && !self.check_pack_outputs(tys[0], false, n)
+        {
+            return Some((ERROR, None));
         }
         match g.path.0.name.as_str() {
             "load" => {
@@ -385,6 +465,11 @@ impl Cx<'_, '_, '_> {
         };
         if dispatch && entry.is_none() {
             self.refuse("PACK-14", callee, "dispatch requires a typed code slot");
+            return Err(());
+        }
+        if let Some(signature) = entry
+            && !self.check_pack_outputs(signature, true, callee)
+        {
             return Err(());
         }
         Ok(entry)

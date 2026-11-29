@@ -103,7 +103,7 @@ fn apply[Env, A, R](run: fn(Env, take A) -> R, captured: Env, take arg: A) -> R 
     run(captured, take arg)
 }
 
-fn bound_call[Env, A, R](run: fn(Env, take A) -> R, captured: Env, take arg: A) -> R {
+fn bound_call[Env, A, R: packed](run: fn(Env, take A) -> R, captured: Env, take arg: A) -> R {
     let entry: Code[fn(fn(Env, take A) -> R, Env, take A) -> R] = code.bind(apply)
     entry(run, captured, take arg)
 }
@@ -274,5 +274,67 @@ pub fn roundtrip(value: u64) -> u64 {
         assert_eq!((status, result), (Ok(0), 37), "{backend:?}");
         drop(entry);
         loader.reclaim().unwrap();
+    }
+}
+
+#[test]
+fn returned_code_owns_the_callback_after_factory_retirement() {
+    use hirsel_core_rt::code::hirsel_core_code_bind;
+    type Relay = unsafe extern "C" fn(*mut Context, *mut usize, *mut usize) -> u8;
+    type Consume = unsafe extern "C" fn(*mut Context, *mut u64, *mut usize) -> u8;
+    let _alone = alone();
+    let (loader, _) = primary_loader();
+    for backend in BACKENDS {
+        let factory = compile_pack_module(
+            "fn answer() -> u64 { 42u64 }
+             pub fn make() -> Code[fn() -> u64] { code.bind(answer) }",
+            &["make"],
+            backend,
+        );
+        let client = compile_pack_module(
+            "pub fn relay(take factory: Code[fn() -> Code[fn() -> u64]]) -> Code[fn() -> u64] {
+                 let callback = factory()
+                 drop(take factory)
+                 take callback
+             }
+             pub fn consume(take callback: Code[fn() -> u64]) -> u64 { callback() }",
+            &["relay", "consume"],
+            backend,
+        );
+        for module in [&factory, &client] {
+            loader.admit_module(&module.bytes).unwrap();
+        }
+        let make = factory.load_raw(loader, "make");
+        let origin = make.entry();
+        let relay = client.load_raw(loader, "relay");
+        let consume = client.load_raw(loader, "consume");
+        let mut value = 0;
+        let status = run_in_worker(1 << 20, |ctx| {
+            // SAFETY: make owns its compiled descriptor. The two client entries
+            // have the PACK-15 signatures above and consume one handle each.
+            let mut factory =
+                unsafe { hirsel_core_code_bind(make.descriptor() as *const u8) }.addr();
+            drop(make);
+            let mut callback = 0;
+            let handback: Relay = unsafe { std::mem::transmute(relay.entry()) };
+            let status = unsafe { handback(ctx, &mut callback, &mut factory) };
+            if status != 0 {
+                return status;
+            }
+            loader.reclaim().unwrap();
+            if loader.resolve(origin).is_none() {
+                hirsel_core_rt::run_stop::raise(hirsel_core_rt::run_stop::Stop::from_static(
+                    b"MissingCallbackOwner",
+                ));
+            }
+            let invoke: Consume = unsafe { std::mem::transmute(consume.entry()) };
+            unsafe { invoke(ctx, &mut value, &mut callback) }
+        });
+        assert_eq!((status, value), (Ok(0), 42), "{backend:?}");
+        loader.reclaim().unwrap();
+        assert!(
+            loader.resolve(origin).is_none(),
+            "{backend:?}: last callback owner leaked"
+        );
     }
 }

@@ -8,9 +8,9 @@ use crate::normal::{
 };
 use hirsel_core_ids::{ContentHash, DefPath, PackageId};
 
-const MAGIC: &[u8] = b"HIRRECIP\0\x06\x00";
+const MAGIC: &[u8] = b"HIRRECIP\0\x07\x00";
 const NORMAL_FORM: u16 = crate::normal::VERSION;
-pub const HASH_DOMAIN: &str = "hirsel.release-recipe.v6";
+pub const HASH_DOMAIN: &str = "hirsel.release-recipe.v7";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ObjectRef {
@@ -356,6 +356,7 @@ impl Recipe {
         let domain = match bytes.get(..MAGIC.len()) {
             Some(b"HIRRECIP\0\x04\x00") => "hirsel.release-recipe.v4",
             Some(b"HIRRECIP\0\x05\x00") => "hirsel.release-recipe.v5",
+            Some(b"HIRRECIP\0\x06\x00") => "hirsel.release-recipe.v6",
             _ => return false,
         };
         ContentHash::of_parts(domain, [bytes]) == root
@@ -712,7 +713,7 @@ mod tests {
             },
         };
         // Independent frame, including two-byte ULEB for the group's length.
-        let mut bytes = b"HIRRECIP\0\x06\0\x05\0\x01\x04main\0\x0fapp@1/main/main\0\0".to_vec();
+        let mut bytes = b"HIRRECIP\0\x07\0\x05\0\x01\x04main\0\x0fapp@1/main/main\0\0".to_vec();
         bytes.extend_from_slice(&[1; 32]);
         bytes.extend_from_slice(&[11; 32]);
         bytes.push(1);
@@ -760,7 +761,7 @@ mod tests {
         wasm[at] = 2;
         assert_eq!(decode(&wasm), Err(invalid("invalid foreign containment")));
 
-        for obsolete in [4, 5] {
+        for obsolete in [4, 5, 6] {
             let mut retired = bytes.clone();
             retired[9] = obsolete;
             assert_eq!(

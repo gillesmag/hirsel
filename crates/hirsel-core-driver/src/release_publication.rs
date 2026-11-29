@@ -284,11 +284,7 @@ impl CheckProduct {
                     crate::ProgramExportRole::Replay => Role::Replay,
                     crate::ProgramExportRole::Publish => Role::Publish,
                 };
-                let pack = &self.pack_exports[&declared.path];
-                let meta = pack
-                    .declaration
-                    .as_ref()
-                    .expect("the checked export has a source declaration");
+                let meta = &self.export_declarations[&declared.path];
                 let identity = Identity::plain(declared.path.clone());
                 let mut released = self.release_units(
                     &identity,
@@ -310,7 +306,11 @@ impl CheckProduct {
                     identity: identity.clone(),
                 });
                 if role == Role::Publish {
-                    let (group, body) = publish_adapter(pack, store, &released.addresses)?;
+                    let (group, body) = publish_adapter(
+                        &self.pack_exports[&declared.path],
+                        store,
+                        &released.addresses,
+                    )?;
                     groups.insert(group.hash, group);
                     bodies.insert(body.body.hash, body);
                 }

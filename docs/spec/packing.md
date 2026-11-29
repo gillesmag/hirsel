@@ -147,7 +147,8 @@ count in replay order and returns whether the caller owns the final release.
 
 ABI revision 7 classifies `hirsel_core_root_limit` as `metered`. It reads the
 original byte limit of the task in the current execution. ABI revision 8 carries PROG-9
-version 2 descriptor identities. Installation requires the matching ABI digest.
+version 2 descriptor identities. ABI revision 9 requires the PACK-15 output custody
+check. Installation requires the matching ABI digest.
 
 ### Fixups
 
@@ -765,6 +766,17 @@ PACK-11 context. Dispatch binds the selected Place's execution to worker stock. 
    On failure the destination holds no live value. For assignment, stage the result
    before replacing a still-live destination. Returning image-backed data, code or
    cleanup obligations transfers their backing owners before the call's pin ends.
+   The result and each `mut` parameter must exclude unowned callables. Mutable writes
+   can survive failure. Check every stored field of every variant, tuple component,
+   array or container element and referenced payload, including private fields.
+   A plain function pointer, a closure with an entry pointer and a `StaticFn`
+   descriptor each require backing. Return a `Code[F]` to carry the original owner.
+   A `Code[F]` or `CodeSlot[F]` owns its backing independently of the types named in
+   `F`. A phantom argument supplies no stored value. Ordinary linked calls and
+   callback inputs keep their declared calling convention.
+   A generic body may call an admitted handle with a rigid result type. To bind a
+   new adapter its signature must establish custody for every allowed substitution.
+   A `packed` parameter excludes callables under MEM-12.
 5. Argument evaluation, frame refusal, byte admission, payer handover, step debits and
    refunds, cause order and isolate results match a linked call under the same build
    and bounds (MEM-19/30, FAIL-16/17). Dispatch bookkeeping contributes no language
@@ -858,7 +870,13 @@ Compute, granted, transact, query and fenced-attempt entries retain their regist
 order, identities, schemas, authority checks, store replay and bounds. Local typed
 calls use PACK-15 directly. A wire or journal boundary still runs its declared codec.
 
-The installed image is the serving realization of a v6 recipe: it is emitted from the
+A private bound registration table owns its image through invocation and capture
+cleanup. A selected same-image callback, including one nested inside a Runner
+environment, borrows that owner. A callback from another unloadable image must
+arrive with its original owner. The activator transfers the table with its owners
+before it releases the registration pin. Only a table borrow exposes its captures.
+
+The installed image is the serving realization of a v7 recipe: it is emitted from the
 `Serve` export's closure only and holds no `Replay` factory, no object reached only from
 one, no per-Place replay state and no replay directory commitment
 ([launch](launch.md#release-recipe-and-host-assembly), "Serving image"). Offline

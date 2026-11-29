@@ -402,9 +402,8 @@ is never addressable from outside the program, even by its correct address, iden
 A private helper reached by an export is code of the closure and stays uninvocable, even when
 its signature equals an export's. The package manifest declares exports
 ([packages](packages.md), `program`); the compiler checks each export's signature against its
-role and derives its PACK-15 adapter ([packing](packing.md#pack-15-the-typed-export-adapter)),
-and the recipe records the export's closed signature, so that adapter is a function of the
-recipe. The role is a tag of a closed set, and a recipe naming a role the host does not
+role and derives a PACK-15 adapter for each Publish export. The recipe records each
+export's closed signature ([packing](packing.md#pack-15-the-typed-export-adapter)). The role is a tag of a closed set, and a recipe naming a role the host does not
 implement is `Unsupported`. There are three roles:
 
 | Role | Exports | Required signature | Grants | Invoked by |
@@ -447,14 +446,16 @@ So exchanging the paths given to two `Dir` parameters changes R. The
 manifest's sorted `grants` strings are derived from the bindings for display and comparison;
 nothing is assembled or launched from them.
 
-Its root is `R = H("hirsel.release-recipe.v6", recipe)`. The header is `HIRRECIP`, a zero
-byte, the 16-bit little-endian version 6 and the 16-bit normal-form version. The export
+Its root is `R = H("hirsel.release-recipe.v7", recipe)`. The header is `HIRRECIP`, a zero
+byte, the 16-bit little-endian version 7 and the 16-bit normal-form version. The export
 directory starts with its unsigned LEB128 row count. A row encodes the name as
 length-prefixed UTF-8, the role as one byte (0 Serve, 1 Replay, 2 Publish), the member's
 PROG-10 identity, its 32-byte address and its 32-byte signature digest. Serve records the
 member's closed CoreIR ABI signature digest. A Replay or Publish row records
 `H("hirsel.release-export-signature.v1", abi_digest, adapter_digest)` with two framed parts.
-The member's annex supplies `adapter_digest`, the checked PACK-15 signature digest.
+The member's annex supplies `adapter_digest`, the closed source and ABI digest
+defined by PACK-14. Publish requires PACK-15 output custody. The offline Replay
+factory and its callbacks run in one linked executable.
 
 After its ordinary PROG-10 fields, an annex has a boolean presence byte for the export
 declaration. When present, it holds in order the public and `waits` booleans, the source
@@ -472,10 +473,9 @@ includes the adapter in the Publish closure and verifies its call binds the decl
 The adapter is never itself an export row.
 
 The host checks both version fields on admission and when restoring an assembly record.
-It refuses v4 and v5 recipes and v6 recipes with a different normal-form version as
+It refuses prior recipe versions and v7 recipes with a different normal-form version as
 `Unsupported`. If a version check fails during restoration, the host refuses to start and
-names the record. Redeploy from source onto fresh host state. Version 6 uses the FFI-16 leaf
-encoding.
+names the record. Redeploy from source onto fresh host state. Version 7 requires PACK-15 output custody for loadable adapters.
 
 **Serving image.** Assembly emits native code from the
 closure of the `Serve` export alone: no group, body or value reached only from a `Replay`
@@ -676,7 +676,7 @@ recording ID to the pinned assembly and reads its verified image as described ab
   `UnresolvedUpload`; a read the projection cannot answer is `Outside`. Materialized replay
   code may be cached under the key (R, export name, toolchain fingerprint), like a native object.
 - **Commands.** `hirsel replay WITNESS --candidate DIR [--entry NAME]`<!-- doc-ref: planned -->
-  runs the package at DIR against a witness: it builds DIR's v6 recipe locally and selects
+  runs the package at DIR against a witness: it builds DIR's v7 recipe locally and selects
   its only `Replay` export, or the one `--entry` names when DIR declares several; a package
   with none, or several and no `--entry`, is refused before anything runs. `Outside` and
   `UnresolvedUpload` are reported as such. No serving path makes a witness, because a Store

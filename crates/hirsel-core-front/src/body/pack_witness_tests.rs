@@ -337,6 +337,30 @@ fn packing_operations_check_source_arguments_and_authority() {
             "fn static_call(s: StaticFn[fn(Left) -> u64], x: Left) -> u64 { let f = code.callable(s); f(x) }",
             None,
         ),
+        (
+            "type Capture { pick: fn(u64) -> u64, offset: u64 }\npub fn handback(take c: Code[fn() -> Capture]) -> Capture { let selected = c(); drop(take c); take selected }",
+            Some("PACK-15"),
+        ),
+        (
+            "fn writeback(s: CodeSlot[fn(mut List[Option[fn()]])], mut out: List[Option[fn()]]) { let _ = code.dispatch(s, mut out) }",
+            Some("PACK-15"),
+        ),
+        (
+            "fn make[T]() -> Code[fn(take T) -> T] { code.bind(id) }",
+            Some("PACK-15"),
+        ),
+        (
+            "fn make[T: packed]() -> Code[fn(take T) -> T] { code.bind(id) }",
+            None,
+        ),
+        (
+            "fn slot(l: Loader) -> CodeSlot[fn() -> StaticFn[fn()]] { code.slot(l) }",
+            Some("PACK-15"),
+        ),
+        (
+            "type Tag[T] { v: u64 }\nfn ret(c: Code[fn() -> Tag[fn()]]) -> Tag[fn()] { c() }",
+            None,
+        ),
         // Forged handles & authority refusals.
         ("fn fake_loader() -> Loader { Loader() }", Some("PROG-2")),
         ("fn fake_code() -> Code[fn()] { Code() }", Some("PROG-2")),
