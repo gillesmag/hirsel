@@ -245,8 +245,12 @@ struct ReleaseLaunch {
 }
 
 impl ReleaseLaunch {
+    /// A test recipe is published at the default allowance because a recipe
+    /// always names one. The test image links the run's own allowance, like
+    /// the test's other engines, so an omitted one stays omitted and the
+    /// program's `PlaceConfig.n_place` serves (launch.md "linked allowance").
     fn assemble(self) -> Result<crate::BuildProduct, NativeStop> {
-        let built = self.publication.assemble_with(
+        let built = self.publication.assemble_image(
             &self.options,
             self.counters,
             self.library.as_deref(),
