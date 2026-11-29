@@ -538,6 +538,9 @@ fn check_session_contract[G: send, H: shareable + inert + send](reg: Registry[G,
 
 fn check_live_session_contract[G: send, H: shareable + inert + send](db: store.Db, reg: Registry[G,
     H]) -> Result[(), store.Error] waits {
+    if !store.has_session_obligation_table(db)? {
+        return Ok(())
+    }
     let first = match session_table(db) {
         Ok(table) => first_obligation(db, table),
         Error(take problem) => Error(take problem),

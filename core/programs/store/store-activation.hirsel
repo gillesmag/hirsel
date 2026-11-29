@@ -470,11 +470,31 @@ pub fn import_migration(imported: ValidatedImport) -> Result[(Bytes, List[Bytes]
     Ok((take digest, take keys))
 }
 
+const SESSION_OBLIGATION_TABLE: String = "hirsel.runner.sessions"
+
+fn session_obligation_catalog_key() -> FrozenBytes {
+    let key = result.unwrap(catalog.table_key(SESSION_OBLIGATION_TABLE))
+    bytebuf.freeze(take key)
+}
+
+const SESSION_OBLIGATION_KEY: FrozenBytes = session_obligation_catalog_key()
+
+/// Check the catalog for the obligation table without constructing a table handle.
+pub fn has_session_obligation_table(db: Db) -> Result[bool, Error] {
+    healthy(db)?
+    let key = SESSION_OBLIGATION_KEY
+    let catalog = pages.holder_heads(db.holders)[0].roots.catalog
+    Ok(match pages.get_page_row(catalog, bytebuf.as_bytes(key)) {
+        Some(_) => true,
+        None => false,
+    })
+}
+
 // Only the Store writer or the owner of a staged activation can install the
 // obligation table. Place schema callbacks receive neither capability.
 pub fn stage_session_obligations[K, V](mut staged: StagedMigration, key: std.codec.Key[K],
     value: std.codec.Codec[V]) -> Result[(), Error] {
-    let _ = stage_system_table(mut staged.plan, "hirsel.runner.sessions", key, value)?
+    let _ = stage_system_table(mut staged.plan, SESSION_OBLIGATION_TABLE, key, value)?
     Ok(())
 }
 
@@ -489,7 +509,10 @@ pub fn stage_session_contract[V](mut staged: StagedMigration, release_binding: B
 /// Reads the first persisted obligation from the exported activation.
 pub fn first_exported_session[K, V](source: Preparation, key: std.codec.Key[K],
     value: std.codec.Codec[V]) -> Result[Option[(K, V)], Error] waits {
-    let selected = system_table(source.db, "hirsel.runner.sessions", key, value)?
+    if !has_session_obligation_table(source.db)? {
+        return Error(Missing(SESSION_OBLIGATION_TABLE))
+    }
+    let selected = system_table(source.db, SESSION_OBLIGATION_TABLE, key, value)?
     let handle = staged_reader(source, READER_PIN_MIN)?
     let mut rows = scan(handle, snapshot(source.db), selected, Unbounded, Unbounded)?
     next(handle, mut rows)
