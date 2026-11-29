@@ -18,10 +18,11 @@ pub fn child_cut_tiered(mut tree: pages.PageTree, d: Dir, id: types.StoreKey, mu
     let blob_run = pager.layout_tiered_packs(take blobs, 4, next_pack, pack_bytes)?
     let page_run = pager.layout_tiered_packs(take staged_page_frames, 3, blob_run.next_pack,
         pack_bytes)?
+    let following = page_run.next_pack
     let mut emitted: Map[u64, std.page.PagePtr] = map.new()
     let mut packs: List[pager.TieredCutPack] = list.new()
-    pager.encode_tiered_run(id, blob_run, mut emitted, mut packs)?
-    pager.encode_tiered_run(id, page_run, mut emitted, mut packs)?
+    pager.plan_tiered_run(take blob_run, mut emitted, mut packs)?
+    pager.plan_tiered_run(take page_run, mut emitted, mut packs)?
     let mut existing = match view tree.paging {
         Some(inv) => std.omap.snapshot(inv.packs),
         None => std.omap.new(),
@@ -30,9 +31,11 @@ pub fn child_cut_tiered(mut tree: pages.PageTree, d: Dir, id: types.StoreKey, mu
         Some(inv) => inv.generation + 1000000u64,
         None => 1000000u64,
     }
+    let mut wire: Bytes = list.new()
     for written in packs {
         let name = manifest.paged_pack_path(written.seq)?
-        manifest.disk_write_synced(d, name, written.wire)?
+        pager.write_tiered_body(id, written, emitted, mut wire)?
+        manifest.disk_write_synced(d, name, wire)?
         let pager_pack = pages.TieredPagerPack(inventory: written.pack, object: None)
         let (take updated, _) = std.omap.insert(mut map_ids, take existing, written.seq, pager_pack)
         existing = take updated
@@ -49,7 +52,7 @@ pub fn child_cut_tiered(mut tree: pages.PageTree, d: Dir, id: types.StoreKey, mu
     sealed.paging = Some(arc.new(pages.TieredReadInventory(checkpoint: None, directory: None,
         packs: take existing, generation: gen, next_stamp: highest)))
     tree = take sealed
-    next_pack = page_run.next_pack
+    next_pack = following
     Ok(())
 }
 

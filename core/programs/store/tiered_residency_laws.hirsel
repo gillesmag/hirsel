@@ -103,7 +103,8 @@ fn test_set_residency_moves_a_table_to_tiered(d: Dir, c: Clock, r: Random, tasks
     (), Error] waits {
     let floor = 182375272u64
     let row_count = 200u64
-    let mut db = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
+    let mut db = open_funded(tasks, d, c, r, l70_source_plan(l70_open_options(floor)?, 260 +
+        row_count * 1200))?
     let rows = residency_rows(mut db, row_count)?
     if let Some(_) = pager.pager_requests(db.pager) {
         fail("residency: a store with no Tiered collection starts no pager")
@@ -180,7 +181,8 @@ fn test_set_residency_moves_a_table_back_to_memory(d: Dir, c: Clock, r: Random, 
     Result[(), Error] waits {
     let floor = 182375272u64
     let row_count = 200u64
-    let mut db = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
+    let mut db = open_funded(tasks, d, c, r, l70_source_plan(l70_open_options(floor)?, 260 +
+        row_count * 1200))?
     let rows = residency_rows(mut db, row_count)?
     set_residency(mut db, rows.id, Tiered)?
     let _ = checkpoint(mut db)?
@@ -233,7 +235,7 @@ fn test_set_residency_moves_a_table_back_to_memory(d: Dir, c: Clock, r: Random, 
 fn test_set_residency_empty_table_tiered_to_memory(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
     Result[(), Error] waits {
     let floor = 182375272u64
-    let mut db = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
+    let mut db = open_funded(tasks, d, c, r, l70_source_plan(l70_open_options(floor)?, 260))?
     let rows = residency_rows(mut db, 0)?
     set_residency(mut db, rows.id, Tiered)?
     if residency_mode(db, rows.id)? != (TableCollection, ResidentTiered) {
@@ -273,7 +275,8 @@ fn test_set_residency_restamps_hot_pages_back_to_memory(d: Dir, c: Clock, r: Ran
     tasks: Tasks) -> Result[(), Error] waits {
     let floor = 182375272u64
     let row_count = 200u64
-    let mut db = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
+    let mut db = open_funded(tasks, d, c, r, l70_source_plan(l70_open_options(floor)?, 260 +
+        row_count * 1200))?
     let rows = residency_rows(mut db, row_count)?
     set_residency(mut db, rows.id, Tiered)?
     let _ = checkpoint(mut db)?
@@ -335,7 +338,7 @@ fn test_set_residency_restamps_hot_pages_back_to_memory(d: Dir, c: Clock, r: Ran
 @test
 fn test_set_residency_refused_load_changes_nothing(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
     Result[(), Error] waits {
-    let mut db = open_funded(tasks, d, c, r, l70_open_options(182375272u64)?)?
+    let mut db = open_funded(tasks, d, c, r, l70_source_plan(l70_open_options(182375272u64)?, 260))?
     let rows = residency_rows(mut db, 0)?
     set_residency(mut db, rows.id, Tiered)?
     for key in 0u64 .. 5 {
@@ -464,7 +467,8 @@ fn log_append_entries(mut db: Db, events: Log[Bytes], from: u64, to: u64) -> Res
 fn test_tiered_log_range_reads_cold_leaves_and_staged_tail(d: Dir, c: Clock, r: Random,
     tasks: Tasks) -> Result[(), Error] waits {
     let floor = 182375272u64
-    let mut db = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
+    let mut db = open_funded(tasks, d, c, r, l70_source_plan(l70_open_options(floor)?, 512 + 300 *
+        144))?
     let mut declaring = declare(db, Migrate)?
     let events = declare_log(mut declaring, "events", std.codec.of_bytes(), Forever)?
     let _ = seal(mut db, take declaring)?
@@ -580,4 +584,825 @@ fn restored_bucket_delivery(d: Dir, sim: BucketSim, r: Random, tasks: Tasks, row
         deploy_result(close(take db))?
     }
     Ok(())
+}
+
+// A MiB of immutable inputs outlives the small planning grant. Sealing
+// writes each checked extent into the same caller-owned pack buffer.
+fn l70_pack_room() -> Result[(), Error] {
+    let mut bytes_in: Bytes = list.with_capacity(32768)
+    list.fill(mut bytes_in, 32768, 37u8)
+    let body = arc.new(take bytes_in)
+    let mut frames: List[pager.TieredEmitFrame] = list.with_capacity(32)
+    for i in 0u64 .. 32 {
+        let key = failure_result_from_rep(catalog.logical_key(9, types.key_word(i)))?
+        let frame = manifest.PackFrame(stamp: i + 1, size: 32776, body: BlobBody(arc.share(body)))
+        list.push(mut frames, pager.TieredEmitFrame(collection: 9, stamp_in_image: i + 1,
+            key: take key, frame: take frame))
+    }
+    let mut locations: Map[u64, std.page.PagePtr] = map.new()
+    let mut packs: List[pager.TieredCutPack] = list.new()
+    let layout = failure_result_from_rep(pager.layout_tiered_packs(take frames, 4, 17, 65536))?
+    let prepared_frames = bound bytes 65536 {
+        pager.plan_tiered_run(take layout, mut locations, mut packs)
+    }
+    failure_result_from_rep(failure_result_from_rep(types.capacity(take prepared_frames))?)?
+    if list.len(packs) != 32 || map.len(locations) != 32 {
+        fail("wrong Tiered pack count")
+    }
+    let owner = types.StoreKey(hi: 3758, lo: 1)
+    let mut wire: Bytes = list.new()
+    let denied = bound bytes 4096 {
+        pager.write_tiered_body(owner, packs[0u64], locations, mut wire)
+    }
+    match take denied {
+        Ok(Error(Full(Allocation(cap)))) if cap.requested > cap.available => (),
+        _ => fail("mandatory output buffer did not report its allocation refusal"),
+    }
+    let written = bound bytes 131072 {
+        for i in 0u64 .. 32 {
+            result.unwrap(pager.write_tiered_body(owner, packs[i], locations, mut wire))
+            // 72 HEADER, 16 envelope, 8 stamp, 32768 value, then one
+            // PACK_INDEX frame with a 12-byte prefixed key.
+            if list.len(wire) != 72 + 16 + 8 + 32768 + 16 + 12 + 29 + 12 || list.word_le(wire,
+                88) != i + 1 || list.compare_bytes(list.slice(wire, 96, 32864), body) != Equal {
+                fail("streamed pack differs from the admitted source frame")
+            }
+        }
+    }
+    failure_result_from_rep(types.capacity(written))
+}
+
+fn l70_collection_ids() -> Result[(), Error] {
+    let mut root = std.page.empty(0, 0, CollectionMap)
+    let empty = std.page.empty(0, 0, Collection)
+    let mut stamp = 1u64
+    for i in 1u64 .. 641 {
+        let id: u32 = int.narrow(i * 65536)
+        let key = failure_result_from_rep(catalog.prefix(id))?
+        let desc = failure_result_from_rep(pages.collection_header(0, 0, 0, 1, if i % 2 == 0 {
+            ResidentTiered
+        } else {
+            ResidentMemory
+        }))?
+        failure_result_from_rep(pages.page_result(std.page.insert(mut root, take key, take desc,
+            Some(arc.share(empty)), 1024, 1, mut stamp)))?
+    }
+    let image = std.page.image_of(root)
+    if std.page.level(image) == 0 || list.len(option.unwrap(std.page.key_at(image, 1))) >= 4 {
+        fail("collection map did not split at a shortened separator")
+    }
+    let checked = bound bytes 0 {
+        for i in 1u64 .. 641 {
+            let id: u32 = int.narrow(i * 65536)
+            let Some(found) = pages.collection_by_id(root, id) else {
+                fail("missed collection id")
+            }
+            if (found.residency == ResidentTiered) != (i % 2 == 0) {
+                fail("wrong numeric collection lookup")
+            }
+            if let Some(_) = pages.collection_by_id(root, id - 1) {
+                fail("accepted preceding id")
+            }
+            if let Some(_) = pages.collection_by_id(root, id + 1) {
+                fail("accepted following id")
+            }
+        }
+    }
+    failure_result_from_rep(types.capacity(checked))
+}
+
+fn l70_bucket_open(sim: BucketSim, tasks: Tasks, r: Random, mode: u64, mut world: LevelWorld,
+    mut service: JournalService, create: bool) -> Result[(Db, std.object.RequestMonitor),
+    Error] waits {
+    let client = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 73, "residency/", 2)?
+    let monitor = std.object.request_monitor(client)
+    let auth = if mode >= 2 {
+        sim_authority(take client, SimLevels(weak: list.new(), strongest: "bucket"), level_sync(
+            mut world)?, DF_OP_MS)
+    } else {
+        object_authority(take client, "bucket", DF_OP_MS)
+    }
+    let writer = if mode % 2 == 1 {
+        streamed(take auth, journal_slot(mut service)?)?
+    } else {
+        take auth
+    }
+    let mut opts = df_options(create)
+    opts.cache_bytes = 52232192
+    opts.writer_pin_bytes = 34471936
+    opts.dirty_bytes = 34471936
+    opts.pager_task_bytes = 8617984
+    opts.pack_bytes = 65536
+    if mode == 2 {
+        opts.probe_budget = 0;
+        opts.free_budget = 0
+    }
+    let db = open_authority_funded(tasks, take writer, sim.time, r, opts) ?=> |Refusal(
+        error: take e, ..)| take e
+    Ok((take db, take monitor))
+}
+
+fn l70_request_jobs(monitor: std.object.RequestMonitor) -> u64 {
+    let operations: Inline[std.object.Operation, 17] =[S3Open, S3Fetch, S3FetchRange,
+        S3FetchChanged, S3Put, S3PutConditional, S3PutIf, S3ListObjects, S3Erase, S3Upload, S3Part,
+        S3Complete, S3CompleteConditional, S3Abort, S3Head, S3ListUploads, S3GetBucketLocation]
+    let mut jobs = 0u64
+    for op in operations {
+        jobs += std.object.request_counts(monitor, ObjectRequest(op)).jobs
+    }
+    jobs + std.object.request_counts(monitor, ReconcileWrite).jobs + std.object.request_counts(
+        monitor, ValidateCredentials).jobs
+}
+
+fn l70_bucket_cycle(sim: BucketSim, tasks: Tasks, r: Random, mode: u64, mut world: LevelWorld,
+    mut service: JournalService) -> Result[(), Error] waits {
+    let (take opened, take writer_monitor) = l70_bucket_open(sim, tasks, r, mode, mut world,
+        mut service, true)?
+    let mut db = take opened
+    match set_residency(mut db, 4294967295, Tiered) {
+        Error(Stale(id)) if id == 4294967295 => (),
+        _ => fail("unknown residency collection did not return Stale"),
+    }
+    let rows = residency_rows(mut db, 144)?
+    let before = snapshot(db)
+    let initial = version(before)
+    let old_reader = reader(db, 0)?
+    let main = main_branch(db)
+    let subscription = follow(mut db, main)?
+    let plan = result.unwrap(follower_plan_funded(Bucket(bucket_law_lanes(1)),
+        directory_cold_follower_options()?))
+    let pool = follower_law_service(tasks, plan, 1)?
+    let mut registry = followers()
+    let independent = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 79, "residency/",
+        1)?
+    let authority = if mode >= 2 {
+        sim_authority(take independent, SimLevels(weak: list.new(), strongest: "bucket"),
+            level_sync(mut world)?, DF_OP_MS)
+    } else {
+        object_authority(take independent, "bucket", DF_OP_MS)
+    }
+    let reading_authority = if mode % 2 == 1 {
+        stream_reader(take authority, StreamRoot(prefix: string.from(STREAM_SERVICE_ROOT)))?
+    } else {
+        take authority
+    }
+    let mut mirror = follower(mut registry, follower_slot(follower_owner(pool)?, plan)?,
+        take reading_authority, sim.time, Some(db.store))?
+    let place = db.store
+    let (sibling, born) = fork(mut db, "sibling", before)?
+    durable(mut db, born)?
+    let sibling_version = version(snapshot_of(db, sibling)?)
+    if mode == 0 {
+        let _ = replace_projector_pin(mut db, "hirsel.projector.residency.0", before)?
+    }
+    if mode == 0 {
+        let Some((edge, _)) = std.page.collection_slot(before.roots.collections.root,
+            failure_result_from_rep(catalog.prefix(rows.id))?) else {
+            fail("missing restamp fixture")
+        }
+        let mut stamp = 1000000u64
+        let restamping = bound bytes 4096 {
+            pager.restamp_tiered_emission(edge, rows.id, mut stamp)
+        }
+        match take restamping {
+            Ok(Error(Full(Allocation(cap)))) if cap.requested > cap.available => (),
+            _ => fail("restamp map escaped its allocation refusal"),
+        }
+        let mut sender = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 86,
+            "transfer/", 2)?
+        let mut body: Bytes = list.with_capacity(131072)
+        list.fill(mut body, 131072, 17u8)
+        let mut packet: Bytes = list.new()
+        let until = std.object.deadline_after_ms(sender, DF_OP_MS)
+        let transfer = bound bytes 65536 {
+            history.history_upload_pack(mut sender, "unpublished", body, mut packet, until)
+        }
+        match take transfer {
+            Ok(Error(Full(Allocation(cap)))) if cap.requested >= 131072 && cap.available < 65536 =>
+                (),
+            _ => fail("object transfer escaped its allocation refusal"),
+        }
+    }
+    set_residency(mut db, rows.id, Tiered)?
+    if residency_mode(db, rows.id)? != (TableCollection, ResidentTiered) || version(snapshot(db)) !=
+        initial + 1 {
+        fail("promotion must commit the Tiered descriptor once")
+    }
+    {
+        let selected = latest.read(subscription)
+        let Some(desc) = pages.collection_by_key(selected.roots.collections,
+            failure_result_from_rep(catalog.prefix(rows.id))?) else {
+            fail("missing subscribed table")
+        }
+        if version(selected) != initial + 1 || desc.residency != ResidentTiered || version(
+            snapshot_of(db, sibling)?) != sibling_version {
+            fail("promotion published an unsealed event or moved a sibling")
+        }
+        let funded_reader = reader(db, READER_PIN_MIN)?
+        let diff = changes(funded_reader, before, selected)?
+        if list.len(diff.rows) != 0 || get(funded_reader, selected, rows, 2)? != Some(
+            residency_value(2)) || get(old_reader, before, rows, 2)? != Some(residency_value(2)) {
+            fail("promotion changed the logical rows of a capture")
+        }
+        match get(old_reader, selected, rows, 2) {
+            Error(Missing(field)) if field == "pin_bytes" => (),
+            _ => fail("a pre-promotion Reader delivered an unfunded Cold value"),
+        }
+    }
+    let cold_seen = at_least(mut mirror, Position(store: place, branch: 0, version: initial + 1),
+        clock.deadline_after_ms(host.mono_ns(sim.time), DF_OP_MS))?
+    if captured_cold_root(cold_seen, rows.id)?.stamp == 0 || get(follower_reader(mirror,
+        READER_PIN_MIN)?, cold_seen, rows, 2)? != Some(residency_value(2)) {
+        fail("independent Follower missed the sealed promotion")
+    }
+    residency_check_rows(db, snapshot(db), rows, 144)?
+    let db_jobs = l70_request_jobs(writer_monitor)
+    failure_result_from_rep(types.capacity(bound bytes 0 {
+        set_residency(mut db, rows.id, Tiered)
+    }))??
+    if db_jobs != l70_request_jobs(writer_monitor) {
+        fail("same-mode residency issued a Bucket request")
+    }
+    close(take db)?
+    let (take on_disk, take cold_monitor) = l70_bucket_open(sim, tasks, r, mode, mut world,
+        mut service, false)?
+    let mut cold = take on_disk
+    if residency_mode(cold, rows.id)? != (TableCollection, ResidentTiered) || version(snapshot(
+        cold)) != initial + 1 {
+        fail("Bucket reopened at the wrong promotion version or residency")
+    }
+    residency_check_rows(cold, snapshot(cold), rows, 144)?
+    let prior = snapshot(cold)
+    let cold_main = main_branch(cold)
+    let cold_feed = follow(mut cold, cold_main)?
+    let held_reader = reader(cold, READER_PIN_MIN)?
+    if mode == 0 {
+        let _ = replace_projector_pin(mut cold, "hirsel.projector.residency.0", prior)?
+    }
+    if mode == 0 {
+        let gen = cold.accounting.checkpointed
+        let reserve = cold.accounting.tiered_reserve
+        let cost = cold.accounting.resident
+        let denied = bound bytes 65536 {
+            set_residency(mut cold, rows.id, Memory)
+        }
+        match take denied {
+            Ok(Error(Full(Allocation(cap)))) if cap.requested > cap.available => (),
+            _ => fail("demotion escaped its allocation refusal"),
+        }
+        if cold.accounting.checkpointed != gen || cold.accounting.resident != cost ||
+            cold.accounting.tiered_reserve != reserve || version(snapshot(cold)) != initial + 1 ||
+            get(held_reader, prior, rows, 2)? != Some(residency_value(2)) {
+            fail("unfunded demotion changed a live reader, head or reservation")
+        }
+    }
+    set_residency(mut cold, rows.id, Memory)?
+    if mode == 0 {
+        let Some(projected) = owned_pin(cold, ProjectorPin, "hirsel.projector.residency.0") else {
+            fail("demotion dropped the projector image")
+        }
+        let delivered = latest.read(cold_feed)
+        let Some(images) = view delivered.bases else {
+            fail("subscription lost projector bases")
+        }
+        if list.len(images) != 1 || images[0u64].version != initial + 1 || captured_cold_root(
+            projected, rows.id)? != captured_cold_root(prior, rows.id)? || get(held_reader,
+            projected, rows, 2)? != Some(residency_value(2)) {
+            fail("demotion changed the sealed projector capture")
+        }
+    }
+    {
+        let event = latest.read(cold_feed)
+        let Some(desc) = pages.collection_by_key(event.roots.collections, failure_result_from_rep(
+            catalog.prefix(rows.id))?) else {
+            fail("missing subscribed table")
+        }
+        if version(event) != initial + 2 || desc.residency != ResidentMemory || get(held_reader,
+            event, rows, 2)? != Some(residency_value(2)) || get(held_reader, prior, rows, 2)? !=
+            Some(residency_value(2)) {
+            fail("demotion lost a retained Cold capture or published the wrong descriptor")
+        }
+    }
+    let cold_jobs = l70_request_jobs(cold_monitor)
+    failure_result_from_rep(types.capacity(bound bytes 0 {
+        set_residency(mut cold, rows.id, Memory)
+    }))??
+    if cold_jobs != l70_request_jobs(cold_monitor) {
+        fail("same-mode residency issued a Bucket request")
+    }
+    if version(snapshot(cold)) != initial + 2 {
+        fail("demotion must commit exactly once")
+    }
+    let observed = at_least(mut mirror, Position(store: place, branch: 0, version: initial + 2),
+        clock.deadline_after_ms(host.mono_ns(sim.time), DF_OP_MS))?
+    let Some(desc) = pages.collection_by_key(observed.roots.collections, failure_result_from_rep(
+        catalog.prefix(rows.id))?) else {
+        fail("Follower lost the demoted table")
+    }
+    if desc.residency != ResidentMemory || get(follower_reader(mirror, READER_PIN_MIN)?, observed,
+        rows, 2)? != Some(residency_value(2)) {
+        fail("independent Follower missed the demotion")
+    }
+    let _ = take mirror
+    close_follower_service(take pool)?
+    l96_put_bytes(mut cold, rows, 144, residency_value(144))?
+    close(take cold)?
+    let (take final_open, _) = l70_bucket_open(sim, tasks, r, mode, mut world, mut service, false)?
+    let mut again = take final_open
+    if residency_mode(again, rows.id)? != (TableCollection, ResidentMemory) || version(snapshot(
+        again)) != initial + 3 {
+        fail("Bucket lost the demotion or its following commit")
+    }
+    if mode == 2 {
+        let pending = manifest.pack_lists(disk_state(again).packs).deferred
+        if !pager.has_requests(again.pager) || std.page.count(std.page.image_of(pending)) == 0 {
+            fail("a deferred-only Bucket reopened without its queue and pager")
+        }
+    }
+    residency_check_rows(again, snapshot(again), rows, 145)?
+    if mode == 0 {
+        l70_bucket_collections(mut again)?
+    }
+    close(take again)
+}
+
+fn l70_sparse_keys(k: u64, v: u64) -> Result[List[u64], Capacity] {
+    let mut keys: List[u64] = list.new()
+    if k % 3 == 0 {
+        list.push(mut keys, v % 5)
+    }
+    Ok(take keys)
+}
+
+fn l70_bucket_collections(mut db: Db) -> Result[(), Error] waits {
+    let mut schema = declare(db, Migrate)?
+    let unchanged = declare_table(mut schema, "rows", std.codec.key_u64(), std.codec.of_bytes())?
+    let _ = finish(mut schema, take unchanged)?
+    let mut building = declare_table(mut schema, "indexed", std.codec.key_u64(),
+        std.codec.of_u64())?
+    let sparse = index(mut schema, mut building, "sparse", Many, code.describe(l70_sparse_keys),
+        std.codec.key_u64())?
+    let bands = aggregate(mut schema, mut building, "by_band", code.describe(l102_band),
+        std.codec.key_u64())?
+    let indexed = finish(mut schema, take building)?
+    let events = declare_log(mut schema, "events", std.codec.of_bytes(), Forever)?
+    let cell_handle = declare_cell(mut schema, "counter", std.codec.of_u64())?
+    let _ = seal(mut db, take schema)?
+    let (_, cell_id) = cell_identity(cell_handle)
+    match set_residency(mut db, cell_id, Tiered) {
+        Error(Missing(field)) if field == "residency" => (),
+        _ => fail("a Cell admitted residency"),
+    }
+    set_residency(mut db, indexed.id, Tiered)?
+    if residency_mode(db, indexed.id)? != (TableCollection, ResidentTiered) {
+        fail("empty Bucket table did not acquire its Tiered descriptor")
+    }
+    set_residency(mut db, indexed.id, Memory)?
+    let Committed(_) = run(mut db, Some(10000000), copy_env(indexed), fn(mut tx: Tx, rows: Table[
+        u64, u64]) -> Result[(), Error] {
+        for k in 0u64 .. 36 {
+            put(mut tx, rows, k, k + 2)?
+        }
+        Ok(())
+    })? else {
+        fail("sparse fixture rows did not commit")
+    }
+    log_append_entries(mut db, events, 0, 60)?
+    let Committed(_) = run(mut db, Some(1000000), copy_env(events), fn(mut tx: Tx, log: Log[
+        Bytes]) -> Result[(), Error] {
+        trim_before(mut tx, log, 17)
+    })? else {
+        fail("fixture trim did not commit")
+    }
+    for direction in 0u64 .. 2 {
+        let mode: Residency = if direction == 0 {
+            Tiered
+        } else {
+            Memory
+        }
+        let initial = version(snapshot(db))
+        set_residency(mut db, sparse.id, mode)?
+        set_residency(mut db, bands.groups.id, mode)?
+        set_residency(mut db, events.binding.id, mode)?
+        if version(snapshot(db)) != initial + 3 {
+            fail("schema version changed more than once per collection")
+        }
+        let mut expected: List[(u64, u64)] = list.new()
+        for k in 0u64 .. 36 {
+            if k % 3 == 0 {
+                list.push(mut expected, ((k + 2) % 5, k))
+            }
+        }
+        let Seen(Seen(value: Ok(true), ..)) = look(reader(db, READER_PIN_MIN)?, snapshot(db), Some(
+            1000000), (copy_env(sparse), take expected), fn(tx: Tx, env: (Index[u64, u64, u64, ()],
+            List[(u64, u64)])) -> Result[bool, Error] {
+            exact_index_entries(tx, env.0, clone(env.1))
+        })? else {
+            fail("sparse extraction changed across residency cut")
+        }
+        l102_bands(db, bands, 36)?
+        log_ranges_look(db, events, 17, 60)?
+    }
+    Ok(())
+}
+
+fn l70_direct_cycle(sim: BucketSim, tasks: Tasks, r: Random, checkpointed: bool) -> Result[(),
+    Error] waits {
+    let client = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 76, "chunks/", 2)?
+    let mut db = open_authority_funded(tasks, object_authority(take client, "bucket", DF_OP_MS),
+        sim.time, r, df_options(true)) ?=> |Refusal(error: take e, ..)| take e
+    let mut schema = declare(db, Migrate)?
+    let files = declare_blobs(mut schema, "direct", std.codec.key_u64(), BlobLimits(chunk: 4096,
+        max: 8192))?
+    let _ = seal(mut db, take schema)?
+    let (_, collection) = blobs_identity(files)
+    let upload = blob_law_begin(mut db, files)?
+    let start = manifest.pack_allocation_next(disk_state(db).packs)
+    let value = blob_law_append(mut db, files, upload, 0, 2, 4096)?
+    if checkpointed {
+        let cut = checkpoint(mut db)?
+        durable(mut db, cut)?
+    }
+    let old = snapshot(db)
+    let before = reader(db, 0)?
+    let widths = blob_law_widths(2, 4096, 0)
+    let mut originals: List[pages.Roots] = list.new()
+    list.push(mut originals, pages.share_roots(old.roots))
+    let original = failure_result_from_rep(pager.resident_chunks(originals, disk_state(db).packs))?
+    if list.len(original.rows) != 2 {
+        fail("expected two resident direct edges")
+    }
+    let (memory_branch, memory_ticket) = fork(mut db, "memory-chunks", old)?
+    durable(mut db, memory_ticket)?
+    set_residency(mut db, collection, Tiered)?
+    blob_law_reads(before, old, files, value, widths)?
+    let funded = reader(db, READER_PIN_MIN)?
+    blob_law_reads(funded, snapshot(db), files, value, widths)?
+    for seq in start .. start + 2 {
+        let Some(row) = manifest.disk_index_get(manifest.pack_locations(disk_state(db).packs).packs,
+            seq) else {
+            fail("promotion dropped an adopted class-4 pack")
+        }
+        if row.class != 4 || row.live != 4110 || row.frames != 1 || row.index != 4198 {
+            fail("promotion changed a direct pack's live frame or extent")
+        }
+    }
+    let cold = snapshot(db)
+    let root = captured_cold_root(cold, collection)?
+    {
+        let Some(requests) = pager.pager_requests(db.pager) else {
+            fail("missing direct pager")
+        }
+        let source = failure_result_from_rep(pager.tx_page_source(Some(view requests),
+            cold.roots.collections))?
+        let frame = failure_result_from_rep(pager.fold_frame_at(source, TieredPage(root)))?
+        let image = std.page.image_of(manifest.fold_page(frame))
+        for row in original.rows {
+            let (slot, hit) = std.page.search(image, list.slice(row.key, 4, list.len(row.key)))
+            let Some(BlobEdge(edge)) = std.page.owning_edge(image, slot) else {
+                fail("missing direct edge")
+            }
+            if !hit || edge.stamp != row.reference.stamp || edge.pack != row.reference.pack ||
+                edge.offset != row.reference.offset || edge.checksum != row.reference.checksum {
+                fail("promoted leaf rewrote a direct frame")
+            }
+        }
+    }
+    blob_law_reads(funded, snapshot_of(db, memory_branch)?, files, value, widths)?
+    let removed = delete_branch(mut db, memory_branch)?
+    durable(mut db, removed)?
+    if checkpointed {
+        let (cold_branch, forked) = fork(mut db, "cold-fork", cold)?
+        durable(mut db, forked)?
+        blob_law_reads(funded, snapshot_of(db, cold_branch)?, files, value, widths)?
+        let held = pin(mut db, "cold-chunks", cold)?
+        durable(mut db, held)?
+    }
+    set_residency(mut db, collection, Memory)?
+    for seq in start .. start + 2 {
+        let Some(pack) = manifest.disk_index_get(manifest.pack_locations(disk_state(
+            db).packs).packs, seq) else {
+            fail("last demotion delisted a reachable direct pack")
+        }
+        if pack.live != 4110 {
+            fail("last demotion charged a shared direct frame incorrectly")
+        }
+    }
+    let mut holders: List[pages.Roots] = list.new()
+    list.push(mut holders, pages.share_roots(snapshot(db).roots))
+    let chunks = failure_result_from_rep(pager.resident_chunks(holders, disk_state(db).packs))?
+    if list.len(chunks.rows) != 2 || !map.contains(chunks.packs, start) || !map.contains(
+        chunks.packs, start + 1) {
+        fail("demotion replaced a direct coordinate")
+    }
+    for i in 0u64 .. 2 {
+        if chunks.rows[i].reference != original.rows[i].reference {
+            fail("the direct frame changed stamp, extent or checksum")
+        }
+    }
+    blob_law_reads(funded, snapshot(db), files, value, widths)?
+    close(take db)?
+    let again = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 77, "chunks/", 2)?
+    let observed = std.object.request_monitor(again)
+    let mut options = df_options(false)
+    options.probe_budget = 0
+    options.free_budget = 0
+    let mut reopened = open_authority_funded(tasks, object_authority(take again, "bucket",
+        DF_OP_MS), sim.time, r, options) ?=> |Refusal(error: take e, ..)| take e
+    blob_law_reads(reader(reopened, READER_PIN_MIN)?, snapshot(reopened), files, value, widths)?
+    if checkpointed {
+        let kept = option.unwrap(pinned(reopened, "cold-chunks"))
+        let cold_branch = option.unwrap(branch(reopened, "cold-fork"))
+        let memory_copy = snapshot(reopened)
+        let _ = blob_law_sweep(mut reopened, files, 18446744073709551615u64, 20)?
+        let reads = std.object.request_counts(observed, ObjectRequest(S3FetchRange)).jobs
+        let cut = checkpoint(mut reopened)?
+        durable(mut reopened, cut)?
+        let finished = std.object.request_counts(observed, ObjectRequest(S3FetchRange)).jobs
+        if finished != reads {
+            let mut note = string.from("zero-budget resident sweep issued extra range reads ")
+            string.push_u64(mut note, finished - reads)
+            fail(take note)
+        }
+        for seq in start .. start + 2 {
+            let Some(pack) = manifest.disk_index_get(manifest.pack_locations(disk_state(
+                reopened).packs).packs, seq) else {
+                fail("removing the last resident edge delisted the Cold pin's pack")
+            }
+            if pack.live != 4110 {
+                fail("removing the last resident edge debited the Cold pin's frame")
+            }
+        }
+        blob_law_reads(reader(reopened, READER_PIN_MIN)?, kept, files, value, widths)?
+        blob_law_reads(reader(reopened, READER_PIN_MIN)?, snapshot_of(reopened, cold_branch)?,
+            files, value, widths)?
+        let dropped = delete_branch(mut reopened, cold_branch)?
+        durable(mut reopened, dropped)?
+        let released = unpin(mut reopened, "cold-chunks")?
+        durable(mut reopened, released)?
+        for seq in start .. start + 2 {
+            if let Some(pack) = manifest.disk_index_get(manifest.pack_locations(disk_state(
+                reopened).packs).packs, seq) {
+                if pack.live != 0 {
+                    fail("released direct frame still charged")
+                }
+            }
+        }
+        let again_cold = pin(mut reopened, "returned-cold", kept)?
+        durable(mut reopened, again_cold)?
+        let again_memory = pin(mut reopened, "returned-memory", memory_copy)?
+        durable(mut reopened, again_memory)?
+        close(take reopened)?
+        let maintenance = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 78, "chunks/",
+            2)?
+        let mut progress = df_options(false)
+        progress.probe_budget = 32
+        let mut moving = open_authority_funded(tasks, object_authority(take maintenance, "bucket",
+            DF_OP_MS), sim.time, r, progress) ?=> |Refusal(error: take e, ..)| take e
+        let relocated = checkpoint(mut moving)?
+        durable(mut moving, relocated)?
+        let cold_pin = option.unwrap(pinned(moving, "returned-cold"))
+        let hot_pin = option.unwrap(pinned(moving, "returned-memory"))
+        blob_law_reads(reader(moving, READER_PIN_MIN)?, cold_pin, files, value, widths)?
+        blob_law_reads(reader(moving, READER_PIN_MIN)?, hot_pin, files, value, widths)?
+        let mut hot_roots: List[pages.Roots] = list.new()
+        list.push(mut hot_roots, pages.share_roots(hot_pin.roots))
+        let hot_chunks = failure_result_from_rep(pager.resident_chunks(hot_roots, disk_state(
+            moving).packs))?
+        {
+            let Some(requests) = pager.pager_requests(moving.pager) else {
+                fail("missing reopened pager")
+            }
+            let source = failure_result_from_rep(pager.tx_page_source(Some(view requests),
+                cold_pin.roots.collections))?
+            let page = failure_result_from_rep(pager.fold_frame_at(source, TieredPage(
+                captured_cold_root(cold_pin, collection)?)))?
+            let image = std.page.image_of(manifest.fold_page(page))
+            if list.len(hot_chunks.rows) != 2 {
+                fail("re-pinned Memory chunks lost their coordinates")
+            }
+            for item in hot_chunks.rows {
+                let (slot, hit) = std.page.search(image, list.slice(item.key, 4, list.len(
+                    item.key)))
+                let Some(BlobEdge(edge)) = std.page.owning_edge(image, slot) else {
+                    fail("re-pinned Cold edge missing")
+                }
+                if !hit || edge.pack == start || edge.pack == start + 1 || edge.pack !=
+                    item.reference.pack || edge.offset != item.reference.offset || edge.stamp !=
+                    item.reference.stamp {
+                    fail("compaction split a physical direct frame shared by Memory and Cold pins")
+                }
+            }
+        }
+        let late_upload = blob_law_begin(mut moving, files)?
+        let fresh_pack = manifest.pack_allocation_next(disk_state(moving).packs)
+        let late_value = blob_law_append(mut moving, files, late_upload, 0, 1, 4096)?
+        let captured = snapshot(moving)
+        let (last_owner, born) = fork(mut moving, "suffix-chunk", captured)?
+        durable(mut moving, born)?
+        let _ = blob_law_sweep(mut moving, files, 18446744073709551615u64, 20)?
+        let published = checkpoint(mut moving)?
+        durable(mut moving, published)?
+        blob_law_reads(reader(moving, READER_PIN_MIN)?, snapshot_of(moving, last_owner)?, files,
+            late_value, blob_law_widths(1, 4096, 0))?
+        let deleted = delete_branch(mut moving, last_owner)?
+        durable(mut moving, deleted)?
+        if let Some(pack) = manifest.disk_index_get(manifest.pack_locations(disk_state(
+            moving).packs).packs, fresh_pack) {
+            if pack.live != 0 {
+                fail(
+                    "a chunk first covered under its fork kept its charge after the fork was deleted")
+            }
+        }
+        return close(take moving)
+    }
+    close(take reopened)
+}
+
+fn l70_bucket_funding(sim: BucketSim, tasks: Tasks, r: Random, mode: u64) -> Result[(),
+    Error] waits {
+    let keyed = mode >= 2
+    let short = mode % 2 == 1
+    // "rows" and its descriptor charge 260. One u64 -> u64 row is
+    // 62 + round8(4 + 8) + round8(2 + 8) = 94.
+    let policy = claim_law_policy()
+    let codec: std.codec.Codec[KeyedPolicy] = std.codec.of()
+    let mut raw: Bytes = list.new()
+    std.codec.encode(codec, policy, mut raw) ?=> |_| Limit(Value)
+    // Op policy, admitted claim, open index, op count, principal count.
+    let claim_rows = if keyed {
+        5 * 62 + 8 + ((list.len(raw) + 7) / 8) * 8 + 16 + 48 + 16 + 8 + 8 + 16 + 8
+    } else {
+        0u64
+    }
+    let reserved = if keyed {
+        526u64 + 590 + 10071 + 4 * (6 * 23 + 2) * 32768
+    } else {
+        0u64
+    }
+    let padding = if keyed {
+        8240u64 - 48
+    } else {
+        0u64
+    }
+    let m = 260u64 + 94 + claim_rows
+    let dirty = if keyed {
+        1u64
+    } else {
+        34471936u64
+    }
+    let b = 52232192u64 + 19944296 + dirty + 8617984
+    let required = m + b + 64 * 1048576u64 + reserved + padding
+    let mut opts = df_options(true)
+    opts.cache_bytes = 52232192
+    opts.writer_pin_bytes = 34471936
+    opts.dirty_bytes = dirty
+    opts.pager_task_bytes = 8617984
+    opts.resident_limit = if short {
+        required - 1
+    } else {
+        required
+    }
+    if mode == 0 {
+        let empty = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 74, "empty/", 2)?
+        let mut exact: OpenPlan = clone(opts)
+        exact.resident_limit = b + 64 * 1048576
+        let genesis = open_authority_funded(tasks, object_authority(take empty, "bucket", DF_OP_MS),
+            sim.time, r, exact) ?=> |Refusal(error: take e, ..)| take e
+        if genesis.accounting.resident != 0 || pager.has_requests(genesis.pager) {
+            fail("all-Memory empty Bucket reserved a live Tiered worker")
+        }
+        close(take genesis)?
+    }
+    let client = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 75, "funding/", 2)?
+    let mut db = open_authority_funded(tasks, object_authority(take client, "bucket", DF_OP_MS),
+        sim.time, r, opts) ?=> |Refusal(error: take e, ..)| take e
+    let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    let pending = if keyed {
+        let Accepted(take claim) = admit_claim(mut db, claim_law_key(b"one"), request_digest(
+            b"charge", b"args"), b"args", Some(clone(policy)))? else {
+            fail("expected an open claim")
+        }
+        Some(take claim)
+    } else {
+        None
+    }
+    if !typed_put(mut db, rows, 1, 10) || db.accounting.resident != m ||
+        db.call_streams.keyed_credit.resident != reserved || db.call_streams.keyed_credit.padding !=
+        padding {
+        fail("first-promotion fixture has the wrong Memory charge")
+    }
+    let head = version(snapshot(db))
+    let cut = db.accounting.checkpointed
+    if mode == 0 {
+        let ack = Ticket(store: db.store, open: open_number(db), mark: Journal(db.frame_seq, 0, 0))
+        durable(mut db, ack)?
+        let grant = 52232192u64 + 19944296 + 8617984
+        for room in[65536u64, grant + 65536] {
+            let denied = bound bytes room {
+                // A failed isolate exchanges the task's prepaid 32-byte
+                // cause cell. Price both cells in this measurement's scope.
+                let Ok(Error(_)) = isolate(scoped fn() -> () {
+                    fail("fund cause cell")
+                }) else {
+                    fail("could not fund the caller's cause cell")
+                }
+                let Error(before) = (bound bytes 18446744073709551615u64 {}) else {
+                    fail("unbounded caller in residency fixture")
+                }
+                let Error(Full(Allocation(cap))) = set_residency(mut db, rows.id, Tiered) else {
+                    fail("unfunded mandatory promotion must return an allocation refusal")
+                }
+                let Error(after) = (bound bytes 18446744073709551615u64 {}) else {
+                    fail("unbounded caller after refusal")
+                }
+                if cap.requested <= cap.available || before.available != after.available {
+                    let mut note = string.from(
+                        "promotion grant, before, after, requested, available")
+                    let sizes: Inline[u64, 5] =[room, before.available, after.available,
+                        cap.requested, cap.available]
+                    for n in sizes {
+                        string.push(mut note, " ")
+                        string.push_u64(mut note, n)
+                    }
+                    fail(take note)
+                }
+                if room == 65536 && cap.requested < grant {
+                    fail("short startup missed the pager task reservation")
+                }
+            }
+            let Ok(()) = denied else {
+                fail("mandatory promotion escaped its allocation boundary")
+            }
+            if pager.has_requests(db.pager) || version(snapshot(db)) != head ||
+                db.accounting.checkpointed != cut || db.accounting.resident != m ||
+                db.accounting.tiered_reserve != 0 {
+                fail("refused first promotion retained a worker or changed the checkpoint")
+            }
+        }
+    }
+    let changed = set_residency(mut db, rows.id, Tiered)
+    if short {
+        match changed {
+            Error(Full(Resident(c))) if c.requested == required && c.available == required - 1 =>
+                (),
+            _ => fail("first Bucket promotion one byte short must report the whole resident grant"),
+        }
+        if version(snapshot(db)) != head || db.accounting.checkpointed != cut ||
+            db.accounting.tiered_reserve != 0 || pager.has_requests(db.pager) ||
+            db.accounting.resident != m || get(reader(db, 0)?, snapshot(db), rows, 1)? != Some(
+            10u64) {
+            fail("unfunded promotion spent the grant or changed the row or checkpoint")
+        }
+    } else {
+        changed?
+        if version(snapshot(db)) != head + 1 || db.accounting.tiered_reserve != b ||
+            db.accounting.tiered != 94 || db.accounting.resident != m - 94 || get(reader(db,
+            READER_PIN_MIN)?, snapshot(db), rows, 1)? != Some(10u64) {
+            fail("exactly funded promotion lost a charge or row")
+        }
+        {
+            let shared = 52232192u64 - 34471936
+            let full = reader(db, shared)?
+            match reader(db, READER_PIN_MIN) {
+                Error(Full(Cache(cap))) if cap.requested == READER_PIN_MIN && cap.available == 0 =>
+                    (),
+                _ => fail("Reader consumed the writer partition"),
+            }
+            if keyed {
+                let attempt = run(mut db, Some(1000000), copy_env(rows), fn(mut tx: Tx, t: Table[
+                    u64, u64]) -> Result[(), Error] {
+                    put(mut tx, t, 1, 20)
+                })?
+                match attempt {
+                    Refused(Resident(cap)) if cap.requested > 1 && cap.available == 1 => (),
+                    _ => fail("writer exceeded an exhausted dirty partition"),
+                }
+            }
+            if get(full, snapshot(db), rows, 1)? != Some(10u64) {
+                fail("partition pressure changed a committed row")
+            }
+        }
+        let paid = reader(db, 52232192u64 - 34471936)?
+        set_residency(mut db, rows.id, Memory)?
+        set_residency(mut db, rows.id, Tiered)?
+        if get(paid, snapshot(db), rows, 1)? != Some(10u64) || db.accounting.tiered_reserve != b {
+            fail("repeat promotion replaced the installed slot or charged the pager twice")
+        }
+        set_residency(mut db, rows.id, Memory)?
+        if db.accounting.tiered_reserve != b || db.accounting.resident != m ||
+            db.accounting.tiered != 0 {
+            fail("last demotion must retain this open's pager grant")
+        }
+    }
+    if db.call_streams.keyed_credit.resident != reserved || db.call_streams.keyed_credit.padding !=
+        padding {
+        fail("residency consumed a promised keyed partition")
+    }
+    if let Some(take claim) = take pending {
+        let done = conclude_claim(mut db, take claim, b"done")?
+        durable(mut db, done)?
+    }
+    close(take db)
 }

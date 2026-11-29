@@ -220,6 +220,14 @@ pub fn preview_check(src: std.object.Opener, hold: PreviewHold, op_ms: u64) -> R
     Ok(())
 }
 
+fn bucket_pager(take opener: std.object.Opener, op_ms: u64, cache: Option[pager.ObjectsCache],
+    preview: Option[pager.PreviewRead]) -> pager.TieredPagerSource {
+    match preview {
+        Some(source) => PreviewBucket(take opener, op_ms, cache, pager.share_preview(source)),
+        None => PagerBucket(take opener, op_ms, cache),
+    }
+}
+
 fn directory_pager(d: Dir, preview: Option[pager.PreviewRead]) -> pager.TieredPagerSource {
     match preview {
         Some(source) => PreviewDirectory(d, pager.share_preview(source)),

@@ -125,8 +125,8 @@ fn materialize_row(mut tree: pages.PageTree, op: format.DataOp, memory_only: boo
     match op.value {
         Some(PendingChunk(raw)) => pages.put_shared_page_row(mut tree, op.key, raw, first,
             mut draw),
-        Some(SealedChunk(chunk)) => pages.put_direct_page_row(mut tree, op.key, chunk.place, Some(
-            arc.share(chunk.stored)), first, mut draw),
+        Some(SealedChunk(chunk)) => pages.put_direct_page_row(mut tree, op.key, format.direct_ref(
+            chunk.place), Some(arc.share(chunk.stored)), first, mut draw),
         Some(PageValue(raw)) => pages.put_page_row(mut tree, op.key, raw, first, mut draw),
         Some(BlobBody(raw)) => pages.put_shared_page_row(mut tree, op.key, raw, first, mut draw),
         None => {

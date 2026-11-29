@@ -148,25 +148,109 @@ pub fn direct_page_retry_base(state: PackDiskState, holders: List[HeldPage], roo
     page_retry_base(known, state.owners, holders, roots)
 }
 
-pub fn adopt_direct_packs(mut known: PageLocations, journal: DirectPacks, cold: Map[u64, ()]) ->
+pub fn adopt_direct_packs(mut known: PageLocations, installed: PackDiskState, cold: Map[u64, ()]) ->
     Result[(), types.Failure] {
-    for (stamp, _) in cold {
-        if map_has_location(known, stamp) {
-            continue
+    let journal = direct_packs(installed)
+    let mut stamps = std.omap.range(journal.stamps.values, Unbounded, Unbounded)
+    while let Some((stamp, chunk)) = std.omap.next(mut stamps) {
+        if map_has_location(known, stamp) || map.contains(cold, stamp) {
+            let _ = types.capacity(disk_index_update(mut known.packs, chunk.pack, pack_edge_charge,
+                fn(mut pack: pages.PagePack) {
+                pack.live += 8 + chunk.len
+            }))?
         }
-        let Some(p) = disk_index_get(journal.stamps, stamp) else {
-            continue
-        }
-        let _ = types.capacity(disk_index_update(mut known.packs, p.pack, pack_edge_charge, fn(
-            mut pack: pages.PagePack) {
-            pack.live += 8 + p.len
-        }))?
     }
     let mut rows = std.omap.range(journal.rows.values, Unbounded, Unbounded)
     while let Some((seq, _)) = std.omap.next(mut rows) {
         let live_bytes = option.unwrap(disk_index_get(known.packs, seq)).live
         if live_bytes == 0 {
             let _ = types.capacity(disk_index_remove(mut known.packs, seq, pack_edge_charge))?
+        }
+    }
+    Ok(())
+}
+
+// Follow only resident AP16 edges. A shared page still under this
+// branch carries its entire subtree unchanged across the cut.
+fn branch_reaches(known: PageLocations, stamp: u64, owner: IncomingEdge) -> bool {
+    let Some(frame) = disk_index_get(known.frames, stamp) else {
+        return false
+    }
+    for source in frame.incoming {
+        if source == owner {
+            return true
+        }
+        if let PageSource(parent) = source {
+            if branch_reaches(known, parent, owner) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+fn released_direct_edges(before: PageLocations, after: PageLocations, stamp: u64,
+    owner: IncomingEdge, branch: u32, origin: u64, promoted: Map[u64, ()], mut kills: List[
+    TieredDrainKill]) -> Result[(), types.Failure] {
+    if stamp == 0 || branch_reaches(after, stamp, owner) {
+        return Ok(())
+    }
+    let Some(frame) = disk_index_get(before.frames, stamp) else {
+        return Ok(())
+    }
+    if frame.class == 4 {
+        if stamp >= origin && (branch != 0 || !map.contains(promoted, stamp)) {
+            types.capacity(list.try_reserve(mut kills, 1))?
+            list.push(mut kills, TieredDrainKill(branch_id: branch, frame: replaced_page(
+                frame.place)))
+        }
+    } else {
+        for child in frame.outgoing {
+            released_direct_edges(before, after, child, owner, branch, origin, promoted, mut kills)?
+        }
+    }
+    Ok(())
+}
+
+// A Memory fork carries its parent's immutable chunks in the AP16 graph.
+// Its parent-side watermark protects inherited chunks. At adopt, compare
+// main directly with the adopted Memory tree and file each lost edge on
+// main. A branch's own chunks use its own lineage until adoption.
+pub fn resident_direct_kills[in installed, in proposed](state: PackDiskState, after: PageLocations,
+    input: CutInput[in installed, in proposed], promoted: Map[u64, ()], journal_holders: Map[u64,
+    u32], lineage: Lineage, mut queue: CutQueue) -> Result[(), types.Failure] {
+    for (owner, stamp) in state.owners {
+        let HolderSource(0, branch, 0) = owner else {
+            continue
+        }
+        let origin = match map.get(pack_lists(state).rows.forks, int.truncate(branch)) {
+            Some(fork_row) => fork_row.watermark,
+            None => 0u64,
+        }
+        let mut destination: IncomingEdge = clone(owner)
+        if let CutReplaceMain(_, _, _, _, Some(adopted), _) = input.change {
+            if branch == int.widen(input.heads[adopted].id) {
+                destination = HolderSource(0, 0, 0)
+            }
+        }
+        released_direct_edges(state.locations, after, stamp, destination, int.truncate(branch),
+            origin, promoted, mut queue.folded)?
+    }
+    for (stamp, held_on) in journal_holders {
+        let mut birth: u32 = held_on
+        while let Some(fork_row) = map.get(lineage.forks, birth) {
+            if stamp >= fork_row.watermark {
+                break
+            }
+            birth = fork_row.parent
+        }
+        let owner = lineage_chain(lineage.forks, birth)
+        if !(owner == 0 && map.contains(promoted, stamp)) && !branch_reaches(after, stamp,
+            HolderSource(0, int.widen(owner), 0)) {
+            let frame = option.unwrap(disk_index_get(after.frames, stamp))
+            types.capacity(list.try_reserve(mut queue.folded, 1))?
+            list.push(mut queue.folded, TieredDrainKill(branch_id: birth, frame: replaced_page(
+                frame.place)))
         }
     }
     Ok(())

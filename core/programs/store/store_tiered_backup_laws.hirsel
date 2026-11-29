@@ -129,7 +129,7 @@ fn test_l96_a_tiered_table_backup_restore_and_offline(d: Dir, c: Clock, r: Rando
     let offline_target = disk_test_directory(d)
     let offline_restored = disk_test_directory(d)
     let options = l96_tiered_options(floor, 65536, 500)?
-    let mut db = open_funded(tasks, source, c, r, clone(options))?
+    let mut db = open_funded(tasks, source, c, r, l70_source_plan(options, 32768))?
     let mut schema = declare(db, Migrate)?
     let mut d_rows = declare_table(mut schema, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let by_len = index(mut schema, mut d_rows, "by_len", Many, code.describe(l96_len_keys),
@@ -268,7 +268,7 @@ fn test_l96_b_leased_tiered_pack_survives_retiring_cut(d: Dir, c: Clock, r: Rand
     let r1 = disk_test_directory(d)
     let zero_opts = l96_tiered_options(floor, 0, 500)?
     let run_opts = l96_tiered_options(floor, 65536, 500)?
-    let mut db = open_funded(tasks, s1, c, r, clone(zero_opts))?
+    let mut db = open_funded(tasks, s1, c, r, l70_source_plan(zero_opts, 260 + 32 + 2000 + 2 * 96))?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     l96_put_bytes(mut db, rows, 0, l96_blob_value(1, 32))?
@@ -334,7 +334,7 @@ fn test_l96_b_leased_tiered_pack_survives_retiring_cut(d: Dir, c: Clock, r: Rand
     // Path 2: reading-probe retirement of a live Tiered store's pack under an export lease.
     let s2 = disk_test_directory(d)
     let b2 = disk_test_directory(d)
-    let mut db3 = open_funded(tasks, s2, c, r, clone(zero_opts))?
+    let mut db3 = open_funded(tasks, s2, c, r, l70_source_plan(zero_opts, 260 + 32 + 96))?
     let _ = law_table(mut db3, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows2 = table(mut db3, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     l96_put_bytes(mut db3, rows2, 0, l96_blob_value(7, 32))?
@@ -374,7 +374,7 @@ fn test_l96_c_export_restore_crash_table(d: Dir, c: Clock, r: Random, tasks: Tas
     let full_restore = disk_test_directory(d)
     let zero_opts = l96_tiered_options(floor, 0, 500)?
     let run_opts = l96_tiered_options(floor, 65536, 500)?
-    let mut db = open_funded(tasks, source, c, r, clone(zero_opts))?
+    let mut db = open_funded(tasks, source, c, r, l70_source_plan(zero_opts, 260 + 64 + 96))?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     l96_put_bytes(mut db, rows, 0, l96_blob_value(3, 64))?
@@ -391,7 +391,7 @@ fn test_l96_c_export_restore_crash_table(d: Dir, c: Clock, r: Random, tasks: Tas
         fail("L96 (c) E1: lease not active")
     }
     drop(take db)
-    let mut after_e1 = open_funded(tasks, source, c, r, clone(run_opts))?
+    let mut after_e1 = open_funded(tasks, source, c, r, l70_source_plan(run_opts, 260 + 64 + 96))?
     if export_leased(after_e1) {
         fail("L96 (c) E1: lease survived a crash")
     }
@@ -517,7 +517,7 @@ fn test_l96_d_corrupt_incoming_cold_pointer_at_r4(d: Dir, c: Clock, r: Random, t
     let floor = 182375272u64
     let source = disk_test_directory(d)
     let options = l96_tiered_options(floor, 65536, 500)?
-    let mut db = open_funded(tasks, source, c, r, clone(options))?
+    let mut db = open_funded(tasks, source, c, r, l70_source_plan(options, 260 + 40 + 96))?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     l96_put_bytes(mut db, rows, 0, l96_blob_value(11, 40))?
@@ -619,7 +619,7 @@ fn test_l96_e_tiered_and_last_conversion_admission(d: Dir, c: Clock, r: Random, 
     let conv_restored = disk_test_directory(d)
     let zero_opts = l96_tiered_options(floor, 0, 500)?
     let run_opts = l96_tiered_options(floor, 65536, 500)?
-    let mut db = open_funded(tasks, source, c, r, clone(zero_opts))?
+    let mut db = open_funded(tasks, source, c, r, l70_source_plan(zero_opts, 260 + 48 + 96))?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     l96_put_bytes(mut db, rows, 0, l96_blob_value(5, 48))?

@@ -19,7 +19,7 @@ fn prepare_writer_pages[R, A](db: Db, base: pages.Roots, issued: core.Cell[u64],
                     }
                     let (place, take pack) = failure_result_from_rep(pager.seal_direct_chunk(
                         store_key_to_rep(db.store), seq, stamp, epoch, authority, row.key, body))?
-                    let pager.TieredCutPack(wire: take wire, ..) = take pack
+                    let pager.DirectPackWire(wire: take wire, ..) = take pack
                     format.DirectWrite(place: place, stored: arc.share(body), wire: take wire)
                 }
                 if i < 2 {
@@ -179,7 +179,7 @@ fn rebind_direct_after_cut[R, A](mut db: Db, i: u64, mut draft: Ran[R, A], mut w
             }
             let (place, take output) = failure_result_from_rep(pager.seal_direct_chunk(
                 store_key_to_rep(db.store), seq, stamp, epoch, authority, row.key, old.stored))?
-            let pager.TieredCutPack(wire: take pack_bytes, ..) = take output
+            let pager.DirectPackWire(wire: take pack_bytes, ..) = take output
             format.DirectWrite(place: place, stored: arc.share(old.stored), wire: take pack_bytes)
         }
         if slot < 2 {
@@ -203,7 +203,7 @@ fn rebind_direct_after_cut[R, A](mut db: Db, i: u64, mut draft: Ran[R, A], mut w
                 list.set_word_le(mut wire, start + 24, place.pack)
                 list.set_word_le(mut wire, start + 56, place.digest)
                 failure_result_from_rep(pages.put_direct_page_row(mut roots.collections, row.key,
-                    place, Some(arc.share(chunk.stored)), first, mut stamp))?
+                    format.direct_ref(place), Some(arc.share(chunk.stored)), first, mut stamp))?
             }
             at += format.data_op_size(row, false)
         }

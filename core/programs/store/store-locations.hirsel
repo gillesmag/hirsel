@@ -233,7 +233,9 @@ pub fn remove_page_source(mut known: PageLocations, stamp: u64, source: Incoming
             let _ = types.capacity(disk_index_update(mut known.packs, location.place.pack,
                 pack_edge_charge, fn(mut pack: pages.PagePack) {
                 let width: u64 = int.widen(location.place.len)
-                pack.live -= width
+                if pack.class != 4 {
+                    pack.live -= width
+                }
             }))?
         }
         for child in location.outgoing {
@@ -313,10 +315,6 @@ pub fn record_fresh_tree(mut known: PageLocations, root: Arc[std.page.Page], cla
                         None => false,
                     }
                     if direct {
-                        let _ = types.capacity(disk_index_update(mut known.packs, reference.pack,
-                            pack_edge_charge, fn(mut pack: pages.PagePack) {
-                            pack.live += 8 + reference.len
-                        }))?
                         let located = std.page.PagePtr(pack: reference.pack,
                             offset: reference.offset, len: place.len, checksum: reference.checksum,
                             stamp: reference.stamp)

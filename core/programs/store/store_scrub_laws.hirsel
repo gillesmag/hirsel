@@ -184,7 +184,7 @@ fn disk_test_scrub_pack_index_names_its_frames(d: Dir, c: Clock, r: Random, task
     (), Error] waits {
     let path = disk_test_directory(d)
     let options = l96_tiered_options(182375272u64, 65536, 500)?
-    let mut db = open_funded(tasks, path, c, r, options)?
+    let mut db = open_funded(tasks, path, c, r, l70_source_plan(options, 260 + 32 + 2000 + 2 * 96))?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     l96_put_bytes(mut db, rows, 0, l96_blob_value(1, 32))?
@@ -597,7 +597,7 @@ fn disk_test_scrub_paced_mixed_pack_bytes(d: Dir, c: Clock, r: Random, tasks: Ta
     }
     let path = disk_test_directory(d)
     let mut options = l96_tiered_options(182375272u64, 65536, 500)?
-    let mut db = open_funded(tasks, path, c, r, options)?
+    let mut db = open_funded(tasks, path, c, r, l70_source_plan(options, 260 + 32 + 2000 + 2 * 96))?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     l96_put_bytes(mut db, rows, 0, l96_blob_value(1, 32))?

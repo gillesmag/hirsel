@@ -717,8 +717,8 @@ fn object_pack_law(tasks: Tasks, r: Random, sim: BucketSim) -> Result[(), Error]
         cut_manifest_size(draft, NoHolderChange), 65536))?
     let (take layout, take packed) = failure_result_from_rep(object_writer.history_write_page_cut(
         mut source.client, store_key_to_rep(store_key_from_rep(history.register_head(held).store)),
-        history.register_head(held).pair.epoch, 1, take cut_plan, list.new(), source.locator, None,
-        mut buffers, mut workspace, source.deadline))?
+        history.register_head(held).pair.epoch, 1, take cut_plan, source.locator, None, mut buffers,
+        mut workspace, source.deadline))?
     if list.len(packed) != 3 {
         fail("object cut did not emit exactly the three live pack classes")
     }

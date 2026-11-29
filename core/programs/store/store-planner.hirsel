@@ -232,10 +232,14 @@ fn tiered_open_funded(o: OpenPlan) -> bool {
     if o.writer_pin_bytes < MIN_WRITER_PINS || o.cache_bytes < o.writer_pin_bytes {
         return false
     }
-    let needed = int.saturating_add(int.saturating_add(int.saturating_add(o.cache_bytes,
-        pager.CUT_PIN_BYTES), int.saturating_add(o.dirty_bytes, o.pager_task_bytes)), 64 *
-        history.MIB)
-    needed <= o.resident_limit
+    match tiered_minimum_resident(o) {
+        Some(needed) => needed <= o.resident_limit,
+        None => false,
+    }
+}
+
+fn tiered_minimum_resident(o: OpenPlan) -> Option[u64] {
+    int.checked_add(o.cache_bytes, tiered_fixed(o.dirty_bytes, o.pager_task_bytes)?)
 }
 
 fn tiered_sizes(kind: Kind, resident_limit: u64, o: Settings) -> TieredSizes {

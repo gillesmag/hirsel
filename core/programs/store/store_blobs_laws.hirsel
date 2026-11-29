@@ -224,7 +224,7 @@ fn test_blobs_tiered_resume_after_reopen_and_pinned_read(d: Dir, c: Clock, r: Ra
     overrides.resident_limit = Some(182375272u64)
     let options = bind_settings(Directory, 2147483648u64, overrides) ?=> |_| Missing(
         "tiered blobs sizing")
-    let mut db = open_funded(tasks, dir, c, r, options)?
+    let mut db = open_funded(tasks, dir, c, r, l70_source_plan(options, 512))?
     let mut schema = declare(db, Migrate)?
     let b = declare_blobs(mut schema, "files", std.codec.key_u64(), BlobLimits(chunk: 65536,
         max: 1048576))?

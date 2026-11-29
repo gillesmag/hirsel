@@ -23,8 +23,27 @@ fn resident_blob_from_tiered(source: TieredPageSource, body: std.page.BlobSlot) 
     }
 }
 
-pub fn resident_page_from_tiered(source: TieredPageSource, root: std.page.Slot,
-    mut next_stamp: u64) -> Result[Arc[std.page.Page], types.Failure] waits {
+pub type ResidencyRelease {
+    branch: u32,
+    queue: List[manifest.DeferredFree],
+    replaced: List[manifest.TieredDrainKill]
+}
+
+fn release_residency_edge(mut release: ResidencyRelease, take target: format.TieredTarget) ->
+    Result[(), types.Failure] {
+    types.capacity(list.try_reserve(mut release.queue, 1))?
+    list.push(mut release.queue, manifest.DeferredFree(branch_id: release.branch,
+        target: take target))
+    Ok(())
+}
+
+// A retained direct chunk keeps its stamp on this branch. Its old leaf
+// loses the page frame, but does not release the BLOB a second time.
+pub fn resident_page_from_tiered(source: TieredPageSource, root: std.page.Slot, direct_chunks: bool,
+    mut next_stamp: u64, mut release: ResidencyRelease) -> Result[(Arc[std.page.Page], bool),
+    types.Failure] waits {
+    let first_release = list.len(release.queue)
+    let mut transferred = false
     let page = match root {
         HotPage(working) => arc.share(working),
         ColdPage(ptr) => {
@@ -35,7 +54,7 @@ pub fn resident_page_from_tiered(source: TieredPageSource, root: std.page.Slot,
         },
     }
     if std.page.stamp(std.page.image_of(page)) == 0 {
-        return Ok(take page)
+        return Ok((take page, false))
     }
     let image = std.page.image_of(page)
     let height = std.page.level(image)
@@ -50,7 +69,9 @@ pub fn resident_page_from_tiered(source: TieredPageSource, root: std.page.Slot,
         match row.cell {
             Child(mut previous) => {
                 let edge = option.unwrap(std.page.child_slot(page, slot))
-                let child = resident_page_from_tiered(source, edge, mut next_stamp)?
+                let (take child, kept) = resident_page_from_tiered(source, edge, direct_chunks,
+                    mut next_stamp, mut release)?
+                transferred = transferred || kept
                 previous.child = std.page.unlocated(std.page.stamp(std.page.image_of(child)))
                 types.capacity(list.try_reserve(mut children, 1))?
                 list.push(mut children, HotPage(take child))
@@ -58,9 +79,18 @@ pub fn resident_page_from_tiered(source: TieredPageSource, root: std.page.Slot,
             BlobValue(mut previous) => {
                 let original = option.unwrap(std.page.blob_slot(page, previous.body))
                 let body = resident_blob_from_tiered(source, original)?
-                previous.stamp = issue_residency_stamp(mut next_stamp)?
-                previous.pack = 0
-                previous.offset = 0
+                let chunk = direct_chunks && format.direct_chunk_suffix(row.key) && previous.pack !=
+                    0
+                if chunk {
+                    transferred = true
+                } else {
+                    if let ColdBlob(ptr) = original {
+                        release_residency_edge(mut release, TieredBlob(ptr))?
+                    }
+                    previous.stamp = issue_residency_stamp(mut next_stamp)?
+                    previous.pack = 0
+                    previous.offset = 0
+                }
                 previous.body = int.truncate(list.len(bodies))
                 types.capacity(list.try_reserve(mut bodies, 1))?
                 list.push(mut bodies, HotBlob(take body))
@@ -70,39 +100,24 @@ pub fn resident_page_from_tiered(source: TieredPageSource, root: std.page.Slot,
         types.capacity(list.try_reserve(mut rows, 1))?
         list.push(mut rows, take row)
     }
+    if let ColdPage(ptr) = root {
+        if transferred {
+            types.capacity(list.try_reserve(mut release.replaced, 1))?
+            list.push(mut release.replaced, manifest.TieredDrainKill(branch_id: release.branch,
+                frame: manifest.replaced_page(ptr)))
+        } else {
+            while list.len(release.queue) > first_release {
+                let _ = list.pop(mut release.queue)
+            }
+            release_residency_edge(mut release, TieredPage(ptr))?
+        }
+    }
     let stamp = issue_residency_stamp(mut next_stamp)?
-    manifest.disk_allocation(scoped fn() -> Result[Arc[std.page.Page], types.Failure] {
+    let loaded = manifest.disk_allocation(scoped fn() -> Result[Arc[std.page.Page], types.Failure] {
         let ready = pages.page_result(std.page.encode(rows, height, stamp, Collection))?
         pages.page_result(std.page.attach(take ready, clone(children), clone(bodies)))
-    })
-}
-
-// Releasing residency does not read the old tree. A Cold root is a single
-// queue row. A Hot root releases the Cold edges under its Hot pages.
-pub fn residency_release(root: std.page.Slot, branch_id: u32, mut queued: List[
-    manifest.DeferredFree]) -> Result[(), types.Failure] {
-    match root {
-        ColdPage(place) => {
-            types.capacity(list.try_reserve(mut queued, 1))?
-            list.push(mut queued, manifest.DeferredFree(branch_id: branch_id, target: TieredPage(
-                place)))
-        },
-        HotPage(page) => {
-            let image = std.page.image_of(page)
-            for slot in 0u64 .. std.page.count(image) {
-                if let Some(edge) = std.page.child_slot(page, slot) {
-                    residency_release(edge, branch_id, mut queued)?
-                } else if let Some(BlobEdge(reference)) = std.page.owning_edge(image, slot) {
-                    if let Some(ColdBlob(ptr)) = std.page.blob_slot(page, reference.body) {
-                        types.capacity(list.try_reserve(mut queued, 1))?
-                        list.push(mut queued, manifest.DeferredFree(branch_id: branch_id,
-                            target: TieredBlob(ptr)))
-                    }
-                }
-            }
-        },
-    }
-    Ok(())
+    })?
+    Ok((take loaded, transferred))
 }
 
 fn restamp_tiered_frames(mut frames: List[TieredEmitFrame], mut next_stamp: u64) -> Result[(),
@@ -131,7 +146,8 @@ pub fn restamp_tiered_emission(root: std.page.Slot, collection: u32, mut next_st
 // tree is released as a dropped collection's is, so this cut's probe sees it.
 pub fn load_memory_residency(pager: Option[View[Sender[TieredPagerMessage]]], mut roots: List[
     pages.Roots], branches: List[u32], unload: Option[u32], mut next_stamp: u64, mut queued: List[
-    manifest.DeferredFree]) -> Result[bool, types.Failure] waits {
+    manifest.DeferredFree], mut replaced: List[manifest.TieredDrainKill]) -> Result[bool,
+    types.Failure] waits {
     let Some(id) = unload else {
         return Ok(false)
     }
@@ -145,8 +161,14 @@ pub fn load_memory_residency(pager: Option[View[Sender[TieredPagerMessage]]], mu
         let slot: std.page.Slot = clone(edge)
         (take slot, types.copied(before)?)
     }
-    let loaded = resident_page_from_tiered(source, old, mut next_stamp)?
-    residency_release(old, branches[0u64], mut queued)?
+    let chunks = pages.collection_descriptor(record).kind == BlobsCollection
+    let mut release = ResidencyRelease(branch: branches[0u64], queue: replace(mut queued,
+        list.new()), replaced: replace(mut replaced, list.new()))
+    let (take loaded, _) = resident_page_from_tiered(source, old, chunks, mut next_stamp,
+        mut release)?
+    let ResidencyRelease(queue: take kept, replaced: take kills, ..) = take release
+    queued = take kept
+    replaced = take kills
     let mut descriptor = take record
     let root = std.page.encode_ptr(std.page.unlocated(std.page.stamp(std.page.image_of(loaded))))
     for at in 0u64 .. list.len(root) {

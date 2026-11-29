@@ -18,7 +18,8 @@ fn restore_parallel_fixture(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> 
     RestorePoint, OpenPlan, List[String]), Error] waits {
     let src = disk_test_directory(d)
     let opts = l96_tiered_options(182375272, 65536, 500)?
-    let mut db = open_funded(tasks, src, sim.time, r, opts)?
+    let mut db = open_funded(tasks, src, sim.time, r, l70_source_plan(opts, 260 + 12 * (32768 +
+        96)))?
     let parent = db.store
     let rows = archive_hold_table(mut db)?
     for i in 0u64 .. 12 {

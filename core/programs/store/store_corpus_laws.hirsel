@@ -305,7 +305,8 @@ fn corpus_sort_strings(mut items: List[String]) {
 
 fn corpus_freeze_directory(dir_out: Dir, meta_out: Dir, c: Clock, r: Random, tasks: Tasks) ->
     Result[(), Error] waits {
-    let mut db = open_funded(tasks, dir_out, c, r, corpus_dir_options(true))?
+    let mut db = open_funded(tasks, dir_out, c, r, l70_source_plan(corpus_dir_options(true),
+        16384))?
     let schema = corpus_populate(mut db, true)?
     trust_store(mut db)?
     let dump = corpus_canonical_dump(mut db, schema)?

@@ -1,4 +1,4 @@
-pub type TieredEmitFrame: send {
+pub type TieredEmitFrame: shareable + send {
     collection: u32,
     stamp_in_image: u64,
     key: Bytes,
@@ -107,7 +107,7 @@ pub fn tiered_cut_frames_restamped(roots: List[pages.Roots], restamp: Option[u32
     Ok(take pending)
 }
 
-type TieredPackRun: send {
+type TieredPackRun: shareable + send {
     class: u8,
     frames: List[TieredEmitFrame],
     packs: List[manifest.PlannedPack],
@@ -174,28 +174,6 @@ pub fn planned_tiered_pack(layout: TieredPackRun, pack: manifest.PlannedPack) ->
     }
     pages.PagePack(foreign: None, class: layout.class, frames: int.truncate(total),
         live: pack.payload_bytes, payload_bytes: index_at + index_bytes, index: index_at)
-}
-
-pub fn encode_tiered_cut_pack(id: types.StoreKey, layout: TieredPackRun, pack: manifest.PlannedPack,
-    mut emitted: Map[u64, std.page.PagePtr]) -> Result[(Bytes, pages.PagePack), types.Failure] {
-    let mut draft = begin_tiered_pack(id, pack.seq, layout.class, pack.size)?
-    let room = pack.size - list.len(draft.raw)
-    types.capacity(list.try_reserve(mut draft.raw, room))?
-    types.capacity(map.try_reserve(mut emitted, pack.end - pack.first))?
-    for slot in pack.first .. pack.end {
-        let item = view layout.frames[slot]
-        let Some(place) = add_tiered_pack_frame(mut draft, item.frame, item.collection, item.key,
-            scoped fn(stamp: u64) -> std.page.PagePtr {
-            let Some(place) = map.get(emitted, stamp) else {
-                fail("store: missing emitted Tiered child")
-            }
-            place
-        })? else {
-            fail("store: Tiered pack layout omitted a frame")
-        }
-        map.insert(mut emitted, item.stamp_in_image, place)
-    }
-    finish_tiered_pack(take draft)
 }
 
 fn seal_tiered_map_slot(root: Arc[std.page.Page], image: std.page.Image, slot: u64, emitted: Map[

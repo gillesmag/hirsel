@@ -140,8 +140,8 @@ fn cut_page_base(db: Db, holders: List[manifest.HeldPage], staged: pager.TieredC
     let emitted_blobs = failure_result_from_rep(pager.emitted_blob_packs(staged))?
     let mut base = failure_result_from_rep(manifest.direct_page_retry_base(disk_state(db).packs,
         holders, staged.roots, emitted_blobs))?
-    failure_result_from_rep(manifest.adopt_direct_packs(mut base.locations, manifest.direct_packs(
-        disk_state(db).packs), staged.direct))?
+    failure_result_from_rep(manifest.adopt_direct_packs(mut base.locations, disk_state(db).packs,
+        staged.direct))?
     failure_result_from_rep(pager.list_tiered_cut(mut base.locations, staged))?
     Ok(take base)
 }

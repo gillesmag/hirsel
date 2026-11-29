@@ -720,7 +720,7 @@ fn l100_one_row_tiered(d: Dir, c: Clock, r: Random, tasks: Tasks, floor: u64, v1
     let mut options = l70_open_options(floor)?
     options.probe_budget = 0
     options.compact_permille = 500
-    let mut db = open_funded(tasks, d, c, r, options)?
+    let mut db = open_funded(tasks, d, c, r, l70_source_plan(options, 260 + 96 + list.len(v1)))?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let fixture: Table[u64, Bytes] = clone(rows)

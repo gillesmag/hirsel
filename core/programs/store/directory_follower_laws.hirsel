@@ -80,7 +80,7 @@ fn directory_cold_follower_options() -> Result[OpenPlan, Error] {
 
 fn follower_cold_fixture(d: Dir, c: Clock, r: Random, tasks: Tasks, options: OpenPlan,
     value: Bytes) -> Result[Table[u64, Bytes], Error] waits {
-    let mut db = open_funded(tasks, d, c, r, options)?
+    let mut db = open_funded(tasks, d, c, r, l70_source_plan(options, 260 + 96 + list.len(value)))?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     l96_put_bytes(mut db, rows, 7, value)?
@@ -143,7 +143,7 @@ fn test_directory_follower_cold_grant(d: Dir, c: Clock, r: Random, tasks: Tasks)
 fn test_directory_follower_first_cold_cut(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     let options = directory_cold_follower_options()?
-    let mut db = open_funded(tasks, d, c, r, options)?
+    let mut db = open_funded(tasks, d, c, r, l70_source_plan(options, 260))?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     set_residency(mut db, rows.id, Tiered)?

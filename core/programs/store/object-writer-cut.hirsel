@@ -30,20 +30,20 @@ fn history_write_pack_run(mut client: std.object.Client, id: types.StoreKey, epo
 }
 
 pub fn history_write_page_cut(mut client: std.object.Client, id: types.StoreKey, epoch: u64,
-    kind: u8, take prepared: manifest.PagedCutLayout, tiered: List[pager.TieredCutPack],
-    inherited: history.HistoryLocator, cache: Option[pager.ObjectsCache],
-    mut buffers: manifest.PackBuffers, mut workspace: history.HistoryBuffers, deadline: u64) ->
-    Result[(manifest.PagedCutLayout, List[pages.HistoryRef]), types.Failure] waits {
-    history_write_page_cut_direct(mut client, id, epoch, kind, take prepared, tiered, inherited,
-        None, cache, mut buffers, mut workspace, deadline)
+    kind: u8, take prepared: manifest.PagedCutLayout, inherited: history.HistoryLocator,
+    cache: Option[pager.ObjectsCache], mut buffers: manifest.PackBuffers,
+    mut workspace: history.HistoryBuffers, deadline: u64) -> Result[(manifest.PagedCutLayout, List[
+    pages.HistoryRef]), types.Failure] waits {
+    history_write_page_cut_direct(mut client, id, epoch, kind, take prepared, list.new(), map.new(),
+        inherited, None, cache, mut buffers, mut workspace, deadline)
 }
 
 fn history_write_page_cut_direct(mut client: std.object.Client, id: types.StoreKey, epoch: u64,
     kind: u8, take prepared: manifest.PagedCutLayout, tiered: List[pager.TieredCutPack],
-    inherited: history.HistoryLocator, direct: Option[View[manifest.DirectPacks]], cache: Option[
-    pager.ObjectsCache], mut buffers: manifest.PackBuffers, mut workspace: history.HistoryBuffers,
-    deadline: u64) -> Result[(manifest.PagedCutLayout, List[pages.HistoryRef]),
-    types.Failure] waits {
+    emitted: Map[u64, std.page.PagePtr], inherited: history.HistoryLocator, direct: Option[View[
+    manifest.DirectPacks]], cache: Option[pager.ObjectsCache], mut buffers: manifest.PackBuffers,
+    mut workspace: history.HistoryBuffers, deadline: u64) -> Result[(manifest.PagedCutLayout, List[
+    pages.HistoryRef]), types.Failure] waits {
     let (take uploaded, take covered_packs) = manifest.disk_allocation(scoped fn() -> Result[(Map[
         u64, pages.HistoryRef], List[pages.HistoryRef]), types.Failure] {
         let new_packs = list.len(tiered) + list.len(prepared.blobs.packs) + list.len(
@@ -60,9 +60,7 @@ fn history_write_page_cut_direct(mut client: std.object.Client, id: types.StoreK
     let mut packs = take uploaded
     let mut rows = take covered_packs
     for pack in tiered {
-        list.clear(mut buffers.out)
-        types.capacity(list.try_reserve(mut buffers.out, list.len(pack.wire)))?
-        list.append(mut buffers.out, pack.wire)
+        pager.write_tiered_body(id, pack, emitted, mut buffers.out)?
         let item = upload_cut_pack(mut client, id, epoch, kind, pack.seq, mut buffers.out, cache,
             mut workspace, deadline)?
         map.insert(mut packs, pack.seq, item)
@@ -119,9 +117,8 @@ pub opaque type PublishedCut {
     dropped_attach: bool
 }
 
-pub fn publish_cut(mut lane: ObjectJournalSession, installed: pages.HistoryRef,
-    retained: history.HistoryRetention, locate_root: history.HistoryLocateRoot, activation: Option[
-    history.HistoryActivation], take candidate_locator: history.HistoryLocator, drop_on_cut: bool,
+pub fn publish_cut(mut lane: ObjectJournalSession, candidate: history.HistoryHead,
+    take candidate_locator: history.HistoryLocator, drop_on_cut: bool,
     mut workspace: history.HistoryBuffers, now: u64, mut observed: Option[
     host_stream.DeferredSlotReport], mut completion: Option[host_stream.DeferredSlotReport]) ->
     Result[PublishedCut, types.Failure] waits {
@@ -144,9 +141,8 @@ pub fn publish_cut(mut lane: ObjectJournalSession, installed: pages.HistoryRef,
         },
         None => None,
     }
-    let advanced = history.history_publish_checkpoint(mut lane.client, mut lane.register,
-        lane.authority, installed, retained, locate_root, activation, take cut_attach,
-        mut workspace, now)
+    let advanced = history.history_advance_checkpoint(mut lane.client, mut lane.register, candidate,
+        lane.authority, take cut_attach, mut workspace, now)
     match take advanced {
         Ok(HistoryApplied(_)) => {
             if let Some(link) = lane.stream {
@@ -183,18 +179,18 @@ pub fn read_checkpoint(mut lane: ObjectJournalSession, head: history.HistoryHead
 }
 
 pub fn write_cut_packs(mut lane: ObjectJournalSession, old: history.HistoryHead,
-    take cut_plan: manifest.PagedCutLayout, tiered: List[pager.TieredCutPack],
-    inherited: history.HistoryLocator, direct: manifest.DirectPacks, cache: Option[
-    pager.ObjectsCache], mut buffers: manifest.PackBuffers, mut workspace: history.HistoryBuffers,
-    now: u64) -> Result[(u64, manifest.PagedCutLayout, List[pages.HistoryRef]),
-    types.Failure] waits {
+    take cut_plan: manifest.PagedCutLayout, tiered: List[pager.TieredCutPack], emitted: Map[u64,
+    std.page.PagePtr], inherited: history.HistoryLocator, direct: manifest.DirectPacks,
+    cache: Option[pager.ObjectsCache], mut buffers: manifest.PackBuffers,
+    mut workspace: history.HistoryBuffers, now: u64) -> Result[(u64, manifest.PagedCutLayout, List[
+    pages.HistoryRef]), types.Failure] waits {
     // Refused cuts can leave orphaned objects, so this epoch does not reuse their numbers.
     let generation = history.history_next_id(lane.issued_generation)?
     lane.issued_generation = generation
     lane.next_pack = cut_plan.lists.run_packs.next_pack
     let (take layout, take refs) = history_write_page_cut_direct(mut lane.client, old.store,
-        old.pair.epoch, old.authority_kind, take cut_plan, tiered, inherited, Some(view direct),
-        cache, mut buffers, mut workspace, now)?
+        old.pair.epoch, old.authority_kind, take cut_plan, tiered, emitted, inherited, Some(
+        view direct), cache, mut buffers, mut workspace, now)?
     Ok((generation, take layout, take refs))
 }
 

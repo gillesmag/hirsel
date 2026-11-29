@@ -1639,8 +1639,7 @@ fn disk_cut_with_limit_emitted(mut db: Db, take requested: HolderDelta, write_se
     raise_materialized_pin(mut delta, staged)
     let holders = failure_result_from_rep(pager.sealed_cut_holders(take participants_held, staged))?
     let mut base = cut_page_base(db, holders, staged)?
-    let lineage_rows = settle_lineage_kills(cut_lineage_rows(db, delta, branches,
-        staged.queue.added)?, db, delta, staged.queue, mut base.locations.packs)?
+    let lineage_rows = settle_cut_lineage(db, delta, branches, mut staged, mut base.locations)?
     check_cut_resident(db, delta, base.account)?
     let manifest_bytes = cut_manifest_size(db, delta)
     let d = log_directory(db)?
@@ -1659,8 +1658,8 @@ fn disk_cut_with_limit_emitted(mut db: Db, take requested: HolderDelta, write_se
                 Some(manifest.pack_carried(installed)), staged.next_pack, pack_bytes, marks,
                 relocated, mut stamp)?
         }
-        let mut buffers = failure_result_from_rep(manifest.cut_output_buffers(cut_plan,
-            manifest_bytes, limit))?
+        let mut buffers = failure_result_from_rep(manifest.cut_output_buffers(cut_plan, order.max(
+            manifest_bytes, pager.tiered_output_width(staged.packs)), limit))?
         let frontier = cut_plan.lists.run_packs.next_pack
         edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
             manifest.reserve_pack_frontier(mut state.packs, frontier)
@@ -1675,7 +1674,8 @@ fn disk_cut_with_limit_emitted(mut db: Db, take requested: HolderDelta, write_se
                 }
             })
         }
-        failure_result_from_rep(pager.write_tiered_cut(d, staged, mut buffers))?
+        failure_result_from_rep(pager.write_tiered_cut(d, store_key_to_rep(id), staged,
+            mut buffers))?
         let layout = failure_result_from_rep(manifest.write_page_cut(d, store_key_to_rep(id),
             take cut_plan, mut buffers))?
         let manifest.PackBuffers(out: take out, ..) = take buffers
@@ -1729,6 +1729,7 @@ fn disk_cut_with_limit_emitted(mut db: Db, take requested: HolderDelta, write_se
         install_dir_archive_plan(mut state, take installed_archive)
     })
     db.accounting.checkpointed = generation
+    db.accounting.tiered_reserve = cut_pager_reserve(db)
     db.accounting.resident = base.account
     db.accounting.tiered = settled_tiered
     db.accounting.page_resident = resident_pages

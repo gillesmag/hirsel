@@ -5,17 +5,30 @@ EXTENDS StoreRetention
 \* Every checkpoint has a private Memory collection-map pack. Its held base
 \* and intervening GROUP cost four additional units when Cold packs are shared
 \* (CoveredCut's tight budget). The next cut therefore evicts the older base.
-VARIABLES authority, seen, captured, physical, step
+VARIABLES authority, seen, captured, physical, chunk, step
 B == INSTANCE StoreBucketCheckpoint
-allVars == <<vars, archive, authority, seen, captured, physical, step>>
-Checkpoint(q, g) == B!Id(q, 1, <<g.hres, g.hrefs, g.pin, g.queue, g.listed>>)
-InitialArchive == [ArchiveInitial EXCEPT !.history = <<HistoryUnit({1}, 2)>>,
-                                         !.source = {Unit(1), Pack(1)}]
+allVars == <<vars, archive, authority, seen, captured, physical, chunk, step>>
+\* Pack 1 holds a direct frame shared across both residencies. Its current
+\* head edge transfers at conversion. A later sweep files the kill against
+\* the pin, and unpin releases that charge.
+DirectPack == 1
+InitialChunk == [head |-> TRUE, pinned |-> FALSE, cell |-> FALSE, live |-> 1]
+NextChunk(op) ==
+    CASE op = "pin" -> [chunk EXCEPT !.pinned = chunk.head]
+      [] op = "plain" /\ chunk.head ->
+            [chunk EXCEPT !.head = FALSE, !.cell = chunk.pinned,
+                          !.live = IF chunk.pinned THEN @ ELSE 0]
+      [] op = "unpin" -> [chunk EXCEPT !.pinned = FALSE, !.cell = FALSE,
+                                       !.live = IF chunk.cell THEN 0 ELSE @]
+      [] OTHER -> chunk
+Checkpoint(q, g, d) == B!Id(q, 1, <<g.hres, g.hrefs, g.pin, g.queue, g.listed, d>>)
+InitialArchive == [ArchiveInitial EXCEPT !.history = <<HistoryUnit({DirectPack, 2}, 3)>>,
+                                         !.source = {Unit(1), Pack(DirectPack), Pack(2)}]
 CycleInit ==
     /\ physical = [p \in Packs |-> 0]
-    /\ InitFor("M") /\ archive = InitialArchive
-    /\ authority = B!Head(Checkpoint(1, gen), {}) /\ seen = authority
-    /\ captured = [id |-> Checkpoint(1, gen), ref |-> Mem] /\ step = 1
+    /\ InitFor("M") /\ archive = InitialArchive /\ chunk = InitialChunk
+    /\ authority = B!Head(Checkpoint(1, gen, chunk), {}) /\ seen = authority
+    /\ captured = [id |-> Checkpoint(1, gen, chunk), ref |-> Mem] /\ step = 1
 
 Publish(op) ==
     /\ Cut(op, 0, TRUE, TRUE)
@@ -26,26 +39,28 @@ Publish(op) ==
            fresh == files' \ files
            mapPack == frontier + Cardinality(fresh)
            names == [p \in Packs |-> IF p \in fresh THEN frontier ELSE physical[p]]
+           d == NextChunk(op)
            packs == {names[p] : p \in gen'.listed} \cup {mapPack}
+                    \cup (IF d.head \/ d.pinned THEN {DirectPack} ELSE {})
            after == CoveredCut(a, h, packs, mapPack+1,
                                {Pack(names[p]) : p \in fresh} \cup {Unit(q-1), Pack(mapPack)})
            earlier == {c \in B!Retained(authority) : c.pos \in after.hold}
-       IN /\ archive' = after /\ physical' = names
-          /\ authority.tip = Checkpoint(Current(a), gen)
-          /\ B!CAS(B!Head(Checkpoint(Current(a), gen), authority.mark), Checkpoint(q, gen'), earlier)
+       IN /\ archive' = after /\ physical' = names /\ chunk' = d
+          /\ authority.tip = Checkpoint(Current(a), gen, chunk)
+          /\ B!CAS(B!Head(Checkpoint(Current(a), gen, chunk), authority.mark), Checkpoint(q, gen', d), earlier)
     /\ UNCHANGED <<seen, captured>>
 
 Advance(op) == Publish(op) /\ step' = step + 1
-Local(action) == action /\ UNCHANGED <<authority, archive, seen, captured, physical>> /\ step' = step + 1
+Local(action) == action /\ UNCHANGED <<authority, archive, seen, captured, physical, chunk>> /\ step' = step + 1
 
 \* The read parks on the selected Cold root. Its pack is independently held
 \* by gen.pin. No Follower action extends a writer lease or puts a remote key.
 ObserveCut ==
-    /\ B!Observe /\ UNCHANGED <<vars, archive, authority, captured, physical>> /\ step' = step + 1
+    /\ B!Observe /\ UNCHANGED <<vars, archive, authority, captured, physical, chunk>> /\ step' = step + 1
 TakeCapture ==
     /\ seen = authority /\ gen.hres = "T" /\ gen.hrefs[1].k = "C"
     /\ captured' = [id |-> seen.tip, ref |-> gen.hrefs[1]]
-    /\ UNCHANGED <<vars, archive, authority, seen, physical>> /\ step' = step + 1
+    /\ UNCHANGED <<vars, archive, authority, seen, physical, chunk>> /\ step' = step + 1
 
 CycleNext ==
     CASE step = 1 -> Advance("toTiered")
@@ -69,7 +84,9 @@ CycleNext ==
       [] OTHER -> FALSE
 CycleSpec == CycleInit /\ [][CycleNext]_allVars
 
-SelectedCut == authority.tip = Checkpoint(Current(archive), gen)
+DirectCharge == /\ chunk.live = IF chunk.head \/ chunk.pinned THEN 1 ELSE 0
+                /\ (chunk.head \/ chunk.pinned) => DirectPack \in archive.history[Current(archive)].packs
+SelectedCut == authority.tip = Checkpoint(Current(archive), gen, chunk)
                /\ {Pack(physical[p]) : p \in gen.listed} \subseteq Closure(archive.history, Current(archive))
 BoundMark == Cardinality(B!Retained(authority)) <= 2
              /\ \A c \in B!Retained(authority) : Closure(archive.history, c.pos) \subseteq archive.source

@@ -465,7 +465,12 @@ fn law_projector_disk(d: Dir, c: Clock, r: Random, tasks: Tasks, tiered: bool) -
     let narrow = Limits(rows: 1, byte_limit: 4096)
     let quick = Cadence(tail: 1, ratio: 1)
     {
-        let mut db = open_funded(tasks, directory, c, r, options)?
+        let source = if tiered {
+            l70_source_plan(options, 4096)
+        } else {
+            clone(options)
+        }
+        let mut db = open_funded(tasks, directory, c, r, source)?
         let fixture = projector_fixture(mut db, Migrate, Own, quick)?
         for key in 0u64 .. 6 {
             bounded_put(mut db, fixture.source_table, key, key)?

@@ -61,6 +61,25 @@ fn resident_chunk_page(mut found: ResidentChunks, holder: u64, id: u32, page: Ar
     Ok(())
 }
 
+// Keep immutable class-4 edges on the promoted holder. Other holders still
+// own their Memory pages and their resident copies of the same chunks.
+pub fn adopt_residency_chunks(take page: Arc[std.page.Page], id: u32, inventory: Option[Arc[
+    pages.TieredReadInventory]], installed: manifest.PackDiskState, mut next_stamp: u64) -> Result[
+    Arc[std.page.Page], types.Failure] {
+    let mut found = ResidentChunks(rows: list.new(), packs: map.new())
+    resident_chunk_page(mut found, 0, id, page, inventory, installed)?
+    let mut root = take page
+    let first = next_stamp
+    for row in found.rows {
+        pages.page_result(std.page.insert_blob_ref(mut root, list.slice(row.key, 4, list.len(
+            row.key)), row.reference, None, first, mut next_stamp, fn(_ptr: std.page.PagePtr) ->
+            Result[Arc[std.page.Page], std.page.Error] {
+            Error(MalformedPage)
+        }))?
+    }
+    Ok(take root)
+}
+
 fn resident_chunk_map(mut found: ResidentChunks, holder: u64, root: Arc[std.page.Page],
     inventory: Option[Arc[pages.TieredReadInventory]], installed: manifest.PackDiskState) -> Result[
     (), types.Failure] {
@@ -95,12 +114,13 @@ pub fn resident_chunks(roots: List[pages.Roots], installed: manifest.PackDiskSta
 // A selected PACK_INDEX prefix cannot acquire an edge behind its cursor.
 // Delisted historical bytes are copied from the Snapshot's immutable body.
 pub fn relocate_resident_chunks(found: ResidentChunks, installed: manifest.PackDiskState,
-    compacted: TieredCompactStep, id: types.StoreKey, mut roots: List[pages.Roots],
-    mut next_stamp: u64, mut next_pack: u64) -> Result[List[TieredCutPack], types.Failure] {
-    let mut written: List[TieredCutPack] = list.new()
-    let mut copies: Map[u64, format.DirectBlob] = map.new()
+    probes: Map[u64, TieredProbeCursor], retiring: List[u64], emitted: Map[u64, std.page.PagePtr],
+    mut roots: List[pages.Roots], mut next_stamp: u64, mut next_pack: u64, mut written: List[
+    TieredCutPack]) -> Result[bool, types.Failure] {
+    let mut moved = false
+    let mut copies: Map[u64, std.page.BlobRef] = map.new()
     let mut retired: Map[u64, ()] = map.new()
-    for seq in compacted.retiring {
+    for seq in retiring {
         types.capacity(map.try_reserve(mut retired, 1))?
         map.insert(mut retired, seq, ())
     }
@@ -113,7 +133,7 @@ pub fn relocate_resident_chunks(found: ResidentChunks, installed: manifest.PackD
         }
         if let Some(_) = manifest.disk_index_get(manifest.pack_locations(installed).packs,
             ref.pack) {
-            let scanned = match map.get(compacted.probes, ref.pack) {
+            let scanned = match map.get(probes, ref.pack) {
                 Some(cursor) => cursor.next_data,
                 None => 0u64
             }
@@ -121,26 +141,60 @@ pub fn relocate_resident_chunks(found: ResidentChunks, installed: manifest.PackD
                 continue
             }
         }
-        let prior: Option[format.DirectBlob] = match map.get(copies, ref.stamp) {
-            Some(item) => Some(clone(item)),
-            None => None
+        let prior: Option[std.page.BlobRef] = if let Some(ptr) = map.get(emitted, ref.stamp) {
+            Some(std.page.BlobRef(stamp: ptr.stamp, len: ref.len, checksum: ptr.checksum,
+                pack: ptr.pack, offset: ptr.offset, body: 0))
+        } else {
+            match map.get(copies, ref.stamp) {
+                Some(item) => Some(clone(item)),
+                None => None
+            }
         }
         let place = match prior {
             Some(existing) => existing,
             None => {
-                let (fixed, take pack) = seal_direct_chunk(id, next_pack, next_stamp, 0, 0, row.key,
-                    row.body)?
+                let frame = TieredEmitFrame(collection: list.word_be(row.key, 0),
+                    stamp_in_image: next_stamp, key: types.copied(row.key)?,
+                    frame: manifest.PackFrame(stamp: next_stamp, size: 8 + list.len(row.body),
+                    body: BlobBody(arc.share(row.body))))
+                let mut frames: List[TieredEmitFrame] = list.new()
+                types.capacity(list.try_reserve(mut frames, 1))?
+                list.push(mut frames, take frame)
+                let run = layout_tiered_packs(take frames, 4, next_pack, 0)?
+                let mut places: Map[u64, std.page.PagePtr] = map.new()
+                plan_tiered_run(take run, mut places, mut written)?
+                let ptr = tiered_child_place(places, next_stamp)
+                let fixed = std.page.BlobRef(stamp: ptr.stamp, len: list.len(row.body),
+                    checksum: ptr.checksum, pack: ptr.pack, offset: ptr.offset, body: 0)
                 next_stamp = catalog.stamp_after(next_stamp)?
                 next_pack = catalog.stamp_after(next_pack)?
                 types.capacity(map.try_reserve(mut copies, 1))?
-                types.capacity(list.try_reserve(mut written, 1))?
                 map.insert(mut copies, ref.stamp, fixed)
-                list.push(mut written, take pack)
                 fixed
             },
         }
         pages.put_direct_page_row(mut roots[row.holder].collections, row.key, place, Some(arc.share(
             row.body)), first, mut next_stamp)?
+        moved = true
     }
-    Ok(take written)
+    Ok(moved)
+}
+
+// For a journal pack first covered under a Memory holder, keep one branch
+// reaching each introduced frame. Its stamp and the published fork watermarks
+// identify the branch that owned it before it was shared.
+pub fn journal_chunk_holders(found: ResidentChunks, installed: manifest.PackDiskState,
+    branches: List[u32]) -> Result[Map[u64, u32], types.Failure] {
+    let mut holders: Map[u64, u32] = map.new()
+    if std.omap.len(manifest.direct_packs(installed).stamps.values) == 0 {
+        return Ok(take holders)
+    }
+    for row in found.rows {
+        if let Some(_) = manifest.disk_index_get(manifest.direct_packs(installed).stamps,
+            row.reference.stamp) {
+            types.capacity(map.try_reserve(mut holders, 1))?
+            map.insert(mut holders, row.reference.stamp, branches[row.holder])
+        }
+    }
+    Ok(take holders)
 }

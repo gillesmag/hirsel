@@ -410,7 +410,7 @@ fn l63_directory_fixture(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(D
     let directory = disk_test_directory(d)
     let options = l70_open_options(300000000u64)?
     {
-        let mut db = open_funded(tasks, directory, c, r, options)?
+        let mut db = open_funded(tasks, directory, c, r, l70_source_plan(options, 1024))?
         let (rows, _) = law_pair(mut db, "rows", std.codec.key_u64(), std.codec.of_u32(), "marks",
             std.codec.key_u64(), std.codec.of_u32())?
         set_residency(mut db, rows.id, Tiered)?
@@ -917,7 +917,7 @@ fn test_l63_change_pages_between_large_cold_snapshots(d: Dir, c: Clock, r: Rando
     let directory = disk_test_directory(d)
     let options = l70_open_options(300000000u64)?
     {
-        let mut db = open_funded(tasks, directory, c, r, options)?
+        let mut db = open_funded(tasks, directory, c, r, l70_source_plan(options, 1024))?
         let (rows, _) = law_pair(mut db, "rows", std.codec.key_u64(), std.codec.of_u32(), "marks",
             std.codec.key_u64(), std.codec.of_u32())?
         set_residency(mut db, rows.id, Tiered)?

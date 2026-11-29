@@ -35,16 +35,28 @@ pub fn begin_tiered_pack(owner: types.StoreKey, seq: u64, class: u8, cap: u64) -
 
 fn tiered_frame_extent(bytes_written: u64, index_room: u64, size: u64, key_size: u64) -> Result[(
     u64, u64), types.Failure] {
-    let row_width = manifest.PACK_INDEX_ROW + key_size
-    if row_width > format.PACK_INDEX_LIMIT - manifest.PACK_INDEX_PREFIX {
+    if key_size > format.PACK_INDEX_LIMIT - manifest.PACK_INDEX_PREFIX - manifest.PACK_INDEX_ROW {
         return Error(Limit(Key))
     }
+    let row_width = manifest.PACK_INDEX_ROW + key_size
     let starts_index = index_room == 0 || row_width > format.PACK_INDEX_LIMIT - index_room
-    if starts_index {
-        return Ok((bytes_written + 16 + size + 16 + manifest.PACK_INDEX_PREFIX + row_width,
-            manifest.PACK_INDEX_PREFIX + row_width))
+    let index_bytes = if starts_index {
+        16 + manifest.PACK_INDEX_PREFIX + row_width
+    } else {
+        row_width
     }
-    Ok((bytes_written + 16 + size + row_width, index_room + row_width))
+    let next_room = if starts_index {
+        manifest.PACK_INDEX_PREFIX + row_width
+    } else {
+        index_room + row_width
+    }
+    let Some(data_end) = int.checked_add(bytes_written, size) else {
+        return Error(Limit(Ids))
+    }
+    let Some(end) = int.checked_add(data_end, 16 + index_bytes) else {
+        return Error(Limit(Ids))
+    }
+    Ok((end, next_room))
 }
 
 pub fn add_tiered_pack_frame(mut draft: TieredPackDraft, frame: manifest.PackFrame, collection: u32,
@@ -99,7 +111,7 @@ pub fn finish_tiered_pack(take draft: TieredPackDraft) -> Result[(Bytes, pages.P
 // Each op-4 introduction owns a whole immutable. Its index stores the
 // collection-prefixed chunk key used in the COMMIT.
 pub fn seal_direct_chunk(id: types.StoreKey, seq: u64, stamp: u64, epoch: u64, authority: u8,
-    key: Bytes, body: Arc[Bytes]) -> Result[(format.DirectBlob, TieredCutPack), types.Failure] {
+    key: Bytes, body: Arc[Bytes]) -> Result[(format.DirectBlob, DirectPackWire), types.Failure] {
     if seq == 0 || stamp == 0 || !format.direct_chunk_key(key) || list.len(body) <= 6 || list.len(
         body) > types.FORMAT_VALUE_MAX {
         return Error(format.disk_fault("direct BLOB", 0, Malformed))
@@ -123,5 +135,5 @@ pub fn seal_direct_chunk(id: types.StoreKey, seq: u64, stamp: u64, epoch: u64, a
     let place = format.DirectBlob(stamp: stamp, len: list.len(body), checksum: ptr.checksum,
         pack: seq, offset: ptr.offset, epoch: epoch, pack_len: list.len(wire),
         digest: std.check.xxh3(wire, 0, list.len(wire)))
-    Ok((place, TieredCutPack(seq: seq, wire: take wire, pack: pack)))
+    Ok((place, DirectPackWire(seq: seq, wire: take wire, pack: pack)))
 }

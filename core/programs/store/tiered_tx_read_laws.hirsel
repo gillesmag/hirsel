@@ -36,7 +36,8 @@ fn tx_read_handles(mut db: Db, mode: Mode) -> Result[TxReadHandles, Error] waits
 // Cold into class-3 packs. The "plain" table stays Memory.
 fn tx_read_fixture(d: Dir, c: Clock, r: Random, tasks: Tasks, floor: u64, rows_tiered: bool,
     ix_tiered: bool) -> Result[(), Error] waits {
-    let mut db = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
+    let mut db = open_funded(tasks, d, c, r, l70_source_plan(l70_open_options(floor)?, 2048 +
+        TX_READ_ROWS * 256))?
     let handles = tx_read_handles(mut db, Migrate)?
     let Committed(_) = run(mut db, None, copy_env(handles), fn(mut tx: Tx, env: TxReadHandles) ->
         Result[(), Error] {
@@ -427,7 +428,7 @@ fn l98_threshold(r: Reader, s: Snapshot, handles: TxReadHandles, which: u64, gra
 @test
 fn test_l98_memory_index_cost(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
-    let mut db = open_funded(tasks, d, c, r, l70_open_options(182375272)?)?
+    let mut db = open_funded(tasks, d, c, r, l70_source_plan(l70_open_options(182375272)?, 2048))?
     let handles = tx_read_handles(mut db, Migrate)?
     let Committed(_) = run(mut db, None, copy_env(handles.rows), fn(mut tx: Tx, t: Table[u64,
         u64]) -> Result[(), Error] {
@@ -505,7 +506,8 @@ fn test_l98_tiered_index_round_trip_keeps_account_and_refusal(d: Dir, c: Clock, 
     tasks: Tasks) -> Result[(), Error] waits {
     let floor = 182375272u64
     tx_read_fixture(d, c, r, tasks, floor, false, false)?
-    let mut db = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
+    let mut db = open_funded(tasks, d, c, r, l70_source_plan(l70_open_options(floor)?, 2048 +
+        TX_READ_ROWS * 256))?
     let handles = tx_read_handles(mut db, Open)?
     let (_, _, take before) = failure_result_from_rep(capture.read_only_manifest(d))?
     set_residency(mut db, handles.ix.id, Tiered)?
@@ -556,7 +558,7 @@ fn write_posting_batch(mut tx: Tx, batch: (Table[u64, Bytes], u64, Bytes)) -> Re
 
 fn tiered_posting_batch_progress(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
-    let mut db = open_funded(tasks, d, c, r, l70_open_options(182375272)?)?
+    let mut db = open_funded(tasks, d, c, r, l70_source_plan(l70_open_options(182375272)?, 2048))?
     let mut decl = declare(db, Migrate)?
     let mut source = declare_table(mut decl, "docs", std.codec.key_u64(), std.codec.of_bytes())?
     let ix = index(mut decl, mut source, "terms", Many, code.describe(ten_postings),

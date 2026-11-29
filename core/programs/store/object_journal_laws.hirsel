@@ -186,6 +186,12 @@ fn object_fresh_holder_law(c: Clock, r: Random, tasks: Tasks, sim: BucketSim) ->
     if notice != 17 {
         fail("the terminal health notice changed its payload")
     }
+    let modes: Inline[Residency, 2] =[Memory, Tiered]
+    for target in modes {
+        if let Error(Fenced(1)) = set_residency(mut writer, 0, target) {} else {
+            fail("terminal writer must report its fence before resolving residency")
+        }
+    }
     if let Fenced(1) = health(writer) {} else {
         fail("the notified fence was not published")
     }

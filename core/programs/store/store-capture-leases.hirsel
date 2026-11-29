@@ -31,6 +31,22 @@ fn capture_lease(db: Db, primary: pages.PageTree, bases: pages.TailBases, branch
     let Some(leases) = view disk.leases else {
         return None
     }
+    let now = host.mono_ns(db.clock)
+    let Some(take held) = capture_at(disk, primary, bases, branch_id, db.accounting.checkpointed,
+        object_writer.installed_checkpoint(object_state(db)), now) else {
+        return None
+    }
+    let token = arc.share(held.token)
+    let evicted = cell.with(leases.live, (take held, now, disk.options.lease_generations),
+        register_capture)
+    if let Some(take next_floor) = take evicted {
+        latest.publish(leases.floor, take next_floor)
+    }
+    Some(take token)
+}
+
+fn capture_at(disk: DiskState, primary: pages.PageTree, bases: pages.TailBases, branch_id: u32,
+    generation: u64, selected: pages.HistoryRef, now: u64) -> Option[HeldCapture] {
     let mut inventories: List[Arc[pages.TieredReadInventory]] = list.new()
     keep_capture_inventory(mut inventories, primary)
     if let Some(tails) = view bases {
@@ -44,18 +60,9 @@ fn capture_lease(db: Db, primary: pages.PageTree, bases: pages.TailBases, branch
     if list.len(inventories) == 0 {
         return None
     }
-    let now = host.mono_ns(db.clock)
-    let generation = db.accounting.checkpointed
     let token = arc.new(pages.CaptureLease(generation, deadline: clock.deadline_after_ms(now,
         disk.options.lease_ms)))
-    let held = HeldCapture(token: arc.share(token), checkpoint: object_writer.installed_checkpoint(
-        object_state(db)), inventories: take inventories)
-    let evicted = cell.with(leases.live, (take held, now, disk.options.lease_generations),
-        register_capture)
-    if let Some(take next_floor) = take evicted {
-        latest.publish(leases.floor, take next_floor)
-    }
-    Some(take token)
+    Some(HeldCapture(token: take token, checkpoint: selected, inventories: take inventories))
 }
 
 fn prune_captures(mut held: List[HeldCapture], now: u64) {
@@ -146,4 +153,84 @@ fn copy_live_protection(mut active: List[HeldCapture], take now: u64) -> Result[
         }
         Ok(take held)
     })
+}
+
+// A residency subscriber receives the sealed replacement at the accepted
+// checkpoint. Prepare its lease and any eviction privately before the CAS.
+type CutPublication {
+    event: Publication,
+    captures: Option[(List[HeldCapture], Option[Arc[pages.LeaseFloor]])]
+}
+
+fn prepare_cut_publication(db: Db, delta: HolderDelta, staged: pager.TieredCutStage,
+    bases: pages.TailBases, generation: u64, selected: pages.HistoryRef, watermark: u64) -> Result[
+    Option[CutPublication], Error] {
+    let disk = disk_state(db)
+    if pager.restamp_collection(disk.tiered) == None && pager.unload_collection(disk.tiered) ==
+        None {
+        return Ok(None)
+    }
+    let Some(slot) = branch_follower_slot(db.followers, 0) else {
+        return Ok(None)
+    }
+    let ReplaceMain(main, _) = view delta else {
+        fail("residency replaces main")
+    }
+    let Some(registry) = view disk.leases else {
+        fail("Bucket writer owns capture leases")
+    }
+    let now = host.mono_ns(db.clock)
+    disk_allocation(scoped fn() -> Result[Option[CutPublication], Error] {
+        let tails = match view bases {
+            Some(tail) => Some(arc.share(tail)),
+            None => pages.share_tail_bases(pages.holder_bases(db.holders)),
+        }
+        let captured = capture_at(disk, staged.roots[0].collections, tails, 0, generation, selected,
+            now)
+        let token = match view captured {
+            Some(held) => Some(arc.share(held.token)),
+            None => None,
+        }
+        let snap = Snapshot(domain: 0, lease: take token, store: db.store, open: open_number(db),
+            branch: 0, head: main.head, roots: pages.share_roots(staged.roots[0]), watermark,
+            bases: take tails)
+        let event = Publication(followed: Some((latest.handle(db.followers[slot].latest), arc.new(
+            take snap))))
+        let captures = match take captured {
+            Some(take held) => {
+                let mut active = cell.with(registry.live, now, copy_captures)
+                let floor = register_capture(mut active, (take held, now,
+                    disk.options.lease_generations))
+                Some((take active, take floor))
+            },
+            None => None,
+        }
+        Ok(Some(CutPublication(event: take event, captures: take captures)))
+    })
+}
+
+fn copy_captures(mut active: List[HeldCapture], take now: u64) -> List[HeldCapture] {
+    prune_captures(mut active, now)
+    let mut kept: List[HeldCapture] = list.with_capacity(list.len(active) + 1)
+    for cap in active {
+        list.push(mut kept, HeldCapture(token: arc.share(cap.token), checkpoint: cap.checkpoint,
+            inventories: clone(cap.inventories)))
+    }
+    take kept
+}
+
+fn publish_cut_snapshot(db: Db, take candidate: Option[CutPublication]) {
+    if let Some(CutPublication(event: take event, captures: take captures)) = take candidate {
+        if let Some((take retained_captures, take floor)) = take captures {
+            let state = disk_state(db)
+            let Some(registry) = view state.leases else {
+                fail("Bucket writer owns capture leases")
+            }
+            cell.set(registry.live, take retained_captures)
+            if let Some(take advanced) = take floor {
+                latest.publish(registry.floor, take advanced)
+            }
+        }
+        publish(take event)
+    }
 }

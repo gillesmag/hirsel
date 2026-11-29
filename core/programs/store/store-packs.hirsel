@@ -1,12 +1,12 @@
-pub type FrameBody: send = PageBody(Arc[std.page.Page]) | BlobBody(Arc[Bytes])
+pub type FrameBody: shareable + send = PageBody(Arc[std.page.Page]) | BlobBody(Arc[Bytes])
 
-pub type PackFrame: send {
+pub type PackFrame: shareable + send {
     stamp: u64,
     size: u64,
     body: FrameBody
 }
 
-pub type PlannedPack: send {
+pub type PlannedPack: shareable + send {
     seq: u64,
     first: u64,
     end: u64,
@@ -137,6 +137,14 @@ fn child_place(known: PageLocations, seq: u64, emitted: List[std.page.PagePtr], 
     }
 }
 
+pub fn emit_located_page(mut out: Bytes, page: Arc[std.page.Page], size: u64, stamp: u64,
+    locate: scoped[view] fn(u64) -> std.page.PagePtr) -> Result[u64, types.Failure] {
+    let start = list.len(out)
+    pages.page_result(std.page.seal_located(mut out, page, size, locate))?
+    list.set_word_le(mut out, start + 8, stamp)
+    Ok(std.check.xxh3(out, start, list.len(out)))
+}
+
 pub fn emit_located_frame(mut out: Bytes, context: format.DiskContext, frame: PackFrame,
     locate: scoped[view] fn(u64) -> std.page.PagePtr) -> Result[std.page.PagePtr, types.Failure] {
     let offset = list.len(out)
@@ -155,13 +163,7 @@ pub fn emit_located_frame(mut out: Bytes, context: format.DiskContext, frame: Pa
             list.append(mut out, body)
             std.check.xxh3(body, 0, list.len(body))
         },
-        PageBody(page) => {
-            // The pack buffer already has room for the planned PAGE.
-            pages.page_result(std.page.seal_located(mut out, page, frame.size, locate))?
-            // The PAGE stamp follows the first eight bytes of its payload.
-            list.set_word_le(mut out, offset + 24, frame.stamp)
-            std.check.xxh3(out, offset + 16, list.len(out))
-        },
+        PageBody(page) => emit_located_page(mut out, page, frame.size, frame.stamp, locate)?,
     }
     let bound_checksum = disk_allocation(scoped fn() -> Result[u64, types.Failure] {
         types.capacity(format.disk_check(context, offset, list.slice(out, offset, offset + 8),

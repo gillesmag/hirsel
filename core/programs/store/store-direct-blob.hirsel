@@ -21,7 +21,11 @@ pub type DirectWrite: shareable + send {
 pub const DIRECT_BLOB_BYTES: u64 = 64
 
 pub fn direct_chunk_key(key: Bytes) -> bool {
-    list.len(key) == 21 && key[4] == 2 && word_be(key, 5) != 0
+    list.len(key) == 21 && direct_chunk_suffix(list.slice(key, 4, 21))
+}
+
+pub fn direct_chunk_suffix(suffix: Bytes) -> bool {
+    list.len(suffix) == 17 && suffix[0] == 2 && word_be(suffix, 1) != 0
 }
 
 pub fn direct_ref(place: DirectBlob) -> std.page.BlobRef {

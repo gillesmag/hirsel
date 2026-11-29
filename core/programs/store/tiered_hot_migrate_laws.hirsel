@@ -938,20 +938,33 @@ fn l70_noop(mut _phase: Migration) -> Result[(), Error] {
     Ok(())
 }
 
-// L70 revised (§13.10a "Lifts", v2.169): on log@1, a hot Migrate, export and
-// install of a Tiered store succeed; objects@1
-// `set_residency` stays `Tiered(Install)`. Red on main before M3b-S5: every
-// step here was `Tiered(Migrate)` or `Tiered(Install)`.
+// L70(c) exercises the public schema cut on Directory and Bucket.
 @test
 fn tiered_l70_refusals(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+    l70_collection_ids()?
+    l70_pack_room()?
     let store_dir = disk_test_directory(d)
     let scratch = disk_test_directory(d)
-    let memory_db = memory_funded(c, r, result.unwrap(bind_settings(Memory, 1074790400u64,
+    let mut memory_db = memory_funded(c, r, result.unwrap(bind_settings(Memory, 1074790400u64,
         default_settings())))
-    if let Error(Tiered(Memory)) = require_tiered_storage(memory_db) {} else {
+    if let Error(Tiered(Memory)) = set_residency(mut memory_db, 1, Tiered) {} else {
         fail("L70(c): expected Tiered(Memory) for memory residency")
     }
     close(take memory_db)?
+    {
+        let floor = 182375272u64
+        let mut at_floor = open_funded(tasks, disk_test_directory(d), c, r, l70_open_options(
+            floor)?)?
+        let rows = archive_hold_table(mut at_floor)?
+        l96_put_bytes(mut at_floor, rows, 1, b"x")?
+        // Catalog 260; key 12 bytes and the stored bytes value fit in 8.
+        let need = floor + 260 + 62 + 16 + 8
+        match set_residency(mut at_floor, rows.id, Tiered) {
+            Error(Full(Resident(cap))) if cap.requested == need && cap.available == floor => (),
+            _ => fail("occupied Directory rows consumed the first-promotion reserve"),
+        }
+        close(take at_floor)?
+    }
     let mut db = open_funded(tasks, store_dir, c, r, hot_options(0)?)?
     let _ = hot_seed(mut db, 300)?
     run_migration(mut db, tasks, code.describe(l70_rename))?
@@ -981,30 +994,26 @@ fn tiered_l70_refusals(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), 
     close(take again)?
     let reopened = open_funded(tasks, store_dir, c, r, hot_options(0)?)?
     close(take reopened)?
-    let s = bucket_law_sim(tasks, c, 72, None, list.new())
-    let opened = bucket_order_open(tasks, r, s.time, s.endpoint, 72, true)
-    let mut ob = match take opened {
-        Ok(take found) => take found,
-        Error(take problem) => {
-            let _ = bucket_law_report(take s)
-            return Error(take problem)
-        },
-    }
-    let mut decl = declare(ob, Migrate)?
-    let t_decl = declare_table(mut decl, "rows", std.codec.key_u64(), std.codec.of_u64())?
-    let t = finish(mut decl, take t_decl)?
-    let _ = seal(mut ob, take decl)?
-    let head = version(snapshot(ob))
-    let refused = set_residency(mut ob, t.id, Tiered)
-    let after = version(snapshot(ob))
-    let closed = close(take ob)
-    let _ = bucket_law_report(take s)
-    closed?
-    if let Error(Tiered(Install)) = refused {} else {
-        fail("L70(c): objects@1 set_residency was not Tiered(Install)")
-    }
-    if head != after {
-        fail("L70(c): the refused objects@1 set_residency moved the head")
+    for mode in 0u64 .. 4 {
+        let sim = df_complete_expired_sim(tasks, c, 375800 + mode)
+        let mut world = level_world(tasks, sim.time, list.new(), 1048576)?
+        let mut service = df_start_service_host(sim, tasks, r, "spare.test", 70, df_sid_a(), 4, 0,
+            DF_OP_MS)?
+        let checked = l70_bucket_cycle(sim, tasks, r, mode, mut world, mut service)
+        let funding = l70_bucket_funding(sim, tasks, r, mode)
+        let chunks = if mode < 2 {
+            l70_direct_cycle(sim, tasks, r, mode == 1)
+        } else {
+            Ok(())
+        }
+        let closed = close_journal_service(take service)
+        let events = level_log(take world)
+        let _ = bucket_law_report(take sim)
+        checked?
+        funding?
+        chunks?
+        closed?
+        let _ = events?
     }
     Ok(())
 }

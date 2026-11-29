@@ -75,7 +75,7 @@ fn generation_merge_staging(mut tx: Tx, rows: Table[(u32, Bytes), u32]) -> Resul
 
 @test
 fn generation_merge_cold(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let mut db = open_funded(tasks, d, c, r, l70_open_options(182375272)?)?
+    let mut db = open_funded(tasks, d, c, r, l70_source_plan(l70_open_options(182375272)?, 2048))?
     let key: std.codec.Key[(u32, Bytes)] = std.codec.key_of()
     let _ = law_table(mut db, "mentions", key, std.codec.of_u32())?
     let rows = table(mut db, "mentions", key, std.codec.of_u32())?

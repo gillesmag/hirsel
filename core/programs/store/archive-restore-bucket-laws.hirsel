@@ -149,7 +149,10 @@ fn restore_tiered_bucket_law(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) ->
     let backup_dir = disk_test_directory(d)
     let work = disk_test_directory(d)
     let local_opts = deploy_result(l96_tiered_options(182375272, 65536, 500))?
-    let mut db = deploy_result(open_funded(tasks, source, sim.time, r, local_opts))?
+    let mut source_opts: OpenPlan = clone(local_opts)
+    // The source installs its first pager with a catalog and an 8 KiB row.
+    source_opts.resident_limit += 260 + 62 + 16 + 8200
+    let mut db = deploy_result(open_funded(tasks, source, sim.time, r, source_opts))?
     let rows = deploy_result(archive_hold_table(mut db))?
     let before = l96_blob_value(17, 8192)
     let after = l96_blob_value(71, 4096)
@@ -187,6 +190,16 @@ fn restore_tiered_bucket_law(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) ->
         Ok(take opened) => take opened,
         Error(Refusal(error: take e, ..)) => return Error(Store(take e)),
     }
+    let restored_version = version(snapshot(child))
+    deploy_result(set_residency(mut child, rows.id, Memory))?
+    let resident = deploy_result(table(mut child, "rows", std.codec.key_u64(),
+        std.codec.of_bytes()))?
+    if version(snapshot(child)) != restored_version + 1 || deploy_result(residency_mode(child,
+        rows.id))? != (TableCollection, ResidentMemory) || deploy_result(get(deploy_result(reader(
+        child, READER_PIN_MIN))?, snapshot(child), resident, 5u64))? != Some(clone(before)) {
+        fail("demoting the restored child lost its row or advanced the wrong version")
+    }
+    deploy_result(set_residency(mut child, rows.id, Tiered))?
     let t = deploy_result(table(mut child, "rows", std.codec.key_u64(), std.codec.of_bytes()))?
     if deploy_result(residency_mode(child, t.id))? != (TableCollection, ResidentTiered) ||
         deploy_result(get(deploy_result(reader(child, READER_PIN_MIN))?, snapshot(child), t,
@@ -284,8 +297,8 @@ fn bucket_cut_locator_law(sim: BucketSim, tasks: Tasks) -> Result[(), Error] wai
     let mut workspace = failure_result_from_rep(history.history_buffers(65536))?
     let deadline = std.object.deadline_after_ms(source.client, BUCKET_LAW_OP_MS)
     let (_, take refs) = failure_result_from_rep(object_writer.history_write_page_cut(
-        mut source.client, store_key_to_rep(owner), 1, 1, take plan, list.new(), source.locator,
-        None, mut buffers, mut workspace, deadline))?
+        mut source.client, store_key_to_rep(owner), 1, 1, take plan, source.locator, None,
+        mut buffers, mut workspace, deadline))?
     if list.len(refs) == 0 || refs[0u64].seq != kept.seq || refs[0u64].digest != kept.digest {
         fail("Bucket cut locator disagrees with Tiered pack retirement")
     }
@@ -325,7 +338,8 @@ fn restore_large_tiered_bucket(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) 
     let work = disk_test_directory(d)
     let mut options = deploy_result(l96_tiered_options(182375272, 65536, 500))?
     options.pack_bytes = 262144
-    let mut db = deploy_result(open_funded(tasks, source, sim.time, r, options))?
+    let mut db = deploy_result(open_funded(tasks, source, sim.time, r, l70_source_plan(options,
+        260)))?
     let rows = deploy_result(archive_hold_table(mut db))?
     deploy_result(set_residency(mut db, rows.id, Tiered))?
     for batch in 0u64 .. row_count / 64 {
@@ -808,7 +822,7 @@ fn restored_bucket_first_cold(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -
     let backup = disk_test_directory(d)
     let options = deploy_result(directory_cold_follower_options())?
     let mut parent = deploy_result(open_funded(tasks, disk_test_directory(d), sim.time, r,
-        options))?
+        l70_source_plan(options, 260)))?
     let rows = deploy_result(archive_hold_table(mut parent))?
     deploy_result(set_residency(mut parent, rows.id, Tiered))?
     let attempt = exit_attempt(8)

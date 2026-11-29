@@ -123,6 +123,44 @@ pub fn unwrap_collection_descriptor(take raw: Option[View[Bytes]]) -> Collection
     collection_descriptor(value)
 }
 
+// Collection ids are four big-endian bytes. Interior separators may end
+// before the fourth byte, and sort before a full id with the same prefix.
+pub fn collection_by_id(root: Arc[std.page.Page], id: u32) -> Option[CollectionDescriptor] {
+    let image = std.page.image_of(root)
+    let branch = std.page.level(image) != 0
+    let mut lo = if branch {
+        1u64
+    } else {
+        0u64
+    }
+    let mut hi = std.page.count(image)
+    while lo < hi {
+        let at = lo + (hi - lo) / 2
+        let (prefix, suffix) = std.page_inline.leaf_key_parts(image, at)
+        let mut number = 0u32
+        for byte in prefix {
+            number = (number << 8) | int.widen(byte)
+        }
+        for byte in suffix {
+            number = (number << 8) | int.widen(byte)
+        }
+        let width = list.len(prefix) + list.len(suffix)
+        number = number << int.narrow(8 * (4 - width))
+        if number < id || (number == id && (branch || width < 4)) {
+            lo = at + 1
+        } else if number == id {
+            return Some(unwrap_collection_descriptor(std.page.value_at(root, at)))
+        } else {
+            hi = at
+        }
+    }
+    if branch {
+        collection_by_id(option.unwrap(std.page.child(root, lo - 1)), id)
+    } else {
+        None
+    }
+}
+
 pub fn collection_by_key(tree: PageTree, key: Bytes) -> Option[CollectionDescriptor] {
     match std.page.lookup(tree.root, key) {
         Some(raw) => Some(collection_descriptor(raw)),
@@ -546,14 +584,14 @@ fn blob_leaf_prior(page: Arc[std.page.Page], key: Bytes) -> u32 {
     }
 }
 
-pub fn put_direct_page_row(mut tree: PageTree, key: Bytes, place: format.DirectBlob,
+pub fn put_direct_page_row(mut tree: PageTree, key: Bytes, reference: std.page.BlobRef,
     resident: Option[Arc[Bytes]], private_from: u64, mut ids: u64) -> Result[(), types.Failure] {
     let suffix = list.slice(key, 4, list.len(key))
     page_result(std.page.edit_collection(mut tree.root, list.slice(key, 0, 4), private_from,
         mut ids, scoped fn(mut root: Arc[std.page.Page], mut stamps: u64) -> Result[(),
         std.page.Error] {
-        std.page.insert_blob_ref(mut root, suffix, format.direct_ref(place), resident, private_from,
-            mut stamps, fn(_ptr: std.page.PagePtr) -> Result[Arc[std.page.Page], std.page.Error] {
+        std.page.insert_blob_ref(mut root, suffix, reference, resident, private_from, mut stamps,
+            fn(_ptr: std.page.PagePtr) -> Result[Arc[std.page.Page], std.page.Error] {
             return Error(MalformedPage)
         })
     }))

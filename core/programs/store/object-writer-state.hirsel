@@ -392,6 +392,10 @@ pub fn set_drop_attach(mut writer: ObjectWriterState, drop_attach: bool) {
     writer.drop_attach_on_cut = drop_attach
 }
 
+pub fn cache_grant(writer: ObjectWriterState) -> Option[pager.ObjectsCache] {
+    writer.cache
+}
+
 pub fn cache_directory(writer: ObjectWriterState) -> Option[pager.ObjectsCache] waits {
     history.pack_cache_directory(writer.cache)
 }

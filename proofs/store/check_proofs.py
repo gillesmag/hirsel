@@ -108,7 +108,7 @@ INVARIANTS = {
     "StoreDirectReplay": ["StampDisjoint", "CounterCovers"],
     "StoreBucketFollower": ["HeadComplete", "ProtectedClosure", "WholeCapture", "AckSelected", "NoExpiredValue",
                             "NoFalseReclaim", "MissingVerdict"],
-    "StoreBucketResidency": ["RetainReachable", "SnapReadable", "SelectedCut", "BoundMark"],
+    "StoreBucketResidency": ["RetainReachable", "SnapReadable", "SelectedCut", "BoundMark", "DirectCharge"],
     "StoreFollowerCapture": ["NoReclaimedRead", "NoFalseReclaim", "NoFalseAbsent",
                              "CaptureDurable", "FloorDurable"],
     "StoreDirectPack": [*ARCHIVE_INVARIANTS, "DirectReadable", "FollowerReadable"],

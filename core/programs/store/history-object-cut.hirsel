@@ -178,7 +178,16 @@ pub fn history_publish_checkpoint(mut client: std.object.Client, mut register: H
     locator: HistoryLocateRoot, activation_update: Option[HistoryActivation], take attach: Option[
     format.Attach], mut workspace: HistoryBuffers, deadline: u64) -> Result[HistoryWrite,
     types.Failure] waits {
-    let mut candidate = register.head
+    let candidate = history_checkpoint_candidate(register.head, manifest, retained, locator,
+        activation_update, mut workspace)?
+    history_advance_checkpoint(mut client, mut register, candidate, authority, take attach,
+        mut workspace, deadline)
+}
+
+pub fn history_checkpoint_candidate(old: HistoryHead, manifest: pages.HistoryRef,
+    retained: HistoryRetention, locator: HistoryLocateRoot, activation_update: Option[
+    HistoryActivation], mut workspace: HistoryBuffers) -> Result[HistoryHead, types.Failure] {
+    let mut candidate = old
     let seq = history_next_id(candidate.entry.seq)?
     let ctx = format.DiskContext(store: candidate.store, role: 2, seq)
     let width = 229 + 32 * (list.len(retained.earlier) + list.len(locator.rows))
@@ -196,6 +205,12 @@ pub fn history_publish_checkpoint(mut client: std.object.Client, mut register: H
     candidate.entry = base
     candidate.checkpoint = base
     candidate.floor = retained.floor
+    Ok(candidate)
+}
+
+pub fn history_advance_checkpoint(mut client: std.object.Client, mut register: HistoryRegister,
+    candidate: HistoryHead, authority: Bytes, take attach: Option[format.Attach],
+    mut workspace: HistoryBuffers, deadline: u64) -> Result[HistoryWrite, types.Failure] waits {
     let previous = replace(mut register.attach, take attach)
     let written = history_register_publish(mut client, mut register, candidate, authority,
         mut workspace, deadline, fn(ignored: u64) {})
@@ -265,17 +280,37 @@ fn history_pack_parts(mut client: std.object.Client, mut upload: std.object.Uplo
 
 fn history_confirm_pack(mut client: std.object.Client, key: String, raw: Bytes, mut scratch: Bytes,
     deadline: u64) -> Result[bool, types.Failure] waits {
+    let length = list.len(raw)
+    let width = order.min(length, 65536u64)
     list.clear(mut scratch)
-    types.capacity(list.try_reserve(mut scratch, list.len(raw)))?
-    let (take fetched, take bytes_back) = std.object.fetch(mut client, key, replace(mut scratch,
-        list.new()), deadline)
-    scratch = take bytes_back
-    match take fetched {
-        Ok(meta) if meta.size == list.len(raw) && scratch == raw => Ok(true),
-        Ok(_) => Error(format.disk_fault(key, 0, Malformed)),
-        Error(TooLarge) => Error(format.disk_fault(key, 0, Malformed)),
-        Error(NotFound) => Ok(false),
-        Error(take problem) => Error(Remote(take problem)),
+    types.capacity(list.try_reserve(mut scratch, width))?
+    let mut at = 0u64
+    let mut tag: Option[std.object.ETag] = None
+    loop {
+        let end = at + order.min(width, length - at)
+        list.clear(mut scratch)
+        let (take fetched, take bytes_back) = if length == 0 {
+            std.object.fetch(mut client, key, replace(mut scratch, list.new()), deadline)
+        } else {
+            std.object.fetch_range(mut client, key, at, end, replace(mut scratch, list.new()),
+                deadline)
+        }
+        scratch = take bytes_back
+        match take fetched {
+            Ok(meta) if meta.size == length && scratch == list.slice(raw, at, end) && (tag ==
+                None || tag == Some(meta.etag)) => {
+                tag = Some(meta.etag)
+            },
+            Ok(_) => return Error(format.disk_fault(key, at, Malformed)),
+            Error(TooLarge) => return Error(format.disk_fault(key, at, Malformed)),
+            Error(Fatal(Status(416, _))) => return Error(format.disk_fault(key, at, Malformed)),
+            Error(NotFound) => return Ok(false),
+            Error(take problem) => return Error(Remote(take problem)),
+        }
+        if end == length {
+            return Ok(true)
+        }
+        at = end
     }
 }
 

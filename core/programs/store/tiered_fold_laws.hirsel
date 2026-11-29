@@ -146,10 +146,17 @@ fn l79_cut_emits_folded_tree(source: pager.TieredPageSource, base: std.page.Page
     let page_run = failure_result_from_rep(pager.layout_tiered_packs(take cut_pages, 3,
         blob_run.next_pack, 4096))?
     let mut emitted: Map[u64, std.page.PagePtr] = map.new()
-    let (take blob_wire, blob_pack) = failure_result_from_rep(pager.encode_tiered_cut_pack(
-        store_key_to_rep(owner), blob_run, blob_run.packs[0u64], mut emitted))?
-    let (take page_wire, page_pack) = failure_result_from_rep(pager.encode_tiered_cut_pack(
-        store_key_to_rep(owner), page_run, page_run.packs[0u64], mut emitted))?
+    let mut plans: List[pager.TieredCutPack] = list.new()
+    failure_result_from_rep(pager.plan_tiered_run(take blob_run, mut emitted, mut plans))?
+    failure_result_from_rep(pager.plan_tiered_run(take page_run, mut emitted, mut plans))?
+    let blob_pack = plans[0u64].pack
+    let page_pack = plans[1u64].pack
+    let mut blob_wire: Bytes = list.new()
+    let mut page_wire: Bytes = list.new()
+    failure_result_from_rep(pager.write_tiered_body(store_key_to_rep(owner), plans[0u64], emitted,
+        mut blob_wire))?
+    failure_result_from_rep(pager.write_tiered_body(store_key_to_rep(owner), plans[1u64], emitted,
+        mut page_wire))?
     let sealed = failure_result_from_rep(pager.seal_holder_tiered(folded.collections, emitted))?
     if pages.tree_stamp(sealed) != pages.tree_stamp(folded.collections) {
         fail("T6: publishing a physical location must keep the Memory map's planned stamp")
@@ -498,8 +505,9 @@ fn l87_drain_skips_moved_row(source: pager.TieredPageSource, parent: std.page.Pa
 fn l88_memory_load_restamps(source: pager.TieredPageSource, root: std.page.PagePtr,
     body: std.page.BlobRef) -> Result[(), Error] waits {
     let mut next_stamp = 100u64
-    let first = failure_result_from_rep(pager.resident_page_from_tiered(source, ColdPage(root),
-        mut next_stamp))?
+    let mut release = pager.ResidencyRelease(branch: 2, queue: list.new(), replaced: list.new())
+    let (take first, _) = failure_result_from_rep(pager.resident_page_from_tiered(source, ColdPage(
+        root), false, mut next_stamp, mut release))?
     let Some(HotPage(found)) = std.page.child_slot(first, 0) else {
         fail("L88(g): the new Memory tree must have resident children")
     }
@@ -507,12 +515,11 @@ fn l88_memory_load_restamps(source: pager.TieredPageSource, root: std.page.PageP
         first)) != 102 || next_stamp != 103 || std.page.totals(first) != (5u64, 430u64) {
         fail("L88(g): the old Cold tree must receive new stamps without changing its rows")
     }
-    let mut queued: List[manifest.DeferredFree] = list.new()
-    failure_result_from_rep(pager.residency_release(ColdPage(root), 2, mut queued))?
-    if list.len(queued) != 1 {
+    if list.len(release.queue) != 1 {
         fail("L88(g): releasing the Cold tree must queue only its root")
     }
-    let manifest.DeferredFree(branch_id: 2, target: TieredPage(released)) = queued[0u64] else {
+    let manifest.DeferredFree(branch_id: 2, target: TieredPage(released)) =
+        release.queue[0u64] else {
         fail("L88(g): enqueue the old root for its branch")
     }
     if released != root {
@@ -526,8 +533,8 @@ fn l88_memory_load_restamps(source: pager.TieredPageSource, root: std.page.PageP
     list.push(mut bodies, ColdBlob(body))
     let dirty_root = failure_result_from_rep(pages.page_result(std.page.attach(take image,
         list.new(), take bodies)))?
-    let second = failure_result_from_rep(pager.resident_page_from_tiered(source, HotPage(arc.share(
-        dirty_root)), mut next_stamp))?
+    let (take second, _) = failure_result_from_rep(pager.resident_page_from_tiered(source, HotPage(
+        arc.share(dirty_root)), false, mut next_stamp, mut release))?
     let Some(BlobEdge(moved)) = std.page.owning_edge(std.page.image_of(second), 0) else {
         fail("L88(g): the resident leaf must retain its value body")
     }
@@ -535,12 +542,11 @@ fn l88_memory_load_restamps(source: pager.TieredPageSource, root: std.page.PageP
         next_stamp != 105 {
         fail("L88(g): a dirty Tiered leaf and its body must receive fresh stamps")
     }
-    failure_result_from_rep(pager.residency_release(HotPage(take dirty_root), 2, mut queued))?
     let Some(manifest.DeferredFree(branch_id: 2, target: TieredBlob(released_body))) = list.get(
-        queued, 1) else {
+        release.queue, 1) else {
         fail("L88(g): releasing a Hot leaf must queue the Cold BLOB it reached")
     }
-    if released_body != body || list.len(queued) != 2 {
+    if released_body != body || list.len(release.queue) != 2 {
         fail("L88(g): the old Cold BLOB must remain a probe root")
     }
     Ok(())
@@ -578,10 +584,15 @@ fn l88_tiered_emission_restamps(owner: StoreId) -> Result[(), Error] {
     let page_run = failure_result_from_rep(pager.layout_tiered_packs(take cut_pages, 3,
         blob_run.next_pack, 4096))?
     let mut emitted: Map[u64, std.page.PagePtr] = map.new()
-    let (take body_wire, _) = failure_result_from_rep(pager.encode_tiered_cut_pack(store_key_to_rep(
-        owner), blob_run, blob_run.packs[0u64], mut emitted))?
-    let (take page_wire, _) = failure_result_from_rep(pager.encode_tiered_cut_pack(store_key_to_rep(
-        owner), page_run, page_run.packs[0u64], mut emitted))?
+    let mut plans: List[pager.TieredCutPack] = list.new()
+    failure_result_from_rep(pager.plan_tiered_run(take blob_run, mut emitted, mut plans))?
+    failure_result_from_rep(pager.plan_tiered_run(take page_run, mut emitted, mut plans))?
+    let mut body_wire: Bytes = list.new()
+    let mut page_wire: Bytes = list.new()
+    failure_result_from_rep(pager.write_tiered_body(store_key_to_rep(owner), plans[0u64], emitted,
+        mut body_wire))?
+    failure_result_from_rep(pager.write_tiered_body(store_key_to_rep(owner), plans[1u64], emitted,
+        mut page_wire))?
     let location = option.unwrap(map.get(emitted, old_page))
     let page = failure_result_from_rep(manifest.read_tiered_frame("p-12", store_key_to_rep(owner),
         TieredPage(location), page_wire, 0, draw))?

@@ -84,24 +84,24 @@ pub opaque type ObjectJournalSession {
 pub fn object_journal_begin(take input: ObjectJournalStart) -> ObjectJournalSession {
     let ObjectJournalStart(requests: take requests, register: take register,
         authority: take authority, buffers: take buffers, op_ms, failed_polls, sweep,
-        issued_generation, next_pack, export_lease: take export_lease, reclaim, weak: take weak,
-        stream: take stream, archive_reclaim: take archive_reclaim) = take input
+        issued_generation, next_pack, export_lease: take export_lease, reclaim: take reclaim,
+        weak: take weak, stream: take stream, archive_reclaim: take archive_reclaim) = take input
     ObjectJournalSession(client: std.object.attach(take requests, None), register: take register,
         authority: take authority, buffers: take buffers, op_ms, failed_polls, sweep,
-        issued_generation, next_pack, export_lease: take export_lease, reclaim, weak: take weak,
-        stream: take stream, archive_reclaim: take archive_reclaim)
+        issued_generation, next_pack, export_lease: take export_lease, reclaim: take reclaim,
+        weak: take weak, stream: take stream, archive_reclaim: take archive_reclaim)
 }
 
 pub fn object_journal_pause(take active: ObjectJournalSession) -> ObjectJournalStart {
     let ObjectJournalSession(client: take client, register: take register,
         authority: take authority, buffers: take buffers, op_ms, failed_polls, sweep,
-        issued_generation, next_pack, export_lease: take export_lease, reclaim, weak: take weak,
-        stream: take stream, archive_reclaim: take archive_reclaim) = take active
+        issued_generation, next_pack, export_lease: take export_lease, reclaim: take reclaim,
+        weak: take weak, stream: take stream, archive_reclaim: take archive_reclaim) = take active
     let (take requests, _) = std.object.split(take client)
     ObjectJournalStart(requests: take requests, register: take register, authority: take authority,
         buffers: take buffers, op_ms, failed_polls, sweep, issued_generation, next_pack,
-        export_lease: take export_lease, reclaim, weak: take weak, stream: take stream,
-        archive_reclaim: take archive_reclaim)
+        export_lease: take export_lease, reclaim: take reclaim, weak: take weak,
+        stream: take stream, archive_reclaim: take archive_reclaim)
 }
 
 fn object_journal_advance(mut lane: ObjectJournalSession, sequence: u64) -> Result[(),

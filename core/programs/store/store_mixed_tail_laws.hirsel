@@ -154,7 +154,8 @@ fn tail_image_of(db: Db, decl: ProjectionDecl) -> Result[Image, Error] waits {
 fn mixed_capture(directory: Dir, c: Clock, r: Random, tasks: Tasks, options: OpenPlan,
     image_tiered: bool, head_tiered: bool, changed: bool) -> Result[(Image, MixedRows),
     Error] waits {
-    let mut db = open_funded(tasks, directory, c, r, options)?
+    let mut db = open_funded(tasks, directory, c, r, l70_source_plan(options, 8192 +
+        MIXED_BLOB_BYTES))?
     let fixture = mixed_fixture(mut db, Migrate)?
     mixed_write(mut db, fixture.source, 10, Some(mixed_value(65, 1)))?
     mixed_write(mut db, fixture.source, 20, Some(mixed_value(66, 1)))?
@@ -331,7 +332,8 @@ const MIXED_SHARED_BYTES: u64 = 2000
 // Image {10: A, 20: Z, 30: X} with the source Tiered, then 30 becomes Y.
 fn mixed_budget_capture(directory: Dir, c: Clock, r: Random, tasks: Tasks, options: OpenPlan) ->
     Result[Image, Error] waits {
-    let mut db = open_funded(tasks, directory, c, r, options)?
+    let mut db = open_funded(tasks, directory, c, r, l70_source_plan(options, 4096 +
+        MIXED_SHARED_BYTES + MIXED_BUDGET_BYTES))?
     let fixture = mixed_fixture(mut db, Migrate)?
     mixed_write(mut db, fixture.source, 10, Some(mixed_value(65, 1)))?
     mixed_write(mut db, fixture.source, 20, Some(mixed_value(90, MIXED_SHARED_BYTES)))?

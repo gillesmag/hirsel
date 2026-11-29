@@ -87,7 +87,7 @@ fn la14_directory(d: Dir, c: Clock, sim: BucketSim, r: Random, tasks: Tasks, out
     let src = disk_test_directory(d)
     let dst = disk_test_directory(d)
     let opts = deploy_result(l96_tiered_options(182375272, 65536, 500))?
-    let mut db = deploy_result(open_funded(tasks, src, sim.time, r, opts))?
+    let mut db = deploy_result(open_funded(tasks, src, sim.time, r, l70_source_plan(opts, 4096)))?
     let parent = db.store
     let mut schema = deploy_result(declare(db, Migrate))?
     let mut building = deploy_result(declare_table(mut schema, "rows", std.codec.key_u64(),

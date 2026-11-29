@@ -153,8 +153,8 @@ pub fn journal_apply_ops(file: String, mut ids: u64, mut tree: pages.PageTree, o
                     },
                     None => None,
                 }
-                pages.put_direct_page_row(mut tree, op.key, place, take resident, 0,
-                    mut next_stamp)?
+                pages.put_direct_page_row(mut tree, op.key, format.direct_ref(place), take resident,
+                    0, mut next_stamp)?
                 continue
             }
             if kind == CellCollection {

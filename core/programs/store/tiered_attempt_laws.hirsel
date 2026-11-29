@@ -432,7 +432,7 @@ fn seq_tiered_schema(mut db: Db, mode: Mode) -> Result[(SeqTable[u64], Aggregate
 
 fn seq_tiered_case(tasks: Tasks, dir: Dir, c: Clock, r: Random) -> Result[(), Error] waits {
     let options = l70_open_options(182375272 + 1048576)?
-    let mut db = open_funded(tasks, dir, c, r, options)?
+    let mut db = open_funded(tasks, dir, c, r, l70_source_plan(options, 4096))?
     let (seq, _, _) = seq_tiered_schema(mut db, Migrate)?
     let mut model = seq_model()
     let main = main_branch(db)

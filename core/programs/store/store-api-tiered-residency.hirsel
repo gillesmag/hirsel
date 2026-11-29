@@ -7,39 +7,75 @@ pub fn set_residency(mut db: Db, id: u32, r: Residency) -> Result[(), Error] wai
     if !is_disk(db) {
         return Error(Tiered(Memory))
     }
-    if object_writer_open(db) {
-        return Error(Tiered(Install))
-    }
     healthy(db)?
-    let key = failure_result_from_rep(catalog.prefix(id))?
     let Some(std.page_descriptor.CollectionDescriptor(kind, residency, ..)) =
-        pages.collection_by_key(pages.holder_heads(db.holders)[0u64].roots.collections, key) else {
+        pages.collection_by_id(pages.holder_heads(db.holders)[0u64].roots.collections.root,
+        id) else {
         return Error(Stale(id))
     }
-    if kind == CellCollection {
-        return Error(Missing("residency"))
+    match kind {
+        CellCollection => return Error(Missing("residency")),
+        TableCollection => (),
+        IndexCollection => (),
+        LogCollection => (),
+        BlobsCollection => (),
     }
     match r {
-        Tiered => {
-            if residency == ResidentTiered {
-                return Ok(())
-            }
-            residency_to_tiered(mut db, id, take key)
-        },
-        Memory => {
-            if residency == ResidentMemory {
-                return Ok(())
-            }
-            residency_to_memory(mut db, id, take key)
-        },
+        Tiered if residency == ResidentTiered => return Ok(()),
+        Memory if residency == ResidentMemory => return Ok(()),
+        _ => (),
+    }
+    if object_writer_open(db) {
+        if let Some(_) = disk_state(db).preview {
+            return Error(Tiered(Install))
+        }
+        if disk_state(db).archive_hold.binding_id != 0 {
+            return Error(Tiered(Install))
+        }
+    }
+    let key = disk_allocation(scoped fn() -> Result[Bytes, Error] {
+        failure_result_from_rep(catalog.prefix(id))
+    })?
+    match r {
+        Tiered => residency_to_tiered(mut db, id, take key),
+        Memory => residency_to_memory(mut db, id, take key),
     }
 }
 
-// §1.1 "Which plan": the first Tiered collection is admitted against the
-// Tiered plan before anything changes. The plan must be funded (r covers
-// C + K + D + P and the 64 MiB Memory floor, as at open), and the Memory rows
-// already resident must fit what the plan leaves them. The floor is their
-// room, so it is not added on top of them.
+// First installation preserves the 64 MiB Memory floor beyond the existing
+// rows and outstanding keyed terminal promises (§1.1).
+fn admit_live_tiered_plan(mut db: Db) -> Result[(), Error] waits {
+    let (reserve, ceiling, partition) = {
+        let o = disk_state(db).options
+        let credit = db.call_streams.keyed_credit
+        let mandatory = scoped fn() -> Option[u64] {
+            let base = tiered_minimum_resident(o)?
+            int.checked_add(int.checked_add(base, credit.resident)?, credit.padding)
+        }
+        (mandatory(), o.resident_limit, o.writer_pin_bytes >= MIN_WRITER_PINS && o.cache_bytes >=
+            o.writer_pin_bytes)
+    }
+    admit_residency_charge(mut db, reserve, ceiling, partition)
+}
+
+fn admit_residency_charge(mut db: Db, additional: Option[u64], limit: u64, funded: bool) -> Result[
+    (), Error] waits {
+    let Some(extra) = additional else {
+        return Error(Full(Resident(Capacity(requested: 18446744073709551615u64, available: limit))))
+    }
+    if funded && extra <= limit && db.accounting.resident <= limit - extra {
+        return Ok(())
+    }
+    if funded && extra <= limit && retaining(db) && db.accounting.changes != db.accounting.settled {
+        let _ = checkpoint(mut db)?
+        if db.accounting.resident <= limit - extra {
+            return Ok(())
+        }
+    }
+    Error(Full(Resident(Capacity(requested: int.saturating_add(db.accounting.resident, extra),
+        available: limit))))
+}
+
 fn admit_tiered_plan(db: Db) -> Result[(), Error] {
     let o = disk_state(db).options
     if !tiered_open_funded(o) {
@@ -74,16 +110,25 @@ fn tiered_memory_room(o: OpenPlan) -> u64 {
 }
 
 fn start_residency_pager(mut db: Db) -> Result[(), Error] {
-    let d = log_directory(db)?
     let link = {
         let state = disk_state(db)
         let o = state.options
+        let source = match state.backend {
+            DirBackend(_) => directory_pager(log_directory(db)?, state.preview),
+            ObjectBackend(writer) => {
+                let Some((opener, ms)) = view state.scrub_reader else {
+                    fail("Bucket writer owns a read opener")
+                }
+                disk_allocation(scoped fn() -> Result[pager.TieredPagerSource, Error] {
+                    Ok(bucket_pager(std.object.share_opener(opener), ms, object_writer.cache_grant(
+                        writer), state.preview))
+                })?
+            },
+        }
         let funding = writer_pager_funding(o)
         failure_result_from_rep(object_writer.start_tiered_pager_link(state.tasks, store_key_to_rep(
-            db.store), state.open, directory_pager(d, state.preview), funding,
-            pager.TIERED_PAGER_QUEUE))?
+            db.store), state.open, take source, funding, pager.TIERED_PAGER_QUEUE))?
     }
-    db.accounting.tiered_reserve = tiered_plan_reserve(disk_state(db).options)
     let worker = attach_tiered_pager(mut db, take link)
     write_disk(mut db.disk, take worker, scoped fn(mut state: DiskState, take running: Task[()]) {
         pager.set_worker(mut state.tiered, take running)
@@ -95,7 +140,6 @@ fn start_residency_pager(mut db: Db) -> Result[(), Error] {
 fn stop_residency_pager(mut db: Db) waits {
     clear_parked(mut db)
     pager.disconnect_pager(mut db.pager)
-    db.accounting.tiered_reserve = 0
     let running = edit_disk(mut db.disk, scoped fn(mut state: DiskState) -> Option[Task[()]] {
         pager.take_worker(mut state.tiered)
     })
@@ -107,19 +151,19 @@ fn stop_residency_pager(mut db: Db) waits {
 }
 
 fn residency_to_tiered(mut db: Db, id: u32, take key: Bytes) -> Result[(), Error] waits {
-    if !store_has_tiered(db) {
-        admit_tiered_plan(db)?
-    }
     let started = if pager.has_requests(db.pager) {
         false
     } else {
+        admit_live_tiered_plan(mut db)?
         start_residency_pager(mut db)?
         true
     }
     let changed = publish_tiered_residency(mut db, id, take key)
     if let Error(_) = changed {
         if started {
-            stop_residency_pager(mut db)
+            if let Ok(()) = object_writer_healthy(db) {
+                stop_residency_pager(mut db)
+            }
         }
     }
     changed
@@ -144,18 +188,23 @@ fn publish_tiered_residency(mut db: Db, id: u32, take key: Bytes) -> Result[(), 
     }
     let first = failure_result_from_rep(catalog.stamp_after(ids))?
     let mut draw = first
+    let sealed_chunks = if pages.collection_descriptor(descriptor).kind == BlobsCollection {
+        failure_result_from_rep(pager.adopt_residency_chunks(arc.share(root), id, tree.paging,
+            disk_state(db).packs, mut draw))?
+    } else {
+        arc.share(root)
+    }
     failure_result_from_rep(pages.page_result(std.page.insert(mut tree.root, clone(key),
-        take descriptor, Some(arc.share(root)), tree.inline, first, mut draw)))?
+        take descriptor, Some(take root), tree.inline, first, mut draw)))?
     failure_result_from_rep(pages.page_result(std.page.install_tiered_root(mut tree.root, key,
-        HotPage(take root), mut draw)))?
+        HotPage(take sealed_chunks), mut draw)))?
     changed.collections = take tree
     let head = pages.holder_heads(db.holders)[0u64].head + 1
     let replacement = ProposedMain(roots: take changed, head: head, at: pages.holder_heads(
         db.holders)[0u64].at, tables: catalog.next_table_id(db.schema), activation: None,
         drop_pin: None, superseded: list.new(), chunk_freed: None, step_rows: list.new(),
         step_drift: true)
-    let publication = failure_result_from_rep(types.capacity(prepare_publication(db, 0, head,
-        pages.holder_heads(db.holders)[0u64].roots, draw - 1)))?
+    let publication = directory_residency_event(db, head, draw - 1)?
     pages.set_next_node(mut db.holders, draw - 1)
     edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
         pager.set_restamp(mut state.tiered, Some(id))
@@ -180,8 +229,8 @@ fn residency_to_memory(mut db: Db, id: u32, take key: Bytes) -> Result[(), Error
         Some(descriptor) => pages.collection_descriptor(descriptor).row_bytes,
         None => return Error(Stale(id)),
     }
-    failure_result_from_rep(catalog.over_ceiling(int.saturating_add(db.accounting.resident, charge),
-        tiered_memory_room(disk_state(db).options)))?
+    let room = txn.available_resident(db.accounting, db.call_streams.keyed_credit)
+    admit_residency_charge(mut db, Some(charge), room, true)?
     let SchemaPlan(schema: catalog.SchemaPlan(roots: take roots, next_node: ids, ..), ..) =
         schema_plan(db)
     let head = pages.holder_heads(db.holders)[0u64].head + 1
@@ -189,8 +238,7 @@ fn residency_to_memory(mut db: Db, id: u32, take key: Bytes) -> Result[(), Error
         db.holders)[0u64].at, tables: catalog.next_table_id(db.schema), activation: None,
         drop_pin: None, superseded: list.new(), chunk_freed: None, step_rows: list.new(),
         step_drift: true)
-    let publication = failure_result_from_rep(types.capacity(prepare_publication(db, 0, head,
-        pages.holder_heads(db.holders)[0u64].roots, ids)))?
+    let publication = directory_residency_event(db, head, ids)?
     pages.set_next_node(mut db.holders, ids)
     edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
         pager.set_unload(mut state.tiered, Some(id))
@@ -202,4 +250,12 @@ fn residency_to_memory(mut db: Db, id: u32, take key: Bytes) -> Result[(), Error
     let _ = installed?
     publish(take publication)
     Ok(())
+}
+
+fn directory_residency_event(db: Db, head: u64, stamp: u64) -> Result[Publication, Error] {
+    if object_writer_open(db) {
+        return Ok(Publication(followed: None))
+    }
+    failure_result_from_rep(types.capacity(prepare_publication(db, 0, head, pages.holder_heads(
+        db.holders)[0].roots, stamp)))
 }

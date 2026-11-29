@@ -352,7 +352,8 @@ fn inspect_catalog_reads_cold_tiered_roots(d: Dir, c: Clock, r: Random, tasks: T
     overrides.resident_limit = Some(182375272u64)
     let options = bind_settings(Directory, 2147483648u64, overrides) ?=> |_| Missing(
         "tiered inspect sizing")
-    let mut db = open_funded(tasks, dir, c, r, options)?
+    let mut db = open_funded(tasks, dir, c, r, l70_source_plan(options, 1024 + INSPECT_COLD_ROWS *
+        256))?
     let mut schema = declare(db, Migrate)?
     let mut declared = declare_table(mut schema, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let by_value = index(mut schema, mut declared, "by_value", Many, code.describe(

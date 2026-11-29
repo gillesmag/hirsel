@@ -20,13 +20,21 @@ type HolderDelta = NoHolderChange | AddHead(pages.Head, String, u64) | RemoveHea
     pages.Pin) | RemovePins(List[u64]) | ReplacePin(u64, pages.Pin) | ReplaceMain(ProposedMain,
     Option[u64])
 
+fn cut_pager_reserve(db: Db) -> u64 {
+    if let Some(_) = pager.restamp_collection(disk_state(db).tiered) {
+        return tiered_plan_reserve(disk_state(db).options)
+    }
+    db.accounting.tiered_reserve
+}
+
 fn check_cut_resident(db: Db, delta: HolderDelta, account: u64) -> Result[(), Error] {
     match delta {
         NoHolderChange => Ok(()),
         RemoveHead(_) => Ok(()),
         RemovePins(_) => Ok(()),
-        _ => failure_result_from_rep(catalog.over_ceiling(account, txn.available_resident(
-            db.accounting, db.call_streams.keyed_credit))),
+        _ => failure_result_from_rep(catalog.over_ceiling(account, txn.resident_with_credit(
+            txn.memory_row_allowance(db.accounting.ceiling, cut_pager_reserve(db)),
+            db.call_streams.keyed_credit))),
     }
 }
 

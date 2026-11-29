@@ -173,7 +173,7 @@ fn test_directory_drain_to_baseline(d: Dir, c: Clock, r: Random, tasks: Tasks) -
     let mut drained = open_funded(tasks, directory, c, r, options)?
     let observed = drain_directory(directory, mut drained)?
     close(take drained)?
-    let mut fresh_db = open_funded(tasks, twin, c, r, options)?
+    let mut fresh_db = open_funded(tasks, twin, c, r, l70_source_plan(options, 512))?
     let mut declaring = declare(fresh_db, Migrate)?
     let empty = declare_log(mut declaring, "events", std.codec.of_bytes(), Forever)?
     let _ = seal(mut fresh_db, take declaring)?

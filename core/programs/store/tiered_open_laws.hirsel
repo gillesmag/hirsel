@@ -10,6 +10,15 @@ fn l70_open_options(resident: u64) -> Result[OpenPlan, Error] {
     Ok(bind_settings(Directory, 2147483648, overrides) ?=> |_| Missing("tiered test sizing"))
 }
 
+// A positive live-install fixture funds its input rows in addition to the
+// sizing floor. Keep the original partitions for Reader, writer and dirty
+// admission, and use the original plan for recovery and follower checks.
+fn l70_source_plan(plan: OpenPlan, input_rows: u64) -> OpenPlan {
+    let mut source: OpenPlan = clone(plan)
+    source.resident_limit += input_rows
+    take source
+}
+
 @test
 fn test_l70_tiered_open_at_floor(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
