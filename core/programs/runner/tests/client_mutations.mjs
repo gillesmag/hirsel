@@ -33,9 +33,14 @@ export const controls = {
   advance_on_refusal: ['refused_p_reused', text => replace(text,
     'if (advance && pending.p !== maxU64) record.next = pending.p + 1n;',
     'if (pending.p !== maxU64) record.next = pending.p + 1n;'), 'lanes'],
-  send_then_commit: ['commit_before_send', text => replace(text,
-    '          lane.call = call;\n          used.push(lane);',
-    "          this.writeFrame({tag: 'Call', values: [record.id!, record.pending!.p, call.slot, 30000, call.args]}, this.phase.epoch);\n          lane.call = call;\n          used.push(lane);")],
+  send_then_commit: ['commit_before_send', text => {
+    const withoutCommit=replace(text,
+      '    await this.options.storage.write(state, replaceRecords);\n    const calls: CallItem[] = [];',
+      '    const calls: CallItem[] = [];');
+    return replace(withoutCommit,
+      '    this.sendCallFrame(epoch, calls, local);\n  }',
+      '    this.sendCallFrame(epoch, calls, local);\n    await this.options.storage.write(state, replaceRecords);\n  }');
+  }],
   backoff_reset_at_welcome: ['backoff_requires_stable_session', text => replace(text,
     'const accepted = {...phase, credential:',
     'const accepted = {...phase, backoff: initialBackoff, credential:'), 'state'],

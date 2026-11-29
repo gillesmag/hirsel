@@ -1,5 +1,5 @@
 hirsel.laws 1
-platform@1/launcher/session_vectors src=01d9a1313a907fbd sig=f15e934cf7f18c1f run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
+platform@1/launcher/session_vectors src=f7ff2b8821a167b0 sig=f15e934cf7f18c1f run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
 platform@1/local_laws/test_bucket_fetch_need src=b9df2541c9a7de38 sig=0ffe313244b8974e run=f8edcacf92eec475 bug=- oracle=- rows=pending
 platform@1/local_laws/test_local_bucket_standalone src=83cf29b164af335b sig=77860865d14b0287 run=8cdf9ce3686b75bc bug=- oracle=- rows=pending
 platform@1/local_laws/test_local_bucket_streamed src=33933a836116f992 sig=77860865d14b0287 run=8cdf9ce3686b75bc bug=- oracle=- rows=pending

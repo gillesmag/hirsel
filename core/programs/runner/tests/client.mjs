@@ -403,7 +403,7 @@ export async function laws(codec, only, mutant, entries, http) {
         if(cut==='outcome')server.answer(s,0,0n,outcome);
       };}});await ready(h);
       if(cut==='commit')h.storage.afterWrite=state=>{if(savedStream(state).pending?.inflight===false)throw new Error('crash after durable commit');};
-      if(cut==='outcome')h.storage.beforeWrite=state=>{if(savedStream(state).terminal)throw new Error('crash before terminal commit');};
+      if(cut==='outcome')h.storage.beforeWrite=state=>{if(savedStream(state).next===1n)throw new Error('crash before reply settlement');};
       const answer=h.client.call(want,bytes(7),x=>x);void answer.catch(()=>{});await settle();
       assert.equal(savedStream(h.storage.raw).pending.p,0n);
       assert.deepEqual(savedStream(h.storage.raw).pending.args,bytes(7));
@@ -413,7 +413,7 @@ export async function laws(codec, only, mutant, entries, http) {
       await ready(recovered);
       assert.deepEqual(recovered.server.calls[0].frame,call(savedStream(h.storage.raw).id,0n,7,1));
       assert.equal(store.effects,1);assert.equal(savedStream(h.storage.raw).next,1n);
-      assert.deepEqual(savedStream(h.storage.raw).terminal,{p:0n,outcome:returned(7)});
+      assert.equal(savedStream(h.storage.raw).pending,undefined);
       assert.deepEqual(recovered.events,[returned(7)]);h.server.check();recovered.server.check();
       await recovered.client.close();
     }
