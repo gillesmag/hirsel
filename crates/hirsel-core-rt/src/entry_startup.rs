@@ -1,5 +1,5 @@
 //! Startup refusals: what stops a run before main, and their `not started: ` lines.
-use super::{CRED, OsProvider, SECRET, View, bytes, io};
+use super::{CRED, Grant, OsProvider, Provider, SECRET, View, bytes, io};
 use hirsel_core_ids::launch::{FIRST_INHERITED_FD, INHERITED_SLOT, XDG_FORMS, xdg_slot};
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
@@ -268,5 +268,61 @@ impl super::OsProcess {
             return Err(StartupError::Missing(missing));
         }
         Ok(())
+    }
+}
+
+/// The launcher pins the records, including the extent of every view, until
+/// startup returns. An absent table or record is a missing grant.
+pub(super) unsafe fn bind_record<T>(
+    bind: Option<BindRecord<T>>,
+    records: *const [View; 3],
+    len: usize,
+    index: usize,
+    bindings: &mut Bindings<T>,
+) -> bool {
+    let Some(bind) = bind.filter(|_| index < len) else {
+        return false;
+    };
+    // SAFETY: the matching bounds check covers this pinned linker record.
+    let parts = unsafe { (*records.add(index)).map(|view| bytes(view)) };
+    bind(bindings, parts, index as u64)
+}
+
+/// The loader owns the binding's storage. Handles are published after all
+/// bindings have been read, so their addresses stay valid until run close.
+pub(crate) struct Bindings<T>(Option<crate::installed::Installed<Vec<T>>>);
+
+impl<T> Bindings<T> {
+    pub(crate) fn add(&mut self, value: Option<T>) -> bool {
+        let Some(value) = value else {
+            return false;
+        };
+        self.0
+            .get_or_insert_with(|| crate::installed::Installed::new(Vec::new()))
+            .push(value);
+        true
+    }
+
+    pub(super) fn publish(&self, metadata: &mut Vec<Grant>, kind: u8, provider: *const Provider) {
+        let Some(values) = &self.0 else {
+            return;
+        };
+        metadata.reserve(values.len());
+        for grant in values.iter() {
+            metadata.push(Grant {
+                kind,
+                provider,
+                handle: std::ptr::from_ref(grant) as u64,
+                terminal: false,
+            });
+        }
+    }
+}
+
+pub(crate) type BindRecord<T> = fn(&mut Bindings<T>, [&[u8]; 3], u64) -> bool;
+
+impl<T> Default for Bindings<T> {
+    fn default() -> Self {
+        Self(None)
     }
 }

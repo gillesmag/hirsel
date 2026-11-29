@@ -146,9 +146,11 @@ pub(crate) struct Granted {
 }
 
 #[unsafe(no_mangle)]
-pub static hirsel_core_os_secret_ops: SecretOperations = SecretOperations { read: read_grant };
+pub static hirsel_core_os_secret_ops: SecretOperations = SecretOperations {
+    bind: |bindings, views, index| bindings.add(read_grant(views, index)),
+};
 
-fn read_grant([name, source, patterns]: [&[u8]; 3], index: u64) -> Option<Granted> {
+pub(crate) fn read_grant([name, source, patterns]: [&[u8]; 3], index: u64) -> Option<Granted> {
     let text = |view| std::str::from_utf8(view).ok();
     let record = SecretGrant::new(text(name)?, text(source)?, text(patterns)?)?;
     Granted::read(record, index)

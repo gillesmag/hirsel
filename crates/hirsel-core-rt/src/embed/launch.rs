@@ -362,7 +362,7 @@ fn build_embed_process(
     let mut secrets = Vec::with_capacity(resolved.secrets.len());
     for (idx, s) in resolved.secrets.iter().enumerate() {
         let src = format!("file:{}", s.path.display());
-        let granted = (crate::secret::hirsel_core_os_secret_ops.read)(
+        let granted = crate::secret::read_grant(
             [s.param.as_bytes(), src.as_bytes(), s.policy.as_bytes()],
             idx as u64,
         )

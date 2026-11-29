@@ -41,12 +41,12 @@ pub(crate) struct Granted {
 
 /// Parses the startup grant without contacting the credential source.
 pub struct GrantOperations {
-    pub(crate) read: fn([&[u8]; 3]) -> Option<Granted>,
+    pub(crate) bind: crate::entry::BindRecord<Granted>,
 }
 
 #[unsafe(no_mangle)]
 pub static hirsel_core_os_cred_ops: GrantOperations = GrantOperations {
-    read: Granted::read,
+    bind: |bindings, views, _| bindings.add(Granted::read(views)),
 };
 
 impl Granted {

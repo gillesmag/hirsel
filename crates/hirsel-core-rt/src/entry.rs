@@ -156,11 +156,11 @@ pub struct SocketActivation {
     pub(crate) operator: unsafe fn() -> io::Result<Option<(OwnedFd, u32)>>,
 }
 
-/// Reads the credential source for a Secret grant during startup.
-pub struct SecretOperations {
-    pub(crate) read: fn([&[u8]; 3], u64) -> Option<crate::secret::Granted>,
-}
+pub(crate) use startup::{BindRecord, Bindings};
 
+pub struct SecretOperations {
+    pub(crate) bind: BindRecord<crate::secret::Granted>,
+}
 /// Operations selected by the linker for a live Compiler grant.
 pub struct CompilerOperations {
     pub(crate) bind: fn(std::path::PathBuf) -> CompilerBinding,
@@ -192,8 +192,8 @@ pub struct OsProcess {
     _carriers: Vec<Buffer>,
     _metadata: Box<[Grant]>,
     _net_rules: Option<crate::net::RulesStorage>,
-    secrets: Vec<crate::secret::Granted>,
-    _creds: Vec<crate::cred::Granted>,
+    secrets: Bindings<crate::secret::Granted>,
+    _creds: Bindings<crate::cred::Granted>,
     _env: Option<Box<crate::env::Env>>,
     _compiler: Option<CompilerBinding>,
     _exec: Option<crate::exec::Launch>,
@@ -529,56 +529,35 @@ impl OsProcess {
                     (!describe_mode).then(|| (operations.bind)(path.to_owned()))
                 });
             let mut metadata = Vec::new();
-            let mut secrets = Vec::new();
-            let mut creds = Vec::new();
+            let mut secrets = Bindings::default();
+            let mut creds = Bindings::default();
             let mut unread = Vec::new();
             if !describe_mode {
                 for i in 0..input.parameters_len {
                     let requirement = &*input.parameters.add(i);
-                    if requirement.kind == SECRET {
-                        let read = || {
-                            let operations = input.secret_ops.as_ref()?;
-                            if requirement.index >= input.secret_grants_len {
-                                return None;
-                            }
-                            let views = *input.secret_grants.add(requirement.index);
-                            (operations.read)(
-                                views.map(|view| bytes(view)),
-                                requirement.index as u64,
-                            )
-                        };
-                        match read() {
-                            Some(secret) => secrets.push(secret),
-                            None => unread.push(i),
-                        }
-                    } else if requirement.kind == CRED {
-                        // The launcher checked each record; nothing is read
-                        // from a credential source before a fetch.
-                        let read = || {
-                            if requirement.index >= input.cred_grants_len {
-                                return None;
-                            }
-                            let views = *input.cred_grants.add(requirement.index);
-                            (input.cred_ops.as_ref()?.read)(views.map(|view| bytes(view)))
-                        };
-                        match read() {
-                            Some(cred) => creds.push(cred),
-                            None => unread.push(i),
-                        }
+                    let valid = match requirement.kind {
+                        SECRET => startup::bind_record(
+                            input.secret_ops.as_ref().map(|ops| ops.bind),
+                            input.secret_grants,
+                            input.secret_grants_len,
+                            requirement.index,
+                            &mut secrets,
+                        ),
+                        CRED => startup::bind_record(
+                            input.cred_ops.as_ref().map(|ops| ops.bind),
+                            input.cred_grants,
+                            input.cred_grants_len,
+                            requirement.index,
+                            &mut creds,
+                        ),
+                        _ => continue,
+                    };
+                    if !valid {
+                        unread.push(i);
                     }
                 }
-                metadata.extend(secrets.iter().map(|secret| Grant {
-                    kind: SECRET,
-                    provider: provider_pointer,
-                    handle: (secret as *const crate::secret::Granted) as u64,
-                    terminal: false,
-                }));
-                metadata.extend(creds.iter().map(|cred| Grant {
-                    kind: CRED,
-                    provider: provider_pointer,
-                    handle: (cred as *const crate::cred::Granted) as u64,
-                    terminal: false,
-                }));
+                secrets.publish(&mut metadata, SECRET, provider_pointer);
+                creds.publish(&mut metadata, CRED, provider_pointer);
             }
             if describe_mode {
                 // Main receives inert designations. The launch boundary denies
@@ -810,7 +789,7 @@ unsafe extern "C" fn close_grants(state: *mut u8) {
     // admits nothing, ignores OS close errors, and cannot add a language cause.
     unsafe {
         let process = &mut *state.cast::<OsProcess>();
-        process.secrets.clear();
+        process.secrets = Bindings::default();
         drop(process.stdin.take());
         drop(process._exec.take());
         drop(process.os.take());
