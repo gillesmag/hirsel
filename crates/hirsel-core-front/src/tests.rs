@@ -338,9 +338,7 @@ fn doubling() {
     }
 }
 
-/// The M1 sources are executable specifications under construction. Parsing,
-/// resolution and formatter stability are gates now; checker gaps remain visible
-/// until the ownership and allocation slices can check these programs end to end.
+/// Check parsing, resolution, formatting and type checking of the M1 corpus.
 #[test]
 fn m1_program_manifest() {
     use hirsel_core_resolve::CorpusManifest;
@@ -356,10 +354,12 @@ fn m1_program_manifest() {
             source.file = workspace.join(&source.file);
         }
     }
-    manifest.packages.insert(
-        0,
-        PackageManifest::directory(&workspace.join("core/core"), package("core"), true).unwrap(),
-    );
+    let core =
+        PackageManifest::directory(&workspace.join("core/core"), package("core"), true).unwrap();
+    let mut std =
+        PackageManifest::directory(&workspace.join("core/std"), package("std"), true).unwrap();
+    std.dependencies.push(package("core"));
+    manifest.packages.splice(..0, [core, std]);
     let corpus = manifest.load().unwrap();
     let parsed = corpus.parse();
     let index = corpus.index(&parsed);

@@ -161,6 +161,7 @@ fn m1_closures_agree_with_published_core() {
     let dir = tempfile::tempdir().unwrap();
     let cache = dir.path().join("products");
     let core = PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
+    let std = CheckRequest::source_std(&root.join("core/std")).unwrap();
     let manifest: serde_json::Value = serde_json::from_slice(
         &std::fs::read(root.join("core/programs/m1/manifest.json")).unwrap(),
     )
@@ -171,7 +172,7 @@ fn m1_closures_agree_with_published_core() {
             s.file = root.join(&s.file);
         }
     }
-    inputs.packages.insert(0, core);
+    inputs.packages.splice(..0, [core, std]);
     for (i, entry) in manifest["entries"].as_array().unwrap().iter().enumerate() {
         let name = entry["package"]["name"].as_str().unwrap();
         let mut selected = inputs.clone();

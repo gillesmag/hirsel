@@ -22,10 +22,9 @@ fn check_reached_closures(part: usize) {
     for s in m1.packages.iter_mut().flat_map(|p| &mut p.sources) {
         s.file = root.join(&s.file);
     }
-    m1.packages.insert(
-        0,
-        PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap(),
-    );
+    let std = CheckRequest::source_std(&root.join("core/std")).unwrap();
+    let core = PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
+    m1.packages.splice(..0, [core, std]);
     let langarena = langarena_inputs(&root, &root.join("core/core"), &root.join("core/langarena"));
     let dir = tempfile::tempdir().unwrap();
     let mut requests: Vec<(String, CheckRequest)> = [("langarena", langarena), ("m1", m1)]
