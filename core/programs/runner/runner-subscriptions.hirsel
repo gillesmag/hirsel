@@ -840,21 +840,22 @@ fn owe_frame_fits(out: Owe) -> bool {
     }
 }
 
-type GroupProjection {
+type GroupProjection: shareable + send {
     rows: List[Row],
     packed: Result[Arc[Bytes], Capacity]
 }
 
-type SubUpdate = Rows(Option[GroupProjection]) | Refreshed(Viewed, Option[GroupProjection])
-    | EndSub(Outcome) | EndRead(Outcome, List[store.Read]) | ResetSubs(bool)
+type SubUpdate = Rows(Option[Arc[GroupProjection]]) | Refreshed(Viewed, Option[Arc[
+    GroupProjection]]) | EndSub(Outcome) | EndRead(Outcome, List[store.Read]) | ResetSubs(bool)
 
-fn project_group(take output: Log[Row], value: Bytes, changed: bool) -> Option[GroupProjection] {
+fn project_group(take output: Log[Row], value: Bytes, changed: bool) -> Option[Arc[
+    GroupProjection]] {
     let rows = slot_rows(take output)
     if !changed && list.len(rows) == 0u64 {
         return None
     }
     let packed = pack_delta(changed, value, rows, list.new())
-    Some(GroupProjection(rows: take rows, packed: take packed))
+    Some(arc.new(GroupProjection(rows: take rows, packed: take packed)))
 }
 
 fn advance_view[G: send, H: shareable + inert + send](b: Board[G, H], newest: store.Snapshot,
@@ -915,8 +916,9 @@ fn round[G: send, H: shareable + inert + send](mut b: Board[G, H], mut fenced: F
         },
     }
     mark_round_hits(b.subs, hits, mut fenced)
+    let mut projected: Option[CoverProjection] = None
     for (serial, read) in hits {
-        if let Some(take planned) = view_round(b, newest, serial, read) {
+        if let Some(take planned) = view_round(b, newest, serial, read, mut projected) {
             let ViewRound(key: take key, members: take members, update: take progress) =
                 take planned
             apply_view_round(mut b.subs, mut owes, mut fenced, take key, members, version,

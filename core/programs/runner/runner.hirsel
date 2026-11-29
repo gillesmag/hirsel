@@ -47,7 +47,7 @@ pub type SubRow: codec + send {
     value: Option[Bytes]
 }
 
-pub type Row: codec + send {
+pub type Row: codec + shareable + send {
     slot: u16,
     key: Bytes,
     value: Option[Bytes]

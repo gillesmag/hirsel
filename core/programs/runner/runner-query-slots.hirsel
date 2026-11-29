@@ -311,7 +311,7 @@ pub fn table_answer[K, V](take name: String, t: store.Table[K, V], lo: store.Bou
     }
 }
 
-type Cover: shareable + send {
+type Cover: key + shareable + send {
     slot: u16,
     low: Bytes,
     high: Bytes,

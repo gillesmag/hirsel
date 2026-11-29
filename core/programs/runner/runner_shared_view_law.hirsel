@@ -97,3 +97,258 @@ pub fn law_shared_view_once(clock: Clock, random: Random) -> bool waits {
         Error(_) => false,
     }
 }
+
+fn caller_cover(tx: store.Tx, h: Qh, caller: Caller, take topic: u8) -> Result[Access[()],
+    Capacity] {
+    let allowed = result.unwrap(store.fetch(tx, h.t, 0u64))
+    if allowed == Some(0u64) && caller == law_caller(2u64) {
+        return Ok(Deny)
+    }
+    let row = if caller == law_caller(3u64) {
+        2u64
+    } else {
+        1u64
+    }
+    let high = if topic == 8u8 {
+        2u64
+    } else {
+        row
+    }
+    let label = if topic == 9u8 {
+        "alias"
+    } else {
+        "data"
+    }
+    Ok(Allow(table_answer(clone(label), h.t, Included(row), Included(high))?))
+}
+
+fn caller_cover_slots() -> Result[Slots[Qh], RegisterError] {
+    let mut declared = law_query_slots()?
+    slot(mut declared, "alias", code.describe(law_query_table))?
+    Ok(take declared)
+}
+
+fn caller_cover_place(mut r: Registry[(), Qh]) -> Result[(), RegisterError] {
+    event(mut r, feed(code.describe(caller_cover), std.codec.of_u8()), caller_cover_slots()?,
+        131072u64, DEFAULT_STEPS)
+}
+
+@test
+fn test_caller_cover_projection(c: Clock, r: Random) -> Result[(), String] waits {
+    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 67108864u64,
+        store.default_settings())))
+    let h = result.unwrap(install_subs_data(mut db))
+    set(mut db, h.t, 0u64, 1u64)
+    let mut reg = result.unwrap(placed(code.describe(caller_cover_place), 1048576u64))
+    result.unwrap(bind_query_slots(mut reg, h))
+    let key = {
+        let row = view reg.t.exported[0u64]
+        entry_key(row.described.identity, row.args_fp, row.result_fp, None)
+    }
+    let mut topics = publication_topics(reg, 1048576u64)
+    let mut b = Board(r: take reg, h: arc.new(clone(h)), read_handle: result.unwrap(store.reader(db,
+        0u64)), reads: publisher_reads(), base: RowsAt(store.snapshot(db)), newest: None,
+        subs: subscriptions())
+    for who in 1u64 .. 4u64 {
+        let _ = event_law_at_base(mut topics, mut b, who, 1u32, 1u64, gap_law_input(key, who, 7u8))
+    }
+    if map.len(b.subs.indexed) != 3u64 {
+        return Error("caller admissions were merged")
+    }
+    for version in 1u64 .. 3u64 {
+        set(mut db, h.t, 1u64, version * 10u64)
+        set(mut db, h.t, 2u64, version * 20u64)
+        let newest = store.snapshot(db)
+        let mut fenced = Fenced(sessions: map.new())
+        let dues = if version == 1u64 {
+            b.newest = Some(take newest)
+            round(mut b, mut fenced)
+        } else {
+            let prepared = option.unwrap(stage_round(b, newest, 1048576u64))
+            install_staged(mut b, mut fenced, take newest, take prepared)
+        }
+        if list.len(dues) != 3u64 || map.len(fenced.sessions) != 0u64 {
+            return Error("cover change altered admission or missed a recipient")
+        }
+        let mut packets: Map[u64, Arc[Bytes]] = map.new()
+        for take due in dues {
+            let Owe(session: who, body: take body, ..) = take due
+            let Content(take content) = take body else {
+                return Error("unexpected reset")
+            }
+            let OweContent(rows: take rows, groups: take payloads, ..) = take content
+            let expected = version * (if who == 3u64 {
+                20u64
+            } else {
+                10u64
+            })
+            if list.len(rows) != 1u64 || result.unwrap(std.codec.decode(std.codec.of_u64(),
+                option.unwrap(clone(rows[0u64].value)))) != expected {
+                return Error("projection crossed caller covers or commit versions")
+            }
+            let mut groups = take payloads
+            let OwedGroup(payload: take packed, ..) = option.unwrap(list.pop(mut groups))
+            map.insert(mut packets, who, take packed)
+        }
+        if let Ok(_) = arc.try_unwrap(option.unwrap(map.remove(mut packets, 1u64))) {
+            return Error("equal caller covers have separately projected packets")
+        }
+        if let Error(_) = arc.try_unwrap(option.unwrap(map.remove(mut packets, 3u64))) {
+            return Error("distinct caller covers shared a projected packet")
+        }
+    }
+    Ok(())
+}
+
+fn alternate_cover(tx: store.Tx, h: Qh, caller: Caller, take topic: u8) -> Result[Access[()],
+    Capacity] {
+    caller_cover(tx, h, caller, topic)
+}
+
+fn generated_cover_place(mut r: Registry[(), Qh]) -> Result[(), RegisterError] {
+    caller_cover_place(mut r)?
+    event(mut r, feed(code.describe(alternate_cover), std.codec.of_u8()), caller_cover_slots()?,
+        131072u64, DEFAULT_STEPS)
+}
+
+fn alternate_row(change: store.Change) -> Result[Option[Bytes], store.Error] {
+    if let Some(_) = change.value {
+        return Ok(Some(encoded_u64(9001u64)))
+    }
+    Ok(None)
+}
+
+type ProjectionPeer {
+    who: u64,
+    notices: FailedReadOwner,
+    wire: WireSession[()],
+    work: WireWork
+}
+
+fn projection_frames(mut peer: ProjectionPeer, outbound: std.wsock.Outbound) -> List[Bytes] {
+    let mut frames: List[Bytes] = list.new()
+    while let Ok(WireEvent(e: FromRunner(take message))) = channel.try_receive(peer.notices.from) {
+        let _ = result.unwrap(wire_event_step(mut peer.wire, mut peer.work, WRunner(take message)))
+        while let Some(take frame) = result.unwrap(wire_event_step(mut peer.wire, mut peer.work,
+            WPoll(true))) {
+            list.push(mut frames, result.unwrap(encode_published_frame(outbound, frame,
+                peer.work.state.packing)))
+            let _ = result.unwrap(wire_event_step(mut peer.wire, mut peer.work, WSent))
+        }
+    }
+    take frames
+}
+
+fn projection_transcript(db: store.Db, h: Qh, images: List[store.Snapshot], seed: u64, first: u64,
+    end: u64, c: Clock, r: Random, tasks: Tasks) -> Map[(u64, u64), List[Bytes]] waits {
+    let mut reg = result.unwrap(placed(code.describe(generated_cover_place), 1048576u64))
+    result.unwrap(bind_query_slots(mut reg, h))
+    let alt = result.unwrap(feed_key(feed(code.describe(alternate_cover), std.codec.of_u8()),
+        result.unwrap(caller_cover_slots())))
+    let base_key = result.unwrap(feed_key(feed(code.describe(caller_cover), std.codec.of_u8()),
+        result.unwrap(caller_cover_slots())))
+    // Two registered adapters can project the same collection bytes differently.
+    let position = option.unwrap(option.copied(map.get(reg.t.by_key, alt)))
+    if let Query(_, _, mut query_entry) = reg.slots[position].adapter {
+        if let Some(mut bound_slots) = query_entry.bindings {
+            bound_slots[0u64].publish_value = alternate_row
+        }
+    }
+    let mut topics = publication_topics(reg, 1048576u64)
+    let mut b = Board(r: take reg, h: arc.new(clone(h)), read_handle: result.unwrap(store.reader(db,
+        0u64)), reads: publisher_reads(), base: RowsAt(clone(images[0u64])), newest: None,
+        subs: subscriptions())
+    let Mailbox(rounds: take funded, ..) = result.unwrap(mailbox(8u64, WithEvents))
+    let mut rounds = take funded
+    let mut joined: List[Joiner] = list.new()
+    let mut peers: List[ProjectionPeer] = list.new()
+    let mut waiting: List[Replies] = list.new()
+    let mut relays: List[Option[RelayTell]] = list.new()
+    for who in first .. end {
+        // Adjacent variants isolate the registered adapter, upper bound, lower bound and slot.
+        let variant = (who - 1u64 + seed) % 8u64
+        let caller = if variant == 3u64 || variant == 4u64 {
+            3u64
+        } else if variant == 1u64 || variant == 6u64 {
+            2u64
+        } else {
+            1u64
+        }
+        let topic: u8 = if variant == 2u64 || variant == 3u64 {
+            8u8
+        } else if variant == 4u64 || variant == 7u64 {
+            9u8
+        } else {
+            7u8
+        }
+        let key: Bytes = if variant == 0u64 || variant >= 6u64 {
+            clone(base_key)
+        } else {
+            clone(alt)
+        }
+        let notices = failed_read_owner(mut joined, mut rounds, who)
+        let _ = event_law_at_base(mut topics, mut b, who, 1u32, 1u64, gap_law_input(key, caller,
+            topic))
+        let (head, _requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
+        let mut service: Service[WireSession[()]] = wire_service_seed(r, no_wire(), head, c, tasks,
+            wire_defaults(1048576u64), string.new())
+        enable_event_wire(mut service)
+        let Service(context: take fresh, ..) = take service
+        let mut connection = take fresh
+        connection.joined = Some(who)
+        list.push(mut connection.subs, (1u32, 1u64))
+        let mut work = wire_work()
+        work.state.splice = true
+        list.push(mut peers, ProjectionPeer(who, notices: take notices, wire: take connection,
+            work: take work))
+    }
+    let outbound = result.unwrap(std.wsock.outbound(Server, wire_defaults(0u64).socket, None))
+    let mut packets: Map[(u64, u64), List[Bytes]] = map.new()
+    for turn in 1u64 .. list.len(images) {
+        let boundary = EventBoundary(image: clone(images[turn]), tail: gap_law_tail(int.narrow(
+            turn)), answers: list.new())
+        let _ = publish_event_boundary(mut topics, mut b, mut joined, mut waiting, mut relays,
+            mut rounds, box.new(take boundary), 1048576u64)
+        for i in 0u64 .. list.len(peers) {
+            let recipient = peers[i].who
+            let frames = projection_frames(mut peers[i], outbound)
+            map.insert(mut packets, (turn, recipient), take frames)
+        }
+    }
+    take packets
+}
+
+@test
+fn test_caller_cover_projection_differential(c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    String] waits {
+    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 67108864u64,
+        store.default_settings())))
+    let h = result.unwrap(install_subs_data(mut db))
+    set(mut db, h.t, 0u64, 1u64)
+    let mut images: List[store.Snapshot] = list.new()
+    list.push(mut images, store.snapshot(db))
+    for turn in 1u64 .. 5u64 {
+        if turn == 3u64 {
+            set(mut db, h.t, 0u64, 0u64)
+        }
+        set(mut db, h.t, 1u64, turn * 11u64)
+        set(mut db, h.t, 2u64, turn * 23u64)
+        list.push(mut images, store.snapshot(db))
+    }
+    for seed in 0u64 .. 6u64 {
+        let end = 9u64 + seed % 4u64
+        let together = projection_transcript(db, h, images, seed, 1u64, end, c, r, tasks)
+        for who in 1u64 .. end {
+            let alone = projection_transcript(db, h, images, seed, who, who + 1u64, c, r, tasks)
+            for turn in 1u64 .. list.len(images) {
+                let key = (turn, who)
+                let expected = option.unwrap(map.get(alone, key))
+                let actual = option.unwrap(map.get(together, key))
+                if (turn == 1u64 && list.len(expected) == 0u64) || actual != expected {
+                    return Error("subscriber frames differ from its independent admission")
+                }
+            }
+        }
+    }
+    Ok(())
+}

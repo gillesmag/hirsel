@@ -25,8 +25,17 @@ fn mark_round_hits(subs: Subscriptions, hits: List[(u64, bool)], mut fenced: Fen
     }
 }
 
+// One round fixes both snapshots. A cover-only update reads the entry's bound
+// slot adapters and its admitted normalized covers. Caller admission and its read
+// set are still evaluated on each distinct view. Retain one successful result.
+type CoverProjection {
+    entry: Bytes,
+    image: Arc[Viewed],
+    group: Option[Arc[GroupProjection]]
+}
+
 fn view_round[G: send, H: shareable + inert + send](b: Board[G, H], newest: store.Snapshot,
-    serial: u64, read: bool) -> Option[ViewRound] waits {
+    serial: u64, read: bool, mut projected: Option[CoverProjection]) -> Option[ViewRound] waits {
     let shared = map.get(b.subs.indexed, serial)?
     let Some(key) = shared.key else {
         return None
@@ -41,13 +50,27 @@ fn view_round[G: send, H: shareable + inert + send](b: Board[G, H], newest: stor
             list.push(mut members, id)
         }
     }
+    if !read {
+        if let Some(prior) = projected {
+            if prior.entry == key.entry && prior.image.covers == image.covers {
+                return Some(ViewRound(key: clone(key), members: take members, update: Rows(clone(
+                    prior.group))))
+            }
+        }
+    }
     let first = members[0u64]
     let member = option.unwrap(sub_at(b.subs, first.who, first.sub))
     let progress = advance_view(b, newest, member, image, read)
+    if let Rows(group) = view progress {
+        if packed_for_stage(group) {
+            projected = Some(CoverProjection(entry: clone(key.entry), image: arc.share(image),
+                group: clone(group)))
+        }
+    }
     Some(ViewRound(key: clone(key), members: take members, update: take progress))
 }
 
-fn packed_for_stage(group: Option[GroupProjection]) -> bool {
+fn packed_for_stage(group: Option[Arc[GroupProjection]]) -> bool {
     match group {
         Some(projected) => match projected.packed {
             Ok(_) => true,
@@ -87,8 +110,9 @@ fn plan_staged[G: send, H: shareable + inert + send](b: Board[G, H], newest: sto
     let mut fenced = Fenced(sessions: map.new())
     mark_round_hits(b.subs, hits, mut fenced)
     let mut views: List[ViewRound] = list.with_capacity(list.len(hits))
+    let mut projected: Option[CoverProjection] = None
     for (serial, read) in hits {
-        if let Some(take next) = view_round(b, newest, serial, read) {
+        if let Some(take next) = view_round(b, newest, serial, read, mut projected) {
             if !staged_view_ok(next.update) {
                 return None
             }
