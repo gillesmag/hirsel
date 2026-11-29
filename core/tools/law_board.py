@@ -406,9 +406,13 @@ def main():
     parser.add_argument("--compiler-scratch", type=Path,
                         help="Parent directory for build stores and caches. Law scratch uses "
                              "HIRSEL_LAWS_SCRATCH_DIR or /dev/shm.")
+    parser.add_argument("--packages", nargs="+",
+                        help="For check, only these workspace members or fixture projections")
     args = parser.parse_args()
     if args.mode != "check" and args.logs is None:
         parser.error("--logs is required for seed, nightly and s4")
+    if args.packages is not None and args.mode != "check":
+        parser.error("--packages requires check")
     args.compiler = args.compiler.absolute()
     args.test_cache = args.test_cache.absolute()
     if args.logs is not None:
@@ -427,6 +431,12 @@ def main():
             collect_s4(args.compiler, args.logs, compiler_scratch)
             return 0
         selected = lock_packages(args.compiler) if args.mode == "check" else members(args.compiler)
+        if args.packages is not None:
+            requested = set(args.packages)
+            unknown = sorted(requested.difference(selected))
+            if unknown:
+                raise SystemExit(f"unknown law-lock package(s): {', '.join(unknown)}")
+            selected = [member for member in selected if member in requested]
         if args.mode == "check":
             print(f"laws check: {len(selected)} package(s)", flush=True)
         replay_row = moved_replay_row(commit, selected) if args.mode == "nightly" else None
