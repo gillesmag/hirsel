@@ -4,7 +4,7 @@ import argparse
 from contextlib import ExitStack, nullcontext
 import fcntl
 import json
-from math import ceil
+from math import ceil, isfinite
 import os
 from pathlib import Path
 import re
@@ -15,7 +15,7 @@ import sys
 import time
 
 from measurement_artifacts import allocation_linker, check, phase_allocations
-from omap_bench import command, measure
+from omap_bench import OutputReader, PhaseTimeout, command, kill_process_group, measure, timeout_fields, wait_process
 from std_native import ROOT
 from store_r6 import Manifest, check_r6
 from store_tests import inputs
@@ -23,10 +23,52 @@ from timing_shield import BOARD, REGIMES, hold
 
 PROFILES = ('dev', 'release')
 PHASES = ('R4', 'R5', 'R6', 'R7', 'R8-load', 'R8-open')
+MAX_DEADLINE_S = 30 * 60
+# Deadlines bound each whole child invocation: its setup, its READY/DONE phase and
+# the validation before exit, not merely the measured region. R4 does 10k durable
+# one-key commits and R5 measures for 10 s before a short replay. A healthy dev
+# R4 invocation is a few seconds and R5 about 12 s on tmpfs, so 15 s and 36 s
+# are roughly 3x with startup and slot handoff headroom. R6/R7/migrate populate,
+# scan and validate 100k rows; a healthy dev invocation is on the order of 1-2 min,
+# so 300 s is roughly 3x. R8 does the same work at 1M rows (including R8-open's
+# pre-READY population); a healthy dev invocation is on the order of 5-10 min on
+# the shared build host, so the 30 min maximum is roughly 3x. RB's largest shape
+# appends about 512 MiB per store to four stores, and BL15 performs 20k durable
+# commits plus a full scan; both receive the same 3x order-of-magnitude headroom.
+DEADLINES_S = {
+    'R4': 15.0,
+    'R5': 36.0,
+    'R6': 300.0,
+    'R7': 300.0,
+    'migrate': 300.0,
+    'R8-load': float(MAX_DEADLINE_S),
+    'R8-open': float(MAX_DEADLINE_S),
+    'RB': 300.0,
+    'BL15': 300.0,
+}
 
 
 def phase_indexes(mode):
     return (0, 1) if mode.startswith('R8') else (0,)
+
+
+def timeout_row(tag, workload, error, **fields):
+    return dict(tag=tag, complete=False, workload=workload, **timeout_fields(error), **fields)
+
+
+def parse_deadlines(parser, values):
+    deadlines = dict(DEADLINES_S)
+    for item in values or ():
+        phase, separator, raw = item.partition('=')
+        try:
+            seconds = float(raw)
+        except ValueError:
+            seconds = None
+        if (not separator or phase not in deadlines or seconds is None or not isfinite(seconds)
+                or seconds <= 0 or seconds > MAX_DEADLINE_S):
+            parser.error(f'--deadline must be PHASE=SECONDS with a known phase and 0 < SECONDS <= {MAX_DEADLINE_S}: {item}')
+        deadlines[phase] = seconds
+    return deadlines
 
 
 def r6_result(row, output, before):
@@ -117,44 +159,62 @@ def check_burst_reopen(directory, lines, width, commits):
         raise ValueError(f'{directory}: expected reopened key {len(lines)}, actual end of table')
 
 
-def run_burst(binary, host, out, env, width, burst, stores, tag, check):
+def run_burst(binary, host, out, env, width, burst, stores, tag, check, deadline_s):
+    started = time.monotonic()
+    deadline_at = started + deadline_s
+
+    def timeout_error():
+        return PhaseTimeout('RB', deadline_s, started)
+
     with ExitStack() as stack:
         jobs = []
+        readers = []
         gates = []
-        with hold(REGIMES, BOARD) if check is None else nullcontext():
-            for slot in range(stores):
-                gate_path = host / f'gate-RB-{slot}'
-                gate_path.unlink(missing_ok=True)
-                os.mkfifo(gate_path)
-                stack.callback(gate_path.unlink)
-                gate = os.open(gate_path, os.O_RDWR)
-                stack.callback(os.close, gate)
-                gates.append(gate)
-                stderr = stack.enter_context((out / f'{tag}-{slot}.stderr').open('w'))
-                affinity = ['taskset', '-c', '16'] if check is None else []
-                mode = 'RB-SUBSTITUTION' if check == 'substitution' else 'RB'
-                argv = [ROOT / 'tools/capped', *affinity, binary, mode, width, burst, gate_path.name]
-                jobs.append(subprocess.Popen(list(map(str, argv)), env=env | {'HIRSEL_JOBS': '1'},
-                                             stdout=subprocess.PIPE, stderr=stderr, text=True))
-            ready = [job.stdout.readline().split() for job in jobs]
+        try:
+            with hold(REGIMES, BOARD) if check is None else nullcontext():
+                for slot in range(stores):
+                    gate_path = host / f'gate-RB-{slot}'
+                    gate_path.unlink(missing_ok=True)
+                    os.mkfifo(gate_path)
+                    stack.callback(gate_path.unlink)
+                    gate = os.open(gate_path, os.O_RDWR)
+                    stack.callback(os.close, gate)
+                    gates.append(gate)
+                    stderr = stack.enter_context((out / f'{tag}-{slot}.stderr').open('w'))
+                    affinity = ['taskset', '-c', '16'] if check is None else []
+                    mode = 'RB-SUBSTITUTION' if check == 'substitution' else 'RB'
+                    argv = [ROOT / 'tools/capped', *affinity, binary, mode, width, burst, gate_path.name]
+                    job = subprocess.Popen(list(map(str, argv)), env=env | {'HIRSEL_JOBS': '1'},
+                                           stdout=subprocess.PIPE, stderr=stderr, start_new_session=True)
+                    jobs.append(job)
+                    readers.append(OutputReader(job.stdout))
+                ready = [reader.readline(deadline_at, timeout_error).split() for reader in readers]
+                for gate in gates:
+                    os.write(gate, b's')
+                output = [reader.readline(deadline_at, timeout_error).split() for reader in readers]
             for gate in gates:
-                os.write(gate, b's')
-            output = [job.stdout.readline().split() for job in jobs]
-        for gate in gates:
-            os.write(gate, b'v')
-        reopened = [job.communicate()[0].splitlines() for job in jobs]
+                os.write(gate, b'v')
+            reopened = []
+            for reader, job in zip(readers, jobs):
+                text = reader.read_rest(deadline_at, timeout_error)
+                wait_process(job, deadline_at, timeout_error)
+                reopened.append(text.splitlines())
+        except BaseException:
+            for job in jobs:
+                kill_process_group(job)
+            raise
     if any(job.returncode for job in jobs):
         raise ValueError(f'benchmark or reopen failed; see {out / tag}-*.stderr')
     return ready, output, reopened
 
 
-def burst_sample(binary, host, out, env, width, burst, stores, *, check=None):
+def burst_sample(binary, host, out, env, width, burst, stores, deadline_s, *, check=None):
     before = set(host.glob('store-law-*'))
     tag = f'{binary.name}-RB-{width}-b{burst}-s{stores}' + (f'-{check}' if check else '')
     samples = BURST_TRIALS * burst
     commits = BURST_WARMUP + samples
     try:
-        ready, output, reopened = run_burst(binary, host, out, env, width, burst, stores, tag, check)
+        ready, output, reopened = run_burst(binary, host, out, env, width, burst, stores, tag, check, deadline_s)
         directories = set(host.glob('store-law-*')) - before
         if (len(directories) != stores or any(len(tokens) != 3 or tokens[0] != 'READY' for tokens in ready)
                 or {host / tokens[1] for tokens in ready} != directories):
@@ -164,6 +224,8 @@ def burst_sample(binary, host, out, env, width, burst, stores, *, check=None):
         verify_burst_stores(host, ready, output, reopened, width, commits)
         latencies = sorted(int(value) for tokens in output for value in tokens[3:])
         engagement = [int(tokens[1]) / BURST_TRIALS for tokens in output]
+    except PhaseTimeout as error:
+        return timeout_row(tag, 'RB', error, width=width, burst=burst, stores=stores)
     except (OSError, ValueError, StructError) as error:
         retained = sorted(set(host.glob('store-law-*')) - before)
         paths = ', '.join(map(str, retained)) or '(none created)'
@@ -224,63 +286,90 @@ def handoffs(perf_data, windows):
             {name: count('syscalls:sys_enter_io_uring_enter', lo, hi) for name, (lo, hi) in windows.items()})
 
 
-def bl15_sample(binary, host, out, env, follower):
+def bl15_sample(binary, host, out, env, follower, deadline_s):
     """BL15: Store sync p50/p99 over R8-shaped durable commits, and off_slot handoffs per phase."""
     tag = f'{binary.name}-BL15-f{int(follower)}'
     work = out / tag
     work.mkdir()
+    started = time.monotonic()
+    deadline_at = started + deadline_s
+
+    def timeout_error():
+        return PhaseTimeout('BL15', deadline_s, started)
+
     gate_path = host / 'gate'
     gate_path.unlink(missing_ok=True)
-    os.mkfifo(gate_path)
-    gate = os.open(gate_path, os.O_RDWR)
+    processes = []
+    readers = {}
     marks = {}
+    with ExitStack() as stack:
+        os.mkfifo(gate_path)
+        stack.callback(gate_path.unlink)
+        gate = os.open(gate_path, os.O_RDWR)
+        stack.callback(os.close, gate)
 
-    def launch(cpu, name, *argv):
-        command_line = [ROOT / 'tools/capped', 'taskset', '-c', cpu, 'perf', 'record', '-q', '-N', *HANDOFF,
-                        '-o', work / f'{name}.perf', '--', binary, *argv]
-        # HIRSEL_UDP_MEASURE_CLOCK prints the provider's mono_ns epoch, which turns the phase
-        # stamps the program prints into perf's CLOCK_MONOTONIC.
-        return subprocess.Popen(list(map(str, command_line)), env=env | {'HIRSEL_JOBS': '1', 'HIRSEL_UDP_MEASURE_CLOCK': '1'},
-                                stdout=subprocess.PIPE,
-                                stderr=(work / f'{name}.stderr').open('w'), text=True, bufsize=1)
+        def launch(cpu, name, *argv):
+            command_line = [ROOT / 'tools/capped', 'taskset', '-c', cpu, 'perf', 'record', '-q', '-N', *HANDOFF,
+                            '-o', work / f'{name}.perf', '--', binary, *argv]
+            # HIRSEL_UDP_MEASURE_CLOCK prints the provider's mono_ns epoch, which turns the phase
+            # stamps the program prints into perf's CLOCK_MONOTONIC.
+            stderr = stack.enter_context((work / f'{name}.stderr').open('w'))
+            process = subprocess.Popen(list(map(str, command_line)),
+                                       env=env | {'HIRSEL_JOBS': '1', 'HIRSEL_UDP_MEASURE_CLOCK': '1'},
+                                       stdout=subprocess.PIPE, stderr=stderr, start_new_session=True)
+            processes.append(process)
+            readers[process] = OutputReader(process.stdout)
+            return process
 
-    def step(process, word, phase=None):
-        line = process.stdout.readline().split()
-        if not line or line[0] != word:
-            raise ValueError(f'{tag}: expected {word}, got {line}; see {work}')
-        if phase:
-            # The program's own mono_ns bounds: after its gate read, before this line's write.
-            marks[phase] = (int(line[2]), int(line[3]))
-        return line[1]
+        def step(process, word, phase=None):
+            line = readers[process].readline(deadline_at, timeout_error).split()
+            if not line or line[0] != word:
+                raise ValueError(f'{tag}: expected {word}, got {line}; see {work}')
+            if phase:
+                # The program's own mono_ns bounds: after its gate read, before this line's write.
+                marks[phase] = (int(line[2]), int(line[3]))
+            return line[1]
 
-    def go():
-        # The helper that wrote the last line goes idle before the next phase's first stamp.
-        time.sleep(0.05)
-        os.write(gate, b's')
+        def go():
+            # The helper that wrote the last line goes idle before the next phase's first stamp.
+            time.sleep(0.05)
+            os.write(gate, b's')
 
-    writer = launch(BL15_CPUS[0], 'writer', 'BL15', BL15_COMMITS)
-    reader = None
-    try:
-        name = step(writer, 'DIR')
-        go()
-        target = step(writer, 'OPENED', 'open')
-        if follower:
-            reader = launch(BL15_CPUS[1], 'follower', 'BL15F', name, target)
-            step(reader, 'FOLLOWING')
-        go()
-        step(writer, 'COMMITTED', 'commit')
-        go()
-        step(writer, 'READ', 'read')
-        go()
-        lat = writer.stdout.readline().split()
-        polls = reader.stdout.readline().split() if reader else None
-        writer.communicate()
-        if reader:
-            reader.communicate()
-    finally:
-        os.close(gate)
-        gate_path.unlink()
-    if writer.returncode or (reader and reader.returncode) or lat[:1] != ['LAT'] or len(lat) != BL15_COMMITS + 1:
+        timed_out = None
+        follower_process = None
+        writer = None
+        try:
+            writer = launch(BL15_CPUS[0], 'writer', 'BL15', BL15_COMMITS)
+            name = step(writer, 'DIR')
+            go()
+            target = step(writer, 'OPENED', 'open')
+            if follower:
+                follower_process = launch(BL15_CPUS[1], 'follower', 'BL15F', name, target)
+                step(follower_process, 'FOLLOWING')
+            go()
+            step(writer, 'COMMITTED', 'commit')
+            go()
+            step(writer, 'READ', 'read')
+            go()
+            lat = readers[writer].readline(deadline_at, timeout_error).split()
+            polls = (readers[follower_process].readline(deadline_at, timeout_error).split()
+                     if follower_process else None)
+            readers[writer].read_rest(deadline_at, timeout_error)
+            wait_process(writer, deadline_at, timeout_error)
+            if follower_process:
+                readers[follower_process].read_rest(deadline_at, timeout_error)
+                wait_process(follower_process, deadline_at, timeout_error)
+        except PhaseTimeout as error:
+            timed_out = error
+            for process in processes:
+                kill_process_group(process)
+        except BaseException:
+            for process in processes:
+                kill_process_group(process)
+            raise
+    if timed_out is not None:
+        return timeout_row(tag, 'BL15', timed_out, follower=follower, commits=BL15_COMMITS)
+    if writer.returncode or (follower_process and follower_process.returncode) or lat[:1] != ['LAT'] or len(lat) != BL15_COMMITS + 1:
         raise ValueError(f'{tag} did not finish; see {work}')
     latencies = sorted(int(v) for v in lat[1:])
     def epoch(name):
@@ -291,7 +380,7 @@ def bl15_sample(binary, host, out, env, follower):
     row = dict(tag=tag, complete=True, workload='BL15', follower=follower, commits=BL15_COMMITS,
                sync_p50_ns=latencies[len(latencies) // 2], sync_p99_ns=latencies[ceil(len(latencies) * 0.99) - 1],
                **dict(zip(('handoffs', 'ring_enters'), handoffs(work / 'writer.perf', windows))))
-    if reader:
+    if follower_process:
         # The follower's windows end where its FOLLOWED line's write begins.
         done = epoch('follower') + int(polls[2])
         clipped = {phase: (lo, min(hi, done)) for phase, (lo, hi) in windows.items()}
@@ -312,10 +401,13 @@ def main():
                    help='prepare or sample the allocation-counting binary instead of the shipping binary')
     p.add_argument('--profile', action='append', choices=['dev', 'release'])
     p.add_argument('--workload', action='append', choices=['R4', 'R5', 'R6', 'R7', 'R8-load', 'R8-open', 'migrate', 'RB', 'BL15'])
+    p.add_argument('--deadline', action='append', metavar='PHASE=SECONDS',
+                   help='override one phase process-group deadline (for diagnosis; defaults are bounded at 30 min)')
     p.add_argument('--index', action='append', type=int, choices=[0, 1])
     p.add_argument('--timing-hold', action='store_true', help='shield CPU 16 for each measured sample')
     p.add_argument('--unshielded', action='store_true', help='count phase instructions on the build pool')
     args = p.parse_args()
+    deadlines = parse_deadlines(p, args.deadline)
     if args.unshielded and (args.timing_hold or set(args.workload or ()) & {'BL15', 'RB'}):
         p.error('--unshielded is for phase counters')
     if args.check_burst and args.measure:
@@ -376,9 +468,12 @@ def main():
         for profile in profiles:
             try:
                 row = burst_sample(out / (profile + suffix), host, out, env | {'HIRSEL_UNTIED': '1'},
-                                   97, 1, 1, check=args.check_burst)
+                                   97, 1, 1, deadlines['RB'], check=args.check_burst)
             except ValueError as error:
                 print(error, file=sys.stderr)
+                return 1
+            if not row['complete']:
+                print(row['censored'], file=sys.stderr)
                 return 1
             if args.check_burst == 'substitution':
                 print('RB negative control unexpectedly passed', file=sys.stderr)
@@ -400,7 +495,7 @@ def main():
                     if mode == 'BL15':
                         for follower in (False, True):
                             with hold(REGIMES, BOARD) if args.timing_hold else nullcontext():
-                                row = bl15_sample(out / (profile + suffix), host, out, env, follower)
+                                row = bl15_sample(out / (profile + suffix), host, out, env, follower, deadlines['BL15'])
                             row.update(profile=profile, artifacts=identity)
                             rows.append(row)
                             (out / (row['tag'] + '-sample.json')).write_text(json.dumps(row, indent=2) + '\n')
@@ -410,7 +505,7 @@ def main():
                         for width in (97, 4096):
                             for burst in (1, 8, 64):
                                 for stores in (1, 4):
-                                    row = burst_sample(out / (profile + suffix), host, out, env, width, burst, stores)
+                                    row = burst_sample(out / (profile + suffix), host, out, env, width, burst, stores, deadlines['RB'])
                                     rows.append(row)
                                     (out / (row['tag'] + '-sample.json')).write_text(json.dumps(row, indent=2) + '\n')
                                     print(row['tag'], json.dumps(row), flush=True)
@@ -435,7 +530,7 @@ def main():
                             row = measure([out / (profile + suffix), mode, str(index)], out, env, tag, n,
                                           host_directory=host, events=None if args.allocations else 'instructions:u',
                                           before_phase=before_phase if mode == 'R6' else None,
-                                          unshielded=args.unshielded)
+                                          unshielded=args.unshielded, deadline_s=deadlines[mode], phase=mode)
                         text = (out / tag / 'stdout').read_text()
                         extra = re.search(r'PACK_BYTES (\d+) NEW_PAGES (\d+) ACCOUNT (\d+)\n', text)
                         journal = re.search(r'COMMITS (\d+) VERSION (\d+)\n', text)
