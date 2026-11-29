@@ -341,7 +341,7 @@ store@1/store/test_fork_settle src=48d6e27ec5a6adcb sig=6cd0a18468ab0c84 run=aff
 store@1/store/test_fork_shared_head src=49cb9c9572fd1bb9 sig=760b1fcfe6cb6966 run=aff7b6b8625190d8 bug=- oracle=- rows=pending
 store@1/store/test_frame_size src=47e554b5eaf3b9fc sig=939c2c0548eb7e18 run=aff7b6b8625190d8 bug=- oracle=- rows=pending
 store@1/store/test_frames src=7dd84fc9dcd85463 sig=8e0d64830400c8a6 run=aff7b6b8625190d8 bug=- oracle=- rows=pending
-store@1/store/test_frozen_format_corpus src=7d8a9c27db3528cb sig=ba1ee6bce48bacf5 run=0fbf0f9c200aa0aa bug=- oracle=- rows=pending
+store@1/store/test_frozen_format_corpus src=4495a8b67813f4c0 sig=f309913f3abc2051 run=0fbf0f9c200aa0aa bug=- oracle=- rows=pending
 store@1/store/test_index_build_law src=e1d15a94bbc4623c sig=3d4c35522fb0a4f6 run=aff7b6b8625190d8 bug=- oracle=- rows=pending
 store@1/store/test_index_catch_up_law src=b1ea4207ffa73a91 sig=daa8da59be031944 run=ea720f3846592392 bug=- oracle=- rows=pending
 store@1/store/test_index_declaration_laws src=f3421ffefb476a14 sig=fcaf4194f62f2fcf run=ea720f3846592392 bug=- oracle=- rows=pending

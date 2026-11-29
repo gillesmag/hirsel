@@ -35,9 +35,15 @@ fn corpus_bucket_parts(k: u64, v: Bytes) -> Result[List[(u64, u64)], Capacity] {
 
 fn corpus_schema(mut db: Db, mode: Mode) -> Result[CorpusSchema, Error] waits {
     let mut d = declare(db, mode)?
+    let schema = corpus_declare(mut d, code.describe(corpus_tag_keys))?
+    let _ = seal(mut db, take d)?
+    Ok(take schema)
+}
+
+fn corpus_declare(mut d: Declare, tag_keys: StaticFn[fn(u64, Bytes) -> Result[List[u64],
+    Capacity]]) -> Result[CorpusSchema, Error] {
     let mut items_decl = declare_table(mut d, "items", std.codec.key_u64(), std.codec.of_bytes())?
-    let by_tag = index(mut d, mut items_decl, "by_tag", Many, code.describe(corpus_tag_keys),
-        std.codec.key_u64())?
+    let by_tag = index(mut d, mut items_decl, "by_tag", Many, tag_keys, std.codec.key_u64())?
     let by_code = index(mut d, mut items_decl, "by_code", Unique, code.describe(corpus_code_keys),
         std.codec.key_u64())?
     let by_bucket = aggregate(mut d, mut items_decl, "by_bucket", code.describe(
@@ -46,9 +52,47 @@ fn corpus_schema(mut db: Db, mode: Mode) -> Result[CorpusSchema, Error] waits {
     let counter = declare_cell(mut d, "counter", std.codec.of_u64())?
     let banner = declare_cell(mut d, "banner", std.codec.of_bytes())?
     let events = declare_log(mut d, "events", std.codec.of_u64(), Forever)?
-    let _ = seal(mut db, take d)?
     Ok(CorpusSchema(items, by_tag: take by_tag, by_code: take by_code, by_bucket, counter, banner,
         events))
+}
+
+fn corpus_changed_tags(mut d: Declare) -> Result[CorpusSchema, Error] {
+    corpus_declare(mut d, code.describe(corpus_code_keys))
+}
+
+// Each of the five rows has two stored tags. The alternate extractor gives each
+// row one different tag, so both phases of the report walk must find drift.
+fn corpus_verify_changed_tags(mut db: Db) -> Result[(), Error] waits {
+    let report = verify_release(mut db, code.describe(corpus_changed_tags))?
+    if list.len(report.changed) != 1 || report.changed[0] != "by_tag" || list.len(report.faults) !=
+        0 {
+        fail("verify did not identify the changed by_tag extractor on the intact corpus")
+    }
+    let mut missing_count = 0u64
+    let mut extra_count = 0u64
+    for finding in report.findings {
+        if finding.index != "by_tag" {
+            fail("verify reported drift outside by_tag")
+        }
+        match finding.fault {
+            Missing => {
+                missing_count += 1
+            },
+            Extra => {
+                extra_count += 1
+            },
+            Payload => fail("by_tag has no payload"),
+        }
+    }
+    if missing_count != 5 || extra_count != 10 {
+        fail("verify did not report the five missing and ten extra by_tag entries")
+    }
+    for entry in report.coverage {
+        if let Walked = entry.coverage {} else {
+            fail("verify skipped a frozen index")
+        }
+    }
+    Ok(())
 }
 
 fn corpus_pattern(len: u64, seed: u8) -> Bytes {
@@ -422,6 +466,7 @@ fn test_frozen_format_corpus(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
     // indexes + exact canonical logical dump, then write, checkpoint, reopen.
     let dir_copy = disk_test_directory(d)
     let mut dir_db = corpus_open_directory(dir_copy, c, r, tasks, dir_files)?
+    corpus_verify_changed_tags(mut dir_db)?
     let dir_schema = corpus_schema(mut dir_db, Open)?
     trust_store(mut dir_db)?
     if residency_mode(dir_db, dir_schema.by_tag.id)? != (IndexCollection, ResidentTiered) {

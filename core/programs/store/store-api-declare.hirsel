@@ -106,7 +106,7 @@ pub fn seal_verify(mut db: Db, take d: Declare) -> Result[List[String], Error] {
         return Error(Changed(string.from("catalog")))
     }
     indexes.install_declaration(mut db.indexes, replace(mut proposal.bindings,
-        indexes.empty_bindings()))
+        indexes.empty_bindings()), true)
     Ok(take names)
 }
 
@@ -699,7 +699,7 @@ pub fn seal(mut db: Db, take d: Declare) -> Result[Ticket, Error] waits {
         return Ok(committed)
     }
     indexes.install_declaration(mut db.indexes, replace(mut proposal.bindings,
-        indexes.empty_bindings()))
+        indexes.empty_bindings()), false)
     bind_retention(mut db, take retained)
     db.projectors = take registered
     Ok(Ticket(store: db.store, open: open_number(db), mark: Journal(db.frame_seq, 0,

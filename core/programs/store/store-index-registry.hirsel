@@ -26,12 +26,13 @@ pub opaque type IndexRegistration: send {
 pub opaque type IndexRegistry: send {
     entries: Map[(u32, u32, u16), RegisteredIndex],
     next_ordinal: u64,
+    verifying: bool,
     // Each Log the declaration keeps to its newest n (§14.4a), by id.
     retention: Map[u32, catalog.LogRetention]
 }
 
 pub fn empty_index_registry() -> IndexRegistry {
-    IndexRegistry(entries: map.new(), next_ordinal: 0, retention: map.new())
+    IndexRegistry(entries: map.new(), next_ordinal: 0, verifying: false, retention: map.new())
 }
 
 pub fn entry_key_end[J](key: std.codec.Key[J]) -> own[send] fn(Bytes) -> Result[u64,
@@ -579,8 +580,9 @@ pub fn declared_index_registry(take bindings: IndexBindings) -> IndexRegistry {
     take registry
 }
 
-pub fn install_declaration(mut owner: IndexOwner, take bindings: IndexBindings) {
+pub fn install_declaration(mut owner: IndexOwner, take bindings: IndexBindings, verifying: bool) {
     owner.registry = declared_index_registry(take bindings)
+    owner.registry.verifying = verifying
 }
 
 pub fn install_bindings(mut owner: IndexOwner, take bindings: IndexBindings) {
@@ -606,9 +608,17 @@ pub fn registered_index(registry: IndexRegistry, table_id: u32, schema: u16, rec
 
 pub fn bound_extractor(owner: IndexOwner, record: Catalog) -> Option[View[
     RegisteredIndex]] in owner {
+    walk_extractor(owner, record, false)
+}
+
+// A verify declaration bound the current release to the captured catalog id and key schema.
+// Its read-only walk checks the stored entries even when the extractor identity changed.
+pub fn walk_extractor(owner: IndexOwner, record: Catalog, report: bool) -> Option[View[
+    RegisteredIndex]] in owner {
+    let verifying = report && owner.registry.verifying
     for ((table_id, index_id, _), held) in owner.registry.entries {
-        if table_id == record.owner && index_id == record.id && held.by == record.by && held.key ==
-            record.key {
+        if table_id == record.owner && index_id == record.id && held.key == record.key &&
+            (held.by == record.by || verifying) {
             return Some(held)
         }
     }

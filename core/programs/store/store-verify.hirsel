@@ -65,7 +65,7 @@ pub fn walk_coverage(db: Db) -> Result[List[IndexCoverage], Error] {
         let record = decode_catalog(raw)?
         let coverage = if !catalog.record_public(raw) {
             NotPublic
-        } else if let None = indexes.bound_extractor(db.indexes, record) {
+        } else if let None = indexes.walk_extractor(db.indexes, record, true) {
             Unbound
         } else {
             Walked
@@ -146,7 +146,8 @@ fn walk_sums(db: Db, mut walk: IndexWalk, record: indexes.Catalog, name: String,
     if maintenance.walking_entries(walk.inner) {
         return walk_sum_entries(db, mut walk, record, name, limit, mut findings, direct)
     }
-    let Some(extractor) = indexes.bound_extractor(db.indexes, record) else {
+    let Some(extractor) = indexes.walk_extractor(db.indexes, record, !maintenance.walk_repairs(
+        walk.inner)) else {
         return Error(Stale(record.id))
     }
     let (take rows, done) = tiered_rows_after_mode(db, record.owner, maintenance.copy_walk_cursor(
@@ -265,7 +266,8 @@ fn walk_rows(db: Db, mut walk: IndexWalk, record: indexes.Catalog, name: String,
     let (take rows, done) = tiered_rows_after_mode(db, record.owner, cursor, limit, direct)?
     let s = snapshot(db)
     let source = walk_point_source(db, s, record.id, direct)?
-    let Some(extractor) = indexes.bound_extractor(db.indexes, record) else {
+    let Some(extractor) = indexes.walk_extractor(db.indexes, record, !maintenance.walk_repairs(
+        walk.inner)) else {
         return Error(Stale(record.id))
     }
     for (logical, raw) in rows {
@@ -302,7 +304,8 @@ fn walk_entries(db: Db, mut walk: IndexWalk, record: indexes.Catalog, name: Stri
     let mut indexed = open_verify_entries(db, record.id, maintenance.copy_walk_cursor(walk.inner),
         limit, direct)?
     let source = walk_point_source(db, s, record.owner, direct)?
-    let Some(extractor) = indexes.bound_extractor(db.indexes, record) else {
+    let Some(extractor) = indexes.walk_extractor(db.indexes, record, !maintenance.walk_repairs(
+        walk.inner)) else {
         return Error(Stale(record.id))
     }
     let mut read = 0u64

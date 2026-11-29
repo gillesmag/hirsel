@@ -96,7 +96,7 @@ pub fn walk_index(tree: pages.PageTree, owner: indexes.IndexOwner, mut walk: Ind
             continue
         }
         let record = indexes.decode_catalog(raw)?
-        if let None = indexes.bound_extractor(owner, record) {
+        if let None = indexes.walk_extractor(owner, record, !walk.repair) {
             continue
         }
         let same_index = match view walk.at {
