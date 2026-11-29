@@ -27,9 +27,6 @@ pub(crate) fn check_ready_scratch() {
 #[allow(dead_code)]
 pub(crate) fn clear_alone() {
     super::ALONE.with(|(readies, _)| {
-        readies.lock().clear();
-        readies
-            .pending
-            .store(false, std::sync::atomic::Ordering::Release);
+        readies.posted.clear_alone();
     });
 }

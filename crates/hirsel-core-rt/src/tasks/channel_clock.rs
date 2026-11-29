@@ -91,9 +91,7 @@ impl Arms {
                 }
                 link = &raw mut (**link).next;
             }
-            (&*(*arm).readies)
-                .lock()
-                .retain(|&token| token != (*arm).token);
+            (&*(*arm).readies).posted.withdraw((*arm).token);
         }
     }
 }

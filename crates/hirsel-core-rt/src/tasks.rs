@@ -715,7 +715,7 @@ impl Scheduler {
     pub(crate) unsafe fn poll_arrivals_and_cancels(&mut self, net_timeout: i32) {
         self.poll_net(net_timeout);
         if !self.lang.is_null() {
-            self.readies.port_pending.store(false, Ordering::Relaxed);
+            self.readies.posted.begin_port_drain();
             // SAFETY: the run pins its unit; no task runs.
             unsafe {
                 (*self.lang).pump_ready();
@@ -740,8 +740,7 @@ impl Scheduler {
     }
 
     pub(crate) fn capture_posted(&mut self, captured: &mut Vec<ReadyArm>) {
-        if self.readies.pending.swap(false, Ordering::Acquire) {
-            std::mem::swap(&mut self.ready_tokens, &mut *self.readies.lock());
+        if self.readies.posted.capture_into(&mut self.ready_tokens) {
             self.parked.capture(self.ready_tokens.drain(..), captured);
             release_ready_scratch(&mut self.ready_tokens, ready_scratch_bytes() / 2);
         }
@@ -895,7 +894,7 @@ impl Scheduler {
             let net = self.net;
             // SAFETY: the run pins its registry; no task runs during polling.
             crate::units::take_xready(|id, flags| unsafe {
-                (*net).dispatch(id, flags, |token| readies.enqueue(token))
+                (*net).dispatch(id, flags, |token| readies.posted.enqueue(token))
             });
             // The unit pool's poller holds every unit's sockets.
             return;
@@ -904,7 +903,8 @@ impl Scheduler {
             let readies = &self.readies;
             // SAFETY: the run pins its shared registry; no task runs during
             // polling, and the only dispatcher is already awake.
-            if unsafe { (*self.net).poll(timeout, |token| readies.enqueue(token)) }.is_err() {
+            if unsafe { (*self.net).poll(timeout, |token| readies.posted.enqueue(token)) }.is_err()
+            {
                 stop::record_static(b"HostPoll");
             }
         }
@@ -1366,10 +1366,7 @@ fn cancel_takes_effect(context: &Context, requested: &AtomicBool) -> bool {
 
 /// Readiness tokens from `hirsel_core_ready`, which may run on any thread.
 pub(crate) struct Readies {
-    tokens: Mutex<Vec<u64>>,
-    /// Through the pool's seam: the pool checker schedules around it.
-    pending: crate::units::sync::AtomicBool,
-    port_pending: crate::units::sync::AtomicBool,
+    posted: crate::host_input::PostedReadiness,
     worker: std::thread::Thread,
     net: Mutex<Option<Arc<hirsel_core_net::Poller>>>,
     /// Host work this waiter depends on whose ready is still to come (a
@@ -1388,9 +1385,7 @@ pub(crate) struct Readies {
 impl Readies {
     pub(crate) fn for_unit(unit: u32) -> Arc<Self> {
         Arc::new(Self {
-            tokens: Mutex::new(Vec::new()),
-            pending: crate::units::sync::AtomicBool::new(false),
-            port_pending: crate::units::sync::AtomicBool::new(false),
+            posted: Default::default(),
             worker: std::thread::current(),
             net: Mutex::new(None),
             outside: crate::units::sync::AtomicUsize::new(0),
@@ -1402,27 +1397,20 @@ impl Readies {
     fn outside(&self) -> bool {
         self.outside.load(Ordering::SeqCst) != 0
     }
-    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<u64>> {
-        self.tokens.lock().unwrap_or_else(|e| e.into_inner())
-    }
-    fn enqueue(&self, token: u64) {
-        self.lock().push(token);
-        self.pending.store(true, Ordering::Release);
-    }
     pub(crate) fn unit_id(&self) -> u32 {
         self.unit
     }
     /// The port head carries its own arrivals. There is no operation token
     /// to enqueue or capture when the port readies the scheduler.
     pub(crate) fn ready_port(&self) {
-        self.port_pending.store(true, Ordering::Release);
+        self.posted.post_port();
         self.notify();
     }
     fn has_pending(&self) -> bool {
-        self.pending.load(Ordering::Acquire) || self.port_pending.load(Ordering::Acquire)
+        self.posted.has_pending()
     }
     fn push(&self, token: u64) {
-        self.enqueue(token);
+        self.posted.enqueue(token);
         self.notify();
     }
     fn notify(&self) {
@@ -1439,21 +1427,13 @@ impl Readies {
             net.wake();
         }
     }
-    /// Take `token` if it was readied; other tokens are not this waiter's.
-    fn take(&self, token: u64) -> bool {
-        self.pending.store(false, Ordering::Release);
-        let mut tokens = self.lock();
-        let found = tokens.contains(&token);
-        tokens.clear();
-        found
-    }
     #[cfg(test)]
     pub(crate) fn has_outside(&self) -> bool {
         self.outside()
     }
     #[cfg(test)]
     pub(crate) fn take_for_test(&self, token: u64) -> bool {
-        self.take(token)
+        self.posted.take(token)
     }
 }
 /// Every live waiter: each run's scheduler, and a scheduler-less operation
@@ -1567,7 +1547,7 @@ impl Outside {
         let outside = readies.outside.fetch_add(1, Ordering::SeqCst) + 1;
         // Room for each outstanding ready, so the helper's push to this
         // waiter does not allocate on its thread.
-        readies.lock().reserve(outside);
+        readies.posted.reserve(outside);
         Self(readies)
     }
 
@@ -1583,7 +1563,7 @@ impl Outside {
     #[cfg(test)]
     pub(crate) fn for_readies(readies: Arc<Readies>) -> Self {
         let outside = readies.outside.fetch_add(1, Ordering::SeqCst) + 1;
-        readies.lock().reserve(outside);
+        readies.posted.reserve(outside);
         Self(readies)
     }
 }
@@ -2202,7 +2182,7 @@ unsafe fn alone(
         }
     }
     let _network = AloneNet(readies.clone());
-    readies.take(0);
+    readies.posted.take(0);
     // Wait until readiness (true) or the deadline (false).
     let block = |deadline: Option<u64>| -> bool {
         crate::code::worker_park();
@@ -2221,7 +2201,7 @@ unsafe fn alone(
                         });
                     }
                 }
-                if readies.pending.load(Ordering::Acquire) && readies.take(token) {
+                if readies.posted.take_if_pending(token) {
                     return true;
                 }
                 if deadline.is_some_and(|at| at <= crate::os::monotonic_ns()) {
@@ -2239,7 +2219,7 @@ unsafe fn alone(
                 }
                 .unwrap_or_else(|_| stop::stop_static(b"HostPoll"));
             }
-            if readies.pending.load(Ordering::Acquire) && readies.take(token) {
+            if readies.posted.take_if_pending(token) {
                 return true;
             }
             let network = readies
@@ -2518,7 +2498,7 @@ unsafe fn poll_event(task: *mut Task, kind: u8, value: u64) {
                 (*run).poll_net(0);
             }
             // Readiness another thread already queued is taken at every event.
-            if (*run).readies.as_ref().pending.load(Ordering::Acquire) {
+            if (&(*run).readies).posted.tokens_pending() {
                 checkpoint();
             }
         }
@@ -2912,7 +2892,7 @@ pub(crate) unsafe fn park_unit_alone(task: *mut Task, spin: impl FnOnce() -> boo
         // The caller takes its arrivals after resuming. Clear their flag
         // independently of the scheduler's ready tokens.
         let run = &*(*task).run;
-        run.readies.port_pending.store(false, Ordering::Relaxed);
+        run.readies.posted.begin_port_drain();
         enter_task_tls(task);
         abi::task_resume((*task).context);
     }
