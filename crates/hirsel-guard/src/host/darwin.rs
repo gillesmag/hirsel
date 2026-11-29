@@ -1,8 +1,10 @@
 //! Darwin ignores `RLIMIT_DATA`, so the limit lives in the allocator
 //! (research-1124/macos-arm64 §6.6). `mimalloc`'s `override` makes it the
-//! process's malloc zone, serving Rust and C++ (LLVM) alike. Before the first
-//! allocation the guard reserves one arena of the limit and forbids `mimalloc`
-//! any further OS memory, so an allocation past the limit returns null at its
+//! process's malloc zone, serving Rust and C++ (LLVM) alike. The build disables
+//! its default automatic arena reservation so C allocations during startup
+//! cannot leave an unbounded arena behind. Before the first guarded allocation,
+//! the guard reserves one arena of the limit and forbids `mimalloc` any further
+//! OS memory, so an allocation past the limit returns null at its
 //! call, as the data limit makes it on Linux, and the same refusal path ends
 //! the process. No thread watches the footprint.
 //!
@@ -25,8 +27,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(test)]
 pub(crate) const KERNEL_LIMIT: bool = false;
 
-/// `mimalloc`'s `mi_option_arena_reserve` (KiB reserved per new arena) and
-/// `mi_option_disallow_os_alloc` (v3 `mimalloc.h`).
+// Arena and OS allocation options in mimalloc v3's public header.
+const RESERVE_HUGE_OS_PAGES: libc::c_int = 7;
+const RESERVE_OS_MEMORY: libc::c_int = 9;
 const ARENA_RESERVE: libc::c_int = 23;
 const DISALLOW_OS_ALLOC: libc::c_int = 17;
 
@@ -35,6 +38,7 @@ const DISALLOW_OS_ALLOC: libc::c_int = 17;
 use libmimalloc_sys as _;
 unsafe extern "C" {
     fn mi_arena_min_size() -> usize;
+    fn mi_option_get(option: libc::c_int) -> libc::c_long;
     fn mi_option_set(option: libc::c_int, value: libc::c_long);
     fn mi_reserve_os_memory(size: usize, commit: bool, allow_large: bool) -> libc::c_int;
 }
@@ -117,10 +121,17 @@ pub(crate) fn set_limit(requested: u64) {
             .exit(crate::USAGE_STATUS);
     }
     survive_fork();
-    // SAFETY: option setting and the reservation are mimalloc's documented
-    // start-up calls; none of them allocates through the guard.
+    // SAFETY: these are mimalloc's documented start-up calls. None allocates
+    // through the guard.
     unsafe {
-        mi_option_set(ARENA_RESERVE, 0);
+        if [ARENA_RESERVE, RESERVE_OS_MEMORY, RESERVE_HUGE_OS_PAGES]
+            .into_iter()
+            .any(|option| mi_option_get(option) != 0)
+        {
+            crate::Line::new()
+                .text(b"hirsel: mimalloc startup reservations conflict with HIRSEL_MEMORY_LIMIT\n")
+                .exit(crate::USAGE_STATUS);
+        }
         mi_reserve_os_memory(
             usize::try_from(requested).unwrap_or(usize::MAX),
             false,

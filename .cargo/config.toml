@@ -5,6 +5,8 @@ LLVM_SYS_231_PREFIX = { value = "tools/buck2/toolchains/llvm-files", relative = 
 # C built by build scripts (cc) sees one fixed build date: mimalloc embeds
 # __DATE__ __TIME__ (tools/buck2/toolchains/fixed-build-date does this for Buck).
 SOURCE_DATE_EPOCH = { value = "0", force = false }
+# A C allocation before hirsel-guard runs must not reserve mimalloc's default 1 GiB arena.
+CFLAGS_aarch64_apple_darwin = "-DMI_DEFAULT_ARENA_RESERVE=0"
 # Tests run at most 4 at a time (the compiler tests use large thread stacks).
 RUST_TEST_THREADS = { value = "4", force = false }
 # Worker threads of in-process fan-outs (hirsel_guard::jobs) and tools/capped's CPU quota.
