@@ -127,7 +127,7 @@ def record_reference(path, record_name, prefix, owner, boundary="at open", quali
         if line.startswith("/// "):
             description.append(line[4:])
         elif line:
-            field = re.fullmatch(r"(\w+): ([\w\[\]]+),", line)
+            field = re.fullmatch(r"(\w+): ([\w.\[\]]+),", line)
             if not field or not description:
                 raise ValueError(f"undocumented setting at {path}: {line}")
             name, kind = field.groups()
@@ -240,6 +240,12 @@ def network_reference():
 
     for prose, name, kind in fields(schema, "NetSettings"):
         add("Net", f"host.net.{name}", kind, "when creating the reactor", prose)
+    for prose, name, kind in fields(schema, "UdpSettings"):
+        boundary = {
+            "kernel_bytes": "at the first native UDP open",
+            "ingress_measure": "when opening ingress rules",
+        }.get(name, "when creating the reactor")
+        add("The native host", f"host.udp.{name}", kind, boundary, prose)
     for key, prose, kind in widths:
         add("Net", key, kind, "when building the native artifact", prose)
     for prose, name, kind in fields(schema, "TlsSettings"):
@@ -249,7 +255,9 @@ def network_reference():
     credentials = (ROOT / "core/std/cred.hirsel").read_text()
     for prose, name, kind in fields(credentials, "RefreshSettings"):
         add("The object client", f"host.credentials.{name}", kind, "when preparing its refresh source", prose)
-    return "".join(rows).encode()
+    return "".join(rows).encode() + record_reference(
+        "core/std/http_client.hirsel", "PoolSettings", "host.http_client", "The HTTP client",
+        "when opening the pool")
 
 
 def transport_references():
@@ -267,6 +275,8 @@ def transport_references():
          "TURN", "at client creation", {"refresh_margin": "place.turn.refresh_margin"}),
         ("core/programs/turn/relay.hirsel", "RelaySettings", "place.turn", "TURN",
          "at relay creation"),
+        ("core/programs/fleet/links.hirsel", "TransportSettings", "host.fleet.transport", "Fleet",
+         "when opening host links"),
     ))
 
 

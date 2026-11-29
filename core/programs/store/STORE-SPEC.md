@@ -1425,7 +1425,7 @@ Store file I/O must preserve the durability, cancellation and alignment contract
 - **C-4 and `checkpoint_bytes`** count frames, not sizes (§11.11). Only the disk statement changes (Disk, above).
 
 **Store I/O laws (§3.3b).**
-- **BL1. Both backends and a real disk.** The real-worker laws L3, L8 and L10 and the store law suites run once with `HIRSEL_NET_REACTOR=uring` and once with `=epoll`. The real-worker laws also run once on an ext4 directory under `/workspace` (O_DIRECT honoured), not only on `/dev/shm`. These are runs of existing laws, not new tests. The commit law (§3.3a) and L86's image contract are unchanged.
+- **BL1. Both backends and a real disk.** The real-worker laws L3, L8 and L10 and the store law suites run once with [`host.udp.backend`](../../../docs/operator-settings.md#host-udp-backend) set to `IoUring` and once with it set to `Epoll`. The real-worker laws also run once on an ext4 directory under `/workspace` (O_DIRECT honoured), not only on `/dev/shm`. These are runs of existing laws, not new tests. The commit law (§3.3a) and L86's image contract are unchanged.
 - **BL2. Tail-block images (case (a), L86).** For a group written over a tail block, build each crash image from every subset of R's 512-byte sectors, each old or new, and check acked ⊆ recovered ⊆ issued. Include the first group of a fresh segment (row 6a).
   - Bug: a tail image not refreshed after a group, which rewrites acked bytes with stale ones.
   - Oracle: the hand-derived image.

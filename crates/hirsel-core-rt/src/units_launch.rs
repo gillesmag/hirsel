@@ -31,7 +31,7 @@ fn try_launch(
 ) -> Result<u8, String> {
     let spin_ns = env::idle_spin_ns();
     let host = HostEnvelope::observe().map_err(|e| format!("untied host envelope: {e}"))?;
-    let choice = ReactorChoice::from_env();
+    let choice = ReactorChoice::configured().map_err(|e| e.to_string())?;
     let mut plan = UntiedPlan::derive(k, w, input.root_limit, host, choice)?;
     // One poller per worker slot for the descriptors its units register.
     let pollers = hirsel_core_net::slot_pollers(w, plan.reactor, here)

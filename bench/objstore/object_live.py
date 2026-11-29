@@ -94,7 +94,9 @@ def main():
         document = inputs(source.resolve())
         document["packages"][-1]["package"]["name"] = "object_live"
         manifest.write_text(json.dumps(document))
-        env = os.environ | {"HIRSEL_NET_REACTOR": "epoll"}
+        network = Path(temp).resolve() / "network.hcfg"
+        network.write_text("host_v1.Network(udp: Some(UdpSettings(backend: Some(Epoll))))")
+        env = os.environ | {"HIRSEL_NETWORK_SETTINGS": str(network)}
         cmd = [
             opts.compiler, "build" if opts.g7 else "run", "--source-core", "--source-std",
             "--inputs", manifest, "--entry", "object_live@1/main/main",

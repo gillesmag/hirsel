@@ -142,7 +142,7 @@ pub type Limits: send {
 }
 pub fn limits(body_max: u64) -> Limits
 pub opaque type Pool
-pub fn pool(n: Net, c: Clock, tasks: Tasks, take trust: Trust, cfg: Limits) -> Result[Pool, Capacity]
+pub fn pool(n: Net, c: Clock, tasks: Tasks, take trust: Trust, cfg: Limits) -> Result[Pool, PoolError]
 pub opaque type Client: send
 pub fn handle(p: Pool) -> Client
 pub opaque type Endpoint: send
@@ -303,3 +303,10 @@ and frees its slot at once, without waiting.
   `Coding`. Some old servers send raw deflate, and browsers fall back to it. Never
   offering `deflate` in `Accept-Encoding` would avoid the issue, and that change is
   reversible.
+
+### Operator pool settings
+
+`read_pool_settings` decodes a `host_http_client.PoolSettings` document.
+`bind_limits` applies it to the author's `Limits`. `pool` checks the limit ranges
+and reserves the channels, tables and dial capacity before starting the pool. The pool
+keeps the bound limits for its lifetime. See the [operator settings](../../../docs/operator-settings.md#host-http-client-redirects).

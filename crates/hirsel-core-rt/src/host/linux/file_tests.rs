@@ -32,11 +32,18 @@ fn file_issuer_writes_and_reaps() {
         _ => {
             let thread = std::thread::current();
             let name = thread.name().unwrap();
+            let directory = tempfile::tempdir().unwrap();
+            let config = directory.path().join("network.hcfg");
+            std::fs::write(
+                &config,
+                "host_v1.Network(udp: Some(UdpSettings(backend: Some(Epoll))))",
+            )
+            .unwrap();
             for child in ["tied", "pool", "epoll"] {
                 let mut cmd = Command::new(std::env::current_exe().unwrap());
                 cmd.args(["--exact", name]).env(CHILD, child);
                 if child == "epoll" {
-                    cmd.env(hirsel_core_net::REACTOR_ENV, "epoll");
+                    cmd.env("HIRSEL_NETWORK_SETTINGS", &config);
                 }
                 let output = cmd.output().unwrap();
                 assert!(

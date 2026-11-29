@@ -60,7 +60,9 @@ scratch=$(mktemp -d "$checkout/../prepare.XXXXXX")
 manifest="$scratch/prepared/manifest.json"
 run_tmp=$(mktemp -d /dev/shm/hirsel-vopr.XXXXXX)
 TMPDIR=$run_tmp
-export TMPDIR HIRSEL_NET_REACTOR=epoll
+HIRSEL_NETWORK_SETTINGS="$run_tmp/network.hcfg"
+printf '%s\n' 'host_v1.Network(udp: Some(UdpSettings(backend: Some(Epoll))))' > "$HIRSEL_NETWORK_SETTINGS"
+export TMPDIR HIRSEL_NETWORK_SETTINGS
 
 resolve_outputs() {
   python3 -c '

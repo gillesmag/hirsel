@@ -151,36 +151,51 @@ const ADDRESSES: u64 = 64
 /// the origin keys the coordinator copies.
 const HOST_MAX: u64 = 255
 
-fn round8(n: u64) -> u64 {
-    (n + 7) / 8 * 8
+fn roots_bytes(trust: Trust) -> Option[u64] {
+    match trust {
+        Roots(data) => charge.round(list.len(data)),
+        System => Some(0),
+    }
 }
 
-fn roots_bytes(trust: Trust) -> u64 {
-    match trust {
-        Roots(data) => round8(list.len(data)),
-        System => 0,
-    }
+fn pool_charge(conns: u64, waiting: u64, roots: u64) -> Option[(u64, u64)] {
+    let asks_bytes = charge.channel(bytes[Ask], order.max(waiting, 1))?
+    let back_bytes = charge.channel(bytes[Back], conns)?
+    let tables = charge.seq(bytes[Idle], conns)? + charge.seq(bytes[Dial], conns)? + charge.seq(
+        bytes[Checkout], waiting)?
+    let root_copies = int.checked_mul(roots, 2u64)?
+    let slot_bytes = int.checked_add(SLOT_BYTES, root_copies)?
+    let slots = int.checked_mul(conns, slot_bytes)?
+    let worker = int.checked_add(slots, POOL_BYTES + tables)?
+    let task_bytes = charge.task(bytes[()], worker)?
+    let total = int.checked_add(task_bytes, asks_bytes + back_bytes)?
+    Some((worker, total))
 }
 
 /// Starts a pool's coordinator and admits its whole reservation (HTTP-18 Charging).
 pub fn pool(n: Net, c: Clock, tasks: Tasks, take trust: Trust, cfg: http_client.Limits) -> Result[
-    Pool, Capacity] {
+    Pool, http_client.PoolError] {
+    http_client.check_limits(cfg) ?=> Settings
     let conns: u64 = int.widen(cfg.conns_max)
     let waiting: u64 = int.widen(cfg.waiters_max)
-    let roots = roots_bytes(trust)
-    let (wake, asks): (Sender[Ask], Receiver[Ask]) = channel.new(order.max(waiting, 1))
-    let (back, returns): (Sender[Back], Receiver[Back]) = channel.new(order.max(conns, 1))
-    let idle: List[Idle] = list.with_capacity(conns)
-    let waiters: List[Checkout] = list.with_capacity(waiting)
-    let setup = Coordinator(net: n, clock: c, tasks, trust: take trust, conns_max: conns,
-        waiters_max: waiting, idle_ns: cfg.idle_ns, dial_bytes: DIAL_BYTES + roots, asks: take asks,
-        wake: channel.sender(wake), returns: take returns, back: take back, idle: take idle,
-        waiters: take waiters, live: 0, next_id: 0)
-    match task.try_spawn(tasks, bytes conns * (SLOT_BYTES + roots) + POOL_BYTES, take setup,
-        coordinate) {
-        Ok(take t) => Ok(Pool(coordinator: take t, ask: take wake, clock: c, limits: cfg)),
-        Error((refused, _)) => Error(refused),
+    let Some(roots) = roots_bytes(trust) else {
+        return Error(PoolSize)
     }
+    let Some((worker, total)) = pool_charge(conns, waiting, roots) else {
+        return Error(PoolSize)
+    }
+    let opened = bound bytes total {
+        let (wake, asks): (Sender[Ask], Receiver[Ask]) = channel.new(order.max(waiting, 1))
+        let (back, returns): (Sender[Back], Receiver[Back]) = channel.new(conns)
+        let setup = Coordinator(net: n, clock: c, tasks, trust: take trust, conns_max: conns,
+            waiters_max: waiting, idle_ns: cfg.idle_ns, dial_bytes: DIAL_BYTES + roots,
+            asks: take asks, wake: channel.sender(wake), returns: take returns, back: take back,
+            idle: list.new(), waiters: list.new(), live: 0, next_id: 0)
+        let t = task.try_spawn(tasks, bytes worker, take setup, coordinate) ?=> |(refused,
+            _)| Budget(refused)
+        Pool(coordinator: take t, ask: take wake, clock: c, limits: cfg)
+    } ?=> Budget
+    Ok(take opened)
 }
 
 /// A new handle on the pool. Admits nothing.
@@ -194,6 +209,8 @@ fn same_site(a: Arc[Site], b: Arc[Site]) -> bool {
 
 fn coordinate(take setup: Coordinator) waits {
     let mut co = take setup
+    co.idle = list.with_capacity(co.conns_max)
+    co.waiters = list.with_capacity(co.waiters_max)
     let mut dials: List[Dial] = list.with_capacity(co.conns_max)
     let mut timer: Option[Task[()]] = None
     let mut timer_at: u64 = 0
@@ -877,7 +894,8 @@ fn read_all(take r: Response, mut into: Bytes, body_max: u64) -> Result[http_cli
     let mut got: u64 = 0
     loop {
         if list.len(into) == list.capacity(into) {
-            let grow = order.min(order.max(list.capacity(into), 4096), body_max - got + 1)
+            let grow = order.min(order.max(list.capacity(into), 4096), int.saturating_add(body_max -
+                got, 1))
             list.reserve(mut into, grow)
         }
         let n = read(mut owned, mut into)?

@@ -95,7 +95,7 @@ fn plan_derivation_and_envelope_refusal() {
             "--ignored",
         ])
         .env("HIRSEL_UNTIED", "16")
-        .env_remove(REACTOR_ENV)
+        .env_remove("HIRSEL_NETWORK_SETTINGS")
         .output()
         .unwrap();
     assert_eq!(

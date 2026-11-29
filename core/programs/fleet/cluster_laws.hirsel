@@ -40,7 +40,7 @@ fn test_host(clock: Clock, random: Random, node: u64, incarnation: u64,
     take key: quic.handshake.Identity, take sock: UdpSocket, take initial: roster.Roster) ->
     TestHost {
     let hub = result.unwrap(roster.open_links(clock, random, node, incarnation, 0, take key,
-        take initial))
+        take initial, roster.transport_defaults()))
     TestHost(hub: take hub, socket: take sock, incoming: list.new())
 }
 
@@ -206,6 +206,71 @@ fn queue_create_burst(mut hub: roster.HostLinks) {
     }
 }
 
+fn fleet_transport_settings(clock: Clock, random: Random, key: quic.handshake.Identity,
+    members: roster.Roster) -> roster.TransportSettings {
+    let budget = std.data.Limits(input_bytes: 4096, depth: 16, nodes: 128, collection: 16,
+        decoded_bytes: 4096, comparison_bytes: 4096, diagnostics: 1024)
+    for field in[b"max_idle_ms: Some(-1)", b"max_gaps: Some(65536)",
+        b"congestion_controller: Some(Unknown)", b"connections: Some(4294967296)"] {
+        let mut doc: Bytes = clone(b"host_fleet.TransportSettings(")
+        list.append(mut doc, field)
+        list.push(mut doc, b')')
+        if let Ok(_) = roster.read_transport_settings(doc, budget) {
+            fail("invalid Fleet transport setting decoded")
+        }
+    }
+    let idle_time: roster.TransportError = IdleTime
+    let datagram_frame: roster.TransportError = DatagramFrame
+    let connections: roster.TransportError = Connections
+    let unvalidated: roster.TransportError = Unvalidated
+    let datagram_budget: roster.TransportError = DatagramBudget
+    let mtu: roster.TransportError = Mtu
+    let rejected =[(b"host_fleet.TransportSettings(max_idle_ms: Some(0))", idle_time), (
+        b"host_fleet.TransportSettings(max_datagram_frame: Some(1066))", datagram_frame), (
+        b"host_fleet.TransportSettings(max_datagram_frame: Some(1172))", datagram_frame), (
+        b"host_fleet.TransportSettings(connections: Some(0))", connections), (
+        b"host_fleet.TransportSettings(unvalidated: Some(0))", unvalidated), (
+        b"host_fleet.TransportSettings(connections: Some(4), unvalidated: Some(5))", unvalidated), (
+        b"host_fleet.TransportSettings(datagram_bytes: Some(1151))", datagram_budget), (
+        b"host_fleet.TransportSettings(max_mtu: Some(1199))", mtu), (
+        b"host_fleet.TransportSettings(max_mtu: Some(65528))", mtu)]
+    for (document, expected) in rejected {
+        let cfg = result.unwrap(roster.read_transport_settings(document, budget))
+        if let Error(Settings(actual)) = roster.open_links(clock, random, 0, 5, 0, copy_key(key),
+            clone(members), cfg) {
+            if actual != expected {
+                fail("wrong Fleet transport refusal")
+            }
+        } else {
+            fail("unusable Fleet transport opened")
+        }
+    }
+    let retry = result.unwrap(roster.read_transport_settings(
+        b"host_fleet.TransportSettings(unvalidated: Some(4), retry_policy: Some(Above(4)))",
+        budget))
+    if let Error(Transport(RetrySetting(RetryThreshold))) = roster.open_links(clock, random, 0, 5,
+        0, copy_key(key), clone(members), retry) {
+        ()
+    } else {
+        fail("unreachable Retry threshold opened")
+    }
+    let copied = copy_key(key)
+    let roster_copy: roster.Roster = clone(members)
+    let many = result.unwrap(roster.read_transport_settings(
+        b"host_fleet.TransportSettings(connections: Some(65535))", budget))
+    let refusal = bound bytes 32768 {
+        roster.open_links(clock, random, 0, 5, 0, take copied, take roster_copy, many)
+    }
+    if let Ok(Error(Transport(Capacity(_)))) = refusal {
+        ()
+    } else {
+        fail("unfunded QUIC route table opened")
+    }
+    result.unwrap(roster.read_transport_settings(
+        b"host_fleet.TransportSettings( max_idle_ms: Some(4500), max_datagram_frame: Some(1067), max_gaps: Some(0), congestion_controller: Some(NewReno), connections: Some(16), unvalidated: Some(4), datagram_bytes: Some(2048), retry_policy: Some(Always), max_mtu: Some(1200))",
+        budget))
+}
+
 /// bug: Accept peer-declared node identity, stale incarnation or a revoked QUIC handle, or distribute different membership and directory views across live nodes.
 /// oracle: FLT-3 and FLT-6. Three distinct kernel loopback sockets see the controller's committed roster and room 42 term 1, an unpinned key and stale restart change no row, and both survivors drop the revoked peer.
 @test
@@ -229,8 +294,11 @@ fn fleet_three_host_quic(network: Net, clock: Clock, random: Random, out: Stdout
         roster.identity_pin(k1)), listen: roster.listen_addr(a1))))
     let _ = result.unwrap(roster.commit(mut db, cell, Invite(node: 2, pin: result.unwrap(
         roster.identity_pin(k2)), listen: roster.listen_addr(a2))))
-    let mut root = test_host(clock, random, 0, 5, take k0, take s0, result.unwrap(roster.load(db,
-        cell)))
+    let initial_root = result.unwrap(roster.load(db, cell))
+    let policy = fleet_transport_settings(clock, random, k0, initial_root)
+    let root_links = result.unwrap(roster.open_links(clock, random, 0, 5, 0, take k0,
+        take initial_root, policy))
+    let mut root = TestHost(hub: take root_links, socket: take s0, incoming: list.new())
     let own = result.unwrap(roster.bootstrap(root.hub))
     let seed = result.unwrap(roster.admit(mut root.hub, mut db, cell, own))
     let mut initial = roster.empty()
@@ -293,6 +361,21 @@ fn fleet_three_host_quic(network: Net, clock: Clock, random: Random, out: Stdout
         tick(mut b, clock)
         tick(mut c, clock)
         check_time(clock, start, "three pinned nodes did not converge")
+    }
+    let mut full: Bytes = list.with_capacity(1024)
+    list.fill(mut full, 1024, b'f')
+    result.unwrap(roster.rpc(mut b.hub, 0, 101, clone(full)))
+    let sent = host.mono_ns(clock)
+    let mut received = false
+    while !received {
+        tick(mut b, clock)
+        tick(mut root, clock)
+        for frame in root.incoming {
+            if let Message(node: 1, incarnation: 6, nonce: 101, data: payload) = frame {
+                received = payload == full
+            }
+        }
+        check_time(clock, sent, "non-default Fleet transport lost a maximum-size RPC")
     }
     timed_value(out, "join_roster_ns", host.mono_ns(clock) - start)
     let expected = lease(d)

@@ -20,17 +20,14 @@ use hirsel_core_net::UdpMember;
 use hirsel_core_net::udp::{self, Options, ReceivePool, Socket, Steer, TxPacket, UdpRules, Window};
 use hirsel_rt_kernel::funding::Payer;
 use hirsel_rt_kernel::provider::*;
-use native::Received;
+use native::{KernelCharge, Received};
 use std::{
     collections::BTreeMap,
     io,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     num::{NonZeroU16, NonZeroU64},
     ptr,
-    sync::{
-        Arc, Mutex, Weak,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::{Arc, Mutex, Weak},
 };
 
 use crate::host_input::UdpHandles;
@@ -42,45 +39,23 @@ pub(crate) fn is_socket(key: u64) -> bool {
     UdpHandles::is_socket(key)
 }
 
-pub(crate) struct Allowance {
-    left: AtomicU64,
-    per_socket: u64,
+#[derive(Default)]
+pub(crate) struct SocketLedger {
     handles: UdpHandles,
     charges: Mutex<BTreeMap<u64, Weak<ChargeCell>>>,
 }
 
-impl Default for Allowance {
-    fn default() -> Self {
-        let stop_allowance = || hirsel_rt_kernel::run_stop::stop_static(b"UdpAllowance");
-        let bytes = if crate::run_stop::is_contained() {
-            64 * 1024 * 1024
-        } else {
-            match std::env::var("HIRSEL_UDP_KERNEL_BYTES") {
-                Ok(value) => value.parse().unwrap_or_else(|_| stop_allowance()),
-                Err(std::env::VarError::NotPresent) => 64 * 1024 * 1024,
-                Err(std::env::VarError::NotUnicode(_)) => stop_allowance(),
-            }
-        };
-        Self {
-            left: AtomicU64::new(bytes),
-            per_socket: crate::host::sys::udp_queue_bytes().unwrap_or(u64::MAX),
-            handles: UdpHandles::default(),
-            charges: Mutex::default(),
-        }
-    }
-}
-
-/// A run's UDP host state (NET-UDP host allowance), built by its first socket.
+/// Run-local UDP handles, grants and waiter ownership.
 #[derive(Default)]
 pub(crate) struct RunState {
     rules: Mutex<BTreeMap<u64, Arc<UdpRules>>>,
-    pub(crate) allowance: Arc<Allowance>,
+    pub(crate) ledger: Arc<SocketLedger>,
     pub(crate) waiters: Arc<Waiters>,
 }
 
 impl RunPart for RunState {
     fn hand_over(&self, payer: Payer) -> HandedOver {
-        let (handed, refunds) = self.allowance.hand_over(payer);
+        let (handed, refunds) = self.ledger.hand_over(payer);
         drop(refunds);
         handed
     }
@@ -90,7 +65,7 @@ pub(crate) fn run_state(grants: &RunGrants) -> &RunState {
     crate::host_file::run_part(&grants.udp)
 }
 
-impl Allowance {
+impl SocketLedger {
     fn hand_over(&self, payer: Payer) -> (HandedOver, Vec<Charge>) {
         let charges = self.charges.lock().unwrap();
         let mut handed = Vec::new();
@@ -105,27 +80,10 @@ impl Allowance {
         }
         (handed, refunds)
     }
-
-    fn reserve(self: &Arc<Self>) -> Option<KernelCharge> {
-        self.left
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
-                left.checked_sub(self.per_socket)
-            })
-            .ok()?;
-        Some(KernelCharge(self.clone()))
-    }
-}
-
-struct KernelCharge(Arc<Allowance>);
-
-impl Drop for KernelCharge {
-    fn drop(&mut self) {
-        self.0.left.fetch_add(self.0.per_socket, Ordering::Relaxed);
-    }
 }
 
 pub(crate) struct SocketCharge {
-    allowance: Arc<Allowance>,
+    ledger: Arc<SocketLedger>,
     key: u64,
     _cell: Arc<ChargeCell>,
 }
@@ -141,15 +99,15 @@ impl SocketCharge {
         self._cell.refund_replayed(payer)
     }
 
-    fn new(allowance: Arc<Allowance>, key: u64, charge: Charge) -> Self {
+    fn new(ledger: Arc<SocketLedger>, key: u64, charge: Charge) -> Self {
         let cell = ChargeCell::new(charge);
-        allowance
+        ledger
             .charges
             .lock()
             .unwrap()
             .insert(key, Arc::downgrade(&cell));
         Self {
-            allowance,
+            ledger,
             key,
             _cell: cell,
         }
@@ -160,7 +118,7 @@ impl Drop for SocketCharge {
     fn drop(&mut self) {
         #[cfg(feature = "record")]
         self._cell.retire();
-        self.allowance.charges.lock().unwrap().remove(&self.key);
+        self.ledger.charges.lock().unwrap().remove(&self.key);
     }
 }
 
@@ -168,7 +126,7 @@ struct Standalone {
     socket: Socket,
     pool: ReceivePool,
     readiness: u64,
-    _kernel: KernelCharge,
+    _kernel: KernelCharge<'static>,
     _charge: SocketCharge,
 }
 
@@ -775,6 +733,10 @@ unsafe fn create(
             return fail(DENIED);
         }
         let rules_id = std::ptr::from_ref(Rules::from_handle(rules_id)) as u64;
+        let measure_ingress = match hirsel_core_net::udp_settings() {
+            Ok(settings) => settings.ingress_measure,
+            Err(problem) => return fail(transport(problem)),
+        };
         let rules = {
             let mut cache = run_state((*files).registry.run_grants())
                 .rules
@@ -787,6 +749,7 @@ unsafe fn create(
                     Arc::new(UdpRules::new(
                         rows.iter()
                             .filter_map(hirsel_core_net::GrantRule::as_address),
+                        measure_ingress,
                     ))
                 })
                 .clone()
@@ -823,8 +786,8 @@ unsafe fn create(
             rules,
             key: if served {
                 let handles = members.map_or(1, |n| 1 + u64::from(n.get()));
-                let allowance = &run_state((*files).registry.run_grants()).allowance;
-                let Some(key) = allowance.handles.served(operation, handles) else {
+                let ledger = &run_state((*files).registry.run_grants()).ledger;
+                let Some(key) = ledger.handles.served(operation, handles) else {
                     return fail(signal(EXHAUSTED));
                 };
                 key
@@ -967,5 +930,23 @@ unsafe fn existing(
             (*files).udp_sockets.get_mut(&key).unwrap().receiving = true;
         }
         AddressOutcome::new(outcome, call.endpoint)
+    }
+}
+
+#[cfg(test)]
+mod allowance_tests {
+    use super::native::KernelAllowance;
+
+    #[test]
+    fn native_udp_reservations_share_the_kernel_allowance_until_retired() {
+        let allowance = KernelAllowance::new(3_000, 1_500);
+        let first = allowance.reserve().unwrap();
+        let second = allowance.reserve().unwrap();
+        assert!(allowance.reserve().is_none());
+        drop(first);
+        let replacement = allowance.reserve().unwrap();
+        assert!(allowance.reserve().is_none());
+        drop((second, replacement));
+        assert!(KernelAllowance::new(1_499, 1_500).reserve().is_none());
     }
 }

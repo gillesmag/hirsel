@@ -106,8 +106,10 @@ def emit(row, status, **fields):
     print(json.dumps(dict(law='N2', row=row, status=status, **fields)), flush=True)
 
 
-def bucket_env(cert):
-    env = dict(os.environ, HIRSEL_NET_REACTOR='epoll')
+def bucket_env(cert, settings):
+    settings.write(b"host_v1.Network(udp: Some(UdpSettings(backend: Some(Epoll))))")
+    settings.flush()
+    env = dict(os.environ, HIRSEL_NETWORK_SETTINGS=settings.name)
     if cert:
         env['SSL_CERT_FILE'] = str(cert)
         env.pop('SSL_CERT_DIR', None)
@@ -116,14 +118,16 @@ def bucket_env(cert):
 
 def run_bucket(fixture, mode, endpoint, region, bucket, prefix, access_id, cert, extra=(), timeout=30):
     cmd = [str(fixture), mode, endpoint, region, bucket, prefix, access_id, *extra]
-    return subprocess.run(cmd, env=bucket_env(cert), capture_output=True, text=True, timeout=timeout)
+    with tempfile.NamedTemporaryFile(suffix='.hcfg') as settings:
+        return subprocess.run(cmd, env=bucket_env(cert, settings), capture_output=True, text=True, timeout=timeout)
 
 
 def open_bucket_writer(fixture, endpoint, region, bucket, prefix, access_id, cert):
     cmd = [str(fixture), 'serve', endpoint, region, bucket, prefix, access_id]
-    proc = subprocess.Popen(cmd, env=bucket_env(cert), stdin=subprocess.PIPE,
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    ready = proc.stdout.readline()
+    with tempfile.NamedTemporaryFile(suffix='.hcfg') as settings:
+        proc = subprocess.Popen(cmd, env=bucket_env(cert, settings), stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        ready = proc.stdout.readline()
     require(ready == 'READY\n', f'bucket writer failed to open: {ready!r}')
     return proc
 

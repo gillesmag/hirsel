@@ -439,7 +439,7 @@ fn fleet_stale_move_claims_change_nothing(network: Net, clock: Clock, random: Ra
     cl.pump_moves = false
     result.unwrap(roster.shutdown(mut cl.b.hub, mut cl.b.socket, clock))
     cl.b.hub = result.unwrap(roster.open_links(clock, random, 1, 9, 0, copy_key(cl.spare_key),
-        clone(cl.initial)))
+        clone(cl.initial), roster.transport_defaults()))
     let restart = host.mono_ns(clock)
     while !live.move_sealed(cl.control, 2) || !roster.connected(cl.b.hub, 0) || option.unwrap(
         roster.member(cl.root.hub, 1)).incarnation != 9 {
@@ -588,7 +588,7 @@ fn fleet_settlement_restarted_target(network: Net, clock: Clock, random: Random)
     begin_sealed_move(mut cl, clock, random)
     result.unwrap(roster.shutdown(mut cl.b.hub, mut cl.b.socket, clock))
     cl.b.hub = result.unwrap(roster.open_links(clock, random, 1, 9, 0, copy_key(cl.spare_key),
-        clone(cl.initial)))
+        clone(cl.initial), roster.transport_defaults()))
     let start = host.mono_ns(clock)
     while option.unwrap(roster.member(cl.root.hub, 1)).incarnation != 9 || !roster.connected(
         cl.root.hub, 1) || !roster.connected(cl.b.hub, 2) {

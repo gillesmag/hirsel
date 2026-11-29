@@ -1,22 +1,11 @@
 //! Opt-in receive-mode comparison counters. The protocol never reads them.
 
-use std::sync::{
-    OnceLock,
-    atomic::{AtomicU8, AtomicU64, Ordering::Relaxed},
-};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering::Relaxed};
 
 const BINS: usize = 65_536;
 const WIDTH: u64 = 1_000;
 
-fn enabled() -> bool {
-    static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var("HIRSEL_UDP_MEASURE_GROUP").as_deref() == Ok("1"))
-}
-
 pub(crate) fn clock() -> u64 {
-    if !enabled() {
-        return 0;
-    }
     let mut now = libc::timespec {
         tv_sec: 0,
         tv_nsec: 0,
@@ -37,15 +26,15 @@ pub(crate) struct Group {
 }
 
 impl Group {
-    pub(crate) fn new(members: usize) -> Option<Self> {
-        enabled().then(|| Self {
+    pub(crate) fn new(members: usize) -> Self {
+        Self {
             full: AtomicU64::default(),
             dropped: AtomicU64::default(),
             capture_discard: AtomicU64::default(),
             placement: (0..members).map(|_| AtomicU8::default()).collect(),
             delay: (0..BINS).map(|_| AtomicU64::default()).collect(),
             overflow: AtomicU64::default(),
-        })
+        }
     }
 
     pub(crate) fn delivered(&self, member: usize, home: bool, captured_at: u64) {

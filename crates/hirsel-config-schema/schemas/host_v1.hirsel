@@ -21,7 +21,21 @@ pub type Network {
     net: Option[NetSettings],
     credentials: Option[ImdsSettings],
     tls: Option[TlsSettings],
+    udp: Option[UdpSettings],
 }
+
+pub type UdpSettings {
+    /// Defaults to 67,108,864 bytes per native host process. Each socket, including a group's single socket, reserves its nominal kernel queues from the shared allowance. Zero disables native UDP opens. An unfunded reservation returns Exhausted before creating a descriptor.
+    kernel_bytes: Option[u64],
+    /// Defaults to Auto, which selects supported io_uring on Linux or uses epoll, and kqueue on macOS. Epoll, IoUring and Kqueue request that backend explicitly. Incompatible or unavailable explicit providers refuse reactor creation.
+    backend: Option[UdpBackend],
+    /// Defaults to false. True enables the per-grant ingress discard counter. Invalid booleans refuse decoding.
+    ingress_measure: Option[bool],
+    /// Defaults to false. True enables group queue counters and capture-to-delivery timing. Invalid booleans refuse decoding.
+    group_measure: Option[bool],
+}
+
+pub type UdpBackend = Auto | Epoll | IoUring | Kqueue
 
 pub type TlsSettings {
     /// Defaults to 16 offers. Accepts 1 through 64 as the maximum number of offers. At 64 offers, even maximum-sized identifiers occupy at most 16 KiB of the ClientHello. An offer list may be empty. Individual identifiers must be distinct and 1 through 255 bytes, in preference order.

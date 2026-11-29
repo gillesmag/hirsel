@@ -55,15 +55,13 @@ impl Call {
         // SAFETY: the caller still holds the returned virtual handles and the output list.
         unsafe {
             let files = &mut *self.files;
-            let allowance = super::run_state(files.registry.run_grants())
-                .allowance
-                .clone();
+            let ledger = super::run_state(files.registry.run_grants()).ledger.clone();
             let mut charge = self.charge.take().unwrap();
             let per_member = self.options.charge(None) + 8;
             let group = if self.group.is_some() {
                 let bytes = self.options.charge(None);
                 Some(Arc::new(SocketCharge::new(
-                    allowance.clone(),
+                    ledger.clone(),
                     self.key + self.served.ids.len() as u64,
                     charge.partition(bytes),
                 )))
@@ -73,7 +71,7 @@ impl Call {
             let members: Vec<_> = (0..self.served.ids.len())
                 .map(|index| {
                     Arc::new(SocketCharge::new(
-                        allowance.clone(),
+                        ledger.clone(),
                         self.key + index as u64,
                         charge.partition(per_member),
                     ))
@@ -225,7 +223,7 @@ pub(crate) unsafe fn deliver_receive(
         for packet in records {
             let (payload, rest) = staged.split_at(packet.appended as usize);
             staged = rest;
-            if call.served.ingress && !call.rules.permits_ingress(packet.peer, 1) {
+            if call.served.ingress && !call.rules.permits_ingress(packet.peer, || 1) {
                 continue;
             }
             if !payload.is_empty() {

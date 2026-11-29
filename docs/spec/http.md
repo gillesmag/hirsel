@@ -24,9 +24,8 @@ and binding authority. The [Store](../../core/programs/store/STORE-SPEC.md) owns
 recovery and keyed time. K-4 specifies durable claim state. Section 5 owns the recording
 contract.
 
-On Linux, Net selects the backend at the first socket poller. Under `HIRSEL_NET_REACTOR`,
-`auto` selects io_uring on a permitted kernel at least 6.13, otherwise epoll. Explicit
-`epoll` selects epoll and `io_uring` requires ring support. Under io_uring, the default
+Net binds [`host.udp.backend`](../operator-settings.md#host-udp-backend) at reactor creation.
+Under io_uring, the default
 transmit policy permits zero-copy TLS ciphertext sends to non-loopback TCP peers, `always`
 to any TCP peer and `never` to none. `HIRSEL_NET_SEND_ZC` selects this policy. Both settings
 refuse unknown values. Plaintext sends retain the caller's ownership through cancellation.
@@ -65,7 +64,7 @@ bounds or policies.
 | `streams_max`, `state_max` | 256, 16384 B | 0, 0 | Stream groups and encoded state |
 | `reads_max` | 64 | 0 | Concurrent one-shot reads |
 | `heartbeat_ms`, `lease_ms` | 15000, 300000 | 0, 0 | Stream heartbeat and lifetime |
-| `HIRSEL_NET_REACTOR` | auto | = | Linux socket backend (NET-17) |
+| [`host.udp.backend`](../operator-settings.md#host-udp-backend) | Auto | = | Socket backend (NET-17) |
 | `HIRSEL_NET_SEND_ZC` | auto | = | io_uring TLS transmit policy |
 | Accept queue order | accept order | = | Order among accepted sockets |
 | Ready request batch | 16 | = | Ready requests per cancellation check |
@@ -497,7 +496,9 @@ for that origin, uses `start` and `finish_request`, and shares the fetch's absol
 through DNS, connect, TLS, redirect drain and every final `fetch_read`. Every wait observes
 cancellation.
 
-**Redirects.** `Return` follows none. `Follow(n)` permits n redirects. A further one,
+**Redirects.** The pool binds
+[`host.http_client.redirects`](../operator-settings.md#host-http-client-redirects) when it opens.
+`Return` follows none. `Follow(n)` permits n redirects. A further one,
 including a loop, gives `TooManyRedirects`. A followable status needs exactly one `Location`
 resolvable against the current URL (RFC 9110 §10.2.2, RFC 3986 §5). Repeated Location or an
 unusable target gives `Location`. Absent Location or a status other than the five below
@@ -521,7 +522,8 @@ a redirect. On an otherwise permitted cross-origin hop, if the table calls for r
 body with any `Sealed` segment, return `CrossOriginSecret` before forwarding. This includes
 301 and 302 for methods other than POST.
 
-**Coding.** When `decode` is true, the caller supplies neither Range nor Accept-Encoding,
+**Coding.** When [`host.http_client.decode`](../operator-settings.md#host-http-client-decode)
+is true, the caller supplies neither Range nor Accept-Encoding,
 and the method is not HEAD, offer `gzip, deflate, zstd` at each hop. Decode the final
 response as follows (RFC 9110 §8.4).
 
@@ -534,24 +536,29 @@ response as follows (RFC 9110 §8.4).
 | Other, including a list | `Coding(Unsupported)` |
 
 A caller supplying Accept-Encoding receives the encoded body and `fetch_coding = None`.
-HEAD, 204 and 304 supply no body to decode. The decoded byte limit is `body_max`. The
+HEAD, 204 and 304 supply no body to decode. The decoded byte limit is
+[`host.http_client.body_max`](../operator-settings.md#host-http-client-body-max), which may
+narrow the caller's ceiling. The
 encoded byte limit is
 `body_max + 5 × ceil(body_max / 65535) + encoded-body header allowance`, including inputs
 that produce no output. The block term prices a stored DEFLATE block (RFC 1951 §3.2.4).
-Crossing either byte limit gives `Http(TooLarge)`. Decoder memory is at most `max_window`
-plus fixed tables. On returning a decoded response, admit its decoder and I-byte input
+Crossing either byte limit gives `Http(TooLarge)`. The Zstd history is bounded by
+[`host.http_client.max_window`](../operator-settings.md#host-http-client-max-window). On returning a decoded response, admit its decoder and I-byte input
 buffer. It writes into the caller's spare capacity and refunds both at drop. Undecoded
 bodies follow HTTP-16.
 
 **Pool authority and admission.** `pool(n, c, tasks, trust, cfg)` holds the Net and Trust.
 The pool cannot be sent. Its sendable `Client` carries a coordinator handle, Clock and
 Limits. A lease holder does its own socket I/O. Each dial, leased connection or idle
-connection owns one `conns_max` slot from dial start to close.
+connection owns one [`host.http_client.conns_max`](../operator-settings.md#host-http-client-conns-max)
+slot from dial start to close.
 
 Serve the oldest waiter first. Prefer the most recently parked connection of its origin.
 Otherwise dial in a free slot, or close the least recently parked connection of any origin
-and dial there. With no slot, wait. Close connections idle at least `idle_ns` before
-choosing. A full `waiters_max` queue gives `Busy` immediately. Expiry while waiting gives
+and dial there. With no slot, wait. Close connections idle at least
+[`host.http_client.idle_ns`](../operator-settings.md#host-http-client-idle-ns) before choosing.
+A full [`host.http_client.waiters_max`](../operator-settings.md#host-http-client-waiters-max)
+queue gives `Busy` immediately. Expiry while waiting gives
 `Http(Deadline)` at the deadline, without waiting for pool traffic. A pending dial never
 prevents serving another ask with an available slot.
 
@@ -570,12 +577,11 @@ waits, allocates or fails for capacity, including when the pool has stopped. Dro
 pool cancels dials, closes idle connections and answers current and future waiters `Gone`.
 Leased responses remain usable.
 
-**Charge.** Pool construction admits the coordinator under the current limit. Its
-reservation is `conns_max × (D + I + r) + I` plus the ask and return channels (capacities
-`max(waiters_max, 1)` and `max(conns_max, 1)`), `waiters_max` waiter entries and `conns_max`
-entries in each idle and dial table. D is
-`2 × http1.HEAD_MAX + client secret encoding buffer + dial workspace`; r is trust-root
-length rounded up to eight. On refusal `Error(c)` creates nothing. The pool pays for the
+**Charge.** Before creating the channels or spawning the coordinator, pool construction
+admits the combined charge under the current limit. The charge includes the coordinator
+and timer, a dial and connection reservation per slot, the ask and return channels,
+and the idle, dial and waiter tables. A dial's reservation includes workspace and trust-root
+copies. A budget refusal creates neither channels nor a coordinator. The pool pays for the
 origin key, lease and connection wherever they travel. A fetch pays for its own URL, rebuilt
 headers, reply channel, head copy and decoder. A parked connection leaves no charge on its
 handler.

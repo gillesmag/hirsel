@@ -323,7 +323,7 @@ fn dispatch(mut e: Endpoint, now: u64, from: Addr, ecn: u8, datagram_len: u64, m
         } else {
             dropped(mut e.drops, UnknownConnection)
         }
-    } else if h.kind == Retry && !server_side(e) {
+    } else if h.kind == Retry {
         client_retry(mut e, now, from, h, wire)
     } else if h.kind == Negotiation || h.kind == OtherVersion {
         negotiation(mut e, now, from, h, wire, mut events)

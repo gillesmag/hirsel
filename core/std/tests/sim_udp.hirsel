@@ -1,4 +1,3 @@
-// test-env-fixture: {"HIRSEL_UDP_MEASURE_INGRESS": "1"}
 const loopback: Ip = V4(0x7f000001)
 
 const normal: UdpOptions = UdpOptions(slots: 32, slot_bytes: 1536)
@@ -297,7 +296,6 @@ fn capture_law(tasks: Tasks) waits {
 }
 
 // test-native-only: the UDP provider, virtual Clock and task scheduler are native.
-// expect: stderr "UDP_INGRESS_DISCARD 1\n"
 // expect: run udp_network_laws(tasks) = true
 fn udp_network_laws(tasks: Tasks) -> bool waits {
     let first = trace(tasks, 442278)

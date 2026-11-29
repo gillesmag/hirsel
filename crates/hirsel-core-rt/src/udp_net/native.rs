@@ -1,6 +1,58 @@
 use super::*;
 use hirsel_core_net::udp::Captured;
 
+use std::sync::{
+    OnceLock,
+    atomic::{AtomicU64, Ordering},
+};
+
+pub(super) struct KernelAllowance {
+    left: AtomicU64,
+    per_socket: u64,
+}
+
+impl KernelAllowance {
+    pub(super) fn new(bytes: u64, per_socket: u64) -> Self {
+        Self {
+            left: AtomicU64::new(bytes),
+            per_socket,
+        }
+    }
+
+    fn configured() -> io::Result<&'static Self> {
+        static ALLOWANCE: OnceLock<Option<KernelAllowance>> = OnceLock::new();
+        let bytes = hirsel_core_net::udp_settings()?.kernel_bytes;
+        ALLOWANCE
+            .get_or_init(|| {
+                if bytes == 0 {
+                    return Some(Self::new(0, 1));
+                }
+                crate::host::sys::udp_queue_bytes()
+                    .filter(|per_socket| *per_socket != 0)
+                    .map(|per_socket| Self::new(bytes, per_socket))
+            })
+            .as_ref()
+            .ok_or_else(|| io::Error::from_raw_os_error(libc::ENOBUFS))
+    }
+
+    pub(super) fn reserve(&self) -> Option<KernelCharge<'_>> {
+        self.left
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
+                left.checked_sub(self.per_socket)
+            })
+            .ok()?;
+        Some(KernelCharge(self))
+    }
+}
+
+pub(super) struct KernelCharge<'a>(&'a KernelAllowance);
+
+impl Drop for KernelCharge<'_> {
+    fn drop(&mut self) {
+        self.0.left.fetch_add(self.0.per_socket, Ordering::Relaxed);
+    }
+}
+
 pub(super) enum Received {
     Batch(usize),
     Empty,
@@ -12,15 +64,21 @@ impl Call {
         // SAFETY: the request is executing on the owning unit and pins Files.
         unsafe {
             let files = &mut *self.files;
-            let allowance = super::run_state(files.registry.run_grants())
-                .allowance
-                .clone();
+            let ledger = super::run_state(files.registry.run_grants()).ledger.clone();
             let keys = self
                 .group
                 .map_or(1, |(members, _)| 1 + u64::from(members.get()));
-            let (Some(kernel), Some(key)) = (allowance.reserve(), allowance.handles.native(keys))
+            let allowance = match KernelAllowance::configured() {
+                Ok(allowance) => allowance,
+                Err(problem) => return transport(problem),
+            };
+            let (Some(kernel), Some(key)) = (allowance.reserve(), ledger.handles.native(keys))
             else {
                 return signal(EXHAUSTED);
+            };
+            let poller = match files.sockets.udp_poller() {
+                Ok(poller) => poller,
+                Err(problem) => return transport(problem),
             };
             let v6 = self.endpoint.family == 1;
             let socket = match Socket::open(v6, self.options) {
@@ -34,10 +92,6 @@ impl Call {
                 }
             }
             if let Some((members, steer)) = self.group {
-                let poller = match files.sockets.udp_poller() {
-                    Ok(poller) => poller,
-                    Err(problem) => return transport(problem),
-                };
                 let n = usize::from(members.get());
                 let mut charge = self.charge.take().unwrap();
                 let per_member = self.options.charge(None) + 8;
@@ -47,12 +101,12 @@ impl Call {
                 }
                 for i in 0..n {
                     charges.push(Some(SocketCharge::new(
-                        allowance.clone(),
+                        ledger.clone(),
                         key + i as u64,
                         charge.partition(per_member),
                     )));
                 }
-                let charge = SocketCharge::new(allowance, key + n as u64, charge);
+                let charge = SocketCharge::new(ledger, key + n as u64, charge);
                 let waiters = super::run_state(files.registry.run_grants())
                     .waiters
                     .clone();
@@ -109,7 +163,7 @@ impl Call {
                         pool,
                         readiness,
                         _kernel: kernel,
-                        _charge: SocketCharge::new(allowance, key, self.charge.take().unwrap()),
+                        _charge: SocketCharge::new(ledger, key, self.charge.take().unwrap()),
                     }),
                     provider: self.provider,
                     rules: self.rules.clone(),

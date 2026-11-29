@@ -2,7 +2,9 @@ use super::*;
 
 /// Set by the choice law for the fresh process it runs this test in.
 const EXPECT_ENV: &str = "HIRSEL_NET_REACTOR_LAW_EXPECT";
+
 const REFUSE_ENV: &str = "HIRSEL_NET_REACTOR_LAW_REFUSE";
+const BACKEND_ENV: &str = "HIRSEL_NET_REACTOR_LAW_BACKEND";
 
 /// Make this thread's `io_uring_setup` fail with EPERM, as a container's
 /// seccomp profile does.
@@ -52,7 +54,24 @@ fn the_reactor_this_process_chose() {
     if std::env::var_os(REFUSE_ENV).is_some() {
         refuse_io_uring_setup();
     }
-    assert_eq!(reactor().unwrap().name(), expected);
+    let configured = std::env::var(BACKEND_ENV).unwrap();
+    let input = format!("host_v1.Network(udp: Some(UdpSettings(backend: Some({configured}))))");
+    let settings = NetworkSettings::read(input.as_bytes());
+    if expected == "document refusal" {
+        assert!(matches!(settings, Err(plan::SettingsRefusal::Document(_))));
+        return;
+    }
+    let selected = reactor_with(settings.unwrap().bind(ReactorPlan::DEFAULT).unwrap());
+    if expected == "provider refusal" {
+        assert!(
+            selected
+                .unwrap_err()
+                .to_string()
+                .contains("host.udp.backend")
+        );
+        return;
+    }
+    assert_eq!(selected.unwrap().name(), expected);
     let mut sockets = Sockets::default();
     let (socket, mut peer) = UnixStream::pair().unwrap();
     socket.set_nonblocking(true).unwrap();
@@ -74,7 +93,14 @@ fn an_unset_reactor_takes_io_uring_where_offered_and_epoll_where_refused() {
     } else {
         "epoll"
     };
-    for (refused, expected) in [(false, offered), (true, "epoll")] {
+    for (backend, refused, expected) in [
+        ("Auto", false, offered),
+        ("Auto", true, "epoll"),
+        ("Epoll", false, "epoll"),
+        ("IoUring", true, "provider refusal"),
+        ("Kqueue", false, "provider refusal"),
+        ("Unknown", false, "document refusal"),
+    ] {
         let mut child = std::process::Command::new(std::env::current_exe().unwrap());
         child
             .args([
@@ -83,7 +109,8 @@ fn an_unset_reactor_takes_io_uring_where_offered_and_epoll_where_refused() {
                 "--ignored",
                 "--nocapture",
             ])
-            .env_remove(REACTOR_ENV)
+            .env_remove("HIRSEL_NETWORK_SETTINGS")
+            .env(BACKEND_ENV, backend)
             .env(EXPECT_ENV, expected);
         if refused {
             child.env(REFUSE_ENV, "1");

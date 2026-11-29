@@ -922,6 +922,30 @@ Net binds this `u32` when creating the reactor. The io_uring per-ring reap limit
 
 Net binds this `PollOrder` when creating the reactor. Rotating starts with a waiting direct reader when both kinds of source are present. RotatingGroupsFirst starts with the groups. Both alternate groups and direct readers and rotate runnable groups. Any other case refuses decoding.
 
+<a id="host-udp-kernel-bytes"></a>
+
+## `host.udp.kernel_bytes`
+
+The native host binds this `u64` at the first native UDP open. Defaults to 67,108,864 bytes per native host process. Each socket, including a group's single socket, reserves its nominal kernel queues from the shared allowance. Zero disables native UDP opens. An unfunded reservation returns Exhausted before creating a descriptor.
+
+<a id="host-udp-backend"></a>
+
+## `host.udp.backend`
+
+The native host binds this `UdpBackend` when creating the reactor. Defaults to Auto, which selects supported io_uring on Linux or uses epoll, and kqueue on macOS. Epoll, IoUring and Kqueue request that backend explicitly. Incompatible or unavailable explicit providers refuse reactor creation.
+
+<a id="host-udp-ingress-measure"></a>
+
+## `host.udp.ingress_measure`
+
+The native host binds this `bool` when opening ingress rules. Defaults to false. True enables the per-grant ingress discard counter. Invalid booleans refuse decoding.
+
+<a id="host-udp-group-measure"></a>
+
+## `host.udp.group_measure`
+
+The native host binds this `bool` when creating the reactor. Defaults to false. True enables group queue counters and capture-to-delivery timing. Invalid booleans refuse decoding.
+
 <a id="host-net-send-messages"></a>
 
 ## `host.net.send_messages`
@@ -969,6 +993,48 @@ The object client binds this `u64` when preparing its refresh source. Defaults t
 ## `host.credentials.retry_initial_ms`
 
 The object client binds this `u64` when preparing its refresh source. Defaults to 100 milliseconds. Zero, delays too large to express in nanoseconds and delays longer than the configured lead refuse the refresh source.
+
+<a id="host-http-client-redirects"></a>
+
+## `host.http_client.redirects`
+
+The HTTP client binds this `Redirects` when opening the pool. Defaults to Follow(10). Return delivers the first redirect response. Follow(n) permits n redirects up to 255. Any other case or an out-of-range count refuses decoding.
+
+<a id="host-http-client-body-max"></a>
+
+## `host.http_client.body_max`
+
+The HTTP client binds this `u64` when opening the pool. Defaults to the author's body ceiling. Accepts zero through that ceiling in bytes. Widening it refuses with BodyMax. Both encoded and decoded responses remain bounded.
+
+<a id="host-http-client-max-window"></a>
+
+## `host.http_client.max_window`
+
+The HTTP client binds this `u64` when opening the pool. Defaults to 8,388,608 bytes. Accepts 1 through 4,123,168,604,160, the largest Zstd frame window. Other values refuse with Window.
+
+<a id="host-http-client-conns-max"></a>
+
+## `host.http_client.conns_max`
+
+The HTTP client binds this `u16` when opening the pool. Defaults to 100. Accepts 1 through 65,535 concurrent dials, leased or idle connections together. Zero refuses with Connections. An unfunded pool refuses with Budget.
+
+<a id="host-http-client-waiters-max"></a>
+
+## `host.http_client.waiters_max`
+
+The HTTP client binds this `u16` when opening the pool. Defaults to 256. Accepts zero through 65,535 waiting requests. A saturated queue returns Busy. An unfunded pool refuses with Budget.
+
+<a id="host-http-client-idle-ns"></a>
+
+## `host.http_client.idle_ns`
+
+The HTTP client binds this `u64` when opening the pool. Defaults to 90,000,000,000 nanoseconds. Zero expires idle entries at the next selection. Negative or unrepresentable durations refuse decoding.
+
+<a id="host-http-client-decode"></a>
+
+## `host.http_client.decode`
+
+The HTTP client binds this `bool` when opening the pool. Defaults to true. False turns off automatic coding negotiation and decoding. Invalid booleans refuse decoding.
 
 <a id="place-quic-retry-life"></a>
 
@@ -1191,3 +1257,57 @@ TURN binds this `u16` at relay creation. Default 10 key derivations per second p
 ## `place.turn.idle_timeout`
 
 TURN binds this `u32` at relay creation. Default 3,600,000 milliseconds. Zero or a value above 2,147,483,647 refuses with IdleTimeout. The timeout in milliseconds must be at least 1,000 times lifetime_max_s; a shorter timeout refuses with IdleTimeoutBelowLifetimeMax.
+
+<a id="host-fleet-transport-max-idle-ms"></a>
+
+## `host.fleet.transport.max_idle_ms`
+
+Fleet binds this `u32` when opening host links. Defaults to 5,000 milliseconds. A nonzero u32 bounds QUIC idle time. Zero refuses with IdleTime.
+
+<a id="host-fleet-transport-max-datagram-frame"></a>
+
+## `host.fleet.transport.max_datagram_frame`
+
+Fleet binds this `u16` when opening host links. Defaults to a 1,152-byte QUIC frame. With the default CID width, accepts 1,067 through 1,171 bytes. A frame must carry Fleet's largest RPC at the base path MTU or open returns DatagramFrame.
+
+<a id="host-fleet-transport-max-gaps"></a>
+
+## `host.fleet.transport.max_gaps`
+
+Fleet binds this `u16` when opening host links. Defaults to 8 disjoint gaps. The QUIC stream policy accepts any u16. Fleet grants zero streams.
+
+<a id="host-fleet-transport-congestion-controller"></a>
+
+## `host.fleet.transport.congestion_controller`
+
+Fleet binds this `quic.Controller` when opening host links. Defaults to Cubic. NewReno is also supported. Other cases refuse decoding.
+
+<a id="host-fleet-transport-connections"></a>
+
+## `host.fleet.transport.connections`
+
+Fleet binds this `u32` when opening host links. Defaults to 128 simultaneous connections. Zero refuses with Connections. A route table that cannot be funded refuses with Transport(Capacity).
+
+<a id="host-fleet-transport-unvalidated"></a>
+
+## `host.fleet.transport.unvalidated`
+
+Fleet binds this `u32` when opening host links. Defaults to 16 simultaneous unvalidated connections. Zero and values above connections refuse with Unvalidated. An unfunded initial route table refuses with Transport(Capacity).
+
+<a id="host-fleet-transport-datagram-bytes"></a>
+
+## `host.fleet.transport.datagram_bytes`
+
+Fleet binds this `u32` when opening host links. Defaults to 65,536 received payload bytes per endpoint round. Values below the selected frame maximum refuse with DatagramBudget.
+
+<a id="host-fleet-transport-retry-policy"></a>
+
+## `host.fleet.transport.retry_policy`
+
+Fleet binds this `quic.RetryPolicy` when opening host links. Defaults to Above half the unvalidated limit, or Above(8) at the default limit. Always and Never are supported. Above at or above the unvalidated limit refuses through QUIC's RetryThreshold.
+
+<a id="host-fleet-transport-max-mtu"></a>
+
+## `host.fleet.transport.max_mtu`
+
+Fleet binds this `u16` when opening host links. Defaults to 1,280 bytes. A value outside QUIC's 1,200 through 65,527 bytes refuses with Mtu.

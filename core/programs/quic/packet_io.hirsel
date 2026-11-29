@@ -78,13 +78,19 @@ fn open_with(opener: packet.Opener, number: u64, sealed: Bytes, aad_len: u64, mu
     }
 }
 
+const PACKET_TAG_BYTES: u64 = 16
+
+fn short_header_size(cid_len: u64) -> u64 {
+    1 + cid_len + 4
+}
+
 /// The header begin_packet writes for a packet of at most `limit` bytes: RFC 9000
 /// §17.3.1's short header, or §17.2's long header whose Length is at most `limit`, each
 /// with a 4-byte packet number.
 fn header_size(kind: codec.PacketKind, dest: Bytes, source: Bytes, token: Bytes, limit: u64) ->
     u64 {
     if kind == OneRtt {
-        return 1 + list.len(dest) + 4
+        return short_header_size(list.len(dest))
     }
     let token_field = if kind == Initial {
         varint_width(list.len(token)) + list.len(token)
@@ -99,7 +105,7 @@ fn header_size(kind: codec.PacketKind, dest: Bytes, source: Bytes, token: Bytes,
 /// size packets by it.
 fn payload_room(kind: codec.PacketKind, dest: Bytes, source: Bytes, token: Bytes, limit: u64) ->
     u64 {
-    let overhead = header_size(kind, dest, source, token, limit) + 16
+    let overhead = header_size(kind, dest, source, token, limit) + PACKET_TAG_BYTES
     limit - order.min(limit, overhead)
 }
 

@@ -398,9 +398,10 @@ pub use grant::{
 mod reactor;
 pub mod ready;
 pub use reactor::{
-    FileEntry, FileRequest, Here, Poller, REACTOR_ENV, RESERVED_UNIT, Reactor, ReactorPlan,
-    SEND_ZC_ENV, SHARED_UNIT_SHIFT, SocketTransfer, Sockets, TxSlot, TxState, UdpMember, file_ring,
-    imds_ttl_s, reactor, slot_pollers, slot_readiness_pollers,
+    FileEntry, FileRequest, Here, Poller, RESERVED_UNIT, Reactor, ReactorPlan, SEND_ZC_ENV,
+    SHARED_UNIT_SHIFT, SocketTransfer, Sockets, TxSlot, TxState, UdpBackend, UdpMember,
+    UdpSettings, file_ring, imds_ttl_s, reactor, slot_pollers, slot_readiness_pollers, udp_backend,
+    udp_settings,
 };
 /// Whether the process opted into collecting reactor and scheduler diagnostics.
 #[inline]

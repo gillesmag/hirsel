@@ -26,7 +26,7 @@ pub(crate) use epoll as sys;
 pub(crate) use kqueue as sys;
 mod plan;
 use plan::{NetworkSettings, TurnPlan};
-pub use plan::{ReactorPlan, slot_pollers, slot_readiness_pollers};
+pub use plan::{ReactorPlan, UdpBackend, UdpSettings, slot_pollers, slot_readiness_pollers};
 mod udp_group;
 #[cfg(target_os = "linux")]
 mod uring;
@@ -104,10 +104,6 @@ impl Reactor {
     }
 }
 
-/// `auto`, and an unset variable, use io_uring when this kernel allows it and
-/// its release is at least 6.13, and epoll otherwise; `epoll` forces epoll and
-/// `io_uring` forces io_uring.
-pub const REACTOR_ENV: &str = "HIRSEL_NET_REACTOR";
 static CHOSEN: OnceLock<Result<Reactor, String>> = OnceLock::new();
 
 /// When an io_uring ring sends from runtime slots zero-copy (`IORING_OP_SEND_ZC`):
@@ -218,6 +214,16 @@ pub fn imds_ttl_s() -> io::Result<u32> {
     NetworkSettings::configured().map(NetworkSettings::imds_ttl_s)
 }
 
+/// Read the process's typed UDP policy before opening native sockets.
+pub fn udp_settings() -> io::Result<UdpSettings> {
+    NetworkSettings::configured().map(|settings| settings.udp)
+}
+
+/// Read the requested provider before planning its kernel resources.
+pub fn udp_backend() -> io::Result<UdpBackend> {
+    NetworkSettings::configured().map(|settings| settings.backend)
+}
+
 pub(crate) fn tls_settings() -> io::Result<crate::tls::Settings> {
     NetworkSettings::configured().map(|settings| settings.tls)
 }
@@ -238,58 +244,49 @@ fn reactor_with(plan: ReactorPlan) -> io::Result<Reactor> {
         })
 }
 
-/// Darwin has one reactor; `auto` and `kqueue` name it.
 #[cfg(target_vendor = "apple")]
-fn choose(_plan: ReactorPlan) -> Result<Reactor, String> {
-    match std::env::var_os(REACTOR_ENV) {
-        Some(v) if v != "auto" && v != "kqueue" => Err(format!(
-            "{REACTOR_ENV}={} is not a reactor; use auto or kqueue",
-            v.to_string_lossy()
-        )),
-        _ => Ok(Reactor::Kqueue),
+fn choose(plan: ReactorPlan) -> Result<Reactor, String> {
+    match plan.backend {
+        UdpBackend::Auto | UdpBackend::Kqueue => Ok(Reactor::Kqueue),
+        _ => Err("host.udp.backend: macOS supports Auto and Kqueue".into()),
     }
 }
 
 #[cfg(target_os = "linux")]
 fn choose(plan: ReactorPlan) -> Result<Reactor, String> {
-    {
-        {
-            let send_zc = match std::env::var_os(SEND_ZC_ENV) {
-                None => SendZc::Auto,
-                Some(v) if v == "auto" => SendZc::Auto,
-                Some(v) if v == "always" => SendZc::Always,
-                Some(v) if v == "never" => SendZc::Never,
-                Some(v) => {
-                    return Err(format!(
-                        "{SEND_ZC_ENV}={} is not a choice; use auto, always or never",
-                        v.to_string_lossy()
-                    ));
-                }
-            };
-            let _ = SEND_ZC.set(send_zc);
-            let forced = match std::env::var_os(REACTOR_ENV) {
-                Some(v) if v == "epoll" => return Ok(Reactor::Epoll),
-                Some(v) if v == "io_uring" => true,
-                Some(v) if v != "auto" => {
-                    return Err(format!(
-                        "{REACTOR_ENV}={} is not a reactor; use auto, epoll or io_uring",
-                        v.to_string_lossy()
-                    ));
-                }
-                _ => false,
-            };
-            if plan.force_epoll || (!forced && !release_allows_uring(&kernel_release())) {
-                return Ok(Reactor::Epoll);
-            }
-            match Uring::open_with(plan) {
-                Ok(probed) => {
-                    *PROBED.lock().unwrap_or_else(|e| e.into_inner()) = Some(probed);
-                    Ok(Reactor::IoUring)
-                }
-                Err(e) if forced => Err(format!("{REACTOR_ENV}=io_uring: {e}")),
-                Err(_) => Ok(Reactor::Epoll),
-            }
+    let send_zc = match std::env::var_os(SEND_ZC_ENV).as_deref() {
+        None => SendZc::Auto,
+        Some(v) if v == "auto" => SendZc::Auto,
+        Some(v) if v == "always" => SendZc::Always,
+        Some(v) if v == "never" => SendZc::Never,
+        Some(v) => {
+            return Err(format!(
+                "{SEND_ZC_ENV}={} is not a choice; use auto, always or never",
+                v.to_string_lossy()
+            ));
         }
+    };
+    let _ = SEND_ZC.set(send_zc);
+    let forced = match plan.backend {
+        UdpBackend::Epoll => return Ok(Reactor::Epoll),
+        UdpBackend::IoUring => true,
+        UdpBackend::Auto => false,
+        UdpBackend::Kqueue => return Err("host.udp.backend: Kqueue requires macOS".into()),
+    };
+    if plan.force_epoll || !release_allows_uring(&kernel_release()) {
+        return if forced {
+            Err("host.udp.backend: IoUring requires Linux 6.13 or later and a funded ring".into())
+        } else {
+            Ok(Reactor::Epoll)
+        };
+    }
+    match Uring::open_with(plan) {
+        Ok(probed) => {
+            *PROBED.lock().unwrap_or_else(|e| e.into_inner()) = Some(probed);
+            Ok(Reactor::IoUring)
+        }
+        Err(e) if forced => Err(format!("host.udp.backend: IoUring: {e}")),
+        Err(_) => Ok(Reactor::Epoll),
     }
 }
 

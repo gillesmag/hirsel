@@ -270,10 +270,3 @@ fn client_retry(mut e: Endpoint, now: u64, from: Addr, h: codec.Header, wire: By
         enqueue_ready(mut e, i)
     }
 }
-
-fn server_side(e: Endpoint) -> bool {
-    match e.server {
-        Some(_) => true,
-        None => false,
-    }
-}

@@ -48,6 +48,7 @@ pub enum Captured<'a> {
 
 pub struct ReceivePool {
     options: Options,
+    timestamp: Option<fn() -> u64>,
     slots: Box<[MaybeUninit<u64>]>,
     free: Vec<usize>,
     queue: VecDeque<Record>,
@@ -55,6 +56,13 @@ pub struct ReceivePool {
 
 impl ReceivePool {
     pub fn new(options: Options) -> io::Result<Self> {
+        Self::with_timestamp(options, None)
+    }
+
+    pub(crate) fn with_timestamp(
+        options: Options,
+        timestamp: Option<fn() -> u64>,
+    ) -> io::Result<Self> {
         let words = options.slots() * (options.slot_bytes() / 8);
         let exhausted = |_| socket_error(libc::ENOMEM);
         let slots = super::resident(words, MaybeUninit::uninit)?;
@@ -67,6 +75,7 @@ impl ReceivePool {
             .map_err(exhausted)?;
         Ok(Self {
             options,
+            timestamp,
             slots,
             free,
             queue,
@@ -141,7 +150,7 @@ impl ReceivePool {
         let received =
             checked(unsafe { host::receive(socket.as_fd().as_raw_fd(), &mut messages[..count]) })?
                 as usize;
-        let captured_at = super::measure::clock();
+        let captured_at = self.timestamp.map_or(0, |clock| clock());
         for (i, message) in messages[..received].iter().enumerate() {
             let slot = self.free[free - 1 - i];
             let length = message.msg_len as usize;
@@ -160,14 +169,15 @@ impl ReceivePool {
             let peer = peer.filter(|&peer| {
                 metadata.is_some()
                     && ingress.is_none_or(|rules| {
-                        let whole = stride.map_or(1, |stride| {
-                            if captured == length {
-                                length.div_ceil(stride)
-                            } else {
-                                captured / stride
-                            }
-                        });
-                        rules.permits_ingress(peer, whole as u64)
+                        rules.permits_ingress(peer, || {
+                            stride.map_or(1, |stride| {
+                                if captured == length {
+                                    length.div_ceil(stride)
+                                } else {
+                                    captured / stride
+                                }
+                            }) as u64
+                        })
                     })
             });
             self.queue.push_back(Record {

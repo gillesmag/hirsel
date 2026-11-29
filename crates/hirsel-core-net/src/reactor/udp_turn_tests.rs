@@ -178,11 +178,42 @@ fn network_turn_settings_refuse_invalid_work_and_rotate_funded_sources() {
     );
 
     let options = Options::new(8, 65_792).unwrap();
-    let plan =
-        read("udp_batch: Some(2), udp_bytes: Some(65536), poll_order: Some(RotatingGroupsFirst)")
-            .unwrap()
-            .bind(super::super::ReactorPlan::readiness())
-            .unwrap();
+    for field in ["ingress_measure", "group_measure"] {
+        let input = format!("host_v1.Network(udp: Some(UdpSettings({field}: Some(1))))");
+        assert!(matches!(
+            NetworkSettings::read(input.as_bytes()),
+            Err(SettingsRefusal::Document(_))
+        ));
+    }
+    for bytes in ["-1", "18446744073709551616"] {
+        let input = format!("host_v1.Network(udp: Some(UdpSettings(kernel_bytes: Some({bytes}))))");
+        assert!(matches!(
+            NetworkSettings::read(input.as_bytes()),
+            Err(SettingsRefusal::Document(_))
+        ));
+    }
+    let input = b"host_v1.Network(
+        udp: Some(UdpSettings(group_measure: Some(true), ingress_measure: Some(true))),
+        net: Some(NetSettings(udp_batch: Some(2), udp_bytes: Some(65536),
+            poll_order: Some(RotatingGroupsFirst))))";
+    let settings = NetworkSettings::read(input).unwrap();
+    let peer = "127.0.0.1:443".parse().unwrap();
+    let ordinary = crate::udp::UdpRules::new([], false);
+    assert!(!ordinary.permits_ingress(peer, || panic!("serving must not count discards")));
+    let observed = crate::udp::UdpRules::new([], settings.udp.ingress_measure);
+    let mut measured = false;
+    assert!(!observed.permits_ingress(peer, || {
+        measured = true;
+        1
+    }));
+    assert!(
+        measured,
+        "the configured observer counts the denied datagram"
+    );
+
+    let plan = settings
+        .bind(super::super::ReactorPlan::readiness())
+        .unwrap();
     let poller = Poller::new_readiness_with(plan).unwrap();
     let socket = Socket::open(false, options).unwrap();
     let to = socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
@@ -211,10 +242,16 @@ fn network_turn_settings_refuse_invalid_work_and_rotate_funded_sources() {
         "the group gets the first turn"
     );
     let reader = member.reader();
-    let Some(Captured::Datagram { payload, .. }) = reader.front() else {
+    let Some(Captured::Datagram {
+        payload,
+        captured_at,
+        ..
+    }) = reader.front()
+    else {
         panic!("the first turn must admit one full receive room");
     };
     assert_eq!(payload, b"a");
+    assert!(captured_at > 0, "the opened group timestamps real captures");
     reader.advance();
     assert!(reader.front().is_none(), "a second full slot does not fit");
     poller.dispatch_udp_slot(&mut []);

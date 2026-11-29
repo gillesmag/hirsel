@@ -47,7 +47,10 @@ class Guest:
         self.trace = self.vol.root / 'syscalls'
         init = run(FIXTURE, 'init', cwd=self.vol.store).decode()
         reactor = os.environ.get('HIRSEL_CHAOS_REACTOR', 'auto' if fault == 'ring' else 'epoll')
-        env = dict(os.environ, HIRSEL_NET_REACTOR=reactor, HIRSEL_UNTIED='2')
+        backend = {'epoll': 'Epoll', 'auto': 'Auto', 'io_uring': 'IoUring'}[reactor]
+        settings = self.vol.root / 'network.hcfg'
+        settings.write_text(f'host_v1.Network(udp: Some(UdpSettings(backend: Some({backend}))))')
+        env = dict(os.environ, HIRSEL_NETWORK_SETTINGS=str(settings), HIRSEL_UNTIED='2')
         cmd = [str(FIXTURE), 'serve']
         if fault.startswith('space-'):
             run('cc', '-shared', '-O2', '-fPIC', HERE / 'fill.c', '-ldl', '-o', self.vol.root / 'fill.so')

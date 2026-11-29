@@ -10,6 +10,11 @@ pub type OpResult: codec + key + send = Granted(lease_directory.LeaseGrant) | Fo
 pub type PlaceWire: codec + key + send = PlaceOp(u64, u64, ClientOp) | PlaceReply(u64, u64,
     OpResult)
 
+const RPC_BODY_MAX: u64 = 1024
+
+// PlaceFrame has the largest envelope: four u64 fields, the case tag and the byte count.
+const FLEET_PAYLOAD_MAX: u64 = RPC_BODY_MAX + 4 * 8 + 2 * 4
+
 type Body: codec + send = Join | Fetch(u64) | Row(Member, Observation) | Rpc(nonce: u64,
     data: Bytes) | PlaceFrame(u64, u64, Bytes)
 
@@ -51,7 +56,7 @@ pub fn rpc(mut h: HostLinks, dst: u64, nonce: u64, take data: Bytes) -> Result[(
     let Some(m) = member(h, dst) else {
         return Error(NotConnected)
     }
-    if !may_rpc(h, dst) || m.status == Invited || list.len(data) > 1024 {
+    if !may_rpc(h, dst) || m.status == Invited || list.len(data) > RPC_BODY_MAX {
         return Error(BadFrame)
     }
     transmit(mut h, dst, Rpc(nonce, data: take data))
@@ -85,7 +90,7 @@ pub fn place_send_to(mut h: HostLinks, dst: u64, incarnation: u64, nonce: u64,
     let place_codec: std.codec.Codec[PlaceWire] = std.codec.of()
     let mut raw: Bytes = list.new()
     std.codec.encode(place_codec, msg, mut raw) ?=> |_| BadFrame
-    if list.len(raw) > 1024 {
+    if list.len(raw) > RPC_BODY_MAX {
         return Error(BadFrame)
     }
     transmit(mut h, dst, PlaceFrame(m.incarnation, nonce, take raw))
@@ -152,13 +157,13 @@ fn receive_frame(mut h: HostLinks, handle: quic.ConnectionHandle, packet: quic.P
             }
         },
         Rpc(nonce: nonce, data: take data) => {
-            if may_rpc(h, m.node) && list.len(data) <= 1024 {
+            if may_rpc(h, m.node) && list.len(data) <= RPC_BODY_MAX {
                 list.push(mut out, Message(node: m.node, incarnation: m.incarnation, nonce,
                     data: take data))
             }
         },
         PlaceFrame(receiver, nonce, take data) => {
-            if receiver == h.incarnation && place_member(h) && list.len(data) <= 1024 {
+            if receiver == h.incarnation && place_member(h) && list.len(data) <= RPC_BODY_MAX {
                 let place_codec: std.codec.Codec[PlaceWire] = std.codec.of()
                 if let Ok(take place) = std.codec.decode(place_codec, data) {
                     list.push(mut out, PlaceMessage(node: m.node, incarnation: m.incarnation, nonce,

@@ -418,7 +418,10 @@ For a tokenless Initial eligible for Retry under QUIC-2, `Always` sends Retry,
 `Never` skips it and `Above(n)` sends it while at least `n` handshakes are in progress.
 `endpoint` returns `RetrySetting(RetryThreshold)` for `Above(n)` with `n ≥ unvalidated`.
 It returns `Config` for `unvalidated > connections`, `members = 0` or `member ≥ members`.
-A CID length outside 3 to 20 gives `CidSetting(CidLength)`. Retry uses the v1
+A CID length outside 3 to 20 gives `CidSetting(CidLength)`. An endpoint that also accepts
+incoming connections routes Retry to an outgoing connection by destination CID. The
+connection checks its role, peer address and the original destination CID before accepting
+the Retry. Retry uses the v1
 integrity tag in RFC 9001 §5.8. `connections` bounds live connections per endpoint and
 `unvalidated` bounds handshakes in progress.
 

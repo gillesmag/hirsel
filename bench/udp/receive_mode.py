@@ -100,10 +100,13 @@ def sample(args, shape, label, profile):
     start = time.monotonic_ns() + 300_000_000
     end = start + 1_000_000_000
     stop = end + 100_000_000
+    config = (args.output / "network.hcfg").resolve()
+    group_measure = "true" if shape == "group" else "false"
+    config.write_text("host_v1.Network(udp: Some(UdpSettings("
+                      f"backend: Some(IoUring), group_measure: Some({group_measure}))))")
     env = os.environ | {
-        "HIRSEL_NET_REACTOR": "io_uring",
+        "HIRSEL_NETWORK_SETTINGS": str(config),
         "HIRSEL_UDP_MEASURE_CLOCK": "1",
-        "HIRSEL_UDP_MEASURE_GROUP": "1" if shape == "group" else "0",
     }
     env.pop("HIRSEL_UNTIED", None)
     rx_env = env | {"HIRSEL_UNTIED": "3"} if shape == "group" else env

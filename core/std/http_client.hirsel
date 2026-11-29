@@ -948,6 +948,53 @@ fn relay_next(mut r: Relaying) -> Result[Option[Bytes], Error] waits {
 
 pub type Redirects: key + send = Follow(u8) | Return
 
+pub type PoolSettings {
+    /// Defaults to Follow(10). Return delivers the first redirect response. Follow(n) permits n redirects up to 255. Any other case or an out-of-range count refuses decoding.
+    redirects: Option[Redirects],
+    /// Defaults to the author's body ceiling. Accepts zero through that ceiling in bytes. Widening it refuses with BodyMax. Both encoded and decoded responses remain bounded.
+    body_max: Option[u64],
+    /// Defaults to 8,388,608 bytes. Accepts 1 through 4,123,168,604,160, the largest Zstd frame window. Other values refuse with Window.
+    max_window: Option[u64],
+    /// Defaults to 100. Accepts 1 through 65,535 concurrent dials, leased or idle connections together. Zero refuses with Connections. An unfunded pool refuses with Budget.
+    conns_max: Option[u16],
+    /// Defaults to 256. Accepts zero through 65,535 waiting requests. A saturated queue returns Busy. An unfunded pool refuses with Budget.
+    waiters_max: Option[u16],
+    /// Defaults to 90,000,000,000 nanoseconds. Zero expires idle entries at the next selection. Negative or unrepresentable durations refuse decoding.
+    idle_ns: Option[u64],
+    /// Defaults to true. False turns off automatic coding negotiation and decoding. Invalid booleans refuse decoding.
+    decode: Option[bool],
+}
+
+pub type LimitError: key = BodyMax | Window | Connections
+
+pub type PoolError = Settings(LimitError) | Budget(Capacity) | PoolSize
+
+pub fn read_pool_settings(input: Bytes, budget: data.Limits) -> Result[PoolSettings,
+    data.DataError] {
+    let witness: data.Witness[PoolSettings] = data.witness("host_http_client")
+    data.decode(witness, input, budget)
+}
+
+fn setting[T: plain](choice: Option[T], otherwise: T) -> T {
+    match choice {
+        Some(value) => value,
+        None => otherwise,
+    }
+}
+
+pub fn bind_limits(author: Limits, cfg: PoolSettings) -> Result[Limits, LimitError] {
+    let body_max = setting(cfg.body_max, author.body_max)
+    if body_max > author.body_max {
+        return Error(BodyMax)
+    }
+    let resolved = Limits(redirects: setting(cfg.redirects, author.redirects), body_max,
+        max_window: setting(cfg.max_window, author.max_window), conns_max: setting(cfg.conns_max,
+        author.conns_max), waiters_max: setting(cfg.waiters_max, author.waiters_max),
+        idle_ns: setting(cfg.idle_ns, author.idle_ns), decode: setting(cfg.decode, author.decode))
+    check_limits(resolved)?
+    Ok(resolved)
+}
+
 pub type Limits: send {
     redirects: Redirects,
     body_max: u64,
@@ -963,10 +1010,20 @@ pub fn limits(body_max: u64) -> Limits {
         idle_ns: 90000000000, decode: true)
 }
 
+pub fn check_limits(cfg: Limits) -> Result[(), LimitError] {
+    if cfg.max_window == 0 || cfg.max_window > 4123168604160 {
+        return Error(Window)
+    }
+    if cfg.conns_max == 0 {
+        return Error(Connections)
+    }
+    Ok(())
+}
+
 pub type Pool = http_fetch.Pool
 
 pub fn pool(n: Net, c: Clock, tasks: Tasks, take trust: Trust, cfg: Limits) -> Result[Pool,
-    Capacity] {
+    PoolError] {
     http_fetch.pool(n, c, tasks, take trust, cfg)
 }
 

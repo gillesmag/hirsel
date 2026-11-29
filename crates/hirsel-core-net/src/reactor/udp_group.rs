@@ -366,7 +366,9 @@ impl Poller {
         ready: impl Fn(u64) + Send + Sync + 'static,
         retire: impl FnMut(usize) + Send + 'static,
     ) -> io::Result<Vec<UdpMember>> {
-        let pool = ReceivePool::new(options)?;
+        let measure_group = self.turn_plan.group_measure;
+        let timestamp = measure_group.then_some(measure::clock as fn() -> u64);
+        let pool = ReceivePool::with_timestamp(options, timestamp)?;
         let mut groups = self
             .udp_groups
             .get_or_init(Default::default)
@@ -382,7 +384,7 @@ impl Poller {
             tag,
             writers: WriterList::new(members.get()),
             ready: Box::new(ready),
-            measure: measure::Group::new(usize::from(members.get())),
+            measure: measure_group.then(|| measure::Group::new(usize::from(members.get()))),
         });
         let count = usize::from(members.get());
         let mut queues = Vec::new();

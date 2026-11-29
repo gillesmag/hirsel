@@ -3,7 +3,7 @@ use super::Unit;
 pub(super) use crate::host::envelope::HostEnvelope;
 use crate::host::envelope::{HAS_IO_URING, min_limit};
 use hirsel_core_layout::stack::RESERVATION;
-use hirsel_core_net::{REACTOR_ENV, RESERVED_UNIT, ReactorPlan, ready::Event};
+use hirsel_core_net::{RESERVED_UNIT, ReactorPlan, UdpBackend, ready::Event};
 
 const KIB: usize = 1024;
 const MIB: usize = KIB * KIB;
@@ -17,13 +17,12 @@ pub(super) enum ReactorChoice {
 }
 
 impl ReactorChoice {
-    pub(super) fn from_env() -> Self {
-        match std::env::var_os(REACTOR_ENV).as_deref() {
-            Some(v) if HAS_IO_URING && v == "io_uring" => Self::IoUring,
-            Some(v) if v == "epoll" => Self::Readiness,
-            _ if HAS_IO_URING => Self::Auto,
+    pub(super) fn configured() -> std::io::Result<Self> {
+        Ok(match hirsel_core_net::udp_backend()? {
+            UdpBackend::IoUring if HAS_IO_URING => Self::IoUring,
+            UdpBackend::Auto if HAS_IO_URING => Self::Auto,
             _ => Self::Readiness,
-        }
+        })
     }
 }
 

@@ -384,6 +384,26 @@ poll individual slots, so recovery from a lost update uses bounded requests. Vol
 observations carry the controller incarnation and observation time. A delayed observation
 cannot replace a newer one. Health has no role in placement authority or directory leases.
 
+Each host binds its Fleet transport profile when it opens the peer links.
+[`host.fleet.transport.max_idle_ms`](../operator-settings.md#host-fleet-transport-max-idle-ms)
+bounds QUIC idle time.
+[`host.fleet.transport.max_datagram_frame`](../operator-settings.md#host-fleet-transport-max-datagram-frame)
+must fit the base path MTU and carry the largest Fleet envelope.
+[`host.fleet.transport.max_gaps`](../operator-settings.md#host-fleet-transport-max-gaps)
+and [`host.fleet.transport.congestion_controller`](../operator-settings.md#host-fleet-transport-congestion-controller)
+use QUIC's flow policy. Fleet advertises zero streams and needs no stream grants.
+[`host.fleet.transport.connections`](../operator-settings.md#host-fleet-transport-connections)
+and [`host.fleet.transport.unvalidated`](../operator-settings.md#host-fleet-transport-unvalidated)
+must fit QUIC's CID routing and initial tables.
+[`host.fleet.transport.datagram_bytes`](../operator-settings.md#host-fleet-transport-datagram-bytes)
+must fund one largest frame in a receive round.
+[`host.fleet.transport.retry_policy`](../operator-settings.md#host-fleet-transport-retry-policy)
+is checked against the unvalidated limit.
+[`host.fleet.transport.max_mtu`](../operator-settings.md#host-fleet-transport-max-mtu)
+bounds path discovery. The same profile supplies the listener and every dial on the host.
+A connection becomes a Fleet link only after authenticating the roster pin and confirming
+the negotiated path and peer frame can carry the Fleet envelope.
+
 Each host uses one UDP socket. Workers dial the controller and the lower-numbered worker
 in each worker pair. Withdrawing a row closes its live handle and removes its pin from
 incoming handshakes. Live handles expire after 30 seconds of suspend-inclusive time.

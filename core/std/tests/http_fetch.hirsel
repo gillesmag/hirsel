@@ -575,15 +575,58 @@ fn wait_for_lease(take w: Waiter) -> bool waits {
 // the parked connection with no new dial (the peer accepts once).
 // expect: run fetch_pool_waiters(network) = true
 fn fetch_pool_waiters(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let budget = data.Limits(input_bytes: 4096, depth: 16, nodes: 128, collection: 16,
+        decoded_bytes: 4096, comparison_bytes: 4096, diagnostics: 1024)
+    for text in[b"redirects: Some(Follow(256))", b"redirects: Some(Skip)",
+        b"waiters_max: Some(65536)", b"conns_max: Some(65536)", b"idle_ns: Some(-1)",
+        b"decode: Some(1)", b"body_max: Some(-1)"] {
+        let mut doc: Bytes = clone(b"host_http_client.PoolSettings(")
+        list.append(mut doc, text)
+        list.push(mut doc, b')')
+        if let Ok(_) = http_client.read_pool_settings(doc, budget) {
+            return false
+        }
+    }
+    let author = http_client.limits(1024)
+    let body_max: http_client.LimitError = BodyMax
+    let window: http_client.LimitError = Window
+    let connections: http_client.LimitError = Connections
+    let rejected =[(b"host_http_client.PoolSettings(body_max: Some(1025))", body_max), (
+        b"host_http_client.PoolSettings(max_window: Some(0))", window), (
+        b"host_http_client.PoolSettings(max_window: Some(4123168604161))", window), (
+        b"host_http_client.PoolSettings(conns_max: Some(0))", connections)]
+    for (document, expected) in rejected {
+        let supplied = result.unwrap(http_client.read_pool_settings(document, budget))
+        if let Error(actual) = http_client.bind_limits(author, supplied) {
+            if actual != expected {
+                return false
+            }
+        } else {
+            return false
+        }
+    }
+    let custom = result.unwrap(http_client.read_pool_settings(
+        b"host_http_client.PoolSettings( conns_max: Some(1), waiters_max: Some(1))", budget))
+    let cfg = result.unwrap(http_client.bind_limits(author, custom))
+    let expensive = result.unwrap(http_client.read_pool_settings(
+        b"host_http_client.PoolSettings(conns_max: Some(1), waiters_max: Some(65535))", budget))
+    let expensive_cfg = result.unwrap(http_client.bind_limits(author, expensive))
+    let refused = bound bytes 200000 {
+        http_client.pool(n, c, tasks, System, expensive_cfg)
+    }
+    if let Ok(Error(Budget(capacity))) = refused {
+        if capacity.available != 200000 || capacity.requested <= 200000 {
+            return false
+        }
+    } else {
+        return false
+    }
     let (site, address) = bind_fixture(n)
     let end = host.mono_ns(c) + 4000000000
     let mut only: List[Exchange] = list.new()
     list.push(mut only, wire_exchange("GET", "/a", b"", false, false, reply(200, "", b"held")))
     list.push(mut only, wire_exchange("GET", "/w", b"", false, false, reply(200, "", b"waited")))
     let peer = conns_peer(tasks, take site, c, end, take only, list.new())
-    let mut cfg = http_client.limits(1024)
-    cfg.conns_max = 1
-    cfg.waiters_max = 1
     let p = result.unwrap(http_client.pool(n, c, tasks, System, cfg))
     let cl = http_client.handle(p)
     let held = result.unwrap(http_client.fetch(cl, get_request(address.port, "/a"), end))

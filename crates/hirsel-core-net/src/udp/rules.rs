@@ -13,12 +13,15 @@ type Family = BTreeMap<u8, HashMap<u128, Ports>>;
 pub struct UdpRules {
     bind: [Family; 2],
     send: [Family; 2],
-    ingress_discards: AtomicU64,
+    ingress_discards: Option<IngressCounter>,
 }
 
 impl UdpRules {
-    pub fn new(rules: impl IntoIterator<Item = Rule>) -> Self {
-        let mut index = Self::default();
+    pub fn new(rules: impl IntoIterator<Item = Rule>, measure_ingress: bool) -> Self {
+        let mut index = Self {
+            ingress_discards: measure_ingress.then(IngressCounter::default),
+            ..Self::default()
+        };
         for rule in rules {
             let target = match rule.dir {
                 AddressDirection::UdpBind => &mut index.bind,
@@ -62,11 +65,13 @@ impl UdpRules {
         matching(&self.send, addr, false).any(|ports| interval_end(ports, addr.port()).is_some())
     }
 
-    pub fn permits_ingress(&self, addr: SocketAddr, datagrams: u64) -> bool {
+    pub fn permits_ingress(&self, addr: SocketAddr, datagrams: impl FnOnce() -> u64) -> bool {
         if self.permits_send(addr) {
             return true;
         }
-        self.ingress_discards.fetch_add(datagrams, Relaxed);
+        if let Some(counter) = &self.ingress_discards {
+            counter.0.fetch_add(datagrams(), Relaxed);
+        }
         false
     }
 
@@ -103,12 +108,13 @@ impl UdpRules {
     }
 }
 
-impl Drop for UdpRules {
+#[derive(Default)]
+struct IngressCounter(AtomicU64);
+
+impl Drop for IngressCounter {
     fn drop(&mut self) {
-        let count = *self.ingress_discards.get_mut();
-        if count != 0
-            && std::env::var_os("HIRSEL_UDP_MEASURE_INGRESS").as_deref() == Some("1".as_ref())
-        {
+        let count = *self.0.get_mut();
+        if count != 0 {
             eprintln!("UDP_INGRESS_DISCARD {count}");
         }
     }

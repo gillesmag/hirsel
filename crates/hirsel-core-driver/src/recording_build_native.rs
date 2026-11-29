@@ -1,3 +1,6 @@
+#[path = "recording_build_native/network_settings.rs"]
+mod replay_network_settings;
+
 // REPLAY-SPEC v2.3 R10: every executable carries its entry's code revision as
 // the 32-byte symbol `hirsel_code_revision`, which a Run tape's header records
 // and a Replay open compares.
@@ -1091,15 +1094,11 @@ fn tape_http_replays_both_native_engines() {
         &["hirsel_core_host_send_pair"],
     );
 
-    // Each engine records under one Net reactor and replays under the other,
-    // so the reactor choice is shown not to be a replay input in either
-    // direction. `auto` picks io_uring wherever the host allows it.
-    let reactor = match crate::host::HOST_TARGET.os() {
-        hirsel_core_layout::Os::Linux => "epoll",
-        hirsel_core_layout::Os::Macos | hirsel_core_layout::Os::Ios => "kqueue",
-    };
+    // Each engine records under one Net reactor and replays under the other.
+    let reactor = replay_network_settings::READINESS;
+    let settings = |backend| replay_network_settings::write(dir.path(), backend);
     for (engine, recorded_on, replayed_on) in
-        [("cranelift", "auto", reactor), ("llvm", reactor, "auto")]
+        [("cranelift", "Auto", reactor), ("llvm", reactor, "Auto")]
     {
         std::fs::write(&main, fixture).unwrap();
         let tape = dir.path().join(format!("{engine}.tape"));
@@ -1143,7 +1142,7 @@ fn tape_http_replays_both_native_engines() {
             ],
         );
         let mut child = process::tape_request_command(&record, dir.path())
-            .env(hirsel_core_net::REACTOR_ENV, recorded_on)
+            .env("HIRSEL_NETWORK_SETTINGS", settings(recorded_on))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -1220,7 +1219,7 @@ fn tape_http_replays_both_native_engines() {
 
         let replay = invoke("tape replay", &["--tape", tape.to_str().unwrap()]);
         let mut replaying = process::tape_request_command(&replay, dir.path());
-        replaying.env(hirsel_core_net::REACTOR_ENV, replayed_on);
+        replaying.env("HIRSEL_NETWORK_SETTINGS", settings(replayed_on));
         let (code, stdout, sent) = process::tape_request_output(replaying);
         assert_eq!(code, Some(0), "{engine} replay: {sent}");
         assert!(stdout.is_empty(), "{engine}: {stdout}");

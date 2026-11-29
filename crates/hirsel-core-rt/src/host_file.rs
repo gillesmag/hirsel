@@ -242,7 +242,7 @@ impl<T> Narrowed<T> {
 pub(crate) struct RunGrants {
     designations: SharedTable<Designations>,
     pub(crate) net_grants: Narrowed<crate::net::Grant>,
-    /// The UDP rules cache, host allowance and waiters, built by the run's first UDP
+    /// The UDP rules cache, socket ledger and waiters, built by the run's first UDP
     /// socket, so a run without UDP carries none of their code.
     pub(crate) udp: OnceLock<Box<dyn RunPart>>,
     pub(crate) tls: OnceLock<Box<dyn RunPart>>,

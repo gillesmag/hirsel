@@ -8,8 +8,13 @@
 const DATAGRAM_COST: u64 = 2 * 2 * bytes[QueuedDatagram]
 
 /// Whether a DATAGRAM frame of type 0x31 with a `len`-byte payload fits in `room` bytes.
-fn datagram_fits(room: u64, len: u64) -> bool {
+pub fn datagram_payload_fits(room: u64, len: u64) -> bool {
     len < room && room - len >= 1 + varint_width(len)
+}
+
+/// Largest complete DATAGRAM frame in a short-header packet at the base path MTU.
+pub fn base_datagram_frame_room(cid: CidPolicy) -> u64 {
+    BASE_MTU - short_header_size(int.widen(cid.cid_len)) - PACKET_TAG_BYTES
 }
 
 fn next_datagram(st: Streams) -> Option[u64] {
@@ -42,7 +47,7 @@ fn move_datagram(mut from: List[QueuedDatagram], i: u64, mut to: List[QueuedData
 fn write_datagram(mut st: Streams, k: u64, cap: u64, mut payload: Bytes, mut frames: List[
     SentFrame]) -> bool {
     let len = framed_len(st.datagrams[k].data)
-    if !datagram_fits(cap - list.len(payload), len) {
+    if !datagram_payload_fits(cap - list.len(payload), len) {
         return false
     }
     let _ = codec.write_varint(0x31, mut payload)
@@ -165,7 +170,7 @@ fn queue_datagram(mut st: Streams, take data: FramedSlice, p: PriorityKey, tag: 
         return Error(Unsupported)
     }
     let len = framed_len(data)
-    if !datagram_fits(order.min(st.peer_datagram, room), len) {
+    if !datagram_payload_fits(order.min(st.peer_datagram, room), len) {
         return Error(TooLarge(len))
     }
     // QUIC-9: the backing the slice keeps alive, not its length, plus the record.
@@ -267,7 +272,7 @@ pub fn max_datagram_payload(e: Endpoint, c: ConnectionHandle) -> u64 {
         return 0
     }
     let mut n = room - 2
-    while !datagram_fits(room, n) {
+    while !datagram_payload_fits(room, n) {
         n -= 1
     }
     n

@@ -260,18 +260,16 @@ impl Call {
         // SAFETY: the successful creation pinned this unit and completed its output.
         unsafe {
             let files = &mut *self.files;
-            let allowance = super::run_state(files.registry.run_grants())
-                .allowance
-                .clone();
+            let ledger = super::run_state(files.registry.run_grants()).ledger.clone();
             if let Some(mut charge) = self.charge.take() {
                 let count = self.served.ids.len() as u64;
-                let first = allowance
+                let first = ledger
                     .handles
                     .replayed(count + u64::from(self.group.is_some()));
                 self.key = first;
                 let intake = self.group.is_some().then(|| {
                     Arc::new(SocketCharge::new(
-                        allowance.clone(),
+                        ledger.clone(),
                         first + count,
                         charge.partition(self.options.charge(None)),
                     ))
@@ -280,7 +278,7 @@ impl Call {
                 for (index, tape_id) in self.served.ids.iter().copied().enumerate() {
                     let key = first + index as u64;
                     let pool = Arc::new(SocketCharge::new(
-                        allowance.clone(),
+                        ledger.clone(),
                         key,
                         charge.partition(self.options.charge(None) + 8),
                     ));
@@ -316,7 +314,7 @@ impl Call {
                 return count_value(first);
             }
             // Each pool's name reads its unit's cell, so it is taken before
-            // the allowance's lock.
+            // the ledger's lock.
             let queue = self.group.is_some();
             let retirements = (self.served.ids.iter())
                 .map(|&id| {
@@ -331,7 +329,7 @@ impl Call {
                     true,
                 )
             });
-            let cells = allowance.charges.lock().unwrap();
+            let cells = ledger.charges.lock().unwrap();
             let mut first = 0;
             for (index, tape_id) in self.served.ids.iter().copied().enumerate() {
                 let key = if operation == UDP_BIND_GROUP {

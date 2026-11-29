@@ -4,9 +4,100 @@ const RETRY_NS: u64 = 250000000
 
 const SESSION_NS: u64 = 30000000000
 
-// Room for 64 maximum-size RPCs on an empty link. Each charge is at most
-// 2 × 1152 bytes of backing capacity plus 712 bytes for Shared and queue records.
+// Room for 64 maximum-size RPCs on an empty link. Each charge covers up to
+// twice the Fleet envelope size plus Shared and queue records.
 const LINK_SEND_BYTES: u64 = 192 * 1024
+
+pub type TransportSettings {
+    /// Defaults to 5,000 milliseconds. A nonzero u32 bounds QUIC idle time. Zero refuses with IdleTime.
+    max_idle_ms: Option[u32],
+    /// Defaults to a 1,152-byte QUIC frame. With the default CID width, accepts 1,067 through 1,171 bytes. A frame must carry Fleet's largest RPC at the base path MTU or open returns DatagramFrame.
+    max_datagram_frame: Option[u16],
+    /// Defaults to 8 disjoint gaps. The QUIC stream policy accepts any u16. Fleet grants zero streams.
+    max_gaps: Option[u16],
+    /// Defaults to Cubic. NewReno is also supported. Other cases refuse decoding.
+    congestion_controller: Option[quic.Controller],
+    /// Defaults to 128 simultaneous connections. Zero refuses with Connections. A route table that cannot be funded refuses with Transport(Capacity).
+    connections: Option[u32],
+    /// Defaults to 16 simultaneous unvalidated connections. Zero and values above connections refuse with Unvalidated. An unfunded initial route table refuses with Transport(Capacity).
+    unvalidated: Option[u32],
+    /// Defaults to 65,536 received payload bytes per endpoint round. Values below the selected frame maximum refuse with DatagramBudget.
+    datagram_bytes: Option[u32],
+    /// Defaults to Above half the unvalidated limit, or Above(8) at the default limit. Always and Never are supported. Above at or above the unvalidated limit refuses through QUIC's RetryThreshold.
+    retry_policy: Option[quic.RetryPolicy],
+    /// Defaults to 1,280 bytes. A value outside QUIC's 1,200 through 65,527 bytes refuses with Mtu.
+    max_mtu: Option[u16],
+}
+
+pub fn transport_defaults() -> TransportSettings {
+    TransportSettings(max_idle_ms: None, max_datagram_frame: None, max_gaps: None,
+        congestion_controller: None, connections: None, unvalidated: None, datagram_bytes: None,
+        retry_policy: None, max_mtu: None)
+}
+
+pub type TransportError: key = IdleTime | DatagramFrame | Connections | Unvalidated | DatagramBudget
+    | Mtu
+
+type LinkPolicy: cross {
+    max_idle_ms: u32,
+    max_datagram_frame: u16,
+    flow: quic.FlowPolicy,
+    limits: quic.EndpointLimits,
+    cid: quic.CidPolicy,
+    retry: quic.Retry,
+    max_mtu: u16,
+}
+
+pub fn read_transport_settings(input: Bytes, limits: std.data.Limits) -> Result[TransportSettings,
+    std.data.DataError] {
+    let witness: std.data.Witness[TransportSettings] = std.data.witness("host_fleet")
+    std.data.decode(witness, input, limits)
+}
+
+fn transport_setting[T: plain](choice: Option[T], otherwise: T) -> T {
+    match choice {
+        Some(value) => value,
+        None => otherwise,
+    }
+}
+
+fn bind_transport(cfg: TransportSettings) -> Result[LinkPolicy, LinkError] {
+    let max_idle_ms = transport_setting(cfg.max_idle_ms, 5000u32)
+    if max_idle_ms == 0 {
+        return Error(Settings(IdleTime))
+    }
+    let connections = transport_setting(cfg.connections, 128u32)
+    if connections == 0 {
+        return Error(Settings(Connections))
+    }
+    let unvalidated = transport_setting(cfg.unvalidated, 16u32)
+    if unvalidated == 0 || unvalidated > connections {
+        return Error(Settings(Unvalidated))
+    }
+    let cid = quic.bind_cids(quic.CidSettings(active_cids: None, cid_len: None),
+        connections) ?=> |e| Transport(CidSetting(e))
+    let max_mtu = transport_setting(cfg.max_mtu, 1280u16)
+    if max_mtu < 1200 || max_mtu > 65527 {
+        return Error(Settings(Mtu))
+    }
+    let max_datagram_frame = transport_setting(cfg.max_datagram_frame, 1152u16)
+    let frame: u64 = int.widen(max_datagram_frame)
+    if frame > quic.base_datagram_frame_room(cid) || !quic.datagram_payload_fits(frame,
+        FLEET_PAYLOAD_MAX) {
+        return Error(Settings(DatagramFrame))
+    }
+    let datagram_bytes = transport_setting(cfg.datagram_bytes, 65536u32)
+    let receive_budget: u64 = int.widen(datagram_bytes)
+    if receive_budget < frame {
+        return Error(Settings(DatagramBudget))
+    }
+    let retry = quic.bind_retry(quic.RetrySettings(retry_life: None,
+        retry_policy: cfg.retry_policy), unvalidated) ?=> |e| Transport(RetrySetting(e))
+    let flow = quic.bind_flow(quic.FlowSettings(max_gaps: Some(transport_setting(cfg.max_gaps,
+        8u16)), congestion_controller: cfg.congestion_controller))
+    Ok(LinkPolicy(max_idle_ms, max_datagram_frame, flow, limits: quic.EndpointLimits(connections,
+        unvalidated, datagram_bytes), cid, retry, max_mtu))
+}
 
 type Link {
     handle: quic.ConnectionHandle,
@@ -16,6 +107,7 @@ type Link {
 
 pub opaque type HostLinks {
     ep: quic.Endpoint,
+    policy: LinkPolicy,
     clock: Clock,
     fresh_until: List[u64],
     last_heard: List[u64],
@@ -32,7 +124,7 @@ pub opaque type HostLinks {
 }
 
 pub type LinkError = Transport(quic.QuicError) | Network(NetError) | Membership(RosterError)
-    | NotConnected | BadFrame
+    | Settings(TransportError) | NotConnected | BadFrame
 
 fn identity_copy(id: quic.handshake.Identity) -> quic.handshake.Identity {
     match id {
@@ -71,17 +163,20 @@ fn pins(r: Roster, self_id: u64) -> List[quic.handshake.Pin] {
     take accepted
 }
 
-fn transport(take accepted: Option[List[quic.handshake.Pin]]) -> quic.TransportConfig {
+fn transport(policy: LinkPolicy, take accepted: Option[List[quic.handshake.Pin]]) ->
+    quic.TransportConfig {
     let mut alpn: List[String] = list.new()
     list.push(mut alpn, ALPN)
-    quic.TransportConfig(max_idle_ms: 5000, initial_max_data: 0, initial_max_stream_data: 0,
-        max_streams_bidi: 0, max_streams_uni: 0, max_datagram_frame: 1152,
-        send_bytes: LINK_SEND_BYTES, flow: quic.FlowPolicy(max_gaps: 8,
-        congestion_controller: Cubic), alpn: take alpn, client_pins: take accepted)
+    quic.TransportConfig(max_idle_ms: policy.max_idle_ms, initial_max_data: 0,
+        initial_max_stream_data: 0, max_streams_bidi: 0, max_streams_uni: 0,
+        max_datagram_frame: policy.max_datagram_frame, send_bytes: LINK_SEND_BYTES,
+        flow: policy.flow, alpn: take alpn, client_pins: take accepted)
 }
 
 pub fn open_links(clock: Clock, random: Random, local: u64, incarnation: u64, controller: u64,
-    take id: quic.handshake.Identity, take members: Roster) -> Result[HostLinks, LinkError] {
+    take id: quic.handshake.Identity, take members: Roster, settings: TransportSettings) -> Result[
+    HostLinks, LinkError] {
+    let policy = bind_transport(settings)?
     let Some(seed) = lookup(members, controller) else {
         return Error(Membership(Unknown))
     }
@@ -92,13 +187,12 @@ pub fn open_links(clock: Clock, random: Random, local: u64, incarnation: u64, co
     host.random(random, mut reset)
     let mut token: Bytes = list.with_capacity(32)
     host.random(random, mut token)
-    let config = quic.EndpointConfig(member: 0, members: 1, cid: quic.cid_defaults(), max_mtu: 1280,
-        retry: quic.retry_defaults(Above(8)), ack: quic.ack_defaults(), path: quic.path_defaults(),
-        reset_key: result.unwrap(secret.seal(take reset, "mac")), token_key: result.unwrap(
-        secret.seal(take token, "kdf")), limits: quic.EndpointLimits(connections: 128,
-        unvalidated: 16, datagram_bytes: 65536))
-    let ep = quic.endpoint(random, take config, Some((identity_copy(id), transport(Some(pins(
-        members, local)))))) ?=> |e| Transport(e)
+    let config = quic.EndpointConfig(member: 0, members: 1, cid: policy.cid,
+        max_mtu: policy.max_mtu, retry: policy.retry, ack: quic.ack_defaults(),
+        path: quic.path_defaults(), reset_key: result.unwrap(secret.seal(take reset, "mac")),
+        token_key: result.unwrap(secret.seal(take token, "kdf")), limits: policy.limits)
+    let ep = quic.endpoint(random, take config, Some((identity_copy(id), transport(policy, Some(
+        pins(members, local)))))) ?=> |e| Transport(e)
     let mut links: List[Option[Link]] = list.with_capacity(advisory.MAX_ADVISORY_ENTRIES)
     let mut retry: List[u64] = list.with_capacity(advisory.MAX_ADVISORY_ENTRIES)
     list.fill(mut links, advisory.MAX_ADVISORY_ENTRIES, None)
@@ -108,9 +202,10 @@ pub fn open_links(clock: Clock, random: Random, local: u64, incarnation: u64, co
     let mut observations: List[Option[Observation]] = list.with_capacity(
         advisory.MAX_ADVISORY_ENTRIES)
     list.fill(mut observations, advisory.MAX_ADVISORY_ENTRIES, None)
-    Ok(HostLinks(ep: take ep, clock, fresh_until: take fresh_until, last_heard: take last_heard,
-        observations: take observations, identity: take id, local, incarnation, controller,
-        members: take members, links: take links, retry: take retry, cursor: 0, sync_after: 0))
+    Ok(HostLinks(ep: take ep, policy, clock, fresh_until: take fresh_until,
+        last_heard: take last_heard, observations: take observations, identity: take id, local,
+        incarnation, controller, members: take members, links: take links, retry: take retry,
+        cursor: 0, sync_after: 0))
 }
 
 pub fn member(h: HostLinks, node: u64) -> Option[Member] {
@@ -217,7 +312,7 @@ fn maintain(mut h: HostLinks, now: u64) {
         let mut expected: List[quic.handshake.Pin] = list.new()
         list.push(mut expected, Spki(pin_digest(m.pin)))
         if let Ok(handle) = quic.connect(mut h.ep, now, socket_addr(m.listen), "fleet",
-            take expected, Some(identity_copy(h.identity)), transport(None)) {
+            take expected, Some(identity_copy(h.identity)), transport(h.policy, None)) {
             h.links[i] = Some(Link(handle, ready: false, expires: int.saturating_add(
                 std.clock.boot_ns(h.clock), SESSION_NS)))
         }
@@ -241,6 +336,9 @@ fn authenticated_peer(h: HostLinks, handle: quic.ConnectionHandle) -> Option[Mem
 
 fn accept_link(mut h: HostLinks, handle: quic.ConnectionHandle) -> bool {
     let Some(m) = authenticated_peer(h, handle) else {
+        return false
+    }
+    if quic.max_datagram_payload(h.ep, handle) < FLEET_PAYLOAD_MAX {
         return false
     }
     let slot = advisory.roster_slot(m.node)

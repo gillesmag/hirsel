@@ -2,8 +2,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 const HANDLE: u64 = 1 << 60;
 
-/// Run-wide reservation state. Live opens share one allowance. Replay
-/// uses a separate namespace for local carriers after a recorded success.
+/// Run-wide UDP handles. Replay uses a separate namespace for local carriers
+/// after a recorded success.
 pub(crate) struct UdpHandles {
     next: AtomicU64,
     #[cfg(feature = "record")]

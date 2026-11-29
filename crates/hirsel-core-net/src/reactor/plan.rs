@@ -12,12 +12,46 @@ const UDP_BYTES: u32 = 256 * 1024;
 const MAX_PAYLOAD_ROOM: u32 = crate::udp::FULL_SLOT_BYTES - crate::udp::HEADER_BYTES as u32;
 const COMPLETIONS: u32 = 128;
 const IMDS_TTL_S: u32 = 21_600;
+const UDP_KERNEL_BYTES: u64 = 64 * 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UdpBackend {
+    Auto,
+    Epoll,
+    IoUring,
+    Kqueue,
+}
+
+impl From<host_v1::UdpBackend> for UdpBackend {
+    fn from(choice: host_v1::UdpBackend) -> Self {
+        match choice {
+            host_v1::UdpBackend::Auto => Self::Auto,
+            host_v1::UdpBackend::Epoll => Self::Epoll,
+            host_v1::UdpBackend::IoUring => Self::IoUring,
+            host_v1::UdpBackend::Kqueue => Self::Kqueue,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct UdpSettings {
+    pub kernel_bytes: u64,
+    pub ingress_measure: bool,
+}
+
+impl UdpSettings {
+    const DEFAULT: Self = Self {
+        kernel_bytes: UDP_KERNEL_BYTES,
+        ingress_measure: false,
+    };
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct TurnPlan {
     pub(super) udp_batch: u32,
     pub(super) udp_bytes: u32,
     pub(super) groups_first: bool,
+    pub(super) group_measure: bool,
 }
 
 impl TurnPlan {
@@ -25,6 +59,7 @@ impl TurnPlan {
         udp_batch: UDP_BATCH,
         udp_bytes: UDP_BYTES,
         groups_first: false,
+        group_measure: false,
     };
 }
 
@@ -34,6 +69,8 @@ pub(super) struct NetworkSettings {
     completions: Option<u32>,
     imds_ttl_s: u32,
     pub(super) tls: crate::tls::Settings,
+    pub(super) udp: UdpSettings,
+    pub(super) backend: UdpBackend,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -86,6 +123,8 @@ impl NetworkSettings {
         completions: None,
         imds_ttl_s: IMDS_TTL_S,
         tls: crate::tls::Settings::DEFAULT,
+        udp: UdpSettings::DEFAULT,
+        backend: UdpBackend::Auto,
     };
 
     pub(super) fn read(bytes: &[u8]) -> Result<Self, SettingsRefusal> {
@@ -117,17 +156,39 @@ impl NetworkSettings {
             .map(|settings| crate::tls::Settings::bind(settings, check))
             .transpose()?
             .unwrap_or_default();
+        let (udp, backend, group_measure) =
+            settings
+                .udp
+                .map_or((UdpSettings::DEFAULT, UdpBackend::Auto, false), |udp| {
+                    (
+                        UdpSettings {
+                            kernel_bytes: udp.kernel_bytes.unwrap_or(UDP_KERNEL_BYTES),
+                            ingress_measure: udp.ingress_measure.unwrap_or(false),
+                        },
+                        udp.backend.map_or(UdpBackend::Auto, UdpBackend::from),
+                        udp.group_measure.unwrap_or(false),
+                    )
+                });
         let Some(net) = settings.net else {
             return Ok(Self {
                 imds_ttl_s,
                 tls,
+                udp,
+                backend,
+                turn: TurnPlan {
+                    group_measure,
+                    ..TurnPlan::DEFAULT
+                },
                 ..Self::DEFAULT
             });
         };
         Ok(Self {
             imds_ttl_s,
             tls,
+            udp,
+            backend,
             turn: TurnPlan {
+                group_measure,
                 udp_batch: check(
                     "host.net.udp_batch",
                     net.udp_batch.unwrap_or(UDP_BATCH),
@@ -174,6 +235,7 @@ impl NetworkSettings {
 
     pub(super) fn bind(self, mut plan: ReactorPlan) -> Result<ReactorPlan, SettingsRefusal> {
         plan.turn = self.turn;
+        plan.backend = self.backend;
         let requested = self.completions.unwrap_or(plan.poll_batch);
         if requested > plan.poll_batch {
             return Err(SettingsRefusal::Budget {
@@ -197,6 +259,7 @@ pub struct ReactorPlan {
     pub iowq_unbounded: u32,
     pub force_epoll: bool,
     pub(super) turn: TurnPlan,
+    pub(super) backend: UdpBackend,
     pub(super) completions: u32,
 }
 
@@ -221,6 +284,7 @@ impl ReactorPlan {
             iowq_unbounded: 1,
             force_epoll: false,
             turn: TurnPlan::DEFAULT,
+            backend: UdpBackend::Auto,
             completions: poll_batch,
         }
     }

@@ -171,6 +171,8 @@ def run(args, work, results):
     measure = "verify" if args.stage == "smoke" else "measure"
     pem = (args.cert / "cert.pem").read_text() if any(mode in LANG for mode in modes) else None
     randomizer = random.Random(1792)
+    network = work.resolve() / "network-epoll.hcfg"
+    network.write_text("host_v1.Network(udp: Some(UdpSettings(backend: Some(Epoll))))")
     with ExitStack() as stack:
         if args.stage == "time" and not args.boat:
             lock_timing(stack)
@@ -186,9 +188,10 @@ def run(args, work, results):
                 tls = MODES[mode]
                 instrument = None
                 if mode in LANG:
-                    reactor = "epoll" if mode.endswith("-epoll") else "auto"
-                    client = command("env", f"HIRSEL_NET_REACTOR={reactor}", args.hirsel, method,
+                    client = command("env", "-u", "HIRSEL_NETWORK_SETTINGS", args.hirsel, method,
                                      ports[tls], args.requests, measure)
+                    if mode.endswith("-epoll"):
+                        client.insert(3, f"HIRSEL_NETWORK_SETTINGS={network}")
                     if tls:
                         client.append(pem)
                 else:
@@ -204,8 +207,11 @@ def run(args, work, results):
                 print(json.dumps(result), file=results, flush=True)
 
 
-def probe_client(args, reactor, method, port, count):
-    return command("env", f"HIRSEL_NET_REACTOR={reactor}", args.hirsel, method, port, count)
+def probe_client(args, work, reactor, method, port, count):
+    network = work.resolve() / f"network-{reactor}.hcfg"
+    backend = {"epoll": "Epoll", "io_uring": "IoUring"}[reactor]
+    network.write_text(f"host_v1.Network(udp: Some(UdpSettings(backend: Some({backend}))))")
+    return command("env", f"HIRSEL_NETWORK_SETTINGS={network}", args.hirsel, method, port, count)
 
 
 def profile(args, work, results):
@@ -222,7 +228,7 @@ def profile(args, work, results):
                     path = args.output.with_suffix(f".{reactor}.{method}.{repetition}.data")
                     if path.exists():
                         raise FileExistsError(path)
-                    client = probe_client(args, reactor, method, port, args.requests)
+                    client = probe_client(args, work, reactor, method, port, args.requests)
                     ns, _, _, _ = sample(cpu, client, "cycles", work, None, path)
                     print(json.dumps(dict(reactor=reactor, method=method, run=repetition,
                                           requests=args.requests, bytes=BODY * args.requests,
@@ -255,7 +261,7 @@ def abort_trials(args, work, results):
                 listener.listen()
                 listener.settimeout(10)
                 method = "check-abort" if args.check else "abort"
-                client = probe_client(args, reactor, method, listener.getsockname()[1], args.samples)
+                client = probe_client(args, work, reactor, method, listener.getsockname()[1], args.samples)
                 with subprocess.Popen(command("taskset", "-c", args.client_cpu, *client),
                                       stdout=subprocess.PIPE, stderr=error, text=True) as process:
                     try:

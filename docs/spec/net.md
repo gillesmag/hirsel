@@ -1220,24 +1220,19 @@ A run that ends first discards its retirement events with the rest of its state.
 **Host allowance.** The kernel's socket queues use host memory up to the host's defaults
 (`net.core.rmem_default` and `wmem_default` on Linux, `net.inet.udp.recvspace` and
 `net.inet.udp.maxdgram` on macOS), which no program limit pays for. The host
-therefore keeps one **UDP host allowance** per run, read once, when the run first uses UDP,
-from the host setting `HIRSEL_UDP_KERNEL_BYTES`. The default is 64 MiB. A value that fails to parse as a
-byte count stops the run with `UdpAllowance`. `HIRSEL_NET_REACTOR` chooses the backend. A socket reserves
-the sum of those two defaults, read at the same time, from the allowance from its creation
-until its retirement. A group reserves that amount once, for its one kernel socket. A
-reservation the allowance cannot meet, or a descriptor or socket the kernel refuses, returns
-`Exhausted` after issue with nothing created, and the refusal is recorded. This is host
-backpressure, kept out of the logical admission of MEM-21: a served Net has no allowance and
-never returns `Exhausted` for it, so a refusal is a host input like any other delivered error.
+therefore binds one [`host.udp.kernel_bytes`](../operator-settings.md#host-udp-kernel-bytes)
+allowance per native host process at its first native UDP open. A socket reserves the sum of
+the two kernel defaults, observed at that boundary, until retirement. A group reserves once
+for its one kernel socket. Runs in the process share the allowance. An unfunded reservation
+or a descriptor or socket the kernel refuses returns `Exhausted` with nothing created.
+The recording records the refusal. Served Net has no kernel reservation. This admission is
+independent of the program's MEM-21 charge.
 
-The allowance is a **nominal per-run admission**, not a ceiling on kernel memory. It counts the
-sizes a socket starts with, as read at run start. The kernel sets them at socket creation from
-the defaults current then (`sock.c:3704-3705`), and an operator can change those defaults
-after run start. The kernel can also queue one datagram beyond a socket's receive limit when
-its queue is empty (`udp.c:1727-1730`). Each run keeps its own allowance, so several runs on
-one host do not share a bound. What it promises is that one run opens no more sockets than its
-allowance names at their nominal size. A host-wide physical ceiling is the operator's, set
-through the kernel's own `net.ipv4.udp_mem` or a cgroup memory limit.
+The allowance counts nominal queue sizes. The kernel sets them at socket creation from
+the defaults current then, and an operator can change those defaults after the host opens.
+The kernel can also queue one datagram beyond the receive limit when the queue is empty.
+A physical ceiling across processes is operator policy, set through the kernel's
+`net.ipv4.udp_mem` or a cgroup memory limit.
 
 **Steps.** Each operation is one call step ([MEM-30](budgets.md#mem-30-step-bounds)), and a
 UDP batch takes further steps, all taken from the call's arguments before issue:
@@ -1428,9 +1423,9 @@ through it.
 NET-16's behaviour is the same on both host backends. This section describes the
 Linux datapath.
 
-**Backend.** A socket uses its owning slot's poller. With `HIRSEL_NET_REACTOR=auto`
-the current default is io_uring on Linux 6.13 and later where the ring opens, and
-epoll otherwise. UDP uses the same setting as other Net sockets. A group's intake
+**Backend.** A socket uses its owning slot's poller. The host binds
+[`host.udp.backend`](../operator-settings.md#host-udp-backend) at reactor creation.
+UDP and other Net sockets use the same provider. A group's intake
 uses the poller of its home slot (NET-16).
 Set `HIRSEL_NETWORK_SETTINGS` to the path of a typed `host_v1.Network` document
 to supply the reactor's open-time settings. The native artifact takes its send-window
@@ -1648,6 +1643,11 @@ refusal, `InUse`, which is delivered as any bind error is.
 A move of a standalone socket removes its watch on the old poller and adds it on the new one.
 It carries every filled slot not yet delivered, and the cursor of a partly delivered record. A
 member's move touches no descriptor and no ring (NET-16, Member queues).
+
+The host binds [`host.udp.ingress_measure`](../operator-settings.md#host-udp-ingress-measure)
+when opening ingress rules and
+[`host.udp.group_measure`](../operator-settings.md#host-udp-group-measure) when opening a
+group's poller. Ordinary receives skip diagnostic counters and clock reads.
 
 A group's receive rate is bounded by its one intake core.
 
