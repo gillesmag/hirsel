@@ -192,6 +192,7 @@ const LINK_PROFILE: &[&str] = &[
     "--no-entry",
     "--gc-sections",
     "--strip-all",
+    "--compress-relocations",
     "--export-memory",
     "--lto-O2",
 ];

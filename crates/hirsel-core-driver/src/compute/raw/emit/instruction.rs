@@ -101,7 +101,14 @@ impl Code<'_> {
             )
             .unwrap(),
             Inst::Copy { to, from, bytes } | Inst::Move { to, from, bytes } => {
-                writeln!(self.out,"if (!fits({},{}) || !fits({},{})) {{ invocation.status=2; return; }} __builtin_memmove((void*)(uintptr_t){},(const void*)(uintptr_t){},{});",self.registers.address(to),self.registers.value(bytes),self.registers.address(from),self.registers.value(bytes),self.registers.address(to),self.registers.address(from),self.registers.value(bytes)).unwrap();
+                writeln!(
+                    self.out,
+                    "if (!copy_bytes({}, {}, {})) return;",
+                    self.registers.address(to),
+                    self.registers.address(from),
+                    self.registers.value(bytes)
+                )
+                .unwrap();
             }
             Inst::LayoutConst { result, ref query } => {
                 let n = query.physical(PHYSICAL, &self.module.types, self.recipes);

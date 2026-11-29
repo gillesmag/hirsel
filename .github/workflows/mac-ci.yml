@@ -233,6 +233,8 @@ jobs:
           prefix="$RUNNER_TEMP/compute-prefix"
           "$compiler" core-product --install "$prefix"
           "$compiler" std-product --install "$prefix"
+          python3 tools/toolchain-dist/toolchain_programs.py pack "$compiler" core/programs \
+            "$prefix/core-packages" "$RUNNER_TEMP/compute-packages" store doc
           tools/native-toolchain/build-compute-kit aarch64-apple-darwin \
             tools/buck2/toolchains/llvm-files "$prefix" "$RUNNER_TEMP/compute-kit" --local --jobs 4
           PYTHONPATH=tools/toolchain-dist python3 -c \

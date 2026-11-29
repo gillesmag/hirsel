@@ -77,6 +77,12 @@ extern void hirsel_core_xxh3_stripes(uint64_t *, const uint8_t *, const uint8_t 
 static unsigned fits(word p, word size) {
     return p <= MEMORY_BYTES && size <= MEMORY_BYTES - p;
 }
+// Each dispatcher returns immediately on a refused copy.
+static __attribute__((noinline)) unsigned copy_bytes(addr dst, addr src, word size) {
+    if (!fits(dst, size) || !fits(src, size)) { invocation.status = 2; return 0; }
+    __builtin_memmove((void *)(uintptr_t)dst, (const void *)(uintptr_t)src, size);
+    return 1;
+}
 static word load(word p, unsigned size) {
     if (!fits(p,size)) { invocation.status = 2; return 0; }
     word w = 0;
