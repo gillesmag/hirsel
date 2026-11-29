@@ -16,6 +16,25 @@ pub type Set: key = Segment | Path | Query | QueryPart | UserInfo
 
 pub type Error = Invalid(u64) | NotUtf8(u64) | Relative
 
+/// A builder state error, or a parse error in the base URI.
+pub type BuildError = Base(Error) | State
+
+/// An incremental RFC 3986 URI-reference builder. The text is assembled once,
+/// with raw path segments and query parts percent-encoded as they are appended.
+pub opaque type Builder {
+    out: String,
+    relative_empty: bool,
+    needs_slash: bool,
+    root_only: bool,
+    query: bool,
+    fragment: bool
+}
+
+/// Form field delimiter state. The first pair omits '&'.
+pub opaque type FormWriter {
+    started: bool
+}
+
 fn span(start: u64, end: u64) -> http1.Span {
     http1.Span(start, end)
 }
@@ -449,16 +468,46 @@ fn resolve_reserved(base_text: String, base: Uri, base_scheme: http1.Span, ref_t
         fragment: fragment)
 }
 
-/// Decodes one byte from data[i..end] and returns it with the next byte offset.
-/// Requires i < end <= list.len(data). A literal '+' yields '+'.
-/// Fails: Invalid(i) for a malformed %HH escape. Alloc: none. Cost: O(1).
-/// Ex: `let (byte, next) = std.uri.decode_next(data, i, end)?`.
-pub fn decode_next(data: Bytes, i: u64, end: u64) -> Result[(u8, u64), Error] {
+fn percent_or_plain(data: Bytes, i: u64, end: u64, form_space: bool) -> Result[(u8, u64), Error] {
+    if form_space && data[i] == b'+' {
+        return Ok((b' ', i + 1))
+    }
     if data[i] == b'%' {
         Ok((escaped(data, i, end)?, i + 3))
     } else {
         Ok((data[i], i + 1))
     }
+}
+
+/// Decodes one byte from data[i..end] and returns it with the next byte offset.
+/// Requires i < end <= list.len(data). A literal '+' yields '+'.
+/// Fails: Invalid(i) for a malformed %HH escape. Alloc: none. Cost: O(1).
+/// Ex: `let (byte, next) = std.uri.decode_next(data, i, end)?`.
+pub fn decode_next(data: Bytes, i: u64, end: u64) -> Result[(u8, u64), Error] {
+    percent_or_plain(data, i, end, false)
+}
+
+fn decoded_size(data: Bytes, s: http1.Span, form_space: bool) -> Result[u64, Error] {
+    let _ = list.slice(data, s.start, s.end)
+    let mut size: u64 = 0
+    let mut i = s.start
+    while i < s.end {
+        let (_, next) = percent_or_plain(data, i, s.end, form_space)?
+        size += 1
+        i = next
+    }
+    Ok(size)
+}
+
+fn append_decoded(data: Bytes, s: http1.Span, mut out: Bytes, form_space: bool) -> Result[(),
+    Error] {
+    let mut i = s.start
+    while i < s.end {
+        let (b, next) = percent_or_plain(data, i, s.end, form_space)?
+        let _ = list.push(mut out, b)
+        i = next
+    }
+    Ok(())
 }
 
 /// Appends the bytes of text[s], replacing each %HH by its byte and keeping
@@ -467,26 +516,14 @@ pub fn decode_next(data: Bytes, i: u64, end: u64) -> Result[(u8, u64), Error] {
 /// Ex: `std.uri.decode(text, s, mut bytes)?`.
 pub fn decode(text: String, s: http1.Span, mut out: Bytes) -> Result[(), Error] {
     let data = string.as_bytes(text)
-    let _ = list.slice(data, s.start, s.end)
-    let mut size: u64 = 0
-    let mut i = s.start
-    while i < s.end {
-        let (_, next) = decode_next(data, i, s.end)?
-        size += 1
-        i = next
-    }
+    let size = decoded_size(data, s, false)?
     list.reserve(mut out, size)
-    i = s.start
-    while i < s.end {
-        let (b, next) = decode_next(data, i, s.end)?
-        let _ = list.push(mut out, b)
-        i = next
-    }
-    Ok(())
+    append_decoded(data, s, mut out, false)
 }
 
-fn decoded_scalar(data: Bytes, start: u64, end: u64) -> Result[(char, u64, u64), Error] {
-    let (b, next) = decode_next(data, start, end)?
+fn decoded_scalar(data: Bytes, start: u64, end: u64, form_space: bool) -> Result[(char, u64, u64),
+    Error] {
+    let (b, next) = percent_or_plain(data, start, end, form_space)?
     let Some(head) = string.utf8_head(b) else {
         return Error(NotUtf8(start))
     }
@@ -503,7 +540,7 @@ fn decoded_scalar(data: Bytes, start: u64, end: u64) -> Result[(char, u64, u64),
         if i == end {
             return Error(NotUtf8(start))
         }
-        let (c, after) = decode_next(data, i, end)?
+        let (c, after) = percent_or_plain(data, i, end, form_space)?
         // Preserve the first bad percent escape or missing continuation.
         if c & 0xc0 != 0x80 {
             return Error(NotUtf8(start))
@@ -521,27 +558,32 @@ fn decoded_scalar(data: Bytes, start: u64, end: u64) -> Result[(char, u64, u64),
     Ok((scalar, i, octets))
 }
 
-/// Percent-decodes data[s] into out as UTF-8, keeping literal plus signs.
-/// Fails: as decode, or NotUtf8(i) at the source byte or escape that starts
-/// an invalid UTF-8 sequence. Atomic. Alloc: GROWTH of out. Cost: O(span length).
-/// Ex: `std.uri.decode_text(data, value, mut out)?`.
-pub fn decode_text(data: Bytes, s: http1.Span, mut out: String) -> Result[(), Error] {
+fn decode_string(data: Bytes, s: http1.Span, mut out: String, form_space: bool) -> Result[(),
+    Error] {
     let _ = list.slice(data, s.start, s.end)
     let mut size: u64 = 0
     let mut i = s.start
     while i < s.end {
-        let (_, next, octets) = decoded_scalar(data, i, s.end)?
+        let (_, next, octets) = decoded_scalar(data, i, s.end, form_space)?
         size += octets
         i = next
     }
     string.reserve(mut out, size)
     i = s.start
     while i < s.end {
-        let (c, next, _) = decoded_scalar(data, i, s.end)?
+        let (c, next, _) = decoded_scalar(data, i, s.end, form_space)?
         let _ = string.push_char(mut out, c)
         i = next
     }
     Ok(())
+}
+
+/// Percent-decodes data[s] into out as UTF-8, keeping literal plus signs.
+/// Fails: as decode, or NotUtf8(i) at the source byte or escape that starts
+/// an invalid UTF-8 sequence. Atomic. Alloc: GROWTH of out. Cost: O(span length).
+/// Ex: `std.uri.decode_text(data, value, mut out)?`.
+pub fn decode_text(data: Bytes, s: http1.Span, mut out: String) -> Result[(), Error] {
+    decode_string(data, s, mut out, false)
 }
 
 fn ascii(b: u8) -> char {
@@ -638,4 +680,220 @@ pub fn http_origin_form(text: String) -> Result[(), Error] {
         return Error(Invalid(next))
     }
     Ok(())
+}
+
+/// Starts an incremental URI-reference builder from base. Existing query and
+/// fragment components fix the builder at that stage. Alloc: none. Cost: O(len base).
+pub fn builder(take base: String) -> Result[Builder, BuildError] {
+    let parsed = match parse(base) {
+        Ok(u) => u,
+        Error(e) => return Error(Base(e)),
+    }
+    let has_authority = parsed.host != None
+    let path = parsed.path
+    let empty_path = width(path) == 0
+    let relative_empty = empty_path && parsed.scheme == None && !has_authority
+    let root_only = !has_authority && width(path) == 1 && string.as_bytes(base)[path.start] == b'/'
+    let needs_slash = if empty_path {
+        has_authority
+    } else {
+        string.as_bytes(base)[path.end - 1] != b'/'
+    }
+    Ok(Builder(out: take base, relative_empty, needs_slash, root_only, query: parsed.query != None,
+        fragment: parsed.fragment != None))
+}
+
+/// Appends one raw path segment. Raises Capacity atomically.
+/// Fails State after a query or fragment starts, for a colon or empty first
+/// relative segment, or when an empty segment would introduce an authority.
+/// Cost: O(len raw).
+pub fn push_segment(mut b: Builder, raw: Bytes) -> Result[(), BuildError] {
+    if b.query || b.fragment {
+        return Error(State)
+    }
+    let empty = list.len(raw) == 0
+    if (b.relative_empty && (empty || byte_index(raw, b':') != None)) || (b.root_only && empty) {
+        return Error(State)
+    }
+    let mut encoded = string.new()
+    encode(mut encoded, raw, Segment)
+    let separator: u64 = if b.needs_slash {
+        1
+    } else {
+        0
+    }
+    string.reserve(mut b.out, string.byte_len(encoded) + separator)
+    if b.needs_slash {
+        let _ = string.push(mut b.out, "/")
+    }
+    let _ = string.push(mut b.out, encoded)
+    b.relative_empty = false
+    b.needs_slash = true
+    b.root_only = false
+    Ok(())
+}
+
+/// Appends one raw query pair. The first pair starts with '?', later pairs '&'.
+/// Raises Capacity atomically. Fails State after a fragment starts. Cost: O(key+value).
+pub fn push_query(mut b: Builder, key: Bytes, value: Bytes) -> Result[(), BuildError] {
+    if b.fragment {
+        return Error(State)
+    }
+    let mut k = string.new()
+    let mut v = string.new()
+    encode(mut k, key, QueryPart)
+    encode(mut v, value, QueryPart)
+    string.reserve(mut b.out, string.byte_len(k) + string.byte_len(v) + 2)
+    let _ = string.push(mut b.out, if b.query {
+        "&"
+    } else {
+        "?"
+    })
+    let _ = string.push(mut b.out, k)
+    let _ = string.push(mut b.out, "=")
+    let _ = string.push(mut b.out, v)
+    b.query = true
+    Ok(())
+}
+
+/// Appends a fragment. Raises Capacity atomically. Fails State if one is already
+/// present. Cost: O(len raw).
+pub fn push_fragment(mut b: Builder, raw: Bytes) -> Result[(), BuildError] {
+    if b.fragment {
+        return Error(State)
+    }
+    let mut encoded = string.new()
+    encode(mut encoded, raw, Query)
+    string.reserve(mut b.out, string.byte_len(encoded) + 1)
+    let _ = string.push(mut b.out, "#")
+    let _ = string.push(mut b.out, encoded)
+    b.fragment = true
+    Ok(())
+}
+
+/// Consumes the builder and returns the assembled URI reference.
+pub fn finish_builder(take b: Builder) -> String {
+    let Builder(out: take out, ..) = take b
+    take out
+}
+
+fn upper_hex_byte(byte: u8) -> u8 {
+    if byte >= b'a' {
+        byte - 32
+    } else {
+        byte
+    }
+}
+
+fn byte_index(data: Bytes, wanted: u8) -> Option[u64] {
+    for i in 0u64 .. list.len(data) {
+        if data[i] == wanted {
+            return Some(i)
+        }
+    }
+    None
+}
+
+fn form_allowed(b: u8) -> bool {
+    int.is_ascii_alpha(b) || int.is_ascii_digit(b) || b == b'*' || b == b'-' || b == b'.' || b ==
+        b'_'
+}
+
+fn form_size(raw: Bytes) -> u64 {
+    let mut size: u64 = 0
+    for b in raw {
+        size += if form_allowed(b) || b == b' ' {
+            1
+        } else {
+            3
+        }
+    }
+    size
+}
+
+fn append_form(mut out: Bytes, raw: Bytes) {
+    let mut digits: Inline[u8, 64] =[0; 64]
+    for b in raw {
+        if form_allowed(b) {
+            let _ = list.push(mut out, b)
+        } else if b == b' ' {
+            let _ = list.push(mut out, b'+')
+        } else {
+            digits[62] = b'0'
+            let value: u64 = int.widen(b)
+            let _ = int.radix_digits(value, 16, mut digits)
+            let _ = list.push(mut out, b'%')
+            let _ = list.push(mut out, upper_hex_byte(digits[62]))
+            let _ = list.push(mut out, upper_hex_byte(digits[63]))
+        }
+    }
+}
+
+/// Appends raw using the WHATWG application/x-www-form-urlencoded byte encoding:
+/// alphanumeric, '*', '-', '.' and '_' are literal, space becomes '+', and all
+/// other bytes become uppercase %HH. Raises Capacity atomically. Cost: O(len raw).
+pub fn form_encode(mut out: Bytes, raw: Bytes) {
+    list.reserve(mut out, form_size(raw))
+    append_form(mut out, raw)
+}
+
+/// Decodes one form span as bytes, converting '+' to space. Unlike RFC 3986
+/// decode, this is the application/x-www-form-urlencoded interpretation.
+/// The same malformed-% and UTF-8 Error values are used. Raises Capacity atomically.
+pub fn form_decode(data: Bytes, s: http1.Span, mut out: Bytes) -> Result[(), Error] {
+    let size = decoded_size(data, s, true)?
+    list.reserve(mut out, size)
+    append_decoded(data, s, mut out, true)
+}
+
+/// Decodes one form span as UTF-8 text, converting '+' to space.
+pub fn form_decode_text(data: Bytes, s: http1.Span, mut out: String) -> Result[(), Error] {
+    decode_string(data, s, mut out, true)
+}
+
+/// Fresh application/x-www-form-urlencoded pair writer state.
+pub fn form_writer() -> FormWriter {
+    FormWriter(started: false)
+}
+
+/// Appends one form pair, inserting '&' after the first. Raises Capacity
+/// atomically. Alloc: growth of out. Cost: O(key+value).
+pub fn write_form_pair(mut w: FormWriter, mut out: Bytes, key: Bytes, value: Bytes) {
+    let delimiters: u64 = if w.started {
+        2
+    } else {
+        1
+    }
+    list.reserve(mut out, form_size(key) + form_size(value) + delimiters)
+    if w.started {
+        let _ = list.push(mut out, b'&')
+    }
+    append_form(mut out, key)
+    let _ = list.push(mut out, b'=')
+    append_form(mut out, value)
+    w.started = true
+}
+
+/// Reads and decodes the next form pair into caller-owned outputs, replacing
+/// their byte contents on success. Returns the next offset, or None at end.
+/// Missing '=' yields an empty value. Malformed escapes and Capacity leave both
+/// byte sequences unchanged. Alloc: growth of key and value. Cost: O(pair).
+pub fn read_form_pair(data: Bytes, at: u64, mut key: Bytes, mut value: Bytes) -> Result[Option[u64],
+    Error] {
+    let Some((ks, vs, next)) = next_pair(data, at) else {
+        return Ok(None)
+    }
+    let key_size = decoded_size(data, ks, true)?
+    let value_size = decoded_size(data, vs, true)?
+    if key_size > list.capacity(key) {
+        list.reserve(mut key, key_size - list.len(key))
+    }
+    if value_size > list.capacity(value) {
+        list.reserve(mut value, value_size - list.len(value))
+    }
+    list.clear(mut key)
+    list.clear(mut value)
+    append_decoded(data, ks, mut key, true)?
+    append_decoded(data, vs, mut value, true)?
+    Ok(Some(next))
 }

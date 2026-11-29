@@ -1,0 +1,380 @@
+// RFC 9110 HTTP-date and Retry-After field handling.
+// Parsing accepts IMF-fixdate, rfc850-date and asctime-date exactly; generation
+// is IMF-fixdate only. Leap-second 60 is represented as second 59 because the
+// std UTC timestamp representation has no leap-second instant.
+pub type Error = Invalid(u64) | Range
+
+pub const DATE_BYTES: u64 = 29
+
+fn byte(data: Bytes, i: u64) -> Result[u8, Error] {
+    if i >= list.len(data) {
+        return Error(Invalid(i))
+    }
+    Ok(data[i])
+}
+
+fn expect(data: Bytes, i: u64, c: u8) -> Result[(), Error] {
+    if byte(data, i)? != c {
+        return Error(Invalid(i))
+    }
+    Ok(())
+}
+
+fn matches(data: Bytes, at: u64, text: Bytes) -> bool {
+    if at > list.len(data) || list.len(data) - at < list.len(text) {
+        return false
+    }
+    for i in 0u64 .. list.len(text) {
+        if data[at + i] != text[i] {
+            return false
+        }
+    }
+    true
+}
+
+fn digit(data: Bytes, i: u64) -> Result[u8, Error] {
+    let b = byte(data, i)?
+    if !int.is_ascii_digit(b) {
+        return Error(Invalid(i))
+    }
+    Ok(b - b'0')
+}
+
+fn two(data: Bytes, i: u64) -> Result[u16, Error] {
+    let hi: u16 = int.widen(digit(data, i)?)
+    let lo: u16 = int.widen(digit(data, i + 1)?)
+    Ok(hi * 10 + lo)
+}
+
+fn four(data: Bytes, i: u64) -> Result[u16, Error] {
+    let a: u16 = int.widen(digit(data, i)?)
+    let b: u16 = int.widen(digit(data, i + 1)?)
+    let c: u16 = int.widen(digit(data, i + 2)?)
+    let d: u16 = int.widen(digit(data, i + 3)?)
+    Ok(a * 1000 + b * 100 + c * 10 + d)
+}
+
+fn month(data: Bytes, i: u64) -> Result[u8, Error] {
+    if matches(data, i, string.as_bytes("Jan")) {
+        Ok(1)
+    } else if matches(data, i, string.as_bytes("Feb")) {
+        Ok(2)
+    } else if matches(data, i, string.as_bytes("Mar")) {
+        Ok(3)
+    } else if matches(data, i, string.as_bytes("Apr")) {
+        Ok(4)
+    } else if matches(data, i, string.as_bytes("May")) {
+        Ok(5)
+    } else if matches(data, i, string.as_bytes("Jun")) {
+        Ok(6)
+    } else if matches(data, i, string.as_bytes("Jul")) {
+        Ok(7)
+    } else if matches(data, i, string.as_bytes("Aug")) {
+        Ok(8)
+    } else if matches(data, i, string.as_bytes("Sep")) {
+        Ok(9)
+    } else if matches(data, i, string.as_bytes("Oct")) {
+        Ok(10)
+    } else if matches(data, i, string.as_bytes("Nov")) {
+        Ok(11)
+    } else if matches(data, i, string.as_bytes("Dec")) {
+        Ok(12)
+    } else {
+        Error(Invalid(i))
+    }
+}
+
+fn short_day(data: Bytes) -> bool {
+    matches(data, 0, string.as_bytes("Mon")) || matches(data, 0, string.as_bytes("Tue")) || matches(
+        data, 0, string.as_bytes("Wed")) || matches(data, 0, string.as_bytes("Thu")) || matches(
+        data, 0, string.as_bytes("Fri")) || matches(data, 0, string.as_bytes("Sat")) || matches(
+        data, 0, string.as_bytes("Sun"))
+}
+
+fn full_day(data: Bytes, comma: u64) -> bool {
+    match comma {
+        6 => matches(data, 0, string.as_bytes("Monday")) || matches(data, 0, string.as_bytes(
+            "Friday")) || matches(data, 0, string.as_bytes("Sunday")),
+        7 => matches(data, 0, string.as_bytes("Tuesday")),
+        8 => matches(data, 0, string.as_bytes("Thursday")) || matches(data, 0, string.as_bytes(
+            "Saturday")),
+        9 => matches(data, 0, string.as_bytes("Wednesday")),
+        _ => false,
+    }
+}
+
+fn clock(data: Bytes, i: u64) -> Result[(u8, u8, u8), Error] {
+    let h = two(data, i)?
+    expect(data, i + 2, b':')?
+    let m = two(data, i + 3)?
+    expect(data, i + 5, b':')?
+    let s = two(data, i + 6)?
+    Ok((int.narrow(h), int.narrow(m), int.narrow(s)))
+}
+
+fn make_time(y: u16, mon: u8, day: u8, h: u8, m: u8, s: u8) -> Result[time.Timestamp, Error] {
+    if h > 23 || m > 59 || s > 60 {
+        return Error(Range)
+    }
+    let Some(d) = time.date(y, mon, day) else {
+        return Error(Range)
+    }
+    // HTTP-date permits 23:59:60 for a leap second. Timestamp has no leap-second
+    // representation, so use the preceding representable second.
+    let shown: u8 = if s == 60 {
+        59
+    } else {
+        s
+    }
+    let Some(civil) = time.at(d, h, m, shown, 0) else {
+        return Error(Range)
+    }
+    let Some(stamp) = time.timestamp(civil, 0) else {
+        return Error(Range)
+    }
+    Ok(stamp)
+}
+
+fn after_fifty(y: u16, mon: u8, day: u8, h: u8, m: u8, s: u8, now: time.Civil) -> bool {
+    let nd = time.date_of(now)
+    let yy: i64 = int.widen(y)
+    let now_year: i64 = int.widen(time.year(nd))
+    let limit = now_year + 50i64
+    if yy != limit {
+        return yy > limit
+    }
+    let mm: i64 = int.widen(mon)
+    let nm: i64 = int.widen(time.month(nd))
+    if mm != nm {
+        return mm > nm
+    }
+    let dd: i64 = int.widen(day)
+    let nday: i64 = int.widen(time.day(nd))
+    if dd != nday {
+        return dd > nday
+    }
+    let hh: i64 = int.widen(h)
+    let nh: i64 = int.widen(time.hour(now))
+    if hh != nh {
+        return hh > nh
+    }
+    let mi: i64 = int.widen(m)
+    let nmi: i64 = int.widen(time.minute(now))
+    if mi != nmi {
+        return mi > nmi
+    }
+    let ss: i64 = int.widen(s)
+    let ns: i64 = int.widen(time.second(now))
+    ss > ns
+}
+
+fn rfc850_year(yy: u16, mon: u8, day: u8, h: u8, m: u8, s: u8, now: time.Timestamp) -> Result[u16,
+    Error] {
+    let Some(nc) = time.civil(now, 0) else {
+        return Error(Range)
+    }
+    let nd = time.date_of(nc)
+    let century = (time.year(nd) + 50) / 100 * 100
+    let candidate = century + yy
+    if after_fifty(candidate, mon, day, h, m, s, nc) {
+        if candidate < 100 {
+            return Error(Range)
+        }
+        Ok(candidate - 100)
+    } else {
+        Ok(candidate)
+    }
+}
+
+fn parse_imf(data: Bytes) -> Result[time.Timestamp, Error] {
+    if list.len(data) != DATE_BYTES {
+        return Error(Invalid(list.len(data)))
+    }
+    if !short_day(data) {
+        return Error(Invalid(0))
+    }
+    expect(data, 3, b',')?
+    expect(data, 4, b' ')?
+    let day = two(data, 5)?
+    expect(data, 7, b' ')?
+    let mon = month(data, 8)?
+    expect(data, 11, b' ')?
+    let year = four(data, 12)?
+    expect(data, 16, b' ')?
+    let (h, m, s) = clock(data, 17)?
+    expect(data, 25, b' ')?
+    if !matches(data, 26, string.as_bytes("GMT")) {
+        return Error(Invalid(26))
+    }
+    make_time(year, mon, int.narrow(day), h, m, s)
+}
+
+fn parse_asctime(data: Bytes) -> Result[time.Timestamp, Error] {
+    if list.len(data) != 24 {
+        return Error(Invalid(list.len(data)))
+    }
+    if !short_day(data) {
+        return Error(Invalid(0))
+    }
+    expect(data, 3, b' ')?
+    let mon = month(data, 4)?
+    expect(data, 7, b' ')?
+    let day: u16 = if data[8] == b' ' {
+        let single: u16 = int.widen(digit(data, 9)?)
+        single
+    } else {
+        two(data, 8)?
+    }
+    expect(data, 10, b' ')?
+    let (h, m, s) = clock(data, 11)?
+    expect(data, 19, b' ')?
+    let year = four(data, 20)?
+    make_time(year, mon, int.narrow(day), h, m, s)
+}
+
+fn rfc850_comma(data: Bytes) -> Result[u64, Error] {
+    let mut at: u64 = 6
+    while at <= 9 {
+        if at < list.len(data) && data[at] == b',' {
+            return Ok(at)
+        }
+        at += 1
+    }
+    Error(Invalid(0))
+}
+
+fn parse_rfc850(data: Bytes, now: time.Timestamp) -> Result[time.Timestamp, Error] {
+    let comma = rfc850_comma(data)?
+    if list.len(data) != comma + 24 {
+        return Error(Invalid(list.len(data)))
+    }
+    if !full_day(data, comma) {
+        return Error(Invalid(0))
+    }
+    expect(data, comma + 1, b' ')?
+    let day = two(data, comma + 2)?
+    expect(data, comma + 4, b'-')?
+    let mon = month(data, comma + 5)?
+    expect(data, comma + 8, b'-')?
+    let yy = two(data, comma + 9)?
+    expect(data, comma + 11, b' ')?
+    let (h, m, s) = clock(data, comma + 12)?
+    expect(data, comma + 20, b' ')?
+    if !matches(data, comma + 21, string.as_bytes("GMT")) {
+        return Error(Invalid(comma + 21))
+    }
+    let year = rfc850_year(yy, mon, int.narrow(day), h, m, s, now)?
+    make_time(year, mon, int.narrow(day), h, m, s)
+}
+
+/// Parses one complete HTTP-date field value. now_ms supplies the receiver clock
+/// used only for RFC 850's rolling two-digit-year rule. Case is significant.
+/// Fails: Invalid(i) for malformed input, Range for nonexistent/out-of-range dates
+/// or an out-of-range now_ms. Alloc: nothing. Cost: O(len).
+pub fn parse(data: Bytes, now_ms: u64) -> Result[time.Timestamp, Error] {
+    let Some(now) = time.from_unix_ms(now_ms) else {
+        return Error(Range)
+    }
+    if list.len(data) >= 4 && data[3] == b',' {
+        parse_imf(data)
+    } else if list.len(data) >= 4 && data[3] == b' ' {
+        parse_asctime(data)
+    } else {
+        parse_rfc850(data, now)
+    }
+}
+
+fn digit_byte(n: u16) -> u8 {
+    let zero: u16 = int.widen(b'0')
+    int.narrow(zero + n)
+}
+
+fn push_two(mut out: Bytes, n: u8) {
+    let value: u16 = int.widen(n)
+    let _ = list.push(mut out, digit_byte(value / 10))
+    let _ = list.push(mut out, digit_byte(value % 10))
+}
+
+fn push_four(mut out: Bytes, n: u16) {
+    let _ = list.push(mut out, digit_byte(n / 1000))
+    let _ = list.push(mut out, digit_byte(n / 100 % 10))
+    let _ = list.push(mut out, digit_byte(n / 10 % 10))
+    let _ = list.push(mut out, digit_byte(n % 10))
+}
+
+fn push_text(mut out: Bytes, text: String) {
+    list.append(mut out, string.as_bytes(text))
+}
+
+/// Appends the canonical IMF-fixdate representation of t, exactly DATE_BYTES
+/// bytes. Raises Capacity atomically. Alloc: growth of out after exact reserve.
+pub fn push(mut out: Bytes, t: time.Timestamp) {
+    let Some(c) = time.civil(t, 0) else {
+        fail("http_date: timestamp outside civil range")
+    }
+    let d = time.date_of(c)
+    list.reserve(mut out, DATE_BYTES)
+    push_text(mut out, match time.weekday(d) {
+        Monday => "Mon",
+        Tuesday => "Tue",
+        Wednesday => "Wed",
+        Thursday => "Thu",
+        Friday => "Fri",
+        Saturday => "Sat",
+        Sunday => "Sun",
+    })
+    push_text(mut out, ", ")
+    push_two(mut out, time.day(d))
+    let _ = list.push(mut out, b' ')
+    push_text(mut out, match time.month(d) {
+        1 => "Jan",
+        2 => "Feb",
+        3 => "Mar",
+        4 => "Apr",
+        5 => "May",
+        6 => "Jun",
+        7 => "Jul",
+        8 => "Aug",
+        9 => "Sep",
+        10 => "Oct",
+        11 => "Nov",
+        _ => "Dec",
+    })
+    let _ = list.push(mut out, b' ')
+    push_four(mut out, time.year(d))
+    let _ = list.push(mut out, b' ')
+    push_two(mut out, time.hour(c))
+    let _ = list.push(mut out, b':')
+    push_two(mut out, time.minute(c))
+    let _ = list.push(mut out, b':')
+    push_two(mut out, time.second(c))
+    push_text(mut out, " GMT")
+}
+
+/// Parses a Retry-After field value and returns milliseconds to wait from
+/// now_ms. Delay-seconds are decimal digits; HTTP-dates in the past or present
+/// produce zero. Fails Invalid(i), Range for decimal/date/receiver-clock overflow.
+/// Alloc: nothing. Cost: O(len).
+pub fn retry_after_ms(data: Bytes, now_ms: u64) -> Result[u64, Error] {
+    if list.len(data) == 0 {
+        return Error(Invalid(0))
+    }
+    if int.is_ascii_digit(data[0]) {
+        match int.parse_decimal_span(data, 0, list.len(data), 18446744073709551) {
+            Ok(seconds) => return Ok(seconds * 1000),
+            Error(Invalid(i)) => return Error(Invalid(i)),
+            Error(_) => return Error(Range),
+        }
+    }
+    let stamp = parse(data, now_ms)?
+    let target_ms = time.unix_ms(stamp)
+    if target_ms <= 0 {
+        return Ok(0)
+    }
+    let target: u64 = int.narrow(target_ms)
+    if target <= now_ms {
+        Ok(0)
+    } else {
+        Ok(target - now_ms)
+    }
+}

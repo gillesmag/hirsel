@@ -17,6 +17,19 @@ and value spans relative to those bytes. For a parsed `Uri`, pass a slice of
 the query component. `decode_text(data, span, mut out)` percent-decodes a byte
 span into UTF-8 and leaves the output unchanged on lexical errors.
 
+The form codec uses the WHATWG form-encoding alphabet. Space is encoded as
+`+`. Alphanumerics and `* - . _` stay literal. Other bytes become uppercase
+`%HH`. The decoder converts `+` to a space and reports malformed escapes by
+byte offset. `read_form_pair` replaces two reusable byte buffers one pair at a
+time. A malformed pair leaves both buffers' contents intact.
+
+The builder starts from a validated URI reference and accepts raw path
+segments, query pairs and one fragment in that order. It also accepts base
+URLs whose paths are empty, such as `https://example.com`. Query pairs keep
+their order, including repeated keys. Existing query and fragment components
+limit which components the caller can append. RFC 3986 decoding keeps literal
+`+` in a query.
+
 ## Types
 
 ```
@@ -103,7 +116,6 @@ RFC 3986 §3 and §4.1 `URI-reference`, ASCII only:
 ## Left out
 
 RFC 3986 §6 normalization (case, percent-encoding and path normalization; resolution already
-removes dot segments), IRIs and IDNA, WHATWG URL parsing, `application/x-www-form-urlencoded`
-`+`-as-space decoding, the `authority-form` and `asterisk-form` request targets (`http1`
+removes dot segments), IRIs and IDNA, WHATWG URL parsing, the `authority-form` and `asterisk-form` request targets (`http1`
 parses those), host lowercasing, IPv4 and DNS validation of reg-names, IPvFuture, zone ids, and a query map type
 (`next_pair` into a `Map` is three lines).

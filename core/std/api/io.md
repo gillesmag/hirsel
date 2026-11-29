@@ -19,3 +19,13 @@ is a cancellation point while it waits. `io.Error` is
 from the source that produced it. `read_all(i: Stdin) -> Result[Bytes, Error] waits`
 reads to end of input. It grows by GROWTH from 4096 bytes under the current limit, as
 `file.read` does, and on failure the bytes read so far are cleaned and refunded.
+
+**Copying.** `copy_all` copies to EOF and `copy_n` copies up to a requested
+number of bytes. Hirsel reserves the name `copy`. Both operations accept an
+`Output` of `OutFile(HostFile)` or `OutStdout(Stdout)` and reuse caller-owned
+scratch. A zero-capacity scratch reserves 8192 bytes on the first use. A
+zero-byte request returns immediately. Both operations return the committed
+byte count. `CopyWrite(error, copied)` reports all earlier chunks plus the
+committed prefix of the failing chunk. A short `copy_n` result means EOF.
+`copy_n` leaves bytes beyond the requested count unread. A failed write can
+leave the source advanced through the chunk that contained the failure.

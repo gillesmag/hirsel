@@ -1,5 +1,7 @@
 const ISS: String = "https://issuer.test"
 
+const CLIENT: String = "client +~"
+
 const JWKS: String =
     "{\"keys\":[{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"x\":\"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo\"}]}"
 
@@ -62,7 +64,9 @@ fn token_peer(take peer: ExchangePeer) -> bool waits {
                 result.unwrap(provide.reply(mut service, take c, provide.net_reply(Count(n))))
                 let txt = result.unwrap(string.from_utf8(take headers))
                 return slots == 2 && string.find(txt, 0, "POST /token HTTP/1.1") != None &&
-                    string.find(txt, 0, "&code_verifier=") != None
+                    string.find(txt, 0,
+                    "grant_type=authorization_code&client_id=client+%2B%7E&redirect_uri=https%3A%2F%2Fclient.test%2Fcb&code=") !=
+                    None && string.find(txt, 0, "&code_verifier=") != None
             },
             Released(..) => Done,
             _ => fail("unexpected issuer operation"),
@@ -77,7 +81,7 @@ fn signed_id(r: Random, nonce: String) -> String {
         b"302e020100300506032b6570042204209d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"))
     let signer = std.jwt.signer(EdDsa, r, result.unwrap(secret.seal(take key, "sign(ed25519)")))
     let mut claims = string.from(
-        "{\"iss\":\"https://issuer.test\",\"sub\":\"42\",\"aud\":\"client\",\"iat\":900,\"exp\":1100,\"nonce\":")
+        "{\"iss\":\"https://issuer.test\",\"sub\":\"42\",\"aud\":\"client +~\",\"iat\":900,\"exp\":1100,\"nonce\":")
     std.json.push_quoted(mut claims, nonce)
     string.push(mut claims, "}")
     result.unwrap(std.jwt.sign_jwt(signer, claims))
@@ -92,7 +96,7 @@ fn oidc_exchange_and_consume(r: Random, tasks: Tasks) -> Result[(), store.Error]
     let start: (auth.Tables, auth.ChallengeSeed) = (clone(t), take seed)
     let issued = store.run(mut db, None, start, fn(mut tx, env) -> Result[auth.OidcRequest,
         auth.Error] {
-        let p = auth.Provider(issuer: ISS, client_id: "client",
+        let p = auth.Provider(issuer: ISS, client_id: CLIENT,
             token_endpoint: "https://issuer.test/token", redirect_uri: "https://client.test/cb")
         auth.cache_provider(mut tx, env.0, p, JWKS, 1100000)?
         auth.begin_oidc(mut tx, env.0, ISS, env.1, 60000)

@@ -379,3 +379,74 @@ fn caught[R](r: Result[Result[R, Causes], Capacity]) -> Option[Capacity] {
         _ => None,
     }
 }
+
+// copy_all uses the caller's small scratch repeatedly: a ten-byte source crosses a
+// three-byte scratch in four reads and still arrives byte-for-byte.
+// expect: run copy_file_small_scratch(dir) = true
+fn copy_file_small_scratch(d: Dir) -> bool waits {
+    result.unwrap(file.write(d, "copy-src", string.as_bytes("0123456789")))
+    let src = result.unwrap(file.open(d, "copy-src", Read))
+    let dst = result.unwrap(file.open(d, "copy-dst", Write))
+    let mut source: io.Input = File(take src)
+    let mut output: io.Output = OutFile(take dst)
+    let mut scratch: Bytes = list.with_capacity(3)
+    let copied = result.unwrap(io.copy_all(mut source, mut output, mut scratch))
+    copied == 10 && result.unwrap(file.read_string(d, "copy-dst")) == "0123456789"
+}
+
+// copy_n copies exactly n even when the source is longer and the final read is
+// smaller than the scratch capacity, leaving the unread source suffix available.
+// expect: run copy_n_exact_prefix(dir) = true
+fn copy_n_exact_prefix(d: Dir) -> bool waits {
+    result.unwrap(file.write(d, "copyn-src", string.as_bytes("0123456789")))
+    let src = result.unwrap(file.open(d, "copyn-src", Read))
+    let dst = result.unwrap(file.open(d, "copyn-dst", Write))
+    let mut source: io.Input = File(take src)
+    let mut output: io.Output = OutFile(take dst)
+    let mut scratch: Bytes = list.with_capacity(4)
+    let copied = result.unwrap(io.copy_n(mut source, mut output, 6, mut scratch))
+    let rest_file = result.unwrap(file.open(d, "copyn-rest", Write))
+    let mut rest_out: io.Output = OutFile(take rest_file)
+    let rest = result.unwrap(io.copy_all(mut source, mut rest_out, mut scratch))
+    copied == 6 && result.unwrap(file.read_string(d, "copyn-dst")) == "012345" && rest == 4 &&
+        result.unwrap(file.read_string(d, "copyn-rest")) == "6789"
+}
+
+fn copy_to_served_stdout(take handles: (Dir, Stdout)) -> bool waits {
+    let (d, o) = take handles
+    let f = result.unwrap(file.open(d, "copy-short", Read))
+    let mut src: io.Input = File(take f)
+    let mut dst: io.Output = OutStdout(o)
+    let mut scratch: Bytes = list.with_capacity(3)
+    match io.copy_all(mut src, mut dst, mut scratch) {
+        Error(CopyWrite(e, total)) => e.written == 1 && total == 4,
+        _ => false,
+    }
+}
+
+// The first write commits "abc"; the second commits only the "d" of "def".
+// A copy must report four bytes committed across the two writes.
+// expect: run copy_partial_write_prefix(dir, tasks) = true
+fn copy_partial_write_prefix(d: Dir, tasks: Tasks) -> bool waits {
+    result.unwrap(file.write(d, "copy-short", b"abcdefg"))
+    let (out, take served) = provide.stdout(bytes 64, None)
+    let mut port = take served
+    let child = task.spawn(tasks, bytes 65536, (d, out), copy_to_served_stdout)
+    let Some(take first) = provide.next(mut port) else {
+        return false
+    }
+    let mut chunk: Bytes = list.with_capacity(3)
+    provide.payload(first, 0, mut chunk)
+    let first_ok = chunk == b"abc"
+    result.unwrap(provide.reply(mut port, take first, provide.stream_reply(Done)))
+    let Some(take second) = provide.next(mut port) else {
+        return false
+    }
+    list.clear(mut chunk)
+    provide.payload(second, 0, mut chunk)
+    let second_ok = chunk == b"def"
+    let failed: StreamReply = WriteFailed(WriteError(written: 1, error: Other(5)))
+    result.unwrap(provide.reply(mut port, take second, provide.stream_reply(failed)))
+    let copied = result.unwrap(task.join(take child))
+    first_ok && second_ok && copied
+}

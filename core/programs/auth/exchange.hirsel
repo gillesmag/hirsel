@@ -56,13 +56,15 @@ pub fn exchange_oidc(reader: store.Reader, snap: store.Snapshot, t: Tables, stat
     let uses = tls_send_use(p.config.token_endpoint)?
     let code_key = secret.seal(clone(string.as_bytes(code_text)), uses) ?=> |_| Rejected
     let verifier = secret.seal(clone(string.as_bytes(browser)), uses) ?=> |_| Rejected
-    let mut form = string.from("grant_type=authorization_code&client_id=")
-    std.uri.encode(mut form, string.as_bytes(client), QueryPart)
-    string.push(mut form, "&redirect_uri=")
-    std.uri.encode(mut form, string.as_bytes(p.config.redirect_uri), QueryPart)
-    string.push(mut form, "&code=")
+    let mut form: Bytes = list.new()
+    let mut writer = std.uri.form_writer()
+    std.uri.write_form_pair(mut writer, mut form, b"grant_type", b"authorization_code")
+    std.uri.write_form_pair(mut writer, mut form, b"client_id", string.as_bytes(client))
+    std.uri.write_form_pair(mut writer, mut form, b"redirect_uri", string.as_bytes(
+        p.config.redirect_uri))
+    std.uri.write_form_pair(mut writer, mut form, b"code", b"")
     let mut segments: List[std.http_client.Segment] = list.new()
-    list.push(mut segments, Plain(string.into_bytes(take form)))
+    list.push(mut segments, Plain(take form))
     list.push(mut segments, Sealed(take code_key, Form))
     list.push(mut segments, Plain(b"&code_verifier="))
     list.push(mut segments, Sealed(take verifier, Form))

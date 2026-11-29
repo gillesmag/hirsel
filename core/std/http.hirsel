@@ -250,35 +250,12 @@ fn date_field(mut out: Bytes, wall_ms: u64) -> Result[(), ResponseError] {
     let Some(stamp) = time.from_unix_ms(wall_ms) else {
         return Error(DateInvalid)
     }
-    // A valid UTC timestamp has a civil reading at offset zero.
-    let utc = option.unwrap(time.civil(stamp, 0))
-    let date = time.date_of(utc)
-    let weekday = match time.weekday(date) {
-        Monday => "Mon",
-        Tuesday => "Tue",
-        Wednesday => "Wed",
-        Thursday => "Thu",
-        Friday => "Fri",
-        Saturday => "Sat",
-        Sunday => "Sun",
+    if list.capacity(out) - list.len(out) < http_date.DATE_BYTES + 8 {
+        return Error(HeadTooLarge)
     }
-    let months =["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-    let month: u64 = int.widen(time.month(date))
     head_text(mut out, "Date: ")?
-    head_text(mut out, weekday)?
-    head_text(mut out, ", ")?
-    decimal(mut out, int.widen(time.day(date)), 2)?
-    head_text(mut out, " ")?
-    head_text(mut out, months[month - 1])?
-    head_text(mut out, " ")?
-    decimal(mut out, int.widen(time.year(date)), 4)?
-    head_text(mut out, " ")?
-    decimal(mut out, int.widen(time.hour(utc)), 2)?
-    head_text(mut out, ":")?
-    decimal(mut out, int.widen(time.minute(utc)), 2)?
-    head_text(mut out, ":")?
-    decimal(mut out, int.widen(time.second(utc)), 2)?
-    head_text(mut out, " GMT\r\n")
+    http_date.push(mut out, stamp)
+    head_text(mut out, "\r\n")
 }
 
 type DateCache {

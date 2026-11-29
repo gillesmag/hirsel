@@ -2,7 +2,7 @@ hirsel.laws 1
 auth@1/auth/browser_stream_get src=82fdf88a6a41aa64 sig=b920903f24f4d18e run=5ffc56bae06a36d7 bug=- oracle=- rows=pending
 auth@1/auth/cookie_origin_policy src=2e876c7bbcd96cf5 sig=64478513b639bd7b run=5ffc56bae06a36d7 bug=- oracle=- rows=pending
 auth@1/laws/idle_revocation_with_clock_rollback src=b6b50c7ad1564981 sig=5b7fb3db072eacd3 run=b9acc5aaec8cf9a9 bug=- oracle=- rows=pending
-auth@1/laws/oidc_exchange_and_consume src=964b8bdc72f230ba sig=ce78840eff5f2edd run=db4e4334fc7b99e2 bug=- oracle=- rows=pending
+auth@1/laws/oidc_exchange_and_consume src=d34d96ca3d5309d3 sig=ce78840eff5f2edd run=db4e4334fc7b99e2 bug=- oracle=- rows=pending
 auth@1/laws/passkey_ed25519 src=0d7eed0002bfadbe sig=72738f5123355724 run=7338608ae6c89dee bug=- oracle=- rows=pending
 auth@1/laws/passkey_es256 src=c320df0c9b943b39 sig=72738f5123355724 run=7338608ae6c89dee bug=- oracle=- rows=pending
 auth@1/laws/restored_cookie src=f826cdddd38e4008 sig=5443ef02875ee09d run=ba799caff9b50348 bug=- oracle=- rows=pending

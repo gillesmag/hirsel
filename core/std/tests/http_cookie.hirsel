@@ -1,0 +1,84 @@
+fn piece(data: Bytes, s: http1.Span) -> View[Bytes] in data {
+    list.slice(data, s.start, s.end)
+}
+
+// RFC 6265 §4.2.1 serializes Cookie as cookie-pair *( ';' SP cookie-pair ).
+// expect: run cookie_pairs_round_trip() = true
+fn cookie_pairs_round_trip() -> bool {
+    let mut out: Bytes = list.new()
+    let mut w = http_cookie.cookie_writer()
+    result.unwrap(http_cookie.write_cookie_pair(mut w, mut out, b"SID", b"31d4d96e407aad42"))
+    result.unwrap(http_cookie.write_cookie_pair(mut w, mut out, b"lang", b"en-US"))
+    if out != string.as_bytes("SID=31d4d96e407aad42; lang=en-US") {
+        return false
+    }
+    let mut pairs: List[http_cookie.Pair] = list.new()
+    result.unwrap(http_cookie.parse_cookie(out, 2, mut pairs))
+    list.len(pairs) == 2 && piece(out, pairs[0].name) == b"SID" && piece(out, pairs[0].value) ==
+        b"31d4d96e407aad42" && piece(out, pairs[1].name) == b"lang" && piece(out, pairs[1].value) ==
+        b"en-US"
+}
+
+// RFC 6265 §5.2 trims WSP around the first pair, and recognized attributes are
+// case-insensitive. 946684799 is Fri, 31 Dec 1999 23:59:59 GMT.
+// expect: run set_cookie_parse_attributes() = true
+fn set_cookie_parse_attributes() -> bool {
+    let wire = string.as_bytes(
+        "SID=31d4d96e407aad42; Expires=Fri, 31 Dec 1999 23:59:59 GMT; Max-Age=120; Domain=example.com; Path=/app; Secure; HttpOnly; SameSite=Lax")
+    let c = result.unwrap(http_cookie.parse_set_cookie(wire))
+    piece(wire, c.name) == b"SID" && piece(wire, c.value) == b"31d4d96e407aad42" && c.expires ==
+        Some(option.unwrap(time.from_unix(946684799, 0))) && c.max_age == Some(120) && piece(wire,
+        option.unwrap(c.domain)) == b"example.com" && piece(wire, option.unwrap(c.path)) ==
+        b"/app" && c.secure && c.http_only && c.same_site == Some(Lax)
+}
+
+// RFC 6265 §4.1.1's generation profile has the pair followed by attributes.
+// expect: run set_cookie_serialize_attributes() = true
+fn set_cookie_serialize_attributes() -> bool {
+    let mut out: Bytes = list.new()
+    result.unwrap(http_cookie.write_set_cookie(mut out, b"SID", b"31d4d96e407aad42", Some(
+        b"example.com"), Some(b"/app"), Some(option.unwrap(time.from_unix(946684799, 0))), Some(
+        120), true, true, Some(Lax)))
+    out == string.as_bytes(
+        "SID=31d4d96e407aad42; Expires=Fri, 31 Dec 1999 23:59:59 GMT; Max-Age=120; Domain=example.com; Path=/app; Secure; HttpOnly; SameSite=Lax")
+}
+
+// The pair cap refuses a third pair instead of silently truncating the cookie.
+// expect: run cookie_pair_cap() = true
+fn cookie_pair_cap() -> bool {
+    let mut pairs: List[http_cookie.Pair] = list.new()
+    match http_cookie.parse_cookie(b"a=1; b=2; c=3", 2, mut pairs) {
+        Error(TooMany) => true,
+        _ => false,
+    }
+}
+
+// RFC 6265 §4.1.1 generates Max-Age as non-zero-digit *DIGIT. Zero and negative
+// values are parse inputs for user agents, not values the serializer may emit.
+// expect: run set_cookie_max_age_generation() = true
+fn set_cookie_max_age_generation() -> bool {
+    let mut out: Bytes = list.new()
+    match http_cookie.write_set_cookie(mut out, b"a", b"1", None, None, None, Some(0), false, false,
+        None) {
+        Error(Invalid(0)) => {},
+        _ => return false,
+    }
+    match http_cookie.write_set_cookie(mut out, b"a", b"1", None, None, None, Some(-1), false,
+        false, None) {
+        Error(Invalid(0)) => {},
+        _ => return false,
+    }
+    result.unwrap(http_cookie.write_set_cookie(mut out, b"a", b"1", None, None, None, Some(1),
+        false, false, None))
+    out == string.as_bytes("a=1; Max-Age=1")
+}
+
+// RFC 6265 §5.1.1 accepts date tokens in any order and maps 70–99 to 1970–1999.
+// A later Path without a leading slash selects the default path (§5.2.4).
+// expect: run set_cookie_legacy_date_and_last_path() = true
+fn set_cookie_legacy_date_and_last_path() -> bool {
+    let wire = b"a=b; Expires=23:59:59 31 dec 99; Domain=.example.com; Path=/old; Path=relative"
+    let c = result.unwrap(http_cookie.parse_set_cookie(wire))
+    c.expires == Some(option.unwrap(time.from_unix(946684799, 0))) && piece(wire, option.unwrap(
+        c.domain)) == b"example.com" && c.path == None
+}
