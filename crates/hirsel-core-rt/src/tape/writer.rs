@@ -210,7 +210,6 @@ pub(crate) fn start() {
     let mut q = lock(&QUEUE);
     if !q.started {
         q.started = true;
-        hirsel_rt_kernel::recording::install_flush(flush);
         // The writer's stack holds only its batch descriptors.
         let spawned = std::thread::Builder::new()
             .name("hirsel-tape".into())
@@ -235,6 +234,7 @@ fn enqueue(mut q: MutexGuard<'static, Queue>, block: Block) {
 }
 
 /// Wait until every queued block is written (or its file failed).
+#[unsafe(export_name = "hirsel_rt_recording_flush")]
 pub(crate) fn flush() {
     let mut q = lock(&QUEUE);
     while !q.jobs.is_empty() || q.writing {
