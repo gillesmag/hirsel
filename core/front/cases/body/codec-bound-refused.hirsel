@@ -14,7 +14,7 @@ type HasOwnCallable: codec { payload: own fn() -> u64 }
 type HasScopedCallable: codec { payload: scoped fn() -> u64 }
 type HasCapability: codec { payload: Stdout }
 type HasBox: codec { payload: Box[u64] }
-type HasArray: codec { payload: Inline[u64, 2] }
+type HasArray: codec { payload: Inline[Plain, 2] }
 type FloatKey: key { payload: f64 }
 type FloatOrdered: ordered { payload: f32 }
 type Plain { n: u64 }
@@ -54,7 +54,7 @@ type Wrapper[T]: codec { x: T }
 // expect: compared OWN-4 at 14:33 | scoped fn() -> u64 | codec
 // expect: compared OWN-4 at 15:29 | core@1/core/Stdout | codec
 // expect: compared OWN-4 at 16:22 | core@1/core/Box[u64] | codec
-// expect: compared OWN-4 at 17:24 | Inline[u64, 2] | codec
+// expect: compared OWN-4 at 17:24 | Inline[app@1/main/Plain, 2] | codec
 // expect: compared OWN-4 at 18:22 | f64 | key
 // expect: compared OWN-4 at 19:30 | f32 | ordered
 // expect: compared OWN-4 at 7:27 | app@1/main/R | codec
@@ -67,3 +67,4 @@ type Denied = Restricted[HostFile]
 
 // expect: cause OWN-4 at 7:27 from 7:6 7:19 7:27 5:15
 // expect: cause OWN-4 at 8:31 from 8:6 8:16 8:23 8:31 6:20
+// expect: cause OWN-4 at 17:24 from 17:6 17:40 17:47 17:16 17:24 20:6
