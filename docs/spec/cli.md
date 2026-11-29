@@ -430,6 +430,7 @@ request at the same time; there is no process-wide offline switch.
 
 In a fresh Place directory, run `hirsel sdk ts . --output web/sdk` and then
 `hirsel dev`. The browser loads the generated JavaScript from the dev server.
+The `main.note_edits` event feed publishes each committed edit's note ID and text.
 
 ## Dev loop
 

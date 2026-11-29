@@ -44,6 +44,9 @@ const {connect, ok, returned} = session.namespace;
 const signalModule = await load(new URL('/sdk/client/signals.js', origin));
 await signalModule.evaluate();
 const {signals} = signalModule.namespace;
+const frameModule = await load(new URL('/sdk/client/protocol/frame.js', origin));
+await frameModule.evaluate();
+const {Frame} = frameModule.namespace;
 
 function watch(connection, receive) {
   const adapter = signals(connection.client);
@@ -58,9 +61,14 @@ function watch(connection, receive) {
 // between that grant and the reply. The test arms the hold synchronously just before the client
 // writes the frame carrying the call's argument: the request then provably passes the relay and
 // the reply provably does not. Bytes still flow unmodified through the real relay and Place.
-let beforeSend;
+let beforeSend, latestSocket;
 const NativeSocket = globalThis.WebSocket;
 globalThis.WebSocket = class extends NativeSocket {
+  constructor(...args) {
+    super(...args);
+    latestSocket = this;
+  }
+
   send(data) {
     const bytes = ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data);
     beforeSend?.(Buffer.from(bytes));
@@ -75,6 +83,10 @@ const control = (...args) => {
   assert.equal(envelope.exit, 0, text);
   return envelope.result;
 };
+const hold = direction => assert.deepEqual(control('hold', direction).hold, {
+  in: direction !== 'out', out: direction !== 'in',
+});
+const open = () => assert.deepEqual(control('open').hold, {in: false, out: false});
 const within = (answer, what) => Promise.race([answer, new Promise((_, fail) => {
   setTimeout(() => fail(new Error(`${what}: no answer in 15 s`)), 15000).unref();
 })]);
@@ -138,7 +150,7 @@ if (linkOrigin) {
     beforeSend = bytes => {
       if (!bytes.includes(heldText)) return;
       beforeSend = undefined;
-      control('hold', 'in');
+      hold('in');
     };
     let committed43;
     const seen43 = new Promise(resolve => { committed43 = resolve; });
@@ -161,71 +173,130 @@ if (linkOrigin) {
       unwatch();
     }
 
-    // Law: inbound bytes held while 2560 concurrent writes arrive through the normal port,
-    // then released. The Runner bounces the held session's content and repairs it on its own
-    // (RUNNER-SPEC slow reader); the relay only has to release every held byte in order. The
-    // held client must stay Ready and converge to the Store's full image: a dropped, duplicated
-    // or reordered byte breaks the Frame stream and closes the session instead.
+    // Only the edit feed is subscribed on this connection. Note writes cannot invalidate
+    // its admission reads. Large event payloads fill the held reader's output budget.
     const relayedReader = await connect(linkOrigin, login());
     try {
-      const bulk = 'x'.repeat(12288);
-      const finalText = 'settled note';
-      let initial;
-      const ready = new Promise(resolve => { initial = resolve; });
+      const socket = latestSocket;
+      let reset;
+      const readReset = ({data}) => {
+        const frame = Frame.decode(new Uint8Array(data));
+        if (frame.tag === 'Reset') reset ??= frame;
+      };
+      socket.addEventListener('message', readReset);
+
       const feed = relayedReader.api.subscribeDecoded.main.note_edits(undefined);
-      let feedReady;
-      const readyFeed = new Promise(resolve => { feedReady = resolve; });
-      let lostEvents;
-      const gap = new Promise(resolve => { lostEvents = resolve; });
-      let opened = false;
+      const initial = Promise.withResolvers();
+      const gap = Promise.withResolvers();
+      const repaired = Promise.withResolvers();
+      const firstEdit = {id: 44, text: 'before link hold'};
+      const lastEdit = {id: 44, text: 'after feed repair'};
+      const firstOccurrence = Promise.withResolvers();
+      const lastOccurrence = Promise.withResolvers();
+      let lastBatch, sawGap = false;
       const stopObserving = relayedReader.client.observe(unit => {
-        if (unit.tag === 'Batch' && feed.value().tag === 'Ready') feedReady();
-        if (opened && unit.tag === 'Gap' && unit.events.includes(feed.id)) lostEvents();
-      });
-      let converged;
-      const complete = new Promise(resolve => { converged = resolve; });
-      let armed = false;
-      const states = new Set();
-      const unwatch = watch(relayedReader, current => {
-        states.add(relayedReader.client.state);
-        if (!armed) {
-          if (current.get('notes', 42).tag === 'Ready') initial();
-          return;
+        if (unit.tag === 'Gap' && unit.events.includes(feed.id)) {
+          sawGap = true;
+          gap.resolve({unit, previous: lastBatch, image: feed.value(), reset});
+        } else if (unit.tag === 'Batch') {
+          lastBatch = unit.version;
+          if (feed.value().tag === 'Ready') (sawGap ? repaired : initial).resolve();
+          for (const {handle, occurrence} of unit.events) {
+            if (handle !== feed.id) continue;
+            if (occurrence.payload.text === firstEdit.text) firstOccurrence.resolve(occurrence);
+            if (occurrence.payload.text === lastEdit.text) lastOccurrence.resolve(occurrence);
+          }
         }
-        for (let id = 1; id <= 128; id++) {
-          const row = current.get('notes', id);
-          if (row.tag !== 'Ready' || row.value?.value.tag !== 'Some' || row.value.value.value.text !== finalText) return;
-        }
-        converged();
       });
+      const write = async edit => {
+        assert.equal(ok(returned(await normal.api.call.main.write_note(edit))), edit.id);
+      };
       try {
-        await within(ready, 'relayed subscription initial image');
-        await within(readyFeed, 'relayed event feed initial image');
-        control('hold', 'in');
-        armed = true;
+        await within(initial.promise, 'relayed event feed initial image');
+        await write(firstEdit);
+        const beforeHold = await within(firstOccurrence.promise, 'event before hold');
+        assert.deepEqual(beforeHold.payload, firstEdit);
+        hold('in');
         const writes = 2560;
         const rows = 128;
         const concurrent = 16;
-        // Large deltas saturate the connection. The final image fits in a single Runner frame.
-        const write = async i => {
-          const id = 1 + (i % rows);
-          const text = i < writes - rows ? `${bulk}${i}` : finalText;
-          assert.equal(ok(returned(await normal.api.call.main.write_note({id, text}))), id);
-        };
+        const bulk = 'x'.repeat(12288);
         for (let start = 0; start < writes; start += concurrent) {
-          await Promise.all(Array.from({length: concurrent}, (_, i) => write(start + i)));
+          await Promise.all(Array.from({length: concurrent}, (_, i) => {
+            const edit = start + i;
+            const text = edit < writes - rows ? `${bulk}${edit}` : 'settled note';
+            return write({id: 1 + (edit % rows), text});
+          }));
         }
-        control('open');
-        opened = true;
-        await within(gap, 'held event feed reports a Gap after open');
-        console.log('Held event feed reported a Gap after link open');
-        await within(complete, 'held subscription converges after open');
-        assert.equal(relayedReader.client.state, 'Ready');
-        assert.deepEqual([...states], ['Ready'], 'the held session never reconnected');
+        assert.equal(lastBatch, beforeHold.version, 'no edits reached the subscriber during hold');
+        assert.equal(sawGap, false, 'the Gap must arrive after open');
+        assert.equal(reset, undefined, 'the Reset must arrive after open');
+        open();
+        const receipt = await within(gap.promise, 'held event feed reports a Gap after open');
+        assert(receipt.reset, 'the SDK Gap must come from a wire Reset');
+        const [version] = receipt.reset.values;
+        assert.deepEqual(receipt.reset, {tag: 'Reset', values: [version, [], []]});
+        assert(beforeHold.version <= receipt.previous && receipt.previous < version);
+        assert.deepEqual(receipt.unit, {
+          tag: 'Gap', after: receipt.previous, handles: [feed.id], events: [feed.id], fates: [],
+        });
+        assert.deepEqual(receipt.image, {tag: 'Pending'});
+
+        await within(repaired.promise, 'event feed resubscribes after Reset');
+        await write(lastEdit);
+        const afterReset = await within(lastOccurrence.promise, 'event after Reset');
+        assert.deepEqual(afterReset.payload, lastEdit);
+        assert(afterReset.version > version);
+        assert.equal(socket.readyState, NativeSocket.OPEN, 'the original socket stayed open');
+        console.log('Held event feed reported a Reset and Gap after link open and resumed on the same socket');
       } finally {
-        unwatch();
+        socket.removeEventListener('message', readReset);
         stopObserving();
         feed.unsubscribe();
+      }
+
+      // For each direction, a call sent while held must settle and its row must become visible.
+      const notes = relayedReader.api.subscribeDecoded.main.notes(undefined);
+      const ready = Promise.withResolvers();
+      let expected, update;
+      const unwatchNotes = relayedReader.client.observe(() => {
+        if (notes.value().tag === 'Ready') ready.resolve();
+        if (!expected) return;
+        const row = notes.get('notes', expected.id);
+        if (row.tag === 'Ready' && row.value?.value.tag === 'Some' && row.value.value.value.text === expected.text) {
+          update.resolve();
+        }
+      });
+      try {
+        await within(ready.promise, 'relayed notes initial image');
+        for (let id = 1; id <= 128; id++) {
+          const row = notes.get('notes', id);
+          assert.equal(row.tag, 'Ready');
+          assert.equal(row.value?.value.tag, 'Some');
+          assert.equal(row.value.value.value.text, id === lastEdit.id ? lastEdit.text : 'settled note');
+        }
+        for (const direction of ['in', 'out', 'both']) {
+          const edit = {id: 45, text: `held call ${direction}`};
+          expected = edit;
+          update = Promise.withResolvers();
+          const sent = Promise.withResolvers();
+          beforeSend = bytes => {
+            if (!bytes.includes(edit.text)) return;
+            beforeSend = undefined;
+            hold(direction);
+            sent.resolve();
+          };
+          const call = relayedReader.api.call.main.write_note(edit);
+          assert.equal(await within(Promise.race([sent.promise, call]), `call sent while holding ${direction}`), undefined);
+          await write({id: 46, text: `direct call during ${direction} hold`});
+          open();
+          assert.equal(ok(returned(await within(call, `call settles after opening ${direction}`))), edit.id);
+          await within(update.promise, `notes converge after opening ${direction}`);
+        }
+      } finally {
+        beforeSend = undefined;
+        unwatchNotes();
+        notes.unsubscribe();
       }
     } finally {
       await relayedReader.client.close();

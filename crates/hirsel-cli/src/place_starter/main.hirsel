@@ -52,8 +52,8 @@ fn note_edits(_tx: store.Tx, _tables: Tables, caller: runner.Caller, take _topic
     Ok(Allow(runner.Answer(value: (), covers: runner.covers())))
 }
 
-fn edit_feed() -> runner.Feed[Tables, (), (), u32] {
-    runner.feed(code.describe(note_edits), std.codec.of_u32())
+fn edit_feed() -> runner.Feed[Tables, (), (), Edit] {
+    runner.feed(code.describe(note_edits), std.codec.of())
 }
 
 fn write_note(mut tx: runner.EventTx, tables: Tables, caller: runner.Caller, take edit: Edit) ->
@@ -61,13 +61,13 @@ fn write_note(mut tx: runner.EventTx, tables: Tables, caller: runner.Caller, tak
     let id = runner.with_rows(mut tx, scoped fn(mut rows: store.Tx) -> Result[u32, EditError] {
         put_note(mut rows, tables, caller, edit)
     })?
-    runner.emit(mut tx, edit_feed(), (), id) ?=> |_| Store
+    runner.emit(mut tx, edit_feed(), (), edit) ?=> |_| Store
     Ok(id)
 }
 
 fn register(mut entries: runner.Registry[jwtbind.Grant, Tables]) -> Result[(), runner.RegisterError] {
     runner.transact_emitting_recovered(mut entries, code.describe(write_note),
-        runner.EventLimits(count: 1u32, byte_count: 4096u64), 65536u64, runner.DEFAULT_STEPS)?
+        runner.EventLimits(count: 1u32, byte_count: 32768u64), 65536u64, runner.DEFAULT_STEPS)?
     runner.event(mut entries, edit_feed(), runner.slots(), 65536u64, runner.DEFAULT_STEPS)?
     let slots = runner.table_slot("notes", code.describe(note_table))?
     runner.query(mut entries, code.describe(notes), take slots, 1048576u64, runner.DEFAULT_STEPS)
