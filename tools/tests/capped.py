@@ -300,6 +300,22 @@ with slot(Path(sys.argv[2]), 1, ['crashed']):
 
 
 
+    def test_a_nested_run_uses_its_holders_slot_and_width_instead_of_waiting(self):
+        # A capped command that itself calls capped must not queue for the
+        # one slot its own ancestor holds (lanes 6006 and 6020 waited forever).
+        inner = f'HIRSEL_JOBS=8 {CAPPED} sh -c \'printf %s "$HIRSEL_JOBS"\''
+        with subprocess.Popen([str(CAPPED), 'sh', '-c', inner], env=self.env | {'HIRSEL_CAPPED_SLOTS': '1'},
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                              start_new_session=True) as run:
+            try:
+                stdout, stderr = run.communicate(timeout=30)
+            except subprocess.TimeoutExpired:
+                os.killpg(run.pid, 9)
+                stdout, stderr = run.communicate()
+                self.fail(f'the nested run waited for a slot:\n{stderr[-2000:]}')
+        self.assertEqual(run.returncode, 0, stderr)
+        self.assertEqual(stdout, '2')
+
     def test_long_jobs_forward_long_to_the_scoped_runner(self):
         result = self.capped('--long', 'true')
         self.assertEqual(result.returncode, 0, result.stderr)

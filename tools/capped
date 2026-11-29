@@ -22,6 +22,10 @@ raise the cap to make it pass. Many-program runs go through Buck2 test targets.
 A `cargo` command whose workspace is this checkout's root Cargo.toml (the
 Hirsel crates) is refused with the host rule: type-check through Buck2 on Kiln
 RE. Separate peer workspaces (bench/*/Cargo.toml) still build here.
+A run inside a capped command (HIRSEL_CAPPED_SLOT names the slot its ancestor
+holds) takes no slot and starts no scope: the holder's scope already caps the
+tree, so it runs the command directly at the holder's cap and at most the
+holder's HIRSEL_JOBS.
 """
 
 import argparse
@@ -130,6 +134,37 @@ def holder(lock) -> str:
         return 'holder metadata unavailable'
 
 
+# Names the slot lock a capped ancestor holds, for the command's process tree.
+MARKER = 'HIRSEL_CAPPED_SLOT'
+
+
+def ancestors():
+    pid = os.getppid()
+    while pid > 1:
+        yield pid
+        try:
+            pid = int(Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            return
+
+
+def enclosing_grant(environ) -> dict | None:
+    """The cap and width of the slot a capped ancestor holds, or None. A
+    marker inherited by a process that left the holder's tree (a daemon it
+    started) or that outlived the holder names no live ancestor."""
+    path = environ.get(MARKER)
+    if not path:
+        return None
+    try:
+        with open(path) as lock:
+            record = json.load(lock)
+        if record['pid'] in ancestors():
+            return dict(limit=str(record['limit']), jobs=int(record['jobs']))
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
 # Slots one checkout may hold while another checkout waits; alone it may use them all.
 FAIR_SHARE = 3
 
@@ -179,8 +214,10 @@ def held_by(lock) -> str:
 
 
 @contextmanager
-def slot(directory: Path, count: int, command: list[str], long: bool = False, checkout: str | None = None):
-    """Lease one flock slot, automatically released even if its process dies.
+def slot(directory: Path, count: int, command: list[str], long: bool = False, checkout: str | None = None,
+         grant: dict | None = None):
+    """Lease one flock slot, automatically released even if its process dies,
+    and yield its lock path; `grant` (the cap and width) joins its metadata.
 
     Waiters are served first come, first served, except that a checkout
     holding FAIR_SHARE or more slots is passed over while another checkout
@@ -236,7 +273,7 @@ def slot(directory: Path, count: int, command: list[str], long: bool = False, ch
                     lock.seek(0)
                     lock.truncate()
                     json.dump(dict(pid=os.getpid(), cwd=os.getcwd(), checkout=checkout, command=command,
-                                   started=time.monotonic()), lock)
+                                   started=time.monotonic(), **(grant or {})), lock)
                     lock.flush()
                     path.unlink(missing_ok=True)
                     ticket.close()
@@ -259,7 +296,7 @@ def slot(directory: Path, count: int, command: list[str], long: bool = False, ch
         print(f'capped: acquired {name} after waiting {time.monotonic() - started:.1f} s',
               file=sys.stderr)
     try:
-        yield
+        yield directory / name
     finally:
         lock.seek(0)
         lock.truncate()
@@ -401,6 +438,12 @@ def main() -> int:
     jobs = os.environ.get('HIRSEL_JOBS') or DEFAULT_JOBS
     if not jobs.isdigit() or int(jobs) < 1:
         parser.error(f'HIRSEL_JOBS={jobs!r}: expected a positive count of CPUs')
+    enclosing = None if args.inside else enclosing_grant(os.environ)
+    if enclosing:
+        limit, jobs = enclosing['limit'], str(min(int(jobs), enclosing['jobs']))
+        os.environ.update(HIRSEL_MEMORY_LIMIT=limit, HIRSEL_JOBS=jobs)
+    elif not args.inside:
+        os.environ.pop(MARKER, None)
     width = requested_width(command, os.environ)
     grant = granted_cpus(int(jobs))
     if width > grant:
@@ -411,7 +454,7 @@ def main() -> int:
     # The injected HIRSEL_JOBS must preserve the serial command's grant.
     if not os.environ.get('HIRSEL_JOBS'):
         jobs = str(min(int(jobs), int(grant)))
-    if args.inside:
+    if args.inside or enclosing:
         return inside(limit, command, stats=args.stats)
     try:
         slots = slot_count(limit_bytes(limit), os.environ)
@@ -421,14 +464,15 @@ def main() -> int:
     # systemd-run --user reaches the user manager through XDG_RUNTIME_DIR.
     runtime = env.setdefault('XDG_RUNTIME_DIR', f'/run/user/{os.getuid()}')
     lock_directory = Path(runtime if os.path.isdir(runtime) else '/tmp')
-    with slot(lock_directory, slots, command, args.long):
+    with slot(lock_directory, slots, command, args.long, grant=dict(limit=limit, jobs=int(jobs))) as held:
+        env[MARKER] = str(held)
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'core/tools'))
         from timing_shield import in_timing_slice, local_host, scoped_command
 
         timing = local_host() and in_timing_slice()
         if not timing and not scope_available(env):
             print('capped: no systemd user manager is reachable; using process limits', file=sys.stderr)
-            os.environ.update(HIRSEL_MEMORY_LIMIT=limit, HIRSEL_JOBS=jobs)
+            os.environ.update(HIRSEL_MEMORY_LIMIT=limit, HIRSEL_JOBS=jobs, **{MARKER: str(held)})
             return inside(limit, command, process_limits(limit_bytes(limit), int(jobs)), args.stats)
         inside_command = [sys.executable or 'python3', os.path.abspath(__file__), '--inside',
                           *(['--long'] if args.long else []),
