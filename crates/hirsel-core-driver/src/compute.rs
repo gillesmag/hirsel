@@ -61,7 +61,7 @@ pub(super) struct Selection<'a> {
     package: &'a PackageId,
     descriptor: Option<ComputeDescriptor>,
     units: Option<&'a mut raw::Units>,
-    adapters: &'a BTreeMap<DefPath, Identity>,
+    adapters: Option<&'a BTreeMap<DefPath, Identity>>,
 }
 
 impl Driver {
@@ -83,7 +83,7 @@ impl Driver {
             cached,
             meter,
             None,
-            &BTreeMap::new(),
+            Some(&BTreeMap::new()),
         )
     }
 
@@ -144,9 +144,19 @@ impl Driver {
         meter: &mut Meter,
     ) -> io::Result<(ComputeDescriptor, Vec<u8>)> {
         let mut request = request;
+        let store = request.store.clone();
         let adapters = if matches!(boundary, raw::Boundary::Frame { .. }) {
             request.capture_sources()?;
-            let source = self.check_compute(request.clone(), package, roots, &[], None, meter)?;
+            let source = self.compute_selection(
+                request.clone(),
+                package,
+                roots,
+                &[],
+                None,
+                meter,
+                None,
+                None,
+            )?;
             frame::install(&mut request, package, &source.exports)
         } else {
             BTreeMap::new()
@@ -160,7 +170,7 @@ impl Driver {
             None,
             meter,
             Some(&mut units),
-            &adapters,
+            Some(&adapters),
         )?;
         let exports = descriptor
             .exports
@@ -179,12 +189,10 @@ impl Driver {
             .collect();
         let revisions = units.revisions(&public)?;
         let module = units.join(&exports)?;
-        let mut wasm = raw::link(&module, &exports, kit, profile, boundary, &revisions)?;
         if let raw::Boundary::Frame { input_bytes } = boundary {
             let identities: Vec<_> = exports.iter().map(frame::metadata).collect();
             let fingerprints = descriptor::fingerprints(&units, &identities, &revisions)?;
-            descriptor::append(
-                &mut wasm,
+            let section = descriptor::section(
                 &descriptor,
                 &module,
                 &revisions,
@@ -192,8 +200,39 @@ impl Driver {
                 input_bytes,
                 fingerprints,
             )?;
+            let key = crate::native::key(
+                "hirsel.compute.product.v1",
+                &(
+                    &descriptor,
+                    profile,
+                    boundary,
+                    kit.identity()?,
+                    raw::preset(),
+                    &section,
+                ),
+            )?;
+            let store = crate::Store::new(&store)?;
+            if let Some(wasm) = store.get(key)? {
+                hirsel_core_contained::compile::check_compute_abi(&wasm, profile.memory_pages)
+                    .map_err(io::Error::other)?;
+                hirsel_core_contained::compile::compute_descriptor(&wasm)
+                    .map_err(io::Error::other)?;
+                if !wasm.ends_with(&section) {
+                    return Err(io::Error::other(
+                        "cached compute descriptor differs from checked product",
+                    ));
+                }
+                return Ok((descriptor, wasm));
+            }
+            let mut wasm = raw::link(&module, &exports, kit, profile, boundary, &revisions)?;
+            wasm.extend(section);
+            store.put_keyed(key, &wasm)?;
+            return Ok((descriptor, wasm));
         }
-        Ok((descriptor, wasm))
+        Ok((
+            descriptor,
+            raw::link(&module, &exports, kit, profile, boundary, &revisions)?,
+        ))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -206,7 +245,7 @@ impl Driver {
         cached: Option<&ComputeDescriptor>,
         meter: &mut Meter,
         units: Option<&mut raw::Units>,
-        adapters: &BTreeMap<DefPath, Identity>,
+        adapters: Option<&BTreeMap<DefPath, Identity>>,
     ) -> io::Result<ComputeDescriptor> {
         let Some(first) = roots.first() else {
             return Err(io::Error::other("compute requires an explicit export"));
@@ -339,7 +378,9 @@ impl Selection<'_> {
                 )));
             }
             let export = signature::export(program, path, &mut proof.resolver)?;
-            proof.export(&export, self.adapters.get(path))?;
+            if let Some(adapters) = self.adapters {
+                proof.export(&export, adapters.get(path))?;
+            }
             exports.insert(path.clone(), export);
         }
         let mut exports: Vec<_> = exports.into_values().collect();
@@ -359,7 +400,7 @@ impl Selection<'_> {
         // The host evaluates only these checked metadata functions. They never
         // become dispatch targets or link roots in the guest.
         for export in &exports {
-            if let Some(entry) = self.adapters.get(&export.definition) {
+            if let Some(entry) = self.adapters.and_then(|a| a.get(&export.definition)) {
                 proof.export(export, Some(&frame::metadata(entry)))?;
             }
         }
@@ -367,9 +408,10 @@ impl Selection<'_> {
             abi: 1,
             target: BuildTarget::Wasm32.triple().into(),
             layout: BuildTarget::Wasm32.layout_id().into(),
-            features: ["sign-ext", "bulk-memory", "nontrapping-fptoint"]
-                .map(str::to_owned)
-                .to_vec(),
+            features: raw::FEATURES
+                .iter()
+                .map(|feature| (*feature).into())
+                .collect(),
             compiler: crate::compiler_identity(),
             exports,
             indirect,

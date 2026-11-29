@@ -1,5 +1,6 @@
 """Build the freestanding compute runtime and its pinned LLVM support."""
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -8,27 +9,30 @@ HERE = Path(__file__).resolve().parent
 
 def build(tree, tools, output):
     flags = [
-        "--target=wasm32-unknown-unknown", "-mcpu=mvp", "-mbulk-memory",
+        "--no-default-config", "--target=wasm32-unknown-unknown", "-mcpu=mvp", "-mbulk-memory",
         "-msign-ext", "-mnontrapping-fptoint", "-ffreestanding", "-ffp-contract=off",
-        "-Oz", "-flto", "-c",
+        "-Oz", "-flto=full", "-c",
     ]
+    env = {"TMPDIR": str(output.parent)}
+    if sys.platform == "linux":
+        env["LD_LIBRARY_PATH"] = str(tools.parent / "lib")
     with tempfile.TemporaryDirectory(dir=output.parent) as scratch:
         work = Path(scratch)
         members = []
         for name in ("float", "sha", "crc", "xxh3"):
             member = work / (name + ".bc")
             subprocess.run([
-                tools / "clang++", *flags, "-std=c++17", "-fno-exceptions", "-fno-rtti",
+                tools / "clang", "--driver-mode=g++", *flags, "-std=c++17", "-fno-exceptions", "-fno-rtti",
                 "-I", HERE, "-I", tree / "libc", HERE / (name + ".cpp"), "-o", member,
-            ], check=True)
+            ], check=True, env=env)
             members.append(member)
         for name in ("multi3", "ashlti3", "lshrti3"):
             member = work / (name + ".bc")
             subprocess.run([
                 tools / "clang", *flags, tree / "compiler-rt/lib/builtins" / (name + ".c"),
                 "-o", member,
-            ], check=True)
+            ], check=True, env=env)
             members.append(member)
         archive = work / output.name
-        subprocess.run([tools / "llvm-ar", "rcsD", archive, *members], check=True)
+        subprocess.run([tools / "llvm-ar", "rcsD", archive, *members], check=True, env=env)
         archive.replace(output)

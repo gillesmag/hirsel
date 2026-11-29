@@ -144,6 +144,9 @@ make_bundle() {
 }
 
 mkdir -p "$work/bundle/bin" "$work/bundle/lib" "$work/bundle/link/kit"
+mkdir -p "$work/bundle/compute/bin"
+touch "$work/bundle/compute/bin/clang" "$work/bundle/compute/bin/wasm-ld" "$work/bundle/compute/compute-rt.a"
+chmod +x "$work/bundle/compute/bin/clang" "$work/bundle/compute/bin/wasm-ld"
 touch "$work/bundle/bin/ld.lld" "$work/bundle/hirsel-core-toolchain.json"
 printf '%s\n' '#!/bin/sh' 'printf "%s\n" "bundle v1.2.3"' > "$work/bundle/hirsel"
 chmod +x "$work/bundle/hirsel" "$work/bundle/bin/ld.lld"

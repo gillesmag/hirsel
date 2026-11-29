@@ -58,25 +58,35 @@ fn identity(bytes: &[u8]) -> Value {
     json!({"storage": hirsel_core_ids::hex::encode(&bytes[..32]), "schema": format!("{schema:016x}")})
 }
 
-pub(super) fn append(
-    wasm: &mut Vec<u8>,
+pub(super) fn section(
     admission: &ComputeDescriptor,
     module: &Module,
     revisions: &BTreeMap<Identity, ContentHash>,
     profile: ComputeProfile,
     wire_bytes: u32,
     pairs: Vec<[u8; 80]>,
-) -> io::Result<()> {
+) -> io::Result<Vec<u8>> {
     let entries: Vec<_> = admission.exports.iter().zip(pairs).enumerate().map(|(id,(export, pair))| {
         let revision = revisions[&Identity::plain(export.definition.clone())];
         json!({"id":id, "definition":export.definition.to_string(), "path":export.stub_path,
             "revision":revision.to_string(), "parameters":export.parameters, "result":export.result,
             "argumentsFingerprint":identity(&pair[..40]), "resultFingerprint":identity(&pair[40..])})
     }).collect();
-    let sites: Vec<_> = raw::sites(module).into_iter().map(|((item, offset), id)|
-        json!({"id":id,"definition":module.items[item as usize].to_string(),"offset":offset})).collect();
+    let mut definitions = Vec::new();
+    let mut item_ids = BTreeMap::new();
+    let sites: Vec<_> = raw::sites(module)
+        .into_keys()
+        .map(|(item, offset)| {
+            let definition = item_ids.entry(item).or_insert_with(|| {
+                let index = definitions.len();
+                definitions.push(module.items[item as usize].to_string());
+                index
+            });
+            (*definition, offset)
+        })
+        .collect();
     let mut descriptor = json!({"abi":admission.abi, "target":admission.target, "layout":admission.layout,
-        "features":admission.features, "entries":entries, "sites":sites,
+        "features":admission.features, "entries":entries, "definitions":definitions, "sites":sites,
         "memoryPages":profile.memory_pages, "stackBytes":profile.stack_bytes,
         "cleanupBytes":profile.cleanup_bytes, "wireBytes":wire_bytes,
         "maxNodes":wire_bytes.max(1), "maxDepth":hirsel_core_front::TYPE_DEPTH,
@@ -88,16 +98,16 @@ pub(super) fn append(
     let data = serde_json::to_vec(&json!({"descriptor":descriptor,"sha256":hash}))?;
     const NAME: &[u8] = b"hirsel.compute.v1";
     let size = u32::try_from(data.len() + 1 + NAME.len()).map_err(io::Error::other)?;
-    wasm.push(0);
+    let mut section = vec![0];
     // A Wasm section length is an unsigned LEB128.
     let mut n = size;
     while n >= 128 {
-        wasm.push(n as u8 | 0x80);
+        section.push(n as u8 | 0x80);
         n >>= 7;
     }
-    wasm.push(n as u8);
-    wasm.push(NAME.len() as u8);
-    wasm.extend_from_slice(NAME);
-    wasm.extend(data);
-    Ok(())
+    section.push(n as u8);
+    section.push(NAME.len() as u8);
+    section.extend_from_slice(NAME);
+    section.extend(data);
+    Ok(section)
 }

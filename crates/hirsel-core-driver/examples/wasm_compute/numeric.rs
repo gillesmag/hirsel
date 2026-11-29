@@ -96,24 +96,35 @@ b0(v0: f64, v1: f64, v2: f64):
     wf::module(&module).map_err(|e| format!("{e:?}"))?;
     let roots = [module.identity(module.functions[0].instance)];
     let dir = tempfile::tempdir()?;
-    std::os::unix::fs::symlink(kit.directory.join("wasm-ld"), dir.path().join("wasm-ld"))?;
+    for family in ["bin", "include", "lib"] {
+        let source = kit.directory().join(family);
+        if source.is_dir() {
+            std::fs::create_dir(dir.path().join(family))?;
+            for entry in std::fs::read_dir(source)? {
+                let entry = entry?;
+                std::fs::copy(
+                    entry.path(),
+                    dir.path().join(family).join(entry.file_name()),
+                )?;
+            }
+        }
+    }
     // An empty ar archive lets the true linker diagnose a reached, absent symbol.
     std::fs::write(dir.path().join("compute-rt.a"), b"!<arch>\n")?;
-    let mut broken = ComputeKit {
-        clang: kit.clang.clone(),
-        directory: dir.path().into(),
-    };
+    let broken = ComputeKit::open(dir.path())?;
     let link =
         |k: &ComputeKit| hirsel_core_driver::compute::link_module(&module, &roots, k, PROFILE);
     let error = link(&broken)
         .expect_err("linked a missing FMA runtime")
         .to_string();
     assert!(error.contains("undefined symbol: fma"), "{error}");
-    broken.clang = dir.path().join("missing-wasm-compiler");
+    let clang = dir.path().join("bin/clang");
+    std::fs::remove_file(&clang)?;
+    std::os::unix::fs::symlink(kit.directory().join("bin/clang"), &clang)?;
     let error = link(&broken)
-        .expect_err("compiled without a backend")
+        .expect_err("compiled with a frontend outside the kit")
         .to_string();
-    assert!(error.contains("missing-wasm-compiler"), "{error}");
-    println!("missing compiler and unresolved fma both refused");
+    assert!(error.contains("escapes the target kit"), "{error}");
+    println!("external compiler and unresolved fma both refused");
     Ok(())
 }

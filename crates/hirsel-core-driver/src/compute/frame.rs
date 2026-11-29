@@ -65,13 +65,31 @@ pub(super) fn metadata(entry: &Identity) -> Identity {
     id
 }
 
+fn fixed_scalar(schema: &Schema) -> Option<(&'static str, u8)> {
+    Some(match schema.root().get(0)?.as_u64()? {
+        1 => ("bool", 1),
+        2 => ("char", 4),
+        3 => ("u8", 1),
+        4 => ("u16", 2),
+        5 => ("u32", 4),
+        6 => ("u64", 8),
+        7 => ("i8", 1),
+        8 => ("i16", 2),
+        9 => ("i32", 4),
+        10 => ("i64", 8),
+        11 => ("f32", 4),
+        12 => ("f64", 8),
+        _ => return None,
+    })
+}
+
 fn adapter(out: &mut String, id: usize, entry: &str, export: &ComputeExport) {
     let mut generics = Vec::new();
     let mut parameters = Vec::new();
     let mut arguments = Vec::new();
     let mut reads = String::new();
     let mut types = Vec::new();
-    for (i, mode) in export.modes.iter().enumerate() {
+    for (i, (mode, schema)) in export.modes.iter().zip(&export.parameters).enumerate() {
         let prefix = match mode {
             Mode::View => "",
             Mode::Take => "take ",
@@ -79,39 +97,70 @@ fn adapter(out: &mut String, id: usize, entry: &str, export: &ComputeExport) {
             Mode::Steps => "steps ",
             Mode::Mut => unreachable!("mutable export parameter"),
         };
-        let ty = if matches!(mode, Mode::Bytes | Mode::Steps) {
-            "u64".into()
+        let (ty, read) = if let Some((scalar, _)) = fixed_scalar(schema) {
+            (
+                scalar.to_owned(),
+                format!("std.codec.take_{scalar}(input, mut at)"),
+            )
         } else {
             generics.push(format!("A{i}: codec"));
-            format!("A{i}")
+            let ty = format!("A{i}");
+            writeln!(reads, "let c{i}: std.codec.Codec[{ty}] = std.codec.of()").unwrap();
+            (ty, format!("std.codec.take_with(input, mut at, c{i})"))
         };
         types.push(ty.clone());
         parameters.push(format!("{prefix}{ty}"));
         arguments.push(format!("{prefix}a{i}"));
         writeln!(
             reads,
-            "let c{i}: std.codec.Codec[{ty}] = std.codec.of()
-let a{i} = match std.codec.take_with(input, mut at, c{i}) {{
+            "let a{i} = match {read} {{
     Ok(take v) => take v,
     Error(e) => return decode_error(e, mut detail),
 }}"
         )
         .unwrap();
     }
-    generics.push("R: codec".into());
-    let generics = generics.join(", ");
+    let (result, write) = if let Some((scalar, width)) = fixed_scalar(&export.result) {
+        // SEM-10 fixes this primitive's width. Its checked leaf writer is
+        // sufficient once the exact amount of output has been admitted.
+        (
+            scalar,
+            format!(
+                "if {width}u64 > max {{ return 5 }}
+    output = list.with_capacity({width})
+    std.codec.put_{scalar}(value, mut output)
+    0"
+            ),
+        )
+    } else {
+        generics.push("R: codec".into());
+        (
+            "R",
+            "write_result(value, max, mut output, mut detail)".into(),
+        )
+    };
+    let generics = if generics.is_empty() {
+        String::new()
+    } else {
+        format!("[{}]", generics.join(", "))
+    };
     let parameters = parameters.join(", ");
     let arguments = arguments.join(", ");
     let tuple = match types.as_slice() {
         [one] => one.clone(),
         many => format!("({})", many.join(", ")),
     };
-    let subject = export.stub_path.join(".");
+    let path = &export.definition.0;
+    let short = hirsel_core_resolve::short_name(&path.package.name);
+    // A dependency alias already names the module with the package's short
+    // name. The CLI definition and JavaScript path still include that module.
+    let skip = usize::from(path.modules.first().is_some_and(|module| module == short));
+    let subject = export.stub_path[skip..].join(".");
     let transport = "input: Bytes, max: u64, mut output: Bytes, mut detail: u64";
     writeln!(
         out,
         "
-fn invoke_{id}[{generics}](f: fn({parameters}) -> R, {transport}) -> u32 {{
+fn invoke_{id}{generics}(f: fn({parameters}) -> {result}, {transport}) -> u32 {{
     let mut at = 0u64
     {reads}
     if at != list.len(input) {{
@@ -119,14 +168,14 @@ fn invoke_{id}[{generics}](f: fn({parameters}) -> R, {transport}) -> u32 {{
         return 20
     }}
     let value = f({arguments})
-    write_result(value, max, mut output, mut detail)
+    {write}
 }}
 pub fn {entry}({transport}) -> u32 {{
     invoke_{id}(subject.{subject}, input, max, mut output, mut detail)
 }}
-fn identify_{id}[{generics}](f: fn({parameters}) -> R) -> Inline[u8, 80] {{
+fn identify_{id}{generics}(f: fn({parameters}) -> {result}) -> Inline[u8, 80] {{
     let args: std.codec.Codec[{tuple}] = std.codec.of()
-    let result_codec: std.codec.Codec[R] = std.codec.of()
+    let result_codec: std.codec.Codec[{result}] = std.codec.of()
     let mut pair: Inline[u8, 80] =[0; 80]
     codec_identity(args, mut pair, 0)
     codec_identity(result_codec, mut pair, 40)

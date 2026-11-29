@@ -631,14 +631,19 @@ messageOffset:u32, messageBytes:u32` in that order. Unused words are zero.
 writes an ESM package and `compute.wasm`. The build and SDK commands use the same
 checked exports, codecs, fixed memory profile and linker inputs. The generator
 publishes the directory after all files have been produced.
+The directory contains `compute.wasm`, `index.js`, `codec.js`,
+`index.d.ts` and `package.json`. The compiler generates the entry-specific
+companion from the module descriptor and uses the shared SEM-10 JavaScript codec.
 
 `load(source)` accepts a byte array, array buffer or successful Response and
 returns a promise for one binding. It verifies the complete module's SHA-256
 digest and the canonical JSON descriptor digest before instantiation. The
 `hirsel.compute.v1` custom section maps each dense entry ID to its path, code
 revision, parameter and result schemas, SEM-10 storage and schema fingerprints.
-It records the physical profile, wire and traversal limits, and the definition
-and source offset for each diagnostic site. An artifact that reaches Map hashing
+It records the physical profile and wire and traversal limits. The
+`definitions` array stores qualified definition paths. A nonzero diagnostic
+site ID indexes `sites` starting at one. Each site gives the zero-based
+definition index and its source byte offset. An artifact that reaches Map hashing
 sets `mapKey`. Before each invocation of that artifact, the binding obtains a
 fresh 128-bit key from Web Crypto and supplies it to `hc_begin`. The key is
 engine state and affects neither the result nor the language's byte or step

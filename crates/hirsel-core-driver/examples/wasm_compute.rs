@@ -13,10 +13,7 @@ use hirsel_core_driver::{
 };
 use hirsel_core_ids::DefPath;
 use instance::Raw;
-use std::{
-    error::Error,
-    path::{Path, PathBuf},
-};
+use std::{error::Error, path::Path};
 hirsel_guard::install!();
 
 const PROFILE: ComputeProfile = ComputeProfile {
@@ -31,10 +28,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Err("expected CHECKOUT COMPUTE_KIT [abi|digests]".into());
     };
     let checkout = Path::new(checkout).canonicalize()?;
-    let kit = ComputeKit {
-        directory: PathBuf::from(kit).canonicalize()?,
-        clang: checkout.join("tools/buck2/toolchains/llvm-files/bin/clang"),
-    };
+    let kit = ComputeKit::open(Path::new(kit))?;
     if let [mode, native] = selector
         && mode == "abi"
     {

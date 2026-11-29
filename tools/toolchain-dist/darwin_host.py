@@ -31,6 +31,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import compute_smoke
 import darwin_foreign
 import hcfg
 import urllib.request
@@ -159,6 +160,10 @@ def file_class(relative):
     if relative == 'bin/ld.lld':
         return dict(filetype=MH_EXECUTE, dylibs={LIBSYSTEM, LIBCXX, LIBZ, LIBLLVM_ID},
                     rpaths=['@loader_path/../lib'], init=None)
+    if relative in {'compute/bin/clang', 'compute/bin/wasm-ld'}:
+        foundation = '/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation'
+        return dict(filetype=MH_EXECUTE, dylibs={LIBSYSTEM, LIBCXX, LIBZ, foundation},
+                    subset=True, rpaths=[], init=None, minos_at_most=relative.endswith('/clang'))
     if relative in {'bin/llvm-ar', 'bin/llvm-objcopy'}:
         return dict(filetype=MH_EXECUTE, dylibs={LIBSYSTEM, LIBCXX, LIBLLVM_ID},
                     rpaths=['@loader_path/../lib'], init=None)
@@ -191,7 +196,11 @@ def macho_check(root, relatives):
         image = rules.get('signed', True)
         if facts['filetype'] != rules['filetype']:
             problems.append(f"file type {facts['filetype']}")
-        if facts['version_min'] or image and facts['minos'] != FLOOR:
+        if rules.get('minos_at_most') and facts['minos']:
+            wrong_floor = tuple(map(int, facts['minos'].split('.'))) > tuple(map(int, FLOOR.split('.')))
+        else:
+            wrong_floor = facts['minos'] != FLOOR
+        if facts['version_min'] or image and wrong_floor:
             problems.append(f"minos {facts['minos']}, not the floor {FLOOR}")
         if image and not facts['uuid']:
             problems.append('no LC_UUID')
@@ -492,6 +501,8 @@ def build(output, work, release_tag, archives):
          '--target', TARGET, '--link-kit', kit, '--exec-helper', helper_image],
         env=install, stdout=subprocess.DEVNULL)
     native_tools = ROOT / 'tools/native-toolchain'
+    run([native_tools / 'build-compute-kit', TARGET, llvm, output, work / 'compute-kit',
+         '--local', '--jobs', str(jobs)], cwd=ROOT)
     darwin_foreign.install(output / 'libexec/hirsel/darwin-foreign', kit,
                            native_tools / 'llvm-23.lock', native_tools / 'darwin', TARGET)
     programs = ROOT / 'tools/toolchain-dist/toolchain_programs.py'
@@ -554,6 +565,7 @@ def check(prefix, sequence=None, accept=None, relocation=None):
             accept(passed, fresh)
             # Each relocation build also runs with exactly `env`, no inherited variable.
             built = relocation(fresh / 'hirsel', work, env)
+            compute_smoke.check(fresh / 'hirsel', work)
             outputs = work / 'witness'
             outputs.mkdir()
             for path in [work / 'demo/program', *built]:

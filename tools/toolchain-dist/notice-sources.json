@@ -76,6 +76,10 @@
       "native": "bootstrap_llvm",
       "contents": "the static library symbol rewriter"
     },
+    "compute/*": {
+      "contents": "the freestanding Clang frontend, WebAssembly linker, and runtime bitcode",
+      "notice_dir": "compute"
+    },
     "hirsel.profdata": {
       "contents": "the profile a PGO build of the compiler used (PGO builds only)"
     }

@@ -95,21 +95,110 @@ impl Units {
     }
 }
 
+#[derive(Clone)]
 pub struct ComputeKit {
-    /// Absolute path to the pinned Clang bitcode frontend.
-    pub clang: PathBuf,
-    /// The host directory produced by build-compute-kit.
-    pub directory: PathBuf,
+    root: PathBuf,
 }
 
-#[derive(Clone, Copy)]
+impl ComputeKit {
+    pub fn open(directory: &Path) -> io::Result<Self> {
+        Ok(Self {
+            root: directory.canonicalize()?,
+        })
+    }
+
+    pub fn directory(&self) -> &Path {
+        &self.root
+    }
+
+    fn input(&self, name: &str) -> io::Result<PathBuf> {
+        let path = self.root.join(name);
+        let resolved = path.canonicalize().map_err(|error| {
+            io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+        })?;
+        if !resolved.starts_with(&self.root) {
+            return Err(io::Error::other(format!(
+                "compute input {} escapes the target kit",
+                path.display()
+            )));
+        }
+        // The linker selects its port from argv[0].
+        Ok(path)
+    }
+
+    pub(super) fn identity(&self) -> io::Result<hirsel_core_ids::ContentHash> {
+        let mut inputs = vec!["bin/clang", "bin/wasm-ld", "compute-rt.a"];
+        inputs.extend(self.frontend_libraries());
+        let mut files = inputs
+            .into_iter()
+            .map(|name| self.input(name))
+            .collect::<io::Result<Vec<_>>>()?;
+        let headers = self.input("include")?;
+        for header in std::fs::read_dir(headers)? {
+            let name = header?.file_name();
+            files.push(self.input(&format!("include/{}", name.to_string_lossy()))?);
+        }
+        files.sort_unstable();
+        let digests = files
+            .iter()
+            .map(|path| crate::tool_inputs::recipe_file(path).map(|file| file.content))
+            .collect::<io::Result<Vec<_>>>()?;
+        crate::native::key("hirsel.compute.kit.v1", &digests)
+    }
+
+    fn command(&self, program: &Path) -> Command {
+        let mut command = Command::new(program);
+        command.env_clear();
+        if !self.frontend_libraries().is_empty() {
+            command.env("LD_LIBRARY_PATH", self.root.join("lib"));
+        }
+        command
+    }
+
+    fn frontend_libraries(&self) -> &'static [&'static str] {
+        use hirsel_core_layout::Os;
+        match crate::host::HOST_TARGET.os() {
+            Os::Linux => &["lib/libLLVM.so.23.1", "lib/libclang-cpp.so.23.1"],
+            Os::Macos | Os::Ios => &[],
+        }
+    }
+}
+
+pub(super) const FEATURES: &[&str] = &["sign-ext", "bulk-memory", "nontrapping-fptoint"];
+const CLANG_PROFILE: &[&str] = &[
+    "--no-default-config",
+    "--target=wasm32-unknown-unknown",
+    "-mcpu=mvp",
+    "-std=c11",
+    "-nostdinc",
+    "-ffp-contract=off",
+    "-ffreestanding",
+    "-fno-strict-aliasing",
+    "-fvisibility=hidden",
+    "-Oz",
+    "-flto=full",
+    "-c",
+];
+const LINK_PROFILE: &[&str] = &[
+    "--no-entry",
+    "--gc-sections",
+    "--strip-all",
+    "--export-memory",
+    "--lto-O2",
+];
+
+pub(super) fn preset() -> (&'static [&'static str], &'static [&'static str]) {
+    (CLANG_PROFILE, LINK_PROFILE)
+}
+
+#[derive(Clone, Copy, serde::Serialize)]
 pub struct ComputeProfile {
     pub memory_pages: u32,
     pub stack_bytes: u32,
     pub cleanup_bytes: u32,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize)]
 pub(super) enum Boundary {
     Words,
     Frame { input_bytes: u32 },
@@ -175,46 +264,32 @@ pub(super) fn link(
     let binary = dir.path().join("compute.wasm");
     let text = emit::program(module, exports, profile, boundary, revisions)?;
     std::fs::write(&source, text)?;
+    let clang = kit.input("bin/clang")?;
     execute(
-        &kit.clang,
-        Command::new(&kit.clang)
-            .args([
-                "--target=wasm32-unknown-unknown",
-                "-mcpu=mvp",
-                "-msign-ext",
-                "-mbulk-memory",
-                "-mnontrapping-fptoint",
-                "-std=c11",
-                "-ffp-contract=off",
-                "-ffreestanding",
-                "-fno-strict-aliasing",
-                "-Oz",
-                "-flto",
-                "-c",
-            ])
+        &clang,
+        kit.command(&clang)
+            .args(CLANG_PROFILE)
+            .args(FEATURES.iter().map(|feature| format!("-m{feature}")))
+            .arg("-isystem")
+            .arg(kit.input("include")?)
             .arg(source)
             .arg("-o")
             .arg(&bitcode),
     )?;
-    let linker = kit.directory.join("wasm-ld");
+    let linker = kit.input("bin/wasm-ld")?;
     let exports: &[&str] = match boundary {
         Boundary::Words => &["raw_words", "raw_call"],
         Boundary::Frame { .. } => emit::ABI_FUNCTIONS,
     };
     execute(
         &linker,
-        Command::new(&linker)
-            .args([
-                "--no-entry",
-                "--gc-sections",
-                "--strip-all",
-                "--export-memory",
-            ])
+        kit.command(&linker)
+            .args(LINK_PROFILE)
             .args(exports.iter().map(|name| format!("--export={name}")))
             .arg(format!("--initial-memory={bytes}"))
             .arg(format!("--max-memory={bytes}"))
             .arg(bitcode)
-            .arg(kit.directory.join("compute-rt.a"))
+            .arg(kit.input("compute-rt.a")?)
             .arg("-o")
             .arg(&binary),
     )?;

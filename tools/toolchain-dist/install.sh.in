@@ -299,6 +299,8 @@ actual=$(hash_command "$download_dir/$archive") || fail 'cannot compute SHA-256'
 has_bundle() {
     [ -x "$1/hirsel" ] && [ -x "$1/bin/ld.lld" ] &&
         [ -d "$1/link/kit" ] &&
+        [ -x "$1/compute/bin/clang" ] && [ -x "$1/compute/bin/wasm-ld" ] &&
+        [ -f "$1/compute/compute-rt.a" ] &&
         [ -f "$1/$llvm_library" ] && [ -f "$1/hirsel-core-toolchain.json" ]
 }
 

@@ -29,13 +29,15 @@ https://github.com/SamGalanakis/hirsel-lang/releases/tag/toolchain-llvm-23.1.5.
 
 ## Freestanding compute compiler tools
 
-Run `python3 tools/buck2/prepare.py` in the checkout, then run
-`tools/native-toolchain/build-compute-kit HOST DIR`. Choose
-`x86_64-unknown-linux-gnu` or `aarch64-apple-darwin` for HOST. This recipe
-verifies the source archive against `llvm-23.lock` and uses upstream Bazel
-with the Kiln executor to build libLLVM and wasm-ld for that compiler host.
-The Darwin tools use the link kit's deployment floor. Find the library and
-linker under `DIR/HOST`.
+The distribution build installs Clang, wasm-ld, headers and runtime bitcode
+under `PREFIX/compute`. The linker includes the LLVM WebAssembly backend.
+To stage the same kit for the raw Wasm laws, run
+`tools/native-toolchain/build-compute-kit HOST LLVM_PREFIX PREFIX WORK`.
+Choose `x86_64-unknown-linux-gnu` or `aarch64-apple-darwin` for HOST. The
+recipe checks the LLVM source and Bazel against their pins and builds the linker
+for the chosen host. Use the Kiln configuration from `tools/buck2/prepare.py`
+or pass `--local` on a release runner. The Darwin linker targets the deployment
+floor recorded in the link kit.
 
 ## Static ld.lld
 

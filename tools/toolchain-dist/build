@@ -34,6 +34,7 @@ import subprocess
 import sys
 import tempfile
 
+import compute_smoke
 import notices
 from product import load, prebuilt_runtimes, runtime_flavour, runtime_slots
 
@@ -132,7 +133,7 @@ def bolt(command, mode, options, work, *arguments):
                    env=dict(os.environ, HIRSEL_JOBS=str(jobs), HIRSEL_MEMORY_LIMIT='8G'))
 
 
-def build(mode, output, options, work, *, fdata=None):
+def build(mode, output, options, work, *, fdata=None, local=False, jobs=None):
     if fdata is not None:
         try:
             bolt('compiler', mode, options, work, BOLT_COMPILER, '--fdata', fdata)
@@ -143,6 +144,13 @@ def build(mode, output, options, work, *, fdata=None):
     else:
         (bundle,) = build_targets(mode, options, '//:hirsel-toolchain')
     shutil.copytree(bundle, output, dirs_exist_ok=True)
+    compute = [ROOT / 'tools/native-toolchain/build-compute-kit', 'x86_64-unknown-linux-gnu',
+               ROOT / 'tools/buck2/toolchains/llvm-files', output, work / 'compute-kit']
+    if local:
+        compute.append('--local')
+    if jobs is not None:
+        compute.extend(['--jobs', str(jobs)])
+    subprocess.run(compute, check=True, cwd=ROOT)
 
 
 def sha256(path):
@@ -195,6 +203,7 @@ def witness(output):
             shutil.copytree(shipped, packages)
             env = dict(PATH=os.defpath, HOME=scratch, TMPDIR=scratch, HIRSEL_JOBS='1')
             relocation_witness(moved / 'hirsel', work, env)
+            compute_smoke.check(moved / 'hirsel', work)
             shutil.rmtree(packages)
             shipped.rename(packages)
             moved.rename(output)
@@ -400,6 +409,7 @@ def manifest(output, mode, fdata, *, darwin_llvm=None):
                   profile='dist', pgo=mode, lto='fat', codegen_units=1,
                   training='hirsel new project: check, Cranelift, LLVM' if darwin_llvm is None else None,
                   hirsel_sha256=digest(output / 'hirsel'),
+                  compute_kit=notices.file_inventory(output / 'compute'),
                   core_packages_sha256=hashlib.sha256(json.dumps({str(p.relative_to(output / 'core-packages')): digest(p) for p in sorted((output / 'core-packages').rglob('*')) if p.is_file()}, sort_keys=True, separators=(',', ':')).encode()).hexdigest(),
                   notices_sha256=digest(output / 'notices/manifest.json'))
     if mode == 'use':
@@ -510,13 +520,13 @@ def main():
             train(output, work, options, args.cpu, args.llvm_profdata, bundle_jobs)
         return
     if profile is None:
-        build('off', output, options, work)
+        build('off', output, options, work, local=args.local, jobs=args.num_threads)
         manifest(output, 'off', None)
         witness(output)
         return
     with profile_lock():
         shutil.copyfile(profile, PROFILE)
-        build('use', output, options, work, fdata=fdata)
+        build('use', output, options, work, fdata=fdata, local=args.local, jobs=args.num_threads)
         shutil.copyfile(profile, output / 'hirsel.profdata')
         manifest(output, 'use', fdata)
         witness(output)

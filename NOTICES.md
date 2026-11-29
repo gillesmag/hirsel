@@ -27,6 +27,7 @@ Code Hirsel adapts into its own sources is listed in [third-party/NOTICES.md](th
 | `bin/ld.lld` | the linker, a static PIE (tools/native-toolchain/build-static-lld) | native component `static_lld`, below |
 | `bin/llvm-ar` | the static library archiver | native component `bootstrap_llvm`, below |
 | `bin/llvm-objcopy` | the static library symbol rewriter | native component `bootstrap_llvm`, below |
+| `compute/*` | the freestanding Clang frontend, WebAssembly linker, and runtime bitcode | LLVM licenses under `compute/` |
 | `hirsel.profdata` | the profile a PGO build of the compiler used (PGO builds only) | Hirsel |
 | `lib/libLLVM.so.23.1` | the compiler's LLVM library (tools/native-toolchain/build-libllvm) | native component `engine_llvm`, below |
 
@@ -2534,6 +2535,11 @@ LLVM compiler-rt and libunwind 23.1.5. The locked LLVM source archive supplies t
    "contents": "the static library symbol rewriter",
    "native": "bootstrap_llvm",
    "path": "bin/llvm-objcopy"
+  },
+  {
+   "contents": "the freestanding Clang frontend, WebAssembly linker, and runtime bitcode",
+   "notice_dir": "compute",
+   "path": "compute/*"
   },
   {
    "contents": "the profile a PGO build of the compiler used (PGO builds only)",

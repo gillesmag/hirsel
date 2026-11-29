@@ -813,7 +813,7 @@ fn publish(directory: &Path, path: &Path, value: &impl Serialize) -> io::Result<
     Ok(())
 }
 
-fn recipe_file(path: &Path) -> io::Result<RecipeFile> {
+pub(crate) fn recipe_file(path: &Path) -> io::Result<RecipeFile> {
     observe(path, None)
 }
 

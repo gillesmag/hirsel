@@ -83,6 +83,10 @@ output kinds, Cranelift, native runtime and linker overrides, recording and
 launch grants are refused. With the same target and entries, `sdk ts` writes
 the module and its typed companion to the output directory. Both commands
 derive entry IDs from sorted qualified definition identities.
+The installed toolchain supplies the LLVM frontend, WebAssembly linker,
+freestanding runtime bitcode and feature policy. The build invokes those tools
+by installation-relative paths. It refuses a missing kit or a kit file that
+resolves outside the kit.
 
 ## Checking packages
 

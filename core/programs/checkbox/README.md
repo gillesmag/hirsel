@@ -21,6 +21,21 @@ shared type's codec identity, so regenerate the Place bindings against the
 revised executable. The Place also exposes `main.parse_decimal`, which delegates
 to the same unsigned decimal parser as the local compute SDK.
 
+Build the validator module and its TypeScript bindings with the installed
+toolchain:
+
+```sh
+hirsel build core/programs/checkbox_rules --target wasm32-unknown-unknown \
+  --entry hirsel.ai/checkbox_rules@1/rules/validate_bit -o ./dist/rules.wasm
+hirsel sdk ts core/programs/checkbox_rules --target wasm32-unknown-unknown \
+  --entry hirsel.ai/checkbox_rules@1/rules/validate_bit --output ./dist/rules
+```
+
+Use `load` from `dist/rules/index.js` with `dist/rules/compute.wasm`. The
+binding exposes `call.rules.validate_bit({index}, {bytes, steps})`, where both
+budgets are unsigned bigints. The decimal parser is
+`hirsel.ai/wasm_numbers@1/numbers/parse_decimal` in `core/programs/wasm_numbers`.
+
 The runner limits are on by default. Application flags follow `--`, for
 example `-- --ingress 127.0.0.1/32` for a local proxy that supplies the source IP
 in its sanitized `X-Forwarded-For` header. Use the launcher's `--listen` to

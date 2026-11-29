@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Build the internal LLVM/wasm-ld kit for a compiler host using Kiln RE."""
+"""Install the pinned compiler tools and runtime for freestanding Wasm."""
 import argparse
 import configparser
 import hashlib
 from pathlib import Path
+import platform
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import urllib.request
@@ -15,6 +17,28 @@ from wasm32.runtime_archive import build as build_guest_runtime
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 HOSTS = {"x86_64-unknown-linux-gnu": "linux_x86_64", "aarch64-apple-darwin": "macos_aarch64"}
+BAZEL = {
+    "Linux": ("linux-x86_64", "d7606e679b78067c811096fb3d6cf135225b528835ca396e3a4dddf957859544"),
+    "Darwin": ("darwin-arm64", "575f20fb23955e02f73519befd180df635b4ed0960c60f0e70fcc8d74014a713"),
+}
+
+
+def fetch(path, url, checksum):
+    if not path.exists():
+        with tempfile.TemporaryDirectory(dir=path.parent) as staging:
+            candidate = Path(staging) / path.name
+            with urllib.request.urlopen(url, timeout=120) as response, candidate.open("wb") as output:
+                shutil.copyfileobj(response, output)
+            verify(candidate, checksum)
+            candidate.replace(path)
+    else:
+        verify(path, checksum)
+
+
+def verify(path, checksum):
+    with path.open("rb") as source:
+        if hashlib.file_digest(source, "sha256").hexdigest() != checksum:
+            raise SystemExit(f"{path}: SHA-256 differs from the pinned build input")
 
 
 def kiln_config(path):
@@ -34,63 +58,98 @@ def kiln_config(path):
     ]) + "\n")
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("host", choices=HOSTS)
-    parser.add_argument("directory", type=Path)
-    args = parser.parse_args()
-    directory = args.directory.resolve()
-    directory.mkdir(parents=True, exist_ok=True)
+def linker(tree, host, work, local, jobs):
+    workspace = tree / "utils/bazel"
+    version = (workspace / ".bazelversion").read_text().strip()
+    if version != "8.7.0":
+        raise SystemExit("the LLVM source needs a new Bazel pin")
+    machine, sha256 = BAZEL[platform.system()]
+    name = f"bazel-{version}-{machine}"
+    executable = work / name
+    fetch(executable, f"https://releases.bazel.build/{version}/release/{name}", sha256)
+    executable.chmod(0o755)
+    manifest = workspace / "MODULE.bazel"
+    invocation = 'llvm_configure(name = "llvm-project")'
+    text = manifest.read_text()
+    if text.count(invocation) != 1:
+        raise SystemExit("expected one LLVM target configuration")
+    manifest.write_text(text.replace(
+        invocation, 'llvm_configure(name = "llvm-project", targets = ["WebAssembly", "AArch64", "X86"])'))
+    bazel = [executable, "--output_user_root=" + str(work / "bazel-cache"), "--nosystem_rc", "--nohome_rc"]
+    if not local:
+        rc = tree.parent / "kiln.bazelrc"
+        kiln_config(rc)
+        bazel.append("--bazelrc=" + str(rc))
+    options = ["--config=hermetic-toolchain", "-c", "opt", "--platforms=@llvm//platforms:" + HOSTS[host]]
+    if jobs is not None:
+        options.append(f"--jobs={jobs}")
+    if host == "aarch64-apple-darwin":
+        floor = subprocess.check_output(
+            [sys.executable, ROOT / "tools/buck2/apple_records.py", "macos", "floor"], text=True).strip()
+        options.append("--macos_minimum_os=" + floor)
+    target = "@llvm-project//lld:wasm-ld"
+    try:
+        subprocess.run([*bazel, "build", *options, target], cwd=workspace, check=True)
+        files = subprocess.check_output(
+            [*bazel, "cquery", *options, "--output=files", target], cwd=workspace, text=True).splitlines()
+        artifact, = (workspace / file for file in files if Path(file).name == "wasm-ld")
+        return artifact
+    except BaseException:
+        subprocess.run([*bazel, "shutdown"], cwd=workspace, check=False)
+        raise
+
+
+def install(args):
+    work = args.work.resolve()
+    llvm = args.llvm.resolve()
+    destination = args.prefix.resolve() / "compute"
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    work.mkdir(parents=True, exist_ok=True)
     lock = dict(line.split(" ", 1) for line in (HERE / "llvm-23.lock").read_text().splitlines()
                 if line and not line.startswith("#"))
-    archive = directory / "llvm.tar.xz"
-    with tempfile.TemporaryDirectory(dir=directory) as staging:
-        source_path = archive
-        if not archive.exists():
-            source_path = Path(staging) / archive.name
-            with urllib.request.urlopen(lock["source_url"]) as response, source_path.open("wb") as output:
-                shutil.copyfileobj(response, output)
-        with source_path.open("rb") as source:
-            if hashlib.file_digest(source, "sha256").hexdigest() != lock["source_sha256"]:
-                raise SystemExit("LLVM source does not match llvm-23.lock")
-        if source_path != archive:
-            source_path.replace(archive)
-    with tempfile.TemporaryDirectory(dir=directory) as extracted:
+    archive = work / "llvm.tar.xz"
+    fetch(archive, lock["source_url"], lock["source_sha256"])
+    with tempfile.TemporaryDirectory(dir=work) as extracted, tempfile.TemporaryDirectory(dir=destination.parent) as staging:
         with tarfile.open(archive) as tar:
             tar.extractall(extracted, filter="tar")
         tree, = Path(extracted).iterdir()
-        workspace = tree / "utils/bazel"
-        manifest = workspace / "MODULE.bazel"
-        invocation = 'llvm_configure(name = "llvm-project")'
-        text = manifest.read_text()
-        if text.count(invocation) != 1:
-            raise SystemExit("expected one LLVM target configuration")
-        manifest.write_text(text.replace(invocation, 'llvm_configure(name = "llvm-project", targets = ["WebAssembly", "AArch64", "X86"])'))
-        (workspace / "hirsel").mkdir()
-        shutil.copyfile(HERE / "compute-kit.BUILD.bazel", workspace / "hirsel/BUILD.bazel")
-        rc = Path(extracted) / "kiln.bazelrc"
-        kiln_config(rc)
-        bazel = ["bazel", "--output_user_root=" + str(directory / "bazel-cache"), "--bazelrc=" + str(rc)]
-        options = ["--config=hermetic-toolchain", "-c", "opt", "--platforms=@llvm//platforms:" + HOSTS[args.host]]
-        if args.host == "aarch64-apple-darwin":
-            floor = subprocess.check_output(["python3", ROOT / "tools/buck2/apple_records.py", "macos", "floor"], text=True).strip()
-            options.append("--macos_minimum_os=" + floor)
-        targets = {
-            "//hirsel:compute-llvm": "libcompute-llvm." + ("dylib" if args.host == "aarch64-apple-darwin" else "so"),
-            "@llvm-project//lld:wasm-ld": "wasm-ld",
-        }
+        kit = Path(staging) / "compute"
+        for directory in ("bin", "include"):
+            (kit / directory).mkdir(parents=True)
+        library = llvm / "lib"
+        major = lock["llvm_version"].split(".", 1)[0]
+        resources = library / "clang" / major / "include"
+        for path in (*resources.glob("__stddef*.h"), resources / "stddef.h", resources / "stdint.h"):
+            shutil.copyfile(path, kit / "include" / path.name)
+        shutil.copy2(llvm / "bin/clang", kit / "bin/clang")
+        if args.host == "x86_64-unknown-linux-gnu":
+            (kit / "lib").mkdir()
+            for name in ("libLLVM.so.23.1", "libclang-cpp.so.23.1"):
+                shutil.copy2(library / name, kit / "lib" / name)
+        build_guest_runtime(tree, llvm / "bin", kit / "compute-rt.a")
+        src = linker(tree, args.host, work, args.local, args.jobs)
         try:
-            subprocess.run([*bazel, "build", *options, *targets], cwd=workspace, check=True)
-            out = directory / args.host
-            out.mkdir(exist_ok=True)
-            build_guest_runtime(tree, ROOT / "tools/buck2/toolchains/llvm-files/bin", out / "compute-rt.a")
-            for target, name in targets.items():
-                files = subprocess.check_output([*bazel, "cquery", *options, "--output=files", target],
-                                                cwd=workspace, text=True).splitlines()
-                artifact, = (workspace / file for file in files if Path(file).name == name)
-                shutil.copy2(artifact, out / name)
+            shutil.copy2(src, kit / "bin/wasm-ld")
         finally:
-            subprocess.run([*bazel, "shutdown"], cwd=workspace, check=True)
+            bazel = next(work.glob("bazel-8.7.0-*"))
+            subprocess.run([bazel, "--output_user_root=" + str(work / "bazel-cache"), "shutdown"],
+                           cwd=tree / "utils/bazel", check=True)
+        shutil.copyfile(tree / "llvm/LICENSE.TXT", kit / "LICENSE-LLVM.txt")
+        shutil.copyfile(tree / "lld/LICENSE.TXT", kit / "LICENSE-LLD.txt")
+        shutil.copyfile(tree / "libc/LICENSE.TXT", kit / "LICENSE-libc.txt")
+        shutil.copyfile(tree / "compiler-rt/LICENSE.TXT", kit / "LICENSE-compiler-rt.txt")
+        kit.rename(destination)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("host", choices=HOSTS)
+    parser.add_argument("llvm", type=Path)
+    parser.add_argument("prefix", type=Path)
+    parser.add_argument("work", type=Path)
+    parser.add_argument("--local", action="store_true")
+    parser.add_argument("--jobs", type=int)
+    install(parser.parse_args())
 
 
 if __name__ == "__main__":

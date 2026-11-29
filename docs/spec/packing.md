@@ -982,3 +982,12 @@ The freestanding compute product binds its SEM-10 value schemas, storage
 fingerprints and code revisions in the `hirsel.compute.v1` custom section.
 The artifact digest and the descriptor digest bind the generated SDK to its
 module ([compute bindings](sdk.md#freestanding-compute-bindings)).
+The installed compiler compiles the reached bodies and runtime bitcode with
+LLVM's Oz preset, whole-program LTO, internalization and section garbage
+collection. The module contains the compute ABI exports and its descriptor.
+Debug, name and producers sections are omitted.
+
+The product key covers the canonical roots, reached code and codec revisions,
+target layout, feature policy, code generation preset, memory profile, compute
+ABI and content identities of the installed kit. A cached module passes the
+same import, export and feature checks and carries the checked descriptor.

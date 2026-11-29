@@ -335,7 +335,7 @@ commands! {
         Explain(ExplainOption), One: ListRules, HELP, Json;
     "sdk", "sdk <ts|json|swift>", "Export bindings or the schema for a place.";
         Simple(NoOption), Namespace: HELP;
-    "sdk ts", "sdk ts <program> -o DIR [options]", "Generate TypeScript bindings and manifest.json.";
+    "sdk ts", "sdk ts <program> -o DIR [options]", "Generate TypeScript bindings for a Place or the selected freestanding Wasm exports.";
         Sdk(SdkOption), One: Setting as Repeatable,
             PackageStore, Locked, Frozen, HELP, SourceCore, SourceStd, CoreProduct,
             Release, DebugLines, Backend, Runtime, Cc, Target, Output, Entry, Libraries, Store,

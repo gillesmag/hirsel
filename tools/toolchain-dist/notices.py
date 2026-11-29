@@ -368,6 +368,8 @@ def render(recorded, darwin_scope=None):
                        f'Hirsel; the Rust standard library; crates linked into `{entry["path"]}`, below')
         elif 'runtimes' in entry:
             notices = ', '.join(f'`{name}`' for name in entry['runtimes'])
+        elif 'notice_dir' in entry:
+            notices = f'LLVM licenses under `{entry["notice_dir"]}/`'
         else:
             notices = 'Hirsel'
         out.append(f'| `{entry["path"]}` | {entry["contents"]} | {notices} |')
@@ -449,7 +451,7 @@ def citations(text):
 
 def check_bundle(bundle, sources, inventory, llvm_tree=None, *, bootstrap_tree=None):
     """Every shipped file is in exactly one `files` class, and each native file is its pin."""
-    allowed = set(sources['bundle_entries']) | OPTIONAL_ENTRIES | {'notices', 'hirsel-build.json'}
+    allowed = set(sources['bundle_entries']) | OPTIONAL_ENTRIES | {'notices', 'hirsel-build.json', 'compute'}
     present = {p.name for p in bundle.iterdir()}
     if present - allowed:
         raise ValueError(f'uninventoried bundle entries: {sorted(present - allowed)}')

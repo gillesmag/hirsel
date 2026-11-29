@@ -135,26 +135,9 @@ pub(super) fn build(directory: Option<String>, options: Vec<Opt>, sdk: bool) -> 
 
 fn kit() -> Result<ComputeKit, Error> {
     let executable = hirsel_host_tools::compiler_executable()?;
-    let installed = crate::installation::Installed::discover(&executable)?;
-    let (clang, directory) = if let Some(i) = installed {
-        let directory = i
-            .root
-            .join("compute")
-            .join(crate::host::HOST_TARGET.triple());
-        (directory.join("clang"), directory)
-    } else {
-        let llvm = std::env::var_os("LLVM_SYS_231_PREFIX")
-            .map(PathBuf::from)
-            .ok_or("missing LLVM_SYS_231_PREFIX for checkout compute build")?;
-        let directory = std::env::var_os("HIRSEL_COMPUTE_KIT")
-            .map(PathBuf::from)
-            .ok_or("missing HIRSEL_COMPUTE_KIT for checkout compute build")?;
-        (llvm.join("bin/clang"), directory)
-    };
-    Ok(ComputeKit {
-        clang: clang.canonicalize()?,
-        directory: directory.canonicalize()?,
-    })
+    let installed = crate::installation::Installed::discover(&executable)?
+        .ok_or("wasm32 compute requires an installed Hirsel toolchain")?;
+    Ok(ComputeKit::open(&installed.root.join("compute"))?)
 }
 
 fn write_sdk(out: &Path, wasm: &[u8]) -> Result<(), Error> {

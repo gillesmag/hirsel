@@ -144,7 +144,7 @@ impl Code<'_> {
             )
             .unwrap();
         }
-        writeln!(self.out, "}} Frame{n};\nstatic void step{n}(Frame *);\nstatic void enter{n}(word site) {{\nFrame{n} *f = (Frame{n}*)push(step{n}, sizeof(Frame{n}));\nif (!f) return; f->header.caller_site = site;").unwrap();
+        writeln!(self.out, "}} Frame{n};\nstatic void step{n}(Frame *);\nstatic void enter{n}(word site) {{\nFrame{n} *f = (Frame{n}*)push(step{n}, sizeof(Frame{n}), site);\nif (!f) return;").unwrap();
         for obligation in self.body.frame_obligations() {
             writeln!(self.out, "f->charge{}.active = 0;", obligation.0).unwrap();
         }

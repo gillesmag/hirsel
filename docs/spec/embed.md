@@ -95,6 +95,9 @@ request validation (EMB-8):
 |---|---|---|
 | `wasm32-unknown-unknown` | `wasm` | `build`, `sdk ts` |
 
+The x86-64 Linux and Apple Silicon macOS toolchains both supply the freestanding
+WebAssembly target kit.
+
 ## EMB-2: Apple target records
 
 The [Apple target records](../../tools/native-toolchain/apple-targets.json)

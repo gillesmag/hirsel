@@ -41,6 +41,12 @@ fn check(bytes: &[u8], pages: u32, framed: bool) -> Result<(), String> {
                 return Err("compute module imports a host item".into());
             }
             Payload::StartSection { .. } => return Err("compute module has a start section".into()),
+            Payload::CustomSection(section) if !framed || section.name() != "hirsel.compute.v1" => {
+                return Err(format!(
+                    "unexpected compute custom section {}",
+                    section.name()
+                ));
+            }
             Payload::MemorySection(section) => {
                 for memory in section {
                     let m = memory.map_err(|e| e.to_string())?;

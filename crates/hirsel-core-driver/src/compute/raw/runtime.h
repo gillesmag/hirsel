@@ -30,7 +30,7 @@ static Invocation invocation;
 static unsigned char *activation_storage(void);
 static size_t activation_capacity(void);
 static unsigned stopped(void) { return invocation.status >= 2; }
-static Frame *push(Resume resume, size_t size) {
+static __attribute__((noinline)) Frame *push(Resume resume, size_t size, word caller_site) {
     size = (size + 15) & ~(size_t)15;
     if (size > activation_capacity() - invocation.stack_used) {
         invocation.status = 4; // Engine reserve exhausted.
@@ -39,12 +39,13 @@ static Frame *push(Resume resume, size_t size) {
     Frame *next = (Frame *)(activation_storage() + invocation.stack_used);
     next->parent = invocation.top;
     next->resume = resume;
+    next->caller_site = caller_site;
     next->pc = 0;
     invocation.stack_used += size;
     invocation.top = next;
     return next;
 }
-static void pop(Frame *f) {
+static __attribute__((noinline)) void pop(Frame *f) {
     invocation.top = f->parent;
     invocation.stack_used = (unsigned)((unsigned char *)f - activation_storage());
 }

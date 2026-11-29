@@ -230,6 +230,18 @@ jobs:
           python3 tools/ci/mac_native.py build-driver "$RUNNER_TEMP/driver-binaries.json"
           # Some driver laws invoke the pinned clang directly for their C files.
           printf -- '-isysroot\n"%s"\n' "$sdk" > tools/buck2/toolchains/llvm-files/bin/clang.cfg
+      - name: Build freestanding Wasm with the installed compiler
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.control == 'none' }}
+        run: |
+          compiler=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["compiler"])' "$RUNNER_TEMP/driver-binaries.json")
+          prefix="$RUNNER_TEMP/compute-prefix"
+          "$compiler" core-product --install "$prefix"
+          "$compiler" std-product --install "$prefix"
+          tools/native-toolchain/build-compute-kit aarch64-apple-darwin \
+            tools/buck2/toolchains/llvm-files "$prefix" "$RUNNER_TEMP/compute-kit" --local --jobs 4
+          PYTHONPATH=tools/toolchain-dist python3 -c \
+            'from pathlib import Path; from compute_smoke import check; import sys; check(Path(sys.argv[1]), Path(sys.argv[2]))' \
+            "$prefix/hirsel" "$RUNNER_TEMP"
       - name: Run each default driver case with the SDK environment scrubbed
         id: driver_tests
         env:
