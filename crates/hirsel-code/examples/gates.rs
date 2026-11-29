@@ -285,7 +285,7 @@ fn main() {
         ]),
         band_bytes: 1 << 30,
         installed_bytes: 512 << 20,
-        retired_bytes: Config::RETIRED_BYTES,
+        retired_bytes: 64 << 20,
         batch: Config::BATCH,
         row: Box::new(|_| Some(stub as *const () as usize)),
         instance: Box::new(|_| None),

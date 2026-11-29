@@ -145,14 +145,18 @@ checked program. Later instantiations and consumer ceilings still get checked on
 Publish the RFC 8785 encoding of the success object as a sidecar. The log binds its digest
 and the compiler build identity. The service never implements a second Hirsel decoder for C.
 
-| Resource | Registry check limit |
-|---|---|
-| Upload | 65 MiB per compressed C frame, 512 MiB total compressed payload; check lengths before allocation |
-| Expanded input | 64 MiB inclusive per raw C **at both** ingress and worker; 512 MiB total C, head included, at most 4,096 packages |
-| Zstd | One frame per C, declared size, 8 MiB window, no dictionary, checksum when present; enforce size while decoding with the bounded `std.zstd` decoder |
-| Worker | 10 CPU seconds, 20,000 ms wall, 512 MiB RAM, 64 MiB aggregate reply, diagnostics at most 64 KiB; bounded service queue as in PACK-3 |
+Ingress checks each compressed length against [`host.registry.upload.frame_bytes`](../operator-settings.md#host-registry-upload-frame-bytes) and the sum against
+[`host.registry.upload.total_bytes`](../operator-settings.md#host-registry-upload-total-bytes) before allocation. During expansion it enforces
+[`host.registry.check.raw_bytes`](../operator-settings.md#host-registry-check-raw-bytes) per C, [`host.registry.check.total_bytes`](../operator-settings.md#host-registry-check-total-bytes) including the head, and
+[`host.registry.check.packages`](../operator-settings.md#host-registry-check-packages) including the head. The worker independently checks those lengths and counts.
+Each C occupies one Zstd frame with a declared size, no dictionary and a valid checksum when present.
+The decoder checks [`host.registry.zstd_window_bytes`](../operator-settings.md#host-registry-zstd-window-bytes) against the advertised frame window. It reserves at most the smaller of the configured window and the declared output size for history, and bounds the output as it decodes.
 
-The supervisor checks input totals including a separate 64 MiB ceiling on history metadata.
+The registry reserves space for [`host.registry.max_body`](../operator-settings.md#host-registry-max-body) and its incoming chunk before opening the listener.
+Each of the [`host.registry.http_slots`](../operator-settings.md#host-registry-http-slots) readers must have space for a frame and its input chunk.
+The supervisor counts [`host.registry.check.history_bytes`](../operator-settings.md#host-registry-check-history-bytes) separately from package bytes. Worker confinement enforces [`host.registry.check.cpu_seconds`](../operator-settings.md#host-registry-check-cpu-seconds), [`host.registry.check.wall_ms`](../operator-settings.md#host-registry-check-wall-ms) and [`host.registry.check.memory_bytes`](../operator-settings.md#host-registry-check-memory-bytes). The supervisor bounds the result and diagnostic channels with [`host.registry.check.output_bytes`](../operator-settings.md#host-registry-check-output-bytes) and [`host.registry.check.diagnostics_bytes`](../operator-settings.md#host-registry-check-diagnostics-bytes).
+
+An operator can pass the registry configuration file to a designated compiler with `hirsel run --settings FILE`. Grant settings also accept scoped `--set` assignments. The registry reads `settings.hcfg` from its configuration directory and refuses an explicit compiler limit that differs from its grant. Omitted compiler limits inherit the designation. The writer and discovery service accept their registry settings as program arguments, for example `--set host.registry.upload.frame_bytes=1048576`. An assignment that repeats a field in the settings file refuses startup.
 The OS confines the worker before processing input. Expose only the toolchain, request bytes
 and a private scratch directory. Clear inherited environment and file descriptors except the
 bounded request/reply channels. Deny socket creation and access to the host network,
@@ -174,7 +178,7 @@ members, and `MalformedArchive` covers undecodable archives and non-UTF-8 member
 any text. The worker and queue use the same confinement and resource refusals as
 admission. The Registry verifies the release status and the bounded Zstd frame against
 its signed release root before requesting the source. The MCP, HTTP and CLI discovery
-entries require a `Compiler` grant and cap a source reply at 1 MiB. An `Internal` source
+entries require a `Compiler` grant. The registry checks [`host.registry.mcp_source_bytes`](../operator-settings.md#host-registry-mcp-source-bytes) against the escaped reply budget before fetching source. An `Internal` source
 refusal returns HTTP 500 with `["internal"]` on the JSON discovery route.
 
 ## 3. The two logs
@@ -228,14 +232,13 @@ At each prefix serve `checkpoint`, `tile/<level>/<index>[.p/<width>]` and
 `x` on each nonfinal group, 256 hashes per full tile, partial widths 1–255 and levels spaced
 eight binary heights apart. A full entry bundle has 256 framed rows. Use C2SP content
 types and serve these resources without redirects. A full tile can supply the prefix
-of a historical partial. The operator sets checkpoint revalidation and history
-availability policy. Verified use requires the complete status suffix described below.
+of a historical partial. Current heads, historical heads, tiles and version hints use [`host.registry.checkpoint_cache_s`](../operator-settings.md#host-registry-checkpoint-cache-s) with revalidation. Content-addressed evidence uses [`host.registry.cache_immutable_s`](../operator-settings.md#host-registry-cache-immutable-s). Frame reads revalidate takedowns on every request. Verified use requires the complete status suffix described below.
 [Tiles](https://c2sp.org/tlog-tiles) · [Checkpoints](https://c2sp.org/tlog-checkpoint) ·
 [Witness protocol](https://c2sp.org/tlog-witness)
 
 **Acceptance.** Verify the log signature, origin and two pinned independent external witness
 operators over the *same* checkpoint text in **each** log. Both signed timestamps must be in
-the interval [now − 86,400 s, now]. Pin the pair for a trust domain: arbitrary two-of-many
+the inclusive interval ending at the verification time and extending back by [`host.registry.witness_fresh_s`](../launch-settings.md#host-registry-witness-fresh-s). Pin the pair for a trust domain: arbitrary two-of-many
 disjoint quorums do not establish a common history. A quiet log periodically resubmits its
 unchanged size and root for fresh signatures and CAS-replaces only the signed envelope.
 A deployment with no independent witnesses must explicitly advertise and configure a
@@ -466,10 +469,10 @@ and advisories for affected roots, exiting nonzero on a retired, taken-down or a
 unwithdrawn advisory pin (exit 2). A frozen audit can use an already complete, fresh verified replay
 or must refuse before opening a socket. A locked build never performs named selection.
 
-Default minimum age is 72 hours, inclusive at 259,200 seconds. For age evidence verify the
+Automatic selection requires verified age at least [`host.registry.min_age_s`](../launch-settings.md#host-registry-min-age-s). For age evidence verify the
 release was included in its first committed covering batch and the historical signed head
 extends to the accepted one. The stored first head is log-signed and bears its original
-quorum; validate its signatures at publication, without applying today's 24-hour freshness
+quorum; validate its signatures at publication, without applying today's freshness
 test to that historical envelope. Use the later of leaf time and the two original witness
 times. A monitor compares leaf time with first witnessed inclusion. A later valid covering
 head provides a conservative upper bound on publication time. Preview uses the log time and
@@ -485,7 +488,7 @@ To take it now: hirsel update json@1.4.1
 ```
 
 Build/fetch of registry roots uses one `GET /c/<64hex>.zst` per missing root. Use the
-Phase 0 pooled HTTP/1.1 agent (up to eight workers), incremental bounded Zstd, framed
+Phase 0 pooled HTTP/1.1 agent with [`host.registry.fetch_workers`](../launch-settings.md#host-registry-fetch-workers) and the per-read timeout [`host.registry.worker_silence`](../launch-settings.md#host-registry-worker-silence), incremental bounded Zstd, framed
 streaming root hash and sharded `xx/<62hex>` store. Verify root, identity and canonical C
 before installing. Walk actual selected children. An unlogged exact child's bytes can be
 served by its registry carrier without conferring release history on it. Frozen uses the

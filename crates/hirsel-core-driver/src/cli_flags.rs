@@ -2,6 +2,7 @@
 use super::{Flag, Switch, Value};
 
 flags! {
+    SettingsFile ["--settings"] "FILE" => "Read the host settings for this command from a typed settings file.";
     Setting ["--set"] "KEY=VALUE" => "Set a qualified launch setting. See hirsel settings describe.";
     Create ["--create"] "SPEC" => "Create a group from a host_v1.Group document if its observed name is absent.";
     Plan ["--plan"] => "Stop at a reviewable plan before activating the release.";
@@ -80,7 +81,6 @@ flags! {
     Install ["--install"] "ROOT" => "Register new products and an optional runtime in an installation root.";
     LinkKit ["--link-kit"] "DIRECTORY" => "Install the pinned link kit alongside the host runtime.";
     Resident ["--resident"] => "Serve the request from this toolchain's resident compiler, starting one if none runs.";
-    MaxMemory ["--max-memory"] "BYTES" => "Keep other working sets before and after a request only while resident memory fits BYTES (default a quarter of the memory limit, at most the limit).";
     Stop ["--stop"] => "Stop this toolchain's resident compiler.";
     ProfTasks ["--tasks"] => "Capture runtime task, wake, host-stack and I/O observations.";
     ProfMem ["--mem"] "[exact|sampled]" => "Capture memory; replay also captures budgets. A bare --mem selects sampled mode, the only live mode.";

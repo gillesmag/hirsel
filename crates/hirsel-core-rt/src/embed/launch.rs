@@ -405,7 +405,10 @@ fn build_embed_process(
             terminal: false,
         });
     }
-    let compiler = compiler_ops.map(|ops| (ops.bind)("/usr/local/bin/hirsel".into()));
+    let compiler = compiler_ops
+        .map(|ops| (ops.bind)("/usr/local/bin/hirsel".into(), None, &[]))
+        .transpose()
+        .map_err(|e| e.to_string())?;
     for kind in (NET..=TASKS).chain([COMPILER]) {
         if resolved.grant_mask & (1 << kind) != 0 {
             metadata.push(Grant {

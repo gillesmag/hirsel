@@ -420,3 +420,22 @@ impl<T> Default for Bindings<T> {
         Self(None)
     }
 }
+
+pub(crate) fn duplicate(fd: i32) -> io::Result<OwnedFd> {
+    // SAFETY: fcntl checks the external descriptor and transfers a fresh duplicate.
+    let raw = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 3) };
+    if raw < 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(unsafe { OwnedFd::from_raw_fd(raw) })
+    }
+}
+/// A missing inherited standard stream is a closed stream. An invalid
+/// descriptor supplied in its place is a startup error.
+pub(crate) fn duplicate_stream(fd: i32, inherited_fd: i32) -> io::Result<Option<OwnedFd>> {
+    match duplicate(fd) {
+        Ok(owned) => Ok(Some(owned)),
+        Err(error) if fd == inherited_fd && error.raw_os_error() == Some(libc::EBADF) => Ok(None),
+        Err(error) => Err(error),
+    }
+}

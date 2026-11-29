@@ -1,3 +1,4 @@
+use crate::cli::launch_settings::DevTiming;
 use crate::{
     cli::{DevOption as Opt, Request},
     launcher::{
@@ -46,8 +47,7 @@ impl std::fmt::Display for HeldStore {
 }
 
 impl std::error::Error for HeldStore {}
-const POLL: Duration = Duration::from_millis(100);
-const STOP_GRACE: Duration = Duration::from_secs(5);
+const CONTROL_POLL: Duration = Duration::from_millis(100);
 static STOP: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn stop(_: libc::c_int) {
@@ -55,6 +55,7 @@ extern "C" fn stop(_: libc::c_int) {
 }
 
 struct Options {
+    timing: DevTiming,
     server: PathBuf,
     listen: SocketAddr,
     workdir: PathBuf,
@@ -72,7 +73,26 @@ impl Options {
     fn read(invocation: Request<Opt>) -> Result<Self, Error> {
         use crate::cli::launch_settings as settings;
         let mut settings = settings::Assignments::default();
+        let mut timing_file = None;
+        for option in &invocation.options {
+            match option {
+                Opt::SettingsFile(path) => {
+                    if timing_file.is_some() {
+                        return Err("repeated --settings for dev".into());
+                    }
+                    timing_file = Some(hirsel_config_schema::read_file::<
+                        hirsel_config_schema::host_v1::DevSession,
+                    >(Path::new(path))?);
+                }
+                Opt::Setting(assignment) => settings.insert(assignment)?,
+                _ => {}
+            }
+        }
         let mut options = Self {
+            timing: DevTiming::resolve(
+                &mut settings,
+                timing_file.as_ref().and_then(|s| s.host.dev.as_ref()),
+            )?,
             server: fs::canonicalize(invocation.positional.as_deref().unwrap_or("."))?,
             listen: ([127, 0, 0, 1], 7700).into(),
             workdir: std::env::current_dir()?,
@@ -87,6 +107,7 @@ impl Options {
         };
         for option in invocation.options {
             let (flag, value) = match option {
+                Opt::SettingsFile(_) | Opt::Setting(_) => continue,
                 Opt::Json => {
                     options.json = true;
                     continue;
@@ -101,10 +122,6 @@ impl Options {
                 }
                 Opt::Fresh => {
                     options.fresh = true;
-                    continue;
-                }
-                Opt::Setting(value) => {
-                    settings.insert(&value)?;
                     continue;
                 }
                 Opt::Grant(value) => {
@@ -252,22 +269,7 @@ fn sources(server: &Path) -> Result<Vec<PathBuf>, Error> {
     Ok(files)
 }
 
-fn source_state(paths: &[PathBuf]) -> Vec<Option<[i64; 4]>> {
-    use std::os::unix::fs::MetadataExt;
-    paths
-        .iter()
-        .map(|path| {
-            fs::metadata(path).ok().map(|info| {
-                [
-                    info.ino() as i64,
-                    info.size() as i64,
-                    info.mtime(),
-                    info.mtime_nsec(),
-                ]
-            })
-        })
-        .collect()
-}
+use directory::source_state;
 
 struct Connections(Vec<thread::JoinHandle<()>>);
 
@@ -412,6 +414,7 @@ impl Supervisor<'_> {
             &self.directory.root.join("scratch"),
             self.directory.store_fd(),
             version,
+            self.options.timing,
             stopped,
         )?)
     }
@@ -588,6 +591,7 @@ impl Supervisor<'_> {
             &self.options.workdir,
             &self.directory.root.join("scratch"),
             self.directory.store_fd(),
+            self.options.timing,
             stopped,
         );
         if stopped() {
@@ -708,7 +712,7 @@ impl Supervisor<'_> {
         let (number, path) = self.directory.allocate()?;
         let args = self.options.build_args(self.directory, &path)?;
         if self.compiler.is_none() {
-            self.compiler = Some(compiler::Compiler::start()?);
+            self.compiler = Some(compiler::Compiler::start(self.options.timing)?);
         }
         let active = self.active.as_ref().and_then(|active| active.image.build);
         let mut answer = self.compiler.as_mut().unwrap().build(&args, active);
@@ -787,7 +791,9 @@ impl Proxy {
                             }
                         })?);
                     }
-                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => thread::sleep(POLL),
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                        thread::sleep(CONTROL_POLL)
+                    }
                     Err(error) if error.kind() == io::ErrorKind::Interrupted => (),
                     Err(error) => return Err(error),
                 }
@@ -898,6 +904,10 @@ fn watch(dev: &mut Supervisor<'_>, discovery: Result<Vec<PathBuf>, Error>) -> Re
     let mut files = fallback.clone();
     let mut next = Some(discovery);
     let mut seen = source_state(&files);
+    let timing = dev.options.timing;
+    let mut rescan = std::time::Instant::now() + timing.rescan;
+    let mut first_change = None;
+    let mut last_change = std::time::Instant::now();
     while !stopped() {
         dev.reap()?;
         if let Some(discovery) = next.take() {
@@ -943,10 +953,35 @@ fn watch(dev: &mut Supervisor<'_>, discovery: Result<Vec<PathBuf>, Error>) -> Re
             }
             result?;
         }
-        if source_state(&files) != seen {
-            next = Some(sources(&dev.options.server));
+        let now = std::time::Instant::now();
+        let mut changed = false;
+        if now >= rescan {
+            // Include changes to the input set itself, such as a retargeted link.
+            if let Ok(found) = sources(&dev.options.server)
+                && files != found
+            {
+                files = found;
+                changed = true;
+            }
+            rescan = now + timing.rescan;
         }
-        thread::sleep(POLL);
+        let current = source_state(&files);
+        if changed || current != seen {
+            seen = current;
+            first_change.get_or_insert(now);
+            last_change = now;
+        }
+        let mut wake = rescan.min(now + timing.poll);
+        if let Some(first) = first_change {
+            let build_at = (first + timing.debounce_max).min(last_change + timing.debounce_quiet);
+            if now >= build_at {
+                first_change = None;
+                next = Some(sources(&dev.options.server));
+                continue;
+            }
+            wake = wake.min(build_at);
+        }
+        thread::sleep(wake.saturating_duration_since(std::time::Instant::now()));
     }
     Ok(())
 }

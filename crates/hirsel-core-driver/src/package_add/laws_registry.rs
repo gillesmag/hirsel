@@ -558,10 +558,7 @@ fn cold_floor_proofs_reuse_the_authenticated_release_bundle() {
             .count(),
         1
     );
-    assert!(
-        (2..=hirsel_pkg::package_store::REGISTRY_WORKERS).contains(&connections),
-        "{connections} connections"
-    );
+    assert!((2..=8).contains(&connections), "{connections} connections");
 }
 
 #[test]

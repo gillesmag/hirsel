@@ -1,4 +1,5 @@
 pub type Config {
+    host: Option[ClientHost],
     contexts: Map[String, Context],
     default_context: Option[String],
     routes: List[Route],
@@ -46,3 +47,14 @@ pub type Route {
 pub type Prefix = Global | HostPrefix(String) | Tenant(host: String, tenant: String)
 
 pub type Quorum = Preview | Witnessed(first: String, second: String)
+
+pub type ClientHost {
+    registry: Option[RegistryClient],
+}
+
+pub type RegistryClient {
+    min_age_s: Option[u64],
+    witness_fresh_s: Option[u64],
+    fetch_workers: Option[u64],
+    worker_silence: Option[u64],
+}

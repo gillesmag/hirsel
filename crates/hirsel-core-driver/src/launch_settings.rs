@@ -1,64 +1,7 @@
 //! Bind typed CLI assignments at the same boundaries as manifest settings.
-use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 pub(crate) use hirsel_config_schema::launch::*;
-
-#[derive(Default)]
-pub(crate) struct Assignments(BTreeMap<String, String>);
-
-impl Assignments {
-    pub(crate) fn insert(&mut self, assignment: &str) -> Result<(), String> {
-        let (key, value) = assignment
-            .split_once('=')
-            .ok_or("--set requires KEY=VALUE")?;
-        if self.0.insert(key.into(), value.into()).is_some() {
-            return Err(format!("{key}: repeated setting"));
-        }
-        Ok(())
-    }
-
-    pub(crate) fn number(&mut self, field: Number) -> Result<Option<u64>, String> {
-        self.0
-            .remove(field.key)
-            .map(|value| field.parse(&value))
-            .transpose()
-    }
-
-    pub(crate) fn take(&mut self, key: &str) -> Option<String> {
-        self.0.remove(key)
-    }
-
-    pub(crate) fn recording(&mut self) -> Result<Option<bool>, String> {
-        self.take(RECORDING)
-            .map(|value| {
-                value
-                    .parse()
-                    .map_err(|_| format!("{RECORDING} requires true or false"))
-            })
-            .transpose()
-    }
-
-    pub(crate) fn finish(self) -> Result<(), String> {
-        if let Some((key, _)) = self.0.into_iter().next() {
-            return Err(format!("unknown setting for this command: {key}"));
-        }
-        Ok(())
-    }
-}
-
-pub(crate) fn merge<T>(
-    key: &str,
-    cli: Option<T>,
-    manifest: Option<T>,
-) -> Result<Option<T>, String> {
-    match (cli, manifest) {
-        (Some(_), Some(_)) => Err(format!(
-            "{key}: set on the command line and in the configuration file"
-        )),
-        (cli, manifest) => Ok(cli.or(manifest)),
-    }
-}
 
 pub(crate) fn duration(field: Number, value: u64) -> Result<Duration, String> {
     let value = Duration::from_millis(field.check(value)?);
@@ -168,5 +111,39 @@ impl HostPolicy {
 impl Default for HostPolicy {
     fn default() -> Self {
         Self::resolve(&mut Assignments::default(), None).unwrap()
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DevTiming {
+    pub rescan: Duration,
+    pub debounce_quiet: Duration,
+    pub debounce_max: Duration,
+    pub poll: Duration,
+    pub stop_grace: Duration,
+    pub ready: Duration,
+}
+
+impl DevTiming {
+    pub(crate) fn resolve(
+        assignments: &mut Assignments,
+        file: Option<&hirsel_config_schema::host_v1::DevSettings>,
+    ) -> Result<Self, String> {
+        let mut time = |field: Number, value| {
+            let explicit = merge(field.key, assignments.number(field)?, value)?;
+            duration(field, explicit.or(field.default).unwrap())
+        };
+        let timing = Self {
+            rescan: time(DEV_RESCAN, file.and_then(|dev| dev.rescan))?,
+            debounce_quiet: time(DEV_DEBOUNCE_QUIET, file.and_then(|dev| dev.debounce_quiet))?,
+            debounce_max: time(DEV_DEBOUNCE_MAX, file.and_then(|dev| dev.debounce_max))?,
+            poll: time(DEV_POLL, file.and_then(|dev| dev.poll))?,
+            stop_grace: time(DEV_STOP_GRACE, file.and_then(|dev| dev.stop_grace))?,
+            ready: time(DEV_READY, file.and_then(|dev| dev.ready))?,
+        };
+        if timing.debounce_quiet > timing.debounce_max {
+            return Err("host.dev.debounce_quiet exceeds host.dev.debounce_max".into());
+        }
+        Ok(timing)
     }
 }

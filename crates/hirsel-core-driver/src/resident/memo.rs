@@ -85,6 +85,9 @@ pub(super) fn sets() -> MutexGuard<'static, WorkingSets> {
 /// How much of the process's memory limit a server keeps, in resident bytes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Budget {
+    pub(super) idle_exit: std::time::Duration,
+    pub(super) collect_after: std::time::Duration,
+    pub(super) remembered_links: u64,
     /// What the sets beside the one being served may bring the server to,
     /// before a request and after it.
     pub(super) retain: u64,
@@ -92,22 +95,33 @@ pub(super) struct Budget {
     pub(super) pressure: u64,
 }
 
-impl Budget {
-    /// The budget under the memory `limit`, retaining `retain` bytes when
-    /// given (`serve --max-memory`), else a quarter of the limit. Half the
-    /// limit is the pressure line: a request's own working set may take the
-    /// rest, and the limit counts what the allocator has ever committed, not
-    /// what is resident now. A retained share above the limit is refused.
-    pub(super) fn of(limit: u64, retain: Option<u64>) -> Result<Self, String> {
-        let pressure = limit / 2;
-        match retain {
-            Some(retain) if retain > limit => Err(format!(
-                "--max-memory {retain} exceeds the memory limit of {limit} bytes (HIRSEL_MEMORY_LIMIT)"
-            )),
-            retain => Ok(Self {
-                retain: retain.unwrap_or(limit / 4),
-                pressure,
-            }),
+/// Forget the least recently used links until the saved object and image bytes fit.
+pub(super) fn trim_links(allowance: u64) {
+    let Some(entries) = LazyLock::get(&crate::incremental_link::RESIDENT.0.entries) else {
+        return;
+    };
+    let mut entries = entries.lock().unwrap();
+    let mut total = 0u128;
+    let mut links = Vec::with_capacity(entries.len());
+    for (&key, entry) in entries.iter() {
+        let bytes = entry.value.lock().unwrap().retained_bytes();
+        total += bytes;
+        let last_use = entry
+            .owners
+            .iter()
+            .map(|(_, request)| *request)
+            .max()
+            .unwrap();
+        links.push((last_use, key, bytes));
+    }
+    if total > u128::from(allowance) {
+        links.sort_unstable_by_key(|&(last_use, _, _)| last_use);
+        for (_, key, bytes) in links {
+            entries.remove(&key);
+            total -= bytes;
+            if total <= u128::from(allowance) {
+                break;
+            }
         }
     }
 }

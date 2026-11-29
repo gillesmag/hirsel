@@ -104,6 +104,7 @@ impl<'a> EditReceipt<'a> {
             AddOption::PackagePlan | AddOption::Json => {}
             AddOption::AddAs(value) => pair(args, "--as", value),
             AddOption::AddRoot(value) => pair(args, "--root", value),
+            AddOption::Setting(value) => pair(args, "--set", value),
             AddOption::PackageStore(value) => pair(args, "--package-store", value),
             AddOption::AddWorkspace => args.push("--workspace".into()),
             AddOption::Locked => args.push("--locked".into()),
@@ -114,6 +115,7 @@ impl<'a> EditReceipt<'a> {
     pub(crate) fn update_intent(&mut self, cwd: &Path, req: &Request<UpdateOption>) {
         self.intent = Some(Intent::new(cwd, req, |option, args| match option {
             UpdateOption::PackagePlan | UpdateOption::Json => {}
+            UpdateOption::Setting(value) => pair(args, "--set", value),
             UpdateOption::PackageStore(value) => pair(args, "--package-store", value),
             UpdateOption::Locked => args.push("--locked".into()),
             UpdateOption::Frozen => args.push("--frozen".into()),

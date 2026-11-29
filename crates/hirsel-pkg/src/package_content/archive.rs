@@ -12,6 +12,20 @@ const FRAME_HEADER_MAX: usize = 18;
 const NOT_ONE_FRAME: &str = "not one Zstandard frame";
 const FRAME_LIMIT: usize = 65 << 20;
 
+/// Maximum simultaneous frame payload, Zstd streaming workspace and I/O scratch.
+pub fn frame_reader_bytes() -> u64 {
+    // This query is provided by the statically linked libzstd. Its window is
+    // exactly the decoder's WindowLogMax. No dictionary is installed.
+    unsafe extern "C" {
+        fn ZSTD_estimateDStreamSize(window_size: usize) -> usize;
+    }
+    // SAFETY: libzstd accepts a window size by value and borrows no pointers.
+    let workspace = unsafe { ZSTD_estimateDStreamSize(WINDOW_LIMIT as usize) };
+    (CONTENT_LIMIT + workspace + DCtx::out_size() + FRAME_READ_BUFFER + 2 * FRAME_HEADER_MAX) as u64
+}
+
+const FRAME_READ_BUFFER: usize = 8192;
+
 pub fn frame_encoder() -> Result<CCtx<'static>, String> {
     let mut encoder = CCtx::try_create().ok_or("could not allocate a Zstandard encoder")?;
     for parameter in [
@@ -221,7 +235,8 @@ fn entry(
     let mut encoded = frame_buffer(size);
     let frame_len = len.map(|len| len - header.len() + normalized.len());
     let normalized_len = normalized.len();
-    let mut compressed = BufReader::new(io::Cursor::new(normalized).chain(frame));
+    let mut compressed =
+        BufReader::with_capacity(FRAME_READ_BUFFER, io::Cursor::new(normalized).chain(frame));
     let mut consumed = 0;
     let mut chunk = vec![0; DCtx::out_size()];
     observe(&encoded, chunk.capacity(), decoder);

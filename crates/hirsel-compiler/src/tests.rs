@@ -24,6 +24,7 @@ fn caps() -> Caps {
         wall_ms: 10_000,
         input_bytes: 4096,
         output_bytes: 4096,
+        diagnostics_bytes: 64 << 10,
     }
 }
 
@@ -32,7 +33,7 @@ fn service(dir: &Path, script: &str, caps: Caps, workers: usize, queue: usize) -
     let worker = dir.join("worker");
     std::fs::write(&worker, format!("#!/bin/sh\n{script}\n")).unwrap();
     std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(0o755)).unwrap();
-    Service::new(worker, dir.join("scratch"), caps, workers, queue)
+    Service::new(worker, dir.join("scratch"), caps, workers, queue, u64::MAX)
 }
 
 fn refusal(script: &str, caps: Caps) -> Refusal {
@@ -121,20 +122,7 @@ fn a_worker_that_breaks_a_cap_ends_as_that_limit() {
         Refusal::Limit(Limit::Output)
     );
 
-    let dir = tempfile::tempdir().unwrap();
-    let large = [("main.hirsel", &[b' '; 4096][..])];
-    let never = Service::new(
-        dir.path().join("absent"),
-        dir.path().join("scratch"),
-        caps(),
-        1,
-        0,
-    );
-    let over = Request {
-        files: &large,
-        ..request(Target::X86_64Linux)
-    };
-    assert_eq!(never.compile(&over), Err(Refusal::Limit(Limit::Input)));
+    worker_result_tests::configured_caps();
 }
 
 #[test]
@@ -270,7 +258,7 @@ fn g22_check_library_boundary() {
     let dir = tempfile::tempdir().unwrap();
     let scratch = dir.path().join("scratch");
     let worker = real_worker_path();
-    let real_service = Service::new(worker, scratch.clone(), Caps::HOST, 1, 0);
+    let real_service = Service::new(worker, scratch.clone(), Caps::HOST, 1, 0, u64::MAX);
 
     fn req<'a>(
         root: ContentHash,
@@ -309,7 +297,19 @@ fn g22_check_library_boundary() {
         Caps::HOST,
         1,
         0,
+        u64::MAX,
     );
+    let oversized_item = CheckLibraryCaps {
+        max_raw_content_bytes: 9,
+        max_total_content_bytes: 8,
+        ..CheckLibraryCaps::REGISTRY
+    };
+    assert_eq!(
+        absent_service
+            .check_library_with_caps(&req(ContentHash([0; 32]), &[], &[], &[]), oversized_item),
+        Err(Refusal::Limit(Limit::Input))
+    );
+    assert!(!absent_service.scratch.exists());
     let over_64_bytes = vec![0u8; SIXTY_FOUR_MIB + 1];
     assert_eq!(
         absent_service.check_library(&req(ContentHash([0; 32]), &over_64_bytes, &[], &[])),
@@ -701,6 +701,7 @@ fn g22_check_library_boundary() {
                 Caps::HOST,
                 1,
                 0,
+                u64::MAX,
             );
             let result = svc
                 .check_library_with_caps(&req(leaf_root, &leaf_bytes, &[], &[]), caps)
@@ -937,7 +938,14 @@ sys.stderr.write('MEMORY_CAP_BYPASSED\\n'); sys.exit(1)";
         "#!/usr/bin/python3 -S",
         "import sys, time\ntime.sleep(0.5)\nsys.exit(1)",
     );
-    let busy_service = Service::new(busy_worker, busy_scratch.clone(), Caps::HOST, 1, 0);
+    let busy_service = Service::new(
+        busy_worker,
+        busy_scratch.clone(),
+        Caps::HOST,
+        1,
+        0,
+        u64::MAX,
+    );
     let leaf_req = req(leaf_root, &leaf_bytes, &[], &[]);
     std::thread::scope(|scope| {
         let first = scope.spawn(|| busy_service.check_library_with_caps(&leaf_req, base_caps));

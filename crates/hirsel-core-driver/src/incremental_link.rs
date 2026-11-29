@@ -233,6 +233,17 @@ pub(crate) fn remember(
 }
 
 impl Incremental {
+    pub(crate) fn retained_bytes(&self) -> u128 {
+        self.0.as_ref().map_or(0, |previous| {
+            previous.image.capacity() as u128
+                + previous
+                    .objects
+                    .iter()
+                    .map(|object| object.bytes.len() as u128)
+                    .sum::<u128>()
+        })
+    }
+
     /// The executable lld would make of `objects` under `frame`, written
     /// over the remembered one, when only patchable edits separate them.
     pub(crate) fn patch(

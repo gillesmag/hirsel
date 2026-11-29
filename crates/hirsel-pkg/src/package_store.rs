@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 #[derive(Clone)]
 pub struct PackageStore {
     path: PathBuf,
-    frame_workers: usize,
+    frame_workers: Option<usize>,
     pub transport: Transport,
     routes: Arc<OnceLock<Result<Routes, String>>>,
     statuses: Arc<Mutex<BTreeMap<Origin, Arc<StatusReplay>>>>,
@@ -38,7 +38,7 @@ impl PackageStore {
 
     pub fn with_transport(path: Option<PathBuf>, transport: Transport) -> Self {
         Self {
-            frame_workers: REGISTRY_WORKERS,
+            frame_workers: None,
             transport,
             routes: Arc::new(OnceLock::new()),
             statuses: Default::default(),
@@ -155,6 +155,23 @@ impl PackageStore {
         Ok(false)
     }
 
+    pub(crate) fn routes(&self) -> Result<&Routes, String> {
+        self.routes
+            .get_or_init(Routes::load)
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
+    pub fn bind_registry(
+        mut self,
+        cli: hirsel_config_schema::launch::Assignments,
+    ) -> Result<Self, String> {
+        if !cli.is_empty() {
+            self.routes = Arc::new(OnceLock::from(Ok(Routes::load_with(cli)?)));
+        }
+        Ok(self)
+    }
+
     pub fn registry(
         &self,
         name: &str,
@@ -174,11 +191,7 @@ impl PackageStore {
         &'a self,
         select: impl FnOnce(&'a Routes) -> Result<&'a crate::registry_route::Route, String>,
     ) -> Result<crate::registry_fetch::Client<'a>, String> {
-        let routes = self
-            .routes
-            .get_or_init(Routes::load)
-            .as_ref()
-            .map_err(Clone::clone)?;
+        let routes = self.routes()?;
         let route = select(routes)?;
         Ok(crate::registry_fetch::Client::new(
             routes,
@@ -229,7 +242,7 @@ impl PackageStore {
 
     pub fn with_frame_workers(&self, frame_workers: usize) -> Self {
         Self {
-            frame_workers,
+            frame_workers: Some(frame_workers),
             ..self.clone()
         }
     }
@@ -241,6 +254,10 @@ impl PackageStore {
     ) -> Result<Libraries, Box<dyn std::error::Error>> {
         let mut libraries = Libraries::new();
         let next = std::sync::atomic::AtomicUsize::new(0);
+        if frames.is_empty() {
+            return Ok(libraries);
+        }
+        let workers = self.frame_workers.unwrap_or(self.routes()?.policy.workers);
         let mut results = std::thread::scope(|scope| {
             let worker = || {
                 use std::sync::atomic::Ordering;
@@ -260,7 +277,7 @@ impl PackageStore {
                 }
                 results
             };
-            let jobs: Vec<_> = (0..frames.len().min(self.frame_workers))
+            let jobs: Vec<_> = (0..frames.len().min(workers))
                 .map(|_| scope.spawn(worker))
                 .collect();
             jobs.into_iter()
@@ -436,11 +453,15 @@ fn hex_name(name: &std::ffi::OsStr, len: usize) -> bool {
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 
-pub const REGISTRY_WORKERS: usize = 8;
-
 /// A request's authority to use HTTP and its lazy connection pool.
 #[derive(Clone)]
-pub struct Transport(Option<Arc<OnceLock<ureq::Agent>>>);
+pub struct Transport(Option<Arc<HttpPools>>);
+
+#[derive(Default)]
+struct HttpPools {
+    url: OnceLock<ureq::Agent>,
+    registry: OnceLock<ureq::Agent>,
+}
 
 impl Transport {
     pub fn offline() -> Self {
@@ -448,11 +469,14 @@ impl Transport {
     }
 
     pub fn online() -> Self {
-        Self(Some(Arc::new(OnceLock::new())))
+        Self(Some(Arc::default()))
     }
 
     pub fn with_agent(agent: ureq::Agent) -> Self {
-        Self(Some(Arc::new(OnceLock::from(agent))))
+        Self(Some(Arc::new(HttpPools {
+            url: OnceLock::from(agent.clone()),
+            registry: OnceLock::from(agent),
+        })))
     }
 
     pub fn is_offline(&self) -> bool {
@@ -460,12 +484,21 @@ impl Transport {
     }
 
     pub fn agent(&self) -> Option<&ureq::Agent> {
-        Some(self.0.as_ref()?.get_or_init(http_agent))
+        Some(self.0.as_ref()?.url.get_or_init(|| http_agent(None)))
+    }
+
+    pub(crate) fn registry_agent(&self, workers: usize) -> Option<&ureq::Agent> {
+        Some(
+            self.0
+                .as_ref()?
+                .registry
+                .get_or_init(|| http_agent(Some(workers))),
+        )
     }
 }
 
 /// The host's roots, the proxy from the environment, and the package source stall bound.
-fn http_agent() -> ureq::Agent {
+fn http_agent(workers: Option<usize>) -> ureq::Agent {
     use ureq::tls::{Certificate, RootCerts, TlsConfig};
     let system_roots = rustls_native_certs::load_native_certs();
     let roots = RootCerts::from(
@@ -478,8 +511,15 @@ fn http_agent() -> ureq::Agent {
         .root_certs(roots)
         .unversioned_rustls_crypto_provider(rustls::crypto::ring::default_provider().into())
         .build();
-    ureq::Agent::config_builder()
-        .max_idle_connections_per_host(REGISTRY_WORKERS)
+    let mut builder = ureq::Agent::config_builder().max_idle_connections_per_host(
+        hirsel_config_schema::launch::FETCH_WORKERS.default.unwrap() as usize,
+    );
+    if let Some(workers) = workers {
+        builder = builder
+            .max_idle_connections(workers)
+            .max_idle_connections_per_host(workers);
+    }
+    builder
         .tls_config(tls)
         .timeout_per_read(Some(std::time::Duration::from_secs(60)))
         .build()

@@ -437,3 +437,19 @@ mod tests {
         );
     }
 }
+
+pub(super) fn source_state(paths: &[PathBuf]) -> Vec<Option<[i64; 4]>> {
+    paths
+        .iter()
+        .map(|path| {
+            fs::metadata(path).ok().map(|info| {
+                [
+                    info.ino() as i64,
+                    info.size() as i64,
+                    info.mtime(),
+                    info.mtime_nsec(),
+                ]
+            })
+        })
+        .collect()
+}

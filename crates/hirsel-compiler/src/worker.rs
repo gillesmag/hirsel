@@ -30,6 +30,7 @@ pub(crate) fn run(
         cancelled,
         write,
         true,
+        0,
     )
 }
 
@@ -37,6 +38,7 @@ pub(crate) fn run(
 /// distinct confinement contract for a shared registry service.
 pub(crate) fn run_module(
     service: &Service,
+    input_bytes: u64,
     arg: &str,
     caps: Caps,
     diagnostics_limit: usize,
@@ -50,6 +52,7 @@ pub(crate) fn run_module(
         &AtomicBool::new(false),
         write,
         false,
+        input_bytes,
     )
 }
 
@@ -61,11 +64,12 @@ fn run_with(
     cancelled: &AtomicBool,
     write: impl FnOnce(&mut BufWriter<&mut ChildStdin>) -> std::io::Result<()> + Send,
     confine_registry: bool,
+    input_bytes: u64,
 ) -> Result<Reply, Refusal> {
     if cancelled.load(Ordering::Acquire) {
         return Err(unavailable("cancelled"));
     }
-    let _seat = service.seat()?;
+    let _seat = service.seat(input_bytes)?;
 
     // 2. Create private per-job scratch directory (removed on drop; zero bytes
     //    persist on refusal).

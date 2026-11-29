@@ -285,6 +285,9 @@ impl<'a> Client<'a> {
         let head = release.checkpoint();
         let log = self.release_log(head)?;
         head.check_fresh(now)?;
+        if release.time() > now {
+            return Err(Error::WitnessTime.into());
+        }
         if self.route.preview() {
             return Ok(release.time());
         }
@@ -500,12 +503,16 @@ impl<'a> Client<'a> {
     }
 
     fn get(&self, path: &str) -> Result<Option<ureq::Body>> {
-        let agent = self.transport.agent().ok_or("--frozen does not fetch")?;
+        let agent = self
+            .transport
+            .registry_agent(self.routes.policy.workers)
+            .ok_or("--frozen does not fetch")?;
         let url = format!("{}/{path}", self.route.origin());
         let response = agent
             .get(&url)
             .config()
             .https_only(true)
+            .timeout_per_read(Some(self.routes.policy.silence))
             .max_redirects(0)
             .http_status_as_error(false)
             .build()

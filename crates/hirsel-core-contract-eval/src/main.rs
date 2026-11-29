@@ -20,6 +20,7 @@ const INSTRUCTIONS: u64 = 1_000_000_000;
 /// What one law's run is given: its budget, whether it records events and its launch identity.
 struct Setting {
     compiler_worker: Option<std::path::PathBuf>,
+    compiler_settings: Option<std::path::PathBuf>,
     instructions: u64,
     root_limit: u64,
     events: bool,
@@ -113,19 +114,34 @@ fn run(
         Some(sources) => sources.item_sites(&module.items)?,
         None => Vec::new(),
     };
-    let compiler = setting.compiler_worker.map(|worker| {
-        let service = hirsel_compiler::grant::Designation::new(worker);
-        std::sync::Arc::new(move |op, bytes: &[u8], path: &[u8], limit| match op {
-            hirsel_core_ir::HostOp::CheckLibrary => service.check(bytes),
-            hirsel_core_ir::HostOp::CompilerReadSource => service.read_source_cancellable(
-                bytes,
-                path,
-                limit,
-                &std::sync::atomic::AtomicBool::new(false),
-            ),
-            _ => unreachable!(),
-        }) as eval::CompilerGrant
-    });
+    let compiler = setting
+        .compiler_worker
+        .map(|worker| {
+            let caps = hirsel_compiler::GrantSettings::read(
+                setting.compiler_settings.as_deref(),
+                &[],
+                hirsel_guard::limit().unwrap_or(hirsel_guard::DEFAULT_LIMIT),
+            )?;
+            let service = hirsel_compiler::grant::Designation::new(
+                worker,
+                caps.check,
+                caps.workers,
+                caps.queue,
+            );
+            Ok::<_, String>(std::sync::Arc::new(
+                move |op, bytes: &[u8], path: &[u8], limit| match op {
+                    hirsel_core_ir::HostOp::CheckLibrary => service.check(bytes),
+                    hirsel_core_ir::HostOp::CompilerReadSource => service.read_source_cancellable(
+                        bytes,
+                        path,
+                        limit,
+                        &std::sync::atomic::AtomicBool::new(false),
+                    ),
+                    _ => unreachable!(),
+                },
+            ) as eval::CompilerGrant)
+        })
+        .transpose()?;
     let (report, checked) = eval::run_entry_with_grants(
         module,
         function,
@@ -229,6 +245,7 @@ fn request(driver: &mut Driver, store: &Path, input: &Value) -> Value {
             entry,
             input["program_entry"].as_bool().unwrap_or(false),
             Setting {
+                compiler_settings: input["compiler_settings"].as_str().map(Into::into),
                 compiler_worker: input["compiler_worker"].as_str().map(Into::into),
                 instructions: input["instructions"].as_u64().unwrap_or(INSTRUCTIONS),
                 root_limit: input["root_limit"].as_u64().unwrap_or(u64::MAX),

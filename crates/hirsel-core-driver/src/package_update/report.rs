@@ -339,7 +339,9 @@ pub(super) fn cooldown(retired: hirsel_pkg::registry_select::RetiredRelease) -> 
         reason,
         message,
         only_replacement,
+        wait_seconds,
     } = retired;
+    let wait = hirsel_pkg::registry_select::wait_text(wait_seconds);
     let status = format!("{alias} {previous} is retired ({reason}: {message}).");
     match only_replacement {
         Some((fix, seconds)) => {
@@ -349,9 +351,9 @@ pub(super) fn cooldown(retired: hirsel_pkg::registry_select::RetiredRelease) -> 
                 format!("{seconds} s")
             };
             format!(
-                "{status}\n{alias} {fix} was published {age} ago, inside the 72 h wait.\nTo take it now: hirsel update {alias}@{fix}"
+                "{status}\n{alias} {fix} was published {age} ago, inside the {wait} wait.\nTo take it now: hirsel update {alias}@{fix}"
             )
         }
-        None => format!("{status} No eligible release is outside the 72 h wait."),
+        None => format!("{status} No eligible release is outside the {wait} wait."),
     }
 }

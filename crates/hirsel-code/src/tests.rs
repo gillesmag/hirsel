@@ -121,7 +121,7 @@ fn config() -> Config {
         mask: Mask::PURE,
         band_bytes: 16 << 20,
         installed_bytes: 1 << 20,
-        retired_bytes: Config::RETIRED_BYTES,
+        retired_bytes: 64 << 20,
         batch: Config::BATCH,
         row: Box::new(|_| Some(double as *const () as usize)),
         instance: Box::new(|_| None),

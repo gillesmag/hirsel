@@ -1,4 +1,4 @@
-//! Each designation has two compiler helpers and a bounded FIFO. Only owned
+//! Each designation has a funded helper pool and a bounded FIFO. Only owned
 //! input and completion state cross to helpers. The task owns its reply.
 use crate::entry::{CompilerBinding, CompilerOperations};
 use crate::tasks::Outside;
@@ -6,13 +6,11 @@ use hirsel_rt_kernel::provider::{Outcome, Request, STEP_PENDING, Step};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{
-    Arc, Mutex,
+    Arc, Mutex, Weak,
     atomic::{AtomicBool, Ordering},
 };
 
 type Answer = (u64, Vec<u8>);
-const WORKERS: usize = 2;
-const QUEUE: usize = 64;
 
 #[repr(C)]
 #[derive(Default)]
@@ -23,8 +21,20 @@ pub(crate) struct Call {
 }
 
 struct Completion {
+    lane: Weak<Lane>,
+    charge: u64,
     cancelled: AtomicBool,
     state: Mutex<(Option<Outside>, Option<Answer>)>,
+}
+
+impl Drop for Completion {
+    fn drop(&mut self) {
+        if let Some(lane) = self.lane.upgrade() {
+            let mut queue = lane.queue.lock().unwrap();
+            queue.bytes -= self.charge;
+            queue.admitted -= 1;
+        }
+    }
 }
 
 struct Job {
@@ -38,10 +48,15 @@ struct Job {
 struct Queue {
     helpers: usize,
     admitted: usize,
+    bytes: u64,
     jobs: VecDeque<Job>,
 }
 
 struct Lane {
+    workers: usize,
+    seats: usize,
+    input_allowance: u64,
+    reply_allowance: u64,
     queue: Mutex<Queue>,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     service: hirsel_compiler::grant::Designation,
@@ -51,12 +66,12 @@ pub(crate) struct Binding(Arc<Lane>);
 
 #[unsafe(no_mangle)]
 pub static hirsel_core_os_compiler_ops: CompilerOperations = CompilerOperations {
-    bind: |worker| {
-        let binding = Binding::new(worker);
-        CompilerBinding {
+    bind: |worker, file, assignments| {
+        let binding = Binding::new(worker, file, assignments)?;
+        Ok(CompilerBinding {
             handle: binding.handle(),
             _owner: binding,
-        }
+        })
     },
     step: |request, token, issue| unsafe {
         if issue {
@@ -74,14 +89,42 @@ pub static hirsel_core_os_compiler_ops: CompilerOperations = CompilerOperations 
 };
 
 impl Binding {
-    pub(crate) fn new(worker: PathBuf) -> Box<Self> {
+    pub(crate) fn new(
+        worker: PathBuf,
+        file: Option<&std::path::Path>,
+        assignments: &[&str],
+    ) -> std::io::Result<Box<Self>> {
         #[cfg(target_os = "ios")]
-        let _ = worker;
-        Box::new(Self(Arc::new(Lane {
-            queue: Mutex::default(),
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
-            service: hirsel_compiler::grant::Designation::new(worker),
-        })))
+        {
+            let _ = (worker, file, assignments);
+            Err(std::io::Error::other(
+                "compiler workers are unavailable on iOS",
+            ))
+        }
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            let memory = super::envelope::HostEnvelope::observe()?
+                .memory_limit
+                .unwrap_or(isize::MAX as u64);
+            let settings = hirsel_compiler::GrantSettings::read(file, assignments, memory)
+                .map_err(std::io::Error::other)?;
+            Ok(Box::new(Self(Arc::new(Lane {
+                queue: Mutex::default(),
+                workers: settings.workers,
+                seats: settings.workers + settings.queue,
+                input_allowance: settings.input_allowance,
+                reply_allowance: settings
+                    .check
+                    .output_bytes
+                    .max(settings.check.diagnostics_bytes as u64),
+                service: hirsel_compiler::grant::Designation::new(
+                    worker,
+                    settings.check,
+                    settings.workers,
+                    settings.queue,
+                ),
+            }))))
+        }
     }
 
     pub(crate) fn handle(&self) -> u64 {
@@ -97,28 +140,46 @@ impl Lane {
         source: Option<(&[u8], u64)>,
         call: &mut Call,
     ) -> Result<(), Answer> {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            if source.is_none() && input.is_empty() {
+                return Err(self.service.input_limits());
+            }
+            self.service.admit(input, source.map(|(path, _)| path))?;
+        }
+        let charge = (input.len() as u64)
+            .checked_add(source.map_or(0, |(path, _)| path.len() as u64))
+            .and_then(|n| n.checked_add(self.reply_allowance))
+            .ok_or((6, Vec::new()))?;
         {
             let mut q = self.queue.lock().unwrap();
-            if q.admitted == WORKERS + QUEUE {
+            if q.admitted == self.seats {
                 return Err((8, Vec::new()));
             }
+            if charge > self.input_allowance - q.bytes {
+                return Err((6, Vec::new()));
+            }
+            q.bytes += charge;
             q.admitted += 1;
         }
         let input = input.to_vec();
         let source = source.map(|(path, limit)| (path.to_vec(), limit));
         let mut q = self.queue.lock().unwrap();
-        if q.helpers < WORKERS {
+        if q.helpers < self.workers {
             let lane = self.clone();
             std::thread::Builder::new()
                 .name("hirsel-compiler".into())
                 .spawn(move || lane.work())
                 .map_err(|e| {
                     q.admitted -= 1;
+                    q.bytes -= charge;
                     (9, e.to_string().into_bytes())
                 })?;
             q.helpers += 1;
         }
         let completion = Arc::new(Completion {
+            lane: Arc::downgrade(self),
+            charge,
             cancelled: AtomicBool::new(false),
             state: Mutex::new((Some(Outside::begin()), None)),
         });
@@ -152,14 +213,13 @@ impl Lane {
                 ),
                 None => self
                     .service
-                    .check_cancellable(&job.input, &job.completion.cancelled),
+                    .run_admitted(&job.input, &job.completion.cancelled),
             };
             #[cfg(target_os = "ios")]
             let answer = {
                 drop((job.input, job.source));
                 (9, b"compiler workers are unavailable on iOS".to_vec())
             };
-            self.queue.lock().unwrap().admitted -= 1;
             let mut state = job.completion.state.lock().unwrap();
             if let Some(waiter) = state.0.take() {
                 state.1 = Some(answer);
@@ -233,7 +293,6 @@ pub(crate) unsafe fn abort(row: &mut Request) -> Outcome {
             .iter()
             .position(|job| Arc::ptr_eq(&job.completion, &pending))
         {
-            q.admitted -= 1;
             let removed = q.jobs.remove(index);
             drop(q);
             drop(removed);

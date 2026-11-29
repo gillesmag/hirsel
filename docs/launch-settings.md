@@ -218,6 +218,182 @@ Accepts a `u64` in bytes from 1 through 18446744073709551615. Default: required.
 
 The build host binds this when opening a remote cache. Bounds all blob bytes named by one record. Must cover host.remote.blob_bytes.
 
+<a id="host-dev-rescan"></a>
+
+## `host.dev.rescan`
+
+Accepts a `u64` in milliseconds from 1 through 18446744073709. Defaults to 2000 milliseconds.
+
+Sets the interval between workspace rediscovery passes.
+
+<a id="host-dev-debounce-quiet"></a>
+
+## `host.dev.debounce_quiet`
+
+Accepts a `u64` in milliseconds from 1 through 18446744073709. Defaults to 50 milliseconds.
+
+Starts a build after this quiet interval. It must fit host.dev.debounce_max.
+
+<a id="host-dev-debounce-max"></a>
+
+## `host.dev.debounce_max`
+
+Accepts a `u64` in milliseconds from 1 through 18446744073709. Defaults to 500 milliseconds.
+
+Bounds the delay from the first observed change to the next build.
+
+<a id="host-dev-poll"></a>
+
+## `host.dev.poll`
+
+Accepts a `u64` in milliseconds from 1 through 18446744073709. Defaults to 20 milliseconds.
+
+Sets the interval between child status polls.
+
+<a id="host-dev-stop-grace"></a>
+
+## `host.dev.stop_grace`
+
+Accepts a `u64` in milliseconds from 1 through 18446744073709. Defaults to 5000 milliseconds.
+
+Allows a signaled child this long to exit before forced termination and reap.
+
+<a id="host-dev-ready"></a>
+
+## `host.dev.ready`
+
+Accepts a `u64` in milliseconds from 1 through 18446744073709. Defaults to 10000 milliseconds.
+
+Bounds the wait for a Place open reply. Only the expected reply proves readiness.
+
+<a id="host-compiler-cpu-seconds"></a>
+
+## `host.compiler.cpu_seconds`
+
+Accepts a `u64` in seconds from 1 through 18446744073. Defaults to 10 seconds.
+
+Limits processor time per local module worker.
+
+<a id="host-compiler-memory-bytes"></a>
+
+## `host.compiler.memory_bytes`
+
+Accepts a `u64` in bytes from 1 through 9223372036854775807. Defaults to 536870912 bytes.
+
+Bounds the memory of each local module worker.
+
+<a id="host-compiler-wall-ms"></a>
+
+## `host.compiler.wall_ms`
+
+Accepts a `u64` in milliseconds from 1 through 18446744073709. Defaults to 20000 milliseconds.
+
+The supervisor terminates the process group at the deadline.
+
+<a id="host-compiler-input-bytes"></a>
+
+## `host.compiler.input_bytes`
+
+Accepts a `u64` in bytes from 1 through 9223372036854775807. Defaults to 16777216 bytes.
+
+Bounds the complete module source and export selection before opening scratch.
+
+<a id="host-compiler-output-bytes"></a>
+
+## `host.compiler.output_bytes`
+
+Accepts a `u64` in bytes from 1 through 9223372036854775807. Defaults to 67108864 bytes.
+
+The supervisor refuses a module larger than this size.
+
+<a id="host-compiler-diagnostics-bytes"></a>
+
+## `host.compiler.diagnostics_bytes`
+
+Accepts a `u64` in bytes from 1 through 9223372036854775807. Defaults to 65536 bytes.
+
+Bounds retained worker diagnostics.
+
+<a id="host-compiler-retired-code-bytes"></a>
+
+## `host.compiler.retired_code_bytes`
+
+Accepts a `u64` in bytes from 0 through 9223372036854775807. Defaults to 67108864 bytes.
+
+Activation refuses before retiring more code than this budget. Live references keep their image callable.
+
+<a id="host-compiler-resident-idle-exit"></a>
+
+## `host.compiler.resident.idle_exit`
+
+Accepts a `u64` in seconds from 1 through 18446744073. Defaults to 600 seconds.
+
+Exits after this idle interval once all launched clients have disconnected.
+
+<a id="host-compiler-resident-collect-after"></a>
+
+## `host.compiler.resident.collect_after`
+
+Accepts a `u64` in seconds from 1 through 18446744073. Defaults to 1 seconds.
+
+Returns free allocator pages after this idle interval.
+
+<a id="host-compiler-resident-budget"></a>
+
+## `host.compiler.resident.budget`
+
+Accepts a `u64` in bytes from 0 through 18446744073709551615. Defaults to a quarter of the inherited memory limit.
+
+Sets the resident byte threshold between requests. Eviction spares the current working set. An explicit threshold must fit the inherited limit.
+
+<a id="host-compiler-resident-pressure"></a>
+
+## `host.compiler.resident.pressure`
+
+Accepts a `u64` in bytes from 0 through 18446744073709551615. Defaults to half the inherited memory limit.
+
+Sets the resident byte threshold during a request. Only other working sets can be evicted. An explicit threshold must fit the inherited limit.
+
+<a id="host-compiler-resident-remembered-links"></a>
+
+## `host.compiler.resident.remembered_links`
+
+Accepts a `u64` in bytes from 0 through 18446744073709551615. Defaults to 268435456 bytes or the inherited memory limit, whichever is smaller.
+
+Bounds the total executable and object bytes retained for incremental linking between requests. An explicit allowance must fit the inherited limit.
+
+<a id="host-registry-min-age-s"></a>
+
+## `host.registry.min_age_s`
+
+Accepts a `u64` in seconds from 0 through 18446744073709551615. Defaults to 259200 seconds.
+
+Minimum verified age for automatic selection. An exact version still needs valid inclusion and status proofs.
+
+<a id="host-registry-witness-fresh-s"></a>
+
+## `host.registry.witness_fresh_s`
+
+Accepts a `u64` in seconds from 0 through 18446744073709551615. Defaults to 86400 seconds.
+
+Maximum age of either current witness signature. Future timestamps refuse.
+
+<a id="host-registry-fetch-workers"></a>
+
+## `host.registry.fetch_workers`
+
+Accepts a `u64` in workers from 1 through 18446744073709551615. Defaults to 8 workers.
+
+Bounds concurrent registry fetches. The host checks that it can fund their frame buffers.
+
+<a id="host-registry-worker-silence"></a>
+
+## `host.registry.worker_silence`
+
+Accepts a `u64` in seconds from 1 through 18446744073. Defaults to 60 seconds.
+
+Bounds the wait for the next byte of a registry response.
+
 <a id="build-recording"></a>
 
 ## `build.recording`

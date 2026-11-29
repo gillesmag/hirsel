@@ -19,8 +19,12 @@ use std::time::{Duration, Instant};
 
 pub mod check_library;
 pub mod grant;
+mod grant_settings;
+pub use grant_settings::GrantSettings;
 mod host;
+mod module_settings;
 mod publication;
+pub use module_settings::{DEFAULT_RETIRED_BYTES, ModulePolicy};
 pub mod read_source;
 mod worker;
 pub use publication::{PUBLICATION_WORKER, PublishRequest};
@@ -41,8 +45,8 @@ mod tests;
 /// The exit status of a worker whose memory limit refused an allocation
 /// (`hirsel_guard::EXIT_STATUS`).
 pub(crate) const MEMORY_STATUS: i32 = 71;
-/// The most of a worker's standard error a refusal carries.
-const DIAGNOSTICS: usize = 64 << 10;
+/// The maximum size of the private typed module status record.
+const MODULE_RESULT_BYTES: u64 = 64 << 10;
 
 /// What one worker may use.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -52,16 +56,20 @@ pub struct Caps {
     pub wall_ms: u64,
     pub input_bytes: u64,
     pub output_bytes: u64,
+    pub diagnostics_bytes: usize,
 }
 
 impl Caps {
     /// The caps of `hirsel host`.
     pub const HOST: Self = Self {
-        cpu_seconds: 10,
-        memory_bytes: 512 << 20,
-        wall_ms: 20_000,
-        input_bytes: 16 << 20,
-        output_bytes: 64 << 20,
+        cpu_seconds: hirsel_config_schema::launch::MODULE_CPU.default.unwrap(),
+        memory_bytes: hirsel_config_schema::launch::MODULE_MEMORY.default.unwrap(),
+        wall_ms: hirsel_config_schema::launch::MODULE_WALL.default.unwrap(),
+        input_bytes: hirsel_config_schema::launch::MODULE_INPUT.default.unwrap(),
+        output_bytes: hirsel_config_schema::launch::MODULE_OUTPUT.default.unwrap(),
+        diagnostics_bytes: hirsel_config_schema::launch::MODULE_DIAGNOSTICS
+            .default
+            .unwrap() as usize,
     };
 }
 
@@ -112,6 +120,7 @@ pub enum Refusal {
 struct Seats {
     running: usize,
     waiting: usize,
+    input_bytes: u64,
 }
 
 pub struct Service {
@@ -120,17 +129,20 @@ pub struct Service {
     caps: Caps,
     workers: usize,
     queue: usize,
+    input_allowance: u64,
     seats: Mutex<Seats>,
     freed: Condvar,
     pub(crate) jobs: AtomicU64,
 }
 
 /// A running worker's seat, given back when it drops.
-pub(crate) struct Seat<'a>(&'a Service);
+pub(crate) struct Seat<'a>(&'a Service, u64);
 
 impl Drop for Seat<'_> {
     fn drop(&mut self) {
-        self.0.seats.lock().unwrap().running -= 1;
+        let mut seats = self.0.seats.lock().unwrap();
+        seats.running -= 1;
+        seats.input_bytes -= self.1;
         self.0.freed.notify_one();
     }
 }
@@ -165,15 +177,41 @@ pub fn write_export_selection(
     out.write_all(b"\n")
 }
 
+/// Measure the wire input using the same encoder that will write it to the worker.
+struct InputBudget(u64);
+
+impl InputBudget {
+    fn charge(&mut self, bytes: usize) -> Result<(), Refusal> {
+        self.0 = self
+            .0
+            .checked_sub(bytes as u64)
+            .ok_or(Refusal::Limit(Limit::Input))?;
+        Ok(())
+    }
+}
+
+impl Write for InputBudget {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.charge(bytes.len())
+            .map_err(|_| std::io::ErrorKind::FileTooLarge)?;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 impl Service {
     /// A service that runs the `hirsel` tool at `worker`, at most `workers` at once with
     /// at most `queue` more waiting, and keeps its files under `scratch`.
-    pub fn new(
+    pub(crate) fn new(
         worker: PathBuf,
         scratch: PathBuf,
         caps: Caps,
         workers: usize,
         queue: usize,
+        input_allowance: u64,
     ) -> Self {
         Self {
             worker,
@@ -181,18 +219,23 @@ impl Service {
             caps,
             workers,
             queue,
+            input_allowance,
             seats: Mutex::default(),
             freed: Condvar::new(),
             jobs: AtomicU64::new(0),
         }
     }
 
-    pub(crate) fn seat(&self) -> Result<Seat<'_>, Refusal> {
+    pub(crate) fn seat(&self, input_bytes: u64) -> Result<Seat<'_>, Refusal> {
         let mut seats = self.seats.lock().unwrap();
+        if seats.running >= self.workers && seats.waiting >= self.queue {
+            return Err(Refusal::Busy);
+        }
+        if input_bytes > self.input_allowance - seats.input_bytes {
+            return Err(Refusal::Limit(Limit::Memory));
+        }
+        seats.input_bytes += input_bytes;
         if seats.running >= self.workers {
-            if seats.waiting >= self.queue {
-                return Err(Refusal::Busy);
-            }
             seats.waiting += 1;
             seats = self
                 .freed
@@ -201,7 +244,7 @@ impl Service {
             seats.waiting -= 1;
         }
         seats.running += 1;
-        Ok(Seat(self))
+        Ok(Seat(self, input_bytes))
     }
 
     /// Run one isolated, target-independent registry library check (`registry.md` §2)
@@ -233,19 +276,13 @@ impl Service {
         request: &Request<'_>,
         exports: &[ExportSelection],
     ) -> Result<Built, Refusal> {
-        let source_bytes = request.files.iter().fold(0u64, |sum, (name, bytes)| {
-            sum.saturating_add(name.len() as u64)
-                .saturating_add(bytes.len() as u64)
-        });
-        let mut selected = Vec::new();
-        for export in exports {
-            write_export_selection(&mut selected, export).map_err(unavailable)?;
-            if source_bytes.saturating_add(selected.len() as u64) > self.caps.input_bytes {
-                return Err(Refusal::Limit(Limit::Input));
-            }
+        let mut input = InputBudget(self.caps.input_bytes);
+        for (name, bytes) in request.files {
+            input.charge(name.len())?;
+            input.charge(bytes.len())?;
         }
-        if source_bytes > self.caps.input_bytes {
-            return Err(Refusal::Limit(Limit::Input));
+        for export in exports {
+            write_export_selection(&mut input, export).map_err(|_| Refusal::Limit(Limit::Input))?;
         }
         for (name, _) in request.files {
             let inside = Path::new(name)
@@ -263,7 +300,7 @@ impl Service {
                 request.policy
             )));
         }
-        let _seat = self.seat()?;
+        let _seat = self.seat(self.caps.input_bytes - input.0)?;
         let job = Job(self.scratch.join(format!(
             "job-{}-{}",
             std::process::id(),
@@ -287,7 +324,9 @@ impl Service {
             Stdio::null()
         } else {
             let mut file = tempfile::tempfile_in(&job.0).map_err(unavailable)?;
-            file.write_all(&selected).map_err(unavailable)?;
+            for export in exports {
+                write_export_selection(&mut file, export).map_err(unavailable)?;
+            }
             file.rewind().map_err(unavailable)?;
             file.into()
         };
@@ -328,12 +367,13 @@ impl Service {
         let mut child = command.spawn().map_err(unavailable)?;
         let mut stderr = child.stderr.take().unwrap();
         let (sender, said) = mpsc::channel();
+        let diagnostics_bytes = self.caps.diagnostics_bytes;
         let reader = std::thread::spawn(move || {
             let mut kept = Vec::new();
             let mut chunk = [0; 4096];
             // Read to the end so the worker never blocks on a full pipe.
             while let Ok(read @ 1..) = stderr.read(&mut chunk) {
-                let room = DIAGNOSTICS - kept.len();
+                let room = diagnostics_bytes - kept.len();
                 kept.extend_from_slice(&chunk[..read.min(room)]);
             }
             let _ = sender.send(kept);
@@ -374,7 +414,7 @@ impl Service {
         }
         use hirsel_core_ids::module_build::ModuleBuild;
         let reply = std::fs::File::open(&result).map_err(module_reply_io)?;
-        if reply.metadata().map_err(unavailable)?.len() > DIAGNOSTICS as u64 {
+        if reply.metadata().map_err(unavailable)?.len() > MODULE_RESULT_BYTES {
             return Err(Refusal::Internal("oversized module worker reply".into()));
         }
         match (status.success(), serde_json::from_reader(reply)) {

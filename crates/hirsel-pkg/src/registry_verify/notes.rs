@@ -4,7 +4,6 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-const FRESHNESS: u64 = 86_400;
 const NOTE_LIMIT: usize = 128 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,6 +79,7 @@ fn key_name(name: &str) -> bool {
 
 #[derive(Debug, PartialEq, Eq)]
 struct Policy {
+    freshness: u64,
     authority: String,
     log: Log,
     origin: String,
@@ -97,6 +97,7 @@ impl Trust {
         log: Log,
         signer: &str,
         witnesses: Witnesses<'_>,
+        freshness: u64,
     ) -> Result<Self, Error> {
         let origin = format!("{authority}/{}", log.prefix());
         let signer = Key::parse(signer, 1).ok_or(Error::Trust)?;
@@ -123,6 +124,7 @@ impl Trust {
             }
         };
         Ok(Self(Arc::new(Policy {
+            freshness,
             authority: authority.into(),
             log,
             origin,
@@ -332,7 +334,7 @@ impl Checkpoint {
         if self.times.is_some_and(|times| {
             times
                 .into_iter()
-                .any(|time| time > now || now - time > FRESHNESS)
+                .any(|time| time > now || now - time > self.policy.freshness)
         }) {
             return Err(Error::WitnessTime);
         }

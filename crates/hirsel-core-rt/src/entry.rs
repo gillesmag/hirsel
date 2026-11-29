@@ -153,7 +153,7 @@ pub struct SecretOperations {
 }
 /// Operations selected by the linker for a live Compiler grant.
 pub struct CompilerOperations {
-    pub(crate) bind: fn(std::path::PathBuf) -> CompilerBinding,
+    pub(crate) bind: fn(std::path::PathBuf, Option<&Path>, &[&str]) -> io::Result<CompilerBinding>,
     pub(crate) step: unsafe fn(&mut Request, u64, bool) -> hirsel_rt_kernel::provider::Step,
     pub(crate) abort: unsafe fn(&mut Request) -> Outcome,
 }
@@ -219,24 +219,7 @@ pub struct OpenProcess {
     pub process: *mut OsProcess,
     pub error: IoError,
 }
-pub(crate) fn duplicate(fd: i32) -> io::Result<OwnedFd> {
-    // SAFETY: fcntl checks the external descriptor and transfers a fresh duplicate.
-    let raw = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 3) };
-    if raw < 0 {
-        Err(io::Error::last_os_error())
-    } else {
-        Ok(unsafe { OwnedFd::from_raw_fd(raw) })
-    }
-}
-/// A missing inherited standard stream is a closed stream. An invalid
-/// descriptor supplied in its place is a startup error.
-pub(crate) fn duplicate_stream(fd: i32, inherited_fd: i32) -> io::Result<Option<OwnedFd>> {
-    match duplicate(fd) {
-        Ok(owned) => Ok(Some(owned)),
-        Err(error) if fd == inherited_fd && error.raw_os_error() == Some(libc::EBADF) => Ok(None),
-        Err(error) => Err(error),
-    }
-}
+pub(crate) use startup::{duplicate, duplicate_stream};
 
 unsafe fn bytes<'a>(view: View) -> &'a [u8] {
     if view.len == 0 {
@@ -280,6 +263,8 @@ impl OsProcess {
             let installing = options.installing();
             let launch_options::LaunchOptions {
                 compiler_worker,
+                compiler_settings,
+                compiler_assignments,
                 n_place,
                 n_place_explicit,
                 describe_mode,
@@ -484,8 +469,11 @@ impl OsProcess {
             let compiler = compiler_worker
                 .zip(compiler_ops)
                 .and_then(|(path, operations)| {
-                    (!describe_mode).then(|| (operations.bind)(path.to_owned()))
-                });
+                    (!describe_mode).then(|| {
+                        (operations.bind)(path.to_owned(), compiler_settings, &compiler_assignments)
+                    })
+                })
+                .transpose()?;
             let mut metadata = Vec::new();
             let mut secrets = Bindings::default();
             let mut creds = Bindings::default();

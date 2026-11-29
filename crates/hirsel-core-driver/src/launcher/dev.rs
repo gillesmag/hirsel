@@ -4,9 +4,7 @@ use session::{PlaceReady, write_frame};
 use std::io::Seek;
 use std::time::Instant;
 
-const POLL: Duration = Duration::from_millis(20);
-const GRACE: Duration = Duration::from_secs(5);
-const READY: Duration = Duration::from_secs(10);
+use crate::cli::launch_settings::DevTiming;
 
 pub(crate) type StoreId = (u64, u64);
 
@@ -17,6 +15,7 @@ pub(crate) enum Open {
 }
 
 pub(crate) struct DevChild {
+    timing: DevTiming,
     child: RunningChild,
     endpoint: Option<Conn>,
 }
@@ -37,9 +36,13 @@ impl DevChild {
 impl Drop for DevChild {
     fn drop(&mut self) {
         let _ = self.child.signal(libc::SIGTERM);
-        let deadline = Instant::now() + GRACE;
+        let deadline = Instant::now() + self.timing.stop_grace;
         while matches!(self.exited(), Ok(None)) && Instant::now() < deadline {
-            std::thread::sleep(POLL);
+            std::thread::sleep(
+                self.timing
+                    .poll
+                    .min(deadline.saturating_duration_since(Instant::now())),
+            );
         }
         let _ = self.child.signal(libc::SIGKILL);
         let _ = self.child.reap_leader();
@@ -53,6 +56,7 @@ fn spawn_child(
     stdout: RawFd,
     scratch: &Path,
     store_fd: RawFd,
+    timing: DevTiming,
 ) -> io::Result<DevChild> {
     for name in [
         LAUNCH_IMAGE_ENV,
@@ -88,6 +92,7 @@ fn spawn_child(
     };
     let process = spawn::start(&command, workdir, &slots, None, listener.is_some())?;
     Ok(DevChild {
+        timing,
         child: RunningChild {
             process,
             group: None,
@@ -126,6 +131,7 @@ pub(crate) fn open(
     scratch: &Path,
     store_fd: RawFd,
     expected: Option<u64>,
+    timing: DevTiming,
     stopped: impl Fn() -> bool,
 ) -> io::Result<Open> {
     let mut child = spawn_child(
@@ -135,8 +141,9 @@ pub(crate) fn open(
         libc::STDERR_FILENO,
         scratch,
         store_fd,
+        timing,
     )?;
-    let deadline = Instant::now() + READY;
+    let deadline = Instant::now() + timing.ready;
     while !stopped() && Instant::now() < deadline {
         let endpoint = child.endpoint.as_mut().expect("serving endpoint");
         endpoint.fill();
@@ -146,7 +153,11 @@ pub(crate) fn open(
                     let endpoint = child.endpoint.as_mut().expect("serving endpoint");
                     endpoint.stream.set_nonblocking(false)?;
                     hirsel_host_tools::socket_option(
-                        endpoint.stream.set_write_timeout(Some(POLL)),
+                        endpoint.stream.set_write_timeout(Some(
+                            timing
+                                .poll
+                                .min(deadline.saturating_duration_since(Instant::now())),
+                        )),
                     )?;
                     write_frame(&mut endpoint.stream, &HostCommand::StoreAccepted)?;
                     endpoint.stream.set_nonblocking(true)?;
@@ -169,7 +180,11 @@ pub(crate) fn open(
         if endpoint.closed {
             return Ok(Open::Unproved("place exited without an open reply".into()));
         }
-        std::thread::sleep(POLL);
+        std::thread::sleep(
+            timing
+                .poll
+                .min(deadline.saturating_duration_since(Instant::now())),
+        );
     }
     Ok(Open::Unproved("place did not send an open reply".into()))
 }
@@ -179,12 +194,21 @@ pub(crate) fn install(
     workdir: &Path,
     scratch: &Path,
     store_fd: RawFd,
+    timing: DevTiming,
     stopped: impl Fn() -> bool,
 ) -> io::Result<Option<HostReply>> {
     // HostReply::PlaceInstallRefused(InstallPredecessor) holds a 32-byte digest.
     const PROOF_BYTES: u64 = 44;
     let mut proof = tempfile::tempfile_in(scratch)?;
-    let mut child = spawn_child(command, workdir, None, proof.as_raw_fd(), scratch, store_fd)?;
+    let mut child = spawn_child(
+        command,
+        workdir,
+        None,
+        proof.as_raw_fd(),
+        scratch,
+        store_fd,
+        timing,
+    )?;
     while !stopped() {
         if let Some(status) = child.exited()? {
             proof.rewind()?;
@@ -192,7 +216,7 @@ pub(crate) fn install(
             proof.take(PROOF_BYTES + 1).read_to_end(&mut bytes)?;
             return Ok(places::install_reply(&bytes, status, None));
         }
-        std::thread::sleep(POLL);
+        std::thread::sleep(timing.poll);
     }
     Ok(None)
 }

@@ -1,4 +1,4 @@
-use super::{Error, POLL, STOP, fallback_sources, source_state, sources, stopped};
+use super::{CONTROL_POLL, Error, STOP, fallback_sources, source_state, sources, stopped};
 use crate::operator_cli::{
     finite::{Envelope, Failure},
     wait::Wait,
@@ -159,7 +159,9 @@ impl Server {
                     Ok((stream, _)) => {
                         let _ = serve(stream, &state);
                     }
-                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => thread::sleep(POLL),
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                        thread::sleep(CONTROL_POLL)
+                    }
                     Err(error) if error.kind() == io::ErrorKind::Interrupted => (),
                     Err(_) => break,
                 }

@@ -103,6 +103,7 @@ fn drive(runtime: &mut ContainedWorker) {
         Mask::PURE,
         64 << 20,
         32 << 20,
+        hirsel_compiler::DEFAULT_RETIRED_BYTES,
     ))
     .unwrap();
     loader.admit_module(&bytes).unwrap();

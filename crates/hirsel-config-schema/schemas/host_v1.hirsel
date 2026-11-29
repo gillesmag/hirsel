@@ -86,3 +86,60 @@ pub type Decision {
 pub type Verdict = Approve | Refuse
 
 pub type Fate = Release | Cancel
+
+pub type DevSession {
+    host: DevHost,
+}
+
+pub type DevHost {
+    dev: Option[DevSettings],
+}
+
+pub type DevSettings {
+    rescan: Option[u64],
+    debounce_quiet: Option[u64],
+    debounce_max: Option[u64],
+    poll: Option[u64],
+    stop_grace: Option[u64],
+    ready: Option[u64],
+}
+
+pub type ResidentSession {
+    host: ResidentHost,
+}
+
+pub type ResidentHost {
+    compiler: Option[ResidentCompiler],
+}
+
+pub type ResidentCompiler {
+    resident: Option[ResidentSettings],
+}
+
+pub type ResidentSettings {
+    idle_exit: Option[u64],
+    collect_after: Option[u64],
+    budget: Option[u64],
+    pressure: Option[u64],
+    remembered_links: Option[u64],
+}
+
+pub type PackSession {
+    host: PackHost,
+}
+
+pub type PackHost {
+    compiler: Option[ModuleSettings],
+}
+
+pub type ModuleSettings {
+    workers: Option[u64],
+    queue: Option[u64],
+    retired_code_bytes: Option[u64],
+    cpu_seconds: Option[u64],
+    memory_bytes: Option[u64],
+    wall_ms: Option[u64],
+    input_bytes: Option[u64],
+    output_bytes: Option[u64],
+    diagnostics_bytes: Option[u64],
+}

@@ -52,16 +52,22 @@ unsafe fn release_cause_data(owner: usize) {
 
 /// A loader configuration for this host image: this build's runtime ABI, its row
 /// addresses, no prelinked images, independent R/NX cause data owners (PACK-9.7),
-/// and the default batch and retired budget. `policy` is the pool's policy bits
+/// and the default batch interval. `policy` is the pool's policy bits
 /// (PACK-2): a module loads only when its own are equal.
-pub fn config(policy: u64, mask: Mask, band_bytes: usize, installed_bytes: u64) -> Config {
+pub fn config(
+    policy: u64,
+    mask: Mask,
+    band_bytes: usize,
+    installed_bytes: u64,
+    retired_bytes: u64,
+) -> Config {
     Config {
         abi: hirsel_mod::abi(),
         policy,
         mask,
         band_bytes,
         installed_bytes,
-        retired_bytes: Config::RETIRED_BYTES,
+        retired_bytes,
         batch: Config::BATCH,
         row: Box::new(rows::address),
         instance: Box::new(|_| None),

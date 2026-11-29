@@ -15,7 +15,14 @@ fn explicit_tool_refusal_is_distinct_from_worker_termination() {
 fn capped_worker_emits_the_selected_typed_exports() {
     use super::{Caps, Request, Service, Target, real_worker_path, request};
     let dir = tempfile::tempdir().unwrap();
-    let service = Service::new(real_worker_path(), dir.path().into(), Caps::HOST, 1, 0);
+    let service = Service::new(
+        real_worker_path(),
+        dir.path().into(),
+        Caps::HOST,
+        1,
+        0,
+        u64::MAX,
+    );
     let files = [("main.hirsel", b"pub fn left(take v: u64) -> u64 { v + 1u64 }\npub fn right(take v: u64) -> u64 { v + 2u64 }\npub fn main() -> Result[(), Exit] { Ok(()) }".as_slice())];
     let request = Request {
         files: &files,
@@ -76,4 +83,108 @@ fn capped_worker_emits_the_selected_typed_exports() {
         ),
         Err(Refusal::Unsupported(_))
     ));
+}
+
+pub(super) fn configured_caps() {
+    use super::{CheckLibraryCaps, FILES, GrantSettings, Limit, ModulePolicy, Target, request};
+    let dir = tempfile::tempdir().unwrap();
+    let request = request(Target::X86_64Linux);
+    let source_bytes = (FILES[0].0.len() + FILES[0].1.len()) as u64;
+    use hirsel_config_schema::{Config, host_v1::PackSession};
+    let config = format!(
+        "host_v1.PackSession(host:PackHost(compiler:Some(ModuleSettings(input_bytes:Some({}), retired_code_bytes:Some(17)))))",
+        source_bytes - 1
+    );
+    let config = PackSession::read(config.as_bytes(), Default::default()).unwrap();
+    let module = ModulePolicy::resolve(
+        config.host.compiler.as_ref(),
+        &["host.compiler.queue=0"],
+        2 << 30,
+    )
+    .unwrap();
+    assert_eq!(module.retired_code_bytes(), 17);
+    assert!(
+        ModulePolicy::resolve(
+            config.host.compiler.as_ref(),
+            &["host.compiler.input_bytes=1"],
+            2 << 30
+        )
+        .is_err()
+    );
+    let d = CheckLibraryCaps::REGISTRY;
+    let one_worker = d.memory_bytes + d.output_bytes + d.diagnostics_bytes as u64;
+    let one_call = d.max_raw_content_bytes + 96 + d.output_bytes;
+    assert!(
+        GrantSettings::read(
+            None,
+            &["host.compiler.workers=1"],
+            one_worker + one_call - 1
+        )
+        .is_err()
+    );
+    assert!(GrantSettings::read(None, &["host.compiler.workers=1"], one_worker + one_call).is_ok());
+    let never = module.service(dir.path().join("absent"), dir.path().join("scratch"));
+    assert_eq!(never.compile(&request), Err(Refusal::Limit(Limit::Input)));
+    assert!(!never.scratch.exists());
+    for (workers, queue, retired, memory) in [
+        (0, 2, 0, u64::MAX),
+        (2, u64::MAX, 0, u64::MAX),
+        (1, 0, 1025, 1024),
+        (4, 0, 0, caps().memory_bytes * 4),
+    ] {
+        assert!(ModulePolicy::bind(caps(), workers, queue, retired, memory).is_err());
+    }
+    let queued = ModulePolicy::bind(
+        caps(),
+        1,
+        3,
+        0,
+        caps().memory_bytes
+            + caps().output_bytes
+            + caps().diagnostics_bytes as u64
+            + caps().input_bytes,
+    )
+    .unwrap()
+    .service(dir.path().join("absent"), dir.path().into());
+    let seat = queued.seat(caps().input_bytes).unwrap();
+    assert!(matches!(queued.seat(1), Err(Refusal::Limit(Limit::Memory))));
+    drop(seat);
+    assert!(queued.seat(1).is_ok());
+
+    let grant = |values: &[&str]| GrantSettings::read(None, values, 2 << 30);
+    for name in [
+        "raw_bytes",
+        "total_bytes",
+        "packages",
+        "history_bytes",
+        "output_bytes",
+        "diagnostics_bytes",
+        "cpu_seconds",
+        "wall_ms",
+        "memory_bytes",
+    ] {
+        let key = format!("host.registry.check.{name}");
+        assert!(grant(&[&format!("{key}=0")]).unwrap_err().contains(&key));
+    }
+    for settings in [
+        &[
+            "host.registry.check.raw_bytes=9",
+            "host.registry.check.total_bytes=8",
+        ][..],
+        &["host.compiler.workers=7"],
+        &["host.compiler.workers=0"],
+        &["host.compiler.queue=18446744073709551615"],
+        &["host.registry.check.raw_bytes=67108865"],
+        &["host.registry.check.packages=4294967296"],
+        &["host.registry.check.history_bytes=3"],
+    ] {
+        assert!(grant(settings).is_err(), "{settings:?}");
+    }
+    assert_eq!(
+        grant(&["host.compiler.workers=1", "host.registry.check.raw_bytes=8"])
+            .unwrap()
+            .check
+            .max_raw_content_bytes,
+        8
+    );
 }

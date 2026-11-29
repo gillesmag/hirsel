@@ -229,21 +229,23 @@ program roots and typed exports. A reply is a module (its bytes, digest and key)
 | `Unavailable` | the host cannot prepare or start the worker, or cannot collect its reply due to a host I/O failure | no |
 | `Internal` | a started worker crashes or returns a missing, malformed or mismatched reply | no |
 
-**Caps.** A service has five caps, all required, with these defaults under `hirsel host`:
-`cpu_seconds = 10`, `memory_bytes = 512 MiB`, `wall_ms = 20 000`, `input_bytes = 16 MiB`,
-`output_bytes = 64 MiB`. Each worker gets the full caps; the service runs at most
-`workers` of them at once (default 2) and queues at most `queue` more (default 64).
+At open a pack host binds [`host.compiler.workers`](../operator-settings.md#host-compiler-workers) worker seats and
+[`host.compiler.queue`](../operator-settings.md#host-compiler-queue) waiting seats. It funds worker memory, replies, diagnostics,
+retired code and admitted input against the host allowance. The service charges each running
+or queued request before creating its job directory. A full queue returns `Busy`.
+The local pack host reads `host_v1.PackSession` and accepts scoped `--set KEY=VALUE` assignments. Its programmatic opener binds the same fields.
 
-- **Processor.** The kernel's per-process CPU limit (`RLIMIT_CPU`). The worker ends at the
+- **Processor.** [`host.compiler.cpu_seconds`](../launch-settings.md#host-compiler-cpu-seconds) sets the kernel's per-process CPU limit (`RLIMIT_CPU`). The worker ends at the
   cap.
-- **Memory.** The worker's startup memory guard holds `memory_bytes`
+- **Memory.** The worker's startup memory guard holds [`host.compiler.memory_bytes`](../launch-settings.md#host-compiler-memory-bytes)
   (`HIRSEL_MEMORY_LIMIT`): on Linux the soft `RLIMIT_DATA`, on macOS the allocator's capped
   arena. If the allocator cannot represent the limit in whole arena blocks, the worker
   refuses to start and reports the block size. A refused allocation ends the worker with
   exit status 71.
 - **Output.** The kernel's file size limit (`RLIMIT_FSIZE`) is `output_bytes + 1`, and the
-  supervisor refuses a module longer than `output_bytes`.
-- **Wall.** The supervisor kills the worker's process group at the deadline.
+  supervisor refuses a module longer than [`host.compiler.output_bytes`](../launch-settings.md#host-compiler-output-bytes).
+- **Wall.** The supervisor kills the worker's process group at [`host.compiler.wall_ms`](../launch-settings.md#host-compiler-wall-ms).
+- Source paths, contents and encoded export selections count toward [`host.compiler.input_bytes`](../launch-settings.md#host-compiler-input-bytes). The supervisor checks the complete input before allocating a job. [`host.compiler.diagnostics_bytes`](../launch-settings.md#host-compiler-diagnostics-bytes) bounds retained worker diagnostics.
 - **Core dumps** are off in the worker (`RLIMIT_CORE = 0`).
 
 A refusal never ends, stalls or grows the pack host: the host waits on the worker's pipe until
@@ -390,8 +392,8 @@ entry whose `signature` digest equals the digest of `F`.
    current `Code` into the row and drops the old one. An active worker drops unborrowed rows whose slot has moved on
    when it sees the pool's update counter change. Before parking it drops every unborrowed
    row, so retirement can reclaim the image while the worker sleeps.
-5. **Retired code.** An image that no slot names is **retired**. A pool has a
-   **retired-code byte budget** (default 64 MiB). Bytes count against it from the moment
+5. **Retired code.** An image that no slot names is **retired**. The pool limits retired code with
+   [`host.compiler.retired_code_bytes`](../launch-settings.md#host-compiler-retired-code-bytes). Bytes count against it from the moment
    an image is retired until its cohort is recycled. An `activate` that would retire an
    image past the budget fails with `Capacity` and changes nothing. The bytes of a
    dead cohort return at the loader's next reclaim (PACK-4 step 5), so a host that

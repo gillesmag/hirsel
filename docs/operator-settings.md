@@ -424,6 +424,120 @@ Store binds this `u64` when opening a Bucket or sim journal service. Required pi
 
 Store binds this `u64` when opening a Bucket or sim journal service. Required bytes per slot, at least 4,096. The complete reservation for buffers, connections, held chunks and service tasks must fit the service budget before registration.
 
+<a id="host-registry-zstd-window-bytes"></a>
+
+## `host.registry.zstd_window_bytes`
+
+Registry binds this `u64` at registry startup. Positive bytes. Maximum advertised Zstd window during decoding. Defaults to 8388608.
+
+<a id="host-registry-cache-immutable-s"></a>
+
+## `host.registry.cache_immutable_s`
+
+Registry binds this `u64` at registry startup. Seconds. Cache lifetime for immutable content. Defaults to 31536000.
+
+<a id="host-registry-checkpoint-cache-s"></a>
+
+## `host.registry.checkpoint_cache_s`
+
+Registry binds this `u64` at registry startup. Seconds. Cache lifetime for mutable heads and version hints with revalidation. Defaults to 5.
+
+<a id="host-registry-mcp-source-bytes"></a>
+
+## `host.registry.mcp_source_bytes`
+
+Registry binds this `u64` at registry startup. Positive bytes. Maximum source text returned through MCP. Defaults to 1048576.
+
+<a id="host-registry-http-slots"></a>
+
+## `host.registry.http_slots`
+
+Registry binds this `u64` at registry startup. Positive connections. Each reader needs space for a compressed frame. Defaults to 12.
+
+<a id="host-registry-max-body"></a>
+
+## `host.registry.max_body`
+
+Registry binds this `u64` at registry startup. Positive bytes. The decoder reservation must cover this request body. Defaults to 537935876.
+
+<a id="host-registry-upload-frame-bytes"></a>
+
+## `host.registry.upload.frame_bytes`
+
+Registry binds this `u64` at registry startup. Positive bytes. Compressed bytes per frame, at most total_bytes and the u32 frame length. Defaults to 68157440.
+
+<a id="host-registry-upload-total-bytes"></a>
+
+## `host.registry.upload.total_bytes`
+
+Registry binds this `u64` at registry startup. Positive bytes. Aggregate compressed bytes for a submission. Defaults to 536870912.
+
+<a id="host-registry-check-cpu-seconds"></a>
+
+## `host.registry.check.cpu_seconds`
+
+Registry binds this `u64` at registry startup. Positive CPU seconds per isolated check, below the signed host counter limit. Defaults to 10.
+
+<a id="host-registry-check-memory-bytes"></a>
+
+## `host.registry.check.memory_bytes`
+
+Registry binds this `u64` at registry startup. Positive bytes per confined worker. The host must fund all workers, replies and diagnostics. Defaults to 536870912.
+
+<a id="host-registry-check-wall-ms"></a>
+
+## `host.registry.check.wall_ms`
+
+Registry binds this `u64` at registry startup. Positive milliseconds before terminating the process group. Conversion to nanoseconds must fit u64. Defaults to 20000.
+
+<a id="host-registry-check-history-bytes"></a>
+
+## `host.registry.check.history_bytes`
+
+Registry binds this `u64` at registry startup. Verified history bytes, including its four-byte count. Requires at least four bytes and a host-sized buffer. Defaults to 67108864.
+
+<a id="host-registry-check-output-bytes"></a>
+
+## `host.registry.check.output_bytes`
+
+Registry binds this `u64` at registry startup. Positive host-sized byte limit for the complete worker reply. Defaults to 67108864.
+
+<a id="host-registry-check-diagnostics-bytes"></a>
+
+## `host.registry.check.diagnostics_bytes`
+
+Registry binds this `u64` at registry startup. Positive bytes for worker diagnostics. The diagnostic channel must also fit the private worker header. Defaults to 65536.
+
+<a id="host-registry-check-raw-bytes"></a>
+
+## `host.registry.check.raw_bytes`
+
+Registry binds this `u64` at registry startup. Positive bytes. Expanded bytes per package, at most total_bytes and the 67108864-byte C format limit. Defaults to 67108864.
+
+<a id="host-registry-check-total-bytes"></a>
+
+## `host.registry.check.total_bytes`
+
+Registry binds this `u64` at registry startup. Positive bytes. Expanded bytes across the admitted closure. Defaults to 536870912.
+
+<a id="host-registry-check-packages"></a>
+
+## `host.registry.check.packages`
+
+Registry binds this `u64` at registry startup. Positive count through 4294967295, including the head package. Defaults to 4096.
+
+<a id="host-compiler-workers"></a>
+
+## `host.compiler.workers`
+
+The host binds this `u64` when designating a compiler. Positive concurrent workers. Each worker must fit the host memory allowance. Defaults to 2.
+
+<a id="host-compiler-queue"></a>
+
+## `host.compiler.queue`
+
+The host binds this `u64` when designating a compiler. Waiting requests. The queue admits only funded input bytes. Defaults to 64.
+
 <a id="host-backing"></a>
 
 ## `host.backing`

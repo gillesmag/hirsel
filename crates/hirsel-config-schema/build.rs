@@ -3,10 +3,19 @@ use std::{collections::BTreeSet, env, fmt::Write, fs, path::PathBuf};
 
 const MODULES: &[(&str, &[&str], bool)] = &[
     ("pkg_v1", &["Package", "Workspace", "VectorTests"], true),
+    ("registry", &["Settings"], false),
     ("user_v1", &["Config"], false),
     (
         "host_v1",
-        &["Admission", "Group", "Decision", "Network"],
+        &[
+            "Admission",
+            "Group",
+            "Decision",
+            "Network",
+            "DevSession",
+            "ResidentSession",
+            "PackSession",
+        ],
         true,
     ),
     ("exec_v1", &["Policy"], false),
@@ -22,11 +31,18 @@ fn main() {
     let platform_schema = base.join("../../../core/programs/platform/host-settings.hirsel");
     println!("cargo:rerun-if-changed={}", platform_schema.display());
     let platform_source = fs::read_to_string(platform_schema).unwrap();
+    let registry_schema = base.join("../../../core/programs/registry/policy-schema.hirsel");
+    println!("cargo:rerun-if-changed={}", registry_schema.display());
+    let registry_source = fs::read_to_string(registry_schema).unwrap();
     let mut out = String::new();
     let mut entries = String::new();
     let mut catalog = Vec::new();
     for &(module, roots, with_grants) in MODULES {
-        let mut source = fs::read_to_string(base.join(format!("{module}.hirsel"))).unwrap();
+        let mut source = if module == "registry" {
+            registry_source.clone()
+        } else {
+            fs::read_to_string(base.join(format!("{module}.hirsel"))).unwrap()
+        };
         if module == "host_v1" {
             source.push_str(&platform_source);
         }
@@ -34,8 +50,8 @@ fn main() {
             source.push_str(&grants)
         }
         writeln!(out, "pub mod {module} {{use super::*;").unwrap();
-        if module == "host_v1" {
-            for decl in platform_source
+        if matches!(module, "host_v1" | "registry") {
+            for decl in source
                 .lines()
                 .filter_map(|line| line.strip_prefix("pub const "))
             {

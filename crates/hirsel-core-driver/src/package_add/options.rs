@@ -66,6 +66,7 @@ pub(super) struct Options {
 
 impl Options {
     pub(super) fn read(invocation: Request<Opt>) -> Result<Self, Failure> {
+        let mut settings = crate::cli::launch_settings::Assignments::default();
         let mut expected = None;
         let mut store = None;
         let mut alias = None;
@@ -83,6 +84,7 @@ impl Options {
                         format!("hirsel.hcfg needs to be updated but {flag} was passed").into(),
                     );
                 }
+                Opt::Setting(value) => settings.insert(&value)?,
                 Opt::AddRoot(value) => {
                     expected = Some(
                         Root::parse(&value)
@@ -116,7 +118,8 @@ impl Options {
             store: PackageStore::with_transport(
                 store,
                 crate::package_lock::Mode::Update.transport(),
-            ),
+            )
+            .bind_registry(settings)?,
             alias,
             workspace,
             plan,

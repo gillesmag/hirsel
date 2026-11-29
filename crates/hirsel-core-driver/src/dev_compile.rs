@@ -1,4 +1,4 @@
-use super::{Error, POLL, STOP_GRACE, stopped};
+use super::{DevTiming, Error, stopped};
 use crate::{
     ContentHash, CorpusManifest,
     parse_cache::ParseCache,
@@ -29,14 +29,15 @@ pub(super) enum ResultKind {
 }
 
 pub(super) struct Compiler {
+    timing: DevTiming,
     child: Child,
     channel: BufReader<UnixStream>,
 }
 
 impl Compiler {
-    pub(super) fn start() -> io::Result<Self> {
+    pub(super) fn start(timing: DevTiming) -> io::Result<Self> {
         let (parent, worker) = UnixStream::pair()?;
-        parent.set_read_timeout(Some(POLL))?;
+        parent.set_read_timeout(Some(timing.poll))?;
         let mut command = Command::new(std::env::current_exe()?);
         command
             .arg(WORKER)
@@ -44,6 +45,7 @@ impl Compiler {
             .stdout(Stdio::from(io::stderr().as_fd().try_clone_to_owned()?));
         hirsel_host_tools::die_with_parent(&mut command, libc::SIGTERM);
         Ok(Self {
+            timing,
             child: command.spawn()?,
             channel: BufReader::new(parent),
         })
@@ -88,12 +90,16 @@ impl Drop for Compiler {
         }
         // SAFETY: this is an unreaped child owned by the supervisor.
         unsafe { libc::kill(self.child.id() as libc::pid_t, libc::SIGTERM) };
-        let deadline = Instant::now() + STOP_GRACE;
+        let deadline = Instant::now() + self.timing.stop_grace;
         while Instant::now() < deadline {
             if !matches!(self.child.try_wait(), Ok(None)) {
                 return;
             }
-            thread::sleep(POLL);
+            thread::sleep(
+                self.timing
+                    .poll
+                    .min(deadline.saturating_duration_since(Instant::now())),
+            );
         }
         let _ = self.child.kill();
         let _ = self.child.wait();

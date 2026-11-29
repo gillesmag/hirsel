@@ -309,7 +309,13 @@ pub(crate) fn run(request: Request<AuditOption>) -> Result<i32, Failure> {
     } else {
         crate::package_lock::Mode::Update
     };
-    let store = PackageStore::with_transport(path, mode.transport());
+    let mut settings = crate::cli::launch_settings::Assignments::default();
+    for option in &request.options {
+        if let AuditOption::Setting(value) = option {
+            settings.insert(value)?;
+        }
+    }
+    let store = PackageStore::with_transport(path, mode.transport()).bind_registry(settings)?;
     let mut registry = hirsel_pkg::registry_select::Registry::new(&store)?;
     let resolution = Resolution::resolve(workspace, store, frozen)?;
     let selected = resolution.workspace.member.as_ref();

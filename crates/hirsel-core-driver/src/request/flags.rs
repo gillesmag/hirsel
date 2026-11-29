@@ -9,6 +9,7 @@ use std::time::Duration;
 
 #[derive(Default)]
 pub(super) struct CompilerFlags {
+    pub(super) compiler_args: Vec<String>,
     pub(super) libraries: Option<PathBuf>,
     pub(super) store: Option<PathBuf>,
     pub(super) manifest: Option<PathBuf>,
@@ -95,6 +96,22 @@ impl CompilerFlags {
                 }
                 Opt::CodeStore(value) => flags.code_store = Some(PathBuf::from(value)),
                 Opt::ReleaseManifest(value) => flags.release_manifest = Some(PathBuf::from(value)),
+                Opt::SettingsFile(path) => {
+                    let path = std::fs::canonicalize(path)?;
+                    flags
+                        .compiler_args
+                        .push(format!("--hirsel-compiler-settings={}", path.display()));
+                }
+                Opt::Setting(value)
+                    if command == "run"
+                        && (value.starts_with("host.registry.check.")
+                            || value.starts_with("host.compiler.workers=")
+                            || value.starts_with("host.compiler.queue=")) =>
+                {
+                    flags
+                        .compiler_args
+                        .push(format!("--hirsel-compiler-set={value}"));
+                }
                 Opt::Setting(value) => settings.insert(&value)?,
                 Opt::EmbedRuntime(value) => {
                     flags
@@ -372,4 +389,28 @@ pub(super) fn replay_plan(
         return Err("replay takes its arguments from the tape".into());
     }
     Ok(crate::ReplayPlan { path, diagnose })
+}
+
+pub(super) fn run_grants(
+    command: &str,
+    grants: &hirsel_pkg::package_dir::Grants,
+    compiler_args: Vec<String>,
+    run_args: &mut Vec<String>,
+) -> Result<(), String> {
+    if command == "run" {
+        run_args.splice(
+            ..0,
+            grants
+                .exec
+                .iter()
+                .map(hirsel_pkg::exec_binding::ExecBinding::argument),
+        );
+    }
+    if !compiler_args.is_empty() {
+        if grants.mask & (1 << hirsel_core_ir::release_recipe::GrantKind::Compiler as u8) == 0 {
+            return Err("compiler settings require an existing Compiler grant".into());
+        }
+        run_args.splice(..0, compiler_args);
+    }
+    Ok(())
 }

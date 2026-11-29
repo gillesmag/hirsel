@@ -162,6 +162,41 @@ fn command_schemas_keep_documented_flag_ownership_and_defaults() {
     };
     assert_eq!(serve.options, [ServeOption::Stop]);
 
+    for args in [
+        vec!["serve", "--max-memory", "32"],
+        vec![
+            "serve",
+            "--set",
+            "host.compiler.resident.budget=32",
+            "--max-memory",
+            "32",
+        ],
+    ] {
+        assert!(parse(&args).err().unwrap().contains("--max-memory"));
+    }
+    for (field, value) in [
+        ("idle_exit", "0"),
+        ("collect_after", "0"),
+        ("budget", "18446744073709551615"),
+        ("pressure", "18446744073709551615"),
+        ("remembered_links", "18446744073709551615"),
+    ] {
+        let key = format!("host.compiler.resident.{field}");
+        let assignment = format!("{key}={value}");
+        let Action::Invoke(Invocation::Serve(request)) =
+            parse(&["serve", "--set", &assignment]).unwrap()
+        else {
+            panic!("expected serve");
+        };
+        assert!(
+            crate::resident::Serve::read(request)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains(&key)
+        );
+    }
+
     let Action::Invoke(Invocation::Compiler(build)) =
         parse(&["build", "--resident", "example"]).unwrap()
     else {

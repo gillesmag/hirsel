@@ -5,7 +5,6 @@ use std::sync::atomic::AtomicBool;
 
 pub const WORKER_ARG: &str = "__read-source";
 pub const MAX_PATH: usize = 1024;
-pub const MAX_CONTENT: u64 = CheckLibraryCaps::REGISTRY.max_raw_content_bytes;
 pub const INVALID_PATH: i32 = 74;
 pub const MISSING_PATH: i32 = 75;
 pub const MALFORMED_ARCHIVE: i32 = 76;
@@ -13,6 +12,7 @@ pub const OUTPUT_LIMIT: i32 = 77;
 
 pub(crate) fn run(
     service: &Service,
+    bounds: CheckLibraryCaps,
     content: &[u8],
     path: &[u8],
     limit: u64,
@@ -22,14 +22,18 @@ pub(crate) fn run(
         service,
         WORKER_ARG,
         Caps {
-            input_bytes: MAX_CONTENT,
-            output_bytes: limit.min(content.len() as u64),
-            ..Caps::HOST
+            input_bytes: bounds.max_raw_content_bytes,
+            output_bytes: limit.min(content.len() as u64).min(bounds.output_bytes),
+            cpu_seconds: bounds.cpu_seconds,
+            memory_bytes: bounds.memory_bytes,
+            wall_ms: bounds.wall_ms,
+            diagnostics_bytes: bounds.diagnostics_bytes,
         },
-        4096,
+        bounds.diagnostics_bytes,
         cancelled,
         |writer| {
-            writer.write_all(&limit.to_le_bytes())?;
+            writer.write_all(&bounds.max_raw_content_bytes.to_le_bytes())?;
+            writer.write_all(&limit.min(bounds.output_bytes).to_le_bytes())?;
             writer.write_all(&(path.len() as u64).to_le_bytes())?;
             writer.write_all(&(content.len() as u64).to_le_bytes())?;
             writer.write_all(path)?;
@@ -47,10 +51,11 @@ pub fn read_request(mut input: impl Read) -> io::Result<(Vec<u8>, Vec<u8>, u64)>
         Ok(u64::from_le_bytes(bytes))
     }
 
+    let content_limit = word(&mut input)?;
     let limit = word(&mut input)?;
     let path_len = word(&mut input)?;
     let content_len = word(&mut input)?;
-    if path_len > MAX_PATH as u64 || content_len > MAX_CONTENT {
+    if path_len > MAX_PATH as u64 || content_len > content_limit {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "oversized source request",

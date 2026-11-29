@@ -37,6 +37,7 @@ pub enum RegistryRebindOption {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AddOption {
+    Setting(String),
     PackagePlan,
     AddRoot(String),
     AddAs(String),
@@ -49,6 +50,7 @@ pub enum AddOption {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UpdateOption {
+    Setting(String),
     PackagePlan,
     Frozen,
     Json,
@@ -58,6 +60,7 @@ pub enum UpdateOption {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AuditOption {
+    Setting(String),
     Frozen,
     Json,
     PackageStore(String),
@@ -188,6 +191,7 @@ pub enum CallOption {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DevOption {
+    SettingsFile(String),
     Setting(String),
     Json,
     Backend(String),
@@ -226,7 +230,8 @@ pub enum StoreOption {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ServeOption {
-    MaxMemory(String),
+    SettingsFile(String),
+    Setting(String),
     Stop,
 }
 
@@ -283,6 +288,7 @@ pub enum ExplainOption {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CompilerOption {
+    SettingsFile(String),
     Setting(String),
     Backend(String),
     Cc(String),

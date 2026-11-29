@@ -21,11 +21,11 @@
 //! request was deriving may be half made. The server keeps a share of its
 //! memory limit ([`memo::Budget`]): before and after each request it evicts
 //! least recently used working sets until it fits the retained share
-//! (`--max-memory`), and during a request whenever it passes the pressure
+//! (`host.compiler.resident.budget`), and during a request whenever it passes the pressure
 //! share, never the request's own set, so an edit loop on a working set
 //! larger than the share still finds its previous request's derivations and
 //! link. The server returns its free pages to the system after a second
-//! without requests and exits after [`IDLE_EXIT`] without any.
+//! without requests and exits after the idle exit interval without any.
 //!
 //! A `run` request's program runs in the client, under the client's
 //! terminal and signals; the server keeps the program's scratch directory
@@ -63,10 +63,6 @@ pub(crate) use memo::{
 use wire::{read_message, write_message};
 
 const PROTOCOL: u32 = 3;
-/// How long a server without requests or launched clients stays: sccache's.
-const IDLE_EXIT: Duration = Duration::from_secs(600);
-/// How long a server waits without requests before returning free pages.
-const COLLECT_AFTER: Duration = Duration::from_secs(1);
 /// The variables a compiler reads once, when it starts, so that a server
 /// keeps its own: the memory limit and the guard's oracle switch (read at the
 /// first allocation), and the LLVM engine's facts switch, partition bound and
@@ -548,42 +544,14 @@ pub(crate) fn answer(outcome: &Outcome) {
     let _ = budget::send(&mut stream, &bytes, true);
 }
 
-/// Options of `hirsel serve`.
-pub(crate) struct Serve {
-    max_memory: Option<u64>,
-    stop: bool,
-}
-impl Serve {
-    pub(crate) fn read(
-        invocation: crate::cli::Request<crate::cli::ServeOption>,
-    ) -> Result<Self, Box<dyn std::error::Error>> {
-        use crate::cli::ServeOption as Opt;
-        if invocation.positional.is_some() {
-            return Err("serve takes no package: one server serves every directory".into());
-        }
-        let mut max_memory = None;
-        let mut stop = false;
-        for option in invocation.options {
-            match option {
-                Opt::MaxMemory(value) => {
-                    max_memory = Some(
-                        value
-                            .parse()
-                            .map_err(|_| "--max-memory expects a byte count")?,
-                    )
-                }
-                Opt::Stop => stop = true,
-            }
-        }
-        Ok(Self { max_memory, stop })
-    }
-}
+mod settings;
+pub(crate) use settings::Serve;
 
 /// `hirsel serve`: serve this toolchain's requests until stopped, idle, or
 /// its executable replaced. The exit status of the command.
 pub(crate) fn run(serve: Serve) -> Result<i32, Box<dyn std::error::Error>> {
     let toolchain = Toolchain::loaded()?;
-    if serve.stop {
+    let Some(budget) = serve.0 else {
         let Ok(mut stream) = connect(toolchain) else {
             return Ok(0);
         };
@@ -600,9 +568,7 @@ pub(crate) fn run(serve: Serve) -> Result<i32, Box<dyn std::error::Error>> {
         let _ = read_message(&mut stream);
         wait_gone(toolchain);
         return Ok(0);
-    }
-    let limit = hirsel_guard::limit().unwrap_or(hirsel_guard::DEFAULT_LIMIT);
-    let budget = memo::Budget::of(limit, serve.max_memory)?;
+    };
     let directory = std::fs::File::open(hirsel_host_tools::runtime_directory("hirsel")?)?;
     let leaf = toolchain.file("sock");
     let socket = hirsel_host_tools::fd_path(&directory)?.join(&leaf);
@@ -725,7 +691,7 @@ fn serve_requests(
                 stream, bytes, fds, ..
             }) => (stream, bytes, fds),
             None => {
-                let Some(mut stream) = accept(listener, &mut launched)? else {
+                let Some(mut stream) = accept(listener, &mut launched, budget)? else {
                     break;
                 };
                 let Ok((bytes, fds)) = read_message(&mut stream) else {
@@ -832,6 +798,7 @@ fn serve_requests(
             sets.forget();
         } else {
             sets.settle();
+            memo::trim_links(budget.remembered_links);
         }
         sets.fit(budget.retain);
         drop(sets);
@@ -903,29 +870,32 @@ fn refuse(stream: &mut UnixStream, reason: &str) -> io::Result<()> {
 }
 
 /// The next connection, releasing each launched program's scratch once its
-/// client has hung up. None once the server retires: [`IDLE_EXIT`] without a
+/// client has hung up. None once the server retires: the idle exit interval without a
 /// request, with no launched client left. A second without a request returns
 /// the allocator's free pages.
 fn accept(
     listener: &UnixListener,
     launched: &mut Vec<(UnixStream, Option<crate::store::Scratch>)>,
+    budget: memo::Budget,
 ) -> io::Result<Option<UnixStream>> {
     let quiet = Instant::now();
     let mut collected = false;
     loop {
-        let idle = quiet.elapsed() >= IDLE_EXIT;
-        if idle && launched.is_empty() {
+        let elapsed = quiet.elapsed();
+        if elapsed >= budget.idle_exit && launched.is_empty() {
             return Ok(None);
         }
-        let timeout = if !collected {
-            COLLECT_AFTER
-        } else if idle {
-            // Launched clients keep the server until they hang up.
-            Duration::MAX
-        } else {
-            IDLE_EXIT - quiet.elapsed()
-        };
-        let timeout = i32::try_from(timeout.as_millis()).unwrap_or(-1);
+        if !collected && elapsed >= budget.collect_after {
+            memo::release_unused_pages();
+            collected = true;
+        }
+        let collect = (!collected).then(|| budget.collect_after.saturating_sub(elapsed));
+        let exit = launched
+            .is_empty()
+            .then(|| budget.idle_exit.saturating_sub(elapsed));
+        let timeout = collect.into_iter().chain(exit).min().map_or(-1, |wait| {
+            i32::try_from(wait.as_nanos().div_ceil(1_000_000)).unwrap_or(i32::MAX)
+        });
         let mut polls: Vec<libc::pollfd> = std::iter::once(listener.as_raw_fd())
             .chain(launched.iter().map(|(stream, _)| stream.as_raw_fd()))
             .map(|fd| libc::pollfd {
@@ -944,10 +914,6 @@ fn accept(
             return Err(error);
         }
         if ready == 0 {
-            if !collected {
-                memo::release_unused_pages();
-                collected = true;
-            }
             continue;
         }
         let mut index = 0;

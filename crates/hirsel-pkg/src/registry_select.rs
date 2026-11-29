@@ -4,7 +4,7 @@ use crate::package_content::{Binding, Id, Library, Root};
 use crate::package_dir::ResolvedInputs;
 use crate::package_manifest::{SourceLocation, name::Version};
 use crate::package_store::Libraries;
-use crate::package_store::{Entry, PackageStore, REGISTRY_WORKERS};
+use crate::package_store::{Entry, PackageStore};
 use crate::package_workspace::{Edge, Workspace};
 use crate::registry_verify::Release;
 use crate::registry_verify::notes::Checkpoint;
@@ -14,7 +14,6 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 type Failure = Box<dyn std::error::Error>;
-const WAIT: u64 = 72 * 3600;
 
 #[derive(Debug)]
 pub struct NoEligible(String);
@@ -30,17 +29,27 @@ impl std::error::Error for NoEligible {}
 pub struct RegistryCooldown {
     pub origin: Origin,
     pub package: String,
+    pub wait_seconds: u64,
 }
 impl std::fmt::Display for RegistryCooldown {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "no eligible registry release for {} is outside the 72 h wait",
-            self.package
+            "no eligible registry release for {} is outside the {} wait",
+            self.package,
+            wait_text(self.wait_seconds)
         )
     }
 }
 impl std::error::Error for RegistryCooldown {}
+
+pub fn wait_text(seconds: u64) -> String {
+    if seconds.is_multiple_of(3600) {
+        format!("{} h", seconds / 3600)
+    } else {
+        format!("{seconds} s")
+    }
+}
 
 pub struct Query {
     pub name: String,
@@ -148,6 +157,7 @@ pub struct RetiredRelease {
     pub previous: Version,
     pub reason: String,
     pub message: String,
+    pub wait_seconds: u64,
     pub only_replacement: Option<(Version, u64)>,
 }
 
@@ -273,21 +283,27 @@ impl Registry {
                     .map_err(Into::into)
             };
             let cached = self.store.transport.is_offline();
-            let (release, statuses, candidates) = std::thread::scope(|scope| {
-                let release = scope.spawn(checkpoint);
-                let candidates = selecting.then(|| {
-                    scope.spawn(|| {
-                        let bytes = client.hint_bytes(name, cached);
-                        client.check_hints(&checkpoint()?, name, cached, bytes?)
-                    })
-                });
-                let statuses = self.store.status_for(&client, self.now, Some(&checkpoint));
-                (
-                    release.join().expect("release checkpoint worker"),
-                    statuses,
-                    candidates.map(|job| job.join().expect("release hint worker")),
-                )
-            });
+            let hints = || {
+                let bytes = client.hint_bytes(name, cached)?;
+                client.check_hints(&checkpoint()?, name, cached, bytes)
+            };
+            let workers = self.store.routes()?.policy.workers;
+            let status = || self.store.status_for(&client, self.now, Some(&checkpoint));
+            let (release, statuses, candidates) = if workers == 1 {
+                (checkpoint(), status(), selecting.then(hints))
+            } else {
+                std::thread::scope(|scope| {
+                    let release = scope.spawn(checkpoint);
+                    let candidates = (selecting && workers >= 3).then(|| scope.spawn(hints));
+                    let statuses = status();
+                    let release = release.join().expect("release checkpoint worker");
+                    let candidates = match candidates {
+                        Some(job) => Some(job.join().expect("release hint worker")),
+                        None => selecting.then(hints),
+                    };
+                    (release, statuses, candidates)
+                })
+            };
             let release = release.map_err(boxed)?;
             if release.is_preview() && self.store.transport.is_offline() {
                 return Err(
@@ -359,6 +375,7 @@ impl Registry {
                     .ok_or_else(|| format!("{name} {root} lacks verified release inclusion"))
             })
             .transpose()?;
+        let wait = self.store.routes()?.policy.age;
         let mut young = Vec::new();
         let mut selected = None;
         for (v, candidate) in versions.iter().rev() {
@@ -378,12 +395,18 @@ impl Registry {
             {
                 continue;
             }
+            if candidate.leaf.time() > self.now {
+                return Err("registry publication is in the future".into());
+            }
             if query.exact.is_none() && !current {
                 let published = client
                     .publication_time(&candidate.leaf, Some(candidate.covering), self.now)
                     .map_err(boxed)?;
-                let age = self.now.saturating_sub(published);
-                if age < WAIT {
+                let age = self
+                    .now
+                    .checked_sub(published)
+                    .ok_or("registry publication is in the future")?;
+                if age < wait {
                     young.push((candidate, age));
                     continue;
                 }
@@ -408,6 +431,7 @@ impl Registry {
                 previous: old.clone(),
                 reason: reason.clone(),
                 message: message.clone(),
+                wait_seconds: wait,
                 only_replacement: (young.len() == 1)
                     .then(|| (candidate.leaf.version().clone(), *age)),
             })
@@ -418,6 +442,7 @@ impl Registry {
             return Err(RegistryCooldown {
                 origin,
                 package: name.clone(),
+                wait_seconds: wait,
             }
             .into());
         }
@@ -577,10 +602,16 @@ impl Registry {
         if pins.is_empty() {
             return resolve(self.store.clone(), entries);
         }
-        let hint_workers = pins.len().min(REGISTRY_WORKERS / 3);
-        let store = self
-            .store
-            .with_frame_workers(REGISTRY_WORKERS - hint_workers);
+        let workers = self.store.routes()?.policy.workers;
+        if workers == 1 {
+            self.verify_pins(&pins, 1)?;
+            for (key, checked) in pins {
+                self.proved.entry(key).or_default().extend(checked);
+            }
+            return resolve(self.store.clone(), entries);
+        }
+        let hint_workers = pins.len().min((workers / 3).max(1));
+        let store = self.store.with_frame_workers(workers - hint_workers);
         let (trial, proof) = std::thread::scope(|scope| {
             let proof = scope.spawn(|| {
                 self.verify_pins(&pins, hint_workers)
@@ -687,7 +718,7 @@ impl Registry {
                 }
             }
         }
-        self.verify_pins(&pins, REGISTRY_WORKERS)?;
+        self.verify_pins(&pins, self.store.routes()?.policy.workers)?;
         Ok(result
             .into_iter()
             .map(|(k, v)| (k, Finding::merge(v)))

@@ -1,19 +1,14 @@
-//! HCL1 worker request framing and canonical library facts.
+//! HCL2 worker request framing and canonical library facts.
 use super::{CheckLibraryCaps, CheckLibraryRequest};
 use serde_json::Value;
-use std::fmt::Write as _;
+use std::fmt;
 use std::io::{Read, Write};
 
-pub const WIRE_MAGIC: &[u8; 4] = b"HCL1";
+pub const WIRE_MAGIC: &[u8; 4] = b"HCL2";
 pub const UNSUPPORTED_PREFIX: &str = "check_library: unsupported: ";
 pub const LIMIT_INPUT_PREFIX: &str = "check_library: limit: input: ";
 pub const LIMIT_OUTPUT_PREFIX: &str = "check_library: limit: output: ";
 
-const CONTENT_LIMIT: usize = CheckLibraryCaps::REGISTRY.max_raw_content_bytes as usize;
-const ARCHIVE_LIMIT: usize = CheckLibraryCaps::REGISTRY.max_total_content_bytes as usize;
-const PACKAGE_LIMIT: usize = CheckLibraryCaps::REGISTRY.max_packages;
-const HISTORY_METADATA_LIMIT: usize =
-    CheckLibraryCaps::REGISTRY.max_history_metadata_bytes as usize;
 pub const ID_PREFIX: &str = "check_library: compiler_id: ";
 
 pub enum Failure {
@@ -89,22 +84,19 @@ fn read_bounded_bytes(
 fn read_history_string(
     reader: &mut impl Read,
     history_bytes: &mut usize,
+    history_limit: usize,
     what: &str,
 ) -> Result<String, Failure> {
     let len = read_u32(reader, what)? as usize;
     let added = 4usize.checked_add(len).ok_or_else(|| {
-        Failure::InputLimit(format!(
-            "history metadata exceeds {HISTORY_METADATA_LIMIT} bytes"
-        ))
+        Failure::InputLimit(format!("history metadata exceeds {history_limit} bytes"))
     })?;
     let next = history_bytes.checked_add(added).ok_or_else(|| {
-        Failure::InputLimit(format!(
-            "history metadata exceeds {HISTORY_METADATA_LIMIT} bytes"
-        ))
+        Failure::InputLimit(format!("history metadata exceeds {history_limit} bytes"))
     })?;
-    if next > HISTORY_METADATA_LIMIT {
+    if next > history_limit {
         return Err(Failure::InputLimit(format!(
-            "history metadata size {next} exceeds {HISTORY_METADATA_LIMIT} bytes"
+            "history metadata size {next} exceeds {history_limit} bytes"
         )));
     }
     *history_bytes = next;
@@ -117,12 +109,27 @@ fn read_history_string(
 pub fn read_wire_request<R: From<[u8; 32]> + Copy>(
     mut reader: impl Read,
     mut consume: impl FnMut(R, Vec<u8>) -> Result<(), Failure>,
-) -> Result<(R, Vec<WireHistory<R>>), Failure> {
+) -> Result<(R, Vec<WireHistory<R>>, usize), Failure> {
     let mut magic = [0u8; 4];
     read_exact_or_reject(&mut reader, &mut magic, "request magic")?;
     if &magic != WIRE_MAGIC {
         return Err(Failure::Rejected(
             "invalid check_library request magic".into(),
+        ));
+    }
+    // The supervisor writes the limits before copying any request fields.
+    let mut size = |field| {
+        usize::try_from(read_u64(&mut reader, field)?)
+            .map_err(|_| Failure::InputLimit(format!("{field} exceeds the address space")))
+    };
+    let content_limit = size("per-package byte limit")?;
+    let archive_limit = size("aggregate byte limit")?;
+    let package_limit = size("package count limit")?;
+    let history_limit = size("history byte limit")?;
+    let reply_limit = size("reply byte limit")?;
+    if content_limit > archive_limit {
+        return Err(Failure::InputLimit(
+            "per-package limit exceeds aggregate limit".into(),
         ));
     }
     let head_root = read_root(&mut reader, "head root")?;
@@ -131,16 +138,16 @@ pub fn read_wire_request<R: From<[u8; 32]> + Copy>(
     let head_bytes = read_bounded_bytes(
         &mut reader,
         head_len,
-        CONTENT_LIMIT,
+        content_limit,
         &mut total_content,
-        ARCHIVE_LIMIT,
+        archive_limit,
         "head content",
     )?;
     consume(head_root, head_bytes)?;
     let closure_count = read_u32(&mut reader, "closure count")? as usize;
-    if closure_count >= PACKAGE_LIMIT {
+    if closure_count >= package_limit {
         return Err(Failure::InputLimit(format!(
-            "package count {} exceeds limit of {PACKAGE_LIMIT}",
+            "package count {} exceeds limit of {package_limit}",
             closure_count.saturating_add(1)
         )));
     }
@@ -150,9 +157,9 @@ pub fn read_wire_request<R: From<[u8; 32]> + Copy>(
         let bytes = read_bounded_bytes(
             &mut reader,
             len,
-            CONTENT_LIMIT,
+            content_limit,
             &mut total_content,
-            ARCHIVE_LIMIT,
+            archive_limit,
             &format!("closure[{index}] content"),
         )?;
         consume(root, bytes)?;
@@ -160,24 +167,24 @@ pub fn read_wire_request<R: From<[u8; 32]> + Copy>(
     let history_count = read_u32(&mut reader, "history count")? as usize;
     let mut history_bytes = 4usize;
     let min_row_bytes = history_count.saturating_mul(44);
-    if history_bytes.saturating_add(min_row_bytes) > HISTORY_METADATA_LIMIT {
+    if history_bytes.saturating_add(min_row_bytes) > history_limit {
         return Err(Failure::InputLimit(format!(
-            "history count {history_count} exceeds {HISTORY_METADATA_LIMIT} byte metadata limit"
+            "history count {history_count} exceeds {history_limit} byte metadata limit"
         )));
     }
     let mut history = Vec::with_capacity(history_count);
     for _ in 0..history_count {
-        let origin = read_history_string(&mut reader, &mut history_bytes, "origin")?;
-        let identity = read_history_string(&mut reader, &mut history_bytes, "identity")?;
-        let version = read_history_string(&mut reader, &mut history_bytes, "version")?;
+        let origin = read_history_string(&mut reader, &mut history_bytes, history_limit, "origin")?;
+        let identity =
+            read_history_string(&mut reader, &mut history_bytes, history_limit, "identity")?;
+        let version =
+            read_history_string(&mut reader, &mut history_bytes, history_limit, "version")?;
         history_bytes = history_bytes.checked_add(32).ok_or_else(|| {
-            Failure::InputLimit(format!(
-                "history metadata exceeds {HISTORY_METADATA_LIMIT} bytes"
-            ))
+            Failure::InputLimit(format!("history metadata exceeds {history_limit} bytes"))
         })?;
-        if history_bytes > HISTORY_METADATA_LIMIT {
+        if history_bytes > history_limit {
             return Err(Failure::InputLimit(format!(
-                "history metadata exceeds {HISTORY_METADATA_LIMIT} bytes"
+                "history metadata exceeds {history_limit} bytes"
             )));
         }
         let root = read_root(&mut reader, "history root")?;
@@ -202,14 +209,24 @@ pub fn read_wire_request<R: From<[u8; 32]> + Copy>(
             )));
         }
     }
-    Ok((head_root, history))
+    Ok((head_root, history, reply_limit))
 }
 
 pub(super) fn write_wire_request(
     writer: &mut impl Write,
     request: &CheckLibraryRequest<'_>,
+    caps: CheckLibraryCaps,
 ) -> std::io::Result<()> {
     writer.write_all(WIRE_MAGIC)?;
+    for value in [
+        caps.max_raw_content_bytes,
+        caps.max_total_content_bytes,
+        caps.max_packages as u64,
+        caps.max_history_metadata_bytes,
+        caps.output_bytes,
+    ] {
+        writer.write_all(&value.to_le_bytes())?;
+    }
     writer.write_all(&request.root.0)?;
     writer.write_all(&(request.content.len() as u64).to_le_bytes())?;
     writer.write_all(request.content)?;
@@ -236,69 +253,93 @@ pub(super) fn write_wire_request(
 /// trailing newline.
 pub fn canonical_json(value: &Value) -> String {
     let mut out = String::new();
-    write_canonical(value, &mut out);
+    write_canonical(value, &mut out).expect("writing to a String");
     out
 }
 
-fn write_canonical(value: &Value, out: &mut String) {
+/// Size the canonical result before reserving the worker reply.
+pub fn bounded_canonical_json(value: &Value, limit: usize) -> Result<Vec<u8>, Failure> {
+    struct Size {
+        bytes: usize,
+        limit: usize,
+    }
+    impl fmt::Write for Size {
+        fn write_str(&mut self, s: &str) -> fmt::Result {
+            self.bytes = self
+                .bytes
+                .checked_add(s.len())
+                .filter(|n| *n <= self.limit)
+                .ok_or(fmt::Error)?;
+            Ok(())
+        }
+    }
+    let mut size = Size { bytes: 0, limit };
+    write_canonical(value, &mut size)
+        .map_err(|_| Failure::OutputLimit(format!("canonical reply exceeds {limit} bytes")))?;
+    let mut out = String::with_capacity(size.bytes);
+    write_canonical(value, &mut out).expect("writing to a String");
+    Ok(out.into_bytes())
+}
+
+fn write_canonical(value: &Value, out: &mut impl fmt::Write) -> fmt::Result {
     match value {
-        Value::Null => out.push_str("null"),
-        Value::Bool(true) => out.push_str("true"),
-        Value::Bool(false) => out.push_str("false"),
+        Value::Null => out.write_str("null"),
+        Value::Bool(true) => out.write_str("true"),
+        Value::Bool(false) => out.write_str("false"),
         Value::Number(number) => {
             if let Some(u) = number.as_u64() {
-                let _ = write!(out, "{u}");
+                write!(out, "{u}")
             } else if let Some(i) = number.as_i64() {
-                let _ = write!(out, "{i}");
+                write!(out, "{i}")
             } else {
-                out.push_str(&number.to_string());
+                out.write_str(&number.to_string())
             }
         }
         Value::String(text) => write_canonical_string(text, out),
         Value::Array(items) => {
-            out.push('[');
+            out.write_char('[')?;
             for (index, item) in items.iter().enumerate() {
                 if index > 0 {
-                    out.push(',');
+                    out.write_char(',')?;
                 }
-                write_canonical(item, out);
+                write_canonical(item, out)?;
             }
-            out.push(']');
+            out.write_char(']')
         }
         Value::Object(map) => {
-            out.push('{');
+            out.write_char('{')?;
             let mut entries: Vec<(&str, &Value)> =
                 map.iter().map(|(k, v)| (k.as_str(), v)).collect();
             entries.sort_by(|(a, _), (b, _)| a.encode_utf16().cmp(b.encode_utf16()));
             for (index, (key, val)) in entries.into_iter().enumerate() {
                 if index > 0 {
-                    out.push(',');
+                    out.write_char(',')?;
                 }
-                write_canonical_string(key, out);
-                out.push(':');
-                write_canonical(val, out);
+                write_canonical_string(key, out)?;
+                out.write_char(':')?;
+                write_canonical(val, out)?;
             }
-            out.push('}');
+            out.write_char('}')
         }
     }
 }
 
-fn write_canonical_string(text: &str, out: &mut String) {
-    out.push('"');
+fn write_canonical_string(text: &str, out: &mut impl fmt::Write) -> fmt::Result {
+    out.write_char('"')?;
     for ch in text.chars() {
         match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\u{08}' => out.push_str("\\b"),
-            '\u{09}' => out.push_str("\\t"),
-            '\u{0a}' => out.push_str("\\n"),
-            '\u{0c}' => out.push_str("\\f"),
-            '\u{0d}' => out.push_str("\\r"),
+            '"' => out.write_str("\\\""),
+            '\\' => out.write_str("\\\\"),
+            '\u{08}' => out.write_str("\\b"),
+            '\u{09}' => out.write_str("\\t"),
+            '\u{0a}' => out.write_str("\\n"),
+            '\u{0c}' => out.write_str("\\f"),
+            '\u{0d}' => out.write_str("\\r"),
             c if (c as u32) < 0x20 => {
-                let _ = write!(out, "\\u{:04x}", c as u32);
+                write!(out, "\\u{:04x}", c as u32)
             }
-            c => out.push(c),
-        }
+            c => out.write_char(c),
+        }?;
     }
-    out.push('"');
+    out.write_char('"')
 }

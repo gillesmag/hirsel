@@ -31,13 +31,45 @@ pub(super) fn route_row(prefix: &str, authority: &str, preview: bool, legal: u8)
 }
 
 pub(super) fn route_checks() {
-    let missing = Routes::default().for_name(TARGET).err().unwrap();
+    let missing = parse_routes(&routes(""))
+        .unwrap()
+        .for_name(TARGET)
+        .err()
+        .unwrap();
     assert!(missing.contains("https://pkg.hirsel.ai") && missing.contains("routes"));
 
     let rows = route_row("*", "default.test", false, 3)
         + &route_row("fixture.test/*", BETA, false, 3)
         + &route_row("fixture.test/tenant/*", ALPHA, true, 3);
     let text = routes(&rows);
+    let client = |fields: &str| {
+        text.replace(
+            "contexts:",
+            &format!("host:Some(ClientHost(registry:Some(RegistryClient({fields})))), contexts:"),
+        )
+    };
+    for (key, value) in [
+        ("fetch_workers", 0),
+        ("fetch_workers", u64::MAX),
+        ("worker_silence", 0),
+    ] {
+        let config = client(&format!("{key}:Some({value})"));
+        let error = parse_routes(&config).err().unwrap();
+        assert!(error.contains(&format!("host.registry.{key}")), "{error}");
+    }
+    let configured = client(
+        "min_age_s:Some(11),witness_fresh_s:Some(12),fetch_workers:Some(1),worker_silence:Some(13)",
+    );
+    let policy = parse_routes(&configured).unwrap().policy();
+    assert_eq!(
+        (
+            policy.age,
+            policy.freshness,
+            policy.workers,
+            policy.silence.as_secs()
+        ),
+        (11, 12, 1, 13)
+    );
     let routes = parse_routes(&text).unwrap();
     for (name, origin) in [
         (TARGET, ALPHA),

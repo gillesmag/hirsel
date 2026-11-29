@@ -227,6 +227,7 @@ impl Fixture {
             &scratch,
             store.as_raw_fd(),
             Some(version),
+            crate::cli::launch_settings::DevTiming::resolve(&mut Default::default(), None).unwrap(),
             || false,
         )
         .unwrap() else {
@@ -274,6 +275,7 @@ impl Fixture {
             self.law.dir.path(),
             &scratch,
             store.as_raw_fd(),
+            crate::cli::launch_settings::DevTiming::resolve(&mut Default::default(), None).unwrap(),
             || false,
         )
         .unwrap()
@@ -623,22 +625,54 @@ fn package_dev_s1_excludes_conflicting_store_supervisors() {
     fs::create_dir(&supplied).unwrap();
     fs::write(supplied.join("original"), b"user file").unwrap();
     let supplied = supplied.to_str().unwrap();
+    let settings = fixture.law.path("dev.hcfg");
+    fs::write(
+        &settings,
+        "host_v1.DevSession(host:DevHost(dev:Some(DevSettings(debounce_max:Some(10)))))",
+    )
+    .unwrap();
+    let settings = settings.to_str().unwrap();
+    let mut refused = fixture.dev(
+        "debounce",
+        &[
+            "--settings",
+            settings,
+            "--set",
+            "host.dev.debounce_quiet=11",
+        ],
+    );
+    assert_eq!(refused.status().code(), Some(2));
+    assert!(
+        refused
+            .log()
+            .contains("host.dev.debounce_quiet exceeds host.dev.debounce_max")
+    );
     let mut rejected = fixture.dev("fresh-supplied", &["--fresh", "--store", supplied]);
     assert_eq!(rejected.status().code(), Some(2));
     assert!(rejected.log().contains("cannot be combined"));
-    let mut external = fixture.dev("supplied", &["--store", supplied]);
+    let mut external = fixture.dev(
+        "supplied",
+        &[
+            "--store",
+            supplied,
+            "--settings",
+            settings,
+            "--set",
+            "host.dev.debounce_quiet=10",
+        ],
+    );
     external.wait_for("hirsel dev listening on ");
-    let alias = fixture.law.path("other-server");
-    fs::create_dir(&alias).unwrap();
+    let other_server = fixture.law.path("store");
     let runtime = fixture.law.path("other-runtime");
     fs::create_dir(&runtime).unwrap();
     let conflict = Command::new(&fixture.compiler)
-        .args(["dev", alias.to_str().unwrap(), "--store", supplied])
+        .args(["dev", other_server.to_str().unwrap(), "--store", supplied])
         .env("XDG_RUNTIME_DIR", runtime)
         .output()
         .unwrap();
     assert_eq!(conflict.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&conflict.stderr).contains("already supervising store"));
+    let error = String::from_utf8_lossy(&conflict.stderr);
+    assert!(error.contains("already supervising store"), "{error}");
     external.stop();
     assert_eq!(
         fs::read(Path::new(supplied).join("original")).unwrap(),

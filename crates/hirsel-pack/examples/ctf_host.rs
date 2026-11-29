@@ -554,10 +554,24 @@ fn main() {
     } else {
         Backend::Cranelift
     };
-    let loader = hirsel_pack::start(hirsel_pack::config(0, mask, 64 << 20, 32 << 20))
-        .expect("the pack pool");
+    let policy = hirsel_compiler::ModulePolicy::bind(
+        Caps::HOST,
+        1,
+        0,
+        hirsel_compiler::DEFAULT_RETIRED_BYTES,
+        hirsel_guard::limit().unwrap_or(hirsel_guard::DEFAULT_LIMIT),
+    )
+    .unwrap();
+    let loader = hirsel_pack::start(hirsel_pack::config(
+        0,
+        mask,
+        64 << 20,
+        32 << 20,
+        policy.retired_code_bytes(),
+    ))
+    .expect("the pack pool");
     let host = Host {
-        service: Service::new(worker.into(), scratch.into(), Caps::HOST, 1, 0),
+        service: policy.service(worker.into(), scratch.into()),
         backend,
         loader,
         pool: hirsel_pack::loader_handle(loader).expect("the pool's handle"),

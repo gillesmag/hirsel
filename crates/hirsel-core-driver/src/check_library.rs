@@ -25,8 +25,7 @@ use std::io::{self, BufReader, Write};
 use std::path::PathBuf;
 
 pub(crate) use hirsel_compiler::check_library::WORKER_ARG;
-use hirsel_compiler::check_library::{CheckLibraryCaps, canonical_json, wire::*};
-const REPLY_LIMIT: usize = CheckLibraryCaps::REGISTRY.output_bytes as usize;
+use hirsel_compiler::check_library::wire::*;
 
 #[derive(Serialize)]
 struct CheckedHeader<'a> {
@@ -90,37 +89,30 @@ fn execute() -> Result<Vec<u8>, Failure> {
     hirsel_core_eval::run_pure_on_caller();
     let stdin = io::stdin();
     let mut entries = BTreeMap::new();
-    let (head, history) = read_wire_request(BufReader::new(stdin.lock()), |claimed: Root, raw| {
-        let root = Root::of(&raw);
-        if root != claimed {
-            return Err(Failure::Rejected(format!(
-                "root mismatch: expected {claimed}, computed {root}"
-            )));
-        }
-        if entries.contains_key(&root) {
-            return Err(Failure::Rejected(format!("duplicate package root {root}")));
-        }
-        let content = Content::decode_as(&Bytes::from(raw), false)
-            .map_err(|e| Failure::Rejected(format!("content {root}: {e}")))?;
-        entries.insert(
-            root,
-            Library {
-                content,
-                encoded: Bytes::new(),
-            },
-        );
-        Ok(())
-    })?;
+    let (head, history, reply_limit) =
+        read_wire_request(BufReader::new(stdin.lock()), |claimed: Root, raw| {
+            let root = Root::of(&raw);
+            if root != claimed {
+                return Err(Failure::Rejected(format!(
+                    "root mismatch: expected {claimed}, computed {root}"
+                )));
+            }
+            if entries.contains_key(&root) {
+                return Err(Failure::Rejected(format!("duplicate package root {root}")));
+            }
+            let content = Content::decode_as(&Bytes::from(raw), false)
+                .map_err(|e| Failure::Rejected(format!("content {root}: {e}")))?;
+            entries.insert(
+                root,
+                Library {
+                    content,
+                    encoded: Bytes::new(),
+                },
+            );
+            Ok(())
+        })?;
     let checked = check_library(head, entries, history)?;
-    let canonical = canonical_json(&checked);
-    let bytes = canonical.into_bytes();
-    if bytes.len() > REPLY_LIMIT {
-        return Err(Failure::OutputLimit(format!(
-            "reply size {} exceeds {REPLY_LIMIT} bytes",
-            bytes.len()
-        )));
-    }
-    Ok(bytes)
+    bounded_canonical_json(&checked, reply_limit)
 }
 
 fn check_library(

@@ -145,11 +145,11 @@ commands! {
     "fetch", "fetch [package-dir] [options]", "Fetch the pinned libraries a workspace uses.";
         Compiler(CompilerOption), One: PackageStore, Locked, Frozen, HELP;
     "add", "add SOURCE [--as ALIAS] [--root sha256:HEX] [--workspace] [--plan] [--package-store DIR] [--json]", "Bind a verified library in the current package.";
-        [PackageEdit] Add(AddOption), One: AddAs, AddRoot, AddWorkspace, PackagePlan, PackageStore, Locked, Frozen, HELP, Json;
+        [PackageEdit] Add(AddOption), One: Setting as Repeatable, AddAs, AddRoot, AddWorkspace, PackagePlan, PackageStore, Locked, Frozen, HELP, Json;
     "update", "update [ALIAS|ID[@VERSION]] [--plan] [--package-store DIR] [--json]", "Refresh dependency bindings and select compatible roots.";
-        [PackageEdit] Update(UpdateOption), One: PackagePlan, PackageStore, Locked, Frozen, HELP, Json;
+        [PackageEdit] Update(UpdateOption), One: Setting as Repeatable, PackagePlan, PackageStore, Locked, Frozen, HELP, Json;
     "audit", "audit [DIR] [--frozen] [--package-store DIR] [--json]", "Report the authority reached by dependencies.";
-        Audit(AuditOption), One: PackageStore, Frozen, HELP, Json;
+        Audit(AuditOption), One: Setting as Repeatable, PackageStore, Frozen, HELP, Json;
     "registry", "registry <publish|rebind>", "Publish packages or change a scope's signing authority.";
         Simple(NoOption), Namespace: HELP;
     "registry publish", "registry publish [package-dir] [--workspace] [options]", "Check and upload library content to its routed registry.";
@@ -194,7 +194,7 @@ commands! {
     "op decide", "op decide OP|@RECEIPT.json [--decision FILE] [--wait[=DURATION]] [--context NAME|/FILE] [--json]", "Approve or refuse an exact operator plan.";
         [Decision] Decide(DecideOption), DecisionOperation: HELP, DecisionFile as Once, Wait as Once, Context as Once, Json;
     "dev", "dev [DIR] [--listen ADDR] [--json] [options] [-- arguments...]", "Rebuild a local place and restore its open subscriptions.";
-        [DevStream] Dev(DevOption), Tail: Setting as Repeatable,
+        [DevStream] Dev(DevOption), Tail: Setting as Repeatable, SettingsFile as Once,
             HELP, SourceCore, SourceStd, Dir as Repeatable, Grant as Repeatable, Backend, Runtime, Libraries, Fresh,
             Store, Listen, Json;
     "dev wait", "dev wait [DIR] [--json]", "Wait for the edit present at invocation to finish.";
@@ -242,12 +242,12 @@ commands! {
             HELP, Json, SimSeed, FleetHosts, FleetRounds, FleetPlaces, FleetPartitions, FleetPlacement,
             Release, Backend, Runtime, Libraries, Store;
     "run", "run [package-dir] [options] [-- arguments...]", "Build and run a native executable.";
-        [Execute] Compiler(CompilerOption), Tail: Setting as Repeatable,
+        [Execute] Compiler(CompilerOption), Tail: Setting as Repeatable, SettingsFile as Once,
             PackageStore, Locked, Frozen, Record, HELP, Resident, Json, SourceCore, SourceStd, CoreProduct,
             Dir as Repeatable, Grant as Repeatable, Release, DebugLines, Backend, Runtime, LogicalChargeReport, Cc, Target, Emulator,
             Sysroot, Output, Entry, Libraries, Store, Inputs, Metrics, ProfileFront, Image, Emit;
-    "serve", "serve [--max-memory BYTES] [--stop]", "Serve this toolchain's build, run and test requests from every directory.";
-        Serve(ServeOption), One: HELP, MaxMemory, Stop;
+    "serve", "serve [--settings FILE] [--set KEY=VALUE] [--stop]", "Serve this toolchain's build, run and test requests from every directory.";
+        Serve(ServeOption), One: HELP, Setting as Repeatable, SettingsFile as Once, Stop;
     "prof", "prof <command>", "Capture or inspect a CPU profile.";
         Simple(NoOption), Namespace: HELP;
     "prof run", "prof run [package-dir] [build-opts] [--tasks] [--mem[=sampled]] [--out FILE.hprof] [--freq 997] [--pmu LIST] [--kernel] [--stack-bytes 32768] [-- args...]", "Build and sample a native executable from exec until exit.";

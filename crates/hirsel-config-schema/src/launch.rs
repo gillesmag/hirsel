@@ -1,5 +1,8 @@
 //! Launch settings bind before building an artifact or starting a child.
 
+mod assignments;
+pub use assignments::{Assignments, merge};
+
 #[derive(Clone, Copy)]
 pub struct Number {
     pub key: &'static str,
@@ -279,6 +282,168 @@ pub const REMOTE_WORK_BYTES: Number = Number {
     effect: "The build host binds this when opening a remote cache. Bounds all blob bytes named by one record. Must cover host.remote.blob_bytes.",
 };
 
+pub const DEV_RESCAN: Number = Number {
+    key: "host.dev.rescan",
+    default: Some(2000),
+    effect: "Sets the interval between workspace rediscovery passes.",
+    ..PLACE_TIMEOUT
+};
+pub const DEV_DEBOUNCE_QUIET: Number = Number {
+    key: "host.dev.debounce_quiet",
+    default: Some(50),
+    effect: "Starts a build after this quiet interval. It must fit host.dev.debounce_max.",
+    ..PLACE_TIMEOUT
+};
+pub const DEV_DEBOUNCE_MAX: Number = Number {
+    key: "host.dev.debounce_max",
+    default: Some(500),
+    effect: "Bounds the delay from the first observed change to the next build.",
+    ..PLACE_TIMEOUT
+};
+pub const DEV_POLL: Number = Number {
+    key: "host.dev.poll",
+    default: Some(20),
+    effect: "Sets the interval between child status polls.",
+    ..PLACE_TIMEOUT
+};
+pub const DEV_STOP_GRACE: Number = Number {
+    key: "host.dev.stop_grace",
+    default: Some(5000),
+    effect: "Allows a signaled child this long to exit before forced termination and reap.",
+    ..PLACE_TIMEOUT
+};
+pub const DEV_READY: Number = Number {
+    key: "host.dev.ready",
+    default: Some(10000),
+    effect: "Bounds the wait for a Place open reply. Only the expected reply proves readiness.",
+    ..PLACE_TIMEOUT
+};
+pub const RESIDENT_IDLE: Number = Number {
+    key: "host.compiler.resident.idle_exit",
+    default: Some(600),
+    effect: "Exits after this idle interval once all launched clients have disconnected.",
+    ..BACKOFF_FIRST
+};
+pub const RESIDENT_COLLECT: Number = Number {
+    key: "host.compiler.resident.collect_after",
+    default: Some(1),
+    effect: "Returns free allocator pages after this idle interval.",
+    ..BACKOFF_FIRST
+};
+pub const RESIDENT_BUDGET: Number = Number {
+    key: "host.compiler.resident.budget",
+    min: 0,
+    max: u64::MAX,
+    default: None,
+    omitted: "Defaults to a quarter of the inherited memory limit.",
+    effect: "Sets the resident byte threshold between requests. Eviction spares the current working set. An explicit threshold must fit the inherited limit.",
+    ..SOURCE_BYTES
+};
+pub const RESIDENT_PRESSURE: Number = Number {
+    key: "host.compiler.resident.pressure",
+    omitted: "Defaults to half the inherited memory limit.",
+    effect: "Sets the resident byte threshold during a request. Only other working sets can be evicted. An explicit threshold must fit the inherited limit.",
+    ..RESIDENT_BUDGET
+};
+pub const RESIDENT_LINKS: Number = Number {
+    key: "host.compiler.resident.remembered_links",
+    omitted: "Defaults to 268435456 bytes or the inherited memory limit, whichever is smaller.",
+    effect: "Bounds the total executable and object bytes retained for incremental linking between requests. An explicit allowance must fit the inherited limit.",
+    ..RESIDENT_BUDGET
+};
+pub const MIN_AGE: Number = Number {
+    key: "host.registry.min_age_s",
+    unit: "seconds",
+    min: 0,
+    max: u64::MAX,
+    default: Some(259200),
+    omitted: "",
+    effect: "Minimum verified age for automatic selection. An exact version still needs valid inclusion and status proofs.",
+};
+pub const WITNESS_FRESH: Number = Number {
+    key: "host.registry.witness_fresh_s",
+    default: Some(crate::registry::DEFAULT_WITNESS_FRESH_S),
+    effect: "Maximum age of either current witness signature. Future timestamps refuse.",
+    ..MIN_AGE
+};
+pub const FETCH_WORKERS: Number = Number {
+    key: "host.registry.fetch_workers",
+    unit: "workers",
+    min: 1,
+    max: usize::MAX as u64,
+    default: Some(8),
+    omitted: "",
+    effect: "Bounds concurrent registry fetches. The host checks that it can fund their frame buffers.",
+};
+pub const WORKER_SILENCE: Number = Number {
+    key: "host.registry.worker_silence",
+    default: Some(60),
+    effect: "Bounds the wait for the next byte of a registry response.",
+    ..BACKOFF_FIRST
+};
+pub const MODULE_CPU: Number = Number {
+    key: "host.compiler.cpu_seconds",
+    unit: "seconds",
+    min: 1,
+    max: TIME_S_MAX,
+    default: Some(10),
+    omitted: "",
+    effect: "Limits processor time per local module worker.",
+};
+pub const MODULE_MEMORY: Number = Number {
+    key: "host.compiler.memory_bytes",
+    unit: "bytes",
+    min: 1,
+    max: isize::MAX as u64,
+    default: Some(536870912),
+    omitted: "",
+    effect: "Bounds the memory of each local module worker.",
+};
+pub const MODULE_WALL: Number = Number {
+    key: "host.compiler.wall_ms",
+    unit: "milliseconds",
+    min: 1,
+    max: TIME_MS_MAX,
+    default: Some(20000),
+    omitted: "",
+    effect: "The supervisor terminates the process group at the deadline.",
+};
+pub const MODULE_INPUT: Number = Number {
+    key: "host.compiler.input_bytes",
+    unit: "bytes",
+    min: 1,
+    max: isize::MAX as u64,
+    default: Some(16777216),
+    omitted: "",
+    effect: "Bounds the complete module source and export selection before opening scratch.",
+};
+pub const MODULE_OUTPUT: Number = Number {
+    key: "host.compiler.output_bytes",
+    unit: "bytes",
+    min: 1,
+    max: isize::MAX as u64,
+    default: Some(67108864),
+    omitted: "",
+    effect: "The supervisor refuses a module larger than this size.",
+};
+pub const MODULE_DIAGNOSTICS: Number = Number {
+    key: "host.compiler.diagnostics_bytes",
+    unit: "bytes",
+    min: 1,
+    max: isize::MAX as u64,
+    default: Some(65536),
+    omitted: "",
+    effect: "Bounds retained worker diagnostics.",
+};
+pub const MODULE_RETIRED: Number = Number {
+    key: "host.compiler.retired_code_bytes",
+    unit: "bytes",
+    min: 0,
+    max: isize::MAX as u64,
+    default: Some(67108864),
+    omitted: "",
+    effect: "Activation refuses before retiring more code than this budget. Live references keep their image callable.",
+};
 pub const NUMERIC: &[Number] = &[
     BUILD_ROOT,
     TEST_ROOT,
@@ -307,6 +472,28 @@ pub const NUMERIC: &[Number] = &[
     REMOTE_RECORD_BYTES,
     REMOTE_BLOB_BYTES,
     REMOTE_WORK_BYTES,
+    DEV_RESCAN,
+    DEV_DEBOUNCE_QUIET,
+    DEV_DEBOUNCE_MAX,
+    DEV_POLL,
+    DEV_STOP_GRACE,
+    DEV_READY,
+    MODULE_CPU,
+    MODULE_MEMORY,
+    MODULE_WALL,
+    MODULE_INPUT,
+    MODULE_OUTPUT,
+    MODULE_DIAGNOSTICS,
+    MODULE_RETIRED,
+    RESIDENT_IDLE,
+    RESIDENT_COLLECT,
+    RESIDENT_BUDGET,
+    RESIDENT_PRESSURE,
+    RESIDENT_LINKS,
+    MIN_AGE,
+    WITNESS_FRESH,
+    FETCH_WORKERS,
+    WORKER_SILENCE,
 ];
 pub const RECORDING: &str = "build.recording";
 pub const LIFECYCLE: &str = "host.lifecycle";

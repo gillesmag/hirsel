@@ -7,6 +7,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+hirsel-config-schema = { path = "../hirsel-config-schema" }
 hirsel-core-ids = { path = "../hirsel-core-ids" }
 hirsel-core-layout = { path = "../hirsel-core-layout" }
 hirsel-mod = { path = "../hirsel-mod" }

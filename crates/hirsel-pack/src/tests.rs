@@ -45,7 +45,16 @@ fn alone() -> std::sync::MutexGuard<'static, ()> {
 
 fn loader() -> &'static Loader {
     static LOADER: OnceLock<&'static Loader> = OnceLock::new();
-    LOADER.get_or_init(|| start(config(0, Mask::PURE, 16 << 20, 1 << 20)).unwrap())
+    LOADER.get_or_init(|| {
+        start(config(
+            0,
+            Mask::PURE,
+            16 << 20,
+            1 << 20,
+            hirsel_compiler::DEFAULT_RETIRED_BYTES,
+        ))
+        .unwrap()
+    })
 }
 
 fn x86() -> bool {
@@ -307,7 +316,14 @@ fn a_sampled_stack_resolves_its_loaded_code_frames() {
     // A second pool is a pool like the first: the runtime resolves its frames too,
     // and each pool has one handle however often and through whichever clone of its
     // loader it is asked.
-    let other = start(config(0, Mask::PURE, 16 << 20, 1 << 20)).unwrap();
+    let other = start(config(
+        0,
+        Mask::PURE,
+        16 << 20,
+        1 << 20,
+        hirsel_compiler::DEFAULT_RETIRED_BYTES,
+    ))
+    .unwrap();
     let module = hirsel_mod::Module::parse(&bytes).unwrap();
     other.admit(module.header.key(), hirsel_mod::digest(&bytes));
     let twin: Code<Root> = other.load(&bytes, &IDENTITY, true).unwrap();

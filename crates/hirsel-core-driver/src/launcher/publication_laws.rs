@@ -2,7 +2,7 @@ use crate::code_admission::{NativeSemantics, OwnerPublications, admit_bundle};
 use crate::launcher::admit::limits;
 use crate::native::tests::fixtures::native_options;
 use crate::{Backend, CheckRequest, Driver, LibraryInput, Meter, PackageProduct};
-use hirsel_compiler::{Caps, PublishRequest, Refusal, Service};
+use hirsel_compiler::{Caps, PublishRequest, Refusal};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::{FuncId, address::Group, release_recipe::Role};
 use hirsel_core_resolve::CorpusManifest;
@@ -284,12 +284,21 @@ fn restored_publication_keeps_its_member_and_refuses_private_hashes() {
         &new_rows,
     );
     refuse_external_constructor(&root.join("core"), work);
-    let compiler = Service::new(driver, work.join("new-host"), Caps::HOST, 1, 0);
+    let policy = hirsel_compiler::ModulePolicy::bind(
+        Caps::HOST,
+        1,
+        0,
+        hirsel_compiler::DEFAULT_RETIRED_BYTES,
+        hirsel_guard::limit().unwrap_or(hirsel_guard::DEFAULT_LIMIT),
+    )
+    .unwrap();
+    let compiler = policy.service(driver, work.join("new-host"));
     let loader = hirsel_pack::start(hirsel_pack::config(
         0,
         hirsel_mod::Mask::PURE,
         16 << 20,
         8 << 20,
+        policy.retired_code_bytes(),
     ))
     .unwrap();
     let run = |hold, request: &PublishRequest| {

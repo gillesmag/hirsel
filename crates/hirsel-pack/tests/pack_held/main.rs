@@ -472,7 +472,14 @@ fn list_and_string_capacity_llvm() {
 fn stop(backend: Backend) {
     let _alone = alone();
     // A separate pool makes the balance independent of any other stopped test.
-    let loader = hirsel_pack::start(hirsel_pack::config(0, Mask::PURE, 16 << 20, 8 << 20)).unwrap();
+    let loader = hirsel_pack::start(hirsel_pack::config(
+        0,
+        Mask::PURE,
+        16 << 20,
+        8 << 20,
+        hirsel_compiler::DEFAULT_RETIRED_BYTES,
+    ))
+    .unwrap();
     let _ = primary_loader();
     let a = compile_pack_module(
         &(resources("stopped", "u64")
@@ -641,7 +648,14 @@ fn recipe_lifetime(make_source: &str, finish_source: &str) {
     let _alone = alone();
     use hirsel_mod::Class;
     let mask = Mask::of(&[Class::Pure, Class::Metered, Class::Task, Class::Launch]);
-    let loader = hirsel_pack::start(hirsel_pack::config(0, mask, 16 << 20, 8 << 20)).unwrap();
+    let loader = hirsel_pack::start(hirsel_pack::config(
+        0,
+        mask,
+        16 << 20,
+        8 << 20,
+        hirsel_compiler::DEFAULT_RETIRED_BYTES,
+    ))
+    .unwrap();
     let make_module = compile_pack_module(make_source, &["make"], Backend::Cranelift);
     let finish_module = compile_pack_module(finish_source, &["finish"], Backend::Cranelift);
     for module in [&make_module, &finish_module] {

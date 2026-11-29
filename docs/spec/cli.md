@@ -245,21 +245,19 @@ the server releases the derivations its working set last used before its
 previous request. Its memory budget derives from the memory limit
 (`HIRSEL_MEMORY_LIMIT`, or the lower limit the server inherited): before and
 after each request it evicts least recently used working sets until its
-resident memory fits the retained budget, `--max-memory BYTES` or by default
-a quarter of the limit, sparing only the working set being served or just
-served; during a request it evicts the others whenever its resident memory
-passes half the limit. A server refuses to start with `--max-memory` above
-the limit. The set served before a request is not spared through it, so
-distinct packages built in turn peak at the largest alone; an edit loop on a
-working set larger than the budget keeps its derivations and its remembered
-link. An exact memo entry
-shared by several working sets stays cached while any of those sets uses
-it. The working sets' remembered development links together hold at most
-256 MiB; past that, the sets that linked least recently forget theirs and
-link afresh. A server returns its free
-memory to the system after a second without requests, and exits after ten
-minutes without requests or launched clients. `hirsel serve --stop` stops
-the toolchain's server.
+resident memory fits [`host.compiler.resident.budget`](../launch-settings.md#host-compiler-resident-budget),
+sparing the working set being served or just served. During a request,
+[`host.compiler.resident.pressure`](../launch-settings.md#host-compiler-resident-pressure)
+triggers eviction of the other sets. Both thresholds bind at server startup
+and must fit the inherited limit. An exact memo entry shared by several sets
+stays cached while any retained set owns it. After a request, the server
+drops least recently used links until the saved object and image bytes fit
+[`host.compiler.resident.remembered_links`](../launch-settings.md#host-compiler-resident-remembered-links).
+An evicted link rebuilds from its inputs. The server returns free allocator
+pages after [`host.compiler.resident.collect_after`](../launch-settings.md#host-compiler-resident-collect-after)
+without a request. It exits after [`host.compiler.resident.idle_exit`](../launch-settings.md#host-compiler-resident-idle-exit)
+without a request once all launched clients disconnect. `hirsel serve --stop`
+stops the toolchain's server.
 
 No request holds the server. The server serves one request at a time, and
 a client that has waited two seconds behind a running request is refused
@@ -305,7 +303,9 @@ sessions. A failed compile leaves the last activated edit serving.
 
 The [`place.n_place`](../launch-settings.md#place-n-place) setting binds at session start. The session uses this allowance for describe, install and
 serve. `--fresh` starts a new dev-owned store generation. A user-supplied `--store DIR`
-persists across sessions. The build options remain fixed for each session.
+persists across sessions. The build options remain fixed for each session. Dev reads its timing settings from
+`--settings FILE` (a `host_v1.DevSession` document) and `--set host.dev.FIELD=MILLISECONDS`
+when the session starts.
 
 ## Workloads
 
@@ -484,7 +484,8 @@ manifest's `[selections]`. It checks the edited workspace on an overlay first an
 nothing when the check fails. It prints each changed package's versions and roots, each
 library now built against another version than it was published with, and each package's
 per-export authority diff. Named registry selection verifies inclusion and replays the status
-log under the configured trust policy. Unqualified add and update wait 72 hours. An exact
+log under the configured trust policy. Unqualified add and update require the minimum age
+set by [`host.registry.min_age_s`](../launch-settings.md#host-registry-min-age-s). An exact
 version bypasses age only. A retired pin whose sole fix is younger blocks update and reports the
 exact upgrade command. An edit that expands reachable authority within the declared ceiling
 requires a decision. Save its JSON receipt to pass it to

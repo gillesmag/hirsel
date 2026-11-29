@@ -95,6 +95,10 @@ const SECOND: Signer = Signer {
 };
 
 fn policy(log: Log) -> Trust {
+    with_freshness(log, 86_400)
+}
+
+fn with_freshness(log: Log, freshness: u64) -> Trust {
     let signer = match log {
         Log::Release => RELEASE,
         Log::Status => STATUS,
@@ -107,6 +111,7 @@ fn policy(log: Log) -> Trust {
             ("operator-one", &FIRST.key().0),
             ("operator-two", &SECOND.key().0),
         ]),
+        freshness,
     )
     .unwrap()
 }
@@ -489,6 +494,15 @@ fn witness_quorum_freshness_and_heartbeats_are_per_log() {
     for (log, signer) in [(Log::Release, RELEASE), (Log::Status, STATUS)] {
         let trust = policy(log);
         let root = reference_root(&[]);
+        let narrow = with_freshness(log, 2);
+        for (time, accepted) in [(NOW - 2, true), (NOW - 3, false), (NOW + 1, false)] {
+            let result = narrow.accept(&note(signer, &[], time), None, NOW, |_| panic!());
+            if accepted {
+                assert!(result.is_ok());
+            } else {
+                assert_eq!(result.unwrap_err(), Error::WitnessTime);
+            }
+        }
         let with_one = signed(signer, 0, root, &[(&FIRST, NOW)]);
         assert_eq!(
             trust
@@ -506,6 +520,7 @@ fn witness_quorum_freshness_and_heartbeats_are_per_log() {
             .key()
             .0,
             Witnesses::Preview,
+            86400,
         )
         .unwrap();
         let preview_head = preview.accept(&with_one, None, NOW, |_| panic!()).unwrap();
@@ -577,7 +592,8 @@ fn witness_quorum_freshness_and_heartbeats_are_per_log() {
             AUTHORITY,
             Log::Release,
             &RELEASE.key().0,
-            Witnesses::Pinned([("shared", &FIRST.key().0), ("shared", &SECOND.key().0)])
+            Witnesses::Pinned([("shared", &FIRST.key().0), ("shared", &SECOND.key().0)]),
+            86400
         ),
         Err(Error::Trust)
     ));
@@ -591,7 +607,8 @@ fn witness_quorum_freshness_and_heartbeats_are_per_log() {
             AUTHORITY,
             Log::Release,
             &RELEASE.key().0,
-            Witnesses::Pinned([("one", &FIRST.key().0), ("two", &same_key.key().0)])
+            Witnesses::Pinned([("one", &FIRST.key().0), ("two", &same_key.key().0)]),
+            86400
         ),
         Err(Error::Trust)
     ));

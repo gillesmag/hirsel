@@ -46,7 +46,7 @@ def store_reference():
     constants = dict(re.findall(r"^const (\w+): \w+ = (\d+)$", source, re.M))
     sections = []
 
-    def fields(record_name, prefix, boundary="at open", required=False, declarations=source):
+    def fields(record_name, prefix, boundary="at open", required=False, declarations=source, owner="Store"):
         record = declarations.split(f"pub type {record_name}: cross {{", 1)[1].split("}", 1)[0]
         description = []
         for line in record.splitlines():
@@ -61,15 +61,19 @@ def store_reference():
                 name, value_type = field.groups()
                 key = f"{prefix}.{name}"
                 if not description and f"pub type {value_type}: cross {{" in declarations:
-                    fields(value_type, key, declarations=declarations)
+                    fields(value_type, key, boundary, declarations=declarations, owner=owner)
                     continue
                 if not description:
                     raise ValueError(f"missing Store setting documentation at {line}")
                 prose = re.sub(r"\b[A-Z][A-Z_]+\b", lambda m: constants.get(m[0], m[0]),
                                " ".join(description))
+                if key == "host.registry.witness_fresh_s":
+                    # The client and service share the launch declaration and its anchor.
+                    description.clear()
+                    continue
                 anchor = key.replace("_", "-").replace(".", "-")
                 sections.append(f'\n<a id="{anchor}"></a>\n\n'
-                                f'## `{key}`\n\nStore binds this `{value_type}` '
+                                f'## `{key}`\n\n{owner} binds this `{value_type}` '
                                 f'{boundary}. {prose}\n')
                 description.clear()
 
@@ -80,6 +84,12 @@ def store_reference():
     service_open = "when opening a Bucket or sim journal service"
     fields("Batching", "host.journal.batching", service_open, declarations=stream)
     fields("StreamSettings", "host.stream", service_open, declarations=stream)
+    registry = (ROOT / "core/programs/registry/policy-schema.hirsel").read_text()
+    constants.update(re.findall(r"^pub const (\w+): u64 = (\d+)$", registry, re.M))
+    fields("Registry", "host.registry", "at registry startup",
+           declarations=registry, owner="Registry")
+    fields("CompilerPool", "host.compiler", "when designating a compiler",
+           declarations=registry, owner="The host")
     return "".join(sections).encode()
 
 

@@ -44,18 +44,20 @@ pub struct CheckLibraryCaps {
     pub diagnostics_bytes: usize,
 }
 
+use hirsel_config_schema::registry as defaults;
+
 impl CheckLibraryCaps {
     /// Normative registry admission caps from `docs/spec/registry.md` §2.
     pub const REGISTRY: Self = Self {
-        cpu_seconds: 10,
-        memory_bytes: 512 << 20,
-        wall_ms: 20_000,
-        max_raw_content_bytes: 64 << 20,
-        max_total_content_bytes: 512 << 20,
-        max_packages: 4_096,
-        max_history_metadata_bytes: 64 << 20,
-        output_bytes: 64 << 20,
-        diagnostics_bytes: 64 << 10,
+        cpu_seconds: defaults::DEFAULT_CHECK_CPU_SECONDS,
+        memory_bytes: defaults::DEFAULT_CHECK_MEMORY_BYTES,
+        wall_ms: defaults::DEFAULT_CHECK_WALL_MS,
+        max_raw_content_bytes: defaults::DEFAULT_CHECK_RAW_BYTES,
+        max_total_content_bytes: defaults::DEFAULT_CHECK_TOTAL_BYTES,
+        max_packages: defaults::DEFAULT_CHECK_PACKAGES as usize,
+        max_history_metadata_bytes: defaults::DEFAULT_CHECK_HISTORY_BYTES,
+        output_bytes: defaults::DEFAULT_CHECK_OUTPUT_BYTES,
+        diagnostics_bytes: defaults::DEFAULT_CHECK_DIAGNOSTICS_BYTES as usize,
     };
 }
 
@@ -327,7 +329,10 @@ fn validate_input_limits(
     caps: CheckLibraryCaps,
 ) -> Result<(), Refusal> {
     let head_len = request.content.len() as u64;
-    if head_len > caps.max_raw_content_bytes {
+    if caps.max_raw_content_bytes > caps.max_total_content_bytes
+        || head_len > caps.max_raw_content_bytes
+        || caps.max_history_metadata_bytes < 4
+    {
         return Err(Refusal::Limit(Limit::Input));
     }
     let packages = request
@@ -396,6 +401,11 @@ pub(super) fn run_cancellable(
     // 1. Validate all input caps before taking a seat, allocating, or spawning.
     validate_input_limits(request, caps)?;
     let id_line_len = wire::ID_PREFIX.len() + 65;
+    let tag_len = [UNSUPPORTED_PREFIX, LIMIT_INPUT_PREFIX, LIMIT_OUTPUT_PREFIX]
+        .map(str::len)
+        .into_iter()
+        .max()
+        .unwrap();
     let worker::Reply {
         status,
         bytes: reply_bytes,
@@ -409,10 +419,11 @@ pub(super) fn run_cancellable(
             wall_ms: caps.wall_ms,
             input_bytes: caps.max_total_content_bytes,
             output_bytes: caps.output_bytes,
+            diagnostics_bytes: caps.diagnostics_bytes,
         },
-        caps.diagnostics_bytes.saturating_add(id_line_len),
+        caps.diagnostics_bytes.saturating_add(id_line_len + tag_len),
         cancelled,
-        |writer| write_wire_request(writer, request),
+        |writer| write_wire_request(writer, request, caps),
     )?;
 
     let compiler_id = stderr_bytes
@@ -432,23 +443,21 @@ pub(super) fn run_cancellable(
         Some(0) => {}
         Some(1) => return Err(Refusal::Rejected(said)),
         Some(2) => {
-            if let Some(reason) = said
-                .lines()
-                .find_map(|line| line.strip_prefix(UNSUPPORTED_PREFIX))
-            {
-                return Err(Refusal::Unsupported(reason.to_owned()));
-            }
-            if said
-                .lines()
-                .any(|line| line.starts_with(LIMIT_INPUT_PREFIX))
-            {
-                return Err(Refusal::Limit(Limit::Input));
-            }
-            if said
-                .lines()
-                .any(|line| line.starts_with(LIMIT_OUTPUT_PREFIX))
-            {
-                return Err(Refusal::Limit(Limit::Output));
+            for line in diagnostics.split(|b| *b == b'\n') {
+                if let Some(reason) = line.strip_prefix(UNSUPPORTED_PREFIX.as_bytes()) {
+                    return Err(Refusal::Unsupported(
+                        String::from_utf8_lossy(
+                            &reason[..reason.len().min(caps.diagnostics_bytes)],
+                        )
+                        .into_owned(),
+                    ));
+                }
+                if line.starts_with(LIMIT_INPUT_PREFIX.as_bytes()) {
+                    return Err(Refusal::Limit(Limit::Input));
+                }
+                if line.starts_with(LIMIT_OUTPUT_PREFIX.as_bytes()) {
+                    return Err(Refusal::Limit(Limit::Output));
+                }
             }
             return Err(Refusal::Internal(said));
         }

@@ -89,6 +89,7 @@ fn run_compiler_request(
     )?;
     output::validate_target_and_flags(command, output_kind, &flags)?;
     let CompilerFlags {
+        compiler_args,
         libraries,
         store,
         manifest,
@@ -725,15 +726,7 @@ fn run_compiler_request(
     } else {
         None
     };
-    if command == "run" {
-        run_args.splice(
-            ..0,
-            grants
-                .exec
-                .iter()
-                .map(hirsel_pkg::exec_binding::ExecBinding::argument),
-        );
-    }
+    flags::run_grants(command, &grants, compiler_args, &mut run_args)?;
     if test_command && let Some(path) = &mut logical_charge_report {
         *path = std::path::absolute(&*path)?;
     }

@@ -934,5 +934,8 @@ fn handle(
 }
 
 fn parse_routes(config: &str) -> Result<Routes, String> {
-    Routes::from_rows(hirsel_pkg::user_config::decode(config.as_bytes())?.routes)
+    Routes::from_config(
+        Some(hirsel_pkg::user_config::decode(config.as_bytes())?),
+        Default::default(),
+    )
 }

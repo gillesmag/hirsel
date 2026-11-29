@@ -4,6 +4,7 @@ use crate::origin::Origin;
 use crate::package_manifest::name::{registry_scope, scoped};
 use crate::registry_verify::notes::{Log, Trust, Witnesses};
 use crate::registry_verify::{Hash, decode_base64};
+use hirsel_config_schema::launch::{self as settings, Assignments, Number};
 use hirsel_config_schema::user_v1::{self, Prefix, Quorum};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -57,7 +58,7 @@ struct Pin {
 const PUBLIC_ORIGIN: &str = "https://pkg.hirsel.ai";
 
 impl Pin {
-    fn trust(&mut self, origin: Origin) -> Result<Route, String> {
+    fn trust(&mut self, origin: Origin, freshness: u64) -> Result<Route, String> {
         self.witness_keys.sort_unstable();
         let operator = |key: &str| {
             key.split_once('+')
@@ -78,7 +79,8 @@ impl Pin {
                 None => Witnesses::Preview,
                 Some([(a, a_key), (b, b_key)]) => Witnesses::Pinned([(a, a_key), (b, b_key)]),
             };
-            Trust::new(origin.authority(), log, key, witnesses).map_err(|error| error.to_string())
+            Trust::new(origin.authority(), log, key, witnesses, freshness)
+                .map_err(|error| error.to_string())
         };
         let release = trust(Log::Release, &self.release_key)?;
         let status = trust(Log::Status, &self.status_key)?;
@@ -107,19 +109,75 @@ impl Pin {
     }
 }
 
-#[derive(Default)]
-pub struct Routes(BTreeMap<String, Arc<Route>>);
+pub struct Routes {
+    entries: BTreeMap<String, Arc<Route>>,
+    pub(crate) policy: ClientPolicy,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ClientPolicy {
+    pub age: u64,
+    pub freshness: u64,
+    pub workers: usize,
+    pub silence: std::time::Duration,
+}
+
+impl ClientPolicy {
+    fn resolve(
+        cli: &mut Assignments,
+        file: Option<&user_v1::RegistryClient>,
+    ) -> Result<Self, String> {
+        let mut number = |field: Number, file| {
+            let value = settings::merge(field.key, cli.number(field)?, file)?;
+            field.check(value.or(field.default).unwrap())
+        };
+        let workers = number(settings::FETCH_WORKERS, file.and_then(|s| s.fetch_workers))?;
+        let frame = crate::package_content::frame_reader_bytes();
+        let memory = hirsel_guard::limit().unwrap_or(hirsel_guard::DEFAULT_LIMIT);
+        if workers > memory / frame {
+            return Err(format!(
+                "host.registry.fetch_workers: {workers} frame buffers of {frame} bytes exceed the inherited {memory} bytes"
+            ));
+        }
+        Ok(Self {
+            age: number(settings::MIN_AGE, file.and_then(|s| s.min_age_s))?,
+            freshness: number(
+                settings::WITNESS_FRESH,
+                file.and_then(|s| s.witness_fresh_s),
+            )?,
+            workers: workers as usize,
+            silence: std::time::Duration::from_secs(number(
+                settings::WORKER_SILENCE,
+                file.and_then(|s| s.worker_silence),
+            )?),
+        })
+    }
+}
 
 impl Routes {
     pub fn load() -> Result<Self, String> {
-        Self::from_rows(
-            crate::user_config::load()?
-                .map(|config| config.routes)
-                .unwrap_or_default(),
-        )
+        Self::load_with(Assignments::default())
     }
 
-    pub fn from_rows(rows: Vec<user_v1::Route>) -> Result<Self, String> {
+    pub(crate) fn load_with(cli: Assignments) -> Result<Self, String> {
+        Self::from_config(crate::user_config::load()?, cli)
+    }
+
+    pub fn policy(&self) -> ClientPolicy {
+        self.policy
+    }
+
+    pub fn from_config(
+        config: Option<user_v1::Config>,
+        mut cli: Assignments,
+    ) -> Result<Self, String> {
+        let file = config
+            .as_ref()
+            .and_then(|c| c.host.as_ref())
+            .and_then(|h| h.registry.as_ref());
+        let policy = ClientPolicy::resolve(&mut cli, file)?;
+        cli.finish()?;
+        let rows = config.map(|c| c.routes).unwrap_or_default();
         let mut routes = BTreeMap::new();
         let mut origins = BTreeMap::<Origin, Arc<Route>>::new();
         for row in rows {
@@ -154,7 +212,7 @@ impl Routes {
                 return Err(format!("duplicate registry prefix {:?}", pin.prefix));
             }
             let route = pin
-                .trust(Origin::parse(&pin.url)?)
+                .trust(Origin::parse(&pin.url)?, policy.freshness)
                 .map_err(|reason| format!("registry route {:?}: {reason}", pin.prefix))?;
             let route = match origins.entry(route.origin.clone()) {
                 std::collections::btree_map::Entry::Occupied(entry) => {
@@ -169,7 +227,10 @@ impl Routes {
             };
             routes.insert(prefix, route);
         }
-        Ok(Self(routes))
+        Ok(Self {
+            entries: routes,
+            policy,
+        })
     }
 
     pub fn for_name(&self, name: &str) -> Result<&Route, String> {
@@ -189,10 +250,10 @@ impl Routes {
 
     fn match_scope(&self, scope: &str) -> Option<&Route> {
         let host = scope.split('/').next().unwrap();
-        self.0
+        self.entries
             .get(scope)
-            .or_else(|| self.0.get(host))
-            .or_else(|| self.0.get(""))
+            .or_else(|| self.entries.get(host))
+            .or_else(|| self.entries.get(""))
             .map(AsRef::as_ref)
     }
 

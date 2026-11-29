@@ -120,7 +120,16 @@ fn launch_settings_law() {
     );
     assert!(launch::root_limit(None, RootLimit::Release).is_err());
     for setting in launch::NUMERIC {
-        assert!(setting.check(0).is_err(), "{}", setting.key);
+        let allows_zero = matches!(
+            setting.key,
+            "host.compiler.retired_code_bytes"
+                | "host.compiler.resident.budget"
+                | "host.compiler.resident.pressure"
+                | "host.compiler.resident.remembered_links"
+                | "host.registry.min_age_s"
+                | "host.registry.witness_fresh_s"
+        );
+        assert_eq!(setting.check(0).is_ok(), allows_zero, "{}", setting.key);
     }
     assert!(launch::PLACE_TIMEOUT.check(u64::MAX).is_err());
     assert!(launch::check_place_budget(33_554_433, 33_554_432).is_err());

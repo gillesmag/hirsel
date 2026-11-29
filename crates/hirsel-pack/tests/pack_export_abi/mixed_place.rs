@@ -100,7 +100,14 @@ fn closed_generic_registration_keys() {
                 hirsel_mod::Mask::of(&[Class::Pure, Class::Metered, Class::Task, Class::Provider]);
             static LOADER: OnceLock<&'static Loader> = OnceLock::new();
             let loader = LOADER.get_or_init(|| {
-                hirsel_pack::start(hirsel_pack::config(0, mask, 64 << 20, 32 << 20)).unwrap()
+                hirsel_pack::start(hirsel_pack::config(
+                    0,
+                    mask,
+                    64 << 20,
+                    32 << 20,
+                    hirsel_compiler::DEFAULT_RETIRED_BYTES,
+                ))
+                .unwrap()
             });
             loader.admit_module(&bytes).unwrap();
             let installed = loader.image(&bytes, true).unwrap();

@@ -166,7 +166,6 @@ impl PrelinkedEntry {
 
 impl Config {
     pub const BATCH: Duration = Duration::from_micros(250);
-    pub const RETIRED_BYTES: u64 = 64 << 20;
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]

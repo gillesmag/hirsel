@@ -6,6 +6,8 @@ use super::{
 pub(super) struct LaunchOptions<'a> {
     pub(super) foreign: hirsel_core_ids::foreign_settings::ForeignSettings,
     pub(super) compiler_worker: Option<&'a Path>,
+    pub(super) compiler_settings: Option<&'a Path>,
+    pub(super) compiler_assignments: Vec<&'a str>,
     pub(super) n_place: u64,
     pub(super) n_place_explicit: bool,
     pub(super) describe_mode: bool,
@@ -55,6 +57,8 @@ pub(super) fn parse<'a>(
     let mut helper_stack = None;
     let mut wasm_stack = None;
     let mut compiler_worker = None;
+    let mut compiler_settings = None;
+    let mut compiler_assignments = Vec::new();
     let mut exec_approvals = Vec::new();
     for argument in argv {
         if let Some(assignment) = argument.strip_prefix(b"--hirsel-set=") {
@@ -87,6 +91,21 @@ pub(super) fn parse<'a>(
             if !worker.is_absolute() || compiler_worker.replace(worker).is_some() {
                 return Err(io::Error::from_raw_os_error(libc::EINVAL).into());
             }
+        } else if let Some(path) = argument.strip_prefix(b"--hirsel-compiler-settings=") {
+            let path = Path::new(OsStr::from_bytes(path));
+            if compiler_worker.is_none()
+                || !path.is_absolute()
+                || compiler_settings.replace(path).is_some()
+            {
+                return Err(
+                    io::Error::other("invalid settings file for compiler designation").into(),
+                );
+            }
+        } else if let Some(value) = argument.strip_prefix(b"--hirsel-compiler-set=") {
+            if compiler_worker.is_none() {
+                return Err(io::Error::other("compiler setting requires a designation").into());
+            }
+            compiler_assignments.push(std::str::from_utf8(value).map_err(io::Error::other)?);
         } else if let Some(approval) = argument.strip_prefix(b"--hirsel-exec=")
             && config.exec_bindings_len != 0
         {
@@ -189,6 +208,8 @@ pub(super) fn parse<'a>(
             wasm_stack: wasm_stack.unwrap_or(WASM_STACK.default),
         },
         compiler_worker,
+        compiler_settings,
+        compiler_assignments,
         n_place: allowance.unwrap_or(hirsel_core_ids::launch::DEFAULT_N_PLACE),
         n_place_explicit: allowance.is_some(),
         describe_mode,

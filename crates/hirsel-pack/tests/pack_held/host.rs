@@ -84,7 +84,14 @@ fn prelinked_pools_keep_distinct_held_domains() {
     use hirsel_core_rt::run_stop::ExecutionScope;
     let _alone = alone();
     let pool = || {
-        let loader = hirsel_pack::start(hirsel_pack::config(0, Mask::PURE, 0, 0)).unwrap();
+        let loader = hirsel_pack::start(hirsel_pack::config(
+            0,
+            Mask::PURE,
+            0,
+            0,
+            hirsel_compiler::DEFAULT_RETIRED_BYTES,
+        ))
+        .unwrap();
         hirsel_pack::loader_handle(loader).unwrap()
     };
     let a = pool();

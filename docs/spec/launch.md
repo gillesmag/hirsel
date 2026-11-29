@@ -1099,10 +1099,12 @@ Rules:
 2. **Change detection.** The watch set is the build's input set: every file workspace discovery
    reads (manifests, `[sources]`, `tests.sources`, foreign archives) and the directories that
    hold them. inotify watches directories, never files. Watches survive a failed discovery and
-   are rebuilt on `IN_Q_OVERFLOW`, `IN_IGNORED` or replacement of a watched directory, and a
-   2 s rescan is the floor. A new file reaches the build only when a manifest names it. Events
+   are rebuilt on `IN_Q_OVERFLOW`, `IN_IGNORED` or replacement of a watched directory, and [`host.dev.rescan`](../launch-settings.md#host-dev-rescan)
+   bounds the interval between workspace rescans. A new file reaches the build only when a manifest names it. Events
    only wake the loop; the receipt decides.
-3. **Debounce.** A cycle starts 50 ms after the last wake and at most 500 ms after the first.
+3. **Debounce.** A cycle starts after [`host.dev.debounce_quiet`](../launch-settings.md#host-dev-debounce-quiet)
+   without another change, or [`host.dev.debounce_max`](../launch-settings.md#host-dev-debounce-max)
+   after the first observed change, whichever comes first.
 4. **Busy.** A change during `Building` or `Swapping` never cancels the cycle. When it settles,
    dev captures again and runs another cycle if the capture differs from the receipt.
    Settlement is serialized with child exits and SDK publication.
@@ -1118,7 +1120,8 @@ Rules:
    - another identity: rule 6. An install always migrates and writes a new activation, so dev
      never installs an identity the store already holds.
 6. **Swap.** Record OLD's and the candidate's immutable paths in `gen/` and `state.json` before
-   the cut. Send OLD SIGTERM, wait up to 5 s, send SIGKILL, and reap it. Then install NEW
+   the cut. Send OLD SIGTERM, poll at [`host.dev.poll`](../launch-settings.md#host-dev-poll)
+   for up to [`host.dev.stop_grace`](../launch-settings.md#host-dev-stop-grace), send SIGKILL, and reap it. Then install NEW
    through the launcher's child path with two install words: the **expected predecessor
    identity digest**, which the runner compares with the store's current activation binding
    under `LOCK` before `on_migrate` and refuses `InstallPredecessor(found)` on drift; and the
@@ -1133,7 +1136,7 @@ Rules:
 
    6a. **Ready.** A generation serves only when its own child has sent `PlaceOpened` on the host
    channel and `GET /hirsel/status` answers `phase: "ready"` (not `paused`) with the expected
-   executable digest and allowance, within 10 s; otherwise `Broken(start)`. Status and stop
+   executable digest and allowance, within [`host.dev.ready`](../launch-settings.md#host-dev-ready); otherwise `Broken(start)`. Status and stop
    answer throughout build, install and this wait.
 7. **Refused install.** The refusal is typed and came before the cut, so OLD's activation
    stands. Dev reopens OLD with a plain reopen, requires `PlaceOpened`, and enters

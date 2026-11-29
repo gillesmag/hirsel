@@ -33,20 +33,22 @@ impl Service {
         request: &PublishRequest,
         bundle: &[u8],
     ) -> Result<Built, Refusal> {
-        let selected = serde_json::to_vec(request).map_err(unavailable)?;
-        let len = selected
-            .len()
-            .saturating_add(1)
-            .saturating_add(bundle.len());
-        if len as u64 > self.caps.input_bytes {
-            return Err(Refusal::Limit(Limit::Input));
-        }
-        let reply =
-            worker::run_module(self, PUBLICATION_WORKER, self.caps, DIAGNOSTICS, |input| {
-                input.write_all(&selected)?;
+        let mut input = InputBudget(self.caps.input_bytes);
+        input.charge(bundle.len())?;
+        input.charge(1)?;
+        serde_json::to_writer(&mut input, request).map_err(|_| Refusal::Limit(Limit::Input))?;
+        let reply = worker::run_module(
+            self,
+            self.caps.input_bytes - input.0,
+            PUBLICATION_WORKER,
+            self.caps,
+            self.caps.diagnostics_bytes,
+            |input| {
+                serde_json::to_writer(&mut *input, request)?;
                 input.write_all(b"\n")?;
                 input.write_all(bundle)
-            })?;
+            },
+        )?;
         if !reply.status.success() {
             return Err(Refusal::ToolRefusal(
                 String::from_utf8_lossy(&reply.diagnostics).into_owned(),
