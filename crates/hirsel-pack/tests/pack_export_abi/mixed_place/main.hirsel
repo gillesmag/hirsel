@@ -184,11 +184,24 @@ pub fn exercise_transact(binding: u64, dispatch: Code[fn(u64, mut store.BodyDraf
         dispatch(binding, mut draft, indexes, runner.PackedWrite(handles: view handles,
             author: view author, raw: view raw))
     }))
-    match attempted {
-        Committed(done) => int.narrow(answer_number(done.value)),
-        Aborted(undone) => -int.narrow(answer_number(undone.value)),
+    let reply = match attempted {
+        Committed(done) => transact_reply(done.value),
+        Aborted(undone) => transact_reply(undone.value),
         _ => fail("packed transaction stopped"),
     }
+    match reply {
+        Ok(n) => int.narrow(n),
+        Error(n) => -int.narrow(n),
+    }
+}
+
+// A transact reply is the entry's whole `Result[R, E]` (`std.codec.put_result`).
+fn transact_reply(answer: runner.Outcome) -> Result[u64, u64] {
+    let Returned(raw) = view answer else {
+        fail("packed body refused")
+    }
+    let mut at = 0u64
+    result.unwrap(std.codec.take_result(raw, mut at, std.codec.of_u64(), std.codec.of_u64()))
 }
 
 fn live_attempt(mut db: store.Db, h: Handles) -> runner.triggers.Attempt waits {

@@ -192,7 +192,12 @@ fn compile_pack_target(
     }
 }
 
-unsafe extern "C" fn silent(_: *mut u8, _: *const u8, _: usize) {}
+/// A worker's stop diagnostic goes to the test's stderr, so a failed law names its cause.
+unsafe extern "C" fn report(_: *mut u8, text: *const u8, len: usize) {
+    // SAFETY: the runtime passes `len` readable bytes.
+    let text = unsafe { std::slice::from_raw_parts(text, len) };
+    eprint!("{}", String::from_utf8_lossy(text));
+}
 
 /// Run `body` inside a real contained Hirsel worker with full `Context`, `Tasks`,
 /// stack, and payer limits.
@@ -249,7 +254,7 @@ where
         grants_len: 0,
         provider: std::ptr::null(),
         state: (&raw mut cell).cast(),
-        diagnostic: silent,
+        diagnostic: report,
         describe: None,
         scheduler: SchedulerProvider::default(),
         stop_fd: 2,
