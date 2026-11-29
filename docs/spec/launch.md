@@ -391,6 +391,9 @@ version and these parts:
 - the **toolchain packages**: each package of the closure the installed toolchain supplied
   (above), as its name and version, in strictly ascending order; the recipe link sets the
   `place` bit from this part alone;
+- the packed Place binding, when present: the closed registration and Store schema
+  descriptors of the Serve export. Each descriptor carries its PROG-9 identity and
+  transitive code revision. The binding confers no invocation authority;
 - the launch inputs: the backend (Cranelift or LLVM release), the target, the root limit,
   `n_place`, and the **grant bindings**.
 
@@ -446,8 +449,8 @@ So exchanging the paths given to two `Dir` parameters changes R. The
 manifest's sorted `grants` strings are derived from the bindings for display and comparison;
 nothing is assembled or launched from them.
 
-Its root is `R = H("hirsel.release-recipe.v7", recipe)`. The header is `HIRRECIP`, a zero
-byte, the 16-bit little-endian version 7 and the 16-bit normal-form version. The export
+Its root is `R = H("hirsel.release-recipe.v8", recipe)`. The header is `HIRRECIP`, a zero
+byte, the 16-bit little-endian version 8 and the 16-bit normal-form version. The export
 directory starts with its unsigned LEB128 row count. A row encodes the name as
 length-prefixed UTF-8, the role as one byte (0 Serve, 1 Replay, 2 Publish), the member's
 PROG-10 identity, its 32-byte address and its 32-byte signature digest. Serve records the
@@ -473,9 +476,9 @@ includes the adapter in the Publish closure and verifies its call binds the decl
 The adapter is never itself an export row.
 
 The host checks both version fields on admission and when restoring an assembly record.
-It refuses prior recipe versions and v7 recipes with a different normal-form version as
-`Unsupported`. If a version check fails during restoration, the host refuses to start and
-names the record. Redeploy from source onto fresh host state. Version 7 requires PACK-15 output custody for loadable adapters.
+It refuses an unsupported version as `Unsupported`. If a version check fails during
+restoration, the host refuses to start and names the record. Redeploy from source onto
+fresh host state.
 
 **Serving image.** Assembly emits native code from the
 closure of the `Serve` export alone: no group, body or value reached only from a `Replay`
@@ -676,7 +679,7 @@ recording ID to the pinned assembly and reads its verified image as described ab
   `UnresolvedUpload`; a read the projection cannot answer is `Outside`. Materialized replay
   code may be cached under the key (R, export name, toolchain fingerprint), like a native object.
 - **Commands.** `hirsel replay WITNESS --candidate DIR [--entry NAME]`<!-- doc-ref: planned -->
-  runs the package at DIR against a witness: it builds DIR's v7 recipe locally and selects
+  runs the package at DIR against a witness: it builds DIR's recipe locally and selects
   its only `Replay` export, or the one `--entry` names when DIR declares several; a package
   with none, or several and no `--entry`, is refused before anything runs. `Outside` and
   `UnresolvedUpload` are reported as such. No serving path makes a witness, because a Store
@@ -2194,6 +2197,24 @@ and destination). The child receives the destination as `HIRSEL_RECORD` and the 
 The launcher waits on a single epoll set for its control session, cold listeners,
 child endpoints, pidfds and cgroup population changes.
 
+**Serving executor.** The launcher resolves the admitted recipe named by the selected
+assembly. A release that reaches Foreign or Exec, carries a secret, requires independent
+OS hard-kill, or needs confidentiality across organizations runs in a dedicated process.
+For a shared launch the launcher selects a pack host for the same owner, trust domain
+and policy bits. The host must admit the serving module's complete import table under
+[PACK-7](packing.md#pack-7-the-import-mask). The launcher supplies the release and
+its recipe under the group's approved grants. The endpoint starts the package's
+[serving factory](packing.md#pack-17-runner-installed-image-and-place-instance)
+in that Place's execution. Describe, preview, prepare and install use their process modes.
+
+The packed endpoint keys starts, commands, stops and end reports by the same child
+identity as a process launch. A repeated start of a live child returns its existing
+phase. `Stop` requests the Place's ordinary drain. `Kill` requests a run stop on its
+execution. The launcher reports `Ended` after the tasks of that execution have ended
+and released their Store and listener. A forced end supplies no clean report. Other
+Places in the pool retain their listeners, Store handles and executions. A pool process
+loss ends each of its live children without a clean report.
+
 **Move envelope.** For install mode (tag 0), the fields are the generation, install
 kind and `move_envelope`. For serving mode (tag 1), the fields are the generation and
 the serving record, whose last field after `witness` is `move_envelope`. Both encode
@@ -2359,7 +2380,7 @@ are:
 A trusted group may hold an approved `Exec` grant to run tools. The launcher's control
 socket belongs to the host. No group child inherits it.
 
-**Child lifecycle.** The launcher starts the image directly in a
+**Dedicated child lifecycle.** The launcher starts the image directly in a
 new session, enters its working directory by descriptor, and passes only its mode's
 descriptors. Standard streams use files or `/dev/null`. The runtime consumes the
 verified image descriptor at entry. A serving child receives the socket activation

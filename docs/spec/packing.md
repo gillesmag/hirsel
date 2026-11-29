@@ -185,10 +185,11 @@ An entry record is 80 bytes: `identity: [u8; 32]`, `signature: [u8; 32]`, `text:
 ([PROG-5](programs.md#prog-5-code-identity)), `signature` the digest of its lowered
 signature, `text` its code offset, `descriptor` the `data` offset of its PROG-9 descriptor
 (past the import slots) or `0xFFFFFFFF`, and `flags` bit 0 is set when the entry waits. The requested roots come first, sorted by unique identity. Their roles are callable (0),
-activation (1), and program entry (3). A callable names its PACK-15 adapter.
+activation (1), program entry (3), and serving factory (4). A callable names its PACK-15 adapter.
 An activation records the registration descriptor and its code offset. The loader locates
 the private activator by its separate span.
-A program entry uses the program-root ABI.
+A program entry uses the program-root ABI. A serving factory belongs to the packed
+Place identified by the activation in the same module (PACK-17).
 
 Local callable records (role 2) follow the roots, sorted by unique adapter identity.
 Each records the descriptor and text offset for a reachable, checked `code.bind` adapter.
@@ -209,7 +210,7 @@ monomorphic selection has two empty lists. The worker checks the instance agains
 the declaration. An open generic selection is refused. The encoded selections count
 toward the input cap. The worker checks the source and links the union
 of the selected functions' reachable units. A callable export has a PACK-15 adapter.
-A sole selected Place registration has the activation role and a private activator. Reordering
+A selected Place registration has the activation role and a private activator. Reordering
 the selection preserves the module bytes and key. An empty selection builds the
 program entry. Policy bit 0 selects the same recording instrumentation as
 `hirsel build --emit module --set build.recording=true`. It participates in the module key for both
@@ -646,7 +647,7 @@ its execution has ended leaves without running further. An embedded execution's 
 reported to its embedder and the process goes on. A process's own run exits with status
 102, as FAIL-15 says.
 
-A pack host's workers serve one execution: the runtime has one worker pool in a process.
+A pack host's workers bind the execution of the Place they serve.
 Loaded code called through `Code[F]` (PACK-6) therefore runs in its caller's execution,
 and a run stop raised while it runs ends its caller too. `isolate` does not contain a run
 stop ([FAIL-16](failure.md)).
@@ -890,20 +891,20 @@ Compute, granted, transact, query and fenced-attempt entries retain their regist
 order, identities, schemas, authority checks, store replay and bounds. Local typed
 calls use PACK-15 directly. A wire or journal boundary still runs its declared codec.
 
-For a packed Place, assembly requests the checked registration function by its
-closed PACK-3 instance identity. The module contains its reachable code and
-its private activation and binding adapters. PACK-7 admits the resulting import
-table before activation. A process-hosted Place enters through the Serve root.
+For a packed Place, assembly selects two closed PACK-3 roots: the registration
+function and the package's checked serving factory. The factory runs the package's
+ordinary serving callback, including its Store open and listener setup, under the
+Place's own grants. Only the serving endpoint may enter the factory. A request for
+a published function cannot select either root. PACK-7 admits their combined imports
+before activation. A process-hosted Place enters through the Serve root.
 
-The packed Runner entry takes the closed registration descriptor from the admitted
-image's activation directory. Its caller supplies the checked Store schema
-`StaticFn` and the Store operands. Assembly checks that the schema takes
-`mut store.Declare` and returns `Result[H, store.Error]` for the registration's
-handle type `H`. It commits the schema's PROG-9 identity and transitive code
-revision to the image key. Before running registration, the installer compares
-the supplied schema's fingerprint to that commitment. A mismatch refuses the
-installation and preserves the current checkout. The v7 recipe identifies the
-Serve export through `main`.
+The launcher supplies the admitted release recipe
+([launch](launch.md#release-recipe-and-host-assembly)). Assembly checks the recipe's
+registration and schema as a pair. The schema takes `mut store.Declare` and returns
+`Result[H, store.Error]` for the registration's handle type `H`. Before activation,
+the pack host compares the registration descriptor and the schema fingerprint in
+the image with the recipe's bindings. A mismatch refuses the installation and
+preserves the current checkout.
 
 The private activation span is named `hirsel_pack_place_bind`. Its directory
 ends the literal band with consecutive candidate records, then a table record,
@@ -970,7 +971,7 @@ pin. Only a table borrow exposes captures to their checked adapters. On refusal 
 activation destroys the staged values under their original cleanup recipes and then
 releases their pins.
 
-The installed image is the serving realization of a v7 recipe: it is emitted from the
+The installed image is the serving realization of a release recipe: it is emitted from the
 `Serve` export's closure only and holds no `Replay` factory, no object reached only from
 one, no per-Place replay state and no replay directory commitment
 ([launch](launch.md#release-recipe-and-host-assembly), "Serving image"). Offline
