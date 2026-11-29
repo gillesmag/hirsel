@@ -677,6 +677,70 @@
           "rule": "instructions-3"
         }
       ]
+    },
+    {
+      "id": "compile/cold",
+      "probe": "compile",
+      "core": "B",
+      "deadline_s": 25,
+      "group_deadline_s": 45,
+      "engine": "llvm",
+      "profile": "release",
+      "scope": "compiler and linker process tree",
+      "unit": "verified build",
+      "mode": "cold",
+      "group": "langarena-cold",
+      "selector": "compile/cold",
+      "build_target": "//bench/perf-canary:inputs-langarena-cold",
+      "oracle": {
+        "checksum": 1051192944
+      },
+      "work": 1,
+      "metrics": [
+        {
+          "name": "instructions",
+          "units": "instructions per completed unit",
+          "rule": "instructions-5"
+        },
+        {
+          "name": "rechecked",
+          "units": "bodies",
+          "rule": "rechecked",
+          "field": "rechecked"
+        }
+      ]
+    },
+    {
+      "id": "compile/edit",
+      "probe": "compile",
+      "core": "B",
+      "deadline_s": 20,
+      "group_deadline_s": 45,
+      "engine": "llvm",
+      "profile": "release",
+      "scope": "compiler and linker process tree",
+      "unit": "verified build",
+      "mode": "edit",
+      "group": "langarena-edit",
+      "selector": "compile/edit",
+      "build_target": "//bench/perf-canary:inputs-langarena-edit",
+      "oracle": {
+        "checksum": 1051192945
+      },
+      "work": 1,
+      "metrics": [
+        {
+          "name": "instructions",
+          "units": "instructions per completed unit",
+          "rule": "instructions-5"
+        },
+        {
+          "name": "rechecked",
+          "units": "bodies",
+          "rule": "rechecked",
+          "field": "rechecked"
+        }
+      ]
     }
   ]
 }

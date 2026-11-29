@@ -181,12 +181,69 @@ def awfy(row, bundle, raw, env, deadline_at, expired, event):
             "observed_oracle": validate_oracle(row, verified)}
 
 
+def langarena_compile(row, bundle, raw, env, deadline_at, expired, event):
+    sys.path.insert(0, str(ROOT / "bench/awfy"))
+    import awfy_measure
+    import board
+    import build
+    from comparison import SPECTRALNORM, SPECTRALNORM_CHECKSUM, spectralnorm_marker
+
+    mode = row["mode"]
+    work = Path(env["HIRSEL_CANARY_RUN_WORK"]) / "langarena-work" if "HIRSEL_CANARY_RUN_WORK" in env else raw.parent / "work"
+    proof = work / "cold-verified.json"
+    products = bundle / "native-tools"
+    if mode == "cold":
+        work.mkdir()
+        runtime, = products.glob("runtime/x86_64-unknown-linux-gnu/*/libhirsel_core_rt.a")
+        artifacts = {"compiler": products / "hirsel", "runtime": runtime}
+        board.prepare_hirsel_compile(work, artifacts, env, packages=products / "core-packages")
+    else:
+        if not proof.is_file() or json.loads(proof.read_text()) != {"checksum": SPECTRALNORM_CHECKSUM}:
+            raise RuntimeError("LangArena edit requires its verified cold-build cache")
+        board.edit_arena_hirsel(work / "clbg.hirsel")
+
+    env = build.capped_env(work)
+    expected = SPECTRALNORM_CHECKSUM + (mode == "edit")
+    fixture, = (entry for entry in json.loads((bundle / "arena/run.js").read_text())
+                if entry["name"] == SPECTRALNORM)
+    fixture.update(iterations=1, warmup_iterations=0, checksum=expected)
+    config = work / "fixture.json"
+    config.write_text(json.dumps([fixture]) + "\n")
+    _, _, argv, _, image, _ = board.compile_commands(work, clang=bundle / "clang/bin/clang")
+    if event is None:
+        output = run(argv, raw / "build", env, deadline_at, expired, cwd=work)
+        counts = {}
+    else:
+        output, counts = counted(argv, raw / "build", env, deadline_at, expired, event, cwd=work)
+    report = json.loads(output)
+    board.accepted(raw / "build/stdout")
+    manifest = json.loads((work / "inputs.json").read_text())
+    evidence = build.hirsel_build_evidence(raw / "build/stdout", False, manifest, image, work)
+    rechecked = report["rechecked"]
+    if not evidence["rebuilt"] or evidence["release_std_lowered"] != 0 or type(rechecked) is not int or rechecked <= 0:
+        raise RuntimeError(f"LangArena {mode} did not recheck, compile and link with installed std: {evidence}")
+    verified = run([image, config.name, SPECTRALNORM], raw / "verify", env,
+                   deadline_at, expired, cwd=work)
+    if not awfy_measure.matches_output({"returncode": 0, "stdout": verified}, spectralnorm_marker("hirsel", expected)):
+        raise OracleMismatch({"output": verified})
+    match = re.fullmatch(r".+ checksum=(\d+) expected=\d+ status=OK\n", verified)
+    if match is None:
+        raise OracleMismatch({"output": verified})
+    observed = validate_oracle(row, {"checksum": int(match[1])})
+    if mode == "cold":
+        proof.write_text(json.dumps(observed) + "\n")
+    return counts | {"completed_operations": 1, "rechecked": rechecked,
+                     "native_compiled": evidence["compiled_parts"], "std_lowered": 0,
+                     "observed_oracle": observed}
+
+
 PROBES = {
     "vector": vector,
     "doc": gated,
     "omap": gated,
     "awfy": awfy,
     "arena": board_runtime,
+    "compile": langarena_compile,
 }
 
 
@@ -370,6 +427,13 @@ def serve(request):
         # The size check requires all original invocations, and edit samples
         # share one supervisor. Only publish the controller-selected rows.
         rows = [row for row in planned if row["group"] == rows[0]["group"]]
+    if selected == {"compile/edit"} and not (scratch.parent / "langarena-work/cold-verified.json").is_file():
+        # A standalone edit diagnostic still needs a valid cold-build cache.
+        cold, = (row for row in planned if row["id"] == "compile/cold")
+        setup = out / "compile/diagnostic-setup"
+        setup.mkdir(parents=True)
+        langarena_compile(cold, bundle, setup, env, deadline,
+                          lambda: PhaseTimeout("edit cache setup", deadline - started, started), None)
     measure_rows(rows, bundle, out, env, cpu, event, group_end=deadline,
                  emit=lambda receipt: emit(receipt) if receipt["id"] in selected else None)
     print(json.dumps({"event": "done"}), flush=True)

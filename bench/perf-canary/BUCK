@@ -127,7 +127,9 @@ genrule(
 BUNDLE_SOURCES = {
         "arena": ":arena-images",
         "awfy": ":awfy-images",
+        "clang": "toolchains//:clang",
         "doc-bench": ":doc-image",
+        "native-tools": ":native-tools",
         "omap-bench": ":omap-image",
         "probes.py": "probes.py",
         "rows.json": "rows.json",
@@ -151,6 +153,8 @@ filegroup(
     for group, paths in [
         ("awfy", ["awfy"]),
         ("langarena-runtime", ["arena"]),
+        ("langarena-cold", ["arena", "native-tools", "clang"]),
+        ("langarena-edit", ["arena", "native-tools", "clang"]),
         ("doc", ["doc-bench"]),
         ("omap", ["omap-bench"]),
         ("vector", ["vector-bench"]),
