@@ -253,7 +253,9 @@ fn request(driver: &mut Driver, store: &Path, input: &Value) -> Value {
                 .iter()
                 .map(|b| b.as_u64().unwrap() as u8)
                 .collect();
-            if bytes != hirsel_core_driver::sdk_command::FRAME_SCHEMA {
+            if bytes.as_slice()
+                != include_bytes!("../../../core/programs/runner/frame-schema.bin").as_slice()
+            {
                 return Err("evaluator Frame schema differs from frame-schema.bin".into());
             }
             let description = std::fs::read(
@@ -263,8 +265,8 @@ fn request(driver: &mut Driver, store: &Path, input: &Value) -> Value {
             )
             .map_err(|e| e.to_string())?;
             let description =
-                hirsel_core_driver::sdk::Describe::read(&description).map_err(|e| e.to_string())?;
-            hirsel_core_driver::sdk::write_with_frame(&description, &bytes, Path::new(out))
+                hirsel_sdk::Describe::read(&description).map_err(|e| e.to_string())?;
+            hirsel_sdk::write_with_frame(&description, &bytes, Path::new(out))
                 .map_err(|e| e.to_string())?;
         }
         Ok(report)

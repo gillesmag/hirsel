@@ -127,7 +127,7 @@ pub(super) fn generate(
             (key, (i, entry))
         })
         .collect::<std::collections::BTreeMap<_, _>>();
-    let mut js = String::from(include_str!("../sdk_http.js"));
+    let mut js = String::from(include_str!("sdk_http.js"));
     js.push_str("\nimport * as codec from './codec.js';\n");
     if description
         .bindings

@@ -449,7 +449,7 @@ fn embedded_archive_laws() {
             .args(["--hirsel-n-place=16777216", "--hirsel-describe"]),
     );
     let native =
-        crate::sdk::manifest_json(&crate::sdk::Describe::read(&describe).unwrap()).unwrap();
+        hirsel_sdk::manifest_json(&hirsel_sdk::Describe::read(&describe).unwrap()).unwrap();
 
     let adjacent = fixture.adjacent();
     let host = fixture.link_host(&a, &adjacent);

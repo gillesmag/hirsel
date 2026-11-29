@@ -29,7 +29,6 @@ mod operator_cli;
 mod product;
 mod property_corpus;
 mod publication_closure;
-pub mod sdk;
 pub mod sdk_command;
 #[cfg(test)]
 mod secret_prompt_fixture;

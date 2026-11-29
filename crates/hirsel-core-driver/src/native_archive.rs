@@ -54,13 +54,13 @@ pub(super) fn describe(
         case_of(&tag, u64::from_le_bytes(word)) == 0
     });
     if !success {
-        return match crate::sdk::place_error(&report.stdout) {
+        return match hirsel_sdk::place_error(&report.stdout) {
             Ok(problem) => Err(error(&problem)),
             Err(_) => Err(error(&"entry returned an error")),
         };
     }
-    let result = crate::sdk::Describe::read(&report.stdout).map_err(|e| error(&e))?;
-    let manifest = crate::sdk::manifest_json(&result).map_err(|e| error(&e))?;
+    let result = hirsel_sdk::Describe::read(&report.stdout).map_err(|e| error(&e))?;
+    let manifest = hirsel_sdk::manifest_json(&result).map_err(|e| error(&e))?;
     hirsel_core_ids::embed::binding_projection(manifest.as_bytes()).map_err(|e| error(&e))?;
     Ok(manifest.into_bytes())
 }

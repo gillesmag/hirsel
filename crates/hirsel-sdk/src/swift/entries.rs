@@ -1,7 +1,7 @@
-use super::{Error, Sha256, Slice, codec, identifier};
+use super::{Error, Slice, codec, identifier};
 use hirsel_core_ids::embed::ABI_VERSION;
 use serde_json::Value;
-use sha2::Digest;
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 

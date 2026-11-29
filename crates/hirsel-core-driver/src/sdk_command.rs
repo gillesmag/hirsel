@@ -1,7 +1,8 @@
 //! Build a server, then generate bindings from its bounded describe launch.
 use crate::cli::launch_settings as settings;
 use crate::cli::{Request, SdkOption as Opt};
-use crate::sdk::{Describe, manifest_json, write_with_frame};
+use crate::product::bundled::FRAME_SCHEMA;
+use hirsel_sdk::{Describe, manifest_json, write_with_frame};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -124,7 +125,7 @@ pub(crate) fn describe(
     match crate::describe::describe_child(executable, n_place, timeout) {
         Ok(bytes) => Ok(bytes),
         Err(crate::describe::DescribeError::PlaceError(bytes)) => {
-            Err(crate::sdk::place_error(&bytes)?.into())
+            Err(hirsel_sdk::place_error(&bytes)?.into())
         }
         Err(error) => Err(Box::new(error)),
     }
@@ -165,8 +166,6 @@ fn run_with(
         Ok(())
     }
 }
-
-pub use crate::product::bundled::FRAME_SCHEMA;
 
 #[cfg(test)]
 mod tests {

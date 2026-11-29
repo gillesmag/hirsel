@@ -1,5 +1,5 @@
 use super::*;
-use crate::sdk::Recovery;
+use hirsel_sdk::Recovery;
 
 /// Hello for one entry, Welcome, Placed, then one Call at position 0.
 /// The Call is sent only once the server has

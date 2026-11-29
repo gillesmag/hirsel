@@ -5,9 +5,9 @@ use crate::{
         session::{HostReply, InstallRefusal, PlaceReady},
     },
     package_workspace::Workspace,
-    sdk::{Describe, Reader, Schema},
 };
 use hirsel_core_ids::ContentHash;
+use hirsel_sdk::{Describe, Reader, Schema};
 use serde::{Deserialize, Serialize};
 use std::{
     ffi::OsString,
@@ -328,7 +328,7 @@ struct CurrentStore {
 
 impl CurrentStore {
     fn read(bytes: &[u8]) -> Result<Self, Error> {
-        let mut r = Reader { bytes, at: 0 };
+        let mut r = Reader::new(bytes);
         let id = (r.word()?, r.word()?);
         let binding = r
             .bytes()?
@@ -771,7 +771,7 @@ impl Proxy {
         address: SocketAddr,
         current: session::Current,
     ) -> Result<Self, Error> {
-        let codec = Arc::new(Schema::read(crate::sdk_command::FRAME_SCHEMA)?);
+        let codec = Arc::new(Schema::read(crate::product::bundled::FRAME_SCHEMA)?);
         Ok(Self(thread::Builder::new().spawn(move || {
             let mut connections = Connections(Vec::new());
             while !stopped() {

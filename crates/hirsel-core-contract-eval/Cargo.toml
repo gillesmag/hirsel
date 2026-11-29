@@ -12,6 +12,7 @@ path = "src/main.rs"
 test = false
 
 [dependencies]
+hirsel-sdk = { path = "../hirsel-sdk" }
 hirsel-compiler = { path = "../hirsel-compiler" }
 hirsel-core-driver = { path = "../hirsel-core-driver" }
 hirsel-core-materialize = { path = "../hirsel-core-materialize" }

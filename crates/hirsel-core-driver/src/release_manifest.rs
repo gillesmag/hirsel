@@ -1,11 +1,9 @@
 //! The Release value around the runner's preview response.
 
-use crate::{
-    native::{recipe_build::display_grants, selection},
-    sdk::{Describe, Reader},
-};
+use crate::native::{recipe_build::display_grants, selection};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::release_recipe::Recipe;
+use hirsel_sdk::{Describe, Reader};
 use std::{path::Path, time::Duration};
 
 type Error = Box<dyn std::error::Error>;
@@ -42,17 +40,14 @@ pub(crate) fn write(
     ) {
         Ok(bytes) => bytes,
         Err(crate::describe::DescribeError::PlaceError(bytes)) => {
-            return Err(crate::sdk::place_error(&bytes)?.into());
+            return Err(hirsel_sdk::place_error(&bytes)?.into());
         }
         Err(error) => return Err(error.into()),
     };
-    let mut wire = Reader {
-        bytes: &response,
-        at: 0,
-    };
+    let mut wire = Reader::new(&response);
     Describe::read_from(&mut wire)?;
     hash(wire.bytes()?)?;
-    let release_end = wire.at;
+    let release_end = wire.position();
     if wire.count()? != 0 {
         return Err("preview returned answers for an empty old list".into());
     }
@@ -98,7 +93,7 @@ fn render(bytes: &[u8]) -> Result<String, Error> {
         )
         .into());
     }
-    let mut wire = Reader { bytes, at: 0 };
+    let mut wire = Reader::new(bytes);
     let description = Describe::read_from(&mut wire)?;
     let release = hash(wire.bytes()?)?;
     let mut grants = Vec::new();

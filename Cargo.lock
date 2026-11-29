@@ -975,6 +975,7 @@ dependencies = [
  "hirsel-core-materialize",
  "hirsel-core-resolve",
  "hirsel-guard",
+ "hirsel-sdk",
  "serde_json",
  "tempfile",
 ]
@@ -1024,6 +1025,7 @@ dependencies = [
  "hirsel-pack",
  "hirsel-prof",
  "hirsel-reviewed-corpus",
+ "hirsel-sdk",
  "hirsel-tape-format",
  "iced-x86",
  "libc",
@@ -1380,6 +1382,19 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
+]
+
+[[package]]
+name = "hirsel-sdk"
+version = "0.1.0"
+dependencies = [
+ "hirsel-core-ids",
+ "hirsel-core-layout",
+ "hirsel-guard",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
 ]
 
 [[package]]

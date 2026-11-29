@@ -1,13 +1,15 @@
-use super::{Error, Path, Slice, entries, fs, upper_camel};
+use super::{Error, Slice, entries, upper_camel};
 use std::collections::BTreeMap;
 use std::fmt::Write;
+use std::path::PathBuf;
 
-pub(super) fn write(
-    out: &Path,
-    name: &str,
-    projection: &[u8],
-    slices: &[Slice],
-) -> Result<(), Error> {
+pub struct Package {
+    pub bundle: String,
+    pub archive: String,
+    pub files: Vec<(PathBuf, String)>,
+}
+
+pub fn generate(name: &str, projection: &[u8], slices: &[Slice]) -> Result<Package, Error> {
     let mut module = upper_camel(name);
     if !module.starts_with(|c: char| c.is_ascii_alphabetic()) {
         module.insert_str(0, "Hirsel");
@@ -16,33 +18,25 @@ pub(super) fn write(
     let bundle = format!("{core}.xcframework");
     let archive = format!("lib{name}.a");
     let (codec, entries) = entries::render(projection, slices)?;
-    let parent = out
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    fs::create_dir_all(parent)?;
-    let staging = tempfile::tempdir_in(parent)?;
-    let root = staging.path();
-    let source = root.join("Sources").join(&module);
-    let tests = root.join("Tests").join(format!("{module}Tests"));
-    let manifests = root.join("manifests");
-    for dir in [&source, &tests, &manifests] {
-        fs::create_dir_all(dir)?;
-    }
-    fs::write(root.join("projection.json"), projection)?;
-    fs::write(
-        root.join("Package.swift"),
-        package(&module, &core, &bundle, slices),
-    )?;
-    fs::write(source.join("Codec.swift"), codec)?;
-    fs::write(
-        source.join("Entries.swift"),
-        format!("import {core}\n{entries}\nlet embedPackage = {name:?}\n"),
-    )?;
-    fs::write(
-        source.join("Runtime.swift"),
-        format!("import {core}\n{}", include_str!("Runtime.swift")),
-    )?;
+    let source = PathBuf::from("Sources").join(&module);
+    let tests = PathBuf::from("Tests").join(format!("{module}Tests"));
+    let xcframework = PathBuf::from(&bundle);
+    let mut files = vec![
+        (
+            "Package.swift".into(),
+            package(&module, &core, &bundle, slices),
+        ),
+        (source.join("Codec.swift"), codec),
+        (
+            source.join("Entries.swift"),
+            format!("import {core}\n{entries}\nlet embedPackage = {name:?}\n"),
+        ),
+        (
+            source.join("Runtime.swift"),
+            format!("import {core}\n{}", include_str!("Runtime.swift")),
+        ),
+        (xcframework.join("Info.plist"), plist(&archive, slices)),
+    ];
     for (file, body) in [
         ("CodecVectors.swift", include_str!("CodecVectors.swift")),
         (
@@ -50,32 +44,27 @@ pub(super) fn write(
             include_str!("CancellationRaces.swift"),
         ),
     ] {
-        fs::write(
+        files.push((
             tests.join(file),
             format!("import {core}\n@testable import {module}\n{body}"),
-        )?;
+        ));
     }
-    let xcframework = root.join(bundle);
     for slice in slices {
-        let row = slice.apple.xcframework_slice;
-        let directory = xcframework.join(row);
-        let headers = directory.join("Headers");
-        fs::create_dir_all(&headers)?;
-        fs::copy(&slice.archive, directory.join(&archive))?;
-        for header in ["hirsel_embed.h", "hirsel_product.h"] {
-            fs::copy(slice.archive.with_file_name(header), headers.join(header))?;
-        }
-        fs::write(
+        let headers = xcframework
+            .join(slice.apple.xcframework_slice)
+            .join("Headers");
+        files.push((
             headers.join("module.modulemap"),
             format!(
                 "module {core} {{\n    header \"hirsel_embed.h\"\n    header \"hirsel_product.h\"\n    link framework \"CoreFoundation\"\n    link framework \"Security\"\n    export *\n}}\n"
             ),
-        )?;
-        fs::write(manifests.join(format!("{row}.json")), &slice.manifest)?;
+        ));
     }
-    fs::write(xcframework.join("Info.plist"), plist(&archive, slices))?;
-    fs::rename(root, out)?;
-    Ok(())
+    Ok(Package {
+        bundle,
+        archive,
+        files,
+    })
 }
 
 fn package(module: &str, core: &str, bundle: &str, slices: &[Slice]) -> String {

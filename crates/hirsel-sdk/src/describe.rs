@@ -22,11 +22,11 @@ impl Describe {
         Ok(description)
     }
 
-    pub(crate) fn read_from(r: &mut Reader<'_>) -> Result<Self, Error> {
+    pub fn read_from(r: &mut Reader<'_>) -> Result<Self, Error> {
         Self::read_projected(r, None)
     }
 
-    pub(crate) fn read_with_identity(bytes: &[u8]) -> Result<(Self, [u8; 32]), Error> {
+    pub fn read_with_identity(bytes: &[u8]) -> Result<(Self, [u8; 32]), Error> {
         let mut r = Reader { bytes, at: 0 };
         let mut hash = Sha256::new();
         hash.update(b"\x12hirsel.identity.v1");

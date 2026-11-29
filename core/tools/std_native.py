@@ -491,7 +491,7 @@ def run(root, compiler, runtime, contracts, engines, output, owners, cc=None, ti
     profiles = {}
     evaluator_meters = {}
     typescript_override = typescript
-    typescript = typescript or root / 'crates/hirsel-core-driver/src/sdk_codec.js'
+    typescript = typescript or root / 'crates/hirsel-sdk/src/sdk_codec.js'
     frame_codegen = typescript_override is None and any(c.package == 'runner' and c.call.startswith('ts_frame_') for c in contracts)
     if frame_codegen and evaluator is None:
         raise ValueError('Frame codec laws require --evaluator to derive runner.Frame')

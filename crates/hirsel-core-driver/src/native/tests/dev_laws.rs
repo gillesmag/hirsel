@@ -304,7 +304,7 @@ impl Fixture {
             .map(|line| {
                 let (description, expected) = line.split_once(' ').unwrap();
                 let raw = hirsel_core_ids::hex::decode(description).unwrap();
-                let (_, digest) = crate::sdk::Describe::read_with_identity(&raw).unwrap();
+                let (_, digest) = hirsel_sdk::Describe::read_with_identity(&raw).unwrap();
                 assert_eq!(hirsel_core_ids::hex::encode(&digest), expected);
                 digest
             })

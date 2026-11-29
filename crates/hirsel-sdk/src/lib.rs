@@ -11,43 +11,52 @@ mod describe;
 mod http;
 mod manifest;
 mod stubs;
+pub mod swift;
 
 pub use http::HttpBinding;
 pub use manifest::manifest_json;
 use stubs::StubTypes;
-pub(crate) use stubs::{entry_path, stub_paths};
+pub use stubs::{entry_path, stub_paths};
 
-pub(crate) struct Reader<'a> {
-    pub(crate) bytes: &'a [u8],
-    pub(crate) at: usize,
+pub struct Reader<'a> {
+    bytes: &'a [u8],
+    at: usize,
 }
 impl<'a> Reader<'a> {
+    pub fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes, at: 0 }
+    }
+
+    pub fn position(&self) -> usize {
+        self.at
+    }
+
     fn take(&mut self, n: usize) -> Result<&'a [u8], Error> {
         let end = self.at.checked_add(n).ok_or("Malformed: length")?;
         let out = self.bytes.get(self.at..end).ok_or("Malformed: truncated")?;
         self.at = end;
         Ok(out)
     }
-    pub(crate) fn byte(&mut self) -> Result<u8, Error> {
+    pub fn byte(&mut self) -> Result<u8, Error> {
         Ok(self.take(1)?[0])
     }
     fn half(&mut self) -> Result<u16, Error> {
         Ok(u16::from_le_bytes(self.take(2)?.try_into()?))
     }
-    pub(crate) fn count(&mut self) -> Result<usize, Error> {
+    pub fn count(&mut self) -> Result<usize, Error> {
         Ok(u32::from_le_bytes(self.take(4)?.try_into()?) as usize)
     }
-    pub(crate) fn word(&mut self) -> Result<u64, Error> {
+    pub fn word(&mut self) -> Result<u64, Error> {
         Ok(u64::from_le_bytes(self.take(8)?.try_into()?))
     }
-    pub(crate) fn bytes(&mut self) -> Result<Vec<u8>, Error> {
+    pub fn bytes(&mut self) -> Result<Vec<u8>, Error> {
         let n = self.count()?;
         Ok(self.take(n)?.to_vec())
     }
-    pub(crate) fn name(&mut self) -> Result<String, Error> {
+    pub fn name(&mut self) -> Result<String, Error> {
         Ok(String::from_utf8(self.bytes()?)?)
     }
-    pub(crate) fn done(&self) -> Result<(), Error> {
+    pub fn done(&self) -> Result<(), Error> {
         if self.at == self.bytes.len() {
             Ok(())
         } else {
@@ -84,11 +93,23 @@ impl<'a> Reader<'a> {
 
 #[derive(serde::Serialize)]
 pub struct Schema {
-    pub(crate) root: Value,
-    pub(crate) definitions: Vec<Value>,
-    pub(crate) key: bool,
+    root: Value,
+    definitions: Vec<Value>,
+    key: bool,
 }
 impl Schema {
+    pub fn root(&self) -> &Value {
+        &self.root
+    }
+
+    pub fn definitions(&self) -> &[Value] {
+        &self.definitions
+    }
+
+    pub fn is_key(&self) -> bool {
+        self.key
+    }
+
     pub fn read(bytes: &[u8]) -> Result<Self, Error> {
         let mut r = Reader { bytes, at: 0 };
         let key = match r.byte()? {
@@ -264,7 +285,7 @@ pub enum Recovery {
 }
 
 impl Recovery {
-    pub(crate) fn wire_name(self) -> &'static str {
+    pub fn wire_name(self) -> &'static str {
         match self {
             Self::Recovered => "Recovered",
             Self::Unrecovered => "Unrecovered",
@@ -289,13 +310,13 @@ pub struct ExportedSlot {
     pub value: Vec<u8>,
 }
 
-pub(crate) struct QuerySchemas {
-    pub value: Schema,
-    pub slots: Vec<QuerySlot>,
+pub struct QuerySchemas {
+    value: Schema,
+    slots: Vec<QuerySlot>,
 }
 
 impl QuerySchemas {
-    pub(crate) fn describe_types(self, name: impl Fn(&Schema) -> String) -> (String, Vec<Schema>) {
+    pub fn describe_types(self, name: impl Fn(&Schema) -> String) -> (String, Vec<Schema>) {
         let mut description = name(&self.value);
         let mut schemas = vec![self.value];
         for slot in self.slots {
@@ -313,17 +334,17 @@ impl QuerySchemas {
 
 /// A Room entry's schemas: the admission view's Grant value and slots, then
 /// the room's State and Message codecs and its bounds (runner.room).
-pub(crate) struct RoomSchemas {
-    pub query: QuerySchemas,
-    pub state: Schema,
-    pub message: Schema,
-    pub peers: u32,
-    pub state_max: u32,
-    pub message_max: u32,
+pub struct RoomSchemas {
+    query: QuerySchemas,
+    state: Schema,
+    message: Schema,
+    peers: u32,
+    state_max: u32,
+    message_max: u32,
 }
 
 impl RoomSchemas {
-    pub(crate) fn describe_types(self, name: impl Fn(&Schema) -> String) -> (String, Vec<Schema>) {
+    pub fn describe_types(self, name: impl Fn(&Schema) -> String) -> (String, Vec<Schema>) {
         let types = format!(
             ", state: {}, message: {}",
             name(&self.state),
@@ -343,7 +364,7 @@ pub(crate) struct QuerySlot {
 }
 
 impl Exported {
-    pub(crate) fn query_schemas(&self) -> Result<QuerySchemas, Error> {
+    pub fn query_schemas(&self) -> Result<QuerySchemas, Error> {
         let value = Schema::read(&self.value)?;
         if value.key {
             return Err("Malformed: query result needs a value schema".into());
@@ -372,7 +393,7 @@ impl Exported {
 
     /// The Room `Described.result`: the codec of (value, slots, state schema,
     /// message schema, peers, state bound, message bound).
-    pub(crate) fn room_schemas(&self) -> Result<RoomSchemas, Error> {
+    pub fn room_schemas(&self) -> Result<RoomSchemas, Error> {
         let mut r = Reader {
             bytes: &self.result,
             at: 0,
@@ -719,6 +740,9 @@ fn write_files(files: BTreeMap<String, String>, out: &Path) -> Result<(), Error>
     }
     Ok(())
 }
+
+#[cfg(test)]
+hirsel_guard::install!();
 
 #[cfg(test)]
 mod tests;

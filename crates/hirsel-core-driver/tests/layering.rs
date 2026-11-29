@@ -32,6 +32,7 @@ const CRATES: &[(&str, Class)] = &[
     // Wasmtime artifact utility. The driver supplies the target's ISA baseline.
     ("hirsel-core-contained", Class::LeafUtility),
     ("hirsel-reviewed-corpus", Class::TestFixture),
+    ("hirsel-sdk", Class::Data),
     ("hirsel-intern", Class::Data),
     ("hirsel-data", Class::Data),
     ("hirsel-config-schema", Class::Data),
@@ -104,6 +105,13 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
         return Ok(());
     }
     let allowed = match (source, target) {
+        _ if to == "hirsel-sdk" => {
+            matches!(from, "hirsel-core-driver" | "hirsel-core-contract-eval")
+                && kind == Kind::Production
+        }
+        _ if from == "hirsel-sdk" => {
+            matches!(to, "hirsel-core-ids" | "hirsel-core-layout") && kind == Kind::Production
+        }
         (_, Class::TestFixture) => false,
         (Class::TestFixture, _) => to == "hirsel-core-ids" && kind == Kind::Production,
         _ if from == "hirsel-store-retain" => {

@@ -6,8 +6,8 @@
 //! connection is made. The specification is docs/spec/sdk.md, "Calling an
 //! entry from the terminal".
 use crate::cli::{CallOption as Opt, Request};
-use crate::sdk::{Describe, Exported, Schema, stub_paths};
 use hirsel_core_ids::hex;
+use hirsel_sdk::{Describe, Exported, Schema, stub_paths};
 use serde_json::{Map, Number, Value, json};
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -140,7 +140,7 @@ fn run_with(
             .as_deref()
             .ok_or("call requires --url ws://HOST:PORT/PATH")?,
     )?;
-    let frame = Schema::read(crate::sdk_command::FRAME_SCHEMA)?;
+    let frame = Schema::read(crate::product::bundled::FRAME_SCHEMA)?;
     let outcome = exchange(&url, &frame, &description, name, entry, argument, &options)?;
     let returned = outcome["tag"] == "Returned";
     let shown = if returned {
@@ -256,7 +256,7 @@ fn definition_text(d: &Value, defs: &[Value]) -> String {
 
 /// The record whose fields become flags, or None when the argument is one `--arg`.
 fn record_fields(schema: &Schema) -> Option<Vec<&Value>> {
-    let def = resolve_ref(&schema.root, &schema.definitions)?;
+    let def = resolve_ref(schema.root(), schema.definitions())?;
     (def["kind"] == 0).then(|| {
         def["body"]
             .as_array()
@@ -272,7 +272,7 @@ fn resolve_ref<'a>(t: &Value, defs: &'a [Value]) -> Option<&'a Value> {
 }
 
 fn flag_lines(schema: &Schema) -> Vec<String> {
-    let defs = &schema.definitions;
+    let defs = schema.definitions();
     match record_fields(schema) {
         Some(fields) => fields
             .iter()
@@ -285,8 +285,8 @@ fn flag_lines(schema: &Schema) -> Vec<String> {
                 )
             })
             .collect(),
-        None if schema.root == json!([0]) => Vec::new(),
-        None => vec![format!("--arg {}", type_name(&schema.root, defs))],
+        None if *schema.root() == json!([0]) => Vec::new(),
+        None => vec![format!("--arg {}", type_name(schema.root(), defs))],
     }
 }
 
@@ -312,7 +312,7 @@ fn listing(description: &Describe, entries: &[(String, &Exported)]) -> Result<St
 }
 
 fn result_types(entry: &Exported) -> Result<(String, Vec<Schema>), Error> {
-    let name = |schema: &Schema| type_name(&schema.root, &schema.definitions);
+    let name = |schema: &Schema| type_name(schema.root(), schema.definitions());
     let result = match entry.kind {
         2 => return Ok(entry.query_schemas()?.describe_types(name)),
         4 => return Ok(entry.room_schemas()?.describe_types(name)),
@@ -333,11 +333,11 @@ fn entry_help(name: &str, entry: &Exported, args: &Schema) -> Result<String, Err
     let (result, result_schemas) = result_types(entry)?;
     out.push_str(&format!("returns {result}\n"));
     for schema in std::iter::once(args).chain(&result_schemas) {
-        for d in &schema.definitions {
+        for d in schema.definitions() {
             out.push_str(&format!(
                 "  {} = {}\n",
                 short(d["name"].as_str().unwrap_or("?")),
-                definition_text(d, &schema.definitions)
+                definition_text(d, schema.definitions())
             ));
         }
     }
@@ -429,7 +429,7 @@ fn int_range(op: u64) -> (i128, i128) {
 
 /// Type every flag against the entry's argument schema and encode the value.
 pub fn arguments(schema: &Schema, flags: &[String]) -> Result<Vec<u8>, Error> {
-    let defs = &schema.definitions;
+    let defs = schema.definitions();
     let mut given: Vec<(&str, &str)> = Vec::new();
     let mut rest = flags.iter();
     while let Some(flag) = rest.next() {
@@ -470,7 +470,7 @@ pub fn arguments(schema: &Schema, flags: &[String]) -> Result<Vec<u8>, Error> {
             }
             Value::Object(object)
         }
-        None if schema.root == json!([0]) => {
+        None if *schema.root() == json!([0]) => {
             if let Some((name, _)) = given.first() {
                 return Err(format!("unknown flag --{name}; this entry takes no argument").into());
             }
@@ -482,8 +482,8 @@ pub fn arguments(schema: &Schema, flags: &[String]) -> Result<Vec<u8>, Error> {
             }
             let (_, text) = given
                 .first()
-                .ok_or_else(|| format!("missing --arg {}", type_name(&schema.root, defs)))?;
-            flag_value("--arg", text, &schema.root, defs)?
+                .ok_or_else(|| format!("missing --arg {}", type_name(schema.root(), defs)))?;
+            flag_value("--arg", text, schema.root(), defs)?
         }
     };
     Ok(encode(schema, &value)?)
@@ -493,11 +493,11 @@ pub fn arguments(schema: &Schema, flags: &[String]) -> Result<Vec<u8>, Error> {
 // The std.codec value form and its JSON mapping (docs/spec/sdk.md)
 
 pub fn encode(schema: &Schema, value: &Value) -> Result<Vec<u8>, String> {
-    if schema.key {
+    if schema.is_key() {
         return Err("key schemas are not call arguments (unsupported)".into());
     }
     let mut out = Vec::new();
-    write(&schema.root, &schema.definitions, value, &mut out, "")?;
+    write(schema.root(), schema.definitions(), value, &mut out, "")?;
     Ok(out)
 }
 
@@ -752,11 +752,11 @@ impl<'a> Cursor<'a> {
 }
 
 pub fn decode(schema: &Schema, bytes: &[u8]) -> Result<Value, String> {
-    if schema.key {
+    if schema.is_key() {
         return Err("key schemas are not call results (unsupported)".into());
     }
     let mut cursor = Cursor { bytes, at: 0 };
-    let value = read(&schema.root, &schema.definitions, &mut cursor)?;
+    let value = read(schema.root(), schema.definitions(), &mut cursor)?;
     if cursor.at != bytes.len() {
         return Err("Malformed: trailing bytes".into());
     }

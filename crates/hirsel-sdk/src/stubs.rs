@@ -4,7 +4,7 @@ use super::{Describe, Error};
 use serde_json::json;
 use std::collections::BTreeMap;
 
-pub(crate) fn entry_path(identity: &[u8]) -> Result<&str, Error> {
+pub fn entry_path(identity: &[u8]) -> Result<&str, Error> {
     // PROG-9: version 02 followed by UTF-8 D A S. D ends at the first '[' or '('.
     if identity.first() != Some(&hirsel_core_ids::CODE_IDENTITY_VERSION) {
         return Err("Malformed: entry identity version".into());
@@ -32,7 +32,7 @@ pub(crate) fn stub_path(identity: &[u8]) -> Result<Vec<String>, Error> {
 
 /// Every exported entry's stub path, in Describe order. Paths must be distinct
 /// and none may be a proper prefix of another (a function and a namespace).
-pub(crate) fn stub_paths(describe: &Describe) -> Result<Vec<Vec<String>>, Error> {
+pub fn stub_paths(describe: &Describe) -> Result<Vec<Vec<String>>, Error> {
     let paths = describe
         .exported
         .iter()
