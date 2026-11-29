@@ -482,6 +482,41 @@ fn cadence_wait(mut hand: ClockHand, due: Option[u64]) waits {
     }
 }
 
+// Immediate END cadence needs no deadline clock. The native clock oracle counts
+// only reads at mono=3747, between setup and close on each provided clock.
+@test
+fn journal_timing_observation(d: Dir, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+    for enabled in[false, true] {
+        let (c, take clock_hand) = provide.clock(0, 1000)
+        let mut hand = take clock_hand
+        let mut settings = default_settings()
+        if enabled {
+            settings.diagnostic = Some(DiagnosticSettings(journal_timing: Some(true)))
+        }
+        let options = result.unwrap(bind_settings(Directory, 268435456u64, settings))
+        let mut db = open_directory(tasks, disk_test_directory(d), c, r, options,
+            JOURNAL_IMMEDIATE_CADENCE)?
+        let _ = manage_journal_groups(mut db)
+        clock.advance_to(mut hand, 3747)
+        let Committed(done) = run(mut db, None, (), fn(mut tx, _env) -> Result[(), Error] {
+            let _ = info(mut tx)
+            Ok(())
+        })? else {
+            fail("journal timing fixture did not commit")
+        }
+        durable(mut db, done.ticket)?
+        match journal_stats(db)? {
+            Some(stats) if enabled && stats.frames_per_group[0] == 1 && stats.frames == 1 &&
+                stats.ticket_waits == 1 => (),
+            None if !enabled => (),
+            _ => fail("journal timing did not report the observed group or unavailable"),
+        }
+        clock.advance_to(mut hand, 3748)
+        close(take db)?
+    }
+    Ok(())
+}
+
 @test
 fn journal_coalesce_and_end_cadence(tasks: Tasks) -> Result[(), Error] waits {
     let (c, hand0) = provide.clock(0, 0)
@@ -504,15 +539,15 @@ fn journal_coalesce_and_end_cadence(tasks: Tasks) -> Result[(), Error] waits {
         written_send: take notices, written_receive: take written, synced_send: take synced_send,
         synced_receive: take synced) = journal.dir_journal_channels()
     let (returned, recycled): (Sender[Bytes], Receiver[Bytes]) = channel.new(1)
-    let group = journal.group_head(4, 65536, header, c, take recycled)
+    let group = journal.group_head(4, 65536, header, c, true, take recycled)
     cadence_frame(group, send, ctx, 1)
     cadence_frame(group, send, ctx, 2)
     result.unwrap(journal.seal_group(group, send, true, EarlySync))
     let cadence_spec = journal.JournalCadence(end_groups: 3, end_interval_ms: 10)
     let input = journal.JournalWorker(store: store_key_to_rep(id), seq: 7, segment: take segment,
         end_file: take end_file, returned: take returned, group_bytes: 65536, clock: c,
-        cadence: cadence_spec, zero_extension: true, receive: take receive, send: take acks,
-        ready: take ready, written: take notices, synced: take synced_send)
+        timing: true, cadence: cadence_spec, zero_extension: true, receive: take receive,
+        send: take acks, ready: take ready, written: take notices, synced: take synced_send)
     let worker = task.spawn(tasks, bytes journal.JOURNAL_WORKER_SLACK, take input,
         journal.journal_worker)
     failure_result_from_rep(types.capacity(result.unwrap(channel.receive(waiting))))?
@@ -592,11 +627,11 @@ fn cadence_failed_write(tasks: Tasks, c: Clock, fail_end: bool) -> Result[(), Er
         synced_receive: take synced) = journal.dir_journal_channels()
     let cadence_spec = journal.JournalCadence(end_groups: 1, end_interval_ms: 10)
     let (returned, recycled): (Sender[Bytes], Receiver[Bytes]) = channel.new(1)
-    let group = journal.group_head(1, 65536, header, c, take recycled)
+    let group = journal.group_head(1, 65536, header, c, true, take recycled)
     let input = journal.JournalWorker(store: store_key_to_rep(id), seq: 7, segment: take segment,
         end_file: take end_file, returned: take returned, group_bytes: 65536, clock: c,
-        cadence: cadence_spec, zero_extension: true, receive: take receive, send: take acks,
-        ready: take ready, written: take notices, synced: take synced_send)
+        timing: true, cadence: cadence_spec, zero_extension: true, receive: take receive,
+        send: take acks, ready: take ready, written: take notices, synced: take synced_send)
     cadence_frame(group, send, format.DiskContext(store: store_key_to_rep(id), role: 2, seq: 7), 1)
     let worker = task.spawn(tasks, bytes journal.JOURNAL_WORKER_SLACK, take input,
         journal.journal_worker)

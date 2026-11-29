@@ -221,26 +221,32 @@ fn durable_groups(mut db: Db, t: Ticket) -> Result[u64, Error] waits {
             Error(_) => 0u64
         })
     }
-    let mut groups = drained ?=> durable_latch_error
+    let groups = drained ?=> durable_latch_error
     if !is_disk(db) || covered(db, t.mark) {
         return Ok(groups)
     }
-    let start = match disk_state(db).backend {
-        DirBackend(_) => Some(host.mono_ns(db.clock)),
-        ObjectBackend(_) => None,
-    }
-    while !covered(db, t.mark) {
+    let wait = disk_state(db).options.wait_for_ticket
+    wait(mut db, t.mark, groups)
+}
+
+fn wait_ticket_groups(mut db: Db, mark: Mark, prior: u64) -> Result[u64, Error] waits {
+    let mut groups = prior
+    while !covered(db, mark) {
         submit_journal_group(mut db, true)?
         let ack = journal_receive(db)
         journal_ack(mut db, take ack) ?=> durable_latch_error
         groups += 1
     }
-    if let Some(at) = start {
-        let elapsed = host.mono_ns(db.clock) - at
-        if let Some(mut state) = db.disk {
-            if let DirBackend(mut directory) = state.backend {
-                journal.note_ticket_wait(mut directory, elapsed)
-            }
+    Ok(groups)
+}
+
+fn measure_ticket_groups(mut db: Db, mark: Mark, prior: u64) -> Result[u64, Error] waits {
+    let started = host.mono_ns(db.clock)
+    let groups = wait_ticket_groups(mut db, mark, prior)?
+    let elapsed = host.mono_ns(db.clock) - started
+    if let Some(mut state) = db.disk {
+        if let DirBackend(mut directory) = state.backend {
+            journal.note_ticket_wait(mut directory, elapsed)
         }
     }
     Ok(groups)

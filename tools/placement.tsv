@@ -1709,7 +1709,6 @@ removed_pins	store-rounds.hirsel	transfer	store	-	pull-down transfer -> manifest
 install_account	store-rounds.hirsel	store	store	-
 SCRUB_HISTORY_ROLE	store-scrub-pace.hirsel	manifest	manifest	L4
 SCRUB_HISTORY_KIND	store-scrub-pace.hirsel	manifest	manifest	L4
-SCRUB_HISTORY_MAX_ROUNDS	store-scrub-pace.hirsel	manifest	manifest	L4
 SCRUB_HISTORY_FILE_LIMIT	store-scrub-pace.hirsel	manifest	manifest	L4
 ScrubRound	store-scrub-pace.hirsel	store	store	-
 ScrubHistory	store-scrub-pace.hirsel	store	store	-

@@ -56,5 +56,5 @@ platform@1/platform/wake_only_clean_stop src=5946ff2218019930 sig=edbe007bcf947f
 platform@1/platform/wake_probe_bound src=69395b716492f4e5 sig=f28197a966db9d97 run=b1818af2b24835d3 bug=- oracle=- rows=pending
 platform@1/platform/wake_restart_reordered_ends src=63af01c7e2ee460f sig=6cc7a1c103165004 run=f94640602bd0fc9f bug=- oracle=- rows=pending
 platform@1/store_tool/describe_matches_open src=549dfe9b68860912 sig=57c5b658ecb3a680 run=aa75ab2775f5e821 bug=- oracle=- rows=pending
-platform@1/store_tool/stats_prints_persisted_scrub_round src=10aaced4c2a334e6 sig=08b55ad010f6fb02 run=aa75ab2775f5e821 bug=- oracle=- rows=pending
+platform@1/store_tool/stats_prints_persisted_scrub_round src=f650fcd8c3bb30bd sig=5390597f507b563e run=aa75ab2775f5e821 bug=- oracle=- rows=pending
 platform@1/store_tool/test_la9_adoption_checks_restore_origin src=853662e32f5e4bc3 sig=be2d721926db0a50 run=aa75ab2775f5e821 bug=- oracle=- rows=pending

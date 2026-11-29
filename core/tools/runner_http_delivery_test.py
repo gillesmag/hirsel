@@ -124,6 +124,7 @@ KEYED_REPLAY_CASES = {
         "test_upkeep_rest_at_max_store_time",
     ),
     "store": (
+        "journal_timing_observation",
         "claim_expires_from_its_reply",
         "dropped_claim_time_survives_reopen_before_sweep",
     ),
@@ -184,7 +185,19 @@ def check_keyed_clock(test):
         if fields and fields[0] in ("wall", "mono", "sleep"):
             kind, clock, value = fields
             events.append((kind, int(clock), int(value)))
-    if name in STORE_WALL_READS:
+    if name == "test_upkeep_rest_at_max_store_time":
+        lines = test["stderr"].splitlines()
+        begin = lines.index("mono 0 37471")
+        end = lines.index("mono 0 37472", begin + 1)
+        if "read_at" in lines[begin:end] or "read_at" not in lines[end:]:
+            raise RuntimeError(f"{name} expected zero idle reads and a subsequent manual read")
+    elif name == "journal_timing_observation":
+        # One managed group is sealed by its ticket wait. With immediate END
+        # cadence the only monotonic reads here are submit, durable and wait.
+        measured = [clock for kind, clock, value in events if kind == "mono" and value == 3747]
+        if measured != [1] * 4:
+            raise RuntimeError(f"{name} measurement reads {measured}, expected four on clock 1")
+    elif name in STORE_WALL_READS:
         expect_wall_reads(name, events, STORE_WALL_READS[name])
     elif name == "keyed_http_webhook_history":
         expected_freshness = [WEBHOOK_WALL_MS, WEBHOOK_WALL_MS, 1614265630999,
@@ -212,7 +225,7 @@ def keyed_clock_linker(work):
     wrapper = work / "cc-clock"
     wrapper.write_text(f'#!/bin/sh\nexec {shlex.quote(str(linker))} "$@" {shlex.quote(str(obj))}'
                        " -Wl,--wrap=hirsel_core_provide_clock -Wl,--wrap=hirsel_core_host_clock"
-                       " -Wl,--wrap=hirsel_core_host_sleep_until\n")
+                       " -Wl,--wrap=hirsel_core_host_at -Wl,--wrap=hirsel_core_host_sleep_until\n")
     wrapper.chmod(0o755)
     return wrapper
 

@@ -124,8 +124,8 @@ pub type DirJournalStart {
 }
 
 pub fn start_directory(tasks: Tasks, d: Dir, c: Clock, id: types.StoreKey, group_commits: u32,
-    group_bytes: u32, cadence: JournalCadence, zero_extension: bool, take start: DirJournalStart) ->
-    Result[DirJournalState, types.Failure] waits {
+    group_bytes: u32, cadence: JournalCadence, zero_extension: bool, timing: bool,
+    take start: DirJournalStart) -> Result[DirJournalState, types.Failure] waits {
     let DirJournalStart(lock: take lock, seq, uncovered, creation: take creation,
         segment: take segment, end_file: take end_file, header: take header) = take start
     let channels = manifest.disk_allocation(scoped fn() -> Result[DirJournalChannels,
@@ -139,10 +139,11 @@ pub fn start_directory(tasks: Tasks, d: Dir, c: Clock, id: types.StoreKey, group
     let (returned, group) = manifest.disk_allocation(scoped fn() -> Result[(Sender[Bytes],
         GroupHead), types.Failure] {
         let (released, recycled): (Sender[Bytes], Receiver[Bytes]) = channel.new(1)
-        Ok((take released, group_head(group_commits, group_bytes, header, c, take recycled)))
+        Ok((take released, group_head(group_commits, group_bytes, header, c, timing,
+            take recycled)))
     })?
     let input = JournalWorker(store: id, seq: seq, segment: take segment, end_file: take end_file,
-        returned: take returned, group_bytes: group_bytes, clock: c, cadence: cadence,
+        returned: take returned, group_bytes: group_bytes, clock: c, timing, cadence: cadence,
         zero_extension: zero_extension, receive: take queued, send: take journal_acks,
         ready: take ready, written: channel.sender(written_send), synced: take synced_send)
     let writer = match task.try_spawn(tasks, bytes JOURNAL_WORKER_SLACK, take input,

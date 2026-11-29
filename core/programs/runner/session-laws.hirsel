@@ -274,7 +274,7 @@ pub fn law_pool_releases_cancelled_reader(tasks: Tasks, clock: Clock, random: Ra
         r: take entries, h: arc.new(take table), out: take release_to, busy: map.new(),
         waiting: list.new(), group: list.new(), last: None, held: list.new(), wakes: false,
         minted: 0u64, cut: false, trigger_drive: None, parked: list.new(), recovery: None,
-        session: None, upkeep: upkeep())
+        session: None, upkeep: upkeep(true))
     // The sole call credit stays with the deferred item after reader cancellation.
     // The next connection receives it once owner cancellation drops that item.
     let held = pool_call_queued(tasks, clock, random, net, config, pool, returns, pending, clone(

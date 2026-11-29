@@ -436,7 +436,11 @@ fn store_settings_removed_keys_refuse() -> Result[(), ()] {
     for source in[b"store.Options()", b"store.Overrides()",
         b"store.Settings(checkpoint_task_bytes: Some(65536))",
         b"store.Settings(checkpoint_task_bytes: Some(65536), checkpoint_bytes: Some(65536))",
-        b"store.Settings(retain: Some(2))",
+        b"store.Settings(retain: Some(2))", b"store.Settings(target_ms: Some(1))",
+        b"store.Settings(target_ms: Some(1), scrub: Some(ScrubSettings(target_ms: Some(1))))",
+        b"store.Settings(journal_timing: Some(false))",
+        b"store.Settings(journal_timing: Some(false), diagnostic: Some(DiagnosticSettings(journal_timing: Some(false))))",
+        b"store.Settings(diagnostic: Some(DiagnosticSettings(journal_timing: Some(1))))",
         b"store.Settings(retained_checkpoints: Some(2), retain: Some(2))"] {
         match read_settings(source, budget) {
             Error(std.data.DataError(reason: Invalid(_), ..)) => (),
@@ -487,6 +491,43 @@ fn store_setting_refusals() -> Result[(), ()] {
         let settings = result.unwrap(read_settings(source, budget))
         if let Ok(_) = bind_settings(kind, 536870912, settings) {
             fail("invalid Store setting produced an open plan")
+        }
+    }
+    for (key, target, floor, cap, slice) in[("store.scrub.target_ms", 0u64, 1u64, 1u64, 1u64), (
+        "store.scrub.min_rate_bps", 1u64, 0u64, 1u64, 1u64), ("store.scrub.max_rate_bps", 1u64,
+        1u64, 0u64, 1u64), ("store.scrub.slice_bytes", 1u64, 1u64, 1u64, 0u64), (
+        "store.scrub.min_rate_bps", 1u64, 2u64, 1u64, 1u64)] {
+        let mut input = default_settings()
+        input.scrub = Some(ScrubSettings(target_ms: Some(target), min_rate_bps: Some(floor),
+            max_rate_bps: Some(cap), slice_bytes: Some(slice), round_history: None))
+        if invalid_store_setting(Directory, input) != Some(clone(key)) {
+            fail("invalid paced tour must refuse its qualified setting")
+        }
+    }
+    for (source, key) in[(b"store.Settings(scrub: Some(ScrubSettings(target_ms: Some(1))))",
+        "store.scrub.min_rate_bps"), (
+        b"store.Settings(scrub: Some(ScrubSettings(min_rate_bps: Some(1))))",
+        "store.scrub.target_ms"), (
+        b"store.Settings(scrub: Some(ScrubSettings(target_ms: Some(1), min_rate_bps: Some(1))))",
+        "store.scrub.max_rate_bps"), (
+        b"store.Settings(scrub: Some(ScrubSettings(target_ms: Some(1), min_rate_bps: Some(1), max_rate_bps: Some(1))))",
+        "store.scrub.slice_bytes"), (
+        b"store.Settings(scrub: Some(ScrubSettings(round_history: Some(65))))",
+        "store.scrub.round_history")] {
+        let input = result.unwrap(read_settings(source, budget))
+        if invalid_store_setting(Directory, input) != Some(clone(key)) {
+            fail("invalid scrub settings produced an open plan")
+        }
+    }
+    for (source, key) in[(b"store.Settings(scrub: Some(ScrubSettings(round_history: Some(0))))",
+        "store.scrub.round_history"), (
+        b"store.Settings(diagnostic: Some(DiagnosticSettings(journal_timing: Some(false))))",
+        "store.diagnostic.journal_timing")] {
+        let input = result.unwrap(read_settings(source, budget))
+        if invalid_store_setting(memory_kind, input) != Some(clone(key)) || invalid_store_setting(
+            bucket_kind, input) != Some(clone(key)) || invalid_store_setting(Directory, input) !=
+            None {
+            fail("Directory observation accepted the wrong backing or refused an explicit zero")
         }
     }
     // Stream policy accepts every u64 value, including zero. The decoder

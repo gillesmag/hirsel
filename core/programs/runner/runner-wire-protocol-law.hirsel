@@ -277,7 +277,7 @@ fn test_unique_conflict_wire(clock: Clock, random: Random) -> Result[(), String]
         r: take entries, h: arc.new(clone(data)), out: take release_to, busy: map.new(),
         waiting: list.new(), group: list.new(), last: None, held: list.new(), wakes: false,
         minted: 0u64, cut: false, trigger_drive: None, parked: list.new(), recovery: None,
-        session: None, upkeep: upkeep())
+        session: None, upkeep: upkeep(true))
     let (to, heard): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
     let request = head_request(store.Caller(issuer: 1u8, subject: list.new()), store.StreamId(
         t: store.keyed_time(head.db), n: 1u64), 0u64, take key, clone(b"\x07\x00\x00\x00"), take to)

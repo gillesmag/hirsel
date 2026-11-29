@@ -17,7 +17,7 @@ pub type ScrubHistory: codec + key + shareable + send {
     rounds: List[ScrubRound]
 }
 
-pub type ScrubConfig: key + shareable + send {
+type ScrubConfig: key + shareable + send {
     target_ms: u64,
     max_rate_bps: u64,
     slice_bytes: u64,
@@ -175,15 +175,14 @@ pub fn record_scrub_round(db: Db, generation: u64, start_version: u64, end_versi
     }
     let mut kept: List[ScrubRound] = list.new()
     let existing_len = list.len(history.rounds)
-    let drop_count = if existing_len >= manifest.SCRUB_HISTORY_MAX_ROUNDS {
-        existing_len - manifest.SCRUB_HISTORY_MAX_ROUNDS + 1u64
-    } else {
-        0u64
+    let depth = disk_state(db).options.round_history
+    if depth > 0 {
+        let start = int.saturating_sub(existing_len, depth - 1)
+        for i in start .. existing_len {
+            list.push(mut kept, clone(history.rounds[i]))
+        }
+        list.push(mut kept, clone(scrub_row))
     }
-    for i in drop_count .. existing_len {
-        list.push(mut kept, clone(history.rounds[i]))
-    }
-    list.push(mut kept, clone(scrub_row))
     history.rounds = take kept
     write_scrub_history(dir, db.store, history)?
     Ok(scrub_row)
@@ -226,36 +225,25 @@ pub fn begin_maintenance_scrub_with_mode(mut db: Db, started_ms: u64, mode: Scru
 
 fn scrub_pace_rate(estimated_bytes: u64, config: ScrubConfig) -> u64 {
     let needed = manifest.ceil_millis_ratio(estimated_bytes, config.target_ms)
-    let floor = order.min(config.min_rate_bps, config.max_rate_bps)
-    let desired = order.max(needed, floor)
-    let bounded = order.min(desired, config.max_rate_bps)
-    order.max(bounded, 1u64)
+    order.min(order.max(needed, config.min_rate_bps), config.max_rate_bps)
 }
 
-pub fn begin_scrub_pacer(db: Db, config: ScrubConfig, now_ms: u64) -> Result[ScrubPacer,
-    Error] waits {
+pub fn begin_scrub_pacer(db: Db, now_ms: u64) -> Result[ScrubPacer, Error] waits {
     healthy(db)?
     if !is_disk(db) {
         return Error(NotFound)
     }
-    if config.target_ms == 0u64 {
-        return Error(Missing("target_ms"))
-    }
-    if config.max_rate_bps == 0u64 {
-        return Error(Missing("max_rate_bps"))
-    }
-    if config.slice_bytes == 0u64 {
-        return Error(Missing("slice_bytes"))
+    let Some(config) = disk_state(db).options.scrub_pace else {
+        return Error(Missing("store.scrub.target_ms"))
     }
     let persisted = read_scrub_history(log_directory(db)?, db.store)?
     let last_clean = match persisted {
         Some(history) => history.last_clean_ms,
         None => None,
     }
-    let initial_rate = order.max(order.min(config.min_rate_bps, config.max_rate_bps), 1u64)
     Ok(ScrubPacer(config: config, created_ms: now_ms, next_due_ms: now_ms, tour: None,
         tour_start_version: 0u64, tour_started_ms: now_ms, tour_estimated_bytes: 0u64,
-        tour_checked: 0u64, tour_faults: 0u64, rate_bps: initial_rate, last_generation: None,
+        tour_checked: 0u64, tour_faults: 0u64, rate_bps: config.min_rate_bps, last_generation: None,
         last_checked: 0u64, last_faults: 0u64, total_faults: 0u64, tours_completed: 0u64,
         last_clean_ms: last_clean, stopped: false))
 }

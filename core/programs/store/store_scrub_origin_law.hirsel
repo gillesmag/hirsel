@@ -17,6 +17,8 @@ fn disk_test_scrub_restart_origins(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
     Error] waits {
     let path = disk_test_directory(d)
     let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    options.scrub_pace = Some(ScrubConfig(target_ms: 1000, max_rate_bps: 1000000, slice_bytes: 1,
+        min_rate_bps: 1000000))
     options.pack_bytes = 512
     let mut db = open_funded(tasks, path, c, r, options)?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
@@ -37,13 +39,11 @@ fn disk_test_scrub_restart_origins(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
         total += (host.stat(path, name) ?=> Io).size
     }
     list.push(mut starts, total)
-    let config = ScrubConfig(target_ms: 1000, max_rate_bps: 1000000, slice_bytes: 1,
-        min_rate_bps: 1000000)
     let mut clean: Option[u64] = None
     for origin in 0u64 .. n {
         let mut now = scrub_origin_time(manual.generation, total, starts[origin], starts[origin +
             1])
-        let mut pacer = begin_scrub_pacer(db, config, now)?
+        let mut pacer = begin_scrub_pacer(db, now)?
         let mut seen = 0u64
         loop {
             let step = scrub_pacer_step(mut pacer, mut db, now)?
@@ -77,7 +77,7 @@ fn disk_test_scrub_restart_origins(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
     let original = failure_result_from_rep(manifest.disk_read_paged_file(path, name, 67108864))?
     failure_result_from_rep(manifest.disk_write_synced(path, name, b"bad"))?
     let now = scrub_origin_time(manual.generation, total, starts[n - 1], total)
-    let mut restarted = begin_scrub_pacer(db, config, now)?
+    let mut restarted = begin_scrub_pacer(db, now)?
     let step = scrub_pacer_step(mut restarted, mut db, now)?
     if list.len(step.faults) != 1 || !scrub_fault_is(step.faults[0], last_seq, 0, Truncated)? ||
         step.completed != None || step.status.last_clean_ms != clean {

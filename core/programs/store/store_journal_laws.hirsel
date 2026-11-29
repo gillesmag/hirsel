@@ -308,11 +308,12 @@ fn journal_worker_case(d: Dir, c: Clock, tasks: Tasks, mode: u64) -> bool waits 
         100u32
     }
     let (returned, recycled): (Sender[Bytes], Receiver[Bytes]) = channel.new(1)
-    let group = journal.group_head(max_frames, max_bytes * 2, header, c, take recycled)
+    let group = journal.group_head(max_frames, max_bytes * 2, header, c, true, take recycled)
     let input = journal.JournalWorker(store: store_key_to_rep(id), seq: 7, segment: take segment,
         end_file: take end_file, returned: take returned, group_bytes: max_bytes, clock: c,
-        cadence: JOURNAL_IMMEDIATE_CADENCE, zero_extension: true, receive: take receive,
-        send: take acks, ready: take ready, written: take written_send, synced: take synced_send)
+        timing: true, cadence: JOURNAL_IMMEDIATE_CADENCE, zero_extension: true,
+        receive: take receive, send: take acks, ready: take ready, written: take written_send,
+        synced: take synced_send)
     let reserve = journal.journal_group_room(int.widen(max_bytes))
     let worker = if mode == 0 || mode == 2 {
         task.spawn(tasks, bytes reserve + 65536, take input, journal_worker_zero)

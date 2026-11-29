@@ -8,8 +8,6 @@ pub const SCRUB_HISTORY_ROLE: u8 = 11
 
 pub const SCRUB_HISTORY_KIND: u16 = 0x008A
 
-pub const SCRUB_HISTORY_MAX_ROUNDS: u64 = 64
-
 pub const SCRUB_HISTORY_FILE_LIMIT: u64 = 16384
 
 // Overflow-safe ceil(num * 1000 / den).
@@ -33,19 +31,19 @@ pub fn ceil_millis_ratio(num: u64, den: u64) -> u64 {
             }
         },
         None => {
-            // r < den and r * 1000 overflowed, so den > u64::MAX / 1000.
-            // Split r into (r / 1000) * 1000 + (r % 1000) to stay bounded.
-            let step = den / 1000u64
-            if step == 0u64 {
-                1000u64
-            } else {
-                let approx = r / step
-                if approx * step < r {
-                    int.saturating_add(approx, 1u64)
+            // Find the least k with floor(k * den / 1000) >= r.
+            // k <= 1000, so both terms and their sum fit.
+            let mut low = 1u64
+            let mut high = 1000u64
+            while low < high {
+                let k = (low + high) / 2
+                if k * (den / 1000) + k * (den % 1000) / 1000 < r {
+                    low = k + 1
                 } else {
-                    approx
+                    high = k
                 }
             }
+            low
         },
     }
     int.saturating_add(q_part, r_part)

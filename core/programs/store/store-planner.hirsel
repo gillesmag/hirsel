@@ -1,6 +1,10 @@
 pub type Kind: send = Memory | Directory | Bucket(std.object.LaneConfig)
 
 type OpenPlan: send {
+    scrub_pace: Option[ScrubConfig],
+    round_history: u64,
+    journal_timing: bool,
+    wait_for_ticket: fn(mut Db, Mark, u64) -> Result[u64, Error] waits,
     head_directory_bytes: Option[u64],
     create: bool,
     lock_wait_ms: u64,
@@ -472,7 +476,22 @@ fn writer_reservation(kind: Kind, share: u64, o: Settings) -> Result[(OpenPlan, 
 fn make_sized_options(kind: Kind, o: Settings, commits: u32, group: u64, checkpoint_budget: u64,
     journal: u64, pack: u64, resident: u64) -> OpenPlan {
     let tiered = tiered_sizes(kind, resident, o)
-    OpenPlan(head_directory_bytes: o.head_directory_bytes, create: match o.create {
+    let scrub = scrub_fields(o.scrub)
+    let pace: Option[ScrubConfig] = match scrub.target_ms {
+        Some(target_ms) => Some(ScrubConfig(target_ms, max_rate_bps: option.unwrap(
+            scrub.max_rate_bps), slice_bytes: option.unwrap(scrub.slice_bytes),
+            min_rate_bps: option.unwrap(scrub.min_rate_bps))),
+        None => None,
+    }
+    let timing = journal_timing_field(o.diagnostic) == Some(true)
+    let wait: fn(mut Db, Mark, u64) -> Result[u64, Error] waits = if timing {
+        measure_ticket_groups
+    } else {
+        wait_ticket_groups
+    }
+    OpenPlan(scrub_pace: pace, round_history: history.size_or(scrub.round_history,
+        MAX_SCRUB_ROUNDS), journal_timing: timing, wait_for_ticket: wait,
+        head_directory_bytes: o.head_directory_bytes, create: match o.create {
         Some(value) => value,
         None => true
     }, lock_wait_ms: history.size_or(o.lock_wait_ms, 0), group_commits: commits,

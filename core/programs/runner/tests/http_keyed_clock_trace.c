@@ -8,6 +8,7 @@
 enum { WALL_MS = 10, MONO_NS = 11 };
 static uint64_t clocks[16];
 static size_t count;
+static int trace_pack_reads;
 
 HirselCoreHostOutcome __real_hirsel_core_provide_clock(HirselCoreContext *, uint64_t, uint64_t, uint64_t);
 HirselCoreHostOutcome __real_hirsel_core_host_clock(HirselCoreContext *, uint8_t, uint64_t, HirselCoreBuffer *, uint8_t, uint64_t);
@@ -19,6 +20,7 @@ HirselCoreHostOutcome __wrap_hirsel_core_provide_clock(
     if (result.status == 0) {
         if (count == sizeof(clocks) / sizeof(clocks[0])) abort();
         clocks[count++] = result.value;
+        if (mono == 37470) trace_pack_reads = 1;
     }
     return result;
 }
@@ -45,4 +47,15 @@ HirselCoreHostOutcome __wrap_hirsel_core_host_sleep_until(
         }
     }
     return __real_hirsel_core_host_sleep_until(context, handle, due, site);
+}
+
+
+HirselCoreHostOutcome __real_hirsel_core_host_at(
+    HirselCoreContext *, uint8_t, uint64_t, uint64_t, HirselCoreBuffer *, uint64_t);
+
+HirselCoreHostOutcome __wrap_hirsel_core_host_at(
+    HirselCoreContext *context, uint8_t op, uint64_t handle, uint64_t offset,
+    HirselCoreBuffer *operand, uint64_t site) {
+    if (trace_pack_reads && op == 37) fputs("read_at\n", stderr);
+    return __real_hirsel_core_host_at(context, op, handle, offset, operand, site);
 }

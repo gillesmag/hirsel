@@ -44,24 +44,35 @@ def generate(compiler, runtime):
 def store_reference():
     source = (ROOT / "core/programs/store/store-settings.hirsel").read_text()
     constants = dict(re.findall(r"^const (\w+): \w+ = (\d+)$", source, re.M))
-    record = source.split("pub type Settings: cross {", 1)[1].split("}", 1)[0]
     sections = []
-    description = []
-    for line in record.splitlines():
-        line = line.strip()
-        if line.startswith("/// "):
-            description.append(line[4:])
-        elif line:
-            field = re.fullmatch(r"(\w+): Option\[(\w+)\],", line)
-            if not field or not description:
-                raise ValueError(f"missing Store setting declaration or documentation at {line}")
-            key, value_type = field.groups()
-            prose = re.sub(r"\b[A-Z][A-Z_]+\b", lambda m: constants.get(m[0], m[0]),
-                           " ".join(description))
-            sections.append(f'\n<a id="store-{key.replace("_", "-")}"></a>\n\n'
-                            f'## `store.{key}`\n\nStore binds this `{value_type}` '
-                            f'at open. {prose}\n')
-            description.clear()
+
+    def fields(record_name, prefix):
+        record = source.split(f"pub type {record_name}: cross {{", 1)[1].split("}", 1)[0]
+        description = []
+        for line in record.splitlines():
+            line = line.strip()
+            if line.startswith("/// "):
+                description.append(line[4:])
+            elif line:
+                field = re.fullmatch(r"(\w+): Option\[(\w+)\],", line)
+                if not field:
+                    raise ValueError(f"invalid Store setting declaration at {line}")
+                name, value_type = field.groups()
+                key = f"{prefix}.{name}"
+                if not description and f"pub type {value_type}: cross {{" in source:
+                    fields(value_type, key)
+                    continue
+                if not description:
+                    raise ValueError(f"missing Store setting documentation at {line}")
+                prose = re.sub(r"\b[A-Z][A-Z_]+\b", lambda m: constants.get(m[0], m[0]),
+                               " ".join(description))
+                anchor = key.replace("_", "-").replace(".", "-")
+                sections.append(f'\n<a id="{anchor}"></a>\n\n'
+                                f'## `{key}`\n\nStore binds this `{value_type}` '
+                                f'at open. {prose}\n')
+                description.clear()
+
+    fields("Settings", "store")
     return "".join(sections).encode()
 
 

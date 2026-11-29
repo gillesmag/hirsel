@@ -287,6 +287,14 @@ fn disk_test_scrub_damage_budget(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
 // cut unlinks exactly the packs no longer listed.
 @test
 fn disk_test_scrub_lease(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+    for idle in[false, true] {
+        leased_scrub_across_cut(d, c, r, tasks, idle)?
+    }
+    Ok(())
+}
+
+fn leased_scrub_across_cut(d: Dir, c: Clock, r: Random, tasks: Tasks, idle: bool) -> Result[(),
+    Error] waits {
     let path = disk_test_directory(d)
     let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     options.pack_bytes = 512
@@ -295,8 +303,15 @@ fn disk_test_scrub_lease(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[()
     let t = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     scrub_fill(mut db, t, 2000, 0)?
     let _ = checkpoint(mut db)?
-    let started = begin_scrub(mut db)?
-    let mut tour = take started
+    match begin_scrub_pacer(db, 0) {
+        Error(Missing(key)) if key == "store.scrub.target_ms" => (),
+        _ => fail("a paced tour needs an owner-supplied rate and slice"),
+    }
+    let mut tour = if idle {
+        begin_maintenance_scrub_with_mode(mut db, 0, Buffered)?
+    } else {
+        begin_scrub(mut db)?
+    }
     let first = scrub_step(mut tour, 1)?
     if first.checked != 72 || list.len(first.faults) != 0 {
         return Error(MigrationFault)
@@ -577,8 +592,12 @@ fn check_detects(d: Dir, c: Clock) -> Result[(), Error] waits {
 @test
 fn disk_test_scrub_paced_mixed_pack_bytes(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
+    if manifest.ceil_millis_ratio(18446744073709551614u64, 18446744073709551615u64) != 1000 {
+        fail("the largest legal rates still debit a full second for one byte below the rate")
+    }
     let path = disk_test_directory(d)
-    let mut db = open_funded(tasks, path, c, r, l96_tiered_options(182375272u64, 65536, 500)?)?
+    let mut options = l96_tiered_options(182375272u64, 65536, 500)?
+    let mut db = open_funded(tasks, path, c, r, options)?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     l96_put_bytes(mut db, rows, 0, l96_blob_value(1, 32))?
@@ -596,16 +615,20 @@ fn disk_test_scrub_paced_mixed_pack_bytes(d: Dir, c: Clock, r: Random, tasks: Ta
         4u8) {
         fail("paced scrub needs Memory pages and Tiered pages and blobs")
     }
+    let generation = tour.generation
+    drop(take tour)
+    close(take db)?
     // At a one-second target the unclamped rate equals the sealed byte count.
     for (min_rate, max_rate, expected_rate) in[(1u64, 2 * total, total), (total + 1, 2 * total,
         total + 1), (1u64, total - 1, total - 1)] {
-        let config = ScrubConfig(target_ms: 1000u64, max_rate_bps: max_rate, slice_bytes: 1u64,
-            min_rate_bps: min_rate)
-        let mut pacer = begin_scrub_pacer(db, config, 0u64)?
-        let step = scrub_pacer_step(mut pacer, mut db, 0u64)?
+        options.scrub_pace = Some(ScrubConfig(target_ms: 1000u64, max_rate_bps: max_rate,
+            slice_bytes: 1u64, min_rate_bps: min_rate))
+        let mut reopened = open_funded(tasks, path, c, r, options)?
+        let mut pacer = begin_scrub_pacer(reopened, 0u64)?
+        let step = scrub_pacer_step(mut pacer, mut reopened, 0u64)?
         let status = step.status
-        if !step.stepped || !status.active || status.generation != Some(tour.generation) ||
-            list.len(step.faults) != 0 {
+        if !step.stepped || !status.active || status.generation != Some(generation) || list.len(
+            step.faults) != 0 {
             fail("paced scrub must start a clean slice of the leased generation")
         }
         if status.estimated_bytes != total || status.rate_bps != expected_rate {
@@ -620,9 +643,10 @@ fn disk_test_scrub_paced_mixed_pack_bytes(d: Dir, c: Clock, r: Random, tasks: Ta
             string.push_u64(mut msg, status.rate_bps)
             fail(take msg)
         }
+        drop(take pacer)
+        close(take reopened)?
     }
-    drop(take tour)
-    close(take db)
+    Ok(())
 }
 
 // CLOUD #5 + T13: paced Directory scrub with completion target, actual byte
@@ -634,6 +658,9 @@ fn disk_test_scrub_paced_and_history(d: Dir, r: Random, tasks: Tasks) -> Result[
     let mut wall = take clock_hand
     let path = disk_test_directory(d)
     let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    options.scrub_pace = Some(ScrubConfig(target_ms: 100u64, max_rate_bps: 4000u64,
+        slice_bytes: 512u64, min_rate_bps: 1000u64))
+    options.round_history = 1
     options.pack_bytes = 512
     let mut db = open_funded(tasks, path, time, r, options)?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
@@ -656,15 +683,13 @@ fn disk_test_scrub_paced_and_history(d: Dir, r: Random, tasks: Tasks) -> Result[
         fail("paced scrub fixture needs multiple packs")
     }
     // 1. Infeasible target: rate clamped to max_rate_bps (4000 B/s), target 100 ms.
-    let infeasible = ScrubConfig(target_ms: 100u64, max_rate_bps: 4000u64, slice_bytes: 512u64,
-        min_rate_bps: 1000u64)
-    let mut slow = begin_scrub_pacer(db, infeasible, 1000u64)?
+    let mut slow = begin_scrub_pacer(db, 1000u64)?
     let step1 = scrub_pacer_step(mut slow, mut db, 1000u64)?
     if !step1.stepped || step1.completed != None || !step1.status.active || step1.status.rate_bps !=
         4000u64 {
         fail("infeasible pacer must start active and clamp to max_rate_bps")
     }
-    let expected_debit = manifest.ceil_millis_ratio(step1.status.checked, 4000u64)
+    let expected_debit = (step1.status.checked + 3u64) / 4u64
     if step1.status.next_due_ms != 1000u64 + expected_debit {
         fail("actual byte debit must drive next_due_ms")
     }
@@ -738,9 +763,12 @@ fn disk_test_scrub_paced_and_history(d: Dir, r: Random, tasks: Tasks) -> Result[
     // last_clean_ms, persists round, and surfaces in describe_capture.
     let feasible = ScrubConfig(target_ms: 10000u64, max_rate_bps: 100000u64, slice_bytes: 1024u64,
         min_rate_bps: 10000u64)
+    close(take db)?
+    options.scrub_pace = Some(feasible)
+    let mut reopened = open_funded(tasks, path, time, r, options)?
     let mut now = 2000u64
     clock.set_wall(mut wall, now)
-    let mut pacer = begin_scrub_pacer(db, feasible, now)?
+    let mut pacer = begin_scrub_pacer(reopened, now)?
     let mut done_round: Option[ScrubRound] = None
     let mut guard = 0u64
     while let None = done_round {
@@ -748,7 +776,7 @@ fn disk_test_scrub_paced_and_history(d: Dir, r: Random, tasks: Tasks) -> Result[
         if guard > 10000u64 {
             fail("feasible paced tour did not finish")
         }
-        let res = scrub_pacer_step(mut pacer, mut db, now)?
+        let res = scrub_pacer_step(mut pacer, mut reopened, now)?
         if let Some(round) = res.completed {
             done_round = Some(round)
         } else {
@@ -799,7 +827,7 @@ fn disk_test_scrub_paced_and_history(d: Dir, r: Random, tasks: Tasks) -> Result[
         if guard > 10000u64 {
             fail("faulty paced tour did not finish")
         }
-        let res = scrub_pacer_step(mut pacer, mut db, now)?
+        let res = scrub_pacer_step(mut pacer, mut reopened, now)?
         for fault in res.faults {
             if scrub_fault_is(fault, live_data_pack, 72, Checksum)? {
                 saw_damage = true
@@ -818,13 +846,16 @@ fn disk_test_scrub_paced_and_history(d: Dir, r: Random, tasks: Tasks) -> Result[
     if !faulty_round.complete || faulty_round.faults == 0u64 || !saw_damage {
         fail("faulty tour must report the corrupted pack frame")
     }
-    trust_opt_out("scrub/paced-history", mut db)
+    trust_opt_out("scrub/paced-history", mut reopened)
     let after_fault = scrub_pacer_status(pacer, now)
     if after_fault.last_clean_ms != Some(clean_round.ended_ms) {
         fail("faulty tour must never refresh last_clean_ms")
     }
-    let Some(final_hist) = scrub_history(db)? else {
+    let Some(final_hist) = scrub_history(reopened)? else {
         fail("SCRUB history missing after faulty round")
+    }
+    if list.len(final_hist.rounds) != 1 || final_hist.rounds[0] != faulty_round {
+        fail("one-round history must trim the old clean round from the recent list")
     }
     if final_hist.last_clean_ms != Some(clean_round.ended_ms) || final_hist.last_clean_round !=
         Some(clean_round) {
@@ -833,5 +864,5 @@ fn disk_test_scrub_paced_and_history(d: Dir, r: Random, tasks: Tasks) -> Result[
     if last_complete_scrub_round(final_hist) != Some(faulty_round) {
         fail("last_complete_scrub_round must report the latest completed round")
     }
-    close(take db)
+    close(take reopened)
 }

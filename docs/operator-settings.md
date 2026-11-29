@@ -76,6 +76,48 @@ Runner binds this setting at Place activation. The Place owner can override the 
 
 Sets the leading retry field in each completing initial SSE batch. Refuses values outside the input type.
 
+<a id="place-upkeep-idle-pack-scrub"></a>
+
+## `place.upkeep.idle_pack_scrub`
+
+Runner binds this `bool` at Place activation. The default is true. False skips idle pack tours, their reads and their leases. Explicit inspection remains available. Other input types refuse.
+
+<a id="store-scrub-target-ms"></a>
+
+## `store.scrub.target_ms`
+
+Store binds this `u64` at open. Directory paced tours. Required from the Store owner for pacing. Positive completion target in milliseconds.
+
+<a id="store-scrub-min-rate-bps"></a>
+
+## `store.scrub.min_rate_bps`
+
+Store binds this `u64` at open. Directory paced tours. Required from the Store owner for pacing. Positive minimum in bytes per second, at most max_rate_bps.
+
+<a id="store-scrub-max-rate-bps"></a>
+
+## `store.scrub.max_rate_bps`
+
+Store binds this `u64` at open. Directory paced tours. Required from the Store owner for pacing. Positive maximum in bytes per second, at least min_rate_bps.
+
+<a id="store-scrub-slice-bytes"></a>
+
+## `store.scrub.slice_bytes`
+
+Store binds this `u64` at open. Directory paced tours. Required from the Store owner for pacing. Positive examined-byte budget per step. A step may overshoot by one unit.
+
+<a id="store-scrub-round-history"></a>
+
+## `store.scrub.round_history`
+
+Store binds this `u64` at open. Directory. Defaults to 64 recent rounds. Accepts zero through 64. The next recorded round trims the history and retains the last clean round separately.
+
+<a id="store-diagnostic-journal-timing"></a>
+
+## `store.diagnostic.journal_timing`
+
+Store binds this `bool` at open. Directory. Defaults to false. True collects group and ticket timing and the frame histogram for this open. False reports the observation as unavailable.
+
 <a id="store-resident-limit"></a>
 
 ## `store.resident_limit`

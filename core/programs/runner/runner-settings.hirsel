@@ -6,9 +6,27 @@ pub type Settings {
 }
 
 pub type Place {
+    upkeep: Option[Upkeep],
     http: Option[Http],
     keyed: Option[Keyed],
     call_window: Option[CallWindow],
+}
+
+pub type Upkeep {
+    idle_pack_scrub: Option[bool],
+}
+
+type Switch {
+    key: String,
+    anchor: String,
+    default_value: bool,
+    effect: String,
+}
+
+fn idle_scrub_switch() -> Switch {
+    Switch(key: "place.upkeep.idle_pack_scrub", anchor: "place-upkeep-idle-pack-scrub",
+        default_value: true,
+        effect: "False skips idle pack tours, their reads and their leases. Explicit inspection remains available.")
 }
 
 pub type Keyed {
@@ -57,6 +75,7 @@ pub type Refusal = Data(document: String, place: String, detail: std.data.DataEr
     source: Source, key: String, period_ns: u64, now_ns: u64)
 
 pub opaque type BoundPlace: shareable + send {
+    idle_pack_scrub: bool,
     http: HttpPolicy,
     recovery_ns: u64,
     max_refusals: u8,
@@ -188,10 +207,22 @@ pub fn http_policy(settings: BoundPlace) -> HttpPolicy {
 }
 
 pub fn defaults() -> BoundPlace {
-    BoundPlace(http: http_defaults(), recovery_ns: recover_ms().default_value * NS_PER_MS,
-        max_refusals: int.narrow(recover_max().default_value), first_tick: None, window: Window(
+    BoundPlace(idle_pack_scrub: idle_scrub_switch().default_value, http: http_defaults(),
+        recovery_ns: recover_ms().default_value * NS_PER_MS, max_refusals: int.narrow(
+        recover_max().default_value), first_tick: None, window: Window(
         calls: window_calls().default_value, byte_count: window_bytes().default_value,
         reclaim_ns: reclaim_delay().default_value * NS_PER_MS), window_origin: None)
+}
+
+fn scrub_assignment(input: Option[Upkeep]) -> Option[bool] {
+    match input {
+        Some(s) => s.idle_pack_scrub,
+        None => None,
+    }
+}
+
+pub fn idle_pack_scrub(settings: BoundPlace) -> bool {
+    settings.idle_pack_scrub
 }
 
 pub fn call_window(settings: BoundPlace) -> Window {
@@ -218,12 +249,14 @@ pub fn read(input: Bytes, limits: std.data.Limits, document: String, place: Stri
     resolve(settings, document, place, declared_places, now_ns)
 }
 
+pub type StoreRefusal = StoreData(std.data.DataError) | RequiredOwner(binding: String, key: String)
+
 /// Select the Store by its deployment binding before its opener binds the
 /// share, the recorded genesis settings and its authority.
 pub fn read_store(input: Bytes, limits: std.data.Limits, binding: String) -> Result[store.Settings,
-    std.data.DataError] {
+    StoreRefusal] {
     let witness: std.data.Witness[Settings] = std.data.witness("operator")
-    let document = std.data.decode(witness, input, limits)?
+    let document = std.data.decode(witness, input, limits) ?=> StoreData
     let empty = store.default_settings()
     let template: store.Settings = match document.store_template {
         Some(value) => clone(value),
@@ -236,7 +269,9 @@ pub fn read_store(input: Bytes, limits: std.data.Limits, binding: String) -> Res
         },
         None => empty,
     }
-    Ok(store.overlay_settings(instance, template))
+    let selected_store = store.overlay_settings(instance, template) ?=> |take field| RequiredOwner(
+        binding: clone(binding), key: take field)
+    Ok(take selected_store)
 }
 
 fn selected[T: plain](instance: Option[T], template: Option[T], default_value: T) -> (T, Source) {
@@ -256,7 +291,7 @@ fn range(setting: Setting, value: u64, source: Source, document: String, place: 
 
 pub fn resolve(settings: Settings, document: String, place: String, declared_places: List[String],
     now_ns: u64) -> Result[BoundPlace, Refusal] {
-    let empty = Place(http: None, keyed: None, call_window: None)
+    let empty = Place(upkeep: None, http: None, keyed: None, call_window: None)
     let template: Place = match settings.place_template {
         Some(template) => clone(template),
         None => empty,
@@ -308,8 +343,10 @@ pub fn resolve(settings: Settings, document: String, place: String, declared_pla
         place)?
     let (window, take origin) = resolve_window(instance.call_window, template.call_window, document,
         place, now_ns)?
-    Ok(BoundPlace(http, recovery_ns: period_ns, max_refusals: count, first_tick: Some(first_tick),
-        window, window_origin: Some(take origin)))
+    let (scrub_enabled, _) = selected(scrub_assignment(instance.upkeep), scrub_assignment(
+        template.upkeep), idle_scrub_switch().default_value)
+    Ok(BoundPlace(idle_pack_scrub: scrub_enabled, http, recovery_ns: period_ns, max_refusals: count,
+        first_tick: Some(first_tick), window, window_origin: Some(take origin)))
 }
 
 fn resolve_window(instance: Option[CallWindow], template: Option[CallWindow], document: String,
@@ -379,5 +416,19 @@ pub fn reference() -> String {
         string.push(mut output, setting.refusal)
         string.push(mut output, "\n")
     }
+    let switch = idle_scrub_switch()
+    string.push(mut output, "\n<a id=\"")
+    string.push(mut output, switch.anchor)
+    string.push(mut output, "\"></a>\n\n## `")
+    string.push(mut output, switch.key)
+    string.push(mut output, "`\n\nRunner binds this `bool` at Place activation. The default is ")
+    string.push(mut output, if switch.default_value {
+        "true"
+    } else {
+        "false"
+    })
+    string.push(mut output, ". ")
+    string.push(mut output, switch.effect)
+    string.push(mut output, " Other input types refuse.\n")
     take output
 }

@@ -7,6 +7,7 @@ pub opaque type GroupHead {
     max_frames: u32,
     max_bytes: u64,
     clock: Clock,
+    sample: fn(Clock) -> u64,
     mark: core.Cell[GroupMark]
 }
 
@@ -27,17 +28,26 @@ pub fn group_storage(reserve: u64) -> u64 {
         bytes[GroupMark]))
 }
 
-pub fn group_head(group_commits: u32, group_bytes: u32, header: Bytes, clock: Clock,
+pub fn group_head(group_commits: u32, group_bytes: u32, header: Bytes, clock: Clock, timing: bool,
     take returned: Receiver[Bytes]) -> GroupHead {
     let limit = group_payload(int.widen(group_bytes))
     let room = journal_group_room(limit)
     let (take first, take spare) = bytebuf.file_pair(room)
     let mut active = take first
     list.append(mut active, header)
+    let sample: fn(Clock) -> u64 = if timing {
+        host.mono_ns
+    } else {
+        unmeasured
+    }
     GroupHead(active: cell.new(take active), spare: cell.new(Some(take spare)),
-        returned: take returned, max_frames: group_commits, max_bytes: limit, clock: clock,
+        returned: take returned, max_frames: group_commits, max_bytes: limit, clock, sample,
         mark: cell.new(GroupMark(frames: 0, prefix: int.truncate(list.len(header)), size: 0,
         last_frame: 0)))
+}
+
+fn unmeasured(_clock: Clock) -> u64 {
+    0
 }
 
 fn acquire_spare(group: GroupHead, wait: bool) -> Result[Option[Bytes], types.Failure] waits {
@@ -81,7 +91,7 @@ pub fn seal_group_keep(group: GroupHead, sender: Sender[DirJournalMsg], wait: bo
     cell.set(group.mark, GroupMark(frames: 0, prefix: int.truncate(used % 4096), size: 0,
         last_frame: mark.last_frame))
     match channel.send(sender, Group(take sealed, mark.last_frame, mark.size, mark.frames, reason,
-        host.mono_ns(group.clock))) {
+        (group.sample)(group.clock))) {
         Ok(()) => Ok(()),
         Error(_) => Error(Poisoned(Closed)),
     }
@@ -137,7 +147,7 @@ pub fn append_frame(group: GroupHead, sender: Sender[DirJournalMsg], take raw: B
         cell.set(group.active, take next)
         cell.set(group.mark, GroupMark(frames: 0, prefix: int.truncate(tail), size: 0,
             last_frame: number))
-        return match channel.send(sender, Oversized(take block, take raw, number, host.mono_ns(
+        return match channel.send(sender, Oversized(take block, take raw, number, (group.sample)(
             group.clock))) {
             Ok(()) => Ok(()),
             Error(_) => Error(Poisoned(Closed)),

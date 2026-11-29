@@ -406,7 +406,7 @@ fn w3c_rig_on(take backing: store.Db, tasks: Tasks, clock: Clock, random: Random
         r: take entries, h: arc.new(W3cHandles(data: data)), out: take to_pub, busy: map.new(),
         waiting: list.new(), group: list.new(), last: None, held: list.new(), wakes: false,
         minted: 0u64, cut: false, trigger_drive: None, parked: list.new(), recovery: None,
-        session: None, upkeep: upkeep())
+        session: None, upkeep: upkeep(true))
     W3cRig(head: take head, owner: take owner, work: wire_work(), requests: take requests,
         releases: take releases, inbox: take inbox, t: t)
 }

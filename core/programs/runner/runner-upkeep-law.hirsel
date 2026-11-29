@@ -64,7 +64,8 @@ fn test_head_builds_demoted_index(random: Random, tasks: Tasks) -> Result[(), st
     let mut hd = Head(db: take db, publish_images: true, anonymous: anonymous_streams(),
         r: take entries, h: arc.new(()), out: take out, busy: map.new(), waiting: list.new(),
         group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64, cut: false,
-        trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep())
+        trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
+        true))
     let driving = task.spawn(tasks, bytes 65536u64, (take clock_handle, take to_head),
         upkeep_law_finish)
     let mut no_triggers: Option[triggers.Tables] = None
@@ -114,7 +115,8 @@ fn test_head_sweeps_log_retention(random: Random, tasks: Tasks) -> Result[(), st
     let mut hd = Head(db: take db, publish_images: true, anonymous: anonymous_streams(),
         r: take entries, h: arc.new(()), out: take out, busy: map.new(), waiting: list.new(),
         group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64, cut: false,
-        trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep())
+        trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
+        true))
     let driving = task.spawn(tasks, bytes 65536u64, (take clock_handle, take to_head),
         upkeep_law_finish)
     let mut no_triggers: Option[triggers.Tables] = None
@@ -146,20 +148,99 @@ fn test_head_sweeps_log_retention(random: Random, tasks: Tasks) -> Result[(), st
 fn test_upkeep_rest_at_max_store_time(d: Dir, random: Random, tasks: Tasks) -> Result[(),
     store.Error] waits {
     let max = 18446744073709551615u64
-    let (time, take clock_hand) = provide.clock(0, max - 3600000u64)
+    let (time, take clock_hand) = provide.clock(37470, max - 3600000u64)
     let mut wall = take clock_hand
     let mut name = string.with_capacity(32u64)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
     let options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
-    let db = store.open(tasks, dir, time, random, options)?
+    let mut db = store.open(tasks, dir, time, random, options)?
+    let mut schema = store.declare(db, Migrate)?
+    let declaration = store.declare_table(mut schema, "rows", std.codec.key_u64(),
+        std.codec.of_u64())?
+    let rows = store.finish(mut schema, take declaration)?
+    let _ = store.seal(mut db, take schema)?
+    let Committed(_) = store.run(mut db, None, rows, fn(mut tx, handle) -> Result[(), store.Error] {
+        store.put(mut tx, handle, 0u64, 7u64)
+    })? else {
+        fail("scrub fixture row did not commit")
+    }
+    let _ = store.checkpoint(mut db)?
+    let mut damaged: Option[(String, Bytes)] = None
+    for entry in result.unwrap(std.dir.list(dir, None)) {
+        if string.starts_with(entry.name, "p-") {
+            let raw = result.unwrap(std.file.read_bounded(dir, entry.name, 1048576))
+            let mut damaged_bytes: Bytes = clone(raw)
+            damaged_bytes[80] = damaged_bytes[80] ^ 1u8
+            result.unwrap(std.file.write(dir, entry.name, damaged_bytes))
+            damaged = Some((clone(entry.name), take raw))
+            break
+        }
+    }
+    let Some((take pack, take original)) = take damaged else {
+        fail("scrub fixture has no sealed pack")
+    }
     let (out, _from): (Sender[PubIn], Receiver[PubIn]) = channel.new(1u64)
     let entries: Registry[(), ()] = registry()
+    let mut store_limits = recovery_settings_limits()
+    store_limits.collection = 64
+    for (template, key) in[(
+        b"operator.Settings(store_template: Some(Settings(scrub: Some(ScrubSettings(target_ms: Some(1))))))",
+        "store.scrub.target_ms"), (
+        b"operator.Settings(store_template: Some(Settings(scrub: Some(ScrubSettings(min_rate_bps: Some(1))))))",
+        "store.scrub.min_rate_bps"), (
+        b"operator.Settings(store_template: Some(Settings(scrub: Some(ScrubSettings(max_rate_bps: Some(1))))))",
+        "store.scrub.max_rate_bps"), (
+        b"operator.Settings(store_template: Some(Settings(scrub: Some(ScrubSettings(slice_bytes: Some(1))))))",
+        "store.scrub.slice_bytes")] {
+        match operator.read_store(template, store_limits, "orders") {
+            Error(RequiredOwner(binding, key: field)) if binding == "orders" && field == key => (),
+            Error(StoreData(std.data.DataError(reason: Invalid(take why), ..))) => fail(take why),
+            Error(StoreData(std.data.DataError(reason: Limit(take why), ..))) => fail(take why),
+            _ => fail("a host template supplied an owner-required pacing setting"),
+        }
+    }
+    let input =
+        b"operator.Settings(place_template: Some(Place(upkeep: Some(Upkeep(idle_pack_scrub: Some(true))))), places: Some([(\"checkout\", Place(upkeep: Some(Upkeep(idle_pack_scrub: Some(false)))))]))"
+    let mut declared_places: List[String] = list.new()
+    list.push(mut declared_places, string.from("checkout"))
+    let settings = result.unwrap(operator.read(input, recovery_settings_limits(), "serving.hcfg",
+        "checkout", declared_places, 0))
     let mut hd = Head(db: take db, publish_images: true, anonymous: anonymous_streams(),
         r: take entries, h: arc.new(()), out: take out, busy: map.new(), waiting: list.new(),
         group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64, cut: false,
-        trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep())
+        trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
+        operator.idle_pack_scrub(settings)))
+    clock.advance_to(mut wall, 37471)
+    let _ = host.mono_ns(time)
+    let worked = upkeep_scrub(mut hd)?
+    clock.advance_to(mut wall, 37472)
+    let _ = host.mono_ns(time)
+    if worked || hd.upkeep.tours != 0 || store.scrub_history(hd.db)? != None {
+        fail("disabled idle scrub started a round")
+    }
+    if let Some(_) = hd.upkeep.tour {
+        fail("disabled idle scrub kept a tour lease")
+    }
+    let mut manual = store.begin_scrub(mut hd.db)?
+    let checked = store.scrub_step(mut manual, 1048576)?
+    if checked.next != None || list.len(checked.faults) != 1 || checked.faults[0].file != pack ||
+        checked.faults[0].offset != 72 {
+        fail("manual inspection missed the damaged pack while idle scrub was disabled")
+    }
+    match checked.faults[0].why {
+        Checksum => (),
+        _ => fail("manual inspection must report a checksum fault"),
+    }
+    drop(take manual)
+    hd.upkeep = upkeep(operator.idle_pack_scrub(operator.defaults()))
     for count in 1u64 .. 3u64 {
         let _ = upkeep_scrub(mut hd)?
+        if hd.upkeep.scrub_faults != 1 {
+            fail("enabled idle tour must report the damaged frame exactly once")
+        }
+        if count == 1 {
+            result.unwrap(std.file.write(dir, pack, original))
+        }
         let _ = upkeep_walk(mut hd)?
         if hd.upkeep.tours != count || hd.upkeep.walks != count {
             fail("one scrub and walk must finish at each representable due time")
@@ -187,7 +268,8 @@ fn upkeep_law_serve(take db: store.Db, take clock_handle: ClockHand, tasks: Task
     let mut hd = Head(db: take db, publish_images: true, anonymous: anonymous_streams(),
         r: take entries, h: arc.new(()), out: take out, busy: map.new(), waiting: list.new(),
         group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64, cut: false,
-        trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep())
+        trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
+        true))
     let driving = task.spawn(tasks, bytes 65536u64, (take clock_handle, take to_head),
         upkeep_law_finish)
     let mut no_triggers: Option[triggers.Tables] = None
@@ -344,7 +426,7 @@ fn head_interleaves_projector_under_load(random: Random) -> Result[(), store.Err
         r: take entries, h: arc.new(store.copy_env(rows)), out: take out, busy: map.new(),
         waiting: list.new(), group: list.new(), last: None, held: list.new(), wakes: false,
         minted: 0u64, cut: false, trigger_drive: None, parked: list.new(), recovery: None,
-        session: None, upkeep: upkeep())
+        session: None, upkeep: upkeep(true))
     let mut no_triggers: Option[triggers.Tables] = None
     let _ = serve_head(mut head, take from_head, None, mut no_triggers)?
     let Head(db: take kept, ..) = take head

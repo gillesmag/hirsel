@@ -136,7 +136,8 @@ fn promise_resumes_once(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     let mut head = Head(db: take reopened, publish_images: true, anonymous: anonymous_streams(),
         r: take reg, h: arc.new(take h), out: take to, busy: map.new(), waiting: list.new(),
         group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64, cut: false,
-        trigger_drive: Some(take drive), parked: list.new(), recovery: None, session: None, upkeep: upkeep())
+        trigger_drive: Some(take drive), parked: list.new(), recovery: None, session: None,
+        upkeep: upkeep(true))
     for _ in 0u64 .. 4u64 {
         if !result.unwrap(advance_triggers(mut head)) {
             return Error(())
