@@ -87,8 +87,8 @@ fn accept_session[C: send, K: send](take x: WireAccept[C], take ingress: K) -> R
 
 type ServeInput: send = Arrived(Arrival, u64) | AcceptEnded(NetError) | OwnerReady(u64, Sender[
     WireEvent], Sender[()]) | OwnerEnded(u64, u64) | ServeStart | ServeWake | ServeRetire
-    | CheckServeIdle | AcceptIdle | SessionOpening(Box[SessionOpening]) | SessionDecided(u64,
-    SessionDecision) | SessionClosed(u64) | SessionEnding(u64, CloseCause) | HttpReserve(Box[
+    | CheckServeIdle | AcceptIdle | SessionOpening(Box[SessionOpening]) | SessionDecided(Box[
+    SessionOpen]) | SessionClosed(u64) | SessionEnding(u64, CloseCause) | HttpReserve(Box[
     HttpReservation])
 
 type OwnerControl: send {
@@ -493,8 +493,9 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
                     lifecycle, time)
                 start_session_open(mut tracked, box.unbox(take opening), to, allowed)
             },
-            SessionDecided(id, decision) => if let Some(mut tracked) = session_owners {
-                finish_session_open(mut tracked, id, decision, to)
+            SessionDecided(take decided) => if let Some(mut tracked) = session_owners {
+                let SessionOpen(owner, decision, ..) = box.unbox(take decided)
+                finish_session_open(mut tracked, owner, decision, to)
             },
             SessionEnding(id, cause) => if let Some(mut tracked) = session_owners {
                 if map.contains(tracked.admissions, id) && !map.contains(tracked.reasons, id) {

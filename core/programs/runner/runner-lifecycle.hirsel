@@ -194,19 +194,22 @@ fn session_table(db: store.Db) -> Result[SessionTable, store.Error] {
 type SessionDecision: send = Accepted(SessionId) | Denied | Unavailable
 
 type SessionOpen: send {
-    caller: Caller,
     owner: u64,
-    supervisor: Sender[ServeInput]
+    opening: Option[(Caller, Sender[ServeInput])],
+    // Reuse the request's backing to return the decision after commit.
+    decision: SessionDecision,
 }
 
-fn open_session[G: send, H: shareable + inert + send](mut hd: Head[G, H], request: SessionOpen,
-    closed: bool) -> Result[bool, store.Error] waits {
+fn open_session[G: send, H: shareable + inert + send](mut hd: Head[G, H], take pending: Box[
+    SessionOpen], closed: bool) -> Result[bool, store.Error] waits {
+    let mut request = take pending
+    let (take caller, take supervisor) = option.unwrap(replace(mut request.opening, None))
     let hooks = match hd.r.lifecycle {
         Some(prior) => arc.share(prior),
         None => return Error(Missing("session hook")),
     }
     if closed {
-        let _ = channel.send(request.supervisor, SessionDecided(request.owner, Unavailable))
+        let _ = channel.send(supervisor, SessionDecided(take request))
         return Ok(false)
     }
     let steps = match hooks.connect {
@@ -218,7 +221,7 @@ fn open_session[G: send, H: shareable + inert + send](mut hd: Head[G, H], reques
         None => None,
     }
     let body = OpenSessionBody(handles: arc.share(hd.h), hooks: arc.share(hooks), debt: take debt,
-        caller: clone(request.caller))
+        caller: take caller)
     let decided = store.run(mut hd.db, Some(steps), take body, admit_session)?
     let reply: SessionDecision = match take decided {
         Committed(done) => {
@@ -237,7 +240,8 @@ fn open_session[G: send, H: shareable + inert + send](mut hd: Head[G, H], reques
         Accepted(_) => true,
         _ => false
     }
-    let _ = channel.send(request.supervisor, SessionDecided(request.owner, take reply))
+    request.decision = reply
+    let _ = channel.send(supervisor, SessionDecided(take request))
     Ok(accepted)
 }
 
@@ -385,7 +389,8 @@ fn start_session_open(mut state: SessionOwners, take opening: SessionOpening, su
         let _ = channel.try_send(waiting, Unavailable)
         return
     }
-    let request = SessionOpen(caller: take caller, owner, supervisor: channel.sender(supervisor))
+    let request = SessionOpen(owner, opening: Some((take caller, channel.sender(supervisor))),
+        decision: Unavailable)
     if let Error(_) = channel.try_send(state.head, OpenSession(box.new(take request))) {
         let _ = channel.try_send(waiting, Unavailable)
         return
@@ -675,7 +680,10 @@ fn run_http_sessions(take hub: HttpSessionHub) waits {
             },
             SessionOpening(take opening) => start_session_open(mut state, box.unbox(take opening),
                 to, !retired),
-            SessionDecided(id, decision) => finish_session_open(mut state, id, decision, to),
+            SessionDecided(take decided) => {
+                let SessionOpen(owner, decision, ..) = box.unbox(take decided)
+                finish_session_open(mut state, owner, decision, to)
+            },
             SessionEnding(id, reason) => finish_session_owner(mut state, id, reason, to),
             SessionClosed(id) => session_closed(mut state, id),
             ServeRetire => {

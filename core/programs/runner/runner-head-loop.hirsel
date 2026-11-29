@@ -101,7 +101,7 @@ fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take i
                 continue
             },
             Some(OpenSession(take request)) => {
-                if open_session(mut head, box.unbox(take request), closed || !none(pause))? {
+                if open_session(mut head, take request, closed || !none(pause))? {
                     live_sessions += 1u64
                 }
                 continue
