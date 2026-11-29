@@ -289,7 +289,7 @@ impl Driver {
         let (mut editor, mut dev) = match reuse {
             CheckReuse::Ordinary => (None, None),
             CheckReuse::Editor(cache, check) => (Some((cache, check)), None),
-            CheckReuse::Dev(build) => (None, Some(build)),
+            CheckReuse::Dev(build, key) => (None, Some((build, key))),
         };
         let trace_work = meter.trace_build;
         request.inputs.normalise(request.manifest.as_deref());
@@ -358,8 +358,8 @@ impl Driver {
             &request.entry,
             &program_exports,
         ))?);
-        if let Some(build) = &mut dev
-            && build.matches_active(snapshot, &resolution_inputs)?
+        if let Some((build, Some(key))) = &mut dev
+            && build.matches_active(key, snapshot, &resolution_inputs)?
         {
             return Ok(Checked::Unchanged);
         }
@@ -438,7 +438,7 @@ impl Driver {
                     *mode,
                     derive.as_ref(),
                 )?
-            } else if let Some(build) = &mut dev {
+            } else if let Some((build, _)) = &mut dev {
                 build.parse.parse(
                     parse_prefix.as_mut().unwrap(),
                     &mut symbols,

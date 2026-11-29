@@ -14,7 +14,10 @@ pub(super) enum CheckReuse<'a, 'cache> {
         &'a mut crate::lsp::cache::Cache,
         &'a mut crate::lsp::cache::Check,
     ),
-    Dev(&'a mut DevBuild<'cache>),
+    Dev(
+        &'a mut DevBuild<'cache>,
+        Option<&'a request_record::Request>,
+    ),
 }
 
 /// A request's check: its product with the key of its request record, or
@@ -147,8 +150,10 @@ impl Driver {
         request: CheckRequest,
         meter: &mut Meter,
         build: &mut DevBuild<'_>,
+        key: Option<&request_record::Request>,
+        record: Option<&request_record::Request>,
     ) -> io::Result<Checked> {
-        self.check_reusing(request, meter, None, CheckReuse::Dev(build))
+        self.check_reusing(request, meter, record, CheckReuse::Dev(build, key))
     }
 
     fn check_reusing(

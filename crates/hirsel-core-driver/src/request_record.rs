@@ -41,14 +41,8 @@ pub(crate) struct Limits {
 }
 impl Limits {
     pub(crate) fn current() -> Self {
-        let mut data = libc::rlimit {
-            rlim_cur: 0,
-            rlim_max: 0,
-        };
-        // SAFETY: getrlimit writes the struct it is given.
-        unsafe { libc::getrlimit(libc::RLIMIT_DATA, &mut data) };
         Self {
-            data: data.rlim_cur,
+            data: hirsel_guard::limit().unwrap_or(u64::MAX),
             host: hirsel_guard::admission::host_budget().1,
         }
     }

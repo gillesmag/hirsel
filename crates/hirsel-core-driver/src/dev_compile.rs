@@ -109,7 +109,6 @@ impl Drop for Compiler {
 /// One build and the parse cache shared by the dev session's requests.
 pub(crate) struct Build<'a> {
     pub(crate) parse: &'a mut ParseCache,
-    pub(crate) request: Option<request_record::Request>,
     active: Option<ContentHash>,
     candidate: Option<ContentHash>,
     unchanged: bool,
@@ -118,12 +117,10 @@ pub(crate) struct Build<'a> {
 impl Build<'_> {
     pub(crate) fn matches_active(
         &mut self,
+        request: &request_record::Request,
         snapshot: ContentHash,
         inputs: &CorpusManifest,
     ) -> io::Result<bool> {
-        let Some(request) = &self.request else {
-            return Ok(false);
-        };
         // The ordinary request may reuse checks across a change to an
         // authority ceiling and apply the new policy afterwards. Skipping
         // the whole build requires the ceilings and published pins too.
@@ -171,7 +168,6 @@ fn work() -> Result<(), Error> {
         line.clear();
         let mut build = Build {
             parse: &mut parse,
-            request: None,
             active,
             candidate: None,
             unchanged: false,

@@ -45,7 +45,7 @@ fn run_compiler_request(
     package_input: PackageInput,
     remote: Option<Arc<Remote>>,
     capture: Option<&mut Option<crate::test_run::Snapshot>>,
-    mut dev: Option<&mut launch::dev::compiler::Build<'_>>,
+    dev: Option<&mut launch::dev::compiler::Build<'_>>,
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
     let historical = capture.is_some();
     let conclude = |outcome| {
@@ -850,30 +850,25 @@ fn run_compiler_request(
         None
     };
     let variant = (source_core, source_std, core_product.is_some());
-    // A recipe build needs a request key only when dev compares it with the serving image.
-    let record = match (&mut prepared, &mut dev) {
-        (Some(Ok(options)), Some(build)) => {
-            build.request =
-                crate::request_record::Request::new(command, variant, Some(options)).ok();
-            None
-        }
-        _ if command == "image"
-            || pack_check
-            || test_command
-            || static_laws
-            || recipe_command
-            || !grants.foreign.is_empty()
-            || inspection.is_some()
-            || foreign_replay =>
-        {
-            None
-        }
-        (Some(Ok(options)), _) if options.logical_charge_report.is_none() => {
+    let recordable = command != "image"
+        && !pack_check
+        && !test_command
+        && !static_laws
+        && (!recipe_command || dev.is_some())
+        && grants.foreign.is_empty()
+        && inspection.is_none()
+        && !foreign_replay
+        && !charge_observation;
+    // Dev also compares the candidate key with the serving image when the
+    // build is ineligible for request records.
+    let request_key = match &mut prepared {
+        Some(Ok(options)) if dev.is_some() || recordable => {
             crate::request_record::Request::new(command, variant, Some(options)).ok()
         }
-        (Some(_), _) => None,
-        (None, _) => Some(crate::request_record::Request::new(command, variant, None)?),
+        None if recordable => Some(crate::request_record::Request::new(command, variant, None)?),
+        _ => None,
     };
+    let record = request_key.as_ref().filter(|_| recordable);
     let mut driver = Driver::default();
     let (checked, image) = if command == "image" {
         let (product, image) = driver.produce_image(request, &mut meter)?;
@@ -905,8 +900,10 @@ fn run_compiler_request(
         }
         meter.trace_build = recipe_command && crate::meter::trace::enabled();
         let checked = request.and_then(|request| match dev {
-            Some(build) => driver.check_for_dev(request, &mut meter, build),
-            None => driver.check_recorded(request, &mut meter, record.as_ref()),
+            Some(build) => {
+                driver.check_for_dev(request, &mut meter, build, request_key.as_ref(), record)
+            }
+            None => driver.check_recorded(request, &mut meter, record),
         });
         let checked = output::check_result(checked, &sources, command, json)?;
         (checked, None)
@@ -1243,7 +1240,7 @@ fn run_compiler_request(
     // A request that stopped is never recorded, except for the output
     // write after a stored build.
     if let Some(key) = key
-        && let Some(record) = &record
+        && let Some(record) = record
         && (output.stopped.is_none() || undelivered.is_some())
         && let Some(value) = crate::request_record::Value::of(crate::request_record::Answer {
             product: &product,

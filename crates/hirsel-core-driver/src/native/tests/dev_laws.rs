@@ -37,9 +37,8 @@ impl Fixture {
         let options = super::native_options(super::Backend::Cranelift, law.dir.path());
         let testdata = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/testdata");
         // The //:dev-fixture-cache action lays out this workspace with the same
-        // script and builds it as the dev child does, so the child's first build
-        // reuses checked bodies and native objects instead of compiling core,
-        // std, runner and store inside the startup wait.
+        // script and seeds the checked bodies and native objects for the dev
+        // child's builds.
         let laid = Command::new("/bin/sh")
             .arg(testdata.join("dev_fixture.sh"))
             .arg(&law.libraries)
@@ -56,15 +55,16 @@ impl Fixture {
             .join("../..")
             .join(std::env::var_os("HIRSEL_DEV_TEST_CACHE").unwrap());
         let copy = match crate::host::HOST_TARGET.os() {
-            hirsel_core_layout::Os::Linux => "cp -R --reflink=auto",
-            hirsel_core_layout::Os::Macos | hirsel_core_layout::Os::Ios => "cp -cR",
+            hirsel_core_layout::Os::Linux => {
+                "cp -R --reflink=auto \"$1\"/. \"$2\" && chmod -R u+w \"$2\""
+            }
+            // The native CI seeder creates its cache as the same user.
+            hirsel_core_layout::Os::Macos | hirsel_core_layout::Os::Ios => "cp -cR \"$1\"/. \"$2\"",
         };
         let seeded = Command::new("/bin/sh")
             .args([
                 "-c",
-                &format!(
-                    "mkdir -p \"$2\" && {copy} \"$1\"/. \"$2\" && chmod -R u+w \"$2\" && chmod 700 \"$2/compiler\""
-                ),
+                &format!("mkdir -p \"$2\" && {copy} && chmod 700 \"$2/compiler\""),
                 "seed",
             ])
             .arg(&seed)
