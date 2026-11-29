@@ -35,6 +35,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 mod exec_helper;
+pub mod link_identity;
 
 const FILE: &str = "hirsel-core-toolchain.json";
 const VERSION: u32 = 8;
@@ -321,11 +322,6 @@ pub(crate) fn spec_url_for(release: Option<&str>, spec_file: &str, anchor: &str)
         .map_or_else(|| "main".to_owned(), |value| format!("v{value}"));
     format!("{REPOSITORY_URL}/blob/{git_ref}/{spec_file}#{anchor}")
 }
-
-/// The compiler identity's source digest, as build.rs computes it, and its law.
-#[cfg(test)]
-#[path = "compiler_source.rs"]
-mod compiler_source;
 
 pub(crate) fn print_version() -> io::Result<()> {
     let executable = compiler_executable()?;

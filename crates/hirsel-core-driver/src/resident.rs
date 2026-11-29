@@ -92,7 +92,7 @@ pub(crate) fn serving() -> bool {
 }
 
 /// The toolchain a process runs, by content: its compiler executable's link
-/// identity ([`crate::reuse::executable_identity`]), read once at load. A
+/// identity ([`crate::installation::link_identity::read`]), read once at load. A
 /// server answers only clients of the same file, so a rebuilt compiler never
 /// talks to its predecessor's server even when both share a compiler identity.
 #[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Copy, Debug)]
@@ -104,7 +104,7 @@ impl Toolchain {
                 hirsel_core_front::cost_scope!("non-check", "compiler executable identity");
                 // The linker has already identified this executable. Read that
                 // immutable note, rather than hashing the whole compiler.
-                crate::reuse::executable_identity(&mut std::fs::File::open(
+                crate::installation::link_identity::read(&mut std::fs::File::open(
                     crate::host::current_image()?,
                 )?)
             });
@@ -117,8 +117,10 @@ impl Toolchain {
     /// The toolchain the executable's file holds now: a rebuilt or replaced
     /// one has another, and a deleted one none.
     fn on_disk() -> io::Result<Self> {
-        crate::reuse::executable_identity(&mut std::fs::File::open(std::env::current_exe()?)?)
-            .map(Self)
+        crate::installation::link_identity::read(
+            &mut std::fs::File::open(std::env::current_exe()?)?,
+        )
+        .map(Self)
     }
     /// The name of its server's `suffix` file: 128 bits of the identity.
     fn file(self, suffix: &str) -> String {

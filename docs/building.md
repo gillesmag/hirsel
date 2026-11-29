@@ -86,11 +86,13 @@ It is a SHA-256 the driver's build script computes over:
 
 - the pins: `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` (the Rust release),
   `tools/native-toolchain/llvm-23.lock` and `tools/native-toolchain/native.lock.json`
-  (the LLVM tree and the link kit);
+  (the LLVM tree and the link kit), and the toolchain product manifest;
 - every file of the driver's crate closure (its path dependencies, normal and build, on
   every target), except each crate's `tests`, `benches` and `examples`;
 - hirsel-llvm's C++ bridge, which hirsel-llvm-lazy compiles;
-- the bundled `core`, `std`, `store` and `runner` sources.
+- the generated operator bindings and the bundle for the compiler's target. The bundle
+  includes the `core`, `std`, `store` and `runner` sources, the Frame schema, and the
+  toolchain package and host settings.
 
 It leaves out:
 

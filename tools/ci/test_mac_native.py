@@ -25,7 +25,7 @@ elif args == ["--list", "--ignored"]:
 else:
     flag, case, threads = args
     assert flag == "--exact" and threads == "--test-threads=1"
-    assert case in ("first", "second")
+    assert case in ("first", "second", "a_link_id_is_not_the_compiler")
     assert os.environ["HIRSEL_JOBS"] == "1"
     assert os.path.isfile(os.environ["HIRSEL_CORE_RT_SCRIPTED_RECORD_ARCHIVE"])
     passed = int(case != os.environ.get("SKIP_CASE"))
@@ -45,6 +45,7 @@ class NativeDriverTest(unittest.TestCase):
         self.scripted_record.touch()
         self.binaries.write_text(json.dumps({
             "harness": str(self.harness),
+            "compiler_identity": str(self.harness),
             "compiler": str(work / "hirsel"),
             "scripted_record": str(self.scripted_record),
         }))
@@ -62,6 +63,7 @@ class NativeDriverTest(unittest.TestCase):
         summary = self.output.getvalue()
         self.assertIn("PASS first\n", summary)
         self.assertIn("PASS second\n", summary)
+        self.assertIn("PASS a_link_id_is_not_the_compiler\n", summary)
         self.assertIn("2/2 default driver tests passed.", summary)
         self.assertIn("1 explicitly ignored driver tests\nopt_in\n", summary)
         self.assertIn("launcher::laws::cgroup_lifecycle (Linux cgroups)", summary)

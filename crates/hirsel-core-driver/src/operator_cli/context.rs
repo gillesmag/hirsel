@@ -228,7 +228,7 @@ impl Target {
         }
         self.incarnation()?;
         let state = self.state()?;
-        let socket = state.join(crate::product::bundled::OPERATOR_SOCKET);
+        let socket = state.join(hirsel_bundled::OPERATOR_SOCKET);
         let meta = fs::symlink_metadata(&socket).map_err(Failure::io)?;
         if !meta.file_type().is_socket() || meta.uid() != uid || meta.mode() & 0o777 != 0o600 {
             return Err(Failure::context(

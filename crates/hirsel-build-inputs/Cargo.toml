@@ -1,0 +1,16 @@
+[package]
+name = "hirsel-build-inputs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+hirsel-core-syntax = { path = "../hirsel-core-syntax" }
+sha2 = "0.11"
+toml = { version = "0.8.23", default-features = false, features = ["parse"] }
+
+[dev-dependencies]
+hirsel-guard = { path = "../hirsel-guard" }
+tempfile = "3"

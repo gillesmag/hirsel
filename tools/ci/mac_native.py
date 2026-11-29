@@ -34,6 +34,7 @@ DRIVER = "hirsel-core-driver"
 DRIVER_DIR = ROOT / "crates" / DRIVER
 DRIVER_WORKERS = 2
 LINUX_ONLY = "launcher::laws::cgroup_lifecycle"
+COMPILER_IDENTITY_LAW = "a_link_id_is_not_the_compiler"
 LINK_KIT = "root//tools/buck2/native-toolchain:kit"
 DRIVER_RUNTIMES = {
     "HIRSEL_CORE_RT_ARCHIVE": "hirsel-core-rt-archives",
@@ -114,6 +115,9 @@ def build_driver(destination):
     options = ["--locked", "--profile", "checked", "-p", DRIVER]
     env = os.environ.copy()
     harness = cargo_executable(["cargo", "test", *options, "--lib", "--no-run"], env, test=True)
+    identity = cargo_executable(
+        ["cargo", "test", *options, "--test", "compiler_identity", "--no-run"], env, test=True,
+    )
     compiler = cargo_executable(["cargo", "build", *options, "--bin", "hirsel"], env, test=False)
     subprocess.run(
         ["cargo", "rustc", "--locked", "--profile", "checked", "-p", "hirsel-core-rt", "--lib",
@@ -122,7 +126,8 @@ def build_driver(destination):
     )
     scripted_record = Path(compiler).with_name("libhirsel_core_rt.a").resolve(strict=True)
     destination.write_text(json.dumps({
-        "harness": harness, "compiler": compiler, "scripted_record": str(scripted_record),
+        "harness": harness, "compiler_identity": identity, "compiler": compiler,
+        "scripted_record": str(scripted_record),
     }) + "\n")
 
 
@@ -223,7 +228,12 @@ def run_driver(source, inputs):
                 else:
                     print(f"PASS {case}", flush=True)
     print(f"{len(cases) - failures}/{len(cases)} default driver tests passed.")
-    return bool(failures)
+    failure = run_driver_case(binaries["compiler_identity"], env, COMPILER_IDENTITY_LAW)
+    if failure:
+        print(f"FAIL {failure}", flush=True)
+    else:
+        print(f"PASS {COMPILER_IDENTITY_LAW}", flush=True)
+    return bool(failures or failure)
 
 
 def main():

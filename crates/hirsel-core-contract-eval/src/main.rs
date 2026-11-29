@@ -253,9 +253,7 @@ fn request(driver: &mut Driver, store: &Path, input: &Value) -> Value {
                 .iter()
                 .map(|b| b.as_u64().unwrap() as u8)
                 .collect();
-            if bytes.as_slice()
-                != include_bytes!("../../../core/programs/runner/frame-schema.bin").as_slice()
-            {
+            if bytes.as_slice() != hirsel_bundled::FRAME_SCHEMA {
                 return Err("evaluator Frame schema differs from frame-schema.bin".into());
             }
             let description = std::fs::read(

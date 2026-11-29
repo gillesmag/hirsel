@@ -771,7 +771,7 @@ impl Proxy {
         address: SocketAddr,
         current: session::Current,
     ) -> Result<Self, Error> {
-        let codec = Arc::new(Schema::read(crate::product::bundled::FRAME_SCHEMA)?);
+        let codec = Arc::new(Schema::read(hirsel_bundled::FRAME_SCHEMA)?);
         Ok(Self(thread::Builder::new().spawn(move || {
             let mut connections = Connections(Vec::new());
             while !stopped() {

@@ -21,6 +21,7 @@ load("@toolchains//:apple.bzl", "APPLE_TARGETS")
 load("@prelude//rust:cargo_package.bzl", "get_reindeer_platforms")
 load("@prelude//utils:selects.bzl", "selects")
 load("@prelude//linking:link_info.bzl", "ArchiveLinkable", "LinkStrategy", "MergedLinkInfo", "ObjectsLinkable")
+load("@prelude//rust:rust_toolchain.bzl", "RustToolchainInfo")
 load("@prelude//rust:link_info.bzl", "RustLinkInfo", "dfs_dedupe_by_label")
 
 def cargo_platforms(values):
@@ -859,12 +860,15 @@ def _workspace_build_script_run_impl(ctx):
             'CARGO_MANIFEST_DIR="$tree/{}" OUT_DIR="$out" "$script" > /dev/null'.format(ctx.attrs.manifest_dir),
         ],
     )
+    target = ctx.attrs._rust_toolchain[RustToolchainInfo].rustc_target_triple
+    target_os = "macos" if target.endswith("-apple-darwin") else "ios" if "-apple-ios" in target else "linux"
     ctx.actions.run(
         cmd_args("/bin/sh", script, tree, ctx.attrs.script[RunInfo], out_dir.as_output()),
         env = {
             "CARGO_PKG_NAME": ctx.attrs.package_name,
             "CARGO_PKG_VERSION": ctx.attrs.version,
-            "TARGET": "x86_64-unknown-linux-gnu",
+            "TARGET": target,
+            "CARGO_CFG_TARGET_OS": target_os,
             "HOST": "x86_64-unknown-linux-gnu",
             "PROFILE": "debug",
         } | {"CARGO_FEATURE_" + f.upper().replace("-", "_"): "1" for f in ctx.attrs.features},
@@ -881,6 +885,7 @@ _workspace_build_script_run = rule(
         "input_paths": attrs.dict(attrs.string(), attrs.source(), default = {}),
         "manifest_dir": attrs.string(),
         "package_name": attrs.string(),
+        "_rust_toolchain": attrs.toolchain_dep(default = "toolchains//:rust"),
         "script": attrs.exec_dep(providers = [RunInfo]),
         "version": attrs.string(),
     },

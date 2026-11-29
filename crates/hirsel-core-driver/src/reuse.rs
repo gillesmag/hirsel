@@ -1273,6 +1273,8 @@ thread_local! {
     /// Tests stand in for another compiler build with another identity.
     pub(crate) static TOOLCHAIN: std::cell::Cell<Option<ContentHash>> = const { std::cell::Cell::new(None) };
 }
+include!(concat!(env!("OUT_DIR"), "/compiler.rs"));
+
 /// What the compiler is: its source closure, pins and bundled libraries, fixed
 /// when the toolchain is built (build.rs; docs/building.md, "Compiler
 /// identity"). Not where it was linked: a cross and a native build of one
@@ -1282,32 +1284,7 @@ pub(crate) fn compiler_identity() -> ContentHash {
     if let Some(identity) = TOOLCHAIN.get() {
         return identity;
     }
-    ContentHash(crate::product::bundled::COMPILER)
-}
-
-/// An executable file's link identity: its linker build ID, else its bytes.
-/// It names the file a resident compiler serves from, not its products.
-pub fn executable_identity(reader: &mut (impl io::Read + io::Seek)) -> io::Result<ContentHash> {
-    use object::Object as _;
-    let linked = {
-        let cache = object::read::ReadCache::new(&mut *reader);
-        object::File::parse(&cache).ok().and_then(|binary| {
-            binary
-                .build_id()
-                .ok()
-                .flatten()
-                .filter(|id| !id.is_empty())
-                .map(|id| ContentHash::of_parts("hirsel.compiler-link-id.v1", [id]))
-        })
-    };
-    if let Some(identity) = linked {
-        return Ok(identity);
-    }
-    // Linkers/formats without a build ID retain the complete executable identity.
-    reader.rewind()?;
-    let mut bytes = Vec::new();
-    reader.read_to_end(&mut bytes)?;
-    Ok(ContentHash::of_bytes(&bytes))
+    ContentHash(COMPILER)
 }
 
 #[cfg(test)]
@@ -1375,7 +1352,9 @@ mod tests {
         }
         // Independent SHA-256 of the domain and ID, each framed by u64 LE length.
         assert_eq!(
-            executable_identity(&mut io::Cursor::new(&elf)).unwrap().0,
+            crate::installation::link_identity::read(&mut io::Cursor::new(&elf))
+                .unwrap()
+                .0,
             [
                 169, 29, 73, 236, 7, 183, 253, 11, 157, 25, 184, 241, 93, 180, 53, 99, 6, 172, 106,
                 55, 33, 198, 174, 102, 215, 24, 56, 121, 46, 189, 104, 222
@@ -1383,16 +1362,20 @@ mod tests {
         );
         elf[136] = 255;
         assert_eq!(
-            executable_identity(&mut io::Cursor::new(&elf)).unwrap().0,
+            crate::installation::link_identity::read(&mut io::Cursor::new(&elf))
+                .unwrap()
+                .0,
             [
                 178, 69, 107, 16, 225, 205, 99, 73, 2, 221, 87, 102, 200, 207, 27, 15, 58, 15, 242,
                 147, 200, 57, 12, 20, 206, 186, 7, 15, 122, 208, 179, 22
             ]
         );
         assert_eq!(
-            executable_identity(&mut io::Cursor::new(b"compiler-without-a-note"))
-                .unwrap()
-                .0,
+            crate::installation::link_identity::read(&mut io::Cursor::new(
+                b"compiler-without-a-note"
+            ))
+            .unwrap()
+            .0,
             [
                 88, 28, 171, 172, 129, 86, 81, 147, 24, 134, 60, 221, 161, 178, 132, 193, 24, 62,
                 80, 145, 143, 22, 81, 140, 69, 22, 97, 225, 130, 98, 156, 238

@@ -100,8 +100,8 @@ pub(crate) fn host(invocation: Request<HostOption>) -> Result<std::convert::Infa
     let path = |name: &str| state.join(name).to_string_lossy().into_owned();
     options.extend([
         LauncherOption::HostState(state.to_string_lossy().into_owned()),
-        LauncherOption::Control(path(crate::product::bundled::LAUNCHER_SOCKET)),
-        LauncherOption::OperatorListen(path(crate::product::bundled::OPERATOR_SOCKET)),
+        LauncherOption::Control(path(hirsel_bundled::LAUNCHER_SOCKET)),
+        LauncherOption::OperatorListen(path(hirsel_bundled::OPERATOR_SOCKET)),
     ]);
     crate::launcher::run(Request {
         command: invocation.command,

@@ -1,7 +1,7 @@
 //! Build a server, then generate bindings from its bounded describe launch.
 use crate::cli::launch_settings as settings;
 use crate::cli::{Request, SdkOption as Opt};
-use crate::product::bundled::FRAME_SCHEMA;
+use hirsel_bundled::FRAME_SCHEMA;
 use hirsel_sdk::{Describe, manifest_json, write_with_frame};
 use std::io::Write;
 use std::path::{Path, PathBuf};

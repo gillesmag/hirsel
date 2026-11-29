@@ -51,7 +51,6 @@ import tomllib
 
 from action_sizes_from_log import CALIBRATED_CPUS, CPU_CLASSES, MAX_CPUS, compile_cpus
 import apple_records
-import compiler_source
 import generated
 from generated import write
 import prepare
@@ -62,7 +61,7 @@ from distribution_gates import apple_metadata_gate, apple_registry, archive_slot
 from runner_gates import runner_gates
 from python_gates import python_gates
 from test_inputs import REVIEWED_HTTP1, RUNTIME_DATA, TEST_DATA, TEST_FILES_ENV
-from build_script_inputs import BUILD_SCRIPT_INPUTS
+from build_script_inputs import workspace_inputs
 from core_gates import core_gates
 from test_sizes_from_usage import requests_bzl
 
@@ -504,7 +503,8 @@ def first_party(meta: dict) -> str:
         if build and name not in ("hirsel-llvm", "hirsel-llvm-lazy"):
             build_script = f"{name}-build-script"
             src = pathlib.Path(build["src_path"])
-            script_srcs, inputs, exclude, input_paths = compiler_source.build_script(READS, ROOT, member, nodes, packages, members) if name == "hirsel-core-driver" else (BUILD_SCRIPT_SOURCES.get(name), BUILD_SCRIPT_INPUTS[name], [], None)
+            script_srcs = BUILD_SCRIPT_SOURCES.get(name)
+            inputs, exclude, input_paths = workspace_inputs(READS, ROOT, name, member, nodes, packages, members)
             out.append("\n" + call(
                 "hirsel_build_script",
                 name=build_script,

@@ -158,7 +158,7 @@ pub fn explain(
 }
 
 fn explain_library(name: &str, json: bool) -> Result<(), Box<dyn std::error::Error>> {
-    use crate::product::bundled::{SOURCES, STD_SOURCES};
+    use hirsel_bundled::{SOURCES, STD_SOURCES};
 
     if let Some(operation) = name.strip_prefix("net.")
         && matches!(

@@ -907,6 +907,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
+name = "hirsel-build-inputs"
+version = "0.1.0"
+dependencies = [
+ "hirsel-core-syntax",
+ "hirsel-guard",
+ "sha2 0.11.1",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
+name = "hirsel-bundled"
+version = "0.1.0"
+dependencies = [
+ "hirsel-config-schema",
+ "sha2 0.11.1",
+]
+
+[[package]]
 name = "hirsel-code"
 version = "0.1.0"
 dependencies = [
@@ -966,6 +985,7 @@ dependencies = [
 name = "hirsel-core-contract-eval"
 version = "0.1.0"
 dependencies = [
+ "hirsel-bundled",
  "hirsel-compiler",
  "hirsel-core-driver",
  "hirsel-core-eval",
@@ -1001,6 +1021,8 @@ dependencies = [
  "cranelift-module",
  "cranelift-object",
  "gimli",
+ "hirsel-build-inputs",
+ "hirsel-bundled",
  "hirsel-code",
  "hirsel-compiler",
  "hirsel-config-schema",

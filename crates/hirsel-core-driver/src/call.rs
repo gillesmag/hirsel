@@ -140,7 +140,7 @@ fn run_with(
             .as_deref()
             .ok_or("call requires --url ws://HOST:PORT/PATH")?,
     )?;
-    let frame = Schema::read(crate::product::bundled::FRAME_SCHEMA)?;
+    let frame = Schema::read(hirsel_bundled::FRAME_SCHEMA)?;
     let outcome = exchange(&url, &frame, &description, name, entry, argument, &options)?;
     let returned = outcome["tag"] == "Returned";
     let shown = if returned {

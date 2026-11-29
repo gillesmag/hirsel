@@ -4,10 +4,6 @@ use super::*;
 use crate::image::ImageInput;
 use hirsel_core_resolve::ModuleSource;
 
-pub(crate) mod bundled {
-    include!(concat!(env!("OUT_DIR"), "/core_sources.rs"));
-}
-
 /// The ordinary package-image mechanism accepts core today and core+std unchanged.
 /// Explicit source manifests use their content digest; bundled core has a build-time
 /// digest and needs no source scan at process startup.
@@ -17,13 +13,18 @@ pub struct PackageProduct {
 }
 impl PackageProduct {
     pub fn bundled_digest() -> ContentHash {
-        ContentHash(bundled::DIGEST)
+        ContentHash(hirsel_bundled::DIGEST)
     }
     pub fn bundled_manifest(root: &Path) -> PackageManifest {
-        Self::manifest(root, "core", bundled::SOURCES, vec![])
+        Self::manifest(root, "core", hirsel_bundled::SOURCES, vec![])
     }
     pub fn bundled_std_manifest(root: &Path) -> PackageManifest {
-        Self::manifest(root, "std", bundled::STD_SOURCES, vec![package("core")])
+        Self::manifest(
+            root,
+            "std",
+            hirsel_bundled::STD_SOURCES,
+            vec![package("core")],
+        )
     }
     fn manifest(
         root: &Path,
@@ -53,7 +54,7 @@ impl PackageProduct {
         }
     }
     pub fn bundled_std_digest() -> ContentHash {
-        ContentHash(bundled::STD_DIGEST)
+        ContentHash(hirsel_bundled::STD_DIGEST)
     }
     /// Selected directory for the compiled toolchain and bundled source identity.
     pub fn cache_directory(root: &Path, std: bool) -> io::Result<PathBuf> {
@@ -77,7 +78,7 @@ impl PackageProduct {
         Self::bundled_libraries(root, meter, None)
     }
     pub fn bundled_std(root: &Path, meter: &mut Meter) -> io::Result<Self> {
-        Self::bundled_libraries(root, meter, Some(bundled::STD_SOURCES))
+        Self::bundled_libraries(root, meter, Some(hirsel_bundled::STD_SOURCES))
     }
     fn bundled_libraries(
         root: &Path,
@@ -86,7 +87,9 @@ impl PackageProduct {
     ) -> io::Result<Self> {
         let digest = match std {
             None => Self::bundled_digest(),
-            Some(texts) if texts.len() == bundled::STD_SOURCES.len() => Self::bundled_std_digest(),
+            Some(texts) if texts.len() == hirsel_bundled::STD_SOURCES.len() => {
+                Self::bundled_std_digest()
+            }
             Some(texts) => ContentHash::of_parts(
                 "hirsel.bundled-std-selection.v1",
                 [
@@ -107,7 +110,7 @@ impl PackageProduct {
         }
         meter.finish("package product lookup");
         let mut packages = vec![];
-        let mut selected = vec![("core", bundled::SOURCES, vec![])];
+        let mut selected = vec![("core", hirsel_bundled::SOURCES, vec![])];
         if let Some(texts) = std {
             selected.push(("std", texts, vec![package("core")]));
         }
@@ -282,7 +285,7 @@ impl Driver {
             return Ok(request);
         };
         let source_tree = matches!(libraries, ProductLibraries::SourceTree);
-        let is_bundled = !source_tree && matches_bundle(core, "core", bundled::SOURCES, &[]);
+        let is_bundled = !source_tree && matches_bundle(core, "core", hirsel_bundled::SOURCES, &[]);
         let std_package = package("std");
         let std = request
             .inputs
@@ -337,10 +340,10 @@ fn bundled_std_selection(input: &PackageManifest) -> Option<Vec<(&'static str, &
             return None;
         }
         let name = source.modules.join("/");
-        let at = bundled::STD_SOURCES
+        let at = hirsel_bundled::STD_SOURCES
             .binary_search_by_key(&name.as_str(), |(module, _)| module)
             .ok()?;
-        let expected = bundled::STD_SOURCES[at];
+        let expected = hirsel_bundled::STD_SOURCES[at];
         if source
             .modules
             .iter()
@@ -440,7 +443,7 @@ mod tests {
     #[test]
     fn bundled_std_selection_uses_content_identity() {
         let dir = tempfile::tempdir().unwrap();
-        let (name, text) = bundled::STD_SOURCES[0];
+        let (name, text) = hirsel_bundled::STD_SOURCES[0];
         let file = dir.path().join("elsewhere.hirsel");
         std::fs::write(&file, text).unwrap();
         let manifest = PackageManifest {

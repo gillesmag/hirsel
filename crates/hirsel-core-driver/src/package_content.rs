@@ -1,7 +1,7 @@
 use crate::package_dir::{module_path, path_rule};
 use crate::package_manifest::name::{self as names, Version};
-use crate::product::bundled::TOOLCHAIN;
 use bytes::Bytes;
+use hirsel_bundled::TOOLCHAIN;
 use hirsel_core_ids::{ContentHash, PackageId};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};

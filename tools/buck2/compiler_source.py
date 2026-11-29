@@ -1,6 +1,6 @@
-"""The driver build script's inputs: what compiler_source.rs hashes.
+"""Workspace inputs for compiler identity and bundled sources.
 
-crates/hirsel-core-driver/src/compiler_source.rs names the compiler's source:
+crates/hirsel-build-inputs/src/compiler_source.rs names the compiler's source:
 its PINS, its EXTRA directories and its crate closure (path dependencies,
 normal and build), each without its SKIPPED directories. The build script
 hashes them, so Buck must lay out exactly those files.
@@ -15,13 +15,10 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "toolchain-dist"))
 import hcfg
 
-SOURCE = "crates/hirsel-core-driver/src/compiler_source.rs"
-# The build script's own sources, and the library sources it bundles.
-SOURCES = ["crates/hirsel-core-driver/build.rs", SOURCE,
-           "crates/hirsel-core-driver/src/operator_schema.rs"]
+SOURCE = "crates/hirsel-build-inputs/src/compiler_source.rs"
+OPERATOR = "core/programs/platform/operator.hirsel"
+PRODUCT = "tools/toolchain-dist/product.hcfg"
 TOOLCHAIN_MANIFEST = "core/programs/toolchain-packages.hcfg"
-BUNDLED = ["core/core/**", "core/std/**/*.hirsel", "core/programs/store/*.hirsel", "core/programs/runner/*.hirsel", "core/programs/runner/observe/*.hirsel",
-           "core/programs/platform/operator.hirsel", TOOLCHAIN_MANIFEST, "core/programs/runner/frame-schema.bin"]
 
 
 def toolchain_packages(reads, root: pathlib.Path) -> list[str]:
@@ -55,23 +52,37 @@ def closure(root: pathlib.Path, start: str, nodes: dict, packages: dict, members
     return sorted(str(pathlib.Path(packages[m]["manifest_path"]).parent.relative_to(root)) for m in seen)
 
 
-def build_script(reads, root: pathlib.Path, start: str, nodes: dict, packages: dict, members):
-    """The build script's sources, input globs, their excludes, and its
-    input_paths: a root's glob stops at a Buck package under it, which exports
-    its files as `compiler-source`."""
+def bundle_inputs(reads, root: pathlib.Path):
+    """The source inventories the bundled crate reads."""
+    reads.bytes(root / PRODUCT)
+    directories = set(toolchain_packages(reads, root))
+    helpers = hcfg.product(root / PRODUCT)["helpers"]
+    directories.update(helper["package"] for helper in helpers.values() if "package" in helper)
+    paths = [
+        "core/core/**/*.hirsel",
+        "core/std/**/*.hirsel",
+        TOOLCHAIN_MANIFEST,
+        "core/programs/runner/frame-schema.bin",
+    ]
+    paths.extend(f"core/programs/{name}/hirsel.hcfg" for name in sorted(directories))
+    for name in ("store", "runner"):
+        directory = f"core/programs/{name}"
+        manifest = f"{directory}/hirsel.hcfg"
+        reads.bytes(root / manifest)
+        sources = hcfg.read(root / manifest, "pkg_v1.Package")["sources"]
+        paths.extend(f"{directory}/{file}" for file, _ in sources)
+    return paths, ["core/core/tests/**", "core/std/tests/**"], {PRODUCT: "//tools/toolchain-dist:product.hcfg"}
+
+
+def identity_inputs(reads, root: pathlib.Path, start: str, nodes: dict, packages: dict, members):
+    """The source closure, with explicit filegroups at nested Buck boundaries."""
     pins, extra, skipped = lists(reads, root)
     roots = closure(root, start, nodes, packages, members) + extra
-    product = "tools/toolchain-dist/product.hcfg"
-    reads.bytes(root / product)
-    directories = set(toolchain_packages(reads, root))
-    helpers = hcfg.product(root / product)['helpers']
-    directories.update(helper['package'] for helper in helpers.values() if 'package' in helper)
-    manifests = [f"core/programs/{name}/hirsel.hcfg" for name in sorted(directories)]
-    globs = BUNDLED + manifests + [path for path in pins if path != product] + [f"{r}/**" for r in roots]
-    exclude = ["core/std/tests/**"] + [f"{r}/{skip}/**" for r in roots for skip in skipped]
-    paths = {product: "//tools/toolchain-dist:product.hcfg"}
+    globs = [OPERATOR] + [path for path in pins if path != PRODUCT] + [f"{r}/**" for r in roots]
+    exclude = [f"{r}/{skip}/**" for r in roots for skip in skipped]
+    paths = {PRODUCT: "//tools/toolchain-dist:product.hcfg"}
     for r in roots:
         for package in reads.glob(root / r, "**/BUCK"):
             directory = str(package.parent.relative_to(root))
             paths[directory] = f"//{directory}:compiler-source"
-    return SOURCES, globs, exclude, paths
+    return globs, exclude, paths
