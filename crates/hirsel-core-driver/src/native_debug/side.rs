@@ -219,11 +219,6 @@ fn write_remarks(
             continue;
         };
         let file = &sources.map.files[item.file as usize].path;
-        let (kind, outcome) = match remark.kind {
-            RemarkKind::BoundsCheck => ("bounds_check", "elided"),
-            RemarkKind::OverflowCheck => ("overflow_check", "elided"),
-            RemarkKind::StepSync => ("step_sync", "coalesced"),
-        };
         *counts
             .entry((
                 &remark.definition,
@@ -231,27 +226,61 @@ fn write_remarks(
                 file,
                 pos.line,
                 pos.column,
-                kind,
-                outcome,
+                &remark.kind,
             ))
             .or_insert(0u64) += 1;
     }
     let records = counts
         .into_iter()
-        .map(
-            |((definition, linkage, file, line, col, kind, outcome), count)| {
-                (
-                    definition.to_string(),
-                    linkage,
-                    file,
-                    line,
-                    col,
-                    kind,
+        .map(|((definition, linkage, file, line, col, kind), count)| {
+            let (kind, outcome, llvm) = match kind {
+                RemarkKind::BoundsCheck => ("bounds_check", "elided", None),
+                RemarkKind::OverflowCheck => ("overflow_check", "elided", None),
+                RemarkKind::StepSync => ("step_sync", "coalesced", None),
+                RemarkKind::LlvmPipeline(pipeline) => (
+                    "llvm_pipeline",
+                    "selected",
+                    Some(serde_json::json!({ "pipeline": pipeline })),
+                ),
+                RemarkKind::LlvmVectorization {
+                    pipeline,
+                    pass,
                     outcome,
-                    count,
-                )
-            },
-        )
+                    reason,
+                    vector_width,
+                    interleave,
+                } => {
+                    let outcome = match outcome {
+                        LlvmVectorizationOutcome::Passed => "passed",
+                        LlvmVectorizationOutcome::Missed => "missed",
+                        LlvmVectorizationOutcome::Analysis => "analysis",
+                    };
+                    let mut details = serde_json::json!({
+                        "pipeline": pipeline,
+                        "pass": pass,
+                        "reason": reason,
+                    });
+                    if let Some(width) = vector_width {
+                        details["vector_width"] = (*width).into();
+                    }
+                    if let Some(count) = interleave {
+                        details["interleave"] = (*count).into();
+                    }
+                    ("llvm_vectorization", outcome, Some(details))
+                }
+            };
+            (
+                definition.to_string(),
+                linkage,
+                file,
+                line,
+                col,
+                kind,
+                outcome,
+                count,
+                llvm,
+            )
+        })
         .collect::<Vec<_>>();
     let data = serde_json::to_vec(&records).map_err(error)?;
     let section = object.add_section(

@@ -23,6 +23,7 @@ export_file(name = "failure_edges.h", mode = "reference", visibility = ["PUBLIC"
 
 export_file(name = "checked_copy.cpp", mode = "reference", visibility = ["PUBLIC"])
 export_file(name = "pass_cost.h", mode = "reference", visibility = ["PUBLIC"])
+export_file(name = "source_remark.h", mode = "reference", visibility = ["PUBLIC"])
 export_file(name = "loop_version.h", mode = "reference", visibility = ["PUBLIC"])
 export_file(name = "counted_exit.h", mode = "reference", visibility = ["PUBLIC"])
 export_file(name = "counter_range.h", mode = "reference", visibility = ["PUBLIC"])

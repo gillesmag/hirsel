@@ -51,8 +51,18 @@ pub(crate) struct Image {
     segments: Vec<Segment>,
 }
 
-/// Definition, instance, source file, line, column, kind, outcome and count.
-pub(crate) type SourceRemark = (String, String, String, u32, u32, String, String, u64);
+/// Definition, instance, source file, line, column, kind, outcome, count and LLVM details.
+pub(crate) type SourceRemark = (
+    String,
+    String,
+    String,
+    u32,
+    u32,
+    String,
+    String,
+    u64,
+    Option<serde_json::Map<String, serde_json::Value>>,
+);
 
 struct Symbol {
     name: String,

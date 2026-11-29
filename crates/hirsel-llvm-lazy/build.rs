@@ -30,6 +30,7 @@ fn main() -> Result<(), String> {
         &shared.join("loop_version.h"),
         &shared.join("pass_cost.h"),
         &shared.join("step_tree.h"),
+        &shared.join("source_remark.h"),
     ] {
         println!("cargo:rerun-if-changed={}", source.display());
     }

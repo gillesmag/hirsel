@@ -7,6 +7,19 @@ fn link_rebinds_rows_and_inline_calls_without_changing_native_code() {
 }
 
 #[test]
+fn llvm_vectorization_remarks_annotate_the_emitted_loops() {
+    use hirsel_core_layout::Target;
+
+    match crate::host::HOST_TARGET {
+        Target::X86_64Linux => super::side::tests::llvm_vectorization_case(),
+        Target::Aarch64Linux
+        | Target::Aarch64Darwin
+        | Target::Aarch64Ios
+        | Target::Aarch64IosSim => {}
+    }
+}
+
+#[test]
 fn llvm_split_preserves_distinct_cie_rules() {
     use gimli::{
         BaseAddresses, CfaRule, EhFrame, LittleEndian, Register, RegisterRule, UnwindContext,

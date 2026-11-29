@@ -1,5 +1,5 @@
 PRAGMA application_id = 0x48505246;
-PRAGMA user_version = 5;
+PRAGMA user_version = 6;
 
 CREATE TABLE run_meta (
     key TEXT PRIMARY KEY,
@@ -109,11 +109,12 @@ CREATE TABLE codegen_remark (
     file TEXT NOT NULL,
     line INTEGER NOT NULL CHECK (line > 0),
     col INTEGER NOT NULL CHECK (col > 0),
-    kind TEXT NOT NULL CHECK (kind IN ('bounds_check', 'overflow_check', 'step_sync')),
-    outcome TEXT NOT NULL CHECK (outcome IN ('emitted', 'elided', 'coalesced')),
+    kind TEXT NOT NULL CHECK (kind IN ('bounds_check', 'overflow_check', 'step_sync', 'llvm_vectorization', 'llvm_pipeline')),
+    outcome TEXT NOT NULL CHECK (outcome IN ('emitted', 'elided', 'coalesced', 'passed', 'missed', 'analysis', 'selected')),
     evidence_level TEXT NOT NULL CHECK (evidence_level IN ('source_remark', 'verified_scope')),
     count ANY NOT NULL,
-    PRIMARY KEY (file, line, function_id, col, kind, outcome, evidence_level)
+    details TEXT NOT NULL,
+    PRIMARY KEY (file, line, function_id, col, kind, outcome, evidence_level, details)
 ) STRICT, WITHOUT ROWID;
 
 CREATE TABLE peak_snapshot (

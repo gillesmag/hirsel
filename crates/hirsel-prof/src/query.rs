@@ -734,7 +734,7 @@ mod tests {
         }
         db.execute(
             "INSERT INTO codegen_remark VALUES
-                 (1,'/workspace/tests/matmul.hirsel',3,1,'step_sync','emitted','source_remark',1)",
+                 (1,'/workspace/tests/matmul.hirsel',3,1,'step_sync','emitted','source_remark',1,'{}')",
             [],
         )
         .unwrap();
@@ -799,10 +799,10 @@ mod tests {
              INSERT INTO mem_alloc_agg VALUES
                 (1,'region',1,16,1.0,16.0,0,0),(2,'region',1,24,2.0,48.0,0,0);
              INSERT INTO codegen_remark VALUES
-                (1,'math.hirsel',7,3,'bounds_check','elided','source_remark',1),
-                (2,'math.hirsel',7,3,'bounds_check','elided','source_remark',2),
-                (2,'math.hirsel',7,9,'step_sync','emitted','source_remark',1),
-                (2,'math.hirsel',8,1,'overflow_check','emitted','source_remark',1);",
+                (1,'math.hirsel',7,3,'bounds_check','elided','source_remark',1,'{}'),
+                (2,'math.hirsel',7,3,'bounds_check','elided','source_remark',2,'{}'),
+                (2,'math.hirsel',7,9,'step_sync','emitted','source_remark',1,'{}'),
+                (2,'math.hirsel',8,1,'overflow_check','emitted','source_remark',1,'{}');",
         )
         .unwrap();
 

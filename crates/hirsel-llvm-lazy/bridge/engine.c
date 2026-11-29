@@ -15,6 +15,7 @@
 #include <pthread.h>
 #include "aggregate_phi.h"
 #include "failure_edges.h"
+#include "source_remark.h"
 extern void hirsel_llvm_promote_step_window(void *module);
 extern void hirsel_llvm_promote_development_slots(void *module);
 extern void hirsel_llvm_inline_recursive_leaves(void *module);
@@ -27,12 +28,11 @@ extern LLVMBool hirsel_llvm_emit_object(LLVMTargetMachineRef machine, LLVMModule
                                        char **message, LLVMMemoryBufferRef *buffer);
 extern void hirsel_llvm_align_release_functions(LLVMModuleRef module);
 typedef void (*HirselLlvmCounterRangeReport)(void *, const char *, size_t, unsigned);
-typedef void (*HirselLlvmSourceRemark)(void *, unsigned, const char *, size_t, const char *, size_t,
-                                       const char *, size_t, unsigned);
 extern void hirsel_llvm_share_cold_step_sync(void *module, void *machine,
     HirselLlvmSourceRemark source, void *receiver);
 extern LLVMBool hirsel_llvm_release_partition(LLVMModuleRef module);
-extern LLVMErrorRef hirsel_llvm_optimize_release_partition(LLVMModuleRef module, LLVMTargetMachineRef machine);
+extern LLVMErrorRef hirsel_llvm_optimize_release_partition(LLVMModuleRef module, LLVMTargetMachineRef machine,
+    HirselLlvmSourceRemark source, void *receiver);
 extern LLVMErrorRef hirsel_llvm_optimize_release(LLVMModuleRef module, LLVMTargetMachineRef machine,
     LLVMBool prune, LLVMBool prepay_steps, HirselLlvmCounterRangeReport report, HirselLlvmSourceRemark source, void *receiver,
     const uint8_t *lent, size_t lent_len);
@@ -586,7 +586,7 @@ static void emit_program(const HirselLlvmUnit *units, size_t count,
     // A library (`lend`) is optimised whole however large: every program
     // runs its code and inlines its lent bodies, and it is lowered once.
     if (speed && !lend && partition) {
-        e = hirsel_llvm_optimize_release_partition(module, machine);
+        e = hirsel_llvm_optimize_release_partition(module, machine, source, receiver);
     } else if (speed) {
         unsigned hint = LLVMGetEnumAttributeKindForName("inlinehint", 10);
         unsigned never = LLVMGetEnumAttributeKindForName("noinline", 8);
@@ -676,7 +676,7 @@ done:
 // defines the name strong, and its bitcode, which `hirsel_llvm_generate_v1`
 // generates.
 __attribute__((visibility("default")))
-void hirsel_llvm_program_v11(const HirselLlvmUnit *units, size_t count,
+void hirsel_llvm_program_v12(const HirselLlvmUnit *units, size_t count,
                           const char *const *exports, size_t export_count,
                           uint8_t speed, const char *triple, const char *cpu,
                           const char *features, unsigned jobs,

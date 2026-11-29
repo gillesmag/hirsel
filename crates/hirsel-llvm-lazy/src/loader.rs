@@ -43,6 +43,15 @@ type Reuse = unsafe extern "C" fn(
 type Deliver = unsafe extern "C" fn(*mut libc::c_void, *const u8, usize);
 type Code = unsafe extern "C" fn(*mut libc::c_void, *const u8, usize, i32, *const u8, usize);
 type CounterRangeReport = unsafe extern "C" fn(*mut libc::c_void, *const u8, usize, libc::c_uint);
+#[repr(C)]
+struct RemarkDetails {
+    reason: *const u8,
+    reason_len: usize,
+    pipeline: libc::c_uint,
+    pass: libc::c_uint,
+    vector_width: libc::c_uint,
+    interleave: libc::c_uint,
+}
 type SourceRemark = unsafe extern "C" fn(
     *mut libc::c_void,
     libc::c_uint,
@@ -53,6 +62,7 @@ type SourceRemark = unsafe extern "C" fn(
     *const u8,
     usize,
     libc::c_uint,
+    *const RemarkDetails,
 );
 type FindTail = unsafe extern "C" fn(
     *mut libc::c_void,
@@ -246,7 +256,7 @@ fn load() -> Result<Backend, String> {
     // engine.c built in this same artifact. No foreign component is selected.
     let compile = unsafe { libc::dlsym(handle, c"hirsel_llvm_compile_v2".as_ptr()) };
     let free = unsafe { libc::dlsym(handle, c"hirsel_llvm_output_free_v1".as_ptr()) };
-    let program = unsafe { libc::dlsym(handle, c"hirsel_llvm_program_v11".as_ptr()) };
+    let program = unsafe { libc::dlsym(handle, c"hirsel_llvm_program_v12".as_ptr()) };
     let generate = unsafe { libc::dlsym(handle, c"hirsel_llvm_generate_v1".as_ptr()) };
     let join_lent = unsafe { libc::dlsym(handle, c"hirsel_llvm_join_lent_v1".as_ptr()) };
     let std_object_codec =
@@ -543,10 +553,14 @@ unsafe extern "C" fn report_source_remark(
     owner: *const u8,
     owner_len: usize,
     start: libc::c_uint,
+    details: *const RemarkDetails,
 ) {
     use hirsel_core_ids::DefPath;
-    use hirsel_core_ir::source::{CodegenRemark, RemarkKind};
-    // SAFETY: the engine lends these spans and the receiver in this callback.
+    use hirsel_core_ir::source::{
+        CodegenRemark, LlvmReleasePipeline, LlvmVectorizationOutcome, LlvmVectorizer, RemarkKind,
+    };
+    // SAFETY: the engine borrows the receiver, spans and any details for this
+    // synchronous call. Vectorizer records always supply a reason span.
     unsafe {
         let receiver = &mut *receiver.cast::<Receiver<'_>>();
         let text = |bytes, len| std::str::from_utf8(std::slice::from_raw_parts(bytes, len)).ok();
@@ -563,6 +577,37 @@ unsafe extern "C" fn report_source_remark(
             0 => RemarkKind::BoundsCheck,
             1 => RemarkKind::OverflowCheck,
             2 => RemarkKind::StepSync,
+            3..=6 => {
+                let details = &*details;
+                let pipeline = match details.pipeline {
+                    0 => LlvmReleasePipeline::FullRelease,
+                    1 => LlvmReleasePipeline::LargePartition,
+                    _ => unreachable!("LLVM release pipeline"),
+                };
+                if kind == 6 {
+                    RemarkKind::LlvmPipeline(pipeline)
+                } else {
+                    let pass = match details.pass {
+                        1 => LlvmVectorizer::LoopVectorize,
+                        2 => LlvmVectorizer::SlpVectorizer,
+                        _ => unreachable!("LLVM vectorizer pass"),
+                    };
+                    let outcome = match kind {
+                        3 => LlvmVectorizationOutcome::Passed,
+                        4 => LlvmVectorizationOutcome::Missed,
+                        _ => LlvmVectorizationOutcome::Analysis,
+                    };
+                    let reason = std::slice::from_raw_parts(details.reason, details.reason_len);
+                    RemarkKind::LlvmVectorization {
+                        pipeline,
+                        pass,
+                        outcome,
+                        reason: String::from_utf8_lossy(reason).into_owned(),
+                        vector_width: (details.vector_width != 0).then_some(details.vector_width),
+                        interleave: (details.interleave != 0).then_some(details.interleave),
+                    }
+                }
+            }
             _ => unreachable!("LLVM source remark kind"),
         };
         receiver.program.remarks.push(CodegenRemark {

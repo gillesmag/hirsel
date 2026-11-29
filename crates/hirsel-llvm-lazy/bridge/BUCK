@@ -9,6 +9,7 @@ cxx_library(
     headers = {
         "aggregate_phi.h": "//crates/hirsel-llvm/bridge:aggregate_phi.h",
         "failure_edges.h": "//crates/hirsel-llvm/bridge:failure_edges.h",
+        "source_remark.h": "//crates/hirsel-llvm/bridge:source_remark.h",
     },
     header_namespace = "",
     compiler_flags = ["-O2", "-fvisibility=hidden"] + select({

@@ -23,11 +23,41 @@ pub struct NativeDebug {
     pub scopes: Vec<DebugScope>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
 pub enum RemarkKind {
     BoundsCheck,
     OverflowCheck,
     StepSync,
+    LlvmVectorization {
+        pipeline: LlvmReleasePipeline,
+        pass: LlvmVectorizer,
+        outcome: LlvmVectorizationOutcome,
+        reason: String,
+        vector_width: Option<u32>,
+        interleave: Option<u32>,
+    },
+    LlvmPipeline(LlvmReleasePipeline),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LlvmReleasePipeline {
+    FullRelease,
+    LargePartition,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LlvmVectorizer {
+    LoopVectorize,
+    SlpVectorizer,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+pub enum LlvmVectorizationOutcome {
+    Passed,
+    Missed,
+    Analysis,
 }
 
 /// A pass decision in a native unit. Source owners use the same neutral byte

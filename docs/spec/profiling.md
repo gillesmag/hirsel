@@ -76,7 +76,7 @@ the mapping and relative PC when neither source is available.
 The default path is `profile.hprof`.
 
 A `.hprof` is a self-contained SQLite database with `application_id =
-0x48505246` and `user_version = 5`. Readers open the current version
+0x48505246` and `user_version = 6`. Readers open the current version
 read-only and refuse other versions. A `cpu_sample` row's `cpu` is NULL when
 the host does not report which CPU ran the sampled thread.
 Source snippets and symbol names are recorded in the database so it can travel
@@ -96,7 +96,7 @@ The database has the following tables, views and columns.
 | `source_snippet` | `file, start_line, end_line, text` |
 | `fn_cpu_summary` | `function_id, event, self_total, inclusive_total, sample_count` |
 | `line_cpu_summary` | `file, line, function_id, event, self_total, sample_count` |
-| `codegen_remark` | `function_id, file, line, col, kind, outcome, evidence_level, count` |
+| `codegen_remark` | `function_id, file, line, col, kind, outcome, evidence_level, count, details` |
 | `peak_snapshot` | `id, metric, scope_id, ts_ns, total_bytes, resident_bytes` |
 | `peak_callsite` | `snapshot_id, callsite_id, live_bytes, live_count, resident_bytes` |
 | `mem_alloc_agg` | `callsite_id, allocation_kind, observed_count, observed_bytes, estimated_count, estimated_bytes, freed_count, lifetime_ns` |
@@ -338,7 +338,8 @@ matching paths, even if only one contains observations for the requested line.
 `annotate` returns one row per source line with saved source text and separate
 `cpu`, `remarks` and `allocations` arrays. It sums CPU periods and sample counts
 across the selected functions by source line and event. It aggregates
-compiler remarks by source line, kind, outcome and evidence level. It
+compiler remarks by source line, kind, outcome and evidence level. LLVM
+remarks also group by pass details and compiled function instance. It
 aggregates backing allocation totals by source line and allocation kind.
 The join reports each CPU sample period once even when the line has several
 remarks or kinds of allocation. Lines with no CPU observations have an empty
@@ -346,8 +347,16 @@ remarks or kinds of allocation. Lines with no CPU observations have an empty
 
 LLVM release builds record source remarks when `CounterRangePass` folds a
 proven overflow flag or a branch to a known Bounds cause, or when the cold
-step-sync pass coalesces a flush, refill and reload. The rows use
-`evidence_level = 'source_remark'`. They describe those pass decisions.
+step-sync pass coalesces a flush, refill and reload. LLVM's loop vectorizer
+and SLP vectorizer supply source-positioned `llvm_vectorization` remarks
+with `passed`, `missed` or `analysis` outcomes. Their `llvm` object gives the release pipeline,
+compiled function instance, emitting pass and LLVM's reason. Vector width
+and interleave count are present when LLVM supplies them. The
+`llvm_pipeline` remark identifies a function compiled with the
+`large_partition` pipeline, which skips both vectorizers.
+
+The rows use `evidence_level = 'source_remark'`. They describe the pipeline
+and the decisions its passes reported.
 Counts can include multiple compiled instances at one source position.
 The linked image's debug product binds the remarks to the current source
 coordinates and carries them into the profile even when the line gets no

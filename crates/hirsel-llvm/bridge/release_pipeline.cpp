@@ -16,10 +16,13 @@
 #include <llvm-c/Core.h>
 #include <llvm-c/TargetMachine.h>
 #include <llvm/ADT/MapVector.h>
+#include <llvm/ADT/ScopeExit.h>
 #include <llvm/Analysis/CFG.h>
 #include <llvm/Analysis/CGSCCPassManager.h>
 #include <llvm/Analysis/LoopInfo.h>
 #include <llvm/Analysis/ValueTracking.h>
+#include <llvm/IR/DiagnosticHandler.h>
+#include <llvm/IR/DiagnosticInfo.h>
 #include <llvm/IR/Dominators.h>
 #include <llvm/IR/InstIterator.h>
 #include <llvm/IR/Instructions.h>
@@ -726,6 +729,77 @@ constexpr StringLiteral PartitionMark = "hirsel.partition";
 constexpr StringLiteral LargeFunctionPasses =
     "sroa<modify-cfg>,early-cse,instcombine<no-verify-fixpoint>,simplifycfg";
 
+class VectorRemarks : public DiagnosticHandler {
+    hirsel_llvm::SourceRemark report;
+    void *receiver;
+    hirsel_llvm::ReleaseVariant variant;
+    DiagnosticHandler *previous;
+
+    static hirsel_llvm::Vectorizer vectorizer(StringRef pass) {
+        if (pass == "loop-vectorize") return hirsel_llvm::LoopVectorizer;
+        if (pass == "slp-vectorizer") return hirsel_llvm::SLPVectorizer;
+        return hirsel_llvm::NoVectorizer;
+    }
+
+public:
+    VectorRemarks(hirsel_llvm::SourceRemark report, void *receiver,
+                  hirsel_llvm::ReleaseVariant variant, DiagnosticHandler *previous)
+        : report(report), receiver(receiver), variant(variant), previous(previous) {}
+
+    bool isAnyRemarkEnabled() const override { return true; }
+    bool isPassedOptRemarkEnabled(StringRef pass) const override {
+        return vectorizer(pass) || (previous && previous->isPassedOptRemarkEnabled(pass));
+    }
+    bool isMissedOptRemarkEnabled(StringRef pass) const override {
+        return vectorizer(pass) || (previous && previous->isMissedOptRemarkEnabled(pass));
+    }
+    bool isAnalysisRemarkEnabled(StringRef pass) const override {
+        return vectorizer(pass) || (previous && previous->isAnalysisRemarkEnabled(pass));
+    }
+
+    bool handleDiagnostics(const DiagnosticInfo &diagnostic) override {
+        using namespace hirsel_llvm;
+        const auto *opt = dyn_cast<DiagnosticInfoIROptimization>(&diagnostic);
+        const auto pass = opt && diagnostic.getSeverity() == DS_Remark
+            ? vectorizer(opt->getPassName()) : NoVectorizer;
+        if (!pass) {
+            if (!previous) return false;
+            previous->HasErrors |= HasErrors;
+            return previous->handleDiagnostics(diagnostic);
+        }
+
+        const auto &function = opt->getFunction();
+        const auto *scope = function.getSubprogram();
+        const auto loc = opt->getLocation();
+        if (!scope || !loc.isValid() || !loc.getLine()) return true;
+        auto reason = opt->getMsg();
+        HirselLlvmRemarkDetails details{reason.data(), reason.size(), variant, pass, 0, 0};
+        for (const auto &arg : opt->getArgs()) {
+            if (arg.Key == "VectorizationFactor")
+                StringRef(arg.Val).getAsInteger(10, details.vector_width);
+            else if (arg.Key == "InterleaveCount")
+                StringRef(arg.Val).getAsInteger(10, details.interleave);
+        }
+        auto kind = opt->isPassed() ? VectorPassed : opt->isMissed() ? VectorMissed : VectorAnalysis;
+        remark(report, receiver, kind, scope->getName(), function.getName(),
+               loc.getRelativePath(), loc.getLine(), &details);
+        return true;
+    }
+};
+
+void runRelease(ReleasePipeline &release, ModulePassManager &pipeline, Module &module,
+                hirsel_llvm::SourceRemark report, void *receiver, hirsel_llvm::ReleaseVariant variant) {
+    if (!report) {
+        release.run(pipeline, "release");
+        return;
+    }
+    auto &context = module.getContext();
+    auto previous = context.getDiagnosticHandler();
+    context.setDiagnosticHandler(std::make_unique<VectorRemarks>(report, receiver, variant, previous.get()));
+    auto restore = scope_exit([&] { context.setDiagnosticHandler(std::move(previous)); });
+    release.run(pipeline, "release");
+}
+
 } // namespace
 
 // Whether `module` is a release partition. The mark stays for its parts
@@ -734,9 +808,33 @@ extern "C" LLVMBool hirsel_llvm_release_partition(LLVMModuleRef module) {
     return unwrap(module)->getNamedMetadata(PartitionMark) != nullptr;
 }
 
-extern "C" LLVMErrorRef hirsel_llvm_optimize_release_partition(LLVMModuleRef module, LLVMTargetMachineRef machine) {
-    return runPasses(module, machine, "release",
-        ("globaldce,function<eager-inv>(" + LargeFunctionPasses + "),globaldce").str());
+extern "C" LLVMErrorRef hirsel_llvm_optimize_release_partition(
+    LLVMModuleRef module, LLVMTargetMachineRef machine, hirsel_llvm::SourceRemark report, void *receiver) {
+    using namespace hirsel_llvm;
+    ReleasePipeline release(module, machine);
+    ModulePassManager pipeline;
+    if (auto error = release.builder.parsePassPipeline(pipeline,
+            ("globaldce,function<eager-inv>(" + LargeFunctionPasses + "),globaldce").str()))
+        return wrap(std::move(error));
+    runRelease(release, pipeline, *unwrap(module), report, receiver, LargePartition);
+
+    // This pipeline has no vectorizer. Bind its selection to the first
+    // surviving source instruction in each function that took it.
+    if (report) {
+        const HirselLlvmRemarkDetails details{nullptr, 0, LargePartition, NoVectorizer, 0, 0};
+        for (const auto &function : *unwrap(module)) {
+            const auto *scope = function.getSubprogram();
+            if (!scope) continue;
+            for (const auto &instruction : instructions(function)) {
+                const auto &loc = instruction.getDebugLoc();
+                if (!loc || !loc.getLine()) continue;
+                remark(report, receiver, PipelineSelected, scope->getName(), function.getName(),
+                       loc->getFilename(), loc.getLine(), &details);
+                break;
+            }
+        }
+    }
+    return LLVMErrorSuccess;
 }
 
 extern "C" LLVMErrorRef hirsel_llvm_optimize_release(
@@ -816,7 +914,7 @@ extern "C" LLVMErrorRef hirsel_llvm_optimize_release(
         "globaldce,constmerge,mergefunc,rel-lookup-table-converter"))
         return wrap(std::move(error));
 
-    release.run(pipeline, "release");
+    runRelease(release, pipeline, *unwrap(raw_module), source, receiver, hirsel_llvm::FullRelease);
     if (!lend_failure.empty())
         return wrap(make_error<StringError>(lend_failure, inconvertibleErrorCode()));
     return LLVMErrorSuccess;

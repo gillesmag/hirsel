@@ -16,17 +16,24 @@ WITH matching_functions AS (
     ) ORDER BY event) AS events
     FROM cpu_events GROUP BY file, line
 ), remark_counts AS (
-    SELECT file, line, kind, outcome, evidence_level, u64_sum(count) AS total
-    FROM codegen_remark
-    WHERE (?2 IS NOT NULL AND file=?1 AND line=?2)
-       OR (?2 IS NULL AND function_id IN matching_functions)
-    GROUP BY file, line, kind, outcome, evidence_level
+    SELECT r.file, r.line, r.kind, r.outcome, r.evidence_level, r.details,
+        CASE WHEN r.details<>'{}' THEN f.instance_label END AS instance,
+        u64_sum(r.count) AS total
+    FROM codegen_remark r JOIN function f ON f.id=r.function_id
+    WHERE (?2 IS NOT NULL AND r.file=?1 AND r.line=?2)
+       OR (?2 IS NULL AND r.function_id IN matching_functions)
+    GROUP BY r.file, r.line, r.kind, r.outcome, r.evidence_level, r.details, instance
 ), remark_lines AS (
-    SELECT file, line, json_group_array(json_object(
-        'kind', kind, 'outcome', outcome, 'evidence_level', evidence_level,
-        'count', CASE WHEN typeof(total)='text' OR total>9007199254740992
-                      THEN CAST(total AS TEXT) ELSE total END
-    ) ORDER BY kind, outcome, evidence_level) AS remarks
+    SELECT file, line, json_group_array(json_patch(
+        json_object(
+            'kind', kind, 'outcome', outcome, 'evidence_level', evidence_level,
+            'count', CASE WHEN typeof(total)='text' OR total>9007199254740992
+                          THEN CAST(total AS TEXT) ELSE total END
+        ),
+        CASE WHEN instance IS NULL THEN '{}' ELSE
+            json_object('llvm', json_set(details, '$.instance', instance))
+        END
+    ) ORDER BY kind, outcome, evidence_level, details, instance) AS remarks
     FROM remark_counts GROUP BY file, line
 ), allocation_counts AS (
     SELECT f.file, f.line, a.allocation_kind,

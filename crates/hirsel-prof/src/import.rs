@@ -99,7 +99,7 @@ impl<'a> Import<'a> {
 
     pub(crate) fn source_remarks(&mut self) -> Result<()> {
         let main = self.main.clone();
-        for (def_path, instance, file, line, col, kind, outcome, count) in &main.remarks {
+        for (def_path, instance, file, line, col, kind, outcome, count, llvm) in &main.remarks {
             let id = self.function(&Function {
                 def_path: Some(def_path.clone()),
                 instance: instance.clone(),
@@ -107,9 +107,22 @@ impl<'a> Import<'a> {
                 kind: "hirsel",
             })?;
             self.snapshot(file, *line)?;
+            let details = match llvm {
+                Some(details) => serde_json::to_string(details)?,
+                None => "{}".into(),
+            };
             self.db.execute(
-                "INSERT INTO codegen_remark VALUES (?1,?2,?3,?4,?5,?6,'source_remark',?7)",
-                (id, file, line, col, kind, outcome, Unsigned(*count)),
+                "INSERT INTO codegen_remark VALUES (?1,?2,?3,?4,?5,?6,'source_remark',?7,?8)",
+                (
+                    id,
+                    file,
+                    line,
+                    col,
+                    kind,
+                    outcome,
+                    Unsigned(*count),
+                    details,
+                ),
             )?;
         }
         Ok(())
