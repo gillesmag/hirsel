@@ -1,4 +1,6 @@
 //! Run the freestanding FW corpus with the pinned compute kit and raw Wasmtime.
+#[path = "wasm_compute/digests.rs"]
+mod digests;
 #[path = "wasm_compute/instance.rs"]
 mod instance;
 #[path = "wasm_compute/numeric.rs"]
@@ -24,7 +26,7 @@ const PROFILE: ComputeProfile = ComputeProfile {
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let ([checkout, kit], selector) = args.split_at(args.len().min(2)) else {
-        return Err("expected CHECKOUT COMPUTE_KIT [abi]".into());
+        return Err("expected CHECKOUT COMPUTE_KIT [abi|digests]".into());
     };
     let checkout = Path::new(checkout).canonicalize()?;
     let kit = ComputeKit {
@@ -33,6 +35,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     if selector == ["abi"] {
         return abi(&checkout, &kit);
+    }
+    if selector == ["digests"] {
+        return digests::check(&checkout, &kit);
     }
     let groups: &[(&str, &[&str])] = &[
         ("numeric and layout", ROOTS),
@@ -65,6 +70,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     if let Err(e) = numeric::check(&kit) {
         failures.push(format!("generated min/max: {e}"));
+    }
+    if let Err(e) = digests::check(&checkout, &kit) {
+        failures.push(format!("digests: {e}"));
     }
     if !failures.is_empty() {
         return Err(failures.join("\n").into());

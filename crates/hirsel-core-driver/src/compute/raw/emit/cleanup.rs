@@ -20,12 +20,19 @@ impl Code<'_> {
             &FieldTy::Inline(TypeRef(ty.0)),
             &a(address),
             &mut Vec::new(),
+            0,
         )?;
         writeln!(self.out, "if (f->drop_failed) {{ {} }}", failure(fail)).unwrap();
         Ok(())
     }
 
-    fn drop_field(&mut self, field: &FieldTy, p: &str, active: &mut Vec<TypeRef>) -> Result<()> {
+    fn drop_field(
+        &mut self,
+        field: &FieldTy,
+        p: &str,
+        active: &mut Vec<TypeRef>,
+        array_depth: usize,
+    ) -> Result<()> {
         match field {
             FieldTy::Handle(Handle::Causes) => {
                 writeln!(self.out, "drop_chain((Cell *)(uintptr_t)load({p},4));").unwrap()
@@ -34,6 +41,30 @@ impl Code<'_> {
                 if hirsel_core_layout::terminal(&self.module.types, self.recipes, field) =>
             {
                 writeln!(self.out, "drop_sequence({p});").unwrap()
+            }
+            FieldTy::Array(element, count) => {
+                let stride = PHYSICAL
+                    .held_size(&self.module.types, self.recipes, Repr::Own, element)
+                    .0;
+                let index = format!("drop_index{array_depth}");
+                writeln!(
+                    self.out,
+                    "for (word {index} = 0; {index} < {count}ull; ++{index}) {{"
+                )
+                .unwrap();
+                let resumes = self.drop_resumes.len();
+                self.drop_field(
+                    element,
+                    &format!("(({p}) + {index} * {stride}ull)"),
+                    active,
+                    array_depth + 1,
+                )?;
+                if self.drop_resumes.len() != resumes {
+                    return Err(io::Error::other(
+                        "unavailable suspending compute array drop",
+                    ));
+                }
+                writeln!(self.out, "}}").unwrap();
             }
             FieldTy::Inline(t) => {
                 let row = &self.module.types[t.index()];
@@ -95,6 +126,7 @@ impl Code<'_> {
                                 &field.ty,
                                 &format!("(({base}) + {})", field.offset),
                                 active,
+                                array_depth,
                             )?;
                         }
                         if drop.fields.len() > 1 {

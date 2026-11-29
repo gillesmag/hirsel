@@ -249,3 +249,66 @@ pub fn abi3_cleanup() {
 pub fn abi4_memory() {
     let _ = allocate_twice(1048576)
 }
+
+// Keep the message and states in static or inline storage so the byte bound
+// covers the operation itself. A portable kernel has no guest allocations.
+fn digest_budget(op: u64, cap: u64) -> bool {
+    let input =
+        b"01234567012345670123456701234567012345670123456701234567012345670123456701234567012345670123456701234567012345670123456701234567"
+    let key: Inline[u8, 192] =[0; 192]
+    let attempt = bound bytes 0 {
+        match (bound steps cap {
+            match op {
+                0 => {
+                    let mut sha256_state: Inline[u32, 8] =[0, 0, 0, 0, 0, 0, 0, 0]
+                    sha256.blocks(mut sha256_state, input, 0, 2)
+                    sha256_state[0] != 0
+                },
+                1 => {
+                    let mut sha512_state: Inline[u64, 8] =[0, 0, 0, 0, 0, 0, 0, 0]
+                    sha512.blocks(mut sha512_state, input, 0, 1)
+                    sha512_state[0] != 0
+                },
+                2 => {
+                    let mut sha1_state: Inline[u32, 5] =[0, 0, 0, 0, 0]
+                    sha1.blocks(mut sha1_state, input)
+                    sha1_state[0] != 0
+                },
+                3 => {
+                    let mut sha1_state: Inline[u32, 5] =[0, 0, 0, 0, 0]
+                    sha1.compress(mut sha1_state, input, 0, 2)
+                    sha1_state[0] != 0
+                },
+                4 => crc32c.update(0, input) != 0,
+                5 => crc64nvme.update(0, input) != 0,
+                6 => crc32c.combine(1, 2, 128) != 0,
+                7 => crc64nvme.combine(1, 2, 128) != 0,
+                8 => check.xxh3_short(input) != 0,
+                _ => {
+                    let mut stripes: Inline[u64, 8] =[0, 0, 0, 0, 0, 0, 0, 0]
+                    check.xxh3_stripes(mut stripes, input, key, 3)
+                    stripes[0] != 0
+                },
+            }
+        }) {
+            Ok(ok) => ok,
+            Error(_) => false,
+        }
+    }
+    match attempt {
+        Ok(ok) => ok,
+        Error(_) => fail("digest kernel debited bytes"),
+    }
+}
+
+pub fn digest_accounting() -> u64 {
+    // One call step, plus the work table's charge for a 128-byte input.
+    let steps: Inline[u64, 10] =[2, 5, 2, 2, 2, 2, 1, 1, 1, 2]
+    for op in 0u64 .. 10 {
+        let exact = steps[op]
+        if !digest_budget(op, exact) || digest_budget(op, exact - 1) {
+            return op + 1
+        }
+    }
+    0
+}

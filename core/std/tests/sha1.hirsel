@@ -36,6 +36,25 @@ fn rfc3174_repeat() -> bool {
     digest(b, b"dea356a2cddd90c7a7ecedc5ebb563934f460452")
 }
 
+// The RFC 3174 repeated-block vector also exercises the unpadded streaming row.
+// expect: run rfc3174_streamed() = true
+fn rfc3174_streamed() -> bool {
+    let block = b"0123456701234567012345670123456701234567012345670123456701234567"
+    let mut state = sha1.start()
+    for _ in 0u64 .. 10 {
+        sha1.add(mut state, block, 0, 64)
+    }
+    let actual = sha1.finish(state)
+    let expected =
+        b"\xde\xa3\x56\xa2\xcd\xdd\x90\xc7\xa7\xec\xed\xc5\xeb\xb5\x63\x93\x4f\x46\x04\x52"
+    for i in 0u64 .. 20 {
+        if actual[i] != expected[i] {
+            return false
+        }
+    }
+    true
+}
+
 // Source: NIST CAVP SHA1ShortMsg.rsp and SHA1LongMsg.rsp, CAVS 11.0, public domain.
 // expect: run cavp_sha1() = true
 fn cavp_sha1() -> bool {

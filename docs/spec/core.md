@@ -311,6 +311,12 @@ operations it names; nothing else about them may be inferred from an implementat
   These calls admit no bytes. Each takes one step, and `xxh3_stripes` also takes the
   work steps of `b` ([MEM-30](budgets.md#mem-30-step-bounds)). Vector and portable
   kernels compute the same words ([SEM-8](semantics.md#sem-8-determinism)).
+- **Freestanding digest and checksum operations.** These operations use only
+  their arguments and debit the same steps and bytes as native execution.
+
+  | Target | Admitted operations | Compile-time refusals |
+  | --- | --- | --- |
+  | `wasm32-unknown-unknown` | SHA-1 padded hashing and block compression, SHA-256 and SHA-512 block compression, CRC-32C and CRC-64/NVME updates and combinations, XXH3 short hashes and stripe accumulation. | Process-keyed map hashing and placement, signature verification, Argon2id. |
 - **SHA-1 blocks.** `sha1.blocks(mut h, b)` applies RFC 3174 compression to the
   64-byte blocks of `b` and its RFC 3174 padding, updating the five state words
   `h`. This call admits no bytes and takes one step plus the work steps of `b`

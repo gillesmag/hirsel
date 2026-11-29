@@ -1,6 +1,8 @@
 use crate::Static;
 use hirsel_core_ids::ContentHash;
-use hirsel_core_layout::{FieldTy, Layout, RecipeRow, Row, TypeRef, case_word, field_size};
+use hirsel_core_layout::{
+    FieldTy, Layout, PhysicalLayout, RecipeRow, Repr, Row, TypeRef, case_word, field_size,
+};
 use std::borrow::Cow;
 
 /// A plain constant in declaration order. The enclosing type supplies each
@@ -29,6 +31,16 @@ impl Static {
 
     /// Materialize a read-only object using the same recipes as field projection.
     pub fn native<'a>(&'a self, shapes: &[Row], recipes: &[RecipeRow]) -> (u32, Cow<'a, [u8]>) {
+        self.physical(PhysicalLayout::Native64, shapes, recipes)
+    }
+
+    /// Materialize a read-only object using the target's field sizes and offsets.
+    pub fn physical<'a>(
+        &'a self,
+        physical: PhysicalLayout,
+        shapes: &[Row],
+        recipes: &[RecipeRow],
+    ) -> (u32, Cow<'a, [u8]>) {
         match self {
             Self::Bytes { align, bytes } => (*align, Cow::Borrowed(bytes)),
             Self::Aggregate { ty, value } => {
@@ -37,6 +49,7 @@ impl Static {
                 };
                 let mut bytes = vec![0; layout.size as usize];
                 write(
+                    physical,
                     value,
                     &FieldTy::Inline(TypeRef(ty.0)),
                     &mut bytes,
@@ -198,6 +211,7 @@ pub fn value_bytes(
 }
 
 fn write(
+    physical: PhysicalLayout,
     value: &StaticValue,
     ty: &FieldTy,
     bytes: &mut [u8],
@@ -206,13 +220,13 @@ fn write(
 ) {
     match (value, ty) {
         (StaticValue::Bits(bits), _) => {
-            let size = field_size(shapes, recipes, ty).0 as usize;
+            let size = physical.held_size(shapes, recipes, Repr::Own, ty).0 as usize;
             bytes[..size].copy_from_slice(&bits.to_le_bytes()[..size]);
         }
         (StaticValue::Fields { case, fields }, FieldTy::Inline(t)) => {
             let shape = &shapes[t.index()];
             if let Some(array @ FieldTy::Array(..)) = &shape.held {
-                write(value, array, bytes, shapes, recipes);
+                write(physical, value, array, bytes, shapes, recipes);
                 return;
             }
             let Layout::Fixed(layout) = &recipes[t.index()].layout else {
@@ -231,6 +245,7 @@ fn write(
                 fields.iter().zip(shape.fields(*case).unwrap()).zip(offsets)
             {
                 write(
+                    physical,
                     value,
                     &field.ty,
                     &mut bytes[offset as usize..],
@@ -240,9 +255,16 @@ fn write(
             }
         }
         (StaticValue::Fields { fields, .. }, FieldTy::Array(item, _)) => {
-            let stride = field_size(shapes, recipes, item).0 as usize;
+            let stride = physical.held_size(shapes, recipes, Repr::Own, item).0 as usize;
             for (i, value) in fields.iter().enumerate() {
-                write(value, item, &mut bytes[i * stride..], shapes, recipes);
+                write(
+                    physical,
+                    value,
+                    item,
+                    &mut bytes[i * stride..],
+                    shapes,
+                    recipes,
+                );
             }
         }
         _ => unreachable!("a checked constant has its type's shape"),

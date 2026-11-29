@@ -183,12 +183,12 @@ fn stripes_step_bound() -> bool {
     list.fill(mut b, 128, 1)
     let key: Inline[u8, 192] =[0; 192]
     let work = bound steps 2 {
-        let mut acc: Inline[u64, 8] =[0; 8]
+        let mut acc: Inline[u64, 8] =[0, 0, 0, 0, 0, 0, 0, 0]
         check.xxh3_stripes(mut acc, b, key, 0)
         acc[0] == 0x020406080a080604 && acc[7] == 0x020406080a080604
     }
     let denied = bound steps 1 {
-        let mut acc: Inline[u64, 8] =[0; 8]
+        let mut acc: Inline[u64, 8] =[0, 0, 0, 0, 0, 0, 0, 0]
         check.xxh3_stripes(mut acc, b, key, 0)
         acc[0]
     }

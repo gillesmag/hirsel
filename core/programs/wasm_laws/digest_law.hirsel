@@ -1,0 +1,10 @@
+/// bug: charge a digest operation a different number of steps or bytes on a target.
+/// oracle: exact MEM-30 work steps for the common 128-byte fixture and zero byte admissions.
+@test
+fn digest_accounting_native() -> Result[(), ()] {
+    if compute.digest_accounting() == 0 {
+        Ok(())
+    } else {
+        Error(())
+    }
+}

@@ -321,17 +321,21 @@ pub(super) fn program(
         }
     }
     for (i, data) in module.statics.iter().enumerate() {
-        if let Static::Bytes { align, bytes } = data {
-            write!(
-                out,
-                "static _Alignas({align}) const unsigned char data{i}[] = {{"
-            )
-            .unwrap();
-            for byte in bytes {
-                write!(out, "{byte},").unwrap();
-            }
-            writeln!(out, "0}};").unwrap();
+        if let Static::Computed { constant, .. } = data {
+            return Err(io::Error::other(format!(
+                "unbound compute constant {constant}"
+            )));
         }
+        let (align, bytes) = data.physical(PHYSICAL, &module.types, &recipes);
+        write!(
+            out,
+            "static _Alignas({align}) const unsigned char data{i}[] = {{"
+        )
+        .unwrap();
+        for byte in bytes.iter() {
+            write!(out, "{byte},").unwrap();
+        }
+        writeln!(out, "0}};").unwrap();
     }
     let max = module
         .signatures

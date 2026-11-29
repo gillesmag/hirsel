@@ -13,6 +13,8 @@ impl Code<'_> {
             Arg::Address(ptr) => a(ptr),
             Arg::Value(id) => v(id),
         };
+        let ptr = |i, ty| format!("({ty} *)(uintptr_t){}", arg(i));
+        let bytes = |i| ptr(i, "const uint8_t");
         let mut result =
             |i, expr: String| writeln!(self.out, "{} = {expr};", v(results[i])).unwrap();
         match op {
@@ -63,6 +65,41 @@ impl Code<'_> {
                 ),
             ),
             RtOp::ByteCapacity { .. } => result(0, arg(0)),
+            RtOp::Sha256Blocks | RtOp::Sha512Blocks | RtOp::Sha1Blocks | RtOp::Sha1Compress => {
+                let (kernel, word) = match op {
+                    RtOp::Sha256Blocks => ("sha256_blocks", "uint32_t"),
+                    RtOp::Sha512Blocks => ("sha512_blocks", "uint64_t"),
+                    RtOp::Sha1Blocks => ("sha1_blocks", "uint32_t"),
+                    RtOp::Sha1Compress => ("sha1_compress", "uint32_t"),
+                    _ => unreachable!(),
+                };
+                writeln!(
+                    self.out,
+                    "hirsel_core_{kernel}({}, {}, {});",
+                    ptr(0, word),
+                    bytes(1),
+                    arg(2)
+                )
+                .unwrap();
+            }
+            RtOp::Crc32c | RtOp::Crc64Nvme => {
+                let kernel = if op == RtOp::Crc32c { "crc32c" } else { "crc64nvme" };
+                result(0, format!("hirsel_core_{kernel}({}, {}, {})", arg(0), bytes(1), arg(2)));
+            }
+            RtOp::Crc32cCombine | RtOp::Crc64NvmeCombine => {
+                let kernel = if op == RtOp::Crc32cCombine { "crc32c" } else { "crc64nvme" };
+                result(0, format!("hirsel_core_{kernel}_combine({}, {}, {})", arg(0), arg(1), arg(2)));
+            }
+            RtOp::Xxh3Short => result(0, format!("hirsel_core_xxh3_short({}, {})", bytes(0), arg(1))),
+            RtOp::Xxh3Stripes => writeln!(
+                self.out,
+                "hirsel_core_xxh3_stripes({}, {}, {}, {});",
+                ptr(0, "uint64_t"),
+                bytes(1),
+                bytes(2),
+                arg(3)
+            )
+            .unwrap(),
             RtOp::ResourceOrigin { .. } | RtOp::DropStaticStrings | RtOp::ReleaseStaticBytes => {}
             _ => {
                 return Err(io::Error::other(format!(

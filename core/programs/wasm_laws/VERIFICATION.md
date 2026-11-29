@@ -116,6 +116,12 @@ closure and a zero-sized list longer than 2³². The failure cases inspect cause
 order and source offsets, exercise indirect recursion and bulk work under step
 bounds, and allocate and free both within a call and across reused invocations.
 
+The `digests` selector runs the std SHA-1, SHA-256, SHA-512, CRC and XXH3
+corpora through the same raw Wasmtime entry. It uses the std test vectors and
+their checked-in generators. `compute.digest_accounting` checks the exact and
+one-under step budgets at zero byte credit on Wasmtime and Eval. The
+`digest_law/digest_accounting_native` package law runs the same checks on LLVM.
+
 ## Compute call ABI
 
 The `abi` selector of the `wasm_compute` example freshly links the compute law

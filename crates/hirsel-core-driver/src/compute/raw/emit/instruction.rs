@@ -27,9 +27,6 @@ impl Code<'_> {
                 writeln!(self.out, "{} = {};", v(result), a(address)).unwrap()
             }
             Inst::ReadStatic { result, data } => {
-                if !matches!(self.module.statics[data.index()], Static::Bytes { .. }) {
-                    return Err(io::Error::other("unavailable compute aggregate static"));
-                }
                 writeln!(self.out, "{} = (addr)(uintptr_t)data{};", v(result), data.0).unwrap();
             }
             Inst::FunctionRef { result, function } => writeln!(

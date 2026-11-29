@@ -27,7 +27,17 @@ fn runtime(op: RtOp) -> Result<(), String> {
         | RtOp::GlueMark
         | RtOp::GluePush
         | RtOp::GluePop
-        | RtOp::GlueCut => Ok(()),
+        | RtOp::GlueCut
+        | RtOp::Sha256Blocks
+        | RtOp::Sha512Blocks
+        | RtOp::Sha1Blocks
+        | RtOp::Sha1Compress
+        | RtOp::Crc32c
+        | RtOp::Crc64Nvme
+        | RtOp::Crc32cCombine
+        | RtOp::Crc64NvmeCombine
+        | RtOp::Xxh3Short
+        | RtOp::Xxh3Stripes => Ok(()),
         RtOp::Closed(index) => {
             let name = hirsel_core_ir::CLOSED
                 .get(usize::from(index))
@@ -63,6 +73,7 @@ fn runtime(op: RtOp) -> Result<(), String> {
         | RtOp::SharedShare
         | RtOp::SharedRelease { .. }
         | RtOp::DestId
+        // Map hashing and placement use the native process key, including through hash state.
         | RtOp::MapHashBytes
         | RtOp::MapHashWord
         | RtOp::MapHashStart
@@ -74,8 +85,6 @@ fn runtime(op: RtOp) -> Result<(), String> {
         | RtOp::MapStrongWord
         | RtOp::MapStrongBytes
         | RtOp::MapStrongStart
-        | RtOp::Sha256Blocks
-        | RtOp::Sha512Blocks
         | RtOp::ArgsLen
         | RtOp::ArgsGet
         | RtOp::Host(_)
@@ -84,14 +93,7 @@ fn runtime(op: RtOp) -> Result<(), String> {
         | RtOp::LaunchTarget { .. }
         | RtOp::DescribeEmit
         | RtOp::Flow(_)
-        | RtOp::Sha1Blocks
-        | RtOp::Xxh3Short
-        | RtOp::Xxh3Stripes
         | RtOp::LaunchHandle
-        | RtOp::Crc32c
-        | RtOp::Crc64Nvme
-        | RtOp::Crc32cCombine
-        | RtOp::Crc64NvmeCombine
         | RtOp::Ed25519Verify
         | RtOp::P256Verify
         | RtOp::P256VerifyDer
@@ -104,7 +106,6 @@ fn runtime(op: RtOp) -> Result<(), String> {
         | RtOp::Returnable(_)
         | RtOp::ReceiveRec { .. }
         | RtOp::Transfer { .. }
-        | RtOp::Sha1Compress
         | RtOp::CodeBind
         | RtOp::CodeLoad
         | RtOp::CodeShare
