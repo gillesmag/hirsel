@@ -325,6 +325,11 @@ jobs:
           python3 tools/buck2/bootstrap_llvm.py
           mkdir "$RUNNER_TEMP/driver-binaries"
           tar -xf "$RUNNER_TEMP/mac-driver-binaries.tar" -C "$RUNNER_TEMP/driver-binaries"
+          # The compiler and harness left their Cargo profile directory, so they
+          # find the pinned LLVM engine by the bundle's layout.
+          mkdir "$RUNNER_TEMP/driver-binaries/lib"
+          ln -s "$GITHUB_WORKSPACE/tools/buck2/toolchains/llvm-files/lib/libLLVM.23.1.dylib" \
+            "$RUNNER_TEMP/driver-binaries/lib/libLLVM.23.1.dylib"
           sdk=$(xcrun --sdk macosx --show-sdk-path)
           clang=$(xcrun --sdk macosx --find clang)
           printf '#!/bin/bash\nexec %q -isysroot %q "$@"\n' "$clang" "$sdk" > "$RUNNER_TEMP/fixture-cc"
