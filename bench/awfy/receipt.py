@@ -427,7 +427,7 @@ def compare(before_path, after_path, threshold, *, aa=False, expected=None, bloc
         geomean = math.expm1(math.fsum(map(math.log, ratios)) / len(ratios)) * 100
         print(f"{len(ratios)} rows compared, instruction geomean {geomean:+.3f}%, "
               f"instruction limit +{threshold}%, peak RSS limit +{RSS_LIMIT}%")
-    return REFUSED if refusals else int(failed)
+    return 1 if failed else REFUSED if refusals else 0
 
 
 def select_pair_rows(value, cases):
@@ -837,7 +837,7 @@ def pair_samples(args):
                 print(f"{key} REFUSED ({error})", file=sys.stderr)
             write(target, report)
     print(target)
-    return REFUSED if report["failures"] else int(failed)
+    return 1 if failed else REFUSED if report["failures"] else 0
 
 
 def profile(args):

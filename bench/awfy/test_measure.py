@@ -183,6 +183,23 @@ class BoardCompletion(unittest.TestCase):
                     status = "missing" if omit_edit else "failed" if sample_status != "ok" else "ok"
                     self.assertEqual(edit["status"], status)
 
+    def test_refused_row_does_not_hide_a_regression(self):
+        with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            previous = Path(temp) / "previous"
+            previous.mkdir()
+            self.assertEqual(self.board_fixture(previous).finish(), 0)
+            current = Path(temp) / "current"
+            current.mkdir()
+            board = self.board_fixture(current)
+            rows = {row["key"]: row for row in board.report["instruction_receipt"]["rows"]}
+            rows["awfy/Bounce"]["sample"]["instructions"] = 200
+            rows["awfy/CD"]["flags"] = ["--release", "--changed"]
+            self.assertEqual(board.finish(previous / "board.json"), 3)
+            comparison = board.report["instruction_comparison"]
+            self.assertTrue(any(line.startswith("awfy/Bounce") and line.endswith(" FAIL")
+                                for line in comparison["details"]))
+            self.assertTrue(any(line.startswith("awfy/CD REFUSED") for line in comparison["details"]))
+
     def test_rebaseline_accepts_identity_only_refusals(self):
         with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()) as output:
             run = Path(temp) / "runs/candidate"

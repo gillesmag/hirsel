@@ -176,9 +176,8 @@ class Board:
         self.save()
         status = self.finish_counters(baseline)
         if not self.counters_only:
-            nightly = self.finish_nightly(baseline)
-            if nightly != 0:
-                status = nightly
+            # Exit codes rank by severity: FAIL (3) > REFUSED (2) > incomplete (1) > ok.
+            status = max(status, self.finish_nightly(baseline))
         if status == 0 and not self.report["complete"]:
             status = 1
         self.report["exit_status"] = status
@@ -306,9 +305,7 @@ class Board:
         for line in (*details, *size, *checkbox):
             if "REFUSED" in line:
                 print(line, file=sys.stderr)
-        if refused:
-            return receipt.REFUSED
-        return 3 if failed else 0
+        return 3 if failed else receipt.REFUSED if refused else 0
 
     def row(self, goal, name, samples, fields, *, notes=None):
         label = f"{goal}/{name}"

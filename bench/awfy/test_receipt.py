@@ -246,7 +246,7 @@ class InstructionGuard(unittest.TestCase):
             mixed["rows"][0]["affinity"] = [11]
             mixed["rows"][1]["sample"]["instructions"] *= 2
             result = compare(mixed)
-            self.assertEqual(result.returncode, 2)
+            self.assertEqual(result.returncode, 1)
             self.assertIn("arena/CLBG::Mandelbrot REFUSED", result.stderr)
             self.assertIn("arena/CLBG::Spectralnorm 69,882,571 -> 139,765,142 (+100.000%) FAIL", result.stdout)
 
