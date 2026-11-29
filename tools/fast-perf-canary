@@ -447,8 +447,11 @@ class Controller:
         green, anchor = state.get('green') or {}, state.get('anchor') or {}
         pending = state.get('pending') or {}
         ready = receipt.get('readiness') or {}
+        # Readiness age runs from landing, so it is a backlog only for a scheduled candidate. A forced
+        # or manual run of an old SHA publishes its age without alerting.
+        stale = bool(ready.get('stale')) and receipt['trigger'] != 'manual'
         return dict(readiness_status=ready.get('status'), prebuild_duration_s=ready.get('prebuild_duration_s'),
-                    readiness_age_s=ready.get('readiness_age_s'), readiness_stale=bool(ready.get('stale')),
+                    readiness_age_s=ready.get('readiness_age_s'), readiness_stale=stale,
                     schema=SCHEMA, epoch=state['epoch'], id=receipt['id'], trigger=receipt['trigger'],
                     kind=receipt['kind'], tip=receipt.get('tip'), candidate_sha=receipt['sha'],
                     previous_green_sha=green.get('sha'), pinned_anchor_sha=anchor.get('sha'),

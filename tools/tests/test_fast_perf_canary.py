@@ -401,14 +401,15 @@ class CanaryLaw(unittest.TestCase):
         self.assertEqual(self.store.state()['pinned'], SHA2)
         self.assertEqual(self.store.state()['green']['sha'], SHA1)
 
-    def test_stale_readiness_age_alerts_coverage(self):
-        for age, alerts in ((900, 0), (901, 1)):
-            with self.subTest(age=age):
+    def test_stale_readiness_age_alerts_coverage_on_scheduled_runs(self):
+        for age, trigger, alerts in ((900, 'hourly', 0), (901, 'hourly', 1), (901, 'manual', 0)):
+            with self.subTest(age=age, trigger=trigger):
                 self.setUp()
                 git = FakeGit(self.root / 'main')
                 c, measured = self.measuring(git)
                 self.ready(SHA2, age=age)
-                write_json(c.active, c.new('hourly', 'main'))
+                # A forced run measures an anchor that landed long ago; its age is not a backlog.
+                write_json(c.active, c.new(trigger, 'main', SHA2 if trigger == 'manual' else None))
                 c.work()
                 final = read_json(self.root / 'current/canary.json')
                 self.assertEqual((final['status'], final['readiness_age_s']), ('green', age))
