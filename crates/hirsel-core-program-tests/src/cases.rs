@@ -1,5 +1,6 @@
 //! Source corpus assertions over per-definition products and reached units.
 mod budgets;
+mod callables;
 use crate::{Checked, package, repo};
 use hirsel_core_eval as eval;
 use hirsel_core_front::*;
@@ -2399,69 +2400,6 @@ fn for_carriers_share_the_loop_head_bound() {
 fn guarded_prefix_checks_preserve_failure_order() {
     let failures = run_case(&root().join("cases/body/guarded-byte-prefix.hirsel"));
     assert!(failures.is_empty(), "{failures:#?}");
-}
-
-#[test]
-fn dynamic_plain_callable_fits() {
-    let mut failures = vec![];
-    for name in [
-        "callable-dynamic-plain-fit",
-        "callable-dynamic-plain-mut-own-refused",
-        "callable-dynamic-plain-mut-scoped-refused",
-    ] {
-        failures.extend(run_case(
-            &root().join("cases/body").join(format!("{name}.hirsel")),
-        ));
-    }
-    assert!(failures.is_empty(), "{failures:?}");
-}
-
-#[test]
-fn scoped_callable_return_contracts() {
-    let mut failures = vec![];
-    for name in [
-        "callable-returned-environment-refused",
-        "callable-returned-call-refused",
-        "callable-returned-alias-refused",
-        "callable-returned-descriptor-refused",
-        "callable-returned-descriptors",
-        "callable-outer-environment",
-    ] {
-        failures.extend(run_case(
-            &root().join("cases/body").join(format!("{name}.hirsel")),
-        ));
-    }
-    assert!(failures.is_empty(), "{failures:?}");
-}
-
-#[test]
-fn scoped_callable_environment_placement() {
-    let mut failures = vec![];
-    for name in [
-        "callable-scoped-placement",
-        "callable-written-anchor",
-        "callable-written-anchor-refused",
-        "callable-scoped-mode-gap",
-        "callable-mut-captured-reset-gap",
-        "callable-captured-replaced-refused",
-    ] {
-        failures.extend(run_case(
-            &root().join("cases/body").join(format!("{name}.hirsel")),
-        ));
-    }
-    assert!(failures.is_empty(), "{failures:?}");
-}
-
-#[test]
-fn captured_callbacks_use_current_descriptors() {
-    let mut failures = run_case(&root().join("cases/body/callable-captured-current.hirsel"));
-    failures.extend(run_case(
-        &root().join("cases/body/callable-captured-replaced-refused.hirsel"),
-    ));
-    failures.extend(run_case(
-        &root().join("cases/body/callable-local-nested-mode-refused.hirsel"),
-    ));
-    assert!(failures.is_empty(), "{failures:?}");
 }
 
 #[test]

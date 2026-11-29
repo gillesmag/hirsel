@@ -1,0 +1,22 @@
+// LANG-14/OWN-21: a scoped closure may pass a capture by `mut`; a zero-sized
+// capture refers to its outer slot like any other capture.
+// Hand derivation: each invocation adds touch's 1 and unit's 2; two calls -> 6.
+// expect: run f() = 6
+type Empty {}
+
+fn touch(mut e: Empty) -> u64 {
+    1
+}
+
+fn unit(mut u: ()) -> u64 {
+    2
+}
+
+fn f() -> u64 {
+    let mut e = Empty()
+    let mut u = ()
+    let cb = scoped fn() -> u64 {
+        touch(mut e) + unit(mut u)
+    }
+    cb() + cb()
+}

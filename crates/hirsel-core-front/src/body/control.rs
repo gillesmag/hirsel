@@ -195,15 +195,15 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if !self.live() {
             return None;
         }
-        let address = match r {
-            Rep::None => {
-                let id = self.e.type_row(self.p, &mut self.t, ty)?;
-                self.new_slot(PlaceTy::Declared(id), n)
-            }
-            r => self.new_slot(r.stored().unwrap(), n),
-        };
+        let place = self.slot_place(ty, n)?;
+        let address = self.new_slot(place, n);
         self.install(address, r, v, n);
         Some(address)
+    }
+    /// The place a slot of `ty` holds; a value carried as nothing has its type's row.
+    pub(super) fn slot_place(&mut self, ty: TyId, n: NodeId) -> Option<PlaceTy> {
+        let (stored, p) = (self.rep_at(ty, n)?.stored(), self.p);
+        stored.or_else(|| self.e.type_row(p, &mut self.t, ty).map(PlaceTy::Declared))
     }
     /// Write `v`, a value carried as `r`, into the fresh place at `address`; an own
     /// value is moved, so nothing cleans `v` afterwards.

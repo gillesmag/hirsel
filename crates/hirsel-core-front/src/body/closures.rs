@@ -1685,7 +1685,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         // capture reuses it, in whatever block it is reached from. So it is computed in
         // the entry block, which dominates them all, never at that first use.
         let binding = if let Some(environment) = environment {
-            let place = self.rep_at(original.ty, n).and_then(Rep::stored);
+            let place = self.slot_place(original.ty, n);
             let address = if owning {
                 place.map(|place| {
                     let base = match self.capture_frame.as_ref().unwrap().own_record {
