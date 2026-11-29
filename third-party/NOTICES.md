@@ -53,6 +53,10 @@ upstream license texts under the bundle's `notices/` directory; see
 | Zig standard library | Entropy decoding and repeat offsets in `lib/std/compress/zstd.zig` and `lib/std/compress/zstd/Decompress.zig`. Copyright (c) Zig contributors. | `core/std/zstd.hirsel` | ziglang/zig `bff490a23889750de7096d9057c0a432efc929a8` | MIT |
 | Zstandard | `lib/common/fse_decompress.c:59-160` FSE table construction and `tests/golden-decompression-errors/` inputs | `core/std/zstd.hirsel`, `core/std/tests/zstd.hirsel` | facebook/zstd `49cf51799ea051457f57243527aa2058f999f005` | BSD-3-Clause (Zstandard) |
 | cespare/xxhash | XXH64 stripes and digest finalization in `xxhash.go:72-109` and `xxhash_other.go:64-75`. Copyright (c) 2016 Caleb Spare. | `core/std/zstd.hirsel` | cespare/xxhash `ab37246c889f9db16b606fda1c232d659df9271d` | MIT |
+| Rust standard library | Float midpoint's scale-before-add branch and exhaustive signed/unsigned byte midpoint input loops. Rust Project Contributors. | `core/std/float.hirsel`, `core/core/tests/int.hirsel` | rust-lang/rust `b940084d7eb6a299eb4bfeb8e34901bc051e7ac4` | MIT (Rust), `core/std/tests/vectors/int/LICENSE-rust` |
+| Rust libm | Scalar fused and subnormal remainder regression inputs, with exact recomputed results. | `core/std/tests/vectors/float/scalar.txt` | rust-lang/libm `8f7436d260f000f054042545bb6e4c0d99fe35b2` | MIT, `core/std/tests/vectors/float/LICENSE-libm` |
+| Rust compiler-builtins | Two additional fused multiply-add input triples, with exact recomputed results. | `core/std/tests/vectors/float/scalar.txt` | rust-lang/compiler-builtins `dd361f6d6de551a4f41db023fbc19ac7419e272a` | MIT, `core/std/tests/vectors/float/LICENSE-compiler-builtins` |
+| Zig standard library | Binary32 and binary64 neighbor and ilogb inputs and integer gcd/lcm inputs. Zig contributors. | `core/std/tests/vectors/float/scalar.txt`, `core/std/tests/vectors/int/number_theory.txt` | ziglang/zig `eb23216dd90ef2e031498c65824858720f78082c` | MIT, `core/std/tests/vectors/float/LICENSE-zig` |
 
 Where an upstream offers MIT or Apache-2.0, the MIT option is used.
 

@@ -1026,3 +1026,46 @@ fn pow_max_error() -> f64 {
     }
     worst
 }
+
+// expect: run ieee32() = 1287
+fn ieee32() -> u64 {
+    ieee32_check()
+}
+
+// expect: run ieee64() = 1287
+fn ieee64() -> u64 {
+    ieee64_check()
+}
+
+fn ieee_mismatch(row: u64, field: u64, got: u64, want: u64) {
+    let mut message = string.new()
+    string.push(mut message, "scalar row ")
+    string.push_u64(mut message, row)
+    string.push(mut message, " output ")
+    string.push_u64(mut message, field)
+    string.push(mut message, " got 0x")
+    string.push_uint(mut message, got, 16, 1, '0')
+    string.push(mut message, " expected 0x")
+    string.push_uint(mut message, want, 16, 1, '0')
+    fail(take message)
+}
+
+// expect: run ieee32_clamp_nan() = fail Fail
+fn ieee32_clamp_nan() -> f32 {
+    float.clamp_f32(0.0, float.NAN_F32, 1.0)
+}
+
+// expect: run ieee32_clamp_inverted() = fail Fail
+fn ieee32_clamp_inverted() -> f32 {
+    float.clamp_f32(float.NAN_F32, 2.0, 1.0)
+}
+
+// expect: run ieee64_clamp_nan() = fail Fail
+fn ieee64_clamp_nan() -> f64 {
+    float.clamp(0.0, 0.0, float.NAN)
+}
+
+// expect: run ieee64_clamp_inverted() = fail Fail
+fn ieee64_clamp_inverted() -> f64 {
+    float.clamp(float.NAN, 2.0, 1.0)
+}

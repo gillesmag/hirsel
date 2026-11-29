@@ -439,8 +439,8 @@ operations it names; nothing else about them may be inferred from an implementat
   orders the two values once, leaving at the first component that differs, so a `String`,
   `Text` or `List[u8]` is read over its common prefix once. It fails in no case, admits
   nothing and takes one step whatever the values, as each core call does
-  ([MEM-30](budgets.md#mem-30-step-bounds)). `std.order` extends this module with `min`, `max`
-  and the `Order` combinators.
+  ([MEM-30](budgets.md#mem-30-step-bounds)). `std.order` extends this module with `min`, `max`,
+  `clamp` and the `Order` combinators.
 - **Integers.** The `integer` and `float` bounds ([OWN-4](ownership.md#own-4-bounds)) say
   which numeric types a core parameter ranges over. `int.widen` is accepted only where
   every `T` fits in `U`, and `int.truncate` only where `U` is no wider than `T`
@@ -459,6 +459,35 @@ operations it names; nothing else about them may be inferred from an implementat
   `Empty` for an empty string, `Invalid(0)` for a lone `-`, `Invalid(i)` at the byte
   position `i` of the first byte that is not allowed, and `OutOfRange` only for a valid
   numeral whose value does not fit.
+  `div_floor` and `div_ceil` round the quotient toward negative and positive infinity.
+  `div_euclid` pairs the quotient with a remainder in [0, |divisor|). All three
+  follow division's `Division` and `Overflow` failures. `rem_euclid` fails only
+  on a zero divisor and gives zero for signed MIN % −1.
+  `checked_rem` returns the truncating remainder, with `None` only on zero.
+  `wrapping_div` and `saturating_div` still fail on zero. For signed MIN / −1
+  they give MIN and MAX respectively.
+
+  `checked_neg` and `checked_abs` return `None` when the result cannot fit.
+  `saturating_neg` and `saturating_abs` clamp to the destination range.
+  Unsigned checked negation succeeds only at zero and unsigned saturating
+  negation gives zero. `wrapping_abs` returns MIN on signed MIN. `signum`
+  returns −1, 0 or 1. `unsigned_abs` returns the exact magnitude as u64.
+  `midpoint` truncates the exact mean toward zero.
+
+  `is_power_of_two` recognizes positive powers of two. `next_power_of_two`
+  and `checked_next_power_of_two` choose the smallest positive power at least x,
+  including 1 for x ≤ 1. They give `Overflow` and `None` respectively if it
+  cannot fit. `count_zeros`, `leading_ones`, `trailing_ones` and
+  `reverse_bits` use the original width. `wrapping_shr` takes the count
+  modulo that width. `checked_shl` and `checked_shr` give `None` for counts
+  at least the width and otherwise use the regular shift. Right shift sign
+  extends signed operands.
+
+  `pow`, `checked_pow`, `wrapping_pow` and `saturating_pow` use a u32
+  exponent and multiplication under the corresponding overflow policy. They
+  give 1 at exponent zero. The loops square only when another exponent bit
+  remains, with at most 32 product multiplications and 31 squarings.
+  These generic operations allocate nothing.
 - **Floats.** `float.from_int` and `float.narrow` round to nearest, ties to even; `float.to_int` rounds
   toward zero and returns `NaN` or `OutOfRange`. `float.from_bits32` and `from_bits64` return
   the canonical NaN of [SEM-2](semantics.md#sem-2-floats) for every NaN pattern and the

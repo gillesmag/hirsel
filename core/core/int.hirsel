@@ -291,3 +291,451 @@ fn decimal_digits(n: u64, mut digits: Inline[u8, 64]) -> u64 {
 // work table (hirsel-core-ids work_steps::code: 0 walk, 1 parse, 2 UTF-8,
 // 3 base64, 4 ASCII case, 6 UTF-8 ASCII prefix) and `units` its units.
 fn work_steps(code: u64, units: u64)
+
+// The operators take concrete integers. These conversions retain the
+// original signedness and the narrowing enforces the original result width.
+fn is_signed[T: integer](_x: T) -> bool {
+    let minus_one: Option[T] = int.try_narrow(-1i8)
+    if let Some(_) = minus_one {
+        true
+    } else {
+        false
+    }
+}
+
+fn trunc_div[T: integer](a: T, b: T) -> T {
+    if is_signed(a) {
+        let x: i64 = int.narrow(a)
+        let y: i64 = int.narrow(b)
+        int.narrow(x / y)
+    } else {
+        let x: u64 = int.narrow(a)
+        let y: u64 = int.narrow(b)
+        int.narrow(x / y)
+    }
+}
+
+fn trunc_rem[T: integer](a: T, b: T) -> T {
+    if is_signed(a) {
+        let x: i64 = int.narrow(a)
+        let y: i64 = int.narrow(b)
+        int.narrow(x % y)
+    } else {
+        let x: u64 = int.narrow(a)
+        let y: u64 = int.narrow(b)
+        int.narrow(x % y)
+    }
+}
+
+/// Floor of the exact quotient. Fails with Division on zero or Overflow on MIN / -1.
+pub fn div_floor[T: integer](a: T, b: T) -> T {
+    let q = trunc_div(a, b)
+    let r = trunc_rem(a, b)
+    let zero: T = int.narrow(0u8)
+    let one: T = int.narrow(1u8)
+    if r != zero && (r < zero) != (b < zero) {
+        int.wrapping_sub(q, one)
+    } else {
+        q
+    }
+}
+
+/// Ceiling of the exact quotient. Fails with Division on zero or Overflow on MIN / -1.
+pub fn div_ceil[T: integer](a: T, b: T) -> T {
+    let q = trunc_div(a, b)
+    let r = trunc_rem(a, b)
+    let zero: T = int.narrow(0u8)
+    let one: T = int.narrow(1u8)
+    if r != zero && (r < zero) == (b < zero) {
+        int.wrapping_add(q, one)
+    } else {
+        q
+    }
+}
+
+/// Quotient paired with a nonnegative Euclidean remainder. Fails as division does.
+pub fn div_euclid[T: integer](a: T, b: T) -> T {
+    let q = trunc_div(a, b)
+    let zero: T = int.narrow(0u8)
+    if trunc_rem(a, b) < zero {
+        int.wrapping_sub(q, signum(b))
+    } else {
+        q
+    }
+}
+
+/// Remainder in [0, |b|). Fails with Division on zero. MIN % -1 gives zero.
+pub fn rem_euclid[T: integer](a: T, b: T) -> T {
+    let r = trunc_rem(a, b)
+    let zero: T = int.narrow(0u8)
+    if r >= zero {
+        r
+    } else if b < zero {
+        int.wrapping_sub(r, b)
+    } else {
+        int.wrapping_add(r, b)
+    }
+}
+
+/// Exact mean truncated toward zero, including when a + b would overflow.
+pub fn midpoint[T: integer](a: T, b: T) -> T {
+    if is_signed(a) {
+        let x: i64 = int.narrow(a)
+        let y: i64 = int.narrow(b)
+        let different = x ^ y
+        // Common bits contribute twice. The signed shift rounds the other
+        // contribution down, so correct a negative half-integer toward zero.
+        let floor_mean = (x & y) + (different >> 1)
+        let mean = if floor_mean < 0 {
+            floor_mean + (different & 1)
+        } else {
+            floor_mean
+        }
+        int.narrow(mean)
+    } else {
+        let x: u64 = int.narrow(a)
+        let y: u64 = int.narrow(b)
+        int.narrow((x & y) + ((x ^ y) >> 1))
+    }
+}
+
+/// Whether x is a positive power of two.
+pub fn is_power_of_two[T: integer](x: T) -> bool {
+    let zero: T = int.narrow(0u8)
+    x > zero && int.count_ones(integer_word(x)) == 1
+}
+
+/// Least positive power of two at least x. Fails with Overflow if it does not fit.
+pub fn next_power_of_two[T: integer](x: T) -> T {
+    int.narrow(1u64 << int.widen(next_power_exponent(x)))
+}
+
+/// Least positive power of two at least x, or None if it does not fit.
+pub fn checked_next_power_of_two[T: integer](x: T) -> Option[T] {
+    let Some(power) = checked_shl(1u64, next_power_exponent(x)) else {
+        return None
+    }
+    int.try_narrow(power)
+}
+
+fn next_power_exponent[T: integer](x: T) -> u32 {
+    let one: T = int.narrow(1u8)
+    if x <= one {
+        return 0
+    }
+    let below: u64 = int.narrow(int.wrapping_sub(x, one))
+    64 - int.leading_zeros(below)
+}
+
+// The first power of two above each unsigned width fits both signs at
+// the next width. Narrowing lets the same body query every integer type.
+fn integer_width[T: integer](_x: T) -> u32 {
+    let fits16: Option[T] = int.try_narrow(256u16)
+    if let None = fits16 {
+        return 8
+    }
+    let fits32: Option[T] = int.try_narrow(65536u32)
+    if let None = fits32 {
+        return 16
+    }
+    let fits64: Option[T] = int.try_narrow(4294967296u64)
+    if let None = fits64 {
+        return 32
+    }
+    64
+}
+
+fn integer_word[T: integer](x: T) -> u64 {
+    if is_signed(x) {
+        let wide: i64 = int.narrow(x)
+        int.truncate(wide)
+    } else {
+        int.narrow(x)
+    }
+}
+
+fn width_mask(width: u32) -> u64 {
+    let unused: u64 = int.widen(64 - width)
+    0xffffffffffffffffu64 >> unused
+}
+
+fn integer_from_word[T: integer](word: u64, example: T) -> T {
+    let unused: u64 = int.widen(64 - integer_width(example))
+    if is_signed(example) {
+        let extended: i64 = int.truncate(word << unused)
+        let count: i64 = int.narrow(unused)
+        int.narrow(extended >> count)
+    } else {
+        int.narrow(word & width_mask(integer_width(example)))
+    }
+}
+
+/// Number of unset bits in the original width.
+pub fn count_zeros[T: integer](x: T) -> u32 {
+    int.count_ones(~integer_word(x) & width_mask(integer_width(x)))
+}
+
+/// Consecutive set bits from the high end.
+pub fn leading_ones[T: integer](x: T) -> u32 {
+    let width = integer_width(x)
+    int.leading_zeros(~integer_word(x) & width_mask(width)) - (64 - width)
+}
+
+/// Consecutive set bits from the low end.
+pub fn trailing_ones[T: integer](x: T) -> u32 {
+    let width = integer_width(x)
+    let zeros = ~integer_word(x) & width_mask(width)
+    if zeros == 0 {
+        width
+    } else {
+        int.trailing_zeros(zeros)
+    }
+}
+
+/// All bits reversed within the original width.
+pub fn reverse_bits[T: integer](x: T) -> T {
+    let word = integer_word(x)
+    let pairs: u64 = 0x5555555555555555
+    let quarters: u64 = 0x3333333333333333
+    let halves: u64 = 0x0f0f0f0f0f0f0f0f
+    let y = ((word & pairs) << 1) | ((word >> 1) & pairs)
+    let z = ((y & quarters) << 2) | ((y >> 2) & quarters)
+    let reversed = int.swap_bytes(((z & halves) << 4) | ((z >> 4) & halves))
+    let unused: u64 = int.widen(64 - integer_width(x))
+    integer_from_word(reversed >> unused, x)
+}
+
+fn shift_right[T: integer](x: T, n: u32) -> T {
+    if is_signed(x) {
+        let word: i64 = int.narrow(x)
+        let shift: i64 = int.widen(n)
+        int.narrow(word >> shift)
+    } else {
+        let word: u64 = int.narrow(x)
+        let shift: u64 = int.widen(n)
+        int.narrow(word >> shift)
+    }
+}
+
+/// Right shift modulo the width, sign extending for signed x.
+pub fn wrapping_shr[T: integer](x: T, n: u32) -> T {
+    shift_right(x, n % integer_width(x))
+}
+
+/// Left shift with None for counts at least the width.
+pub fn checked_shl[T: integer](x: T, n: u32) -> Option[T] {
+    if n < integer_width(x) {
+        let shift: u64 = int.widen(n)
+        Some(integer_from_word(integer_word(x) << shift, x))
+    } else {
+        None
+    }
+}
+
+/// Right shift with None for counts at least the width.
+pub fn checked_shr[T: integer](x: T, n: u32) -> Option[T] {
+    if n < integer_width(x) {
+        Some(shift_right(x, n))
+    } else {
+        None
+    }
+}
+
+/// Negation, or None if the negation is outside the type's range.
+pub fn checked_neg[T: integer](x: T) -> Option[T] {
+    let zero: T = int.narrow(0u8)
+    int.checked_sub(zero, x)
+}
+
+/// Absolute value, or None for signed MIN.
+pub fn checked_abs[T: integer](x: T) -> Option[T] {
+    let zero: T = int.narrow(0u8)
+    if x < zero {
+        checked_neg(x)
+    } else {
+        Some(x)
+    }
+}
+
+/// Negation clamped to the type's range.
+pub fn saturating_neg[T: integer](x: T) -> T {
+    let zero: T = int.narrow(0u8)
+    int.saturating_sub(zero, x)
+}
+
+/// Absolute value clamped to the type's range.
+pub fn saturating_abs[T: integer](x: T) -> T {
+    let zero: T = int.narrow(0u8)
+    if x < zero {
+        saturating_neg(x)
+    } else {
+        x
+    }
+}
+
+/// Absolute value modulo the width, so signed MIN returns MIN.
+pub fn wrapping_abs[T: integer](x: T) -> T {
+    let zero: T = int.narrow(0u8)
+    if x < zero {
+        int.wrapping_sub(zero, x)
+    } else {
+        x
+    }
+}
+
+/// Returns -1 for a negative x, 0 for zero, and 1 for a positive x.
+pub fn signum[T: integer](x: T) -> T {
+    let zero: T = int.narrow(0u8)
+    let one: T = int.narrow(1u8)
+    if x < zero {
+        int.wrapping_sub(zero, one)
+    } else if x > zero {
+        one
+    } else {
+        zero
+    }
+}
+
+/// Unsigned magnitude, including the magnitude of signed MIN.
+pub fn unsigned_abs[T: integer](x: T) -> u64 {
+    let zero: T = int.narrow(0u8)
+    if x < zero {
+        let signed: i64 = int.narrow(x)
+        let below: u64 = int.narrow(-(signed + 1))
+        below + 1
+    } else {
+        int.narrow(x)
+    }
+}
+
+/// Truncating remainder, or None on zero divisor.
+pub fn checked_rem[T: integer](a: T, b: T) -> Option[T] {
+    let zero: T = int.narrow(0u8)
+    if b == zero {
+        None
+    } else {
+        Some(trunc_rem(a, b))
+    }
+}
+
+/// Truncating quotient, with MIN for MIN / -1. Fails with Division on zero.
+pub fn wrapping_div[T: integer](a: T, b: T) -> T {
+    let zero: T = int.narrow(0u8)
+    if b == zero {
+        return trunc_div(a, b)
+    }
+    match int.checked_div(a, b) {
+        Some(q) => q,
+        None => a,
+    }
+}
+
+/// Truncating quotient, with MAX for MIN / -1. Fails with Division on zero.
+pub fn saturating_div[T: integer](a: T, b: T) -> T {
+    let zero: T = int.narrow(0u8)
+    if b == zero {
+        return trunc_div(a, b)
+    }
+    match int.checked_div(a, b) {
+        Some(q) => q,
+        None => saturating_neg(a),
+    }
+}
+
+/// Raises x to n by squaring. Fails with Overflow if the result does not fit.
+pub fn pow[T: integer](x: T, n: u32) -> T {
+    if is_signed(x) {
+        int.narrow(pow_i64(int.narrow(x), n))
+    } else {
+        int.narrow(pow_u64(int.narrow(x), n))
+    }
+}
+
+fn pow_i64(x: i64, n: u32) -> i64 {
+    let mut value: i64 = 1
+    let mut base = x
+    let mut exponent = n
+    while exponent != 0 {
+        if exponent & 1 != 0 {
+            value *= base
+        }
+        exponent >>= 1
+        if exponent != 0 {
+            base *= base
+        }
+    }
+    value
+}
+
+fn pow_u64(x: u64, n: u32) -> u64 {
+    let mut value: u64 = 1
+    let mut base = x
+    let mut exponent = n
+    while exponent != 0 {
+        if exponent & 1 != 0 {
+            value *= base
+        }
+        exponent >>= 1
+        if exponent != 0 {
+            base *= base
+        }
+    }
+    value
+}
+
+/// Raises x to n, or returns None if the result does not fit.
+pub fn checked_pow[T: integer](x: T, n: u32) -> Option[T] {
+    let mut value: T = int.narrow(1u8)
+    let mut base = x
+    let mut exponent = n
+    while exponent != 0 {
+        if exponent & 1 != 0 {
+            let Some(product) = int.checked_mul(value, base) else {
+                return None
+            }
+            value = product
+        }
+        exponent >>= 1
+        if exponent != 0 {
+            let Some(square) = int.checked_mul(base, base) else {
+                return None
+            }
+            base = square
+        }
+    }
+    Some(value)
+}
+
+/// Raises x to n modulo the width.
+pub fn wrapping_pow[T: integer](x: T, n: u32) -> T {
+    let mut value: T = int.narrow(1u8)
+    let mut base = x
+    let mut exponent = n
+    while exponent != 0 {
+        if exponent & 1 != 0 {
+            value = int.wrapping_mul(value, base)
+        }
+        exponent >>= 1
+        if exponent != 0 {
+            base = int.wrapping_mul(base, base)
+        }
+    }
+    value
+}
+
+/// Raises x to n, clamped to the type's range.
+pub fn saturating_pow[T: integer](x: T, n: u32) -> T {
+    let mut value: T = int.narrow(1u8)
+    let mut base = x
+    let mut exponent = n
+    while exponent != 0 {
+        if exponent & 1 != 0 {
+            value = int.saturating_mul(value, base)
+        }
+        exponent >>= 1
+        if exponent != 0 {
+            base = int.saturating_mul(base, base)
+        }
+    }
+    value
+}

@@ -28,9 +28,9 @@
     "reason": "hirsel-fmt-width-wrap-3525"
   },
   "core/std/float.hirsel": {
-    "lines": 2615,
-    "raise_revision": 5,
-    "reason": "std-float-ln-pow-3663: keep the shared Arm log reduction, table and exp tail private to float"
+    "lines": 3270,
+    "raise_revision": 6,
+    "reason": "std-math-slice1-3701: keep both exact float widths and their shared IEEE kernels in std.float"
   },
   "core/std/http.hirsel": {
     "lines": 3529,

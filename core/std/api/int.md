@@ -16,3 +16,22 @@ Core `int.ilog2(x)` is floor(log2(x)) for an unsigned `x`, as a `u32`; a signed
 operations (`int.narrow`, `int.abs`) fail with `Overflow`, but 0 overflows
 nothing, so a fault would misname the cause; `None` leaves the zero case to the
 caller. It allocates nothing.
+
+## Number theory
+
+`ilog10(x: u64)` and `ilog(x: u64, base: u64)` return the floor of the
+logarithm as `Some(u32)`. Both return `None` for zero. `ilog` also
+returns `None` for a base below 2. The computation takes at most 63
+integer divisions, or 19 in base ten.
+
+`isqrt(x: u64)` returns the largest integer whose square is at most x.
+It uses at most 32 binary digit steps. `gcd` returns the greatest common
+divisor of two u64 magnitudes, including `gcd(0, n) = n`. `lcm` and
+`checked_lcm` return zero if either magnitude is zero. For nonzero
+arguments they divide by the gcd before multiplying. LCM overflow gives
+`Overflow` or `None`, respectively. The operations allocate nothing.
+Signed callers can pass magnitudes from `int.unsigned_abs`, including
+the magnitude of signed MIN.
+
+[Core integer policies](../../../docs/spec/core.md#contracts-the-signatures-do-not-state)
+describe the generic directed division, bit operations and exponentiation.

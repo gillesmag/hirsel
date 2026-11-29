@@ -1,3 +1,4 @@
+// test-vectors
 // Contract tests for `int` (core/std/int.hirsel), written to run once an engine runs
 // library bodies. Each test returns a scalar; the line `// expect: run f() = R` above it
 // gives the result derived by hand from the contract, or `fail Cause` for the failure the
@@ -504,4 +505,89 @@ fn radix_digits_buffer() -> bool {
 fn radix_digits_invalid() -> u64 {
     let mut digits: Inline[u8, 64] =[0; 64]
     int.radix_digits(1, 37, mut digits)
+}
+
+fn number_check(operation: String, row: u64, got: u64, want: u64) {
+    if got != want {
+        let mut message = string.new()
+        string.push(mut message, operation)
+        string.push(mut message, " row ")
+        string.push_u64(mut message, row)
+        string.push(mut message, " got ")
+        string.push_u64(mut message, got)
+        string.push(mut message, " expected ")
+        string.push_u64(mut message, want)
+        fail(take message)
+    }
+}
+
+fn log_check(operation: String, row: u64, result: Option[u32], tag: u64, want: u64) {
+    match result {
+        Some(exponent) => {
+            number_check(operation, row, 1, tag)
+            number_check(operation, row, int.widen(exponent), want)
+        },
+        None => {
+            number_check(operation, row, 0, tag)
+        },
+    }
+}
+
+// expect: run number_theory() = 196
+fn number_theory() -> u64 {
+    let mut rows: u64 = 0
+    for entry in ilog_vectors() {
+        let (value, base, tag, want) = entry
+        log_check("ilog", rows, int.ilog(value, base), tag, want)
+        rows += 1
+    }
+    for entry in ilog10_vectors() {
+        let (value, tag, want) = entry
+        log_check("ilog10", rows, int.ilog10(value), tag, want)
+        rows += 1
+    }
+    for entry in isqrt_vectors() {
+        let (value, want) = entry
+        let root = int.isqrt(value)
+        number_check("isqrt", rows, root, want)
+        let (lower_hi, lower_lo) = int.mul_wide(root, root)
+        let (upper_hi, upper_lo) = int.mul_wide(root + 1, root + 1)
+        if lower_hi != 0 || lower_lo > value || (upper_hi == 0 && upper_lo <= value) {
+            fail("isqrt failed its square bounds")
+        }
+        rows += 1
+    }
+    for entry in factors_vectors() {
+        let (a, b, divisor, tag, multiple) = entry
+        let common = int.gcd(a, b)
+        number_check("gcd", rows, common, divisor)
+        match int.checked_lcm(a, b) {
+            Some(value) => {
+                number_check("checked_lcm tag", rows, 1, tag)
+                number_check("checked_lcm value", rows, value, multiple)
+                number_check("lcm", rows, int.lcm(a, b), multiple)
+                let (actual_hi, actual_lo) = int.mul_wide(common, value)
+                let (want_hi, want_lo) = int.mul_wide(a, b)
+                number_check("gcd * lcm high", rows, actual_hi, want_hi)
+                number_check("gcd * lcm low", rows, actual_lo, want_lo)
+            },
+            None => {
+                number_check("checked_lcm tag", rows, 0, tag)
+            },
+        }
+        rows += 1
+    }
+    rows
+}
+
+// expect: run number_theory_overflow() = fail Overflow
+fn number_theory_overflow() -> u64 {
+    int.lcm(18446744073709551615, 18446744073709551614)
+}
+
+// expect: run number_theory_signed_magnitudes() = 840
+fn number_theory_signed_magnitudes() -> u64 {
+    let a = int.unsigned_abs(-120i8)
+    let b = int.unsigned_abs(84i16)
+    int.lcm(a, b)
 }

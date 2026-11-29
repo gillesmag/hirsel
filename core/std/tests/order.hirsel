@@ -129,3 +129,17 @@ fn generic_record_equal() -> u64 {
     let b = Tagged(id: 7, name: "a")
     ranked(a, b)
 }
+
+// expect: run clamp_ordered() = 0
+fn clamp_ordered() -> u64 {
+    if order.clamp(-9i64, -3, 4) != -3 || order.clamp(2i64, -3, 4) != 2 || order.clamp(7i64, -3,
+        4) != 4 || order.clamp(7i64, 4, 4) != 4 || order.clamp('z', 'a', 'f') != 'f' {
+        return 1
+    }
+    0
+}
+
+// expect: run clamp_inverted() = fail Fail
+fn clamp_inverted() -> i64 {
+    order.clamp(5, 7, 3)
+}

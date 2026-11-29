@@ -57,3 +57,70 @@ For finite nonzero y, a negative base gives a negative numeric result
 exactly when y is an odd integer. This sign rule includes signed zero and
 infinity, including results from underflow and overflow. Subnormal operands
 and results follow the same rules as other binary64 values.
+
+## Exact scalar operations
+
+The unsuffixed math names take f64 and return f64 where the result is a float.
+The corresponding `_f32` names take and return f32. All use the rules for
+NaN, signed zero and rounding in [SEM-2](../../../docs/spec/semantics.md#sem-2-floats).
+Core's `sqrt`, `mul_add`, comparisons, rounding and bit conversions already
+accept both widths. `mul_add` rounds the exact product plus the addend once.
+
+- `classify` gives `Zero`, `Subnormal`, `Normal`, `Infinite` or `Nan` at
+  the input width. `is_nan`, `is_infinite`, `is_finite`, `is_normal`
+  and `is_subnormal` read that encoding. `is_sign_positive` and
+  `is_sign_negative` also distinguish the zeros. Canonical NaN is sign-positive.
+- `copysign(x, sign)` combines the magnitude of x with the sign bit of
+  sign. A NaN magnitude stays canonical. `signum` returns signed 1,
+  including for zero and infinity, and canonical NaN for NaN.
+- `min` and `max` choose the numeric operand when exactly one operand is
+  NaN. They choose −0 for `min` and +0 for `max` when the zeros differ.
+  `clamp(x, lo, hi)` returns x on equality or when x is NaN. NaN or
+  inverted bounds fail with `Fail` before choosing a result.
+- `next_up` and `next_down` step one representable value in numeric order.
+  Both zeros step directly to the signed minimum subnormal in the chosen
+  direction. Inward steps from infinity reach the signed largest finite
+  magnitude and outward steps stay at infinity. `nextafter(x, toward)`
+  returns toward on equality, including its zero sign.
+- `frexp` returns the signed mantissa in the magnitude range [0.5, 1)
+  followed by the exponent as i32. For zero, infinity or NaN it returns
+  (input, 0). `ilogb` gives `Some` of the floor of log₂(abs(x)) for finite
+  nonzero x, including −149 and −1074 for the minimum subnormals.
+  Otherwise it gives `None`. `ldexp(x, n: i32)` rounds x × 2ⁿ once,
+  including at subnormal ties, and passes zero, infinity and NaN through.
+- `fract(x)` is x − trunc(x), with +0 for finite integral x and NaN
+  for infinity. `modf` returns (fractional part, integral part) with the
+  input sign on both. It returns signed zero and signed infinity for
+  infinite x and two canonical NaNs for NaN.
+- `fmod(x, y)` uses the exact truncating quotient and returns the
+  remainder with x's sign, including a zero remainder. A finite dividend
+  with an infinite divisor gives x. A zero divisor, infinite dividend or
+  NaN operand gives canonical NaN.
+- `rem_euclid` adds abs(y) to the truncating remainder when that
+  remainder is negative. This can round to abs(y), including +∞.
+  `div_euclid` subtracts signum(y) from trunc(x / y) in that same case.
+  Both arithmetic steps use the input width. Both operations propagate the
+  invalid cases of `fmod` and preserve a negative zero remainder.
+- `midpoint` rounds the exact mean, including subnormal ties. Same-sign
+  infinities or one infinite endpoint yield that infinity. Opposite
+  infinities yield NaN. Two −0 inputs produce −0. `recip(x)` rounds 1/x
+  once in the input width.
+
+These operations allocate nothing. Only the integer reduction in `fmod`
+and its Euclidean callers loops. It reduces at most the exponent span in
+chunks of 40 bits for f32 or 11 bits for f64. All other algorithms use a
+fixed number of scalar operations. Scaling rounds the discarded
+significand bits once and can carry into the minimum normal. Midpoint
+adds before halving when both magnitudes are at most half of MAX. For
+larger inputs it halves the operands before adding, except that a tiny
+operand stays unscaled to avoid intermediate underflow. It is too small
+to move the correctly rounded result in that branch.
+
+## Constants
+
+The f64 names are `PI`, `TAU`, `E`, `FRAC_PI_2`, `FRAC_PI_4`, `SQRT_2`,
+`LN_2`, `LN_10`, `LOG2_E`, `LOG10_E`, `MAX`, `MIN`, `MIN_POSITIVE`,
+`MIN_SUBNORMAL`, `EPSILON`, `INFINITY`, `NEG_INFINITY` and `NAN`.
+Add `_F32` for the f32 value. Each has the nearest representation at its
+declared width. `MIN` is the most negative finite value, `MIN_POSITIVE`
+is the smallest positive normal and `EPSILON` is the gap above 1.

@@ -1,3 +1,4 @@
+// test-vectors
 // Laws of core.int's rotations and byte swap (semantics.md SEM-1), each result derived by hand.
 // u8 0x81 = 1000_0001: left by 1 is 0000_0011 = 3, and 9 is 1 modulo 8. i8 -128 = 1000_0000
 // left by 1 is 1: the count is not read as signed and the top bit wraps to bit 0. u64 2^63
@@ -103,4 +104,278 @@ fn ilog2_all(x: u64, bit: u64) -> bool {
     let c: u32 = int.truncate(x)
     (bit >= 8 || ilog2_holds(int.ilog2(a), x, 8)) && (bit >= 16 || ilog2_holds(int.ilog2(b), x,
         16)) && (bit >= 32 || ilog2_holds(int.ilog2(c), x, 32)) && ilog2_holds(int.ilog2(x), x, 64)
+}
+
+// expect: run scalar_policy_i8() = 860
+fn scalar_policy_i8() -> u64 {
+    scalar_check_i8()
+}
+
+// expect: run scalar_policy_u8() = 517
+fn scalar_policy_u8() -> u64 {
+    scalar_check_u8()
+}
+
+// expect: run scalar_policy_i16() = 860
+fn scalar_policy_i16() -> u64 {
+    scalar_check_i16()
+}
+
+// expect: run scalar_policy_u16() = 517
+fn scalar_policy_u16() -> u64 {
+    scalar_check_u16()
+}
+
+// expect: run scalar_policy_i32() = 860
+fn scalar_policy_i32() -> u64 {
+    scalar_check_i32()
+}
+
+// expect: run scalar_policy_u32() = 517
+fn scalar_policy_u32() -> u64 {
+    scalar_check_u32()
+}
+
+// expect: run scalar_policy_i64() = 860
+fn scalar_policy_i64() -> u64 {
+    scalar_check_i64()
+}
+
+// expect: run scalar_policy_u64() = 517
+fn scalar_policy_u64() -> u64 {
+    scalar_check_u64()
+}
+
+fn scalar_word[T: integer](value: T) -> u64 {
+    let maybe_unsigned: Option[u64] = int.try_narrow(value)
+    if let Some(unsigned) = maybe_unsigned {
+        unsigned
+    } else {
+        let signed: i64 = int.narrow(value)
+        int.truncate(signed)
+    }
+}
+
+fn scalar_option_word[T: integer](value: Option[T]) -> (u64, u64) {
+    match value {
+        Some(number) => (1, scalar_word(number)),
+        None => (0, 0),
+    }
+}
+
+fn scalar_mismatch(group: String, row: u64, field: u64, got: u64, want: u64) {
+    let mut message = string.new()
+    string.push(mut message, group)
+    string.push(mut message, " row ")
+    string.push_u64(mut message, row)
+    string.push(mut message, " output ")
+    string.push_u64(mut message, field)
+    string.push(mut message, " got ")
+    string.push_u64(mut message, got)
+    string.push(mut message, " expected ")
+    string.push_u64(mut message, want)
+    fail(take message)
+}
+
+fn assert_scalar(group: String, row: u64, field: u64, got: u64, want: u64) {
+    if got != want {
+        scalar_mismatch(group, row, field, got, want)
+    }
+}
+
+fn exhaustive_pair[T: integer](a: T, b: T, wide_a: i64, wide_b: i64, row: u64) {
+    let mean = (wide_a + wide_b) / 2
+    assert_scalar("midpoint", row, 1, scalar_word(int.midpoint(a, b)), scalar_word(mean))
+    if wide_b == 0 {
+        return
+    }
+    let numerator = int.abs(wide_a)
+    let denominator = int.abs(wide_b)
+    let toward_zero = numerator / denominator
+    let away = (numerator + denominator - 1) / denominator
+    let same_sign = (wide_a < 0) == (wide_b < 0)
+    let floor = if same_sign {
+        toward_zero
+    } else {
+        -away
+    }
+    let ceil = if same_sign {
+        away
+    } else {
+        -toward_zero
+    }
+    let euclid = if wide_b > 0 {
+        floor
+    } else {
+        ceil
+    }
+    let remainder = wide_a - euclid * wide_b
+    assert_scalar("rem_euclid", row, 1, scalar_word(int.rem_euclid(a, b)), scalar_word(remainder))
+    // The overflow pair is covered by the failure-cause contract.
+    if wide_a == -128 && wide_b == -1 {
+        return
+    }
+    assert_scalar("div_floor", row, 1, scalar_word(int.div_floor(a, b)), scalar_word(floor))
+    assert_scalar("div_ceil", row, 1, scalar_word(int.div_ceil(a, b)), scalar_word(ceil))
+    assert_scalar("div_euclid", row, 1, scalar_word(int.div_euclid(a, b)), scalar_word(euclid))
+}
+
+// expect: run scalar_pairs_i8() = 65536
+fn scalar_pairs_i8() -> u64 {
+    let mut pairs: u64 = 0
+    for a in -128i64 .. 128i64 {
+        for b in -128i64 .. 128i64 {
+            let small_a: i8 = int.narrow(a)
+            let small_b: i8 = int.narrow(b)
+            exhaustive_pair(small_a, small_b, a, b, pairs)
+            pairs += 1
+        }
+    }
+    pairs
+}
+
+// expect: run scalar_pairs_u8() = 65536
+fn scalar_pairs_u8() -> u64 {
+    let mut pairs: u64 = 0
+    for a in 0i64 .. 256i64 {
+        for b in 0i64 .. 256i64 {
+            let small_a: u8 = int.narrow(a)
+            let small_b: u8 = int.narrow(b)
+            exhaustive_pair(small_a, small_b, a, b, pairs)
+            pairs += 1
+        }
+    }
+    pairs
+}
+
+fn signed_byte_word(word: i64, signed: bool) -> u64 {
+    let value = if signed && word >= 128 {
+        word - 256
+    } else {
+        word
+    }
+    int.truncate(value)
+}
+
+fn raw_byte(word: i64) -> i64 {
+    ((word % 256) + 256) % 256
+}
+
+fn exhaustive_bits[T: integer](typed: T, wide: i64, raw: u64, signed: bool) {
+    let mut remaining = raw
+    let mut reversed: u64 = 0
+    let mut unset: u64 = 0
+    for _ in 0u64 .. 8u64 {
+        let bit = remaining % 2
+        reversed = reversed * 2 + bit
+        unset += 1 - bit
+        remaining /= 2
+    }
+    let mut leading: u64 = 0
+    while leading < 8 && raw / (128u64 >> leading) % 2 == 1 {
+        leading += 1
+    }
+    let mut trailing: u64 = 0
+    while trailing < 8 && raw / (1u64 << trailing) % 2 == 1 {
+        trailing += 1
+    }
+    let reversed_wide: i64 = int.narrow(reversed)
+    let reversed_word = signed_byte_word(reversed_wide, signed)
+    assert_scalar("reverse_bits", raw, 1, scalar_word(int.reverse_bits(typed)), reversed_word)
+    assert_scalar("count_zeros", raw, 1, int.widen(int.count_zeros(typed)), unset)
+    assert_scalar("leading_ones", raw, 1, int.widen(int.leading_ones(typed)), leading)
+    assert_scalar("trailing_ones", raw, 1, int.widen(int.trailing_ones(typed)), trailing)
+    for count in 0u32 .. 8u32 {
+        let shift: u64 = int.widen(count)
+        let factor: i64 = int.narrow(1u64 << shift)
+        let magnitude = int.abs(wide)
+        let right = if wide < 0 {
+            -((magnitude + factor - 1) / factor)
+        } else {
+            magnitude / factor
+        }
+        let left = signed_byte_word(raw_byte(wide * factor), signed)
+        let (left_tag, left_word) = scalar_option_word(int.checked_shl(typed, count))
+        let (right_tag, right_word) = scalar_option_word(int.checked_shr(typed, count))
+        let row = raw * 8 + shift
+        assert_scalar("checked_shl", row, 1, left_tag, 1)
+        assert_scalar("checked_shl", row, 2, left_word, left)
+        assert_scalar("checked_shr", row, 1, right_tag, 1)
+        assert_scalar("checked_shr", row, 2, right_word, scalar_word(right))
+        assert_scalar("wrapping_shr", row, 1, scalar_word(int.wrapping_shr(typed, count)),
+            scalar_word(right))
+    }
+}
+
+// expect: run scalar_bits_u8_i8() = 512
+fn scalar_bits_u8_i8() -> u64 {
+    let mut patterns: u64 = 0
+    for raw in 0u64 .. 256u64 {
+        let signed: i8 = int.truncate(raw)
+        let unsigned: u8 = int.narrow(raw)
+        exhaustive_bits(signed, int.widen(signed), raw, true)
+        exhaustive_bits(unsigned, int.widen(unsigned), raw, false)
+        patterns += 2
+    }
+    patterns
+}
+
+// expect: run scalar_failure_floor_zero() = fail Division
+fn scalar_failure_floor_zero() -> i64 {
+    int.div_floor(1i64, 0)
+}
+
+// expect: run scalar_failure_ceil_zero() = fail Division
+fn scalar_failure_ceil_zero() -> i64 {
+    int.div_ceil(-1i64, 0)
+}
+
+// expect: run scalar_failure_euclid_zero() = fail Division
+fn scalar_failure_euclid_zero() -> i64 {
+    int.div_euclid(-1i64, 0)
+}
+
+// expect: run scalar_failure_rem_zero() = fail Division
+fn scalar_failure_rem_zero() -> i64 {
+    int.rem_euclid(-1i64, 0)
+}
+
+// expect: run scalar_failure_wrapping_zero() = fail Division
+fn scalar_failure_wrapping_zero() -> i64 {
+    int.wrapping_div(-1i64, 0)
+}
+
+// expect: run scalar_failure_saturating_zero() = fail Division
+fn scalar_failure_saturating_zero() -> i64 {
+    int.saturating_div(-1i64, 0)
+}
+
+// expect: run scalar_failure_floor_min() = fail Overflow
+fn scalar_failure_floor_min() -> i8 {
+    int.div_floor(-128i8, -1)
+}
+
+// expect: run scalar_failure_ceil_min() = fail Overflow
+fn scalar_failure_ceil_min() -> i16 {
+    int.div_ceil(-32768i16, -1)
+}
+
+// expect: run scalar_failure_euclid_min() = fail Overflow
+fn scalar_failure_euclid_min() -> i64 {
+    int.div_euclid(-9223372036854775808i64, -1)
+}
+
+// expect: run scalar_failure_signed_power_overflow() = fail Overflow
+fn scalar_failure_signed_power_overflow() -> i8 {
+    int.next_power_of_two(127i8)
+}
+
+// expect: run scalar_failure_unsigned_power_overflow() = fail Overflow
+fn scalar_failure_unsigned_power_overflow() -> u64 {
+    int.next_power_of_two(18446744073709551615u64)
+}
+
+// expect: run scalar_failure_pow_overflow() = fail Overflow
+fn scalar_failure_pow_overflow() -> i8 {
+    int.pow(-4i8, 5)
 }

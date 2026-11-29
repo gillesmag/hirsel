@@ -39,3 +39,19 @@ pub fn then(a: Order, b: Order) -> Order {
         _ => a,
     }
 }
+
+/// Bounds x to [lo, hi]. Fails with Fail if lo > hi.
+/// Alloc: nothing. Cost: at most three ordered comparisons.
+/// Ex: `order.clamp(n, 1, 64)`
+pub fn clamp[T: ordered + plain](x: T, lo: T, hi: T) -> T {
+    if hi < lo {
+        fail("order.clamp: inverted bounds")
+    }
+    if x < lo {
+        lo
+    } else if hi < x {
+        hi
+    } else {
+        x
+    }
+}

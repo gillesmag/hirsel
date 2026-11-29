@@ -2,6 +2,8 @@
 import json
 from pathlib import Path
 
+from scalar_fixture import emit_scalar
+
 
 def main():
     data = Path(__file__).with_name('more-test-cases.txt').read_text(encoding='ascii')
@@ -23,6 +25,8 @@ def main():
             print('        (' + ', '.join('0x' + word for word in row) + '),')
         print('    ]')
         print('}')
+
+    emit_scalar()
 
 
 if __name__ == '__main__':

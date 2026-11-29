@@ -134,3 +134,75 @@ pub fn to_ascii_lower(b: u8) -> u8 {
 pub fn zero_byte_marks(x: u64) -> u64 {
     int.wrapping_sub(x, 0x0101010101010101) & ~x & 0x8080808080808080
 }
+
+/// Floor of log base b, or None for x = 0 or b < 2.
+/// Alloc: nothing. Cost: at most 63 divisions.
+pub fn ilog(x: u64, b: u64) -> Option[u32] {
+    if x == 0 || b < 2 {
+        return None
+    }
+    let mut value = x
+    let mut log: u32 = 0
+    while value >= b {
+        value /= b
+        log += 1
+    }
+    Some(log)
+}
+
+/// Floor of log base ten, or None for zero.
+/// Alloc: nothing. Cost: at most 19 divisions.
+pub fn ilog10(x: u64) -> Option[u32] {
+    ilog(x, 10)
+}
+
+/// Floor of the square root of x. Alloc: nothing. Cost: 32 digit steps.
+pub fn isqrt(x: u64) -> u64 {
+    let mut rest = x
+    let mut root: u64 = 0
+    let mut bit = 1u64 << 62
+    // Restore one root bit at a time, from the highest power of four.
+    while bit != 0 {
+        let trial = root + bit
+        root >>= 1
+        if rest >= trial {
+            rest -= trial
+            root += bit
+        }
+        bit >>= 2
+    }
+    root
+}
+
+/// Greatest common divisor of two magnitudes, with gcd(0, 0) = 0.
+/// Alloc: nothing. Cost: logarithmic in the smaller nonzero magnitude.
+pub fn gcd(a: u64, b: u64) -> u64 {
+    let mut x = a
+    let mut y = b
+    while y != 0 {
+        let r = x % y
+        x = y
+        y = r
+    }
+    x
+}
+
+/// Least common multiple of two magnitudes. A zero operand gives zero.
+/// Fails with Overflow if the result does not fit. Alloc: nothing. Cost: as gcd.
+pub fn lcm(a: u64, b: u64) -> u64 {
+    if a == 0 || b == 0 {
+        0
+    } else {
+        (a / gcd(a, b)) * b
+    }
+}
+
+/// Least common multiple of two magnitudes, or None on overflow.
+/// A zero operand gives Some(0). Alloc: nothing. Cost: as gcd.
+pub fn checked_lcm(a: u64, b: u64) -> Option[u64] {
+    if a == 0 || b == 0 {
+        Some(0)
+    } else {
+        int.checked_mul(a / gcd(a, b), b)
+    }
+}
