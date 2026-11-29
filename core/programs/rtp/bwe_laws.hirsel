@@ -6,6 +6,35 @@ fn flat_packet(k: u64) -> List[twcc.Acked] {
     acked
 }
 
+/// bug: Let a feedback batch with no packet-state transition set the startup clock,
+/// take an RTT sample, recompute the retained rate or expire a probe outside the
+/// probe timer's own schedule.
+/// oracle: RTP-9: only a batch that reports at least one transition drives the
+/// controller. An empty batch leaves the target, startup clock, RTT and outstanding
+/// probe unchanged; probe() still expires that probe when its own lifetime has passed.
+@test
+fn empty_feedback_batch_is_inert() -> Result[(), ()] {
+    let mut b = result.unwrap(bwe(Config(start_bps: 300000, min_bps: 30000, max_bps: 10000000,
+        arrival_slots: 8)))
+    let before = target(b)
+    let Some(_) = probe(mut b, 1000000, 0) else {
+        fail("no cluster for a want above the target")
+    }
+    let empty: List[twcc.Acked] = list.new()
+    let expiry = PROBE_LIFE_NS + 1
+    result.unwrap(on_acked(mut b, view empty, expiry, Some(42000000u64)))
+    if target(b) != before || b.first != None || b.rtt != None {
+        fail("an empty feedback batch moved the controller")
+    }
+    if b.probing == None {
+        fail("an empty feedback batch expired a probe outside the probe schedule")
+    }
+    let Some(_) = probe(mut b, 1000000, expiry) else {
+        fail("the probe timer did not expire the outstanding cluster")
+    }
+    Ok(())
+}
+
 /// bug: Accept an arrival past a full rate window or let refused feedback alter the next estimate.
 /// oracle: RTP-9. The accepted packets at 0, 10 and 520 ms each raise A by 1,000 bit/s. The last expires both earlier arrivals, and the intervening packet at 20 ms must have no effect.
 @test

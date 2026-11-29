@@ -1,6 +1,7 @@
 hirsel.laws 1
 rtp@1/bwe/acked_window_refusal_is_atomic src=9a93e1921bb72af3 sig=0c8c3911113b6a17 run=c2c0c6612d4cbb79 bug=a8d67f479bdfde86 oracle=250b87c8f62e64c2 rows=pending
 rtp@1/bwe/aimd_steps src=0b6df6d364b93152 sig=4e43a9bcbaf3c72b run=c2c0c6612d4cbb79 bug=c0320e00415bfaa3 oracle=d46f4d3dac0401fa rows=pending
+rtp@1/bwe/empty_feedback_batch_is_inert src=87dcd164665f0ee8 sig=5701946044e9f047 run=c2c0c6612d4cbb79 bug=7ea1d2eb376a109f oracle=7e95ed918b9cb146 rows=pending
 rtp@1/bwe/loss_vector src=df4dd97d2beff49b sig=22baa22631b94ab6 run=c2c0c6612d4cbb79 bug=2cfdee5afd742e46 oracle=62ae96f395f1c541 rows=pending
 rtp@1/bwe/probe_result src=3a2d218ed051d853 sig=c6a1bd805e068eba run=c2c0c6612d4cbb79 bug=1e84d983070af68f oracle=e9265e89b2f13b42 rows=pending
 rtp@1/bwe/trendline_flat src=8c1d620a7e75e34c sig=d0c77cbea0f39226 run=c2c0c6612d4cbb79 bug=c4d7d149fa80523a oracle=e571d6e10abcd9f1 rows=pending
@@ -41,6 +42,10 @@ rtp@1/laws/twcc_report_bytes src=439260e14c036495 sig=9ce45535d1c0be67 run=c2c0c
 rtp@1/laws/video_extension_values src=943b6d6338e97554 sig=39335a14ba0dee0d run=c2c0c6612d4cbb79 bug=60745600416b7623 oracle=f4ed2b24664a8f83 rows=pending
 rtp@1/laws/zero_rate_holds_video src=bea8838b9f46b212 sig=b2afec5dcc6ffaaf run=c2c0c6612d4cbb79 bug=763f49ee899fcb5d oracle=b088f5feeffb16d4 rows=pending
 rtp@1/net/congestion_backoff src=6425ecd44fd138da sig=cb1b117b209c222b run=c7b2a52baff70a63 bug=df3fe147860eaa9f oracle=f81128d7e2680dad rows=pending
+rtp@1/net/duplicate_loss_twcc_feedback_is_inert src=f1fb554b1fc646e3 sig=49c6d340095442d4 run=c2c0c6612d4cbb79 bug=08ee6eff94e2f03a oracle=6f2eb585f1cd41e6 rows=pending
+rtp@1/net/duplicate_recovery_twcc_feedback_is_inert src=f4294bca3ecb12c0 sig=49c6d340095442d4 run=c2c0c6612d4cbb79 bug=0df686630d1767d3 oracle=869b0a7e872325b9 rows=pending
+rtp@1/net/empty_first_twcc_feedback_is_inert src=e90e83fd49e677c1 sig=49c6d340095442d4 run=c2c0c6612d4cbb79 bug=ccf85d00bb7918a5 oracle=078fbb643268409a rows=pending
+rtp@1/net/expired_twcc_feedback_is_inert src=6211248c61d86489 sig=49c6d340095442d4 run=c2c0c6612d4cbb79 bug=999fcce0aa7816f1 oracle=bf3256928c762460 rows=pending
 rtp@1/net/inherent_loss_does_not_collapse src=dd0a07937925f0e9 sig=82453ab42a9fae21 run=c7b2a52baff70a63 bug=00216c77c2454291 oracle=792f976da61fc557 rows=pending
 rtp@1/net/nack_recovery_under_loss src=44e78ed3661e89fd sig=1d08a7f74701ba99 run=c7b2a52baff70a63 bug=3f81871bad776d65 oracle=b9967398ff74d81c rows=pending
 rtp@1/net/policer_converges_to_policed_rate src=a5feaa8482ac1626 sig=aae268be5d9ed149 run=c7b2a52baff70a63 bug=49b4ae918a4f979b oracle=6a752119d7b325c5 rows=pending

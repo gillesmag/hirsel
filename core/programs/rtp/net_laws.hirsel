@@ -836,3 +836,268 @@ fn inherent_loss_does_not_collapse(tasks: Tasks) -> Result[(), ()] waits {
     }
     Ok(())
 }
+
+// ---- RTP-9 empty-transition feedback laws ----
+type EmptyDecision: key {
+    at: u64,
+    target: u64,
+    probe_bps: u64
+}
+
+type EmptyRig {
+    sent_log: twcc.SendLog,
+    recv_log: twcc.RecvLog,
+    shadow_log: twcc.RecvLog,
+    estimator: bwe.Bwe,
+    acked: List[twcc.Acked]
+}
+
+fn empty_rig() -> EmptyRig {
+    let mut acked: List[twcc.Acked] = list.with_capacity(64)
+    EmptyRig(sent_log: result.unwrap(twcc.send_log(32)), recv_log: result.unwrap(twcc.recv_log(
+        128)), shadow_log: result.unwrap(twcc.recv_log(128)), estimator: result.unwrap(bwe.bwe(
+        bwe.Config(start_bps: 300000, min_bps: 30000, max_bps: 10000000, arrival_slots: 64))),
+        acked: take acked)
+}
+
+fn empty_emit(mut r: EmptyRig, sent_ns: u64, arrival_ns: Option[u64], shadow: bool) -> u16 {
+    let number = twcc.assign(mut r.sent_log, sent_ns, 1200)
+    if let Some(at) = arrival_ns {
+        twcc.on_packet(mut r.recv_log, number, at)
+        if shadow {
+            twcc.on_packet(mut r.shadow_log, number, at)
+        }
+    }
+    number
+}
+
+fn empty_feedback(mut r: EmptyRig) -> Bytes {
+    let mut out: Bytes = list.with_capacity(1500)
+    let n = result.unwrap(twcc.write(mut r.recv_log, 0x33333333, MEDIA_SSRC, 1200, mut out))
+    if n == 0 || n != list.len(out) {
+        fail("the scripted receiver wrote no complete feedback batch")
+    }
+    out
+}
+
+fn empty_shadow_feedback(mut r: EmptyRig) -> Bytes {
+    let mut out: Bytes = list.with_capacity(1500)
+    let n = result.unwrap(twcc.write(mut r.shadow_log, 0x33333333, MEDIA_SSRC, 1200, mut out))
+    if n == 0 || n != list.len(out) {
+        fail("the scripted shadow receiver wrote no complete feedback batch")
+    }
+    out
+}
+
+fn empty_apply(mut r: EmptyRig, batch: Bytes, now_ns: u64, rtt_ns: Option[u64]) -> u64 {
+    list.clear(mut r.acked)
+    let mut at = 0u64
+    let Some(pkt) = result.unwrap(rtcp.next(batch, mut at)) else {
+        fail("a scripted feedback batch did not parse")
+    }
+    let transitions = result.unwrap(twcc.on_feedback(mut r.sent_log, batch, pkt, 64, mut r.acked))
+    result.unwrap(bwe.on_acked(mut r.estimator, view r.acked, now_ns, rtt_ns))
+    transitions
+}
+
+fn empty_note(mut out: List[EmptyDecision], r: EmptyRig, at: u64) {
+    list.push(mut out, EmptyDecision(at: at, target: bwe.target(r.estimator), probe_bps: 0))
+}
+
+fn empty_opportunity(mut r: EmptyRig, mut out: List[EmptyDecision], at: u64) {
+    let probe_bps = match bwe.probe(mut r.estimator, 3000000, at) {
+        Some(c) => c.rate_bps,
+        None => 0,
+    }
+    list.push(mut out, EmptyDecision(at: at, target: bwe.target(r.estimator), probe_bps: probe_bps))
+}
+
+fn same_empty_decisions(a: List[EmptyDecision], b: List[EmptyDecision]) -> bool {
+    if list.len(a) != list.len(b) {
+        return false
+    }
+    for i in 0u64 .. list.len(a) {
+        let x = a[i]
+        let y = b[i]
+        if x.at != y.at || x.target != y.target || x.probe_bps != y.probe_bps {
+            return false
+        }
+    }
+    true
+}
+
+const EMPTY_BASE_NS: u64 = 1000000000
+
+const EMPTY_NET_NS: u64 = 20000000
+
+const EMPTY_CASE_FIRST: u64 = 1
+
+const EMPTY_CASE_DUP_LOSS: u64 = 2
+
+const EMPTY_CASE_DUP_RECOVERY: u64 = 4
+
+const EMPTY_CASE_EXPIRED_PROBE: u64 = 5
+
+// Run the scripted rollover feedback once. The noisy arm inserts only `case`'s
+// duplicate or expired batch; every sample and probe opportunity is taken in both arms.
+fn run_empty_feedback_script(case: u64, noisy: bool, mut out: List[EmptyDecision]) {
+    let mut r = empty_rig()
+    // Start at transport number 65534 so the first genuine batch crosses the
+    // 16-bit sequence rollover. The filler sends overwrite the two oldest ring slots.
+    let mut k = 0u64
+    while k < 65534 {
+        let _ = twcc.assign(mut r.sent_log, k * 1000, 1200)
+        k += 1
+    }
+    let _ = empty_emit(mut r, EMPTY_BASE_NS, Some(EMPTY_BASE_NS + EMPTY_NET_NS), false)
+    let _ = empty_emit(mut r, EMPTY_BASE_NS + 5 * MS, Some(EMPTY_BASE_NS + 5 * MS + EMPTY_NET_NS),
+        false)
+    let stale = empty_feedback(mut r)
+    k = 0
+    while k < 40 {
+        let sent = EMPTY_BASE_NS + 10 * MS + k * 2 * MS
+        let arrival: Option[u64] = if k == 35 {
+            None
+        } else {
+            Some(sent + EMPTY_NET_NS)
+        }
+        let _ = empty_emit(mut r, sent, arrival, true)
+        k += 1
+    }
+    let empty_first_at = EMPTY_BASE_NS + 100 * MS
+    if noisy && case == EMPTY_CASE_FIRST {
+        let transitions = empty_apply(mut r, stale, empty_first_at, Some(37 * MS))
+        if transitions != 0 {
+            fail("the expired first feedback changed a packet state")
+        }
+    }
+    empty_note(mut out, r, empty_first_at)
+    let first = empty_feedback(mut r)
+    let first_at = EMPTY_BASE_NS + 150 * MS
+    if empty_apply(mut r, first, first_at, Some(100 * MS)) != 32 {
+        fail("the rollover batch did not report its loss and received transitions")
+    }
+    empty_note(mut out, r, first_at)
+    let first_duplicate_at = first_at + MS
+    if noisy && case == EMPTY_CASE_DUP_LOSS {
+        if empty_apply(mut r, first, first_duplicate_at, Some(19 * MS)) != 0 {
+            fail("a duplicate rollover batch changed a packet state")
+        }
+    }
+    empty_note(mut out, r, first_duplicate_at)
+    empty_opportunity(mut r, mut out, first_at + 2 * MS)
+    k = 0
+    while k < 10 {
+        let sent = EMPTY_BASE_NS + 160 * MS + k * 5 * MS
+        let arrival: Option[u64] = if k == 4 {
+            None
+        } else {
+            Some(sent + EMPTY_NET_NS)
+        }
+        let _ = empty_emit(mut r, sent, arrival, true)
+        k += 1
+    }
+    let second = empty_feedback(mut r)
+    let second_at = EMPTY_BASE_NS + 260 * MS
+    if empty_apply(mut r, second, second_at, Some(100 * MS)) != 10 {
+        fail("the second batch did not report its newly lost packet")
+    }
+    empty_note(mut out, r, second_at)
+    twcc.on_packet(mut r.shadow_log, 35u16, EMPTY_BASE_NS + 270 * MS)
+    twcc.on_packet(mut r.shadow_log, 44u16, EMPTY_BASE_NS + 271 * MS)
+    let recovery = empty_shadow_feedback(mut r)
+    let recovery_at = EMPTY_BASE_NS + 300 * MS
+    if empty_apply(mut r, recovery, recovery_at, Some(100 * MS)) != 2 {
+        fail("the overlapping batch did not recover exactly the two lost packets")
+    }
+    empty_note(mut out, r, recovery_at)
+    let recovery_duplicate_at = recovery_at + MS
+    if noisy && case == EMPTY_CASE_DUP_RECOVERY {
+        if empty_apply(mut r, recovery, recovery_duplicate_at, Some(19 * MS)) != 0 {
+            fail("a duplicate recovery batch changed a packet state")
+        }
+    }
+    empty_note(mut out, r, recovery_duplicate_at)
+    let expired_at = EMPTY_BASE_NS + 1200 * MS
+    if noisy && case == EMPTY_CASE_EXPIRED_PROBE {
+        if empty_apply(mut r, stale, expired_at, Some(19 * MS)) != 0 {
+            fail("an expired batch changed a packet state after the probe lifetime")
+        }
+    }
+    empty_note(mut out, r, expired_at)
+    empty_opportunity(mut r, mut out, expired_at + 10 * MS)
+    k = 0
+    while k < 10 {
+        let sent = EMPTY_BASE_NS + 1260 * MS + k * 2 * MS
+        let _ = empty_emit(mut r, sent, Some(sent + EMPTY_NET_NS), true)
+        k += 1
+    }
+    let next = empty_feedback(mut r)
+    let next_at = EMPTY_BASE_NS + 1320 * MS
+    if empty_apply(mut r, next, next_at, Some(100 * MS)) != 10 {
+        fail("the next genuine batch did not report its ten transitions")
+    }
+    empty_note(mut out, r, next_at)
+}
+
+fn empty_feedback_equal(case: u64) -> bool {
+    let mut clean: List[EmptyDecision] = list.new()
+    run_empty_feedback_script(case, false, mut clean)
+    let mut noisy: List[EmptyDecision] = list.new()
+    run_empty_feedback_script(case, true, mut noisy)
+    same_empty_decisions(clean, noisy)
+}
+
+/// bug: Let a wholly empty first TWCC report set the startup clock or take an RTT
+/// sample, changing later control. The report is valid on the wire but every record
+/// it names has expired from the send ring before it arrives.
+/// oracle: RTP-9: a batch with zero transitions makes no control input. Two runs
+/// with the same rollover feedback, timers and probe opportunities make the same
+/// target and probe decisions after the empty first report and the next genuine batch.
+@test
+fn empty_first_twcc_feedback_is_inert() -> Result[(), ()] {
+    if !empty_feedback_equal(EMPTY_CASE_FIRST) {
+        return Error(())
+    }
+    Ok(())
+}
+
+/// bug: Let a duplicate feedback batch recompute the retained acked rate and apply
+/// another minimum increase after a batch that newly reported loss across the
+/// transport-sequence rollover.
+/// oracle: RTP-9 and the scripted wire batch: base 0 follows base 65534, the first
+/// genuine batch has 32 transitions including one newly reported loss, its duplicate
+/// has zero, and the noisy and clean runs make the same target and probe decisions.
+@test
+fn duplicate_loss_twcc_feedback_is_inert() -> Result[(), ()] {
+    if !empty_feedback_equal(EMPTY_CASE_DUP_LOSS) {
+        return Error(())
+    }
+    Ok(())
+}
+
+/// bug: Let a duplicate overlapping feedback batch drive control after it first
+/// reports recovery from Lost to Received, or take the duplicate's fresh RTT sample.
+/// oracle: RTP-9 and the scripted overlapping batch: exactly two packets transition
+/// from lost to received, its duplicate has zero transitions, and both runs make the
+/// same target and probe decisions after it and at the next genuine feedback.
+@test
+fn duplicate_recovery_twcc_feedback_is_inert() -> Result[(), ()] {
+    if !empty_feedback_equal(EMPTY_CASE_DUP_RECOVERY) {
+        return Error(())
+    }
+    Ok(())
+}
+
+/// bug: Let an expired report recomputed from retained arrivals drive rate control
+/// or probe expiry outside the probe timer's schedule.
+/// oracle: RTP-9: the expired report has zero transitions even though the estimator
+/// still retains arrivals. Both runs make the same target and probe decisions after
+/// it, across probe expiry, and at the next genuine feedback.
+@test
+fn expired_twcc_feedback_is_inert() -> Result[(), ()] {
+    if !empty_feedback_equal(EMPTY_CASE_EXPIRED_PROBE) {
+        return Error(())
+    }
+    Ok(())
+}

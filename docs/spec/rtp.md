@@ -646,8 +646,10 @@ construction. If the window would retain more than that many arrivals after
 the batch, `on_acked` returns `Capacity` and leaves the controller unchanged.
 Divide the retained bits by the span from the oldest included arrival to
 the latest, floored at the minimum span. Once an
-arrival exists, run rate control once per feedback batch after taking its
-packets. Start in Increase. Overuse selects Decrease, Underuse selects Hold.
+arrival exists, run rate control once per feedback batch that reports at least
+one packet-state transition, after taking its packets. A batch with no
+packet-state transition does not update the controller or supply an RTT sample.
+Start in Increase. Overuse selects Decrease, Underuse selects Hold.
 Normal moves Decrease to Hold and Hold to Increase, and keeps Increase.
 
 - **Increase.** At or above `ceiling_factor · R + stop_margin`, only advance

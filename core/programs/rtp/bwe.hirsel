@@ -178,6 +178,9 @@ pub fn target(b: Bwe) -> u64 {
 
 pub fn on_acked(mut b: Bwe, acked: View[List[twcc.Acked]], now_ns: u64, rtt_ns: Option[u64]) ->
     Result[(), Capacity] {
+    if list.len(acked) == 0 {
+        return Ok(())
+    }
     let rate = update_window(mut b, acked)?
     if let Some(r) = rtt_ns {
         b.rtt = Some(r)

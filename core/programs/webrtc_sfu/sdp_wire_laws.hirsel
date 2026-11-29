@@ -635,26 +635,39 @@ fn flip(packet: Bytes, at: u64) -> Bytes {
     b
 }
 
-// The same egress on a twin: a down-track and five packets of one source frame each,
-// from index 100 and timestamp 0, so the outgoing numbers are 100 to 104.
-fn egress(mut r: Rig, payload: Bytes) {
+// One packet of the same egress as `egress`: source frame `i` from index 100 + i.
+fn egress_leg_at(mut r: Rig, track: u16, i: u64, payload: Bytes, now: u64) {
+    let none = result.unwrap(rtp.red.ring(0))
+    let ts: i64 = int.narrow(3000 * i)
+    let u = rtp.rewrite.Unit(start: true, end: true, keyframe: i == 0, needs: 1,
+        switches: 0xffffffff, frame: 0)
+    let leg = peer.Leg(src: Gen(id: 9, epoch: 1), handle: i, source: 9, index: 100 + i, ts: ts,
+        marker: true, codec: Vp8, padding_only: false, unit: u, level: None, voice: false, from: 0,
+        len: list.len(payload), closes: 0, dd_at: 0, dd_len: 0, orientation: None, capture: None)
+    if result.unwrap(peer.forward(mut r.p, now, track, leg, payload, none, mut r.out)) != OnMedia {
+        fail("an on-time packet was not sent on the media SSRC")
+    }
+}
+
+fn egress_leg(mut r: Rig, track: u16, i: u64, payload: Bytes) {
+    egress_leg_at(mut r, track, i, payload, 6 * MS + i * MS)
+}
+
+// The same egress on a twin: a down-track and count packets of one source frame each,
+// from index 100 and timestamp 0, so the outgoing numbers start at 100.
+fn egress_count(mut r: Rig, payload: Bytes, count: u64) -> u16 {
     let track = result.unwrap(peer.add_track(mut r.p, 2, 100, 0))
     result.unwrap(peer.set_target(mut r.p, track, Layer(source: 9, target: 0)))
-    let none = result.unwrap(rtp.red.ring(0))
-    for i in 0u64 .. 5 {
-        let ts: i64 = int.narrow(3000 * i)
-        let u = rtp.rewrite.Unit(start: true, end: true, keyframe: i == 0, needs: 1,
-            switches: 0xffffffff, frame: 0)
-        let leg = peer.Leg(src: Gen(id: 9, epoch: 1), handle: i, source: 9, index: 100 + i, ts: ts,
-            marker: true, codec: Vp8, padding_only: false, unit: u, level: None, voice: false,
-            from: 0, len: list.len(payload), closes: 0, dd_at: 0, dd_len: 0, orientation: None,
-            capture: None)
-        if result.unwrap(peer.forward(mut r.p, 6 * MS + i * MS, track, leg, payload, none,
-            mut r.out)) != OnMedia {
-            fail("an on-time packet was not sent on the media SSRC")
-        }
+    for i in 0u64 .. count {
+        egress_leg(mut r, track, i, payload)
     }
     peer.clear_outbox(mut r.out)
+    track
+}
+
+// Five packets, so the outgoing numbers are 100 to 104.
+fn egress(mut r: Rig, payload: Bytes) {
+    let _ = egress_count(mut r, payload, 5)
 }
 
 fn control_at(mut r: Rig, now: u64, packet: Bytes) -> peer.ControlIn {

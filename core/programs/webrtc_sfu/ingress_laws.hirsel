@@ -270,6 +270,46 @@ fn browser_feedback_reaches_bwe() -> Result[(), peer.PeerError] {
     Ok(())
 }
 
+/// bug: Let a duplicate transport-cc batch with zero packet-state transitions call
+/// the estimator again, recompute the retained acked rate and apply another increase
+/// inside SFU ingress.
+/// oracle: RTP-9 at the session boundary: five large media packets give five genuine
+/// transitions and move the target once; the same plaintext feedback sealed again is
+/// authenticated as a new datagram, yields zero transitions, and leaves the target
+/// exactly where the genuine batch left it.
+@test
+fn duplicate_twcc_feedback_does_not_drive_bwe() -> Result[(), peer.PeerError] {
+    let mut a = established(91)
+    let mut payload: Bytes = list.with_capacity(1200)
+    list.fill(mut payload, 1200, 42u8)
+    let track = egress_count(mut a, payload, 5)
+    let mut drain_at = 10 * MS
+    while drain_at <= 150 * MS {
+        let _ = peer.poll(mut a.p, drain_at, mut a.out)
+        peer.clear_outbox(mut a.out)
+        drain_at += MS
+    }
+    let Some((media_ssrc, _)) = peer.track_ssrcs(a.p, track) else {
+        fail("down-track has no SSRC")
+    }
+    let now = 200 * MS
+    let genuine = twcc(mut a.cs, media_ssrc, 5, now)
+    let first = control_at(mut a, now, genuine)
+    if first.acked != 5 {
+        fail("the genuine feedback did not report all five media packets")
+    }
+    let before = peer.target_bps(a.p)
+    let duplicate = twcc(mut a.cs, media_ssrc, 5, now)
+    let repeated = control_at(mut a, now + MS, duplicate)
+    if repeated.acked != 0 {
+        fail("the duplicate feedback changed a packet state")
+    }
+    if peer.target_bps(a.p) != before {
+        fail("the duplicate feedback drove the estimator")
+    }
+    Ok(())
+}
+
 // ---- S3 pure-ingress isolate containment law ----
 fn ingress_room() -> u64 {
     match (bound bytes 0xffffffffffffffffu64 {
