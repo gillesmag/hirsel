@@ -1,3 +1,22 @@
+use super::handles::{RL9_LIST, RL9_NESTED, RL9_RESULT};
+use super::roots::{
+    RL9_ACCEPTED, RL9_CAPABILITY_HELPER, RL9_CAPABILITY_HOME, RL9_SHARED, RL9_SURVIVOR, RL9_UNITS,
+    rl9_record, rl9_record_configured, rl9_record_net, rl9_record_with, rl9_streams,
+};
+use super::sockets::RL9_SOCKET;
+use super::variants::{RL9_KEY_SURVIVOR, RL9_VARIANT, RL9_VARIANTS};
+use crate::support::{env_record_runtime, native_options, source_request};
+use hirsel_core_driver::{Backend, Driver, Meter, package};
+use hirsel_core_ids::DefPath;
+use hirsel_core_resolve::PackageManifest;
+use hirsel_driver_fixtures::recording::{
+    frame_position, rl8_root_frames, u4_patched, u4_replay, unit_streams,
+};
+use hirsel_driver_fixtures::tape_run;
+use hirsel_pkg::grant::kind as grant_kind;
+use std::path::Path;
+use std::process::Command;
+
 // Replay of items whose content lies past their flat bytes (docs/recording.md,
 // "Replay of a run with helpers"). Included from recording_units_native.rs.
 
@@ -50,7 +69,7 @@ pub fn main(out: Stdout) -> Result[(), Exit] waits {
 #[test]
 #[ignore = "explicit native integration target"]
 fn u5_items_with_sequences_replay_by_case() {
-    crate::openat2_required::require();
+    hirsel_test_platform::openat2_required::require();
 
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dir = tempfile::tempdir().unwrap();
@@ -72,7 +91,11 @@ fn u5_items_with_sequences_replay_by_case() {
         let program = product.build(&entry, &options).unwrap().executable;
         let path = dir.path().join(format!("u5q-{backend:?}.tape"));
         let (code, out, err) = tape_run(&program, &[], Some(&path));
-        assert_eq!((code, out.as_str()), (Some(0), "text"), "{backend:?}: {err}");
+        assert_eq!(
+            (code, out.as_str()),
+            (Some(0), "text"),
+            "{backend:?}: {err}"
+        );
         let frames = unit_streams(&path, &format!("{backend:?}"), &["root"]);
         let (code, out, err) = u4_replay(&program, &path, None);
         assert_eq!(
@@ -94,7 +117,10 @@ fn u5_items_with_sequences_replay_by_case() {
         .1
         .tape_id;
         let wrong = u4_patched(&tape, &tape_id, 0, |payload| {
-            let Some(at) = payload.windows(6).position(|w| w == [0, 4, b't', b'e', b'x', b't']) else {
+            let Some(at) = payload
+                .windows(6)
+                .position(|w| w == [0, 4, b't', b'e', b'x', b't'])
+            else {
                 return false;
             };
             payload[at + 3] = b'c';
@@ -128,14 +154,28 @@ fn u5_items_with_sequences_replay_by_case() {
 #[test]
 #[ignore = "explicit native integration target"]
 fn u5_capabilities_replay_where_they_arrive() {
-    crate::openat2_required::require();
+    hirsel_test_platform::openat2_required::require();
     use hirsel_tape_format::{Arrival, Frame};
 
     let dir = tempfile::tempdir().unwrap();
     let grants = ["Tasks", "Random", "Stdout"];
     let cases = [
-        (RL9_CAPABILITY_HOME, "u5c-home", "capability", 0u32, "root", None),
-        (RL9_CAPABILITY_HELPER, "u5c-helper", "capability", 1, "root.0", Some("root.0")),
+        (
+            RL9_CAPABILITY_HOME,
+            "u5c-home",
+            "capability",
+            0u32,
+            "root",
+            None,
+        ),
+        (
+            RL9_CAPABILITY_HELPER,
+            "u5c-helper",
+            "capability",
+            1,
+            "root.0",
+            Some("root.0"),
+        ),
         (RL9_RESULT, "u5c-result", "result", 0, "root", None),
     ];
     // A capability's part where it arrives: handle (1), tag 5, its ordinal
@@ -147,7 +187,11 @@ fn u5_capabilities_replay_where_they_arrive() {
             let program = dir.path().join(format!("{name}-{backend:?}"));
             let at = format!("{backend:?} {name}");
             let (code, out, err) = u4_replay(&program, &path, only);
-            assert_eq!((code, out.as_str(), err.as_str()), (Some(0), "", ""), "{at}");
+            assert_eq!(
+                (code, out.as_str(), err.as_str()),
+                (Some(0), "", ""),
+                "{at}"
+            );
             let names: &[&str] = if name == "u5c-home" {
                 &["root"]
             } else {
@@ -206,13 +250,18 @@ fn u5_capabilities_replay_where_they_arrive() {
 #[test]
 #[ignore = "explicit native integration target"]
 fn u5_survivors_and_refunds_replay() {
-    crate::openat2_required::require();
+    hirsel_test_platform::openat2_required::require();
     use hirsel_tape_format::{Arrival, Frame};
 
     let dir = tempfile::tempdir().unwrap();
     let cases = [
         (RL9_UNITS, "u5s-units", "conn", &["Tasks", "Stdout"][..]),
-        (RL9_VARIANTS, "u5s-variants", "variants", &["Tasks", "Stdout"][..]),
+        (
+            RL9_VARIANTS,
+            "u5s-variants",
+            "variants",
+            &["Tasks", "Stdout"][..],
+        ),
         (
             RL9_KEY_SURVIVOR,
             "u5s-keysurv",
@@ -322,7 +371,7 @@ pub fn main(n: Net, tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 #[test]
 #[ignore = "explicit native integration target"]
 fn standalone_helper_replays_served_udp_admission() {
-    crate::openat2_required::require();
+    hirsel_test_platform::openat2_required::require();
     let dir = tempfile::tempdir().unwrap();
     let runtime = std::env::var_os("HIRSEL_CORE_RT_SCRIPTED_RECORD_ARCHIVE")
         .expect("scripted recording runtime archive");
@@ -429,7 +478,7 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 #[test]
 #[ignore = "explicit native integration target"]
 fn u5_waiting_sends_and_settlements_replay() {
-    crate::openat2_required::require();
+    hirsel_test_platform::openat2_required::require();
     use hirsel_tape_format::{Arrival, Frame, Settlement, op};
 
     let dir = tempfile::tempdir().unwrap();
@@ -457,7 +506,7 @@ fn u5_waiting_sends_and_settlements_replay() {
                     .position(|f| matches!(f, Frame::Issue { op: o, .. } if *o == op::CONN_SEND))
                     .expect("waiting send ISSUE") as u8
                     + 1;
-                let settle = root
+                let _settle = root
                     .iter()
                     .position(|f| match f {
                         Frame::Take { body, .. } => matches!(
@@ -551,7 +600,7 @@ fn u5_waiting_sends_and_settlements_replay() {
 #[test]
 #[ignore = "explicit native integration target"]
 fn u5_shared_and_socket_arrivals_replay() {
-    crate::openat2_required::require();
+    hirsel_test_platform::openat2_required::require();
     use hirsel_tape_format::{Arrival, Frame};
 
     let dir = tempfile::tempdir().unwrap();
@@ -717,7 +766,7 @@ pub fn main(tasks: Tasks, r: Random, out: Stdout) -> Result[(), Exit] waits {
 #[test]
 #[ignore = "explicit native integration target"]
 fn u5_held_lists_replay() {
-    crate::openat2_required::require();
+    hirsel_test_platform::openat2_required::require();
     use hirsel_tape_format::{Arrival, Frame};
 
     let dir = tempfile::tempdir().unwrap();

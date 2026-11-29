@@ -8,6 +8,13 @@ TEST_FILES_ENV = {
         "HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
         "HIRSEL_CORE_RT_RECORD_ARCHIVE": "//:core-driver-record-runtime-pic",
     },
+    "hirsel-driver-tests-test-record": {
+        "HIRSEL_CORE_RT_SCRIPTED_RECORD_ARCHIVE": "//:core-scripted-record-runtime-pic",
+        "HIRSEL_DEV_TEST_DRIVER": "//:hirsel-core-driver-bin-hirsel",
+        "HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
+        "HIRSEL_CORE_RT_RECORD_ARCHIVE": "//:core-driver-record-runtime-pic",
+        "HIRSEL_CORE_RT_PROF_RECORD_ARCHIVE": "//:hirsel-core-rt-prof-record-archives[x86_64]",
+    },
     "hirsel-sdk-unittest": {
         "HIRSEL_SDK_NODE": "//tools/buck2:sdk-node[bin/node]",
         "HIRSEL_SDK_TYPESCRIPT": "//tools/buck2:sdk-typescript",
@@ -64,6 +71,7 @@ RUNTIME_DATA = {
 # every test whose harness it changes.
 TEST_DATA = {
     "hirsel-driver-tests-test-command": ["core/core/**", "core/std/**"],
+    "hirsel-driver-tests-test-record": ["core/core/**", "core/std/**", "crates/hirsel-core-rt/include/**"],
     "hirsel-core-ir-unittest": ["proofs/core-ir/OwnSoundness/ViewFixture.lean"],
     "hirsel-core-syntax-unittest": [
         "core/core/**", "core/std/**", "core/front/cases/**", "core/front/fixtures/**",

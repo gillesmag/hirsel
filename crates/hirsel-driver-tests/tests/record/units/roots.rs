@@ -1,37 +1,12 @@
-// RL7's recording half (docs/recording.md, slice U2): each helper of a
-// recorded run writes its own stream.
-/// RL7's program at U2: the root hands its `Random` to one helper and spawns a
-/// second through a function parameter. Connections between helpers cross as
-/// handle snapshots, which U3 writes.
-const RL7_UNITS: &str = r#"
-type Draw: cross {
-    r: Random,
-    n: u64
-}
-
-fn draw(take d: Draw) -> u64 {
-    let Draw(r: r, n: n) = take d
-    let mut b: Bytes = list.with_capacity(8)
-    host.random(r, mut b)
-    n + list.len(b)
-}
-
-fn twice(take n: u64) -> u64 { n * 2 }
-
-fn launch(tasks: Tasks, f: fn(take u64) -> u64, n: u64) -> u64 waits {
-    let h = result.unwrap(task.spawn_unit(tasks, bytes 65536, n, f))
-    result.unwrap(task.join(take h))
-}
-
-pub fn main(tasks: Tasks, r: Random, out: Stdout) -> Result[(), Exit] waits {
-    let h = result.unwrap(task.spawn_unit(tasks, bytes 65536, Draw(r: r, n: 3), draw))
-    let a = launch(tasks, twice, 21)
-    let b = result.unwrap(task.join(take h))
-    if a != 42 || b != 11 { return Error(Exit(status: 3)) }
-    result.unwrap(stdout.write(out, "units"))
-    Ok(())
-}
-"#;
+use crate::support::{env_record_runtime, native_options, source_request};
+use hirsel_core_driver::{Backend, Driver, Meter, NativeOptions, package};
+use hirsel_core_ids::DefPath;
+use hirsel_core_resolve::PackageManifest;
+use hirsel_driver_fixtures::recording::{RL7_UNITS, rl8_root_frames, unit_streams};
+use hirsel_driver_fixtures::tape_run;
+use hirsel_pkg::grant::kind as grant_kind;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 /// RL7, recording half (U2): each helper writes its own stream of the one
 /// file, named by spawn index, with its entry, its own host operations and
@@ -41,7 +16,7 @@ pub fn main(tasks: Tasks, r: Random, out: Stdout) -> Result[(), Exit] waits {
 #[ignore = "explicit native integration target"]
 fn rl7_helpers_record_their_own_streams() {
     // The recorder opens its tape beneath the tape directory (openat2).
-    crate::openat2_required::require();
+    hirsel_test_platform::openat2_required::require();
     use hirsel_tape_format::{Frame, Index, op};
     use std::os::unix::fs::FileExt;
 
@@ -172,7 +147,7 @@ fn rl7_helpers_record_their_own_streams() {
 /// RL9's program at U3: the root hands the helper a client of its `hello`
 /// connection in the entry; the helper makes `back`, sends its client over
 /// `hello`, and receives two items the root sends over `back`.
-const RL9_UNITS: &str = r#"
+pub(super) const RL9_UNITS: &str = r#"
 fn produce(take hello: Client[Client[u64]]) -> u64 waits {
     let (back, back_in): (Client[u64], Inbox[u64]) = result.unwrap(conn.new(2, bytes 0))
     result.unwrap(conn.send(hello, take back))
@@ -205,7 +180,7 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 #[ignore = "explicit native integration target"]
 fn rl9_sent_items_match_their_takes() {
     // The recorder opens its tape beneath the tape directory (openat2).
-    crate::openat2_required::require();
+    hirsel_test_platform::openat2_required::require();
     use hirsel_tape_format::{Args, Arrival, Frame, op};
 
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -255,7 +230,11 @@ fn rl9_sent_items_match_their_takes() {
         let program = product.build(&entry, &options).unwrap().executable;
         let path = dir.path().join(format!("rl9-{backend:?}.tape"));
         let (code, out, err) = tape_run(&program, &[], Some(&path));
-        assert_eq!((code, out.as_str()), (Some(0), "conn"), "{backend:?}: {err}");
+        assert_eq!(
+            (code, out.as_str()),
+            (Some(0), "conn"),
+            "{backend:?}: {err}"
+        );
         assert!(!err.contains("truncated"), "{backend:?}: {err}");
 
         let streams = rl9_streams(&path, &format!("{backend:?}"));
@@ -265,12 +244,18 @@ fn rl9_sent_items_match_their_takes() {
             frames
                 .iter()
                 .filter_map(|f| match f {
-                    Frame::Op { op: o, object, args, .. }
-                    | Frame::Issue { op: o, object, args, .. }
-                        if *o == op::CONN_SEND =>
-                    {
-                        Some((*object, args.clone()))
+                    Frame::Op {
+                        op: o,
+                        object,
+                        args,
+                        ..
                     }
+                    | Frame::Issue {
+                        op: o,
+                        object,
+                        args,
+                        ..
+                    } if *o == op::CONN_SEND => Some((*object, args.clone())),
                     _ => None,
                 })
                 .collect()
@@ -353,9 +338,13 @@ fn rl9_sent_items_match_their_takes() {
             .1
             .iter()
             .filter_map(|f| match f {
-                Frame::Op { op: o, object, args, out, .. } if *o == op::UNIT_SPAWN => {
-                    Some((*object, args.clone(), out.value))
-                }
+                Frame::Op {
+                    op: o,
+                    object,
+                    args,
+                    out,
+                    ..
+                } if *o == op::UNIT_SPAWN => Some((*object, args.clone(), out.value)),
                 _ => None,
             })
             .collect();
@@ -368,60 +357,19 @@ fn rl9_sent_items_match_their_takes() {
 }
 /// The streams of a two-unit recording, root then `root.0`: each one's
 /// entry and frames.
-fn rl9_streams(
+pub(super) fn rl9_streams(
     path: &Path,
     at: &str,
-) -> Vec<(Option<hirsel_tape_format::Entry>, Vec<hirsel_tape_format::Frame>)> {
+) -> Vec<(
+    Option<hirsel_tape_format::Entry>,
+    Vec<hirsel_tape_format::Frame>,
+)> {
     unit_streams(path, at, &["root", "root.0"])
-}
-
-/// The streams of a recording whose units are `names`, in index order: each
-/// one's entry and frames.
-/// Convert a position among a fixture's operations to its position in the tape.
-fn frame_position(frames: &[hirsel_tape_format::Frame], ordinal: usize) -> usize {
-    frames
-        .iter()
-        .enumerate()
-        .filter(|(_, f)| !matches!(f, hirsel_tape_format::Frame::Turn { .. }))
-        .nth(ordinal - 1)
-        .expect("fixture frame")
-        .0
-        + 1
-}
-
-fn unit_streams(
-    path: &Path,
-    at: &str,
-    names: &[&str],
-) -> Vec<(Option<hirsel_tape_format::Entry>, Vec<hirsel_tape_format::Frame>)> {
-    use hirsel_tape_format::Index;
-    use std::os::unix::fs::FileExt;
-    let file = std::fs::File::open(path).unwrap();
-    let read = |at: u64, b: &mut [u8]| file.read_at(b, at);
-    let (mut index, _) = Index::open(read).unwrap();
-    let paths: Vec<_> = index.paths().collect();
-    let found: Vec<_> = paths.iter().map(|(_, n)| n.as_str()).collect();
-    assert_eq!(found, names, "{at}");
-    let mut streams = Vec::new();
-    for (id, _) in &paths {
-        let mut blocks = index.take(*id).unwrap();
-        let mut decoder = blocks.decoder(read).unwrap();
-        let mut frames = Vec::new();
-        while let Some((flags, payload)) = blocks.next(read).unwrap() {
-            frames.extend(
-                decoder
-                    .block(payload, flags & hirsel_tape_format::END != 0)
-                    .unwrap(),
-            );
-        }
-        streams.push((decoder.take_entry(), frames));
-    }
-    streams
 }
 
 /// RL9's `Shared` program: the root moves its only holder of a node into a
 /// helper's entry, and the helper drops it before it returns.
-const RL9_SHARED: &str = r#"
+pub(super) const RL9_SHARED: &str = r#"
 fn reader(take s: Shared[u64]) -> u64 {
     7
 }
@@ -452,7 +400,7 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 #[test]
 #[ignore = "explicit native integration target"]
 fn rl9_shared_crosses_into_a_helper() {
-    crate::openat2_required::require();
+    hirsel_test_platform::openat2_required::require();
     use hirsel_tape_format::{Args, Arrival, Frame, HelperOutcome, op};
 
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -476,7 +424,11 @@ fn rl9_shared_crosses_into_a_helper() {
         let program = product.build(&entry, &options).unwrap().executable;
         let path = dir.path().join(format!("shared-{backend:?}.tape"));
         let (code, out, err) = tape_run(&program, &[], Some(&path));
-        assert_eq!((code, out.as_str()), (Some(0), "shared"), "{backend:?}: {err}");
+        assert_eq!(
+            (code, out.as_str()),
+            (Some(0), "shared"),
+            "{backend:?}: {err}"
+        );
         assert!(!err.contains("truncated"), "{backend:?}: {err}");
         let streams = rl9_streams(&path, &format!("{backend:?}"));
         let g = streams[0]
@@ -518,7 +470,11 @@ fn rl9_shared_crosses_into_a_helper() {
                 })
                 .collect()
         };
-        assert_eq!(takes(helper), Vec::<Vec<u8>>::new(), "{backend:?}: helper takes");
+        assert_eq!(
+            takes(helper),
+            Vec::<Vec<u8>>::new(),
+            "{backend:?}: helper takes"
+        );
         let home = takes(&streams[0].1);
         assert_eq!(home.len(), 2, "{backend:?}: root takes {home:?}");
         assert_eq!(home[0], [7, 0, 0, 0, 0, g + 1], "{backend:?}: release");
@@ -544,12 +500,18 @@ fn rl9_shared_crosses_into_a_helper() {
 
 /// Build `source` with the recording runtime on `backend`, run it recorded,
 /// and check it printed `printed` with no stream truncated: the tape's path.
-fn rl9_record(source: &str, dir: &Path, name: &str, backend: Backend, printed: &str) -> PathBuf {
+pub(super) fn rl9_record(
+    source: &str,
+    dir: &Path,
+    name: &str,
+    backend: Backend,
+    printed: &str,
+) -> PathBuf {
     rl9_record_with(source, dir, name, backend, printed, &["Tasks", "Stdout"])
 }
 
 /// `rl9_record` with the run granted `grants`.
-fn rl9_record_with(
+pub(super) fn rl9_record_with(
     source: &str,
     dir: &Path,
     name: &str,
@@ -561,7 +523,7 @@ fn rl9_record_with(
 }
 
 /// `rl9_record_with`, the run's Net granted `net_rules`.
-fn rl9_record_net(
+pub(super) fn rl9_record_net(
     source: &str,
     dir: &Path,
     name: &str,
@@ -587,7 +549,7 @@ fn rl9_record_net(
 
 /// Record `source` with `configure` applied to its build options and `envs`
 /// set for the run, which must print `printed` and exit 0 untruncated.
-fn rl9_record_configured(
+pub(super) fn rl9_record_configured(
     source: &str,
     dir: &Path,
     name: &str,
@@ -616,7 +578,6 @@ fn rl9_record_configured(
     let program = product.build(&entry, &options).unwrap().executable;
     let path = dir.join(format!("{name}-{backend:?}.tape"));
     let output = Command::new(&program)
-        .args(options.exec_grants.iter().map(|grant| grant.argument()))
         .envs(envs.iter().copied())
         .env("HIRSEL_RECORD", &path)
         .output()
@@ -636,7 +597,7 @@ fn rl9_record_configured(
 
 /// A helper makes a node and sends its only holder to the root, then ends
 /// while the root holds it.
-const RL9_SURVIVOR: &str = r#"
+pub(super) const RL9_SURVIVOR: &str = r#"
 fn maker(take c: Client[Shared[u64]]) -> u64 {
     let s: Shared[u64] = shared.new(42)
     result.unwrap(conn.try_send(c, take s))
@@ -680,7 +641,7 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 #[test]
 #[ignore = "explicit native integration target"]
 fn rl9_shared_survives_its_helper() {
-    crate::openat2_required::require();
+    hirsel_test_platform::openat2_required::require();
     use hirsel_tape_format::{Frame, TakePoint, op};
 
     let dir = tempfile::tempdir().unwrap();
@@ -745,7 +706,7 @@ fn rl9_shared_survives_its_helper() {
 
 /// One unit's send that waits: the root fills its one-slot connection, a task
 /// it spawns sends again and waits, and the root's receive frees the slot.
-const RL9_ACCEPTED: &str = r#"
+pub(super) const RL9_ACCEPTED: &str = r#"
 fn sender(take c: Client[u64]) -> u64 waits {
     result.unwrap(conn.send(c, 7))
     1
@@ -780,7 +741,7 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 #[test]
 #[ignore = "explicit native integration target"]
 fn rl9_waiting_send_is_accepted() {
-    crate::openat2_required::require();
+    hirsel_test_platform::openat2_required::require();
     use hirsel_tape_format::{Arrival, Frame, op};
 
     let dir = tempfile::tempdir().unwrap();
@@ -833,7 +794,7 @@ fn rl9_waiting_send_is_accepted() {
 
 /// The root sends its `Random` over its own connection and draws through
 /// what it takes.
-const RL9_CAPABILITY_HOME: &str = r#"
+pub(super) const RL9_CAPABILITY_HOME: &str = r#"
 pub fn main(tasks: Tasks, r: Random, out: Stdout) -> Result[(), Exit] waits {
     let (c, i): (Client[Random], Inbox[Random]) = result.unwrap(conn.new(1, bytes 0))
     result.unwrap(conn.try_send(c, r))
@@ -848,7 +809,7 @@ pub fn main(tasks: Tasks, r: Random, out: Stdout) -> Result[(), Exit] waits {
 
 /// The root sends its `Random` to a helper over the helper's connection, and
 /// the helper draws through it.
-const RL9_CAPABILITY_HELPER: &str = r#"
+pub(super) const RL9_CAPABILITY_HELPER: &str = r#"
 fn drawer(take hello: Client[Client[Random]]) -> u64 waits {
     let (back, back_in): (Client[Random], Inbox[Random]) = result.unwrap(conn.new(1, bytes 0))
     result.unwrap(conn.send(hello, take back))
@@ -887,7 +848,7 @@ pub fn main(tasks: Tasks, r: Random, out: Stdout) -> Result[(), Exit] waits {
 #[test]
 #[ignore = "explicit native integration target"]
 fn rl9_capability_crosses_in_an_item() {
-    crate::openat2_required::require();
+    hirsel_test_platform::openat2_required::require();
     use hirsel_tape_format::{Args, Arrival, Frame, Value, op};
 
     let grants = ["Tasks", "Random", "Stdout"];
@@ -926,7 +887,14 @@ fn rl9_capability_crosses_in_an_item() {
     };
     let dir = tempfile::tempdir().unwrap();
     for backend in [Backend::Cranelift, Backend::Llvm] {
-        let path = rl9_record_with(RL9_CAPABILITY_HOME, dir.path(), "cap-home", backend, "capability", &grants);
+        let path = rl9_record_with(
+            RL9_CAPABILITY_HOME,
+            dir.path(),
+            "cap-home",
+            backend,
+            "capability",
+            &grants,
+        );
         let frames = rl8_root_frames(&path);
         let g = frames
             .iter()
@@ -954,9 +922,17 @@ fn rl9_capability_crosses_in_an_item() {
         );
         let streams = rl9_streams(&path, &format!("{backend:?}"));
         let helper = &streams[1].1;
-        assert_eq!(takes(helper), [[vec![0, 2], item(4)].concat()], "{backend:?}: helper take");
+        assert_eq!(
+            takes(helper),
+            [[vec![0, 2], item(4)].concat()],
+            "{backend:?}: helper take"
+        );
         assert_eq!(draws(helper), [4], "{backend:?}: helper draw");
-        assert_eq!(draws(&streams[0].1), [] as [u64; 0], "{backend:?}: root draws");
+        assert_eq!(
+            draws(&streams[0].1),
+            [] as [u64; 0],
+            "{backend:?}: root draws"
+        );
         let root_sends = sent(&streams[0].1, op::CONN_SEND);
         assert_eq!(
             root_sends.last(),
@@ -967,18 +943,9 @@ fn rl9_capability_crosses_in_an_item() {
 }
 
 // RL8 natively, the ordering seam (feature `testing`).
-include!("recording_rl8_native.rs");
 // Handle snapshots that cross in items, entries and results.
-include!("recording_handles_native.rs");
 // Spawn entries: the link table that starts a helper from its identity.
-include!("recording_spawn_entries_native.rs");
 // Replay of a run with helpers.
-include!("recording_unit_replay_native.rs");
-include!("recording_import_native.rs");
-include!("recording_replay_capacity_native.rs");
 // Replay of clients that cross between units.
-include!("recording_unit_clients_native.rs");
 // Replay of items whose content lies past their flat bytes.
-include!("recording_unit_kinds_native.rs");
 // MEM-30 step accounts: shared turns and helper residuals.
-include!("recording_steps_native.rs");

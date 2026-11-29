@@ -1,0 +1,7 @@
+//! Host checks and loopback peers used by the native fixture tests.
+
+pub mod imds;
+#[path = "host/loopback.rs"]
+pub mod loopback;
+#[path = "host/openat2_required.rs"]
+pub mod openat2_required;

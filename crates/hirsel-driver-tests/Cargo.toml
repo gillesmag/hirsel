@@ -8,6 +8,14 @@ rust-version.workspace = true
 publish = false
 
 [dev-dependencies]
+libc = { version = "0.2", default-features = false }
+rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+hirsel-test-platform = { path = "../hirsel-test-platform" }
+hirsel-tape-format = { path = "../hirsel-tape-format" }
+hirsel-core-resolve = { path = "../hirsel-core-resolve" }
+hirsel-core-net = { path = "../hirsel-core-net" }
+hirsel-core-ids = { path = "../hirsel-core-ids" }
+hirsel-core-driver = { path = "../hirsel-core-driver" }
 hirsel-driver-fixtures = { path = "../hirsel-driver-fixtures" }
 hirsel-pkg = { path = "../hirsel-pkg" }
 hirsel-guard = { path = "../hirsel-guard" }

@@ -1,3 +1,12 @@
+use crate::support::{native_defaults, source_request};
+use hirsel_core_driver::{Driver, Meter, package};
+use hirsel_core_ids::DefPath;
+use hirsel_core_resolve::PackageManifest;
+use hirsel_pkg::grant::kind as grant_kind;
+use hirsel_test_platform::loopback::accept_local;
+use std::path::Path;
+use std::process::Command;
+
 #[test]
 fn postgres_scripted_peer_laws() {
     use hirsel_core_net::{GrantRule, SecretGrant};
@@ -13,9 +22,9 @@ fn postgres_scripted_peer_laws() {
 
     type Peer = StreamOwned<ServerConnection, TcpStream>;
 
-    const CA: &[u8] = include_bytes!("../../hirsel-core-rt/testdata/tls/ca.pem");
-    const LEAF: &[u8] = include_bytes!("../../hirsel-core-rt/testdata/tls/alpha.pem");
-    const KEY: &[u8] = include_bytes!("../../hirsel-core-rt/testdata/tls/alpha.key.pem");
+    const CA: &[u8] = include_bytes!("../../../hirsel-core-rt/testdata/tls/ca.pem");
+    const LEAF: &[u8] = include_bytes!("../../../hirsel-core-rt/testdata/tls/alpha.pem");
+    const KEY: &[u8] = include_bytes!("../../../hirsel-core-rt/testdata/tls/alpha.key.pem");
     const PASSWORD: &str = "pencil";
     const FIRST: &[u8] = b"y,,n=,r=rOprNGfwEbeRWgbNEkqO";
     const NONCE: &[u8] = b"r=rOprNGfwEbeRWgbNEkqO,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096";
@@ -243,7 +252,7 @@ fn postgres_scripted_peer_laws() {
     fn cancel_race(listener: &TcpListener, config: &ServerConfig, original: &mut Peer) {
         // The new stream carries 16, (1234 << 16) | 5678, then exactly
         // the four-byte PID and four-byte key in BackendKeyData (protocol 3.0).
-        let socket = crate::loopback::accept_local(listener).unwrap();
+        let socket = accept_local(listener).unwrap();
         let mut tls = config.clone();
         tls.alpn_protocols = vec![b"postgresql".to_vec()];
         let mut cancel = StreamOwned::new(ServerConnection::new(Arc::new(tls)).unwrap(), socket);
@@ -282,10 +291,10 @@ fn postgres_scripted_peer_laws() {
     std::fs::write(&roots, CA).unwrap();
     let source = format!(
         "{}\n{}\n{}\n{}",
-        include_str!("../../../core/programs/postgres/postgres.hirsel"),
-        include_str!("../../../core/programs/postgres/diagnostic.hirsel"),
-        include_str!("../../../core/programs/postgres/exchange.hirsel"),
-        include_str!("../../../core/front/fixtures/recording/postgres-peer.hirsel")
+        include_str!("../../../../core/programs/postgres/postgres.hirsel"),
+        include_str!("../../../../core/programs/postgres/diagnostic.hirsel"),
+        include_str!("../../../../core/programs/postgres/exchange.hirsel"),
+        include_str!("../../../../core/front/fixtures/recording/postgres-peer.hirsel")
             .replace("12345", &port.to_string()),
     );
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core");
@@ -306,12 +315,11 @@ fn postgres_scripted_peer_laws() {
         product.incomplete
     );
 
-    let mut options = native_options(Backend::Cranelift, dir.path());
+    let mut options = native_defaults(dir.path());
     options.grant_mask = ["Clock", "Net"]
         .iter()
         .map(|name| 1 << grant_kind(name).unwrap())
         .sum();
-    options.instance_limit = crate::native::DEFAULT_INSTANCE_LIMIT;
     options.net_rules = [
         format!("Connect 127.0.0.1/32 {port}-{port}"),
         format!("Tls alpha.test {port}-{port} System"),
@@ -346,7 +354,7 @@ fn postgres_scripted_peer_laws() {
     ];
     let peer = std::thread::spawn(move || {
         for name in cases {
-            let mut socket = crate::loopback::accept_local(&listener).unwrap();
+            let mut socket = accept_local(&listener).unwrap();
             if matches!(name, "ssl-refused" | "ssl-extra") {
                 // SSLRequest has length 8 and request code (1234 << 16) | 5679.
                 let mut request = [0; 8];

@@ -8,6 +8,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub mod recording;
+
 type Reply = (Option<i32>, String, String);
 
 fn archive(workspace: &Path, variable: &str) -> PathBuf {
@@ -39,6 +41,27 @@ pub fn request_inputs(source: &str, dir: &Path) -> CorpusManifest {
             toolchain: false,
         }],
     }
+}
+
+pub fn native_source_inputs(source: &str, dir: &Path) -> CorpusManifest {
+    let mut inputs = request_inputs(source, dir);
+    let core = dir.join("core.hirsel");
+    std::fs::write(&core, "pub type Result[T, E] = Ok(T) | Error(E)\npub type Exit: key { status: u8 }\npub opaque type Args\npub opaque type Stdout\npub opaque type Dir\npub opaque type Net\npub opaque type Clock\npub opaque type Random\npub opaque type Stderr\npub opaque type Stdin\npub opaque type Env\npub opaque type Process\npub opaque type Tasks\n").unwrap();
+    inputs.packages[0].dependencies.push(PackageId::v1("core"));
+    inputs.packages.push(PackageManifest {
+        namespace: None,
+        package: PackageId::v1("core"),
+        sources: vec![hirsel_core_resolve::ModuleSource {
+            foreign: None,
+            captured: None,
+            file: core,
+            modules: vec!["core".into()],
+            signatures: true,
+        }],
+        dependencies: vec![],
+        toolchain: false,
+    });
+    inputs
 }
 
 pub trait PackageCommand {
@@ -243,6 +266,13 @@ impl<C: PackageCommand> PackageLaw<C> {
         );
     }
 
+    pub fn property_example() -> Self {
+        let law = Self::new();
+        law.app("app", "dependencies: [(\"std\", Toolchain(package: \"std\", major: 1, authority: []))], tests: Some(Tests(sources: [], root_limit: Some(67108864), grants: [], runs: [])),");
+        law.write("app/main.hirsel", PROP_LAW_PACKAGE);
+        law
+    }
+
     pub fn run_at(&self, dir: &str, args: &[&str]) -> Reply {
         let mut arguments = args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
         arguments.extend([
@@ -362,4 +392,61 @@ pub fn package_frames(head: [u8; 32], frames: &[([u8; 32], &[u8])]) -> Vec<u8> {
         bytes.extend_from_slice(frame);
     }
     bytes
+}
+
+pub fn tape_run(
+    program: &Path,
+    argv: &[&str],
+    record: Option<&Path>,
+) -> (Option<i32>, String, String) {
+    let mut cmd = std::process::Command::new(program);
+    cmd.args(argv);
+    if let Some(path) = record {
+        cmd.env("HIRSEL_RECORD", path);
+    } else {
+        cmd.env_remove("HIRSEL_RECORD");
+    }
+    let output = cmd.output().unwrap();
+    (
+        output.status.code(),
+        String::from_utf8(output.stdout).unwrap(),
+        String::from_utf8(output.stderr).unwrap(),
+    )
+}
+
+pub fn observed_tape_run(program: &Path, args: &[&str]) -> (Option<i32>, String, String) {
+    let raw = tempfile::NamedTempFile::new().unwrap();
+    let output = Command::new(program)
+        .args(args)
+        .env_remove("HIRSEL_RECORD")
+        .env("HIRSEL_PROFILE", raw.path())
+        .output()
+        .unwrap();
+    if output.status.success() {
+        let data = std::fs::read(raw.path()).unwrap();
+        assert!(
+            data.starts_with(b"HIRSOBS3") && data.len() > 8,
+            "{program:?}: runtime observations"
+        );
+    }
+    (
+        output.status.code(),
+        String::from_utf8(output.stdout).unwrap(),
+        String::from_utf8(output.stderr).unwrap(),
+    )
+}
+
+pub fn test_cc() -> PathBuf {
+    PathBuf::from(std::env::var_os("LLVM_SYS_231_PREFIX").unwrap()).join("bin/clang")
+}
+
+/// A C driver that appends `extra` to every command, as a wrapper does.
+pub fn appending_driver(dir: &Path, name: &str, extra: &str) -> PathBuf {
+    let quote = |path: &Path| format!("'{}'", path.display().to_string().replace('\'', "'\\''"));
+    let cc = dir.join(name);
+    let script = format!("#!/bin/sh\nexec {} \"$@\" {extra}\n", quote(&test_cc()));
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::write(&cc, script).unwrap();
+    std::fs::set_permissions(&cc, std::fs::Permissions::from_mode(0o755)).unwrap();
+    cc
 }

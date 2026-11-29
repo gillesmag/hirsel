@@ -12,6 +12,7 @@ test = false
 doctest = false
 
 [dependencies]
+hirsel-tape-format = { path = "../hirsel-tape-format" }
 hirsel-core-ids = { path = "../hirsel-core-ids" }
 hirsel-core-resolve = { path = "../hirsel-core-resolve" }
 tempfile = "3"

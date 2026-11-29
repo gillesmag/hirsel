@@ -1146,16 +1146,9 @@ pub fn free(f: Foreign[main.I], take p: foreign.Ptr[main.Obj]) waits\n",
     .unwrap();
 }
 
-fn prop_law_package() -> PackageLaw {
-    let law = PackageLaw::new();
-    law.app("app", "dependencies: [(\"std\", Toolchain(package: \"std\", major: 1, authority: []))], tests: Some(Tests(sources: [], root_limit: Some(67108864), grants: [], runs: [])),");
-    law.write("app/main.hirsel", PROP_LAW_PACKAGE);
-    law
-}
-
 #[test]
 fn prop_law_recorder_captures_settled_outcomes() {
-    let law = prop_law_package();
+    let law = PackageLaw::property_example();
     let (status, stdout, stderr) = law.run(&["test", "app", "--laws", "--json"]);
     assert_eq!(status, Some(1), "{stdout}\n{stderr}");
     let json: serde_json::Value = serde_json::from_str(&stdout).unwrap();
@@ -1194,7 +1187,7 @@ fn prop_law_recorder_captures_settled_outcomes() {
 
 #[test]
 fn prop_law_table_reports_and_reuses_rows() {
-    let law = prop_law_package();
+    let law = PackageLaw::property_example();
     law.write(
         "app/main.hirsel",
         format!(

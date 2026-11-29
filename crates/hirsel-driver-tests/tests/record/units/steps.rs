@@ -1,3 +1,12 @@
+use crate::support::{env_record_runtime, native_options, source_request};
+use hirsel_core_driver::{Backend, Driver, Meter, package};
+use hirsel_core_ids::DefPath;
+use hirsel_core_resolve::PackageManifest;
+use hirsel_driver_fixtures::recording::{u4_patched, u4_replay, unit_streams};
+use hirsel_driver_fixtures::tape_run;
+use hirsel_pkg::grant::kind as grant_kind;
+use std::path::Path;
+
 // MEM-30 step accounts under recording (docs/recording.md, "Step accounts"):
 // a same-unit spawn shares its spawner's account, so the order of the
 // participants' turns decides who spends its last steps, and a helper's
@@ -129,7 +138,7 @@ fn steps_build(dir: &Path, source: &str, name: &str, backend: Backend) -> std::p
 #[test]
 #[ignore = "explicit native integration target"]
 fn steps_shared_turns_replay() {
-    crate::openat2_required::require();
+    hirsel_test_platform::openat2_required::require();
     use hirsel_tape_format::Frame;
 
     let dir = tempfile::tempdir().unwrap();
@@ -144,7 +153,11 @@ fn steps_shared_turns_replay() {
             assert_ne!(plain, "wrong", "{backend:?} {budget}");
             let path = dir.path().join(format!("{name}-{backend:?}.tape"));
             let (code, out, err) = tape_run(&program, &[], Some(&path));
-            assert_eq!((code, out.as_str()), (Some(0), plain.as_str()), "{backend:?} {budget}: {err}");
+            assert_eq!(
+                (code, out.as_str()),
+                (Some(0), plain.as_str()),
+                "{backend:?} {budget}: {err}"
+            );
             let streams = unit_streams(&path, &format!("{backend:?}"), &["root"]);
             let turns: Vec<_> = streams[0]
                 .1
@@ -154,9 +167,17 @@ fn steps_shared_turns_replay() {
                     _ => None,
                 })
                 .collect();
-            assert!(!turns.is_empty(), "{backend:?} {budget}: {:#?}", streams[0].1);
+            assert!(
+                !turns.is_empty(),
+                "{backend:?} {budget}: {:#?}",
+                streams[0].1
+            );
             let (code, out, err) = u4_replay(&program, &path, None);
-            assert_eq!((code, out.as_str(), err.as_str()), (Some(0), "", ""), "{backend:?} {budget}");
+            assert_eq!(
+                (code, out.as_str(), err.as_str()),
+                (Some(0), "", ""),
+                "{backend:?} {budget}"
+            );
 
             let tape = std::fs::read(&path).unwrap();
             let tape_id = hirsel_tape_format::Index::open(|at: u64, b: &mut [u8]| {
@@ -183,7 +204,11 @@ fn steps_shared_turns_replay() {
             let corrupt = dir.path().join(format!("{name}-{backend:?}-turn.tape"));
             std::fs::write(&corrupt, wrong).unwrap();
             let (code, out, err) = u4_replay(&program, &corrupt, None);
-            assert_eq!((code, out.as_str()), (Some(1), ""), "{backend:?} {budget}: {err}");
+            assert_eq!(
+                (code, out.as_str()),
+                (Some(1), ""),
+                "{backend:?} {budget}: {err}"
+            );
             assert!(
                 err.starts_with("replay: Diverged(Schedule)"),
                 "{backend:?} {budget}: {err}"
@@ -194,7 +219,11 @@ fn steps_shared_turns_replay() {
         let program = steps_build(dir.path(), STEPS_PARK, "park", backend);
         let path = dir.path().join(format!("park-{backend:?}.tape"));
         let (code, out, err) = tape_run(&program, &[], Some(&path));
-        assert_eq!((code, out.as_str()), (Some(0), "served"), "{backend:?} park: {err}");
+        assert_eq!(
+            (code, out.as_str()),
+            (Some(0), "served"),
+            "{backend:?} park: {err}"
+        );
         let (code, out, err) = u4_replay(&program, &path, None);
         assert_eq!(
             (code, out.as_str(), err.as_str()),
@@ -212,17 +241,25 @@ fn steps_shared_turns_replay() {
 #[test]
 #[ignore = "explicit native integration target"]
 fn steps_helper_residual_replays() {
-    crate::openat2_required::require();
+    hirsel_test_platform::openat2_required::require();
     use hirsel_tape_format::{Arrival, Frame};
 
     let dir = tempfile::tempdir().unwrap();
     for backend in [Backend::Cranelift, Backend::Llvm] {
         let program = steps_build(dir.path(), STEPS_REFUND, "refund", backend);
         let (code, out, err) = tape_run(&program, &[], None);
-        assert_eq!((code, out.as_str()), (Some(0), "refunded"), "{backend:?}: {err}");
+        assert_eq!(
+            (code, out.as_str()),
+            (Some(0), "refunded"),
+            "{backend:?}: {err}"
+        );
         let path = dir.path().join(format!("refund-{backend:?}.tape"));
         let (code, out, err) = tape_run(&program, &[], Some(&path));
-        assert_eq!((code, out.as_str()), (Some(0), "refunded"), "{backend:?}: {err}");
+        assert_eq!(
+            (code, out.as_str()),
+            (Some(0), "refunded"),
+            "{backend:?}: {err}"
+        );
         let streams = unit_streams(&path, &format!("{backend:?}"), &["root", "root.0"]);
         // The helper's entry bound is its grant; its END and the owner's
         // TAKE carry the same residual, below the grant.
@@ -240,10 +277,17 @@ fn steps_helper_residual_replays() {
         });
         let residual = taken.unwrap();
         assert_eq!(ended, Some(residual), "{backend:?}");
-        assert!(residual > 0 && residual < grant, "{backend:?}: {residual} of {grant}");
+        assert!(
+            residual > 0 && residual < grant,
+            "{backend:?}: {residual} of {grant}"
+        );
         for unit in [None, Some("root"), Some("root.0")] {
             let (code, out, err) = u4_replay(&program, &path, unit);
-            assert_eq!((code, out.as_str(), err.as_str()), (Some(0), "", ""), "{backend:?} {unit:?}");
+            assert_eq!(
+                (code, out.as_str(), err.as_str()),
+                (Some(0), "", ""),
+                "{backend:?} {unit:?}"
+            );
         }
 
         // The owner's TAKE: tag 4, ordinal, Returned (0), the value's 8
@@ -284,6 +328,9 @@ fn steps_helper_residual_replays() {
         std::fs::write(&corrupt, wrong).unwrap();
         let (code, out, err) = u4_replay(&program, &corrupt, Some("root"));
         assert_eq!((code, out.as_str()), (Some(1), ""), "{backend:?}: {err}");
-        assert!(err.starts_with("replay: Diverged(Take)"), "{backend:?}: {err}");
+        assert!(
+            err.starts_with("replay: Diverged(Take)"),
+            "{backend:?}: {err}"
+        );
     }
 }

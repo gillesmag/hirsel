@@ -1,3 +1,12 @@
+use crate::support::{env_record_runtime, native_options, source_request};
+use hirsel_core_driver::{Backend, Driver, Meter, package};
+use hirsel_core_ids::DefPath;
+use hirsel_core_resolve::PackageManifest;
+use hirsel_driver_fixtures::recording::u4_replay;
+use hirsel_driver_fixtures::tape_run;
+use hirsel_pkg::grant::kind as grant_kind;
+use std::path::Path;
+
 const IMPORT_VERDICTS: &str = r#"
 fn sealed(uses: String) -> Secret {
     let mut raw: Bytes = list.with_capacity(16)
@@ -44,7 +53,7 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 #[test]
 #[ignore = "explicit native integration target"]
 fn tls8_import_verdict_and_custody_replay() {
-    crate::openat2_required::require();
+    hirsel_test_platform::openat2_required::require();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dir = tempfile::tempdir().unwrap();
     let mut request = source_request(IMPORT_VERDICTS, dir.path());

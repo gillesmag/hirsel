@@ -1,3 +1,8 @@
+use super::roots::{rl9_record_configured, rl9_record_net, rl9_record_with, rl9_streams};
+use hirsel_core_driver::Backend;
+use hirsel_driver_fixtures::recording::{rl8_root_frames, u4_replay};
+use hirsel_test_platform::imds::fake_imds;
+
 // Handle snapshots that cross units in items, entries and results
 // (docs/recording.md, "Handle snapshots", unit tapes U3). Included from
 // recording_units_native.rs, whose helpers it uses.
@@ -50,7 +55,7 @@ pub fn main(n: Net, tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 #[test]
 #[ignore = "explicit native integration target"]
 fn rl9_net_crosses_in_an_item_and_an_entry() {
-    crate::openat2_required::require();
+    hirsel_test_platform::openat2_required::require();
     use hirsel_tape_format::{Args, Arrival, Frame, Value, op};
 
     let rule = |lo: u8, bits: u8| -> Vec<u8> {
@@ -212,7 +217,7 @@ pub fn main(e: Env, c: Cred, tasks: Tasks, out: Stdout) -> Result[(), Exit] wait
 #[test]
 #[ignore = "explicit native integration target"]
 fn rl9_env_and_cred_cross_in_an_item_and_an_entry() {
-    crate::openat2_required::require();
+    hirsel_test_platform::openat2_required::require();
     use hirsel_tape_format::{Arrival, Frame, op};
 
     let field = |text: &str| [vec![text.len() as u8], text.as_bytes().to_vec()].concat();
@@ -329,7 +334,7 @@ fn rl9_env_and_cred_cross_in_an_item_and_an_entry() {
 /// A helper takes a `Random` and a client in its entry and returns both;
 /// the root draws through the returned `Random` and sends through the
 /// returned client.
-const RL9_RESULT: &str = r#"
+pub(super) const RL9_RESULT: &str = r#"
 fn keeper(take p: (Random, Client[u64])) -> (Random, Client[u64]) {
     p
 }
@@ -369,7 +374,7 @@ pub fn main(tasks: Tasks, r: Random, out: Stdout) -> Result[(), Exit] waits {
 #[test]
 #[ignore = "explicit native integration target"]
 fn rl9_result_crosses_with_its_handles() {
-    crate::openat2_required::require();
+    hirsel_test_platform::openat2_required::require();
     use hirsel_tape_format::{Arrival, Frame, op};
 
     // The result: 16 zeroed plain bytes, two parts in offset order: the
@@ -468,7 +473,7 @@ fn rl9_result_crosses_with_its_handles() {
 
 /// A `Shared` node whose payload is a `Shared` node crosses: the root sends
 /// the outer node to itself.
-const RL9_NESTED: &str = r#"
+pub(super) const RL9_NESTED: &str = r#"
 pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
     let inner: Shared[u64] = shared.new(42)
     let outer: Shared[Shared[u64]] = shared.new(take inner)
@@ -491,7 +496,7 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 #[test]
 #[ignore = "explicit native integration target"]
 fn rl9_nested_shared_crosses() {
-    crate::openat2_required::require();
+    hirsel_test_platform::openat2_required::require();
     use hirsel_tape_format::{Arrival, Frame};
 
     let dir = tempfile::tempdir().unwrap();
@@ -561,7 +566,7 @@ pub fn main(tasks: Tasks, r: Random, out: Stdout) -> Result[(), Exit] waits {
 #[test]
 #[ignore = "explicit native integration target"]
 fn rl9_array_elements_cross() {
-    crate::openat2_required::require();
+    hirsel_test_platform::openat2_required::require();
     use hirsel_tape_format::{Arrival, Frame, op};
 
     let dir = tempfile::tempdir().unwrap();
@@ -608,7 +613,7 @@ fn rl9_array_elements_cross() {
 
 /// Capabilities as list elements cross: the root sends itself a
 /// `List[Random]` of two and draws through the second.
-const RL9_LIST: &str = r#"
+pub(super) const RL9_LIST: &str = r#"
 pub fn main(tasks: Tasks, r: Random, out: Stdout) -> Result[(), Exit] waits {
     let (l, li): (Client[List[Random]], Inbox[List[Random]]) = result.unwrap(conn.new(1, bytes 64))
     let mut rs: List[Random] = list.with_capacity(2)
@@ -637,7 +642,7 @@ pub fn main(tasks: Tasks, r: Random, out: Stdout) -> Result[(), Exit] waits {
 #[test]
 #[ignore = "explicit native integration target"]
 fn rl9_list_elements_cross() {
-    crate::openat2_required::require();
+    hirsel_test_platform::openat2_required::require();
     use hirsel_tape_format::{Arrival, Frame, op};
 
     let dir = tempfile::tempdir().unwrap();
@@ -681,92 +686,6 @@ fn rl9_list_elements_cross() {
             })
             .collect();
         assert_eq!(draws, [u64::from(g + 4)], "{backend:?}: draw");
-    }
-}
-
-/// A narrowed `Exec` crosses: the root narrows its granted `Exec` to its one
-/// program and sends the narrowing to itself.
-const RL9_EXEC: &str = r#"
-pub fn main(e: Exec, out: Stdout) -> Result[(), Exit] waits {
-    let n = result.unwrap(exec.narrow(e, Programs(names: "cat")))
-    let (c, i): (Client[Exec], Inbox[Exec]) = result.unwrap(conn.new(1, bytes 0))
-    result.unwrap(conn.try_send(c, n))
-    let _got = result.unwrap(conn.try_receive(i))
-    result.unwrap(stdout.write(out, "exec"))
-    Ok(())
-}
-"#;
-
-/// A narrowed `Exec`, whose profile no snapshot holds, crosses as a
-/// capability of virtual construction (recording.md, "Snapshots", tag 6),
-/// hand-derived before the first run. After g GRANT frames the narrowing is
-/// object g+1, the connection takes g+2 (inbox) and g+3, and the arrival
-/// g+4. The item is 8 plain bytes (the zeroed word), one part, a handle (1):
-/// tag 6, ordinal g+4, kind `Exec` 13 and home stream 0 as a `u32`. On main
-/// the narrowing has no grant snapshot and the item ends the stream.
-#[test]
-#[ignore = "explicit native integration target"]
-fn rl9_narrowed_exec_crosses() {
-    crate::openat2_required::require();
-    use hirsel_pkg::package_content::archive_digest;
-    use hirsel_tape_format::{Arrival, Frame};
-
-    let dir = tempfile::tempdir().unwrap();
-    let image = dir.path().join("image");
-    std::fs::copy("/bin/cat", &image).unwrap();
-    let pin = hirsel_core_ids::hex::encode(&archive_digest(&std::fs::read(&image).unwrap()));
-    let policy = dir.path().join("policy.hcfg");
-    std::fs::write(
-        &policy,
-        format!(
-            "exec_v1.Policy(profiles: [(\"cat\", Profile(image: {:?}, sha256: \"{pin}\", argv0: \"cat\", args: [[]], env: [], dirs: [(\"work\", {:?})]))])",
-            image.to_str().unwrap(),
-            dir.path().to_str().unwrap(),
-        ),
-    )
-    .unwrap();
-    let request =
-        hirsel_core_net::exec::Request::parse(&format!("{} cat", policy.display())).unwrap();
-    let digest = request.load().unwrap().digest;
-    for backend in [Backend::Cranelift, Backend::Llvm] {
-        let path = rl9_record_configured(
-            RL9_EXEC,
-            dir.path(),
-            "exec",
-            (backend, "exec"),
-            &["Stdout"],
-            |options| {
-                options
-                    .exec_grants
-                    .push(hirsel_pkg::exec_binding::ExecBinding {
-                        request: request.clone(),
-                        policy: Some(digest),
-                        workdir: None,
-                    });
-            },
-            &[],
-        );
-        let root = &rl8_root_frames(&path);
-        let g = root
-            .iter()
-            .filter(|f| matches!(f, Frame::Grant { .. }))
-            .count() as u8;
-        let items: Vec<_> = root
-            .iter()
-            .filter_map(|f| match f {
-                Frame::Take { body, .. } if matches!(body.arrival(), Arrival::Item(..)) => {
-                    Some(body.bytes().to_vec())
-                }
-                _ => None,
-            })
-            .collect();
-        let item = [
-            vec![0, g + 2, 8],
-            vec![0; 8],
-            vec![1, 1, 6, g + 4, 13, 0, 0, 0, 0],
-        ]
-        .concat();
-        assert_eq!(items, [item], "{backend:?}: the narrowed Exec");
     }
 }
 
@@ -817,7 +736,7 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 #[test]
 #[ignore = "explicit native integration target"]
 fn rl9_secret_crosses_with_its_designation() {
-    crate::openat2_required::require();
+    hirsel_test_platform::openat2_required::require();
     use hirsel_tape_format::{Arrival, Frame};
 
     let value = |ordinal: u8, stream: u8| -> Vec<u8> {
@@ -904,7 +823,7 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 #[test]
 #[ignore = "explicit native integration target"]
 fn rl9_helper_secret_charges_survive_by_designation() {
-    crate::openat2_required::require();
+    hirsel_test_platform::openat2_required::require();
     use hirsel_tape_format::{Arrival, Frame, Survivor};
 
     let dir = tempfile::tempdir().unwrap();
@@ -948,6 +867,3 @@ fn rl9_helper_secret_charges_survive_by_designation() {
         );
     }
 }
-
-include!("recording_sockets_native.rs");
-include!("recording_variants_native.rs");

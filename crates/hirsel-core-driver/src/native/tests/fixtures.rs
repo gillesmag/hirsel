@@ -26,7 +26,7 @@ pub(crate) fn install_test_driver(work: &Path, runtime: &Path, kit: &Path) -> Pa
 }
 
 pub(crate) fn test_link() -> Link {
-    Link::Driver(PathBuf::from(std::env::var_os("LLVM_SYS_231_PREFIX").unwrap()).join("bin/clang"))
+    Link::Driver(hirsel_driver_fixtures::test_cc())
 }
 
 pub(crate) fn native_options(backend: Backend, dir: &Path) -> NativeOptions {

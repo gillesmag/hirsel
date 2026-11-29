@@ -60,7 +60,6 @@ def apple_metadata_checks(targets):
         "docs/operator-settings.md",
         "tools/native-toolchain/llvm-23.lock",
         "tools/native-toolchain/native.lock.json",
-        "tools/test_support/loopback.rs",
         "//tools/decoder-fuzz:host_target.rs",
         "//tools/buck2/native-toolchain:private_fma.py",
         "//tools/toolchain-dist:product.hcfg",

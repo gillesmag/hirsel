@@ -1,8 +1,6 @@
 //! NET-6 authority and NET-7 ownership, shared by both execution engines.
 #[cfg(test)]
-#[path = "../../../tools/test_support/loopback.rs"]
-#[allow(dead_code)]
-mod loopback;
+use hirsel_test_platform::loopback;
 #[cfg(test)]
 hirsel_guard::install!();
 

@@ -375,28 +375,6 @@ fn rl8_cases() -> Vec<Rl8Case> {
     ]
 }
 
-/// The root stream's frames of a recording with no helpers.
-fn rl8_root_frames(path: &Path) -> Vec<hirsel_tape_format::Frame> {
-    use hirsel_tape_format::Index;
-    use std::os::unix::fs::FileExt;
-    let file = std::fs::File::open(path).unwrap();
-    let read = |at: u64, b: &mut [u8]| file.read_at(b, at);
-    let (mut index, _) = Index::open(read).unwrap();
-    let paths: Vec<_> = index.paths().collect();
-    assert_eq!(paths.len(), 1, "one stream: {paths:?}");
-    let mut blocks = index.take(paths[0].0).unwrap();
-    let mut decoder = blocks.decoder(read).unwrap();
-    let mut frames = Vec::new();
-    while let Some((flags, payload)) = blocks.next(read).unwrap() {
-        frames.extend(
-            decoder
-                .block(payload, flags & hirsel_tape_format::END != 0)
-                .unwrap(),
-        );
-    }
-    frames
-}
-
 /// RL8, recording half, natively: each case's `TAKE`s before its
 /// `stdout.write` hold the hand-counted gap, point kind, count, arrival and
 /// ordinal on Cranelift and LLVM; RL9 over each recording pairs the accepted
@@ -451,7 +429,11 @@ fn rl8_take_positions_natively() {
                 &format!("cc-rl8-{backend:?}"),
                 &runtime,
                 &object,
-                &["hirsel_core_conn_send", "hirsel_core_conn_receive", "hirsel_core_check_cancel"],
+                &[
+                    "hirsel_core_conn_send",
+                    "hirsel_core_conn_receive",
+                    "hirsel_core_check_cancel",
+                ],
             );
             options.link = Link::Driver(linker);
             options.runtime = runtime;
@@ -466,7 +448,8 @@ fn rl8_take_positions_natively() {
             let (run, expired) = crate::test_run::capture(
                 Command::new(&program).env("HIRSEL_RECORD", &path),
                 Some(std::time::Duration::from_secs(60)),
-            ).unwrap();
+            )
+            .unwrap();
             assert!(!expired, "{at}: held arrival did not complete");
             let (code, out, err) = (
                 run.status.code(),

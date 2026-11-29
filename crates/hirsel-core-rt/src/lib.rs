@@ -4,9 +4,7 @@
 #[cfg(test)]
 mod embed_stop_tests;
 #[cfg(test)]
-#[path = "../../../tools/test_support/loopback.rs"]
-#[allow(dead_code)]
-mod loopback;
+use hirsel_test_platform::loopback;
 #[cfg(test)]
 hirsel_guard::install!();
 
@@ -158,7 +156,7 @@ mod net_tests;
 mod retry_tests;
 
 #[cfg(test)]
-mod openat2_required;
+use hirsel_test_platform::openat2_required;
 
 #[cfg(test)]
 mod test_process;

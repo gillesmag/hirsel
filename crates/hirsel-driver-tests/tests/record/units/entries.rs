@@ -1,3 +1,8 @@
+use super::roots::rl9_record;
+use hirsel_core_driver::Backend;
+use hirsel_driver_fixtures::recording::unit_streams;
+use hirsel_driver_fixtures::tape_run;
+
 /// Two helpers whose `X` and `R` both differ, one spawned through a function
 /// parameter, so its spawn site cannot know which function it starts.
 const SPAWN_ENTRIES: &str = r#"
@@ -28,7 +33,7 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 #[test]
 #[ignore = "explicit native integration target"]
 fn spawn_entries_start_each_helper_as_its_spawn_does() {
-    crate::openat2_required::require();
+    hirsel_test_platform::openat2_required::require();
     use hirsel_tape_format::Frame;
     let dir = tempfile::tempdir().unwrap();
     let word = |v: u8| [vec![8, v], vec![0; 7], vec![0]].concat();
@@ -39,7 +44,11 @@ fn spawn_entries_start_each_helper_as_its_spawn_does() {
     ];
     for backend in [Backend::Cranelift, Backend::Llvm] {
         let path = rl9_record(SPAWN_ENTRIES, dir.path(), "entries", backend, "entries");
-        let streams = unit_streams(&path, &format!("{backend:?}"), &["root", "root.0", "root.1"]);
+        let streams = unit_streams(
+            &path,
+            &format!("{backend:?}"),
+            &["root", "root.0", "root.1"],
+        );
         for (spawn, (descriptor, x, r)) in expected.iter().enumerate() {
             let (entry, frames) = &streams[spawn + 1];
             let entry = entry.as_ref().expect("a helper entry");
@@ -83,10 +92,16 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 #[test]
 #[ignore = "explicit native integration target"]
 fn missing_cross_function_diverges_at_take_and_entry() {
-    crate::openat2_required::require();
+    hirsel_test_platform::openat2_required::require();
     let dir = tempfile::tempdir().unwrap();
     for backend in [Backend::Cranelift, Backend::Llvm] {
-        let path = rl9_record(CROSS_FUNCTION, dir.path(), "functions", backend, "functions");
+        let path = rl9_record(
+            CROSS_FUNCTION,
+            dir.path(),
+            "functions",
+            backend,
+            "functions",
+        );
         let different = rl9_record(
             &CROSS_FUNCTION.replace("old", "new"),
             dir.path(),
@@ -99,13 +114,26 @@ fn missing_cross_function_diverges_at_take_and_entry() {
             ("root", "replay: Diverged(Take)"),
             ("root.1", "replay: Diverged(Op) at 0 in root.1"),
         ] {
-            let argv = ["--hirsel-replay-recording", "diagnose", path.to_str().unwrap(), unit];
+            let argv = [
+                "--hirsel-replay-recording",
+                "diagnose",
+                path.to_str().unwrap(),
+                unit,
+            ];
             let (code, out, err) = tape_run(&program, &argv, None);
-            assert_eq!((code, out.as_str()), (Some(1), ""), "{backend:?} {unit}: {err}");
-            assert!(err.lines().any(|line| line.starts_with(verdict)),
-                "{backend:?} {unit}: {err}");
-            assert!(err.contains("function") && err.contains("descriptor"),
-                "{backend:?} {unit}: {err}");
+            assert_eq!(
+                (code, out.as_str()),
+                (Some(1), ""),
+                "{backend:?} {unit}: {err}"
+            );
+            assert!(
+                err.lines().any(|line| line.starts_with(verdict)),
+                "{backend:?} {unit}: {err}"
+            );
+            assert!(
+                err.contains("function") && err.contains("descriptor"),
+                "{backend:?} {unit}: {err}"
+            );
         }
     }
 }

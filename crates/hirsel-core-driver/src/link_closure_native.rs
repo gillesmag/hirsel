@@ -1,16 +1,3 @@
-/// A C driver that appends `extra` to every command, as a wrapper does.
-fn appending_driver(dir: &Path, name: &str, extra: &str) -> PathBuf {
-    let quote = |path: &Path| format!("'{}'", path.display().to_string().replace('\'', "'\\''"));
-    let original = native_options(Backend::Cranelift, dir).link;
-    let cc = dir.join(name);
-    let script = format!(
-        "#!/bin/sh\nexec {} \"$@\" {extra}\n",
-        quote(original.driver())
-    );
-    crate::executable::write(&cc, script.as_bytes(), 0o755).unwrap();
-    cc
-}
-
 /// Add an observer to a test link. Mach-O has no GNU --wrap, so give the
 /// implementations in the private runtime archive the names its observer calls.
 fn with_link_wrappers(
@@ -23,7 +10,10 @@ fn with_link_wrappers(
     let quote = |path: &Path| format!("'{}'", path.display().to_string().replace('\'', "'\\''"));
     let (runtime, args) = match crate::host::HOST_TARGET.object_format() {
         hirsel_core_layout::ObjectFormat::Elf => {
-            let flags = symbols.iter().map(|symbol| format!(" -Wl,--wrap={symbol}")).collect::<String>();
+            let flags = symbols
+                .iter()
+                .map(|symbol| format!(" -Wl,--wrap={symbol}"))
+                .collect::<String>();
             (runtime.to_owned(), format!("{}{flags}", quote(observer)))
         }
         hirsel_core_layout::ObjectFormat::MachO => {
@@ -197,11 +187,18 @@ fn a_driver_copy_is_the_same_toolchain() {
         options.link = Link::Driver(appending_driver(&place, "clang", ""));
         let built = product.build(&entry, &options).unwrap();
         run_clean(&built.executable, 7);
-        (built.linked, built.identity, std::fs::read(&built.executable).unwrap())
+        (
+            built.linked,
+            built.identity,
+            std::fs::read(&built.executable).unwrap(),
+        )
     };
     let (_, first_image, first) = built("driver-one");
     let (linked, image, second) = built("driver-two");
-    assert_eq!(image, first_image, "a driver copy changed the executable key");
+    assert_eq!(
+        image, first_image,
+        "a driver copy changed the executable key"
+    );
     assert!(!linked, "a driver copy relinked");
     assert!(first == second, "a driver copy linked other bytes");
 }

@@ -1,0 +1,588 @@
+use crate::support::{env_observe_runtime, env_record_runtime, native_options, source_request};
+use hirsel_core_driver::{Backend, CheckRequest, Driver, Link, Meter, ReplayPlan, package};
+use hirsel_core_ids::DefPath;
+use hirsel_core_resolve::PackageManifest;
+use hirsel_driver_fixtures::{appending_driver, observed_tape_run, tape_run, test_cc};
+use hirsel_pkg::grant::kind as grant_kind;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn tape_run_build(
+    backend: Backend,
+    dir: &Path,
+    store: &str,
+    edit: (&str, &str),
+    replay: Option<ReplayPlan>,
+) -> PathBuf {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let source = include_str!("../../../../core/front/fixtures/recording/run.hirsel")
+        .replace(edit.0, edit.1);
+    let mut request = source_request(&source, dir);
+    request.inputs.packages[1] =
+        PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
+    let product = Driver::default()
+        .check(request, &mut Meter::new(false))
+        .unwrap();
+    assert!(
+        product.accepted(),
+        "{:?} {:?}",
+        product.diagnostics,
+        product.incomplete
+    );
+    let mut options = native_options(backend, dir);
+    options.runtime = if replay.is_some() {
+        env_observe_runtime()
+    } else {
+        env_record_runtime()
+    };
+    options.cas = dir.join(store);
+    options.output = dir.join(format!("{store}-program"));
+    options.grant_mask = if replay.is_some() {
+        0
+    } else {
+        (1 << 2) | (1 << 4)
+    };
+    options.recording = true;
+    options.replay = replay;
+    let entry = DefPath::from_full("app@1/main/main").unwrap();
+    product.build(&entry, &options).unwrap().executable
+}
+
+/// External recording and replay end to end: recording runs with HIRSEL_RECORD
+/// set, replays with no grants on either engine, refuses a changed revision
+/// with exit 2 unless `--diagnose` is set, and checks both a changed write argument
+/// and a changed final outcome under diagnose.
+fn tape_run_replays(backend: Backend, other: Backend) {
+    let dir = tempfile::tempdir().unwrap();
+    let tape = dir.path().join("run.tape");
+    let program = tape_run_build(backend, dir.path(), "a", ("", ""), None);
+    let (code, recorded, err) = tape_run(&program, &["one"], Some(&tape));
+    assert_eq!(code, Some(0), "record: {err}");
+    let reading = recorded
+        .strip_prefix("taped")
+        .and_then(|s| s.strip_suffix("|one"))
+        .unwrap_or_else(|| panic!("record printed {recorded:?}"));
+    assert!(reading.parse::<u64>().is_ok(), "{recorded:?}");
+    let tape_bytes = std::fs::read(&tape).unwrap();
+    let replay_plan = ReplayPlan {
+        path: tape.to_str().unwrap().into(),
+        diagnose: false,
+    };
+    let replay_bin = tape_run_build(
+        backend,
+        dir.path(),
+        "r",
+        ("", ""),
+        Some(replay_plan.clone()),
+    );
+    let (code, replayed, err) = observed_tape_run(&replay_bin, &["two"]);
+    assert_eq!(code, Some(0), "replay: {err}");
+    assert!(replayed.is_empty(), "replay must not write to live Stdout");
+    assert_eq!(std::fs::read(&tape).unwrap(), tape_bytes);
+
+    let switched = tape_run_build(other, dir.path(), "e", ("", ""), Some(replay_plan.clone()));
+    let (code, again, err) = tape_run(&switched, &["three"], None);
+    assert_eq!(
+        (code, again),
+        (Some(0), String::new()),
+        "the other engine: {err}"
+    );
+    assert!(
+        err.lines().any(|line| line == "replay: build differs"),
+        "{err}"
+    );
+
+    let changed = tape_run_build(
+        backend,
+        dir.path(),
+        "c",
+        ("\"|\"", "\"/\""),
+        Some(replay_plan),
+    );
+    let (code, printed, err) = tape_run(&changed, &["one"], None);
+    assert_eq!((code, printed), (Some(2), String::new()), "refused: {err}");
+    assert!(err.contains("replay: refused: revision"), "{err}");
+
+    let diagnosed = tape_run_build(
+        backend,
+        dir.path(),
+        "d",
+        ("\"|\"", "\"/\""),
+        Some(ReplayPlan {
+            path: tape.to_str().unwrap().into(),
+            diagnose: true,
+        }),
+    );
+    let (code, printed, err) = tape_run(&diagnosed, &["one"], None);
+    assert_eq!((code, printed), (Some(1), String::new()), "diagnose: {err}");
+    assert!(
+        err.contains("replay: revision differs") && err.contains("replay: Diverged(Arg) at "),
+        "{err}"
+    );
+
+    let diagnose = Some(ReplayPlan {
+        path: tape.to_str().unwrap().into(),
+        diagnose: true,
+    });
+    let same = tape_run_build(backend, dir.path(), "same", ("", ""), diagnose.clone());
+    let (code, out, err) = tape_run(&same, &[], None);
+    assert_eq!((code, out), (Some(0), String::new()), "{err}");
+    assert!(!err.contains("revision differs"), "{err}");
+
+    let changed_outcome = tape_run_build(
+        backend,
+        dir.path(),
+        "outcome",
+        ("else { Ok(()) }", "else { Error(Exit(status: 6)) }"),
+        diagnose,
+    );
+    let (code, out, err) = tape_run(&changed_outcome, &[], None);
+    assert_eq!((code, out), (Some(1), String::new()), "{err}");
+    assert!(
+        err.contains("revision differs") && err.contains("Outcome"),
+        "{err}"
+    );
+    assert_eq!(std::fs::read(&tape).unwrap(), tape_bytes);
+}
+
+#[test]
+#[ignore = "explicit native integration target"]
+fn tape_run_replays_cranelift() {
+    tape_run_replays(Backend::Cranelift, Backend::Llvm);
+}
+
+#[test]
+#[ignore = "explicit native integration target"]
+fn tape_run_replays_llvm() {
+    tape_run_replays(Backend::Llvm, Backend::Cranelift);
+}
+
+/// CAP-8. Replay verifies the same stdout writes with no inherited input sources.
+#[test]
+fn run_tape_replays_stdin_and_env_without_host_sources() {
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = tempfile::tempdir().unwrap();
+    let tape = dir.path().join("stdio.tape");
+    let input = dir.path().join("input");
+    std::fs::write(&input, b"nine bytes").unwrap();
+    let source = r#"
+pub fn main(i: Stdin, e: Env, out: Stdout) -> Result[(), Exit] waits {
+    let mut prefix: Bytes = list.with_capacity(3)
+    if result.unwrap(stdin.read(i, mut prefix, Never)) != 3 {
+        return Error(Exit(status: 3))
+    }
+    let value = match env.get(e, "HIRSEL_FIXTURE_VALUE") {
+        Ok(Some(s)) => s,
+        _ => return Error(Exit(status: 4)),
+    }
+    result.unwrap(stdout.write(out, value))
+    result.unwrap(stdout.write_bytes(out, prefix))
+    result.unwrap(stdout.write_bytes(out, result.unwrap(std.io.read_all(i))))
+    Ok(())
+}
+"#;
+    let mut request = source_request(source, dir.path());
+    request.inputs.packages.truncate(1);
+    request.inputs.packages[0].dependencies.push(package("std"));
+    let libraries = CheckRequest::libraries(&root.join("core"), &request.store).unwrap();
+    request.inputs.packages.extend(libraries.inputs.packages);
+    let product = Driver::default()
+        .check(request, &mut Meter::new(false))
+        .unwrap();
+    assert!(
+        product.accepted(),
+        "{:?} {:?}",
+        product.diagnostics,
+        product.incomplete
+    );
+    let entry = DefPath::from_full("app@1/main/main").unwrap();
+    let mut options = native_options(Backend::Cranelift, dir.path());
+    options.runtime = env_record_runtime();
+    options.recording = true;
+    options.grant_mask = (1 << grant_kind("Stdin").unwrap())
+        | (1 << grant_kind("Env").unwrap())
+        | (1 << grant_kind("Stdout").unwrap());
+    options.env_patterns = hirsel_core_net::EnvPatterns::parse("HIRSEL_FIXTURE_VALUE");
+    let recorded = product.build(&entry, &options).unwrap();
+    let output = Command::new(&recorded.executable)
+        .env_clear()
+        .env("HIRSEL_FIXTURE_VALUE", "snapshot:")
+        .env("HIRSEL_RECORD", &tape)
+        .stdin(Stdio::from(std::fs::File::open(input).unwrap()))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{:?}", output.stderr);
+    assert_eq!(output.stdout, b"snapshot:nine bytes");
+
+    options.grant_mask = 0;
+    options.env_patterns = None;
+    options.replay = Some(ReplayPlan {
+        path: tape.to_str().unwrap().into(),
+        diagnose: false,
+    });
+    let replay = product.build(&entry, &options).unwrap();
+    let mut command = Command::new(&replay.executable);
+    command.env_clear();
+    // SAFETY: this changes only fd 0 in the newly forked child.
+    unsafe {
+        command.pre_exec(|| {
+            libc::close(libc::STDIN_FILENO);
+            Ok(())
+        });
+    }
+    let output = command.output().unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "replay must verify the recorded stdout arguments with stdin closed and an empty environment: {:?}",
+        output.stderr
+    );
+    assert!(
+        output.stdout.is_empty(),
+        "replay cannot write to the host stdout"
+    );
+}
+
+/// A fixed clock and chooser drive two child waits. The engines must agree on
+/// task frames and channel results, and must replay each other's recording.
+#[test]
+#[ignore = "explicit native integration target"]
+fn recording_schedule_replays_across_engines() {
+    use hirsel_tape_format::{Blocks, CHOOSER_COMMIT, Decoder, END, Frame};
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = tempfile::tempdir().unwrap();
+    let source = include_str!("../../../../core/front/fixtures/recording/schedule.hirsel");
+    let c = dir.path().join("provider.c");
+    let object = dir.path().join("provider.o");
+    std::fs::write(&c, include_str!("recording_schedule_provider.c")).unwrap();
+
+    let mut options = native_options(Backend::Cranelift, dir.path());
+    let compilation = Command::new(test_cc())
+        .arg("-c")
+        .arg(c)
+        .arg("-I")
+        .arg(root.join("crates/hirsel-core-rt/include"))
+        .arg("-o")
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(
+        compilation.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compilation.stderr)
+    );
+    options.link = Link::Driver(appending_driver(
+        dir.path(),
+        "clang-record-schedule",
+        &format!("'{}'", object.display()),
+    ));
+    options.runtime = root.join(
+        std::env::var_os("HIRSEL_CORE_RT_SCRIPTED_RECORD_ARCHIVE")
+            .expect("scripted recording runtime archive"),
+    );
+    options.recording = true;
+    options.grant_mask = (1 << grant_kind("Clock").unwrap())
+        | (1 << grant_kind("Tasks").unwrap())
+        | (1 << grant_kind("Stdout").unwrap());
+
+    let mut request = source_request(source, dir.path());
+    request.inputs.packages[1] =
+        PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
+    let product = Driver::default()
+        .check(request, &mut Meter::new(false))
+        .unwrap();
+    assert!(
+        product.accepted(),
+        "{:?} {:?}",
+        product.diagnostics,
+        product.incomplete
+    );
+    let entry = DefPath::from_full("app@1/main/main").unwrap();
+    let frames = |mut bytes: &[u8]| {
+        let (mut blocks, header) =
+            Blocks::open(|buffer| std::io::Read::read(&mut bytes, buffer)).unwrap();
+        assert_eq!(
+            header.chooser, CHOOSER_COMMIT,
+            "scripted chooser was installed"
+        );
+        let mut decoder = Decoder::default();
+        let mut frames = Vec::new();
+        while let Some((flags, payload)) = blocks
+            .next(|buffer| std::io::Read::read(&mut bytes, buffer))
+            .unwrap()
+        {
+            frames.extend(decoder.block(payload, flags & END != 0).unwrap());
+        }
+        assert!(
+            frames
+                .iter()
+                .any(|frame| matches!(frame, Frame::Choose { .. })),
+            "recorded a task choice"
+        );
+        let sleepers = frames
+            .iter()
+            .filter_map(|frame| match frame {
+                Frame::Issue {
+                    task,
+                    op: hirsel_tape_format::op::SLEEP_UNTIL,
+                    ..
+                } => Some(*task),
+                _ => None,
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(sleepers.len(), 2, "each child issues sleep");
+        for task_id in sleepers {
+            assert!(
+                frames
+                    .iter()
+                    .any(|frame| matches!(frame, Frame::Wait { task, .. } if *task == task_id)),
+                "WAIT for child {task_id}"
+            );
+            assert!(
+                frames
+                    .iter()
+                    .any(|frame| matches!(frame, Frame::Wake { task, .. } if *task == task_id)),
+                "WAKE for child {task_id}"
+            );
+        }
+        frames
+    };
+    let mut recorded = Vec::new();
+    for (backend, replay_backend) in [
+        (Backend::Cranelift, Backend::Llvm),
+        (Backend::Llvm, Backend::Cranelift),
+    ] {
+        let tape = dir.path().join(format!("{backend:?}.tape"));
+        options.backend = backend;
+        let built = product.build(&entry, &options).unwrap();
+        let output = Command::new(&built.executable)
+            .env("HIRSEL_RECORD", &tape)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{backend:?}: {output:?}");
+        assert!(
+            output.stdout == b"12" || output.stdout == b"21",
+            "each child sends one value: {:?}",
+            output.stdout
+        );
+        let sealed = std::fs::read(&tape).unwrap();
+        recorded.push(frames(&sealed));
+
+        let mut replay = options.clone();
+        replay.backend = replay_backend;
+        replay.runtime = env_observe_runtime();
+        replay.link = native_options(replay_backend, dir.path()).link;
+        replay.grant_mask = 0;
+        replay.replay = Some(ReplayPlan {
+            path: tape.to_str().unwrap().into(),
+            diagnose: false,
+        });
+        let built = product.build(&entry, &replay).unwrap();
+        let (status, stdout, stderr) = observed_tape_run(&built.executable, &[]);
+        assert_eq!(status, Some(0), "{backend:?}: {stderr}");
+        assert!(stdout.is_empty(), "{backend:?}: {stdout}");
+        assert_eq!(std::fs::read(&tape).unwrap(), sealed);
+    }
+    assert_eq!(
+        recorded[0], recorded[1],
+        "engine recordings after the launch header"
+    );
+}
+
+#[test]
+fn run_tape_replays_process_stop() {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = tempfile::tempdir().unwrap();
+    let tape = dir.path().join("stop.tape");
+    let source = r#"
+pub fn main(p: Process, out: Stdout) -> Result[(), Exit] waits {
+    result.unwrap(stdout.write(out, "ready\n"))
+    host.stopped(p)
+    result.unwrap(stdout.write(out, "stopped\n"))
+    Ok(())
+}
+"#;
+    let mut request = source_request(source, dir.path());
+    request.inputs.packages[1] =
+        PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
+    let product = Driver::default()
+        .check(request, &mut Meter::new(false))
+        .unwrap();
+    assert!(product.accepted(), "{:?}", product.diagnostics);
+    let entry = DefPath::from_full("app@1/main/main").unwrap();
+    let mut options = native_options(Backend::Cranelift, dir.path());
+    options.runtime = env_record_runtime();
+    options.grant_mask =
+        (1 << grant_kind("Process").unwrap()) | (1 << grant_kind("Stdout").unwrap());
+    options.recording = true;
+    let built = product.build(&entry, &options).unwrap();
+    let mut child = Command::new(&built.executable)
+        .env("HIRSEL_RECORD", &tape)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut output = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    output.read_line(&mut line).unwrap();
+    assert_eq!(line, "ready\n");
+    let pid = child.id().to_string();
+    let name = Command::new("ps")
+        .args(["-o", "comm=", "-p", &pid])
+        .output()
+        .unwrap();
+    assert!(name.status.success());
+    assert_eq!(
+        Path::new(String::from_utf8(name.stdout).unwrap().trim())
+            .file_name()
+            .unwrap(),
+        built.executable.file_name().unwrap()
+    );
+    // SAFETY: this is the still-owned child, which wrote the ready marker.
+    assert_eq!(
+        unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGINT) },
+        0
+    );
+    line.clear();
+    output.read_line(&mut line).unwrap();
+    assert_eq!(line, "stopped\n");
+    let record = child.wait_with_output().unwrap();
+    assert!(record.status.success(), "{:?}", record.stderr);
+    let sealed = std::fs::read(&tape).unwrap();
+
+    options.backend = Backend::Llvm;
+    options.grant_mask = 0;
+    options.replay = Some(ReplayPlan {
+        path: tape.to_str().unwrap().into(),
+        diagnose: false,
+    });
+    let replay = product.build(&entry, &options).unwrap();
+    assert_eq!(replay.revision, built.revision);
+    let result = Command::new(&replay.executable).output().unwrap();
+    assert_eq!(result.status.code(), Some(0), "{:?}", result.stderr);
+    assert!(
+        result.stdout.is_empty(),
+        "replay wrote through the live Stdout"
+    );
+    assert_eq!(std::fs::read(tape).unwrap(), sealed);
+}
+
+/// Step 8.2 (RL2): divergence ends the replay at its hand-counted frame
+/// position with exit status 1 and no further program output.
+#[test]
+#[ignore = "explicit native integration target"]
+fn rl2_divergence_ends_replay_at_position() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = tempfile::tempdir().unwrap();
+    let record_rt = PathBuf::from(env_record_runtime());
+    let base = r#"
+pub fn main(out: Stdout) -> Result[(), Exit] {
+    result.unwrap(stdout.write(out, "alpha"))
+    result.unwrap(stdout.write(out, "beta"))
+    Ok(())
+}
+"#;
+    // Frame 1 = GRANT(Stdout), Frame 2 = STDOUT("alpha"), Frame 3 = STDOUT("beta"), Frame 4 = END.
+    let build = |source: &str, tag: &str, replay: Option<ReplayPlan>| {
+        let mut request = source_request(source, dir.path());
+        request.inputs.packages[1] =
+            PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
+        let product = Driver::default()
+            .check(request, &mut Meter::new(false))
+            .unwrap();
+        assert!(product.accepted(), "{tag}: {:?}", product.diagnostics);
+        let mut options = native_options(Backend::Cranelift, dir.path());
+        options.runtime = record_rt.clone();
+        options.recording = true;
+        options.grant_mask = if replay.is_some() { 0 } else { 1 << 4 };
+        options.replay = replay;
+        options.cas = dir.path().join(format!("rl2-store-{tag}"));
+        options.output = dir.path().join(format!("rl2-bin-{tag}"));
+        product
+            .build(&DefPath::from_full("app@1/main/main").unwrap(), &options)
+            .unwrap()
+            .executable
+    };
+
+    let tape = dir.path().join("rl2.tape");
+    let rec = build(base, "rec", None);
+    let (code, out, err) = tape_run(&rec, &[], Some(&tape));
+    assert_eq!((code, out), (Some(0), "alphabeta".into()), "{err}");
+
+    let diag = ReplayPlan {
+        path: tape.to_str().unwrap().into(),
+        diagnose: true,
+    };
+
+    // (a) Send different bytes at frame 4 -> Diverged(Arg) at 4.
+    let other_bytes = base.replace("\"beta\"", "\"gamma\"");
+    let bin = build(&other_bytes, "arg", Some(diag.clone()));
+    let (code, out, err) = tape_run(&bin, &[], None);
+    assert_eq!((code, out), (Some(1), String::new()), "arg: {err}");
+    assert!(err.contains("replay: Diverged(Arg) at 4"), "arg: {err}");
+
+    // (b) Omit the second send -> END reached at frame 4 -> Diverged(Extra) at 4.
+    let omitted = base.replace("    result.unwrap(stdout.write(out, \"beta\"))\n", "");
+    let bin = build(&omitted, "omit", Some(diag.clone()));
+    let (code, out, err) = tape_run(&bin, &[], None);
+    assert_eq!((code, out), (Some(1), String::new()), "omit: {err}");
+    assert!(err.contains("replay: Diverged(Extra) at 4"), "omit: {err}");
+
+    // (c) Send an extra write after beta -> commit at frame 5 where tape has END -> Diverged(Schedule) at 5.
+    let extra = base.replace(
+        "    Ok(())",
+        "    result.unwrap(stdout.write(out, \"gamma\"))\n    Ok(())",
+    );
+    let bin = build(&extra, "extra", Some(diag));
+    let (code, out, err) = tape_run(&bin, &[], None);
+    assert_eq!((code, out), (Some(1), String::new()), "extra: {err}");
+    assert!(
+        err.contains("replay: Diverged(Schedule) at 5"),
+        "extra: {err}"
+    );
+}
+
+#[test]
+#[ignore = "explicit native integration target"]
+fn run_tape_replays_fifo_after_eventless_receive() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = tempfile::tempdir().unwrap();
+    let source = include_str!("../../../../core/front/fixtures/recording/fifo-receive.hirsel");
+    let mut request = source_request(source, dir.path());
+    request.inputs.packages[1] =
+        PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
+    let product = Driver::default()
+        .check(request, &mut Meter::new(false))
+        .unwrap();
+    assert!(
+        product.accepted(),
+        "{:?} {:?}",
+        product.diagnostics,
+        product.incomplete
+    );
+    let entry = DefPath::from_full("app@1/main/main").unwrap();
+    let tape = dir.path().join("fifo.tape");
+    let mut options = native_options(Backend::Cranelift, dir.path());
+    options.runtime = env_record_runtime();
+    options.recording = true;
+    options.grant_mask = (1 << grant_kind("Clock").unwrap()) | (1 << grant_kind("Tasks").unwrap());
+    let recording = product.build(&entry, &options).unwrap();
+    let (code, _, err) = tape_run(&recording.executable, &[], Some(&tape));
+    assert_eq!(code, Some(0), "record: {err}");
+
+    options.grant_mask = 0;
+    options.replay = Some(ReplayPlan {
+        path: tape.to_str().unwrap().into(),
+        diagnose: false,
+    });
+    let replay = product.build(&entry, &options).unwrap();
+    let (code, _, err) = tape_run(&replay.executable, &[], None);
+    assert_eq!(code, Some(0), "FIFO replay: {err}");
+}

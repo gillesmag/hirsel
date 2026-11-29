@@ -7,6 +7,7 @@ publish = false
 [workspace]
 
 [dependencies]
+hirsel-test-platform = { path = "../../crates/hirsel-test-platform" }
 io-uring = "0.7"
 libc = "=0.2.190"
 rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }

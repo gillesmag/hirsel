@@ -1,10 +1,18 @@
+use crate::support::{env_record_runtime, native_options, source_request};
+use hirsel_core_driver::{Backend, Driver, Meter, package};
+use hirsel_core_ids::DefPath;
+use hirsel_core_resolve::PackageManifest;
+use hirsel_driver_fixtures::recording::{u4_patched, u4_take_to_99};
+use hirsel_pkg::grant::kind as grant_kind;
+use std::path::Path;
+
 /// Each outer helper joins its child before the next outer helper starts.
 /// During replay the edited TAKE ends each outer helper at a divergence,
 /// so it stays parked and still holds its unit directory slot.
 #[test]
 #[ignore = "explicit native integration target"]
 fn replay_admits_history_beyond_the_unit_sizing_hint() {
-    crate::openat2_required::require();
+    hirsel_test_platform::openat2_required::require();
     use std::os::unix::fs::FileExt;
 
     const ROOT_LIMIT: u64 = 16_384;

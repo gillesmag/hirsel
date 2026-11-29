@@ -1611,10 +1611,13 @@ pub(crate) mod tests {
     use super::*;
     pub(crate) mod fixtures;
     use fixtures::{native_options, test_link};
+    use hirsel_driver_fixtures::recording::{
+        RL7_UNITS, rl8_root_frames, u4_patched, u4_replay, u4_take_to_99, unit_streams,
+    };
     use hirsel_driver_fixtures::{
         PACKAGE_D, PACKAGE_MAIN, PACKAGE_W, PACKAGE_X, PACKAGE_X_SOURCE, PACKAGE_Y,
-        PACKAGE_Y_SOURCE, PROP_LAW_PACKAGE, PackageCommand, package_bundle, package_entry,
-        record_runtime,
+        PACKAGE_Y_SOURCE, PROP_LAW_PACKAGE, PackageCommand, appending_driver, observed_tape_run,
+        package_bundle, package_entry, record_runtime, tape_run,
     };
 
     struct RequestChild;
@@ -1640,27 +1643,13 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn source_request(source: &str, dir: &Path) -> CheckRequest {
-        let mut request = crate::tests::request(source, dir);
-        let core = dir.join("core.hirsel");
-        std::fs::write(&core, "pub type Result[T, E] = Ok(T) | Error(E)\npub type Exit: key { status: u8 }\npub opaque type Args\npub opaque type Stdout\npub opaque type Dir\npub opaque type Net\npub opaque type Clock\npub opaque type Random\npub opaque type Stderr\npub opaque type Stdin\npub opaque type Env\npub opaque type Process\npub opaque type Tasks\n").unwrap();
-        request.inputs.packages[0]
-            .dependencies
-            .push(package("core"));
-        request.inputs.packages.push(PackageManifest {
-            namespace: None,
-            package: package("core"),
-            sources: vec![hirsel_core_resolve::ModuleSource {
-                foreign: None,
-                captured: None,
-                file: core,
-                modules: vec!["core".into()],
-                signatures: true,
-            }],
-            dependencies: vec![],
-            toolchain: false,
-        });
-        request.entry = Some(DefPath::from_full("app@1/main/main").unwrap());
-        request
+        CheckRequest {
+            manifest: None,
+            inputs: hirsel_driver_fixtures::native_source_inputs(source, dir),
+            store: dir.join("store"),
+            library: LibraryInput::Sources,
+            entry: Some(DefPath::from_full("app@1/main/main").unwrap()),
+        }
     }
     include!("core_ops_native.rs");
     include!("prof_native.rs");

@@ -35,6 +35,7 @@ const CRATES: &[(&str, Class)] = &[
     ("hirsel-core-contained", Class::LeafUtility),
     ("hirsel-reviewed-corpus", Class::TestFixture),
     ("hirsel-driver-fixtures", Class::TestFixture),
+    ("hirsel-test-platform", Class::TestFixture),
     ("hirsel-driver-tests", Class::TestFixture),
     ("hirsel-rt-crash-model", Class::TestFixture),
     ("hirsel-build-inputs", Class::Data),
@@ -202,7 +203,10 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
         (_, Class::TestFixture) => false,
         _ if from == "hirsel-rt-crash-model" => false,
         _ if from == "hirsel-driver-fixtures" => {
-            matches!(to, "hirsel-core-ids" | "hirsel-core-resolve") && kind == Kind::Production
+            matches!(
+                to,
+                "hirsel-core-ids" | "hirsel-core-resolve" | "hirsel-tape-format"
+            ) && kind == Kind::Production
         }
         (Class::TestFixture, _) => to == "hirsel-core-ids" && kind == Kind::Production,
         _ if from == "hirsel-store-retain" => {

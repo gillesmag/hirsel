@@ -1,7 +1,6 @@
 //! Executed precondition for the exact tests that require the OS Dir provider's
 //! confined opens: openat2 with RESOLVE_BENEATH on Linux, openat with
-//! O_RESOLVE_BENEATH on Darwin (macOS 26). The driver's tests include this file
-//! by path, so it names no crate item.
+//! O_RESOLVE_BENEATH on Darwin (macOS 26).
 use std::{
     ffi::{c_char, c_int},
     os::fd::{AsRawFd, FromRawFd},
@@ -51,7 +50,7 @@ fn open_beneath(directory: c_int) -> c_int {
     unsafe { openat(directory, c".".as_ptr(), O_RESOLVE_BENEATH) }
 }
 
-pub(crate) fn require() {
+pub fn require() {
     let directory =
         std::fs::File::open(".").expect("confined-open precondition: open test directory");
     let fd = open_beneath(directory.as_raw_fd());

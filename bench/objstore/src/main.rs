@@ -1,9 +1,7 @@
-#[path = "../../../tools/test_support/loopback.rs"]
-#[allow(dead_code)]
-mod loopback;
 mod socket;
 mod tls;
 
+use hirsel_test_platform::loopback;
 use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
 use socket::{CHUNK, Epoll, Ring};

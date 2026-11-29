@@ -196,6 +196,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hirsel-test-platform"
+version = "0.2.0-pre"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "io-uring"
 version = "0.7.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -288,6 +295,7 @@ dependencies = [
 name = "objstore-ceiling"
 version = "0.1.0"
 dependencies = [
+ "hirsel-test-platform",
  "io-uring",
  "libc",
  "rcgen",

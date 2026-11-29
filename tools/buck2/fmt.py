@@ -58,8 +58,7 @@ import hcfg
 
 BUCK2 = ROOT / '.buck2/bin/buck2'
 RUSTFMT = ROOT / 'tools/buck2/toolchains/rust-files/bin/rustfmt'
-SHARED_RUST_MODULES = {'core/front/support/cases.rs', 'tools/decoder-fuzz/host_target.rs',
-                       'tools/test_support/loopback.rs'}
+SHARED_RUST_MODULES = {'core/front/support/cases.rs', 'tools/decoder-fuzz/host_target.rs'}
 
 
 SOURCE_ROOTS = ('core/core', 'core/std', 'core/front/cases', 'core/programs/m1', 'core/programs/m2b',

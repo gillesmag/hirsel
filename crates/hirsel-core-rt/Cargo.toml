@@ -56,9 +56,9 @@ hirsel-core-contained = { path = "../hirsel-core-contained", features = ["load"]
 io-uring = { version = "=0.7.16", default-features = false }
 
 [dev-dependencies]
+hirsel-test-platform = { path = "../hirsel-test-platform" }
 hirsel-rt-kernel = { path = "../hirsel-rt-kernel", features = ["unit-check"] }
 tempfile = "3"
 hirsel-guard = { path = "../hirsel-guard" }
 bumpalo = "=3.20.3"
 mimalloc = { version = "=0.1.52", default-features = false }
-

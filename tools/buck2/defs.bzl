@@ -1214,33 +1214,34 @@ def _hirsel_exec_helpers(archive):
     _exec_helpers(name = "hirsel-exec-helpers", archives = archives, visibility = ["PUBLIC"])
     _exec_helpers(name = "hirsel-exec-helpers-host", archives = {HOST_TRIPLE: archives[HOST_TRIPLE]})
 
-def hirsel_core_driver_native_test(name, data, case_filter = "native::tests::", delegated_cgroup = False):
-    files_env = {
-        "HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
-        "HIRSEL_CORE_RT_RECORD_ARCHIVE": "//:core-driver-record-runtime-pic",
-        # A runtime that writes the logical charge report.
-        "HIRSEL_CORE_RT_OBSERVED_ARCHIVE": "//:core-driver-observed-runtime-pic",
-        "HIRSEL_CORE_RT_PROF_ARCHIVE": "//:hirsel-core-rt-prof-archives[x86_64]",
-        "HIRSEL_CORE_RT_PROF_RECORD_ARCHIVE": "//:hirsel-core-rt-prof-record-archives[x86_64]",
-    }
-    if case_filter == "native::tests::":
-        files_env["HIRSEL_CORE_RT_OBSERVED_RECORD_ARCHIVE"] = "//:hirsel-core-rt-observed-record-archives[x86_64]"
-        files_env["HIRSEL_CORE_RT_SCRIPTED_ARCHIVE"] = "//:core-scripted-runtime-pic"
-        files_env["HIRSEL_CORE_RT_SCRIPTED_RECORD_ARCHIVE"] = "//:core-scripted-record-runtime-pic"
-        files_env["HIRSEL_TEST_TAIL_CONTEXT"] = "//crates/hirsel-llvm-lazy/bridge:tail-context-test"
-        # The dev laws (native::tests::dev_laws) run the driver over the prebuilt fixture
-        # cache, as the unit-test suite's files_env gives them.
-        files_env["HIRSEL_DEV_TEST_DRIVER"] = "//:hirsel-core-driver-bin-hirsel"
-        files_env["HIRSEL_DEV_TEST_CACHE"] = "//:dev-fixture-cache"
-    cases = OPENAT2_TEST_CASES.get(name, []) if case_filter == "native::tests::" else []
+def hirsel_core_driver_native_test(name, data, case_filter = "native::tests::", delegated_cgroup = False, harness = "hirsel-core-driver-unittest", cwd = "crates/hirsel-core-driver", included = [], files_env = None):
+    if files_env == None:
+        files_env = {
+            "HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
+            "HIRSEL_CORE_RT_RECORD_ARCHIVE": "//:core-driver-record-runtime-pic",
+            # A runtime that writes the logical charge report.
+            "HIRSEL_CORE_RT_OBSERVED_ARCHIVE": "//:core-driver-observed-runtime-pic",
+            "HIRSEL_CORE_RT_PROF_ARCHIVE": "//:hirsel-core-rt-prof-archives[x86_64]",
+            "HIRSEL_CORE_RT_PROF_RECORD_ARCHIVE": "//:hirsel-core-rt-prof-record-archives[x86_64]",
+        }
+        if case_filter == "native::tests::":
+            files_env["HIRSEL_CORE_RT_OBSERVED_RECORD_ARCHIVE"] = "//:hirsel-core-rt-observed-record-archives[x86_64]"
+            files_env["HIRSEL_CORE_RT_SCRIPTED_ARCHIVE"] = "//:core-scripted-runtime-pic"
+            files_env["HIRSEL_CORE_RT_SCRIPTED_RECORD_ARCHIVE"] = "//:core-scripted-record-runtime-pic"
+            files_env["HIRSEL_TEST_TAIL_CONTEXT"] = "//crates/hirsel-llvm-lazy/bridge:tail-context-test"
+            # The dev laws (native::tests::dev_laws) run the driver over the prebuilt fixture
+            # cache, as the unit-test suite's files_env gives them.
+            files_env["HIRSEL_DEV_TEST_DRIVER"] = "//:hirsel-core-driver-bin-hirsel"
+            files_env["HIRSEL_DEV_TEST_CACHE"] = "//:dev-fixture-cache"
+    cases = OPENAT2_TEST_CASES.get(name, [])
     common = dict(
-        harness = "//:hirsel-core-driver-unittest-harness",
+        harness = "//:" + harness + "-harness",
         data = data,
         files_env = {} if delegated_cgroup else files_env,
-        cwd = "crates/hirsel-core-driver",
+        cwd = cwd,
         llvm = "root//tools/buck2/native-toolchain:llvm",
         llvm_libraries = "toolchains//:llvm-libraries",
-        request = _request("hirsel-core-driver-unittest"),
+        request = _request(harness),
         visibility = ["PUBLIC"],
     )
     if delegated_cgroup:
@@ -1259,7 +1260,7 @@ def hirsel_core_driver_native_test(name, data, case_filter = "native::tests::", 
     _rust_test(
         name = name + "-shard-1",
         args = [case_filter, "--ignored"] + [arg for case in cases for arg in ["--skip", case]],
-        exec_compatible_with = _test_platform("hirsel-core-driver-unittest"),
+        exec_compatible_with = _test_platform(harness),
         pool = not TESTS_ON_HOST,
         test_binary = name,
         **common
@@ -1267,7 +1268,7 @@ def hirsel_core_driver_native_test(name, data, case_filter = "native::tests::", 
     _rust_test(
         name = name + "-inventory",
         args = ["--list"],
-        exec_compatible_with = _test_platform("hirsel-core-driver-unittest"),
+        exec_compatible_with = _test_platform(harness),
         pool = not TESTS_ON_HOST,
         **common
     )
@@ -1288,9 +1289,10 @@ def hirsel_core_driver_native_test(name, data, case_filter = "native::tests::", 
             test_binary = name,
             **common
         )
-    if cases:
-        _suite(name = name + "-openat2", tests = host_targets, labels = ["local-execution", "requires-openat2"])
-    _suite(name = name, tests = [":" + name + "-shard-1"] + host_targets)
+    if cases or included:
+        _suite(name = name + "-openat2", tests = host_targets + [target + "-openat2" for target in included],
+               labels = ["local-execution", "requires-openat2"])
+    _suite(name = name, tests = [":" + name + "-shard-1"] + host_targets + included)
 
 def hirsel_driver_archive_test(name, data, selection, ios = False, installed_exec = None):
     common = dict(

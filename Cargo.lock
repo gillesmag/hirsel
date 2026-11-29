@@ -1080,6 +1080,7 @@ dependencies = [
  "hirsel-rt-kernel",
  "hirsel-sdk",
  "hirsel-tape-format",
+ "hirsel-test-platform",
  "libc",
  "mimalloc",
  "miniz_oxide",
@@ -1190,6 +1191,7 @@ dependencies = [
  "hirsel-core-ids",
  "hirsel-guard",
  "hirsel-reviewed-corpus",
+ "hirsel-test-platform",
  "io-uring",
  "libc",
  "md-5",
@@ -1265,6 +1267,7 @@ dependencies = [
  "hirsel-rt-kernel",
  "hirsel-stack",
  "hirsel-tape-format",
+ "hirsel-test-platform",
  "io-uring",
  "libc",
  "mimalloc",
@@ -1343,6 +1346,7 @@ version = "0.2.0-pre"
 dependencies = [
  "hirsel-core-ids",
  "hirsel-core-resolve",
+ "hirsel-tape-format",
  "tempfile",
 ]
 
@@ -1350,9 +1354,17 @@ dependencies = [
 name = "hirsel-driver-tests"
 version = "0.2.0-pre"
 dependencies = [
+ "hirsel-core-driver",
+ "hirsel-core-ids",
+ "hirsel-core-net",
+ "hirsel-core-resolve",
  "hirsel-driver-fixtures",
  "hirsel-guard",
  "hirsel-pkg",
+ "hirsel-tape-format",
+ "hirsel-test-platform",
+ "libc",
+ "rustls",
  "serde_json",
  "tempfile",
 ]
@@ -1612,6 +1624,13 @@ dependencies = [
  "hirsel-core-net",
  "hirsel-guard",
  "twox-hash",
+]
+
+[[package]]
+name = "hirsel-test-platform"
+version = "0.2.0-pre"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

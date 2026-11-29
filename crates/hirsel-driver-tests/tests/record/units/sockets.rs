@@ -1,3 +1,6 @@
+use super::roots::{rl9_record_net, rl9_streams};
+use hirsel_core_driver::Backend;
+
 // TCP sockets that cross units (docs/recording.md, "Sockets that cross",
 // unit tapes U3). Included from recording_handles_native.rs, whose helpers
 // it uses.
@@ -6,7 +9,7 @@
 /// has dropped, which gives it back, sends it to itself, and moves the
 /// socket it takes into a helper's entry; the helper reads what the root's
 /// connected socket wrote.
-const RL9_SOCKET: &str = r#"
+pub(super) const RL9_SOCKET: &str = r#"
 fn reader(take s: Socket) -> u64 waits {
     let (read, write) = net.split(take s)
     let mut r = take read
@@ -63,7 +66,7 @@ pub fn main(n: Net, tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 #[test]
 #[ignore = "explicit native integration target"]
 fn rl9_accepted_socket_crosses() {
-    crate::openat2_required::require();
+    hirsel_test_platform::openat2_required::require();
     use hirsel_tape_format::{Args, Arrival, Frame, Out, Value, op};
 
     // Each op's delivered outcome in a stream, in order: an OP's, or the
@@ -73,10 +76,17 @@ fn rl9_accepted_socket_crosses() {
         let mut found = Vec::new();
         for f in frames {
             match f {
-                Frame::Op { op: o, object, out, .. } if *o == want => {
+                Frame::Op {
+                    op: o, object, out, ..
+                } if *o == want => {
                     found.push((*object, out.clone()));
                 }
-                Frame::Issue { task, op: o, object, .. } => {
+                Frame::Issue {
+                    task,
+                    op: o,
+                    object,
+                    ..
+                } => {
                     issued.insert(*task, (*o, *object));
                 }
                 Frame::Done { task, out, .. } => {
@@ -92,7 +102,14 @@ fn rl9_accepted_socket_crosses() {
         found
     };
     let socket = |peer: &[u8], ordinal: u8| -> Vec<u8> {
-        [vec![8], vec![0; 8], vec![1, 1, 2, ordinal, 1], peer.to_vec(), vec![0, 0]].concat()
+        [
+            vec![8],
+            vec![0; 8],
+            vec![1, 1, 2, ordinal, 1],
+            peer.to_vec(),
+            vec![0, 0],
+        ]
+        .concat()
     };
     let dir = tempfile::tempdir().unwrap();
     for backend in [Backend::Cranelift, Backend::Llvm] {
@@ -117,14 +134,22 @@ fn rl9_accepted_socket_crosses() {
         let mut loopback = vec![0];
         loopback.extend_from_slice(&0u64.to_le_bytes());
         loopback.extend_from_slice(&0x7f00_0001u64.to_le_bytes());
-        assert_eq!(peer[..17], loopback[..], "{backend:?}: the peer is 127.0.0.1");
+        assert_eq!(
+            peer[..17],
+            loopback[..],
+            "{backend:?}: the peer is 127.0.0.1"
+        );
         let canonical = Value::decode(&socket(&peer, 0)).unwrap().canonical();
         let sends: Vec<_> = root
             .iter()
             .filter_map(|f| match f {
-                Frame::Op { op: o, object, args, out, .. } if *o == op::CONN_TRY_SEND => {
-                    Some((*object, args.clone(), out.value))
-                }
+                Frame::Op {
+                    op: o,
+                    object,
+                    args,
+                    out,
+                    ..
+                } if *o == op::CONN_TRY_SEND => Some((*object, args.clone(), out.value)),
                 _ => None,
             })
             .collect();
@@ -165,6 +190,10 @@ fn rl9_accepted_socket_crosses() {
             .into_iter()
             .map(|(object, out)| (object, out.payload))
             .collect();
-        assert_eq!(reads, [(1, b"hi".to_vec())], "{backend:?}: the helper's read");
+        assert_eq!(
+            reads,
+            [(1, b"hi".to_vec())],
+            "{backend:?}: the helper's read"
+        );
     }
 }

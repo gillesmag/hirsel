@@ -1,3 +1,7 @@
+use super::roots::{rl9_record, rl9_record_with, rl9_streams};
+use hirsel_core_driver::Backend;
+use hirsel_driver_fixtures::recording::{rl8_root_frames, u4_patched, u4_replay};
+
 // Capabilities inside plain variants that cross units (docs/recording.md,
 // "Values"), the survivors a helper's key objects leave (unit tapes U3), and
 // `cross` variants that move by case (CONC-2, CONC-15).
@@ -6,7 +10,7 @@
 /// Capabilities inside plain variants cross: the root sends itself an
 /// `Option[Random]` (`Some`, then `None`), a `List[Option[Random]]` of one,
 /// and a niche-laid `Pick`, and draws through the first two.
-const RL9_VARIANT: &str = r#"
+pub(super) const RL9_VARIANT: &str = r#"
 type Pick = Off | On(Random, u32, char)
 
 pub fn main(r: Random, out: Stdout) -> Result[(), Exit] waits {
@@ -57,7 +61,7 @@ pub fn main(r: Random, out: Stdout) -> Result[(), Exit] waits {
 #[test]
 #[ignore = "explicit native integration target"]
 fn rl9_variant_capabilities_cross() {
-    crate::openat2_required::require();
+    hirsel_test_platform::openat2_required::require();
     use hirsel_tape_format::{Arrival, Frame, op};
 
     let dir = tempfile::tempdir().unwrap();
@@ -121,7 +125,7 @@ fn rl9_variant_capabilities_cross() {
 }
 
 /// A helper draws a key share from the run's host `Random` and returns it.
-const RL9_KEY_SURVIVOR: &str = r#"
+pub(super) const RL9_KEY_SURVIVOR: &str = r#"
 fn sharer(take r: Random) -> secret.KeyShare {
     let mut point: Bytes = list.with_capacity(32)
     result.unwrap(secret.key_share(r, X25519, mut point))
@@ -148,7 +152,7 @@ pub fn main(tasks: Tasks, r: Random, out: Stdout) -> Result[(), Exit] waits {
 #[test]
 #[ignore = "explicit native integration target"]
 fn rl9_helper_key_object_survives_by_name() {
-    crate::openat2_required::require();
+    hirsel_test_platform::openat2_required::require();
     use hirsel_tape_format::{Arrival, Frame, Survivor};
 
     let dir = tempfile::tempdir().unwrap();
@@ -247,7 +251,7 @@ pub fn main(tasks: Tasks, random: Random, out: Stdout) -> Result[(), Exit] waits
 #[test]
 #[ignore = "explicit native integration target"]
 fn rl9_key_objects_cross_as_snapshots() {
-    crate::openat2_required::require();
+    hirsel_test_platform::openat2_required::require();
     use hirsel_tape_format::{Args, Arrival, Cursor, Frame, HelperOutcome, Survivor, op};
 
     let dir = tempfile::tempdir().unwrap();
@@ -391,7 +395,11 @@ fn rl9_key_objects_cross_as_snapshots() {
             let corrupt = dir.path().join(format!("media-{backend:?}-tag-{tag}.tape"));
             std::fs::write(&corrupt, wrong).unwrap();
             let (code, out, err) = u4_replay(&program, &corrupt, Some("root"));
-            assert_eq!((code, out.as_str()), (Some(1), ""), "{backend:?} tag {tag}: {err}");
+            assert_eq!(
+                (code, out.as_str()),
+                (Some(1), ""),
+                "{backend:?} tag {tag}: {err}"
+            );
             let expected = format!("replay: Diverged(Take) at {take_at} in root ");
             assert!(
                 matches!(err.lines().collect::<Vec<_>>().as_slice(), [line] if line.starts_with(&expected)),
@@ -469,7 +477,7 @@ fn rl9_key_objects_cross_as_snapshots() {
 /// A `cross` variant whose cases carry a `String` and `Client` reply arms
 /// (CONC-2, CONC-15): it crosses as a spawn seed, as a helper's result and as
 /// a connection item, each case moving only its own fields.
-const RL9_VARIANTS: &str = r#"
+pub(super) const RL9_VARIANTS: &str = r#"
 type Req: cross = Read(u64, String, Client[String]) | Stats(Client[u64])
 type Reply: cross = Text(u64, String) | Count(u64)
 
@@ -537,7 +545,7 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 #[test]
 #[ignore = "explicit native integration target"]
 fn rl9_variants_cross_by_case() {
-    crate::openat2_required::require();
+    hirsel_test_platform::openat2_required::require();
     let dir = tempfile::tempdir().unwrap();
     for backend in [Backend::Cranelift, Backend::Llvm] {
         rl9_record(RL9_VARIANTS, dir.path(), "variants", backend, "variants");

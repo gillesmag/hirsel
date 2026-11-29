@@ -21,9 +21,7 @@ mod inspect;
 pub mod installation;
 pub(crate) mod launcher;
 #[cfg(test)]
-#[path = "../../../tools/test_support/loopback.rs"]
-#[allow(dead_code)]
-mod loopback;
+use hirsel_test_platform::loopback;
 mod operator;
 mod operator_cli;
 mod product;
@@ -1124,5 +1122,4 @@ fn bind_record_sites(product: &mut DefinitionProduct, headers: &reuse::Headers) 
         .collect();
 }
 #[cfg(test)]
-#[path = "../../hirsel-core-rt/src/openat2_required.rs"]
-mod openat2_required;
+use hirsel_test_platform::openat2_required;
