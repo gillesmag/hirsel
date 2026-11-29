@@ -43,8 +43,8 @@ pub type Event = Setup(authority: Bytes, path: Bytes, token: Option[Bytes]) | Su
     | SubscribeTracks(id: RequestId, prefix: codec.Namespace, params: List[codec.Param],
     token: Option[Bytes]) | Received(object: Object, header_at: u64) | Unknown(
     track: codec.TrackName, from: codec.Location, to: codec.Location) | Malformed(
-    track: codec.TrackName) | Done(id: RequestId, code: u64) | Goaway(uri: Bytes) | Closed(
-    code: u64)
+    track: codec.TrackName) | Done(id: RequestId, code: u64) | NewGroup(id: RequestId, group: u64)
+    | Goaway(uri: Bytes) | Closed(code: u64)
 
 pub const ALPN: String = "moqt-23"
 
@@ -264,7 +264,9 @@ type ReqStream {
     rx_fin: bool,
     tx_fin: bool,
     // Track Properties the peer sent for this request's track (PUBLISH or SUBSCRIBE_OK).
-    props: List[codec.KeyValue]
+    props: List[codec.KeyValue],
+    // Group of the LARGEST_OBJECT the peer sent with them.
+    largest_group: Option[u64]
 }
 
 /// Buffered bytes waiting for QUIC/WT stream credit.
@@ -272,6 +274,8 @@ type OutData = Raw(Bytes) | SharedChunk(quic.PayloadSlice)
 
 type OutChunk {
     data: OutData,
+    // Absolute deadline of the object this chunk belongs to (moqt-23 §5.2).
+    deadline: Option[u64],
     charge: u64
 }
 
@@ -280,7 +284,7 @@ type Outgoing {
     chunks: List[OutChunk],
     offset: u64,
     fin: bool,
-    obj_deadline: Option[u64],
+    // Reliable size for a DELIVERY_TIMEOUT reset: the subgroup header.
     reliable: u64,
     charge: u64
 }

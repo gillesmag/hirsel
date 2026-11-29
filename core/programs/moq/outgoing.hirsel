@@ -69,6 +69,21 @@ fn drop_front_chunk(mut s: Session, i: u64) {
     s.outgoing[i].offset = 0
 }
 
+// Every queued chunk of an object carries that object's deadline, so the deadline lives until
+// the object's last chunk leaves the queue and no other object's chunk can replace it.
+fn earliest_outgoing_deadline(o: Outgoing) -> Option[u64] {
+    let mut earliest: Option[u64] = None
+    for chunk in o.chunks {
+        if let Some(at) = chunk.deadline {
+            earliest = match earliest {
+                Some(before) => Some(order.min(before, at)),
+                None => Some(at),
+            }
+        }
+    }
+    earliest
+}
+
 fn abort_buffered[D](mut s: Session, mut io: LinkIo[D], stream: LinkStream, reliable: u64) {
     tx_reset(s.link, mut io, stream, RESET_DELIVERY_TIMEOUT, reliable)
     drop_outgoing(mut s, stream)
@@ -97,20 +112,20 @@ fn hold_outgoing[D](mut s: Session, mut io: LinkIo[D], stream: LinkStream, take 
         Some(n) => n,
         None => {
             list.push(mut s.outgoing, Outgoing(stream: stream, chunks: list.new(), offset: 0,
-                fin: false, obj_deadline: None, reliable: 0, charge: 0))
+                fin: false, reliable: 0, charge: 0))
             list.len(s.outgoing) - 1
         },
     }
     if let Some(take chunk) = take data {
-        list.push(mut s.outgoing[i].chunks, OutChunk(data: take chunk, charge: payload_charge))
+        list.push(mut s.outgoing[i].chunks, OutChunk(data: take chunk, deadline: deadline,
+            charge: payload_charge))
+    }
+    if deadline != None {
+        s.outgoing[i].reliable = reliable
     }
     s.outgoing_bytes += charge
     s.outgoing[i].charge += charge
     s.outgoing[i].fin = s.outgoing[i].fin || fin
-    if deadline != None {
-        s.outgoing[i].obj_deadline = deadline
-        s.outgoing[i].reliable = reliable
-    }
     true
 }
 
@@ -174,10 +189,10 @@ fn flush_outgoing[D](mut s: Session, mut io: LinkIo[D], stream: LinkStream) -> b
     let Some(i) = out_index(s, stream) else {
         return true
     }
-    if let Some(dl) = s.outgoing[i].obj_deadline {
+    if let Some(dl) = earliest_outgoing_deadline(s.outgoing[i]) {
         if s.now > dl {
-            let rel = s.outgoing[i].reliable
-            abort_buffered(mut s, mut io, stream, rel)
+            let reliable = s.outgoing[i].reliable
+            abort_buffered(mut s, mut io, stream, reliable)
             s.timed_out_objects += 1
             return false
         }

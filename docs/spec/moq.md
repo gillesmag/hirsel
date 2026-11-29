@@ -111,7 +111,7 @@ pub type RelayLimits: key {
     max_objects_per_group: u32,
     max_object_bytes: u64
 }
-pub type Event = Setup(authority: Bytes, path: Bytes, token: Option[Bytes]) | Subscribe(id: RequestId, track: codec.TrackName, filter: codec.Filter, priority: u8, token: Option[Bytes]) | Publish(id: RequestId, track: codec.TrackName, token: Option[Bytes]) | Fetch(id: RequestId, track: codec.TrackName, from: codec.Location, to: codec.Location, token: Option[Bytes]) | TrackStatus(id: RequestId, track: codec.TrackName, include_properties: bool, token: Option[Bytes]) | PublishNamespace(id: RequestId, prefix: codec.Namespace, token: Option[Bytes]) | SubscribeNamespace(id: RequestId, prefix: codec.Namespace, token: Option[Bytes]) | SubscribeTracks(id: RequestId, prefix: codec.Namespace, params: List[codec.Param], token: Option[Bytes]) | Received(object: Object, header_at: u64) | Unknown(track: codec.TrackName, from: codec.Location, to: codec.Location) | Malformed(track: codec.TrackName) | Done(id: RequestId, code: u64) | Goaway(uri: Bytes) | Closed(code: u64)
+pub type Event = Setup(authority: Bytes, path: Bytes, token: Option[Bytes]) | Subscribe(id: RequestId, track: codec.TrackName, filter: codec.Filter, priority: u8, token: Option[Bytes]) | Publish(id: RequestId, track: codec.TrackName, token: Option[Bytes]) | Fetch(id: RequestId, track: codec.TrackName, from: codec.Location, to: codec.Location, token: Option[Bytes]) | TrackStatus(id: RequestId, track: codec.TrackName, include_properties: bool, token: Option[Bytes]) | PublishNamespace(id: RequestId, prefix: codec.Namespace, token: Option[Bytes]) | SubscribeNamespace(id: RequestId, prefix: codec.Namespace, token: Option[Bytes]) | SubscribeTracks(id: RequestId, prefix: codec.Namespace, params: List[codec.Param], token: Option[Bytes]) | Received(object: Object, header_at: u64) | Unknown(track: codec.TrackName, from: codec.Location, to: codec.Location) | Malformed(track: codec.TrackName) | Done(id: RequestId, code: u64) | NewGroup(id: RequestId, group: u64) | Goaway(uri: Bytes) | Closed(code: u64)
 pub type RelayEvent = Authorize(session: u32, id: RequestId, scope: Scope, track: codec.TrackName, token: Option[Bytes]) | TrackStatus(session: u32, scope: Scope, id: RequestId, track: codec.TrackName, include_properties: bool, token: Option[Bytes]) | PublishNamespace(session: u32, scope: Scope, id: RequestId, prefix: codec.Namespace, token: Option[Bytes]) | SubscribeNamespace(session: u32, scope: Scope, id: RequestId, prefix: codec.Namespace, token: Option[Bytes]) | SubscribeTracks(session: u32, scope: Scope, id: RequestId, prefix: codec.Namespace, params: List[codec.Param], token: Option[Bytes]) | Evicted(scope: Scope, track: codec.TrackName, groups: u32, size: u64) | Ended(session: u32, code: u64)
 pub type MoqError = Closed | Role | State | Limit | Track | InvalidParam | Wire(codec.WireError) | Quic(quic.QuicError) | Web(webtransport.WtError)
 
@@ -265,7 +265,10 @@ rank, mode and ID decide the order. QUIC's tie policy applies to equal keys.
 
 Section 5.2 governs the independent object and subgroup timers, including
 the first-object override, start times and datagram expiry.
-MoQ checks object expiry at transport handoff. Once it resets an expired
+MoQ checks object expiry at transport handoff. An object queued behind the
+transport keeps its own deadline until its last byte is handed off, and the
+earliest pending deadline of a stream governs both `poll` and that stream's
+next write (`queued_object_deadlines`). Once it resets an expired
 subgroup with DELIVERY_TIMEOUT it opens no further stream for that subgroup.
 The subgroup deadline runs until the owning stream's `LinkEvent.Acked`.
 A relay caps each effective timeout at `Limits.max_timeout_ms`, including when
@@ -289,6 +292,23 @@ After it ends, a surviving publisher may continue the group on the same
 downstream subscription (§7.7.1). The `dedup_and_switchover` law checks
 live ownership, deduplication and a same-group continuation after owner
 close.
+An authorized SUBSCRIBE whose scope has no publisher session and no matching
+PUBLISH_NAMESPACE ends at once with REQUEST_ERROR(DOES_NOT_EXIST). The relay
+shortens every RENDEZVOUS_TIMEOUT to zero (§9.19.6), so the request leaves no
+downstream record and no later upstream request, whichever timeout it carried
+(`relay_subscribe_without_publisher`). A publisher that refuses the upstream
+request still gives UNAVAILABLE (MOQ-2). Holding a SUBSCRIBE until a publisher
+appears is not built.
+
+`Event.NewGroup` reports a NEW_GROUP_REQUEST with the SUBSCRIBE it arrived on
+or updated (§9.19.19). The relay puts the value on the upstream SUBSCRIBE of a
+track that has no upstream subscription. For a track that has one, it sends
+REQUEST_UPDATE to each publisher whose subscription reported DYNAMIC_GROUPS
+when the value is zero or above the track's Largest Group and no equal or
+larger value is outstanding. A value is outstanding until the Largest Group
+increases, the track's last subscriber leaves or its last publisher's
+subscription ends (`relay_new_group_requests`).
+
 Fan-out shares the received payload range. Each downstream session has its own MOQ-5 deadlines and scheduling.
 A slow subscriber can lose objects to its own timeouts without delaying another.
 Within a multi-object stream the relay neither drops nor reorders objects. On

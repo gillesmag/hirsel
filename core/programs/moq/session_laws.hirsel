@@ -183,6 +183,167 @@ fn first_quic_conn(events: List[quic.Event]) -> quic.ConnectionHandle {
     fail("no QUIC connection")
 }
 
+fn block_object_payload(mut _d: moq.MixedDriver, _link: moq.LinkId, _stream: moq.LinkStream,
+    take _data: quic.PayloadSlice, _fin: bool) -> Result[bool, moq.MoqError] {
+    Ok(false)
+}
+
+fn subgroup_writable(mut p: Peer, now: u64, stream: u64) {
+    let c = first_quic_conn(p.raw)
+    let link = option.unwrap(moq.native_link(mut p.io.driver, c))
+    let mut events: List[moq.AddressedEvent] = list.new()
+    let target: moq.LinkStream = LinkStream(stream)
+    list.push(mut events, moq.AddressedEvent(link: link, event: Writable(target)))
+    if let Some(mut s) = p.sess {
+        moq.receive(mut s, mut p.io, now, events, mut p.events)
+    }
+}
+
+fn send_queued_law_object(mut p: Peer, tr: codec.TrackName, now: u64, born: u64, group: u64,
+    id: u64, payload: Bytes) {
+    if let Some(mut s) = p.sess {
+        result.unwrap(moq.publish_at(mut s, mut p.io, now, born, make_obj(clone(tr), group, 0, id,
+            Subgroup, 10, clone(payload)), false))
+    }
+}
+
+fn queued_deadline_row(row: u64) -> Result[(), String] {
+    let lim = moq_limits()
+    let mut client = native_client(4210 + row * 2)
+    let mut server = native_server(4211 + row * 2, lim)
+    establish_native(mut client, mut server, lim, b"deadline.test", b"/queue", None)
+    let tr = track(ns1(b"queue"), b"video")
+    let _ = peer_subscribe_with(mut client, 10, clone(tr), 10, 10, 0)
+    settle_pair(mut client, mut server, 11)
+    if peer_accept_subscribes(mut server) != 1 {
+        return Error("no publisher-side subscription")
+    }
+    settle_pair(mut client, mut server, 12)
+    // Read the transport directly so the precise reliable prefix remains observable.
+    client.sess = None
+    send_queued_law_object(mut server, tr, 90 * MS_NS, 90 * MS_NS, 1, 0, b"anchor")
+    let write = server.io.ops.write
+    let write_slice = server.io.ops.write_slice
+    server.io.ops.write = moq.short_outgoing_test_write
+    server.io.ops.write_slice = block_object_payload
+    let first = if row == 2 {
+        105 * MS_NS
+    } else {
+        100 * MS_NS
+    }
+    let second = if row == 2 {
+        100 * MS_NS
+    } else {
+        105 * MS_NS
+    }
+    let equality = 110 * MS_NS
+    send_queued_law_object(mut server, tr, 106 * MS_NS, first, 1, 1, b"a")
+    send_queued_law_object(mut server, tr, 107 * MS_NS, second, 1, 2, b"bb")
+    // A sibling subgroup queued behind the same transport, with its own later deadline.
+    send_queued_law_object(mut server, tr, 108 * MS_NS, 108 * MS_NS, 2, 0, b"s")
+    let held = if let Some(s) = server.sess {
+        moq.pending_send_bytes(s)
+    } else {
+        0u64
+    }
+    if held == 0 {
+        return Error("the transport did not leave both objects queued")
+    }
+    if row == 3 {
+        // The first object's header and payload drain at equality. The second payload stays held.
+        server.io.ops.write = write
+        server.io.ops.write_slice = moq.hold_second_outgoing_test_payload
+    }
+    // The server's first unidirectional stream (3) is SETUP. The subgroups follow at 7 and 11.
+    subgroup_writable(mut server, equality, 7)
+    let expired_at = if row == 3 {
+        115 * MS_NS
+    } else {
+        equality
+    }
+    if let Some(mut s) = server.sess {
+        let remaining = moq.pending_send_bytes(s)
+        if moq.timed_out_objects(s) != 0 || remaining == 0 || (row == 3 && remaining >= held) {
+            return Error(
+                "Writable at equality expired an object or failed to refund its drained chunks")
+        }
+        if moq.poll(mut s, mut server.io, equality) != Some(expired_at + 1) {
+            return Error("poll did not schedule the earliest pending deadline plus one")
+        }
+    }
+    server.io.ops.write = write
+    server.io.ops.write_slice = write_slice
+    if row == 1 || row == 2 {
+        subgroup_writable(mut server, expired_at + 1, 7)
+    } else if let Some(mut s) = server.sess {
+        let _ = moq.poll(mut s, mut server.io, expired_at + 1)
+    }
+    subgroup_writable(mut server, expired_at + 1, 11)
+    if let Some(s) = server.sess {
+        if moq.timed_out_objects(s) != 1 || moq.pending_send_bytes(s) != 0 {
+            return Error("expiry did not reset one subgroup and refund its queue")
+        }
+    }
+    send_queued_law_object(mut server, tr, expired_at + 2, expired_at + 2, 1, 3, b"tombstoned")
+    send_queued_law_object(mut server, tr, expired_at + 2, expired_at + 2, 3, 0, b"next")
+    settle_pair(mut client, mut server, expired_at + 3)
+    let c = first_quic_conn(client.raw)
+    let st: quic.StreamId = StreamId(7)
+    let sibling_st: quic.StreamId = StreamId(11)
+    let next_st: quic.StreamId = StreamId(15)
+    let mut prefix: Bytes = list.with_capacity(64)
+    if let Ok((_, false)) = quic.read(mut client.io.driver.q, c, st, mut prefix) {
+        // moqt-23 §11.3.1: Type Flags 0x10 with PROPERTIES and FIRST_OBJECT, alias 0, group 1,
+        // priority 10.
+        if prefix != b"\x51\x00\x01\x0a" {
+            return Error("reset altered the reliable subgroup header")
+        }
+    } else {
+        return Error("reset lost the reliable subgroup header")
+    }
+    let mut reset_code: Option[u64] = None
+    for ev in client.raw {
+        if let Reset(s: stream, code: code, ..) = ev {
+            if stream == st {
+                reset_code = Some(code)
+            }
+        }
+    }
+    if reset_code != Some(moq.RESET_DELIVERY_TIMEOUT) {
+        return Error("the expired subgroup was not reset with DELIVERY_TIMEOUT")
+    }
+    let mut sibling: Bytes = list.with_capacity(64)
+    let _ = result.unwrap(quic.read(mut client.io.driver.q, c, sibling_st, mut sibling))
+    if sibling != b"\x51\x00\x02\x0a\x00\x00\x01s" {
+        return Error("expiry of one subgroup altered a sibling subgroup inside its own deadline")
+    }
+    let mut next: Bytes = list.with_capacity(64)
+    let _ = result.unwrap(quic.read(mut client.io.driver.q, c, next_st, mut next))
+    if next != b"\x51\x00\x03\x0a\x00\x00\x04next" {
+        return Error("the expired subgroup reopened or interfered with the next group")
+    }
+    Ok(())
+}
+
+/// moqt-23 §5.2 and §11.3.2: each undrained object retains its deadline through partial
+/// handoff. Expiry ends just its subgroup and leaves only the subgroup header reliable.
+@test
+fn queued_object_deadlines() -> Result[(), ()] {
+    let mut failures = ""
+    for row in 0u64 .. 4 {
+        if let Error(take why) = queued_deadline_row(row) {
+            string.push_uint(mut failures, row, 10, 1, '0')
+            string.push(mut failures, ": ")
+            string.push(mut failures, why)
+            string.push(mut failures, "\n")
+        }
+    }
+    if failures != "" {
+        fail(take failures)
+    }
+    Ok(())
+}
+
 fn establish_native(mut client: Peer, mut server: Peer, limits: moq.Limits, auth: Bytes,
     path: Bytes, tok: Option[Bytes]) {
     establish_native_limits(mut client, mut server, limits, limits, auth, path, tok)

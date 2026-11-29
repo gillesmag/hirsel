@@ -99,6 +99,39 @@ fn extract_req_token(ps: List[codec.Param]) -> Result[Option[Bytes], u64] {
     Ok(take tok)
 }
 
+fn largest_param(ps: List[codec.Param]) -> Option[u64] {
+    for p in ps {
+        if let LargestObject(l) = p {
+            return Some(l.group)
+        }
+    }
+    None
+}
+
+/// Whether Track Properties carry DYNAMIC_GROUPS with value 1 (moqt-23 §10.6).
+fn dynamic_groups(props: List[codec.KeyValue]) -> bool {
+    for kv in props {
+        match kv {
+            Number(kind: kind, value: value) => {
+                if kind == PROP_DYNAMIC_GROUPS && value == 1 {
+                    return true
+                }
+            },
+            Data(kind: kind, value: value) => {
+                if kind == PROP_IMMUTABLE {
+                    let mut at = 0u64
+                    if let Ok(inner) = codec.read_key_values(value, mut at, list.len(value)) {
+                        if dynamic_groups(inner) {
+                            return true
+                        }
+                    }
+                }
+            },
+        }
+    }
+    false
+}
+
 fn send_request_error[D](mut s: Session, mut io: LinkIo[D], stream: LinkStream, code: u64,
     reason: Bytes) {
     let mut wire: Bytes = list.new()
@@ -115,7 +148,8 @@ fn bare_request(stream: LinkStream, id: u64, kind: ReqKind, local: bool, take re
         prefix: None, alias: None, filter: NoFilter, priority: 128, group_order: Ascending,
         paused: false, sub_obj_timeout_ms: 0, sub_sg_timeout_ms: 0, pub_obj_timeout_ms: 0,
         pub_sg_timeout_ms: 0, default_pub_priority: 128, base_group: None, streams_sent: 0,
-        pending_updates: 0, rx_buf: take rest, rx_fin: fin, tx_fin: false, props: list.new())
+        pending_updates: 0, rx_buf: take rest, rx_fin: fin, tx_fin: false, props: list.new(),
+        largest_group: None)
 }
 
 /// MOQ-14: the checks every TRACK_STATUS and namespace opener passes before its decision
@@ -239,8 +273,12 @@ fn open_peer_request[D](mut s: Session, mut io: LinkIo[D], stream: LinkStream,
             let mut paused = false
             let mut obj_to = 0u64
             let mut sg_to = 0u64
+            let mut new_group: Option[u64] = None
             for p in params {
                 match p {
+                    NewGroupRequest(n) => {
+                        new_group = Some(n)
+                    },
                     LocationFilter(f) => {
                         filter = f
                     },
@@ -270,11 +308,14 @@ fn open_peer_request[D](mut s: Session, mut io: LinkIo[D], stream: LinkStream,
                 sub_obj_timeout_ms: obj_to, sub_sg_timeout_ms: sg_to, pub_obj_timeout_ms: 0,
                 pub_sg_timeout_ms: 0, default_pub_priority: 128, base_group: None, streams_sent: 0,
                 pending_updates: 0, rx_buf: take rest, rx_fin: fin, tx_fin: false,
-                props: list.new())
+                props: list.new(), largest_group: None)
             list.push(mut s.requests, take req)
             let idx = list.len(s.requests) - 1
             list.push(mut out, Subscribe(id: RequestId(id), track: track, filter: filter,
                 priority: prio, token: take tok))
+            if let Some(group) = new_group {
+                list.push(mut out, NewGroup(id: RequestId(id), group: group))
+            }
             if list.len(s.requests[idx].rx_buf) > 0 {
                 request_readable(mut s, mut io, idx, mut out)
             }
@@ -320,7 +361,7 @@ fn open_peer_request[D](mut s: Session, mut io: LinkIo[D], stream: LinkStream,
                 sub_obj_timeout_ms: 0, sub_sg_timeout_ms: 0, pub_obj_timeout_ms: p_obj,
                 pub_sg_timeout_ms: p_sg, default_pub_priority: def_prio, base_group: None,
                 streams_sent: 0, pending_updates: 0, rx_buf: take rest, rx_fin: fin, tx_fin: false,
-                props: clone(properties))
+                props: clone(properties), largest_group: largest_param(params))
             list.push(mut s.requests, take req)
             let idx = list.len(s.requests) - 1
             list.push(mut out, Publish(id: RequestId(id), track: track, token: take tok))
@@ -392,7 +433,7 @@ fn open_peer_request[D](mut s: Session, mut io: LinkIo[D], stream: LinkStream,
                 sub_obj_timeout_ms: 0, sub_sg_timeout_ms: 0, pub_obj_timeout_ms: 0,
                 pub_sg_timeout_ms: 0, default_pub_priority: 128, base_group: None, streams_sent: 0,
                 pending_updates: 0, rx_buf: take rest, rx_fin: fin, tx_fin: false,
-                props: list.new())
+                props: list.new(), largest_group: None)
             list.push(mut s.requests, take req)
             let idx = list.len(s.requests) - 1
             list.push(mut out, Fetch(id: RequestId(id), track: track, from: from, to: to,
@@ -630,7 +671,7 @@ fn on_request_message[D](mut s: Session, mut io: LinkIo[D], idx: u64, take msg: 
     let id = s.requests[idx].id
     let stream = s.requests[idx].stream
     match take msg {
-        SubscribeOk(alias: alias, properties: properties, ..) => {
+        SubscribeOk(alias: alias, params: params, properties: properties) => {
             if kind != ReqSubscribe || !local || state != Pending {
                 fail_session(mut s, mut io, ERR_UNEXPECTED_MESSAGE, b"unexpected subscribe_ok",
                     mut out)
@@ -651,6 +692,7 @@ fn on_request_message[D](mut s: Session, mut io: LinkIo[D], idx: u64, take msg: 
             s.requests[idx].alias = Some(alias)
             s.requests[idx].state = Active
             s.requests[idx].props = clone(properties)
+            s.requests[idx].largest_group = largest_param(params)
             s.requests[idx].default_pub_priority = def_prio
             s.requests[idx].pub_obj_timeout_ms = p_obj
             s.requests[idx].pub_sg_timeout_ms = p_sg
@@ -782,6 +824,12 @@ fn on_request_message[D](mut s: Session, mut io: LinkIo[D], idx: u64, take msg: 
                     },
                     SubgroupDeliveryTimeout(ms) => {
                         s.requests[idx].sub_sg_timeout_ms = ms
+                    },
+                    NewGroupRequest(n) => {
+                        // moqt-23 §9.19.19: the subscriber of this subscription asks for a group.
+                        if (kind == ReqSubscribe && !local) || (kind == ReqPublish && local) {
+                            list.push(mut out, NewGroup(id: RequestId(id), group: n))
+                        }
                     },
                     _ => {},
                 }
@@ -938,6 +986,16 @@ pub fn subscribe[D](mut s: Session, mut io: LinkIo[D], now: u64, track: codec.Tr
 pub fn subscribe_with[D](mut s: Session, mut io: LinkIo[D], now: u64, track: codec.TrackName,
     f: codec.Filter, priority: u8, group_order: codec.Direction, obj_timeout_ms: u64,
     sg_timeout_ms: u64, token: Option[Bytes]) -> Result[RequestId, MoqError] {
+    open_subscribe(mut s, mut io, now, track, f, priority, group_order, obj_timeout_ms,
+        sg_timeout_ms, token, None)
+}
+
+/// SUBSCRIBE carrying NEW_GROUP_REQUEST `new_group` when a subscriber of the relay asked for
+/// one before this subscription existed (moqt-23 §9.19.19).
+fn open_subscribe[D](mut s: Session, mut io: LinkIo[D], now: u64, track: codec.TrackName,
+    f: codec.Filter, priority: u8, group_order: codec.Direction, obj_timeout_ms: u64,
+    sg_timeout_ms: u64, token: Option[Bytes], new_group: Option[u64]) -> Result[RequestId,
+    MoqError] {
     s.now = now
     if s.phase == Ended {
         return Error(Closed)
@@ -956,7 +1014,7 @@ pub fn subscribe_with[D](mut s: Session, mut io: LinkIo[D], now: u64, track: cod
         order: 0, then: 0))
     let id = take_local_req_id(mut s)
     let mut ps: List[codec.Param] = list.new()
-    // Ascending parameter codes: 0x02, 0x03, 0x06, 0x20, 0x21, 0x22.
+    // Ascending parameter codes: 0x02, 0x03, 0x06, 0x20, 0x21, 0x22, 0x32.
     if obj_timeout_ms > 0 {
         list.push(mut ps, ObjectDeliveryTimeout(obj_timeout_ms))
     }
@@ -971,6 +1029,9 @@ pub fn subscribe_with[D](mut s: Session, mut io: LinkIo[D], now: u64, track: cod
         list.push(mut ps, LocationFilter(clone(f)))
     }
     list.push(mut ps, GroupOrder(group_order))
+    if let Some(group) = new_group {
+        list.push(mut ps, NewGroupRequest(group))
+    }
     let mut wire: Bytes = list.new()
     if let Error(e) = codec.write_message(Subscribe(id: id, track: clone(track), params: take ps),
         s.peer_max_control, mut wire) {
@@ -983,7 +1044,8 @@ pub fn subscribe_with[D](mut s: Session, mut io: LinkIo[D], now: u64, track: cod
         group_order: group_order, paused: false, sub_obj_timeout_ms: obj_timeout_ms,
         sub_sg_timeout_ms: sg_timeout_ms, pub_obj_timeout_ms: 0, pub_sg_timeout_ms: 0,
         default_pub_priority: 128, base_group: None, streams_sent: 0, pending_updates: 0,
-        rx_buf: list.with_capacity(128), rx_fin: false, tx_fin: false, props: list.new())
+        rx_buf: list.with_capacity(128), rx_fin: false, tx_fin: false, props: list.new(),
+        largest_group: None)
     list.push(mut s.requests, take req)
     enqueue_raw(mut s, mut io, stream, take wire, false)
     Ok(RequestId(id))
@@ -1030,7 +1092,7 @@ pub fn fetch[D](mut s: Session, mut io: LinkIo[D], now: u64, track: codec.TrackN
         group_order: group_order, paused: false, sub_obj_timeout_ms: 0, sub_sg_timeout_ms: 0,
         pub_obj_timeout_ms: 0, pub_sg_timeout_ms: 0, default_pub_priority: 128, base_group: None,
         streams_sent: 0, pending_updates: 0, rx_buf: list.with_capacity(128), rx_fin: false,
-        tx_fin: false, props: list.new())
+        tx_fin: false, props: list.new(), largest_group: None)
     list.push(mut s.requests, take req)
     enqueue_raw(mut s, mut io, stream, take wire, false)
     Ok(RequestId(id))
@@ -1068,7 +1130,8 @@ pub fn publish_namespace[D](mut s: Session, mut io: LinkIo[D], now: u64, prefix:
         priority: 128, group_order: Ascending, paused: false, sub_obj_timeout_ms: 0,
         sub_sg_timeout_ms: 0, pub_obj_timeout_ms: 0, pub_sg_timeout_ms: 0,
         default_pub_priority: 128, base_group: None, streams_sent: 0, pending_updates: 0,
-        rx_buf: list.with_capacity(128), rx_fin: false, tx_fin: false, props: list.new())
+        rx_buf: list.with_capacity(128), rx_fin: false, tx_fin: false, props: list.new(),
+        largest_group: None)
     list.push(mut s.requests, take req)
     enqueue_raw(mut s, mut io, stream, take wire, false)
     Ok(RequestId(id))
@@ -1263,6 +1326,51 @@ fn offer_track[D](mut s: Session, mut io: LinkIo[D], now: u64, track: codec.Trac
     list.push(mut s.requests, take req)
     enqueue_raw(mut s, mut io, stream, take wire, false)
     Ok(RequestId(id))
+}
+
+/// Whether the peer publishes the established subscription `id` with dynamic groups, and the
+/// group of the LARGEST_OBJECT it reported. `None` until the subscription is established.
+fn publisher_groups(s: Session, id: RequestId) -> Option[(bool, Option[u64])] {
+    let RequestId(raw_id) = id
+    let idx = req_by_id(s, raw_id)?
+    if s.requests[idx].state != Active {
+        return None
+    }
+    Some((dynamic_groups(s.requests[idx].props), s.requests[idx].largest_group))
+}
+
+/// Send REQUEST_UPDATE with NEW_GROUP_REQUEST `group` on the established subscription `id`
+/// this session subscribes with (moqt-23 §9.5, §9.19.19). False when it cannot be sent now:
+/// the peer's MAX_REQUEST_UPDATES credit is spent (§9.1.7) or the request is ending.
+fn request_new_group[D](mut s: Session, mut io: LinkIo[D], id: RequestId, group: u64) -> bool {
+    if s.phase == Ended {
+        return false
+    }
+    let RequestId(raw_id) = id
+    let Some(idx) = req_by_id(s, raw_id) else {
+        return false
+    }
+    let subscribes = (s.requests[idx].kind == ReqSubscribe && s.requests[idx].local) ||
+        (s.requests[idx].kind == ReqPublish && !s.requests[idx].local)
+    if !subscribes || s.requests[idx].state != Active || s.requests[idx].tx_fin {
+        return false
+    }
+    if s.peer_max_request_updates != 0 && s.requests[idx].pending_updates >=
+        s.peer_max_request_updates {
+        return false
+    }
+    let stream = s.requests[idx].stream
+    let mut ps: List[codec.Param] = list.new()
+    list.push(mut ps, NewGroupRequest(group))
+    let mut wire: Bytes = list.new()
+    if let Error(_) = codec.write_message(RequestUpdate(id: s.next_req_id, params: take ps),
+        s.peer_max_control, mut wire) {
+        return false
+    }
+    let _ = take_local_req_id(mut s)
+    s.requests[idx].pending_updates += 1
+    enqueue_raw(mut s, mut io, stream, take wire, false)
+    true
 }
 
 /// The Track Properties the peer sent on request `id` (PUBLISH or SUBSCRIBE_OK).

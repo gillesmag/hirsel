@@ -22,7 +22,9 @@ type PendingAuth {
     filter: codec.Filter,
     from: codec.Location,
     to: codec.Location,
-    priority: u8
+    priority: u8,
+    // NEW_GROUP_REQUEST received with or after the SUBSCRIBE awaiting this decision.
+    new_group: Option[u64]
 }
 
 type DownstreamSub {
@@ -32,7 +34,9 @@ type DownstreamSub {
 
 type UpstreamSub {
     pub_session: u32,
-    req_id: RequestId
+    req_id: RequestId,
+    // NEW_GROUP_REQUEST value outstanding on this request (moqt-23 §9.19.19).
+    asked: Option[u64]
 }
 
 /// A granted PUBLISH_NAMESPACE, SUBSCRIBE_NAMESPACE or SUBSCRIBE_TRACKS (MOQ-14). Each lives
@@ -83,7 +87,9 @@ type RelayTrack {
     // Largest location received from a publisher (moqt-23 §7.5).
     largest: Option[codec.Location],
     // Track Properties of the latest authorized PUBLISH.
-    properties: List[codec.KeyValue]
+    properties: List[codec.KeyValue],
+    // Largest NEW_GROUP_REQUEST value received since the Largest Group last increased.
+    wanted: Option[u64]
 }
 
 pub opaque type Relay {
@@ -249,7 +255,7 @@ fn ensure_rtrack(mut r: Relay, take scope: Scope, take tr: codec.TrackName) -> u
     list.push(mut r.tracks, RelayTrack(scope: take scope, track: take tr, downstream: list.new(),
         upstream: list.new(), group_owners: list.new(), owner_floor: None, primary_pub: None,
         malformed: false, publishers: list.new(), offered: list.new(), largest: None,
-        properties: list.new()))
+        properties: list.new(), wanted: None))
     list.len(r.tracks) - 1
 }
 
@@ -295,6 +301,10 @@ pub fn relay_receive[D](mut r: Relay, mut io: LinkIo[D], now: u64, events: List[
             on_relay_subgroup_fin(mut r, mut io, now, sid, clone(sc), take tr, grp, sg)
         }
     }
+    // A subscription established by these events learns of its track's outstanding request.
+    for ti in 0u64 .. list.len(r.tracks) {
+        send_new_group(mut r, mut io, ti)
+    }
 }
 
 pub fn relay_poll[D](mut r: Relay, mut io: LinkIo[D], now: u64) -> Option[u64] {
@@ -320,21 +330,23 @@ fn handle_relay_session_event[D](mut r: Relay, mut io: LinkIo[D], now: u64, sid:
             // MOQ-6: authorization first — no cache lookup or upstream request before relay_authorize!
             list.push(mut r.pending, PendingAuth(session: sid, id: id, scope: clone(scope),
                 kind: AuthSubscribe, track: clone(tr), filter: filter, from: codec.Location(
-                group: 0, object: 0), to: codec.Location(group: 0, object: 0), priority: prio))
+                group: 0, object: 0), to: codec.Location(group: 0, object: 0), priority: prio,
+                new_group: None))
             list.push(mut out, Authorize(session: sid, id: id, scope: take scope, track: tr,
                 token: tok))
         },
         Fetch(id: id, track: tr, from: from, to: to, token: tok) => {
             list.push(mut r.pending, PendingAuth(session: sid, id: id, scope: clone(scope),
                 kind: AuthFetch, track: clone(tr), filter: NoFilter, from: from, to: to,
-                priority: 128))
+                priority: 128, new_group: None))
             list.push(mut out, Authorize(session: sid, id: id, scope: take scope, track: tr,
                 token: tok))
         },
         Publish(id: id, track: tr, token: tok) => {
             list.push(mut r.pending, PendingAuth(session: sid, id: id, scope: clone(scope),
                 kind: AuthPublish, track: clone(tr), filter: NoFilter, from: codec.Location(
-                group: 0, object: 0), to: codec.Location(group: 0, object: 0), priority: 128))
+                group: 0, object: 0), to: codec.Location(group: 0, object: 0), priority: 128,
+                new_group: None))
             list.push(mut out, Authorize(session: sid, id: id, scope: take scope, track: tr,
                 token: tok))
         },
@@ -342,7 +354,7 @@ fn handle_relay_session_event[D](mut r: Relay, mut io: LinkIo[D], now: u64, sid:
             list.push(mut r.pending, PendingAuth(session: sid, id: id, scope: clone(scope),
                 kind: AuthStatus(include: include), track: clone(tr), filter: NoFilter,
                 from: codec.Location(group: 0, object: 0), to: codec.Location(group: 0, object: 0),
-                priority: 128))
+                priority: 128, new_group: None))
             list.push(mut out, TrackStatus(session: sid, scope: take scope, id: id, track: tr,
                 include_properties: include, token: tok))
         },
@@ -350,7 +362,7 @@ fn handle_relay_session_event[D](mut r: Relay, mut io: LinkIo[D], now: u64, sid:
             list.push(mut r.pending, PendingAuth(session: sid, id: id, scope: clone(scope),
                 kind: AuthAdvert(prefix: clone(prefix)), track: codec.TrackName(ns: clone(prefix),
                 name: b""), filter: NoFilter, from: codec.Location(group: 0, object: 0),
-                to: codec.Location(group: 0, object: 0), priority: 128))
+                to: codec.Location(group: 0, object: 0), priority: 128, new_group: None))
             list.push(mut out, PublishNamespace(session: sid, scope: take scope, id: id,
                 prefix: prefix, token: tok))
         },
@@ -358,7 +370,7 @@ fn handle_relay_session_event[D](mut r: Relay, mut io: LinkIo[D], now: u64, sid:
             list.push(mut r.pending, PendingAuth(session: sid, id: id, scope: clone(scope),
                 kind: AuthNamespaces(prefix: clone(prefix)), track: codec.TrackName(ns: clone(
                 prefix), name: b""), filter: NoFilter, from: codec.Location(group: 0, object: 0),
-                to: codec.Location(group: 0, object: 0), priority: 128))
+                to: codec.Location(group: 0, object: 0), priority: 128, new_group: None))
             list.push(mut out, SubscribeNamespace(session: sid, scope: take scope, id: id,
                 prefix: prefix, token: tok))
         },
@@ -367,7 +379,7 @@ fn handle_relay_session_event[D](mut r: Relay, mut io: LinkIo[D], now: u64, sid:
                 kind: AuthTracks(prefix: clone(prefix), params: clone(params)),
                 track: codec.TrackName(ns: clone(prefix), name: b""), filter: NoFilter,
                 from: codec.Location(group: 0, object: 0), to: codec.Location(group: 0, object: 0),
-                priority: 128))
+                priority: 128, new_group: None))
             list.push(mut out, SubscribeTracks(session: sid, scope: take scope, id: id,
                 prefix: prefix, params: params, token: tok))
         },
@@ -379,6 +391,9 @@ fn handle_relay_session_event[D](mut r: Relay, mut io: LinkIo[D], now: u64, sid:
         },
         Done(id: id, code: code) => {
             on_relay_done(mut r, mut io, sid, id, code)
+        },
+        NewGroup(id: id, group: group) => {
+            on_relay_new_group(mut r, mut io, sid, id, group)
         },
         Closed(code: code) => {
             on_relay_session_closed(mut r, mut io, sid, code, mut out)
@@ -400,7 +415,8 @@ pub fn relay_authorize[D](mut r: Relay, mut io: LinkIo[D], now: u64, sid_in: u32
         return
     }
     let PendingAuth(session: sid, id: req_id, scope: take sc, kind: take kind, track: take tr,
-        filter: _, from: from, to: to, priority: _) = list.remove(mut r.pending, pi)
+        filter: _, from: from, to: to, priority: _, new_group: new_group) = list.remove(
+        mut r.pending, pi)
     let Some(si) = rsess_index(r, sid) else {
         return
     }
@@ -414,20 +430,43 @@ pub fn relay_authorize[D](mut r: Relay, mut io: LinkIo[D], now: u64, sid_in: u32
         Ok(()) => {
             match take kind {
                 AuthSubscribe => {
-                    let ti = ensure_rtrack(mut r, clone(sc), clone(tr))
-                    if r.tracks[ti].malformed {
-                        accept(mut r.sessions[si].sess, mut io, req_id, Error(REQ_MALFORMED_TRACK))
+                    if let Some(known) = rtrack_index(r, sc, tr) {
+                        if r.tracks[known].malformed {
+                            accept(mut r.sessions[si].sess, mut io, req_id, Error(
+                                REQ_MALFORMED_TRACK))
+                            return
+                        }
+                    }
+                    // MOQ-6 (moqt-23 §9.19.6): the relay holds no SUBSCRIBE for a publisher to
+                    // appear, so with none in scope the request ends here and keeps no record.
+                    if list.len(track_publishers(r, sc, tr)) == 0 {
+                        accept(mut r.sessions[si].sess, mut io, req_id, Error(REQ_DOES_NOT_EXIST))
                         return
+                    }
+                    let ti = ensure_rtrack(mut r, clone(sc), clone(tr))
+                    // moqt-23 §9.19.19: a track without an upstream subscription carries the
+                    // subscriber's NEW_GROUP_REQUEST on the SUBSCRIBE it opens.
+                    let fresh = list.len(r.tracks[ti].upstream) == 0
+                    if fresh {
+                        r.tracks[ti].wanted = new_group
                     }
                     // Aggregate upstream SUBSCRIBE: one per matching publisher in `sc`. MOQ-2
                     // (moqt-23 §7.4): no upstream request could be opened, so the downstream
                     // request fails with UNAVAILABLE.
                     if !ensure_all_upstreams(mut r, mut io, now, ti) {
+                        if fresh {
+                            r.tracks[ti].wanted = None
+                        }
                         accept(mut r.sessions[si].sess, mut io, req_id, Error(REQ_UNAVAILABLE))
                         return
                     }
                     accept(mut r.sessions[si].sess, mut io, req_id, Ok(()))
                     list.push(mut r.tracks[ti].downstream, DownstreamSub(session: sid, id: req_id))
+                    if !fresh {
+                        if let Some(group) = new_group {
+                            ask_new_group(mut r, mut io, ti, group)
+                        }
+                    }
                 },
                 AuthFetch => {
                     // MOQ-6: FETCH is served strictly from cache (no upstream request).
@@ -449,7 +488,7 @@ pub fn relay_authorize[D](mut r: Relay, mut io: LinkIo[D], now: u64, sid_in: u32
                     r.sessions[si].is_publisher = true
                     let ti = ensure_rtrack(mut r, take sc, take tr)
                     list.push(mut r.tracks[ti].publishers, UpstreamSub(pub_session: sid,
-                        req_id: req_id))
+                        req_id: req_id, asked: None))
                     r.tracks[ti].properties = take props
                     // MOQ-14 (moqt-23 §7.7): each matching SUBSCRIBE_TRACKS hears of it.
                     for k in 0u64 .. list.len(r.track_subs) {
@@ -515,22 +554,27 @@ fn has_upstream(rt: RelayTrack, pub_sess: u32) -> bool {
     false
 }
 
-/// False when a matching publisher refused the upstream request and the track has no upstream.
-fn ensure_all_upstreams[D](mut r: Relay, mut io: LinkIo[D], now: u64, ti: u64) -> bool {
-    let sc: Scope = clone(r.tracks[ti].scope)
+/// The live sessions a SUBSCRIBE for `tr` in `scope` is routed to: the scope's publisher
+/// sessions and, per moqt-23 §7.7, those that advertised a prefix of the track's namespace.
+fn track_publishers(r: Relay, scope: Scope, tr: codec.TrackName) -> List[u32] {
     let mut pub_ids: List[u32] = list.new()
     for rs in r.sessions {
-        if rs.alive && rs.is_publisher && rs.scope == sc {
+        if rs.alive && rs.is_publisher && rs.scope == scope {
             list.push(mut pub_ids, rs.id)
         }
     }
-    // moqt-23 §7.7: a publisher that advertised a prefix of the track's namespace also matches.
     for a in r.adverts {
-        if a.scope == sc && namespace_within(r.tracks[ti].track.ns, a.prefix) && !list.contains(
-            pub_ids, a.session) {
+        if a.scope == scope && namespace_within(tr.ns, a.prefix) && !list.contains(pub_ids,
+            a.session) {
             list.push(mut pub_ids, a.session)
         }
     }
+    take pub_ids
+}
+
+/// False when a matching publisher refused the upstream request and the track has no upstream.
+fn ensure_all_upstreams[D](mut r: Relay, mut io: LinkIo[D], now: u64, ti: u64) -> bool {
+    let pub_ids = track_publishers(r, r.tracks[ti].scope, r.tracks[ti].track)
     let mut refused = false
     for pid in pub_ids {
         if !ensure_upstream_for_pub(mut r, mut io, now, ti, pid) {
@@ -553,14 +597,148 @@ fn ensure_upstream_for_pub[D](mut r: Relay, mut io: LinkIo[D], now: u64, ti: u64
         return true
     }
     let tr: codec.TrackName = clone(r.tracks[ti].track)
-    match subscribe(mut r.sessions[si].sess, mut io, now, tr, NoFilter, 128, None) {
+    let wanted = r.tracks[ti].wanted
+    match open_subscribe(mut r.sessions[si].sess, mut io, now, tr, NoFilter, 128, Ascending, 0, 0,
+        None, wanted) {
         Ok(req_id) => {
-            list.push(mut r.tracks[ti].upstream, UpstreamSub(pub_session: pub_sess, req_id: req_id))
+            list.push(mut r.tracks[ti].upstream, UpstreamSub(pub_session: pub_sess, req_id: req_id,
+                asked: wanted))
             r.upstream_opened += 1
             true
         },
         Error(_) => false,
     }
+}
+
+/// The Largest Group of track `ti` (moqt-23 §9.19.19): the largest group a publisher
+/// delivered, or reported as LARGEST_OBJECT when its subscription was established.
+fn known_largest_group(r: Relay, ti: u64) -> Option[u64] {
+    let mut best: Option[u64] = None
+    if let Some(at) = r.tracks[ti].largest {
+        best = Some(at.group)
+    }
+    for u in r.tracks[ti].upstream {
+        let Some(psi) = rsess_index(r, u.pub_session) else {
+            continue
+        }
+        if let Some((_, Some(group))) = publisher_groups(r.sessions[psi].sess, u.req_id) {
+            best = match best {
+                Some(b) => Some(order.max(b, group)),
+                None => Some(group),
+            }
+        }
+    }
+    best
+}
+
+/// No NEW_GROUP_REQUEST is outstanding for track `ti`.
+fn clear_new_group(mut r: Relay, ti: u64) {
+    r.tracks[ti].wanted = None
+    for k in 0u64 .. list.len(r.tracks[ti].upstream) {
+        r.tracks[ti].upstream[k].asked = None
+    }
+    for k in 0u64 .. list.len(r.tracks[ti].publishers) {
+        r.tracks[ti].publishers[k].asked = None
+    }
+}
+
+/// A subscriber's NEW_GROUP_REQUEST arrived on SUBSCRIBE or REQUEST_UPDATE `id` of session
+/// `sid`. Before the authorization decision it waits with the request.
+fn on_relay_new_group[D](mut r: Relay, mut io: LinkIo[D], sid: u32, id: RequestId, group: u64) {
+    for i in 0u64 .. list.len(r.pending) {
+        if r.pending[i].session == sid && r.pending[i].id == id {
+            let larger = match r.pending[i].new_group {
+                Some(prev) => group > prev,
+                None => true,
+            }
+            if larger {
+                r.pending[i].new_group = Some(group)
+            }
+            return
+        }
+    }
+    for ti in 0u64 .. list.len(r.tracks) {
+        let mut subscribed = false
+        for d in r.tracks[ti].downstream {
+            subscribed = subscribed || (d.session == sid && d.id == id)
+        }
+        if subscribed {
+            ask_new_group(mut r, mut io, ti, group)
+            return
+        }
+    }
+}
+
+/// moqt-23 §9.19.19 for a track with an upstream subscription: a value of zero, or one above
+/// the Largest Group, goes upstream unless an equal or larger value is outstanding.
+fn ask_new_group[D](mut r: Relay, mut io: LinkIo[D], ti: u64, group: u64) {
+    if group != 0 {
+        if let Some(largest) = known_largest_group(r, ti) {
+            if group <= largest {
+                return
+            }
+        }
+    }
+    if let Some(outstanding) = r.tracks[ti].wanted {
+        if outstanding >= group {
+            return
+        }
+    }
+    r.tracks[ti].wanted = Some(group)
+    send_new_group(mut r, mut io, ti)
+}
+
+/// Send the outstanding NEW_GROUP_REQUEST of track `ti` in a REQUEST_UPDATE to each
+/// established publisher that reported DYNAMIC_GROUPS and has not been sent that value. A
+/// subscription established later, or short of update credit, is served by a later call.
+fn send_new_group[D](mut r: Relay, mut io: LinkIo[D], ti: u64) {
+    let Some(wanted) = r.tracks[ti].wanted else {
+        return
+    }
+    if wanted != 0 {
+        if let Some(largest) = known_largest_group(r, ti) {
+            if largest >= wanted {
+                // A publisher established since the request already reports the group.
+                clear_new_group(mut r, ti)
+                return
+            }
+        }
+    }
+    for k in 0u64 .. list.len(r.tracks[ti].upstream) {
+        let u = r.tracks[ti].upstream[k]
+        if let Some(sent) = send_new_group_on(mut r, mut io, u, wanted) {
+            r.tracks[ti].upstream[k].asked = Some(sent)
+        }
+    }
+    // A publisher feeding the track by PUBLISH alone has no upstream SUBSCRIBE to update.
+    for k in 0u64 .. list.len(r.tracks[ti].publishers) {
+        let p = r.tracks[ti].publishers[k]
+        if has_upstream(r.tracks[ti], p.pub_session) {
+            continue
+        }
+        if let Some(sent) = send_new_group_on(mut r, mut io, p, wanted) {
+            r.tracks[ti].publishers[k].asked = Some(sent)
+        }
+    }
+}
+
+/// `Some(wanted)` once the REQUEST_UPDATE left on subscription `u`.
+fn send_new_group_on[D](mut r: Relay, mut io: LinkIo[D], u: UpstreamSub, wanted: u64) -> Option[
+    u64] {
+    if let Some(asked) = u.asked {
+        if asked >= wanted {
+            return None
+        }
+    }
+    let psi = rsess_index(r, u.pub_session)?
+    if !r.sessions[psi].alive {
+        return None
+    }
+    let (dynamic, _) = publisher_groups(r.sessions[psi].sess, u.req_id)?
+    if !dynamic || !request_new_group(mut r.sessions[psi].sess, mut io, u.req_id, wanted) {
+        return None
+    }
+    Some(wanted)
 }
 
 fn on_relay_subgroup_fin[D](mut r: Relay, mut io: LinkIo[D], now: u64, pub_sess: u32,
@@ -657,6 +835,16 @@ fn on_relay_object[D](mut r: Relay, mut io: LinkIo[D], now: u64, header_at: u64,
         },
     }
     let at = codec.Location(group: obj.group, object: obj.id)
+    if r.tracks[ti].wanted != None {
+        // moqt-23 §9.19.19: a NEW_GROUP_REQUEST is outstanding until the Largest Group increases.
+        let grew = match known_largest_group(r, ti) {
+            Some(largest) => obj.group > largest,
+            None => true,
+        }
+        if grew {
+            clear_new_group(mut r, ti)
+        }
+    }
     let newer = match r.tracks[ti].largest {
         Some(prev) => loc_gt(at, prev),
         None => true,
@@ -719,9 +907,10 @@ fn terminate_malformed_track[D](mut r: Relay, mut io: LinkIo[D], take scope: Sco
         }
     }
     // Cancel all upstream subscriptions for this malformed track.
+    clear_new_group(mut r, ti)
     let mut ups = replace(mut r.tracks[ti].upstream, list.new())
     while list.len(ups) > 0 {
-        let UpstreamSub(pub_session: psid, req_id: rid) = list.remove(mut ups, 0)
+        let UpstreamSub(pub_session: psid, req_id: rid, asked: _) = list.remove(mut ups, 0)
         if let Some(psi) = rsess_index(r, psid) {
             if r.sessions[psi].alive {
                 cancel(mut r.sessions[psi].sess, mut io, rid, RESET_MALFORMED_TRACK)
@@ -777,6 +966,7 @@ fn on_relay_done[D](mut r: Relay, mut io: LinkIo[D], sid: u32, id: RequestId, co
 /// MOQ-11: the last publisher of the track left, so every downstream subscription ends with
 /// PUBLISH_DONE(TRACK_ENDED) (moqt-23 §12.4) and its session's publisher record is released.
 fn end_track_downstreams[D](mut r: Relay, mut io: LinkIo[D], ti: u64) {
+    clear_new_group(mut r, ti)
     let tr: codec.TrackName = clone(r.tracks[ti].track)
     let mut down_sids: List[u32] = list.new()
     for d in r.tracks[ti].downstream {
@@ -794,10 +984,13 @@ fn end_track_downstreams[D](mut r: Relay, mut io: LinkIo[D], ti: u64) {
     }
 }
 
+/// The track's last subscriber left: its upstream requests end, and with them any
+/// NEW_GROUP_REQUEST those subscribers left outstanding.
 fn cancel_track_upstreams[D](mut r: Relay, mut io: LinkIo[D], ti: u64) {
+    clear_new_group(mut r, ti)
     let mut ups = replace(mut r.tracks[ti].upstream, list.new())
     while list.len(ups) > 0 {
-        let UpstreamSub(pub_session: psid, req_id: rid) = list.remove(mut ups, 0)
+        let UpstreamSub(pub_session: psid, req_id: rid, asked: _) = list.remove(mut ups, 0)
         if let Some(psi) = rsess_index(r, psid) {
             if r.sessions[psi].alive {
                 cancel(mut r.sessions[psi].sess, mut io, rid, RESET_CANCELLED)

@@ -258,14 +258,12 @@ fn poll_subgroup_timeouts[D](mut s: Session, mut io: LinkIo[D], now: u64) -> Opt
     // Check queued outgoing object deadlines first (MOQ-5 object timer).
     let mut j = 0u64
     while j < list.len(s.outgoing) {
-        match s.outgoing[j].obj_deadline {
+        match earliest_outgoing_deadline(s.outgoing[j]) {
             Some(at) => {
                 if now > at {
                     let st = s.outgoing[j].stream
-                    let rel = s.outgoing[j].reliable
-                    tx_reset(s.link, mut io, st, RESET_DELIVERY_TIMEOUT, rel)
-                    drop_outgoing_at(mut s, j)
-                    mark_tx_subgroup_dead(mut s, st)
+                    let reliable = s.outgoing[j].reliable
+                    abort_buffered(mut s, mut io, st, reliable)
                     s.timed_out_objects += 1
                 } else {
                     // An object expires once its elapsed time exceeds the timeout (§5.2).

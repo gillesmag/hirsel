@@ -1135,10 +1135,15 @@ fn peer_publish_namespace(mut p: Peer, now: u64, prefix: codec.Namespace) -> moq
 fn raw_open(mut p: Peer, m: codec.Message) -> quic.StreamId {
     let c = first_quic_conn(p.raw)
     let st = result.unwrap(quic.open(mut p.io.driver.q, c, true))
+    raw_write(mut p, st, m)
+    st
+}
+
+fn raw_write(mut p: Peer, st: quic.StreamId, m: codec.Message) {
+    let c = first_quic_conn(p.raw)
     let mut wire: Bytes = list.new()
     result.unwrap(codec.write_message(m, codec.DEFAULT_MAX_CONTROL, mut wire))
     let _ = result.unwrap(quic.write(mut p.io.driver.q, c, st, wire, false))
-    st
 }
 
 /// The control messages that arrived on `st` since the last read, and whether FIN followed.
@@ -1221,6 +1226,251 @@ fn rig_grant_all(mut rig: RelayRig, now: u64) -> u64 {
     }
     rig_settle(mut rig, now, true)
     list.len(asked)
+}
+
+/// moqt-23 §9.19.6 and MOQ-6: only an authorized request reaches rendezvous, and a zero
+/// effective timeout in an empty scope ends the request even if somebody publishes later.
+@test
+fn relay_subscribe_without_publisher() -> Result[(), ()] {
+    let lim = moq_limits()
+    let bounds = moq.RelayLimits(cache_groups: 2, cache_bytes: 65536, per_track_cache_bytes: 65536,
+        max_objects_per_group: 4, max_object_bytes: 4096)
+    let mut rig = new_relay_rig(4191, lim, bounds, 6)
+    let scope = moq.default_scope(b"rendezvous.test", b"/sub")
+    let other = moq.default_scope(b"rendezvous.test", b"/other")
+    let tr = track(ns1(b"live"), b"video")
+    let remote = rig_add_peer(mut rig, 4192, Publisher, clone(other), lim, 0)
+    let sub = rig_add_peer(mut rig, 4193, Subscriber, clone(scope), lim, 10)
+    rig.peers[sub].sess = None
+    let denied = raw_open(mut rig.peers[sub], Subscribe(id: 0, track: clone(tr),
+        params: list.new()))
+    rig_settle(mut rig, 20, false)
+    let (early, early_fin) = raw_read(mut rig.peers[sub], denied)
+    if list.len(early) != 0 || early_fin {
+        fail("an empty scope answered SUBSCRIBE before authorization")
+    }
+    let mut decisions: List[(u32, moq.RequestId)] = list.new()
+    for ev in rig.events {
+        if let Authorize(session: s, id: rid, ..) = ev {
+            list.push(mut decisions, (s, rid))
+        }
+    }
+    list.clear(mut rig.events)
+    if list.len(decisions) != 1 {
+        fail("an empty scope bypassed authorization")
+    }
+    let (sid, id) = decisions[0]
+    moq.relay_authorize(mut rig.r, mut rig.io, 21, sid, id, Error(moq.REQ_UNAUTHORIZED))
+    rig_settle(mut rig, 22, false)
+    let (refusal, refused_fin) = raw_read(mut rig.peers[sub], denied)
+    if request_error_code(refusal) != Some(moq.REQ_UNAUTHORIZED) || !refused_fin {
+        fail("an empty scope replaced the authorization refusal")
+    }
+    let mut streams: List[quic.StreamId] = list.new()
+    for row in 0u64 .. 3 {
+        let mut params: List[codec.Param] = list.new()
+        if row > 0 {
+            list.push(mut params, RendezvousTimeout(50 * (row - 1)))
+        }
+        list.push(mut streams, raw_open(mut rig.peers[sub], Subscribe(id: 2 + 2 * row, track: clone(
+            tr), params: take params)))
+    }
+    rig_settle(mut rig, 23, true)
+    let mut failures = "no immediate DOES_NOT_EXIST for rendezvous cases"
+    let mut wrong = false
+    for i in 0u64 .. list.len(streams) {
+        let (reply, fin) = raw_read(mut rig.peers[sub], streams[i])
+        if request_error_code(reply) != Some(moq.REQ_DOES_NOT_EXIST) || !fin {
+            wrong = true
+            string.push_uint(mut failures, i, 10, 2, ' ')
+        }
+    }
+    if wrong {
+        fail(take failures)
+    }
+    let late = rig_add_peer(mut rig, 4194, Publisher, clone(scope), lim, 30)
+    let _ = peer_publish_namespace(mut rig.peers[late], 35, ns1(b"live"))
+    rig_settle(mut rig, 36, true)
+    let _ = rig_grant_all(mut rig, 37)
+    if moq.relay_downstream_count(rig.r) != 0 || moq.relay_upstream_opened(rig.r) != 0 ||
+        peer_accept_subscribes(mut rig.peers[late]) != 0 || peer_accept_subscribes(
+        mut rig.peers[remote]) != 0 {
+        fail("a refused request reached a publisher")
+    }
+    Ok(())
+}
+
+fn group_parameter(ps: List[codec.Param]) -> Option[u64] {
+    for p in ps {
+        if let NewGroupRequest(n) = p {
+            return Some(n)
+        }
+    }
+    None
+}
+
+fn raw_group_update(mut p: Peer, stream: quic.StreamId, id: u64, value: u64) {
+    let mut ps: List[codec.Param] = list.new()
+    list.push(mut ps, NewGroupRequest(value))
+    raw_write(mut p, stream, RequestUpdate(id: id, params: take ps))
+}
+
+fn raw_accept_dynamic(mut p: Peer, stream: quic.StreamId, alias: u64, group: u64, dynamic: bool) {
+    let mut props: List[codec.KeyValue] = list.new()
+    if dynamic {
+        list.push(mut props, Number(kind: 0x30, value: 1))
+    }
+    let mut params: List[codec.Param] = list.new()
+    list.push(mut params, LargestObject(loc(group, 0)))
+    raw_write(mut p, stream, SubscribeOk(alias: alias, params: take params, properties: take props))
+}
+
+fn raw_largest_group(mut p: Peer, alias: u64, group: u64) {
+    let conn = first_quic_conn(p.raw)
+    let st = result.unwrap(quic.open(mut p.io.driver.q, conn, false))
+    let sh = codec.SubgroupHeader(alias: alias, group: group, subgroup: ZeroSubgroup,
+        priority: Some(10), properties: false, end_of_group: false, first_object: true)
+    let mut wire: Bytes = list.new()
+    result.unwrap(codec.write_subgroup_header(sh, mut wire))
+    result.unwrap(codec.write_subgroup_object(codec.SubgroupObject(id: 0, properties: list.new(),
+        length: 1, status: Normal), sh, None, mut wire))
+    list.push(mut wire, 0x78)
+    let _ = result.unwrap(quic.write(mut p.io.driver.q, conn, st, wire, true))
+}
+
+/// The relay's `nth` request stream toward raw publisher `p`, which must open with a SUBSCRIBE
+/// that carries no NEW_GROUP_REQUEST.
+fn next_upstream_subscribe(mut p: Peer, nth: u64, take why: String) -> quic.StreamId {
+    let streams = raw_relay_streams(p)
+    if list.len(streams) != nth + 1 {
+        fail("the relay did not open exactly one upstream SUBSCRIBE for a new subscriber")
+    }
+    let (opened, _) = raw_read(mut p, streams[nth])
+    if list.len(opened) == 1 {
+        if let Subscribe(params: ps, ..) = opened[0] {
+            if group_parameter(ps) == None {
+                return streams[nth]
+            }
+        }
+    }
+    fail(take why)
+}
+
+/// moqt-23 §9.19.19 puts the first request on SUBSCRIBE and coalesces REQUEST_UPDATEs
+/// until a group advance. The raw publisher controls the properties and group IDs on the wire.
+@test
+fn relay_new_group_requests() -> Result[(), ()] {
+    let lim = moq_limits()
+    let bounds = moq.RelayLimits(cache_groups: 2, cache_bytes: 65536, per_track_cache_bytes: 65536,
+        max_objects_per_group: 4, max_object_bytes: 4096)
+    let mut rig = new_relay_rig(4201, lim, bounds, 8)
+    let scope = moq.default_scope(b"groups.test", b"/one")
+    let other = moq.default_scope(b"groups.test", b"/two")
+    let tr = track(ns1(b"live"), b"video")
+    let pub_a = rig_add_peer(mut rig, 4202, Publisher, clone(scope), lim, 0)
+    let pub_b = rig_add_peer(mut rig, 4203, Publisher, clone(other), lim, 10)
+    let sub_a = rig_add_peer(mut rig, 4204, Subscriber, clone(scope), lim, 20)
+    let sub_b = rig_add_peer(mut rig, 4205, Subscriber, clone(other), lim, 30)
+    rig.peers[pub_a].sess = None
+    rig.peers[pub_b].sess = None
+    rig.peers[sub_a].sess = None
+    rig.peers[sub_b].sess = None
+    let mut first: List[codec.Param] = list.new()
+    list.push(mut first, NewGroupRequest(0))
+    let sa = raw_open(mut rig.peers[sub_a], Subscribe(id: 0, track: clone(tr), params: take first))
+    let sb = raw_open(mut rig.peers[sub_b], Subscribe(id: 0, track: clone(tr), params: list.new()))
+    rig_settle(mut rig, 40, true)
+    let ua = raw_relay_streams(rig.peers[pub_a])[0]
+    let ub = raw_relay_streams(rig.peers[pub_b])[0]
+    let (open_a, _) = raw_read(mut rig.peers[pub_a], ua)
+    let (open_b, _) = raw_read(mut rig.peers[pub_b], ub)
+    let mut initial_forwarded = false
+    if let Subscribe(params: ps, ..) = open_a[0] {
+        initial_forwarded = list.len(open_a) == 1 && group_parameter(ps) == Some(0)
+    }
+    if let Subscribe(params: ps, ..) = open_b[0] {
+        if group_parameter(ps) != None {
+            fail("NEW_GROUP_REQUEST leaked to another scope's SUBSCRIBE")
+        }
+    }
+    raw_accept_dynamic(mut rig.peers[pub_a], ua, 0, 4, true)
+    raw_accept_dynamic(mut rig.peers[pub_b], ub, 0, 4, true)
+    rig_settle(mut rig, 41, true)
+    let mut updates_match = true
+    let values: Inline[u64, 7] =[0, 4, 6, 6, 8, 8, 0]
+    let expected: Inline[Option[u64], 7] =[None, None, Some(6), None, Some(8), Some(8), Some(0)]
+    for i in 0u64 .. 7 {
+        let now = (100 + i * 20) * MS_NS
+        if i == 5 || i == 6 {
+            raw_largest_group(mut rig.peers[pub_a], 0, i)
+            rig_settle(mut rig, now, true)
+        }
+        raw_group_update(mut rig.peers[sub_a], sa, 2 + 2 * i, values[i])
+        rig_settle(mut rig, now + MS_NS, true)
+        let (out, _) = raw_read(mut rig.peers[pub_a], ua)
+        match expected[i] {
+            None => {
+                updates_match = updates_match && list.len(out) == 0
+            },
+            Some(n) => {
+                let mut found = false
+                if list.len(out) == 1 {
+                    if let RequestUpdate(params: ps, ..) = out[0] {
+                        found = group_parameter(ps) == Some(n)
+                        raw_write(mut rig.peers[pub_a], ua, RequestOk(params: list.new(),
+                            properties: list.new()))
+                        rig_settle(mut rig, now + 2 * MS_NS, true)
+                    }
+                }
+                updates_match = updates_match && found
+            },
+        }
+    }
+    let (leaked, _) = raw_read(mut rig.peers[pub_b], ub)
+    if list.len(leaked) != 0 {
+        fail("NEW_GROUP_REQUEST leaked to another scope's established subscription")
+    }
+    let _ = sb
+    if !initial_forwarded && !updates_match {
+        fail("initial NEW_GROUP_REQUEST and established REQUEST_UPDATE were both lost")
+    }
+    if !initial_forwarded || !updates_match {
+        fail("NEW_GROUP_REQUEST did not follow the initial and established wire rules")
+    }
+    // Revoke: the only subscriber cancels while its request for a new group is outstanding.
+    let ca = first_quic_conn(rig.peers[sub_a].raw)
+    result.unwrap(quic.reset(mut rig.peers[sub_a].io.driver.q, ca, sa, 0, 0))
+    result.unwrap(quic.stop(mut rig.peers[sub_a].io.driver.q, ca, sa, 0))
+    rig_settle(mut rig, 300 * MS_NS, true)
+    let sa2 = raw_open(mut rig.peers[sub_a], Subscribe(id: 16, track: clone(tr),
+        params: list.new()))
+    rig_settle(mut rig, 301 * MS_NS, true)
+    let ua2 = next_upstream_subscribe(mut rig.peers[pub_a], 1,
+        "a cancelled subscriber's NEW_GROUP_REQUEST reached the next upstream SUBSCRIBE")
+    // Replacement: the publisher ends the subscription that holds an outstanding request.
+    raw_accept_dynamic(mut rig.peers[pub_a], ua2, 1, 6, true)
+    rig_settle(mut rig, 302 * MS_NS, true)
+    raw_group_update(mut rig.peers[sub_a], sa2, 18, 9)
+    rig_settle(mut rig, 303 * MS_NS, true)
+    let (again, _) = raw_read(mut rig.peers[pub_a], ua2)
+    let mut asked_again = false
+    if list.len(again) == 1 {
+        if let RequestUpdate(params: ps, ..) = again[0] {
+            asked_again = group_parameter(ps) == Some(9)
+        }
+    }
+    if !asked_again {
+        fail("a new subscription's NEW_GROUP_REQUEST was held back by a cancelled one")
+    }
+    let cp = first_quic_conn(rig.peers[pub_a].raw)
+    result.unwrap(quic.reset(mut rig.peers[pub_a].io.driver.q, cp, ua2, 0, 0))
+    result.unwrap(quic.stop(mut rig.peers[pub_a].io.driver.q, cp, ua2, 0))
+    rig_settle(mut rig, 304 * MS_NS, true)
+    let _ = raw_open(mut rig.peers[sub_a], Subscribe(id: 20, track: clone(tr), params: list.new()))
+    rig_settle(mut rig, 305 * MS_NS, true)
+    let _ = next_upstream_subscribe(mut rig.peers[pub_a], 2,
+        "an ended upstream subscription's NEW_GROUP_REQUEST reached its replacement")
+    Ok(())
 }
 
 /// bug: the relay refuses TRACK_STATUS, PUBLISH_NAMESPACE, SUBSCRIBE_NAMESPACE or

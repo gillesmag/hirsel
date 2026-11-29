@@ -184,3 +184,20 @@ pub fn ingress_fixture(mut io: LinkIo[MixedDriver], limits: Limits, row: Ingress
         fail("session retained a decoder diagnostic")
     }
 }
+
+/// Hands one byte to the real transport before pausing a header write.
+pub fn short_outgoing_test_write(mut d: MixedDriver, link: LinkId, stream: LinkStream, data: Bytes,
+    fin: bool) -> Result[u64, MoqError] {
+    if list.len(data) <= 1 {
+        return mixed_write(mut d, link, stream, data, fin)
+    }
+    mixed_write(mut d, link, stream, list.slice(data, 0, 1), false)
+}
+
+pub fn hold_second_outgoing_test_payload(mut d: MixedDriver, link: LinkId, stream: LinkStream,
+    take data: quic.PayloadSlice, fin: bool) -> Result[bool, MoqError] {
+    if quic.payload_len(data) == 2 {
+        return Ok(false)
+    }
+    mixed_write_slice(mut d, link, stream, take data, fin)
+}
