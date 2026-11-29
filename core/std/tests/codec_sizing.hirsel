@@ -1,0 +1,107 @@
+fn check_size[T](c: codec.Codec[T], x: T) -> bool {
+    let mut reference: Bytes = list.new()
+    result.unwrap(codec.encode(c, x, mut reference))
+    let n = list.len(reference)
+    let size = bound bytes 0 {
+        codec.encoded_len(c, x)
+    }
+    let Ok(Ok(actual)) = size else {
+        return false
+    }
+    if actual != n {
+        return false
+    }
+    let mut full: Bytes = list.with_capacity(n + 1)
+    list.push(mut full, 0x5au8)
+    let cap = list.capacity(full)
+    if n != 0 {
+        let budget = bound bytes 0 {
+            codec.encode_bounded(c, x, mut full, n - 1)
+        }
+        let Ok(Error(InsufficientSpace(required))) = budget else {
+            return false
+        }
+        if required != n || full != b"Z" || list.capacity(full) != cap {
+            return false
+        }
+        let mut short: Bytes = list.with_capacity(n)
+        list.push(mut short, 0x5au8)
+        let room = bound bytes 0 {
+            codec.encode_bounded(c, x, mut short, n)
+        }
+        let Ok(Error(InsufficientSpace(needed))) = room else {
+            return false
+        }
+        if needed != n || short != b"Z" || list.capacity(short) != n {
+            return false
+        }
+    }
+    let mut empty: Bytes = list.with_capacity(n)
+    let empty_fit = bound bytes 0 {
+        codec.encode_bounded(c, x, mut empty, n)
+    }
+    let Ok(Ok(())) = empty_fit else {
+        return false
+    }
+    if empty != reference || list.capacity(empty) != n {
+        return false
+    }
+    let fit = bound bytes 0 {
+        codec.encode_bounded(c, x, mut full, n)
+    }
+    let Ok(Ok(())) = fit else {
+        return false
+    }
+    list.len(full) == n + 1 && list.capacity(full) == cap && full[0u64] == 0x5a && list.slice(full,
+        1, n + 1) == reference
+}
+
+type Analytics: codec {
+    id: u64,
+    name: String,
+    payload: Bytes
+}
+
+fn validation_encode(x: u64, out: codec.Sink) -> Result[(), codec.EncodeError] {
+    if x == 999 {
+        return Error(CountOverflow(4294967296u64))
+    }
+    codec_sink.write_u64(x, out)
+    Ok(())
+}
+
+fn describe_word(mut s: codec.Schema, _c: codec.Codec[u64]) -> Result[(), codec.EncodeError] {
+    codec.schema_u64(mut s)
+    Ok(())
+}
+
+// expect: run exact_bounded_encoding() = true
+fn exact_bounded_encoding() -> bool {
+    let analytics: codec.Codec[Analytics] = codec.of()
+    let pair: codec.Codec[(u64, Bytes)] = codec.of()
+    let mut payload: Bytes = list.new()
+    for i in 0u64 .. 33 {
+        let x = Analytics(id: i, name: string.from("λ"), payload: clone(payload))
+        if !check_size(analytics, x) || !check_size(codec.of_bytes(), payload) || !check_size(pair,
+            (i, clone(payload))) {
+            return false
+        }
+        list.push(mut payload, int.truncate(i))
+    }
+    let c = codec.make(code.describe(validation_encode), code.describe(codec.take_u64),
+        code.describe(describe_word), 8)
+    let mut target: Bytes = list.with_capacity(16)
+    list.push(mut target, 0x5au8)
+    let length = bound bytes 0 {
+        codec.encoded_len(c, 999)
+    }
+    let refused = bound bytes 0 {
+        codec.encode_bounded(c, 999, mut target, 16)
+    }
+    match (length, refused) {
+        (Ok(Error(CountOverflow(4294967296))), Ok(Error(Unencodable(CountOverflow(4294967296))))) =>
+            check_size(codec.of_unit(), ()) && check_size(codec.of_string(), "") && check_size(c,
+            12) && target == b"Z" && list.capacity(target) == 16,
+        _ => false
+    }
+}

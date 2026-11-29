@@ -148,3 +148,28 @@ pub fn reserve_hint(n: u64, s: Sink) {
         let _ = list.try_reserve(mut b, n)
     })
 }
+
+pub fn count[T](e: StaticFn[fn(T, Sink) -> Result[(), codec.EncodeError]], x: T) -> Result[u64,
+    codec.EncodeError] {
+    let mut size = 0u64
+    let s = Sink(emit: scoped fn(n: u64, _write: scoped fn(mut Bytes)) {
+        size += n
+    })
+    (code.callable(e))(x, s)?
+    Ok(size)
+}
+
+pub fn append_bounded[T](e: StaticFn[fn(T, Sink) -> Result[(), codec.EncodeError]], x: T,
+    mut out: Bytes, max: u64) -> Result[(), codec.BoundedEncodeError] {
+    let n = match count(e, x) {
+        Ok(size) => size,
+        Error(err) => return Error(Unencodable(take err))
+    }
+    if n > max || n > list.capacity(out) - list.len(out) {
+        return Error(InsufficientSpace(n))
+    }
+    match append(e, x, mut out) {
+        Ok(()) => Ok(()),
+        Error(err) => Error(Unencodable(take err))
+    }
+}

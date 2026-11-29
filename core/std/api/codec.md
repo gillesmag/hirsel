@@ -36,6 +36,20 @@ and `read` and `read_at` decode under it. Resolution and both reads return
 are the hand-written key codec protocol. `encode_key` returns unit and `decode_key` returns
 `Result[T, DecodeError]`.
 
+**Exact length and bounded append.** `encoded_len(c, x) -> Result[u64, EncodeError]`
+runs the same encoder as `encode`, counting bytes without allocating. Its count
+is the number of bytes a successful `encode(c, x, mut out)` appends to any
+prefix. A count beyond the range of `u64` raises `Overflow` during counting.
+A value the encoder refuses has the same `EncodeError` when counted.
+
+`encode_bounded(c, x, mut out, max) -> Result[(), BoundedEncodeError]`
+counts before writing. A value refusal returns `Unencodable(error)`. If the
+count exceeds `max` or the remaining capacity in `out`, it returns
+`InsufficientSpace(required)` with the whole append length. Either refusal
+preserves the destination's bytes, length and capacity. On success it appends
+the ordinary encoding within the existing capacity. A zero-byte encoding
+succeeds with zero remaining capacity and zero budget.
+
 **Ordered keys (`key_of`).** `key_of[K]()` is how a program names an
 ordered key codec, and the checker resolves it per instance, as it does `of`. Its
 admitted set is its own; it is not the `key` (equality) bound, which `List`, `Option`

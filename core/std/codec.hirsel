@@ -20,6 +20,9 @@ fn duplicate_at(at: u64) -> DecodeError {
 /// An encoder could not represent a count in the format's u32 field.
 pub type EncodeError = CountOverflow(u64)
 
+/// Bounded encoding identifies the refused value or the space its bytes require.
+pub type BoundedEncodeError = Unencodable(EncodeError) | InsufficientSpace(u64)
+
 /// The append-only destination of a value encoder.
 pub type Sink = codec_sink.Sink
 
@@ -137,6 +140,17 @@ pub fn least[T](c: Codec[T]) -> u64 {
 /// Ex: `codec.encode(rows, row, mut out)?`
 pub fn encode[T](c: Codec[T], x: T, mut out: Bytes) -> Result[(), EncodeError] {
     codec_sink.append(c.encoder, x, mut out)
+}
+
+/// Exact append length in bytes. Counting runs the encoder without allocating.
+pub fn encoded_len[T](c: Codec[T], x: T) -> Result[u64, EncodeError] {
+    codec_sink.count(c.encoder, x)
+}
+
+/// Append within max and the destination's existing spare capacity.
+pub fn encode_bounded[T](c: Codec[T], x: T, mut out: Bytes, max: u64) -> Result[(),
+    BoundedEncodeError] {
+    codec_sink.append_bounded(c.encoder, x, mut out, max)
 }
 
 /// Decodes all of b against c's own schema: exactly the bytes encode produces.
@@ -917,36 +931,17 @@ pub fn of_decode_error() -> Codec[DecodeError] {
 }
 
 fn decode_error_encode(x: DecodeError, out: Sink) -> Result[(), EncodeError] {
-    match x {
-        Truncated(i) => {
-            codec_sink.write_u32(0, out)
-            codec_sink.write_u64(i, out)
-        }
-        Invalid(i) => {
-            codec_sink.write_u32(1, out)
-            codec_sink.write_u64(i, out)
-        }
-        Utf8(i) => {
-            codec_sink.write_u32(2, out)
-            codec_sink.write_u64(i, out)
-        }
-        Duplicate(i) => {
-            codec_sink.write_u32(3, out)
-            codec_sink.write_u64(i, out)
-        }
-        Trailing(i) => {
-            codec_sink.write_u32(4, out)
-            codec_sink.write_u64(i, out)
-        }
-        Schema(i) => {
-            codec_sink.write_u32(5, out)
-            codec_sink.write_u64(i, out)
-        }
-        Value(i) => {
-            codec_sink.write_u32(6, out)
-            codec_sink.write_u64(i, out)
-        }
+    let (tag, position) = match x {
+        Truncated(i) => (0u32, i),
+        Invalid(i) => (1u32, i),
+        Utf8(i) => (2u32, i),
+        Duplicate(i) => (3u32, i),
+        Trailing(i) => (4u32, i),
+        Schema(i) => (5u32, i),
+        Value(i) => (6u32, i)
     }
+    codec_sink.write_u32(tag, out)
+    codec_sink.write_u64(position, out)
     Ok(())
 }
 
