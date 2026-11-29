@@ -25,7 +25,7 @@ fn revoke_limits() -> router.RoomLimits {
 }
 
 fn admitted(r: (u64, Result[router.Answer, router.RouterError]), take what: String) -> u64 {
-    let (i, a) = r
+    let (i, a) = view (r)
     let _ = ok_or_say(a, take what)
     i
 }
@@ -285,7 +285,7 @@ fn revoke_run(net: Net, clock: Clock, held: Held, arm: Arm) waits {
         talk(mut h, 1, true)
     }
     if let Some(take a) = replace(mut h.answer, None) {
-        let _ = result.unwrap(a)
+        let _ = result.unwrap(take a)
     }
     units.seam(mut h.w.u1, 0, true)
     // The subscribes' re-offers (RTC-4) ride in the same queue; nothing else may.

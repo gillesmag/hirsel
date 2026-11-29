@@ -160,7 +160,7 @@ returns the byte count. Every description it accepts round-trips through `parse`
 ## RTC-2: Offer and answer
 
 ```hirsel signatures webrtc_sfu/sdp
-pub type Policy: cross { audio: List[Codec], video: List[Codec], exts: List[Ext], max_sections: u8, simulcast: bool }
+pub type Policy: shareable + cross { audio: List[Codec], video: List[Codec], exts: List[Ext], max_sections: u8, simulcast: bool }
 pub type Negotiated {
     remote_ufrag: Bytes,
     remote_pwd: Bytes,
@@ -273,6 +273,7 @@ without changing the agreement. RTC-8 specifies delivery, retries and rejoin.
 
 ```hirsel signatures webrtc_sfu/peer
 pub opaque type PeerSession
+pub type OfferAnswer: shareable + cross { answer: Bytes, sends: List[(u8, sdp.Media, sdp.Id)], recvs: List[u8] }
 pub type RoomId: key = RoomId(u64)
 pub type Participant {
     gen: Gen,
@@ -316,7 +317,7 @@ pub type Tag { src: Option[Gen], dst: Gen, room: RoomId }
 pub type Outbox { data: Bytes, pkts: List[UdpTx], tags: List[Tag] }
 
 pub fn classify(prefix: Bytes) -> Class
-pub fn open(take local: sdp.LocalEnd, take cert: dtls.Identity, r: Random, base: Addr, limits: PeerLimits, agreed: sdp.Negotiated, participant: Participant) -> Result[PeerSession, PeerError]
+pub fn open(take local: sdp.LocalEnd, take cert: dtls.Identity, r: Random, base: Addr, limits: PeerLimits, take policy: Shared[sdp.Policy], agreed: sdp.Negotiated, participant: Participant) -> Result[PeerSession, PeerError]
 pub fn receive(mut p: PeerSession, now: u64, from: Addr, mut slot: Bytes, mut out: Outbox) -> Result[Input, PeerError]
 pub fn poll(mut p: PeerSession, now: u64, mut out: Outbox) -> Poll
 pub fn renegotiated(mut p: PeerSession, agreed: sdp.Negotiated) -> Result[(), PeerError]
@@ -973,20 +974,19 @@ typed `runner.room` messages. The service itself holds one `Join` membership per
 
 ```hirsel signatures webrtc_sfu/signal
 pub type Request: key + codec + send = ForJoin | ForOffer(u64) | ForAnswer(u64) | ForSubscribe(u64) | ForTarget(u64) | ForUnsubscribe(u64) | ForPublish(u8) | OtherSignal
-pub type Signal: codec + send = Offer(u64, Bytes) | Answer(u64, Bytes) | Candidate(Bytes) | EndOfCandidates | Glare(u64) | Subscribe(u64, router.Target) | Target(u64, router.Target) | Unsubscribe(u64) | Published(u64, u64, u8, u8) | Unpublished(u64) | Layers(u64, u8) | Speakers(List[u64], u8) | Fenced(u64, u64) | Refused(u32, Request) | Servers(Bytes, Bytes) | Subscribed(u64, u8, Bytes, u64)
+pub type Signal: codec + send = Offer(u64, Bytes) | Answer(u64, Bytes) | Candidate(Bytes) | EndOfCandidates | Glare(u64) | Subscribe(u64, router.Target) | Target(u64, router.Target) | Unsubscribe(u64) | Published(u64, u64, u8, u8) | Unpublished(u64) | Layers(u64, u8) | Speakers(List[u64], u8) | Fenced(u64, u64) | Refused(u32, Request) | Servers(Bytes, Bytes) | Subscribed(u64, u8, Bytes, u64, peer.BindingSource) | Unsubscribed(u64, peer.TrackStop) | Targeted(u64)
 pub type PeerRights: key + send { publish: bool }
 pub type PeerMember: key + send { peer: u32, caller: store.Caller, rights: PeerRights }
 pub type PeerJoin: send { peer: u32, caller: store.Caller, roster: List[PeerMember] }
 pub type Embed[M]: send { wrap: own[send] fn(take Signal) -> M, unwrap: own[send] fn(take M) -> Option[Signal], admit: own[send] fn(PeerJoin) -> PeerRights }
 pub type Build: cross { who: peer.Participant, home: u16, peer: u32, version: u64, offer: Bytes, publish: bool, ice_ufrag: Bytes, ice_pwd: Bytes }
-pub type Built: cross { answer: Bytes, recvs: List[u8], sends: List[(u8, sdp.Media, sdp.Id)] }
 
 pub fn adapter[M: codec](room: peer.RoomId, limits: router.RoomLimits, take embed: Embed[M]) -> Adapter[M]
 pub fn you[M](mut a: Adapter[M], peer: Option[u32])
 pub fn room_in[M: codec](mut a: Adapter[M], take input: runner.room_client.RoomIn[List[Bytes], M], mut out: List[runner.room_client.RoomOut[List[Bytes], M]])
 pub fn step[M: codec](mut a: Adapter[M], mut l: Ledger, mut u: units.Unit, now: u64, mut out: List[runner.room_client.RoomOut[List[Bytes], M]]) -> Result[(), router.RouterError]
 pub fn home_builds[M](mut a: Adapter[M], mut l: Ledger, mut out: List[runner.room_client.RoomOut[List[Bytes], M]]) -> List[Build]
-pub fn built[M](mut a: Adapter[M], who: peer.Participant, take result: Result[Built, router.RouterError], mut out: List[runner.room_client.RoomOut[List[Bytes], M]])
+pub fn built[M](mut a: Adapter[M], who: peer.Participant, take result: Result[peer.OfferAnswer, router.RouterError], mut out: List[runner.room_client.RoomOut[List[Bytes], M]])
 pub fn peers[M](a: Adapter[M]) -> u64
 pub fn rights[M](a: Adapter[M], number: u32) -> Option[PeerRights]
 ```
@@ -1043,21 +1043,55 @@ A room's adapter lowers its limit to the session's
 Refuse an oversized offer with `Refused(11, ForOffer(version))` before any build,
 including on an occupied seat, where code 11 takes precedence over both `Glare`
 and `Exists`.
-The seat retains its initial version and SHA-256 digest. An identical retry during
-build or admission shares the in-flight build. Once live, it receives the original
-answer bytes. Retain at most `OFFER_MAX` answer bytes for this admission. If the
-version or SDP differs and a server offer is pending, reply with `Glare` carrying
-the server offer's version ([RTC-2](#rtc-2-offer-and-answer)). Otherwise, refuse
-the competing offer with `Exists` under the incoming version.
+A client may append receive sections during a live session. It adds the
+transceiver, sends an offer at a higher client version and waits for
+`Answer(version, sdp)` before subscribing on the new section. The home uses
+the admission's SDP policy and session limits. Existing sections keep their
+ordered MIDs, kinds and media contracts, including the publication's negotiated
+formats, extension map and source pairs. New sending sections require the
+admission's publish grant. The ICE/DTLS association stays in force under RTC-2.
+
+An identical retry shares an in-flight build or live offer. The seat caches the
+most recently accepted client version, its SHA-256 digest and the exact answer
+bytes. Replaying that offer receives the cached answer. An older version,
+different bytes at the same version or a second distinct client offer in flight
+gets `Refused(Exists, ForOffer(version))`. An outstanding server proposal wins
+glare under RTC-2. The client rolls back, answers `Glare(offered)`'s named
+server offer and then retries its proposal. The home resolves collisions even
+while its server offer is still traveling to the control unit.
 
 `Subscribe` selects the first free send section of the publication's kind.
 No available section gives `Limit`. A pending or active subscription to the same
-publication gives `Exists`. Only router success yields the subscriber's unicast
-`Subscribed(publication_id, section, mid, generation)`. `section` is the zero-based
-SDP index, `mid` its negotiated bytes and `generation` the subscriber admission
-epoch. An unsubscribe for a publication the peer does not hold changes nothing
-and receives no answer. ICE-Lite accepts `Candidate` and `EndOfCandidates` without
-changing state.
+publication gives `Exists`.
+
+`Subscribe(publication, target)` succeeds with one private
+`Subscribed(publication, section, mid, epoch, source)`. The mandatory source
+record carries the outbound primary SSRC, the RTX SSRC when negotiated, and
+the SFU's **local SDP origin version**. The version refers to the SDP carrying
+this MID and binding. With an unsignaled primary the receiver demultiplexes by
+MID and takes the primary SSRC from this answer. If the acknowledgment arrives
+first, the receiver waits until it has installed the corresponding remote
+description before using the binding. A reused MID takes the new source.
+
+`Unsubscribe(publication)` succeeds with one private
+`Unsubscribed(publication, stop)` after all units apply the removal. The
+subscriber's home unit snapshots the primary, RTX and FlexFEC send streams
+before ending the down-track and canceling paced packets. For each stream
+present, the stop names the SSRC and the inclusive highest sealed SRTP packet
+index, or no index if it sealed no RTP. The index is the rollover counter
+times 65536 plus the 16-bit RTP sequence number. It covers payload, repair and
+padding on that SSRC. A receiver compares the authenticated packet's extended
+index on the matching SSRC. Queued and in-flight datagrams may arrive later
+within the bound. A collision retires the earlier SSRCs before assigning the
+replacement set. The SFU never reuses a retired SSRC in the session.
+
+A request for an absent subscription receives only
+`Refused(NoPublication, ForUnsubscribe(publication))`, including after
+`Unpublished`. A successful `Target(publication, target)` receives one private
+`Targeted(publication)`. Subscribe, target and unsubscribe failures identify
+their operation and publication in `Refused`. ICE candidates and
+`EndOfCandidates` are notifications. An SDP `Answer` replies to an offer.
+Identical retries of an initial offer share the in-flight build.
 
 For a refusal send `Refused(code, request)` to the stamped sender. `ForSubscribe`,
 `ForTarget` and `ForUnsubscribe` carry the publication ID. `ForOffer` and `ForAnswer`
@@ -1078,16 +1112,18 @@ Collisions from one receive produce one re-offer. It names the current SSRCs of
 every track the session sends, not only the changed ones, with their negotiated
 pairings and the next origin version as the `Offer` version.
 The home unit sends it through the control unit to the affected peer alone.
-The peer's answer returns to the home unit. Drop either carry for a fenced
-participant. An answer requires a matching outstanding version and SDP accepted
-by RTC-2. `Refused(code, ForOffer(version))` refuses the matching server offer.
+The control order returns the peer's answer to its home. A wrong version or
+invalid SDP receives `Refused(code, ForAnswer(version))` and leaves the
+server proposal available for a corrected answer. A valid answer installs
+the agreement. An explicit `Refused(code, ForOffer(version))` abandons the
+matching server proposal. Both refusals preserve the admission, prior agreement
+and active media. The next local SDP origin version advances past any abandoned
+proposal.
 
-On refused re-offer the home leaves the session unchanged and raises `Shut`.
-The adapter revokes the admission and sends `Fenced` only after the fence.
-Until then the session runs under the old agreement. The seat waits at the
-next epoch for a fresh offer. A server offer raised during signaling loss cannot
-be delivered and has the same result as a refused one.
-A full media inbox drops an offer or answer carry, leaving the offer outstanding.
+A home unable to construct a required offer raises `Shut`. An offer raised
+during signaling loss also requires rejoin because the peer cannot receive it.
+The adapter revokes the admission and emits `Fenced` after the fence. A full
+media inbox may drop a server offer carry, leaving the offer outstanding.
 
 `Left` or absence from a proven roster revokes that admission. The application
 kicks by withdrawing the room grant. A seat being built admits and revokes when the build reports. In a local room,
@@ -1415,7 +1451,7 @@ membership and rejoin backoff.
 
 | Failure scope | Result |
 | --- | --- |
-| Peer input | In `router.deliver`, a `Peer` error or `NoParticipant` for a departed row drops the datagram. In `router.accept`, a `Peer` error drops the media message. A re-offer refused by room bounds raises `Shut` and ends that admission under RTC-8. |
+| Peer input | In `router.deliver`, a `Peer` error or `NoParticipant` for a departed row drops the datagram. In `router.accept`, a `Peer` error drops the media message. A server unable to construct a required offer raises `Shut`. Invalid peer SDP receives the correlated RTC-8 refusal and preserves the admission. |
 | Room | Other errors receiving or keeping a session row (including routing, allocation, restarted stream and row capacity), or accepting a taken or held media message, fault the room. The unit holds media from that turn under its own cause. Each unit reports the fault once, retrying with its acknowledgements if unit 0's inbox is full. Close through the room fence and report `Closed(name, room, Fault(e))`. |
 | Pool | A socket or spawn failure, or lack of capacity for the unit's own receive slot, ends the pool. Full control inboxes retry. |
 

@@ -1,4 +1,4 @@
-pub type Policy: cross {
+pub type Policy: shareable + cross {
     audio: List[Codec],
     video: List[Codec],
     exts: List[Ext],
@@ -518,6 +518,15 @@ pub fn answer(policy: Policy, current: Option[Negotiated], remote: Description, 
                     s.rtx_pairs = clone(old.sections[i].local.rtx_pairs)
                     s.fec_pairs = clone(old.sections[i].local.fec_pairs)
                     s.msid = clone(old.sections[i].local.msid)
+                    for j in 0u64 .. list.len(s.formats) {
+                        if s.formats[j].codec == Opus {
+                            for f in old.sections[i].local.formats {
+                                if f.codec == Opus && f.pt == s.formats[j].pt {
+                                    s.formats[j].fmtp = clone(f.fmtp)
+                                }
+                            }
+                        }
+                    }
                 }
             }
             drops = choose_rids(policy.simulcast, orig, mut s)?
@@ -526,6 +535,9 @@ pub fn answer(policy: Policy, current: Option[Negotiated], remote: Description, 
         add(mut d.sections, take s)?
     }
     local_bundle(local, mut d)?
+    for i in 0u64 .. list.len(n.sections) {
+        n.sections[i].local.connection = clone(d.sections[i].connection)
+    }
     out = take d
     agreed = take n
     Ok(())
@@ -825,4 +837,19 @@ pub fn receive_answer(version: u64, current: Negotiated, sent: Description, remo
     accept_answer(current, sent, remote, mut agreed)?
     state = Stable
     Ok(())
+}
+
+/// An existing router row keeps its negotiated wire format, simulcast encoding
+/// order, extension mapping and advertised remote source pairs on a client offer.
+pub fn same_media_contract(a: Agreed, b: Agreed) -> bool {
+    if a.ext_form != b.ext_form || a.remote_ssrcs != b.remote_ssrcs || a.remote_rtx !=
+        b.remote_rtx {
+        return false
+    }
+    let d = description()
+    let mut before: Bytes = list.new()
+    let mut after: Bytes = list.new()
+    put_section(mut before, a.local, d, false)
+    put_section(mut after, b.local, d, false)
+    before == after
 }

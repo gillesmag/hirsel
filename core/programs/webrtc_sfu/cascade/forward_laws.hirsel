@@ -83,24 +83,24 @@ fn knode_next_seq(mut n: KNode, room: peer.RoomId) -> u64 {
 
 fn knode_apply(mut n: KNode, mut hub: cascade.LinkHub, now_ns: u64, c: router.Change) -> Result[
     router.Answer, router.RouterError] {
-    let ans = router.apply(mut n.r, now_ns, c, mut n.out)?
+    let ans = router.apply(mut n.r, now_ns, clone(c), mut n.out)?
     let resolved: router.Change = match c {
         PublishRemote(room: room, who: who, section: sec, id: _, shape: sh, via: via) => match ans {
             Shaped(id: assigned, shape: _) => PublishRemote(room: room, who: who, section: sec,
                 id: assigned, shape: sh, via: via),
-            _ => c,
+            _ => clone(c),
         },
         Publish(room: room, who: who, section: sec, id: id, shape: _) => match ans {
             Shaped(id: assigned, shape: sh) => Publish(room: room, who: who, section: sec,
                 id: assigned, shape: Some(sh)),
-            _ => c,
+            _ => clone(c),
         },
-        other => other,
+        other => clone(other),
     }
     let room = router.change_room(resolved)
     let seq = knode_next_seq(mut n, room)
     let _ = cascade.control(mut n.a, mut hub, router.MonotonicNs(ns: now_ns), Order(room: room,
-        seq: seq, change: resolved))
+        seq: seq, change: clone(resolved)))
     let _ = router.observer_apply(mut n.obs2, room, seq, resolved)
     Ok(ans)
 }

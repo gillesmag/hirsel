@@ -93,7 +93,8 @@ fn sdp_opus_fmtp_per_section() -> Result[(), sdp.SdpError] {
     }
     list.clear(mut answer)
     let _ = sdp.write(d, mut answer)?
-    result.unwrap(units.answer_reoffer(mut w.u0, room, sub.who, version, take answer))
+    let _ = settle(mut w, 2, Negotiate(room: room, who: sub.who, input: ClientAnswer(version,
+        shared.new(take answer))), mut log)
     quiesce(mut w, 3, 2, false, mut log)
     let next = opus_reoffer(mut w.u0, sub.who, mut d)?
     if next <= version || !opus_wire_section(d.sections[0], b'a', SendOnly, 109, mono) ||
@@ -105,8 +106,8 @@ fn sdp_opus_fmtp_per_section() -> Result[(), sdp.SdpError] {
 
 // The subscriber answers a server re-offer with its own offer's sections, as a
 // browser keeping its transceivers would (JSEP section 5.3).
-fn opus_answer(mut w: Units, room: peer.RoomId, sub: Client, subscriber: Bytes, version: u64) ->
-    Result[(), sdp.SdpError] {
+fn opus_answer(mut w: Units, room: peer.RoomId, sub: Client, subscriber: Bytes, version: u64,
+    mut log: List[Wire]) -> Result[(), sdp.SdpError] {
     let mut d = sdp.description()
     sdp.parse(subscriber, mut d)?
     d.setup = Active
@@ -117,7 +118,8 @@ fn opus_answer(mut w: Units, room: peer.RoomId, sub: Client, subscriber: Bytes, 
     }
     let mut answer: Bytes = list.new()
     let _ = sdp.write(d, mut answer)?
-    result.unwrap(units.answer_reoffer(mut w.u0, room, sub.who, version, take answer))
+    let _ = settle(mut w, 2, Negotiate(room: room, who: sub.who, input: ClientAnswer(version,
+        shared.new(take answer))), mut log)
     Ok(())
 }
 
@@ -170,7 +172,7 @@ fn sdp_opus_reused_section_announces_ssrc() -> Result[(), sdp.SdpError] {
     let _ = settle(mut w, 1, Subscribe(room: room, who: b.who, p: a_mic, section: 0, target: base),
         mut log)
     let first = opus_reoffer(mut w.u0, b.who, mut d)?
-    opus_answer(mut w, room, b, subscriber, first)?
+    opus_answer(mut w, room, b, subscriber, first, mut log)?
     quiesce(mut w, 2, 2, false, mut log)
     let _ = settle(mut w, 3, Subscribe(room: room, who: b.who, p: a_screen, section: 1,
         target: base), mut log)
@@ -180,7 +182,7 @@ fn sdp_opus_reused_section_announces_ssrc() -> Result[(), sdp.SdpError] {
         stereo) {
         fail("re-offer did not announce the microphone and the stereo screen")
     }
-    opus_answer(mut w, room, b, subscriber, second)?
+    opus_answer(mut w, room, b, subscriber, second, mut log)?
     quiesce(mut w, 4, 2, false, mut log)
     let _ = settle(mut w, 5, Unsubscribe(room: room, who: b.who, p: a_mic), mut log)
     let _ = settle(mut w, 6, Subscribe(room: room, who: b.who, p: c_mic, section: 0, target: base),

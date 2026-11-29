@@ -342,15 +342,6 @@ pub fn take_tap(mut u: Unit) -> List[Sent] {
 }
 
 /// Take the events since the last call: `Fenced` after a revoke returns (RTC-7).
-/// Hand a participant's answer to its re-offer to the session's home unit (RTC-4), on
-/// the control unit.
-pub fn answer_reoffer(mut u: Unit, room: peer.RoomId, who: peer.Gen, version: u64,
-    take text: Bytes) -> Result[(), router.RouterError] {
-    router.answer_reoffer(mut u.r, room, who, version, take text)?
-    deal(mut u)
-    Ok(())
-}
-
 pub fn take_events(mut u: Unit) -> List[Event] {
     let mut events = replace(mut u.events, list.new())
     list.retain(mut events, scoped fn(e: Event) -> bool {
@@ -423,7 +414,7 @@ pub fn begin(mut u: Unit, now: u64, take c: router.Change) -> Result[(), router.
     }
     let room = router.change_room(c)
     let i = calls_of(mut u, room)
-    list.push(mut u.calls[i].pending, c)
+    list.push(mut u.calls[i].pending, take c)
     admit(mut u, now)
     Ok(())
 }
@@ -501,7 +492,7 @@ fn admit(mut u: Unit, now: u64) {
             if first == None {
                 first = Some(u.calls[i].room)
             }
-            start_call(mut u, now, i, c, fence)
+            start_call(mut u, now, i, take c, fence)
             moved = true
         }
         if let Some(room) = first {
@@ -510,8 +501,8 @@ fn admit(mut u: Unit, now: u64) {
     }
 }
 
-fn start_call(mut u: Unit, now: u64, i: u64, c: router.Change, fence: bool) {
-    let change: router.Change = match c {
+fn start_call(mut u: Unit, now: u64, i: u64, take c: router.Change, fence: bool) {
+    let change: router.Change = match take c {
         Publish(room: room, who: who, section: section, id: _, shape: _) => Publish(room: room,
             who: who, section: section, id: router.next_publication(mut u.r), shape: None),
         PublishRemote(room: room, who: who, section: section, id: id, shape: shape, via: via) => {
@@ -523,7 +514,7 @@ fn start_call(mut u: Unit, now: u64, i: u64, c: router.Change, fence: bool) {
             PublishRemote(room: room, who: who, section: section, id: assigned, shape: shape,
                 via: via)
         },
-        other => other,
+        take other => take other,
     }
     let first = router.first(u.r, change)
     let home = if (u.virtual_mask >> int.widen(first)) & 1 != 0 {
@@ -534,7 +525,7 @@ fn start_call(mut u: Unit, now: u64, i: u64, c: router.Change, fence: bool) {
     u.calls[i].seq += 1
     let seq = u.calls[i].seq
     let room = u.calls[i].room
-    u.calls[i].change = Some(change)
+    u.calls[i].change = Some(clone(change))
     u.calls[i].home = home
     u.calls[i].rest = false
     u.calls[i].fence = fence
@@ -546,7 +537,7 @@ fn start_call(mut u: Unit, now: u64, i: u64, c: router.Change, fence: bool) {
     }
     if home == 0 {
         u.calls[i].waiting = 1
-        let a = router.apply(mut u.r, now, change, mut u.out)
+        let a = router.apply(mut u.r, now, clone(change), mut u.out)
         let fmtp = applied_opus_fmtp(u, change, a)
         answered(mut u, now, room, seq, 0, take a, fmtp)
     } else {
@@ -565,7 +556,7 @@ pub fn finished(mut u: Unit, room: peer.RoomId) -> Option[Result[router.Answer,
     if list.len(u.calls[i].answers) == 0 {
         return None
     }
-    let Done(change: change, answer: take a) = list.remove(mut u.calls[i].answers, 0)
+    let Done(change: take change, answer: take a) = list.remove(mut u.calls[i].answers, 0)
     if let Ok(_) = a {
         if let Revoke(room: _, id: id, epoch: epoch) = change {
             list.push(mut u.events, Fenced(peer.Participant(gen: Gen(id: id, epoch: epoch),
@@ -585,7 +576,8 @@ pub fn finished(mut u: Unit, room: peer.RoomId) -> Option[Result[router.Answer,
 // Post room `i`'s call in flight to unit `to`. A full inbox is not an error: the
 // unit stays unposted and the post is made again at the next fence point.
 fn order(mut u: Unit, i: u64, to: u16) {
-    let Some(c) = u.calls[i].change else {
+    let pending: Option[router.Change] = clone(u.calls[i].change)
+    let Some(take c) = take pending else {
         return
     }
     let k: u64 = int.widen(to)
@@ -593,7 +585,7 @@ fn order(mut u: Unit, i: u64, to: u16) {
     let room = u.calls[i].room
     let seq = u.calls[i].seq
     match conn.try_send(u.doors[k].control, ControlMessage(step: Order(room: room, seq: seq,
-        change: c), opus_fmtp: clone(u.calls[i].fmtp))) {
+        change: take c), opus_fmtp: clone(u.calls[i].fmtp))) {
         Ok(()) => {
             u.calls[i].unposted = u.calls[i].unposted & ~bit
             u.rung = u.rung | bit
@@ -629,7 +621,8 @@ fn answered(mut u: Unit, now: u64, room: peer.RoomId, seq: u64, from: u16, take 
     let Some(i) = calls_at(u, room) else {
         return
     }
-    let Some(change) = u.calls[i].change else {
+    let pending: Option[router.Change] = clone(u.calls[i].change)
+    let Some(take change) = take pending else {
         return
     }
     if u.calls[i].seq != seq {
@@ -650,7 +643,7 @@ fn answered(mut u: Unit, now: u64, room: peer.RoomId, seq: u64, from: u16, take 
     u.calls[i].rest = true
     let shape = match a {
         Ok(Shaped(id: _, shape: s)) => Some(s),
-        Ok(Done) => None,
+        Ok(_) => None,
         Error(_) => {
             u.calls[i].answer = Some(take a)
             complete(mut u, i)
@@ -658,12 +651,12 @@ fn answered(mut u: Unit, now: u64, room: peer.RoomId, seq: u64, from: u16, take 
         },
     }
     u.calls[i].answer = Some(take a)
-    let given: router.Change = match change {
+    let given: router.Change = match take change {
         Publish(room: _, who: who, section: section, id: id, shape: _) => Publish(room: room,
             who: who, section: section, id: id, shape: shape),
-        other => other,
+        take other => take other,
     }
-    u.calls[i].change = Some(given)
+    u.calls[i].change = Some(clone(given))
     u.calls[i].fmtp = clone(fmtp)
     let home = u.calls[i].home
     let cascade = revoke_door(u, given)
@@ -674,7 +667,9 @@ fn answered(mut u: Unit, now: u64, room: peer.RoomId, seq: u64, from: u16, take 
             continue
         }
         if to == 0 {
-            let _ = router.apply_with_fmtp(mut u.r, now, given, fmtp, mut u.out)
+            if let Error(e) = router.apply_with_fmtp(mut u.r, now, clone(given), fmtp, mut u.out) {
+                u.calls[i].answer = Some(Error(e))
+            }
         } else {
             u.calls[i].waiting = u.calls[i].waiting | (1 << k)
             if cascade != Some(to) {
@@ -699,7 +694,8 @@ fn revoke_door(u: Unit, change: router.Change) -> Option[u16] {
 // its room may admit its next change.
 fn complete(mut u: Unit, i: u64) {
     if u.calls[i].waiting != 0 {
-        let Some(change) = u.calls[i].change else {
+        let pending: Option[router.Change] = clone(u.calls[i].change)
+        let Some(take change) = take pending else {
             return
         }
         let Some(to) = revoke_door(u, change) else {
@@ -708,13 +704,17 @@ fn complete(mut u: Unit, i: u64) {
         if u.calls[i].waiting != 1u64 << int.widen(to) {
             return
         }
-        if let Some(Ok(_)) = u.calls[i].answer {
+        let home_ok = match u.calls[i].answer {
+            Some(Ok(_)) => true,
+            _ => false
+        }
+        if home_ok {
             order(mut u, i, to)
             return
         }
         u.calls[i].waiting = 0
     }
-    let Some(change) = replace(mut u.calls[i].change, None) else {
+    let Some(take change) = replace(mut u.calls[i].change, None) else {
         return
     }
     let Some(take a) = replace(mut u.calls[i].answer, None) else {
@@ -725,7 +725,7 @@ fn complete(mut u: Unit, i: u64) {
     }
     u.calls[i].fmtp = None
     u.calls[i].unposted = 0
-    list.push(mut u.calls[i].answers, Done(change: change, answer: take a))
+    list.push(mut u.calls[i].answers, Done(change: take change, answer: take a))
 }
 
 // ---- A unit's steps (RTC-5, A turn) ----
@@ -738,14 +738,15 @@ pub fn take_control(mut u: Unit, now: u64) {
     retry_acks(mut u)
     while true {
         match conn.try_receive(u.control) {
-            Ok(ControlMessage(step: Order(room: room, seq: seq, change: c), opus_fmtp: fmtp)) => {
-                let a = router.apply_with_fmtp(mut u.r, now, c, fmtp, mut u.out)
+            Ok(ControlMessage(step: Order(room: room, seq: seq, change: take c),
+                opus_fmtp: fmtp)) => {
+                let a = router.apply_with_fmtp(mut u.r, now, clone(c), fmtp, mut u.out)
                 let _ = router.purge(u.r, mut u.out)
                 let published = applied_opus_fmtp(u, c, a)
                 ack(mut u, room, seq, take a, take published)
             },
-            Ok(ControlMessage(step: Ack(room: room, seq: seq, unit: k, answer: a),
-                opus_fmtp: fmtp)) => answered(mut u, now, room, seq, k, a, fmtp),
+            Ok(ControlMessage(step: Ack(room: room, seq: seq, unit: k, answer: take a),
+                opus_fmtp: fmtp)) => answered(mut u, now, room, seq, k, take a, fmtp),
             Ok(ControlMessage(step: Fault(room: room, unit: _, error: take e), opus_fmtp: _)) =>
                 list.push(mut u.events, Fault(room: room, error: take e)),
             Ok(ControlMessage(step: BridgeAck(room: room, serial: serial, unit: from,
@@ -756,12 +757,12 @@ pub fn take_control(mut u: Unit, now: u64) {
                         answer: take a))
                 }
             },
-            Ok(ControlMessage(step: CascadePropose(change: change), opus_fmtp: _)) => {
+            Ok(ControlMessage(step: CascadePropose(change: take change), opus_fmtp: _)) => {
                 if u.index == 0 && u.cascade != None {
                     let room = router.change_room(change)
                     if router.room_open(u.r, room) {
                         let ci = calls_of(mut u, room)
-                        list.push(mut u.calls[ci].pending, change)
+                        list.push(mut u.calls[ci].pending, take change)
                     }
                 }
             },

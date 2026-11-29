@@ -246,20 +246,25 @@ pub type Shape: key {
 /// there (`park`); `Admit` admits it.
 pub type Cause = Signaling | Lease | Term
 
-pub type Change: cross = Open(room: peer.RoomId, limits: RoomLimits) | Close(room: peer.RoomId)
-    | Admit(who: peer.Participant, home: u16) | Publish(room: peer.RoomId, who: peer.Gen,
-    section: u8, id: PublicationId, shape: Option[Shape]) | PublishRemote(room: peer.RoomId,
-    who: peer.Gen, section: u8, id: PublicationId, shape: Shape, via: u16) | Subscribe(
-    room: peer.RoomId, who: peer.Gen, p: PublicationId, section: u8, target: Target) | Retarget(
-    room: peer.RoomId, who: peer.Gen, p: PublicationId, target: Target) | Rebind(room: peer.RoomId,
-    who: peer.Gen, from: PublicationId, to: PublicationId, target: Target) | Unsubscribe(
-    room: peer.RoomId, who: peer.Gen, p: PublicationId) | Leave(room: peer.RoomId, who: peer.Gen)
-    | Revoke(room: peer.RoomId, id: u64, epoch: u64) | Suspend(room: peer.RoomId, cause: Cause,
-    on: bool) | SetLease(room: peer.RoomId, lease: RoutingLease) | Playout(room: peer.RoomId,
-    who: peer.Gen, p: PublicationId, delay: Option[peer.Delay])
+pub type SdpInput: cross = ClientOffer(Shared[Bytes], bool) | ClientAnswer(u64, Shared[Bytes])
+    | Declined(u64)
+
+pub type Change: cross = Negotiate(room: peer.RoomId, who: peer.Gen, input: SdpInput) | Open(
+    room: peer.RoomId, limits: RoomLimits) | Close(room: peer.RoomId) | Admit(who: peer.Participant,
+    home: u16) | Publish(room: peer.RoomId, who: peer.Gen, section: u8, id: PublicationId,
+    shape: Option[Shape]) | PublishRemote(room: peer.RoomId, who: peer.Gen, section: u8,
+    id: PublicationId, shape: Shape, via: u16) | Subscribe(room: peer.RoomId, who: peer.Gen,
+    p: PublicationId, section: u8, target: Target) | Retarget(room: peer.RoomId, who: peer.Gen,
+    p: PublicationId, target: Target) | Rebind(room: peer.RoomId, who: peer.Gen,
+    from: PublicationId, to: PublicationId, target: Target) | Unsubscribe(room: peer.RoomId,
+    who: peer.Gen, p: PublicationId) | Leave(room: peer.RoomId, who: peer.Gen) | Revoke(
+    room: peer.RoomId, id: u64, epoch: u64) | Suspend(room: peer.RoomId, cause: Cause, on: bool)
+    | SetLease(room: peer.RoomId, lease: RoutingLease) | Playout(room: peer.RoomId, who: peer.Gen,
+    p: PublicationId, delay: Option[peer.Delay])
 
 /// What a unit answers when it has applied a change.
-pub type Answer: cross = Done | Shaped(id: PublicationId, shape: Shape)
+pub type Answer: cross = Done | Shaped(id: PublicationId, shape: Shape) | Bound(peer.BindingSource)
+    | Stopped(peer.TrackStop) | Collision(u64) | Extended(Shared[peer.OfferAnswer])
 
 /// The control inboxes' messages: the control unit's changes, each room's in that
 /// room's order, and each unit's acknowledgement once it has applied one. `seq`
@@ -294,9 +299,7 @@ pub type Control: cross = Order(room: peer.RoomId, seq: u64, change: Change) | A
 /// participant's generation:
 ///
 /// - `Offer`: the re-offer after a collision, its SDP in `packet`.
-/// - `Shut`: a refused re-offer closed the session.
-/// - `Answer`: the participant's answer to it, from the control unit to the home unit,
-///   its SDP in `packet`.
+/// - `Shut`: the home could not construct a required offer.
 pub type Carry: cross = Media(room: peer.RoomId, publication: PublicationId, src: peer.Gen,
     m: peer.MediaIn, handle: u64, fresh: bool, speaking: bool, rate: u64, dropped: u8)
     | RemoteMedia(room: peer.RoomId, publication: PublicationId, src: peer.Gen, encoding: u8,
@@ -309,8 +312,7 @@ pub type Carry: cross = Media(room: peer.RoomId, publication: PublicationId, src
     dst: peer.Gen, ask: peer.RepairAsk) | Key(room: peer.RoomId, publication: PublicationId,
     encoding: u8, why: rtp.loss.Why) | Sender(room: peer.RoomId, publication: PublicationId,
     owner: peer.Gen, source: u32, info: rtp.rtcp.SenderInfo) | Offer(room: peer.RoomId,
-    src: peer.Gen, version: u64) | Shut(room: peer.RoomId, src: peer.Gen) | Answer(
-    room: peer.RoomId, dst: peer.Gen, version: u64)
+    src: peer.Gen, version: u64) | Shut(room: peer.RoomId, src: peer.Gen)
 
 /// One media-inbox message: what it is, and the plaintext it carries (empty for
 /// `Ask`, `Key` and `Sender`).

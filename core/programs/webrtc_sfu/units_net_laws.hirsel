@@ -429,7 +429,7 @@ fn sim_net_with(tasks: Tasks, seed: u64, loss_ppm: u64, delay_ns: u64) -> (Net, 
 
 fn ok_or_say(a: Result[router.Answer, router.RouterError], take what: String) -> router.Answer {
     match a {
-        Ok(v) => v,
+        Ok(v) => clone(v),
         Error(e) => {
             let mut m = string.from(what)
             string.push(mut m, match e {

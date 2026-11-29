@@ -8,7 +8,8 @@ pub type Signal: codec + send = Offer(u64, Bytes) | Answer(u64, Bytes) | Candida
     | EndOfCandidates | Glare(u64) | Subscribe(u64, router.Target) | Target(u64, router.Target)
     | Unsubscribe(u64) | Published(u64, u64, u8, u8) | Unpublished(u64) | Layers(u64, u8)
     | Speakers(List[u64], u8) | Fenced(u64, u64) | Refused(u32, Request) | Servers(Bytes, Bytes)
-    | Subscribed(u64, u8, Bytes, u64)
+    | Subscribed(u64, u8, Bytes, u64, peer.BindingSource) | Unsubscribed(u64, peer.TrackStop)
+    | Targeted(u64)
 
 /// The request a refusal answers. Publication operations carry their publication ID.
 pub type Request: key + codec + send = ForJoin | ForOffer(u64) | ForAnswer(u64) | ForSubscribe(u64)
@@ -61,14 +62,6 @@ pub type Build: cross {
     ice_pwd: Bytes
 }
 
-/// What the home unit made of a `Build`: the answer's SDP text, the sections the peer
-/// sends on (publications) and the sections the server may send on, with their kind.
-pub type Built: cross {
-    answer: Bytes,
-    recvs: List[u8],
-    sends: List[(u8, sdp.Media, sdp.Id)]
-}
-
 /// Codes of `Refused` (RTC-8 Refusals): the `RouterError` tag, from 1, 0 for a
 /// signal the adapter does not take from a client, 11 for an offer longer than
 /// `OFFER_MAX`, and 12 when a peer without publish rights offers a sending section.
@@ -98,7 +91,8 @@ type Seat {
     home: u16,
     version: u64,
     offer_digest: Inline[u8, 32],
-    initial_answer: Bytes,
+    pending_offer: Option[(u64, Inline[u8, 32])],
+    last_answer: Bytes,
     // Sections the server may send on and those it sends on now (publication id).
     sends: List[(u8, sdp.Media, sdp.Id)],
     subs: List[(u64, u8)],
@@ -121,7 +115,8 @@ type Pub {
 // What to do with a control call's answer.
 type After = BridgeSeated | BridgeLeft | BridgeSubscribed | Quiet | Admitted(peer.Gen, u64, Bytes,
     List[u8]) | Discard | Opening | Ended | Fence(u32, peer.Gen) | Announced(peer.Gen, u8)
-    | Subscribing(peer.Gen, u64, u8, sdp.Id) | Unsubscribed(peer.Gen, u64) | Changed(peer.Gen, u64)
+    | Subscribing(peer.Gen, u64, u8, sdp.Id) | Unsubscribing(peer.Gen, u64) | Changed(peer.Gen, u64)
+    | OfferedByPeer(peer.Gen, u64, Inline[u8, 32]) | Settling(peer.Gen, u64)
 
 type Job {
     change: router.Change,
@@ -185,8 +180,6 @@ pub opaque type Adapter[M] {
     // the build came back.
     gone: List[(peer.Gen, u16)],
     builds: List[Build],
-    // Answers to re-offers, for the control unit's router at the next `step`.
-    answers: List[(peer.Gen, u64, Bytes)],
     // The relay this room's admissions get TURN credentials for, the wall clock in
     // Unix seconds the driver last gave, and revokes for the relay place.
     relaying: Option[Relaying],
@@ -211,8 +204,8 @@ pub fn adapter[M: codec](room: peer.RoomId, limits: router.RoomLimits, take embe
         former: list.new(), incarnation: None, applied: 0, seats: list.new(), epoch: 0,
         pubs: list.new(), bridge: None, bridge_serial: 0, bridge_events: list.new(),
         signaling: Live, calling: None, jobs: take jobs, fencing: list.new(), gone: list.new(),
-        builds: list.new(), answers: list.new(), relaying: None, unix_s: 0, revokes: list.new(),
-        life: Serving, opening: None, refused: false)
+        builds: list.new(), relaying: None, unix_s: 0, revokes: list.new(), life: Serving,
+        opening: None, refused: false)
 }
 
 /// Bind the session profile's `sdp_limit`: a longer offer is refused with code 11
@@ -494,8 +487,8 @@ fn admit_new[M](mut a: Adapter[M], peer: u32, take caller: store.Caller, mut out
     }
     list.push(mut a.seats, Seat(peer: peer, caller: take caller, rights: grant, id: id,
         epoch: a.epoch, stage: Waiting, home: 0, version: 0, offer_digest: [0; 32],
-        initial_answer: list.new(), sends: list.new(), subs: list.new(), offered: None,
-        ice: take ice))
+        pending_offer: None, last_answer: list.new(), sends: list.new(), subs: list.new(),
+        offered: None, ice: take ice))
     // A joining peer learns the publications made before it joined (RTC-8 Joining).
     for p in a.pubs {
         to_peer(a, peer, Published(int.widen(p.peer), p.id, kind_of(p.media), p.encodings), mut out)
@@ -556,7 +549,7 @@ fn end_seat[M](mut a: Adapter[M], i: u64, mut out: Output[M]) {
     }
 }
 
-// RTC-4's refused re-offer: the session closes and the participant renegotiates by
+// A required offer could not be made or delivered. The participant renegotiates by
 // rejoining. Its admission at the old epoch is revoked as `end_seat` revokes it, and
 // the seat waits at the next epoch for the peer's fresh offer.
 fn rejoin_seat[M](mut a: Adapter[M], i: u64, mut out: Output[M]) {
@@ -572,7 +565,8 @@ fn rejoin_seat[M](mut a: Adapter[M], i: u64, mut out: Output[M]) {
     a.seats[i].epoch = a.epoch
     a.seats[i].stage = Waiting
     a.seats[i].offered = None
-    a.seats[i].initial_answer = list.new()
+    a.seats[i].pending_offer = None
+    a.seats[i].last_answer = list.new()
     list.clear(mut a.seats[i].sends)
     list.clear(mut a.seats[i].subs)
 }
@@ -606,7 +600,7 @@ fn offer_publishes(offer: sdp.Description) -> bool {
 
 /// The home unit's outcome for a `Build`: the session is parked there under `who`, or
 /// the build failed and nothing is parked.
-pub fn built[M](mut a: Adapter[M], who: peer.Participant, take result: Result[Built,
+pub fn built[M](mut a: Adapter[M], who: peer.Participant, take result: Result[peer.OfferAnswer,
     router.RouterError], mut out: Output[M]) {
     if who.room != a.room || a.life != Serving {
         return
@@ -640,7 +634,7 @@ pub fn built[M](mut a: Adapter[M], who: peer.Participant, take result: Result[Bu
     let p = a.seats[i].peer
     match take result {
         Ok(take b) => {
-            let Built(answer: take answer, recvs: take recvs, sends: take sends) = take b
+            let peer.OfferAnswer(answer: take answer, recvs: take recvs, sends: take sends) = take b
             a.seats[i].sends = take sends
             a.seats[i].stage = Admitting
             let home = a.seats[i].home
@@ -704,7 +698,7 @@ pub fn step[M: codec](mut a: Adapter[M], mut l: Ledger[M], mut u: units.Unit, no
                 to_room(a, Speakers(speakers, n), mut out)
             },
             // A re-offer after a collision goes to its peer. While the room is lost it
-            // cannot, so the session is treated as refused and rejoins.
+            // cannot, so the participant rejoins.
             Offer(who: who, version: version, text: take text) => {
                 let Some(i) = seat_of(a, who.gen) else {
                     continue
@@ -727,16 +721,12 @@ pub fn step[M: codec](mut a: Adapter[M], mut l: Ledger[M], mut u: units.Unit, no
     if let Some(take x) = faulted {
         return Error(take x)
     }
-    // An answer whose participant is fenced or gone goes nowhere.
-    for take (g, version, take text) in replace(mut a.answers, list.new()) {
-        let _ = units.answer_reoffer(mut u, a.room, g, version, take text)
-    }
     while !busy(a) && list.len(a.jobs) != 0 {
-        let Job(change: c, after: after) = list.remove(mut a.jobs, 0)
+        let Job(change: take c, after: after) = list.remove(mut a.jobs, 0)
         if !remote_reserved(mut a, mut l, c, mut out) {
             continue
         }
-        units.begin(mut u, now, c)?
+        units.begin(mut u, now, take c)?
         a.calling = Some(after)
     }
     Ok(())
@@ -747,7 +737,7 @@ pub fn step[M: codec](mut a: Adapter[M], mut l: Ledger[M], mut u: units.Unit, no
 // ledger has no room for is refused to the peer and never posted.
 fn remote_reserved[M](mut a: Adapter[M], mut l: Ledger[M], c: router.Change, mut out: Output[M]) ->
     bool {
-    let Subscribe(room: _, who: g, p: PublicationId(id), section: _, target: _) = c else {
+    let Subscribe(room: _, who: g, p: PublicationId(id), section: _, target: _) = view (c) else {
         return true
     }
     let Some(si) = seat_of(a, g) else {
@@ -831,7 +821,7 @@ fn answered[M](mut a: Adapter[M], mut l: Ledger[M], take after: After, take answ
             match answer {
                 Ok(_) => {
                     a.seats[i].stage = Live
-                    a.seats[i].initial_answer = copied(sdp_text)
+                    a.seats[i].last_answer = copied(sdp_text)
                     to_peer(a, p, Answer(version, sdp_text), mut out)
                     if a.seats[i].rights.publish {
                         for k in recvs {
@@ -867,8 +857,44 @@ fn answered[M](mut a: Adapter[M], mut l: Ledger[M], take after: After, take answ
                         mut out)
                     bridge_subscribe(mut a, id)
                 },
-                Ok(Done) => (),
+                Ok(_) => (),
                 Error(e) => to_peer(a, p, Refused(code(e), ForPublish(section)), mut out),
+            }
+        },
+        OfferedByPeer(g, v, digest) => {
+            let Some(i) = seat_of(a, g) else {
+                return
+            }
+            let p = a.seats[i].peer
+            a.seats[i].pending_offer = None
+            match answer {
+                Ok(Extended(extension)) => {
+                    a.seats[i].version = v
+                    a.seats[i].offer_digest = digest
+                    a.seats[i].last_answer = clone(extension.answer)
+                    for send in extension.sends {
+                        list.push(mut a.seats[i].sends, send)
+                    }
+                    to_peer(a, p, Answer(v, clone(extension.answer)), mut out)
+                    for k in extension.recvs {
+                        list.push(mut a.jobs, Job(change: Publish(room: a.room, who: g, section: k,
+                            id: PublicationId(0), shape: None), after: Announced(g, k)))
+                    }
+                },
+                Ok(Collision(offered)) => to_peer(a, p, Glare(offered), mut out),
+                Ok(_) => fail("the home returned no SDP decision"),
+                Error(e) => to_peer(a, p, Refused(code(e), ForOffer(v)), mut out),
+            }
+        },
+        Settling(g, v) => {
+            let Some(i) = seat_of(a, g) else {
+                return
+            }
+            if let Error(e) = answer {
+                let p = a.seats[i].peer
+                to_peer(a, p, Refused(code(e), ForAnswer(v)), mut out)
+            } else if a.seats[i].offered == Some(v) {
+                a.seats[i].offered = None
             }
         },
         Subscribing(g, id, k, mid) => {
@@ -882,6 +908,9 @@ fn answered[M](mut a: Adapter[M], mut l: Ledger[M], take after: After, take answ
                     to_peer(a, p, Refused(code(e), ForSubscribe(id)), mut out)
                 }
             } else if let Some(i) = seat_of(a, g) {
+                let Ok(Bound(source)) = answer else {
+                    fail("the subscribing home returned no track identity")
+                }
                 let p = a.seats[i].peer
                 if pub_at(a, id) == None {
                     to_peer(a, p, Refused(code(NoPublication), ForSubscribe(id)), mut out)
@@ -890,19 +919,22 @@ fn answered[M](mut a: Adapter[M], mut l: Ledger[M], take after: After, take answ
                     for n in 0u8 .. mid.len {
                         list.push(mut name, mid.name[n])
                     }
-                    to_peer(a, p, Subscribed(id, k, take name, a.seats[i].epoch), mut out)
+                    to_peer(a, p, Subscribed(id, k, take name, a.seats[i].epoch, source), mut out)
                 }
             }
         },
-        Unsubscribed(g, id) => match answer {
-            Ok(_) => {
+        Unsubscribing(g, id) => match answer {
+            Ok(Stopped(stop)) => {
                 release_remote(mut l, a.room, g, id)
                 if let Some(i) = seat_of(a, g) {
                     list.retain(mut a.seats[i].subs, scoped fn(x: (u64, u8)) -> bool {
                         x.0 != id
                     })
+                    let p = a.seats[i].peer
+                    to_peer(a, p, Unsubscribed(id, stop), mut out)
                 }
             },
+            Ok(_) => fail("the unsubscribing home returned no packet bound"),
             Error(e) => {
                 if let Some(i) = seat_of(a, g) {
                     let p = a.seats[i].peer
@@ -911,10 +943,11 @@ fn answered[M](mut a: Adapter[M], mut l: Ledger[M], take after: After, take answ
             },
         },
         Changed(g, id) => {
-            if let Error(e) = answer {
-                if let Some(i) = seat_of(a, g) {
-                    let p = a.seats[i].peer
-                    to_peer(a, p, Refused(code(e), ForTarget(id)), mut out)
+            if let Some(i) = seat_of(a, g) {
+                let p = a.seats[i].peer
+                match answer {
+                    Ok(_) => to_peer(a, p, Targeted(id), mut out),
+                    Error(e) => to_peer(a, p, Refused(code(e), ForTarget(id)), mut out),
                 }
             }
         },

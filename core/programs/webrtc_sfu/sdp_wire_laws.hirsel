@@ -355,7 +355,7 @@ fn handshake(seed: u64, offer_bytes: Bytes, who: peer.Participant, client: Addr,
         n.remote_fingerprint[i] = d[i]
     }
     let mut p = result.unwrap(peer.open(take local, take server_id, provide.random(seed + 2),
-        server_addr(), limits, n, who))
+        server_addr(), limits, shared.new(sdp.default_policy()), n, who))
     let mut out = result.unwrap(peer.outbox(65536, 64))
     let mut pkt: Bytes = list.with_capacity(576)
     list.fill(mut pkt, 576, 0)

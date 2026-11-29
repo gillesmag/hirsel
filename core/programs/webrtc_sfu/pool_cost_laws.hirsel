@@ -268,9 +268,10 @@ fn open_charge(s: Filled, seed: u64) -> u64 {
     let empty = bound bytes most {
         room_left(most)
     }
+    let policy = shared.new(sdp.default_policy())
     let held = bound bytes most {
         let p = peer.open(take local, take server_id, provide.random(seed + 2), server_addr(),
-            s.session, n, who)
+            s.session, take policy, n, who)
         let h = room_left(most)
         let _ = p
         h
@@ -596,7 +597,7 @@ fn opened_at(s: Filled, sdp_limit: u32, seed: u64) -> Result[(), peer.PeerError]
     limits.session_profile.sdp_limit = sdp_limit
     let who = peer.Participant(gen: gen_of(1), room: room_id())
     let _ = peer.open(take local, take server_id, provide.random(seed + 2), server_addr(), limits,
-        n, who)?
+        shared.new(sdp.default_policy()), n, who)?
     Ok(())
 }
 

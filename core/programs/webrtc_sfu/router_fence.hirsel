@@ -74,6 +74,7 @@ pub fn room_full(r: Router, room: peer.RoomId) -> Option[u64] {
 /// The room a change names: every change names exactly one.
 pub fn change_room(c: Change) -> peer.RoomId {
     match c {
+        Negotiate(room: room, ..) => room,
         Open(room: room, ..) => room,
         Close(room: room) => room,
         Admit(who: who, ..) => who.room,
@@ -218,6 +219,7 @@ pub fn purge_for_send(r: Router, mut out: peer.Outbox) -> u64 {
 /// that touches no session goes first to this unit.
 pub fn first(r: Router, c: Change) -> u16 {
     let (room, who) = match c {
+        Negotiate(room: room, who: w, ..) => (room, w),
         Admit(who: _, home: h) => return h,
         Publish(room: room, who: w, ..) => (room, w),
         Subscribe(room: room, who: w, ..) => (room, w),
@@ -270,6 +272,37 @@ pub fn apply_with_fmtp(mut r: Router, now: u64, take c: Change, fmtp: Option[Sha
 fn change(mut r: Router, now: u64, take c: Change, fmtp: Option[Shared[Bytes]],
     mut out: peer.Outbox) -> Result[Answer, RouterError] {
     match take c {
+        Negotiate(room: room, who: who, input: input) => {
+            let Some(si) = seat_at(r, room, who) else {
+                return Error(NoParticipant)
+            }
+            if r.roster[si].home != r.unit {
+                return Ok(Done)
+            }
+            let Some(mi) = member_at(r, room, who) else {
+                return Error(NoParticipant)
+            }
+            match input {
+                ClientOffer(text, allowed) => {
+                    if let Some(v) = peer.outstanding(r.members[mi].session) {
+                        return Ok(Collision(v))
+                    }
+                    let next = peer.extend(mut r.members[mi].session, text, allowed) ?=> |e| Peer(e)
+                    Ok(Extended(shared.new(take next)))
+                },
+                ClientAnswer(v, text) => {
+                    answer_reoffer(mut r, room, who, v, text)?
+                    Ok(Done)
+                },
+                Declined(v) => {
+                    peer.decline(mut r.members[mi].session, v) ?=> |e| Peer(e)
+                    if peer.reoffer_due(r.members[mi].session) {
+                        reoffer(mut r, room, who)
+                    }
+                    Ok(Done)
+                },
+            }
+        },
         Open(room: room, limits: limits) => {
             open(mut r, room, limits)?
             Ok(Done)
@@ -312,6 +345,12 @@ fn change(mut r: Router, now: u64, take c: Change, fmtp: Option[Shared[Bytes]],
         },
         Subscribe(room: room, who: who, p: p, section: section, target: target) => {
             add_down(mut r, room, who, p, section, target, now, mut out)?
+            if let Some(mi) = member_at(r, room, who) {
+                let di = option.unwrap(down_at(r, room, who, p))
+                let source = option.unwrap(peer.binding_source(r.members[mi].session,
+                    r.downs[di].track))
+                return Ok(Bound(source))
+            }
             Ok(Done)
         },
         Retarget(room: room, who: who, p: p, target: target) => {
@@ -323,8 +362,16 @@ fn change(mut r: Router, now: u64, take c: Change, fmtp: Option[Shared[Bytes]],
             Ok(Done)
         },
         Unsubscribe(room: room, who: who, p: p) => {
+            let mut answer: Answer = Done
+            if let Some(mi) = member_at(r, room, who) {
+                let Some(di) = down_at(r, room, who, p) else {
+                    return Error(NoPublication)
+                }
+                let stop = peer.track_stop(r.members[mi].session, r.downs[di].track) ?=> |e| Peer(e)
+                answer = Stopped(stop)
+            }
             remove_down(mut r, room, who, p)?
-            Ok(Done)
+            Ok(answer)
         },
         Leave(room: room, who: who) => {
             let Some(si) = seat_at(r, room, who) else {

@@ -69,8 +69,8 @@ fn settle_four(mut f: Four, now: u64, take c: router.Change, mut log: List[Wire]
         write(mut f.u2, now, 0, false, mut log, mut held, false)
         write(mut f.u3, now, 0, false, mut log, mut held, false)
         write(mut f.u0, now, 0, false, mut log, mut held, false)
-        if let Some(a) = units.finished(mut f.u0, room) {
-            return result.unwrap(a)
+        if let Some(take a) = units.finished(mut f.u0, room) {
+            return result.unwrap(take a)
         }
     }
     fail("a control call did not finish")

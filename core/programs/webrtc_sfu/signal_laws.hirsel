@@ -31,8 +31,11 @@ type Sig {
     glare: List[(u32, u64)],
     answered: List[u32],
     answers: List[(u32, u64, Bytes)],
-    subscribed: List[(u32, u64, u8, Bytes, u64)],
+    subscribed: List[(u32, u64, u8, Bytes, u64, peer.BindingSource)],
+    stopped: List[(u32, u64, peer.TrackStop)],
+    targeted: List[(u32, u64)],
     offers: List[(u32, u64)],
+    offered_sdp: List[(u32, u64, Bytes)],
     settled: List[(u32, u64)],
     // Published sent to one peer (to, owner, publication), and every Unpublished.
     told: List[(u32, u32, u64)],
@@ -94,13 +97,18 @@ fn read_room_out(mut r: Sig) {
                 Published(q, id, _, _) => list.push(mut r.told, (p, int.narrow(q), id)),
                 Refused(c, req) => list.push(mut r.refused, (p, c, req)),
                 Glare(v) => list.push(mut r.glare, (p, v)),
-                Subscribed(id, section, take mid, epoch) => list.push(mut r.subscribed, (p, id,
-                    section, take mid, epoch)),
+                Subscribed(id, section, take mid, epoch, source) => list.push(mut r.subscribed, (p,
+                    id, section, take mid, epoch, source)),
+                Unsubscribed(id, stop) => list.push(mut r.stopped, (p, id, stop)),
+                Targeted(id) => list.push(mut r.targeted, (p, id)),
                 Answer(v, take text) => {
                     list.push(mut r.answered, p)
                     list.push(mut r.answers, (p, v, take text))
                 },
-                Offer(v, _) => list.push(mut r.offers, (p, v)),
+                Offer(v, take text) => {
+                    list.push(mut r.offers, (p, v))
+                    list.push(mut r.offered_sdp, (p, v, take text))
+                },
                 _ => (),
             },
         }
@@ -124,8 +132,8 @@ fn serve_builds(mut r: Sig) waits {
     for take b in signal.home_builds(mut r.a, mut r.l, mut r.out) {
         let Party(id: take unit_id, certificate: _) = party(16100)
         let built = signal.build(signal.Home(id: take unit_id, at: r.h.addrs[b.home],
-            policy: sdp.default_policy(), limits: peer.PeerLimits(sections: 8, down_tracks: 4,
-            rtx_bytes: 1048576, pacer_packets: 64, start_bps: 300000,
+            policy: shared.new(sdp.default_policy()), limits: peer.PeerLimits(sections: 8,
+            down_tracks: 4, rtx_bytes: 1048576, pacer_packets: 64, start_bps: 300000,
             dtls_transport: peer.DTLS_DEFAULT, repair_profile: peer.DEFAULT_REPAIR,
             rtp_profile: peer.DEFAULT_RTP_PROFILE, session_profile: peer.DEFAULT_SESSION)),
             provide.random(16200), b)
@@ -274,6 +282,7 @@ fn settle_offers(mut r: Sig, from: u64) waits {
         for _ in 0u64 .. 8 {
             turn_all(mut r)
         }
+        until_idle(mut r)
         let end = list.len(r.offers)
         if end == next {
             if list.len(r.fenced) != fenced || list.len(r.refused) != refused {
@@ -320,9 +329,9 @@ fn adapter_room(net: Net, clock: Clock, seed: u64, loss: Loss) -> Sig waits {
     result.unwrap(signal.reserve_room(mut l, room_id(), revoke_limits()))
     Sig(h: take h, a: take a, l: take l, out: signal.output(law_client()), members: list.new(),
         pubs: list.new(), fenced: list.new(), refused: list.new(), glare: list.new(),
-        answered: list.new(), answers: list.new(), subscribed: list.new(), offers: list.new(),
-        settled: list.new(), told: list.new(), unpublished: list.new(), loss: loss,
-        revoking: list.new())
+        answered: list.new(), answers: list.new(), subscribed: list.new(), stopped: list.new(),
+        targeted: list.new(), offers: list.new(), offered_sdp: list.new(), settled: list.new(),
+        told: list.new(), unpublished: list.new(), loss: loss, revoking: list.new())
 }
 
 fn seam_on(mut h: Hall, k: u16, limit: u64) {
@@ -667,9 +676,7 @@ fn loss_run(net: Net, clock: Clock, loss: Loss) waits {
 
 // RTC-4 through the adapter: peer 2, on unit 1, sends on the down-track SSRC it
 // receives peer 1 on. Unit 1 raises the re-offer, which reaches unit 0 as a carry and
-// peer 2 as one `Offer`; peer 2 answers it at the wrong version, so the answer crosses
-// back to unit 1 and the refusal's `Shut` returns to unit 0. The adapter revokes the
-// admission and peer 2 rejoins on its id at the next epoch.
+// peer 2 as one offer. Glare and invalid answers preserve that offer for a valid answer.
 fn reoffer_run(net: Net, clock: Clock) waits {
     let mut r = opened_room(net, clock, 16000, Continued)
     chatter_all(mut r, 20)
@@ -677,7 +684,6 @@ fn reoffer_run(net: Net, clock: Clock) waits {
     if two.home != 1 {
         fail("peer 2 is not on unit 1")
     }
-    let Gen(id: id, epoch: epoch) = two.gen
     let (m, _) = down_track(r, 2, 1)
     let clash = tagged(mut r.h.peers[two.index].c.cs, m, 7, mark_for(2))
     let before = list.len(r.offers)
@@ -706,48 +712,27 @@ fn reoffer_run(net: Net, clock: Clock) waits {
         fail("the glare reply did not name peer 2's outstanding server offer")
     }
     say_as(mut r, 2, Answer(version + 1, b"answer"))
+    say_as(mut r, 2, Answer(version, b"malformed"))
+    until_idle(mut r)
+    if list.len(r.refused) != 2 {
+        fail("expected two refused answers")
+    }
+    let (_, _, stale) = r.refused[0]
+    let (_, _, malformed) = r.refused[1]
+    if stale != ForAnswer(version + 1) || malformed != ForAnswer(version) {
+        fail("invalid answers lost their request correlation")
+    }
+    say_as(mut r, 2, Answer(version, browser_answer(2)))
+    let at = list.len(r.h.seen)
     talk_through(mut r)
-    let mut fenced_at = list.len(r.h.seen)
-    let mut n = 0u64
-    for (q, e, at) in r.fenced {
-        if q == 2 {
-            if e != epoch {
-                fail("Fenced named another epoch than the refused admission's")
-            }
-            fenced_at = at
-            n += 1
-        } else {
-            fail("a peer other than 2 was fenced")
-        }
+    if list.len(r.refused) != 2 || list.len(r.fenced) != 0 || list.len(r.offers) != before + 1 {
+        fail("the valid glare answer did not settle the outstanding offer")
     }
-    if n != 1 {
-        fail("the refused re-offer did not fence peer 2 exactly once")
-    }
-    for k in 0u16 .. 3u16 {
-        if !router.fenced(router_on(r.h, k), room_id(), two.gen) {
-            fail("the refused admission was not fenced on every unit")
-        }
-    }
-    for i in fenced_at .. list.len(r.h.seen) {
-        let s = r.h.seen[i]
-        if s.kind == KIND_RTP && (s.to == addr_of(2) || s.mark == mark_for(2)) {
-            fail("media reached or left peer 2 after its fence")
-        }
-    }
-    for (a, b) in[(1u32, 3u32), (3u32, 1u32)] {
+    for (a, b) in[(1u32, 2u32), (2u32, 1u32), (1u32, 3u32), (3u32, 1u32)] {
         let (ssrc, _) = down_track(r, a, b)
-        if !reaches_from(r.h, fenced_at, a, ssrc, b) {
-            fail("media between peers 1 and 3 stopped at the revoke")
+        if !reaches_from(r.h, at, a, ssrc, b) {
+            fail("an invalid answer interrupted an established subscription")
         }
-    }
-    say_as(mut r, 2, Offer(1, unit_offer(2, b"96", b"97", b"1", b"3")))
-    let builds = signal.home_builds(mut r.a, mut r.l, mut r.out)
-    if list.len(builds) != 1 {
-        fail("peer 2's fresh offer asked no single build")
-    }
-    let Gen(id: again, epoch: next) = builds[0].who.gen
-    if again != id || next <= epoch {
-        fail("peer 2 did not rejoin on its id at a later epoch")
     }
     let Sig(h: take h, ..) = take r
     close_hall(take h)
@@ -773,15 +758,10 @@ fn reoffer_run(net: Net, clock: Clock) waits {
 /// peer 10, holds no seat for 9 or 10; in (g) a message in the
 /// Part is `Refused(Suspended)`. Seeded: (b) is red on a scratch roster seeded from
 /// the pre-gap one, (c) on a comparison made at the Part head.
-/// bug (re-offer): the adapter drops a re-offer raised on another unit, keeps a
-/// participant whose re-offer was refused, rejoins it on another id, or lets a
-/// colliding client offer replace the outstanding server offer.
-/// oracle: RTC-4 by hand: peer 2's packet on its down-track SSRC from peer 1 yields
-/// one `Offer` at origin version 2 to peer 2 only. RTC-2 gives its colliding offer
-/// `Glare(2)` and keeps the server offer outstanding. An answer at version 3 yields one
-/// `Fenced(2, e)` at peer 2's admitted epoch, fenced on all three units, after which
-/// no RTP goes to or comes from peer 2 while peers 1 and 3 keep reaching each other;
-/// peer 2's next offer builds at its id and an epoch above e.
+/// bug (re-offer): a colliding client offer replaces the server proposal, or a wrong
+/// version or malformed answer fences a live participant.
+/// oracle: the home raises one offer at the next origin version. Glare names it, each
+/// bad answer gets its correlated refusal, and the valid answer keeps all media flowing.
 @test
 fn signaling_loss_fails_closed(tasks: Tasks) -> Result[(), router.RouterError] waits {
     for loss in[Continued, Image, LeftInSnapshot, Stale, Incarnation, Headless, Unheralded] {

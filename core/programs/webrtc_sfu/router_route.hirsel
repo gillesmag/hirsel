@@ -153,7 +153,7 @@ fn reoffer(mut r: Router, room: peer.RoomId, who: peer.Gen) {
         return
     }
     let mut text: Bytes = list.new()
-    match peer.reoffer(mut r.members[mi].session, sdp.default_policy(), mut text) {
+    match peer.reoffer(mut r.members[mi].session, mut text) {
         Ok(None) => (),
         Ok(Some(version)) => {
             if r.unit == 0 {
@@ -167,8 +167,7 @@ fn reoffer(mut r: Router, room: peer.RoomId, who: peer.Gen) {
     }
 }
 
-// Tell the control unit that `who`'s re-offer was refused (RTC-4). Its adapter revokes
-// the participant, which closes the session, and the participant rejoins.
+// A local session unable to construct a required offer must rejoin.
 fn shut(mut r: Router, room: peer.RoomId, who: peer.Gen) {
     if r.unit == 0 {
         list.push(mut r.notices, Shut(who: peer.Participant(gen: who, room: room)))
@@ -177,37 +176,21 @@ fn shut(mut r: Router, room: peer.RoomId, who: peer.Gen) {
     }
 }
 
-/// Take the participant's answer to its re-offer (RTC-4) on the control unit and hand it
-/// to the session's home unit, which installs it or, refused, raises `Shut`. A fenced or
-/// unknown participant's answer is `Fenced` or `NoParticipant` and goes nowhere.
-pub fn answer_reoffer(mut r: Router, room: peer.RoomId, who: peer.Gen, version: u64,
-    take text: Bytes) -> Result[(), RouterError] {
+/// Install a matching answer at the participant's home. The control order delivers
+/// the SDP and returns the home result to the signaling adapter.
+pub fn answer_reoffer(mut r: Router, room: peer.RoomId, who: peer.Gen, version: u64, text: Bytes) ->
+    Result[(), RouterError] {
     if fenced(r, room, who) {
         return Error(Fenced)
     }
-    let Some(si) = seat_at(r, room, who) else {
+    let Some(mi) = member_at(r, room, who) else {
         return Error(NoParticipant)
     }
-    let home = r.roster[si].home
-    if home == r.unit {
-        settle_answer(mut r, room, who, version, text)
-    } else {
-        post(mut r, home, Answer(room: room, dst: who, version: version), shared.new(take text))
-    }
-    Ok(())
-}
-
-fn settle_answer(mut r: Router, room: peer.RoomId, who: peer.Gen, version: u64, text: Bytes) {
-    let Some(mi) = member_at(r, room, who) else {
-        return
-    }
-    if let Error(_) = peer.answer_reoffer(mut r.members[mi].session, version, text) {
-        shut(mut r, room, who)
-        return
-    }
+    peer.answer_reoffer(mut r.members[mi].session, version, text) ?=> |e| Peer(e)
     if peer.reoffer_due(r.members[mi].session) {
         reoffer(mut r, room, who)
     }
+    Ok(())
 }
 
 fn owned(r: Router, room: peer.RoomId, owner: peer.Gen, section: u8) -> Option[u64] {
@@ -702,7 +685,6 @@ pub fn carry_room(c: Carry) -> peer.RoomId {
         Sender(room: room, ..) => room,
         Offer(room: room, ..) => room,
         Shut(room: room, ..) => room,
-        Answer(room: room, ..) => room,
     }
 }
 
@@ -855,14 +837,6 @@ pub fn accept(mut r: Router, now: u64, take msg: Carried, mut out: peer.Outbox) 
             }
             list.push(mut r.notices, Offer(who: peer.Participant(gen: src, room: room),
                 version: version, text: clone(packet)))
-            Ok(())
-        },
-        Answer(room: room, dst: dst, version: version) => {
-            if fenced_at(r, ri, dst) || member_at(r, room, dst) == None {
-                count_stale(mut r, Some(ri))
-                return Ok(())
-            }
-            settle_answer(mut r, room, dst, version, packet)
             Ok(())
         },
         Shut(room: room, src: src) => {

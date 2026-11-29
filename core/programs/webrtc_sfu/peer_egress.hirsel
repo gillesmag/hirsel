@@ -680,6 +680,44 @@ fn emit(mut p: PeerSession, now: u64, q: Paced, mut out: Outbox) -> Result[(), P
     Ok(())
 }
 
+/// Inclusive SRTP packet index for each SSRC at track retirement.
+pub type StreamStop: key + codec + send {
+    ssrc: u32,
+    index: Option[u64]
+}
+
+pub type TrackStop: key + codec + send {
+    primary: StreamStop,
+    rtx: Option[StreamStop],
+    fec: Option[StreamStop]
+}
+
+fn stream_stop(p: PeerSession, ssrc: u32) -> StreamStop {
+    let index = match p.phase {
+        MediaReady(s) => srtp.sealed_index(s, ssrc),
+        _ => None,
+    }
+    StreamStop(ssrc: ssrc, index: index)
+}
+
+pub fn track_stop(p: PeerSession, track: u16) -> Result[TrackStop, PeerError] {
+    if let Failed(reason) = p.phase {
+        return Error(Srtp(reason))
+    }
+    let Some(t) = track_index(p, track) else {
+        return Error(Closed)
+    }
+    let rtx = match track_rtx_ssrc(p, t) {
+        Some(id) => Some(stream_stop(p, id)),
+        None => None,
+    }
+    let fec = match track_fec_ssrc(p, t) {
+        Some(id) => Some(stream_stop(p, id)),
+        None => None,
+    }
+    Ok(TrackStop(primary: stream_stop(p, p.tracks[t].ssrc), rtx: rtx, fec: fec))
+}
+
 /// End a down-track (RTC-7 step 3), dropping its state and its queued packets.
 pub fn end_track(mut p: PeerSession, track: u16) {
     let Some(t) = track_index(p, track) else {

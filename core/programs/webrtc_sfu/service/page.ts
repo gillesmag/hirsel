@@ -1,5 +1,5 @@
 // The browser end of the SFU deployment (webrtc.md N1). The page joins the service's room
-// through the shared client SDK, offers once with its publishing and receiving sections,
+// through the shared client SDK, offers its initial sections and adds receive sections on demand,
 // and answers the service's re-offers. Signals travel as `signal.Signal` room messages
 // (RTC-8). `window.n1` is what the N1 harness drives; the buttons drive the same calls.
 // Written by `hirsel sdk ts` (the client SDK and this place's bindings); run.py points esbuild there.
@@ -19,7 +19,7 @@ export interface Start {
   turn?: string;
   audio?: boolean;
   video?: boolean;
-  // Sections the page receives on: one per subscription it may make.
+  // Receive sections to include in the initial offer.
   receiveAudio?: number;
   receiveVideo?: number;
   // The audio level of the published tone, 0 to 1 (0 is silence).
@@ -35,13 +35,21 @@ let pc: RTCPeerConnection | undefined;
 let service: number | undefined;
 let held: MediaStream | undefined;
 let servers: {username: string; credential: string} | undefined;
-const initialVersion = 1n;
-let answered = false;
-let applyingAnswer = false;
-let offerError: string | undefined;
+let clientVersion = 0n;
+let serverAnswered = 0n;
+type Proposal = {version: bigint; accepted?: boolean; glare?: bigint; error?: string};
+let proposal: Proposal | undefined;
+let descriptions = Promise.resolve();
+let subscriptions = Promise.resolve();
+
+function serializeDescription(work: () => Promise<void>) {
+  const next = descriptions.then(work);
+  descriptions = next.catch(error => note(String(error)));
+  return next;
+}
 let gain: GainNode | undefined;
 let voice: MediaStreamTrack | undefined;
-const subs: {id: bigint; kind: 'audio' | 'video'; mid: string; section: number; generation: string}[] = [];
+const subs: {id: bigint; kind: 'audio' | 'video'; mid: string; section: number; generation: string; primary: number; rtx?: number; version: string}[] = [];
 const pending = new Map<bigint, {kind: 'audio' | 'video'; error?: string}>();
 const waiters: (() => void)[] = [];
 
@@ -86,25 +94,38 @@ async function onSignal(from: number, s: Signal, direct: boolean) {
       break;
     }
     case 'Answer': {
-      if (from !== service || !direct || !pc || values[0] !== initialVersion || answered || applyingAnswer) break;
-      applyingAnswer = true;
-      try {
-        await pc.setRemoteDescription({type: 'answer', sdp: dec.decode(values[1] as Uint8Array)});
-        answered = true;
-      } catch (error) {
-        offerError = String(error);
-      } finally {
-        applyingAnswer = false;
-      }
+      if (from !== service || !direct) break;
+      await serializeDescription(async () => {
+        const request = proposal;
+        if (!pc || !request || request.version !== values[0] || request.glare || request.accepted) return;
+        try {
+          await pc.setRemoteDescription({type: 'answer', sdp: dec.decode(values[1] as Uint8Array)});
+          request.accepted = true;
+        } catch (error) {
+          request.error = String(error);
+        }
+      });
+      break;
+    }
+    case 'Glare': {
+      const version = values[0] as bigint;
+      if (direct && from === service && proposal && version > serverAnswered) proposal.glare = version;
       break;
     }
     case 'Offer': {
-      // The service's re-offer (RTC-4): answer it with the same version.
-      if (!direct || !pc) break;
-      await pc.setRemoteDescription({type: 'offer', sdp: dec.decode(values[1] as Uint8Array)});
-      const answer = await pc.createAnswer();
-      await pc.setLocalDescription(answer);
-      say({tag: 'Answer', values: [values[0], enc.encode(pc.localDescription!.sdp)]}, from);
+      if (!direct || from !== service) break;
+      await serializeDescription(async () => {
+        if (!pc) return;
+        const version = values[0] as bigint;
+        if (pc.signalingState === 'have-local-offer') {
+          if (proposal) proposal.glare = version;
+          await pc.setLocalDescription({type: 'rollback'});
+        }
+        await pc.setRemoteDescription({type: 'offer', sdp: dec.decode(values[1] as Uint8Array)});
+        await pc.setLocalDescription(await pc.createAnswer());
+        say({tag: 'Answer', values: [version, enc.encode(pc.localDescription!.sdp)]}, from);
+        serverAnswered = version;
+      });
       break;
     }
     case 'Published': {
@@ -119,8 +140,18 @@ async function onSignal(from: number, s: Signal, direct: boolean) {
       const id = values[0] as bigint;
       const request = pending.get(id);
       if (request && !request.error && !subs.some(s => s.id === id)) {
-        subs.push({id, kind: request.kind, section: Number(values[1]), mid: dec.decode(values[2] as Uint8Array), generation: String(values[3])});
+        const source = values[4] as {primary: number; rtx: {tag: 'None'} | {tag: 'Some'; value: number}; version: bigint};
+        subs.push({id, primary: source.primary, rtx: source.rtx.tag === 'Some' ? source.rtx.value : undefined,
+          version: String(source.version), kind: request.kind, section: Number(values[1]), mid: dec.decode(values[2] as Uint8Array), generation: String(values[3])});
       }
+      break;
+    }
+    case 'Unsubscribed': {
+      if (!direct || from !== service) break;
+      const id = values[0] as bigint;
+      const index = subs.findIndex(sub => sub.id === id);
+      if (index >= 0) subs.splice(index, 1);
+      pending.delete(id);
       break;
     }
     case 'Refused': {
@@ -129,7 +160,7 @@ async function onSignal(from: number, s: Signal, direct: boolean) {
       const id = parts(request)[0] as bigint;
       const reason = `refused ${request.tag} ${id ?? ''} (code ${values[0]})`;
       if (request.tag === 'ForSubscribe' && pending.has(id)) pending.get(id)!.error = reason;
-      if (request.tag === 'ForOffer' && id === initialVersion) offerError = reason;
+      if (request.tag === 'ForOffer' && proposal?.version === id) proposal.error = reason;
       note(reason);
       break;
     }
@@ -245,24 +276,7 @@ async function start(o: Start) {
   }
   for (let i = 0; i < (o.receiveAudio ?? 0); i++) pc.addTransceiver('audio', {direction: 'recvonly'});
   for (let i = 0; i < (o.receiveVideo ?? 0); i++) preferVp8(pc.addTransceiver('video', {direction: 'recvonly'}));
-  note('offering');
-  const offer = await pc.createOffer();
-  await pc.setLocalDescription(offer);
-  // The service builds no session from an offer past OFFER_MAX (RTC-8 Offer size).
-  const text = enc.encode(pc.localDescription!.sdp);
-  const size = text.length;
-  if (size > OFFER_MAX) {
-    throw new Error(`the offer SDP is ${size} bytes; the service takes at most ${OFFER_MAX}: keep each transceiver to Opus and VP8 with rtx (setCodecPreferences), or offer fewer receiving sections`);
-  }
-  const sendOffer = () => say({tag: 'Offer', values: [initialVersion, text]}, service);
-  sendOffer();
-  const retry = setInterval(() => { if (!answered && !offerError) sendOffer(); }, 2000);
-  try {
-    await until(() => answered || offerError !== undefined, 20000, 'the answer');
-    if (offerError) throw new Error(offerError);
-  } finally {
-    clearInterval(retry);
-  }
+  await offerSections();
   await until(() => pc!.connectionState === 'connected', 20000, 'DTLS');
   return {self: room.self, service};
 }
@@ -270,19 +284,67 @@ async function start(o: Start) {
 // signal.OFFER_MAX: the longest offer SDP the service builds a session from.
 const OFFER_MAX = 32000;
 
+async function offerSections() {
+  for (;;) {
+    const request: Proposal = {version: ++clientVersion};
+    proposal = request;
+    let retry: ReturnType<typeof setInterval> | undefined;
+    try {
+      await serializeDescription(async () => {
+        await pc!.setLocalDescription(await pc!.createOffer());
+        const text = enc.encode(pc!.localDescription!.sdp);
+        if (text.length > OFFER_MAX) throw new Error(`offer exceeds ${OFFER_MAX} bytes`);
+        const send = () => say({tag: 'Offer', values: [request.version, text]}, service);
+        send();
+        retry = setInterval(() => { if (!request.glare && !request.accepted && !request.error) send(); }, 2000);
+      });
+      await until(() => Boolean(request.accepted || request.glare || request.error), 20000, 'the answer');
+      if (request.error) throw new Error(request.error);
+      if (request.accepted) return;
+      await until(() => serverAnswered >= request.glare!, 20000, 'the server offer');
+    } finally {
+      clearInterval(retry);
+      await serializeDescription(async () => {
+        if (pc?.signalingState === 'have-local-offer') await pc.setLocalDescription({type: 'rollback'});
+      });
+      proposal = undefined;
+    }
+  }
+}
+
 function layer(encoding: number) {
   return {tag: 'Layer', values: [encoding, 0, 255]};
 }
 
-async function subscribe(publication: bigint | number, kind: 'audio' | 'video', encoding = 2) {
+function bindingInstalled(id: bigint) {
+  const sub = subs.find(s => s.id === id);
+  const origin = /^o=\S+ \d+ (\d+) /m.exec(pc?.currentRemoteDescription?.sdp ?? '');
+  return sub !== undefined && origin !== null && BigInt(origin[1]) >= BigInt(sub.version);
+}
+
+function subscribe(publication: bigint | number, kind: 'audio' | 'video', encoding = 2) {
+  const next = subscriptions.then(() => subscribeOne(publication, kind, encoding));
+  subscriptions = next.catch(() => {});
+  return next;
+}
+
+async function subscribeOne(publication: bigint | number, kind: 'audio' | 'video', encoding = 2) {
   const id = BigInt(publication);
   if (subs.some(s => s.id === id)) return;
   const existing = pending.get(id);
   const request = existing ?? {kind, error: undefined};
   if (!existing) pending.set(id, request);
   try {
+    const free = pc!.getTransceivers().some(t => t.receiver.track.kind === kind &&
+      (t.currentDirection === 'recvonly' || t.currentDirection === 'sendrecv') &&
+      !subs.some(s => s.mid === t.mid));
+    if (!free) {
+      const t = pc!.addTransceiver(kind, {direction: 'recvonly'});
+      if (kind === 'video') preferVp8(t);
+      await offerSections();
+    }
     if (!existing) say({tag: 'Subscribe', values: [id, kind === 'video' ? layer(encoding) : layer(0)]}, service);
-    await until(() => request.error !== undefined || subs.some(s => s.id === id), 20000, `subscription to ${id}`);
+    await until(() => request.error !== undefined || bindingInstalled(id), 20000, `subscription to ${id}`);
     if (request.error) throw new Error(request.error);
   } finally {
     if (!existing) pending.delete(id);
@@ -364,7 +426,7 @@ function state() {
 // By hand: Join publishes a tone and the camera and subscribes to every publication.
 document.querySelector('#join')?.addEventListener('click', async () => {
   const relay = (document.querySelector('#relay') as HTMLSelectElement).value as '' | 'udp' | 'tcp';
-  await start({peers: 1, audio: true, video: true, receiveAudio: 4, receiveVideo: 4, relay: relay || undefined,
+  await start({peers: 1, audio: true, video: true, relay: relay || undefined,
     turn: `${location.hostname}:${(document.querySelector('#turn') as HTMLInputElement).value}`});
   setInterval(() => {
     for (const p of published) {

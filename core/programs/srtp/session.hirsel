@@ -146,6 +146,16 @@ pub fn send_from(mut s: Session, ssrc: u32, roc: u32, seq: u16, srtcp: u32) -> R
     start_send(mut s, ssrc, Some(start_index(roc, seq)), rtcp)
 }
 
+/// Highest RTP packet index sealed for this live sender. An RTCP-only sender has none.
+pub fn sealed_index(s: Session, ssrc: u32) -> Option[u64] {
+    if let Some(Some(stream)) = map.get(s.senders, ssrc) {
+        if stream.sent_rtp {
+            return stream.reference
+        }
+    }
+    None
+}
+
 pub fn end_send(mut s: Session, ssrc: u32) {
     let ended = map.update(mut s.senders, ssrc, scoped fn(mut slot: Option[SendStream]) -> bool {
         if let Some(_) = slot {

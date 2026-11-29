@@ -151,7 +151,7 @@ async function publications(p, n) {
 function inboundOf(stats, id) {
   const sub = stats.subs.find(s => s.id === String(id));
   assert(sub, `no subscription ${id}`);
-  return stats.inbound.find(i => i.mid === sub.mid);
+  return stats.inbound.find(i => i.mid === sub.mid && i.ssrc === sub.primary);
 }
 
 // Wait until `test(stats)` holds, sampling every 250 ms.
@@ -171,9 +171,9 @@ async function poll(p, test, ms, what) {
 // noted when it subscribed.
 async function bytesOf(p, id) {
   const s = await p.stats();
-  const mid = s.subs.find(x => x.id === String(id))?.mid ?? p.mids?.get(String(id));
-  assert(mid != null, `no subscription ${id}`);
-  const i = s.inbound.find(x => x.mid === mid);
+  const sub = s.subs.find(x => x.id === String(id)) ?? p.bindings?.get(String(id));
+  assert(sub != null, `no subscription ${id}`);
+  const i = s.inbound.find(x => x.mid === sub.mid && x.ssrc === sub.primary);
   return i ? i.bytes : 0;
 }
 
@@ -198,7 +198,7 @@ async function check(name, fn) {
 // Two pages, each publishing Opus and three-encoding VP8 and subscribing to the other's.
 async function pair(kinds, relay) {
   const [a, b] = [await page(kinds[0], `${kinds[0]}-a`), await page(kinds[1], `${kinds[1]}-b`)];
-  const o = {peers: 2, audio: true, video: true, receiveAudio: 2, receiveVideo: 2, relay, turn: `127.0.0.1:${turnPort}`};
+  const o = {peers: 2, audio: true, video: true, relay, turn: `127.0.0.1:${turnPort}`};
   await Promise.all([a.start(o), b.start(o)]);
   if (process.env.N1_SDP) for (const x of [a, b]) {
     const st = await x.state();
@@ -209,7 +209,7 @@ async function pair(kinds, relay) {
     for (const p of pubs) await x.subscribe(p.id, p.kind === 0 ? 'audio' : 'video', 2);
     x.pubs = pubs;
     x.peer = y;
-    x.mids = new Map((await x.stats()).subs.map(u => [u.id, u.mid]));
+    x.bindings = new Map((await x.stats()).subs.map(u => [u.id, u]));
   }
   return [a, b];
 }
@@ -377,7 +377,7 @@ async function scenarioAudioForward(subscriberKind) {
       await Promise.all([
         loud.start({...all, audio: true, level: 0.8}),
         quiet.start({...all, audio: true, level: 0}),
-        sub.start({...all, receiveAudio: 2}),
+        sub.start({...all, receiveAudio: 1}),
       ]);
       const pubs = await publications(sub, 2);
       // Which publication is whose: the pages report their own peer ids.

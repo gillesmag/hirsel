@@ -200,7 +200,7 @@ pub fn enter[M: codec](mut p: Rooms[M], room: peer.RoomId, take e: runner.room_c
 }
 
 /// A build's outcome, for the room it names.
-pub fn built_in[M](mut p: Rooms[M], who: peer.Participant, take result: Result[Built,
+pub fn built_in[M](mut p: Rooms[M], who: peer.Participant, take result: Result[peer.OfferAnswer,
     router.RouterError]) {
     let Some(i) = served_at(p, who.room) else {
         return
