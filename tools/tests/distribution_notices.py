@@ -339,6 +339,7 @@ class DistributionBuild(unittest.TestCase):
             with (patch.object(sys, 'argv', args), patch.dict(os.environ, RELEASE_TAG='v0.0.0-test'),
                   patch.object(darwin_host, 'require_host'), patch.object(darwin_host, 'run', side_effect=run),
                   patch.object(darwin_host, 'link_kit_tree', return_value=work / 'kit'),
+                  patch.object(darwin_host.darwin_foreign, 'install'),
                   patch.object(darwin_host, 'check'), patch.object(build, 'manifest')):
                 build.main()
 

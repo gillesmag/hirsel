@@ -1069,6 +1069,7 @@ dependencies = [
  "sha1-checked",
  "sha2 0.11.1",
  "tempfile",
+ "toml",
  "twox-hash",
  "ureq",
  "zstd-safe",
