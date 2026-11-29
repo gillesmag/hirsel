@@ -20,7 +20,10 @@ RUNGS = (256, 2048, 8192)
 PRIMARY = {'instructions-3': 3, 'instructions-5': 5, 'elf': 0, 'rechecked': 0, 'switches': 10}
 SECONDARY = {'dev-rss': (10, 4096), 'place-rss': (10, 256), 'dev-time': (25, 100_000_000),
              'throughput': (-20, 0), 'churn-rss': (0, 4096), 'churn-resources': (0, 0)}
-ROW_FAILURES = {'timeout', 'pmu-invalid', 'unavailable', 'unbaselined', 'cap-exceeded', 'probe-failure'}
+ROW_FAILURES = {'timeout', 'pmu-invalid', 'unavailable', 'unbaselined', 'cap-exceeded', 'probe-failure',
+                'contract-mismatch'}
+# A row outside the installed contract awaits qualification; it never gates or completes a run.
+UNGATED = 'unbaselined'
 # Outcomes that leave the pinned candidate unmeasured, so it stays pinned.
 UNMEASURED = {'host-deferred', 'not-ready'}
 COVERAGE_AGE = 7200
@@ -260,7 +263,8 @@ def compare(plan, observations, state, contract, failure=None, *, repeat=None):
                 else:
                     match['severity'] = 'warning' if rule in SECONDARY else 'red'
                 row['findings'].append(match)
-    complete = bool(plan) and not failure and all(row['state'] == 'ok' for row in rows)
+    gated = [row for row in rows if row['state'] != UNGATED]
+    complete = bool(gated) and not failure and all(row['state'] == 'ok' for row in gated)
     red = any(f.get('severity', 'red') == 'red' for row in rows for f in row['findings'])
     warning = any(f.get('severity') == 'warning' for row in rows for f in row['findings'])
     if failure == 'contract-mismatch':
@@ -270,8 +274,9 @@ def compare(plan, observations, state, contract, failure=None, *, repeat=None):
     elif failure:
         verdict = failure
     elif not complete:
-        verdict = next((status for status in ('timeout', 'cap-exceeded', 'pmu-invalid', 'probe-failure')
-                        if any(row['state'] == status for row in rows)), 'incomplete')
+        verdict = next((status for status in ('contract-mismatch', 'timeout', 'cap-exceeded', 'pmu-invalid',
+                                              'probe-failure')
+                        if any(row['state'] == status for row in gated)), 'incomplete')
     elif warning:
         verdict = 'warning'
     else:
@@ -287,7 +292,8 @@ def reference(report):
 
 def render(report):
     rows = report.get('rows', [])
-    first = next((r for r in rows if r['findings'] or r['state'] != 'ok'), None)
+    first = next((r for r in rows if r['findings'] or r['state'] not in ('ok', UNGATED)), None)
+    waiting = [r['row'] for r in rows if r['state'] == UNGATED]
     lines = [f'# Canary {report["status"]}', '',
              f'Measured SHA: {report.get("candidate_sha") or "unavailable"}',
              f'Previous green: {report.get("previous_green_sha") or "unavailable"}',
@@ -304,10 +310,13 @@ def render(report):
              f'[Immutable run JSON](fast-perf-canary/runs/{report["id"]}/canary.json)', '']
     if report.get('reason'):
         lines.extend([report['reason'], ''])
+    if waiting:
+        lines.extend([f'Gated rows: {len(rows) - len(waiting)}; unbaselined rows awaiting qualification: '
+                      f'{len(waiting)} ({", ".join(waiting)})', ''])
     for row in rows:
         for finding in row['findings']:
             lines.append(f'- {row["row"]}: {finding["rule"]} {json.dumps(finding, sort_keys=True)}')
-        if row['state'] != 'ok':
+        if row['state'] not in ('ok', UNGATED):
             lines.append(f'- {row["row"]}: {row["state"]} ({row["reason"]})')
     if report.get('commits'):
         lines.extend(['', '```text', *report['commits'], '```'])
@@ -445,7 +454,7 @@ class Store:
                        status=category, stage=stage)
         if stage is None:
             for row in report['rows']:
-                if row['state'] in ROW_FAILURES - {'unavailable'} and row['state'] != category:
+                if row['state'] in ROW_FAILURES - {'unavailable', UNGATED} and row['state'] != category:
                     self.event(db, report, [sha, row['state'], row['row']], 'infrastructure', RECIPIENTS[:1],
                                status=row['state'], stage='measure', row=row['row'])
         if report.get('readiness_stale'):

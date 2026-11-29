@@ -20,6 +20,7 @@ needs explicit qualification before joining the installed contract.
 from concurrent.futures import ThreadPoolExecutor
 from configparser import ConfigParser
 from dataclasses import dataclass
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -193,23 +194,34 @@ def probe_home(root):
     return root / 'contract/bench/perf-canary'
 
 
-def unqualified_rows(reviewed_rows, candidate):
+UNGATED_REASONS = {'unbaselined': 'row contract awaits qualification',
+                   'contract-mismatch': 'candidate changed or dropped this installed row'}
+
+
+def row_contract(reviewed_rows, candidate):
+    """The rows outside the gate, by ID. An installed row the candidate carries unchanged is gated.
+
+    An installed row the candidate changed or dropped is a contract mismatch, and a candidate row
+    outside the installed contract is unbaselined until qualified. Neither refuses the other rows.
+    """
     if isinstance(candidate, dict) and candidate.get('version') == 1:
         candidate = candidate.get('rows')
     if not isinstance(candidate, list):
         raise Refused('contract-mismatch', 'candidate has no canary row list')
-    reviewed = {row['id']: row for row in reviewed_rows}
-    pending = {}
-    seen = set()
+    proposed = {}
     for row in candidate:
         row_id = row['id']
-        if not isinstance(row_id, str) or not row_id or row_id in seen:
+        if not isinstance(row_id, str) or not row_id or row_id in proposed:
             raise Refused('contract-mismatch', 'candidate manifest has invalid or duplicate row IDs')
-        seen.add(row_id)
-        if row != reviewed.get(row_id):
-            pending[row_id] = {'id': row_id, 'selector': row_id, 'group': 'unqualified',
-                               'oracle': None, 'metrics': []}
-    return pending
+        proposed[row_id] = row
+    reviewed = {row['id']: row for row in reviewed_rows}
+    ungated = {row_id: 'contract-mismatch' for row_id, row in reviewed.items() if proposed.get(row_id) != row}
+    ungated.update((row_id, 'unbaselined') for row_id in proposed if row_id not in reviewed)
+    return ungated
+
+
+def unqualified(row_id):
+    return {'id': row_id, 'selector': row_id, 'group': 'unqualified', 'oracle': None, 'metrics': []}
 
 
 class Git:
@@ -494,9 +506,18 @@ def build_bundle(checkout, root, work, deadline, row=None):
     outputs = submitted.pop('outputs')
     if len(outputs) != 1:
         raise ValueError('expected exactly one materialized bundle')
-    bundle = checkout / next(iter(outputs.values()))
-    if not bundle.exists():
+    built = checkout / next(iter(outputs.values()))
+    if not built.is_dir():
         raise ValueError('build output missing')
+    # The candidate contributes its images. The installed manifest and driver are the contract; the
+    # controller has already matched the candidate's manifest against it row by row.
+    bundle = work / 'bundle'
+    bundle.mkdir()
+    for entry in built.iterdir():
+        if entry.name not in ('rows.json', 'probes.py'):
+            (bundle / entry.name).symlink_to(entry.resolve())
+    for name in ('rows.json', 'probes.py'):
+        shutil.copyfile(probe_home(root) / name, bundle / name)
     stage = command([sys.executable, root / 'perf_canary_native.py', '--driver',
                      probe_home(root) / 'probes.py', '--bundle', bundle], deadline, cwd=checkout)
     inputs = json.loads(stage.stdout)
@@ -588,5 +609,10 @@ def measure(host, plan, build, work, deadline, clock):
 
 
 def fingerprint(plan, host, provenance, root):
-    return digest({'plan': plan, 'host': host, 'tools': provenance['tools'], 'mounts': provenance['mounts'],
+    # The launcher hashes the installed core tools; the probe driver also imports the AWFY helpers.
+    contract = probe_home(root).parents[1]
+    helpers = {str(path.relative_to(contract)): hashlib.sha256(path.read_bytes()).hexdigest()
+               for path in sorted(contract.glob('bench/awfy/*.py'))}
+    return digest({'plan': plan, 'host': host, 'tools': provenance['tools'] | helpers,
+                   'mounts': provenance['mounts'],
                    'probe_driver': digest((probe_home(root) / 'probes.py').read_text())})

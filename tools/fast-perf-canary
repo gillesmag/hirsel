@@ -16,8 +16,8 @@ import sys
 import time
 
 from perf_canary_runner import (Deadline, Git, Host, PMU, Refused, STAGES, TARGET, WORK_LIMIT,
-                               build_bundle, command, fingerprint, load_plan, measure,
-                               probe_home, stop_owned, submit_inputs, unqualified_rows)
+                               UNGATED_REASONS, build_bundle, command, fingerprint, load_plan, measure,
+                               probe_home, row_contract, stop_owned, submit_inputs, unqualified)
 from perf_canary_state import (COVERAGE_AGE, EVENT_ID, PREBUILD_SLOTS, RECIPIENTS, RUN_ID, SCHEMA, SHA,
                               Store, atomic_file, build_key, compare, ordinary_candidate, read_json,
                               readiness, render, select_candidate, utc, write_json)
@@ -369,23 +369,20 @@ class Controller:
             host.admit(build=True)
             self.git.checkout_sha(sha, deadline)
             plan = self.plan()
-            rows = plan['rows']
             candidate = self.git.checkout / 'bench/perf-canary/rows.json'
-            driver = candidate.with_name('probes.py')
             reviewed = read_json(probe_home(self.root) / 'rows.json')
-            candidate_rows = read_json(candidate) if candidate.is_file() else None
-            if pending := unqualified_rows(reviewed, candidate_rows):
-                rows = [pending.pop(row['id'], row) for row in rows] + list(pending.values())
-                observations = {row['id']: dict(state='unbaselined', reason='row contract awaits qualification')
-                                for row in rows if row['group'] == 'unqualified'}
-                raise Refused('unbaselined', 'candidate rows await qualification')
-            if (candidate_rows != reviewed or not driver.is_file()
-                    or driver.read_bytes() != (probe_home(self.root) / 'probes.py').read_bytes()):
-                raise Refused('contract-mismatch', 'candidate manifest or probe driver differs from the installed contract')
+            ungated = row_contract(reviewed, read_json(candidate) if candidate.is_file() else None)
+            observations = {row_id: dict(state=state, reason=UNGATED_REASONS[state])
+                            for row_id, state in ungated.items()}
+            rows = plan['rows'] + [unqualified(row_id) for row_id, state in ungated.items()
+                                   if state == 'unbaselined']
+            gated = [row for row in plan['rows'] if row['id'] not in ungated]
             if receipt['row']:
-                rows = [row for row in rows if row['id'] == receipt['row']]
+                rows = gated = [row for row in gated if row['id'] == receipt['row']]
                 if not rows:
-                    raise Refused('contract-mismatch', 'diagnostic row is outside the installed manifest')
+                    raise Refused('contract-mismatch', 'diagnostic row is not a gated row of the candidate')
+            if not gated:
+                raise Refused('contract-mismatch', 'the candidate carries no installed row unchanged')
             stage, enter, deadline = self.stage(receipt, stage, enter, 'build', outer)
             build = self.build(host, work, deadline, rows[0] if receipt['row'] else None)
             stage, enter, deadline = self.stage(receipt, stage, enter, 'measure', outer)
@@ -397,8 +394,9 @@ class Controller:
                 raise Refused('contract-mismatch', 'the host, tools or measurement contract changed')
             if receipt['kind'] == 'bisect' and bisect and bisect['contract'] != contract:
                 raise Refused('contract-mismatch', 'bisect host or contract changed')
-            observations, receipt['probes'] = self.measurements(host, plan | {'rows': rows}, build, work,
-                                                                 deadline, self.clock)
+            measured, receipt['probes'] = self.measurements(host, plan | {'rows': gated}, build, work,
+                                                             deadline, self.clock)
+            observations.update(measured)
             pending = state.get('pending') or {}
             receipt['coverage_alert'] = (bool(successors and len(successors) > 25) or
                                          (tip != original and pending and

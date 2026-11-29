@@ -59,6 +59,8 @@ class CanaryLaw(unittest.TestCase):
         self.store = Store(self.root)
         self.now = START
         self.serial = 0
+        self.observed = fixture()
+        self.rows_measured = []
 
     def report(self, sha, observations=None, *, contract=CONTRACT, failure=None, kind='main', tip=None):
         state = self.store.state()
@@ -336,9 +338,16 @@ class CanaryLaw(unittest.TestCase):
     def measuring(self, git):
         """A controller whose fake RE, host and probes produce a complete green run."""
         measured = []
+
+        def measurements(host, plan, *args):
+            asked = [row['id'] for row in plan['rows']]
+            measured.append(git.selected)
+            self.rows_measured.append(asked)
+            return {row: value for row, value in self.observed.items() if row in asked}, {}
+
         c = entry.Controller(self.root, clock=lambda: 10, wall=lambda: self.now + 5, git=git, host=FakeHost,
                              build=lambda *args: dict(bundle='fake', provenance=PROVENANCE),
-                             measurements=lambda *args: measured.append(git.selected) or (fixture(), {}))
+                             measurements=measurements)
         c.pmu = lambda *_: None
         c.plan = lambda: dict(contract={'version': 'fixture'}, rows=PLAN)
         for home in (probe_home(self.root), git.checkout / 'bench/perf-canary'):
@@ -408,38 +417,40 @@ class CanaryLaw(unittest.TestCase):
                 self.assertEqual(len(coverage), alerts)
                 self.assertEqual([item['readiness_age_s'] for item in coverage], [age] * alerts)
 
-    def test_run_controller_with_fake_re_host_and_clock(self):
-        self.seed()
-        self.ready(SHA2)
-        c = entry.Controller(self.root, clock=lambda: 10, wall=lambda: self.now + 5,
-                             git=FakeGit(self.root / 'main'), host=FakeHost,
-                             build=lambda *args: dict(bundle='fake', provenance={'tools': {}, 'mounts': {}}),
-                             measurements=lambda *args: (fixture(), {}))
-        c.pmu = lambda *_: None
-        c.plan = lambda: dict(contract={'version': 'fixture'}, rows=PLAN)
-        write_json(probe_home(self.root) / 'rows.json', PLAN)
-        candidate = self.root / 'main/bench/perf-canary/rows.json'
-        write_json(candidate, PLAN)
-        (probe_home(self.root) / 'probes.py').write_text('fake probes')
-        write_json(c.active, c.new('hourly', 'main'))
-        c.work()
-        final = read_json(self.root / 'current/canary.json')
-        self.assertEqual(final['status'], 'contract-mismatch', final.get('reason'))
-        self.assertEqual(final['candidate_sha'], SHA2)
-        self.assertEqual(self.store.state()['green']['sha'], SHA1)
+    def candidate(self, git, rows):
+        write_json(git.checkout / 'bench/perf-canary/rows.json', {'version': 1, 'rows': rows})
 
-        added = dict(id='store/insert', selector='insert', group='store-insert')
-        changed = PLAN[0] | {'oracle': {'answer': 8}}
-        write_json(candidate, {'version': 1, 'rows': [changed, *PLAN[1:], added]})
-        c.wall = lambda: self.now + 6
+    def test_unqualified_row_leaves_installed_rows_gated(self):
+        git = FakeGit(self.root / 'main', history=(SHA2, SHA3))
+        c, _ = self.measuring(git)
+        self.candidate(git, [*PLAN, dict(id='store/insert', selector='insert', group='store-insert')])
+        for sha, count, status in ((SHA2, 1_000_000, 'green'), (SHA3, 1_100_000, 'red')):
+            self.observed = fixture(count)
+            self.ready(sha)
+            write_json(c.active, c.new('manual', 'main', sha))
+            c.work()
+            final = read_json(self.root / 'current/canary.json')
+            rows = {row['row']: row for row in final['rows']}
+            self.assertEqual((final['candidate_sha'], final['status'], final['complete']), (sha, status, True),
+                             final.get('reason'))
+            self.assertEqual((rows['store/insert']['state'], rows['store/insert']['metrics']), ('unbaselined', {}))
+        self.assertEqual(self.rows_measured, [[row['id'] for row in PLAN]] * 2)
+        self.assertEqual(self.store.state()['green']['sha'], SHA2)
+
+    def test_changed_installed_row_leaves_other_rows_gated(self):
+        git = FakeGit(self.root / 'main')
+        c, _ = self.measuring(git)
+        self.candidate(git, [PLAN[0] | {'oracle': {'answer': 8}}, *PLAN[1:]])
+        self.observed = fixture(1_100_000, size=102_049)
+        self.ready(SHA2)
         write_json(c.active, c.new('hourly', 'main'))
         c.work()
         final = read_json(self.root / 'current/canary.json')
-        self.assertEqual((final['status'], final['complete']), ('unbaselined', False))
         rows = {row['row']: row for row in final['rows']}
-        for row_id in ('towers', 'store/insert'):
-            self.assertEqual(rows[row_id]['state'], 'unbaselined')
-            self.assertEqual(rows[row_id]['metrics'], {})
+        self.assertEqual(final['status'], 'red', final.get('reason'))
+        self.assertEqual((rows['towers']['state'], rows['towers']['metrics']), ('contract-mismatch', {}))
+        self.assertEqual([finding['rule'] for finding in rows['elf']['findings']], ['elf'] * 3)
+        self.assertEqual(self.rows_measured, [['elf', 'compile']])
         self.assertEqual(self.store.state()['green']['sha'], SHA1)
 
     def test_hanging_groups_stop_owned_children_and_allow_independent_probe(self):
