@@ -8,8 +8,18 @@ FRAME_HEADER = 16
 PAGE = 0x0021
 TARGET = 4096
 COMMITS = 64
-# Format 11: the MANIFEST holds one pack-list root and no retirement root.
-DISK_FORMAT = 12
+DISK_FORMAT = 19
+# STORE-FORMAT.md, MANIFEST fields (AP14), as payload offsets: the fixed fields
+# from generation through `packs` end at the branch count, and each PagePtr is
+# 36 bytes (AP20).
+NEXT_STAMP = 24
+NEXT_PACK = 40
+PACKS_ROOT = 192
+BRANCHES = 228
+# A branch record: id u32, name str, parent u32, forked_at, version, at u64,
+# then its three roots, then the transition byte.
+BRANCH_ROOTS = BRANCHES + 4 + 4 + 2 + 4 + 3 * 8
+PAGE_PTR = 36
 
 
 @dataclass
@@ -44,16 +54,19 @@ class Manifest:
         if disk_format != DISK_FORMAT or (kind, version, width) != (0x0031, 1, len(raw) - PACK_HEADER - FRAME_HEADER):
             raise ValueError(f'R6 expected a format-{DISK_FORMAT} MANIFEST, found format {disk_format}')
         manifest = raw[PACK_HEADER + FRAME_HEADER:]
-        self.next_stamp = unpack_from('<Q', manifest, 24)[0]
-        self.next_pack = unpack_from('<Q', manifest, 40)[0]
-        branches, branch_id, name_length = unpack_from('<IIH', manifest, 272)
-        roots = 310 + name_length
-        if (branches, branch_id) != (1, 0) or manifest[roots + 108:] != bytes(5):
-            raise ValueError('R6 expected only the main branch with no pins')
-        self.walk(manifest, 236, 'pack_list')
+        self.next_stamp = unpack_from('<Q', manifest, NEXT_STAMP)[0]
+        self.next_pack = unpack_from('<Q', manifest, NEXT_PACK)[0]
+        branches, branch_id, name_length = unpack_from('<IIH', manifest, BRANCHES)
+        roots = BRANCH_ROOTS + name_length
+        # After main's roots: its transition byte, a zero pin count, streams_max
+        # u64 and no keyed-root records.
+        tail = roots + 3 * PAGE_PTR
+        if (branches, branch_id) != (1, 0) or manifest[tail:tail + 5] != bytes(5) or len(manifest) != tail + 13:
+            raise ValueError('R6 expected only the main branch with no pins or keyed roots')
+        self.walk(manifest, PACKS_ROOT, 'pack_list')
         self.walk(manifest, roots, 'map')
-        self.walk(manifest, roots + 36, 'streams')
-        self.walk(manifest, roots + 72, 'catalog')
+        self.walk(manifest, roots + PAGE_PTR, 'streams')
+        self.walk(manifest, roots + 2 * PAGE_PTR, 'catalog')
 
     def pack(self, seq):
         if seq not in self.packs:
