@@ -6,18 +6,13 @@ use crate::abi_layout::own_prefix;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-/// What a retained dedicated page can serve besides its size: the headroom
-/// before its payload and its payload's alignment, capped at a native page.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct Shape {
-    headroom: usize,
-    align: usize,
-}
-
 // Both indexes order a shape's candidates by size and then newest first.
 // A born-stride bucket uses size zero, since only its retain order matters.
 type Candidate = (usize, Reverse<u64>);
-type Shapes = BTreeMap<Shape, BTreeSet<Candidate>>;
+// Extent::allocate aligns every payload to at least SLAB and reserves either
+// zero or one slab of ownership headroom. Over-aligned requests still check
+// the actual address in `fit`.
+type Shapes = [BTreeSet<Candidate>; 2];
 
 #[derive(Default)]
 pub(super) struct DedicatedCache {
@@ -26,8 +21,8 @@ pub(super) struct DedicatedCache {
     /// so the two indexes below stay exact.
     pub(super) retained: BTreeMap<u64, PagePointer>,
     /// Retained pages by the stride their backing was born for, then by
-    /// shape: payload headroom and payload alignment, which decide the
-    /// ownership prefix and alignment a page can serve. A lookup skips whole
+    /// shape: whether the extent has ownership headroom, which decides the
+    /// ownership prefix a page can serve. A lookup skips whole
     /// shapes that cannot fit instead of testing their pages one by one.
     by_born: HashMap<usize, Shapes>,
     /// Retained pages whose extent has not grown, by shape, then by used
@@ -90,19 +85,10 @@ impl DedicatedCache {
         // equal sizes), so buffers that cycle through varying sizes keep
         // reusing their warm extents instead of evicting them for fresh ones.
         // Both are found through the indexes, not by scanning every page.
-        // A shape can hold a fitting page only when its headroom holds the
-        // class's prefix and its payload alignment meets the class's. `fit`
-        // still decides each page.
-        let serves = |shape: Shape| {
-            shape.headroom >= own_prefix(class.kind)
-                && (shape.align >= class.align || class.align > page_bytes())
-        };
+        let first_shape = usize::from(own_prefix(class.kind) != 0);
         let mut best = None;
-        let born = self.by_born.get(&class.stride).into_iter().flatten();
-        for (&shape, seqs) in born {
-            if !serves(shape) {
-                continue;
-            }
+        let born = self.by_born.get(&class.stride);
+        for seqs in born.into_iter().flat_map(|shapes| &shapes[first_shape..]) {
             if let Some(&(_, Reverse(seq))) = seqs
                 .iter()
                 .find(|(_, Reverse(seq))| fit(self.retained[seq]))
@@ -113,10 +99,7 @@ impl DedicatedCache {
         }
         if best.is_none() {
             let mut smallest: Option<Candidate> = None;
-            for (&shape, sizes) in &self.ungrown {
-                if !serves(shape) {
-                    continue;
-                }
+            for sizes in &self.ungrown[first_shape..] {
                 if let Some(&key) = sizes
                     .range((needed, Reverse(u64::MAX))..)
                     .take_while(|(used, _)| used / DEDICATED_REUSE_WASTE <= needed)
@@ -166,29 +149,21 @@ impl DedicatedCache {
         self.next_retained += 1;
         self.retained.insert(seq, page);
         let (born, shape, used, grown) = Self::retained_key(page);
-        insert_candidate(
-            self.by_born.entry(born).or_default(),
-            shape,
-            (0, Reverse(seq)),
-        );
+        self.by_born.entry(born).or_default()[shape].insert((0, Reverse(seq)));
         if !grown {
-            insert_candidate(&mut self.ungrown, shape, (used, Reverse(seq)));
+            self.ungrown[shape].insert((used, Reverse(seq)));
         }
     }
 
     /// A retained page's index keys: its backing's born stride, its shape,
     /// its used bytes and whether its extent grew.
-    fn retained_key(page: PagePointer) -> (usize, Shape, usize, bool) {
+    fn retained_key(page: PagePointer) -> (usize, usize, usize, bool) {
         // SAFETY: this heap owns the empty page and its mapping.
         let (backing, payload) = unsafe {
             let page = page.as_ref();
             (page.backing.dedicated(), (*page.slots.get()).first)
         };
-        let address = payload.addr().get();
-        let shape = Shape {
-            headroom: backing.headroom(payload),
-            align: (address & address.wrapping_neg()).min(page_bytes()),
-        };
+        let shape = usize::from(backing.headroom(payload) != 0);
         (
             backing.born.get(),
             shape,
@@ -206,12 +181,12 @@ impl DedicatedCache {
         let page = self.retained.remove(&seq).unwrap();
         let (born, shape, used, grown) = Self::retained_key(page);
         let shapes = self.by_born.get_mut(&born).unwrap();
-        remove_candidate(shapes, shape, (0, Reverse(seq)));
-        if shapes.is_empty() {
+        shapes[shape].remove(&(0, Reverse(seq)));
+        if shapes.iter().all(BTreeSet::is_empty) {
             self.by_born.remove(&born);
         }
         if !grown {
-            remove_candidate(&mut self.ungrown, shape, (used, Reverse(seq)));
+            self.ungrown[shape].remove(&(used, Reverse(seq)));
         }
         // SAFETY: this heap exclusively owns the removed empty page.
         self.retained_bytes -= unsafe {
@@ -225,19 +200,5 @@ impl DedicatedCache {
         // SAFETY: the page is empty and detached from the retained index.
         // Destroying it discards its pages and returns its granules to the arena.
         unsafe { Page::destroy(page) };
-    }
-}
-
-#[inline(never)]
-fn insert_candidate(shapes: &mut Shapes, shape: Shape, key: Candidate) {
-    shapes.entry(shape).or_default().insert(key);
-}
-
-#[inline(never)]
-fn remove_candidate(shapes: &mut Shapes, shape: Shape, key: Candidate) {
-    let candidates = shapes.get_mut(&shape).unwrap();
-    candidates.remove(&key);
-    if candidates.is_empty() {
-        shapes.remove(&shape);
     }
 }
