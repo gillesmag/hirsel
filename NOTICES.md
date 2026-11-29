@@ -21,6 +21,7 @@ Code Hirsel adapts into its own sources is listed in [third-party/NOTICES.md](th
 | `libexec/hirsel/bucket_tool` | the Hirsel Bucket restore tool, linked with the shipped runtime archive | Hirsel |
 | `libexec/hirsel/archive_tool` | the Hirsel archive inspection and recovery tool, linked with the shipped runtime archive | Hirsel |
 | `libexec/hirsel/store_tool` | the Hirsel store backup and restore tool, linked with the shipped runtime archive | Hirsel |
+| `libexec/hirsel/store_retain` | the permitted Store publication receiver and statically linked Hirsel Store entry | Hirsel |
 | `libexec/hirsel/.hirsel-debug/*.debug` | detached debug information for the platform executables | Hirsel |
 | `libexec/hirsel/darwin-foreign/*` | Hirsel's Darwin foreign archive scripts, input pins and link stubs | Hirsel |
 | `bin/ld.lld` | the linker, a static PIE (tools/native-toolchain/build-static-lld) | native component `static_lld`, below |
@@ -154,7 +155,7 @@ Every registry package in Cargo.lock that the shipped files' workspace packages 
 | mach2-0.6.0 | BSD-2-Clause OR MIT OR Apache-2.0 | none | `dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b` |
 | md-5-0.11.0 | MIT OR Apache-2.0 | `hirsel`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `69b6441f590336821bb897fb28fc622898ccceb1d6cea3fde5ea86b090c4de98` |
 | memchr-2.8.3 | Unlicense OR MIT | `hirsel`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98` |
-| memfd-0.6.6 | MIT OR Apache-2.0 | `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `57804b2c9b69967f1536a56f86297e367a33b19e98852ed624b84551cdbc0d90` |
+| memfd-0.6.6 | MIT OR Apache-2.0 | `hirsel`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `57804b2c9b69967f1536a56f86297e367a33b19e98852ed624b84551cdbc0d90` |
 | mimalloc-0.1.52 | MIT | `hirsel` | `2d4139bb28d14ad1facf21d5eb8825051b326e172d216b39f6d31df53cc97862` |
 | miniz_oxide-0.9.1 | MIT OR Zlib OR Apache-2.0 | `hirsel` | `b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c` |
 | num-traits-0.2.19 | MIT OR Apache-2.0 | `hirsel`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `071dfc062690e90b734c0b2273ce72ad0ffa95f0c74596bc250dcfd960262841` |
@@ -249,7 +250,7 @@ Every registry package in Cargo.lock that the shipped files' workspace packages 
 | wasmtime-internal-core-48.0.10 | Apache-2.0 WITH LLVM-exception | `hirsel`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `1463b7c70e14ab1db19709f29f298affc1f0ea50ea59b519d8aec8a6f5a56453` |
 | wasmtime-internal-core-49.0.3 | Apache-2.0 WITH LLVM-exception | `hirsel` | `ba00c5db77adb0749ee059068e5a417bfac3d8969f5a3479d9bd1ca8c1ba248d` |
 | wasmtime-internal-cranelift-48.0.10 | Apache-2.0 WITH LLVM-exception | `hirsel` | `1a70ad5c0cf92e3b3f0dc2d15d140b83083170fa31fae5dcdd836cabf66873cb` |
-| wasmtime-internal-fiber-48.0.10 | Apache-2.0 WITH LLVM-exception | `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `cce8b2932cdefb95f711d05e11e5959efad509481f3987917a5ab9b12e784291` |
+| wasmtime-internal-fiber-48.0.10 | Apache-2.0 WITH LLVM-exception | `hirsel`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `cce8b2932cdefb95f711d05e11e5959efad509481f3987917a5ab9b12e784291` |
 | wasmtime-internal-jit-debug-48.0.10 | Apache-2.0 WITH LLVM-exception | none | `4e380afb5a32fdb509c2eecd8ab55e8203db6487770738ef96c216fef5ff76aa` |
 | wasmtime-internal-jit-icache-coherence-48.0.10 | Apache-2.0 WITH LLVM-exception | `hirsel`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `6e944d8cec74d9e20db5a874cbc82e1174bf78d1dc092dbf6d79048ff41abfdf` |
 | wasmtime-internal-unwinder-48.0.10 | Apache-2.0 WITH LLVM-exception | `hirsel`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `9ef8cc822d036e5366d9e458cc918f75e08d2faa24115c75ac5f791b45f1c36d` |
@@ -1422,6 +1423,7 @@ LLVM compiler-rt and libunwind 23.1.5. The locked LLVM source archive supplies t
    "crate": "memfd-0.6.6",
    "license": "MIT OR Apache-2.0",
    "linked": [
+    "hirsel",
     "runtime/*/*/hirsel-exec-helper",
     "runtime/*/*/libhirsel_core_rt.a"
    ]
@@ -2229,6 +2231,7 @@ LLVM compiler-rt and libunwind 23.1.5. The locked LLVM source archive supplies t
    "crate": "wasmtime-internal-fiber-48.0.10",
    "license": "Apache-2.0 WITH LLVM-exception",
    "linked": [
+    "hirsel",
     "runtime/*/*/hirsel-exec-helper",
     "runtime/*/*/libhirsel_core_rt.a"
    ]
@@ -2504,6 +2507,10 @@ LLVM compiler-rt and libunwind 23.1.5. The locked LLVM source archive supplies t
   {
    "contents": "the Hirsel store backup and restore tool, linked with the shipped runtime archive",
    "path": "libexec/hirsel/store_tool"
+  },
+  {
+   "contents": "the permitted Store publication receiver and statically linked Hirsel Store entry",
+   "path": "libexec/hirsel/store_retain"
   },
   {
    "contents": "detached debug information for the platform executables",
