@@ -898,28 +898,37 @@ fn a_released_listener_can_be_bound_again_at_once() {
     }
 }
 
+/// Feature bits returned by a direct io_uring setup probe.
+#[cfg(target_os = "linux")]
+fn io_uring_features() -> Option<u32> {
+    // struct io_uring_params: 120 bytes, `features` at byte 20.
+    let mut params = [0u32; 30];
+    // SAFETY: io_uring_setup writes only into the 120-byte params.
+    let fd = unsafe { libc::syscall(libc::SYS_io_uring_setup, 1u32, params.as_mut_ptr()) };
+    if fd < 0 {
+        return None;
+    }
+    // SAFETY: the ring descriptor was just created and is owned here.
+    drop(unsafe { OwnedFd::from_raw_fd(fd as i32) });
+    Some(params[5])
+}
+
 /// Whether a ring with the features the reactor needs (NODROP, EXT_ARG)
 /// can be set up here, asked of the kernel directly.
 #[cfg(target_os = "linux")]
 fn kernel_offers_io_uring() -> bool {
     const FEAT_NODROP: u32 = 1 << 1;
     const FEAT_EXT_ARG: u32 = 1 << 8;
-    // struct io_uring_params: 120 bytes, `features` at byte 20.
-    let mut params = [0u32; 30];
-    // SAFETY: io_uring_setup writes only into the 120-byte params.
-    let fd = unsafe { libc::syscall(libc::SYS_io_uring_setup, 1u32, params.as_mut_ptr()) };
-    if fd < 0 {
-        return false;
-    }
-    // SAFETY: the ring descriptor was just created and is owned here.
-    drop(unsafe { OwnedFd::from_raw_fd(fd as i32) });
     let wanted = FEAT_NODROP | FEAT_EXT_ARG;
-    params[5] & wanted == wanted
+    io_uring_features().is_some_and(|features| features & wanted == wanted)
 }
 
 #[cfg(target_os = "linux")]
 #[path = "choice_tests.rs"]
 mod choice_tests;
+#[cfg(target_os = "linux")]
+#[path = "iowait_tests.rs"]
+mod iowait_tests;
 #[path = "udp_tests.rs"]
 mod udp_tests;
 

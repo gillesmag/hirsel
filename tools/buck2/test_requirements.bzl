@@ -9,6 +9,11 @@ FILE_RING_TEST_CASES = {
     "hirsel-core-rt-unittest": ["host::linux::file::tests::file_issuer_writes_and_reaps"],
 }
 
+# The io_uring iowait law measures a scratch systemd user scope's io.pressure.
+USER_SCOPE_TEST_CASES = {
+    "hirsel-core-net-unittest": ["reactor::tests::iowait_tests::an_idle_reactor_blocked_in_a_cq_wait_is_not_iowait"],
+}
+
 # Each scheduler campaign spawns one process per seed. Give each full
 # campaign its own action so they can run concurrently on the pool.
 POOL_TEST_CASES = {

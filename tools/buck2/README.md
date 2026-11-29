@@ -246,7 +246,7 @@ libtest argument. Use `tools/test-filter BINARY -- FILTER [LIBTEST FLAGS...]`
 to select compiled cases and compute their owners. It preserves substring,
 exact, skip and ignored selection and requires every selected body once.
 `--list` prints the selection without running it. Tests run on the pool with
-their measured requests, except the explicitly declared openat2 bodies in
+their measured requests, except the explicitly declared host-required bodies in
 `test_requirements.bzl`, which run on the invoking host. `-c hirsel.tests=host`
 opts into host execution for other tests, with the same pinned tool inputs.
 Target names come from Cargo; `-unittest` and `-test-it` run unit and integration

@@ -18,7 +18,9 @@ use std::{
     sync::atomic::{AtomicU32, Ordering},
 };
 
-// Values from include/uapi/linux/io_uring.h.
+// Values from include/uapi/linux/io_uring.h. NO_IOWAIT is upstream commit
+// 07754bfd9aee59063f8549f6e4d455eae636ecc7 ("io_uring: enable toggle of
+// iowait usage when waiting on CQEs").
 const SETUP_CQSIZE: u32 = 1 << 3;
 const SETUP_CLAMP: u32 = 1 << 4;
 const SETUP_COOP_TASKRUN: u32 = 1 << 8;
@@ -29,10 +31,12 @@ const SETUP_NO_MMAP: u32 = 1 << 14;
 const SETUP_NO_SQARRAY: u32 = 1 << 16;
 const FEAT_NODROP: u32 = 1 << 1;
 const FEAT_EXT_ARG: u32 = 1 << 8;
+const FEAT_NO_IOWAIT: u32 = 1 << 17;
 const SQ_CQ_OVERFLOW: u32 = 1 << 1;
 const SQ_TASKRUN: u32 = 1 << 2;
 const ENTER_GETEVENTS: u32 = 1 << 0;
 const ENTER_EXT_ARG: u32 = 1 << 3;
+const ENTER_NO_IOWAIT: u32 = 1 << 7;
 const REGISTER_EVENTFD: u32 = 4;
 const REGISTER_PROBE: u32 = 8;
 const REGISTER_BUFFERS2: u32 = 15;
@@ -227,6 +231,7 @@ pub(in crate::reactor) struct Ring {
     #[cfg(test)]
     cq_entries: u32,
     cqes: *const cqueue::Entry,
+    no_iowait: bool,
 }
 
 // SAFETY: the pointers name this ring's own mappings; the owner protocol
@@ -301,6 +306,7 @@ impl Ring {
             #[cfg(test)]
             cq_entries: p.cq_entries,
             cqes: rings.at(c.cqes, p.cq_entries as usize)?,
+            no_iowait: p.features & FEAT_NO_IOWAIT != 0,
             fd,
             _rings: rings,
             _sqes: sqes,
@@ -399,6 +405,9 @@ impl Ring {
         let mut flags = 0;
         if want > 0 || self.sq_flags() & (SQ_CQ_OVERFLOW | SQ_TASKRUN) != 0 {
             flags |= ENTER_GETEVENTS;
+        }
+        if want > 0 && self.no_iowait {
+            flags |= ENTER_NO_IOWAIT;
         }
         let ts = timeout_ns.map(|ns| KernelTimespec {
             tv_sec: (ns / 1_000_000_000) as i64,

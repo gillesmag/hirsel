@@ -14,7 +14,7 @@ CARGO_TARGET_TMPDIR and CARGO_BIN_EXE_<name>.
 
 load("@root//tools/toolchain-dist:product.bzl", "EMBED_RUNTIME_TARGETS", "EXEC_HELPER_TARGETS", "HOSTS", "RUNTIME_TARGETS")
 load(":platforms.bzl", "CLIPPY_REQUEST", "PRECHECK_REQUEST", "PROBE_CPUS", "budget_constraint", "compile_request", "doctest_properties", "dist_compile_request", "pool_budget_name", "test_budget_name", "test_executor", "test_request", "test_memory_limit")
-load(":test_requirements.bzl", "FILE_RING_TEST_CASES", "HOST_TEST_BINARIES", "NAMESPACE_TEST_CASES", "NATIVE_EXEC_TEST_CASES", "OPENAT2_TEST_CASES", "PERF_TEST_CASES", "POOL_TEST_CASES")
+load(":test_requirements.bzl", "FILE_RING_TEST_CASES", "HOST_TEST_BINARIES", "NAMESPACE_TEST_CASES", "NATIVE_EXEC_TEST_CASES", "OPENAT2_TEST_CASES", "PERF_TEST_CASES", "POOL_TEST_CASES", "USER_SCOPE_TEST_CASES")
 load(":exec_sizes.bzl", "COMPILE_CLASSES", "COMPILE_REQUESTS")
 load(":profile.bzl", "runtime_profile_flags", "workspace_profile_flags")
 load("@toolchains//:apple.bzl", "APPLE_TARGETS")
@@ -376,7 +376,8 @@ def hirsel_test(name, crate, crate_root, srcs, features, deps, manifest_dir, pac
     perf_cases = PERF_TEST_CASES.get(name, [])
     namespace_cases = NAMESPACE_TEST_CASES.get(name, [])
     file_ring_cases = FILE_RING_TEST_CASES.get(name, [])
-    host_cases = OPENAT2_TEST_CASES.get(name, []) + perf_cases + namespace_cases + file_ring_cases
+    user_scope_cases = USER_SCOPE_TEST_CASES.get(name, [])
+    host_cases = OPENAT2_TEST_CASES.get(name, []) + perf_cases + namespace_cases + file_ring_cases + user_scope_cases
     pool_cases = POOL_TEST_CASES.get(name, [])
     selection_env = {"HIRSEL_TEST_HOST_CASES": " ".join(host_cases)} if host_cases else {}
     if pool_cases:
@@ -423,6 +424,8 @@ def hirsel_test(name, crate, crate_root, srcs, features, deps, manifest_dir, pac
             requirement = "perf"
         elif case in file_ring_cases:
             requirement = "file-ring"
+        elif case in user_scope_cases:
+            requirement = "user-scope"
         target = "{}-{}-{}".format(name, requirement, index + 1)
         environment = {"HIRSEL_TEST_DEDICATED_CASE": case}
         if case in NATIVE_EXEC_TEST_CASES:

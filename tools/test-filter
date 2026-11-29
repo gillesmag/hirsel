@@ -24,7 +24,7 @@ CONSUMERS = runpy.run_path(str(ROOT / 'tools/consumers'))
 
 
 def family(label):
-    return re.sub(r'(?:(?:-cpus-\d+)?-shard-\d+|-(?:openat2|perf|namespace|file-ring)-\d+)$', '', label.split(':')[-1])
+    return re.sub(r'(?:(?:-cpus-\d+)?-shard-\d+|-(?:openat2|perf|namespace|file-ring|user-scope)-\d+)$', '', label.split(':')[-1])
 
 
 def query_options(config):
@@ -53,7 +53,7 @@ def print_execution_route(config):
 
 
 def graph_for(binaries, config):
-    pattern = '^(' + '|'.join(re.escape(b) for b in binaries) + ')((-cpus-[0-9]+)?-shard-[0-9]+|-inventory|-(openat2|perf|namespace|file-ring)-[0-9]+)?$'
+    pattern = '^(' + '|'.join(re.escape(b) for b in binaries) + ')((-cpus-[0-9]+)?-shard-[0-9]+|-inventory|-(openat2|perf|namespace|file-ring|user-scope)-[0-9]+)?$'
     command = [str(ROOT / '.buck2/bin/buck2'), 'uquery', *query_options(config),
                f'kind("_rust_test", attrregexfilter(name, "{pattern}", //:))',
                '--output-attribute', '^test_binary$', '--output-attribute', '^shard',
@@ -110,7 +110,7 @@ def owners(graph, inventories):
     for target, attrs in graph.items():
         if any(label in attrs.get('labels', []) for label in
                ('requires-openat2', 'requires-perf', 'requires-namespace',
-                'requires-file-ring', 'dedicated-pool-case')):
+                'requires-file-ring', 'requires-user-scope', 'dedicated-pool-case')):
             binary = attrs.get('test_binary')
             case = attrs.get('extra_env', {}).get('HIRSEL_TEST_DEDICATED_CASE')
             if case in inventories.get(binary, set()):
