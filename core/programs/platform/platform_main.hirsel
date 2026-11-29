@@ -183,9 +183,10 @@ fn queue_answer(mut c: Conn, take body: Bytes) -> bool {
 
 // A terminal answer closes the connection after the writer drains. A connection that
 // exceeds its byte budget is detached without blocking the host on its socket.
-fn answer(mut h: platform.Host, mut conns: Map[u64, Conn]) -> List[launcher.Request] waits {
+fn answer(mut h: platform.Host, mut conns: Map[u64, Conn], mono_ns: u64) -> List[
+    launcher.Request] waits {
     let mut out: List[launcher.Request] = list.new()
-    for sent in platform.outgoing(mut h) {
+    for sent in platform.outgoing(mut h, mono_ns) {
         let Some(take c) = map.remove(mut conns, sent.conn) else {
             continue
         }
@@ -354,7 +355,7 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
         for req in reqs {
             sent = sent && send_request(mut w, req)
         }
-        for req in answer(mut h, mut conns) {
+        for req in answer(mut h, mut conns, host.mono_ns(c)) {
             sent = sent && send_request(mut w, req)
         }
         if platform.sync_failed(h) {

@@ -126,7 +126,8 @@ pub type RequestRow: codec + send {
 pub type Sent: send {
     conn: u64,
     answer: operator.Answer,
-    close: bool
+    close: bool,
+    observed_mono_ns: Option[u64]
 }
 
 // A recording pin (launch.md "Host assembly"): the assembly record a recorded serving
@@ -335,6 +336,7 @@ pub opaque type Host {
     // The wall clock of the input being handled, in Unix seconds: a recording pin's start.
     clock_s: u64,
     observed_ms: u64,
+    observed_mono_ns: u64,
     event_sequence: u64,
     events: List[operator.LifecycleEvent],
     collecting: Collecting,
@@ -459,9 +461,9 @@ pub fn open_declared(take opened: store.Db, take t: Tables, first: Config) -> Re
     })
     let mut h = Host(db: take db, t: take t, vol: map.new(), queue: list.new(), probes: 0u64,
         due_wakes: 0u64, arrival_wakes: 0u64, binds_sent: false, clock_s: 0u64, observed_ms: 0u64,
-        event_sequence: 0u64, events: list.new(), collecting: Unfenced, owners: map.new(),
-        shown: map.new(), outbox: list.new(), later: list.new(), unsynced: None, failed: false,
-        next_backup: 1u64, node: NodeRow(enrolled: None, incarnation: 0u64))
+        observed_mono_ns: 0u64, event_sequence: 0u64, events: list.new(), collecting: Unfenced,
+        owners: map.new(), shown: map.new(), outbox: list.new(), later: list.new(), unsynced: None,
+        failed: false, next_backup: 1u64, node: NodeRow(enrolled: None, incarnation: 0u64))
     let node = decided(mut h, take made)?
     h.node = node
     synced(mut h)?
@@ -1743,6 +1745,7 @@ fn bind_failed(mut h: Host, g: launcher.Group, why: String) waits {
 pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Request] waits {
     h.clock_s = now.wall_ms / 1000u64
     h.observed_ms = now.wall_ms
+    h.observed_mono_ns = now.mono_ns
     let mut out: List[launcher.Request] = list.new()
     match take e {
         Inventory(children, readable, held) => reconcile(mut h, children, readable, held, now,
@@ -1794,6 +1797,7 @@ fn drain_later(mut h: Host, mut out: List[launcher.Request]) {
 pub fn tick(mut h: Host, now: Now) -> List[launcher.Request] waits {
     h.clock_s = now.wall_ms / 1000u64
     h.observed_ms = now.wall_ms
+    h.observed_mono_ns = now.mono_ns
     let mut out: List[launcher.Request] = list.new()
     let mut retry: List[String] = list.new()
     for (name, v) in h.vol {
@@ -2069,10 +2073,6 @@ fn admission_refusal(h: Host, name: String, g: GroupRow, d: Bytes, input: operat
         Some(Undecided(_)) => Some((BusyClass, "another deploy of the group is undecided")),
         _ => None,
     }
-}
-
-fn say(mut h: Host, conn: u64, take a: operator.Answer, is_last: bool) {
-    list.push(mut h.outbox, Sent(conn: conn, answer: take a, close: is_last))
 }
 
 fn refuse(mut h: Host, conn: u64, class: operator.Class, why: String) {
@@ -2521,15 +2521,6 @@ pub fn detach(mut h: Host, conn: u64) -> List[launcher.Request] waits {
         }
     }
     out
-}
-
-// The answers decided since the last call, in order.
-pub fn outgoing(mut h: Host) -> List[Sent] {
-    let sent = replace(mut h.outbox, list.new())
-    if h.failed {
-        return list.new()
-    }
-    sent
 }
 
 // Where the group's latest admission stands, if it has had one since the host started.

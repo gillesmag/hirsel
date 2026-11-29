@@ -117,6 +117,7 @@ OPENAT2_TEST_CASES = {
     ] + [case for case in NATIVE_EXEC_TEST_CASES if case.startswith("provider_tests::")],
     "hirsel-core-driver-unittest": [
         "operator_cli::laws::slice1_resolve_identify_read",
+        "operator_cli::laws::slice1_ready_age_survives_backward_wall_step",
         "native::tests::foreign_deploy_and_recording_registration_refuse_before_payloads",
         "native::tests::exec_test_and_deploy_require_the_exact_profile_approval",
         "native::tests::profiler_replay_memory_peaks_match_the_runtime_metrics",

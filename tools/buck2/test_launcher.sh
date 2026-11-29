@@ -27,6 +27,7 @@ only_lo() {
 # operator-owned ancestor for their pins while preserving loopback isolation.
 case "${HIRSEL_TEST_DEDICATED_CASE:-}|${1:-}" in
   operator_cli::laws::slice1_resolve_identify_read\|* | \
+  operator_cli::laws::slice1_ready_age_survives_backward_wall_step\|* | \
   native::tests::foreign_deploy_and_recording_registration_refuse_before_payloads\|* | \
   native::tests::exec_test_and_deploy_require_the_exact_profile_approval\|* | \
   *\|*/store_archive.py | *\|store_archive.py | \

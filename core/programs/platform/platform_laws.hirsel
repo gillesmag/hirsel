@@ -104,7 +104,7 @@ fn apply(mut r: Rig, take input: Input) -> List[launcher.Request] waits {
 // Collects the host's operator answers; each connection an answer closed is closed, as the
 // transport does, and the host's detach requests join `out`.
 fn hang_ups(mut r: Rig, mut out: List[launcher.Request]) waits {
-    for s in outgoing(mut r.h) {
+    for s in outgoing(mut r.h, r.now.mono_ns) {
         list.push(mut r.got, clone(s))
         if s.close {
             for q in detach(mut r.h, s.conn) {

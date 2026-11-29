@@ -193,6 +193,7 @@ pub type OperationObservation: codec + send {
 pub type Workload: codec + send {
     group: launcher.Group,
     observed_at: u64,
+    age_ms: u64,
     activation: u64,
     assembly: Bytes,
     generation: Option[u64],

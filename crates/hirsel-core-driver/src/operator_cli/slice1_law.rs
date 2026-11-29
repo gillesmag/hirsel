@@ -14,6 +14,7 @@ use std::{
     },
     path::Path,
     process::Command,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 const REQUEST: [u8; 16] = [0xab; 16];
@@ -155,6 +156,117 @@ fn catalog_law(exe: &Path, tmp: &Path) {
     assert_eq!(rows[0]["definition"], fixture);
     assert_eq!(rows[0]["source"], "executed");
     assert_eq!(rows[0]["passed"], true);
+}
+
+fn workload(observed_at: u64, age_ms: u64) -> Answer {
+    Answer::Workload(operator::Workload {
+        group: Group {
+            name: "orders".into(),
+            incarnation: 7,
+        },
+        observed_at,
+        age_ms,
+        activation: 1,
+        assembly: vec![7; 32],
+        generation: Some(1),
+        store_id: None,
+        health: operator::Health::Serving,
+        operation: None,
+    })
+}
+
+fn status_host(
+    listener: UnixListener,
+    id: u128,
+    rows: Vec<(u64, u64)>,
+) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let (hi, lo) = ((id >> 64) as u64, id as u64);
+        for (observed_at, age_ms) in rows {
+            let (mut socket, _) = listener.accept().unwrap();
+            assert_eq!(frame(&mut socket), Some(Ask::Identify));
+            send(&mut socket, Answer::Catalog(hi, lo));
+            assert_eq!(
+                frame(&mut socket),
+                Some(Ask::Pinned(
+                    hi,
+                    lo,
+                    Ask::Workload("orders".into(), None).encode()
+                ))
+            );
+            send(&mut socket, workload(observed_at, age_ms));
+        }
+    })
+}
+
+pub(super) fn ready_age_survives_backward_wall_step() {
+    let exe = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(std::env::var_os("HIRSEL_DEV_TEST_DRIVER").expect("bare driver"))
+        .canonicalize()
+        .unwrap();
+    let parent = std::env::var_os("HIRSEL_OPERATOR_TEST_ROOT").unwrap_or_else(|| "/tmp".into());
+    let temp = tempfile::tempdir_in(parent).unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+    let state = root.join("authority");
+    let listener = listen(&state);
+    let wall_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    let first_stamp = wall_ms + 3_600_000;
+    let second_stamp = wall_ms + 1_800_000;
+    let peer = status_host(
+        listener,
+        A,
+        vec![(first_stamp, 1_000), (second_stamp, 6_000)],
+    );
+
+    let config = root.join("config");
+    let record = format!(
+        "Host(state: {state:?}, catalog_id: \"{A:032x}\", principal: Uid({}))",
+        operator::operator_uid()
+    );
+    fs::create_dir_all(config.join("hirsel")).unwrap();
+    fs::write(
+        config.join("hirsel/config.hcfg"),
+        format!("user_v1.Config(default_context: Some(\"production\"), contexts: [(\"production\", {record})], routes: [])"),
+    )
+    .unwrap();
+    for dir in [&config, &config.join("hirsel")] {
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    fs::set_permissions(
+        config.join("hirsel/config.hcfg"),
+        fs::Permissions::from_mode(0o600),
+    )
+    .unwrap();
+
+    let run = |exit: i32| {
+        let out = Command::new(&exe)
+            .current_dir(&root)
+            .env("XDG_CONFIG_HOME", &config)
+            .args(["status", "--group", "orders", "--ready", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(exit),
+            "{}: {}\n{}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr),
+            String::from_utf8_lossy(&out.stdout)
+        );
+        document(&out.stdout, exit)
+    };
+    let first = run(0);
+    let second = run(75);
+    assert_eq!(first["result"]["age_ms"], "1000");
+    assert_eq!(first["result"]["stale"], false);
+    assert_eq!(second["result"]["age_ms"], "6000");
+    assert_eq!(second["result"]["stale"], true);
+    peer.join().unwrap();
 }
 
 pub(super) fn resolve_identify_read() {

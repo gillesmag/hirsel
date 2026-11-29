@@ -3,6 +3,7 @@
 pub fn asked(mut h: Host, conn: u64, body: Bytes, now: Now) -> List[launcher.Request] waits {
     h.clock_s = now.wall_ms / 1000u64
     h.observed_ms = now.wall_ms
+    h.observed_mono_ns = now.mono_ns
     let mut out: List[launcher.Request] = list.new()
     let Some(frame) = operator.decode_ask(body) else {
         refuse(mut h, conn, ProtocolClass, "the frame is not one operator request")
@@ -140,9 +141,19 @@ const EVENT_RETENTION: u64 = 256u64
 
 const EVENT_PAGE: u64 = 64u64
 
+fn say(mut h: Host, conn: u64, take a: operator.Answer, is_last: bool) {
+    list.push(mut h.outbox, Sent(conn: conn, answer: take a, close: is_last,
+        observed_mono_ns: None))
+}
+
+fn say_observed(mut h: Host, conn: u64, take a: operator.Answer) {
+    list.push(mut h.outbox, Sent(conn: conn, answer: take a, close: true, observed_mono_ns: Some(
+        h.observed_mono_ns)))
+}
+
 fn answer_observation(mut h: Host, conn: u64, take observed: Result[operator.Answer, Refused]) {
     match take observed {
-        Ok(take reply) => say(mut h, conn, take reply, true),
+        Ok(take reply) => say_observed(mut h, conn, take reply),
         Error(e) => refuse(mut h, conn, class_of(e), refused_text(e)),
     }
 }
@@ -211,7 +222,7 @@ fn workload_row(h: Host, snap: store.Snapshot, name: String, g: GroupRow) -> Res
         None => None,
     }
     Ok(operator.Workload(group: group_of(name, g.incarnation), observed_at: h.observed_ms,
-        activation: g.activation, assembly: clone(g.assembly), generation: generation,
+        age_ms: 0u64, activation: g.activation, assembly: clone(g.assembly), generation: generation,
         store_id: store_id, health: health, operation: take operation))
 }
 
@@ -411,4 +422,48 @@ fn notify(mut h: Host) waits {
             map.insert(mut h.shown, clone(d), take b)
         }
     }
+}
+
+fn age_workload(take row: operator.Workload, observed_mono_ns: u64, mono_ns: u64) ->
+    operator.Workload {
+    let mut aged = take row
+    aged.age_ms = int.saturating_sub(mono_ns, observed_mono_ns) / 1000000u64
+    take aged
+}
+
+fn stamp_answer_age(take input: operator.Answer, observed_mono_ns: u64, mono_ns: u64) ->
+    operator.Answer {
+    match take input {
+        WorkloadAnswer(take row) => WorkloadAnswer(age_workload(take row, observed_mono_ns,
+            mono_ns)),
+        WorkloadsAnswer(take rows, take next) => {
+            let mut aged: List[operator.Workload] = list.with_capacity(list.len(rows))
+            for take row in rows {
+                list.push(mut aged, age_workload(take row, observed_mono_ns, mono_ns))
+            }
+            WorkloadsAnswer(take aged, take next)
+        },
+        take other => take other,
+    }
+}
+
+// The answers decided since the last call, in order. Workload ages use the monotonic clock
+// at this answer time, never the wall clock their `observed_at` reports.
+pub fn outgoing(mut h: Host, mono_ns: u64) -> List[Sent] {
+    let sent = replace(mut h.outbox, list.new())
+    if h.failed {
+        return list.new()
+    }
+    let mut out: List[Sent] = list.with_capacity(list.len(sent))
+    for take s in sent {
+        let Sent(conn: conn, answer: take input, close: terminal, observed_mono_ns: observed) =
+            take s
+        let stamped = match observed {
+            Some(at) => stamp_answer_age(take input, at, mono_ns),
+            None => take input,
+        }
+        list.push(mut out, Sent(conn: conn, answer: take stamped, close: terminal,
+            observed_mono_ns: observed))
+    }
+    out
 }

@@ -11,10 +11,7 @@ use crate::{
 };
 use hirsel_core_ids::{ContentHash, hex};
 use serde_json::{Value, json};
-use std::{
-    io::{self, Write},
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::io::{self, Write};
 
 pub(super) fn selection<'a>(
     target: &'a Target,
@@ -89,24 +86,14 @@ fn phase_name(phase: OperationPhase) -> &'static str {
     }
 }
 
-fn wall_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis().try_into().unwrap_or(u64::MAX))
-}
-
 const FRESHNESS_MS: u64 = 5_000;
-
-fn age(row: &Workload) -> u64 {
-    wall_ms().saturating_sub(row.observed_at)
-}
 
 fn row_json(row: &Workload, authority: u128) -> Value {
     json!({
         "group": row.group.name, "incarnation": row.group.incarnation.to_string(),
         "source":"authority_catalog", "observed_at":row.observed_at.to_string(),
-        "age_ms":age(row).to_string(), "freshness_ms":FRESHNESS_MS.to_string(),
-        "stale":age(row) > FRESHNESS_MS, "health":health_name(row.health),
+        "age_ms":row.age_ms.to_string(), "freshness_ms":FRESHNESS_MS.to_string(),
+        "stale":row.age_ms > FRESHNESS_MS, "health":health_name(row.health),
         "activation":row.activation.to_string(), "assembly":hex::encode(&row.assembly),
         "generation":row.generation.map(|n| n.to_string()),
         "store_id":row.store_id.as_ref().map(|id| format!("{:016x}{:016x}", id.hi, id.lo)),
@@ -250,8 +237,8 @@ fn observe(
     env.result = rendered;
     if ready {
         match row.health {
-            Health::Serving if age(&row) <= FRESHNESS_MS => (),
-            Health::Cold | Health::Failed if age(&row) <= FRESHNESS_MS => {
+            Health::Serving if row.age_ms <= FRESHNESS_MS => (),
+            Health::Cold | Health::Failed if row.age_ms <= FRESHNESS_MS => {
                 return Err(Failure::negative(
                     health_name(row.health),
                     "serving evidence is negative",

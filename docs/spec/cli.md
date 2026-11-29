@@ -295,13 +295,14 @@ persists across sessions. The build options remain fixed for each session.
 ## Workloads
 
 `hirsel ps [--context NAME|/FILE] [--after NAME] [--json]` lists groups in the selected
-authority. A page includes the current activation, health and observation age. Reads
-leave cold groups parked.
+authority. A page includes the current activation, health and observation age. The host
+computes that age from its monotonic clock when it writes the answer. The `observed_at`
+field records the observation's wall-clock timestamp. Reads leave cold groups parked.
 
 `hirsel status --group NAME[@INCARNATION] [--ready] [--json]` reads one host snapshot.
-Plain status exits 0 for a readable group. Readiness exits 0 for fresh serving evidence,
-1 for a known unready state and 75 when evidence is missing or indeterminate. Archive
-data outside the host's observation coverage is identified in the result.
+Plain status exits 0 for a readable group. Readiness exits 0 for serving evidence whose
+monotonic age is fresh, 1 for a known unready state and 75 when evidence is missing or
+indeterminate. The result identifies archive data outside the host's observation coverage.
 
 `hirsel logs --group NAME[@INCARNATION] [--follow] [--after CURSOR] [--json]` emits
 bounded NDJSON pages of lifecycle metadata with a cursor scoped to the host and

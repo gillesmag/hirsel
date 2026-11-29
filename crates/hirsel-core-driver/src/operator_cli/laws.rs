@@ -146,5 +146,10 @@ fn slice1_resolve_identify_read() {
     slice1::resolve_identify_read();
 }
 
+#[test]
+fn slice1_ready_age_survives_backward_wall_step() {
+    slice1::ready_age_survives_backward_wall_step();
+}
+
 #[path = "slice1_law.rs"]
 mod slice1;

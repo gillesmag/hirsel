@@ -513,7 +513,10 @@ fn slice2_abandoned_creation(c: Clock, rnd: Random) -> Result[(), ()] waits {
 fn observe_answer(mut r: Rig, ask: operator.Ask) -> operator.Answer waits {
     r.conns += 1u64
     let conn = r.conns
-    send(mut r, conn, ask)
+    let mut reqs = asked(mut r.h, conn, operator.ask_bytes(ask), r.now)
+    r.now = Now(wall_ms: r.now.wall_ms, mono_ns: r.now.mono_ns + 2u64 * SECOND_NS)
+    hang_ups(mut r, mut reqs)
+    pump(mut r, take reqs)
     let replies = got_on(r, conn)
     expect(list.len(replies) == 1u64, "observation must return one reply")
     clone(replies[0u64])
@@ -531,6 +534,7 @@ fn slice3_observes_readiness_history_and_event_gaps(c: Clock, rnd: Random) -> Re
     }
     expect(installed.activation == 2u64 && installed.assembly == image_two(),
         "the candidate was not installed")
+    expect(installed.age_ms == 2000u64, "workload age did not follow the monotonic answer time")
     expect(match installed.health {
         StartingHealth => true,
         _ => false
