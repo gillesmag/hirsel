@@ -526,8 +526,8 @@ fn archive_step_detailed(mut db: Db) -> Result[history.ArchiveStepResult, Error]
         Ok(take outcome) => failure_result_from_rep(take outcome)?,
         Error(_) => return Error(Io(Closed)),
     }
-    if step.acked_gen > 0 && !object_writer_open(db) {
-        note_directory_archive_ack(mut db, step.acked_gen, step.acked_digest, step.acked_seg)?
+    if !object_writer_open(db) {
+        reconcile_directory_archive(mut db)?
     }
     Ok(take step)
 }

@@ -1596,6 +1596,7 @@ fn disk_cut_with_limit_emitted(mut db: Db, take requested: HolderDelta, write_se
     if object_writer_open(db) {
         return object_cut_state(mut db, take delta, write_seal, target, pack_bytes, limit)
     }
+    reconcile_directory_archive(mut db)?
     edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
         edit_accounting(mut state, scoped fn(mut queue: journal.QueueAccounting) {
             queue.since_cut = 0

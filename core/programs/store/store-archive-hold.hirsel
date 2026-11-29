@@ -485,6 +485,24 @@ pub fn detach_archive(mut db: Db) -> Result[Ticket, Error] waits {
     take result
 }
 
+// A timer tick can publish the base before a foreground poll finds the lane idle.
+fn reconcile_directory_archive(mut db: Db) -> Result[(), Error] waits {
+    let (generation, digest, segment) = {
+        let state = disk_state(db)
+        let Some(lane) = view state.archiver else {
+            return Ok(())
+        }
+        let ack = latest.read(lane.status)
+        if ack.binding_id != state.archive_hold.binding_id || ack.acked_gen == 0 ||
+            (ack.acked_gen <= state.archive_hold.acked_gen && ack.acked_seg <=
+            state.archive_hold.acked_seg) {
+            return Ok(())
+        }
+        (ack.acked_gen, ack.acked_digest, ack.acked_seg)
+    }
+    note_directory_archive_ack(mut db, generation, digest, segment)
+}
+
 // Updates the Directory hold tracker when archive-head commits up to `gen` / `seg`.
 fn note_directory_archive_ack(mut db: Db, acked_gen: u64, acked_digest: u64, acked_seg: u64) ->
     Result[(), Error] waits {
