@@ -22,11 +22,17 @@ const CANDIDATES: [(&str, hirsel_mod::RegistrationKind); 5] = [
 ];
 const ACCESSORS: [&str; 3] = ["bound_fact", "bound_key", "bound_release"];
 
-/// Size and alignment of the declared place an adapter's first parameter lends.
+struct PlaceLayout {
+    size: u32,
+    align: u32,
+    plain: bool,
+}
+
+/// Native layout and copyability of the place an adapter's first parameter lends.
 fn first_place(
     module: &hirsel_core_ir::Module,
     function: hirsel_core_ir::FuncId,
-) -> Result<(u32, u32), NativeStop> {
+) -> Result<PlaceLayout, NativeStop> {
     let signature = &module.signatures[module.functions[function.index()].signature.index()];
     // The adapter's context and result place precede the entry's own parameters.
     let row = signature
@@ -50,7 +56,11 @@ fn first_place(
     let narrow = |n: u64| {
         u32::try_from(n).map_err(|_| build_error("a binding capture exceeds the row's width"))
     };
-    Ok((narrow(size)?, narrow(align)?))
+    Ok(PlaceLayout {
+        size: narrow(size)?,
+        align: narrow(align)?,
+        plain: recipes[row.index()].plain,
+    })
 }
 
 /// Every closed adapter of a Runner binding function among `ids`, by the code
@@ -78,10 +88,11 @@ fn binding(
             if let Some(at) = ACCESSORS.iter().position(|name| *name == source) {
                 found.accessors[at] = Some(identity);
                 if at == 0 {
-                    found.table = first_place(module, row)?;
+                    let layout = first_place(module, row)?;
+                    found.table = (layout.size, layout.align);
                 }
             } else if let Some((_, kind)) = CANDIDATES.iter().find(|(name, _)| *name == source) {
-                let (size, align) = first_place(module, row)?;
+                let PlaceLayout { size, align, plain } = first_place(module, row)?;
                 found.candidates.push(hirsel_mod::BindingCandidate {
                     identity,
                     signature: hirsel_core_ir::normal::signature(module, row),
@@ -90,6 +101,7 @@ fn binding(
                         kind,
                         hirsel_mod::RegistrationKind::Granted | hirsel_mod::RegistrationKind::Query
                     ),
+                    plain,
                     adapter: 0,
                     size,
                     align,

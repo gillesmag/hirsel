@@ -439,7 +439,6 @@ pub fn page_map() -> Option<std::fs::File> {
 }
 
 /// This process's resident set in bytes (`/proc/self/statm`).
-#[cfg(feature = "prof")]
 #[inline]
 pub fn resident_bytes() -> Option<u64> {
     let statm = std::fs::read_to_string("/proc/self/statm").ok()?;

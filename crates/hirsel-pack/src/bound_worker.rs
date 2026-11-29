@@ -7,7 +7,7 @@ use hirsel_rt_kernel::{
     run_stop::EndReason,
     tasks::SchedulerProvider,
 };
-use std::ptr;
+use std::{mem::MaybeUninit, ptr};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum RunError {
@@ -65,4 +65,59 @@ where
     let status =
         unsafe { worker.run(execution, &config, enter::<F, R>) }.map_err(RunError::Ended)?;
     call.result.ok_or(RunError::Startup(status))
+}
+
+/// The live, native capture values of a registration that needs no guest owners.
+pub(super) struct FrozenCaptures {
+    _storage: Vec<MaybeUninit<u8>>,
+}
+
+impl FrozenCaptures {
+    /// Rebind each plain value to aligned host storage. Padding may be uninitialized.
+    ///
+    /// # Safety
+    /// Each address must borrow its candidate's initialized capture from the live table.
+    pub(super) unsafe fn from_rows(
+        rows: &mut [crate::BoundRow],
+    ) -> Result<Option<Self>, crate::ActivationError> {
+        if rows
+            .iter()
+            .any(|row| !row.candidate.plain || row.declarations.is_some())
+        {
+            return Ok(None);
+        }
+        let size = rows
+            .iter()
+            .try_fold(0usize, |total, row| {
+                total
+                    .checked_add(row.candidate.size as usize)?
+                    .checked_add(row.candidate.align as usize - 1)
+            })
+            .ok_or(crate::ActivationError::Layout)?;
+        let mut storage = Vec::new();
+        storage
+            .try_reserve_exact(size)
+            .map_err(|_| crate::ActivationError::Layout)?;
+        storage.resize(size, MaybeUninit::uninit());
+        let mut remaining = &mut storage[..];
+        for row in rows {
+            let align = row.candidate.align as usize;
+            let padding = remaining.as_ptr().align_offset(align);
+            let (target, rest) = remaining[padding..].split_at_mut(row.candidate.size as usize);
+            if !target.is_empty() {
+                // SAFETY: the plain recipe permits copying padding. The source is
+                // live, and this disjoint target has its native size and alignment.
+                unsafe {
+                    std::ptr::copy_nonoverlapping(
+                        std::ptr::with_exposed_provenance(row.capture),
+                        target.as_mut_ptr(),
+                        target.len(),
+                    );
+                }
+            }
+            row.capture = target.as_mut_ptr().expose_provenance();
+            remaining = rest;
+        }
+        Ok(Some(Self { _storage: storage }))
+    }
 }

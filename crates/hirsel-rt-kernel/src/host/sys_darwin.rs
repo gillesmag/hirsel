@@ -617,20 +617,24 @@ pub fn page_map() -> Option<std::fs::File> {
 }
 
 /// This process's resident set in bytes (`proc_pid_rusage`'s `ri_resident_size`).
-#[cfg(feature = "prof")]
-#[inline]
+/// iOS has no `proc_pid_rusage`, so it reports none.
 pub fn resident_bytes() -> Option<u64> {
-    let mut usage = std::mem::MaybeUninit::<libc::rusage_info_v4>::uninit();
-    // SAFETY: RUSAGE_INFO_V4 writes one rusage_info_v4 into the buffer.
-    let rc = unsafe {
-        libc::proc_pid_rusage(
-            libc::getpid(),
-            libc::RUSAGE_INFO_V4,
-            usage.as_mut_ptr().cast(),
-        )
-    };
-    // SAFETY: the call succeeded, so the whole struct is written.
-    (rc == 0).then(|| unsafe { usage.assume_init() }.ri_resident_size)
+    #[cfg(target_os = "ios")]
+    return None;
+    #[cfg(not(target_os = "ios"))]
+    {
+        let mut usage = std::mem::MaybeUninit::<libc::rusage_info_v4>::uninit();
+        // SAFETY: RUSAGE_INFO_V4 writes one rusage_info_v4 into the buffer.
+        let rc = unsafe {
+            libc::proc_pid_rusage(
+                libc::getpid(),
+                libc::RUSAGE_INFO_V4,
+                usage.as_mut_ptr().cast(),
+            )
+        };
+        // SAFETY: the call succeeded, so the whole struct is written.
+        (rc == 0).then(|| unsafe { usage.assume_init() }.ri_resident_size)
+    }
 }
 
 /// Each loaded image's executable `__TEXT` segment as a `/proc/self/maps`

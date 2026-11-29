@@ -116,6 +116,10 @@ pub fn main(args: Args, clock: Clock, random: Random) -> Result[(), Exit] waits 
     })
 }
 
+fn dispatch_place(mut r: runner.Registry[(), Handles]) -> Result[(), runner.RegisterError] {
+    runner.compute(mut r, code.describe(compute), 65536u64, 1000u64)
+}
+
 fn generic_place[G: send](mut r: runner.Registry[G, ()]) -> Result[(), runner.RegisterError] {
     runner.compute(mut r, code.describe(compute), 65536u64, 1000u64)
 }

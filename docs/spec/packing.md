@@ -957,7 +957,8 @@ Each row contains the 32-byte instance digest and the 32-byte PACK-15 signature,
 then little-endian `u32` words for registration kind, adapter text offset, capture
 size, capture alignment and flags. The instance digest fixes the capture type and
 its cleanup, so the row carries no separate witness or cleanup offset. Bit 0 of
-flags records `waits`; all other bits are zero.
+flags records `waits`. Bit 1 records the closed native layout recipe's permission to
+copy the capture bitwise. All other bits are zero.
 Kind tags are compute (0), granted (1), transact (2), query (3) and
 fenced attempt (4). Text offsets name function starts in the same image. A private
 adapter can be invoked only through its selected registration.
@@ -1004,13 +1005,17 @@ under the attempt's bounds. A normal return, including a typed error, gives
 the row state back to Store. A language failure unwinds the attempt. The Store
 driver retains its read log and attempt cells through that unwind.
 
-The activation moves each live capture once. Native field placement, variant tags
-and element strides follow the closed type's target layout. A private bound table owns
-its image through invocation and capture cleanup. Its own image backs a same-image
+The activation transfers ownership of each live capture. Native field placement,
+variant tags and element strides follow the closed type's target layout. The
+installation holds its image through invocation and capture cleanup. Its own image backs a same-image
 callback, including a callback selected at run time inside a Runner environment.
 A callback from another unloadable image must arrive with its original owner.
 The activator transfers the table and its owners before releasing the registration
-pin. Only a table borrow exposes captures to their checked adapters. On refusal the
+pin. If every capture is plain and no row borrows slot declarations, the installer copies each
+capture in its native layout to aligned Place-owned storage. It releases the activation
+table before publication. The installation pins the image for the descriptor words in those
+values. The Place binds its serving execution to the same pool and map key on first use.
+Other registrations lend captures and declarations from their owned table. On refusal the
 activation destroys the staged values under their original cleanup recipes and then
 releases their pins.
 
@@ -1030,8 +1035,8 @@ publishes one coherent installation. If the binding execution ends before public
 the host reports its end reason and preserves the prior checkout. A fresh call on an
 ended Place reports that reason before entering the guest. In-flight calls, Units and Held owners complete
 under their original generation. The packed entry selects the installation row by
-kind and key, calls its private PACK-15 adapter with the row's capture, and
-releases the table after the last invocation on that checkout. H1–H4 and L1–L7 qualify the loaded runner, including
+kind and key and calls its private PACK-15 adapter with the row's capture. Retirement
+releases the installation's captures after the last invocation on that checkout. H1–H4 and L1–L7 qualify the loaded runner, including
 grant disposal, metered bulk operations, stack refusal, capped compilation, lifetime,
 cause stability, stop isolation, accounting and replay. PACK-13's current single-pool
 limitation leaves independent sibling stop qualification open.

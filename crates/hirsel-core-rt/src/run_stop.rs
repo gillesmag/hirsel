@@ -55,7 +55,38 @@ impl ExecutionScope {
     }
 }
 
+/// A synchronous serving domain whose registration returned only plain data.
+/// The activation's map key stays valid across the first serving call.
+pub struct DormantExecution {
+    pool: u64,
+    seed: Option<[u8; 16]>,
+    active: std::sync::OnceLock<Box<Execution>>,
+}
+
+impl DormantExecution {
+    pub fn execution(&self) -> &Execution {
+        self.active.get_or_init(|| {
+            let mut execution = Execution::contained();
+            execution.generation.pool = std::sync::OnceLock::from(self.pool);
+            if let Some(seed) = self.seed {
+                execution.map_seed = std::sync::OnceLock::from(seed);
+            }
+            Box::new(execution)
+        })
+    }
+}
+
 impl Execution {
+    /// Bind a new serving domain to this activation's pool and map key.
+    /// The caller must retain the original execution for any guest-owned values.
+    pub fn dormant_successor(&self) -> DormantExecution {
+        DormantExecution {
+            pool: self.pool(),
+            seed: self.map_seed.get().copied(),
+            active: std::sync::OnceLock::new(),
+        }
+    }
+
     pub const fn new(contained: bool) -> Self {
         Self {
             launch: None,

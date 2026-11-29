@@ -7,6 +7,10 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      packed_places:
+        description: Measure the resident cost of 50,000 packed Places
+        type: boolean
+        default: false
       control:
         description: Manual negative control
         type: choice
@@ -239,6 +243,48 @@ jobs:
           path: ${{ runner.temp }}/mac-driver-binaries.tar
           if-no-files-found: error
           retention-days: 3
+
+  packed_places:
+    name: Measure dormant packed Places on Apple Silicon
+    needs: mac_driver_inputs
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.packed_places }}
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      RUSTFLAGS: -C link-arg=-Wl,-rpath,${{ github.workspace }}/tools/buck2/toolchains/llvm-files/lib
+      LLVM_SYS_231_PREFIX: ${{ github.workspace }}/tools/buck2/toolchains/llvm-files
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-driver-inputs
+          path: ${{ runner.temp }}/driver-inputs
+      - name: Build the native compiler for the Place fixture
+        run: |
+          tools/ci/mac_assert.sh
+          test "$(sysctl -n hw.pagesize)" = 16384
+          apple=$(python3 tools/buck2/apple_records.py macos deployment_env floor)
+          read -r deployment_env floor <<< "$apple"
+          export "$deployment_env=$floor"
+          echo "$deployment_env=$floor" >> "$GITHUB_ENV"
+          rustup toolchain install --no-self-update
+          cargo fetch --locked
+          python3 tools/buck2/bootstrap_llvm.py
+          sdk=$(xcrun --sdk macosx --show-sdk-path)
+          printf -- '-isysroot\n"%s"\n' "$sdk" > "$LLVM_SYS_231_PREFIX/bin/clang.cfg"
+          ln -sf "$LLVM_SYS_231_PREFIX/bin/ld.lld" "$RUNNER_TEMP/driver-inputs/kit/ld.lld"
+          cargo build --locked --profile checked -p hirsel-core-driver --bin hirsel
+      - name: Measure 50,000 dormant Places
+        env:
+          HIRSEL_COMPILER_WORKER: ${{ github.workspace }}/target/checked/hirsel
+          HIRSEL_PLACE_TEST_PACKAGES: ${{ runner.temp }}/driver-inputs/place-packages
+          HIRSEL_CORE_RT_ARCHIVE: ${{ runner.temp }}/driver-inputs/hirsel-core-rt-archives.a
+          HIRSEL_LINK_KIT: ${{ runner.temp }}/driver-inputs/kit
+        run: |
+          cargo test --locked --profile checked -p hirsel-pack --test pack_export_abi -- \
+            mixed_place::density::dormant_dispatch_places --exact --nocapture
 
   mac_driver:
     name: Run native Mac driver unittests (${{ matrix.shard }})

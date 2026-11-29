@@ -3,11 +3,11 @@ use crate::binding::Storage;
 pub use crate::runner_call::{RunnerCall, RunnerOperands};
 use crate::{
     ActivationError, BoundRow,
-    bound_worker::{self, RunError},
+    bound_worker::{self, FrozenCaptures, RunError},
 };
 use hirsel_code::{BindingSlot, Bindings, Checkout, Loader, Refusal, Worker};
 use hirsel_core_ids::module_build::ExportSelection;
-use hirsel_core_rt::run_stop::{ContainedWorker, Execution};
+use hirsel_core_rt::run_stop::{ContainedWorker, DormantExecution, Execution};
 use hirsel_mod::{BindingCandidate, Descriptor, RegistrationKind};
 use std::sync::{Arc, Mutex, Weak};
 
@@ -62,7 +62,11 @@ impl PackedImage {
         }
         let mut by_key: Vec<_> = (0..entries.len()).collect();
         by_key.sort_unstable_by(|&a, &b| entries[a].key.cmp(&entries[b].key));
-        let routes = Arc::new(Routes { entries, by_key });
+        let routes = Arc::new(Routes {
+            entries,
+            by_key,
+            _image: self.bindings.clone(),
+        });
         held.push(Arc::downgrade(&routes));
         (routes, captures.into())
     }
@@ -87,6 +91,8 @@ pub(super) struct Capture {
 struct Routes {
     entries: Vec<Entry>,
     by_key: Vec<usize>,
+    // Descriptor words in plain captures also borrow the installed image.
+    _image: Arc<Bindings>,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -105,14 +111,14 @@ pub struct PackedSlot {
     pool: u64,
 }
 
-struct Instance {
+struct Activation {
     // A stopped execution reclaims its guest owners before storage drops its image.
     execution: Box<Execution>,
     storage: Storage,
     limit: u64,
 }
 
-impl Instance {
+impl Activation {
     fn close(&mut self, worker: &mut ContainedWorker) -> Result<(), PackedError> {
         if !self.storage.live || self.execution.is_ended() {
             return Ok(());
@@ -126,7 +132,7 @@ impl Instance {
     }
 }
 
-impl Drop for Instance {
+impl Drop for Activation {
     fn drop(&mut self) {
         if self.storage.live && !self.execution.is_ended() {
             let result = ContainedWorker::scope(|worker| self.close(worker));
@@ -162,27 +168,42 @@ impl PackedSlot {
         }
         let execution =
             Execution::in_pool(self.pool).ok_or(PackedError::Slot(hirsel_code::Stop::WrongPool))?;
-        let mut instance = Instance {
+        let mut activation = Activation {
             execution: Box::new(execution),
             storage: Storage::new(image.bindings.clone()).map_err(PackedError::Activation)?,
             limit: root_limit,
         };
         let mut rows = Vec::new();
-        let result = bound_worker::run(worker, &instance.execution, root_limit, |ctx| {
+        let mut frozen = None;
+        let result = bound_worker::run(worker, &activation.execution, root_limit, |ctx| {
             // SAFETY: this worker is in the image's pool. All owners stay on its host stack.
             unsafe {
-                instance.storage.initialize(ctx, n_place)?;
-                instance.storage.read_rows(ctx, &mut rows)
+                activation.storage.initialize(ctx, n_place)?;
+                activation.storage.read_rows(ctx, &mut rows)?;
+                frozen = FrozenCaptures::from_rows(&mut rows)?;
+                if frozen.is_some() {
+                    activation.storage.finish(ctx)?;
+                }
+                Ok(())
             }
         })
         .map_err(PackedError::Worker)?
         .map_err(PackedError::Activation);
         if let Err(error) = result {
-            instance.close(worker)?;
+            activation.close(worker)?;
             return Err(error);
         }
         let (routes, captures) = image.routes(rows);
-        instance.execution.park();
+        let mut instance = match frozen {
+            Some(data) => Instance::Frozen {
+                execution: activation.execution.dormant_successor(),
+                _captures: data,
+            },
+            None => {
+                activation.execution.park();
+                Instance::Guest(activation)
+            }
+        };
         let checkout = match self.slot.publish(expected, &image.bindings) {
             Ok(checkout) => checkout,
             Err(error) => {
@@ -196,6 +217,23 @@ impl PackedSlot {
             captures,
             checkout,
         })
+    }
+}
+
+enum Instance {
+    Frozen {
+        execution: DormantExecution,
+        _captures: FrozenCaptures,
+    },
+    Guest(Activation),
+}
+
+impl Instance {
+    fn close(&mut self, worker: &mut ContainedWorker) -> Result<(), PackedError> {
+        match self {
+            Self::Guest(activation) => activation.close(worker),
+            Self::Frozen { .. } => Ok(()),
+        }
     }
 }
 
@@ -216,7 +254,10 @@ impl PackedPlace {
         &self.routes.entries
     }
     pub fn execution(&self) -> &Execution {
-        &self.instance.execution
+        match &self.instance {
+            Instance::Frozen { execution, .. } => execution.execution(),
+            Instance::Guest(activation) => &activation.execution,
+        }
     }
 
     /// Lend a selected row while Runner executes its Store operation. The pin
@@ -228,7 +269,7 @@ impl PackedPlace {
         key: &[u8],
         run: impl FnOnce(&mut RunnerCall<'_>) -> Result<R, PackedError>,
     ) -> Result<R, PackedError> {
-        let execution = &self.instance.execution;
+        let execution = self.execution();
         if let Some(end) = execution.end_reason() {
             return Err(PackedError::Worker(RunError::Ended(end)));
         }

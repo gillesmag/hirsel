@@ -1,6 +1,8 @@
 use super::*;
 use hirsel_mod::{Class, Import, ROWS, RegistrationKind};
 use std::process::{Command, Stdio};
+#[path = "mixed_place/density.rs"]
+mod density;
 #[path = "mixed_place/serving.rs"]
 mod serving;
 use serving::{caller_entry, checked_schema, exercise_checkout};

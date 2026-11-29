@@ -88,20 +88,23 @@ pub(crate) fn terminal_size(fd: i32) -> u64 {
     u64::from(size.ws_col) | u64::from(size.ws_row) << 16
 }
 
-/// Current process resident set size in KiB on Linux, or 0 where unavailable.
+/// Current process resident set in KiB, or zero if the host query failed.
 pub fn resident_kib() -> u64 {
+    hirsel_rt_kernel::host::sys::resident_bytes().unwrap_or(0) / 1024
+}
+
+/// Extra process status for a memory refusal, where the host exposes it.
+pub fn memory_diagnostics() -> String {
     #[cfg(target_os = "linux")]
     {
-        let page_kib = (unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as u64).max(4096) / 1024;
-        std::fs::read_to_string("/proc/self/statm")
-            .ok()
-            .and_then(|s| s.split_whitespace().nth(1)?.parse::<u64>().ok())
-            .map_or(0, |pages| pages * page_kib)
+        let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+        match std::fs::read_to_string("/proc/self/maps") {
+            Ok(maps) => format!("{} mappings\n{status}", maps.lines().count()),
+            Err(_) => status,
+        }
     }
     #[cfg(not(target_os = "linux"))]
-    {
-        0
-    }
+    String::new()
 }
 
 /// Mapping permission string (e.g. `"r--p"`) containing `addr` on Linux, or `None`.

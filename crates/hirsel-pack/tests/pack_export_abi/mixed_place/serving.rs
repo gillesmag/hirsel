@@ -225,7 +225,7 @@ pub(super) fn exercise_factory(loader: &Loader, bytes: &[u8]) {
     );
 }
 
-fn served(
+pub(super) fn served(
     runtime: &mut ContainedWorker,
     worker: &mut hirsel_code::Worker,
     place: &mut PackedPlace,

@@ -100,7 +100,8 @@ pub fn rows_digest() -> ContentHash {
 /// callback custody for result places and mutable loans.
 /// Revision 10 records callable and activation roles in the entry table.
 /// Revision 11 binds the checked Store schema in a packed serving image.
-pub const ABI: u32 = 11;
+/// Revision 12 carries the native capture recipe's plain bit on each binding candidate.
+pub const ABI: u32 = 12;
 
 /// The runtime ABI digest of this build: [`ABI`] and the row table.
 pub fn abi() -> ContentHash {

@@ -37,6 +37,8 @@ pub struct BindingCandidate {
     pub signature: ContentHash,
     pub kind: RegistrationKind,
     pub waits: bool,
+    /// The closed capture can be copied bitwise and has no destructor.
+    pub plain: bool,
     pub adapter: u32,
     pub size: u32,
     pub align: u32,
@@ -81,7 +83,7 @@ impl Image {
                 row.adapter,
                 row.size,
                 row.align,
-                u32::from(row.waits),
+                u32::from(row.waits) | (u32::from(row.plain) << 1),
             ] {
                 self.data.extend_from_slice(&word.to_le_bytes());
             }
@@ -248,6 +250,10 @@ impl Module<'_> {
 fn decode(record: &[u8]) -> Option<BindingCandidate> {
     let hash = |at| ContentHash(record[at..at + 32].try_into().unwrap());
     let word = |at| u32::from_le_bytes(record[at..at + 4].try_into().unwrap());
+    let flags = word(80);
+    if flags & !3 != 0 {
+        return None;
+    }
     Some(BindingCandidate {
         identity: hash(0),
         signature: hash(32),
@@ -255,10 +261,7 @@ fn decode(record: &[u8]) -> Option<BindingCandidate> {
         adapter: word(68),
         size: word(72),
         align: word(76),
-        waits: match word(80) {
-            0 => false,
-            1 => true,
-            _ => return None,
-        },
+        waits: flags & 1 != 0,
+        plain: flags & 2 != 0,
     })
 }
