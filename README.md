@@ -213,6 +213,7 @@ build against an installed toolchain.
 - [search](https://github.com/hirsel-lang/search) (`hirsel.ai/hybrid`) — fuses ranked lists by exact reciprocal rank fusion.
 - [snapshot](https://github.com/hirsel-lang/snapshot) (`hirsel.ai/snapshot`) — exact byte snapshot fixtures with a bounded pure unified byte-line diff.
 - [codecs](https://github.com/hirsel-lang/codecs) (`hirsel.ai/av1`, `hirsel.ai/opus`, `hirsel.ai/video_yuv`, `hirsel.ai/h264`, `hirsel.ai/image_core`, `hirsel.ai/image_jpeg`, `hirsel.ai/image_webp`, `hirsel.ai/video_packager`, `hirsel.ai/image_pipeline`, `hirsel.ai/video_thumb`, `hirsel.ai/video_transcode`) — libraries for audio, video and image codecs, processing and media packaging.
+- [websocket](https://github.com/hirsel-lang/websocket) (`hirsel.ai/websocket`), an RFC 6455 client for external feeds.
 - [lash-hirsel](https://github.com/hirsel-lang/lash-hirsel) — durable LLM agent harness and its notes example app.
 - [hirsel-gallery](https://github.com/hirsel-lang/hirsel-gallery) — showcase apps and examples.
 - [hirsel-site](https://github.com/hirsel-lang/hirsel-site) — the hirsel.ai website, written in Hirsel.
