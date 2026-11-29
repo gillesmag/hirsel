@@ -29,6 +29,7 @@ jobs:
       cross_reason: ${{ steps.plan.outputs.cross_reason }}
       mac_reason: ${{ steps.plan.outputs.mac_reason }}
       mac_driver_inputs_reason: ${{ steps.plan.outputs.mac_driver_inputs_reason }}
+      mac_driver_build_reason: ${{ steps.plan.outputs.mac_driver_build_reason }}
       mac_driver_reason: ${{ steps.plan.outputs.mac_driver_reason }}
       nightly_cross_reason: ${{ steps.plan.outputs.nightly_reason }}
       nightly_native_reason: ${{ steps.plan.outputs.nightly_reason }}
@@ -49,11 +50,13 @@ jobs:
               linux-platform)
                 echo 'cross_reason=The platform negative control needs no image artifacts.'
                 echo 'mac_driver_inputs_reason=The platform negative control needs no driver fixtures.'
+                echo 'mac_driver_build_reason=The platform negative control needs no driver binaries.'
                 echo 'mac_driver_reason=The platform negative control exercises the Mac laws job.'
                 ;;
               unexplained-skip)
                 echo 'mac_reason=The aggregator negative control skips the Linux image build.'
                 echo 'mac_driver_inputs_reason=The aggregator negative control needs no driver fixtures.'
+                echo 'mac_driver_build_reason=The aggregator negative control needs no driver binaries.'
                 ;;
             esac
             if [[ "$SCHEDULE" == '30 3 * * *' ]]; then
@@ -192,10 +195,64 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
-  mac_driver:
-    name: Run native Mac driver unittests
+  mac_driver_build:
+    name: Build the checked Mac driver and test binaries
     needs: [plan, mac_driver_inputs]
+    if: ${{ needs.plan.outputs.mac_driver_build_reason == '' }}
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Assert arm64 macOS 26
+        run: tools/ci/mac_assert.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-driver-inputs
+          path: ${{ runner.temp }}/driver-inputs
+      - name: Build the checked driver and its unittest harness
+        env:
+          RUSTFLAGS: -C link-arg=-Wl,-rpath,${{ github.workspace }}/tools/buck2/toolchains/llvm-files/lib
+        run: |
+          apple=$(python3 tools/buck2/apple_records.py macos deployment_env floor)
+          read -r deployment_env floor <<< "$apple"
+          export "$deployment_env=$floor"
+          rustup toolchain install --no-self-update
+          cargo fetch --locked
+          python3 tools/buck2/bootstrap_llvm.py
+          sdk=$(xcrun --sdk macosx --show-sdk-path)
+          printf -- '-isysroot\n"%s"\n' "$sdk" > tools/buck2/toolchains/llvm-files/bin/clang.cfg
+          LLVM_SYS_231_PREFIX="$GITHUB_WORKSPACE/tools/buck2/toolchains/llvm-files" \
+            python3 tools/ci/mac_native.py build-driver "$RUNNER_TEMP/driver-binaries" "$RUNNER_TEMP/driver-inputs"
+          tar -cf "$RUNNER_TEMP/mac-driver-binaries.tar" -C "$RUNNER_TEMP/driver-binaries" .
+      - name: Build freestanding Wasm with the installed compiler
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.control == 'none' }}
+        run: |
+          compiler="$RUNNER_TEMP/driver-binaries/compiler"
+          prefix="$RUNNER_TEMP/compute-prefix"
+          "$compiler" core-product --install "$prefix"
+          "$compiler" std-product --install "$prefix"
+          tools/native-toolchain/build-compute-kit aarch64-apple-darwin \
+            tools/buck2/toolchains/llvm-files "$prefix" "$RUNNER_TEMP/compute-kit" --local --jobs 4
+          PYTHONPATH=tools/toolchain-dist python3 -c \
+            'from pathlib import Path; from compute_smoke import check; import sys; check(Path(sys.argv[1]), Path(sys.argv[2]))' \
+            "$prefix/hirsel" "$RUNNER_TEMP"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-driver-binaries
+          path: ${{ runner.temp }}/mac-driver-binaries.tar
+          if-no-files-found: error
+          retention-days: 3
+
+  mac_driver:
+    name: Run native Mac driver unittests (${{ matrix.shard }})
+    needs: [plan, mac_driver_build]
     if: ${{ needs.plan.outputs.mac_driver_reason == '' && needs.plan.outputs.control != 'unexplained-skip' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
     runs-on: macos-26
     timeout-minutes: 60
     outputs:
@@ -211,37 +268,26 @@ jobs:
         with:
           name: mac-driver-inputs
           path: ${{ runner.temp }}/driver-inputs
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-driver-binaries
+          path: ${{ runner.temp }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.21.1
       - name: Bootstrap a throwaway keychain
         run: tools/ci/mac_keychain.sh
-      - name: Build the checked driver and its unittest harness
-        env:
-          RUSTFLAGS: -C link-arg=-Wl,-rpath,${{ github.workspace }}/tools/buck2/toolchains/llvm-files/lib
+      - name: Prepare the runtime toolchain and the test executables
         run: |
-          apple=$(python3 tools/buck2/apple_records.py macos deployment_env floor)
-          read -r deployment_env floor <<< "$apple"
-          export "$deployment_env=$floor"
-          rustup toolchain install --no-self-update
-          cargo fetch --locked
           python3 tools/buck2/bootstrap_llvm.py
+          mkdir "$RUNNER_TEMP/driver-binaries"
+          tar -xf "$RUNNER_TEMP/mac-driver-binaries.tar" -C "$RUNNER_TEMP/driver-binaries"
           sdk=$(xcrun --sdk macosx --show-sdk-path)
           clang=$(xcrun --sdk macosx --find clang)
           printf '#!/bin/bash\nexec %q -isysroot %q "$@"\n' "$clang" "$sdk" > "$RUNNER_TEMP/fixture-cc"
           chmod +x "$RUNNER_TEMP/fixture-cc"
-          python3 tools/ci/mac_native.py build-driver "$RUNNER_TEMP/driver-binaries.json"
           # Some driver laws invoke the pinned clang directly for their C files.
           printf -- '-isysroot\n"%s"\n' "$sdk" > tools/buck2/toolchains/llvm-files/bin/clang.cfg
-      - name: Build freestanding Wasm with the installed compiler
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.control == 'none' }}
-        run: |
-          compiler=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["compiler"])' "$RUNNER_TEMP/driver-binaries.json")
-          prefix="$RUNNER_TEMP/compute-prefix"
-          "$compiler" core-product --install "$prefix"
-          "$compiler" std-product --install "$prefix"
-          tools/native-toolchain/build-compute-kit aarch64-apple-darwin \
-            tools/buck2/toolchains/llvm-files "$prefix" "$RUNNER_TEMP/compute-kit" --local --jobs 4
-          PYTHONPATH=tools/toolchain-dist python3 -c \
-            'from pathlib import Path; from compute_smoke import check; import sys; check(Path(sys.argv[1]), Path(sys.argv[2]))' \
-            "$prefix/hirsel" "$RUNNER_TEMP"
       - name: Run each default driver case with the SDK environment scrubbed
         id: driver_tests
         env:
@@ -250,7 +296,8 @@ jobs:
         run: |
           ulimit -n 65536
           tools/ci/mac_scrub.sh python3 tools/ci/mac_native.py run-driver \
-            "$RUNNER_TEMP/driver-binaries.json" "$RUNNER_TEMP/driver-inputs"
+            "$RUNNER_TEMP/driver-binaries" "$RUNNER_TEMP/driver-inputs" \
+            --shard "${{ matrix.shard }}" --shards "${{ strategy.job-total }}"
       - name: Remove temporary credentials and check tracked files
         if: ${{ always() && steps.driver_platform.outcome == 'success' }}
         run: |
@@ -405,7 +452,7 @@ jobs:
 
   aggregate:
     name: Strict Mac CI result
-    needs: [plan, cross, mac, mac_driver_inputs, mac_driver, nightly_cross, nightly_native]
+    needs: [plan, cross, mac, mac_driver_inputs, mac_driver_build, mac_driver, nightly_cross, nightly_native]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 2

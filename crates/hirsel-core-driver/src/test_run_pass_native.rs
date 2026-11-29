@@ -372,6 +372,9 @@ fn slow(c: Clock) -> Result[(), ()] waits {
 #[test]
 fn closed_test_scheduler_visits_both_mailbox_orders() {
     let law = PackageLaw::new();
+    let options = native_options(Backend::Cranelift, law.dir.path());
+    let kit = PathBuf::from(std::env::var_os("HIRSEL_LINK_KIT").unwrap());
+    let driver = fixtures::install_test_driver(law.dir.path(), &options.runtime, &kit);
     law.manifest(
         "app",
         "local/app",
@@ -418,15 +421,24 @@ fn control() -> Result[(), ()] { Ok(()) }
         if force {
             args.push("--rerun");
         }
-        let mut cmd = law.command(&args, "packages");
+        let mut cmd = std::process::Command::new(&driver);
+        cmd.args(law.request_args(&args, "packages"))
+            .current_dir(law.dir.path())
+            .env("XDG_CACHE_HOME", law.path("cache"));
         cmd.env_remove("LD_LIBRARY_PATH");
         if live {
             cmd.env("HIRSEL_UNTIED", "2");
         } else {
             cmd.env_remove("HIRSEL_UNTIED");
         }
-        let out = PackageLaw::pass(PackageLaw::output(cmd));
-        let result: serde_json::Value = serde_json::from_str(&out).unwrap();
+        let out = cmd.output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let result: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
         result["tests"]
             .as_array()
             .unwrap()

@@ -101,17 +101,21 @@ def run(source):
 def export_driver_inputs(destination):
     targets = {name: f"root//:{name}[aarch64-apple-darwin]"
                for name in DRIVER_RUNTIMES.values()}
+    packages = "root//:place-starter-packages"
+    typescript = "root//tools/buck2:sdk-typescript"
     built = json.loads(subprocess.check_output(
         [ROOT / ".buck2/bin/buck2", "build", "-j4", "--show-json-output",
-         LINK_KIT, *targets.values()], cwd=ROOT, text=True,
+         LINK_KIT, packages, typescript, *targets.values()], cwd=ROOT, text=True,
     ))
     destination.mkdir(parents=True)
     shutil.copytree(ROOT / built[LINK_KIT], destination / "kit")
     for name, target in targets.items():
         shutil.copyfile(ROOT / built[target], destination / f"{name}.a")
+    shutil.copytree(ROOT / built[packages], destination / "place-packages")
+    shutil.copyfile(ROOT / built[typescript], destination / "typescript.tgz")
 
 
-def build_driver(destination):
+def build_driver(destination, inputs):
     options = ["--locked", "--profile", "checked", "-p", DRIVER]
     env = os.environ.copy()
     harness = cargo_executable(["cargo", "test", *options, "--lib", "--no-run"], env, test=True)
@@ -124,11 +128,29 @@ def build_driver(destination):
          "--features", "testing,memcheck,charge-observation,record", "--crate-type", "staticlib"],
         check=True, env=env,
     )
-    scripted_record = Path(compiler).with_name("libhirsel_core_rt.a").resolve(strict=True)
-    destination.write_text(json.dumps({
+    subprocess.run(["cargo", "build", "--locked", "--profile", "checked",
+                    "-p", "hirsel-store-retain"], check=True, env=env)
+    checked = Path(compiler).parent
+    destination.mkdir(parents=True)
+    files = {
         "harness": harness, "compiler_identity": identity, "compiler": compiler,
-        "scripted_record": str(scripted_record),
-    }) + "\n")
+        "scripted_record": checked / "libhirsel_core_rt.a",
+    }
+    for name, path in files.items():
+        shutil.copy2(path, destination / name)
+    # The cross-built kit's linker is a Linux executable.
+    llvm = Path(env["LLVM_SYS_231_PREFIX"])
+    kit = inputs / "kit"
+    linker = kit / "ld.lld"
+    linker.unlink()
+    linker.symlink_to(llvm / "bin/ld.lld")
+    subprocess.run(
+        ["python3", ROOT / "tools/toolchain-dist/toolchain_programs.py", "store-retain",
+         compiler, ROOT / "tools/toolchain-dist/product.hcfg", ROOT / "core",
+         checked / "libhirsel_store_retain.a", kit, llvm / "bin/llvm-ar",
+         checked / "store-retain-work", destination / "store-retain"],
+        check=True, env=dict(env, HIRSEL_JOBS="1"),
+    )
 
 
 def seed_dev_cache(compiler, cache, env):
@@ -199,26 +221,38 @@ def run_driver_case(harness, env, case):
     return f"{case} (exit {status})\n{output}"
 
 
-def run_driver(source, inputs):
-    binaries = json.loads(source.read_text())
+def run_driver(source, inputs, shard=0, shards=1):
+    source = source.resolve()
     inputs = inputs.resolve()
     kit = inputs / "kit"
     (kit / "manifest.json").resolve(strict=True)
-    scripted_record = Path(binaries["scripted_record"]).resolve(strict=True)
+    scripted_record = (source / "scripted_record").resolve(strict=True)
+    node = shutil.which("node")
+    if node is None:
+        raise SystemExit("The place starter law requires Node")
     env = dict(os.environ, HIRSEL_JOBS="1", HIRSEL_LINK_KIT=str(kit),
-               HIRSEL_DEV_TEST_DRIVER=binaries["compiler"],
-               HIRSEL_CORE_RT_SCRIPTED_RECORD_ARCHIVE=str(scripted_record))
+               HIRSEL_DEV_TEST_DRIVER=str(source / "compiler"),
+               HIRSEL_CORE_RT_SCRIPTED_RECORD_ARCHIVE=str(scripted_record),
+               HIRSEL_STORE_RETAIN=str((source / "store-retain").resolve(strict=True)),
+               HIRSEL_PLACE_TEST_NODE=node,
+               HIRSEL_PLACE_TEST_PACKAGES=str((inputs / "place-packages").resolve(strict=True)),
+               HIRSEL_PLACE_TEST_TYPESCRIPT=str((inputs / "typescript.tgz").resolve(strict=True)))
     for variable, name in DRIVER_RUNTIMES.items():
         env[variable] = str((inputs / f"{name}.a").resolve(strict=True))
-    cases = driver_cases(binaries["harness"], env)
+    harness = source / "harness"
+    all_cases = driver_cases(harness, env)
+    cases = all_cases[shard::shards]
+    if not cases:
+        raise SystemExit(f"Empty shard {shard} of {shards} for {len(all_cases)} driver cases")
     with tempfile.TemporaryDirectory(prefix="hirsel-ci-dev-cache-") as cache:
         env["HIRSEL_DEV_TEST_CACHE"] = cache
-        seed_dev_cache(binaries["compiler"], cache, env)
+        if any(case.startswith("native::tests::dev_laws::package_dev_") for case in cases):
+            seed_dev_cache(source / "compiler", cache, env)
         failures = 0
         # Some tests launch the driver or mutate process state. Give each
         # case its own harness and keep APFS contention below the host CPU count.
         with ThreadPoolExecutor(max_workers=DRIVER_WORKERS) as pool:
-            jobs = {pool.submit(run_driver_case, binaries["harness"], env, case): case for case in cases}
+            jobs = {pool.submit(run_driver_case, harness, env, case): case for case in cases}
             for job in as_completed(jobs):
                 case = jobs[job]
                 failure = job.result()
@@ -227,8 +261,11 @@ def run_driver(source, inputs):
                     print(f"FAIL {failure}", flush=True)
                 else:
                     print(f"PASS {case}", flush=True)
-    print(f"{len(cases) - failures}/{len(cases)} default driver tests passed.")
-    failure = run_driver_case(binaries["compiler_identity"], env, COMPILER_IDENTITY_LAW)
+    print(f"{len(cases) - failures}/{len(cases)} default driver tests passed "
+          f"(shard {shard + 1}/{shards}, inventory {len(all_cases)}).")
+    if shard != 0:
+        return bool(failures)
+    failure = run_driver_case(source / "compiler_identity", env, COMPILER_IDENTITY_LAW)
     if failure:
         print(f"FAIL {failure}", flush=True)
     else:
@@ -242,9 +279,13 @@ def main():
                                             "build-driver", "run-driver"))
     parser.add_argument("path", type=Path)
     parser.add_argument("inputs", type=Path, nargs="?")
+    parser.add_argument("--shard", type=int, default=0)
+    parser.add_argument("--shards", type=int, default=1)
     args = parser.parse_args()
-    if (args.command == "run-driver") != (args.inputs is not None):
-        parser.error("run-driver requires a driver inputs directory")
+    if (args.command in ("build-driver", "run-driver")) != (args.inputs is not None):
+        parser.error("build-driver and run-driver require a driver inputs directory")
+    if not 0 <= args.shard < args.shards:
+        parser.error("shard must be in 0..shards")
     match args.command:
         case "build":
             build(args.path)
@@ -253,9 +294,9 @@ def main():
         case "export-driver-inputs":
             export_driver_inputs(args.path)
         case "build-driver":
-            build_driver(args.path)
+            build_driver(args.path, args.inputs)
         case "run-driver":
-            return run_driver(args.path, args.inputs)
+            return run_driver(args.path, args.inputs, args.shard, args.shards)
     return 0
 
 

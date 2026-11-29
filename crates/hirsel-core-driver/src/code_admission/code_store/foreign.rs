@@ -108,9 +108,10 @@ fn foreign_archive_objects_follow_grant_inventory_and_raw_pins() {
     );
     assert!(admit(&fixture, b"abc").is_ok());
 
-    fixture.recipe.launch.grants.clear();
+    let mut unbound = Fixture::leaf();
+    unbound.recipe.foreign_archives.push(archive);
     assert!(
-        matches!(admit(&fixture, b"abc"), Err(AdmissionError::Extra(hash)) if hash == archive.hash)
+        matches!(admit(&unbound, b"abc"), Err(AdmissionError::Extra(hash)) if hash == archive.hash)
     );
 
     // The address binds the full table even when the selected archive is unchanged.
@@ -143,7 +144,7 @@ fn foreign_archive_objects_follow_grant_inventory_and_raw_pins() {
     address_frame.extend_from_slice(&Sha256::digest(table));
     let address = ContentHash::of_parts("hirsel.code-foreign.v1", [address_frame.as_slice()]);
 
-    fixture.recipe.launch.grants.push(grant.clone());
+    fixture.recipe.launch.grants = vec![grant.clone()];
     fixture.recipe.foreign_modules.push(leaf.clone());
     assert!(matches!(admit(&fixture, b"abc"), Err(AdmissionError::Extra(hash)) if hash == address));
 

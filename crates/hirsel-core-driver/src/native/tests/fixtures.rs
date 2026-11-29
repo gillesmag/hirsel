@@ -2,6 +2,28 @@ use crate::{Backend, Link, NativeOptions};
 use hirsel_core_layout::OutputKind;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::process::Command;
+
+pub(crate) fn install_test_driver(work: &Path, runtime: &Path, kit: &Path) -> PathBuf {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let driver = root.join(std::env::var_os("HIRSEL_DEV_TEST_DRIVER").unwrap());
+    let prefix = work.join("toolchain");
+    let output = Command::new(driver)
+        .args(["core-product", "--install"])
+        .arg(&prefix)
+        .arg("--runtime")
+        .arg(runtime)
+        .arg("--link-kit")
+        .arg(root.join(kit))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    prefix.join("hirsel")
+}
 
 pub(crate) fn test_link() -> Link {
     Link::Driver(PathBuf::from(std::env::var_os("LLVM_SYS_231_PREFIX").unwrap()).join("bin/clang"))

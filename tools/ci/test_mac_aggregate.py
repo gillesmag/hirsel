@@ -14,6 +14,7 @@ def regular_run():
         "cross": {"result": "success"},
         "mac": {"result": "success"},
         "mac_driver_inputs": {"result": "success"},
+        "mac_driver_build": {"result": "success"},
         "mac_driver": {"result": "success", "outputs": {"tests": "success"}},
         "nightly_cross": {"result": "skipped"},
         "nightly_native": {"result": "skipped"},
@@ -21,10 +22,10 @@ def regular_run():
 
 
 class AggregateTest(unittest.TestCase):
-    def test_regular_run_requires_both_driver_jobs(self):
+    def test_regular_run_requires_all_driver_jobs(self):
         jobs = regular_run()
         self.assertEqual(aggregate(jobs)[0], {})
-        for job in ("mac_driver_inputs", "mac_driver"):
+        for job in ("mac_driver_inputs", "mac_driver_build", "mac_driver"):
             with self.subTest(job=job):
                 missing = jobs.copy()
                 del missing[job]
@@ -49,15 +50,16 @@ class AggregateTest(unittest.TestCase):
             "control": "unexplained-skip",
             "mac_reason": "fixture build deliberately skipped",
             "mac_driver_inputs_reason": "negative control needs no fixtures",
+            "mac_driver_build_reason": "negative control needs no binaries",
         })
-        for job in ("cross", "mac", "mac_driver_inputs", "mac_driver"):
+        for job in ("cross", "mac", "mac_driver_inputs", "mac_driver_build", "mac_driver"):
             jobs[job] = {"result": "skipped"}
         failures, _ = aggregate(jobs)
         self.assertEqual(set(failures), {"mac-cross", "mac-mac_driver"})
 
     def test_declared_driver_exclusions_are_visible(self):
         jobs = regular_run()
-        for job in ("mac_driver_inputs", "mac_driver"):
+        for job in ("mac_driver_inputs", "mac_driver_build", "mac_driver"):
             jobs["plan"]["outputs"][f"{job}_reason"] = "platform control"
             jobs[job] = {"result": "skipped"}
         failures, rows = aggregate(jobs)

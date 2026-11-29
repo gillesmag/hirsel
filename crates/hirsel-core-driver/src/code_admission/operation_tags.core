@@ -27,6 +27,11 @@ b0(v0: ptr, v1: u64, v2: ptr, v3: ptr):
   prefetch v0, v1
   promote_frame a1
   v12: ptr, v13: u64 = grow a1 v8 align 8 charge v8 capacity v8 moved v8 refund v8
+  v14: f32 = const 0x3f800000
+  v15: v4xf32 = simd splat v14
+  v16: v4xf32 = simd_mul_add v15, v15, v15
+  v17: v4xf32 = simd_shuffle v15, v16, [0, 5, 2, 7]
+  v18: f32 = simd_extract v17, 1
   unmark a0, v8, live : u8
   step
   stack_check

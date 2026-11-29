@@ -22,7 +22,9 @@ fn printed(path: &std::path::Path) -> String {
 /// by its link (docs/building.md, "Compiler identity").
 #[test]
 fn a_link_id_is_not_the_compiler() {
-    let driver = std::path::Path::new(env!("CARGO_BIN_EXE_hirsel"));
+    let driver = std::env::var_os("HIRSEL_DEV_TEST_DRIVER")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_hirsel").into());
     let dir = tempfile::tempdir().unwrap();
     let (a, b) = (dir.path().join("a"), dir.path().join("b"));
     let mut bytes = std::fs::read(driver).unwrap();

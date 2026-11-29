@@ -73,6 +73,13 @@ impl PackageLaw {
 
     /// The request child for `arguments` over package store `store`, not yet run.
     fn command(&self, arguments: &[&str], store: &str) -> std::process::Command {
+        let args = self.request_args(arguments, store);
+        let mut command = process::tape_request_command(&args, self.dir.path());
+        command.env("XDG_CACHE_HOME", self.path("cache"));
+        command
+    }
+
+    fn request_args(&self, arguments: &[&str], store: &str) -> Vec<String> {
         let mut args = arguments
             .iter()
             .map(|s| (*s).to_owned())
@@ -116,9 +123,7 @@ impl PackageLaw {
                 runtime.canonicalize().unwrap().to_str().unwrap().into(),
             ]);
         }
-        let mut command = process::tape_request_command(&args, self.dir.path());
-        command.env("XDG_CACHE_HOME", self.path("cache"));
-        command
+        args
     }
 
     fn output(mut command: std::process::Command) -> (Option<i32>, String, String) {

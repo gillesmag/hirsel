@@ -820,7 +820,7 @@ fn package_dev_releases_held_runs() {
 fn package_dev_takes_grants_from_program() {
     let fixture = Fixture::new();
     let manifest = fs::read_to_string(fixture.law.path("runner/hirsel.hcfg")).unwrap();
-    let entry = r#"Program(module: Some("runner"), function: Some("dev_fixture"))"#;
+    let entry = r#"Program(module: Some("runner"), function: Some("dev_fixture"),"#;
     assert!(manifest.contains(entry));
     fixture.law.write(
         "runner/hirsel.hcfg",
@@ -833,7 +833,7 @@ fn package_dev_takes_grants_from_program() {
                 entry,
                 r#"Program(module: Some("runner"), function: Some("dev_fixture"),
                 grants: Some([Dir("."), Clock, Random, Tasks, Process, Stderr,
-                    Net(Listen(cidr: "127.0.0.1/32", first_port: 0, last_port: 65535))]))"#,
+                    Net(Listen(cidr: "127.0.0.1/32", first_port: 0, last_port: 65535))]),"#,
                 1,
             ),
     );

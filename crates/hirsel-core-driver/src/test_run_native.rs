@@ -831,14 +831,12 @@ fn allocation() -> Result[(), Capacity] {
         std::fs::write(package.join("hirsel.hcfg"), manifest).unwrap();
     };
     let options = native_options(Backend::Cranelift, dir.path());
-    let Link::Driver(cc) = options.link else {
-        unreachable!()
-    };
     let runtime = options
         .runtime
         .canonicalize()
         .expect("test runtime archive");
-    let cc = cc.canonicalize().expect("test link driver");
+    let kit = PathBuf::from(std::env::var_os("HIRSEL_LINK_KIT").unwrap());
+    let driver = fixtures::install_test_driver(dir.path(), &runtime, &kit);
     let store = dir.path().join("store");
     let libraries = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../core")
@@ -852,8 +850,6 @@ fn allocation() -> Result[(), Capacity] {
             libraries.to_str().unwrap(),
             "--runtime",
             runtime.to_str().unwrap(),
-            "--cc",
-            cc.to_str().unwrap(),
             "--store",
             store.to_str().unwrap(),
             "--json",
@@ -867,23 +863,17 @@ fn allocation() -> Result[(), Capacity] {
     // first run's `executed` independent of earlier runs on this host.
     let cache_home = dir.path().join("cache");
     let request = |args: &[String]| {
-        let output = process::tape_request_command(args, dir.path())
+        let output = std::process::Command::new(&driver)
+            .args(args)
+            .current_dir(dir.path())
             .env("XDG_CACHE_HOME", &cache_home)
             .env_remove("LD_LIBRARY_PATH")
             .output()
             .unwrap();
-        let after = |bytes: &[u8]| {
-            let text = String::from_utf8_lossy(bytes);
-            let at = text
-                .find(process::CHILD_MARK)
-                .expect("request child started")
-                + process::CHILD_MARK.len();
-            text[at..].to_owned()
-        };
         (
             output.status.code(),
-            after(&output.stdout),
-            after(&output.stderr),
+            String::from_utf8(output.stdout).unwrap(),
+            String::from_utf8(output.stderr).unwrap(),
         )
     };
     let run = |expected: [(&str, &str); 2]| {

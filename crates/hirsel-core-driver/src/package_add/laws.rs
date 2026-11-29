@@ -117,7 +117,7 @@ fn refusal_keeps_workspace_and_checks_full_closure() {
         (package_bundle(&[&w, corrupt]), "truncated"),
         (package_bundle(&[&w]), "lacks"),
         (package_bundle(&[&w, &x, &y]), "nothing in it binds"),
-        (wrong_kind, "Unsupported(library closure kind 2)"),
+        (wrong_kind, "Unsupported(closure kind 2)"),
         (
             b"HIRSCLOS\x02".to_vec(),
             "Unsupported(closure bundle version)",

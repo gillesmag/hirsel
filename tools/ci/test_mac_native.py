@@ -2,7 +2,6 @@
 
 from contextlib import redirect_stdout
 from io import StringIO
-import json
 import os
 from pathlib import Path
 import sys
@@ -40,23 +39,23 @@ class NativeDriverTest(unittest.TestCase):
         self.harness = work / "libtest"
         self.harness.write_text(f"#!{sys.executable}\n{HARNESS}")
         self.harness.chmod(0o755)
-        self.binaries = work / "binaries.json"
-        self.scripted_record = work / "libhirsel_core_rt.a"
-        self.scripted_record.touch()
-        self.binaries.write_text(json.dumps({
-            "harness": str(self.harness),
-            "compiler_identity": str(self.harness),
-            "compiler": str(work / "hirsel"),
-            "scripted_record": str(self.scripted_record),
-        }))
+        self.binaries = work / "binaries"
+        self.binaries.mkdir()
+        for name in ("harness", "compiler_identity"):
+            (self.binaries / name).symlink_to(self.harness)
+        for name in ("scripted_record", "store-retain"):
+            (self.binaries / name).touch()
         self.inputs = work / "inputs"
         self.inputs.mkdir()
         (self.inputs / "kit").mkdir()
         (self.inputs / "kit/manifest.json").touch()
+        (self.inputs / "place-packages").mkdir()
+        (self.inputs / "typescript.tgz").touch()
         for archive in mac_native.DRIVER_RUNTIMES.values():
             (self.inputs / f"{archive}.a").touch()
         self.output = self.enterContext(redirect_stdout(StringIO()))
         self.enterContext(patch.object(mac_native, "seed_dev_cache"))
+        self.enterContext(patch.object(mac_native.shutil, "which", return_value=sys.executable))
 
     def test_runs_all_default_cases_with_explicit_exclusions(self):
         self.assertFalse(mac_native.run_driver(self.binaries, self.inputs))
@@ -64,7 +63,7 @@ class NativeDriverTest(unittest.TestCase):
         self.assertIn("PASS first\n", summary)
         self.assertIn("PASS second\n", summary)
         self.assertIn("PASS a_link_id_is_not_the_compiler\n", summary)
-        self.assertIn("2/2 default driver tests passed.", summary)
+        self.assertIn("2/2 default driver tests passed (shard 1/1, inventory 2).", summary)
         self.assertIn("1 explicitly ignored driver tests\nopt_in\n", summary)
         self.assertIn("launcher::laws::cgroup_lifecycle (Linux cgroups)", summary)
 
@@ -72,10 +71,17 @@ class NativeDriverTest(unittest.TestCase):
         with patch.dict(os.environ, SKIP_CASE="first"):
             self.assertTrue(mac_native.run_driver(self.binaries, self.inputs))
         self.assertIn("FAIL first (exit 0)", self.output.getvalue())
-        self.assertIn("1/2 default driver tests passed.", self.output.getvalue())
+        self.assertIn("1/2 default driver tests passed (shard 1/1, inventory 2).", self.output.getvalue())
+
+    def test_shards_run_each_selector_once(self):
+        for shard in range(2):
+            self.assertFalse(mac_native.run_driver(self.binaries, self.inputs, shard=shard, shards=2))
+        summary = self.output.getvalue()
+        for case in ("first", "second", "a_link_id_is_not_the_compiler"):
+            self.assertEqual(summary.count(f"PASS {case}\n"), 1)
 
     def test_absent_scripted_record_runtime_fails_before_running_tests(self):
-        self.scripted_record.unlink()
+        (self.binaries / "scripted_record").unlink()
         with self.assertRaises(FileNotFoundError):
             mac_native.run_driver(self.binaries, self.inputs)
         self.assertEqual(self.output.getvalue(), "")

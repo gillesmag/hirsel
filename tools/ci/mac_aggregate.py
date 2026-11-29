@@ -9,6 +9,7 @@ JOBS = {
     "cross": "Linux image build",
     "mac": "Mac checks",
     "mac_driver_inputs": "Mac driver fixtures",
+    "mac_driver_build": "Native Mac driver build",
     "mac_driver": "Native Mac driver unittests",
     "nightly_cross": "nightly Linux corpus",
     "nightly_native": "nightly cross/native comparison",

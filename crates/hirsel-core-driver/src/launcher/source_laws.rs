@@ -120,6 +120,7 @@ fn source_publishes_with_the_normal_checker() {
         .canonicalize()
         .unwrap();
     let cache = root.join("cache");
+    let runtime_directory = root.join("run");
     let child = Arc::new(move |args: &[String], at: &Path| {
         let mut args = args.to_vec();
         if args[0] == "build" {
@@ -129,6 +130,7 @@ fn source_publishes_with_the_normal_checker() {
         command
             .args(args)
             .current_dir(at)
+            .env("XDG_RUNTIME_DIR", &runtime_directory)
             .env("XDG_CACHE_HOME", &cache);
         command
     });
@@ -540,7 +542,6 @@ fn source_trees_stay_inside_their_scratch() {
 fn law_gate_denies_authority_and_reads_the_verdict() {
     use super::stores::Stores;
     use crate::code_store::{CodeStore, ObjectKind};
-    use crate::native::tests::process::request_command_at;
     use hirsel_core_ids::ContentHash;
     use sha2::Digest as _;
 
@@ -556,39 +557,16 @@ fn law_gate_denies_authority_and_reads_the_verdict() {
         .join("../..")
         .join(std::env::var_os("HIRSEL_CORE_RT_ARCHIVE").unwrap());
     let kit = PathBuf::from(std::env::var_os("HIRSEL_LINK_KIT").unwrap());
-    let prefix = root.join("toolchain");
-    let target = crate::host::HOST_TARGET.triple();
-    crate::installation::publish(
-        &prefix,
-        false,
-        [(
-            crate::installation::Flavour::PLAIN,
-            (runtime.as_path(), target),
-        )]
-        .into(),
-        Some(&kit),
-        &mut crate::Meter::new(false),
-    )
-    .unwrap();
-    let exe = prefix.join("hirsel");
+    let exe = crate::native::tests::fixtures::install_test_driver(&root, &runtime, &kit);
     let compiler: super::Compiler = Arc::new(move |args: &[String]| {
         let mut args = args.to_vec();
         if args[0] != "lock" {
             args.extend(["--libraries".into(), core.to_string_lossy().into_owned()]);
         }
-        let mut command = request_command_at(&exe, &args, Path::new("/"));
+        let mut command = Command::new(&exe);
+        command.args(args);
         command.env("XDG_CACHE_HOME", &home);
-        if args[0] != "test" {
-            return Ok(command);
-        }
-        // The gate reads the report as `hirsel test` prints it: drop the child's preamble.
-        let mut report = Command::new("sh");
-        report
-            .args(["-c", "\"$@\" | sed '1,/request-child/d'", "sh"])
-            .arg(command.get_program())
-            .args(command.get_args())
-            .envs(command.get_envs().filter_map(|(k, v)| v.map(|v| (k, v))));
-        Ok(report)
+        Ok(command)
     });
     let state = root.join("state");
     fs::create_dir_all(&state).unwrap();

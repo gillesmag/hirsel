@@ -19,7 +19,6 @@ mod capture;
 mod install_recipe;
 pub(crate) use archive_tools::{tool_digest, tool_dir};
 pub(crate) use install_recipe::install_recipe;
-
 pub(crate) const INPUT_MARKER: &str = "__HIRSEL_LINK_INPUTS__";
 const LINK_RECIPE_SCHEMA: u32 = 8;
 const TOOLCHAIN_SCHEMA: u32 = 2;
@@ -118,6 +117,8 @@ impl LinkRecipe {
                                     | "libutil.so.1"
                                     | "libresolv.so.2"
                                     | "libSystem.tbd"
+                                    | "CoreFoundation.tbd"
+                                    | "Security.tbd"
                             )
                         ) || hirsel_host_tools::INSTALLED_LINKER_LIBRARY
                             .is_some_and(|library| file.path.ends_with(library)))
@@ -138,7 +139,6 @@ impl LinkRecipe {
             })
     }
 }
-
 /// The C driver a request names, resolved once at the command line: a bare
 /// name such as the default `cc` is looked up on `PATH`, like the shell does.
 pub fn link_driver(program: &Path) -> io::Result<PathBuf> {
