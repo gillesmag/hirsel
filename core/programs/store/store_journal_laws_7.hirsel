@@ -609,13 +609,15 @@ fn journal_coalesce_and_end_cadence(tasks: Tasks) -> Result[(), Error] waits {
     Ok(())
 }
 
-fn cadence_failed_write(tasks: Tasks, c: Clock, fail_end: bool) -> Result[(), Error] waits {
+type CadenceFailure: key = FirstGroupWrite | FirstEndWrite | TornSecondGroup
+
+fn cadence_failed_write(tasks: Tasks, c: Clock, fault: CadenceFailure) -> Result[(), Error] waits {
     let mut plan = std.sim.world.plan(1)
     // Segment creation consumes six calls before the first COMMIT and END.
-    let fail_site = if fail_end {
-        7u64
-    } else {
-        6u64
+    let fail_site = match fault {
+        FirstGroupWrite => 6u64,
+        FirstEndWrite => 7u64,
+        TornSecondGroup => 8u64,
     }
     std.sim.world.script(mut plan, fail_site, Eio)
     let (d, mount) = sim_disk_mount(tasks, c, std.sim.fs.new(), take plan, 1048576)
@@ -631,16 +633,23 @@ fn cadence_failed_write(tasks: Tasks, c: Clock, fail_end: bool) -> Result[(), Er
     let cadence_spec = journal.JournalCadence(bulk_bytes: DEFAULT_BULK_BYTES,
         small_groups: DEFAULT_SMALL_GROUPS, end_groups: 1, end_interval_ms: 10)
     let (returned, recycled): (Sender[Bytes], Receiver[Bytes]) = channel.new(1)
-    let group = journal.group_head(1, 65536, header, c, true, take recycled)
+    let group = journal.group_head(12, 65536, header, c, true, take recycled)
     let input = journal.JournalWorker(store: store_key_to_rep(id), seq: 7, segment: take segment,
         end_file: take end_file, returned: take returned, group_bytes: 65536, clock: c,
         timing: true, cadence: cadence_spec, zero_extension: true, receive: take receive,
         send: take acks, ready: take ready, written: take notices, synced: take synced_send)
-    cadence_frame(group, send, format.DiskContext(store: store_key_to_rep(id), role: 2, seq: 7), 1)
+    let ctx = format.DiskContext(store: store_key_to_rep(id), role: 2, seq: 7)
+    cadence_frame(group, send, ctx, 1)
+    result.unwrap(journal.seal_group(group, send, true, EarlySync))
     let worker = task.spawn(tasks, bytes journal.JOURNAL_WORKER_SLACK, take input,
         journal.journal_worker)
     failure_result_from_rep(types.capacity(result.unwrap(channel.receive(waiting))))?
-    if fail_end {
+    if fault == TornSecondGroup {
+        cadence_ack(received, synced, 1)
+        for number in 2u64 .. 14 {
+            cadence_frame(group, send, ctx, number)
+        }
+    } else if fault == FirstEndWrite {
         match result.unwrap(channel.receive(received)) {
             DirJournaled(1, 42) => (),
             _ => fail("L94: END failure lost the durable COMMIT ack"),
@@ -672,13 +681,38 @@ fn cadence_failed_write(tasks: Tasks, c: Clock, fail_end: bool) -> Result[(), Er
     // reads back, naming the COMMIT that was acknowledged before it, and
     // recovery reads the COMMIT whole even when its own write failed. A
     // refused COMMIT write is never followed by an END write.
-    let end = if fail_end {
-        114u64
-    } else {
+    let end = if fault == FirstGroupWrite {
         72u64
+    } else {
+        114u64
     }
     if failure_result_from_rep(journal.disk_end(d, store_key_to_rep(id), 7))? != Some(end) {
         fail("L94: END after a failed write is not the one the failure left readable")
+    }
+    if fault == TornSecondGroup {
+        let mut image = sim_disk_unmount(take d, take mount)
+        let mut cut = st_cut(ST_SUBSET, 2)
+        std.sim.fs.crash(mut image, mut cut)
+        let torn = std.sim.fs.torn_writes(image)
+        if list.len(torn) != 1 || torn[0].site != fail_site || torn[0].path != "/j-7" {
+            fail("L94: power cut missed the refused group write")
+        }
+        let Torn(tear) = torn[0].outcome else {
+            fail("L94: missing sector tear")
+        }
+        if list.len(tear.candidates) != 1 || tear.candidates[0] != (0u64, 1024u64) || list.len(
+            tear.kept) != 1 || tear.kept[0] != (0u64, 512u64) {
+            fail("L94: the cut must keep only the first sector of the group")
+        }
+        let (root, server) = sim_disk_mount(tasks, c, take image, std.sim.world.plan(1), 1048576)
+        let recovered = journal_recover(root, id, 7, c, journal_initial())?
+        // The first sector holds the acked frame and nine whole unacked frames.
+        // Frame 11 starts at 492 and loses its version at byte 512.
+        if recovered.end != 492 || recovered.replay.state.tips[0].head != 10 {
+            fail("L94: recovery must stop at the torn frame within the unacked group")
+        }
+        let _ = sim_disk_unmount(take root, take server)
+        return Ok(())
     }
     let recovered = journal_recover(d, id, 7, c, journal_initial())?
     if recovered.end != 114 || recovered.replay.state.tips[0].head != 1 {
@@ -701,8 +735,9 @@ fn journal_crash_cadence(scenario: View[String]) -> (String, journal.JournalCade
 @test
 fn journal_cadence_failed_writes(tasks: Tasks) -> Result[(), Error] waits {
     let (c, hand) = provide.clock(0, 0)
-    cadence_failed_write(tasks, c, false)?
-    cadence_failed_write(tasks, c, true)?
+    cadence_failed_write(tasks, c, FirstGroupWrite)?
+    cadence_failed_write(tasks, c, FirstEndWrite)?
+    cadence_failed_write(tasks, c, TornSecondGroup)?
     if host.mono_ns(c) != 0 {
         fail("L94: failure cleanup advanced the clock")
     }
