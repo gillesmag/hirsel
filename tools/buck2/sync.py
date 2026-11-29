@@ -60,7 +60,7 @@ from runner_gates import runner_gates
 from python_gates import python_gates
 from test_inputs import REVIEWED_HTTP1, RUNTIME_DATA, TEST_DATA, TEST_FILES_ENV
 from build_script_inputs import workspace_inputs
-from core_gates import NATIVE_RUNTIME_FIXTURES, core_gates
+from core_gates import NATIVE_RUNTIME_FIXTURES, core_gates, native_host, runtime_fixtures
 from test_sizes_from_usage import requests_bzl
 
 
@@ -398,7 +398,7 @@ def declared_deps(package: dict, packages: dict) -> list[str]:
                   if d["kind"] is None and not d["optional"])
 
 
-def static_archive_rule(package: dict, packages: dict, attrs: dict, slots=None) -> str:
+def static_archive_rule(package: dict, packages: dict, attrs: dict, fixture_deps, slots=None) -> str:
     name = package['name']
     archive = f"lib{attrs['crate']}.a"
     if name != 'hirsel-core-rt':
@@ -415,6 +415,9 @@ def static_archive_rule(package: dict, packages: dict, attrs: dict, slots=None) 
         library = f'{name}{standalone}{suffix}'
         rules.append(call('hirsel_library', name=library, deps=deps,
                           **{**attrs, 'features': slot['features']}))
+        if standalone:
+            rules.append(native_host(call, Raw, library, slot['features'], fixture_deps))
+            library += '-workshop'
         rules.append(call('hirsel_core_runtime_archives', name=f'{name}{suffix}-archives',
                           library=f'//:{library}', archive_name=archive, host_bundle=suffix != '-allocation-count'))
     return '\n'.join(rules)
@@ -533,7 +536,7 @@ def first_party(meta: dict, fixture_deps) -> str:
             out.append("\n" + call("hirsel_library", name=name, deps=normal, doctests=has_doctests(package_dir) or None,
                                     **attrs))
             if "staticlib" in lib["crate_types"]:
-                out.append("\n" + static_archive_rule(package, packages, attrs, slots))
+                out.append("\n" + static_archive_rule(package, packages, attrs, fixture_deps, slots))
             if lib.get("test", True) and f"{name}-unittest" not in EMPTY_UNIT_HARNESSES:
                 binary = "hirsel-intern-id-salt" if name == "hirsel-intern" else f"{name}-unittest"
                 test_attrs_for_lib = attrs | {"features": sorted(set(features) | {"id-salt"})} if name == "hirsel-intern" else attrs
@@ -629,25 +632,7 @@ def first_party(meta: dict, fixture_deps) -> str:
         files_env={"HIRSEL_REPORT_COMPILER": "//:hirsel-cli-bin-hirsel", "HIRSEL_REPORT_EVALUATOR": "//:hirsel-core-contract-eval-bin-hirsel-core-contract-eval", "HIRSEL_CORE_RT_DEFAULT_ARCHIVES": "//:hirsel-core-rt-archives", "HIRSEL_CORE_RT_OBSERVED_ARCHIVES": "//:hirsel-core-rt-observed-archives"},
         data=Raw('glob(["crates/hirsel-core-rt/include/**", "core/core/**", "core/std/**"]) + ["crates/hirsel-core-rt/testdata/memory_report.c"]')))
     rt_deps = declared_deps(next(p for p in packages.values() if p["name"] == "hirsel-core-rt"), packages)
-    for name, features in NATIVE_RUNTIME_FIXTURES.items():
-        out.append("\n" + call("hirsel_library", name=name, crate="hirsel_core_rt", crate_root="crates/hirsel-core-rt/src/lib.rs",
-            srcs=Raw('glob(["crates/hirsel-core-rt/src/**"])'), features=features, deps=rt_deps,
-            manifest_dir="crates/hirsel-core-rt", package_name="hirsel-core-rt", version="0.1.0", edition="2024"))
-    out.append("\n" + call("hirsel_library", name="hirsel-core-rt-record", crate="hirsel_core_rt", crate_root="crates/hirsel-core-rt/src/lib.rs",
-        srcs=Raw('glob(["crates/hirsel-core-rt/src/**"])'), features=["record"], deps=rt_deps,
-        manifest_dir="crates/hirsel-core-rt", package_name="hirsel-core-rt", version="0.1.0", edition="2024"))
-    out.append("\n" + call("hirsel_library", name="core-llvm-runtime-fixture",
-        crate="core_llvm_runtime_fixture", crate_root="crates/hirsel-llvm/tests/core_runtime/lib.rs",
-        srcs=["crates/hirsel-llvm/tests/core_runtime/lib.rs"], features=[], deps=fixture_deps("hirsel-core-rt-native-fixture", NATIVE_RUNTIME_FIXTURES["hirsel-core-rt-native-fixture"], "hirsel_rt_kernel"),
-        manifest_dir="crates/hirsel-llvm", package_name="hirsel-llvm", version="0.1.0", edition="2024"))
-    out.append("\n" + call("hirsel_pic_staticlib", name="core-scripted-runtime-pic", library=":hirsel-core-rt-native-fixture"))
-    out.append("\n" + call("hirsel_pic_staticlib", name="core-scripted-record-runtime-pic", library=":hirsel-core-rt-record-native-fixture"))
-    out.append("\n" + call("hirsel_core_runtime_archives", name="core-scripted-runtime-archives", library=":hirsel-core-rt-native-fixture", archive_name="libhirsel_core_rt.a", shipped=False))
-    out.append("\n" + call("hirsel_pic_staticlib", name="core-native-runtime-fixture-pic", library=":core-llvm-runtime-fixture"))
-    out.append("\n" + call("hirsel_pic_staticlib", name="core-driver-runtime-pic", library=":hirsel-core-rt"))
-    out.append("\n" + call("hirsel_pic_staticlib", name="core-driver-record-runtime-pic", library=":hirsel-core-rt-record"))
-    out.append("\n" + call("hirsel_pic_staticlib", name="core-driver-observed-runtime-pic", library=":hirsel-core-rt-standalone-observed"))
-    out.append("\n" + call("hirsel_core_runtime_archives", name="core-cranelift-runtime-fixtures", library=":core-llvm-runtime-fixture", archive_name="libcore_cranelift_fixture.a", shipped=False))
+    runtime_fixtures(out, call, Raw, fixture_deps, rt_deps)
     if unguarded:
         raise SystemExit("these binary and test roots do not install the memory guard; add "
                          "`hirsel_guard::install!();` (`#[cfg(test)]` in a library): " + ", ".join(unguarded))

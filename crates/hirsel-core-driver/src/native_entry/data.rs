@@ -8,6 +8,7 @@ const SOURCE_FILES: &str = "__hirsel_source_files";
 const SOURCE_ROW_BYTES: usize = 40;
 
 pub(super) struct Tables {
+    pub loaders: Option<DataId>,
     pub parameters: DataId,
     pub names: DataId,
     pub directories: DataId,
@@ -148,6 +149,27 @@ pub(super) fn write(
         requirements.extend_from_slice(&p.index.to_le_bytes());
     }
     let parameters = bytes(object, None, requirements, 8)?;
+    let loaders = if plan.loader_pools.is_empty() || plan.replay.is_some() {
+        None
+    } else {
+        let names = views(object, plan.loader_pools.iter().map(String::as_str))?;
+        let mut table = vec![0; 24];
+        table[8..16].copy_from_slice(&(plan.loader_pools.len() as u64).to_le_bytes());
+        let mut table = description(table, 8);
+        let names = object.declare_data_in_data(names, &mut table);
+        table.write_data_addr(0, names, 0);
+        let sig = signature(object, &[I64, I64], Some(I64));
+        let opener = object
+            .declare_function("hirsel_pack_open_pool", Linkage::Import, &sig)
+            .map_err(error)?;
+        let opener = object.declare_func_in_data(opener, &mut table);
+        table.write_function_addr(16, opener);
+        let id = object
+            .declare_data("__hirsel_loader_grants", Linkage::Local, false, false)
+            .map_err(error)?;
+        object.define_data(id, &table).map_err(error)?;
+        Some(id)
+    };
     let names = views(object, plan.parameters.iter().map(|p| p.name))?;
     let directories = views(object, plan.directories.iter().map(String::as_str))?;
     use hirsel_core_net::{GrantRule, RuleView};
@@ -275,6 +297,7 @@ pub(super) fn write(
         object.define_data(id, &label).map_err(error)?;
     }
     Ok(Tables {
+        loaders,
         parameters,
         names,
         directories,

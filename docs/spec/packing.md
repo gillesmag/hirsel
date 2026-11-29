@@ -761,7 +761,7 @@ descriptor address and its code word to match the same callable or local callabl
 A missing match or an activation descriptor yields no handle.
 
 A workshop receives its Loader through the [launch grant binding](launch.md#release-recipe-and-host-assembly).
-It loads a candidate by key and typed entry identity under that Loader.
+In a native program or test, startup resolves each declared pool name in Loader parameter order. Repeated designations of the same pool share its host-issued handle. The workshop loads a candidate by key and typed entry identity under that handle.
 `code.checked` runs the candidate check in an isolate and returns the checked code for
 `code.activate` only on success. A compile error, load refusal or failed check
 leaves the current generation serving. For a bounded call that updates guest Memory,

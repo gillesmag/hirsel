@@ -471,9 +471,7 @@ impl OsProcess {
                         terminal: false,
                     });
                 }
-                if input.grant_mask & (1 << LOADER) != 0
-                    && let Some(loaders) = input.loaders.as_ref()
-                {
+                if let Some(loaders) = input.loaders.as_ref() {
                     for i in 0..loaders.len {
                         let handle = (loaders.resolve)(*loaders.names.add(i));
                         metadata.push(Grant {

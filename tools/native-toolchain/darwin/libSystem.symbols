@@ -66,6 +66,7 @@ _fclose
 _fcntl
 _fdopendir
 _fflush
+_fileno
 _flock
 _fmod
 _fmodf
@@ -117,6 +118,7 @@ _mach_port_deallocate
 _mach_task_self_
 _mach_timebase_info
 _mach_vm_read_overwrite
+_madvise
 _malloc
 _memchr
 _memcmp
@@ -179,8 +181,11 @@ _pthread_detach
 _pthread_fchdir_np
 _pthread_get_stackaddr_np
 _pthread_get_stacksize_np
+_pthread_jit_write_protect_np
+_pthread_jit_write_protect_supported_np
 _pthread_join
 _pthread_kill
+_pthread_mach_thread_np
 _pthread_mutex_destroy
 _pthread_mutex_init
 _pthread_mutex_lock
@@ -251,6 +256,7 @@ _strncpy
 _strnlen
 _strrchr
 _strspn
+_sys_icache_invalidate
 _sysconf
 _sysctlbyname
 _tanh
@@ -261,6 +267,7 @@ _thread_get_state
 _thread_info
 _thread_resume
 _thread_suspend
+_tmpfile
 _unlink
 _unlinkat
 _unsetenv

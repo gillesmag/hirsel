@@ -92,6 +92,8 @@ pub(crate) struct Plan<'a> {
     env_patterns: Option<String>,
     secret_grants: Vec<Option<&'a hirsel_core_net::SecretGrant>>,
     cred_grants: Vec<Option<&'a hirsel_core_net::CredGrant>>,
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    loader_pools: &'a [String],
     directories: &'a [String],
     charge_report: Option<Vec<u8>>,
     recording: bool,
@@ -306,6 +308,7 @@ impl<'a> Plan<'a> {
                 .map(hirsel_core_net::EnvPatterns::text),
             secret_grants,
             cred_grants,
+            loader_pools: &options.loader_pools,
             directories: &options.directories,
             recording: options.recording,
             coverage: options.coverage.is_some(),

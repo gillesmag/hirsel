@@ -7,14 +7,15 @@ mod density;
 mod serving;
 use serving::{caller_entry, checked_schema, exercise_checkout};
 
-fn fixture(dir: &std::path::Path) -> PathBuf {
-    let input = |name| {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(std::env::var_os(name).unwrap());
-        path.canonicalize()
-            .unwrap_or_else(|error| panic!("{name} {}: {error}", path.display()))
-    };
+fn input(name: &str) -> PathBuf {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(std::env::var_os(name).unwrap());
+    path.canonicalize()
+        .unwrap_or_else(|error| panic!("{name} {}: {error}", path.display()))
+}
+
+pub(super) fn install_toolchain(dir: &Path) -> PathBuf {
     let prefix = dir.join("toolchain");
     let install = Command::new(input("HIRSEL_COMPILER_WORKER"))
         .args(["std-product", "--install"])
@@ -31,6 +32,11 @@ fn fixture(dir: &std::path::Path) -> PathBuf {
         "{}",
         String::from_utf8_lossy(&install.stderr)
     );
+    prefix
+}
+
+fn fixture(dir: &Path) -> PathBuf {
+    let prefix = install_toolchain(dir);
     for name in ["store-1.hpkg", "runner-1.hpkg"] {
         std::fs::copy(
             input("HIRSEL_PLACE_TEST_PACKAGES").join(name),

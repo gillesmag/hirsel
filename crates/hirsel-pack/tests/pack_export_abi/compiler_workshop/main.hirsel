@@ -19,16 +19,14 @@ fn build(c: Compiler, source: String) -> compiler.ExportRef[fn(u64) -> u64] wait
     }
 }
 
-fn load_tick(c: Compiler, pool: Loader, reference: compiler.ExportRef[fn(u64) -> u64]) -> Result[
-    Code[fn(u64) -> u64], code.LoadError] waits {
-    compiler.admit_module(c, pool, reference)?
-    code.load(pool, reference.key, reference.entry)
-}
-
-pub fn exercise(c: Compiler, pool: Loader) -> u64 waits {
+@test
+fn compiled_edit(c: Compiler, pool: Loader, scouts: Loader, bots_again: Loader) -> Result[(), ()] waits {
     let built = build(c, "pub fn tick(m: u64) -> u64 { m + 12 }")
-    let mut slot: CodeSlot[fn(u64) -> u64] = code.slot(pool)
-    let first = result.unwrap(load_tick(c, pool, built))
+    let mut slot: CodeSlot[fn(u64) -> u64] = code.slot(bots_again)
+    let first = result.unwrap(exports.load_tick(c, pool, built))
+    let separate: Result[Code[fn(u64) -> u64], code.LoadError] = code.load(scouts, built.key,
+        built.entry)
+    let Error(NotAdmitted) = separate else { fail("admitted into a sibling pool") }
     if result.unwrap(code.activate(mut slot, 0, first)) != 1 {
         fail("initial compiled generation")
     }
@@ -41,19 +39,15 @@ pub fn exercise(c: Compiler, pool: Loader) -> u64 waits {
     }
     let mut mismatch: compiler.ExportRef[fn(u64) -> u64] = clone(built)
     mismatch.digest[0] = mismatch.digest[0] ^ 1u8
-    let Error(NotAdmitted) = load_tick(c, pool, mismatch) else {
+    let Error(NotAdmitted) = exports.load_tick(c, pool, mismatch) else {
         fail("admission ignored the digest")
     }
     let next = build(c, "pub fn tick(m: u64) -> u64 { m + 13 }")
-    let replacement = result.unwrap(load_tick(c, pool, next))
+    let replacement = result.unwrap(exports.load_tick(c, pool, next))
     if result.unwrap(code.activate(mut slot, 1, replacement)) != 2 {
         fail("compile failure advanced the generation")
     }
-    result.unwrap(code.dispatch(slot, 30u64))
-}
-
-pub fn main(c: Compiler, bots: Loader) -> Result[(), Exit] waits {
-    if exercise(c, bots) != 43 {
+    if result.unwrap(code.dispatch(slot, 30u64)) != 43 {
         fail("replacement reply")
     }
     Ok(())

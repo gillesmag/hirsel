@@ -307,7 +307,7 @@ class CargoUnits(unittest.TestCase):
         r.runtime = {'x86_64-unknown-linux-gnu': keys[2], 'aarch64-unknown-linux-gnu': keys[2]}
         source = ''.join(sync.call('hirsel_library',name=n,package_name=n,features=[],deps=[],crate_root='src/lib.rs')
                          for n in ('layout','core','old'))
-        source += sync.static_archive_rule({'name':'core'}, {}, {'crate':'core'})
+        source += sync.static_archive_rule({'name':'core'}, {}, {'crate':'core'}, None)
         projected = {literal(call,'name'):(call.func.id,attrs) for _,call,attrs in calls(r.first_party(source,sync.starlark))}
         self.assertEqual(ast.literal_eval(projected['core'][1]['deps']), ['//:layout'])
         kind, archive = projected['core-archives']
@@ -320,14 +320,16 @@ class CargoUnits(unittest.TestCase):
         from cargo_units import calls, literal
         source = sync.static_archive_rule({'name': 'hirsel-core-rt', 'dependencies': []}, {},
                                          {'crate': 'hirsel_core_rt', 'crate_root': 'src/lib.rs',
-                                          'features': []})
+                                          'features': []}, lambda lib, *_imports, extra: ["//:" + lib, *extra])
         targets = {literal(call, 'name'): (call.func.id, attrs)
                    for _, call, attrs in calls(source)}
         kind, standalone = targets['hirsel-core-rt-standalone']
         self.assertEqual(kind, 'hirsel_library')
         self.assertEqual(ast.literal_eval(standalone['features']), ['standalone'])
         _, archive = targets['hirsel-core-rt-archives']
-        self.assertEqual(ast.literal_eval(archive['library']), '//:hirsel-core-rt-standalone')
+        self.assertEqual(ast.literal_eval(archive['library']), '//:hirsel-core-rt-standalone-workshop')
+        _, workshop = targets['hirsel-core-rt-standalone-workshop']
+        self.assertIn('//:hirsel-core-rt-standalone', ast.literal_eval(workshop['deps']))
         kind, embed = targets['hirsel-core-rt-embed']
         self.assertEqual(kind, 'hirsel_library')
         self.assertEqual(ast.literal_eval(embed['features']), [])

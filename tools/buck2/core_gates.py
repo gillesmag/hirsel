@@ -151,3 +151,38 @@ def core_gates(out, call, Raw, fixture_deps):
         files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
                    "HIRSEL_EMBED_RT_ARCHIVE": "//:core-embed-runtime-pic"},
         data=Raw('glob(["core/core/**", "core/std/**", "core/programs/store/*.hirsel", "core/programs/runner/*.hirsel", "core/programs/runner/observe/*.hirsel", "crates/hirsel-core-rt/include/**", "crates/hirsel-core-rt/testdata/embed_place/**"]) + ["core/programs/store/hirsel.hcfg", "core/programs/runner/hirsel.hcfg", "crates/hirsel-core-ids/src/embed.rs", "crates/hirsel-core-rt/testdata/embed_place_host.c"]')))
+
+
+def native_host(call, Raw, library: str, features: list, fixture_deps) -> str:
+    """Bundle the optional pack join against exactly the archived runtime's kernel."""
+    return call("hirsel_library", name=library + "-workshop", crate="hirsel_native_host",
+                crate_root="crates/hirsel-pack/src/native_archive.rs",
+                srcs=Raw('glob(["crates/hirsel-pack/src/*.rs"])'), features=[],
+                deps=fixture_deps(library, features, "hirsel_rt_kernel",
+                                  extra=["//:hirsel-code", "//:hirsel-core-ids", "//:hirsel-mod", "//:hirsel-compiler"]),
+                manifest_dir="crates/hirsel-pack", package_name="hirsel-pack",
+                version="0.1.0", edition="2024")
+
+
+def runtime_fixtures(out, call, Raw, fixture_deps, rt_deps):
+    for name, features in NATIVE_RUNTIME_FIXTURES.items():
+        out.append("\n" + call("hirsel_library", name=name, crate="hirsel_core_rt", crate_root="crates/hirsel-core-rt/src/lib.rs",
+            srcs=Raw('glob(["crates/hirsel-core-rt/src/**"])'), features=features, deps=rt_deps,
+            manifest_dir="crates/hirsel-core-rt", package_name="hirsel-core-rt", version="0.1.0", edition="2024"))
+    out.append("\n" + call("hirsel_library", name="hirsel-core-rt-record", crate="hirsel_core_rt", crate_root="crates/hirsel-core-rt/src/lib.rs",
+        srcs=Raw('glob(["crates/hirsel-core-rt/src/**"])'), features=["record"], deps=rt_deps,
+        manifest_dir="crates/hirsel-core-rt", package_name="hirsel-core-rt", version="0.1.0", edition="2024"))
+    out.append("\n" + call("hirsel_library", name="core-llvm-runtime-fixture",
+        crate="core_llvm_runtime_fixture", crate_root="crates/hirsel-llvm/tests/core_runtime/lib.rs",
+        srcs=["crates/hirsel-llvm/tests/core_runtime/lib.rs"], features=[], deps=fixture_deps("hirsel-core-rt-native-fixture", NATIVE_RUNTIME_FIXTURES["hirsel-core-rt-native-fixture"], "hirsel_rt_kernel"),
+        manifest_dir="crates/hirsel-llvm", package_name="hirsel-llvm", version="0.1.0", edition="2024"))
+    out.append("\n" + call("hirsel_pic_staticlib", name="core-scripted-runtime-pic", library=":hirsel-core-rt-native-fixture"))
+    out.append("\n" + call("hirsel_pic_staticlib", name="core-scripted-record-runtime-pic", library=":hirsel-core-rt-record-native-fixture"))
+    out.append("\n" + call("hirsel_core_runtime_archives", name="core-scripted-runtime-archives", library=":hirsel-core-rt-native-fixture", archive_name="libhirsel_core_rt.a", shipped=False))
+    out.append("\n" + call("hirsel_pic_staticlib", name="core-native-runtime-fixture-pic", library=":core-llvm-runtime-fixture"))
+    out.append("\n" + native_host(call, Raw, "hirsel-core-rt", [], fixture_deps))
+    out.append("\n" + call("hirsel_pic_staticlib", name="core-driver-runtime-pic", library=":hirsel-core-rt-workshop"))
+    out.append("\n" + native_host(call, Raw, "hirsel-core-rt-record", ["record"], fixture_deps))
+    out.append("\n" + call("hirsel_pic_staticlib", name="core-driver-record-runtime-pic", library=":hirsel-core-rt-record-workshop"))
+    out.append("\n" + call("hirsel_pic_staticlib", name="core-driver-observed-runtime-pic", library=":hirsel-core-rt-standalone-observed-workshop"))
+    out.append("\n" + call("hirsel_core_runtime_archives", name="core-cranelift-runtime-fixtures", library=":core-llvm-runtime-fixture", archive_name="libcore_cranelift_fixture.a", shipped=False))
