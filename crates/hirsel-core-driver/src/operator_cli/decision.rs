@@ -5,6 +5,7 @@ use super::{
     conversation::{Exchange, current, locate, plan_json},
     finite::{Envelope, Failure},
     receipt::{Location, digest},
+    saved_plan::{self, SavedPlan},
     wait::Wait,
 };
 use crate::operator::{Answer, Ask, DecisionStage, DeployPlan, Fates, HeldFate, Input, Verdict};
@@ -15,6 +16,7 @@ use std::{
     collections::BTreeSet,
     fs::{File, OpenOptions},
     io::{self, BufRead, BufReader, Write},
+    path::Path,
 };
 
 fn paths(plan: &DeployPlan) -> BTreeSet<&[u8]> {
@@ -155,45 +157,156 @@ pub(super) fn frame(
         },
     ))
 }
-pub(crate) fn decide(req: Request<O>) -> i32 {
+pub(super) enum DecisionSource<'a> {
+    Terminal,
+    File(String),
+    Approve { path: String, digest: &'a str },
+}
+
+pub(super) struct Approval {
+    path: String,
+    contents: String,
+}
+
+impl Approval {
+    pub(super) fn write(self) -> Result<(), Failure> {
+        let path = Path::new(&self.path);
+        let dir = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let mut file = tempfile::NamedTempFile::new_in(dir).map_err(Failure::io)?;
+        file.write_all(self.contents.as_bytes())
+            .map_err(Failure::io)?;
+        file.as_file().sync_all().map_err(Failure::io)?;
+        file.persist_noclobber(path)
+            .map_err(|e| Failure::input("approve", e.error))?;
+        File::open(dir)
+            .and_then(|dir| dir.sync_all())
+            .map_err(Failure::io)
+    }
+}
+
+impl DecisionSource<'_> {
+    pub(super) fn read(
+        self,
+        interactive: impl FnOnce(&mut BufReader<File>, &mut File) -> Result<h::Decision, Failure>,
+    ) -> Result<(h::Decision, Option<Approval>), Failure> {
+        let decision = match self {
+            Self::Approve { path, digest } => {
+                let contents = format!(
+                    "host_v1.Decision(plan_digest: \"{}\", verdict: Approve, entries: [])\n",
+                    digest
+                );
+                let doc = config::decode(contents.as_bytes())?;
+                return Ok((doc, Some(Approval { path, contents })));
+            }
+            Self::File(path) if path == "-" => config::decode(io::stdin().lock())?,
+            Self::File(path) => config::decode(File::open(path).map_err(Failure::io)?)?,
+            Self::Terminal => {
+                let mut tty = OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open("/dev/tty")
+                    .map_err(|_| {
+                        Failure::blocked(
+                            "DecisionInputRequired",
+                            "supply --decision FILE or a controlling terminal",
+                        )
+                    })?;
+                let mut reader = BufReader::new(tty.try_clone().map_err(Failure::io)?);
+                interactive(&mut reader, &mut tty)?
+            }
+        };
+        Ok((decision, None))
+    }
+}
+
+pub(crate) fn decide(mut req: Request<O>) -> i32 {
     let json = req.options.contains(&O::Json);
-    if let Some(path) = req
+    let mut env = Envelope::read("op decide");
+    env.contract = "submit";
+    let reply = match req
         .positional
         .as_deref()
         .and_then(|op| op.strip_prefix('@'))
-        .map(str::to_owned)
     {
-        return super::package::decide(req, &path, json);
-    }
-    let mut env = Envelope::read("op decide");
-    env.contract = "submit";
-    if let Err(f) = apply(req, &mut env) {
+        Some(path) => match saved_plan::read(path) {
+            Ok(reply)
+                if matches!(reply["command"].as_str(), Some("add" | "update"))
+                    || (reply["command"] == "op decide"
+                        && matches!(
+                            reply["result"]["action"].as_str(),
+                            Some("add" | "update")
+                        )) =>
+            {
+                return super::package::decide(req, reply, json);
+            }
+            Ok(reply) => Some(reply),
+            Err(f) => {
+                env.fail(f);
+                return env.render(json);
+            }
+        },
+        None => None,
+    };
+    let result = (|| {
+        let saved = reply.as_ref().map(SavedPlan::parse).transpose()?;
+        if let Some(plan) = &saved {
+            req.positional = Some(plan.id.into());
+        }
+        apply(req, saved.as_ref(), &mut env)
+    })();
+    if let Err(f) = result {
         env.fail(f);
     }
     env.render(json)
 }
-fn apply(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
-    if req
-        .positional
-        .as_deref()
-        .is_some_and(|s| s.starts_with("store/"))
-    {
-        return super::pitr_decision::decide(req, env);
-    }
-    let (authority, id) = hirsel_cli_args::operation_id(req.positional.as_deref())
-        .map_err(|e| Failure::input("operation", e))?;
-    let (mut context, mut file, mut wait) = (None, None, None);
-    for o in req.options {
-        match o {
-            O::Context(v) => context = Some(v),
-            O::DecisionFile(v) => file = Some(v),
-            O::Wait(w) => {
-                wait = Some(Wait::start(w)?);
+fn apply(
+    req: Request<O>,
+    saved: Option<&SavedPlan<'_>>,
+    env: &mut Envelope<'_>,
+) -> Result<(), Failure> {
+    let op = req.positional.as_deref();
+    let mut source = DecisionSource::Terminal;
+    let mut context = None;
+    let mut wait = None;
+    for option in req.options {
+        match option {
+            O::DecisionFile(_) | O::Approve(_) if !matches!(source, DecisionSource::Terminal) => {
+                return Err(Failure::input(
+                    "decision",
+                    "choose one of --approve and --decision",
+                ));
+            }
+            O::DecisionFile(path) => source = DecisionSource::File(path),
+            O::Approve(path) => {
+                let plan = saved
+                    .ok_or_else(|| Failure::input("approve", "--approve requires @PLAN.json"))?;
+                source = DecisionSource::Approve {
+                    path,
+                    digest: plan.digest,
+                };
+            }
+            O::Context(value) => context = Some(value),
+            O::Wait(value) => {
+                wait = Some(Wait::start(value)?);
                 env.contract = "wait";
             }
             O::Json => (),
         }
     }
+    if let Some(op) = op.filter(|s| s.starts_with("store/")) {
+        if context.is_some() {
+            return Err(Failure::input(
+                "options",
+                "unexpected or duplicate store decision option",
+            ));
+        }
+        return super::pitr_decision::decide(op, saved, source, wait.as_ref(), env);
+    }
+    let (authority, id) = hirsel_cli_args::operation_id(req.positional.as_deref())
+        .map_err(|e| Failure::input("operation", e))?;
     let target = Target::resolve(context.as_deref())?;
     let loc = Location::new(authority, &id)?;
     let input = match target.query(authority, &Ask::Status(id.into()), wait.as_ref())? {
@@ -207,24 +320,10 @@ fn apply(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
     locate(env, &target, &loc, authority, &id);
     let (plan, hash) = current(&target, authority, &id, wait.as_ref())?;
     env.result = plan_json(&plan, &hash);
-    let doc = match file.as_deref() {
-        Some("-") => config::decode(io::stdin().lock())?,
-        Some(p) => config::decode(File::open(p).map_err(Failure::io)?)?,
-        None => {
-            let mut tty = OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open("/dev/tty")
-                .map_err(|_| {
-                    Failure::blocked(
-                        "DecisionInputRequired",
-                        "supply --decision FILE or a controlling terminal",
-                    )
-                })?;
-            let mut reader = BufReader::new(tty.try_clone().map_err(Failure::io)?);
-            interactive(&plan, &hash, &mut reader, &mut tty)?
-        }
-    };
+    if let Some(saved) = saved {
+        saved.check(&env.result)?;
+    }
+    let (doc, approval) = source.read(|reader, tty| interactive(&plan, &hash, reader, tty))?;
     let ask = frame(&id, &plan, &hash, doc)?;
     let mut prepared = None;
     if matches!(ask, Ask::Decide(_, _, Verdict::Approve(_)))
@@ -250,6 +349,9 @@ fn apply(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
                 "the original upload coordinates are required",
             ));
         }
+    }
+    if let Some(approval) = approval {
+        approval.write()?;
     }
     loc.decision(&ask)?;
     loc.announce()?;

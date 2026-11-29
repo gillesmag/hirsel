@@ -1,20 +1,21 @@
 //! The caller keeps review coordinates outside either Store. One immutable vote
 //! survives process loss. Publication is idempotent at the exact Store boundary.
 use super::{
-    config, decision,
+    decision::{self, DecisionSource},
     finite::{Envelope, Failure},
     pitr::RestorePlan,
     receipt,
+    saved_plan::SavedPlan,
     wait::Wait,
 };
-use hirsel_cli_args::{DecideOption, OpGetOption, Request};
+use hirsel_cli_args::{OpGetOption, Request};
 use hirsel_config_schema::host_v1::{Decision, Verdict};
 use hirsel_core_ids::hex;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::json;
 use std::{
-    fs::{File, OpenOptions},
-    io::{self, BufReader, Write},
+    fs::OpenOptions,
+    io::{self, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
@@ -174,64 +175,33 @@ pub(super) fn get(req: Request<OpGetOption>, env: &mut Envelope<'_>) -> Result<(
     }
     Ok(())
 }
-fn read_decision(
-    file: Option<String>,
-    p: &StorePlan,
-    env: &Envelope<'_>,
-) -> Result<Decision, Failure> {
-    match file.as_deref() {
-        Some("-") => config::decode(io::stdin().lock()),
-        Some(v) => config::decode(File::open(v).map_err(Failure::io)?),
-        None => {
-            let mut tty = OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open("/dev/tty")
-                .map_err(|_| {
-                    Failure::blocked(
-                        "DecisionInputRequired",
-                        "supply --decision FILE or use a controlling terminal",
-                    )
-                })?;
-            writeln!(
-                tty,
-                "{}",
-                serde_json::to_string_pretty(&env.result).unwrap()
-            )
-            .map_err(Failure::io)?;
-            let mut reader = BufReader::new(tty.try_clone().map_err(Failure::io)?);
-            let verdict = decision::read_verdict(&mut reader, &mut tty)?;
-            Ok(Decision {
-                plan_digest: p.digest(),
-                verdict,
-                all: None,
-                entries: Vec::new(),
-            })
-        }
+pub(super) fn decide(
+    op: &str,
+    saved: Option<&SavedPlan<'_>>,
+    source: DecisionSource<'_>,
+    wait: Option<&Wait>,
+    env: &mut Envelope<'_>,
+) -> Result<(), Failure> {
+    let (path, p) = load(op)?;
+    if let Some(saved) = saved {
+        p.held(env);
+        saved.check(&env.result)?;
     }
-}
-pub(super) fn decide(req: Request<DecideOption>, env: &mut Envelope<'_>) -> Result<(), Failure> {
-    let mut file = None;
-    let mut wait = None;
-    for o in req.options {
-        match o {
-            DecideOption::DecisionFile(f) => file = Some(f),
-            DecideOption::Json => (),
-            DecideOption::Wait(w) => {
-                wait = Some(Wait::start(w)?);
-                env.contract = "wait"
-            }
-            DecideOption::Context(_) => {
-                return Err(Failure::input(
-                    "options",
-                    "unexpected or duplicate store decision option",
-                ));
-            }
-        }
-    }
-    let (path, p) = load(req.positional.as_deref().unwrap_or_default())?;
     observe(&path, &p, env)?;
-    let d = read_decision(file, &p, env)?;
+    let (d, approval) = source.read(|reader, tty| {
+        writeln!(
+            tty,
+            "{}",
+            serde_json::to_string_pretty(&env.result).unwrap()
+        )
+        .map_err(Failure::io)?;
+        Ok(Decision {
+            plan_digest: p.digest(),
+            verdict: decision::read_verdict(reader, tty)?,
+            all: None,
+            entries: Vec::new(),
+        })
+    })?;
     if hex::decode(&d.plan_digest) != hex::decode(&p.digest())
         || d.all.is_some()
         || !d.entries.is_empty()
@@ -242,8 +212,11 @@ pub(super) fn decide(req: Request<DecideOption>, env: &mut Envelope<'_>) -> Resu
         ));
     }
     let approved = d.verdict == Verdict::Approve;
-    if let Some(w) = wait.as_ref() {
+    if let Some(w) = wait {
         w.remaining()?;
+    }
+    if let Some(approval) = approval {
+        approval.write()?;
     }
     once(&path.with_extension("decision.json"), &approved)?;
     if approved && !observe(&path, &p, env)? {

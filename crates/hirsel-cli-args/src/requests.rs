@@ -188,7 +188,13 @@ pub enum RetireOption {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InspectOption {
+    Json,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DecideOption {
+    Approve(String),
     DecisionFile(String),
     Wait(Option<std::time::Duration>),
     Context(String),

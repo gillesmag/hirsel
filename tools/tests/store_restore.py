@@ -1,4 +1,5 @@
 """L-A9 Directory restore through the installed operator CLI."""
+import copy
 import fcntl
 import json
 import os
@@ -93,7 +94,8 @@ def drill(hirsel, work):
 
     run("store", "restore", export, dest, code=2)
     assert plan("latest")["result"]["point"]["version"] == "4"
-    assert plan("at:1,1795898031654")["result"]["point"]["version"] == "3"
+    # The format-19 MANIFEST records branch 1 at this time before j-5.
+    assert plan("at:1,1795922555227")["result"]["point"]["version"] == "3"
     review = plan("version:1,3")
     cut = review["result"]["point"]
     assert (cut["parent"], cut["branch"], cut["version"]) == (stamp[1], "1", "3")
@@ -116,7 +118,36 @@ def drill(hirsel, work):
         before = contents(damaged)
         plan("latest", image=damaged, code=1)
         assert contents(damaged) == before and not dest.exists()
-    reply = vote(review)
+    saved = work / "plan.json"
+    ref = "@" + str(saved)
+    approval = work / "approval.hcfg"
+    for fields, value in [
+        (("exit",), 75), (("outcome", "effect"), "published"),
+        (("contract",), "submit"), (("outcome", "kind"), "Completed"),
+        (("result", "plan_digest"), None), (("result", "plan_digest"), "00" * 32),
+        (("result", "destination"), str(work / "another-child")),
+    ]:
+        changed = copy.deepcopy(review)
+        owner = changed if len(fields) == 1 else changed[fields[0]]
+        owner[fields[-1]] = value
+        saved.write_text(json.dumps(changed))
+        refused = run("op", "decide", ref, "--approve", approval, "--json", code=2)
+        field = "result" if fields[-1] == "destination" else ".".join(fields)
+        assert refused["error"]["field"] == field, refused
+        assert not approval.exists() and not dest.exists()
+    original_plan = json.dumps(review, indent=2).encode()
+    saved.write_bytes(original_plan)
+    run("op", "decide", ref, "--approve", saved, "--json", code=2)
+    assert saved.read_bytes() == original_plan and not dest.exists()
+    inspected = run("op", "inspect", ref, "--json")
+    assert inspected["operation"]["id"] == review["operation"]["id"]
+    assert inspected["result"]["kind"] == "store restore"
+    for key in ("parent", "version", "boundary", "release_binding"):
+        assert inspected["result"][key] == cut[key], inspected
+    assert inspected["result"]["destination"] == str(dest)
+    assert inspected["result"]["plan_digest"] == review["result"]["plan_digest"]
+    reply = run("op", "decide", ref, "--approve", approval, "--json")
+    assert saved.read_bytes() == original_plan
     result = reply["result"]
     child = result["child"]
     assert child != stamp[1] and result["attempt"] == review["result"]["attempt"]
@@ -132,6 +163,8 @@ def drill(hirsel, work):
     published.unlink()
     op = review["operation"]["id"]
     assert run("op", "get", op, "--json")["result"] == result
+    assert run("op", "get", ref, "--json")["result"] == result
+    assert run("op", "decide", op, "--decision", approval, "--json")["result"] == result
     assert vote(review)["result"] == result
     dest.rename(work / "published")
     shutil.copytree(work / "offline", dest)

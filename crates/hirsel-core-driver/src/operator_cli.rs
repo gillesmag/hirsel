@@ -24,6 +24,8 @@ mod bucket;
 mod config;
 mod context;
 mod decision;
+mod saved_plan;
+pub(crate) use saved_plan::inspect;
 #[path = "tape_desk.rs"]
 pub(crate) mod desk;
 pub(crate) mod pitr;

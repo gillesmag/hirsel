@@ -325,7 +325,15 @@ pub(crate) fn get(request: Request<OpGetOption>) -> i32 {
     envelope.render(machine)
 }
 
-fn observe(request: Request<OpGetOption>, envelope: &mut Envelope<'_>) -> Result<(), Failure> {
+fn observe(mut request: Request<OpGetOption>, envelope: &mut Envelope<'_>) -> Result<(), Failure> {
+    if let Some(path) = request
+        .positional
+        .as_deref()
+        .and_then(|s| s.strip_prefix('@'))
+    {
+        let reply = super::saved_plan::read(path)?;
+        request.positional = Some(super::saved_plan::SavedPlan::parse(&reply)?.id.into());
+    }
     if request
         .positional
         .as_deref()

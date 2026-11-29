@@ -6,6 +6,7 @@ flags! {
     Setting ["--set"] "KEY=VALUE" => "Set a qualified launch setting. See hirsel settings describe.";
     Create ["--create"] "SPEC" => "Create a group from a host_v1.Group document if its observed name is absent.";
     Plan ["--plan"] => "Stop at a reviewable plan before activating the release.";
+    Approve ["--approve"] "FILE" => "Write an approval for the saved plan to a new file and submit it.";
     DecisionFile ["--decision"] "FILE|-" => "Read a host_v1.Decision document from a file or standard input.";
     Context ["--context"] "NAME|/FILE" => "Select a trusted workstation context or absolute job pin file.";
     PublishWorkspace ["--workspace"] => "Publish all workspace members, dependency-first.";

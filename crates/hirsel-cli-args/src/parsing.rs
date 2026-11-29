@@ -132,19 +132,13 @@ impl<T: Clone + std::fmt::Debug + Sync> CommandSchema for Schema<T> {
         if matches!(self.positionals, Positionals::OneOrPair) && request.positional.is_none() {
             return Err(format!("{name} requires an operand").into());
         }
-        if matches!(
-            self.positionals,
-            Positionals::Operation | Positionals::DecisionOperation
-        ) {
+        if matches!(self.positionals, Positionals::Operation) {
             let positional = request.positional.as_deref();
             match positional {
                 Some(op) if op.starts_with("store/") => {
                     crate::store_request_id(op)?;
                 }
-                Some(op)
-                    if matches!(self.positionals, Positionals::DecisionOperation)
-                        && op.starts_with('@')
-                        && op.len() > 1 => {}
+                Some(op) if op.starts_with('@') && op.len() > 1 => {}
                 _ => {
                     crate::operation_id(positional)?;
                 }
@@ -172,10 +166,7 @@ impl<T: Clone + std::fmt::Debug + Sync> CommandSchema for Schema<T> {
         use serde_json::json;
         let operands = match self.positionals {
             Positionals::Namespace => "namespace",
-            Positionals::Operation => "host/CATALOG/REQUEST or store/ATTEMPT",
-            Positionals::DecisionOperation => {
-                "host/CATALOG/REQUEST, store/ATTEMPT or @RECEIPT.json"
-            }
+            Positionals::Operation => "host/CATALOG/REQUEST, store/ATTEMPT or @RECEIPT.json",
             Positionals::None => "none",
             Positionals::One => "one",
             Positionals::Pair => "pair",

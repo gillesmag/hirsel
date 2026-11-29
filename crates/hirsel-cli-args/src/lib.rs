@@ -103,10 +103,12 @@ commands! {
         [Upgrade] Upgrade(UpgradeOption), None: HELP, UpgradeCheck as Once, UpgradeDryRun as Once, UpgradeVersion as Once, UpgradePrerelease as Once, Json as Once;
     "help", "help [COMMAND PATH] [--json]", "Show commands or help for one command.";
         [Help] Help(HelpOption), Many: HELP, Json;
-    "op", "op <get|decide>", "Inspect an operator request.";
+    "op", "op <get|inspect|decide>", "Inspect an operator request.";
         Simple(NoOption), Namespace: HELP;
-    "op get", "op get OP [--wait[=DURATION]] [--context NAME|/ABSOLUTE/FILE] [--json]", "Read a pinned host or Store operation.";
+    "op get", "op get OP|@PLAN.json [--wait[=DURATION]] [--context NAME|/ABSOLUTE/FILE] [--json]", "Read a pinned host or Store operation.";
         [Operation] OpGet(OpGetOption), Operation: HELP, Context as Once, Wait as Once, Json;
+    "op inspect", "op inspect @PLAN.json [--json]", "Review a saved host or Store plan.";
+        [Inspect] OpInspect(InspectOption), One: HELP, Json;
     "settings", "settings <describe>", "Inspect the operator settings declarations.";
         Simple(NoOption), Namespace: HELP;
     "settings describe", "settings describe [launch]", "Print the generated reference for operator settings.";
@@ -188,8 +190,8 @@ commands! {
         [Workload] Observe(ObserveOption), One: HELP, Context as Once, GroupName as Once, Ready as Once, Json as Once;
     "logs", "logs [--context NAME|/FILE] [--group NAME[@INCARNATION]] [--follow] [--after CURSOR] [--json]", "Read the selected workload's redacted lifecycle events.";
         [Lifecycle] Observe(ObserveOption), None: HELP, Context as Once, GroupName as Once, Follow as Once, After as Once, Json as Once;
-    "op decide", "op decide OP|@RECEIPT.json [--decision FILE] [--wait[=DURATION]] [--context NAME|/FILE] [--json]", "Approve or refuse an exact operator plan.";
-        [Decision] Decide(DecideOption), DecisionOperation: HELP, DecisionFile as Once, Wait as Once, Context as Once, Json;
+    "op decide", "op decide OP|@RECEIPT.json [--decision FILE | --approve FILE] [--wait[=DURATION]] [--context NAME|/FILE] [--json]", "Approve or refuse an exact operator plan.";
+        [Decision] Decide(DecideOption), Operation: HELP, DecisionFile as Once, Approve as Once, Wait as Once, Context as Once, Json;
     "dev", "dev [DIR] [--listen ADDR] [--json] [options] [-- arguments...]", "Rebuild a local place and restore its open subscriptions.";
         [DevStream] Dev(DevOption), Tail: Setting as Repeatable, SettingsFile as Once,
             HELP, SourceCore, SourceStd, Dir as Repeatable, Grant as Repeatable, Backend, Runtime, Libraries, Fresh,

@@ -15,6 +15,7 @@ pub(crate) enum ReadContract {
     PackageEdit,
     Deploy,
     Decision,
+    Inspect,
     Operation,
     TapeExport,
     Workloads,
@@ -51,6 +52,7 @@ pub enum NoOption {}
 pub enum Invocation {
     SettingsDescribe(Request<NoOption>),
     OpGet(Request<OpGetOption>),
+    OpInspect(Request<InspectOption>),
     Help(Request<HelpOption>),
     Version(Request<VersionOption>),
     Upgrade(Request<UpgradeOption>),
@@ -177,7 +179,6 @@ pub(super) enum Positionals {
     OneOrPair,
     Many,
     Operation,
-    DecisionOperation,
     Tail,
     Sql,
 }

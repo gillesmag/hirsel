@@ -32,20 +32,17 @@ Keep the live source offline from selection through verification. Set `XDG_STATE
 
 ```sh
 hirsel store restore --from "$SOURCE" --target "version:main,$VERSION" --to "$CHILD" --plan --json > "$EVIDENCE/plan.json"
-jq -e '.exit == 0 and .outcome.effect == "none"' "$EVIDENCE/plan.json"
-OP=$(jq -er '.operation.id' "$EVIDENCE/plan.json")
-DIGEST=$(jq -er '.result.plan_digest' "$EVIDENCE/plan.json")
+hirsel op inspect "@$EVIDENCE/plan.json"
 ```
 
-Review the destination, parent, release binding, selected version and physical boundary. After approval, record the reviewed digest in a typed decision.
+Check the destination, parent StoreId, release binding, selected version and physical boundary. If they match the intended recovery, approve the saved plan. Use a new file for the decision.
 
 ```sh
-printf 'host_v1.Decision(plan_digest: "%s", verdict: Approve, entries: [])\n' "$DIGEST" > "$EVIDENCE/decision.hcfg"
-hirsel op decide "$OP" --decision "$EVIDENCE/decision.hcfg" --json > "$EVIDENCE/restore.json"
+hirsel op decide "@$EVIDENCE/plan.json" --approve "$EVIDENCE/decision.hcfg" --json > "$EVIDENCE/restore.json"
 hirsel store verify "$CHILD" --release "$EXE" > "$EVIDENCE/release-verify.txt"
 ```
 
-If publication loses its reply, use `hirsel op get "$OP" --json`. Resume with the original decision if the operation still needs publication. A new plan allocates another attempt. Save the actual exit of each command. Preserve the receipt, the verifier identity and the exact data compared. Without independent source attestation, report “restored and verified; source equality unmeasured.”
+If publication loses its reply, use `hirsel op get "@$EVIDENCE/plan.json" --json`. If publication is still pending, repeat `op decide` with the same plan and `--decision "$EVIDENCE/decision.hcfg"`. A new plan allocates another attempt. Save the actual exit of each command. Preserve the receipt, the verifier identity and the exact data compared. Without independent source attestation, report “restored and verified; source equality unmeasured.”
 
 ## Adopt a verified child
 
@@ -53,17 +50,35 @@ For a Directory child, prepare a `host_v1.Group` with a fresh name and listener.
 
 ```sh
 hirsel host adopt "@$EVIDENCE/restore.json" --as "$GROUP" --context "$CONTEXT" --plan --json > "$EVIDENCE/adoption.json"
-OP=$(jq -er '.operation.id' "$EVIDENCE/adoption.json")
-hirsel op decide "$OP" --context "$CONTEXT" --decision "$EVIDENCE/create.hcfg" --wait --json > "$EVIDENCE/admission.json"
+hirsel op inspect "@$EVIDENCE/adoption.json"
 ```
 
-Review the creation plan's child, parent, destination, release binding and attempt against your saved receipt before writing `create.hcfg`. If admission requests another decision, check its assembly, requested grants and plan digest and submit that decision to the same operation. Use `--assembly HEX` to select among retained assemblies with the same image or to bootstrap an unactivated Store. The launcher checks the immutable assembly and the stopped child's recorded provenance. The host records the expected child identity and waits for the Place to open that Store before routing clients.
+Compare the creation plan's child, parent, destination, release binding and attempt with the restore receipt. If they match, approve creation.
+
+```sh
+hirsel op decide "@$EVIDENCE/adoption.json" --context "$CONTEXT" --approve "$EVIDENCE/create.hcfg" --wait --json > "$EVIDENCE/admission.json"
+```
+
+An exit of 75 with `AwaitDecision` can mean the host now holds an admission plan. Read the current stage with `hirsel op get "@$EVIDENCE/adoption.json" --context "$CONTEXT" --json`. Run `hirsel op decide OP --context "$CONTEXT" --wait` with the operation ID shown by inspect. Check the assembly, grants and plan digest at the terminal before entering a verdict. Use `--assembly HEX` to select among retained assemblies with the same image or to bootstrap an unactivated Store. The launcher checks the immutable assembly and the stopped child's recorded provenance. The host records the expected child identity and waits for the Place to open that Store before routing clients.
 
 Read `hirsel status --group "$NEW_NAME@$NEW_INCARNATION" --context "$CONTEXT" --json` and compare its StoreId to the receipt. Exercise a service write, take a second backup through the serving Place and reopen a copy to check the written data. Keep the old incarnation and its evidence until these checks pass.
 
 ## Advance the retention floor
 
-Run `hirsel store archive expire "$SOURCE" --keep-from "$BASE" --json` with the reader role. Check the old and proposed floors and the retained interval against the required recovery window. Approve the reviewed digest using the same decision form as restore. The apply process uses `HIRSEL_ARCHIVE_EXPIRY_ACCESS_KEY_ID`, `HIRSEL_ARCHIVE_EXPIRY_SECRET_ACCESS_KEY` and, for temporary credentials, `HIRSEL_ARCHIVE_EXPIRY_SESSION_TOKEN`. Save its reply externally. If the reviewed head changed, inspect the archive and prepare another plan. After a lost reply, a newer floor alone cannot identify which operation advanced it.
+Prepare the plan with the reader role.
+
+```sh
+hirsel store archive expire "$SOURCE" --keep-from "$BASE" --json > "$EVIDENCE/expiry.json"
+hirsel op inspect "@$EVIDENCE/expiry.json"
+```
+
+Compare the archive parent, old and proposed floors, retained interval and limiting holds with the required recovery window. To approve, supply `HIRSEL_ARCHIVE_EXPIRY_ACCESS_KEY_ID`, `HIRSEL_ARCHIVE_EXPIRY_SECRET_ACCESS_KEY` and, for temporary credentials, `HIRSEL_ARCHIVE_EXPIRY_SESSION_TOKEN`.
+
+```sh
+hirsel op decide "@$EVIDENCE/expiry.json" --approve "$EVIDENCE/expire.hcfg" --json > "$EVIDENCE/expired.json"
+```
+
+If the reviewed head changed, inspect the archive and prepare another plan. After a lost reply, a newer floor alone cannot identify which operation advanced it.
 
 ## Restore to a standalone Bucket
 
@@ -77,10 +92,15 @@ Set `HIRSEL_RESTORE_BUCKET_ACCESS_KEY_ID` and `HIRSEL_RESTORE_BUCKET_SECRET_ACCE
 
 ## Retire the old incarnation
 
-Read the old incarnation from the pinned host. After moving clients and taking a final backup, review the retirement plan's predecessor and assembly. Record this plan's digest in a new typed decision. The host keeps the workdir. Wait for the phase `retired` before reusing the name or listener.
+Read the old incarnation from the pinned host. After moving clients and taking a final backup, prepare the retirement plan. The host keeps the workdir. Wait for the phase `retired` before reusing the name or listener.
 
 ```sh
 hirsel host retire --group "$OLD_NAME@$OLD_INCARNATION" --context "$CONTEXT" --plan --json > "$EVIDENCE/retirement.json"
-OP=$(jq -er '.operation.id' "$EVIDENCE/retirement.json")
-hirsel op decide "$OP" --context "$CONTEXT" --decision "$EVIDENCE/retire.hcfg" --wait --json
+hirsel op inspect "@$EVIDENCE/retirement.json"
+```
+
+Check the predecessor and assembly against the incarnation you intend to retire, then approve.
+
+```sh
+hirsel op decide "@$EVIDENCE/retirement.json" --context "$CONTEXT" --approve "$EVIDENCE/retire.hcfg" --wait --json > "$EVIDENCE/retired.json"
 ```

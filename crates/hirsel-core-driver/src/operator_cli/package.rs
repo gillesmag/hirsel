@@ -234,9 +234,9 @@ struct SavedPlan {
     plan_digest: String,
 }
 
-pub(super) fn decide(req: Request<DecideOption>, path: &str, machine: bool) -> i32 {
+pub(super) fn decide(req: Request<DecideOption>, reply: Value, machine: bool) -> i32 {
     let mut envelope = EditReceipt::new("op decide", false, machine);
-    match resume(req, path, &mut envelope) {
+    match resume(req, reply, &mut envelope) {
         Ok(()) => envelope.finish(Ok(())),
         Err(error) => envelope.finish(Err(error)),
     }
@@ -244,7 +244,7 @@ pub(super) fn decide(req: Request<DecideOption>, path: &str, machine: bool) -> i
 
 fn resume(
     req: Request<DecideOption>,
-    path: &str,
+    reply: Value,
     receipt: &mut EditReceipt,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut file = None;
@@ -261,7 +261,7 @@ fn resume(
             }
         }
     }
-    let saved: Saved = serde_json::from_reader(BufReader::new(File::open(path)?))?;
+    let saved: Saved = serde_json::from_value(reply)?;
     let SavedPlan {
         action: command,
         intent,

@@ -166,6 +166,7 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
             ReadContract::Rehearsal => ("store", "local", "migration preview completed", false),
             ReadContract::Execute => ("local_or_host_pin", "local", "guest or replay ended", false),
             ReadContract::TapeExport => ("file", "local", "private export written", false),
+            ReadContract::Inspect => ("file", "local", "saved plan read", false),
             ReadContract::Operation => ("host", "operator_uid", "catalog row read", true),
         };
         let mode = match contract {
@@ -185,6 +186,8 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
         };
         let excludes: &[&[&str]] = if command.name == "deploy" {
             &[&["DIR", "--recipe"], &["--source", "--recipe"]]
+        } else if matches!(contract, ReadContract::Decision) {
+            &[&["--decision", "--approve"]]
         } else if matches!(contract, ReadContract::Upgrade) {
             &[&["--check", "--dry-run"], &["--version", "--prerelease"]]
         } else {

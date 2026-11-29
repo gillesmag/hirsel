@@ -73,29 +73,17 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
                     duplicate,
                 )));
             }
-            if let ParseError::Duplicate {
-                option, positional, ..
-            } = &error
+            if let ParseError::Duplicate { option, .. } = &error
+                && name.starts_with("lean ")
             {
-                if name == "op decide" && positional.as_deref().is_some_and(|s| s.starts_with('@'))
-                {
-                    return conclude(Outcome::Exit(operator_cli::package::invalid(
-                        name,
-                        false,
-                        json,
-                        "package decisions accept one --decision and --json".into(),
-                    )));
-                }
-                if name.starts_with("lean ") {
-                    let label = match *option {
-                        "--inputs" => "Inputs",
-                        "--store" => "Store",
-                        "-o" => "Output",
-                        "--target" => "Target",
-                        _ => return Err(format!("invalid option for {name}").into()),
-                    };
-                    return Err(format!("option {label} must be given only once").into());
-                }
+                let label = match *option {
+                    "--inputs" => "Inputs",
+                    "--store" => "Store",
+                    "-o" => "Output",
+                    "--target" => "Target",
+                    _ => return Err(format!("invalid option for {name}").into()),
+                };
+                return Err(format!("option {label} must be given only once").into());
             }
             return conclude(Outcome::Exit(operator_cli::finite::invalid_parse(
                 name, error, json,
@@ -130,6 +118,7 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
             }
             conclude(Outcome::Exit(0))
         }
+        Invocation::OpInspect(request) => conclude(Outcome::Exit(operator_cli::inspect(request))),
         Invocation::OpGet(request) => conclude(Outcome::Exit(operator_cli::finite::get(request))),
         Invocation::Help(request) => conclude(Outcome::Exit(operator_cli::finite::help(request))),
         Invocation::Attach(request) => {
