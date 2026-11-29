@@ -523,7 +523,7 @@ store@1/store/test_l96_f_cold_walk_allocation src=b3c895830d5bbe8b sig=4c3d3ab4f
 store@1/store/test_l96_memory_backup_admission_and_budget src=755dbbe249432226 sig=4edea23c547a4a26 run=ea720f3846592392 bug=- oracle=- rows=pending
 store@1/store/test_l97_tiered_install src=458c9e9e013e37ea sig=307a1bc04ebded94 run=aa75ab2775f5e821 bug=- oracle=- rows=pending
 store@1/store/test_l98_index_residency_pairs_read_the_model src=745d2ec434ce246a sig=3b67cf2c2831979e run=0fbf0f9c200aa0aa bug=- oracle=- rows=pending
-store@1/store/test_l98_memory_index_cost src=5e4e431123a6c644 sig=0d80015397368adb run=ba799caff9b50348 bug=- oracle=- rows=pending
+store@1/store/test_l98_memory_index_cost src=5e4e431123a6c644 sig=4514772cb67f5068 run=ba799caff9b50348 bug=- oracle=- rows=pending
 store@1/store/test_l98_tiered_index_round_trip_keeps_account_and_refusal src=4a1dd1e46a265171 sig=ab01a0066d17f4df run=0fbf0f9c200aa0aa bug=- oracle=- rows=pending
 store@1/store/test_la10_directory_thirteen_handoff_cuts src=00aa6f7d298e12ab sig=0167c737588e467a run=0fbf0f9c200aa0aa bug=- oracle=- rows=pending
 store@1/store/test_la11_bucket_genesis src=28da6c669885bbc3 sig=d86457f4847a243f run=aa75ab2775f5e821 bug=- oracle=- rows=pending
@@ -640,7 +640,7 @@ store@1/store/test_typed_read_laws src=cf3f0463be8bc6ae sig=aa924c960c8bb60a run
 store@1/store/test_typed_resident src=21f7984dd1915115 sig=3397df277678e6b5 run=aff7b6b8625190d8 bug=- oracle=- rows=pending
 store@1/store/test_typed_snapshot_task src=3444a22253eaf161 sig=24b2877c6575b4a8 run=c9049a952ba23a49 bug=- oracle=- rows=pending
 store@1/store/test_unique_conflict_atomic src=6c4ea1097d1cbad6 sig=c68d9fc02ef0c8c1 run=aff7b6b8625190d8 bug=- oracle=- rows=pending
-store@1/store/tiered_l70_refusals src=ad7e932db8b218c4 sig=9cbe6eda892b86f1 run=aa75ab2775f5e821 bug=- oracle=- rows=pending
+store@1/store/tiered_l70_refusals src=ad7e932db8b218c4 sig=51b7d55a706c4e02 run=aa75ab2775f5e821 bug=- oracle=- rows=pending
 store@1/store/tiered_residency_object_crash src=02086248c3c9e67f sig=8b365e807810946c run=6f00978aede37470 bug=- oracle=- rows=pending
 store@1/store/trim_and_table_frame src=08703cad96975e44 sig=ad9310f7b32184e5 run=aff7b6b8625190d8 bug=- oracle=- rows=pending
 store@1/store/tx_pop_and_range_oracle src=e756deb6d6585048 sig=e15a10b029b0370c run=e0b7a0a702e2cf42 bug=- oracle=- rows=pending

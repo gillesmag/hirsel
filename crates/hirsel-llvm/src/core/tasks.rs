@@ -135,6 +135,7 @@ impl FunctionEmitter<'_> {
             | HostOp::UdpLocalAddr
             | HostOp::NetNarrowUnix
             | HostOp::Resolve
+            | HostOp::CompileModule
             | HostOp::CheckLibrary
             | HostOp::CompilerReadSource
             | HostOp::CredFetch

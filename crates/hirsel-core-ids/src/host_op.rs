@@ -184,6 +184,7 @@ host_ops! {
     COMPILER_READ_SOURCE = 187,
     /// TLS-8: check an SFrame send block without issuing a key.
     SCHEDULE_SFRAME_SEND_OVERLAPS = 188,
+    COMPILE_MODULE = 189,
 }
 
 // OpenMode's appended case numbers. Existing cases and tape records keep

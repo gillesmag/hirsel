@@ -394,34 +394,38 @@ pub fn check_library(c: Compiler, request: CheckLibrary) -> Result[CheckedLibrar
         let mut at: u64 = 0
         return Ok(read_library(reply, mut at))
     }
+    Error(refusal(tag, take reply))
+}
+
+fn refusal(tag: u64, take reply: Bytes) -> Refusal {
     if tag == 1 {
-        return Error(Rejected(result.unwrap(string.from_utf8(take reply))))
+        return Rejected(result.unwrap(string.from_utf8(take reply)))
     }
     if tag == 2 {
-        return Error(Unsupported(result.unwrap(string.from_utf8(take reply))))
+        return Unsupported(result.unwrap(string.from_utf8(take reply)))
     }
     if tag == 3 {
-        return Error(Limit(Input))
+        return Limit(Input)
     }
     if tag == 4 {
-        return Error(Limit(Cpu))
+        return Limit(Cpu)
     }
     if tag == 5 {
-        return Error(Limit(Wall))
+        return Limit(Wall)
     }
     if tag == 6 {
-        return Error(Limit(Memory))
+        return Limit(Memory)
     }
     if tag == 7 {
-        return Error(Limit(Output))
+        return Limit(Output)
     }
     if tag == 8 {
-        return Error(Busy)
+        return Busy
     }
     if tag == 10 {
-        return Error(Internal(result.unwrap(string.from_utf8(take reply))))
+        return Internal(result.unwrap(string.from_utf8(take reply)))
     }
-    Error(Unavailable(result.unwrap(string.from_utf8(take reply))))
+    Unavailable(result.unwrap(string.from_utf8(take reply)))
 }
 
 fn byte(b: Bytes, mut at: u64) -> u8 {
@@ -557,3 +561,105 @@ fn read_library(b: Bytes, mut at: u64) -> CheckedLibrary {
 // Each decoding or measuring loop takes one walk step per element, the row's
 // ceiling for a single element, so every loop cycle holds a charge.
 fn work_steps(code: u64, units: u64)
+
+/// A canonical C v3 template, its tested dependencies and the only replaceable source member.
+pub type ModuleClosure {
+    template: Bytes,
+    dependencies: List[Bytes],
+    path: String,
+    export: String,
+    source_limit: u64
+}
+
+pub opaque type ExportAbi[F] {
+    signature: Inline[u8, 32]
+}
+
+/// The PACK-14 witness for a closed function type, including its reachable layouts.
+pub fn export_abi[F]() -> ExportAbi[F] {
+    target.unsupported("the compiler supplies the export ABI")
+}
+
+pub type ExportRef[F] {
+    key: Inline[u8, 32],
+    digest: Inline[u8, 32],
+    entry: Inline[u8, 32]
+}
+
+pub type Diagnostic {
+    file: String,
+    line: u64,
+    column: u64,
+    message: String
+}
+
+pub type CompileError = Diagnostics(List[Diagnostic]) | Refused(Refusal)
+
+fn compile(c: Compiler, request: Bytes, mut reply: Bytes) -> u64 waits
+
+fn read_digest(b: Bytes, mut at: u64) -> Inline[u8, 32] {
+    let mut digest: Inline[u8, 32] =[0; 32]
+    for i in 0u64 .. 32 {
+        work_steps(0, 1)
+        digest[i] = byte(b, mut at)
+    }
+    digest
+}
+
+pub fn compile_module[F](c: Compiler, closure: ModuleClosure, abi: ExportAbi[F], source: String) ->
+    Result[ExportRef[F], CompileError] waits {
+    let configured = limits(c) ?=> |s| Refused(Unavailable(take s))
+    let cap = configured.raw_bytes
+    let size = string.byte_len(source)
+    if size > closure.source_limit || size > cap || list.len(closure.template) > cap ||
+        string.byte_len(closure.path) > cap || string.byte_len(closure.export) > cap {
+        return Error(Refused(Limit(Input)))
+    }
+    let mut total = 64 + size + string.byte_len(closure.path) + string.byte_len(closure.export) +
+        list.len(closure.template)
+    if total > cap {
+        return Error(Refused(Limit(Input)))
+    }
+    for dependency in closure.dependencies {
+        work_steps(0, 1)
+        if list.len(dependency) > cap || 8 + list.len(dependency) > cap - total {
+            return Error(Refused(Limit(Input)))
+        }
+        total = total + 8 + list.len(dependency)
+    }
+    let mut input: Bytes = list.with_capacity(total)
+    for i in 0u64 .. 32 {
+        work_steps(0, 1)
+        list.push(mut input, abi.signature[i])
+    }
+    put_text(mut input, closure.path)
+    put_text(mut input, closure.export)
+    put_text(mut input, source)
+    put_bytes(mut input, closure.template)
+    for dependency in closure.dependencies {
+        work_steps(0, 1)
+        put_bytes(mut input, dependency)
+    }
+    let mut reply: Bytes = list.new()
+    let tag = compile(c, input, mut reply)
+    let mut at: u64 = 0
+    if tag == 0 {
+        return Ok(ExportRef(key: read_digest(reply, mut at), digest: read_digest(reply, mut at),
+            entry: read_digest(reply, mut at)))
+    }
+    if tag == 11 {
+        let n = count(reply, mut at)
+        let mut rows: List[Diagnostic] = list.with_capacity(n)
+        for _ in 0u64 .. n {
+            work_steps(0, 1)
+            let file = read_text(reply, mut at)
+            let line: u64 = list.word_le(reply, at)
+            let column: u64 = list.word_le(reply, at + 8)
+            at = at + 16
+            list.push(mut rows, Diagnostic(file: take file, line: line, column: column,
+                message: read_text(reply, mut at)))
+        }
+        return Error(Diagnostics(take rows))
+    }
+    Error(Refused(refusal(tag, take reply)))
+}

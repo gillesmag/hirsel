@@ -230,6 +230,35 @@ program roots and typed exports. A reply is a module (its bytes, digest and key)
 | `Unavailable` | the host cannot prepare or start the worker, or cannot collect its reply due to a host I/O failure | no |
 | `Internal` | a started worker crashes or returns a missing, malformed or mismatched reply | no |
 
+**Guest compilation.** `compiler.compile_module(c, closure, abi, source)` takes
+a Compiler grant, a `compiler.ModuleClosure`, a checker-produced
+`compiler.ExportAbi[F]` from `compiler.export_abi()`, and UTF-8 source.
+The caller supplies the head library's canonical C v3 template, the canonical
+bytes of its tested dependencies, the relative source path and a full export
+definition path in the head. The submission replaces only the named member.
+The worker checks the public callable against the closed PACK-14 signature
+of `F`, including types reached through its parameters and result.
+
+A checker refusal returns `Diagnostics` with the original file, one-based
+line and Unicode scalar column, and message. A closure mismatch names the
+export at its declaration, or at the beginning of the submitted file when
+the declaration is absent. Identical inputs under the same toolchain, target
+and policy yield the same reference identity or checker diagnostics.
+The caller's `source_limit` bounds the submitted text. The grant's
+`compiler.limits(c)` gives the process and byte limits. Its `raw_bytes`
+bounds the whole framed request, including the template and dependencies.
+Guest allocations and traversal take their ordinary byte and step charges.
+
+A successful `compiler.ExportRef[F]` carries the module `key`, module
+`digest` and callable `entry` identity, each 32 bytes. The issuing
+designation holds the local PACK-1 binding and exact module bytes for its
+lifetime. Distinct admitted modules consume their size against its
+`output_bytes` allowance in private storage. Repeated admission of the
+same binding consumes no additional storage. Exhaustion returns
+`Refused(Limit(Output))`. The host resolves the key and digest through
+the issuing designation, admits those bytes to the designated pool, and
+loads the entry under PACK-14 with the caller's `F`.
+
 At open a pack host binds [`host.compiler.workers`](../operator-settings.md#host-compiler-workers) worker seats and
 [`host.compiler.queue`](../operator-settings.md#host-compiler-queue) waiting seats. It funds worker memory, replies, diagnostics,
 retired code and admitted input against the host allowance. The service charges each running

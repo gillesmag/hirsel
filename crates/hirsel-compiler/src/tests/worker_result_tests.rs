@@ -188,3 +188,46 @@ pub(super) fn configured_caps() {
         8
     );
 }
+
+#[test]
+fn guest_compiles_against_the_pinned_export() {
+    use std::path::Path;
+    use std::process::Command;
+    let scratch = tempfile::tempdir().unwrap();
+    let input = |name| {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(std::env::var_os(name).unwrap())
+            .canonicalize()
+            .unwrap()
+    };
+    let guest = scratch.path().join("guest");
+    std::fs::create_dir(&guest).unwrap();
+    std::fs::write(
+        guest.join("main.hirsel"),
+        include_str!("compile_guest.hirsel"),
+    )
+    .unwrap();
+    std::fs::write(guest.join("hirsel.hcfg"), r#"pkg_v1.Package(name: "local/workshop", version: "1.0.0", charge: ChargeV1, sources: [("main.hirsel", "main")], dependencies: [], program: Some(Program(grants: Some([Compiler]))))"#).unwrap();
+    let out = Command::new(super::real_worker_path())
+        .current_dir(scratch.path())
+        .env("XDG_CACHE_HOME", scratch.path().join("cache"))
+        .env("XDG_DATA_HOME", scratch.path().join("data"))
+        .args([
+            "run",
+            "--source-core",
+            "--backend",
+            "cranelift",
+            "--runtime",
+        ])
+        .arg(input("HIRSEL_CORE_RT_ARCHIVE"))
+        .arg(guest)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

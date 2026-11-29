@@ -446,6 +446,31 @@ pub unsafe extern "C" fn hirsel_core_check_library(
     }
 }
 
+/// Dispatch the private compiler row and install the exact-sized owned answer.
+/// # Safety
+/// The checked caller borrows the input and lends a fresh empty Bytes carrier
+/// until the explicit Compiler provider has delivered its result.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_compile_module(
+    context: *mut Context,
+    compiler: u64,
+    input: *const hirsel_rt_kernel::process::View,
+    output: *mut Buffer,
+    site: u64,
+) -> Outcome {
+    unsafe {
+        compiler_call(
+            context,
+            compiler,
+            COMPILE_MODULE,
+            *input,
+            output,
+            site,
+            crate::host::compiler::Call::default(),
+        )
+    }
+}
+
 /// Read an archive member through the Compiler provider.
 /// # Safety
 /// The checked caller borrows the archive and path and lends an empty output
@@ -504,7 +529,9 @@ unsafe fn compiler_call(
         }
         let reply = call.reply;
         if outcome.error != IoError::OK
-            || (operation == CHECK_LIBRARY && outcome.value == 0 && reply.is_empty())
+            || (matches!(operation, CHECK_LIBRARY | COMPILE_MODULE)
+                && outcome.value == 0
+                && reply.is_empty())
         {
             return Outcome {
                 value: 9,

@@ -656,7 +656,7 @@ pub unsafe extern "C" fn issue(state: *mut u8, request: *mut Request, token: u64
     // SAFETY: these operations pin the Exec call and its callback table.
     unsafe {
         match ((*request).operation, (*request).mode) {
-            (CHECK_LIBRARY | COMPILER_READ_SOURCE, _) => {
+            (CHECK_LIBRARY | COMPILE_MODULE | COMPILER_READ_SOURCE, _) => {
                 if let Some(operations) = (*state.cast::<OsProvider>()).compiler_ops {
                     return (operations.step)(&mut *request, token, true);
                 }
@@ -782,7 +782,10 @@ unsafe fn stdin_operations(
 unsafe extern "C" fn resume(state: *mut u8, request: *mut Request, token: u64) -> Step {
     // SAFETY: an outstanding request pins its socket or stdin operands.
     unsafe {
-        if matches!((*request).operation, CHECK_LIBRARY | COMPILER_READ_SOURCE) {
+        if matches!(
+            (*request).operation,
+            CHECK_LIBRARY | COMPILE_MODULE | COMPILER_READ_SOURCE
+        ) {
             let operations = (*state.cast::<OsProvider>()).compiler_ops.unwrap();
             (operations.step)(&mut *request, token, false)
         } else if (*request).operation == EXEC_WAIT {
@@ -806,7 +809,10 @@ unsafe extern "C" fn abort(
 ) -> Outcome {
     // SAFETY: an outstanding request pins its socket or stdin operands.
     unsafe {
-        if matches!((*request).operation, CHECK_LIBRARY | COMPILER_READ_SOURCE) {
+        if matches!(
+            (*request).operation,
+            CHECK_LIBRARY | COMPILE_MODULE | COMPILER_READ_SOURCE
+        ) {
             let operations = (*state.cast::<OsProvider>()).compiler_ops.unwrap();
             (operations.abort)(&mut *request)
         } else if (*request).operation == EXEC_WAIT {

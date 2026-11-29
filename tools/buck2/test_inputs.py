@@ -25,6 +25,7 @@ TEST_FILES_ENV = {
         "HIRSEL_LINK_KIT": "//tools/buck2/native-toolchain:kit",
     },
     "hirsel-compiler-unittest": {
+        "HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
         "HIRSEL_COMPILER_WORKER": "//:hirsel-core-driver-bin-hirsel",
     },
     "hirsel-core-driver-test-sdk_manifest": {

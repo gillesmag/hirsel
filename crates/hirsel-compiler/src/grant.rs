@@ -11,7 +11,10 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, atomic::AtomicBool};
 
+pub mod module;
+
 struct Bound {
+    admitted_bytes: Mutex<u64>,
     service: Service,
     _scratch: tempfile::TempDir,
 }
@@ -54,12 +57,20 @@ impl Designation {
         let service = Service::new(
             self.worker.clone(),
             scratch.path().into(),
-            crate::Caps::HOST,
+            crate::Caps {
+                cpu_seconds: self.bounds.cpu_seconds,
+                memory_bytes: self.bounds.memory_bytes,
+                wall_ms: self.bounds.wall_ms,
+                input_bytes: self.bounds.max_raw_content_bytes,
+                output_bytes: self.bounds.output_bytes,
+                diagnostics_bytes: self.bounds.diagnostics_bytes,
+            },
             self.workers,
             self.queue,
             u64::MAX,
         );
         let service = Arc::new(Bound {
+            admitted_bytes: Mutex::default(),
             service,
             _scratch: scratch,
         });

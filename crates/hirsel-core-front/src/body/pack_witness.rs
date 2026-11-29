@@ -427,6 +427,20 @@ impl Cx<'_, '_, '_> {
             return Some((result, word));
         }
         let g = &self.p.fns[f];
+        if g.path.is_core("compiler.export_abi") {
+            self.builtin_use(f, n);
+            let Some(hash) = self.e.pack_export_hash(self.p, &mut self.t, tys[0]) else {
+                self.refuse("PACK-14", n, "export_abi requires a closed callable type");
+                return Some((ERROR, None));
+            };
+            let value = self.live().then(|| {
+                let data = self.e.static_bytes(&hash.0);
+                let result = self.value(Ty::Ptr);
+                self.inst(Inst::ReadStatic { result, data }, n);
+                result
+            });
+            return Some((result, value));
+        }
         if !(g.path.0.modules == ["code"] && g.path.package_is("core", "1")) {
             return None;
         }

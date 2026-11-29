@@ -1,0 +1,68 @@
+fn template() -> compiler.ModuleClosure {
+    compiler.ModuleClosure(
+        template: b"\x03\x0bfoo.bar/bot\x01\x00\x00\x00\x09charge-v1\x00\x01\x0abot.hirsel\x01\x03bot\x00\x00",
+        dependencies: list.new(), path: "bot.hirsel", export: "foo.bar/bot@1/bot/tick",
+        source_limit: 128)
+}
+
+pub fn main(c: Compiler) -> Result[(), Exit] waits {
+    let abi: compiler.ExportAbi[fn() -> u64] = compiler.export_abi()
+    let plan = template()
+    let good = "pub fn tick() -> u64 { 7 }"
+    let first: compiler.ExportRef[fn() -> u64] = match compiler.compile_module(c, plan, abi, good) {
+        Ok(value) => take value,
+        Error(Refused(Unavailable(reason))) => fail(take reason),
+        Error(Refused(Unsupported(reason))) => fail(take reason),
+        Error(Refused(Internal(reason))) => fail(take reason),
+        Error(Diagnostics(ds)) => fail(clone(ds[0u64].message)),
+        Error(_) => fail("good submission refused")
+    }
+    let Ok(second) = compiler.compile_module(c, plan, abi, good) else {
+        fail("repeat refused")
+    }
+    // PACK-2 identity of the monomorphic definition with no dictionaries.
+    let expected: Inline[u8, 32] =[219, 109, 65, 211, 97, 86, 138, 84, 195, 112, 182, 33, 229, 96,
+        25, 103, 210, 149, 148, 21, 41, 136, 249, 42, 160, 97, 164, 235, 27, 166, 224, 112]
+    for i in 0u64 .. 32 {
+        if first.entry[i] != expected[i] || first.key[i] != second.key[i] || first.digest[i] !=
+            second.digest[i] || first.entry[i] != second.entry[i] {
+            fail("export reference identity")
+        }
+    }
+    let bad = "pub fn tick() -> u64 {\n    true\n}"
+    let Error(Diagnostics(ds)) = compiler.compile_module(c, plan, abi, bad) else {
+        fail("type error accepted or unlocated")
+    }
+    if list.len(ds) != 1 || ds[0u64].file != "bot.hirsel" || ds[0u64].line != 2 ||
+        ds[0u64].column != 5 || string.byte_len(ds[0u64].message) == 0 {
+        fail("type diagnostic site or message")
+    }
+    let Error(Diagnostics(again)) = compiler.compile_module(c, plan, abi, bad) else {
+        fail("type error changed on repeat")
+    }
+    if list.len(again) != 1 || ds[0u64].file != again[0u64].file || ds[0u64].line !=
+        again[0u64].line || ds[0u64].column != again[0u64].column || ds[0u64].message !=
+        again[0u64].message {
+        fail("diagnostic changed on repeat")
+    }
+    let Error(Diagnostics(missing)) = compiler.compile_module(c, plan, abi,
+        "pub fn other() -> u64 { 7 }") else {
+        fail("missing tick accepted")
+    }
+    let Error(Diagnostics(wrong)) = compiler.compile_module(c, plan, abi,
+        "pub fn tick() -> bool { true }") else {
+        fail("wrong tick signature accepted")
+    }
+    let why = "export foo.bar/bot@1/bot/tick must be a public callable with the pinned signature"
+    if missing[0u64].file != "bot.hirsel" || missing[0u64].line != 1 || missing[0u64].column != 1 ||
+        missing[0u64].message != why || wrong[0u64].file != "bot.hirsel" || wrong[0u64].line != 1 ||
+        wrong[0u64].message != why {
+        fail("closure refusal lost its export or site")
+    }
+    let mut small = template()
+    small.source_limit = string.byte_len(good) - 1
+    let Error(Refused(Limit(Input))) = compiler.compile_module(c, small, abi, good) else {
+        fail("source over caller cap")
+    }
+    Ok(())
+}

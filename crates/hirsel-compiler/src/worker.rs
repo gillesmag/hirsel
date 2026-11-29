@@ -39,6 +39,7 @@ pub(crate) fn run(
 pub(crate) fn run_module(
     service: &Service,
     input_bytes: u64,
+    cancelled: &AtomicBool,
     arg: &str,
     caps: Caps,
     diagnostics_limit: usize,
@@ -49,7 +50,7 @@ pub(crate) fn run_module(
         arg,
         caps,
         diagnostics_limit,
-        &AtomicBool::new(false),
+        cancelled,
         write,
         false,
         input_bytes,

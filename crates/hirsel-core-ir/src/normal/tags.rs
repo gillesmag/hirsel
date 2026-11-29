@@ -656,6 +656,7 @@ tags!(HostOp {
     193 => CheckLibrary,
     194 => CompilerReadSource,
     195 => ScheduleSframeSendOverlaps,
+    196 => CompileModule,
 });
 
 tags!(RaiseCause {

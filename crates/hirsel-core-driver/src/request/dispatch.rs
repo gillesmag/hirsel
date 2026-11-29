@@ -6,12 +6,15 @@ use launch::dev::compiler;
 
 #[path = "../check_library.rs"]
 mod check_library;
+#[path = "../compile_module.rs"]
+mod compile_module;
 use hirsel_pkg::read_source;
 
 fn compiler_worker(args: &[String]) -> Option<fn() -> i32> {
     let [arg] = args else { return None };
     match arg.as_str() {
         compiler::WORKER => Some(compiler::run_worker),
+        hirsel_compiler::grant::module::WORKER => Some(compile_module::run_worker),
         check_library::WORKER_ARG => Some(check_library::run_worker),
         hirsel_compiler::read_source::WORKER_ARG => Some(read_source::run_worker),
         hirsel_compiler::PUBLICATION_WORKER => {

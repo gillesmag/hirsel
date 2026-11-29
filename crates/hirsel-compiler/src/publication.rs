@@ -40,6 +40,7 @@ impl Service {
         let reply = worker::run_module(
             self,
             self.caps.input_bytes - input.0,
+            &std::sync::atomic::AtomicBool::new(false),
             PUBLICATION_WORKER,
             self.caps,
             self.caps.diagnostics_bytes,

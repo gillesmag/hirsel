@@ -131,6 +131,9 @@ fn run(
             Ok::<_, String>(std::sync::Arc::new(
                 move |op, bytes: &[u8], path: &[u8], limit| match op {
                     hirsel_core_ir::HostOp::CheckLibrary => service.check(bytes),
+                    hirsel_core_ir::HostOp::CompileModule => {
+                        service.compile_module(bytes, &std::sync::atomic::AtomicBool::new(false))
+                    }
                     hirsel_core_ir::HostOp::CompilerReadSource => service.read_source_cancellable(
                         bytes,
                         path,
@@ -297,7 +300,9 @@ fn main() {
     if let [arg] = args.as_slice()
         && matches!(
             arg.as_str(),
-            hirsel_compiler::check_library::WORKER_ARG | hirsel_compiler::read_source::WORKER_ARG
+            hirsel_compiler::grant::module::WORKER
+                | hirsel_compiler::check_library::WORKER_ARG
+                | hirsel_compiler::read_source::WORKER_ARG
         )
     {
         hirsel_core_driver::request::main(args);

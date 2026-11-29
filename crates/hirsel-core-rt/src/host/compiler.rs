@@ -38,6 +38,7 @@ impl Drop for Completion {
 }
 
 struct Job {
+    operation: u8,
     token: u64,
     input: Vec<u8>,
     source: Option<(Vec<u8>, u64)>,
@@ -135,6 +136,7 @@ impl Binding {
 impl Lane {
     fn submit(
         self: &Arc<Self>,
+        operation: u8,
         token: u64,
         input: &[u8],
         source: Option<(&[u8], u64)>,
@@ -142,10 +144,13 @@ impl Lane {
     ) -> Result<(), Answer> {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
-            if source.is_none() && input.is_empty() {
+            if operation == crate::provider::COMPILE_MODULE {
+                self.service.admit_module_input(input.len())?;
+            } else if source.is_none() && input.is_empty() {
                 return Err(self.service.input_limits());
+            } else {
+                self.service.admit(input, source.map(|(path, _)| path))?;
             }
-            self.service.admit(input, source.map(|(path, _)| path))?;
         }
         let charge = (input.len() as u64)
             .checked_add(source.map_or(0, |(path, _)| path.len() as u64))
@@ -184,6 +189,7 @@ impl Lane {
             state: Mutex::new((Some(Outside::begin()), None)),
         });
         q.jobs.push_back(Job {
+            operation,
             token,
             input,
             source,
@@ -211,6 +217,9 @@ impl Lane {
                     limit,
                     &job.completion.cancelled,
                 ),
+                None if job.operation == crate::provider::COMPILE_MODULE => self
+                    .service
+                    .compile_module(&job.input, &job.completion.cancelled),
                 None => self
                     .service
                     .run_admitted(&job.input, &job.completion.cancelled),
@@ -249,7 +258,10 @@ pub(crate) unsafe fn step(row: &mut Request, token: u64, first: bool) -> Step {
                 };
                 (bytes, limit)
             });
-            binding.0.submit(token, input, source, call).err()
+            binding
+                .0
+                .submit(row.operation, token, input, source, call)
+                .err()
         } else {
             call.pending
                 .as_ref()

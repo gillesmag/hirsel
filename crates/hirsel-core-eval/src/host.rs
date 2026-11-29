@@ -241,7 +241,7 @@ impl Machine<'_> {
             | HostOp::StdinSecret => {
                 unreachable!()
             }
-            HostOp::CheckLibrary | HostOp::CompilerReadSource => {
+            HostOp::CompileModule | HostOp::CheckLibrary | HostOp::CompilerReadSource => {
                 let (path, limit, output) = if op == HostOp::CompilerReadSource {
                     (self.carrier_bytes(a[2]), a[3], a[4])
                 } else {
