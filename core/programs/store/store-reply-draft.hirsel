@@ -1,3 +1,11 @@
+fn keep_terminal_reply(reply: ServeReply) -> bool {
+    match reply {
+        KeptReply(_) => true,
+        StoreFailure(_) => false,
+        BodyStop(_) => false,
+    }
+}
+
 fn registered_completion(db: Db, complete: Completion) -> Result[(), ServeError] {
     if db.store != complete.store || open_number(db) != complete.open {
         return Error(Before(Foreign, None))

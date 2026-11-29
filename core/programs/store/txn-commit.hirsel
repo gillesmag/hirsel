@@ -224,7 +224,7 @@ pub fn finish_body[Event: inert + shareable + send, R, A](take state: TxState[Ev
         Error(take a) => {
             let keep = match keep_reply {
                 Some(decide) => decide(a),
-                None => true
+                None => false,
             }
             let keyed_reply = match tx.keyed {
                 Some(_) => true,
@@ -233,7 +233,7 @@ pub fn finish_body[Event: inert + shareable + send, R, A](take state: TxState[Ev
             if !keep || (pages.data_row_count(tx.stream_ops.rows) == 0 && !keyed_reply) {
                 return BodyAborted(take a)
             }
-            // F2 keeps the streams and CALL writes with the old data roots.
+            // F2 keeps a complete terminal reply with the old data roots.
             let live_bytes = match stream_live(resident, tx.retain_old, base.streams,
                 tx.stream_ops) {
                 Ok(n) => n,

@@ -136,7 +136,7 @@ fn draft_call_with(db: Db, complete: Completion, ci: CallInfo, plan: Plan, attem
     body: scoped[view] fn(mut BodyDraft, WriteIndexes) -> Result[Bytes, Bytes]) -> DraftedCall {
     let caught = isolate(fn() -> Result[Result[CallDraft, Capacity], OutOfTime] {
         let perform = scoped fn() -> Result[CallDraft, Capacity] {
-            let keep: Option[fn(ServeReply) -> bool] = None
+            let keep: Option[fn(ServeReply) -> bool] = Some(keep_terminal_reply)
             let draft = bound bytes plan.n_e {
                 let issued: core.Cell[u64] = cell.new(0)
                 let mut staged = draft_with(tx_start(db), pages.holder_bases(db.holders),

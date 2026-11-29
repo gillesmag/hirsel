@@ -529,7 +529,9 @@ fn refused_reply(mut db: Db) -> bool waits {
     let Admitted(take reserved) = result.unwrap(admit(mut db, name, 0u64, digest)) else {
         return false
     }
-    let plan = Plan(n_e: 67108864u64, s_e: 1048576u64, reply_max: 8u64)
+    // Fund the staged input, retained writes and frame workspace. The body
+    // must return before the terminal frame's wire limit can refuse it.
+    let plan = Plan(n_e: 3 * db.limits.frame, s_e: 1048576u64, reply_max: 8u64)
     match serve(mut db, take reserved, plan, (), fn(mut tx, unused_env) -> Result[Bytes, Bytes] {
         for k in 1u64 .. 17u64 {
             let size = if k == 16u64 {
@@ -551,18 +553,138 @@ fn refused_reply(mut db: Db) -> bool waits {
         return false
     }
     result.unwrap(release_stream_admit(mut db, name, 0u64))
-    match result.unwrap(admit(mut db, name, 0u64, digest_for("replacement"))) {
-        Admitted(_) => true,
+    let Admitted(take retry) = result.unwrap(admit(mut db, name, 0u64, digest_for(
+        "replacement"))) else {
+        return false
+    }
+    // The Caller and control edits precede the reply. An oversized conclude
+    // must discard them with the reply and leave the position available.
+    let mut oversized: Bytes = list.with_capacity(history.MIB)
+    list.fill(mut oversized, history.MIB, 0u8)
+    let Error(Before(Limit(Value), Some(take refused))) = conclude(mut db, untried(take retry),
+        take oversized, Resident) else {
+        return false
+    }
+    if main_commit_version(db) != before || db.frame_seq != frames {
+        return false
+    }
+    match conclude(mut db, take refused, clone(b"ok"), Resident) {
+        Ok(Committed(receipt)) if receipt.reply == b"ok" => main_commit_version(db) == before + 1 &&
+            db.frame_seq == frames + 1,
         _ => false,
     }
+}
+
+// Exercise the common draft decision after the stream delete, Caller/control
+// puts, reply put and keyed edit have all staged. This draft has no keep permission.
+fn stage_refusal_rows(mut tx: Tx, complete: Completion, streams_max: u64) -> Result[(), Error] {
+    let full = view complete.stream
+    let caller = list.slice(full, 0, list.len(full) - 16)
+    failure_result_from_rep(txn.stream_edit(mut tx.inner, failure_result_from_rep(types.copied(
+        full))?, None, 0))?
+    failure_result_from_rep(txn.write_caller_streams(mut tx.inner, failure_result_from_rep(
+        types.copied(caller))?, txn.CallerStreams(count: 1, floor: None)))?
+    failure_result_from_rep(txn.write_stream_control(mut tx.inner, txn.StreamControl(
+        max: streams_max, count: 1, expiry_floor: None)))?
+    let (take key, take value) = failure_result_from_rep(txn.reply_row(full, complete.p,
+        complete.request.b, b"discard"))?
+    failure_result_from_rep(txn.stream_write(mut tx.inner, take key, take value, 0))?
+    let mut edits: List[format.KeyedEdit] = list.with_capacity(1)
+    list.push(mut edits, format.KeyedEdit(tree: format.CLAIMS, key: clone(b"draft"), value: Some(
+        clone(b"discard"))))
+    txn.set_tx_keyed(mut tx.inner, Some(format.KeyedDraft(edits: take edits,
+        after: format.no_keyed_credit())))
+    Ok(())
+}
+
+fn stage_refusal_kind(problem: Error) -> u64 {
+    match problem {
+        Limit(kind) => match kind {
+            Key => 0,
+            Value => 1,
+            Transaction => 2,
+            Name => 3,
+            Ids => 4,
+            Manifest => 5,
+            Triggers => 6,
+        },
+        Full(kind) => match kind {
+            Journal(_) => 7,
+            Resident(_) => 8,
+            Allocation(_) => 9,
+            Cache(_) => 10,
+            Slots(_) => 11,
+            Pins(_) => 12,
+            Register(_) => 13,
+        },
+        Corrupt(_) => 14,
+        _ => 15,
+    }
+}
+
+fn refuse_stream_drafts(mut db: Db, d: Dir) -> Result[(), Error] waits {
+    let cap = Capacity(requested: 1, available: 0)
+    let errors: Inline[Error, 15] =[Limit(Key), Limit(Value), Limit(Transaction), Limit(Name),
+        Limit(Ids), Limit(Manifest), Limit(Triggers), Full(Journal(cap)), Full(Resident(cap)), Full(
+        Allocation(cap)), Full(Cache(cap)), Full(Slots(cap)), Full(Pins(cap)), Full(Register(cap)),
+        Corrupt(Fault(file: "streams", offset: 0, why: Malformed))]
+    for i in 0u64 .. 15 {
+        let mut name = law_stream_name(b"staged refusal", keyed_time(db))
+        name.id.n = i
+        let request = digest_for("discard or publish atomically")
+        let Admitted(take ready) = admit(mut db, name, 0, request)? else {
+            fail("staging refusal fixture: reserve a stream")
+        }
+        let at = keyed_time(db)
+        let before = version(snapshot(db))
+        let frames = db.frame_seq
+        let seq = file_seq(db)
+        let end = file_end(db)
+        let path = failure_result_from_rep(types.capacity(manifest.disk_path("j-", seq, "")))?
+        let raw = disk_read_synced(d, path, end + 65536)?
+        let resident = db.accounting.resident
+        let streams_max = db.call_streams.streams_max
+        let no_reply: Option[fn(Error) -> bool] = None
+        let attempted = store_body_at(mut db, 0, at, None, no_reply, scoped fn(mut tx: Tx) ->
+            Result[(), Error] {
+            stage_refusal_rows(mut tx, ready, streams_max)?
+            Error(clone(errors[i]))
+        })?
+        let Aborted(Undone(value: take reason, ticket: None)) = take attempted else {
+            fail("a refused terminal draft must have no commit ticket")
+        }
+        if stage_refusal_kind(reason) != i || before != version(snapshot(db)) || frames !=
+            db.frame_seq || end != file_end(db) || seq != file_seq(db) || resident !=
+            db.accounting.resident || raw != disk_read_synced(d, path, end + 65536)? {
+            fail("a refused terminal draft changed the head or journal bytes")
+        }
+        let Ok(Committed(reply)) = conclude(mut db, untried(take ready), clone(b"committed"),
+            Resident) else {
+            fail("a refused terminal draft consumed the original reservation")
+        }
+        durable(mut db, reply.ticket)?
+        if version(snapshot(db)) != before + 1 || db.frame_seq != frames + 1 || reply.reply !=
+            b"committed" {
+            fail("retry must publish the reply in one commit")
+        }
+        let Duplicate(saved) = admit(mut db, name, 0, request)? else {
+            fail("retry lost its committed reply")
+        }
+        if saved.reply != b"committed" {
+            fail("retry published data from the refused draft")
+        }
+    }
+    Ok(())
 }
 
 pub fn law_refused_reply(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
     let mut options = journal_crash_options()
     options.resident_limit = 134217728
-    let mut journal = result.unwrap(open_funded(tasks, disk_test_directory(d), c, r, options))
+    let directory = disk_test_directory(d)
+    let mut journal = result.unwrap(open_funded(tasks, directory, c, r, options))
     result.unwrap(law_table(mut journal, "rows", std.codec.key_u64(), std.codec.of_bytes()))
     let frame = refused_reply(mut journal)
+    result.unwrap(refuse_stream_drafts(mut journal, directory))
     result.unwrap(close(take journal))
     frame
 }

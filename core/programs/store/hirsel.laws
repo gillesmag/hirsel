@@ -581,7 +581,7 @@ store@1/store/test_read_liveness src=b9da491e32260caa sig=07db3889bbb05f62 run=c
 store@1/store/test_read_spans src=c1d7942090b637a0 sig=db81f5032b1a5e6e run=aff7b6b8625190d8 bug=- oracle=- rows=pending
 store@1/store/test_reader_task src=6c19ad9f1519b7ef sig=7cf41577842961cb run=c9049a952ba23a49 bug=- oracle=- rows=pending
 store@1/store/test_reads_ranges src=04065c2fa06bf0ef sig=299ef5beea7d8603 run=aff7b6b8625190d8 bug=- oracle=- rows=pending
-store@1/store/test_refused_reply src=958a4ff430a8e411 sig=13a4859b1c209096 run=ea720f3846592392 bug=- oracle=- rows=pending
+store@1/store/test_refused_reply src=bed3600a20e3f2b1 sig=81313b37e24b0774 run=ea720f3846592392 bug=- oracle=- rows=pending
 store@1/store/test_request_digest src=eed3e7de472345a7 sig=07ebccb330285449 run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
 store@1/store/test_reserve_latches src=760c44a8a3f14bb8 sig=e2e0b426de4f428c run=aff7b6b8625190d8 bug=- oracle=- rows=pending
 store@1/store/test_resident src=b68a857fb2862834 sig=f5095f98fd57f605 run=aff7b6b8625190d8 bug=- oracle=- rows=pending

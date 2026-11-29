@@ -722,7 +722,7 @@ pub fn conclude(mut db: Db, take pending_run: Pending, take output: Bytes, reser
         Over(Aborted(Undone(value: BodyStop(OutOfBytes(problem)), ..))) => Ok(NoRoom(
             take pending_run, Allocation(problem))),
         Over(Aborted(Undone(value: StoreFailure(take problem), ..))) => Error(Before(take problem,
-            None)),
+            Some(take pending_run))),
         _ => fail("store: invalid conclude draft"),
     }
 }
