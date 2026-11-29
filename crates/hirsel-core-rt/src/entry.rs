@@ -917,14 +917,14 @@ unsafe fn run_os_with_sources<const UNITS: bool>(
     #[cfg(feature = "prof")]
     let _profile = crate::prof::Run::start();
     if UNITS && let Some(w) = crate::units::workers() {
-        struct Shared(*const View, *const hirsel_rt_kernel::abi_sites::SourceTable);
-        // SAFETY: the caller pins the tables for the whole launch.
-        unsafe impl Sync for Shared {}
-        let shared = Shared(parameter_names, sources);
+        struct Shared<T>(T);
+        // SAFETY: the caller pins the configuration and tables for the whole launch.
+        unsafe impl<T> Sync for Shared<T> {}
         // SAFETY: the root unit borrows the pinned tables until its run returns.
-        return crate::units::launch(1, w, unsafe { &*input }, &|config| unsafe {
-            let shared = &shared;
-            run_sourced(config, shared.0, shared.1, entry, launch_metadata, &run)
+        let (config, shared) = unsafe { (&*input, Shared((&*input, parameter_names, sources))) };
+        return crate::units::launch(1, w, config.root_limit, config.stderr_fd, &|| unsafe {
+            let &Shared((config, names, sources)) = std::convert::identity(&shared);
+            run_sourced(config, names, sources, entry, launch_metadata, &run)
         });
     }
     // SAFETY: all configuration and source storage is pinned by the caller.

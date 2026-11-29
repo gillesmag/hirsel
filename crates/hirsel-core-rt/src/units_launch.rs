@@ -8,16 +8,14 @@ use super::{
 pub(crate) fn launch(
     k: usize,
     w: usize,
-    input: &crate::entry::OsConfig,
-    run: &(dyn Fn(&crate::entry::OsConfig) -> u8 + Sync),
+    root_limit: u64,
+    stderr_fd: i32,
+    run: &(dyn Fn() -> u8 + Sync),
 ) -> u8 {
-    match try_launch(k, w, input, run) {
+    match try_launch(k, w, root_limit, run) {
         Ok(status) => status,
         Err(error) => {
-            crate::os::write_all(
-                input.stderr_fd,
-                format!("not started: {error}\n").as_bytes(),
-            );
+            crate::os::write_all(stderr_fd, format!("not started: {error}\n").as_bytes());
             crate::process::NOT_STARTED
         }
     }
@@ -26,35 +24,33 @@ pub(crate) fn launch(
 fn try_launch(
     k: usize,
     w: usize,
-    input: &crate::entry::OsConfig,
-    run: &(dyn Fn(&crate::entry::OsConfig) -> u8 + Sync),
+    root_limit: u64,
+    run: &(dyn Fn() -> u8 + Sync),
 ) -> Result<u8, String> {
     let spin_ns = env::idle_spin_ns();
     let host = HostEnvelope::observe().map_err(|e| format!("untied host envelope: {e}"))?;
     let choice = ReactorChoice::configured().map_err(|e| e.to_string())?;
-    let mut plan = UntiedPlan::derive(k, w, input.root_limit, host, choice)?;
+    let mut plan = UntiedPlan::derive(k, w, root_limit, host, choice)?;
     // One poller per worker slot for the descriptors its units register.
     let pollers = hirsel_core_net::slot_pollers(w, plan.reactor, here)
         .map_err(|e| format!("untied pollers for {w} workers: {e}"))?;
     let uring = pollers[0].reactor().completes_files();
     if !uring && !plan.reactor.force_epoll {
-        plan = UntiedPlan::derive(k, w, input.root_limit, host, ReactorChoice::Readiness)?;
+        plan = UntiedPlan::derive(k, w, root_limit, host, ReactorChoice::Readiness)?;
     }
-    launch_planned(plan, pollers, input, run, spin_ns)
+    launch_planned(plan, pollers, run, spin_ns)
 }
 
 pub(super) fn launch_planned(
     plan: UntiedPlan,
     pollers: Vec<Arc<hirsel_core_net::Poller>>,
-    input: &crate::entry::OsConfig,
-    run: &(dyn Fn(&crate::entry::OsConfig) -> u8 + Sync),
+    run: &(dyn Fn() -> u8 + Sync),
     spin_ns: u64,
 ) -> Result<u8, String> {
     let (k, w) = (plan.initial_units, plan.workers);
     install_pool(new_pool(plan, pollers, spin_ns));
     // SAFETY: the launch joins every worker before `run` goes out of scope.
-    let run: &'static (dyn Fn(&crate::entry::OsConfig) -> u8 + Sync) =
-        unsafe { std::mem::transmute(run) };
+    let run: &'static (dyn Fn() -> u8 + Sync) = unsafe { std::mem::transmute(run) };
     LIVE.store(k, Ordering::SeqCst);
     // SAFETY: the pool has been installed before workers can enter it.
     unsafe { hirsel_rt_kernel::unit::enable_pool() };
@@ -65,7 +61,7 @@ pub(super) fn launch_planned(
         .map_err(|error| format!("untied memory thread: {error}"))?;
     // The run's one generation: every worker enters it on its own thread, so
     // a stop recorded by a unit on any worker ends the whole pool.
-    let generation = crate::run_stop::Execution::for_units(run, *input);
+    let generation = crate::run_stop::Execution::for_units(run);
     let generation = &generation;
     let start = (std::sync::Mutex::new(None), std::sync::Condvar::new());
     std::thread::scope(|scope| {

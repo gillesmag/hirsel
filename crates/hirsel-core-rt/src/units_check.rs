@@ -1157,12 +1157,9 @@ pub(super) fn run_one(case: &Case, seed: u64, out: &str) -> ! {
     pool().net_used.store(true, Ordering::Relaxed);
     static BODY: std::sync::OnceLock<fn(u32) -> u8> = std::sync::OnceLock::new();
     let _ = BODY.set(case.body);
-    static DISPATCH: fn(&crate::entry::OsConfig) -> u8 = |_| (BODY.get().unwrap())(this_unit());
+    static DISPATCH: fn() -> u8 = || (BODY.get().unwrap())(this_unit());
     static EXECUTION: std::sync::OnceLock<crate::run_stop::Execution> = std::sync::OnceLock::new();
-    let execution = EXECUTION.get_or_init(|| {
-        // SAFETY: an all-zero configuration has no arguments, grants or operations.
-        crate::run_stop::Execution::for_units(&DISPATCH, unsafe { std::mem::zeroed() })
-    });
+    let execution = EXECUTION.get_or_init(|| crate::run_stop::Execution::for_units(&DISPATCH));
     // SAFETY: the pool has been installed before workers can enter it.
     unsafe { hirsel_rt_kernel::unit::enable_pool() };
     let p = pool();

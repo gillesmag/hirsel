@@ -69,9 +69,7 @@ fn run_host_pool_case() {
     plan.reserved_system_threads = 2;
     plan.host_thread_capacity = 16;
     let pollers = hirsel_core_net::slot_readiness_pollers(1, here).unwrap();
-    // SAFETY: the fixture uses its own Rust bodies and filesystem resources.
-    let config: crate::entry::OsConfig = unsafe { std::mem::zeroed() };
-    let action = |_: &crate::entry::OsConfig| {
+    let action = || {
         #[cfg(feature = "record")]
         if case == "verdicts" {
             replay_verdicts();
@@ -80,10 +78,7 @@ fn run_host_pool_case() {
         exercise_pool();
         0
     };
-    assert_eq!(
-        launch_planned(plan, pollers, &config, &action, 0).unwrap(),
-        0
-    );
+    assert_eq!(launch_planned(plan, pollers, &action, 0).unwrap(), 0);
 }
 
 fn spawn(job: impl FnOnce() + Send + 'static) {

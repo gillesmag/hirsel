@@ -16,9 +16,8 @@ fn file_issuer_writes_and_reaps() {
     const CHILD: &str = "HIRSEL_FILE_ISSUER_LAW";
     match std::env::var(CHILD).as_deref() {
         Ok("pool") => {
-            let config = unsafe { std::mem::zeroed() };
             assert_eq!(
-                crate::units::launch(1, 1, &config, &|_| {
+                crate::units::launch(1, 1, 0, 0, &|| {
                     write_law();
                     0
                 }),

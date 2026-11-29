@@ -334,9 +334,7 @@ fn slot_file_fixture<T: Send>(
     use hirsel_rt_kernel::object_abi::hirsel_core_task_start;
 
     let result = std::sync::Mutex::new(None);
-    // SAFETY: the launcher reads no fields of this fixture's configuration.
-    let config = unsafe { std::mem::zeroed() };
-    let status = crate::units::launch(1, 1, &config, &|_| {
+    let status = crate::units::launch(1, 1, 0, 0, &|| {
         let mut os = OsProvider::from_streams(None, None);
         let dir = os.adopt_directory(directory.try_clone().unwrap().into());
         let context = hirsel_core_context_new(1 << 20);
@@ -546,9 +544,7 @@ fn units_on_every_slot_share_one_provider_handle_table() {
     unsafe impl Sync for Shared {}
     let shared = Shared(provider);
     let handles = std::sync::Mutex::new(Vec::new());
-    // SAFETY: the launcher reads no fields of this fixture's configuration.
-    let config = unsafe { std::mem::zeroed() };
-    let status = crate::units::launch(UNITS, UNITS, &config, &|_| {
+    let status = crate::units::launch(UNITS, UNITS, 0, 0, &|| {
         let shared = &shared;
         let provider = &shared.0;
         let context = hirsel_core_context_new(1 << 20);

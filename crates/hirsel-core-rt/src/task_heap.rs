@@ -826,8 +826,6 @@ mod tests {
         let ready = AtomicUsize::new(0);
         let done = AtomicBool::new(false);
         let peak_maps = AtomicUsize::new(0);
-        // SAFETY: OsConfig is a plain C-layout descriptor; these units read none of its fields.
-        let config: crate::entry::OsConfig = unsafe { std::mem::zeroed() };
         #[inline(never)]
         fn alloc_one(context: &Context, bytes: usize) -> NonNull<u8> {
             let payer = unsafe { context.current.payer() };
@@ -849,7 +847,7 @@ mod tests {
             // SAFETY: each block is live and owned by this unit's context.
             unsafe { block::free_in(context, ptr, bytes as u64) };
         }
-        let status = crate::units::launch(UNITS, WORKERS, &config, &|_| {
+        let status = crate::units::launch(UNITS, WORKERS, 0, 0, &|| {
             let context = context::with_unit_heap(UNIT_BYTES, context::default_keys());
             let mut blocks = Vec::with_capacity(PER_UNIT);
             for _ in 0..PER_UNIT {

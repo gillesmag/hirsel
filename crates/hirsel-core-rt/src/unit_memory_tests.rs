@@ -25,14 +25,11 @@ fn plan() -> UntiedPlan {
 
 fn run(plan: UntiedPlan, body: impl Fn() + Sync) {
     let pollers = hirsel_core_net::slot_readiness_pollers(1, here).unwrap();
-    // SAFETY: the pool runs a Rust fixture with no capability operands.
-    let config: crate::entry::OsConfig = unsafe { std::mem::zeroed() };
     assert_eq!(
         launch_planned(
             plan,
             pollers,
-            &config,
-            &|_| {
+            &|| {
                 body();
                 0
             },
@@ -212,13 +209,10 @@ fn stack_pair_admission_charging_and_guard_pages() {
     // Only recycling contributes retained bytes in this fixture.
     plan.pair_refill_batch = 0;
     let pollers = hirsel_core_net::slot_readiness_pollers(2, here).unwrap();
-    // SAFETY: Rust fixture with no capability operands.
-    let config: crate::entry::OsConfig = unsafe { std::mem::zeroed() };
     let status = launch_planned(
         plan,
         pollers,
-        &config,
-        &|_| {
+        &|| {
             let pool = super::super::pool();
             let memory = &pool.memory;
             let page = hirsel_rt_kernel::extent::page_bytes();
@@ -318,13 +312,10 @@ fn batched_refill_coalescing_and_cross_unit_stack_scrub() {
     )
     .unwrap();
     let pollers = hirsel_core_net::slot_readiness_pollers(2, here).unwrap();
-    // SAFETY: Rust fixture with no capability operands.
-    let config: crate::entry::OsConfig = unsafe { std::mem::zeroed() };
     let status = launch_planned(
         plan,
         pollers,
-        &config,
-        &|_| {
+        &|| {
             use crate::tasks::run_root;
             use hirsel_rt_kernel::Context;
             use hirsel_rt_kernel::tasks::SchedulerProvider;

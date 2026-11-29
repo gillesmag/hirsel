@@ -84,8 +84,5 @@ pub fn pool_pipeline(pool: bool, stages: usize, items: u64, rounds: u64) -> u8 {
         return once();
     }
     let w = crate::units::workers().expect("set HIRSEL_UNTIED to the worker count");
-    // SAFETY: lengths, masks, descriptors and nullable pointers; the root
-    // reads none of them.
-    let config: crate::entry::OsConfig = unsafe { std::mem::zeroed() };
-    crate::units::launch(1, w, &config, &|_| once())
+    crate::units::launch(1, w, 0, 0, &once)
 }

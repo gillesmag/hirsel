@@ -193,7 +193,6 @@ pub(crate) struct Unit {
     pub(crate) alone_depth: Cell<usize>,
     #[cfg(any(test, feature = "charge-observation"))]
     pub(crate) observations: crate::peak::Stack,
-    config: crate::entry::OsConfig,
     /// The execution this unit runs for: its entry, its base configuration
     /// and the record a stop of it is written to (PACK-13).
     execution: &'static crate::run_stop::Execution,
@@ -346,7 +345,7 @@ pub(super) unsafe extern "C" fn unit_entry(a: *mut u8, _b: *mut u8) -> ! {
                 job();
                 0
             }
-            None => (u.execution.launch.as_ref().unwrap().run)(&u.config),
+            None => (u.execution.launch.as_ref().unwrap().run)(),
         };
         // The program and all its local tasks have returned. A page with
         // outstanding slots still owns its Arc, even across record reuse.

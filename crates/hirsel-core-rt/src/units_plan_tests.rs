@@ -115,16 +115,13 @@ fn refuse_tight_nproc() {
         rlim_max: 16,
     };
     assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NPROC, &limit) }, 0);
-    // SAFETY: all pointers and operations are absent. Startup must refuse
-    // the thread budget before the callback can see any other inputs.
-    let mut config: crate::entry::OsConfig = unsafe { std::mem::zeroed() };
-    config.stderr_fd = 2;
-    config.root_limit = 64 * MIB as u64;
+    // Startup must refuse the thread budget before the root runs.
     let workers = crate::units::workers().unwrap();
     std::process::exit(i32::from(crate::units::launch(
         1,
         workers,
-        &config,
-        &|_| panic!("a root ran under an impossible startup envelope"),
+        64 * MIB as u64,
+        2,
+        &|| panic!("a root ran under an impossible startup envelope"),
     )));
 }

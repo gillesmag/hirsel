@@ -404,10 +404,7 @@ pub unsafe extern "C" fn hirsel_core_test_flow_run_pool(
     body: FlowCases,
 ) {
     let state = state.expose_provenance();
-    // SAFETY: lengths, masks, descriptors and nullable pointers; the root
-    // reads none of them.
-    let config: crate::entry::OsConfig = unsafe { std::mem::zeroed() };
-    crate::units::launch(1, host_size(workers), &config, &|_| {
+    crate::units::launch(1, host_size(workers), 0, 0, &|| {
         // SAFETY: by the contract.
         unsafe { run_flow_cases(bytes, std::ptr::with_exposed_provenance_mut(state), body) };
         0

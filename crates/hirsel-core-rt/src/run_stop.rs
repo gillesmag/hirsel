@@ -12,19 +12,13 @@ use hirsel_rt_kernel::{
 };
 use std::sync::atomic::AtomicU8;
 
-/// What a pool run starts each unit with: the program's entry and the
-/// configuration every unit of the execution begins from.
+/// What a pool run starts each unit with: the program's entry.
 pub(crate) struct Launch {
-    pub(crate) run: &'static (dyn Fn(&crate::entry::OsConfig) -> u8 + Sync),
-    pub(crate) base: crate::entry::OsConfig,
+    pub(crate) run: &'static (dyn Fn() -> u8 + Sync),
 }
-// SAFETY: the launcher pins the entry and the configuration for the whole run.
-unsafe impl Send for Launch {}
-// SAFETY: as above; both are read-only once set.
-unsafe impl Sync for Launch {}
 
 /// One Place execution (PACK-13): its stop domain, and for a pool run its
-/// entry, base configuration and worst unit status. A task's `Context` names
+/// entry and worst unit status. A task's `Context` names
 /// its execution at the frozen offset `CONTEXT_EXECUTION`.
 ///
 /// The stop state is an async-signal-safe, lock-free, allocation-free
@@ -33,7 +27,7 @@ unsafe impl Sync for Launch {}
 pub struct Execution {
     // Worker fault handling reads this prefix through a pointer to the pinned execution.
     pub(crate) generation: hirsel_rt_kernel::execution::Generation,
-    /// Only a Unit pool owns launch configuration. Synchronous Places use worker stock.
+    /// Only a Unit pool owns a launch entry. Synchronous Places use worker stock.
     pub(crate) launch: Option<Box<Launch>>,
     /// The worst status any unit of a pool run has returned.
     pub(crate) worst: AtomicU8,
@@ -104,12 +98,9 @@ impl Execution {
         Self::new(false)
     }
 
-    pub(crate) fn for_units(
-        run: &'static (dyn Fn(&crate::entry::OsConfig) -> u8 + Sync),
-        base: crate::entry::OsConfig,
-    ) -> Self {
+    pub(crate) fn for_units(run: &'static (dyn Fn() -> u8 + Sync)) -> Self {
         let mut execution = Self::standalone();
-        execution.launch = Some(Box::new(Launch { run, base }));
+        execution.launch = Some(Box::new(Launch { run }));
         execution
     }
 

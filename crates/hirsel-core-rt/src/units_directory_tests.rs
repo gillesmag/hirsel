@@ -49,9 +49,7 @@ fn run_directory_case() {
     }
     assert_eq!(plan.max_units, capacity);
     let pollers = hirsel_core_net::slot_readiness_pollers(1, here).unwrap();
-    // SAFETY: the fixture supplies a Rust root and needs no capability.
-    let config: crate::entry::OsConfig = unsafe { std::mem::zeroed() };
-    let action = |_: &crate::entry::OsConfig| {
+    let action = || {
         let owner = running().unwrap();
         let remain = Arc::new(AtomicUsize::new(capacity as usize - 1));
         let highest = Arc::new(AtomicU32::new(0));
@@ -104,7 +102,7 @@ fn run_directory_case() {
         0
     };
     assert_eq!(
-        launch::launch_planned(plan, pollers, &config, &action, 0).unwrap(),
+        launch::launch_planned(plan, pollers, &action, 0).unwrap(),
         0
     );
 }

@@ -236,7 +236,6 @@ pub(super) fn create_initial_unit(id: u32, execution: &crate::run_stop::Executio
 // out of the shared constructor also keeps its vtable out of the root path.
 fn new_unit(id: u32, execution: &crate::run_stop::Execution) -> Box<Unit> {
     let t0 = if xstats_enabled() { now() } else { 0 };
-    let config = execution.launch.as_ref().unwrap().base;
     // SAFETY: the launch joins every worker, and so drops every unit's last
     // use, before its execution record goes out of scope.
     let execution: &'static crate::run_stop::Execution = unsafe { &*std::ptr::from_ref(execution) };
@@ -268,7 +267,6 @@ fn new_unit(id: u32, execution: &crate::run_stop::Execution) -> Box<Unit> {
         alone_depth: Cell::new(0),
         #[cfg(any(test, feature = "charge-observation"))]
         observations: Default::default(),
-        config,
         execution,
         job: Cell::new(None),
         sanitizer: hirsel_stack::sanitizer::FiberState::new(),
