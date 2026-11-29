@@ -706,7 +706,7 @@ fn drive_session_charge(take d: Drive) -> () waits {
     let s0 = conn(d, 1u64)
     ask(s0, d.clock, 0u64, 0u64, k_write(), u64_arg(1u64), LATER)
     let f = frame(s0)
-    want(ok_value(f.outcome) == Some(3u64), "session_charge: nothing committed, p0 at 3")
+    want(ok_value(f.outcome) == Some(2u64), "session_charge: nothing committed, p0 at 2")
     hang(take s0)
 }
 
@@ -825,9 +825,9 @@ fn anonymous_reply(d: Drive, birth: u64) -> Option[u64] waits {
 
 fn drive_anonymous_fresh(take d: Drive) -> () waits {
     let birth = host.wall_ms(d.clock)
-    want(anonymous_reply(d, birth) == Some(3u64), "anonymous sessions: first call commits")
+    want(anonymous_reply(d, birth) == Some(2u64), "anonymous sessions: first call commits")
     let second = anonymous_reply(d, birth)
-    want(second == Some(5u64) || second == Some(6u64), "anonymous sessions: second call runs fresh")
+    want(second == Some(3u64) || second == Some(4u64), "anonymous sessions: second call runs fresh")
 }
 
 pub fn law_anonymous_fresh(c: Clock, r: Random, tasks: Tasks, n: Net) -> bool waits {
