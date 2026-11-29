@@ -106,6 +106,7 @@ fn product_entry(backend: Backend, optimize: bool) {
         .clone();
     drop(
         PackageProduct::sources(
+            hirsel_compiler_id::IDENTITY,
             CorpusManifest {
                 core: package("core"),
                 packages: vec![core],
