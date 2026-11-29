@@ -89,38 +89,63 @@ raise SystemExit(subprocess.call(job["command"], shell=True, cwd=manifest.parent
                     [("startup", 1, 3, 2, 0), ("socket", 3, 5, 2, 0),
                      ("startup", 5, 7, 2, 0), ("socket", 7, 9, 2, 1)])
 
-    def test_vopr_yields_to_laws_and_records_disjoint_seed_ranges(self):
+    def test_nightly_vopr_entitlement_survives_laws_that_drain_the_day(self):
+        # `boat --json limits --all` at 15:37Z on 11-29, when the re-run
+        # 2026-11-29T121949Z-JQvW15 deferred every batch.
+        drained = {"activeSandboxes": 1, "maxActiveSandboxes": 100,
+                   "starts": {"day": {"limit": 200, "remaining": 1, "used": 199},
+                              "hour": {"limit": 60, "remaining": 45, "used": 15},
+                              "minute": {"limit": 12, "remaining": 11, "used": 1}}}
+
+        def answering(limits):
+            def invoke(*args, **_kwargs):
+                return subprocess.CompletedProcess(args, 0, json.dumps(limits).encode(), b"")
+            return invoke
+
+        night = "vopr-nightly-2026-11-29T121949Z-JQvW15-{:03}"
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            budget = dispatcher["LocalBudget"](root)
+            try:
+                # Law shards still hold their turn; the night's batches are not spare starts.
+                with (root / "laws.lock").open("a") as law:
+                    fcntl.flock(law, fcntl.LOCK_SH)
+                    for index in range(1, 5):
+                        with budget.admission("vopr", night.format(index), answering(drained)):
+                            pass
+                    with self.assertRaisesRegex(ValueError, "law shards are pending"):
+                        with budget.admission("vopr", night.format(5), answering(drained)):
+                            pass
+                # The same day, seen by a law: the last starts belong to the night.
+                with self.assertRaisesRegex(ValueError, "nightly VOPR's; run locally"):
+                    with budget.admission("law", "store-5057", answering(drained)):
+                        pass
+            finally:
+                budget.db.close()
+
+    def test_spare_vopr_leaves_the_law_reserve_and_the_night(self):
         with tempfile.TemporaryDirectory() as scratch, redirect_stdout(io.StringIO()):
             root = Path(scratch)
             job = dispatcher["Job"]("vopr", dispatcher["Input"](root, False), "true", 1, ())
-            night_batches = [dispatcher["Job"](f"vopr-nightly-2026-11-29T011500Z-aB3dE6-{index:03}",
-                                              job.inputs, "true", 1, ()) for index in (1, 2)]
-            compact_date_job = dispatcher["Job"]("vopr-nightly-20261129T011500Z-aB3dE6-001",
-                                                 job.inputs, "true", 1, ())
             backend = FakeBoat()
             with (root / "laws.lock").open("a") as law:
                 fcntl.flock(law, fcntl.LOCK_SH)
                 with self.assertRaisesRegex(ValueError, "law shards are pending"):
                     dispatch([[job]], 60, root, backend, dry_run=True, job_class="vopr")
-                backend.day_limit = 20
-                with self.assertRaisesRegex(ValueError, "preserve start capacity for laws"):
-                    dispatch([[night_batches[0]]], 60, root, backend, dry_run=True, job_class="vopr")
-                backend.day_limit = 200
-                self.assertEqual(dispatch([[night_batches[0]]], 60, root, backend,
-                                          dry_run=True, job_class="vopr"), 0)
-                with self.assertRaisesRegex(ValueError, "law shards are pending"):
-                    dispatch([[night_batches[1]]], 60, root, backend, dry_run=True, job_class="vopr")
-                with self.assertRaisesRegex(ValueError, "law shards are pending"):
-                    dispatch([[compact_date_job]], 60, root, backend, dry_run=True, job_class="vopr")
-                self.assertEqual(len(backend.started), 1)
-            self.assertEqual(dispatch([[job]] * 178, 60, root, backend, dry_run=True), 0)
+            # 200 - 175 = 25 left: one spare start leaves 20 for laws and 4 for the night.
+            self.assertEqual(dispatch([[job]] * 175, 60, root, backend, dry_run=True), 0)
             self.assertEqual(dispatch([[job]], 60, root, backend, dry_run=True, job_class="vopr"), 0)
             with self.assertRaisesRegex(ValueError, "preserve start capacity for laws"):
-                dispatch([[job]], 60, root, backend, dry_run=True, job_class="vopr")
-            self.assertEqual(len(backend.started), 180)
-            self.assertEqual(dispatch([[job]], 60, root, backend, dry_run=True), 0)
-            self.assertEqual(len(backend.started), 181)
+                dispatch([[job]], 60, root, backend, dry_run=True, job_class="chaos")
+            self.assertEqual(len(backend.started), 176)
+            self.assertEqual(dispatch([[job]] * 20, 60, root, backend, dry_run=True), 0)
+            with self.assertRaisesRegex(ValueError, "nightly VOPR's"):
+                dispatch([[job]], 60, root, backend, dry_run=True)
+            self.assertEqual(len(backend.started), 196)
 
+    def test_campaign_seed_ranges_stay_disjoint(self):
+        with tempfile.TemporaryDirectory() as scratch, redirect_stdout(io.StringIO()):
+            root = Path(scratch)
             script = SCRIPT.with_name("sim-campaign")
             campaign = runpy.run_path(str(script))
             fixture = root / "test-law"
@@ -183,12 +208,15 @@ raise SystemExit(subprocess.call(job["command"], shell=True, cwd=manifest.parent
                 stage(cache, dispatcher["Input"](credentials, False))
 
             backend = FakeBoat(201)
-            self.assertEqual(dispatch([[jobs[0]]] * 190, 60, root, backend, dry_run=True), 0)
+            self.assertEqual(dispatch([[jobs[0]]] * 187, 60, root, backend, dry_run=True), 0)
             output.seek(0)
             output.truncate()
             self.assertEqual(dispatch(groups, 60, root, backend, dry_run=True), 0)
             self.assertEqual(len(output.getvalue().splitlines()), 10)
-            self.assertEqual(dispatch([[jobs[0]]], 60, root, backend, dry_run=True), 0)
+            with self.assertRaisesRegex(ValueError, "nightly VOPR's"):
+                dispatch([[jobs[0]]], 60, root, backend, dry_run=True)
+            night = dispatcher["Job"]("vopr-nightly-2026-11-30T011500Z-aB3dE6-001", jobs[0].inputs, "true", 1, ())
+            self.assertEqual(dispatch([[night]] * 4, 60, root, backend, dry_run=True, job_class="vopr"), 0)
             with self.assertRaisesRegex(ValueError, r"daily start limit reached \(201\)"):
                 dispatch([[jobs[0]]], 60, root, backend, dry_run=True)
             self.assertEqual(len(backend.started), 201)

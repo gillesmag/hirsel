@@ -23,6 +23,10 @@ import time
 import uuid
 
 SNAPSHOT = "hirsel-runner-base"
+# Boat's day window is rolling, so these are held back at every admission.
+# Laws never take the last NIGHT_STARTS: the planned nightly VOPR's batches
+# are entitled to them. Spare VOPR and chaos starts also leave LAW_DAY_RESERVE.
+NIGHT_STARTS = 4
 LAW_DAY_RESERVE = 20
 SOURCE_PATHS = ("core/core", "core/std", "core/programs", "core/tools",
                 "bench/awfy/hirsel", "bench/awfy/*.py", "tools/capped")
@@ -270,13 +274,15 @@ class LocalBudget:
         self.state = state
         self.db = sqlite3.connect(state / "starts.sqlite" if state else ":memory:")
         self.db.execute("CREATE TABLE IF NOT EXISTS attempts (at INTEGER NOT NULL)")
-        self.db.execute("CREATE TABLE IF NOT EXISTS vopr_nights (day TEXT PRIMARY KEY)")
+        self.db.execute("CREATE TABLE IF NOT EXISTS night_starts "
+                        "(day TEXT PRIMARY KEY, starts INTEGER NOT NULL)")
 
     def count(self, now, seconds):
         since = now - seconds
         return self.db.execute("SELECT COUNT(*) FROM attempts WHERE at >= ?", (since,)).fetchone()[0]
 
-    def reserve(self, limits, job_class):
+    def reserve(self, limits, job_class, entitled=False):
+        """Admit one start. `entitled` marks a nightly VOPR batch within NIGHT_STARTS."""
         unavailable = StartUnavailable if job_class in ("vopr", "chaos") else ValueError
         now = int(time.time())
         with self.db:
@@ -312,8 +318,10 @@ class LocalBudget:
         active += ambiguous["day"]
         if active >= active_limit:
             raise unavailable("local Boat ledger is conserving ambiguous active starts; run locally")
-        if job_class in ("vopr", "chaos") and (
-            day_remaining <= LAW_DAY_RESERVE
+        if job_class == "law" and day_remaining <= NIGHT_STARTS:
+            raise ValueError(f"the last {NIGHT_STARTS} Boat day starts are the nightly VOPR's; run locally")
+        if job_class in ("vopr", "chaos") and not entitled and (
+            day_remaining <= NIGHT_STARTS + LAW_DAY_RESERVE
             or hour_remaining <= 1
             or minute_remaining <= 1
             or active >= active_limit - 1
@@ -324,7 +332,8 @@ class LocalBudget:
         with self.db:
             self.db.execute("INSERT INTO attempts VALUES (?)", (int(time.time()),))
 
-    def unused_vopr_night(self, job_class, lane):
+    def night(self, job_class, lane):
+        """The nightly campaign date whose entitlement this VOPR start may use."""
         if self.state is None or job_class != "vopr":
             return None
         # sweep2.py names nightly campaigns by run timestamp, suffix and batch index.
@@ -333,21 +342,23 @@ class LocalBudget:
         if nightly is None:
             return None
         day = nightly[1]
-        used = self.db.execute("SELECT 1 FROM vopr_nights WHERE day = ?", (day,)).fetchone()
-        return day if used is None else None
+        used = self.db.execute("SELECT starts FROM night_starts WHERE day = ?", (day,)).fetchone()
+        return day if used is None or used[0] < NIGHT_STARTS else None
 
     @contextmanager
     def admission(self, job_class, lane, invoke):
         start = exclusive(self.state / "start.lock") if self.state is not None else nullcontext()
         with start:
-            night = self.unused_vopr_night(job_class, lane)
+            night = self.night(job_class, lane)
+            # Entitled nightly batches are planned capacity and do not wait for law shards.
             turn = self.vopr_turn(job_class) if night is None else nullcontext()
             with turn:
                 limits = invoke("--json", "limits", "--all", check=True, capture_output=True)
-                self.reserve(json.loads(limits.stdout), job_class)
+                self.reserve(json.loads(limits.stdout), job_class, entitled=night is not None)
                 if night is not None:
                     with self.db:
-                        self.db.execute("INSERT INTO vopr_nights VALUES (?)", (night,))
+                        self.db.execute("INSERT INTO night_starts VALUES (?, 1) ON CONFLICT(day) "
+                                        "DO UPDATE SET starts = starts + 1", (night,))
                 yield
 
     @contextmanager
@@ -566,7 +577,8 @@ def main():
     parser.add_argument("--manifest", type=Path, help="JSON array of timed jobs")
     parser.add_argument("--controller", type=Path, help="local driver for a single guest job over stdin/stdout")
     parser.add_argument("--job-class", choices=("law", "vopr", "chaos"), default="law",
-                        help="VOPR and chaos use spare starts. Only the first nightly VOPR start can pass pending laws.")
+                        help=f"VOPR and chaos use spare starts, except the first {NIGHT_STARTS} nightly VOPR starts, "
+                             "which laws leave free and which pass pending laws.")
     parser.add_argument("--batch-seconds", type=positive, default=900, help="estimated runtime per VM")
     parser.add_argument("--ttl", type=positive, default=os.environ.get("HIRSEL_BOAT_TTL", "3600"))
     parser.add_argument("--log-dir", type=Path,
