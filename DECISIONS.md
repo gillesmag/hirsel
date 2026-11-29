@@ -1,5 +1,11 @@
 # Hirsel decisions
 
+## 2026-11-29 — Store integer helpers
+
+Lane 3785 permits `core@1/int/div_ceil` and `core@1/int/next_power_of_two` in
+the frozen Store hook allowlist. Both are pure integer helpers from the scalar
+math cutover and grant no authority.
+
 ## 2026-11-28 20:05Z — Store cursor observation
 
 Lane 3608 replaces `core@1/log/append_sampled` with

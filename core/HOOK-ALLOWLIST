@@ -276,10 +276,14 @@ core@1/int/checked_div
 core@1/int/checked_mul
 core@1/int/checked_sub
 core@1/int/count_ones
+# DECISIONS.md 2026-11-29 (lane 3785, Store integer helpers).
+core@1/int/div_ceil
 core@1/int/ilog2
 core@1/int/leading_zeros
 core@1/int/mul_wide
 core@1/int/narrow
+# DECISIONS.md 2026-11-29 (lane 3785, Store integer helpers).
+core@1/int/next_power_of_two
 core@1/int/parse
 core@1/int/saturating_add
 core@1/int/saturating_mul
