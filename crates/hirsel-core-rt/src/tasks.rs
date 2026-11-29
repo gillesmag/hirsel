@@ -327,7 +327,7 @@ struct Scheduler {
     tape: Option<Group>,
     net: *mut hirsel_core_net::Sockets,
     /// NET-20: the run's shared receives.
-    shared: crate::net::shared::Sets,
+    shared: hirsel_rt_kernel::tasks::shared_receives::Slot,
     /// Events left before a live run's next in-task kernel probe.
     probes_left: u32,
     parked: WaitArms<*mut Task>,

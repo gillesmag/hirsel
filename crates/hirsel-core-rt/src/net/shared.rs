@@ -12,6 +12,7 @@ use crate::channel::Channel;
 use hirsel_core_net::SharedTaken;
 #[cfg(feature = "record")]
 use hirsel_rt_kernel::recording::group::Group;
+use hirsel_rt_kernel::tasks::shared_receives::SharedReceives;
 use std::collections::BTreeMap;
 
 /// The carrier tag of a shared receive: above every socket carrier and UDP
@@ -45,9 +46,21 @@ struct Set {
 #[derive(Default)]
 pub(crate) struct Sets(Vec<Option<Box<Set>>>);
 
-impl Sets {
-    /// Whether a note is still to come from outside the run.
-    pub(crate) fn waits(&self) -> bool {
+/// The running task's run's sets, made at its first shared receive; null
+/// outside a task.
+fn sets() -> *mut Sets {
+    let slot = crate::tasks::shared_receives();
+    if slot.is_null() {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: a running task pins its run, whose shared receives are these.
+    let receives = unsafe { &mut (*slot).0 }.get_or_insert_with(|| Box::<Sets>::default());
+    // Only this function fills a run's slot, so the value is a `Sets`.
+    (&raw mut **receives).cast()
+}
+
+impl SharedReceives for Sets {
+    fn waits(&self) -> bool {
         self.0.iter().flatten().any(|set| {
             // SAFETY: the set holds a sender, which pins the channel.
             set.armed
@@ -56,14 +69,7 @@ impl Sets {
         })
     }
 
-    /// Publish the note of every shared receive that has something to take.
-    /// True when a note was published.
-    /// # Safety
-    /// No task runs; the run pins its files and each set's channel.
-    pub(crate) unsafe fn publish(
-        &mut self,
-        #[cfg(feature = "record")] group: Option<Group>,
-    ) -> bool {
+    unsafe fn publish(&mut self, #[cfg(feature = "record")] group: Option<Group>) -> bool {
         let mut published = false;
         #[cfg(feature = "record")]
         if let Some(group) = group.filter(|group| group.replaying()) {
@@ -118,7 +124,7 @@ fn failed(errno: i32) -> Outcome {
 unsafe fn set_of(key: u64) -> &'static mut Set {
     // SAFETY: a live carrier names a live set of the running task's run.
     unsafe {
-        (&mut (*crate::tasks::shared_receives()).0)[(key & !TAG_MASK) as usize]
+        (&mut (*sets()).0)[(key & !TAG_MASK) as usize]
             .as_mut()
             .unwrap_or_else(|| hirsel_rt_kernel::run_stop::stop_static(b"HostHandles"))
     }
@@ -168,7 +174,7 @@ pub unsafe extern "C" fn hirsel_core_host_shared_receive(
 ) -> Outcome {
     // SAFETY: the task pins its run, its files and the borrowed sender.
     unsafe {
-        let sets = crate::tasks::shared_receives();
+        let sets = sets();
         if sets.is_null() || (*context).host_files.is_null() {
             return DENIED;
         }
@@ -382,7 +388,7 @@ fn shared_ordinal(key: u64) -> u64 {
 pub(crate) unsafe fn drop_shared(key: u64) {
     // SAFETY: the task pins its run's files; the set held one sender.
     unsafe {
-        let sets = crate::tasks::shared_receives();
+        let sets = sets();
         let Some(set) = (&mut (*sets).0)[(key & !TAG_MASK) as usize].take() else {
             return;
         };

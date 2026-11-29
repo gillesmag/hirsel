@@ -26,9 +26,8 @@ struct FrameHeader {
 }
 // A waiting send fits in the room the network waits already take.
 const _: () = assert!(
-    size_of::<crate::units_lang::SendRec>() <= size_of::<crate::net::OwnedNet>()
+    size_of::<crate::units_lang::SendRec>() <= hirsel_rt_kernel::tasks::held::NET_WAIT_BYTES
         && align_of::<crate::units_lang::SendRec>() <= 8
-        && align_of::<crate::net::OwnedNet>() <= 8
 );
 pub(crate) const FRAME_HEADER: usize = size_of::<FrameHeader>();
 const _: () = assert!(FRAME_HEADER % 8 == 0 && align_of::<FrameHeader>() <= 8);
@@ -91,7 +90,7 @@ pub unsafe extern "C" fn hirsel_core_frame_record(
     let size = usize::try_from(size)
         .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"FrameRecord"));
     let held_bytes = if net != 0 {
-        size_of::<crate::net::OwnedNet>()
+        hirsel_rt_kernel::tasks::held::NET_WAIT_BYTES
     } else if send != 0 {
         size_of::<crate::units_lang::SendRec>()
     } else {
@@ -131,7 +130,7 @@ fn frame_record_reserves_only_the_wait_state_its_root_needs() {
 
     let prefix = size_of::<Operation>() as u64;
     let send = size_of::<crate::units_lang::SendRec>().next_multiple_of(8) as u64;
-    let net = size_of::<crate::net::OwnedNet>().next_multiple_of(8) as u64;
+    let net = hirsel_rt_kernel::tasks::held::NET_WAIT_BYTES.next_multiple_of(8) as u64;
     assert_eq!(crate::tasks_tests::run(root, [0u8, 0]).0, prefix);
     assert_eq!(crate::tasks_tests::run(root, [0u8, 1]).0, prefix + send);
     assert_eq!(crate::tasks_tests::run(root, [1u8, 0]).0, prefix + net);

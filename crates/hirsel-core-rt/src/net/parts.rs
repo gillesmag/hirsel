@@ -117,3 +117,9 @@ pub unsafe extern "C" fn hirsel_core_net_join(
         }
     }
 }
+
+// A returnable root's frame record keeps exactly the owned wait's room.
+const _: () = assert!(
+    size_of::<OwnedNet>() == hirsel_rt_kernel::tasks::held::NET_WAIT_BYTES
+        && align_of::<OwnedNet>() <= 8
+);

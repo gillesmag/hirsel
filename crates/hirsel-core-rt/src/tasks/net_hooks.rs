@@ -2,7 +2,7 @@
 use super::*;
 
 /// NET-20: the running task's run's shared receives; null outside a task.
-pub(crate) fn shared_receives() -> *mut crate::net::shared::Sets {
+pub(crate) fn shared_receives() -> *mut hirsel_rt_kernel::tasks::shared_receives::Slot {
     let task = crate::tasks::current_task();
     if task.is_null() {
         return ptr::null_mut();
