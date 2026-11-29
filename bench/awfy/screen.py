@@ -66,9 +66,19 @@ def prepare(args):
     (args.out / "screen.json").write_text(json.dumps({"commit": commit}) + "\n")
 
 
+def linked_image(binary):
+    import build
+
+    report = json.loads(binary.with_name(f"{binary.name}-build.json").read_text())
+    if (report.get("accepted") is not True or report.get("stopped") or
+            not report["native"]["linked"] or
+            report["measurement"]["image_sha256"] != build.sha256(binary)):
+        raise ValueError(f"{binary}: expected the accepted, linked board image")
+    return report
+
+
 def stage(directory, upstream, target, selected, *, instructions_only):
     import awfy_measure
-    import build
     from elf_census import strip_image
 
     metadata = directory / "screen.json"
@@ -85,11 +95,7 @@ def stage(directory, upstream, target, selected, *, instructions_only):
                  else awfy_measure.runtime_cases(suite, directory / "awfy", upstream))
         binary_and_args, marker = dict(cases)[name]["hirsel"]
         binary, *arguments = binary_and_args
-        report = json.loads(binary.with_name(f"{binary.name}-build.json").read_text())
-        if (report.get("accepted") is not True or report.get("stopped") or
-                not report["native"]["linked"] or
-                report["measurement"]["image_sha256"] != build.sha256(binary)):
-            raise ValueError(f"{binary}: expected the accepted, linked board image")
+        report = linked_image(binary)
         shipped = target / binary.name
         if not shipped.exists():
             strip_image(binary, shipped)

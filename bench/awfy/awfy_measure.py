@@ -134,11 +134,15 @@ def matches_output(result, marker):
         re.fullmatch(marker, line) for line in result["stdout"].splitlines())
 
 
+def matches_runtime_marker(output, marker, exact_output=False):
+    lines = [output] if exact_output else output.splitlines(keepends=True)
+    return any(re.fullmatch(marker, line) for line in lines)
+
+
 def runtime(command, marker, directory, exact_output=False):
     result = core_measure.sample(command, directory)
     output = (directory / "stdout").read_bytes()
-    lines = [output] if exact_output else output.splitlines(keepends=True)
-    if result["status"] == "ok" and not any(re.fullmatch(marker, line) for line in lines):
+    if result["status"] == "ok" and not matches_runtime_marker(output, marker, exact_output):
         result["status"] = "wrong-output"
     result["directory"] = str(directory)
     return result

@@ -37,7 +37,8 @@ def group_inputs(module):
     return manifest
 
 
-def build_hirsel(out, artifacts, rows, env=None, *, debug_lines=False, directory_grant=None, whole_std=False):
+def build_hirsel(out, artifacts, rows, env=None, *, debug_lines=False, directory_grant=None,
+                 whole_std=False, clang=None, launcher=(ROOT / "tools/capped",)):
     if env is None:
         env = capped_env(out)
     library_image = None
@@ -54,7 +55,7 @@ def build_hirsel(out, artifacts, rows, env=None, *, debug_lines=False, directory
             artifacts["compiler"], "build",
             *release_input_flags(manifest, library_image), "--entry", f"langarena@1/{module}/main",
             "--store", out / "store", "--backend", "llvm", "--release",
-            "--runtime", artifacts["runtime"], "--cc", llvm_path() / "bin/clang",
+            "--runtime", artifacts["runtime"], "--cc", clang or llvm_path() / "bin/clang",
             "--dir", out if directory_grant is None else directory_grant,
             "--grant", "Stdout", *task_grant, '--set', f"build.root_limit={mib << 20}",
             "--json", "-o", binary,
@@ -62,7 +63,7 @@ def build_hirsel(out, artifacts, rows, env=None, *, debug_lines=False, directory
         if debug_lines:
             command += ["--debug-lines", "on"]
         provenance = native_provenance(command, manifest)
-        result = subprocess.run([ROOT / "tools/capped", *command], env=env,
+        result = subprocess.run([*launcher, *command], env=env,
                                 stdout=subprocess.PIPE)
         if result.returncode:
             binary.with_name(f"{binary.name}-build.json").write_bytes(result.stdout)

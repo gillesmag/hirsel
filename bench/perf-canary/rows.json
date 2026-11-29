@@ -1,82 +1,682 @@
-[
-  {
-    "id": "vector/dot",
-    "probe": "vector",
-    "core": "A",
-    "deadline_s": 8,
-    "engine": "llvm",
-    "profile": "release",
-    "scope": "whole process including fixture setup and warmup",
-    "unit": "dot product",
-    "argv": [
-      "dot",
-      "768",
-      "1024",
-      "64",
-      "1",
-      "simd"
-    ],
-    "isa_cap": 3,
-    "oracle": {
-      "words": 64,
-      "words_le_sha256": "daf1d8c904a0365138dbd89db5534b014cbb52997616e7f12d79c97f49568f09",
-      "checksum": 4210319872
-    }
+{
+  "version": 1,
+  "contract": {
+    "fixture_revision": 1,
+    "boundary_revision": 1,
+    "pmu": "cpu_core/instructions/u",
+    "instruction_scope": "process tree or gated serving cgroup",
+    "memory_limit_bytes": 2147483648,
+    "swap_limit_bytes": 0,
+    "node": {
+      "version": "v22.21.1",
+      "jit": "default",
+      "warmup_calls": 32
+    },
+    "store_rungs": [
+      256,
+      2048,
+      8192
+    ]
   },
-  {
-    "id": "doc/check",
-    "probe": "doc",
-    "core": "A",
-    "deadline_s": 6,
-    "engine": "llvm",
-    "profile": "release",
-    "scope": "READY/DONE catalog checks",
-    "unit": "canonical check",
-    "image": "doc-bench",
-    "argv": [],
-    "operations": 1000,
-    "oracle": {
-      "done": 1000,
-      "bytes": 35026,
-      "checksum": 8301200
+  "rows": [
+    {
+      "id": "vector/dot",
+      "probe": "vector",
+      "core": "A",
+      "deadline_s": 8,
+      "engine": "llvm",
+      "profile": "release",
+      "scope": "whole process including fixture setup and warmup",
+      "unit": "dot product",
+      "argv": [
+        "dot",
+        "768",
+        "1024",
+        "64",
+        "1",
+        "simd"
+      ],
+      "isa_cap": 3,
+      "oracle": {
+        "words": 64,
+        "words_le_sha256": "daf1d8c904a0365138dbd89db5534b014cbb52997616e7f12d79c97f49568f09",
+        "checksum": 4210319872
+      },
+      "group": "vector",
+      "selector": "vector/dot",
+      "build_target": "//bench/perf-canary:inputs-vector",
+      "metrics": [
+        {
+          "name": "instructions",
+          "units": "instructions per completed unit",
+          "rule": "instructions-3"
+        }
+      ]
+    },
+    {
+      "id": "doc/check",
+      "probe": "doc",
+      "core": "A",
+      "deadline_s": 6,
+      "engine": "llvm",
+      "profile": "release",
+      "scope": "READY/DONE catalog checks",
+      "unit": "canonical check",
+      "image": "doc-bench",
+      "argv": [],
+      "operations": 1000,
+      "oracle": {
+        "done": 1000,
+        "bytes": 35026,
+        "checksum": 8301200
+      },
+      "group": "doc",
+      "selector": "doc/check",
+      "build_target": "//bench/perf-canary:inputs-doc",
+      "work": 1000,
+      "metrics": [
+        {
+          "name": "instructions",
+          "units": "instructions per completed unit",
+          "rule": "instructions-3"
+        },
+        {
+          "name": "throughput",
+          "units": "milli MiB/s",
+          "rule": "throughput",
+          "field": "mib_per_second"
+        }
+      ]
+    },
+    {
+      "id": "omap/insert",
+      "probe": "omap",
+      "core": "A",
+      "deadline_s": 10,
+      "group_deadline_s": 14,
+      "engine": "llvm",
+      "profile": "release",
+      "scope": "READY/DONE map work",
+      "unit": "inserted key",
+      "image": "omap-bench",
+      "argv": [
+        "insert"
+      ],
+      "operations": 100000,
+      "oracle": {
+        "done": 100000
+      },
+      "group": "omap",
+      "selector": "omap/insert",
+      "build_target": "//bench/perf-canary:inputs-omap",
+      "work": 100000,
+      "metrics": [
+        {
+          "name": "instructions",
+          "units": "instructions per completed unit",
+          "rule": "instructions-3"
+        }
+      ]
+    },
+    {
+      "id": "omap/range",
+      "probe": "omap",
+      "core": "A",
+      "deadline_s": 10,
+      "group_deadline_s": 14,
+      "engine": "llvm",
+      "profile": "release",
+      "scope": "READY/DONE map work",
+      "unit": "visited row",
+      "image": "omap-bench",
+      "argv": [
+        "range"
+      ],
+      "operations": 50000,
+      "oracle": {
+        "done": 5000000000
+      },
+      "group": "omap",
+      "selector": "omap/range",
+      "build_target": "//bench/perf-canary:inputs-omap",
+      "work": 50000,
+      "metrics": [
+        {
+          "name": "instructions",
+          "units": "instructions per completed unit",
+          "rule": "instructions-3"
+        }
+      ]
+    },
+    {
+      "id": "awfy/DeltaBlue",
+      "probe": "awfy",
+      "core": "A",
+      "deadline_s": 10,
+      "group_deadline_s": 28,
+      "engine": "llvm",
+      "profile": "release",
+      "scope": "whole process with board input",
+      "unit": "verified outer iteration",
+      "workload": "DeltaBlue",
+      "operations": 1,
+      "group": "awfy",
+      "selector": "awfy/DeltaBlue",
+      "build_target": "//bench/perf-canary:inputs-awfy",
+      "work": 1,
+      "oracle": {
+        "marker": "verified"
+      },
+      "metrics": [
+        {
+          "name": "instructions",
+          "units": "instructions per completed unit",
+          "rule": "instructions-3"
+        }
+      ]
+    },
+    {
+      "id": "awfy/Richards",
+      "probe": "awfy",
+      "core": "A",
+      "deadline_s": 10,
+      "group_deadline_s": 28,
+      "engine": "llvm",
+      "profile": "release",
+      "scope": "whole process with board input",
+      "unit": "verified outer iteration",
+      "workload": "Richards",
+      "operations": 1,
+      "group": "awfy",
+      "selector": "awfy/Richards",
+      "build_target": "//bench/perf-canary:inputs-awfy",
+      "work": 1,
+      "oracle": {
+        "marker": "verified"
+      },
+      "metrics": [
+        {
+          "name": "instructions",
+          "units": "instructions per completed unit",
+          "rule": "instructions-3"
+        }
+      ]
+    },
+    {
+      "id": "awfy/Json",
+      "probe": "awfy",
+      "core": "A",
+      "deadline_s": 10,
+      "group_deadline_s": 28,
+      "engine": "llvm",
+      "profile": "release",
+      "scope": "whole process with board input",
+      "unit": "verified outer iteration",
+      "workload": "Json",
+      "operations": 1,
+      "group": "awfy",
+      "selector": "awfy/Json",
+      "build_target": "//bench/perf-canary:inputs-awfy",
+      "work": 1,
+      "oracle": {
+        "marker": "verified"
+      },
+      "metrics": [
+        {
+          "name": "instructions",
+          "units": "instructions per completed unit",
+          "rule": "instructions-3"
+        }
+      ]
+    },
+    {
+      "id": "awfy/CD",
+      "probe": "awfy",
+      "core": "A",
+      "deadline_s": 10,
+      "group_deadline_s": 28,
+      "engine": "llvm",
+      "profile": "release",
+      "scope": "whole process with board input",
+      "unit": "verified outer iteration",
+      "workload": "CD",
+      "operations": 1,
+      "group": "awfy",
+      "selector": "awfy/CD",
+      "build_target": "//bench/perf-canary:inputs-awfy",
+      "work": 1,
+      "oracle": {
+        "marker": "verified"
+      },
+      "metrics": [
+        {
+          "name": "instructions",
+          "units": "instructions per completed unit",
+          "rule": "instructions-3"
+        }
+      ]
+    },
+    {
+      "id": "awfy/Havlak",
+      "probe": "awfy",
+      "core": "A",
+      "deadline_s": 10,
+      "group_deadline_s": 28,
+      "engine": "llvm",
+      "profile": "release",
+      "scope": "whole process with board input",
+      "unit": "verified outer iteration",
+      "workload": "Havlak",
+      "operations": 1,
+      "group": "awfy",
+      "selector": "awfy/Havlak",
+      "build_target": "//bench/perf-canary:inputs-awfy",
+      "work": 1,
+      "oracle": {
+        "marker": "verified"
+      },
+      "metrics": [
+        {
+          "name": "instructions",
+          "units": "instructions per completed unit",
+          "rule": "instructions-3"
+        }
+      ]
+    },
+    {
+      "id": "awfy/Bounce",
+      "probe": "awfy",
+      "core": "A",
+      "deadline_s": 10,
+      "group_deadline_s": 28,
+      "engine": "llvm",
+      "profile": "release",
+      "scope": "whole process with board input",
+      "unit": "verified outer iteration",
+      "workload": "Bounce",
+      "operations": 1,
+      "group": "awfy",
+      "selector": "awfy/Bounce",
+      "build_target": "//bench/perf-canary:inputs-awfy",
+      "work": 1,
+      "oracle": {
+        "marker": "verified"
+      },
+      "metrics": [
+        {
+          "name": "instructions",
+          "units": "instructions per completed unit",
+          "rule": "instructions-3"
+        }
+      ]
+    },
+    {
+      "id": "awfy/List",
+      "probe": "awfy",
+      "core": "A",
+      "deadline_s": 10,
+      "group_deadline_s": 28,
+      "engine": "llvm",
+      "profile": "release",
+      "scope": "whole process with board input",
+      "unit": "verified outer iteration",
+      "workload": "List",
+      "operations": 1,
+      "group": "awfy",
+      "selector": "awfy/List",
+      "build_target": "//bench/perf-canary:inputs-awfy",
+      "work": 1,
+      "oracle": {
+        "marker": "verified"
+      },
+      "metrics": [
+        {
+          "name": "instructions",
+          "units": "instructions per completed unit",
+          "rule": "instructions-3"
+        }
+      ]
+    },
+    {
+      "id": "awfy/Mandelbrot",
+      "probe": "awfy",
+      "core": "A",
+      "deadline_s": 10,
+      "group_deadline_s": 28,
+      "engine": "llvm",
+      "profile": "release",
+      "scope": "whole process with board input",
+      "unit": "verified outer iteration",
+      "workload": "Mandelbrot",
+      "operations": 1,
+      "group": "awfy",
+      "selector": "awfy/Mandelbrot",
+      "build_target": "//bench/perf-canary:inputs-awfy",
+      "work": 1,
+      "oracle": {
+        "marker": "verified"
+      },
+      "metrics": [
+        {
+          "name": "instructions",
+          "units": "instructions per completed unit",
+          "rule": "instructions-3"
+        }
+      ]
+    },
+    {
+      "id": "awfy/NBody",
+      "probe": "awfy",
+      "core": "A",
+      "deadline_s": 10,
+      "group_deadline_s": 28,
+      "engine": "llvm",
+      "profile": "release",
+      "scope": "whole process with board input",
+      "unit": "verified outer iteration",
+      "workload": "NBody",
+      "operations": 1,
+      "group": "awfy",
+      "selector": "awfy/NBody",
+      "build_target": "//bench/perf-canary:inputs-awfy",
+      "work": 1,
+      "oracle": {
+        "marker": "verified"
+      },
+      "metrics": [
+        {
+          "name": "instructions",
+          "units": "instructions per completed unit",
+          "rule": "instructions-3"
+        }
+      ]
+    },
+    {
+      "id": "awfy/Permute",
+      "probe": "awfy",
+      "core": "A",
+      "deadline_s": 10,
+      "group_deadline_s": 28,
+      "engine": "llvm",
+      "profile": "release",
+      "scope": "whole process with board input",
+      "unit": "verified outer iteration",
+      "workload": "Permute",
+      "operations": 1,
+      "group": "awfy",
+      "selector": "awfy/Permute",
+      "build_target": "//bench/perf-canary:inputs-awfy",
+      "work": 1,
+      "oracle": {
+        "marker": "verified"
+      },
+      "metrics": [
+        {
+          "name": "instructions",
+          "units": "instructions per completed unit",
+          "rule": "instructions-3"
+        }
+      ]
+    },
+    {
+      "id": "awfy/Queens",
+      "probe": "awfy",
+      "core": "A",
+      "deadline_s": 10,
+      "group_deadline_s": 28,
+      "engine": "llvm",
+      "profile": "release",
+      "scope": "whole process with board input",
+      "unit": "verified outer iteration",
+      "workload": "Queens",
+      "operations": 1,
+      "group": "awfy",
+      "selector": "awfy/Queens",
+      "build_target": "//bench/perf-canary:inputs-awfy",
+      "work": 1,
+      "oracle": {
+        "marker": "verified"
+      },
+      "metrics": [
+        {
+          "name": "instructions",
+          "units": "instructions per completed unit",
+          "rule": "instructions-3"
+        }
+      ]
+    },
+    {
+      "id": "awfy/Sieve",
+      "probe": "awfy",
+      "core": "A",
+      "deadline_s": 10,
+      "group_deadline_s": 28,
+      "engine": "llvm",
+      "profile": "release",
+      "scope": "whole process with board input",
+      "unit": "verified outer iteration",
+      "workload": "Sieve",
+      "operations": 1,
+      "group": "awfy",
+      "selector": "awfy/Sieve",
+      "build_target": "//bench/perf-canary:inputs-awfy",
+      "work": 1,
+      "oracle": {
+        "marker": "verified"
+      },
+      "metrics": [
+        {
+          "name": "instructions",
+          "units": "instructions per completed unit",
+          "rule": "instructions-3"
+        }
+      ]
+    },
+    {
+      "id": "awfy/Storage",
+      "probe": "awfy",
+      "core": "A",
+      "deadline_s": 10,
+      "group_deadline_s": 28,
+      "engine": "llvm",
+      "profile": "release",
+      "scope": "whole process with board input",
+      "unit": "verified outer iteration",
+      "workload": "Storage",
+      "operations": 1,
+      "group": "awfy",
+      "selector": "awfy/Storage",
+      "build_target": "//bench/perf-canary:inputs-awfy",
+      "work": 1,
+      "oracle": {
+        "marker": "verified"
+      },
+      "metrics": [
+        {
+          "name": "instructions",
+          "units": "instructions per completed unit",
+          "rule": "instructions-3"
+        }
+      ]
+    },
+    {
+      "id": "awfy/Towers",
+      "probe": "awfy",
+      "core": "A",
+      "deadline_s": 10,
+      "group_deadline_s": 28,
+      "engine": "llvm",
+      "profile": "release",
+      "scope": "whole process with board input",
+      "unit": "verified outer iteration",
+      "workload": "Towers",
+      "operations": 1,
+      "group": "awfy",
+      "selector": "awfy/Towers",
+      "build_target": "//bench/perf-canary:inputs-awfy",
+      "work": 1,
+      "oracle": {
+        "marker": "verified"
+      },
+      "metrics": [
+        {
+          "name": "instructions",
+          "units": "instructions per completed unit",
+          "rule": "instructions-3"
+        }
+      ]
+    },
+    {
+      "id": "awfy/size",
+      "probe": "awfy",
+      "core": "A",
+      "deadline_s": 10,
+      "group_deadline_s": 28,
+      "engine": "llvm",
+      "profile": "release",
+      "scope": "GNU strip after 14 verified originals",
+      "unit": "stripped byte",
+      "workload": "original-14",
+      "group": "awfy",
+      "selector": "awfy/size",
+      "build_target": "//bench/perf-canary:inputs-awfy",
+      "oracle": [
+        "DeltaBlue",
+        "Richards",
+        "Json",
+        "CD",
+        "Havlak",
+        "Bounce",
+        "List",
+        "Mandelbrot",
+        "NBody",
+        "Permute",
+        "Queens",
+        "Sieve",
+        "Storage",
+        "Towers"
+      ],
+      "work": 14,
+      "metrics": [
+        {
+          "name": "bytes",
+          "units": "bytes",
+          "rule": "elf",
+          "field": "bytes"
+        }
+      ]
+    },
+    {
+      "id": "arena/Json::ParseMapping",
+      "probe": "arena",
+      "core": "A",
+      "deadline_s": 10,
+      "group_deadline_s": 32,
+      "engine": "llvm",
+      "profile": "release",
+      "scope": "whole process with board input",
+      "unit": "iteration",
+      "workload": "Json::ParseMapping",
+      "operations": 100,
+      "group": "langarena-runtime",
+      "selector": "arena/Json::ParseMapping",
+      "build_target": "//bench/perf-canary:inputs-langarena-runtime",
+      "work": 100,
+      "oracle": {
+        "checksum": 3826684672,
+        "status": "OK"
+      },
+      "metrics": [
+        {
+          "name": "instructions",
+          "units": "instructions per completed unit",
+          "rule": "instructions-3"
+        }
+      ]
+    },
+    {
+      "id": "arena/Json::Generate",
+      "probe": "arena",
+      "core": "A",
+      "deadline_s": 10,
+      "group_deadline_s": 32,
+      "engine": "llvm",
+      "profile": "release",
+      "scope": "whole process with board input",
+      "unit": "iteration",
+      "workload": "Json::Generate",
+      "operations": 100,
+      "group": "langarena-runtime",
+      "selector": "arena/Json::Generate",
+      "build_target": "//bench/perf-canary:inputs-langarena-runtime",
+      "work": 100,
+      "oracle": {
+        "checksum": 120,
+        "status": "OK"
+      },
+      "metrics": [
+        {
+          "name": "instructions",
+          "units": "instructions per completed unit",
+          "rule": "instructions-3"
+        }
+      ]
+    },
+    {
+      "id": "arena/Base64::Encode",
+      "probe": "arena",
+      "core": "A",
+      "deadline_s": 10,
+      "group_deadline_s": 32,
+      "engine": "llvm",
+      "profile": "release",
+      "scope": "whole process with board input",
+      "unit": "iteration",
+      "workload": "Base64::Encode",
+      "operations": 5000,
+      "group": "langarena-runtime",
+      "selector": "arena/Base64::Encode",
+      "build_target": "//bench/perf-canary:inputs-langarena-runtime",
+      "work": 5000,
+      "oracle": {
+        "checksum": 3516658482,
+        "status": "OK"
+      },
+      "metrics": [
+        {
+          "name": "instructions",
+          "units": "instructions per completed unit",
+          "rule": "instructions-3"
+        }
+      ]
+    },
+    {
+      "id": "arena/Matmul::Single",
+      "probe": "arena",
+      "core": "A",
+      "deadline_s": 10,
+      "group_deadline_s": 32,
+      "engine": "llvm",
+      "profile": "release",
+      "scope": "whole process with board input",
+      "unit": "iteration",
+      "workload": "Matmul::Single",
+      "operations": 10,
+      "group": "langarena-runtime",
+      "selector": "arena/Matmul::Single",
+      "build_target": "//bench/perf-canary:inputs-langarena-runtime",
+      "work": 10,
+      "oracle": {
+        "checksum": 3655420808,
+        "status": "OK"
+      },
+      "metrics": [
+        {
+          "name": "instructions",
+          "units": "instructions per completed unit",
+          "rule": "instructions-3"
+        }
+      ]
     }
-  },
-  {
-    "id": "omap/insert",
-    "probe": "omap",
-    "core": "A",
-    "deadline_s": 10,
-    "group_deadline_s": 14,
-    "engine": "llvm",
-    "profile": "release",
-    "scope": "READY/DONE map work",
-    "unit": "inserted key",
-    "image": "omap-bench",
-    "argv": [
-      "insert"
-    ],
-    "operations": 100000,
-    "oracle": {
-      "done": 100000
-    }
-  },
-  {
-    "id": "omap/range",
-    "probe": "omap",
-    "core": "A",
-    "deadline_s": 10,
-    "group_deadline_s": 14,
-    "engine": "llvm",
-    "profile": "release",
-    "scope": "READY/DONE map work",
-    "unit": "visited row",
-    "image": "omap-bench",
-    "argv": [
-      "range"
-    ],
-    "operations": 50000,
-    "oracle": {
-      "done": 5000000000
-    }
-  }
-]
+  ]
+}

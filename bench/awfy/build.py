@@ -190,18 +190,18 @@ def awfy_manifest(sources):
     return spec
 
 
-def awfy_hirsel_command(artifacts, out, module, manifest, binary, *, library_image=None):
+def awfy_hirsel_command(artifacts, out, module, manifest, binary, *, library_image=None, clang=None):
     return [
         artifacts["compiler"], "build", *release_input_flags(manifest, library_image),
         "--entry", f"awfy@1/{module}/main", "--store", str(out / "store"),
         "--backend", "llvm", "--release", "--debug-lines", "on", "--runtime", artifacts["runtime"],
         # Keep the former 64 MiB default across the AWFY tasks.
-        '--set', f"build.root_limit={64 << 20}", "--cc", str(llvm_path() / "bin/clang"),
+        '--set', f"build.root_limit={64 << 20}", "--cc", str(clang or llvm_path() / "bin/clang"),
         "--grant", "Stdout", "--json", "-o", str(binary),
     ]
 
 
-def hirsel(args, matched=False):
+def hirsel(args, matched=False, *, clang=None, launcher=(ROOT / "tools/capped",)):
     artifacts = json.loads(args.artifacts.read_text())
     rap_data = args.out / "rap.json"
     rap_data.write_bytes(fixture(args.upstream).encode("utf-8"))
@@ -226,9 +226,10 @@ def hirsel(args, matched=False):
     library_image = whole_std_image(out, inputs, artifacts, env) if getattr(args, "whole_std", False) else None
     for module in args.hirsel_entries:
         binary = out / f"hirsel-{module}"
-        command = awfy_hirsel_command(artifacts, out, module, manifest, binary, library_image=library_image)
+        command = awfy_hirsel_command(artifacts, out, module, manifest, binary,
+                                      library_image=library_image, clang=clang)
         provenance = native_provenance(command, manifest) | {"rap_sha256": rap_digest}
-        result = subprocess.run([ROOT / "tools/capped", *command],
+        result = subprocess.run([*launcher, *command],
                                 env=env, stdout=subprocess.PIPE)
         if result.returncode:
             sys.stderr.buffer.write(result.stdout)

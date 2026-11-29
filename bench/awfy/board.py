@@ -116,9 +116,9 @@ def cargo_scope(env):
     return env | {name: value}
 
 
-def release_flags(artifacts):
+def release_flags(artifacts, *, clang=None):
     return ["--backend", "llvm", "--release", "--runtime", artifacts["runtime"],
-            "--cc", build.llvm_path() / "bin/clang", "--json"]
+            "--cc", clang or build.llvm_path() / "bin/clang", "--json"]
 
 
 def accepted(path):
@@ -464,10 +464,10 @@ def compile_profile(target):
             "--config", "profile.release.overflow-checks=true"]
 
 
-def compile_commands(out):
+def compile_commands(out, *, clang=None):
     target = out / "target"
     executable = out / "hirsel"
-    hirsel = ["./pinned-compiler", "build", *release_flags({"runtime": "./pinned-runtime.a"}),
+    hirsel = ["./pinned-compiler", "build", *release_flags({"runtime": "./pinned-runtime.a"}, clang=clang),
               "--inputs", "inputs.json",
               "--core-product", "packages", "--store", "store", "--entry", "langarena@1/suite/main",
               "--dir", ".", "--grant", "Stdout", "--grant", "Tasks", '--set', f"build.root_limit={256 << 20}", "-o", "hirsel"]

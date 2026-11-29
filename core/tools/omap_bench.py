@@ -41,8 +41,9 @@ def inputs(source):
                 dict(package=app, dependencies=[core, std], sources=[dict(file=str(source), modules=['main'], signatures=False)])])
 
 
-def command(argv, log, env):
-    wait_load()
+def command(argv, log, env, *, admit=True):
+    if admit:
+        wait_load()
     with log.open('w') as output:
         result = subprocess.run([str(v) for v in argv], env=env, cwd=ROOT,
                                 stdout=output, stderr=subprocess.STDOUT)
@@ -90,7 +91,7 @@ def prepare_hirsel(compiler, runtime, directory, profile, env, *, cc, grant, lau
     if profile == 'release':
         # Keep the former 64 MiB default across all OMap workloads.
         argv += ['--release', '--set', f'build.root_limit={64 << 20}']
-    command(argv, binary.with_name(binary.name + '-build.log'), env)
+    command(argv, binary.with_name(binary.name + '-build.log'), env, admit=bool(launcher))
     return binary
 
 
@@ -306,6 +307,8 @@ def measure(argv, directory, env, tag, expected, recording=False, host_directory
                              '--control=fifo:' + str(work / 'control') + ',' + str(work / 'ack'),
                              '-o', perf, '--']
         command_line += [sys.executable, Path(__file__).resolve(), '--exec-child', work / 'pid', *argv]
+        if canary:
+            (work / 'argv.json').write_text(json.dumps(list(map(str, command_line))) + '\n')
         started = time.monotonic()
         deadline_at = None if deadline_s is None else started + deadline_s
         phase_name = phase or tag
