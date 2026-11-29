@@ -1,0 +1,1 @@
+{"cases":[{"entry":"compute.keyed_map","input":"","limits":{"bytes":"65536","steps":"4096"}}],"expected":[{"tag":"Returned","value":"920e000000000000"}]}

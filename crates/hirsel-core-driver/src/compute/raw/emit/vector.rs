@@ -1,4 +1,4 @@
-//! Byte-lane operations used by the standard UTF-8 validator, expressed as
+//! Byte-lane operations used by UTF-8 validation and Map probing, expressed as
 //! scalar loops so the artifact retains its baseline Wasm feature set.
 use super::*;
 
@@ -22,6 +22,7 @@ pub(in crate::compute) fn byte_vector(op: SimdOp, first: Ty, result: Ty) -> bool
                 | SimdOp::BitAnd
                 | SimdOp::BitOr
                 | SimdOp::BitXor
+                | SimdOp::Eq
                 | SimdOp::Lt
                 | SimdOp::SaturatingSub
                 | SimdOp::Shr
@@ -82,6 +83,7 @@ impl Code<'_> {
                     SimdOp::BitAnd => format!("{a} & {b}"),
                     SimdOp::BitOr => format!("{a} | {b}"),
                     SimdOp::BitXor => format!("{a} ^ {b}"),
+                    SimdOp::Eq => format!("{a} == {b} ? 255 : 0"),
                     SimdOp::Lt => format!("{a} < {b} ? 255 : 0"),
                     SimdOp::SaturatingSub if signed => {
                         format!("__builtin_elementwise_sub_sat({a},{b})")

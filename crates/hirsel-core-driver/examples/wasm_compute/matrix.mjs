@@ -4,16 +4,18 @@ import {copyFile, readFile, writeFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {fixtures, runFixtures} from './fixtures.mjs';
+import {fixtures, readDocGolden, runFixtures, toHex} from './fixtures.mjs';
 
 const [mode, sdkArg, fingerprintArg, workArg] = process.argv.slice(2);
+const docGoldenArg = mode === 'consumer' ? process.argv[6] : process.argv[11];
 const sdk = resolve(sdkArg);
 const work = resolve(workArg);
 const fingerprint = await readFile(fingerprintArg);
 assert.equal(fingerprint.length, 32);
 const digest = fingerprint.toString('hex');
 const binary = await readFile(join(sdk, 'compute.wasm'));
-const cases = fixtures(digest);
+const docGolden = docGoldenArg ? readDocGolden(await readFile(docGoldenArg)) : undefined;
+const cases = fixtures(digest, docGolden);
 const {load} = await import(pathToFileURL(join(sdk, 'index.js')));
 
 if (mode === 'consumer') {
@@ -33,13 +35,25 @@ async function matrix() {
     const {vectors} = await import(pathToFileURL(join(process.env.HIRSEL_CHECKOUT, 'core/std/tests/codec.mjs')));
     const codec = await import(pathToFileURL(join(sdk, 'codec.js')));
     console.log(`Shared SDK codec passed ${vectors(codec).cases} vectors`);
-    const baseline = await runFixtures(load, binary, cases, digest, false);
+    const keys = new Set();
+    const provider = {
+        subtle: crypto.subtle,
+        getRandomValues(bytes) {
+            crypto.getRandomValues(bytes);
+            keys.add(toHex(bytes));
+            return bytes;
+        },
+    };
+    const baseline = await runFixtures(source => load(source, {crypto: provider}), binary, cases, digest, false);
+    if (docGolden) assert.equal(keys.size, cases.length, 'fresh Map key for each invocation');
     console.log(JSON.stringify({engine: 'Node', version: process.version, fixtureCount: cases.length, invocations: baseline.length}));
     for (const [engine, command, flags] of [
         ['Deno', deno, ['run', '--allow-read', '--allow-write']],
         ['Bun', bun, []],
     ]) {
-        const log = execFileSync(command, [...flags, decodeURIComponent(url.pathname), 'consumer', sdk, fingerprintArg, work], {encoding: 'utf8'});
+        const args = [decodeURIComponent(url.pathname), 'consumer', sdk, fingerprintArg, work];
+        if (docGoldenArg) args.push(docGoldenArg);
+        const log = execFileSync(command, [...flags, ...args], {encoding: 'utf8'});
         const comparable = JSON.parse(await readFile(join(work, 'results.json')));
         assert.deepEqual(comparable, baseline, engine);
         console.log(JSON.stringify({engine, ...JSON.parse(log)}));
@@ -93,7 +107,7 @@ async function matrix() {
                     return route.abort();
                 });
                 await page.goto(origin);
-                const arms = await page.evaluate(digest => globalThis.runMatrix(digest), digest);
+                const arms = await page.evaluate(data => globalThis.runMatrix(data), {digest, docGolden});
                 for (const arm of arms) assert.deepEqual(arm.results, baseline, engine + ' ' + arm.name);
                 assert.deepEqual(external, [], engine + ' made an external request');
                 console.log(JSON.stringify({engine, version: browser.version(), fixtureCount: cases.length,

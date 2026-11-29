@@ -4,7 +4,7 @@ const utf8 = new TextDecoder('utf-8', {fatal: true});
 const kindNames = ['None','Overflow','Bounds','Division','Unwrap','Fail','Cancelled','Capacity','OutOfTime','Stack'];
 const frameKinds = ['Truncated','Invalid','Utf8','Duplicate','Trailing','Schema','Value','CountOverflow'];
 const hex = bytes => Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2,'0')).join('');
-const digest = async bytes => hex(await crypto.subtle.digest('SHA-256', bytes));
+const digest = async (crypto, bytes) => hex(await crypto.subtle.digest('SHA-256', bytes));
 const bufferLength = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength').get;
 
 function snapshot(source) {
@@ -96,18 +96,18 @@ function instance(module, descriptor) {
   return {e, control, span, clear, details};
 }
 
-export async function load(source) {
+export async function load(source, {crypto = globalThis.crypto} = {}) {
   if (typeof Response !== 'undefined' && source instanceof Response) {
     if (!source.ok) throw new Error('unsuccessful compute response');
     source = await source.arrayBuffer();
   }
   const binary = snapshot(source);
-  if (await digest(binary) !== artifactHash) throw new Error('compute artifact digest mismatch');
+  if (await digest(crypto, binary) !== artifactHash) throw new Error('compute artifact digest mismatch');
   const module = await WebAssembly.compile(binary);
   const sections = WebAssembly.Module.customSections(module,'hirsel.compute.v1');
   if (sections.length !== 1) throw new Error('missing or repeated compute descriptor');
   const {descriptor, sha256} = JSON.parse(utf8.decode(sections[0]));
-  if (sha256 !== descriptorHash || await digest(new TextEncoder().encode(JSON.stringify(descriptor))) !== sha256)
+  if (sha256 !== descriptorHash || await digest(crypto, new TextEncoder().encode(JSON.stringify(descriptor))) !== sha256)
     throw new Error('compute descriptor digest mismatch');
   // The digest binds the signatures verified by the compiler's final Wasm validator.
   const exports = WebAssembly.Module.exports(module).map(e => e.name+'/'+e.kind).sort();
@@ -141,7 +141,15 @@ export async function load(source) {
         live = undefined;
         return {tag:'Stopped',reason:'HostMemory'};
       }
-      let status = e.hc_begin(entry.id,plan.size,bytes,steps,0n,0n);
+      let keyLo = 0n, keyHi = 0n;
+      if (descriptor.mapKey) {
+        const key = new Uint8Array(16);
+        crypto.getRandomValues(key);
+        const words = new DataView(key.buffer);
+        keyLo = words.getBigUint64(0,true);
+        keyHi = words.getBigUint64(8,true);
+      }
+      let status = e.hc_begin(entry.id,plan.size,bytes,steps,keyLo,keyHi);
       if (status === 3) return stop();
       requireAbi(status === 0, 'invalid begin status');
       staged = true;

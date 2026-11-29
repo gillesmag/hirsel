@@ -1,8 +1,25 @@
 //! Rows supported by the freestanding compute target. Adding an IR opcode requires
 //! deciding its status here even when ordinary authority collection reports no grant.
-use hirsel_core_ir::{AllocPlace, Body, Callee, Inst, RtOp, Terminator};
+use hirsel_core_ir::{AllocPlace, Body, Callee, Inst, Module, RtOp, Terminator};
 
-fn runtime(op: RtOp) -> Result<(), String> {
+enum Runtime {
+    Plain,
+    Map,
+}
+
+pub(super) fn uses_map_key(module: &Module) -> bool {
+    module
+        .functions
+        .iter()
+        .filter_map(|f| f.body.as_ref())
+        .any(|body| {
+            body.calls.iter().any(|call| {
+            matches!(call.callee, Callee::Runtime(op) if matches!(runtime(op), Ok(Runtime::Map)))
+        })
+        })
+}
+
+fn runtime(op: RtOp) -> Result<Runtime, String> {
     match op {
         // Static carriers refer to the one fixed module's own immutable data.
         // Fixed images have no pack owner to register on resource construction.
@@ -37,7 +54,18 @@ fn runtime(op: RtOp) -> Result<(), String> {
         | RtOp::Crc32cCombine
         | RtOp::Crc64NvmeCombine
         | RtOp::Xxh3Short
-        | RtOp::Xxh3Stripes => Ok(()),
+        | RtOp::Xxh3Stripes => Ok(Runtime::Plain),
+        RtOp::MapHashBytes
+        | RtOp::MapHashWord
+        | RtOp::MapHashStart
+        | RtOp::MapHashAddWord
+        | RtOp::MapHashAddBytes
+        | RtOp::MapHashFinish
+        | RtOp::MapPlaceWord
+        | RtOp::MapPlaceBytes
+        | RtOp::MapStrongWord
+        | RtOp::MapStrongBytes
+        | RtOp::MapStrongStart => Ok(Runtime::Map),
         RtOp::Closed(index) => {
             let name = hirsel_core_ir::CLOSED
                 .get(usize::from(index))
@@ -45,7 +73,7 @@ fn runtime(op: RtOp) -> Result<(), String> {
                 .unwrap_or("unknown closed operation");
             if name == "code.revision" {
                 // StaticFn revisions come from the closed link's PROG-10 rows.
-                Ok(())
+                Ok(Runtime::Plain)
             } else {
                 Err(format!("unavailable runtime operation {name}"))
             }
@@ -78,18 +106,6 @@ fn runtime(op: RtOp) -> Result<(), String> {
         | RtOp::SharedShare
         | RtOp::SharedRelease { .. }
         | RtOp::DestId
-        // Map hashing and placement use the native process key, including through hash state.
-        | RtOp::MapHashBytes
-        | RtOp::MapHashWord
-        | RtOp::MapHashStart
-        | RtOp::MapHashAddWord
-        | RtOp::MapHashAddBytes
-        | RtOp::MapHashFinish
-        | RtOp::MapPlaceWord
-        | RtOp::MapPlaceBytes
-        | RtOp::MapStrongWord
-        | RtOp::MapStrongBytes
-        | RtOp::MapStrongStart
         | RtOp::ArgsLen
         | RtOp::ArgsGet
         | RtOp::Host(_)
@@ -130,7 +146,7 @@ pub(super) fn instruction(inst: &Inst, body: &Body) -> Result<(), String> {
     match inst {
         Inst::Call { call } => match body.calls[call.index()].callee {
             Callee::Direct(_) => Ok(()),
-            Callee::Runtime(op) => runtime(op),
+            Callee::Runtime(op) => runtime(op).map(|_| ()),
             Callee::PackExport(_) => Err("dynamic pack export".into()),
             // calls::Calls resolves each such operand over the complete retained graph.
             Callee::Indirect(_) => Ok(()),

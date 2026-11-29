@@ -146,3 +146,15 @@ the built module byte for byte with the SDK's `compute.wasm`. Run
 `node crates/hirsel-core-driver/examples/wasm_compute/abi.mjs MODULE NATIVE SDK`
 with a TypeScript compiler on PATH or in `TSC`. This also compiles the strict
 consumer and counts bulk copies of a 64 KiB subarray across the guest boundary.
+
+The Map case selects `compute/keyed_map` as a public Wasm entry. Pass its
+`compute.wasm` and the example's `map-expected.json` to the `matrix` selector.
+It calls the framed ABI twice with distinct keys. The result checks insertion
+order after replacement and lookup by byte and composite keys after deletion.
+
+For Doc qualification, `stage-doc-matrix.py` stages the law package with its
+installed `doc@1` binding and `docs.apply_patch` source. Include this root
+with the other matrix roots when generating the SDK. Pass the native golden
+file after the tool paths to `matrix.mjs`. The file contains four SEM-10
+framed documents in order, namely the base, replacement, later failing test
+and patched result.

@@ -49,11 +49,24 @@ fn main() -> Result<(), Box<dyn Error>> {
         return digests::check(&checkout, &kit);
     }
     if selector == ["matrix-eval"] {
-        return matrix::eval(&checkout);
+        return matrix::eval(
+            &checkout.join("core"),
+            "hirsel.ai/wasm_laws@1/matrix_law/common",
+            22,
+        );
+    }
+    if let [mode, libraries] = selector
+        && mode == "matrix-doc-eval"
+    {
+        return matrix::eval(
+            Path::new(libraries),
+            "hirsel.ai/wasm_laws@1/docs/common_frames",
+            7,
+        );
     }
     if !selector.is_empty() {
         return Err(
-            "expected abi NATIVE_FINGERPRINT_EXECUTABLE, digests, matrix-eval, or matrix ARTIFACT FIXTURES"
+            "expected abi NATIVE_FINGERPRINT_EXECUTABLE, digests, matrix-eval, matrix-doc-eval LIBRARIES, or matrix ARTIFACT FIXTURES"
                 .into(),
         );
     }

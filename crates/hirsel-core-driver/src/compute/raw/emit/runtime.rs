@@ -73,6 +73,35 @@ impl Code<'_> {
                 ),
             ),
             RtOp::ByteCapacity { .. } => result(0, arg(0)),
+            RtOp::MapHashWord | RtOp::MapStrongWord | RtOp::MapHashBytes | RtOp::MapStrongBytes => {
+                let key = if matches!(op, RtOp::MapStrongWord | RtOp::MapStrongBytes) {
+                    "invocation.map_strong"
+                } else {
+                    "invocation.map_hash"
+                };
+                let expr = if matches!(op, RtOp::MapHashWord | RtOp::MapStrongWord) {
+                    format!("map_hash_word({key}, {})", arg(0))
+                } else {
+                    format!("map_hash_bytes({key}, {}, {})", bytes(0), arg(1))
+                };
+                result(0, expr);
+            }
+            RtOp::MapPlaceWord => result(0, format!("map_fold({} ^ invocation.map_fast[0], MAP_MIX)", arg(0))),
+            RtOp::MapPlaceBytes => result(0, format!("map_fast_bytes({}, {})", bytes(0), arg(1))),
+            RtOp::MapHashStart | RtOp::MapStrongStart => {
+                let key = if op == RtOp::MapStrongStart { "map_strong" } else { "map_hash" };
+                writeln!(self.out, "map_write_state({}, invocation.{key});", arg(0)).unwrap();
+            }
+            RtOp::MapHashAddWord | RtOp::MapHashAddBytes => {
+                let state = arg(0);
+                let add = if op == RtOp::MapHashAddWord {
+                    format!("map_add_word(&state, {});", arg(1))
+                } else {
+                    format!("map_add_bytes(&state, {}, {});", bytes(1), arg(2))
+                };
+                writeln!(self.out, "{{ MapHash state = map_read_state({state}); {add} map_write_state({state}, state); }}").unwrap();
+            }
+            RtOp::MapHashFinish => result(0, format!("map_finish_stream(map_read_state({}))", arg(0))),
             RtOp::Sha256Blocks | RtOp::Sha512Blocks | RtOp::Sha1Blocks | RtOp::Sha1Compress => {
                 let (kernel, word) = match op {
                     RtOp::Sha256Blocks => ("sha256_blocks", "uint32_t"),

@@ -11,12 +11,20 @@ struct Frame {
     word caller_site;
     unsigned pc;
 };
+#if USES_MAP_KEY
+typedef struct { word lanes[4], bytes; } MapHash;
+#endif
 typedef struct {
     Frame *top;
     unsigned stack_used;
     unsigned stack_limit;
     unsigned status;
     unsigned failed;
+#if USES_MAP_KEY
+    MapHash map_hash;
+    MapHash map_strong;
+    word map_fast[2];
+#endif
 } Invocation;
 static Invocation invocation;
 static unsigned char *activation_storage(void);

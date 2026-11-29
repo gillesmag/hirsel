@@ -632,7 +632,12 @@ digest and the canonical JSON descriptor digest before instantiation. The
 `hirsel.compute.v1` custom section maps each dense entry ID to its path, code
 revision, parameter and result schemas, SEM-10 storage and schema fingerprints.
 It records the physical profile, wire and traversal limits, and the definition
-and source offset for each diagnostic site.
+and source offset for each diagnostic site. An artifact that reaches Map hashing
+sets `mapKey`. Before each invocation of that artifact, the binding obtains a
+fresh 128-bit key from Web Crypto and supplies it to `hc_begin`. The key is
+engine state and affects neither the result nor the language's byte or step
+accounting. An embedder can pass its own Web Crypto provider to
+`load(source, {crypto})`.
 
 `binding.call.<module>.<name>(...arguments, {bytes, steps})` accepts unsigned
 64-bit budgets as bigint. It takes a bounded snapshot of the arguments and

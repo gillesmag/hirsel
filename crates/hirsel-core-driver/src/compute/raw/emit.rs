@@ -325,7 +325,15 @@ pub(super) fn program(
     )
     .unwrap();
     writeln!(out, "#define CLEANUP_BYTES {}u", profile.cleanup_bytes).unwrap();
+    writeln!(
+        out,
+        "#define USES_MAP_KEY {}\n#define MAP_MIX {:#x}ull",
+        u8::from(crate::compute::operations::uses_map_key(module)),
+        hirsel_core_layout::map_index::MIX
+    )
+    .unwrap();
     out.push_str(include_str!("runtime.h"));
+    out.push_str(include_str!("map.h"));
     writeln!(
         out,
         "#define FRAME_LIST_LINK_BYTES {}u",
@@ -456,9 +464,9 @@ pub(super) fn program(
         boundary::emit(&mut out, &roots, input_bytes)?;
         return Ok(out);
     }
-    writeln!(out,"unsigned raw_call(unsigned id, word bytes, word steps) {{
+    writeln!(out,"unsigned raw_call(unsigned id, word bytes, word steps, word key_lo, word key_hi) {{
 if (stopped()) return invocation.status;
-invocation = (Invocation){{.stack_limit=STACK_BYTES}}; heap_reset(bytes); reset_steps(steps); reset_causes();
+invocation = (Invocation){{.stack_limit=STACK_BYTES}}; init_map_key(key_lo, key_hi); heap_reset(bytes); reset_steps(steps); reset_causes();
 switch(id) {{").unwrap();
     for (id, (i, sig)) in roots.into_iter().enumerate() {
         let args = sig.params.len() + usize::from(sig.dest.is_some());

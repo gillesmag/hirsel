@@ -9,4 +9,5 @@ export type BoundaryError = {kind:'WireLimit'} |
   {kind:'Truncated'|'Invalid'|'Utf8'|'Duplicate'|'Trailing'|'Schema'|'Value'|'CountOverflow'; offset:bigint};
 export type Outcome<T> = {tag:'Returned'; value:T} | {tag:'Failed'; causes:Cause[]} |
   {tag:'Refused'; error:BoundaryError} | {tag:'Stopped'; reason:'HostMemory'};
-export function load(source:Uint8Array|ArrayBuffer|Response):Promise<Binding>;
+export interface LoadOptions {crypto?:Pick<Crypto,'subtle'|'getRandomValues'>}
+export function load(source:Uint8Array|ArrayBuffer|Response, options?:LoadOptions):Promise<Binding>;

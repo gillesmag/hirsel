@@ -118,15 +118,21 @@ impl Guest {
         }
     }
 
-    fn invoke(&mut self, id: u32, test: Fixture) -> Result<(Value, bool)> {
+    fn invoke(
+        &mut self,
+        id: u32,
+        test: &Fixture,
+        [key_lo, key_hi]: [u64; 2],
+    ) -> Result<(Value, bool)> {
         let data = hex::decode(&test.input).ok_or("invalid fixture bytes")?;
-        let limits = test.limits.unwrap_or_default();
+        let default = Limits::default();
+        let limits = test.limits.as_ref().unwrap_or(&default);
         let bytes = limits.bytes.as_deref().unwrap_or("33554432").parse()?;
         let steps = limits.steps.as_deref().unwrap_or("20000000").parse()?;
         assert_eq!(
             self.begin.call(
                 &mut self.store,
-                (id, data.len().try_into()?, bytes, steps, 0, 0)
+                (id, data.len().try_into()?, bytes, steps, key_lo, key_hi)
             )?,
             0
         );
@@ -175,18 +181,28 @@ pub(super) fn check(checkout: &Path, artifact: &Path, fixtures: &Path) -> Result
     assert!(count > 0);
     let module = Module::new(&Engine::default(), &binary)?;
     let mut instance = Guest::new(&module)?;
-    for (case, expected) in cases.into_iter().zip(expected) {
-        let name = case.entry.clone();
-        let (namespace, function) = name.split_once('.').ok_or("invalid fixture entry")?;
-        let entry = entries
-            .iter()
-            .find(|entry| entry["path"] == json!([namespace, function]))
-            .ok_or_else(|| format!("missing {name}"))?;
-        let id = entry["id"].as_u64().ok_or("missing entry ID")?;
-        let (actual, retired) = instance.invoke(id.try_into()?, case)?;
-        assert_eq!(actual, expected, "{name}");
-        if retired {
-            instance = Guest::new(&module)?;
+    let keys: &[[u64; 2]] = if section["descriptor"]["mapKey"] == true {
+        &[
+            [0x0706050403020100, 0x0f0e0d0c0b0a0908],
+            [0x9ed2f60a25c83e41, 0x50a63da73b6c1234],
+        ]
+    } else {
+        &[[0, 0]]
+    };
+    for &key in keys {
+        for (case, expected) in cases.iter().zip(&expected) {
+            let name = &case.entry;
+            let (namespace, function) = name.split_once('.').ok_or("invalid fixture entry")?;
+            let entry = entries
+                .iter()
+                .find(|entry| entry["path"] == json!([namespace, function]))
+                .ok_or_else(|| format!("missing {name}"))?;
+            let id = entry["id"].as_u64().ok_or("missing entry ID")?;
+            let (actual, retired) = instance.invoke(id.try_into()?, case, key)?;
+            assert_eq!(&actual, expected, "{name}");
+            if retired {
+                instance = Guest::new(&module)?;
+            }
         }
     }
     let lock: toml::Value = fs::read_to_string(checkout.join("Cargo.lock"))?.parse()?;
@@ -201,21 +217,20 @@ pub(super) fn check(checkout: &Path, artifact: &Path, fixtures: &Path) -> Result
         .ok_or("missing Wasmtime lock version")?;
     println!(
         "{}",
-        json!({"engine":"Wasmtime","version":version,"fixtureCount":count,"invocations":count})
+        json!({"engine":"Wasmtime","version":version,"fixtureCount":count,"invocations":count*keys.len()})
     );
     Ok(())
 }
 
-pub(super) fn eval(checkout: &Path) -> Result<()> {
+pub(super) fn eval(libraries: &Path, path: &str, expected: u64) -> Result<()> {
     let work = tempfile::tempdir()?;
-    let libraries = checkout.join("core");
     let mut request = CheckRequest::program(
         &libraries.join("programs/wasm_laws"),
-        &libraries,
+        libraries,
         &work.path().join("store"),
     )?;
     request.entry = None;
-    let root = DefPath::from_full("hirsel.ai/wasm_laws@1/matrix_law/common").unwrap();
+    let root = DefPath::from_full(path).ok_or("expected a full fixture path")?;
     let identity = Identity::plain(root);
     let product = Driver::default().check(request, &mut Meter::new(false))?;
     let units = product
@@ -229,9 +244,9 @@ pub(super) fn eval(checkout: &Path) -> Result<()> {
         .map(|(id, revision)| (id.digest(), revision))
         .collect();
     let result = run_revisions(&module, entry, &[], 64 << 20, &revisions);
-    if result.outcome != Outcome::Returned(vec![22]) {
+    if result.outcome != Outcome::Returned(vec![expected]) {
         return Err(format!("Eval matrix returned {:?}", result.outcome).into());
     }
-    println!("Eval checked 22 common fixtures");
+    println!("Eval checked {expected} common fixtures");
     Ok(())
 }

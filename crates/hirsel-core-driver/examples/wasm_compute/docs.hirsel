@@ -1,0 +1,14 @@
+pub type PatchInput: codec {
+    base: doc.Doc,
+    operations: doc.Doc
+}
+
+pub type PatchIssue: codec = Operation(u64, String) | Limit
+
+pub fn apply_patch(input: PatchInput) -> Result[doc.Doc, PatchIssue] {
+    let limits = doc.Limits(max_bytes: 16777216, depth: 64)
+    Ok(doc.patched(doc.root(input.base), doc.root(input.operations), limits) ?=> |e| match e {
+        Operation(index, pointer) => Operation(index, string.from(pointer)),
+        Limit(_) => Limit,
+    })
+}

@@ -34,13 +34,35 @@ impl Code<'_> {
         loop_depth: usize,
     ) -> Result<()> {
         match field {
+            FieldTy::Scalar(_) => {}
             FieldTy::Handle(Handle::Causes) => {
                 writeln!(self.out, "drop_chain((Cell *)(uintptr_t)load({p},4));").unwrap()
             }
-            FieldTy::Seq(_)
+            FieldTy::Seq(_) | FieldTy::Map(..)
                 if hirsel_core_layout::terminal(&self.module.types, self.recipes, field) =>
             {
                 writeln!(self.out, "drop_sequence({p});").unwrap()
+            }
+            FieldTy::Map(key, value) => {
+                let layout = PHYSICAL.map_entry(&self.module.types, self.recipes, key, value);
+                self.drop_loop_depth = self.drop_loop_depth.max(loop_depth + 1);
+                let index = format!("f->drop_index[{loop_depth}]");
+                let entry = format!("(load({p},4) + {index} * {}ull)", layout.stride);
+                writeln!(
+                    self.out,
+                    "for ({index}=0; {index}<load(({p}) + 8,8); ++{index}) {{ if (load({entry} + {},8)) {{",
+                    layout.meta
+                )
+                .unwrap();
+                for (field, offset) in [(key, layout.key), (value, layout.value)] {
+                    self.drop_field(
+                        field,
+                        &format!("{entry} + {offset}"),
+                        active,
+                        loop_depth + 1,
+                    )?;
+                }
+                writeln!(self.out, "}} }} drop_sequence({p});").unwrap();
             }
             FieldTy::Array(element, _) | FieldTy::Seq(element) => {
                 let stride = PHYSICAL

@@ -4,7 +4,7 @@ use std::error::Error;
 pub(super) struct Raw {
     store: Store<()>,
     memory: Memory,
-    call: TypedFunc<(u32, u64, u64), u32>,
+    call: TypedFunc<(u32, u64, u64, u64, u64), u32>,
     base: usize,
 }
 impl Raw {
@@ -38,7 +38,9 @@ impl Raw {
             self.memory
                 .write(&mut self.store, self.base + i * 8, &arg.to_le_bytes())?;
         }
-        let status = self.call.call(&mut self.store, (id as u32, bytes, steps))?;
+        let status = self
+            .call
+            .call(&mut self.store, (id as u32, bytes, steps, 0, 0))?;
         Ok((status, self.word(0)?))
     }
     pub(super) fn word(&self, i: usize) -> Result<u64, Box<dyn Error>> {

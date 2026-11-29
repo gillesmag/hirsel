@@ -368,3 +368,27 @@ pub fn digest_accounting() -> u64 {
     }
     0
 }
+
+pub fn keyed_map() -> u64 {
+    let mut words: Map[u64, u64] = map.new()
+    map.insert(mut words, 7, 42)
+    map.insert(mut words, 5, 13)
+    map.insert(mut words, 7, 29)
+    let mut ordered = 0u64
+    for (key, value) in words {
+        ordered = ordered * 100 + key + value
+    }
+    let mut strings: Map[String, u64] = map.new()
+    map.insert(mut strings, "abcdefghijklmnopq", 51)
+    map.insert(mut strings, "", 3)
+    let _: Option[u64] = map.remove(mut strings, "")
+    let mut composite: Map[(String, u64), u64] = map.new()
+    map.insert(mut composite, ("abcdefghi", 17), 61)
+    let Some(text_value) = map.get(strings, "abcdefghijklmnopq") else {
+        fail("missing string map key")
+    }
+    let Some(tuple_value) = map.get(composite, ("abcdefghi", 17)) else {
+        fail("missing composite map key")
+    }
+    ordered + text_value + tuple_value
+}

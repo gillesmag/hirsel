@@ -75,12 +75,15 @@ pub(super) fn append(
     }).collect();
     let sites: Vec<_> = raw::sites(module).into_iter().map(|((item, offset), id)|
         json!({"id":id,"definition":module.items[item as usize].to_string(),"offset":offset})).collect();
-    let descriptor = json!({"abi":admission.abi, "target":admission.target, "layout":admission.layout,
+    let mut descriptor = json!({"abi":admission.abi, "target":admission.target, "layout":admission.layout,
         "features":admission.features, "entries":entries, "sites":sites,
         "memoryPages":profile.memory_pages, "stackBytes":profile.stack_bytes,
         "cleanupBytes":profile.cleanup_bytes, "wireBytes":wire_bytes,
         "maxNodes":wire_bytes.max(1), "maxDepth":hirsel_core_front::TYPE_DEPTH,
         "maxBytes":u64::MAX.to_string(), "maxSteps":u64::MAX.to_string()});
+    if super::operations::uses_map_key(module) {
+        descriptor["mapKey"] = json!(true);
+    }
     let hash = hirsel_core_ids::hex::encode(&Sha256::digest(serde_json::to_vec(&descriptor)?));
     let data = serde_json::to_vec(&json!({"descriptor":descriptor,"sha256":hash}))?;
     const NAME: &[u8] = b"hirsel.compute.v1";

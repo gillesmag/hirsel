@@ -1,0 +1,54 @@
+fn args(base: Bytes, operations: Bytes) -> Bytes {
+    let mut frame: Bytes = clone(base)
+    list.append(mut frame, operations)
+    take frame
+}
+
+fn patch_frame(input: Bytes, expected: Bytes) {
+    let argument: std.codec.Codec[PatchInput] = std.codec.of()
+    let decoded = result.unwrap(std.codec.decode(argument, input))
+    let outcome = apply_patch(decoded)
+    let codec: std.codec.Codec[Result[doc.Doc, PatchIssue]] = std.codec.of()
+    let mut output: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, outcome, mut output))
+    if output != expected {
+        fail("Doc patch differs from the native golden")
+    }
+}
+
+fn malformed_doc(input: Bytes, expected: u64) {
+    let codec: std.codec.Codec[PatchInput] = std.codec.of()
+    let Error(Value(offset)) = std.codec.decode(codec, input) else {
+        fail("malformed Doc reached the patch")
+    }
+    if offset != expected {
+        fail("wrong Doc admission refusal offset")
+    }
+}
+
+pub fn common_frames() -> u64 {
+    let (take base, take replacement, take late_test, take patched) = native_doc_frames()
+    let valid = args(base, replacement)
+    let mut returned: Bytes = b"\x00\x00\x00\x00"
+    list.append(mut returned, patched)
+    patch_frame(valid, returned)
+    let mut bad_base: Bytes = clone(base)
+    bad_base[7] = 0xff
+    malformed_doc(args(bad_base, replacement), 0)
+    patch_frame(valid, returned)
+    let mut bad_operations: Bytes = clone(replacement)
+    bad_operations[9] = 0xff
+    malformed_doc(args(base, bad_operations), list.len(base))
+    patch_frame(valid, returned)
+    patch_frame(args(base, late_test),
+        b"\x01\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x06\x00\x00\x00/title")
+    patch_frame(valid, returned)
+    7
+}
+
+pub fn native_frames(out: Stdout) -> Result[(), Exit] waits {
+    let mut output: Bytes = list.new()
+    result.unwrap(std.codec.encode(std.codec.of_u64(), common_frames(), mut output))
+    result.unwrap(stdout.write_bytes(out, output))
+    Ok(())
+}

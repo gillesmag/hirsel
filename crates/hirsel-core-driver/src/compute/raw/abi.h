@@ -53,9 +53,8 @@ addr hc_control(void) { return (uintptr_t)&control; }
 unsigned hc_begin(unsigned entry, unsigned length, word bytes, word steps, word key_lo, word key_hi) {
     if (boundary.phase != IDLE || entry >= ENTRY_COUNT) return BAD_ARGUMENT;
     if (length > WIRE_INPUT_BYTES) return WIRE_LIMIT;
-    (void)key_lo;
-    (void)key_hi;
     invocation = (Invocation){.stack_limit = STACK_BYTES};
+    init_map_key(key_lo, key_hi);
     heap_reset(bytes);
     reset_steps(steps);
     reset_causes();
