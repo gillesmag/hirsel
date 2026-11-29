@@ -455,32 +455,32 @@ fn select_answer(tasks: Tasks, e: Env) -> Result[(), ()] waits {
 }
 
 @test
-fn fragmented_startup_error(tasks: Tasks, e: Env) -> Result[(), ()] waits {
-    simulate(tasks, test_seed(e), StartupError, false)
+fn fragmented_startup_error(tasks: Tasks, seed_grant: Env) -> Result[(), ()] waits {
+    simulate(tasks, test_seed(seed_grant), StartupError, false)
     Ok(())
 }
 
 @test
-fn eof_in_error_response(tasks: Tasks, e: Env) -> Result[(), ()] waits {
-    simulate(tasks, test_seed(e), TruncatedFrame, false)
+fn eof_in_error_response(tasks: Tasks, seed_grant: Env) -> Result[(), ()] waits {
+    simulate(tasks, test_seed(seed_grant), TruncatedFrame, false)
     Ok(())
 }
 
 @test
-fn startup_ready_deadline(tasks: Tasks, e: Env) -> Result[(), ()] waits {
-    simulate(tasks, test_seed(e), ReadyDeadline, false)
+fn startup_ready_deadline(tasks: Tasks, seed_grant: Env) -> Result[(), ()] waits {
+    simulate(tasks, test_seed(seed_grant), ReadyDeadline, false)
     Ok(())
 }
 
 @test
-fn fatal_error_during_sync(tasks: Tasks, e: Env) -> Result[(), ()] waits {
-    simulate(tasks, test_seed(e), FatalDuringSync, false)
+fn fatal_error_during_sync(tasks: Tasks, seed_grant: Env) -> Result[(), ()] waits {
+    simulate(tasks, test_seed(seed_grant), FatalDuringSync, false)
     Ok(())
 }
 
 @test
-fn comma_host_refused(tasks: Tasks, e: Env) -> Result[(), ()] waits {
-    simulate(tasks, test_seed(e), CommaHost, false)
+fn comma_host_refused(tasks: Tasks, seed_grant: Env) -> Result[(), ()] waits {
+    simulate(tasks, test_seed(seed_grant), CommaHost, false)
     Ok(())
 }
 

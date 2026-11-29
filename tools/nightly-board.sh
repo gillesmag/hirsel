@@ -212,7 +212,8 @@ run_vopr() (
   ledger=${HIRSEL_VOPR_LEDGER:-/workspace/code/hirsel-briefs/vopr/seeds.sqlite}
   mkdir -p "$vopr" "$(dirname "$ledger")" || return
   taskset -c 8-11 python3 core/tools/sim_campaign.py --compiler "$checkout/$compiler/hirsel" \
-    --work "$vopr/prepared" --prepare-results "$vopr" || prepare_status=$?
+    --work "$vopr/prepared" --prepare-results "$vopr" \
+    --external-workspace tools/pins/realtime || prepare_status=$?
   manifest="$vopr/prepared/manifest.json"
   if (( prepare_status != 0 )); then
     printf 'VOPR preparation exited %s. See %s.\n' "$prepare_status" "$vopr/prepare.jsonl"

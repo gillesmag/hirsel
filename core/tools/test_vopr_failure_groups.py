@@ -355,11 +355,58 @@ print(json.dumps({"tests": rows}))
             _, entries = prepare.contract_inputs(contracts, Path(held))
         self.assertEqual(entries.keys(), contracts.keys())
 
+    def test_a_pinned_member_replaces_the_checkout_copy_at_its_pinned_commit(self):
+        # The pinset binds the first commit; the branch tip renames the law, so
+        # staging the tip or keeping the checkout's dtls laws both show here.
+        with tempfile.TemporaryDirectory() as held:
+            root = Path(held)
+            repo, pinset = root / "realtime", root / "pins"
+            (repo / "dtls").mkdir(parents=True)
+            pinset.mkdir()
+            git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+            subprocess.run(git[:3] + ["init", "--quiet"], check=True)
+            (repo / "hirsel.hcfg").write_text('pkg_v1.Workspace(members: ["dtls"])\n')
+            (repo / "hirsel.lock").write_text("version = 2\n")
+            (repo / "dtls/hirsel.hcfg").write_text("""pkg_v1.Package(
+    name: "hirsel.ai/dtls",
+    version: "1.0.0",
+    charge: ChargeV1,
+    sources: [],
+    dependencies: [],
+    tests: Some(Tests(sources: [("vopr_laws.hirsel", "laws")], root_limit: None, grants: [], runs: [])),
+)
+""")
+            commits = []
+            for law in ("pinned_law", "tip_law"):
+                (repo / "dtls/vopr_laws.hirsel").write_text(f"@test\nfn {law}(seed_grant: Env) -> Result[(), ()] {{ Ok(()) }}\n")
+                subprocess.run(git + ["add", "."], check=True)
+                subprocess.run(git + ["commit", "--quiet", "-m", law], check=True)
+                commits.append(subprocess.check_output(git + ["rev-parse", "HEAD"], text=True).strip())
+            (pinset / "hirsel.hcfg").write_text(f"""pkg_v1.Package(
+    name: "hirsel.ai/fixture_cohort",
+    version: "1.0.0",
+    charge: ChargeV1,
+    sources: [],
+    dependencies: [("dtls", Published(
+        package: "hirsel.ai/dtls",
+        major: 1,
+        root: "sha256:{'0' * 64}",
+        locator: Git(url: "file://{repo}", rev: "{commits[0]}", reference: None, dir: Some("dtls")),
+        authority: [],
+    ))],
+)
+""")
+            external = prepare.external_workspace(pinset, root / "stage")
+            laws = prepare.selected_laws(probes={}, external=external)
+        self.assertEqual(laws["dtls"], {"hirsel.ai/dtls@1/laws/pinned_law": "hirsel.ai/dtls@1/laws/pinned_law"})
+        self.assertEqual(external["dtls"]["revision"], f"git:file://{repo}#{commits[0]}/dtls")
+        self.assertIn("turn@1/laws/vopr_allocations_keep_their_tuple", laws["turn"])
+
     def test_the_store_crash_sim_requires_its_verified_outcome_witnesses(self):
         # Each label follows the check it names (store_crash_sim_laws.hirsel),
         # so a campaign that verifies none of one outcome is a reach red.
         probes = {}
-        laws = prepare.seeded_package_laws("store", probes)
+        laws = prepare.seeded_package_laws(prepare.ROOT / "core/programs/store", probes)
         self.assertIn("store@1/store/claim_regenerated_admissions", laws)
         self.assertEqual(probes["store@1/store/test_store_crash_sim"], {
             "crash sim recovered from a power cut": False,

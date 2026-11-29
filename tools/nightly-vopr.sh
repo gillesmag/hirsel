@@ -54,7 +54,11 @@ if (( refresh )); then
   exec "$checkout/tools/nightly-vopr.sh" --resume "$run" "${law_filter[@]}"
 fi
 phase=inventory
-python3 core/tools/sim_campaign.py --list --nightly-results "$run" "${law_filter[@]}" > "$run/inventory"
+# The realtime members come from the one revision their pinset binds, so both the
+# inventory and the preparation read the pinset of this commit.
+external=(--external-workspace tools/pins/realtime)
+python3 core/tools/sim_campaign.py --list --nightly-results "$run" "${external[@]}" "${law_filter[@]}" \
+  > "$run/inventory"
 phase=build
 scratch=$(mktemp -d "$checkout/../prepare.XXXXXX")
 manifest="$scratch/prepared/manifest.json"
@@ -91,7 +95,7 @@ fi
 phase=prepare
 python3 core/tools/sim_campaign.py --compiler "${paths[0]}" \
   --runtime "${paths[1]}" --recording-runtime "${paths[2]}" --work "$scratch/prepared" \
-  --nightly-results "$run" "${seed_budget[@]}" "${law_filter[@]}" || status=$?
+  --nightly-results "$run" "${external[@]}" "${seed_budget[@]}" "${law_filter[@]}" || status=$?
 # Earlier nights' reds first; this allocates no seeds.
 phase=reds-first
 python3 tools/sim-campaign reds-first "$manifest" "$run" || status=$?

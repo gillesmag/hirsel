@@ -32,7 +32,7 @@ SEED_TIMEOUT_SECONDS = 300
 STALL_SECONDS = 900
 STALL_POLL_SECONDS = 10
 CANARY = 'std@1/tests/campaign_canary/seed_residue'
-GENERATED_KINDS = ('postgres', 'contracts', 'runner-adapters', 'canary')
+GENERATED_KINDS = ('contracts', 'runner-adapters', 'canary')
 SEEDED_TEST = re.compile(r'^@test\s+fn (\w+)\(([^)]*)\)', re.M)
 # Keep the 10,000-frame floods intact.
 FLOOD_SEEDS = {
@@ -42,10 +42,6 @@ FLOOD_SEEDS = {
 TRACE_FLOORS = {'store@1/store/bucket_test_m2_register_fence': 2}
 PROBE_MARKER = re.compile(r'^\s*// vopr probe(?: (rare))?\s*$')
 PROBE_CALL = re.compile(r'^\s*let _ = std\.prop\.sometimes\(("(?:[^"\\]|\\.)+"),')
-POSTGRES = (
-    'fragmented_startup_error', 'eof_in_error_response',
-    'startup_ready_deadline', 'fatal_error_during_sync', 'comma_host_refused',
-)
 DIRECT = {
     'exec:output_drains_past_limits',
     'exec:run_until_escalates',
@@ -89,9 +85,8 @@ def source_probes(source, path, laws):
     return probes
 
 
-def seeded_package_laws(package, probes=None):
+def seeded_package_laws(directory, probes=None):
     """A package test opts in with its simulation-specific Env parameter."""
-    directory = ROOT / 'core/programs' / package
     manifest = hcfg.package(directory)
     version = manifest['version'].split('.')[0]
     laws = {}
@@ -109,18 +104,62 @@ def seeded_package_laws(package, probes=None):
     return laws
 
 
-def seeded_package_inventory(probes=None):
-    """Every workspace package with at least one seeded law."""
+def external_workspace(pinset, stage):
+    """Stage the one source revision a pinset binds, keyed by member directory.
+
+    Every pin is an exact Git binding to a member of one commit. The package
+    format omits test sources, so the commit itself is fetched into a run-owned
+    ordinary workspace outside every --libraries root, with its workspace lock.
+    """
+    members, revisions = {}, set()
+    for alias, pin in hcfg.package(pinset)['dependencies'].items():
+        locator = pin.get('locator', {})
+        member = hcfg.option(locator['fields']['dir']) if locator.get('case') == 'Git' else None
+        if member is None or member in members:
+            raise ValueError(f'{pinset}: {alias} is not one exact Git member binding')
+        url, rev = locator['fields']['url'], locator['fields']['rev']
+        revisions.add((url, rev))
+        members[member] = {'package': f'{pin["package"]}@{pin["major"]}', 'root': pin['root'],
+                           'revision': f'git:{url}#{rev}/{member}', 'directory': stage / member}
+    if len(revisions) != 1:
+        raise ValueError(f'{pinset}: expected every pin at one source revision, found {sorted(revisions)}')
+    (url, rev), = revisions
+    if not re.fullmatch(r'[0-9a-f]{40}', rev):
+        raise ValueError(f'{pinset}: {rev!r} is not a full commit')
+    stage.mkdir(parents=True)
+    git = ['git', '-C', str(stage), '-c', 'advice.detachedHead=false']
+    for command in (['init', '--quiet'], ['fetch', '--quiet', '--depth', '1', url, rev],
+                    ['checkout', '--quiet', '--detach', 'FETCH_HEAD']):
+        subprocess.run(git + command, check=True)
+    if (head := subprocess.check_output(git + ['rev-parse', 'HEAD'], text=True).strip()) != rev:
+        raise ValueError(f'{url}: fetched {head}, but the pinset binds {rev}')
+    if not (stage / 'hirsel.lock').is_file():
+        raise ValueError(f'{url}#{rev}: the workspace has no lock')
+    for member, source in members.items():
+        manifest = hcfg.package(source['directory'])
+        found = f'{manifest["name"]}@{manifest["version"].split(".")[0]}'
+        if found != source['package']:
+            raise ValueError(f'{source["revision"]} holds {found}, but the pinset binds {source["package"]}')
+    return members
+
+
+def seeded_package_inventory(probes=None, external=None):
+    """Every package with at least one seeded law, keyed by member directory.
+
+    A pinned external member replaces the checkout's copy of the same member."""
+    external = external or {}
     workspace = hcfg.read(ROOT / 'core/programs/hirsel.hcfg', 'pkg_v1.Workspace')
+    directories = {member: ROOT / 'core/programs' / member for member in workspace['members']}
+    directories |= {member: source['directory'] for member, source in external.items()}
     inventory = {}
-    for package in workspace['members']:
-        if laws := seeded_package_laws(package, probes):
-            inventory[package] = laws
+    for member, directory in directories.items():
+        if laws := seeded_package_laws(directory, probes):
+            inventory[member] = laws
     return inventory
 
 
-def selected_laws(skips=None, probes=None):
-    laws = {'postgres': {f'hirsel.ai/postgres@1/sim_tests/{name}': name for name in POSTGRES}}
+def selected_laws(skips=None, probes=None, external=None):
+    laws = {}
     direct = set()
     for case in std_native.discover(ROOT, []):
         if case.name in DIRECT or std_native.simulated_network_case(case):
@@ -149,7 +188,7 @@ def selected_laws(skips=None, probes=None):
         if 'Net' in types:
             runner[f'runner@1/runner_calls/law_{name}'] = types
     laws['runner-adapters'] = runner
-    for package, seeded in seeded_package_inventory(probes).items():
+    for package, seeded in seeded_package_inventory(probes, external).items():
         if package in laws:
             raise ValueError(f'{package} needs one campaign preparation mode')
         laws[package] = seeded
@@ -375,7 +414,7 @@ def staged_libraries(work):
 
 
 def _prepare(compiler, work, kind, group, jobs, seeds, build, runtime, recording_runtime,
-             results=None, attempt=0, probes=None, *, defer_probe_gate=False, objects):
+             results=None, attempt=0, probes=None, *, defer_probe_gate=False, source=None, objects):
     scratch = work / (kind if not attempt else f'{kind}-{attempt}')
     scratch.mkdir()
     reports = scratch if results is None else results / 'prepared' / kind
@@ -385,46 +424,45 @@ def _prepare(compiler, work, kind, group, jobs, seeds, build, runtime, recording
             '--test-timeout', str(SEED_TIMEOUT_SECONDS),
             '--store', str(objects), '--json']
     normal = ['--runtime', str(runtime)] if runtime else []
-    source_libraries = ['--libraries', str(ROOT / 'core')] if runtime else []
     recording = ['--laws', *(['--runtime', str(recording_runtime)] if recording_runtime else [])]
     errors = {}
     rows = {}
     probes = probes or {}
     if kind not in GENERATED_KINDS:
-        staged = staged_libraries(work)
-        programs = staged / 'programs'
-        libraries = ['--libraries', str(staged)] if runtime else []
+        if source is None:
+            staged = staged_libraries(work)
+            package = [str(staged / 'programs' / kind)]
+            libraries = ['--libraries', str(staged)] if runtime else []
+        else:
+            # Installed std, Store and Runner come from the candidate's library
+            # root; the pinned member resolves only through its workspace lock.
+            package = ['--frozen', str(source['directory'])]
+            libraries = ['--libraries', str(ROOT / 'core')] if runtime else []
         entries = group
         print(f'Preparing {len(entries)} {kind} laws', flush=True)
         for index, definition in enumerate(entries.values()):
             covered = recording if definition in probes else normal
             for leg, launch in (('bin', covered), ('recording', recording)):
-                command = base + ['-o', str(scratch / leg)] + launch + libraries + [str(programs / kind)]
+                command = base + ['-o', str(scratch / leg)] + launch + libraries + package
                 report = reports / f'prepare-{leg}-{index}.json'
                 prepared, _ = prepare_leg(command, scratch, report, leg, [definition], errors)
                 if leg == 'bin':
                     rows.update(prepared)
     else:
         source_laws = {}
-        if kind == 'postgres':
-            package = scratch / 'postgres'
-            shutil.copytree(ROOT / 'core/programs/postgres', package, ignore=shutil.ignore_patterns('hirsel.lock'))
-            entries = {law: law for law in group}
-            base.extend(source_libraries + [str(package)])
+        if kind == 'runner-adapters':
+            inputs, entries = runner_inputs(group, scratch)
         else:
-            if kind == 'runner-adapters':
-                inputs, entries = runner_inputs(group, scratch)
-            else:
-                contracts = group if kind == 'contracts' else {}
-                inputs, entries = contract_inputs(contracts, scratch, source_laws)
-            if kind == 'canary':
-                add_canary(inputs, entries, scratch)
-            manifest = scratch / 'inputs.json'
-            manifest.write_text(json.dumps(inputs))
-            limits = {case.root_limit for case in group.values()} if kind == 'contracts' else {64 << 20}
-            limit, = limits
-            base.extend(['--inputs', str(manifest), '--source-core', '--source-std',
-                         '--set', f'tests.root_limit={limit}', '--grant', 'Tasks', '--grant', f'Env={SEED}'])
+            contracts = group if kind == 'contracts' else {}
+            inputs, entries = contract_inputs(contracts, scratch, source_laws)
+        if kind == 'canary':
+            add_canary(inputs, entries, scratch)
+        manifest = scratch / 'inputs.json'
+        manifest.write_text(json.dumps(inputs))
+        limits = {case.root_limit for case in group.values()} if kind == 'contracts' else {64 << 20}
+        limit, = limits
+        base.extend(['--inputs', str(manifest), '--source-core', '--source-std',
+                     '--set', f'tests.root_limit={limit}', '--grant', 'Tasks', '--grant', f'Env={SEED}'])
         print(f'Preparing {len(entries)} {kind} laws', flush=True)
         for leg, launch in (('bin', normal), ('recording', recording)):
             report = reports / f'{prefix}prepare-{leg}.json'
@@ -454,7 +492,7 @@ def _prepare(compiler, work, kind, group, jobs, seeds, build, runtime, recording
             reason = '; '.join(errors[definition])
             if results is None:
                 raise ValueError(f'{law} {reason}')
-            prepare_outcome(results, build, law, 'prepare_red', reason)
+            prepare_outcome(results, build, law, 'prepare_red', reason, source)
             continue
         binary = scratch / 'bin' / output_name(definition)
         row = rows[definition]
@@ -468,28 +506,35 @@ def _prepare(compiler, work, kind, group, jobs, seeds, build, runtime, recording
                      'recording': str(scratch / 'recording' / binary.name), 'seeds': count,
                      'seed_zero': seed_zero, 'min_traces': min(count, TRACE_FLOORS.get(law, 0)),
                      'required_witnesses': list(probes.get(law, {})), 'defer_probe_gate': defer_probe_gate,
-                     'coverage': {'group': kind, 'map': f'{binary}.covmap', 'tool': str(compiler)}})
+                     'coverage': {'group': kind, 'map': f'{binary}.covmap', 'tool': str(compiler)},
+                     **({'source': identity(source)} if source else {})})
     if objects.exists():
         shutil.rmtree(objects)
     return laws
 
 
 def prepare(compiler, work, kind, group, jobs, seeds, build, runtime, recording_runtime,
-            results=None, attempt=0, probes=None, *, defer_probe_gate=False):
+            results=None, attempt=0, probes=None, *, defer_probe_gate=False, source=None):
     """Build a covered normal leg and a recording leg for SEM-8 replay."""
     prefix = f'hirsel-vopr-{kind}-'
     scratch_owner.sweep_orphaned(prefix, '/dev/shm')
     with tempfile.TemporaryDirectory(prefix=scratch_owner.owner_prefix(prefix), dir='/dev/shm') as parent:
         return _prepare(compiler, work, kind, group, jobs, seeds, build, runtime, recording_runtime,
-                        results, attempt, probes, defer_probe_gate=defer_probe_gate,
+                        results, attempt, probes, defer_probe_gate=defer_probe_gate, source=source,
                         objects=Path(parent) / 'objects')
 
 
-def prepare_outcome(results, build, law, kind, reason):
+def identity(source):
+    """A pinned law's results belong to this package, source revision and root."""
+    return {key: source[key] for key in ('package', 'revision', 'root')}
+
+
+def prepare_outcome(results, build, law, kind, reason, source=None):
     print(f'{law}: {reason}', flush=True)
     with (results / 'prepare.jsonl').open('a') as stream:
         print(json.dumps({'build': build, 'law': law, 'kind': kind, 'reason': reason,
-                          'status': int(kind == 'prepare_red')}), file=stream)
+                          'status': int(kind == 'prepare_red'),
+                          **({'source': identity(source)} if source else {})}), file=stream)
 
 
 def main():
@@ -506,15 +551,37 @@ def main():
     parser.add_argument('--jobs', type=int, default=4, choices=range(1, 5))
     parser.add_argument('--seeds', type=int, help='override the default seed count for every law')
     parser.add_argument('--law', action='append', help='prepare or list an exact law (repeatable)')
-    parser.add_argument('--package', action='append', choices=sorted(seeded_package_inventory()),
-                        help='prepare or list only this package (repeatable)')
+    parser.add_argument('--package', action='append',
+                        help='prepare or list only this seeded package directory (repeatable)')
+    parser.add_argument('--external-workspace', type=Path, metavar='PINSET',
+                        help='take the members this pinset binds from its one pinned source revision')
     parser.add_argument('--list', action='store_true')
     args = parser.parse_args()
+    if not args.list and (not args.compiler or not args.work or (args.seeds is not None and args.seeds <= 0)):
+        parser.error('preparation needs --compiler and --work, with a positive --seeds override')
+    if bool(args.runtime) != bool(args.recording_runtime):
+        parser.error('--runtime and --recording-runtime must be supplied together')
+    with tempfile.TemporaryDirectory(prefix='hirsel-vopr-list-') as listed:
+        if args.list:
+            work = Path(listed)
+        else:
+            work = args.work.resolve()
+            work.mkdir()
+        external = None
+        if args.external_workspace:
+            external = external_workspace(args.external_workspace.resolve(strict=True),
+                                          work / 'external' / args.external_workspace.name)
+        return campaign(parser, args, work, external)
+
+
+def campaign(parser, args, work, external):
     skips = {}
     probes = {}
-    inventory = selected_laws(skips, probes)
+    inventory = selected_laws(skips, probes, external)
     if args.package:
         packages = set(args.package)
+        if unknown := packages - seeded_package_inventory(external=external).keys():
+            parser.error(f'unknown seeded package: {", ".join(sorted(unknown))}')
         if 'runner' in packages:
             packages.add('runner-adapters')
         inventory = {kind: laws for kind, laws in inventory.items() if kind in packages}
@@ -532,15 +599,9 @@ def main():
                 json.dumps({name: probes[name] for name in names if name in probes}) + '\n')
         print('\n'.join(names))
         return
-    if not args.compiler or not args.work or (args.seeds is not None and args.seeds <= 0):
-        parser.error('preparation needs --compiler and --work, with a positive --seeds override')
-    if bool(args.runtime) != bool(args.recording_runtime):
-        parser.error('--runtime and --recording-runtime must be supplied together')
     build = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     runtime = args.runtime.resolve(strict=True) if args.runtime else None
     recording_runtime = args.recording_runtime.resolve(strict=True) if args.recording_runtime else None
-    work = args.work.resolve()
-    work.mkdir()
     results = args.nightly_results or args.prepare_results
     if results is not None:
         results = results.resolve(strict=True)
@@ -559,7 +620,8 @@ def main():
             planned += len(group)
             laws.extend(prepare(args.compiler.resolve(), work, kind, group, args.jobs, args.seeds,
                                 build, runtime, recording_runtime, results, probes=probes,
-                                defer_probe_gate=args.nightly_results is not None))
+                                defer_probe_gate=args.nightly_results is not None,
+                                source=(external or {}).get(kind)))
     if args.nightly_results is not None:
         laws.extend(prepare(args.compiler.resolve(), work, 'canary', {CANARY: None}, args.jobs,
                             args.seeds, build, runtime, recording_runtime, results, defer_probe_gate=True))
