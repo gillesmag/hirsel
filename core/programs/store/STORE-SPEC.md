@@ -516,6 +516,14 @@ It runs `body` under `bound steps steps` (MEM-30) on a working transaction, so a
 
 No program or law may depend on the constant, which differs between engines and optimisation levels (MEM-30, SEM-8): a law checks the threshold by searching for it on one build, then that a bound one step lower is refused without running `body`, and that an overrun leaves the caller nothing.
 
+#### Session transaction identity
+
+Runner uses the Store ID, branch and version from `info(mut tx).id` in the
+attempt that admits a session. Its application writes and cleanup obligation
+commit together. The ID becomes visible to Runner after durability. The
+disconnect transaction commits application cleanup and deletion of the
+obligation together. Reopening a Store recovers both sides of each commit.
+
 #### Volatile output of an emitting transaction
 
 An emitting attempt owns its output draft alongside its writes. A successful nested

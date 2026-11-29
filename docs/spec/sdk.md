@@ -399,6 +399,10 @@ Recovery state stores an installation ID and a fencing generation. Generation
 validation and each work send share the installation lock. Missing stream records
 fence the generation. A pending request keeps its original Caller.
 
+Close 4403 rejects readiness and outstanding call promises with `ConnectDenied`.
+The client retains durable pending calls, keeps the bound credential, and waits
+for an explicit reconnect.
+
 A client sends Call items within the calls and bytes granted for its connection
 epoch. It sends a Window with its demand when the head does not fit. A
 WindowRefused for the current head ends that call with its size and the maximum.

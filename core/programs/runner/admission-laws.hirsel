@@ -975,3 +975,187 @@ pub fn hold_session_mismatch_reply(take seed: (Sender[HeadInput], Receiver[HeadI
         result.unwrap(channel.send(head, take message))
     }
 }
+
+fn storm_connect(mut tx: store.Tx, h: HttpLawHandles, who: Caller, id: SessionId) -> Result[(),
+    ConnectRefusal] {
+    let valid = result.unwrap(ingress.caller((), http_law_credential()))
+    if who != valid.caller { return Error(Denied) }
+    result.unwrap(store.put(mut tx, h.counter, id.version + 100u64, 1u64))
+    Ok(())
+}
+
+fn storm_disconnect(mut tx: store.Tx, h: HttpLawHandles, _who: Caller, id: SessionId,
+    _why: CloseCause) -> Result[(), store.Error] {
+    if store.fetch(tx, h.counter, id.version + 100u64)? != Some(1u64) {
+        return Error(Changed("duplicate or unadmitted cleanup"))
+    }
+    store.put(mut tx, h.counter, id.version + 100u64, 2u64)
+}
+
+fn storm_place(mut reg: Registry[(), HttpLawHandles]) -> Result[(), RegisterError] {
+    http_law_place(mut reg)?
+    on_connect(mut reg, code.describe(storm_connect), 65536u64, DEFAULT_STEPS)?
+    on_disconnect(mut reg, code.describe(storm_disconnect), 65536u64, DEFAULT_STEPS)
+}
+
+type StormFront: send {
+    head: Sender[HeadInput],
+    publisher: Sender[PubIn],
+    limits: Sender[AdmissionAsk],
+    tasks: Tasks,
+    clock: Clock,
+    random: Random
+}
+
+fn storm_wire(take job: (StormFront, Intake, Sender[ServeInput], Receiver[ServeInput])) waits {
+    let (take front, take intake, take to, take inbox) = take job
+    let reg = result.unwrap(placed(code.describe(storm_place), HTTP_LAW_PLACE_BYTES))
+    let binds = ingress.bind_task(front.tasks)
+    let config = storm_wire_config()
+    let term = intake_owner_bytes(intake) + 65536u64
+    let make: scoped[view] fn() -> Service[WireSession[()]] = fn() -> Service[WireSession[()]] {
+        wire_service_seed(front.random, http_law_bind(binds), front.head, front.clock, front.tasks,
+            config, string.new())
+    }
+    let transport = ServeTransport(listener: take intake, config, window: operator.call_window(
+        operator.defaults()), tasks: front.tasks, clock: front.clock, limit: 3u64,
+        room_owner_bytes: 0u64, bind_owner_bytes: term, proxies: list.new(), publisher: channel.sender(
+        front.publisher), inbox: take inbox, to: take to)
+    let state = new_session_owners(front.head, front.limits)
+    result.unwrap(serve_sockets(take transport, None, make, wire_allocator(take reg,
+        HTTP_LAW_PLACE_BYTES), Some(take state), wire_hooked))
+    stop_grants(Some(take binds))
+}
+
+fn storm_wire_config() -> WireConfig {
+    let mut config = wire_defaults(1048576u64)
+    config.n_pool = 33554432u64
+    take config
+}
+
+fn storm_http(take job: (StormFront, Listener, Receiver[u64])) waits {
+    let (take front, take listener, take stop) = take job
+    let reg = result.unwrap(placed(code.describe(storm_place), HTTP_LAW_PLACE_BYTES))
+    let (endpoint, take relaying) = result.unwrap(start_relay(reg, front.head, front.publisher,
+        front.clock, front.tasks, RelayConfig(http_max: 2u64, sends_max: 2u64, positions_max: 1u64,
+        arg_max: HTTP_LAW_ARG_MAX)))
+    let binds = ingress.bind_task(front.tasks)
+    let builder: std.router.Builder[HttpConnection[(), HttpLawHandles]] = std.router.builder()
+    let (take routes, plans) = result.unwrap(http_router(reg, None, take builder))
+    let (to, take owner) = start_http_sessions(front.tasks, front.head, front.limits, 3u64)
+    let make: scoped[view] fn() -> HttpConnection[(), HttpLawHandles] = fn() -> HttpConnection[(), HttpLawHandles] {
+        let registered = result.unwrap(placed(code.describe(storm_place), HTTP_LAW_PLACE_BYTES))
+        let mut state = http_connection(take registered, arc.share(plans), http_law_bind(binds),
+            relay_endpoint(endpoint), front.random, front.clock, front.tasks, 65536u64)
+        state.sessions = Some(box.new(HttpSessions(to: channel.sender(to), phase: latest.new(arc.new(Vacant)))))
+        take state
+    }
+    let mut listeners: List[Listener] = list.new()
+    list.push(mut listeners, take listener)
+    result.unwrap(http_serve_connections(take listeners, front.clock, front.tasks, http_law_config(),
+        take routes, 2097152u64, make, Some(take stop)))
+    result.unwrap(channel.send(to, ServeRetire))
+    result.unwrap(task.join(take owner))
+    stop_grants(Some(take binds))
+    let _ = task.cancel_join(take relaying)
+}
+
+fn storm_post(n: Net, c: Clock, addr: Addr, credential: Bytes, birth: u64) -> HttpLawReply waits {
+    http_law_post(n, c, addr, "/generated", credential, http_law_stream(birth, 7u32), 0u64,
+        b"{\"request\":\"Unit\"}", 1000u32)
+}
+
+fn storm_drive(take job: (Sender[HeadInput], Sender[PubIn], Tasks, Net, Clock, Random)) waits {
+    let (take head, take pub_to, tasks, net, time, random) = take job
+    let (arrival_time, ticks) = provide.clock(0u64, 0u64)
+    let mut refill_hand = take ticks
+    let (limits, take limiter) = start_admission_owner(tasks, arrival_time, 3u64)
+    let front = scoped fn() -> StormFront {
+        StormFront(head: channel.sender(head), publisher: channel.sender(pub_to),
+            limits: channel.sender(limits), tasks, clock: time, random)
+    }
+    let address = Addr(ip: V4(0x7f000001u32), port: 0u16)
+    let (take ws, ws_addr) = result.unwrap(host.listen(net, address, 8u16))
+    let (take http, http_addr) = result.unwrap(host.listen(net, address, 8u16))
+    let (dialer, dials) = result.unwrap(std.wsock.dials(3u64))
+    let (ws_to, ws_in): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(64u64)
+    let (dial_to, dial_in): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(64u64)
+    let (http_stop, stop): (Sender[u64], Receiver[u64]) = channel.new(1u64)
+    let ws_task = task.spawn(tasks, bytes 67108864u64, (front(), Sockets(take ws),
+        channel.sender(ws_to), take ws_in), storm_wire)
+    let dial_task = task.spawn(tasks, bytes 67108864u64, (front(), Dials(take dials),
+        channel.sender(dial_to), take dial_in), storm_wire)
+    let http_task = task.spawn(tasks, bytes 33554432u64, (front(), take http, take stop), storm_http)
+    let config = storm_wire_config()
+    let keys = http_law_keys(result.unwrap(placed(code.describe(storm_place), HTTP_LAW_PLACE_BYTES)))
+    let client = result.unwrap(wire_client.connect(tasks, net, ws_addr, time, random, keys,
+        Some(http_law_credential()), config.socket))
+    let stalled = result.unwrap(std.wsock.local_client(dialer, config.socket, time, random))
+    let birth = host.wall_ms(time)
+    let policy = storm_post(net, time, http_addr, b"denied-token-123", birth)
+    if policy.status != 403u16 || list.len(policy.body) != 0u64 { fail("HTTP hook denial") }
+    for _ in 0u64 .. 61u64 {
+        if storm_post(net, time, http_addr, b"bad", birth).status != 401u16 {
+            fail("admission ran out before the shared burst of 64")
+        }
+    }
+    if storm_post(net, time, http_addr, http_law_credential(), birth).status != 503u16 {
+        fail("HTTP bypassed the shared burst")
+    }
+    if let Error(Http(503u16)) = std.wsock.local_client(dialer, config.socket, time, random) {} else {
+        fail("dial bypassed the shared burst")
+    }
+    if let Error(Http(503u16)) = wire_client.connect(tasks, net, ws_addr, time, random, keys,
+        Some(http_law_credential()), config.socket) {} else { fail("socket bypassed the shared burst") }
+    if http_law_count(http_law_wire(client, http_law_stream(birth, 9u32), 0u64, 0u32, 1000u32,
+        b"\x00\x00\x00\x00")) != 1u64 { fail("storm starved an admitted call") }
+    let _ = wire_client.close(take client)
+    drop(take stalled)
+    result.unwrap(channel.send(ws_to, ServeRetire))
+    result.unwrap(task.join(take ws_task))
+    clock.advance_to(mut refill_hand, 15624999u64)
+    if storm_post(net, time, http_addr, http_law_credential(), birth).status != 503u16 {
+        fail("a close or fractional tick refunded a token")
+    }
+    clock.advance_to(mut refill_hand, 15625000u64)
+    let next = storm_post(net, time, http_addr, http_law_credential(), birth)
+    if next.status != 200u16 || next.body != b"\"2\"" || next.replayed {
+        fail("a rejected call ran or the first refill was unavailable")
+    }
+    if storm_post(net, time, http_addr, b"bad", birth).status != 503u16 {
+        fail("one tick admitted two requests")
+    }
+    clock.advance_to(mut refill_hand, 1015625000u64)
+    let mut incomplete: List[std.wsock.Connected] = list.new()
+    for _ in 0u64 .. 3u64 {
+        list.push(mut incomplete, result.unwrap(std.wsock.local_client(dialer, config.socket, time, random)))
+    }
+    if storm_post(net, time, http_addr, b"bad", birth).status != 503u16 {
+        fail("unfinished handshakes did not occupy the three Place slots")
+    }
+    drop(take incomplete)
+    result.unwrap(channel.send(dial_to, ServeRetire))
+    result.unwrap(task.join(take dial_task))
+    if storm_post(net, time, http_addr, b"bad", birth).status != 401u16 { fail("drain leaked a slot") }
+    result.unwrap(channel.send(http_stop, std.clock.deadline_after_ms(host.mono_ns(time), 1000u64)))
+    result.unwrap(task.join(take http_task))
+    drop(take limits)
+    result.unwrap(task.join(take limiter))
+    result.unwrap(channel.send(head, HeadFinish))
+}
+
+@test
+fn lifecycle_mixed_transport_storm(time: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(), String] waits {
+    let info = store.writer_opening(Memory, 33554432u64, store.default_settings())
+    let db = result.unwrap(store.memory(time, random, info))
+    let (head, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(32u64)
+    let mail = result.unwrap(mailbox(16u64))
+    let work = task.spawn(tasks, bytes 201326592u64, (take head, post(mail), tasks, net, time, random), storm_drive)
+    result.unwrap(place_head(take db, code.describe(storm_place), HTTP_LAW_PLACE_BYTES, None,
+        code.describe(http_law_schema), take inbox, take mail, tasks, 1048576u64))
+    match task.join(take work) {
+        Ok(()) => Ok(()),
+        Error(Failed(causes)) => Error(http_law_cause(causes)),
+        Error(Cancelled(causes)) => Error(http_law_cause(causes)),
+    }
+}

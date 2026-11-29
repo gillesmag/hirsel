@@ -113,7 +113,8 @@ function lose(phase: Dormant, loss: Loss, ctx: StepContext): Transition {
   switch (loss.tag) {
     case 'ConnectDenied':
       return change({tag: 'ConnectDenied', epoch, backoff, credential}, ...teardown,
-        {tag: 'State', state: 'ConnectDenied'}, {tag: 'RejectReady', code: 'ConnectDenied'});
+        {tag: 'State', state: 'ConnectDenied'}, {tag: 'RejectCalls', code: 'ConnectDenied'},
+        {tag: 'RejectReady', code: 'ConnectDenied'});
 
     case 'Transient':
       return change({tag: 'Backoff', epoch, backoff: nextBackoff(backoff), credential}, ...teardown,
