@@ -573,6 +573,16 @@ def main():
         # slot ring (STORE-SPEC §3.3b) instead of running inline on a tied thread.
         env |= {'HIRSEL_UNTIED': '1'}
         rows = []
+        samples = out / f'samples{suffix}{"-fsync" if args.fsync else ""}.json'
+
+        def keep(row):
+            # Rewrite the samples after every rung, so a killed tier keeps the rungs it finished.
+            rows.append(row)
+            partial = samples.with_name(samples.name + '.partial')
+            partial.write_text(json.dumps(rows, indent=2) + '\n')
+            partial.replace(samples)
+
+        samples.write_text('[]\n')
         with ExitStack() as locks:
             if not args.unshielded:
                 for name in ('core-llvm-905-measure.lock', 'hirsel-langarena-measure.lock'):
@@ -585,7 +595,7 @@ def main():
                             with hold(REGIMES, BOARD) if args.timing_hold else nullcontext():
                                 row = bl15_sample(out / (profile + suffix), host, out, env, follower, deadlines['BL15'])
                             row.update(profile=profile, artifacts=identity)
-                            rows.append(row)
+                            keep(row)
                             (out / (row['tag'] + '-sample.json')).write_text(json.dumps(row, indent=2) + '\n')
                             print(row['tag'], json.dumps(row), flush=True)
                         continue
@@ -594,7 +604,7 @@ def main():
                             for burst in (1, 8, 64):
                                 for stores in (1, 4):
                                     row = burst_sample(out / (profile + suffix), host, out, env, width, burst, stores, deadlines['RB'])
-                                    rows.append(row)
+                                    keep(row)
                                     (out / (row['tag'] + '-sample.json')).write_text(json.dumps(row, indent=2) + '\n')
                                     print(row['tag'], json.dumps(row), flush=True)
                         continue
@@ -645,10 +655,9 @@ def main():
                                 row['allocations'] = None
                                 row['complete'] = False
                                 row['censored'] = row['censored'] or str(error)
-                        rows.append(row)
+                        keep(row)
                         (out / (tag + '-sample.json')).write_text(json.dumps(row, indent=2) + '\n')
                         print(tag, json.dumps(row), flush=True)
-        (out / f'samples{suffix}{"-fsync" if args.fsync else ""}.json').write_text(json.dumps(rows, indent=2) + '\n')
         return int(not all(row['complete'] for row in rows))
     return 0
 

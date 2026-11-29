@@ -11,6 +11,7 @@ import tempfile
 
 import board
 import build
+from checkbox_server import private_server
 import receipt
 from bench_cpus import add_cpu_sets, positive_int, sibling_cpus, smt_activity, validate_cpu_sets
 
@@ -44,7 +45,7 @@ def sample(work, output, snapshots, prepared, mode, clients, server_cpu, loader_
     command = checkbox.command(executable, address, [])
     output.mkdir()
     try:
-        with board.private_server(command, address, output, env, server_cpu) as pid:
+        with private_server(command, address, output, env, server_cpu) as pid:
             load = [tools / "wire-load", mode, "--url", f"ws://{address}/hirsel", "--wants", wants,
                     "--clients", str(clients), "--server-pid", str(pid), "--server-snapshots", snapshots]
             result = subprocess.run(["taskset", "-c", str(loader_cpu), board.CAP, *load], env=env, capture_output=True)

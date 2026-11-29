@@ -1,5 +1,6 @@
 #!/bin/bash
-# Resolve the host toolchain delegates used by the nightly board under a minimal service PATH.
+# Resolve the host toolchain delegates used by the nightly board under a minimal service PATH,
+# and bound each board stage's wall time (run_stage).
 
 board_append_path() {
   local board_path=$1
@@ -62,6 +63,40 @@ board_environment() {
     export BOARD_NPM=$tool_path
     board_prepend_path "${tool_path%/*}"
   fi
+}
+
+# run_stage NAME BUDGET COMMAND...: run one board stage for at most BUDGET seconds. The stage runs
+# in its own process group with stdin closed. Past its budget the group gets SIGTERM, then SIGKILL
+# a minute later; run_stage logs the overrun to $run/run.log and returns 124, so an overrun stage
+# is its own red and the stages after it still run. Otherwise it returns the stage's status.
+run_stage() {
+  local name=$1 budget=$2 stage watchdog status=0 marker
+  shift 2
+  marker=$(mktemp -u "${run:?}/.over-budget-XXXXXX")
+  set -m
+  "$@" </dev/null &
+  stage=$!
+  { sleep "$budget"
+    : >"$marker"
+    kill -TERM -- "-$stage"
+    sleep 60
+    kill -KILL -- "-$stage"
+  } </dev/null >/dev/null 2>&1 &
+  watchdog=$!
+  set +m
+  wait "$stage" || status=$?
+  if [[ -e $marker ]]; then
+    # Until the group is empty, the watchdog stays to kill whatever outlived SIGTERM.
+    while kill -0 -- "-$stage" 2>/dev/null && kill -0 "$watchdog" 2>/dev/null; do
+      sleep 1
+    done
+    status=124
+    rm -f -- "$marker"
+    printf '%s exceeded its %s s budget.\n' "$name" "$budget" >>"$run/run.log"
+  fi
+  kill -- "-$watchdog" 2>/dev/null || true
+  wait "$watchdog" 2>/dev/null || true
+  return "$status"
 }
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then

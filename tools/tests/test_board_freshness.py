@@ -534,6 +534,19 @@ esac
                         self.assertIn("Laws (exit 1)", hook)
                         self.assertNotIn("service startup", hook)
 
+    def test_stage_over_budget_is_killed_and_is_its_own_red(self):
+        with tempfile.TemporaryDirectory() as directory:
+            run = Path(directory)
+            script = (f"source {shlex.quote(str(TOOLS / 'board-environment.sh'))}; run={shlex.quote(directory)}; "
+                      "run_stage hung 1 bash -c 'sleep 300 & echo $! >grandchild; wait'; echo \"hung $?\"; "
+                      "run_stage next 60 true; echo \"next $?\"")
+            started = time.monotonic()
+            result = subprocess.run(["bash", "-c", script], cwd=run, capture_output=True, text=True, timeout=120)
+            self.assertLess(time.monotonic() - started, 30)
+            self.assertEqual(result.stdout.splitlines(), ["hung 124", "next 0"], result.stderr)
+            self.assertIn("hung exceeded its 1 s budget.", (run / "run.log").read_text())
+            self.assertFalse(Path(f"/proc/{(run / 'grandchild').read_text().strip()}").exists())
+
     def test_service_failure_appends_to_dated_alerts(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)

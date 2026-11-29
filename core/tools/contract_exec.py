@@ -121,9 +121,17 @@ def first_stop(product):
     return product.get('stopped') or 'native product unavailable without a diagnostic'
 
 
-def wait_load():
+WAIT_LOAD_S = 1800
+
+
+def wait_load(limit_s=WAIT_LOAD_S):
+    """Wait until the host's 1-minute load is at most 32. Raise TimeoutError after `limit_s` seconds,
+    so a busy host fails the step instead of stalling it before any deadline starts."""
+    deadline = time.monotonic() + limit_s
     printed = False
-    while os.getloadavg()[0] > 32:
+    while (load := os.getloadavg()[0]) > 32:
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f'host load stayed above 32 for {limit_s} s (now {load:.1f}); no build started')
         if not printed:
             print('waiting: host load exceeds 32; no build started', flush=True)
             printed = True

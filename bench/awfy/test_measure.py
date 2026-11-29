@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 from pathlib import Path
@@ -151,6 +152,25 @@ class BoardCompletion(unittest.TestCase):
             details = board.report["instruction_comparison"]["details"]
             self.assertIn("compile/LangArena edit MISSING (not measured on this board)", details)
             self.assertTrue(any(line.startswith("awfy/Bounce") and line.endswith(" FAIL") for line in details))
+
+    def test_stage_over_budget_is_a_missing_row_with_its_reason(self):
+        with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            out = Path(temp)
+            board = self.board_fixture(out)
+            board.report["rows"] = [row for row in board.report["rows"] if row["goal"] != board_counters.TMPFS_STORE]
+            pid_file = out / "grandchild.pid"
+            hung = ["sh", "-c", f"sleep 300 & echo $! > {pid_file}; wait"]
+            started = time.monotonic()
+            board.attempt("Store VM counters", subprocess.run, hung, budget=1, goals=(board_counters.TMPFS_STORE,))
+            self.assertLess(time.monotonic() - started, 30)
+            self.assertFalse(Path(f"/proc/{pid_file.read_text().strip()}").exists())
+            self.assertNotEqual(board.finish(), 0)
+            report = json.loads((out / "board.json").read_text())
+            self.assertIn("over its 1 s budget", report["failures"]["Store VM counters"])
+            self.assertTrue(all(row["status"] == "missing" for row in report["expected_rows"]
+                                if row["goal"] == board_counters.TMPFS_STORE))
+            self.assertIn("Store phases (tmpfs)/dev/R4/i0: missing (Store VM counters: over its 1 s budget)",
+                          (out / "board.md").read_text())
 
     def test_refused_row_does_not_hide_a_regression(self):
         with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):

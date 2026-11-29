@@ -73,9 +73,11 @@ def render(report, expected, density_goal):
     if report["failures"]:
         lines += ["", "## Incomplete samples", ""]
         lines += [f"- {label}: {reason}" for label, reason in report["failures"].items()]
-    missing = [f"{row['goal']}/{row['row']}" for row in expected if row["status"] == "missing"]
+    reasons = report.get("missing_reasons", {})
+    missing = [f"- {row['goal']}/{row['row']}: missing" + (f" ({reasons[row['goal']]})" if row["goal"] in reasons else "")
+               for row in expected if row["status"] == "missing"]
     if missing:
-        lines += ["", "## Missing rows (each one is red)", "", *[f"- {label}: missing" for label in missing]]
+        lines += ["", "## Missing rows (each one is red)", "", *missing]
     if "exit_status" in report:
         lines += ["", f"Board exit status {report['exit_status']}"]
     lines += ["", "## Nightly instructions and peak RSS comparison", ""]

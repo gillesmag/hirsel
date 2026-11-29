@@ -33,6 +33,11 @@ BOAT = ROOT / "tools/boat-dispatch"
 STORE_VM_TTL = 900 + int(store_disk_bench.FSYNC_DEADLINE_S) + len(store_disk_bench.PROFILES) * int(sum(
     store_disk_bench.DEADLINES_S[phase] * len(store_disk_bench.phase_indexes(phase))
     for phase in store_disk_bench.PHASES))
+# Wall-clock budgets in seconds. The store VM tier adds the two profiles' preparation build to the
+# VM's lifetime. The whole counter tier is bounded below the sum of its stages: about an hour for the
+# others on top of a store VM tier that runs to its budget.
+STORE_VM_BUDGET = STORE_VM_TTL + 3600
+BUDGET = STORE_VM_BUDGET + 7200
 JOBS = 4
 BUNDLE = "//:hirsel-toolchain"
 NOTES_ORIGIN = "https://github.com/hirsel-lang/lash-hirsel.git"
@@ -265,14 +270,21 @@ def store_vm_rows(board, out, env, artifacts):
                    f"[ \"$(stat -f -c %T \"$disk\")\" != tmpfs ] && rm -rf {guest}/host && ln -s \"$disk\" {guest}/host && "
                    f"taskset -c \"$(($(nproc) - 1))\" {bench} --fsync; cp {guest}/samples-fsync.json work/; "
                    f"exit $status; }}")
-        run_script(BOAT, out, env, "--ttl", str(STORE_VM_TTL), "--log-dir", out.with_name(f"{out.name}-boat-logs"),
-                   "--bundle-cache", scratch / "cache", "--fetch", f"work/samples.json:{out}",
-                   "--fetch", f"work/samples-fsync.json:{out}", "board-store-disk", bundle, command,
-                   allow_gate_fail=True)
-        samples = receipt.read(out / "samples.json")
+        failure = None
+        try:
+            run_script(BOAT, out, env, "--ttl", str(STORE_VM_TTL), "--log-dir", out.with_name(f"{out.name}-boat-logs"),
+                       "--bundle-cache", scratch / "cache", "--fetch", f"work/samples.json:{out}",
+                       "--fetch", f"work/samples-fsync.json:{out}", "board-store-disk", bundle, command,
+                       allow_gate_fail=True)
+        except RuntimeError as error:
+            failure = error
+    # The guest rewrites its samples after every rung: a failed tier still reports the rungs it finished.
+    if failure is None or (out / "samples.json").exists():
         fsync = receipt.read(out / "samples-fsync.json") if (out / "samples-fsync.json").exists() else []
-    store_samples(board, out, TMPFS_STORE, samples)
-    store_samples(board, out.with_name(f"{out.name}-fsync"), FSYNC_STORE, fsync)
+        store_samples(board, out, TMPFS_STORE, receipt.read(out / "samples.json"))
+        store_samples(board, out.with_name(f"{out.name}-fsync"), FSYNC_STORE, fsync)
+    if failure is not None:
+        raise failure
 
 
 def store_values(goal, row):
@@ -416,14 +428,22 @@ def collect(board, artifact_file, artifacts):
     out.mkdir()
     env = build.capped_env(out, "2G", str(JOBS)) | {"LC_ALL": "C"}
     board.report["counter_identity"] = identity()
-    board.attempt("RTP counters", rtp_row, board, out / "rtp", env)
-    board.attempt("SRTP counters", media_rows, board, out / "srtp", env, "SRTP", "--mode", "both")
-    board.attempt("TURN counters", media_rows, board, out / "turn", env, "TURN", "--counters-only")
+    board.attempt("RTP counters", rtp_row, board, out / "rtp", env, budget=900, goals=("RTP",))
+    board.attempt("SRTP counters", media_rows, board, out / "srtp", env, "SRTP", "--mode", "both",
+                  budget=900, goals=("SRTP",))
+    board.attempt("TURN counters", media_rows, board, out / "turn", env, "TURN", "--counters-only",
+                  budget=900, goals=("TURN",))
     board.attempt("Memory Store counters", store_rows, board, out / "store", env,
-                  artifact_file, "Memory Store", "store_bench", "--only-language", "hirsel")
-    board.attempt("Store VM counters", store_vm_rows, board, out / "store-disk", env, artifact_file)
-    board.attempt("Multicore S0 counters", multicore_rows, board, out / "s0", env, artifacts)
-    toolchain = board.attempt("Counter toolchain build", lambda: build_outputs([BUNDLE], threads=JOBS)[BUNDLE])
+                  artifact_file, "Memory Store", "store_bench", "--only-language", "hirsel",
+                  budget=7200, goals=("Memory Store",))
+    board.attempt("Store VM counters", store_vm_rows, board, out / "store-disk", env, artifact_file,
+                  budget=STORE_VM_BUDGET, goals=(TMPFS_STORE, FSYNC_STORE))
+    board.attempt("Multicore S0 counters", multicore_rows, board, out / "s0", env, artifacts,
+                  budget=3600, goals=("Multicore S0",))
+    toolchain = board.attempt("Counter toolchain build", lambda: build_outputs([BUNDLE], threads=JOBS)[BUNDLE],
+                              budget=7200, goals=("Notes release", CHURN))
     if toolchain:
-        board.attempt("Notes release counters", notes_rows, board, out / "notes", env, toolchain)
-        board.attempt("Place churn counters", churn_row, board, out / "place-churn", env, toolchain)
+        board.attempt("Notes release counters", notes_rows, board, out / "notes", env, toolchain,
+                      budget=3600, goals=("Notes release",))
+        board.attempt("Place churn counters", churn_row, board, out / "place-churn", env, toolchain,
+                      budget=1800, goals=(CHURN,))

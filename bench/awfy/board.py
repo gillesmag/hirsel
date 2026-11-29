@@ -13,7 +13,6 @@ from pathlib import Path
 import re
 import shutil
 import shlex
-import signal
 import socket
 import subprocess
 import sys
@@ -35,6 +34,8 @@ import receipt
 from board_baseline import rows_by_label
 from checkbox_gate import CHECKBOX_CLIENTS, checkbox_changes, process_rss_bytes, session_rss_sample
 from receipt import measurement_slot, write as write_json
+from stage_budget import OverBudget, stage_budget, stop_overrun
+from checkbox_server import private_server
 from timing_shield import BOARD as LOCK, REGIMES, hold, measurement_affinity
 from comparison import SPECTRALNORM, SPECTRALNORM_CHECKSUM, spectralnorm_marker
 from bench_cpus import add_cpu_sets, sibling_cpus, smt_activity, validate_cpu_sets
@@ -94,6 +95,11 @@ def load(name, path):
 place_density = load("place_density", ROOT / "bench/place-density/run.py")
 EXPECTED = {**awfy_measure.EXPECTED, "Startup": tuple(label for _, label in STARTUP.values()),
             place_density.GOAL: (place_density.ROW,), **board_counters.EXPECTED, "S4": tuple(board_rows.S4_COUNTS)}
+AWFY_GOALS = ("AWFY original", "AWFY pool/index", "Size")
+COUNTER_GOALS = tuple(board_counters.EXPECTED)
+# Wall-clock budget of the whole board in seconds: the counter tier, then about 2.5 h of builds and matched rows.
+# tools/nightly-board.sh gives the board.py stage half an hour more, so this budget fires first and writes the report.
+BUDGET = board_counters.BUDGET + 9000
 
 
 def git(directory, *args):
@@ -345,13 +351,27 @@ class Board:
                                     "notes": notes})
         self.save()
 
-    def attempt(self, label, operation, *args):
+    def attempt(self, label, operation, *args, budget, goals=()):
+        """Run one stage under its wall-clock budget in seconds. A failed or overrun stage is a failure
+        named by its label, and each row of `goals` it left unmeasured is missing with that reason."""
         try:
-            return operation(*args)
+            with stage_budget(label, budget):
+                return operation(*args)
+        except OverBudget as error:
+            if error.label != label:
+                raise
+            stop_overrun(error.processes)
+            self.fail(label, error, goals)
         except (ValueError, OSError, RuntimeError, KeyError, subprocess.SubprocessError) as error:
-            print(f"{label}: {error}", file=sys.stderr, flush=True)
-            self.report["failures"][label] = str(error)
-            self.save()
+            self.fail(label, error, goals)
+
+    def fail(self, label, error, goals):
+        print(f"{label}: {error}", file=sys.stderr, flush=True)
+        self.report["failures"][label] = str(error)
+        reasons = self.report.setdefault("missing_reasons", {})
+        for goal in goals:
+            reasons.setdefault(goal, f"{label}: {error}")
+        self.save()
 
 
 def sample_runtime(row, commands, directory, samples_dir, env, siblings, index, label, *, extended=False):
@@ -823,56 +843,6 @@ def prepare_checkbox(out, artifacts, env, *, wire_tools=None, jobs=2):
     return checkbox, executable, address, wants, wire_tools
 
 
-def owns_listener(pid, address):
-    process = Path(f"/proc/{pid}")
-    port = f"{int(address.rsplit(':', 1)[1]):04X}"
-    with (process / "net/tcp").open() as sockets:
-        next(sockets)
-        listening = {f"socket:[{fields[9]}]" for fields in map(str.split, sockets)
-                     if fields[1] == f"0100007F:{port}" and fields[3] == "0A"}
-    for descriptor in (process / "fd").iterdir():
-        try:
-            if str(descriptor.readlink()) in listening:
-                return True
-        except FileNotFoundError:
-            continue
-    return False
-
-
-@contextmanager
-def private_server(command, address, out, env, cpu):
-    pidfile = out / "server.pid"
-    boot = ["sh", "-c", 'echo "$$" > "$1"; shift; exec "$@"', "checkbox-board", pidfile]
-    with (out / "server.log").open("wb") as log:
-        with subprocess.Popen(["taskset", "-c", str(cpu), CAP, *boot, *command],
-                              cwd=ROOT, env=env, stdout=log, stderr=log) as process:
-            while not pidfile.exists() and process.poll() is None:
-                time.sleep(0.05)
-            pid = int(pidfile.read_text()) if pidfile.exists() else None
-            try:
-                expected = Path(command[0]).resolve()
-                while process.poll() is None:
-                    try:
-                        if pid is not None and Path(f"/proc/{pid}/exe").resolve() == expected and owns_listener(pid, address):
-                            break
-                    except FileNotFoundError:
-                        pass
-                    time.sleep(0.05)
-                else:
-                    raise RuntimeError(f"private checkbox server exited before listen: {process.returncode}")
-                yield pid
-            finally:
-                if process.poll() is None and pid is not None:
-                    try:
-                        comm = subprocess.run(["ps", "-o", "comm=", "-p", str(pid)],
-                                              capture_output=True, text=True)
-                        if (comm.stdout.strip() == Path(command[0]).name[:15]
-                                and Path(f"/proc/{pid}/exe").resolve() == Path(command[0]).resolve()):
-                            os.kill(pid, signal.SIGTERM)
-                    except ProcessLookupError:
-                        pass
-
-
 def checkbox_rows(board, out, prepared, server_cpu, loader_cpu, *, extended=False):
     checkbox, executable, address, wants, tools = prepared
     env = build.capped_env(out)
@@ -1036,45 +1006,53 @@ def run_board(board, args):
     # The counter tier shares artifacts with the matched rows but runs without a timing hold.
     os.sched_setaffinity(0, args.unshielded_affinity)
     try:
-        board.attempt("Nightly counters", board_counters.collect, board, artifact_file, artifacts)
+        board.attempt("Nightly counters", board_counters.collect, board, artifact_file, artifacts,
+                      budget=board_counters.BUDGET, goals=COUNTER_GOALS)
     finally:
         os.sched_setaffinity(0, args.build_cpus)
     goose = prepare_goose(out, args, env, jobs=2)
     awfy = out / "awfy"
     awfy_ready = board.attempt("AWFY build", lambda: prepare_awfy(
-        awfy, args, goose, artifact_file, env, matched=True))
+        awfy, args, goose, artifact_file, env, matched=True), budget=3600, goals=AWFY_GOALS)
     arena_dir = out / "arena"
-    arena_rows = board.attempt("LangArena build", prepare_arena, arena_dir, args, goose, artifacts, env)
+    arena_rows = board.attempt("LangArena build", prepare_arena, arena_dir, args, goose, artifacts, env,
+                              budget=3600, goals=("LangArena", "Startup", "Compile"))
     compile_dir = out / "compile"
-    compile_ready = board.attempt("Compile preparation", prepare_compile, compile_dir, artifacts, env)
+    compile_ready = board.attempt("Compile preparation", prepare_compile, compile_dir, artifacts, env,
+                                  budget=3600, goals=("Compile",))
     checkbox_dir = out / "checkbox"
-    checkbox_ready = board.attempt("Checkbox build", prepare_checkbox, checkbox_dir, artifacts, env)
-    board.attempt("Place density", place_density_row, board, args)
+    checkbox_ready = board.attempt("Checkbox build", prepare_checkbox, checkbox_dir, artifacts, env,
+                                   budget=3600, goals=("Checkbox",))
+    board.attempt("Place density", place_density_row, board, args, budget=3600,
+                  goals=(place_density.GOAL,))
     with hold(REGIMES, args.lock):
         require_comparison_window()
         os.sched_setaffinity(0, {args.measure_cpus[0]})
         if awfy_ready:
-            board.attempt("AWFY measurement", awfy_rows, board, awfy, args.awfy, tools)
+            board.attempt("AWFY measurement", awfy_rows, board, awfy, args.awfy, tools, budget=7200,
+                          goals=AWFY_GOALS)
         if arena_rows:
             fixture = arena_dir / "one-iteration.json"
             startup_rows = [dict(row, iterations=1, warmup_iterations=0, checksum=0)
                             for row in arena_rows]
             board.attempt("LangArena one-iteration fixture",
-                          arena.oracle, arena_dir, arena_dir / "rust", startup_rows)
+                          arena.oracle, arena_dir, arena_dir / "rust", startup_rows, budget=1800,
+                          goals=("LangArena", "Startup", "Compile"))
             if "LangArena one-iteration fixture" not in board.report["failures"]:
                 board.attempt("LangArena startup", lambda: runtime_rows(
-                    board, "arena", arena_dir, None, tools, config=fixture, startup=True))
+                    board, "arena", arena_dir, None, tools, config=fixture, startup=True), budget=3600, goals=("Startup",))
                 if compile_ready:
                     board.attempt("Compile measurement", compile_rows, board, compile_dir, compile_ready,
-                                  fixture, tools)
+                                  fixture, tools, budget=5400, goals=("Compile",))
             board.attempt("LangArena runtime", lambda: runtime_rows(
-                board, "arena", arena_dir, None, tools, config=arena_dir / "run.js"))
+                board, "arena", arena_dir, None, tools, config=arena_dir / "run.js"), budget=7200,
+                          goals=("LangArena",))
         elif compile_ready:
             board.report["failures"]["Compile measurement"] = "no one-iteration Spectralnorm fixture"
         if checkbox_ready:
             os.sched_setaffinity(0, args.measure_cpus[:2])
             board.attempt("Checkbox measurement", checkbox_rows, board, checkbox_dir, checkbox_ready,
-                          *args.measure_cpus[:2])
+                          *args.measure_cpus[:2], budget=3600, goals=("Checkbox",))
 
 
 def require_comparison_window():
@@ -1305,6 +1283,9 @@ def rebaseline(run, base=None, expected_baseline=None, expected_inode=None):
 
 
 def main():
+    if sys.argv[1:] == ["budget"]:
+        print(BUDGET)
+        return 0
     if sys.argv[1:2] == ["render-comparison"]:
         parser = argparse.ArgumentParser(prog=f"{sys.argv[0]} render-comparison",
                                          description="Validate and render a comparison evidence directory")
@@ -1401,14 +1382,16 @@ def main():
         artifact_file = out / "toolchain.json"
         env = build.capped_env(out, "8G", str(board_counters.JOBS))
         toolchain = board.attempt("Counter preparation", lambda: prepare_toolchain(
-            artifact_file, env, jobs=board_counters.JOBS))
+            artifact_file, env, jobs=board_counters.JOBS), budget=3600, goals=COUNTER_GOALS)
         if toolchain:
-            board.attempt("Nightly counters", board_counters.collect, board, artifact_file, toolchain[0])
+            board.attempt("Nightly counters", board_counters.collect, board, artifact_file, toolchain[0],
+                          budget=board_counters.BUDGET, goals=COUNTER_GOALS)
         return board.finish(args.baseline, args.history)
     board = Board(out, git(ROOT, "rev-parse", "HEAD"))
-    board.attempt("S4 evidence", board.ingest_s4, args.s4_evidence)
+    board.attempt("S4 evidence", board.ingest_s4, args.s4_evidence, budget=60, goals=("S4",))
     board.save()
-    board.attempt("Board", run_board, board, args)
+    board.attempt("Board", run_board, board, args, budget=BUDGET,
+                  goals=tuple(goal for goal in EXPECTED if goal != "S4"))
     return board.finish(args.baseline, args.history)
 
 
