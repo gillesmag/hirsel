@@ -11,7 +11,7 @@ use hirsel_core_ir::{
     FuncId,
     address::{Binding, Group, Member, builtin_semantics_number},
     decode::Debit,
-    normal::{self, Annex, ExportDeclaration, Slot},
+    normal::{self, Annex, ExportDeclaration},
     release_recipe::{
         self as wire, BodyRef, Export, ForeignFunction, ForeignLeaf, GrantBinding, GrantKind,
         Launch, ObjectRef, Recipe, Role,

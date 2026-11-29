@@ -167,7 +167,7 @@ impl<'a, 'b> Read<'a, 'b> {
     }
 
     pub(crate) fn take(&mut self, n: usize) -> DecodeResult<&'a [u8]> {
-        self.budget.check()?;
+        self.budget.poll()?;
         let (head, tail) = self
             .bytes
             .split_at_checked(n)

@@ -213,3 +213,44 @@ fn assert_retired_frames(harness: &Harness) {
         ));
     }
 }
+
+#[test]
+fn recorded_closure_requires_the_current_annex() {
+    let harness = Harness::new(LARGE);
+    let fixture = Fixture::leaf();
+    let passes = Verdicts::default();
+    let admit = |fixture: &Fixture| {
+        thread::scope(|scope| {
+            let host = scope.spawn(|| {
+                let mut connection = ControlConnection::accept(&harness.control).unwrap();
+                let limits = limits();
+                harness
+                    .store
+                    .admit_for_runtime(
+                        &mut connection,
+                        &limits,
+                        deadline(&limits).unwrap(),
+                        &NativeSemantics,
+                        false,
+                        None,
+                        None,
+                        None,
+                        &passes,
+                    )
+                    .map(|admitted| admitted.release().closure.clone())
+            });
+            fixture.send(&mut UnixStream::connect(harness.root.path().join("control")).unwrap());
+            host.join().unwrap()
+        })
+    };
+    let first = admit(&fixture).expect("cold closure");
+    let second = admit(&fixture).expect("same closure");
+    assert!(std::sync::Arc::ptr_eq(&first, &second));
+    let mut changed = Fixture::leaf();
+    let annex = changed.object(ObjectKind::Annex, vec![0xff]);
+    changed.recipe.bodies[0].annex = annex;
+    assert!(matches!(
+        admit(&changed),
+        Err(AdmissionError::Malformed(_) | AdmissionError::Unsupported(_))
+    ));
+}

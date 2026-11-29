@@ -62,6 +62,7 @@ pub struct DecodeBudget {
     slots: Cell<usize>,
     depth: usize,
     deadline: Option<Instant>,
+    checks_left: Cell<u8>,
 }
 
 impl DecodeBudget {
@@ -72,6 +73,7 @@ impl DecodeBudget {
             slots: Cell::new(limits.slots),
             depth: limits.depth,
             deadline: limits.deadline,
+            checks_left: Cell::new(0),
         }
     }
 
@@ -87,6 +89,25 @@ impl DecodeBudget {
         if self.deadline.is_some_and(|end| Instant::now() >= end) {
             return Err(DecodeError::Limit(DecodeLimit::Deadline));
         }
+        Ok(())
+    }
+
+    fn poll(&self) -> DecodeResult<()> {
+        let Some(end) = self.deadline else {
+            return Ok(());
+        };
+        if let Some(left) = self.checks_left.get().checked_sub(1) {
+            self.checks_left.set(left);
+            return Ok(());
+        }
+        let remaining = end.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(DecodeError::Limit(DecodeLimit::Deadline));
+        }
+        // The launch deadline has millisecond granularity. Shorten the interval
+        // as it approaches and read the clock at every charge in the final ms.
+        self.checks_left
+            .set(u8::try_from(remaining.as_millis()).unwrap_or(u8::MAX));
         Ok(())
     }
 }
@@ -129,8 +150,12 @@ impl<'b> Debit<'b> {
         self.budget.map_or(Ok(()), DecodeBudget::check)
     }
 
+    pub(crate) fn poll(&self) -> DecodeResult<()> {
+        self.budget.map_or(Ok(()), DecodeBudget::poll)
+    }
+
     pub fn check_depth(&self, depth: usize) -> DecodeResult<()> {
-        self.check()?;
+        self.poll()?;
         if self.budget.is_some_and(|budget| depth > budget.depth) {
             return Err(DecodeError::Limit(DecodeLimit::Depth));
         }
@@ -139,7 +164,7 @@ impl<'b> Debit<'b> {
 
     pub fn charge_bytes(&self, amount: usize) -> DecodeResult<()> {
         if let Some(budget) = self.budget {
-            budget.check()?;
+            budget.poll()?;
             charge(&budget.bytes, amount, DecodeLimit::Bytes)?;
             self.bytes.set(self.bytes.get() + amount);
         }
@@ -150,7 +175,7 @@ impl<'b> Debit<'b> {
         let Some(budget) = self.budget else {
             return Ok(());
         };
-        budget.check()?;
+        budget.poll()?;
         charge(&budget.members, amount, DecodeLimit::Members)
     }
 
@@ -158,7 +183,7 @@ impl<'b> Debit<'b> {
         let Some(budget) = self.budget else {
             return Ok(());
         };
-        budget.check()?;
+        budget.poll()?;
         charge(&budget.slots, amount, DecodeLimit::Slots)
     }
 
@@ -187,7 +212,7 @@ impl<'b> Debit<'b> {
     /// Make room for `additional` more items in a vector this payer funds,
     /// doubling its capacity so pushes stay amortised.
     pub fn reserve<T>(&self, vec: &mut Vec<T>, additional: usize) -> DecodeResult<()> {
-        self.check()?;
+        self.poll()?;
         if additional > vec.capacity() - vec.len() {
             let count = vec
                 .len()

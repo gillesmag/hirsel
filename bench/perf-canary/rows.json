@@ -1167,6 +1167,84 @@
           "rule": "instructions-3"
         }
       ]
+    },
+    {
+      "id": "places/density",
+      "selector": "places/density",
+      "probe": "places",
+      "group": "place-density",
+      "core": "B",
+      "engine": "llvm",
+      "profile": "release",
+      "scope": "5 s after readiness",
+      "unit": "Place",
+      "mode": "density",
+      "deadline_s": 23,
+      "operations": 8,
+      "work": 8,
+      "oracle": {
+        "places": 8
+      },
+      "build_target": "//bench/perf-canary:inputs-place-density",
+      "metrics": [
+        {
+          "name": "rss_kib",
+          "units": "KiB per Place",
+          "rule": "place-rss",
+          "field": "metrics.rss_kib"
+        },
+        {
+          "name": "pss_kib",
+          "units": "KiB per Place",
+          "rule": "place-rss",
+          "field": "metrics.pss_kib"
+        }
+      ]
+    },
+    {
+      "id": "places/churn",
+      "selector": "places/churn",
+      "probe": "places",
+      "group": "place-churn",
+      "core": "B",
+      "engine": "llvm",
+      "profile": "release",
+      "scope": "same cold boundary after 0, 8, 16, 24, 32 cycles",
+      "unit": "wake/refuse/idle cycle",
+      "mode": "churn",
+      "deadline_s": 20,
+      "operations": 32,
+      "work": 32,
+      "oracle": {
+        "cycles": 32
+      },
+      "build_target": "//bench/perf-canary:inputs-place-churn",
+      "metrics": [
+        {
+          "name": "rss_kib",
+          "units": "KiB",
+          "rule": "churn-rss",
+          "field": "growth.rss_kib.final_delta"
+        },
+        {
+          "name": "pss_kib",
+          "units": "KiB",
+          "rule": "churn-rss",
+          "field": "growth.pss_kib.final_delta"
+        },
+        {
+          "name": "fds",
+          "units": "fds",
+          "rule": "churn-resources",
+          "field": "growth.fds.final_delta"
+        },
+        {
+          "name": "threads",
+          "units": "threads",
+          "rule": "churn-resources",
+          "field": "growth.threads.final_delta"
+        }
+      ]
     }
   ]
 }

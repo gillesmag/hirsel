@@ -1,0 +1,290 @@
+//! Only the launcher that verified these objects can supply their decoded facts.
+use super::*;
+use hirsel_core_ir::address::Binding;
+use hirsel_core_ir::release_recipe::{BodyRef, Role};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex};
+
+pub(crate) struct AssemblyUnit<M> {
+    pub code: BodyRef,
+    pub module: M,
+    pub values: Vec<(hirsel_core_ids::DefPath, Arc<hirsel_core_ir::StaticValue>)>,
+    pub annex: Annex,
+    pub builtins: Vec<u32>,
+}
+
+pub(crate) struct ExportClosure<M> {
+    pub units: BTreeMap<Identity, AssemblyUnit<M>>,
+    pub addresses: Arc<BTreeMap<Identity, ContentHash>>,
+}
+
+impl VerifiedRelease {
+    pub(crate) fn serving(&mut self) -> ExportClosure<()> {
+        let main = self
+            .recipe
+            .exports
+            .iter()
+            .position(|e| e.role == Role::Serve)
+            .expect("verified Serve");
+        self.project(main, |_| ())
+    }
+
+    pub(crate) fn project<M>(
+        &mut self,
+        export: usize,
+        mut module: impl FnMut(DecodedBody) -> M,
+    ) -> ExportClosure<M> {
+        let mut bodies: BTreeMap<_, _> = self
+            .recipe
+            .bodies
+            .iter()
+            .copied()
+            .zip(std::mem::take(&mut self.bodies))
+            .map(|(code, body)| (code.body.hash, (code, body)))
+            .collect();
+        let mut addresses = BTreeMap::new();
+        let mut units = BTreeMap::new();
+        for &index in &self.export_groups[export] {
+            let group = &self.groups[index];
+            for (i, member) in group.members.iter().enumerate() {
+                let (code, mut body) = bodies.remove(&member.body).expect("admitted member");
+                addresses.insert(
+                    body.identity.clone(),
+                    Group::member_address(self.recipe.groups[index].hash, i as u32),
+                );
+                let mut builtins = Vec::new();
+                for (slot, binding) in body.slots.into_iter().zip(&member.slots) {
+                    if let Binding::Builtin(number) = binding {
+                        let address = hirsel_core_ir::builtin_address(&slot.identity)
+                            .expect("admitted builtin");
+                        addresses.insert(slot.identity, address);
+                        builtins.push(*number);
+                    }
+                }
+                let values = std::mem::take(&mut body.decoded.constant_slots)
+                    .into_iter()
+                    .zip(body.values)
+                    .collect();
+                units.insert(
+                    body.identity,
+                    AssemblyUnit {
+                        code,
+                        module: module(body.decoded),
+                        values,
+                        annex: body.annex,
+                        builtins,
+                    },
+                );
+            }
+        }
+        ExportClosure {
+            units,
+            addresses: Arc::new(addresses),
+        }
+    }
+}
+
+// Admission records the distinct questions asked of the installed backend.
+// Another attempt answers them against its own backend after checking its bytes.
+#[derive(Default)]
+struct Requirements {
+    builtins: BTreeMap<Identity, u32>,
+    tags: BTreeSet<EngineTag>,
+}
+
+struct Observe<'a, S>(&'a S, RefCell<Requirements>);
+
+impl<S: BackendSemantics> BackendSemantics for Observe<'_, S> {
+    fn supports_target(&self, backend: Backend, target: &str) -> bool {
+        self.0.supports_target(backend, target)
+    }
+    fn supports_builtin(&self, backend: Backend, identity: &Identity, version: u32) -> bool {
+        if !self.0.supports_builtin(backend, identity, version) {
+            return false;
+        }
+        let mut requirements = self.1.borrow_mut();
+        if !requirements.builtins.contains_key(identity) {
+            requirements.builtins.insert(identity.clone(), version);
+        }
+        true
+    }
+    fn supports_tag(&self, backend: Backend, tag: EngineTag) -> bool {
+        if !self.0.supports_tag(backend, tag) {
+            return false;
+        }
+        self.1.borrow_mut().tags.insert(tag);
+        true
+    }
+}
+
+pub(crate) struct ServingClosure {
+    root: ContentHash,
+    limits: AdmissionLimits,
+    pub export: ExportClosure<()>,
+    requirements: Requirements,
+}
+
+/// A pass is scoped to this launcher's immutable verifier. Eviction costs a verification.
+#[derive(Default)]
+pub struct Verdicts(Mutex<Option<Arc<ServingClosure>>>);
+
+pub struct RuntimeRelease {
+    pub(crate) closure: Arc<ServingClosure>,
+    pub(crate) recipe: Recipe,
+    recipe_bytes: Vec<u8>,
+    pub(crate) link_archives: crate::foreign_archive::LinkArchives,
+}
+
+impl RuntimeRelease {
+    pub fn recipe(&self) -> &Recipe {
+        &self.recipe
+    }
+
+    pub fn recipe_bytes(&self) -> &[u8] {
+        &self.recipe_bytes
+    }
+
+    pub fn root(&self) -> ContentHash {
+        self.closure.root
+    }
+}
+
+impl AdmissionStore {
+    pub fn admit_for_runtime(
+        &self,
+        connection: &mut ControlConnection,
+        limits: &AdmissionLimits,
+        deadline: Instant,
+        semantics: &impl BackendSemantics,
+        recording: bool,
+        foreign: Option<&BTreeSet<String>>,
+        exec: Option<(&BTreeSet<String>, &Path)>,
+        attested: Option<ContentHash>,
+        passes: &Verdicts,
+    ) -> Result<AdmittedRelease<'_, RuntimeRelease>, AdmissionError> {
+        self.admit_exchange(
+            connection,
+            limits,
+            deadline,
+            recording,
+            foreign,
+            exec,
+            attested,
+            |root, recipe_bytes, recipe, reservation, held| {
+                let hit = passes
+                    .0
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .filter(|pass| pass.root == root && pass.limits == *limits)
+                    .cloned();
+                let load = |kind, object: &ObjectRef, budget: &Debit<'_>| {
+                    reservation.read(kind, object, budget)
+                };
+                let release = if let Some(pass) = hit {
+                    for (&key, row) in &reservation.objects {
+                        if !row.received && key.kind != ObjectKind::ForeignArchive {
+                            reservation.check_bytes(key, row.len, held)?;
+                        }
+                    }
+                    let backend = recipe.launch.backend;
+                    if !semantics.supports_target(backend, &recipe.launch.target) {
+                        return Err(AdmissionError::Unsupported("native backend target"));
+                    }
+                    for (identity, version) in &pass.requirements.builtins {
+                        held.check()?;
+                        if !semantics.supports_builtin(backend, identity, *version) {
+                            return Err(AdmissionError::Unsupported(
+                                "builtin identity and version",
+                            ));
+                        }
+                    }
+                    for &tag in &pass.requirements.tags {
+                        held.check()?;
+                        if !semantics.supports_tag(backend, tag) {
+                            return Err(AdmissionError::Unsupported("engine operation tag"));
+                        }
+                    }
+                    let link_archives = closure::verify_archives(&recipe, held, load)?;
+                    RuntimeRelease {
+                        closure: pass,
+                        recipe_bytes,
+                        recipe,
+                        link_archives,
+                    }
+                } else {
+                    let observed = Observe(semantics, RefCell::default());
+                    let mut verified = verify_release(
+                        root,
+                        recipe_bytes,
+                        recipe,
+                        &reservation.objects,
+                        held,
+                        &observed,
+                        hirsel_core_ir::wf::metering_with_budget,
+                        load,
+                    )?;
+                    let pass = Arc::new(ServingClosure {
+                        root,
+                        limits: *limits,
+                        export: verified.serving(),
+                        requirements: observed.1.into_inner(),
+                    });
+                    let release = RuntimeRelease {
+                        closure: pass.clone(),
+                        recipe_bytes: verified.recipe_bytes,
+                        recipe: verified.recipe,
+                        link_archives: verified.link_archives,
+                    };
+                    held.check()?;
+                    *passes.0.lock().unwrap() = Some(pass);
+                    release
+                };
+                Ok(release)
+            },
+        )
+    }
+}
+
+impl Reservation<'_> {
+    /// The exchange already checked staged objects. Check a reserved object's
+    /// bytes with bounded scratch before using the facts recorded for them.
+    fn check_bytes(
+        &self,
+        key: ObjectKey,
+        len: u64,
+        held: &Debit<'_>,
+    ) -> Result<(), AdmissionError> {
+        let mut file = self.open(key).map_err(|e| object_error(key.hash, e))?;
+        if file.len() != len {
+            return Err(AdmissionError::Hash(key.hash));
+        }
+        let mut remaining = len;
+        let hash = key
+            .kind
+            .hash_stream(len, |hasher| {
+                let mut buf = [0; 8192];
+                while remaining != 0 {
+                    held.check()?;
+                    let count = remaining.min(buf.len() as u64) as usize;
+                    let n = file.read(&mut buf[..count])?;
+                    if n == 0 {
+                        return Err(io::ErrorKind::UnexpectedEof.into());
+                    }
+                    hasher.write_all(&buf[..n])?;
+                    remaining -= n as u64;
+                }
+                Ok(())
+            })
+            .map_err(|e| match e.kind() {
+                io::ErrorKind::UnexpectedEof => AdmissionError::Hash(key.hash),
+                _ => AdmissionError::from(e),
+            })?;
+        if file.read(&mut [0; 1])? != 0 {
+            return Err(AdmissionError::Hash(key.hash));
+        }
+        held.check()?;
+        check_hash(hash, key.hash)
+    }
+}

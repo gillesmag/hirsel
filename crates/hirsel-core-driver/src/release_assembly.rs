@@ -147,33 +147,6 @@ pub(super) fn launch_options(
     ))
 }
 
-#[cfg(test)]
-pub(super) fn read_object(
-    store: &CodeStore,
-    kind: ObjectKind,
-    expected: wire::ObjectRef,
-) -> io::Result<Vec<u8>> {
-    use std::io::Read;
-    let mut file = store.open(kind, expected.hash)?;
-    if file.len() != expected.len {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "code object length mismatch",
-        ));
-    }
-    let mut bytes = Vec::new();
-    file.by_ref()
-        .take(expected.len.saturating_add(1))
-        .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 != expected.len || kind.hash(&bytes) != expected.hash {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "code object hash mismatch",
-        ));
-    }
-    Ok(bytes)
-}
-
 impl Publication {
     pub fn root(&self) -> ContentHash {
         self.root
@@ -188,7 +161,18 @@ impl Publication {
         root: ContentHash,
         limits: &AdmissionLimits,
     ) -> Result<Self, AdmissionError> {
-        admit_local(store, root, limits, &NativeSemantics).map(Self::from_verified)
+        let mut verified = admit_local(store, root, limits, &NativeSemantics)?;
+        let export = verified.serving();
+        let archives = std::mem::take(&mut verified.link_archives);
+        let (_, recipe, ..) = verified.into_parts();
+        Self::from_closure(root, recipe, archives, &export, |body| {
+            crate::code_admission::read_stored_object(
+                store,
+                ObjectKind::Body,
+                body,
+                &Debit::unlimited(),
+            )
+        })
     }
 
     /// Consume admission's decoded data. Host callers retain the collection
@@ -207,73 +191,105 @@ impl Publication {
         mut release: VerifiedRelease,
         entry_index: usize,
     ) -> Self {
-        let link_archives = std::mem::take(&mut release.link_archives);
-        let (root, recipe, groups, decoded, reached) = release.into_parts();
-        let selected = &reached[entry_index];
-        let mut bodies: BTreeMap<_, _> = recipe
-            .bodies
-            .iter()
-            .copied()
-            .zip(decoded)
-            .map(|(code, (body, annex))| (code.body.hash, (code, body, annex)))
-            .collect();
-        let mut units = BTreeMap::new();
-        let mut addresses = BTreeMap::new();
-        for (index, (reference, group)) in recipe.groups.iter().zip(groups).enumerate() {
-            if selected.binary_search(&index).is_err() {
-                continue;
-            }
-            for (i, member) in group.members.into_iter().enumerate() {
-                let (code, body, annex) = bodies.remove(&member.body).expect("admitted body");
-                let identity = body
-                    .identity(FuncId(0), &Debit::unlimited())
-                    .expect("admitted identity");
-                let address = Group::member_address(reference.hash, i as u32);
-                addresses.insert(identity.clone(), address);
-                let builtins = body
-                    .slots
-                    .iter()
-                    .zip(member.slots)
-                    .filter_map(|(slot, binding)| {
-                        let Binding::Builtin(number) = binding else {
-                            return None;
-                        };
-                        let target = match slot {
-                            Slot::Builtin(definition) => Identity::plain(definition.clone()),
-                            Slot::External(function) => body
-                                .identity(*function, &Debit::unlimited())
-                                .expect("admitted slot identity"),
-                        };
-                        let address =
-                            hirsel_core_ir::builtin_address(&target).expect("admitted builtin");
-                        addresses.insert(target, address);
-                        Some(number)
-                    })
-                    .collect();
-                units.insert(
+        let export = release.project(entry_index, |body| body.module);
+        let units = export
+            .units
+            .into_iter()
+            .map(|(identity, unit)| {
+                (
                     identity,
                     Unit {
-                        code,
-                        module: UnitModule::Decoded(Box::new(body.module)),
-                        values: None,
-                        annex,
-                        builtins,
+                        code: unit.code,
+                        module: UnitModule::Decoded(Box::new(unit.module)),
+                        values: (!unit.values.is_empty()).then(|| {
+                            unit.values
+                                .into_iter()
+                                .map(|(path, v)| (path, Arc::unwrap_or_clone(v)))
+                                .collect()
+                        }),
+                        annex: unit.annex,
+                        builtins: unit.builtins,
                         memo: None,
                         coverage: None,
                     },
-                );
-            }
-        }
+                )
+            })
+            .collect();
+        let link_archives = std::mem::take(&mut release.link_archives);
+        let root = release.root();
+        let (_, recipe, ..) = release.into_parts();
         Self {
             root,
             recipe,
             units,
             memos: BTreeMap::new(),
             index: None,
-            addresses: Arc::new(addresses),
+            addresses: export.addresses,
             link_archives,
             ungranted: Vec::new(),
         }
+    }
+
+    pub fn from_runtime(
+        release: crate::code_admission::RuntimeRelease,
+        lease: &crate::code_admission::ReleaseLease<'_>,
+    ) -> Result<Self, AdmissionError> {
+        Self::from_closure(
+            release.root(),
+            release.recipe,
+            release.link_archives,
+            &release.closure.export,
+            |body| lease.body(body),
+        )
+    }
+
+    fn from_closure(
+        root: ContentHash,
+        recipe: Recipe,
+        link_archives: LinkArchives,
+        export: &crate::code_admission::ExportClosure<()>,
+        body: impl Fn(&ObjectRef) -> Result<Vec<u8>, AdmissionError>,
+    ) -> Result<Self, AdmissionError> {
+        let entry = &recipe.serve().expect("verified main").identity;
+        let units = export
+            .units
+            .iter()
+            .map(|(identity, unit)| {
+                let bytes = Arc::from(body(&unit.code.body)?);
+                let values: crate::instances::Bindings = (!unit.values.is_empty()).then(|| {
+                    unit.values
+                        .iter()
+                        .map(|(path, v)| (path.clone(), v.as_ref().clone()))
+                        .collect()
+                });
+                let mut module = UnitModule::Encoded(bytes, values.clone());
+                if identity == entry {
+                    module.decode(&mut Default::default());
+                }
+                Ok((
+                    identity.clone(),
+                    Unit {
+                        code: unit.code,
+                        module,
+                        values,
+                        annex: unit.annex.clone(),
+                        builtins: unit.builtins.clone(),
+                        memo: None,
+                        coverage: None,
+                    },
+                ))
+            })
+            .collect::<Result<_, AdmissionError>>()?;
+        Ok(Self {
+            root,
+            recipe,
+            units,
+            memos: BTreeMap::new(),
+            index: None,
+            addresses: export.addresses.clone(),
+            link_archives,
+            ungranted: Vec::new(),
+        })
     }
 }
 
@@ -811,7 +827,13 @@ impl Publication {
         }
         assert_eq!(old, 1, "B4 modifies the designated inline input");
         assert_eq!(self.recipe.groups.len(), 1);
-        let frame = read_object(store, ObjectKind::Group, self.recipe.groups[0]).unwrap();
+        let frame = crate::code_admission::read_stored_object(
+            store,
+            ObjectKind::Group,
+            &self.recipe.groups[0],
+            &Debit::unlimited(),
+        )
+        .unwrap();
         let mut group = Group::decode(&frame, &Debit::unlimited()).unwrap();
         assert_eq!(group.members.len(), 1);
         let Binding::Builtin(number) = &mut group.members[0].slots[builtin] else {

@@ -10,7 +10,8 @@ use super::session::{Approvals, Attempt, Failure, Grants, Green, Summary, Wire};
 use super::{Conn, Readiness};
 use hirsel_core_driver::code_admission::{
     AdmissionError, AdmissionLimits, AdmissionStore, AdmittedRelease, ControlConnection,
-    NativeSemantics, ObjectKey, ObjectKind, read_stored_recipe, send_release_until,
+    NativeSemantics, ObjectKey, ObjectKind, RuntimeRelease, Verdicts, read_stored_recipe,
+    send_release_until,
 };
 use hirsel_core_driver::code_store::{CodeStore, PUBLISH_RECIPE_STAGE};
 use hirsel_core_driver::native::recipe_build::foreign_grant_lines;
@@ -69,6 +70,7 @@ pub(crate) struct Admission {
     pub(super) tree_limits: TreeLimits,
     diagnostics_bytes: u64,
     store: AdmissionStore,
+    passes: Verdicts,
     code: CodeStore,
     records: Arc<Records>,
     state: PathBuf,
@@ -101,6 +103,7 @@ impl Admission {
         Ok(Self {
             tree_limits: TreeLimits::from(policy),
             diagnostics_bytes: policy.diagnostics_bytes,
+            passes: Default::default(),
             store: AdmissionStore::open(&code, staging)?,
             code: CodeStore::new(code),
             records,
@@ -733,6 +736,7 @@ fn work(
             Some(&foreign),
             Some((&exec, &workdir)),
             attested,
+            &ad.passes,
         );
         match &admitted {
             Err(AdmissionError::RecordingForeign(reason) | AdmissionError::Refused(reason)) => {
@@ -854,13 +858,13 @@ fn summary(ad: &Admission, recipe: &Recipe, old: Option<&[u8]>) -> Result<Summar
 /// under the publish lock; the guard ends after the loop has been told.
 fn assemble<'a>(
     ad: &'a Admission,
-    admitted: AdmittedRelease<'_>,
+    admitted: AdmittedRelease<'_, RuntimeRelease>,
     recording: bool,
     note: impl FnOnce(&AssemblyRecord) -> Note,
 ) -> Result<(Note, std::sync::MutexGuard<'a, ()>), Error> {
     let (verified, lease) = admitted.into_parts();
     lease.publish(&ad.code, verified.recipe_bytes())?;
-    let publication = Publication::from_verified(verified);
+    let publication = Publication::from_runtime(verified, &lease)?;
     let launch = &publication.recipe().launch;
     let executable = hirsel_host_tools::compiler_executable()?;
     let installed = hirsel_core_driver::installation::Installed::discover(&executable)?

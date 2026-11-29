@@ -10,6 +10,9 @@ pub mod limits;
 #[cfg(test)]
 mod operation_tags;
 mod reservation;
+mod verdict;
+pub(crate) use verdict::ExportClosure;
+pub use verdict::{RuntimeRelease, Verdicts};
 #[cfg(test)]
 mod wf_laws;
 
@@ -47,7 +50,7 @@ pub struct ObjectKey {
 }
 
 /// Limits for one admission. The store separately owns the host-wide staging limit.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AdmissionLimits {
     pub recipe_bytes: usize,
     pub closure_objects: usize,
@@ -209,6 +212,7 @@ struct Body {
     identity: Identity,
     signature: ContentHash,
     slots: Vec<SlotContract>,
+    values: Vec<std::sync::Arc<hirsel_core_ir::StaticValue>>,
 }
 
 impl Body {
@@ -238,6 +242,7 @@ impl Body {
             identity,
             signature,
             slots,
+            values: Vec::new(),
         })
     }
 }
@@ -332,19 +337,19 @@ impl VerifiedRelease {
 }
 
 /// The verified inputs and their collection and staging leases.
-pub struct AdmittedRelease<'a> {
+pub struct AdmittedRelease<'a, R = VerifiedRelease> {
     pub exec_lines: String,
-    release: VerifiedRelease,
+    release: R,
     lease: ReleaseLease<'a>,
 }
 
-impl<'a> AdmittedRelease<'a> {
-    pub fn release(&self) -> &VerifiedRelease {
+impl<'a, R> AdmittedRelease<'a, R> {
+    pub fn release(&self) -> &R {
         &self.release
     }
 
     /// Move the verified inputs into assembly while retaining the host's leases.
-    pub fn into_parts(self) -> (VerifiedRelease, ReleaseLease<'a>) {
+    pub fn into_parts(self) -> (R, ReleaseLease<'a>) {
         (self.release, self.lease)
     }
 
@@ -365,6 +370,10 @@ impl ReleaseLease<'_> {
             .iter()
             .filter(|(_, row)| row.received)
             .map(|(&key, _)| (key, self.0.staged_path(key).expect("received in staging")))
+    }
+
+    pub(crate) fn body(&self, object: &ObjectRef) -> Result<Vec<u8>, AdmissionError> {
+        self.0.read(ObjectKind::Body, object, &Debit::unlimited())
     }
 
     pub fn publish(&self, store: &CodeStore, recipe: &[u8]) -> io::Result<()> {
@@ -416,10 +425,7 @@ fn admit_local_with_verifier(
         &held,
         semantics,
         verify_core,
-        |kind, object, budget| {
-            let file = open_object(store, kind, object.hash)?;
-            read_verified(file, kind, object, budget)
-        },
+        |kind, object, budget| read_stored_object(store, kind, object, budget),
     )
 }
 
@@ -432,29 +438,46 @@ impl AdmissionStore {
         limits: &AdmissionLimits,
         semantics: &impl BackendSemantics,
     ) -> Result<AdmittedRelease<'_>, AdmissionError> {
-        self.admit_for_runtime(
+        self.admit_exchange(
             connection,
             limits,
             deadline(limits)?,
-            semantics,
             false,
             None,
             None,
             None,
+            |root, bytes, recipe, reservation, held| {
+                verify_release(
+                    root,
+                    bytes,
+                    recipe,
+                    &reservation.objects,
+                    held,
+                    semantics,
+                    hirsel_core_ir::wf::metering_with_budget,
+                    |kind, object, budget| reservation.read(kind, object, budget),
+                )
+            },
         )
     }
 
-    pub fn admit_for_runtime(
+    fn admit_exchange<R>(
         &self,
         connection: &mut ControlConnection,
         limits: &AdmissionLimits,
         deadline: Instant,
-        semantics: &impl BackendSemantics,
         recording: bool,
         approved_foreign: Option<&std::collections::BTreeSet<String>>,
         approved_exec: Option<(&std::collections::BTreeSet<String>, &Path)>,
         attested: Option<ContentHash>,
-    ) -> Result<AdmittedRelease<'_>, AdmissionError> {
+        verify: impl FnOnce(
+            ContentHash,
+            Vec<u8>,
+            Recipe,
+            &Reservation<'_>,
+            &Debit<'_>,
+        ) -> Result<R, AdmissionError>,
+    ) -> Result<AdmittedRelease<'_, R>, AdmissionError> {
         let mut exchange = Exchange::new(connection, deadline);
         let (root, recipe_bytes) = exchange.recipe(limits.recipe_bytes)?;
         check_recipe_hash(&recipe_bytes, root)?;
@@ -488,25 +511,7 @@ impl AdmissionStore {
         let mut reservation = self.reserve(root, objects, limits.outstanding, &held)?;
         transfer(&mut exchange, &mut reservation, limits.object_bytes, &held)?;
 
-        let release = verify_release(
-            root,
-            recipe_bytes,
-            recipe,
-            &reservation.objects,
-            &held,
-            semantics,
-            hirsel_core_ir::wf::metering_with_budget,
-            |kind, object, budget| {
-                let key = ObjectKey {
-                    kind,
-                    hash: object.hash,
-                };
-                let file = reservation
-                    .open(key)
-                    .map_err(|error| object_error(key.hash, error))?;
-                read_verified(file, kind, object, budget)
-            },
-        )?;
+        let release = verify(root, recipe_bytes, recipe, &reservation, &held)?;
         exchange.check_deadline()?;
         Ok(AdmittedRelease {
             exec_lines,
@@ -566,43 +571,7 @@ fn verify_release(
     for body in &bodies {
         verify_core(&body.decoded.module, &budget.scratch())?;
     }
-    let mut link_archives = crate::foreign_archive::LinkArchives::default();
-    if recipe.has_foreign() {
-        charge_rows::<crate::foreign_archive::ArchiveOrigin<'_>>(
-            budget,
-            recipe.foreign_modules.len(),
-        )?;
-        for leaf in &recipe.foreign_modules {
-            let target = &recipe.launch.target;
-            if let Some(module) = leaf.wasm() {
-                let bytes = load(ObjectKind::ForeignArchive, &module, budget)?;
-                let artifact = crate::foreign_archive::contained::compile_bytes(
-                    leaf,
-                    module.hash.0,
-                    &module.hash.to_string(),
-                    &bytes,
-                    target,
-                    None,
-                )?;
-                link_archives.contain(module.hash, artifact);
-                continue;
-            }
-            let row = leaf
-                .targets()
-                .binary_search_by(|row| row.target.cmp(target))
-                .expect("the checked archive inventory selects a row for each leaf");
-            let archive = leaf.targets()[row].archive;
-            link_archives.admit(archive, leaf, target, None, budget, || {
-                load(ObjectKind::ForeignArchive, &archive, budget)
-            })?;
-        }
-        link_archives.definitions(&budget.scratch())?;
-        for archive in &recipe.foreign_archives {
-            if !link_archives.contains(archive.hash) {
-                load(ObjectKind::ForeignArchive, archive, budget)?;
-            }
-        }
-    }
+    let link_archives = closure::verify_archives(&recipe, budget, load)?;
     budget.check()?;
     Ok(VerifiedRelease {
         root,
@@ -613,6 +582,23 @@ fn verify_release(
         export_groups,
         link_archives,
     })
+}
+
+impl Reservation<'_> {
+    fn read(
+        &self,
+        kind: ObjectKind,
+        object: &ObjectRef,
+        budget: &Debit<'_>,
+    ) -> Result<Vec<u8>, AdmissionError> {
+        let file = self
+            .open(ObjectKey {
+                kind,
+                hash: object.hash,
+            })
+            .map_err(|error| object_error(object.hash, error))?;
+        read_verified(file, kind, object, budget)
+    }
 }
 
 fn require_object(
@@ -640,9 +626,13 @@ fn bind_constant_slots(
     use hirsel_core_ir::static_data::{fits, value_closure, value_hash};
     use hirsel_core_ir::{Static, StaticValue};
     use std::collections::BTreeMap;
-    let mut by_hash: BTreeMap<ContentHash, (ContentHash, StaticValue)> = BTreeMap::new();
+    let mut by_hash: BTreeMap<ContentHash, (ContentHash, std::sync::Arc<StaticValue>)> =
+        BTreeMap::new();
     for (hash, object, value) in values {
-        if by_hash.insert(hash, (object, value)).is_some() {
+        if by_hash
+            .insert(hash, (object, std::sync::Arc::new(value)))
+            .is_some()
+        {
             return Err(AdmissionError::Malformed(
                 "two value objects claim one value",
             ));
@@ -654,7 +644,8 @@ fn bind_constant_slots(
             .bodies
             .binary_search_by_key(&member.body, |row| row.body.hash)
             .map_err(|_| AdmissionError::Missing(member.body))?;
-        let decoded = &mut bodies[at].decoded;
+        let body = &mut bodies[at];
+        let decoded = &mut body.decoded;
         if decoded.constant_slots.is_empty() {
             continue;
         }
@@ -674,6 +665,8 @@ fn bind_constant_slots(
             };
             let (object, value) = by_hash.get(&hash).ok_or(AdmissionError::Missing(hash))?;
             require_object(closure, ObjectKind::Value, *object)?;
+            budget.reserve(&mut body.values, 1)?;
+            body.values.push(value.clone());
             for row in 0..module.statics.len() {
                 let Static::Computed { ty, constant } = &module.statics[row] else {
                     continue;
@@ -691,7 +684,8 @@ fn bind_constant_slots(
                         "a value object differs from the value its slot binds",
                     ));
                 }
-                module.statics[row] = hirsel_core_ir::static_data::bound_static(ty, value.clone());
+                module.statics[row] =
+                    hirsel_core_ir::static_data::bound_static(ty, value.as_ref().clone());
             }
         }
     }
@@ -899,6 +893,15 @@ fn object_error(hash: ContentHash, error: io::Error) -> AdmissionError {
         io::ErrorKind::NotFound => AdmissionError::Missing(hash),
         _ => AdmissionError::Io(error),
     }
+}
+
+pub(crate) fn read_stored_object(
+    store: &CodeStore,
+    kind: ObjectKind,
+    object: &ObjectRef,
+    budget: &Debit<'_>,
+) -> Result<Vec<u8>, AdmissionError> {
+    read_verified(open_object(store, kind, object.hash)?, kind, object, budget)
 }
 
 fn read_verified(

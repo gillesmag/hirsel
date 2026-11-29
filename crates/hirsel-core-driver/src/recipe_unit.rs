@@ -35,7 +35,7 @@ impl UnitModule {
     /// Decode an encoded unit in place. Units hold most of their rows in
     /// common: each decoded row equal to one in `rows` is that one, and each
     /// other is added to `rows`.
-    fn decode(&mut self, rows: &mut HashSet<Row>) {
+    pub(super) fn decode(&mut self, rows: &mut HashSet<Row>) {
         let Self::Encoded(bytes, values) = self else {
             return;
         };

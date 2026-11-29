@@ -74,7 +74,7 @@ pub(crate) use charge::{charge_identity, charge_shape};
 use wire::{Read, Tagged, Wire, Write};
 
 /// An operation tag in the normal form consumed by both native engines.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum EngineTag {
     Instruction(u8),
     Runtime(u8),

@@ -553,15 +553,24 @@ objects it lacks.
 5. Every group, body, annex and value of the closure decodes within the limits under PROG-10's
    encoding rules, each annex against its own body, before any of it is put into a map.
    A body in a different normal-form version is `Unsupported`. Republish from source.
-   Invalid frames are `Malformed`.
+   Invalid frames are `Malformed`. A launcher may keep a pass for a fully verified recipe
+   in its private memory. A pass is keyed by R, the verifier in the launcher's immutable
+   toolchain and the configured per-attempt limits in steps 1–4, including the timeout.
+   Only the launcher that performed the checks
+   can create or use the pass. Restart discards it. On a hit the attempt checks the actual
+   length and typed digest of the recipe and each reserved or staged object under its own
+   limits and deadline. Matching bytes satisfy this step's decoding checks. A miss runs
+   the decoder.
 6. The host walks the closure from each export's member separately through the groups'
    `External` bindings, and keeps which exports reach each object. The union of those walks,
    compared as typed sets of groups, bodies, the annex paired with each body, foreign leaves
    and foreign archives, equals the listed objects exactly (`Missing`, `Extra`), and the host
    verifies that union once: an object two exports reach is decoded, checked and admitted
-   once. Two exports with one name, an export whose member is in no listed group, and a
-   `Serve` export other than exactly one `main` are `Conflict(identity)`. An `External` address
-   that is no listed group's member is resolved to a foreign function by recomputing FFI-9's
+   once. A pass may supply the verified per-export reachability and bindings for exactly
+   its R. Each attempt still checks its grants, bindings to outside resources, approvals,
+   quotas and backend support. Two exports with one name, an export whose member is in no
+   listed group, and a `Serve` export other than exactly one `main` are `Conflict(identity)`.
+   An `External` address that is no listed group's member is resolved to a foreign function by recomputing FFI-9's
    address from each foreign leaf: its archive-set digest from the leaf's table, and each
    function's address from its identity, header text and C symbol, the leaf's prefix followed
    by the function's name. An address that neither a group nor a leaf gives is `Missing`. A
@@ -595,8 +604,10 @@ objects it lacks.
    exactly that number (`Unsupported`).
 9. Every decoded CoreIR body passes the well-formedness and ownership verifier (`wf::module`)
    under the attempt's decode-memory and deadline budget before admission succeeds (`InvalidCoreIr`
-   or `Limit`). Native object and release-image emission verify every final CoreIR module before
-   handing it to Cranelift or LLVM.
+   or `Limit`). A matching pass from step 5 establishes that the same verifier accepted
+   each body with its constants bound. The attempt charges the lookup and digest checks
+   and checks its own deadline before it succeeds. Native object and release-image emission
+   verify every final CoreIR module before handing it to Cranelift or LLVM.
 
 A refusal, a disconnect or a host restart
 releases the attempt's reservations and discards its staging. Publication of outside source and
@@ -1560,7 +1571,8 @@ Approval rechecks both and records the group's catalog row under a new incarnati
 and **no wake row**, charges the tenant's group quota, and writes D's request and active rows
 with a fresh A. The host then sends `Bind` for the group's listener and only after it the
 `Admit` of the first release, whose approvals have no OLD (the summary's old root limit is 0
-and every grant is new). The phases are a Begin's: Need, Data, EndInput, Display, Confirm and
+and every grant is new). This fresh attempt may use the launcher's pass under the
+admission rules above. The phases are a Begin's: Need, Data, EndInput, Display, Confirm and
 Assembling. A group without a wake row is *registering*: no arrival, due wake or dirty scan
 reaches it, LookupGroup and Begin answer `UnknownGroup`, and collection names no root for
 it. When its release is assembled, one transaction makes it the group's assembly at

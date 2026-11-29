@@ -888,3 +888,48 @@ fn acyclic(
     }
     Ok(removed == graph.len())
 }
+
+pub(super) fn verify_archives(
+    recipe: &Recipe,
+    budget: &Debit<'_>,
+    mut load: impl FnMut(ObjectKind, &ObjectRef, &Debit<'_>) -> Result<Vec<u8>, AdmissionError>,
+) -> Result<crate::foreign_archive::LinkArchives, AdmissionError> {
+    let mut link_archives = crate::foreign_archive::LinkArchives::default();
+    if recipe.has_foreign() {
+        charge_rows::<crate::foreign_archive::ArchiveOrigin<'_>>(
+            budget,
+            recipe.foreign_modules.len(),
+        )?;
+        for leaf in &recipe.foreign_modules {
+            let target = &recipe.launch.target;
+            if let Some(module) = leaf.wasm() {
+                let bytes = load(ObjectKind::ForeignArchive, &module, budget)?;
+                let artifact = crate::foreign_archive::contained::compile_bytes(
+                    leaf,
+                    module.hash.0,
+                    &module.hash.to_string(),
+                    &bytes,
+                    target,
+                    None,
+                )?;
+                link_archives.contain(module.hash, artifact);
+                continue;
+            }
+            let row = leaf
+                .targets()
+                .binary_search_by(|row| row.target.cmp(target))
+                .expect("the checked archive inventory selects a row for each leaf");
+            let archive = leaf.targets()[row].archive;
+            link_archives.admit(archive, leaf, target, None, budget, || {
+                load(ObjectKind::ForeignArchive, &archive, budget)
+            })?;
+        }
+        link_archives.definitions(&budget.scratch())?;
+        for archive in &recipe.foreign_archives {
+            if !link_archives.contains(archive.hash) {
+                load(ObjectKind::ForeignArchive, archive, budget)?;
+            }
+        }
+    }
+    Ok(link_archives)
+}
