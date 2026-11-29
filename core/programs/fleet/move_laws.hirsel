@@ -478,6 +478,91 @@ fn expect_recovery(mut cl: MoveCluster, clock: Clock, random: Random, node: u64)
     check_acked(mut cl, clock, random, 1, acked)
 }
 
+fn deliver_to_target(mut cl: MoveCluster, clock: Clock, random: Random, from: u64,
+    msg: live.Wire) waits {
+    let codec: std.codec.Codec[live.Wire] = std.codec.of()
+    let mut raw: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, msg, mut raw))
+    result.unwrap(live.worker_message(mut cl.w1, mut cl.db1, mut cl.b.hub, clock, random, from, 0,
+        raw))
+}
+
+/// bug: A target with the right row count but a different digest claims the head or keeps the corrupt staging rows.
+/// oracle: FLT-8. The target clears its rows, requests row zero, and refuses service while the predecessor head remains. Authentic rows then produce epoch two with the original acknowledged value.
+@test
+fn fleet_move_digest_reset(network: Net, clock: Clock, random: Random) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random)
+    cl.offline1 = true
+    begin_sealed_move(mut cl, clock, random)
+    let pending: live.PlaceRow = option.unwrap(clone(cl.control.rows[0]))
+    let predecessor = pending.head
+    let permit = pending.kernel.open_permits[0]
+    let auth = move_kernel.ClaimAuth(expect: Some(permit.expect), attempt: permit.attempt,
+        class: Permit)
+    let seal: live.Seal = option.unwrap(clone(pending.seal))
+    let reader = result.unwrap(store.reader(cl.db2, 1048576))
+    let mut row = option.unwrap(result.unwrap(store.get(reader, store.snapshot(cl.db2),
+        cl.w2.parts[0].leases, 42u64)))
+    row.payload = b"wrong-42"
+    deliver_to_target(mut cl, clock, random, 0, MoveClaim(1, auth, 6, 2, clone(seal)))
+    deliver_to_target(mut cl, clock, random, 2, MoveRow(1, permit.attempt, 0, 42, take row))
+    let staged = result.unwrap(live.place_seal(cl.db1, cl.w1, 1))
+    if seal.rows != 1 || staged.rows != seal.rows || staged.meta != seal.meta || staged.digest ==
+        seal.digest {
+        fail("fixture must differ from the source seal only in its digest")
+    }
+    result.unwrap(live.worker_poll(mut cl.w1, mut cl.db1, mut cl.b.hub, clock))
+    let cleared = result.unwrap(live.place_seal(cl.db1, cl.w1, 1))
+    if cleared.rows != 0 || cleared.meta != seal.meta {
+        fail("digest mismatch did not clear the staged rows")
+    }
+    cl.nonce += 1
+    let read_nonce = cl.nonce
+    result.unwrap(live.worker_place(mut cl.w1, mut cl.db1, mut cl.b.hub, clock, 0, 5, read_nonce,
+        PlaceOp(1, 2, OpRead(42))))
+    let start = host.mono_ns(clock)
+    let mut pulled = false
+    let mut refused = false
+    // Drive only the links until the retry is observed, without forwarding rows.
+    while !pulled || !refused {
+        result.unwrap(live.worker_poll(mut cl.w1, mut cl.db1, mut cl.b.hub, clock))
+        tick(mut cl.b, clock)
+        tick(mut cl.root, clock)
+        for e in cl.root.incoming {
+            if let Message(node: 1, data: data, ..) = e {
+                if let Some(take msg) = live.decode(data) {
+                    match take msg {
+                        MoveCas(1, ..) => fail("the target claimed after a digest mismatch"),
+                        MovePull(1, attempt, seq) if attempt == permit.attempt => {
+                            if seq != 0 {
+                                fail("the target did not restart from row zero")
+                            }
+                            pulled = true
+                        },
+                        _ => (),
+                    }
+                }
+            }
+            if let PlaceMessage(node: 1, nonce: id, msg: PlaceReply(1, 2, answer), ..) = e {
+                if id == read_nonce {
+                    if answer != NotHolder {
+                        fail("the target served before restaging")
+                    }
+                    refused = true
+                }
+            }
+        }
+        check_time(clock, start, "no row-zero retry or refusal after reset")
+    }
+    let current: live.PlaceRow = option.unwrap(clone(cl.control.rows[0]))
+    if current.head != predecessor || live.holding(cl.w1, 1) != None {
+        fail("the head changed before the authentic row arrived")
+    }
+    cl.offline1 = false
+    expect_recovery(mut cl, clock, random, 1)
+    Ok(())
+}
+
 /// bug: Losing the primary connection after sealing strands the last acknowledged row.
 /// oracle: The surviving worker serves that row under the successor head.
 @test
