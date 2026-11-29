@@ -69,7 +69,7 @@ fn blob_config() -> http.Config {
         fields_max: 64, pipeline_max: 8192, body_inline: 1024, body_max: 1024, out_cap: 512,
         handler_bytes: 262144, first_head_ms: 1000, idle_ms: 1000, head_ms: 1000, body_ms: 1000,
         handler_ms: 2000, write_ms: 4000, drain_ms: 10, linger_ms: 5, drain_max: 16, streams_max: 1,
-        state_max: 0, reads_max: 0, heartbeat_ms: 10, lease_ms: 8000)
+        state_max: 0, reads_max: 0, heartbeat_ms: 10, lease: result.unwrap(stream.lease(8000)))
 }
 
 type Blobs: send {
@@ -303,6 +303,70 @@ fn has(a: Answer, name: Bytes, value: Bytes) -> bool {
 
 fn slice_of(first: u64, end: u64) -> Bytes {
     http.copy_bytes(list.slice(object_bytes(), first, end))
+}
+
+fn read_source(take job: (Receiver[stream.Read], Clock)) waits {
+    let (take pulls, c) = take job
+    let data = object_bytes()
+    while let Ok(stream.Read(offset, length, reply: take reply)) = channel.receive(pulls) {
+        host.sleep_until(c, after_ms(host.mono_ns(c), 25))
+        let end = offset + order.min(length, 64u64)
+        let item = http.copy_bytes(list.slice(data, offset, end))
+        if let Error(_) = channel.send(reply, Ok(take item)) {
+            return
+        }
+    }
+}
+
+type LocalSource: send {
+    pull: Sender[stream.Read],
+    random: Random
+}
+
+fn source_route(req: http.Request, scratch: Region, mut out: http.Responder, s: LocalSource) ->
+    Result[http.Outcome, http.HandlerError] {
+    let source = http_object.Source(size: SIZE, etag: b"\"local\"", filename: None,
+        pull: channel.sender(s.pull))
+    let room = stream.Bounds(event_max: 4096, producer_bytes: 32768, producer_steps: 1000000)
+    http_object.serve_source(req, take source, room, s.random, None, None)
+}
+
+fn serve_local_source(take job: (Listener, Clock, Tasks)) waits {
+    let (take listener, c, tasks) = take job
+    let mut listeners: List[Listener] = list.with_capacity(1)
+    list.push(mut listeners, take listener)
+    let mut routes: router.Builder[LocalSource] = router.builder()
+    result.unwrap(router.add(mut routes, "GET", "/blob", router.Route(handler: source_route,
+        body_max: None, upgrade_bytes: None, stream_bytes: Some(65536), steps: None)))
+    let (pull, pulls): (Sender[stream.Read], Receiver[stream.Read]) = channel.new(1)
+    let reader = task.spawn(tasks, bytes 32768, (take pulls, c), read_source)
+    let random = provide.random(7)
+    let make: scoped[view] fn() -> LocalSource = fn() -> LocalSource {
+        LocalSource(pull: channel.sender(pull), random)
+    }
+    let mut cfg = blob_config()
+    cfg.lease = result.unwrap(stream.lease(1))
+    cfg.write_ms = 150
+    result.unwrap(http.serve_with_factory(take listeners, c, tasks, take cfg, result.unwrap(
+        router.build(take routes)), 4096, make, None))
+    let _ = task.cancel_join(take reader)
+}
+
+// Each source read takes 25 ms. The full range exceeds both the 1 ms stream
+// lease and the 150 ms allowance for one output unit.
+// expect: run http_object_source_range_length(network) = true
+fn http_object_source_range_length(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let (listener, address) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 4))
+    let server = task.spawn(tasks, bytes 4194304, (take listener, c, tasks), serve_local_source)
+    let wire = exchange(n, c, address, request("/blob", "Range: bytes=500-999\r\n"))
+    let _ = task.cancel_join(take server)
+    let mut head = http1.head()
+    if http1.response(wire, mut head) != Complete || head.status != 206 || !one_value(wire, head,
+        b"Content-Range", b"bytes 500-999/10000") || !one_value(wire, head, b"Content-Length",
+        b"500") {
+        fail("expected the 206 head to promise 500 bytes")
+    }
+    list.slice(wire, head.end, list.len(wire)) == slice_of(500, 1000)
 }
 
 // A ranged 206 carries exactly the object's bytes [first, last] and the

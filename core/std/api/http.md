@@ -8,6 +8,9 @@ connections and sockets per source IP. It sets a `http1.HEAD_MAX` (32 KiB) head
 bound, an 8 KiB output buffer, 64 fields, a 256 KiB handler budget, 16 refusal workers and a 64-event
 supervisor inbox. Upgrades and event streams are disabled.
 
+`Config.lease` is a [`stream.Lease`](stream.md). Set it with
+`stream.lease(milliseconds)` or use `stream.DEFAULT_LEASE` (300,000 ms).
+
 `serve(take listeners, clock, tasks, take config, take routes, take state)`
 serves HTTP/1.1 and HTTP/1.0 on listeners from `Net`. The supplied
 `Tasks` capability owns the acceptors, connection tasks and refusal

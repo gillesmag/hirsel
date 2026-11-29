@@ -144,7 +144,7 @@ fn http_law_config() -> std.http.Config {
         handler_bytes: 262144u64, first_head_ms: 1000u64, idle_ms: 2000u64, head_ms: 1000u64,
         body_ms: 1000u64, handler_ms: 2000u64, write_ms: 1000u64, drain_ms: 100u64, linger_ms: 5u64,
         drain_max: 1024u64, streams_max: 0u64, state_max: 0u64, reads_max: 0u64, heartbeat_ms: 0u64,
-        lease_ms: 0u64)
+        lease: std.stream.DEFAULT_LEASE)
 }
 
 fn http_law_decimal(b: Bytes) -> Option[u64] {

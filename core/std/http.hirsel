@@ -469,7 +469,7 @@ pub type Config: shareable + send {
     state_max: u64,
     reads_max: u64,
     heartbeat_ms: u64,
-    lease_ms: u64
+    lease: stream.Lease
 }
 
 /// Standalone server ceilings. A connection reserves its bytes at spawn.
@@ -480,7 +480,7 @@ pub fn defaults() -> Config {
         body_max: 1048576, out_cap: 8192, handler_bytes: 262144, first_head_ms: 5000,
         idle_ms: 60000, head_ms: 10000, body_ms: 30000, handler_ms: 30000, write_ms: 30000,
         drain_ms: 2000, linger_ms: 2000, drain_max: 65536, streams_max: 0, state_max: 0,
-        reads_max: 0, heartbeat_ms: 0, lease_ms: 0)
+        reads_max: 0, heartbeat_ms: 0, lease: stream.DEFAULT_LEASE)
 }
 
 pub opaque scoped type Request {
@@ -1652,8 +1652,8 @@ fn decline_upgrade(take transfer: upgrade.Transfer, cfg: Config, signal: Option[
 
 fn decline_stream(take transfer: stream.Transfer, signal: Option[DrainSignal]) waits {
     let stream.Transfer(reader: take reader, writer: take writer, offer: _, buffered: _, clock,
-        out_cap: _, pipeline_max: _, write_ms: ms, linger_ms: linger, heartbeat_ms: _,
-        lease_ms: _) = take transfer
+        out_cap: _, pipeline_max: _, write_ms: ms, linger_ms: linger, heartbeat_ms: _, lease: _) =
+        take transfer
     decline_handover(take reader, take writer, clock, ms, linger, signal)
 }
 
@@ -1928,8 +1928,7 @@ fn run_connection[S: send](take r: ReadHalf, take w: WriteHalf, c: Clock, cfg: C
                     let transfer = stream.Transfer(reader: take reader, writer: take writer,
                         offer: take offered, buffered, clock: c, out_cap: cfg.out_cap,
                         pipeline_max: cfg.pipeline_max, write_ms: cfg.write_ms,
-                        linger_ms: cfg.linger_ms, heartbeat_ms: cfg.heartbeat_ms,
-                        lease_ms: cfg.lease_ms)
+                        linger_ms: cfg.linger_ms, heartbeat_ms: cfg.heartbeat_ms, lease: cfg.lease)
                     send_stream_promotion(inbox, slot, take transfer, signal)
                 },
             }

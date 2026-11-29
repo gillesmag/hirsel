@@ -237,7 +237,7 @@ fn stream_decode_failure_incomplete(n: Net, c: Clock, tasks: Tasks) -> bool wait
     cfg.out_cap = 256
     cfg.state_max = 64
     cfg.heartbeat_ms = 10
-    cfg.lease_ms = 40
+    cfg.lease = result.unwrap(stream.lease(40))
     let mut routes: router.Builder[()] = router.builder()
     result.unwrap(router.add(mut routes, "GET", "/broken", router.Route(
         handler: undecodable_stream_route, body_max: None, upgrade_bytes: None, stream_bytes: Some(

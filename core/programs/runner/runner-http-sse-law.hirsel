@@ -315,7 +315,7 @@ fn sse_law_serve(take job: SseLawServer) -> Result[(), HttpServeError] waits {
     cfg.state_max = 8192u64
     cfg.handler_ms = 200u64
     cfg.heartbeat_ms = 20u64
-    cfg.lease_ms = lease_ms
+    cfg.lease = result.unwrap(std.stream.lease(lease_ms))
     let served = http_serve(take listeners, clock, tasks, take cfg, take routes, plans, reads,
         2097152u64, make, 4u64, Some(take stop))
     stop_grants(Some(take binds))

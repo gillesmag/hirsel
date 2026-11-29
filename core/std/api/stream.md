@@ -2,6 +2,9 @@
 
 [HTTP](http.md). [Specification](../../../docs/spec/http.md#2-stream-ownership).
 
+`lease(milliseconds)` constructs the positive lifetime used by `http.Config.lease`.
+Zero returns `Error(ZeroLease())`. `DEFAULT_LEASE` is 300,000 ms.
+
 `spec(request, status, bounds, state, producer)` encodes the initial state
 and reserves a prefix for the response head in one block. `header` adds a
 response field. Refusal to enter the byte bound returns Allocation. A refused
@@ -20,8 +23,9 @@ delimits with a close. HEAD sends just the head. A committed
 `text/event-stream` gets heartbeat comments while the writer and queue
 are idle, and `Cache-Control: no-store` and `X-Accel-Buffering: no` unless
 its fields set them. A producer that fails, or returns an empty or oversized
-event, ends the stream without the terminating chunk. The lease begins at the first response byte and covers the whole
-stream. The group cancels and joins its children on exit.
+event, ends the stream without the terminating chunk. For streams without an
+explicit length, the lease begins at the first response byte and covers the
+whole stream. The group cancels and joins its children on exit.
 
 `spec_owned` moves a sendable owning callback into the admitted producer.
 The callback receives the stream's clock and the caller's optional directory
@@ -62,6 +66,8 @@ upstream failure before its head, answer `http_client.gateway_status(error)`
 gives a stream an explicit `Content-Length`. The driver receives the pull
 endpoint as a resource argument and can call `produce_owned`. The writer
 sends raw bytes, refuses any item that would overrun the length, and
-suppresses heartbeat comments. A read failure or fence can close this
-response before its advertised length is delivered. `content_length`
+suppresses heartbeat comments. After each completed write, including the head,
+the owner allows up to `Config.write_ms` for the next item. Each write has its
+own `Config.write_ms` deadline. A timeout, read failure or fence can close
+this response before its advertised length is delivered. `content_length`
 returns the explicit length when one was set.

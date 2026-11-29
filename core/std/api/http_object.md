@@ -78,6 +78,6 @@ disposition filename is limited to 128 ASCII bytes. The helper strips leading
 dots and spaces and replaces path separators, quotes, controls and other
 unsafe bytes with underscores.
 
-The stream admits one read per credit. It closes on read failure, expiry or
-revocation. When a stream stops early, the bytes sent fall short of its
-advertised length.
+The stream admits one read per credit. A healthy source sends the entire
+advertised length even if the transfer outlasts `Config.lease`. The stream
+closes on an I/O or progress timeout, read failure, expiry or revocation.

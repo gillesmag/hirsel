@@ -4,6 +4,23 @@ pub type Bounds: send {
     producer_steps: u64
 }
 
+/// A positive lifetime in milliseconds for a stream without Content-Length.
+pub opaque type Lease: shareable + send {
+    milliseconds: u64
+}
+
+pub const DEFAULT_LEASE: Lease = Lease(milliseconds: 300000)
+
+pub type LeaseError: send = ZeroLease()
+
+/// Refuses a zero stream lifetime.
+pub fn lease(milliseconds: u64) -> Result[Lease, LeaseError] {
+    if milliseconds == 0 {
+        return Error(ZeroLease())
+    }
+    Ok(Lease(milliseconds))
+}
+
 pub opaque type Spec: send {
     status: u16,
     length: Option[u64],
@@ -374,7 +391,7 @@ pub type Transfer: send {
     write_ms: u64,
     linger_ms: u64,
     heartbeat_ms: u64,
-    lease_ms: u64
+    lease: Lease
 }
 
 pub type Work: send {
@@ -699,7 +716,7 @@ pub opaque type ManagedWriter {
 
 pub fn managed_timing(work: Work) -> (Clock, u64, u64, u64, Option[u64], Option[
     stream_watch.Guard]) {
-    (work.transport.clock, work.transport.offer.pre_head, work.transport.lease_ms,
+    (work.transport.clock, work.transport.offer.pre_head, work.transport.lease.milliseconds,
         work.transport.write_ms, work.transport.offer.expires_at_ms, stream_watch.copy_guard(
         work.transport.offer.guard))
 }
@@ -713,7 +730,7 @@ pub fn start_managed[E: send](take work: Work, owner: StaticFn[fn()], to: Sender
     let Work(transport: take transport, tasks, control: take control) = take work
     let Transfer(reader: take input, writer: take output, offer: take offer, buffered, clock: c,
         out_cap: capacity, pipeline_max: allowance, write_ms: ms, linger_ms: linger,
-        heartbeat_ms: period, lease_ms: _) = take transport
+        heartbeat_ms: period, lease: _) = take transport
     {
         let Managed(stamped) = view offer.source else {
             return None
@@ -881,12 +898,13 @@ fn drive_stream[P: send](take job: Work, take initial: Option[P], run: fn(take S
     let Work(transport: take transport, tasks, control: take control) = take job
     let Transfer(reader: take input, writer: take output, offer: take offer, buffered, clock: c,
         out_cap: capacity, pipeline_max: allowance, write_ms: ms, linger_ms: linger,
-        heartbeat_ms: period, lease_ms: lease) = take transport
+        heartbeat_ms: period, lease: lifetime) = take transport
     if buffered > allowance {
         return
     }
     let Offer(block: take block, head_len, state_at, room, source: take offered_source, chunked,
         length, heartbeat, suppress, at, pre_head, expires_at_ms, guard: take guard) = take offer
+    let fixed = length != None
     // A relayed body is whole only when upstream ends it (§2 Ending).
     let relay = relayed(offered_source)
     let mut source = Some(take offered_source)
@@ -919,13 +937,20 @@ fn drive_stream[P: send](take job: Work, take initial: Option[P], run: fn(take S
     let mut credit: Option[Receiver[()]] = Some(take take_credit)
     let mut head_started = false
     let mut busy = false
+    let mut committed = false
     let mut lease_end: Option[u64] = None
+    let mut idle_until = Never
     let mut end: Option[u64] = None
     let mut draining = false
     let mut expired = false
     let mut whole = !relay
-    while let Ok(take message) = channel.receive(rx) {
+    while let Ok(take message) = channel.receive_until(rx, idle_until) {
         let now = host.mono_ns(c)
+        if let At(_, deadline) = idle_until {
+            if now >= deadline {
+                break
+            }
+        }
         let mut heartbeat_ready = false
         if !draining {
             if let Some(d) = http.stop_deadline(signal) {
@@ -1013,7 +1038,10 @@ fn drive_stream[P: send](take job: Work, take initial: Option[P], run: fn(take S
                 }
             },
             Committed(committed_at) => {
-                lease_end = Some(clock.deadline_after_ms(committed_at, lease))
+                committed = true
+                if !fixed {
+                    lease_end = Some(clock.deadline_after_ms(committed_at, lifetime.milliseconds))
+                }
             },
             Item(take item) => {
                 if end == None {
@@ -1024,10 +1052,15 @@ fn drive_stream[P: send](take job: Work, take initial: Option[P], run: fn(take S
                 busy = false
                 if suppress {
                     end = Some(clock.deadline_after_ms(now, ms))
+                } else if fixed {
+                    idle_until = At(c, clock.deadline_after_ms(now, ms))
                 }
             },
             Sent(ItemSent) => {
                 busy = false
+                if fixed {
+                    idle_until = At(c, clock.deadline_after_ms(now, ms))
+                }
                 let _ = channel.try_send(give, ())
             },
             Sent(ControlSent) => {
@@ -1042,7 +1075,7 @@ fn drive_stream[P: send](take job: Work, take initial: Option[P], run: fn(take S
             Expiry => (),
             ReadEnd => {
                 stop_producer(mut producer)
-                if lease_end == None {
+                if !committed {
                     break
                 }
                 if end == None {
@@ -1069,7 +1102,7 @@ fn drive_stream[P: send](take job: Work, take initial: Option[P], run: fn(take S
                     busy = true
                     let _ = channel.try_send(units, Refusal)
                 }
-                heartbeat_ready = heartbeat && lease_end != None
+                heartbeat_ready = heartbeat && committed
             },
             Stop => {},
         }
@@ -1078,10 +1111,11 @@ fn drive_stream[P: send](take job: Work, take initial: Option[P], run: fn(take S
                 break
             }
         }
-        if busy || lease_end == None {
+        if busy || !committed {
             continue
         }
         if list.len(queue) != 0 {
+            idle_until = Never
             let item = list.remove(mut queue, 0)
             let cap = match end {
                 Some(deadline) => deadline,
@@ -1090,6 +1124,7 @@ fn drive_stream[P: send](take job: Work, take initial: Option[P], run: fn(take S
             let _ = channel.try_send(units, Data(take item, cap))
             busy = true
         } else if let Some(deadline) = end {
+            idle_until = Never
             if !whole {
                 break
             }

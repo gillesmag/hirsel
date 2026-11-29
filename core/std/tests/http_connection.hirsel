@@ -8,7 +8,7 @@ fn test_config() -> http.Config {
         fields_max: 64, pipeline_max: 8192, body_inline: 16384, body_max: 16384, out_cap: 128,
         handler_bytes: 4096, first_head_ms: 16, idle_ms: 100, head_ms: 20, body_ms: 100,
         handler_ms: 100, write_ms: 30, drain_ms: 10, linger_ms: 5, drain_max: 16, streams_max: 0,
-        state_max: 0, reads_max: 0, heartbeat_ms: 0, lease_ms: 0)
+        state_max: 0, reads_max: 0, heartbeat_ms: 0, lease: stream.DEFAULT_LEASE)
 }
 
 type TestServer: send {
@@ -546,7 +546,7 @@ fn http_raw_stream(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     cfg.out_cap = 256
     cfg.state_max = 64
     cfg.heartbeat_ms = 10
-    cfg.lease_ms = 40
+    cfg.lease = result.unwrap(stream.lease(40))
     let mut routes: router.Builder[EchoState] = router.builder()
     result.unwrap(router.add(mut routes, "GET", "/items", router.Route(handler: stream_route,
         body_max: None, upgrade_bytes: None, stream_bytes: Some(32768), steps: None)))
@@ -596,7 +596,7 @@ fn http_stream_lease(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     cfg.out_cap = 256
     cfg.state_max = 64
     cfg.heartbeat_ms = 5
-    cfg.lease_ms = 12
+    cfg.lease = result.unwrap(stream.lease(12))
     let mut routes: router.Builder[EchoState] = router.builder()
     result.unwrap(router.add(mut routes, "GET", "/live", router.Route(handler: heartbeat_route,
         body_max: None, upgrade_bytes: None, stream_bytes: Some(32768), steps: None)))
@@ -775,7 +775,7 @@ fn stop_server(take job: StopServer) waits {
     cfg.upgrades_max = 1
     cfg.state_max = 64
     cfg.heartbeat_ms = 80
-    cfg.lease_ms = 200
+    cfg.lease = result.unwrap(stream.lease(200))
     result.unwrap(http.serve_with_stop(take listeners, c, tasks, take cfg, take routing, EchoState(
         clock: c), take stop))
 }

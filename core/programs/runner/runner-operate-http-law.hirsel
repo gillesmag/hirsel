@@ -62,7 +62,7 @@ fn operate_http_law_http() -> std.http.Config {
     cfg.reads_max = 1u64
     cfg.state_max = 8192u64
     cfg.heartbeat_ms = 20u64
-    cfg.lease_ms = 60000u64
+    cfg.lease = result.unwrap(std.stream.lease(60000u64))
     take cfg
 }
 

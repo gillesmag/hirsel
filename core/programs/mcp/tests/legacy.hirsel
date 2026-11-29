@@ -375,7 +375,7 @@ fn live_config() -> std.http.Config {
     cfg.ip_sockets_max = 4
     cfg.streams_max = 1
     cfg.heartbeat_ms = 1000
-    cfg.lease_ms = 5000
+    cfg.lease = result.unwrap(std.stream.lease(5000))
     take cfg
 }
 

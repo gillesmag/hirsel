@@ -235,7 +235,7 @@ fn serve_http(take job: ListenerJob) waits {
     cfg.heartbeat_ms = 1000
     cfg.body_max = 128
     cfg.handler_bytes = 16384
-    cfg.lease_ms = 8000
+    cfg.lease = result.unwrap(std.stream.lease(8000))
     let mut sockets: List[Listener] = list.with_capacity(1)
     list.push(mut sockets, take socket)
     let make: scoped[view] fn() -> ServerState = fn() -> ServerState {

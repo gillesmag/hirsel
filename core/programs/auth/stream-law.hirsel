@@ -38,7 +38,7 @@ fn serve_stream(take job: StreamServer) waits {
     cfg.streams_max = 1
     cfg.heartbeat_ms = 1000
     cfg.state_max = 256
-    cfg.lease_ms = 60000
+    cfg.lease = result.unwrap(std.stream.lease(60000))
     let make: scoped[view] fn() -> runner.LiveBinding = fn() -> runner.LiveBinding {
         runner.LiveBinding(binding: runner.BoundCaller(caller: clone(identity.binding.caller),
             expires_at_ms: identity.binding.expires_at_ms), guard: std.stream_watch.copy_guard(

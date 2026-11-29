@@ -63,7 +63,7 @@ bounds or policies.
 | `drain_ms`, `linger_ms`, `drain_max` | 2000, 2000, 65536 B | = | Unread body and close |
 | `streams_max`, `state_max` | 256, 16384 B | 0, 0 | Stream groups and encoded state |
 | `reads_max` | 64 | 0 | Concurrent one-shot reads |
-| `heartbeat_ms`, `lease_ms` | 15000, 300000 | 0, 0 | Stream heartbeat and lifetime |
+| `heartbeat_ms`, `lease` | 15000, 300000 ms | 0, 300000 ms | Stream heartbeat and positive lifetime for streams without an explicit length |
 | [`host.udp.backend`](../operator-settings.md#host-udp-backend) | Auto | = | Socket backend (NET-17) |
 | `HIRSEL_NET_SEND_ZC` | auto | = | io_uring TLS transmit policy |
 | Accept queue order | accept order | = | Order among accepted sockets |
@@ -604,8 +604,9 @@ subscription waits for B-9's completing initial Batch. A reader end first closes
 output. A deadline first gives HTTP-5's 503 as one output unit. A publisher `Ended` first
 gives B-7's status. No handover takes a clock reading.
 
-**After the first head byte.** Set `lease_end` from the commit reading plus `lease_ms`. At
-every owner event, test the applicable pre-head or lease deadline. The timer wakes at start
+**After the first head byte.** For a stream without `Content-Length`, set `lease_end` from
+the commit reading plus the configured lease. At every owner event, test the applicable
+pre-head or lease deadline. The timer wakes at start
 + n × `heartbeat_ms` and separately at the pre-head deadline if needed. A full inbox may
 coalesce a tick because a pending event performs the same check. A ready source with credit
 can progress without waiting on the publisher or on a busy writer.
@@ -613,6 +614,12 @@ can progress without waiting on the publisher or on a busy writer.
 The writer holds the sole write half. It writes one complete output unit per deadline under
 HTTP-5 and HTTP-9. Incoming bytes are discarded. EOF, a read error or more than
 `pipeline_max` incoming bytes ends the stream.
+
+A fixed-length stream uses `write_ms` to bound the wait for the next item after the head
+or previous item finishes writing. Each item has its own write deadline. The writer sends
+raw bytes and refuses an item that would exceed the remaining `Content-Length`. A source
+that keeps producing and writing within those deadlines can send its entire body past the
+lease used by other streams.
 
 **Data and control.** For a raw source,
 `available credits + items being built + queued items + writer-held items = k`. Only
@@ -645,8 +652,11 @@ completion or deadline, cancel and join remaining children. If both halves retur
 `net.finish` under `linger_ms`, otherwise their drop closes the socket. The group waits at
 most `write_ms` plus the producer's time to its next cancellation point (one item's
 `producer_steps`) plus `linger_ms`, excluding scheduling delay. Raw P contains no resource
-and drops without a wait. Total own progress is bounded by
-`handler_ms + lease_ms + heartbeat_ms` plus release. Retirement adds no publisher wait.
+and drops without a wait. For a stream without `Content-Length`, total own progress is
+bounded by the sum of `handler_ms`, the lease duration and `heartbeat_ms`, plus release.
+For a fixed-length stream, the length bounds the number of nonempty items, each with its
+own wait and write deadlines.
+Retirement adds no publisher wait.
 
 A subscription or read retires even if cancelled and no more traffic arrives. It closes its
 retirement mark and inbox and offers `Drained` without waiting. The supervisor also offers
