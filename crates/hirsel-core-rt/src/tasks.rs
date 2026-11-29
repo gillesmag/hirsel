@@ -48,8 +48,8 @@ use hirsel_rt_kernel::readiness::{
 };
 pub(crate) use quiet::current_run_view;
 pub(crate) use quiet::{current_member, run_tag};
-use storage::MAX_SPARE_TASK_BYTES;
 pub(crate) use storage::Storage;
+use storage::{ChildTask, MAX_SPARE_TASK_BYTES};
 pub use transfer::hirsel_core_transfer;
 use transfer::{Moved, ZeroBlock};
 
@@ -126,7 +126,6 @@ enum ChannelTape {
 #[repr(C)]
 pub struct Task {
     pub(crate) running: hirsel_rt_kernel::tasks::running::RunningTask,
-    owned_context: Option<Context>,
     run: *mut Scheduler,
     ready: *mut Task,
     waiters: Waiters,
@@ -2910,9 +2909,11 @@ unsafe fn spawn_in(
         let id = (*run).id();
         let child_context = abi::task_child(context, &mut record, bytes, id, (*run).share_heap);
         let (storage, input_slot, result_slot) = Storage::for_task(&mut (*run).spare_task, layout);
-        let task = storage.as_ptr().cast::<Task>();
+        let child = storage.as_ptr().cast::<ChildTask>();
+        let task = &raw mut (*child).task;
+        let context_slot = (&raw mut (*child).context).cast::<Context>();
+        context_slot.write(child_context);
         task.write(Task {
-            owned_context: Some(child_context),
             run,
             ready: ptr::null_mut(),
             waiters: Waiters::default(),
@@ -2966,7 +2967,7 @@ unsafe fn spawn_in(
             (*task).running.arc_runtime = (*task).running.replay;
         }
         (*task).running.arc_hooks = (*run).arc_hooks(&*task);
-        (*task).running.context = (*task).owned_context.as_mut().unwrap();
+        (*task).running.context = context_slot;
         (*(*task).running.context).events = if (*(*task).running.context).events != 0 {
             task.expose_provenance()
         } else {
@@ -3116,10 +3117,7 @@ unsafe fn retire(task: *mut Task) {
             pointer: NonNull::new_unchecked(task.cast()),
             layout: (*task).storage_layout,
         };
-        // Ended context returns unused primary before record/result refunds.
-        drop((*task).owned_context.take());
-        drop((*task).record.take());
-        ptr::drop_in_place(task);
+        ptr::drop_in_place(task.cast::<ChildTask>());
         if backing.layout.size() <= MAX_SPARE_TASK_BYTES {
             (*run).spare_task = Some(backing);
         }

@@ -105,7 +105,6 @@ impl RootRun {
         let result_storage = Storage::try_new(result_bytes, 16).map_err(EndReason::RunStop)?;
         let root_stack = run.stacks.try_take().map_err(EndReason::RunStop)?;
         let mut root = Box::new(Task {
-            owned_context: None,
             run: &raw mut *run,
             ready: ptr::null_mut(),
             waiters: Waiters::default(),

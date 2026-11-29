@@ -5,6 +5,23 @@ use std::{
     ptr::NonNull,
 };
 
+/// Non-root tasks own a context in the same allocation as their task and
+/// payload. A root borrows the context supplied by its caller.
+#[repr(C)]
+pub(super) struct ChildTask {
+    pub(super) task: Task,
+    pub(super) context: std::mem::ManuallyDrop<Context>,
+}
+
+impl Drop for ChildTask {
+    fn drop(&mut self) {
+        // SAFETY: this child owns the initialized context. Return its unused
+        // primary before dropping its record and result charges.
+        unsafe { std::mem::ManuallyDrop::drop(&mut self.context) };
+        drop(self.task.record.take());
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct ValueLayout {
@@ -96,7 +113,7 @@ impl Storage {
             (combined, Some(offset))
         }
 
-        let (layout, input) = extend(Layout::new::<Task>(), payload.input);
+        let (layout, input) = extend(Layout::new::<ChildTask>(), payload.input);
         let (layout, result) = extend(layout, payload.result);
         let storage = if spare.as_ref().is_some_and(|slot| slot.layout == layout) {
             spare.take().unwrap()

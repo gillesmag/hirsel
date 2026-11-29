@@ -1,5 +1,5 @@
 //! Generation-end wakeup and host-resource teardown for `tasks.rs` (EMB-3).
-use super::{Body, Scheduler, SchedulerProvider, State, Task};
+use super::{Body, ChildTask, Scheduler, SchedulerProvider, State, Task};
 use hirsel_rt_kernel::{
     Context,
     run_stop::{EndReason, Stop},
@@ -263,7 +263,7 @@ pub(super) unsafe fn teardown_ended(run: &mut Scheduler, root: *mut Task) -> End
                 }
                 // Release child task heap context/records without running Hirsel cleanup.
                 let storage_layout = (*task).storage_layout;
-                std::ptr::drop_in_place(task);
+                std::ptr::drop_in_place(task.cast::<ChildTask>());
                 if storage_layout.size() != 0 {
                     crate::backing_observation::observe!(free, task.cast(), storage_layout.size());
                     std::alloc::dealloc(task.cast(), storage_layout);

@@ -113,7 +113,6 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
         let mut tasks: Vec<_> = (0..n)
             .map(|i| {
                 Box::new(Task {
-                    owned_context: None,
                     run: &mut run,
                     ready: ptr::null_mut(),
                     waiters: Waiters::default(),
