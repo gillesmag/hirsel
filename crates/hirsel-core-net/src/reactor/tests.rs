@@ -929,6 +929,8 @@ mod choice_tests;
 #[cfg(target_os = "linux")]
 #[path = "iowait_tests.rs"]
 mod iowait_tests;
+#[path = "shared_tests.rs"]
+mod shared_tests;
 #[path = "udp_tests.rs"]
 mod udp_tests;
 

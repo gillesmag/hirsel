@@ -9,7 +9,9 @@ fn plan_derivation_and_envelope_refusal() {
     assert_eq!(plan.logical_units_hint, 233_017);
     assert_eq!(plan.fixed_threads, 17);
     assert_eq!(plan.max_host_threads, 32);
-    assert_eq!(plan.pinned_ring_bytes, 144 * KIB);
+    // Four workers: 36 KiB of rings, a 4 KiB buffer ring and 256 buffers of
+    // 4 KiB each.
+    assert_eq!(plan.pinned_ring_bytes, 4 * (36 + 4 + 1024) * KIB);
     assert_eq!(plan.retained_bytes, 8 * MIB);
     assert_eq!(plan.reclaim_bytes, 2 * MIB);
 
@@ -26,7 +28,7 @@ fn plan_derivation_and_envelope_refusal() {
             .contains("RLIMIT_MEMLOCK")
     );
     let constrained = HostEnvelope {
-        memlock_limit: Some(1152 * KIB as u64),
+        memlock_limit: Some(1280 * KIB as u64),
         ..constrained
     };
     let plan = derive(constrained, ReactorChoice::IoUring).unwrap();
@@ -34,7 +36,9 @@ fn plan_derivation_and_envelope_refusal() {
     assert!(plan.fixed_threads + 4 + plan.max_host_threads <= 24);
     assert_eq!(plan.reactor.iowq_bounded, 1);
     assert_eq!(plan.reactor.iowq_unbounded, 1);
-    assert_eq!(plan.pinned_ring_bytes, 576 * KIB);
+    // With 16 KiB pages: 144 KiB of rings, a 16 KiB buffer ring and 1 MiB of
+    // buffers for each worker; half the lock limit holds the first two.
+    assert_eq!(plan.pinned_ring_bytes, 4 * (144 + 16 + 1024) * KIB);
     for bytes in [
         plan.worker_stack_bytes,
         plan.host_stack_bytes,

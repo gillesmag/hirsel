@@ -42,6 +42,7 @@ const REGISTER_PROBE: u32 = 8;
 const REGISTER_BUFFERS2: u32 = 15;
 const REGISTER_BUFFERS_UPDATE: u32 = 16;
 const REGISTER_IOWQ_MAX_WORKERS: u32 = 19;
+const REGISTER_PBUF_RING: u32 = 22;
 const RSRC_REGISTER_SPARSE: u32 = 1 << 0;
 const OP_SUPPORTED: u16 = 1 << 0;
 const PROBE_OPS: usize = 256;
@@ -133,6 +134,18 @@ struct RsrcUpdate2 {
     nr: u32,
     resv2: u32,
 }
+
+/// `struct io_uring_buf_reg`.
+#[repr(C)]
+#[derive(Default)]
+struct BufferRing {
+    ring_addr: u64,
+    ring_entries: u32,
+    bgid: u16,
+    flags: u16,
+    resv: [u64; 3],
+}
+const _: () = assert!(mem::size_of::<BufferRing>() == 40);
 
 #[repr(C)]
 struct KernelTimespec {
@@ -502,6 +515,28 @@ impl Ring {
                 result => return result.map(drop),
             }
         }
+    }
+
+    /// Register the provided-buffer ring of `entries` at `addr` as `group`.
+    ///
+    /// # Safety
+    /// `addr` names page-aligned memory for `entries` 16-byte entries, and
+    /// every buffer later put in the ring stays writable until the ring is
+    /// gone.
+    pub(super) unsafe fn register_buffer_ring(
+        &self,
+        addr: u64,
+        entries: u32,
+        group: u16,
+    ) -> io::Result<()> {
+        let reg = BufferRing {
+            ring_addr: addr,
+            ring_entries: entries,
+            bgid: group,
+            ..BufferRing::default()
+        };
+        self.register(REGISTER_PBUF_RING, ptr::from_ref(&reg).cast(), 1)
+            .map(drop)
     }
 
     /// Register `nr` empty fixed-buffer slots.

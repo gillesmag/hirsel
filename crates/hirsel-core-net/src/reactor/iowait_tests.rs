@@ -8,7 +8,18 @@ const IOWAIT_READY_ENV: &str = "HIRSEL_IOWAIT_PRESSURE_READY";
 #[cfg(target_os = "linux")]
 fn idle_cq_wait_worker() -> ! {
     let ring = Uring::open().unwrap();
-    // Arm the completion ring's idle multishot poll, then wait on the CQ.
+    // Arm 64 idle multishot receives, as a shared receive's sockets have.
+    let arrivals = Arc::<uring::recv::Arrivals>::default();
+    let _idle: Vec<_> = (0..64u64)
+        .map(|n| {
+            let (socket, peer) = std::os::unix::net::UnixStream::pair().unwrap();
+            ring.receive_add(n + 1, n, 0, Arc::new(socket.into()), arrivals.clone())
+                .unwrap();
+            peer
+        })
+        .collect();
+    // Arm them and the completion ring's idle multishot poll, then wait on
+    // the CQ.
     ring.enter(Some(0));
     if let Some(path) = std::env::var_os(IOWAIT_READY_ENV) {
         std::fs::write(path, b"ready").unwrap();

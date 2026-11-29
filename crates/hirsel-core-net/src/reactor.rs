@@ -324,8 +324,7 @@ enum Backend {
 /// never builds a ring links none of its code, though it may still drop a
 /// `Sockets` or a poller handle.
 struct PollOperations {
-    poll_registry:
-        fn(&Poller, &mut [Slot], &mut usize, i32, &mut dyn FnMut(u64)) -> io::Result<usize>,
+    poll_registry: fn(&Poller, Edges<'_>, i32, &mut dyn FnMut(u64)) -> io::Result<usize>,
     poll: for<'a> fn(&'a Poller, Turn<'a>, Option<u64>) -> io::Result<Option<PollEvents<'a>>>,
     wake: fn(&Poller),
     add: fn(&Poller, &Arc<OwnedFd>, u64, bool) -> io::Result<()>,
@@ -591,6 +590,8 @@ struct Record {
     zero_copy: Option<bool>,
     /// The pool slot whose poller holds its registration (0 when private).
     home: usize,
+    /// Its read half belongs to a shared receive.
+    shared: Option<shared::Member>,
 }
 struct Slot {
     generation: u32,
@@ -610,6 +611,8 @@ pub struct Sockets {
     waiting: usize,
     /// mc-units-light: registered in the pool's slot pollers as this unit.
     shared: Option<Shared>,
+    /// Shared receives, by id.
+    sets: Vec<Option<shared::Set>>,
 }
 struct Shared {
     unit: u32,
@@ -718,6 +721,7 @@ impl Sockets {
             #[cfg(target_os = "linux")]
             zero_copy: None,
             home: 0,
+            shared: None,
         })?;
         Some(key | direction)
     }
@@ -939,10 +943,14 @@ impl Sockets {
 }
 
 mod dispatch;
+use dispatch::Edges;
+mod shared;
+pub use shared::SharedTaken;
 
 impl Sockets {
     pub fn release(&mut self, key: u64) -> bool {
         let r = self.record_mut(key);
+        debug_assert!(r.shared.is_none() || key & 3 != 1);
         let direction = key & 3;
         if direction == 2 && !r.pipe {
             // SAFETY: the record owns the connected descriptor through final release.
@@ -970,6 +978,7 @@ impl Sockets {
 }
 impl Drop for Sockets {
     fn drop(&mut self) {
+        self.shared_close_all();
         for index in 0..self.slots.len() {
             let slot = &mut self.slots[index];
             let generation = slot.generation;

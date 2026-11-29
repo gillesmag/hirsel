@@ -71,11 +71,18 @@ fn reactor_plan(
     let Some((mut reactor, pinned)) = [128, 64, 32].into_iter().find_map(|batch| {
         let plan = ReactorPlan::for_batch(batch);
         let ring = |cq| round(cq as usize * 16) + page + round(plan.sq_entries as usize * 64);
-        let pinned =
-            w * (ring(plan.readiness_cq) + ring(plan.completion_cq) + ring(plan.sq_entries));
+        // Each ring's provided-buffer ring: the kernel pins its entries, and
+        // the receive buffers behind them are ordinary memory.
+        let entries = round(plan.recv_buffers as usize * 16);
+        let buffers = round(plan.recv_buffers as usize * plan.recv_buffer_bytes as usize);
+        let pinned = w
+            * (ring(plan.readiness_cq)
+                + ring(plan.completion_cq)
+                + ring(plan.sq_entries)
+                + entries);
         host.memlock_limit
             .is_none_or(|m| pinned as u64 <= m / 2)
-            .then_some((plan, pinned))
+            .then_some((plan, pinned + w * buffers))
     }) else {
         return match choice {
             ReactorChoice::IoUring => Err(format!(

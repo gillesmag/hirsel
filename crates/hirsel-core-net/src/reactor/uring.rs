@@ -15,6 +15,7 @@ use std::{
 mod completion;
 mod file;
 pub use file::{FileBuffer, FileBuffers, FileRequest, FileRing};
+pub(super) mod recv;
 mod ring;
 mod watch;
 use completion::Completion;
@@ -60,6 +61,9 @@ pub(super) fn msg_ring_wake(fd: i32) -> io::Result<()> {
 pub(super) struct Uring {
     pub(super) plan: ReactorPlan,
     pub(super) ring: Ring,
+    /// Multishot receives and their buffers. Lock before `sq`, and never
+    /// while holding an arrival queue.
+    received: Mutex<recv::Receives>,
     /// The mailbox: entries for the owner to submit, in order.
     sq: Mutex<Submissions>,
     /// Lock before `tx` and `sq`.
@@ -213,6 +217,7 @@ impl Uring {
         let uring = Uring {
             plan,
             ring,
+            received: Mutex::default(),
             sq: Mutex::default(),
             watched: Mutex::default(),
             tx: Mutex::default(),
@@ -292,6 +297,7 @@ impl Uring {
         let n = self.completion.reap(self, out, &mut completion_left);
         let mut watches = self.watches();
         watches.recover_if_dropped(dropped);
+        self.fail_receives_if_dropped(dropped);
         let n = n + self.reap(&mut watches, &mut out[n..], &mut remaining)?;
         let recovering = watches.submit_recovery(self)?;
         drop(watches);
@@ -348,6 +354,12 @@ impl Uring {
                 data if data & REMOVE != 0 => {
                     watches.removed(data & !REMOVE, cqe.result())?;
                     continue;
+                }
+                data if data & recv::RECV != 0 => {
+                    let Some(tag) = self.receive_completed(&cqe) else {
+                        continue;
+                    };
+                    (tag, Ready::READABLE)
                 }
                 _ => {
                     let res = cqe.result();

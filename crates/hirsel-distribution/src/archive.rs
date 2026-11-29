@@ -327,7 +327,11 @@ fn extract_file(
     if bytes != size {
         return Err(Failure::integrity("truncated archive member"));
     }
-    fchmod(&file, Mode::from_raw_mode((0o644 | executable) as rustix::fs::RawMode)).map_err(member_error)?;
+    fchmod(
+        &file,
+        Mode::from_raw_mode((0o644 | executable) as rustix::fs::RawMode),
+    )
+    .map_err(member_error)?;
     Ok(Digest::finish(hash))
 }
 

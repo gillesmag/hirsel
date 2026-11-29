@@ -1,6 +1,14 @@
 use super::*;
 use crate::ready::Ready;
 
+/// What an edge changes: the registry's slots, its count of waiters, and its
+/// shared receives.
+pub(super) struct Edges<'a> {
+    pub(super) slots: &'a mut [Slot],
+    pub(super) waiting: &'a mut usize,
+    pub(super) sets: &'a mut [Option<shared::Set>],
+}
+
 impl Sockets {
     /// Register a socket once and publish this direction's current waiter.
     /// Only the registry's holder dispatches completions, so readiness
@@ -26,17 +34,29 @@ impl Sockets {
     /// An edge names a live socket. A direction's waiter still retries its
     /// syscall before committing a result, including after stale readiness.
     pub fn dispatch(&mut self, identity: u64, flags: Ready, ready: impl FnMut(u64)) {
-        Self::dispatch_edge(&mut self.slots, &mut self.waiting, identity, flags, ready);
+        Self::dispatch_edge(&mut self.edges(), identity, flags, ready);
+    }
+
+    fn edges(&mut self) -> Edges<'_> {
+        Edges {
+            slots: &mut self.slots,
+            waiting: &mut self.waiting,
+            sets: &mut self.sets,
+        }
     }
 
     fn dispatch_edge(
-        slots: &mut [Slot],
-        waiting: &mut usize,
+        edges: &mut Edges<'_>,
         identity: u64,
         flags: Ready,
         mut ready: impl FnMut(u64),
     ) {
         let index = identity as usize & (SOCKET_SLOT_LIMIT - 1);
+        let Edges {
+            slots,
+            waiting,
+            sets,
+        } = edges;
         let Some(slot) = slots.get_mut(index) else {
             return;
         };
@@ -54,14 +74,18 @@ impl Sockets {
             r.read_drained = false;
             r.read_terminal |= terminal;
             if let Some(token) = r.waiters[0].take() {
-                *waiting -= 1;
+                **waiting -= 1;
                 ready(token);
+            }
+            if let Some(member) = r.shared.as_mut() {
+                let key = (u64::from(slot.generation) << 34) | ((index as u64) << 2) | 1;
+                member.readable(key, sets);
             }
         }
         if (failed || flags.is_writable())
             && let Some(token) = r.waiters[1].take()
         {
-            *waiting -= 1;
+            **waiting -= 1;
             ready(token);
         }
     }
@@ -77,44 +101,37 @@ impl Sockets {
         if timeout_ms == 0 && self.waiting == 0 && !poller.has_udp_groups() {
             return Ok(0);
         }
-        (poller.operations.poll_registry)(
-            poller,
-            &mut self.slots,
-            &mut self.waiting,
-            timeout_ms,
-            &mut ready,
-        )
+        let poller = poller.clone();
+        (poller.operations.poll_registry)(&poller, self.edges(), timeout_ms, &mut ready)
     }
 
     /// A live backend brings the private registry's turn and socket dispatch.
     pub(super) fn poll_registry(
         poller: &Poller,
-        slots: &mut [Slot],
-        waiting: &mut usize,
+        edges: Edges<'_>,
         timeout_ms: i32,
         ready: &mut dyn FnMut(u64),
     ) -> io::Result<usize> {
         let Some(events) = poller.poll(timeout_ms)? else {
             return Ok(0);
         };
-        Ok(Self::dispatch_batch(slots, waiting, events, ready))
+        Ok(Self::dispatch_batch(edges, events, ready))
     }
 
     /// Apply a poll from this registry's driver. Closing or reusing a slot
     /// invalidates any edge still in a worker's poll batch.
     pub fn dispatch_polled(&mut self, events: PollEvents<'_>, ready: impl FnMut(u64)) -> usize {
-        Self::dispatch_batch(&mut self.slots, &mut self.waiting, events, ready)
+        Self::dispatch_batch(self.edges(), events, ready)
     }
 
     fn dispatch_batch(
-        slots: &mut [Slot],
-        waiting: &mut usize,
+        mut edges: Edges<'_>,
         events: PollEvents<'_>,
         mut ready: impl FnMut(u64),
     ) -> usize {
         for event in &events.0[..events.1] {
             if event.token() != WAKE {
-                Self::dispatch_edge(slots, waiting, event.token(), event.ready(), &mut ready);
+                Self::dispatch_edge(&mut edges, event.token(), event.ready(), &mut ready);
             }
         }
         events.1

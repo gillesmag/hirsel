@@ -1,0 +1,220 @@
+use super::*;
+use std::{
+    collections::HashMap,
+    io::Write,
+    net::{TcpListener, TcpStream},
+};
+
+fn pair() -> (TcpStream, TcpStream) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let socket =
+        crate::loopback::accept_from_address(&listener, peer.local_addr().unwrap()).unwrap();
+    socket.set_nonblocking(true).unwrap();
+    (socket, peer)
+}
+
+/// One nonblocking turn of the registry's own poller.
+fn turn(sockets: &mut Sockets) {
+    let poller = sockets.poller().unwrap();
+    if let Some(events) = poller.poll(1).unwrap() {
+        sockets.dispatch_polled(events, |_| {});
+    }
+}
+
+fn join(sockets: &mut Sockets, set: u32, socket: TcpStream, name: u64) -> u64 {
+    let key = sockets.insert(socket.into()).unwrap();
+    let (read, _write) = sockets.split(key);
+    sockets.shared_add(set, read, name).unwrap();
+    read
+}
+
+/// Take until `done`, polling whenever nothing is available, and return each
+/// socket's bytes in the order they were taken.
+fn take_until(
+    sockets: &mut Sockets,
+    set: u32,
+    room: usize,
+    mut done: impl FnMut(&[SharedTaken]) -> bool,
+) -> Vec<SharedTaken> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut taken = Vec::new();
+    let mut buffer = vec![0; room];
+    while !done(&taken) {
+        assert!(std::time::Instant::now() < deadline, "took {taken:?}");
+        match sockets.shared_take(set, &mut buffer) {
+            SharedTaken::Empty => {}
+            piece => taken.push(piece),
+        }
+        turn(sockets);
+    }
+    taken
+}
+
+fn pattern(len: usize, seed: u8) -> Vec<u8> {
+    (0..len)
+        .map(|i| (i as u8).wrapping_mul(31) ^ seed)
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+fn small_ring(buffers: u16, bytes: u32) -> Option<Sockets> {
+    if reactor().unwrap() != Reactor::IoUring {
+        return None;
+    }
+    let ring = Uring::open_with(ReactorPlan {
+        recv_buffers: buffers,
+        recv_buffer_bytes: bytes,
+        ..ReactorPlan::DEFAULT
+    })
+    .unwrap();
+    let mut sockets = Sockets::default();
+    sockets.poller = Some(Poller::from_uring(ring));
+    Some(sockets)
+}
+
+/// Bytes past the buffer ring stay in their sockets: once the ring is empty
+/// the receives end, and as buffers come back every byte is taken once and
+/// in order. An idle socket holds no buffer and a taken one is back in the
+/// ring.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_exhausted_buffer_ring_loses_and_reorders_nothing() {
+    let Some(mut sockets) = small_ring(4, 256) else {
+        return;
+    };
+    let set = sockets.shared_open();
+    let (first, mut first_peer) = pair();
+    let (second, mut second_peer) = pair();
+    join(&mut sockets, set, first, 7);
+    join(&mut sockets, set, second, 9);
+    for _ in 0..20 {
+        turn(&mut sockets);
+    }
+    assert_eq!(
+        sockets.shared_buffers_out(),
+        0,
+        "an idle socket holds a buffer"
+    );
+
+    let sent = HashMap::from([(7, pattern(6000, 1)), (9, pattern(3000, 2))]);
+    first_peer.write_all(&sent[&7]).unwrap();
+    second_peer.write_all(&sent[&9]).unwrap();
+    for _ in 0..50 {
+        turn(&mut sockets);
+    }
+    assert_eq!(sockets.shared_buffers_out(), 4, "the ring is not exhausted");
+
+    drop((first_peer, second_peer));
+    let ended = |taken: &[SharedTaken]| {
+        let ends = taken
+            .iter()
+            .filter(|piece| matches!(piece, SharedTaken::Ended { .. }));
+        ends.count() == 2
+    };
+    // Room for 100 bytes takes each 256-byte buffer in three pieces.
+    let mut received = HashMap::from([(7, Vec::new()), (9, Vec::new())]);
+    let mut buffer = [0; 100];
+    let mut pieces = Vec::new();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !ended(&pieces) {
+        assert!(std::time::Instant::now() < deadline, "took {pieces:?}");
+        let piece = sockets.shared_take(set, &mut buffer);
+        match piece {
+            SharedTaken::Empty => {}
+            SharedTaken::Bytes { key, len } => {
+                received.get_mut(&key).unwrap().extend(&buffer[..len]);
+                pieces.push(piece);
+            }
+            piece => pieces.push(piece),
+        }
+        turn(&mut sockets);
+    }
+    assert!(received == sent, "bytes were lost, repeated or reordered");
+    assert_eq!(sockets.shared_buffers_out(), 0, "a taken buffer stayed out");
+}
+
+/// A socket that always has bytes does not keep a quiet one from being read:
+/// with room for 256 bytes and both sockets readable, the quiet socket's
+/// byte is the second piece on a readiness poller.
+#[test]
+fn a_busy_socket_does_not_starve_a_quiet_one_of_takes() {
+    let mut sockets = Sockets::default();
+    sockets.poller = Some(Poller::new_readiness().unwrap());
+    let set = sockets.shared_open();
+    let (busy, mut busy_peer) = pair();
+    let (quiet, mut quiet_peer) = pair();
+    join(&mut sockets, set, busy, 1);
+    join(&mut sockets, set, quiet, 2);
+    busy_peer.write_all(&pattern(8192, 3)).unwrap();
+    quiet_peer.write_all(b"q").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    turn(&mut sockets);
+    let taken = take_until(&mut sockets, set, 256, |taken| taken.len() == 2);
+    assert_eq!(
+        taken,
+        [
+            SharedTaken::Bytes { key: 1, len: 256 },
+            SharedTaken::Bytes { key: 2, len: 1 }
+        ]
+    );
+}
+
+/// The same on io_uring, where the busy socket's bytes fill the buffer ring
+/// before the quiet socket sends: each buffer given back goes to the receive
+/// that has waited longest, so the quiet byte comes within the four buffers
+/// the busy socket already held plus one more of its own (taken as 256-byte
+/// pieces), not after its remaining 60 KiB.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_busy_socket_does_not_starve_a_quiet_one_of_buffers() {
+    let Some(mut sockets) = small_ring(4, 256) else {
+        return;
+    };
+    let set = sockets.shared_open();
+    let (busy, mut busy_peer) = pair();
+    let (quiet, mut quiet_peer) = pair();
+    join(&mut sockets, set, busy, 1);
+    join(&mut sockets, set, quiet, 2);
+    busy_peer.write_all(&pattern(61440, 3)).unwrap();
+    for _ in 0..50 {
+        turn(&mut sockets);
+    }
+    assert_eq!(sockets.shared_buffers_out(), 4);
+    quiet_peer.write_all(b"q").unwrap();
+    for _ in 0..50 {
+        turn(&mut sockets);
+    }
+    let quiet_taken =
+        |taken: &[SharedTaken]| taken.contains(&SharedTaken::Bytes { key: 2, len: 1 });
+    let taken = take_until(&mut sockets, set, 256, quiet_taken);
+    assert!(taken.len() <= 6, "the quiet byte came after {taken:?}");
+}
+
+/// Removing a socket with untaken arrivals gives their buffers back, and the
+/// socket's later bytes are not taken under its name.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_removed_socket_returns_its_buffers() {
+    let Some(mut sockets) = small_ring(4, 256) else {
+        return;
+    };
+    let set = sockets.shared_open();
+    let (gone, mut gone_peer) = pair();
+    let (kept, mut kept_peer) = pair();
+    let gone = join(&mut sockets, set, gone, 1);
+    join(&mut sockets, set, kept, 2);
+    gone_peer.write_all(&pattern(2048, 5)).unwrap();
+    for _ in 0..50 {
+        turn(&mut sockets);
+    }
+    assert_eq!(sockets.shared_buffers_out(), 4);
+    sockets.shared_remove(gone);
+    kept_peer.write_all(b"kept").unwrap();
+    let taken = take_until(&mut sockets, set, 256, |taken| !taken.is_empty());
+    assert_eq!(taken, [SharedTaken::Bytes { key: 2, len: 4 }]);
+    for _ in 0..50 {
+        turn(&mut sockets);
+    }
+    assert_eq!(sockets.shared_buffers_out(), 0);
+}
