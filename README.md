@@ -213,23 +213,25 @@ You add dependencies by scoped name with `hirsel add`, check the full dependency
 These live in their own repositories under [hirsel-lang](https://github.com/hirsel-lang) and
 build against an installed toolchain.
 
+- [analytics](https://github.com/hirsel-lang/analytics) (`hirsel.ai/analytics`) — typed event analytics and Parquet writing.
+- [llm](https://github.com/hirsel-lang/llm) (`hirsel.ai/llm`) — LLM provider wire protocols and schema-aligned parsing.
 - [archive](https://github.com/hirsel-lang/archive) (`hirsel.ai/archive`) — reads and writes TAR and ZIP archives with explicit safety limits.
 - [decimal](https://github.com/hirsel-lang/decimal) (`hirsel.ai/decimal`) — exact fixed-point decimal arithmetic with explicit rounding and canonical text codecs.
-- [dns](https://github.com/hirsel-lang/dns) (`hirsel.ai/dns`) provides a bounded DNS wire codec and a UDP resolver client with TCP fallback.
-- [nats](https://github.com/hirsel-lang/nats) (`hirsel.ai/nats`) provides a bounded wire codec and a NATS client with TLS, NKey authentication, reconnect, and JetStream support for publishing, pulling, and acknowledging messages.
-- [proto](https://github.com/hirsel-lang/proto) (`hirsel.ai/proto`, `hirsel.ai/protoc_gen`) provides bounded proto3 wire codecs and a descriptor-driven protoc plugin.
-- [smtp](https://github.com/hirsel-lang/smtp) (`hirsel.ai/smtp`) submits MIME messages over STARTTLS and implicit TLS.
+- [dns](https://github.com/hirsel-lang/dns) (`hirsel.ai/dns`) — a bounded DNS wire codec and a UDP resolver client with TCP fallback.
+- [nats](https://github.com/hirsel-lang/nats) (`hirsel.ai/nats`) — a bounded wire codec and a NATS client with TLS, NKey authentication, reconnect, and JetStream support for publishing, pulling, and acknowledging messages.
+- [proto](https://github.com/hirsel-lang/proto) (`hirsel.ai/proto`, `hirsel.ai/protoc_gen`) — bounded proto3 wire codecs and a descriptor-driven protoc plugin.
+- [smtp](https://github.com/hirsel-lang/smtp) (`hirsel.ai/smtp`) — submits MIME messages over STARTTLS and implicit TLS.
 - [search](https://github.com/hirsel-lang/search) (`hirsel.ai/hybrid`) — fuses ranked lists by exact reciprocal rank fusion.
 - [snapshot](https://github.com/hirsel-lang/snapshot) (`hirsel.ai/snapshot`) — exact byte snapshot fixtures with a bounded pure unified byte-line diff.
 - [codecs](https://github.com/hirsel-lang/codecs) (`hirsel.ai/av1`, `hirsel.ai/opus`, `hirsel.ai/video_yuv`, `hirsel.ai/h264`, `hirsel.ai/image_core`, `hirsel.ai/image_jpeg`, `hirsel.ai/image_webp`, `hirsel.ai/video_packager`, `hirsel.ai/image_pipeline`, `hirsel.ai/video_thumb`, `hirsel.ai/video_transcode`) — libraries for audio, video and image codecs, processing and media packaging.
-- [websocket](https://github.com/hirsel-lang/websocket) (`hirsel.ai/websocket`), an RFC 6455 client for external feeds.
+- [websocket](https://github.com/hirsel-lang/websocket) (`hirsel.ai/websocket`) — an RFC 6455 client for external feeds.
 - [redis](https://github.com/hirsel-lang/redis) (`hirsel.ai/redis`) — Redis client and binary-safe RESP2 and RESP3 codec with explicit resource limits.
 - [formats](https://github.com/hirsel-lang/formats) (`hirsel.ai/cbor`) — public data-format libraries, starting with bounded CBOR decoding and deterministic encoding.
 - [math](https://github.com/hirsel-lang/math) (`hirsel.ai/math`) — double-precision geometry, linear algebra, FFTs, statistics, and probability distributions.
 - [lash-hirsel](https://github.com/hirsel-lang/lash-hirsel) — durable LLM agent harness and its notes example app.
 - [hirsel-gallery](https://github.com/hirsel-lang/hirsel-gallery) — showcase apps and examples.
 - [hirsel-site](https://github.com/hirsel-lang/hirsel-site) — the hirsel.ai website, written in Hirsel.
-- [unicode](https://github.com/hirsel-lang/unicode) (`hirsel.ai/unicode`) provides Unicode 17 grapheme segmentation and bounded normalization.
+- [unicode](https://github.com/hirsel-lang/unicode) (`hirsel.ai/unicode`) — Unicode 17 grapheme segmentation and bounded normalization.
 
 ## Runnable examples
 
