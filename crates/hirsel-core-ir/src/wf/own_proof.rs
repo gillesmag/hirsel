@@ -12,6 +12,7 @@ enum Projection {
 fn project(act: &own::Act) -> Projection {
     let model = match *act {
         own::Act::Use(a) => format!(".use {}", a.0),
+        own::Act::ReadPacket(_) => panic!("the view-copy fixture has no packet reads"),
         own::Act::Drop(a) => format!(".drop {}", a.0),
         own::Act::Write(a) => format!(".write {}", a.0),
         own::Act::Invalidate(a) => format!(".invalidate {}", a.0),

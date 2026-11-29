@@ -280,11 +280,7 @@ impl FunctionEmitter<'_> {
         let count = shape.lanes();
         let width = shape.lane().size() * 8;
         match self.abi.target.arch() {
-            Arch::Aarch64 => {
-                let args = operands.map(|value| arg(packet.clone(), value.clone()));
-                self.intrinsic(&format!("llvm.fma.v{count}f{width}"), packet.clone(), &args)
-            }
-            Arch::X86_64 => {
+            Arch::X86_64 if self.level.is_none_or(|level| level.number < 3) => {
                 // These symbols resolve to the same pinned baseline implementation
                 // used by Cranelift and by scalar FMA in standalone and packed images.
                 let name = if width == 32 { "fmaf" } else { "fma" };
@@ -301,6 +297,10 @@ impl FunctionEmitter<'_> {
                     ));
                 }
                 value
+            }
+            Arch::X86_64 | Arch::Aarch64 => {
+                let args = operands.map(|value| arg(packet.clone(), value.clone()));
+                self.intrinsic(&format!("llvm.fma.v{count}f{width}"), packet.clone(), &args)
             }
         }
     }

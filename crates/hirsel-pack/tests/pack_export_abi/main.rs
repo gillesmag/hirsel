@@ -366,11 +366,11 @@ fn llvm_float_packets_return_scalar_words_from_packed_exports() {
     let _alone = alone();
     let (loader, _) = primary_loader();
     let source = r#"
-fn packet32(a: Simd[f32, 8], b: Simd[f32, 8], c: Simd[f32, 8], fuse: u64) -> Simd[f32, 8] {
+cold fn packet32(a: Simd[f32, 8], b: Simd[f32, 8], c: Simd[f32, 8], fuse: u64) -> Simd[f32, 8] {
     if fuse == 0 { simd.add(simd.mul(a, b), c) } else { simd.mul_add(a, b, c) }
 }
 
-fn packet64(a: Simd[f64, 4], b: Simd[f64, 4], c: Simd[f64, 4], fuse: u64) -> Simd[f64, 4] {
+cold fn packet64(a: Simd[f64, 4], b: Simd[f64, 4], c: Simd[f64, 4], fuse: u64) -> Simd[f64, 4] {
     if fuse == 0 { simd.add(simd.mul(a, b), c) } else { simd.mul_add(a, b, c) }
 }
 
@@ -388,8 +388,16 @@ pub fn observe64(word: u64, fuse: u64) -> u64 {
     let c: Simd[f64, 4] = simd.splat(-1.0f64)
     float.to_bits64(simd.extract(packet64(a, b, c, fuse), 3))
 }
+
+cold fn invoke_packet(calculate: fn(u64, u64) -> u64, word: u64, fuse: u64) -> u64 {
+    calculate(word, fuse)
+}
+
+pub fn indirect32(word: u64, fuse: u64) -> u64 {
+    invoke_packet(observe32, word, fuse)
+}
 "#;
-    let exports = ["observe32", "observe64"];
+    let exports = ["observe32", "observe64", "indirect32"];
     for target in [
         hirsel_core_layout::Target::Aarch64Linux,
         hirsel_core_layout::Target::X86_64Linux,
@@ -403,6 +411,7 @@ pub fn observe64(word: u64, fuse: u64) -> u64 {
     for (name, input, fused) in [
         ("observe32", 0x3f80_0001, 0xa880_0000),
         ("observe64", 0x3ff0_0000_0000_0001, 0xb970_0000_0000_0000),
+        ("indirect32", 0x3f80_0001, 0xa880_0000),
     ] {
         let entry = image.load_raw(loader, name);
         // SAFETY: both checked exports take two u64 arguments and write a u64 result.

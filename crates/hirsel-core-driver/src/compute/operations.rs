@@ -130,9 +130,11 @@ pub(super) fn instruction(inst: &Inst, body: &Body) -> Result<(), String> {
             Callee::Indirect(_) => Ok(()),
         },
         Inst::DescriptorRef { spawn: Some(_), .. } => Err("task entry descriptor".into()),
-        Inst::Simd { .. } | Inst::PutLanes { .. } => {
-            Err("vector operation needs scalar lowering".into())
-        }
+        Inst::Simd { .. }
+        | Inst::SimdTernary { .. }
+        | Inst::SimdShuffle { .. }
+        | Inst::SimdExtract { .. }
+        | Inst::PutLanes { .. } => Err("vector operation needs scalar lowering".into()),
         Inst::Alloc { place, .. } => match place {
             AllocPlace::FileBuffer | AllocPlace::FilePartner(_) => {
                 Err("host file buffer allocation".into())

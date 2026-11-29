@@ -281,8 +281,8 @@ fn float_simd_stored_oracle() {
         }
         hirsel_core_layout::Arch::Aarch64 => None,
     };
-    float_simd::replay(NATIVE_TARGET, &[()], |(), program, _, caller| {
-        run_float_simd(program, caller, support.clone())
+    float_simd::replay(NATIVE_TARGET, |program, _, caller| {
+        vec![((), run_float_simd(program, caller, support.clone()))]
     });
 }
 

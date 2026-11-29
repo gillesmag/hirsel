@@ -50,6 +50,17 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
 }
 
 impl Cx<'_, '_, '_> {
+    pub(in crate::body) fn numeric_branch(
+        &mut self,
+        condition: ValueId,
+        yes: BlockId,
+        no: BlockId,
+        n: NodeId,
+    ) {
+        let (yes, no) = (self.edge(yes, &[]), self.edge(no, &[]));
+        self.end(Terminator::Branch { condition, yes, no }, Some(n));
+    }
+
     pub(in crate::body) fn float_conversion_error(
         &mut self,
         to: AddressId,

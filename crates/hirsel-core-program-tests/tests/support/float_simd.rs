@@ -85,8 +85,7 @@ pub(super) use fp_controls::verify as verify_fp_controls;
 
 pub(super) fn replay<Mode: Copy + std::fmt::Debug>(
     target: &str,
-    modes: &[Mode],
-    mut run: impl FnMut(Mode, &SourceProgram, &[FuncId], &str) -> Output,
+    mut run: impl FnMut(&SourceProgram, &[FuncId], &str) -> Vec<(Mode, Output)>,
 ) {
     let values: Vec<_> = WORDS
         .lines()
@@ -167,8 +166,7 @@ pub(super) fn replay<Mode: Copy + std::fmt::Debug>(
             .map(|(_, &id)| id)
             .collect();
         exports.sort_unstable();
-        for &mode in modes {
-            let output = run(mode, &program, &exports, &caller);
+        for (mode, output) in run(&program, &exports, &caller) {
             assert!(
                 output.status.success(),
                 "{target} {mode:?} {key}: {:?}: {}",
@@ -180,8 +178,15 @@ pub(super) fn replay<Mode: Copy + std::fmt::Debug>(
                 .chunks_exact(8)
                 .map(|part| u64::from_le_bytes(part.try_into().unwrap()))
                 .collect();
-            assert_eq!(actual.len(), cases.len() * 10, "{key}");
-            for (case, got) in cases.iter().zip(actual.chunks_exact(10)) {
+            const WORDS_PER_CASE: usize = 13;
+            assert_eq!(actual.len(), cases.len() * WORDS_PER_CASE, "{key}");
+            let mut steps = 0;
+            let mut failures = 0;
+            for (case, row) in cases.iter().zip(actual.chunks_exact(WORDS_PER_CASE)) {
+                let (got, accounting) = row.split_at(10);
+                steps += accounting[0];
+                failures += usize::from(accounting[1] != 0);
+                assert_eq!(accounting[2], 0, "{key} {} charge balance", case.label);
                 if let Some(want) = &case.want {
                     assert_eq!(got[0], 0, "{key} {} status", case.label);
                     assert_eq!(&got[1..1 + want.len()], want, "{key} {}", case.label);
@@ -199,6 +204,7 @@ pub(super) fn replay<Mode: Copy + std::fmt::Debug>(
                     );
                 }
             }
+            println!("{target} {mode:?} {key}: {steps} steps, {failures} Bounds sites");
             println!(
                 "{target} {mode:?} {key}: {word_runs} word runs, {} transport and bounds runs; {operations:?}",
                 cases.len() - word_runs
@@ -224,6 +230,8 @@ const CALLER: &str = r#"
 #include "hirsel_core_rt.h"
 extern HirselCoreContext *hirsel_core_test_context_new(uint64_t);
 extern uint64_t hirsel_core_test_available(const HirselCoreContext *);
+extern void hirsel_core_test_step_observe(HirselCoreContext *, bool, uint64_t);
+extern uint64_t hirsel_core_test_step_report(const HirselCoreContext *, uint64_t *);
 void hirsel_core_test_drop_trace(uint64_t n) { (void)n; }
 typedef struct {
     uint8_t (*run)(HirselCoreContext *, uint64_t *, const uint64_t *, uint64_t);
@@ -235,22 +243,29 @@ static int check(const Case *cases, size_t len) {
         const Case *c = cases + i;
         HirselCoreContext *ctx = hirsel_core_test_context_new(4096);
         uint64_t available = hirsel_core_test_available(ctx);
-        uint64_t out[10];
+        uint64_t out[13] = {0};
         for (size_t j = 1; j < 10; j++) out[j] = 0xa3;
+        hirsel_core_test_step_observe(ctx, false, 0);
+        assert(hirsel_core_step_enter(ctx, 4096));
         out[0] = c->run(ctx, out + 1, c->args, 0);
         if (out[0] != c->bounds) {
             fprintf(stderr, "case %zu: status %lu, want %u\n", i, (unsigned long)out[0], c->bounds);
             return 1;
         }
+        uint64_t refusal;
+        out[10] = hirsel_core_test_step_report(ctx, &refusal);
+        assert(!refusal);
+        hirsel_core_step_leave(ctx);
         if (c->bounds) {
             HirselCoreCauseCell *cell = hirsel_core_causes_take(ctx);
             assert(cell && !hirsel_core_cause_next(cell));
             const HirselCoreCause *cause = hirsel_core_cause_value(cell);
             assert(hirsel_core_cause_kind(cause) == 1 && cause->site);
+            out[11] = cause->site;
             hirsel_core_causes_drop(cell);
         }
-        assert(hirsel_core_test_available(ctx) == available);
-        assert(fwrite(out, sizeof(uint64_t), 10, stdout) == 10);
+        out[12] = available - hirsel_core_test_available(ctx);
+        assert(fwrite(out, sizeof(uint64_t), 13, stdout) == 13);
         hirsel_core_context_free(ctx);
     }
     return 0;

@@ -1630,23 +1630,20 @@ fn cli_tls_replay(with_secret: bool) {
 }
 
 /// An ISA cap changes the machine body called by the entry, and has no tape
-/// or descriptor identity. The independently computed swizzle checksum is
-/// the same at both caps. The low-cap replay consumes the high-cap record.
+/// or descriptor identity. The independent integer and float words agree at
+/// both caps. The low-cap replay consumes the high-cap record.
 #[cfg(target_arch = "x86_64")]
 #[test]
 fn simd_versions_preserve_run_tape_and_revision() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dir = tempfile::tempdir().unwrap();
     let tape = dir.path().join("vector.tape");
-    let source = format!(
-        "{}\npub fn main(output: Stdout) -> Result[(), Exit] waits {{
-    if swizzle_32_32(255) != 6182210682794503310 {{ return Error(Exit(status: 6)) }}
-    result.unwrap(stdout.write(output, \"simd\"))
-    Ok(())
-}}",
+    let source = concat!(
         include_str!("../../../core/front/fixtures/simd-differential.hirsel"),
+        "\n",
+        include_str!("../../../core/front/fixtures/float-simd/recording.hirsel"),
     );
-    let mut request = source_request(&source, dir.path());
+    let mut request = source_request(source, dir.path());
     request.inputs.packages[1] =
         PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
     let product = Driver::default()

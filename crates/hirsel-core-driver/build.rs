@@ -1,6 +1,9 @@
 use hirsel_build_inputs::{compiler_source, operator_schema};
 use sha2::{Digest, Sha256};
-use std::{env, fs, path::PathBuf};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+};
 
 // Buck supplies the object from its pinned toolchain action. The Cargo build uses
 // the same extractor over the Rust and LLVM toolchains already selected for the build.

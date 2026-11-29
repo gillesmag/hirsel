@@ -1892,10 +1892,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         );
         result
     }
-    pub(super) fn numeric_branch(&mut self, condition: ValueId, yes: BlockId, no: BlockId, n: NodeId) {
-        let (yes, no) = (self.edge(yes, &[]), self.edge(no, &[]));
-        self.end(Terminator::Branch { condition, yes, no }, Some(n));
-    }
     /// The overflow flag decides which ordinary Option variant is constructed.
     pub(super) fn numeric_option(
         &mut self,
