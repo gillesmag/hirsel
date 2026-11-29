@@ -609,7 +609,9 @@ as tags, and a change in the meaning of one gets a new tag, under the same rule.
   reader's address. A reader's body names only the slot, so its body hash does not change
   when the value does. An initialiser that reads another computed constant holds that
   constant in a constant slot too, so its own address includes the other constant's value
-  hash.
+  hash. Any key under which stored work for a reader is reused covers the value hash of
+  each computed constant the reader reads, as its address does, so a value changed by an
+  edit anywhere its initialiser reaches is never served from stored work.
 - **The values table.** A library image stores the value of each computed constant it
   evaluated, by its initialiser's address, and a program that imports the library reads it
   there and runs nothing.

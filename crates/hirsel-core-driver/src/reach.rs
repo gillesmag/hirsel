@@ -32,14 +32,15 @@ use crate::native::EntryAbi;
 pub(crate) use crate::native_sources::files_digest;
 use crate::store::Bare;
 use hirsel_core_ir::{Closure, Identity};
+use hirsel_core_layout::Target;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
-pub(crate) const REACH_SCHEMA: u32 = 15;
+pub(crate) const REACH_SCHEMA: u32 = 16;
 
-/// One consulted definition's row: its index identity, the request's body
-/// record for it, and its header when the request owns that header. An image
-/// definition's header and body are the image's, which the selection names.
+/// One consulted definition's row: its index identity, its instance's own,
+/// read constants' values in ([`crate::comptime::instance_own`]), and its
+/// header when the request owns that header. An image definition's header and body are the image's, which the selection names.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Row {
     id: Option<u32>,
@@ -443,13 +444,12 @@ impl Reach {
         None
     }
     /// Whether each vector row is not the live row.
-    pub(crate) fn changed(&self, product: &CheckProduct) -> Vec<bool> {
-        let base = product.index.definitions.base_len();
+    pub(crate) fn changed(&self, live: &WalkRows<'_>) -> Vec<bool> {
         crate::meter::count(crate::meter::Count::RecordRowsRead, self.rows as u64);
         (0..self.rows)
             .map(|i| {
                 let row: Row = decode_element(self.element(Section::Rows, i));
-                !current(product, base, self.path(i), &row)
+                !live.current(self.path(i), &row)
             })
             .collect()
     }
@@ -644,22 +644,23 @@ pub struct ReachCounters {
 pub(crate) struct WalkRows<'a> {
     product: &'a CheckProduct,
     base: usize,
+    target: Option<Target>,
     /// Asked once per header the walk reads, so hashed; sorted once, by
     /// [`Draft::walked`].
     pub(crate) rows: rustc_hash::FxHashMap<DefPath, Row>,
 }
 impl<'a> WalkRows<'a> {
-    pub(crate) fn new(product: &'a CheckProduct) -> Self {
+    pub(crate) fn new(product: &'a CheckProduct, target: Option<Target>) -> Self {
         Self {
             product,
             base: product.index.definitions.base_len(),
+            target,
             rows: Default::default(),
         }
     }
     fn record(&mut self, path: &DefPath) {
         if !self.rows.contains_key(path) {
-            let row = live(self.product, self.base, path);
-            self.rows.insert(path.clone(), row);
+            self.rows.insert(path.clone(), self.live(path));
         }
     }
     pub(crate) fn header(&mut self, path: &DefPath) -> Option<&'a crate::reuse::Header> {
@@ -671,32 +672,32 @@ impl<'a> WalkRows<'a> {
         self.product.definitions.contains_key(path)
     }
     pub(crate) fn is_current(&self, path: &DefPath, row: &Row) -> bool {
-        row.own != Some(ContentHash::default()) && current(self.product, self.base, path, row)
+        row.own != Some(ContentHash::default()) && self.current(path, row)
     }
-}
-fn live(product: &CheckProduct, base: usize, path: &DefPath) -> Row {
-    let id = product.headers.id(path);
-    Row {
-        id: id.map(|id| id.0),
-        own: product.definitions.get(path).map(|d| d.record),
-        header: id
-            .filter(|id| id.0 as usize >= base)
-            .and_then(|id| product.headers.row(id).cloned()),
-    }
-}
-/// Whether `row`, recorded for `path`, is the live row.
-fn current(product: &CheckProduct, base: usize, path: &DefPath, row: &Row) -> bool {
-    let id = match row.id {
-        Some(id) => Some(hirsel_core_resolve::DefinitionId(id))
-            .filter(|&id| product.headers.names_recorded(base, id, path)),
-        None => product.headers.id(path),
-    };
-    id.map(|id| id.0) == row.id
-        && product.definitions.get(path).map(|d| d.record) == row.own
-        && match id.filter(|id| id.0 as usize >= base) {
-            Some(id) => product.headers.row(id) == row.header.as_ref(),
-            None => row.header.is_none(),
+    fn live(&self, path: &DefPath) -> Row {
+        let id = self.product.headers.id(path);
+        Row {
+            id: id.map(|id| id.0),
+            own: crate::comptime::instance_own(self.product, path, self.target),
+            header: id
+                .filter(|id| id.0 as usize >= self.base)
+                .and_then(|id| self.product.headers.row(id).cloned()),
         }
+    }
+    /// Whether `row`, recorded for `path`, is the live row.
+    fn current(&self, path: &DefPath, row: &Row) -> bool {
+        let id = match row.id {
+            Some(id) => Some(hirsel_core_resolve::DefinitionId(id))
+                .filter(|&id| self.product.headers.names_recorded(self.base, id, path)),
+            None => self.product.headers.id(path),
+        };
+        id.map(|id| id.0) == row.id
+            && crate::comptime::instance_own(self.product, path, self.target) == row.own
+            && match id.filter(|id| id.0 as usize >= self.base) {
+                Some(id) => self.product.headers.row(id) == row.header.as_ref(),
+                None => row.header.is_none(),
+            }
+    }
 }
 
 /// The walk's part of a new record: the vector, the constant set and the
@@ -755,14 +756,13 @@ pub(crate) struct Use {
 }
 
 /// The patched vector of `prior`: each changed row replaced by the live row.
-pub(crate) fn patched(product: &CheckProduct, prior: &Reach, changed: &[bool]) -> Draft {
-    let base = product.index.definitions.base_len();
+pub(crate) fn patched(live: &WalkRows<'_>, prior: &Reach, changed: &[bool]) -> Draft {
     Draft::Patched {
         rows: changed
             .iter()
             .enumerate()
             .filter(|(_, c)| **c)
-            .map(|(i, _)| (i, live(product, base, prior.row_path(i))))
+            .map(|(i, _)| (i, live.live(prior.row_path(i))))
             .collect(),
     }
 }

@@ -43,6 +43,7 @@ pub struct Reachable<'a> {
 /// A complete recipe header walk. The instance walk still supplies the
 /// current bodies. Its result and the source constants are the graph roots.
 pub(crate) struct RecipeGraph {
+    target: Option<hirsel_core_layout::Target>,
     instances: Vec<Identity>,
     constants: Vec<DefPath>,
     rows: rustc_hash::FxHashMap<DefPath, crate::reach::Row>,
@@ -61,7 +62,7 @@ impl RecipeGraph {
         if self.instances != instances || self.constants != constants {
             return Ok(false);
         }
-        let mut rows = crate::reach::WalkRows::new(product);
+        let mut rows = crate::reach::WalkRows::new(product, self.target);
         for (path, row) in &self.rows {
             if rows.is_current(path, row) {
                 continue;
@@ -427,7 +428,8 @@ impl CheckProduct {
                 && self.incomplete.is_empty()
                 && self.resources.is_empty();
             let constants = self.own_constants()?;
-            let changed = prior.as_ref().map(|p| p.changed(self)).unwrap_or_default();
+            let live = crate::reach::WalkRows::new(self, target);
+            let changed = prior.as_ref().map(|p| p.changed(&live)).unwrap_or_default();
             let entry_live = prior
                 .as_ref()
                 .is_some_and(|p| p.row(entry).is_some_and(|i| !changed[i]));
@@ -489,7 +491,7 @@ impl CheckProduct {
             let draft = match (complete, reached.graph.take()) {
                 (false, _) => None,
                 (true, Some(graph)) => {
-                    let mut rows = crate::reach::WalkRows::new(self);
+                    let mut rows = crate::reach::WalkRows::new(self, target);
                     // The walk's rows, recorded again over the nodes it reached.
                     for (path, _) in graph.keys() {
                         rows.header(path);
@@ -499,7 +501,7 @@ impl CheckProduct {
                     Some(draft)
                 }
                 (true, None) => Some(crate::reach::patched(
-                    self,
+                    &live,
                     prior.as_ref().unwrap(),
                     &changed,
                 )),
@@ -517,34 +519,6 @@ impl CheckProduct {
         })?;
         reached.native = Some(inputs);
         Ok(reached)
-    }
-    /// LANG-20's source constants: every own constant, which check evaluates
-    /// before a body, including unused ones. Installed constants already carry
-    /// their published value.
-    fn own_constants(&self) -> io::Result<Vec<DefPath>> {
-        let image_directory = self.image.as_ref().map(|i| i.directory()).transpose()?;
-        let mut constants = Vec::new();
-        for (id, definition) in self
-            .index
-            .definitions
-            .own_iter()
-            .enumerate()
-            .map(|(i, d)| (self.index.definitions.base_len() + i, d))
-        {
-            if definition.kind == hirsel_core_resolve::DefinitionKind::Constant {
-                let path = self
-                    .index
-                    .definition_path(hirsel_core_resolve::DefinitionId(id as u32));
-                if !image_directory
-                    .as_ref()
-                    .is_some_and(|i| i.headers.contains_key(&path))
-                {
-                    constants.push(path);
-                }
-            }
-        }
-        constants.sort();
-        Ok(constants)
     }
     /// One node of the header walk: the nodes it reaches, and whether its body
     /// is unavailable. Every index read goes through `rows`.
@@ -649,7 +623,7 @@ impl CheckProduct {
                 .filter(|d| !hirsel_core_front::is_glue(d))
                 .collect();
             if definitions == prior.definitions() {
-                let mut rows = crate::reach::WalkRows::new(self);
+                let mut rows = crate::reach::WalkRows::new(self, target);
                 let mut same = true;
                 for node in prior.nodes() {
                     if changed[node.row as usize] {
@@ -687,7 +661,7 @@ impl CheckProduct {
                     recipe_counts = Some(record.counts);
                     Some(Arc::clone(&record.graph))
                 } else {
-                    let mut rows = crate::reach::WalkRows::new(self);
+                    let mut rows = crate::reach::WalkRows::new(self, target);
                     let mut pending = BTreeSet::from([(entry.clone(), true)]);
                     // A glue instance has no definition; the hooks its body calls
                     // are reached instances of their own.
@@ -936,6 +910,7 @@ impl CheckProduct {
             && first_stops.is_empty()
         {
             *record = Some(RecipeGraph {
+                target,
                 instances: instances.clone(),
                 constants,
                 rows,

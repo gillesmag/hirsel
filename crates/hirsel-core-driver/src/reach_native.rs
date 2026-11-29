@@ -82,7 +82,7 @@ macro_rules! step {
     };
 }
 /// The edit kinds, each a sequence over one store (cases R1-R3, R7, R10,
-/// R11, R13, R14 and the shadowing name).
+/// R11, R13-R15 and the shadowing name).
 fn reach_edit_kinds(backend: Backend) {
     let core = core_sources();
     const DEEP: &str = "fn c() -> u8 { 7u8 }\nfn b() -> u8 { c() }\nfn a() -> u8 { b() }\npub fn main() -> Result[(), Exit] { Error(Exit(status: a())) }\n";
@@ -139,6 +139,15 @@ fn reach_edit_kinds(backend: Backend) {
     reach_steps("R14 order", backend, &core, &[
         step!(ORDER, 3),
         step!(&ORDER.replace("x() + y()", "y() + x()"), 3, 1, 1),
+    ]);
+    // R15: a literal edit in a body only constant initialisers reach, by a
+    // direct call (DIRECT), a two-level chain (CHAIN) and a constant derived
+    // from both (DERIVED): every reader takes the new values, then the old.
+    const VALUES: &str = "fn leaf() -> u8 { 7u8 }\nfn mid() -> u8 { leaf() }\nconst DIRECT: u8 = leaf()\nconst CHAIN: u8 = mid()\nfn derive(n: u8) -> u8 { DIRECT + 2u8 * n }\nconst DERIVED: u8 = derive(CHAIN)\npub fn main() -> Result[(), Exit] { Error(Exit(status: DERIVED + DIRECT + CHAIN)) }\n";
+    reach_steps("R15 constant callee", backend, &core, &[
+        step!(VALUES, 35),
+        step!(&VALUES.replace("{ 7u8 }", "{ 9u8 }"), 45),
+        step!(VALUES, 35),
     ]);
 }
 #[test]

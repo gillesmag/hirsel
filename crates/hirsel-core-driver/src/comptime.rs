@@ -3,6 +3,7 @@
 //! reader's body names the constant; its group binds the value, by hash.
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::io;
 use std::sync::{Arc, Mutex};
 
 use hirsel_core_ids::{ContentHash, DefPath};
@@ -386,6 +387,34 @@ impl CheckProduct {
 }
 
 impl CheckProduct {
+    /// LANG-20's source constants: every own constant, which check evaluates
+    /// before a body, including unused ones. Installed constants already carry
+    /// their published value.
+    pub(crate) fn own_constants(&self) -> io::Result<Vec<DefPath>> {
+        let image_directory = self.image.as_ref().map(|i| i.directory()).transpose()?;
+        let mut constants = Vec::new();
+        for (id, definition) in self
+            .index
+            .definitions
+            .own_iter()
+            .enumerate()
+            .map(|(i, d)| (self.index.definitions.base_len() + i, d))
+        {
+            if definition.kind == hirsel_core_resolve::DefinitionKind::Constant {
+                let path = self
+                    .index
+                    .definition_path(hirsel_core_resolve::DefinitionId(id as u32));
+                if !image_directory
+                    .as_ref()
+                    .is_some_and(|i| i.headers.contains_key(&path))
+                {
+                    constants.push(path);
+                }
+            }
+        }
+        constants.sort();
+        Ok(constants)
+    }
     /// The value on `target` of each constant in `computed`, which
     /// `definition`'s body reads; the first refused one stops its instance.
     pub(crate) fn constant_values(
@@ -410,6 +439,26 @@ impl CheckProduct {
             })
             .collect()
     }
+}
+
+/// `path`'s instance own on `target` (the walk's default when `None`): its
+/// body record with its constant values folded in, or the zero hash when one
+/// is refused, which no published record holds.
+pub(crate) fn instance_own(
+    product: &CheckProduct,
+    path: &DefPath,
+    target: Option<hirsel_core_layout::Target>,
+) -> Option<ContentHash> {
+    let definition = product.definitions.get(path)?;
+    let computed = &definition.check.computed;
+    if computed.is_empty() {
+        return Some(definition.record);
+    }
+    let target = target.map_or_else(|| crate::reachability::default_target().into(), Into::into);
+    let values = product.constant_values(path, computed, target).ok();
+    Some(values.map_or_else(ContentHash::default, |v| {
+        own_with_values(definition.record, &v)
+    }))
 }
 
 /// An instance's own record with the hashes of the values its body reads
