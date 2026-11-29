@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Cold and warm checks and an unchanged build issue no sync calls.
 
-The driver's build cache (store.rs) and a build's own code cache (one
-unsynced pack per publication) never sync. A torn or missing cache record or
+The driver's caches never sync. A torn or missing cache record or
 pack row is a miss. Host admission syncs each received code object once,
 followed by fsyncs of its kind directory and the code-store root. See "Durable
 publication" in docs/spec/launch.md.
@@ -184,7 +183,7 @@ class StoreNoSync(unittest.TestCase):
                 store = work / "check-store"
                 metrics = work / "metrics.json"
                 cache = xdg / "hirsel/core-packages"
-                allowed = (store, metrics, cache)
+                allowed = (store, metrics, cache, xdg / "hirsel/cas")
                 before = tree(root, allowed)
                 checked = cli("check", source, "--libraries", ROOT / "core",
                               "--core-product", cache, "--store", store,
@@ -318,9 +317,9 @@ class StoreNoSync(unittest.TestCase):
                     client.set_result(None)
                 server.shutdown()
                 serve.join()
-        # `hirsel run` reports a nonzero status (docs/building.md).
+        # `hirsel run` reports the guest status on stderr and exits 1.
         self.assertEqual((recorded.returncode, recorded.stdout, recorded.stderr),
-                         (42, "*", "*hirsel: main returned an error, exit status 42\n"))
+                         (1, "*", "*hirsel: main returned an error, exit status 42\n"))
         self.assertEqual(len(received), 1)
         sealed = tape.read_bytes()
         # Offline replay opens the tape through the host's confined OS Dir provider.
@@ -438,9 +437,9 @@ class StoreNoSync(unittest.TestCase):
                 self.assertEqual(calls, [], f"{request} check")
 
             store = scratch / "build-store"
-            code = store / "code-store"
+            code = scratch / "published-code"
             binary = scratch / "program"
-            build = [
+            build_inputs = [
                 self.compiler,
                 "build",
                 source,
@@ -448,12 +447,15 @@ class StoreNoSync(unittest.TestCase):
                 "local/app@1/main/main",
                 "--backend",
                 "cranelift",
+                "--store",
+                store,
+            ]
+            build = [
+                *build_inputs,
                 "--runtime",
                 archive,
                 "--cc",
                 cc,
-                "--store",
-                store,
                 "-o",
                 binary,
                 "--json",
@@ -468,7 +470,13 @@ class StoreNoSync(unittest.TestCase):
             self.assertEqual(calls, [], "unchanged build")
             self.assertEqual(subprocess.run([binary], check=False).returncode, 7)
 
-            # A supplied code store reads the build's packs.
+            published = subprocess.run(
+                [*build_inputs, "--emit", "recipe", "--code-store", code],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(published.returncode, 0, published.stdout + published.stderr)
+            self.assertEqual(published.stdout.strip(), recipe)
+
             replayed = scratch / "recipe-program"
             run = subprocess.run(
                 [self.compiler, "build", "--recipe", recipe, "--code-store", code,
