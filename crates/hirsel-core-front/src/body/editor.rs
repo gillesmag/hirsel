@@ -38,6 +38,22 @@ impl Program<'_> {
 }
 
 impl Cx<'_, '_, '_> {
+    pub(super) fn run(&mut self, f: usize, body: NodeId) {
+        if !self.admit_type(self.fd.callable, self.header) {
+            return;
+        }
+        if self.is_codec_projection(f) && !self.direct_codec_projection(body) {
+            self.refuse(
+                "SEM-10",
+                body,
+                "a codec via projection must return a field view of its argument",
+            );
+            return;
+        }
+        let row = self.e.row(self.p, &mut self.t, f);
+        self.run_row(row, body);
+    }
+
     pub(super) fn editor_bindings(&mut self) {
         if self.e.editor_types.is_some() {
             let binders = &self.p.items[self.at.module as usize][self.at.item as usize]

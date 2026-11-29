@@ -2204,13 +2204,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
         r.get(&self.b.pools.values).unwrap_or_default().to_vec()
     }
     // ---- the definition
-    fn run(&mut self, f: usize, body: NodeId) {
-        if !self.admit_type(self.fd.callable, self.header) {
-            return;
-        }
-        let row = self.e.row(self.p, &mut self.t, f);
-        self.run_row(row, body);
-    }
     fn run_row(&mut self, row: Result<(FuncId, SigId), &'static str>, body: NodeId) {
         self.node = body;
         match row {

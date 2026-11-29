@@ -372,7 +372,11 @@ other authority.
 `to` and `from` name functions of the declaring module: `to` takes the value as a view and
 returns a view of an `R` it holds, `fn text(e: Email) -> View[String] in e`, and `from` is
 `fn(take R) -> Result[T, E]` for some `E`. Encoding writes `to`'s `R` with R's codec, so a
-value's bytes are its `R`'s bytes. Decoding decodes an `R` under R's contract (below), then
+value's bytes are its `R`'s bytes. The body of `to` consists of one expression,
+`view x.field`, where `x` is its argument. A field path may include nested record
+fields and tuple components. SEM-10 refuses other bodies when checking the projection.
+This check reads the projection's own body and the type declaration that names it.
+Decoding decodes an `R` under R's contract (below), then
 calls `from` once; on an `Error` it drops the error and returns `Value(i)`, `i` being where
 the `R` began. The schema is the type's definition path ([PROG-1](programs.md#prog-1-packages))
 over R's schema: resolution requires the writer's path to equal the reader's and then

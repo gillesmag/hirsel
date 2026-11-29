@@ -21,3 +21,14 @@ fn both_from(take n: u64) -> Result[Both, ()] { Ok(Both(n: n)) }
 // expect: refuse SEM-10 at 8:42
 // expect: refuse SEM-10 at 11:30
 // expect: refuse SEM-10 at 14:69
+
+type Spelling: codec via String(to: spelling, from: read_spelling) { short: String, long: String }
+fn spelling(x: Spelling) -> View[String] in x {
+    let mut scratch: Bytes = list.new()
+    match list.try_reserve(mut scratch, 64u64) {
+        Ok(()) => view x.long,
+        Error(_) => view x.short
+    }
+}
+fn read_spelling(take text: String) -> Result[Spelling, ()] { Error(()) }
+// expect: refuse SEM-10 at 26:47

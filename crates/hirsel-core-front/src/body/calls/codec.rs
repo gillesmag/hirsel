@@ -1,6 +1,51 @@
 use super::*;
 
 impl Cx<'_, '_, '_> {
+    pub(in crate::body) fn is_codec_projection(&self, f: usize) -> bool {
+        let [parameter] = self.fd.params.as_slice() else {
+            return false;
+        };
+        if self.fd.anchors != [0] || parameter.mode != Mode::View {
+            return false;
+        }
+        let TyKind::Adt(d, _) = self.t.kind(parameter.ty) else {
+            return false;
+        };
+        let owner = &self.p.decls[d.index()];
+        let Some(via) = owner.codec().and_then(|c| c.via.as_ref()) else {
+            return false;
+        };
+        if owner.path.0.package != self.fd.path.0.package || owner.at.module != self.at.module {
+            return false;
+        }
+        let to = self.p.item(owner.at).tree.children(via.node)[1];
+        matches!(self.p.target(owner.at, to), Some(Target::Definition(id))
+            if matches!(self.p.by_definition[id.0 as usize], Some(Def::Fn(index)) if index as usize == f))
+    }
+
+    pub(in crate::body) fn direct_codec_projection(&self, body: NodeId) -> bool {
+        let [statement] = self.kids(body) else {
+            return false;
+        };
+        if self.kind(*statement) != NodeKind::ExpressionStatement {
+            return false;
+        }
+        let view = self.kids(*statement)[0];
+        if self.kind(view) != NodeKind::Unary || self.token_text(view) != "view" {
+            return false;
+        }
+        let operand = self.kids(view)[0];
+        let mut place = operand;
+        while self.kind(place) == NodeKind::Projection {
+            place = self.kids(place)[0];
+        }
+        self.kind(place) == NodeKind::Path
+            && self.p.resolved(self.at, place).is_some_and(|u| {
+                matches!(u.target, Target::Binder(_))
+                    && (operand != place || u.projections.start < u.projections.end)
+            })
+    }
+
     /// A call of `std.codec.of` (SEM-10, EXPANSION 9.1) whose T is not a parameter: a
     /// call of T's codec maker, std's for a scalar, String, List, Map, Option or Result. At a type parameter it is None, and the call stays a
     /// call of `of`'s instance row, which substitution replaces by the instance's maker.
