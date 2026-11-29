@@ -100,7 +100,7 @@ pub fn event_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, o
         n: 91u64))
     let digest = store.request_digest(b"recovered-call", b"args")
     let mut reg = result.unwrap(placed(code.describe(board_place), 1048576u64))
-    prepare_event_writers(mut reg)
+    result.unwrap(prepare_event_writers(mut reg))
     let key: Bytes = clone(reg.t.rows[0u64].key)
     let Mailbox(to: take to, from: take inbox, rounds: take rounds) = result.unwrap(mailbox(8u64,
         WithEvents))
@@ -164,7 +164,8 @@ pub fn event_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, o
         saved.ticket), held: list.new(), wakes: false, minted: 0u64, cut: false,
         trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
         operator.upkeep_defaults()))
-    result.unwrap(release_events(mut hd, take tail))
+    result.unwrap(seal_event(mut hd, take tail))
+    result.unwrap(gate(mut hd))
     if !after_ack {
         fail("head passed the held durability gate")
     }

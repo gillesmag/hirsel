@@ -209,6 +209,9 @@ fn execute_local[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
     let LocalRequest(id: id, clock: clock, deadline: deadline, credit: take credit,
         caller: take caller, key: take key, arg: take arg, owner: take to, identity: identity, ..) =
         take request
+    if !closed && host.mono_ns(clock) < deadline {
+        reserve_event_turn(mut hd, key)?
+    }
     let mut emitted: Option[(store.Snapshot, Arc[Emission])] = None
     let (take outcome, ticket): (Outcome, Option[store.Ticket]) = if closed {
         (Refused(Overloaded), None)
@@ -274,7 +277,7 @@ fn execute_local[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
     if let Some(_) = hd.last {
         list.push(mut hd.group, LocalReply(take answer))
         if let Some(take surviving) = take tail {
-            release_events(mut hd, take surviving)?
+            seal_event(mut hd, take surviving)?
         }
     } else {
         let mut answers: List[CallAnswer] = list.new()
@@ -287,6 +290,17 @@ fn execute_local[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
         }
     }
     Ok(())
+}
+
+fn publish_release[G: send, H: shareable + inert + send](mut hd: Head[G, H],
+    take release: Release) waits {
+    if let Error(_) = send_input(hd.out, Released(take release)) {
+        hd.cut = true
+    }
+}
+
+fn unreleased[G: send, H: shareable + inert + send](hd: Head[G, H]) -> bool {
+    !none(hd.last) || list.len(hd.held) != 0u64
 }
 
 // V3: a commitless answer goes at once, in a snapshot-less Release behind every earlier
@@ -310,6 +324,9 @@ fn publish_reply_with_expiry[G: send, H: shareable + inert + send](mut hd: Head[
     list.push(mut answers, call_answer_with_expiry(CallWaiter(owner: owner, target: take to),
         stream, p, Immediate(take o), replayed, expires))
     let release = Release(version: None, snapshot: None, answers: take answers)
+    if hd.r.event_width != 0u64 && !none(hd.last) && held_events(hd.held) != 0u64 {
+        close_group(mut hd)?
+    }
     if list.len(hd.held) != 0u64 {
         list.push(mut hd.held, Loose(take release))
     } else {
@@ -341,7 +358,7 @@ fn close_group[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Resu
     if let Some(t) = replace(mut hd.last, None) {
         let at = publisher_base(hd.db, hd.publish_images)
         let group = replace(mut hd.group, list.new())
-        if store.is_disk(hd.db) {
+        if store.is_disk(hd.db) && (hd.r.event_width == 0u64 || held_events(hd.held) == 0u64) {
             if let RowsAt(image) = at {
                 let _ = try_input(hd.out, Staged(clone(image)))
             }
@@ -351,8 +368,30 @@ fn close_group[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Resu
     Ok(())
 }
 
+fn joins_worker(busy: Map[Bytes, Worker], incoming: Req) -> bool {
+    let Requested(q) = view incoming.e else {
+        return false
+    }
+    if !none(q.claim) {
+        return false
+    }
+    let Some(w) = map.get(busy, q.stream) else {
+        return false
+    }
+    w.p == q.p && w.digest == q.digest
+}
+
 fn head_arrival[G: send, H: shareable + inert + send](mut hd: Head[G, H], take message: Req,
     closed: bool, hold: bool) -> Result[(), store.Error] waits {
+    if hd.r.event_width != 0u64 && held_events(hd.held) != 0u64 && !joins_worker(hd.busy, message) {
+        let next = int.saturating_add(window_charge(hd), hd.r.event_bytes)
+        if next > hd.r.event_width * hd.r.event_bytes || !window_fits(next) {
+            gate(mut hd)?
+            if hd.cut {
+                return Ok(())
+            }
+        }
+    }
     let Req(e: take e) = take message
     match take e {
         Requested(take q) => {

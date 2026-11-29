@@ -6,7 +6,7 @@ type EventBoundary: send {
 
 // The ordinary release and the event boundary consume the same worker ledger.
 fn group_answers(mut busy: Map[Bytes, Worker], take group: List[GroupReply]) -> List[CallAnswer] {
-    let mut answers: List[CallAnswer] = list.new()
+    let mut answers: List[CallAnswer] = list.with_capacity(group_recipients(busy, group))
     for take answer in group {
         let stream = match take answer {
             StreamReply(take stream) => take stream,
@@ -52,30 +52,215 @@ fn seal_before_events[G: send, H: shareable + inert + send](mut hd: Head[G, H],
     }
 }
 
-// Capture v before releasing any held workers: stream retirement can write to the head.
-fn release_events[G: send, H: shareable + inert + send](mut hd: Head[G, H], take tail: Arc[
-    Emission]) -> Result[(), store.Error] waits {
+type PendingEvent {
+    ticket: store.Ticket,
+    image: store.Snapshot,
+    tail: Arc[Emission],
+    group: List[GroupReply]
+}
+
+const EVENT_WINDOW: u64 = 8
+
+fn event_answer_bytes() -> u64 {
+    let stream = option.unwrap(charge.seq(1u64, SUBJECT_MAX + 18u64))
+    return option.unwrap(charge.seq(bytes[CallAnswer], 1u64)) + stream + option.unwrap(charge.seq(
+        1u64, DONE_MAX)) + option.unwrap(charge.seq(bytes[CallWaiter], 4u64))
+}
+
+fn event_reservation(max_emission: u64) -> u64 {
+    let snapshot = store.snapshot_backing_bytes()
+    let transfer = option.unwrap(charge.boxed(bytes[EventBoundary]))
+    let retained = option.unwrap(charge.boxed(bytes[PendingEvent]))
+    let ledger = option.unwrap(charge.seq(bytes[GroupReply], 4u64)) + option.unwrap(charge.seq(
+        bytes[Held], 4u64)) + option.unwrap(charge.map(bytes[Bytes], bytes[Worker], 4u64))
+    return 2u64 * snapshot + bytes[store.Snapshot] + transfer + retained + ledger + 2u64 *
+        event_answer_bytes() + max_emission
+}
+
+fn group_recipients(busy: Map[Bytes, Worker], group: List[GroupReply]) -> u64 {
+    let mut count = list.len(group)
+    for answer in group {
+        if let StreamReply(stream) = answer {
+            if let Some(w) = map.get(busy, stream) {
+                count += list.len(w.waiters)
+            }
+        }
+    }
+    count
+}
+
+fn group_window_charge(busy: Map[Bytes, Worker], group: List[GroupReply], reserved: u64) -> u64 {
+    reserved + int.saturating_sub(group_recipients(busy, group), 2u64) * event_answer_bytes()
+}
+
+fn window_charge[G: send, H: shareable + inert + send](hd: Head[G, H]) -> u64 {
+    let reserved = hd.r.event_bytes
+    let mut used = if none(hd.last) {
+        0u64
+    } else {
+        group_window_charge(hd.busy, hd.group, reserved)
+    }
+    for item in hd.held {
+        used = int.saturating_add(used, match item {
+            Sealed(_, _, group) => group_window_charge(hd.busy, group, reserved),
+            EventSealed(pending) => group_window_charge(hd.busy, pending.group, reserved),
+            Loose(release) => reserved + int.saturating_sub(list.len(release.answers), 1u64) *
+                event_answer_bytes(),
+        })
+    }
+    used
+}
+
+// The head is the only allocator of a new boundary. Reserve the complete
+// transfer before calling user code, including answers still in worker ledgers.
+fn reserve_event_turn[G: send, H: shareable + inert + send](mut hd: Head[G, H], key: Bytes) ->
+    Result[(), store.Error] waits {
+    if hd.r.event_width == 0u64 {
+        return Ok(())
+    }
+    let entry = match registered_adapter(hd.r, key) {
+        Some(Emitting(n, _, _)) => n,
+        _ => return Ok(())
+    }
+    let required = hd.r.event_bytes
+    let cap = hd.r.event_width * hd.r.event_bytes
+    if unreleased(hd) {
+        let total = int.saturating_add(window_charge(hd), required)
+        if total > cap || !window_fits(int.saturating_add(entry, total)) {
+            gate(mut hd)?
+            if hd.cut {
+                return Error(Io(Closed))
+            }
+        }
+    }
+    let needed = int.saturating_add(entry, required)
+    let _ = (bound bytes needed {}) ?=> |why| Full(Allocation(why))
+    Ok(())
+}
+
+fn window_fits(amount: u64) -> bool {
+    match (bound bytes amount {}) {
+        Ok(()) => true,
+        Error(_) => false,
+    }
+}
+
+fn event_width(reservation: u64, funded: u64) -> u64 {
+    order.min(EVENT_WINDOW, funded / reservation)
+}
+
+fn held_events(groups: List[Held]) -> u64 {
+    let mut count = 0u64
+    for group in groups {
+        if let EventSealed(_) = group {
+            count += 1u64
+        }
+    }
+    count
+}
+
+// Capture the exact image before the head may run another body. Draining a
+// full window also keeps a blocked publisher transfer charged to this head.
+fn seal_event[G: send, H: shareable + inert + send](mut hd: Head[G, H], take tail: Arc[Emission]) ->
+    Result[(), store.Error] waits {
     fund_publisher(mut hd)?
-    let image = store.snapshot(hd.db)
-    let ticket = option.unwrap(replace(mut hd.last, None))
-    let group = replace(mut hd.group, list.new())
-    store.durable(mut hd.db, ticket)?
-    release_held(mut hd, true)?
-    if hd.cut {
-        return Ok(())
+    let pending = PendingEvent(ticket: option.unwrap(replace(mut hd.last, None)),
+        image: store.snapshot(hd.db), tail: take tail, group: replace(mut hd.group, list.new()))
+    list.push(mut hd.held, EventSealed(box.new(take pending)))
+    if !store.is_disk(hd.db) || held_events(hd.held) >= hd.r.event_width {
+        release_held(mut hd, true)?
     }
-    let answers = group_answers(mut hd.busy, take group)
-    let boundary = EventBoundary(image: take image, tail: take tail, answers: take answers)
-    if let Error(_) = send_boundary(hd.out, box.new(take boundary)) {
-        hd.cut = true
-        return Ok(())
+    Ok(())
+}
+
+fn held_ticket(item: Held) -> Option[store.Ticket] {
+    match item {
+        Sealed(t, ..) => Some(t),
+        EventSealed(pending) => Some(pending.ticket),
+        Loose(_) => None,
     }
-    after_release(mut hd)
+}
+
+// Each side of a failed physical group can be in the same logical window.
+fn handoff_confirmed[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Result[bool,
+    store.Error] waits {
+    let mut advanced = false
+    while !hd.cut && list.len(hd.held) != 0u64 {
+        if let Some(ticket) = held_ticket(hd.held[0u64]) {
+            if !store.ticket_acknowledged(hd.db, ticket)? {
+                break
+            }
+            advanced = true
+        }
+        handoff_first(mut hd)
+    }
+    Ok(advanced)
+}
+
+fn handoff_first[G: send, H: shareable + inert + send](mut hd: Head[G, H]) waits {
+    match list.remove(mut hd.held, 0u64) {
+        Loose(take release) => publish_release(mut hd, take release),
+        Sealed(_, take at, take group) => {
+            let answers = group_answers(mut hd.busy, take group)
+            publish_release(mut hd, durable_release(take at, take answers))
+        },
+        EventSealed(take retained) => {
+            let PendingEvent(image: take image, tail: take tail, group: take group, ..) = box.unbox(
+                take retained)
+            let boundary = EventBoundary(image: take image, tail: take tail, answers: group_answers(
+                mut hd.busy, take group))
+            if let Error(_) = send_boundary(hd.out, box.new(take boundary)) {
+                hd.cut = true
+            }
+        },
+    }
+}
+
+fn release_held[G: send, H: shareable + inert + send](mut hd: Head[G, H], wait: bool) -> Result[(),
+    store.Error] waits {
+    if hd.r.event_width != 0u64 && held_events(hd.held) != 0u64 {
+        let mut i = list.len(hd.held)
+        while i != 0u64 {
+            i -= 1u64
+            if let Some(t) = held_ticket(hd.held[i]) {
+                let synced = if wait {
+                    store.durable(mut hd.db, t)
+                } else {
+                    match store.durable_now(mut hd.db, t) {
+                        Ok(_) => Ok(()),
+                        Error(take why) => Error(take why),
+                    }
+                }
+                let advanced = handoff_confirmed(mut hd)?
+                (take synced)?
+                if advanced && !hd.cut {
+                    after_release(mut hd)?
+                }
+                return Ok(())
+            }
+        }
+    }
+    while !hd.cut && list.len(hd.held) != 0u64 {
+        let ticket = held_ticket(hd.held[0u64])
+        if let Some(t) = ticket {
+            if wait {
+                store.durable(mut hd.db, t)?
+            } else if !store.durable_now(mut hd.db, t)? {
+                break
+            }
+        }
+        handoff_first(mut hd)
+        if !none(ticket) && !hd.cut {
+            after_release(mut hd)?
+        }
+    }
+    Ok(())
 }
 
 fn execute_event[G: send, H: shareable + inert + send](mut hd: Head[G, H], take incoming: Request,
     take complete: store.Completion) -> Result[(), store.Error] waits {
     let mut q = take incoming
+    reserve_event_turn(mut hd, q.key)?
     let tried: Effect = match registered_adapter(hd.r, q.key) {
         Some(Emitting(n, s, go)) if go.recovery == Recovered => {
             let before = store.snapshot(hd.db)
@@ -97,6 +282,7 @@ fn execute_event[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
 
 fn resume_event[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request,
     take parked_call: store.Parked) -> Result[(), store.Error] waits {
+    reserve_event_turn(mut hd, q.key)?
     let (take before, take ran): (store.Snapshot, EventServe) = match registered_adapter(hd.r,
         q.key) {
         Some(Emitting(_, _, go)) => {
@@ -116,7 +302,7 @@ fn settle_event_call[G: send, H: shareable + inert + send](mut hd: Head[G, H], t
         Ok(CommittedOutput(take receipt, Some(take tail))) => {
             seal_before_events(mut hd, take before)
             answered(mut hd, take req, take receipt)?
-            release_events(mut hd, take tail)
+            seal_event(mut hd, take tail)
         },
         Ok(CommittedOutput(take receipt, None)) => answered(mut hd, take req, take receipt),
         Ok(WithoutOutput(take served)) => settle_served(mut hd, take req, Ok(take served)),
@@ -124,16 +310,29 @@ fn settle_event_call[G: send, H: shareable + inert + send](mut hd: Head[G, H], t
     }
 }
 
-fn prepare_event_writers[G: send, H: shareable + inert + send](mut reg: Registry[G, H]) {
-    let mut active = false
+fn prepare_event_writers[G: send, H: shareable + inert + send](mut reg: Registry[G, H]) -> Result[
+    (), Capacity] {
+    let mut maximum = 0u64
+    let mut entry = 0u64
     for installed in reg.slots {
-        if let Emitting(..) = installed.adapter {
-            active = true;
-            break
+        if let Emitting(n, _, writer) = installed.adapter {
+            maximum = order.max(maximum, writer.limits.byte_count)
+            entry = order.max(entry, n)
         }
     }
-    if !active {
-        return
+    if maximum == 0u64 {
+        return Ok(())
+    }
+    let reserved = event_reservation(maximum)
+    reg.event_bytes = reserved
+    let requested = int.saturating_add(entry, EVENT_WINDOW * reserved)
+    let available = match (bound bytes requested {}) {
+        Ok(()) => requested,
+        Error(cap) => cap.available,
+    }
+    reg.event_width = event_width(reserved, int.saturating_sub(available, entry))
+    if reg.event_width == 0u64 {
+        return Error(Capacity(requested: int.saturating_add(entry, reserved), available))
     }
     let declared = event_directory(reg)
     for i in 0u64 .. list.len(reg.slots) {
@@ -141,6 +340,7 @@ fn prepare_event_writers[G: send, H: shareable + inert + send](mut reg: Registry
             bind_writer_directory(mut writer, declared)
         }
     }
+    Ok(())
 }
 
 fn writer_directory[H: shareable + inert + send](writer: EmittingWriter[H]) -> EventDirectory {
@@ -181,6 +381,14 @@ fn settle_event_claim[G: send, H: shareable + inert + send](mut hd: Head[G, H],
                 let outcome = std.codec.decode(codec, receipt.reply) ?=> |take why| Decode(take why)
                 let expires = store.claim_reply_expiry(hd.db, run.claim)?
                 let ClaimRun(waiters: take waiters, ..) = take run
+                // A parked keyed HTTP call can have an arbitrary number of funded relay
+                // recipients. Drain its event first, then fill their reserved positions
+                // individually so this window never owns a vector of duplicated replies.
+                if list.len(waiters) > 1u64 {
+                    seal_event(mut hd, take tail)?
+                    gate(mut hd)?
+                    return answer_claim_waiters(mut hd, take waiters, outcome, expires)
+                }
                 for take req in waiters {
                     let owner = latest.read(req.identity).number
                     let Request(stream: take stream, p: p, reply_to: take target, ..) = take req
@@ -189,7 +397,7 @@ fn settle_event_claim[G: send, H: shareable + inert + send](mut hd: Head[G, H],
                     list.push(mut hd.group, LocalReply(take answer))
                 }
             }
-            return release_events(mut hd, take tail)
+            return seal_event(mut hd, take tail)
         },
         Ok(CommittedOutput(take receipt, None)) => Ok(Committed(take receipt)),
         Ok(WithoutOutput(take result)) => Ok(take result),

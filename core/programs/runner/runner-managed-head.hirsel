@@ -385,7 +385,12 @@ fn start_head[G: send, H: shareable + inert + send](take db: store.Db, take r: R
         },
     }
     let mut reg = take r
-    prepare_event_writers(mut reg)
+    if let Error(cap) = prepare_event_writers(mut reg) {
+        let _ = send_input(out, Halt)
+        let _ = task.join(take publisher_task)
+        let _ = close_store(take owned)
+        return Error(Store(Full(Allocation(cap))))
+    }
     let hd = Head(publisher_funded: store.reader_pins_active(owned), db: take owned,
         publish_images: images, anonymous: anonymous_streams(), r: take reg, h: take shared,
         out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
@@ -405,6 +410,11 @@ fn serve_started_head[G: send, H: shareable + inert + send](take head: Head[G, H
     let served = match take health_setup {
         Ok(()) => serve_head(mut hd, take woken, take drain, mut tables, mut failed_cleanup),
         Error(take problem) => Error(take problem),
+    }
+    if let Error(_) = served {
+        if hd.r.event_width != 0u64 && held_events(hd.held) != 0u64 {
+            let _ = handoff_confirmed(mut hd)
+        }
     }
     for take helper in take helpers {
         let mut stopping = take helper
@@ -437,6 +447,7 @@ fn finish_head[G: send, H: shareable + inert + send](take head: Head[G, H], take
     }
     match take served {
         Ok(_) => (),
+        Error(Io(Closed)) if cut => (),
         Error(take problem) => return Error(Store(take problem))
     }
     if stopped {

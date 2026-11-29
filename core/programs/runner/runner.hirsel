@@ -2182,6 +2182,12 @@ fn route_admission[G: send, H: shareable + inert + send](mut hd: Head[G, H], tak
             }
             list.push(mut w.waiters, CallWaiter(owner: owner, target: take to))
             map.insert(mut hd.busy, take stream, take w)
+            if hd.r.event_width != 0u64 && held_events(hd.held) != 0u64 {
+                let next = int.saturating_add(window_charge(hd), event_answer_bytes())
+                if next > hd.r.event_width * hd.r.event_bytes || !window_fits(next) {
+                    gate(mut hd)?
+                }
+            }
             Ok(())
         } else if closed {
             commitless(mut hd, take q, Refused(Overloaded))
@@ -2300,47 +2306,8 @@ fn duplicate_reply[G: send, H: shareable + inert + send](mut hd: Head[G, H], tak
 
 type GroupReply = StreamReply(Bytes) | LocalReply(CallAnswer)
 
-type Held = Sealed(store.Ticket, PublisherBase, List[GroupReply]) | Loose(Release)
-
-fn publish_release[G: send, H: shareable + inert + send](mut hd: Head[G, H],
-    take release: Release) waits {
-    if let Error(_) = send_input(hd.out, Released(take release)) {
-        hd.cut = true
-    }
-}
-
-fn unreleased[G: send, H: shareable + inert + send](hd: Head[G, H]) -> bool {
-    !none(hd.last) || list.len(hd.held) != 0u64
-}
-
-// V4: held entries leave in order, each group only once its own sync covers its last
-// commit, with every worker's answer in commit order and the waiters that joined it.
-// With `wait` each sync is awaited; otherwise the first unsynced group stops the scan.
-fn release_held[G: send, H: shareable + inert + send](mut hd: Head[G, H], wait: bool) -> Result[(),
-    store.Error] waits {
-    while list.len(hd.held) != 0u64 {
-        let ticket = match hd.held[0] {
-            Sealed(t, ..) => Some(t),
-            Loose(_) => None
-        }
-        if let Some(t) = ticket {
-            if wait {
-                store.durable(mut hd.db, t)?
-            } else if !store.durable_now(mut hd.db, t)? {
-                return Ok(())
-            }
-        }
-        match list.remove(mut hd.held, 0u64) {
-            Loose(take release) => publish_release(mut hd, take release),
-            Sealed(_, take at, take group) => {
-                let answers = group_answers(mut hd.busy, take group)
-                publish_release(mut hd, durable_release(take at, take answers))
-                after_release(mut hd)?
-            },
-        }
-    }
-    Ok(())
-}
+type Held = Sealed(store.Ticket, PublisherBase, List[GroupReply]) | EventSealed(Box[PendingEvent])
+    | Loose(Release)
 
 // ---- The publisher, on its one inbox. A Release with a snapshot runs one G2 round to it
 // and moves the base there. Each owner's diff or Reset travels with all its

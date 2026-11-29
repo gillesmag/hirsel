@@ -47,7 +47,7 @@ fn event_full_handoff(clock: Clock, random: Random, tasks: Tasks) -> Result[(), 
     let branch = store.main_branch(db)
     let followed = result.unwrap(store.follow(mut db, branch))
     let mut reg = result.unwrap(placed(code.describe(board_place), 1048576u64))
-    prepare_event_writers(mut reg)
+    result.unwrap(prepare_event_writers(mut reg))
     let snapshot = store.snapshot_backing_bytes()
     let retained = 8192u64 + snapshot + option.unwrap(charge.boxed(bytes[EventBoundary]))
     if fold_rooms(reg).head_entry < 131072u64 + (PUBLISHER_INBOX + 2u64) * retained +

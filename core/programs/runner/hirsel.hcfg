@@ -118,6 +118,7 @@ pkg_v1.Package(
             ("runner-event-wire-law.hirsel", "runner"),
             ("runner-event-publication-law.hirsel", "runner"),
             ("runner-event-handoff-law.hirsel", "runner"),
+            ("runner-event-window-law.hirsel", "runner"),
             ("runner-event-gap-law.hirsel", "runner"),
             ("runner-event-feed-law.hirsel", "runner"),
             ("runner-event-crash-law.hirsel", "runner"),

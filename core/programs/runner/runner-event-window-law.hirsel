@@ -1,0 +1,509 @@
+fn window_body(mut tx: EventTx, h: Qh, _caller: Caller, take deny: bool) -> Result[u64, ()] {
+    let n = with_rows(mut tx, scoped fn(mut rows: store.Tx) -> u64 {
+        let value = option.unwrap(result.unwrap(store.fetch(rows, h.t, 1u64))) + 1u64
+        result.unwrap(store.put(mut rows, h.t, 1u64, value))
+        if deny {
+            result.unwrap(store.put(mut rows, h.t, 0u64, 0u64))
+        }
+        value
+    })
+    result.unwrap(emit(mut tx, board_feed(), 7u8, int.narrow(n)))
+    Ok(n)
+}
+
+fn window_place(mut r: Registry[(), Qh]) -> Result[(), RegisterError] {
+    event(mut r, board_feed(), law_query_slots()?, 131072u64, 2000000u64)?
+    transact_emitting_recovered(mut r, code.describe(window_body), EventLimits(count: 1u32,
+        byte_count: 4096u64), 131072u64, 2000000u64)?
+    room(mut r, code.describe(window_room), slots(), std.codec.of_u32(), std.codec.of_u32(),
+        RoomBounds(peers: 2u32, state: 4u32, message: 4u32), 65536u64, 1024u64, DEFAULT_STEPS)
+}
+
+fn window_room(tx: store.Tx, h: Qh, _caller: Caller, take _arg: u32) -> Result[Answer[Grant],
+    Capacity] {
+    let allowed = result.unwrap(store.fetch(tx, h.t, 0u64)) == Some(1u64)
+    Ok(Answer(value: if allowed {
+        Join
+    } else {
+        Denied
+    }, covers: covers()))
+}
+
+type WindowRegisters: send {
+    round: Latest[RoundAt],
+    fast: Latest[Fence],
+    slow: Latest[Fence],
+    grant: Latest[RoomGrantSet],
+    grant_seq: u64,
+    fast_fence: u64,
+    slow_fence: u64,
+}
+
+type WindowAudience {
+    board: Board[(), Qh],
+    topics: EventTopics,
+    rounds: RoundRegister,
+    joined: List[Joiner],
+    fast: FailedReadOwner,
+    slow: FailedReadOwner,
+    waiting: List[Replies],
+    relay: List[Option[RelayTell]],
+    registers: WindowRegisters
+}
+
+fn window_audience(db: store.Db, h: Qh) -> WindowAudience waits {
+    let mut r = result.unwrap(placed(code.describe(window_place), 1048576u64))
+    result.unwrap(bind_query_slots(mut r, h))
+    let key: Bytes = clone(r.t.rows[0u64].key)
+    let room_key: Bytes = clone(r.t.rows[2u64].key)
+    let mut topics = publication_topics(r, 1048576u64)
+    let mut b = Board(r: take r, h: arc.new(store.copy_env(h)), read_handle: result.unwrap(
+        store.reader(db, 0u64)), reads: publisher_reads(), base: RowsAt(store.snapshot(db)),
+        newest: None, subs: subscriptions())
+    let Mailbox(rounds: take seed, ..) = result.unwrap(mailbox(8u64, WithEvents))
+    let mut rounds = take seed
+    let mut joined: List[Joiner] = list.new()
+    let fast = failed_read_owner(mut joined, mut rounds, 1u64)
+    let slow = failed_read_owner(mut joined, mut rounds, 3u64)
+    for i in 0u64 .. 2u64 {
+        let who = 1u64 + 2u64 * i
+        let _ = event_law_at_base(mut topics, mut b, who, 1u32, 1u64, gap_law_input(key, 1u64, 7u8))
+    }
+    let _ = event_law_at_base(mut topics, mut b, 1u64, 2u32, 1u64, gap_law_input(key, 1u64, 7u8))
+    let grant = latest.new(arc.new(empty_room_grants()))
+    joined[0u64].grants = Some(result.unwrap(reserve_room_grants(RoomGrants(root: latest.handle(
+        grant), hooks: room_hooks))))
+    let access = SubscriptionInput(grants: Some(RoomGrants(root: latest.handle(grant),
+        hooks: room_hooks)), room: None, key: take room_key, arg: no_arg(), caller: law_caller(
+        1u64))
+    let _ = at_base_generation(mut b, 1u64, 3u32, 1u64, take access)
+    let base = store.main_commit_version(db)
+    stage_room_grants(b.subs, mut joined, base)
+    fence_round(mut joined, Fenced(sessions: map.new()), base, mut rounds)
+    if let Some(RoomGrant(grant: Join, ..)) = room_grant_at(rounds.round, grant, 3u32) {} else {
+        fail("missing baseline room grant")
+    }
+    let registers = WindowRegisters(round: latest.handle(rounds.round), fast: latest.handle(
+        fast.fence), slow: latest.handle(slow.fence), grant: latest.handle(grant),
+        grant_seq: latest.read(grant).seq, fast_fence: latest.read(fast.fence).latest,
+        slow_fence: latest.read(slow.fence).latest)
+    WindowAudience(board: take b, topics: take topics, rounds: take rounds, joined: take joined,
+        fast: take fast, slow: take slow, waiting: list.new(), relay: list.new(),
+        registers: take registers)
+}
+
+fn window_round(mut audience: WindowAudience, take boundary: Box[EventBoundary], base: u64, n: u64,
+    revoked: bool) -> Result[(), String] waits {
+    let at = publish_event_boundary(mut audience.topics, mut audience.board, mut audience.joined,
+        mut audience.waiting, mut audience.relay, mut audience.rounds, take boundary, 1048576u64)
+    if at != base + n || latest.read(audience.registers.round).at != at {
+        return Error("one durable event must advance exactly one version")
+    }
+    let delivered = match channel.try_receive(audience.fast.from) {
+        Ok(WireEvent(e: RegrantRoom)) => gap_law_receive(audience.fast.from),
+        Ok(WireEvent(e: FromRunner(Notice(e: Updated(take notice))))) => take notice,
+        _ => return Error("fast owner missing its durable update")
+    }
+    if list.len(delivered.outcomes) != (if n == 1u64 {
+        1u64
+    } else {
+        0u64
+    }) {
+        return Error("fast owner received wrong call outcomes")
+    }
+    if delivered.version != at {
+        return Error("wrong wire version")
+    }
+    let Some(owing) = view delivered.content else {
+        return Error("missing fast owner content")
+    }
+    let content = owe_content_view(owing)
+    if revoked && n == 2u64 {
+        let grant = room_grant_at(audience.registers.round, audience.registers.grant, 3u32)
+        if let Some(RoomGrant(grant: Denied, ..)) = grant {} else {
+            return Error("live room grant survived revocation")
+        }
+        if list.len(content.ended) != 2u64 || release_load(audience.registers.round,
+            audience.fast.fence, at - 1u64) || release_load(audience.registers.round,
+            audience.slow.fence, at - 1u64) {
+            return Error("an ended read advanced without its session fence")
+        }
+        for ending in content.ended {
+            if let Refused(NotAllowed) = ending.outcome {} else {
+                return Error("wrong ended read")
+            }
+        }
+    } else {
+        let mut matching = 0u64
+        for row in content.groups {
+            if let Delta(sub, _, rows, occurrences) = unpack_group(row) {
+                if sub == 1u32 || sub == 2u32 {
+                    if list.len(occurrences) != 1u64 || occurrences[0u64].order != 0u32 ||
+                        occurrences[0u64].payload != encoded_byte(n) || list.len(rows) != 1u64 ||
+                        rows[0u64].value != Some(encoded_u64(n)) {
+                        return Error("wrong per-version image or shared ordinal")
+                    }
+                    matching += 1u64
+                }
+            }
+        }
+        if matching != 2u64 {
+            return Error("fast owner did not receive both subscriptions in one version")
+        }
+    }
+    Ok(())
+}
+
+fn encoded_byte(n: u64) -> Bytes {
+    let mut data: Bytes = list.new()
+    list.push(mut data, int.narrow(n))
+    take data
+}
+
+fn window_request(mut hd: Head[(), Qh], key: Bytes, stream: StreamId, deny: bool, owner: Sender[
+    WireEvent]) -> Result[(), store.Error] waits {
+    let mut arg: Bytes = list.new()
+    result.unwrap(std.codec.encode(std.codec.of_bool(), deny, mut arg))
+    head_arrival(mut hd, head_request(law_caller(1u64), stream, 0u64, clone(key), take arg,
+        channel.sender(owner)), false, false)
+}
+
+type WindowProbe: send {
+    submitted: Receiver[u32],
+    ack: Sender[()],
+    joined: Receiver[bool],
+    messages: PublisherInbox,
+    wire: Receiver[WireEvent],
+    head: Latest[store.Snapshot],
+    expect: u64,
+    visibility: WindowRegisters,
+}
+
+fn window_probe(take p: WindowProbe) -> (PublisherInbox, Receiver[WireEvent], bool, bool,
+    bool) waits {
+    let WindowProbe(submitted: take submitted, ack: take ack, joined: take witness,
+        messages: take messages, wire: take delivery, head: take head, expect,
+        visibility: take seen) = take p
+    let _ = result.unwrap(channel.receive(submitted))
+    let (_, take control) = provide.clock(0u64, 0u64)
+    let mut ticks = take control
+    let _ = clock.idle(mut ticks)
+    let sealed = store.version(latest.read(head)) == expect
+    let joined = match channel.try_receive(witness) {
+        Ok(value) => value,
+        Error(_) => false
+    }
+    // Grants, fences, R, content, commit and call replies all cross this one FIFO.
+    // Reject every message, including future kinds, and any direct owner delivery.
+    let silent = match (channel.try_receive(event_messages(messages)), channel.try_receive(
+        delivery)) {
+        (Error(Empty), Error(Empty)) => latest.read(seen.round).at == expect - 2u64 && latest.read(
+            seen.fast).latest == seen.fast_fence && latest.read(seen.slow).latest ==
+            seen.slow_fence && latest.read(seen.grant).seq == seen.grant_seq,
+        _ => false
+    }
+    result.unwrap(channel.send(ack, ()))
+    (take messages, take delivery, sealed, joined, silent)
+}
+
+type WindowCase = Ordered | Revoked | FailedSync | CountWindow | ByteWindow
+
+fn window_trial(d: Dir, c: Clock, r: Random, tasks: Tasks, mode: WindowCase) -> Result[(),
+    String] waits {
+    let mut path = string.with_capacity(64u64)
+    let dir = result.unwrap(std.dir.create_temp(d, mut path))
+    let opening = store.writer_opening(Directory, 134217728u64, store.default_settings())
+    let mut db = result.unwrap(store.open(tasks, dir, c, r, opening))
+    let h = result.unwrap(install_subs_data(mut db))
+    set(mut db, h.t, 0u64, 1u64)
+    set(mut db, h.t, 1u64, 0u64)
+    let initial = store.main_commit_version(db)
+    let branch = store.main_branch(db)
+    let following = result.unwrap(store.follow(mut db, branch))
+    let _ = store.manage_journal_groups(mut db)
+    let mut reg = result.unwrap(placed(code.describe(window_place), 1048576u64))
+    let width = match mode {
+        ByteWindow => {
+            let three = 131072u64 + 3u64 * event_reservation(4096u64)
+            result.unwrap(result.unwrap(bound bytes three {
+                prepare_event_writers(mut reg)
+            }))
+            3u64
+        },
+        CountWindow => {
+            result.unwrap(prepare_event_writers(mut reg));
+            8u64
+        },
+        _ => {
+            result.unwrap(prepare_event_writers(mut reg));
+            0u64
+        },
+    }
+    if width != 0u64 && reg.event_width != width {
+        return Error("funded window width changed")
+    }
+    let key: Bytes = clone(reg.t.rows[1u64].key)
+    let (take publish_to, take inbox) = publisher_channel(8u64, WithEvents)
+    let mut hd = Head(publisher_funded: store.reader_pins_active(db), db: take db,
+        publish_images: true, anonymous: anonymous_streams(), r: take reg, h: arc.new(take h),
+        out: take publish_to, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
+        held: list.new(), wakes: false, minted: 0u64, cut: false, trigger_drive: None,
+        parked: list.new(), recovery: None, session: None, upkeep: upkeep(
+        operator.upkeep_defaults()))
+    let first = store.StreamId(t: store.keyed_time(hd.db), n: 11u64)
+    let second = store.StreamId(t: first.t, n: 12u64)
+    let (to, calls_from): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(8u64)
+    if width != 0u64 {
+        for i in 0u64 .. width {
+            let stream = store.StreamId(t: first.t, n: 40u64 + i)
+            result.unwrap(window_request(mut hd, key, stream, false, to))
+            if i + 1u64 < width {
+                if held_events(hd.held) != i + 1u64 {
+                    return Error("head waited before its funded boundary")
+                }
+                if let Error(Empty) = channel.try_receive(event_messages(inbox)) {} else {
+                    return Error("premature window release")
+                }
+            }
+        }
+        if unreleased(hd) {
+            return Error("head ran past its funded window")
+        }
+        for i in 0u64 .. width {
+            let Ok(EventReleased(boxed)) = channel.try_receive(event_messages(inbox)) else {
+                return Error("window did not drain at its bound")
+            }
+            if store.version(boxed.image) != initial + 1u64 + i {
+                return Error("backpressure changed commit order")
+            }
+        }
+        let Head(db: take finished, ..) = take hd
+        result.unwrap(store.close(take finished))
+        result.unwrap(std.dir.remove_all(d, path))
+        return Ok(())
+    }
+    if let FailedSync = mode {
+        result.unwrap(window_request(mut hd, key, first, false, to))
+        let confirmed = option.unwrap(held_ticket(hd.held[0u64]))
+        result.unwrap(store.durable(mut hd.db, confirmed))
+        store.fixture_broken_handoff(mut hd.db)
+        if let Error(_) = window_request(mut hd, key, second, false, to) {
+            store.allow_unverified_teardown(mut hd.db)
+            let Head(db: take failed, ..) = take hd
+            let _ = store.close(take failed)
+            result.unwrap(std.dir.remove_all(d, path))
+            return Error("suffix could not seal before the failed sync")
+        }
+        if let Error(Poisoned(Closed)) = gate(mut hd) {} else {
+            return Error("failed sync did not terminate the head")
+        }
+        let Ok(EventReleased(prefix)) = channel.try_receive(event_messages(inbox)) else {
+            store.allow_unverified_teardown(mut hd.db)
+            return Error("acknowledged prefix missing from failed cumulative drain")
+        }
+        if store.version(prefix.image) != initial + 1u64 {
+            return Error("prefix version changed")
+        }
+        if let Error(Empty) = channel.try_receive(event_messages(inbox)) {} else {
+            return Error("failed suffix released")
+        }
+        store.allow_unverified_teardown(mut hd.db)
+        let Head(db: take poisoned, ..) = take hd
+        if let Error(Poisoned(Closed)) = store.close(take poisoned) {} else {
+            return Error("poisoned close succeeded")
+        }
+        let mut reopened = result.unwrap(store.open(tasks, dir, c, r, opening))
+        let table = result.unwrap(store.table(mut reopened, "data", std.codec.key_u64(),
+            std.codec.of_u64()))
+        let reader = result.unwrap(store.reader(reopened, 0u64))
+        if result.unwrap(store.get(reader, store.snapshot(reopened), table, 1u64)) != Some(1u64) {
+            return Error("reopen did not recover exactly the submitted prefix")
+        }
+        let stream = store.StreamKey(caller: law_caller(1u64), id: first)
+        let digest = store.request_digest(key, b"\x00")
+        let Duplicate(saved) = result.unwrap(store.admit(mut reopened, stream, 0u64, digest)) else {
+            return Error("confirmed call reply missing on reopen")
+        }
+        let co: std.codec.Codec[Outcome] = std.codec.of()
+        let rr: std.codec.Codec[Result[u64, ()]] = std.codec.of()
+        let Returned(raw) = result.unwrap(std.codec.decode(co, saved.reply)) else {
+            return Error("wrong retained reply")
+        }
+        if result.unwrap(std.codec.decode(rr, raw)) != Ok(1u64) {
+            return Error("retained reply changed")
+        }
+        let mut restored = window_audience(reopened, Qh(t: clone(table)))
+        let topic: Bytes = clone(restored.board.r.t.rows[0u64].key)
+        let fresh = event_law_at_base(mut restored.topics, mut restored.board, 3u64, 2u32, 1u64,
+            gap_law_input(topic, 1u64, 7u8))
+        let Some(content) = group_payload(fresh) else {
+            return Error("reopen lost initial image")
+        }
+        if list.len(content.events) != 0u64 || list.len(owe_completes(owe_content_view(fresh))) !=
+            1u64 {
+            return Error("fresh subscription replayed the failed window")
+        }
+        result.unwrap(store.close(take reopened))
+        result.unwrap(std.dir.remove_all(d, path))
+        return Ok(())
+    }
+    let mut audience = window_audience(hd.db, hd.h)
+    let revoked = if let Revoked = mode {
+        true
+    } else {
+        false
+    }
+    let store.FixtureSyncLatch(submitted: take submitted, release: take ack,
+        forwarder: take forward) = store.fixture_hold_group(mut hd.db, tasks)
+    let (notice, joined): (Sender[bool], Receiver[bool]) = channel.new(1u64)
+    let probe = task.spawn(tasks, bytes 65536u64, WindowProbe(submitted: take submitted,
+        ack: take ack, joined: take joined, messages: take inbox, wire: take calls_from,
+        head: take following, expect: initial + 2u64, visibility: WindowRegisters(
+        round: latest.handle(audience.rounds.round), fast: latest.handle(audience.fast.fence),
+        slow: latest.handle(audience.slow.fence), grant: latest.handle(audience.registers.grant),
+        grant_seq: audience.registers.grant_seq, fast_fence: audience.registers.fast_fence,
+        slow_fence: audience.registers.slow_fence)), window_probe)
+    result.unwrap(window_request(mut hd, key, first, false, to))
+    result.unwrap(window_request(mut hd, key, second, revoked, to))
+    result.unwrap(window_request(mut hd, key, first, false, to))
+    let matched = match map.get(hd.busy, wire_stream(law_caller(1u64), first)) {
+        Some(w) => list.len(w.waiters) == 1u64,
+        None => false
+    }
+    let _ = channel.try_send(notice, matched)
+    result.unwrap(gate(mut hd))
+    let (take received, take direct, sealed, retried, silent) = result.unwrap(task.join(take probe))
+    if !sealed || !retried {
+        return Error(if revoked {
+            "revocation failed to seal behind the first held event"
+        } else {
+            "two dependent seals and one joined retry required before ack"
+        })
+    }
+    if !silent {
+        return Error("pre-durable visibility escaped the head")
+    }
+    let reader = result.unwrap(store.reader(hd.db, 0u64))
+    let (head_in, _unused): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
+    let config = wire_defaults(1048576u64)
+    let mut service = box.new(wire_service_seed(r, no_wire(), head_in, c, tasks, config,
+        string.new()))
+    let mut work = wire_work()
+    service.context.joined = Some(3u64)
+    list.push(mut service.context.subs, (1u32, 1u64))
+    let mut owed: List[WireOwed] = list.new()
+    list.push(mut owed, WireOwed(generation: 1u64, reply: list.with_capacity(DONE_MAX),
+        credit: None))
+    map.insert(mut service.context.held, slot_key(wire_stream(law_caller(1u64), first), 0u64),
+        WireHeld(stream: first, p: 0u64, digest: store.request_digest(key, b"\x00"),
+        forwarded: true, queued: 0u64, owed: take owed))
+    let mut stalled: Option[BlockedEvent] = None
+    for n in 1u64 .. 3u64 {
+        let Ok(EventReleased(take boundary)) = channel.try_receive(event_messages(received)) else {
+            return Error("event version absent from the acknowledged FIFO")
+        }
+        if store.version(boundary.image) != initial + n || result.unwrap(store.get(reader,
+            boundary.image, hd.h.t, 1u64)) != Some(n) || result.unwrap(store.get(reader,
+            boundary.image, hd.h.t, 0u64)) != Some(if revoked && n == 2u64 {
+            0u64
+        } else {
+            1u64
+        }) || list.len(boundary.tail.payload) != 1u64 || boundary.tail.payload[0u64] != int.narrow(
+            n) || list.len(boundary.answers) != 3u64 - n {
+            return Error("wrong snapshot, emission, order or number of H1 outcomes")
+        }
+        window_round(mut audience, take boundary, initial, n, revoked)?
+        let slow = gap_law_receive(audience.slow.from)
+        if list.len(slow.outcomes) != (if n == 1u64 {
+            1u64
+        } else {
+            0u64
+        }) {
+            return Error("H1 retry did not receive exactly its original call")
+        }
+        if revoked {
+            result.unwrap(wire_update(mut service.context, mut work, take slow))
+            if n == 1u64 {
+                let frame = option.unwrap(result.unwrap(wire_take_output(service.context,
+                    mut work)))
+                let Batch(v, groups, done, _) = view frame else {
+                    return Error("slow writer missing first batch")
+                }
+                if v != initial + 1u64 || list.len(groups) != 1u64 || list.len(done) != 1u64 {
+                    return Error("slow writer lost its event or retry before the stall")
+                }
+                let check = WireCheck(version: v, round: latest.handle(audience.rounds.round),
+                    fence: latest.handle(audience.slow.fence))
+                let mut stamps: List[(u32, u64)] = list.new()
+                list.push(mut stamps, (1u32, 1u64))
+                stalled = Some(block_event_packet(c, tasks, config, take check, take stamps,
+                    frame)?)
+            } else {
+                let reset = finish_blocked_packet(tasks, option.unwrap(replace(mut stalled, None)),
+                    mut service, mut work, true)?
+                let Reset(v, done, local) = view reset else {
+                    return Error("stalled writer sent revoked content")
+                }
+                if v != initial + n || list.len(done) != 1u64 || done[0u64].stream != first ||
+                    done[0u64].p != 0u64 || list.len(local) != 0u64 {
+                    return Error("revocation reset lost or duplicated the joined outcome")
+                }
+                let Returned(raw) = view done[0u64].outcome else {
+                    return Error("reset changed the outcome")
+                }
+                let codec: std.codec.Codec[Result[u64, ()]] = std.codec.of()
+                if result.unwrap(std.codec.decode(codec, raw)) != Ok(1u64) {
+                    return Error("wrong reset payload")
+                }
+                wire_sent(mut service.context, mut work)
+                if let Some(_) = result.unwrap(wire_take_output(service.context, mut work)) {
+                    return Error("slow writer repeated its reset or reply")
+                }
+            }
+        }
+    }
+    let Ok(take single) = channel.try_receive(direct) else {
+        return Error("second caller missing reply")
+    }
+    let Some(reply) = head_outcome(take single) else {
+        return Error("second caller needs exactly one reply")
+    }
+    if reply.stream != wire_stream(law_caller(1u64), second) || reply.p != 0u64 {
+        return Error("second call reply misrouted")
+    }
+    if let Error(Empty) = channel.try_receive(direct) {} else {
+        return Error("repeated direct reply")
+    }
+    if let Error(Empty) = channel.try_receive(event_messages(received)) {} else {
+        return Error("extra reply or event after the confirmed window")
+    }
+    let Head(db: take finished, ..) = take hd
+    result.unwrap(store.close(take finished))
+    result.unwrap(task.join(take forward))
+    result.unwrap(std.dir.remove_all(d, path))
+    Ok(())
+}
+
+@test
+fn event_window_ack_visibility(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    String] waits {
+    window_trial(d, c, r, tasks, Ordered)
+}
+
+@test
+fn event_window_revoke(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), String] waits {
+    window_trial(d, c, r, tasks, Revoked)
+}
+
+@test
+fn event_window_failed_suffix(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    String] waits {
+    window_trial(d, c, r, tasks, FailedSync)
+}
+
+@test
+fn event_window_backpressure(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    String] waits {
+    window_trial(d, c, r, tasks, CountWindow)?
+    window_trial(d, c, r, tasks, ByteWindow)
+}

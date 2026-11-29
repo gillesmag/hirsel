@@ -214,12 +214,16 @@ fn trigger_terminal(take outcome: Outcome) -> triggers.Terminal {
 fn run_trigger_transaction[G: send, H: shareable + inert + send](mut hd: Head[G, H], mut drive: Box[
     TriggerDrive[G]], p: triggers.Pending, take key: Option[Bytes]) -> Result[bool,
     store.Error] waits {
+    if let Some(entry) = view key {
+        reserve_event_turn(mut hd, entry)?
+    }
     let completed = invoke_trigger_transaction(mut hd.db, hd.r, hd.h, drive, p, key)?
     let final = match take completed {
         TriggerPublished(ticket, take before, take tail) => {
             seal_before_events(mut hd, take before)
             hd.last = Some(ticket)
-            release_events(mut hd, take tail)?
+            seal_event(mut hd, take tail)?;
+            gate(mut hd)?
             return Ok(true)
         },
         TriggerApplied(ticket) => {
@@ -587,6 +591,7 @@ fn mark_trigger_hold[G: send, H: shareable + inert + send](mut hd: Head[G, H], d
 fn trigger_effect[G: send, H: shareable + inert + send](mut hd: Head[G, H],
     trigger_tables: triggers.Tables, author: Caller, a: triggers.Attempt, key: Bytes, arg: Bytes) ->
     Result[Result[Outcome, TriggerCallError], store.Error] waits {
+    reserve_event_turn(mut hd, key)?
     let mut emitted: Option[(store.Snapshot, Arc[Emission])] = None
     let invoked: Result[store.Outcome[Outcome, FencedRefusal], store.Error] =
         match registered_adapter(hd.r, key) {
@@ -603,7 +608,8 @@ fn trigger_effect[G: send, H: shareable + inert + send](mut hd: Head[G, H],
             if let Some((take before, take tail)) = take emitted {
                 seal_before_events(mut hd, take before)
                 hd.last = Some(ticket)
-                release_events(mut hd, take tail)?
+                seal_event(mut hd, take tail)?;
+                gate(mut hd)?
             } else {
                 publish_trigger(mut hd, ticket)?
             }

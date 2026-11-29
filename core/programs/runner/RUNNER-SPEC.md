@@ -614,15 +614,23 @@ and execute codecs under its step bound. An ignored capacity error prevents comm
 `Failed(OutOfBytes)`. An ignored encoding error or undeclared feed prevents commit with
 `Failed(Raised)`. A body returning a domain error can retain its error reply alone.
 
-An emitting head reserves the predecessor snapshot and transfer storage before entry. If
-events survive, it seals the preceding group and pairs the exact post-commit snapshot,
-ticket, surviving emissions and call answers for v. The head waits for durability and
-bounded publisher handoff before running another emitting body. An ordinary predecessor
-can share v's physical acknowledgement. A subsequent emitting commit has its own ticket.
-Release the predecessor hold on an empty attempt. The publisher processes each event
-boundary on its own, after earlier rounds. Only durable release can install grants, advance
-fences or offer content. Durability failure ends serving. Recovery reopens durable state
-and retained call replies. It has no event history.
+Before entry, the head reserves the predecessor snapshot and transfer storage. An empty event
+attempt releases that hold. Surviving emissions seal the preceding group and retain the exact
+post-commit snapshot, distinct ticket, emissions and call answers for v. The head may run
+subsequent bodies serially against sealed state while the window has room. Keep H1 workers
+joinable until durable release so a retry cannot expose the saved reply early. Close the window
+when the inbox empties or the next reservation would exceed either bound. Wait for durability
+through the newest ticket without a gather delay. Hand the acknowledged prefix to the bounded
+publisher FIFO in commit order, including ordinary predecessors. Process each event boundary
+as a separate round at v, respecting intervening subscription commands. Only durable release
+may install grants or fences, advance R, offer content or deliver commit or call replies. Durability
+failure ends serving. Discard unconfirmed boundaries. Recovery reopens durable state and
+retained replies without replaying events.
+
+The head retains at most eight pending event boundaries. Its byte budget is the lesser of
+eight worst-case boundary reservations and the funded head room. Fund at least one legal
+boundary, including snapshot holds, emissions, answer backing and transfer storage. A blocked
+publisher handoff counts until accepted.
 
 At v, reevaluate affected admission reads against the exact snapshot before choosing the
 matching live instances. Apply §4 fences to event-only content, including failed and

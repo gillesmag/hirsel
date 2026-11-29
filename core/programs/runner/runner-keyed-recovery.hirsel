@@ -301,6 +301,7 @@ fn run_claim_recovery[G: send, H: shareable + inert + send](mut hd: Head[G, H],
     if live {
         let plan = store.Plan(n_e: activation.n_e, s_e: activation.s_e,
             reply_max: store.CLAIM_DONE_MAX)
+        reserve_event_turn(mut hd, activation.entry)?
         let decision: Effect = match registered_adapter(hd.r, activation.entry) {
             Some(Transact(_, _, _, go)) => OrdinaryDecision((go.serve)(mut hd.db,
                 store.keyed_completion(take completion), plan, hd.h, run.caller,
@@ -491,6 +492,7 @@ fn resume_recovery[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> 
         let ClaimRun(waiters: take waiters, ..) = take run
         answer_claim_waiters(mut hd, take waiters, Abandoned, None)
     } else {
+        reserve_event_turn(mut hd, run.entry)?
         let decision: Effect = match registered_adapter(hd.r, run.entry) {
             Some(Transact(_, _, _, go)) => OrdinaryDecision((go.resume)(mut hd.db, take parked_call,
                 hd.h, run.caller, run.arguments)),

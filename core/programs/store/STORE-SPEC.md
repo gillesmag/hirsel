@@ -643,6 +643,8 @@ The ID returned inside a transaction is provisional. The commit ticket covers th
 pub type Mark = Journal(u64, u32, u64) | Cut(u64)   // journal frame sequence with the commit's branch id and version (§12.5); or checkpoint generation
 pub type Ticket { store: StoreId, open: u64, mark: Mark }
 pub fn durable(mut db: Db, t: Ticket) -> Result[(), Error] waits
+pub fn durable_now(mut db: Db, t: Ticket) -> Result[bool, Error]
+pub fn ticket_acknowledged(db: Db, t: Ticket) -> Result[bool, Error]
 pub fn checkpoint(mut db: Db) -> Result[Ticket, Error] waits
 ```
 
@@ -653,6 +655,7 @@ pub fn checkpoint(mut db: Db) -> Result[Ticket, Error] waits
 - `durable` returns `Foreign` for a ticket of another store, or of another open of this store. What an earlier open's commit became is decided by the reopened state, not by its ticket.
 - In a `memory` store, `durable` is `Ok` at once and promises nothing.
 - `flush` is gone (C7): every frame is in the journal's queue as soon as `run` returns, so there is nothing for a flush to hand over.
+- `ticket_acknowledged` reads the watermark already acknowledged by this open. It returns `Foreign` for a ticket from another store or open. It performs no I/O and continues to identify the confirmed prefix after a later durability failure. Use `durable_now` to poll for new acknowledgements.
 - **Skipped zero-mutation commits.** A skipped zero-mutation `run` returns `Ticket(store, open, Journal(seq, branch, head))`, naming the **read version** `head` gated on `seq`, the sequence the newest written commit's ticket carries (`changes` on `memory@1`, `frame_seq` on disk; F4, matching unchanged `seal`, ownerless `admit_claim`, `recover_claim`, and idempotent `rebuild`). If `head` came from an in-flight frame, `durable`, `durable_now`, `durable_at`, and `position` wait on or reflect that frame's durability (and report its `Poisoned`, `Fenced`, or `Undecided` outcome), so an output gate (L61) never releases results derived from an un-durable read. On head-fenced authorities (`objects@1`, `sim@1`, and attached host-stream stores), when `head` is already durable (`journaled >= frame_seq`), `run` itself performs one conditional head GET at skip time and returns and latches `Fenced` if the claim was lost (F1). Once `head` is durable on Directory (`log@1`) or `memory@1` (and after the skip-time head check on head-fenced stores), `durable` and `durable_now` return immediately with zero I/O, and `position` returns `Position(store, branch, head)`, which every follower's `at_least` can reach.
 
 **Levels (§12.4).** Each authority declares an ordered list of named levels, recorded at genesis and compared at every open. D[L] is the prefix of the commit order durable at L, and the prefixes nest (stronger is shorter). `durable(t)` is `durable_at(t, strongest)`, so the promise above is the strongest level's, and the runner releases replies, batches and Positions at it (Q2).

@@ -85,6 +85,7 @@ fn board_packet(packet: Bytes, version: u64, id: u64, value: u64, letters: Bytes
 }
 
 type BoardObservation: send {
+    first_frames: u32,
     writes: Receiver[StagedSocket],
     pending: PublisherInbox,
     latch: Receiver[u32],
@@ -93,10 +94,10 @@ type BoardObservation: send {
 
 fn board_observe(take observing: BoardObservation) -> (Receiver[StagedSocket],
     PublisherInbox) waits {
-    let BoardObservation(writes: take writes, pending: take pending, latch: take latch,
-        release: take release) = take observing
-    if result.unwrap(channel.receive(latch)) != 2u32 {
-        fail("predecessor and v did not share a physical group")
+    let BoardObservation(first_frames, writes: take writes, pending: take pending,
+        latch: take latch, release: take release) = take observing
+    if result.unwrap(channel.receive(latch)) != first_frames {
+        fail("ordinary predecessor and two event versions did not share the held group")
     }
     if let Error(Empty) = channel.try_receive(event_messages(pending)) {} else {
         fail("head released before sync")
@@ -111,17 +112,23 @@ fn board_observe(take observing: BoardObservation) -> (Receiver[StagedSocket],
 @test
 fn event_publication_socket(d: Dir, clock: Clock, random: Random, tasks: Tasks) -> Result[(),
     String] waits {
-    board_socket_trial(d, clock, random, tasks, false)
+    let pipeline = board_socket_trial(d, clock, random, tasks, false, false)?
+    let serial = board_socket_trial(d, clock, random, tasks, false, true)?
+    if pipeline != serial {
+        return Error("fast writer bytes differ from serial durable release")
+    }
+    Ok(())
 }
 
 @test
 fn event_poison_before_ack(d: Dir, clock: Clock, random: Random, tasks: Tasks) -> Result[(),
     String] waits {
-    board_socket_trial(d, clock, random, tasks, true)
+    let _ = board_socket_trial(d, clock, random, tasks, true, false)?
+    Ok(())
 }
 
-fn board_socket_trial(d: Dir, clock: Clock, random: Random, tasks: Tasks, poison: bool) -> Result[
-    (), String] waits {
+fn board_socket_trial(d: Dir, clock: Clock, random: Random, tasks: Tasks, poison: bool,
+    serial: bool) -> Result[List[Bytes], String] waits {
     let mut path = string.with_capacity(64u64)
     let dir = result.unwrap(std.dir.create_temp(d, mut path))
     let mut disk_settings = store.default_settings()
@@ -140,7 +147,7 @@ fn board_socket_trial(d: Dir, clock: Clock, random: Random, tasks: Tasks, poison
     let _ = store.manage_journal_groups(mut db)
     let a = store.main_commit_version(db)
     let mut reg = result.unwrap(placed(code.describe(board_place), 1048576u64))
-    prepare_event_writers(mut reg)
+    result.unwrap(prepare_event_writers(mut reg))
     let (take watching_key, take writer_key): (Bytes, Bytes) = (clone(reg.t.rows[0u64].key), clone(
         reg.t.rows[1u64].key))
     let Mailbox(to: take publisher_in, from: take inbox, rounds: take rounds) = result.unwrap(
@@ -185,7 +192,8 @@ fn board_socket_trial(d: Dir, clock: Clock, random: Random, tasks: Tasks, poison
         }
         hd.last = Some(ticket)
         store.fixture_broken_handoff(mut hd.db)
-        if let Error(Poisoned(Closed)) = release_events(mut hd, take tail) {} else {
+        result.unwrap(seal_event(mut hd, take tail))
+        if let Error(Poisoned(Closed)) = gate(mut hd) {} else {
             return Error("event release did not propagate the broken journal handoff")
         }
         if let Error(Empty) = channel.try_receive(event_messages(pending)) {} else {
@@ -208,13 +216,17 @@ fn board_socket_trial(d: Dir, clock: Clock, random: Random, tasks: Tasks, poison
             return Error("poisoned close")
         }
         result.unwrap(std.dir.remove_all(d, path))
-        return Ok(())
+        return Ok(list.new())
     }
     let before = option.unwrap(result.unwrap(store.journal_stats(hd.db)))
     let store.FixtureSyncLatch(submitted: take submitted, release: take release,
         forwarder: take forwarding) = store.fixture_hold_group(mut hd.db, tasks)
-    let observing = task.spawn(tasks, bytes 65536u64, BoardObservation(writes: take writes,
-        pending: take pending, latch: take submitted, release: take release), board_observe)
+    let observing = task.spawn(tasks, bytes 65536u64, BoardObservation(first_frames: if serial {
+        2u32
+    } else {
+        3u32
+    }, writes: take writes, pending: take pending, latch: take submitted, release: take release),
+        board_observe)
     let Committed(predecessor) = result.unwrap(store.run(mut hd.db, None, (), fn(mut tx, _unit) ->
         Result[(), ()] {
         let _ = store.info(mut tx);
@@ -224,13 +236,16 @@ fn board_socket_trial(d: Dir, clock: Clock, random: Random, tasks: Tasks, poison
     }
     hd.last = Some(predecessor.ticket)
     board_local(mut hd, mut peer, clock, identity, writer_key, 21u64, 1u64)?
+    if serial {
+        result.unwrap(gate(mut hd))
+    }
     board_local(mut hd, mut peer, clock, identity, writer_key, 22u64, 0u64)?
+    result.unwrap(gate(mut hd))
     let (take recorded, take released) = result.unwrap(task.join(take observing))
     let after = option.unwrap(result.unwrap(store.journal_stats(hd.db)))
-    if after.frames_per_group[1u64] != before.frames_per_group[1u64] + 1u64 ||
-        after.frames_per_group[0u64] != before.frames_per_group[0u64] + 1u64 || after.frames !=
-        before.frames + 3u64 {
-        return Error("Directory worker did not sync two frames followed by one")
+    if (!serial && after.frames_per_group[2u64] != before.frames_per_group[2u64] + 1u64) ||
+        after.frames != before.frames + 3u64 {
+        return Error("Directory worker did not sync all three frames in one group")
     }
     if let Ok(_) = channel.try_receive(recorded) {
         return Error("socket wrote while publisher held")
@@ -249,6 +264,7 @@ fn board_socket_trial(d: Dir, clock: Clock, random: Random, tasks: Tasks, poison
     if let Ok(_) = channel.try_receive(recorded) {
         return Error("socket wrote while writer held")
     }
+    let mut transcript: List[Bytes] = list.new()
     for i in 0u64 .. 2u64 {
         let frame = option.unwrap(result.unwrap(wire_take_output(peer.owner, mut peer.work)))
         let outbound = result.unwrap(std.wsock.outbound(Server, wire_defaults(0u64).socket, None))
@@ -266,6 +282,7 @@ fn board_socket_trial(d: Dir, clock: Clock, random: Random, tasks: Tasks, poison
             b"B"
         }
         board_packet(write.packet, a + i + 2u64, 21u64 + i, 1u64 - i, expected)?
+        list.push(mut transcript, clone(write.packet))
     }
     result.unwrap(send_input(publisher_in, Halt))
     result.unwrap(task.join(take publishing))
@@ -275,7 +292,7 @@ fn board_socket_trial(d: Dir, clock: Clock, random: Random, tasks: Tasks, poison
     result.unwrap(store.close(take finished))
     result.unwrap(task.join(take forwarding))
     result.unwrap(std.dir.remove_all(d, path))
-    Ok(())
+    Ok(take transcript)
 }
 
 fn encoded_u64(value: u64) -> Bytes {

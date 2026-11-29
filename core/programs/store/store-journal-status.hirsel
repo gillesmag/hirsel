@@ -438,6 +438,20 @@ fn close_ack(db: Db) -> Option[JournalAck] {
     }
 }
 
+/// The acknowledgements already consumed by this open, including its durable
+/// prefix when a later group has failed. Does not poll, sync or check health.
+pub fn ticket_acknowledged(db: Db, t: Ticket) -> Result[bool, Error] {
+    if !types.same(db.store.hi, db.store.lo, t.store.hi, t.store.lo) || t.open != open_number(db) {
+        return Error(Foreign)
+    }
+    if !is_disk(db) {
+        if let Journal(n, _, _) = t.mark {
+            return Ok(n <= db.accounting.changes)
+        }
+    }
+    Ok(covered(db, t.mark))
+}
+
 /// `durable` without waiting: whether t's commit is synced now. A journal that ended
 /// without an ack is terminal, as in journal_receive.
 pub fn durable_now(mut db: Db, t: Ticket) -> Result[bool, Error] {

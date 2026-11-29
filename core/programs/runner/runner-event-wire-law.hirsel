@@ -1,20 +1,86 @@
+type BlockedEvent {
+    peer: Inbox[Bytes],
+    completed: Receiver[WireEvent],
+    writing: Task[()],
+    out: std.wsock.Outbound
+}
+
+fn block_event_packet(clock: Clock, tasks: Tasks, config: WireConfig, take check: WireCheck,
+    take generations: List[(u32, u64)], private_frame: Frame) -> Result[BlockedEvent,
+    String] waits {
+    let (back, peer): (core.Client[Bytes], Inbox[Bytes]) = result.unwrap(conn.new(1u64,
+        bytes 8192u64))
+    result.unwrap(conn.try_send(back, b"held"))
+    let (accept, answer): (core.Client[std.wsock.Accepted], Inbox[std.wsock.Accepted]) =
+        result.unwrap(conn.new(1u64, bytes 4096u64))
+    let pending_slots = result.unwrap(std.wsock.pending(config.socket))
+    let upgraded = result.unwrap(std.wsock.local_server(std.wsock.Dial(back: take back,
+        accept: take accept), option.unwrap(result.unwrap(std.wsock.acquire(pending_slots))),
+        config.socket, clock))
+    let _ = result.unwrap(conn.receive(answer))
+    let std.wsock.Upgraded(writer: take writable, ..) = take upgraded
+    let out = result.unwrap(std.wsock.outbound(Server, config.socket, None))
+    let (to, completed): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
+    let original = result.unwrap(encode_published_frame(out, private_frame, list.new()))
+    let job = WireWrite(source: EventPrefix(box.new(EventFrame(packet: take original,
+        instances: take generations, check: take check))), cursor: 0u64, writer: box.new(
+        take writable), to: channel.sender(to), out: out, clock: clock, config: config.socket,
+        end: int.saturating_add(host.mono_ns(clock), std.wsock.MESSAGE_NS), can_close: true,
+        guard: None, auth_end: None, close: false, report: None)
+    let Ok(take child) = wire_start(tasks, take job) else {
+        return Error("writer did not block")
+    }
+    Ok(BlockedEvent(peer: take peer, completed: take completed, writing: take child, out))
+}
+
+fn finish_blocked_packet(tasks: Tasks, take stalled: BlockedEvent, mut service: Box[Service[
+    WireSession[()]]], mut work: WireWork, revoked: bool) -> Result[Frame, String] waits {
+    let BlockedEvent(peer: take peer, completed: take completed, writing: take child, out) =
+        take stalled
+    if result.unwrap(conn.receive(peer)) != b"held" {
+        return Error("writer passed a full connection")
+    }
+    let Ok(WireEvent(e: EventPrefixAccepted(take held))) = channel.receive(completed) else {
+        return Error("no accepted public prefix")
+    }
+    result.unwrap(task.join(take child))
+    let mut packet = result.unwrap(conn.receive(peer))
+    if packet != b"\x82" {
+        return Error("private bytes crossed the held writer")
+    }
+    let mut writing = box.unbox(take held)
+    let (take saved, take replacement) = result.unwrap(decide_event_suffix(mut writing, mut service,
+        mut work))
+    let selected = match take replacement {
+        None if !revoked => take saved,
+        Some(take reset) if revoked => result.unwrap(encode_published_frame(out, reset,
+            list.new())),
+        _ => return Error("wrong first-byte decision"),
+    }
+    writing.source = EventSuffix(box.new(take selected))
+    if let Error(Sent(_)) = wire_start(tasks, take writing) {} else {
+        return Error("suffix blocked")
+    }
+    let received = result.unwrap(conn.receive(peer))
+    list.append(mut packet, received)
+    let mut index = 0u64
+    let mut decoder = std.websocket.decoder(Client, 65536u64)
+    let Message(take full) = std.websocket.next(mut decoder, packet, mut index) else {
+        return Error("partial frame")
+    }
+    let codec: std.codec.Codec[Frame] = std.codec.of()
+    if index != list.len(packet) {
+        return Error("trailing bytes")
+    }
+    Ok(result.unwrap(std.codec.decode(codec, full)))
+}
+
 // One occupied connection item forces a zero-byte first attempt. The fence
 // and the owner generation can change while the writer is out.
 @test
 fn event_blocked_writer(clock: Clock, random: Random, tasks: Tasks) -> Result[(), String] waits {
     let config = wire_defaults(1048576u64)
     for arm in 0u64 .. 3u64 {
-        let (back, peer): (core.Client[Bytes], Inbox[Bytes]) = result.unwrap(conn.new(1u64,
-            bytes 8192u64))
-        result.unwrap(conn.try_send(back, b"held"))
-        let (accept, answer): (core.Client[std.wsock.Accepted], Inbox[std.wsock.Accepted]) =
-            result.unwrap(conn.new(1u64, bytes 4096u64))
-        let pending_slots = result.unwrap(std.wsock.pending(config.socket))
-        let upgraded = result.unwrap(std.wsock.local_server(std.wsock.Dial(back: take back,
-            accept: take accept), option.unwrap(result.unwrap(std.wsock.acquire(pending_slots))),
-            config.socket, clock))
-        let _ = result.unwrap(conn.receive(answer))
-        let std.wsock.Upgraded(writer: take writable, ..) = take upgraded
         let (head, _requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
         let mut service: Box[Service[WireSession[()]]] = box.new(wire_service_seed(random,
             no_wire(), head, clock, tasks, config, string.new()))
@@ -32,20 +98,11 @@ fn event_blocked_writer(clock: Clock, random: Random, tasks: Tasks) -> Result[()
         }
         let mut generations: List[(u32, u64)] = list.new()
         list.push(mut generations, (1u32, 4u64))
-        let out = result.unwrap(std.wsock.outbound(Server, config.socket, None))
-        let (to, completed): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
         let mut groups: List[Group] = list.new()
         list.push(mut groups, Complete(1u32, b"private-first-byte", list.new()))
         let private_frame = Batch(7u64, take groups, list.new(), list.new())
-        let original = result.unwrap(encode_published_frame(out, private_frame, list.new()))
-        let job = WireWrite(source: EventPrefix(box.new(EventFrame(packet: take original,
-            instances: take generations, check: take check))), cursor: 0u64, writer: box.new(
-            take writable), to: channel.sender(to), out: out, clock: clock, config: config.socket,
-            end: int.saturating_add(host.mono_ns(clock), std.wsock.MESSAGE_NS), can_close: true,
-            guard: None, auth_end: None, close: false, report: None)
-        let Ok(take child) = wire_start(tasks, take job) else {
-            return Error("writer did not block")
-        }
+        let blocked = block_event_packet(clock, tasks, config, take check, take generations,
+            private_frame)?
         if arm == 1u64 {
             latest.publish(fence, arc.new(std.http.ReleaseFence(prior: 0u64, latest: 8u64)))
             latest.publish(register, arc.new(std.http.ReleaseRound(at: 8u64)))
@@ -53,39 +110,7 @@ fn event_blocked_writer(clock: Clock, random: Random, tasks: Tasks) -> Result[()
         if arm == 2u64 {
             let _ = list.set(mut service.context.subs, 0u64, (1u32, 5u64))
         }
-        if result.unwrap(conn.receive(peer)) != b"held" {
-            return Error("writer passed a full connection")
-        }
-        let Ok(WireEvent(e: EventPrefixAccepted(take held))) = channel.receive(completed) else {
-            return Error("no accepted public prefix")
-        }
-        result.unwrap(task.join(take child))
-        let mut packet = result.unwrap(conn.receive(peer))
-        if packet != b"\x82" {
-            return Error("private bytes crossed the held writer")
-        }
-        let mut writing = box.unbox(take held)
-        let (take saved, take replacement) = result.unwrap(decide_event_suffix(mut writing,
-            mut service, mut work))
-        let selected = match take replacement {
-            None if arm == 0u64 => take saved,
-            Some(take reset) if arm != 0u64 => result.unwrap(encode_published_frame(out, reset,
-                list.new())),
-            _ => return Error("wrong first-byte decision"),
-        }
-        writing.source = EventSuffix(box.new(take selected))
-        if let Error(Sent(_)) = wire_start(tasks, take writing) {} else {
-            return Error("suffix blocked")
-        }
-        let received = result.unwrap(conn.receive(peer))
-        list.append(mut packet, received)
-        let mut index = 0u64
-        let mut decoder = std.websocket.decoder(Client, 65536u64)
-        let Message(take full) = std.websocket.next(mut decoder, packet, mut index) else {
-            return Error("partial frame")
-        }
-        let codec: std.codec.Codec[Frame] = std.codec.of()
-        match result.unwrap(std.codec.decode(codec, full)) {
+        match finish_blocked_packet(tasks, take blocked, mut service, mut work, arm != 0u64)? {
             Batch(7u64, items, _, _) if arm == 0u64 && law_complete_value(items[0u64],
                 b"private-first-byte") => (),
             Reset(8u64, _, local) if arm != 0u64 && list.len(local) == 1u64 => {
@@ -98,9 +123,6 @@ fn event_blocked_writer(clock: Clock, random: Random, tasks: Tasks) -> Result[()
                 }
             },
             _ => return Error("wrong bytes after revocation or reuse"),
-        }
-        if index != list.len(packet) {
-            return Error("trailing bytes")
         }
     }
     Ok(())

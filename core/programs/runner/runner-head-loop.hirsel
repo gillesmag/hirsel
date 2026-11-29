@@ -90,6 +90,20 @@ fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take i
             }
         }
         take_waiter = !take_waiter
+        if head.r.event_width != 0u64 && held_events(head.held) != 0u64 {
+            match next {
+                Some(RunRequest(_)) => (),
+                Some(RunRequests(_)) => (),
+                Some(SyncWake) => (),
+                None => (),
+                _ => {
+                    gate(mut head)?
+                    if head.cut {
+                        return Ok(false)
+                    }
+                },
+            }
+        }
         match take next {
             Some(CloseSession(take request)) => {
                 let closing = (request.id, request.cause)
@@ -323,6 +337,10 @@ fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take i
             }
         }
         if none(pause) && !closed && next_waiting(mut head, drain)? {
+            continue
+        }
+        if head.r.event_width != 0u64 && held_events(head.held) != 0u64 {
+            gate(mut head)?;
             continue
         }
         store.submit_journal_group(mut head.db, false)?
