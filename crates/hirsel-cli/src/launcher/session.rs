@@ -144,6 +144,7 @@ pub(crate) enum Request {
     Assemble(Attempt),
     CutoverAck(Child, Attempt),
     CollectAbort,
+    SelectServing(Child, u64),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -177,6 +178,7 @@ pub(crate) struct ChildState {
     pub(crate) phase: Phase,
     pub(crate) selection: Option<Selection>,
     pub(crate) answer: Option<HostReply>,
+    pub(crate) store_accepted: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -548,6 +550,10 @@ session_wire!(Request, "request tag", w, r;
         a.put(w);
     } => Self::CutoverAck(Child::get(r)?, Attempt::get(r)?),
     17 => CollectAbort => Self::CollectAbort,
+    18 => SelectServing(child, cut) {
+        child.put(w);
+        w.u64(*cut);
+    } => Self::SelectServing(Child::get(r)?, r.u64()?),
 );
 
 impl Wire for End {
@@ -628,6 +634,7 @@ session_wire!(Event, "event tag", w, r;
                 w.bytes(&selection.assembly);
             });
             w.option(&state.answer, |w, answer| answer.put(w));
+            w.bool(state.store_accepted);
         }
         w.len(readable.len());
         for g in readable {
@@ -650,6 +657,7 @@ session_wire!(Event, "event tag", w, r;
                         assembly: r.bytes()?,
                     }))?,
                     answer: r.option(HostReply::get)?,
+                    store_accepted: r.bool()?,
                 })
             })
             .collect::<io::Result<_>>()?;

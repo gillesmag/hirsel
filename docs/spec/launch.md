@@ -2215,6 +2215,15 @@ and destination). The child receives the destination as `HIRSEL_RECORD` and the 
 The launcher waits on a single epoll set for its control session, cold listeners,
 child endpoints, pidfds and cgroup population changes.
 
+The catalog sends `SelectServing(child, cut generation)` after the first
+accepted Ready for a Dirty generation and after the transaction committing a
+cut. It repeats its committed selection on each reconciliation with that live
+child. The launcher holds the latest selection in memory per group incarnation
+and refuses an older cut. Only the selected, authenticated live child with its
+own accepted Store and published route table receives new Front sessions.
+Existing sessions keep their owner. Store acceptance acknowledges the child's
+open. Cutover acknowledgement releases OLD's saved result, including on abort.
+
 **Serving executor.** The launcher resolves the admitted recipe named by the selected
 assembly. A Place runs in a dedicated OS process if it reaches Foreign or Exec,
 requires independent hard-kill, requires a raw TCP or UDP listener outside the

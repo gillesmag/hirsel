@@ -53,6 +53,7 @@ struct Listening {
     /// end's sample; the watch stays off until a serving child has run again.
     reported: bool,
     retiring: bool,
+    selected: Option<u64>,
 }
 
 struct Process {
@@ -220,11 +221,22 @@ impl ChildSupervisor {
                         socket,
                         reported: false,
                         retiring: false,
+                        selected: None,
                     },
                 );
                 Event::Bound(group)
             }
             Err(error) => Event::BindFailed(group, error.to_string()),
+        }
+    }
+
+    pub(super) fn select_serving(&mut self, child: &Child, cut: u64) {
+        if child.role == Role::Serving(cut)
+            && let Some(listener) = self.listeners.get_mut(&child.group)
+            && !listener.retiring
+            && listener.selected.is_none_or(|held| held <= cut)
+        {
+            listener.selected = Some(cut);
         }
     }
 
@@ -483,6 +495,7 @@ impl ChildSupervisor {
                     child: child.clone(),
                     phase: Phase::Started,
                     selection: prepared.selection.take(),
+                    store_accepted: false,
                     answer: None,
                 },
                 process: Some(process),
@@ -629,14 +642,13 @@ impl ChildSupervisor {
         command: &HostCommand,
         accepting: bool,
     ) -> bool {
-        let Some(process) = self
-            .children
-            .get_mut(child)
-            .and_then(|kept| kept.process.as_mut())
-        else {
+        let Some(kept) = self.children.get_mut(child) else {
             return false;
         };
-        if accepting && process.opened.take().is_none() {
+        let Some(process) = kept.process.as_mut() else {
+            return false;
+        };
+        if accepting && process.opened.is_none() {
             return false;
         }
         let Some(conn) = process.endpoint.as_mut() else {
@@ -645,6 +657,13 @@ impl ChildSupervisor {
         conn.queue(command);
         conn.flush();
         let _ = conn.watch();
+        if conn.closed {
+            return false;
+        }
+        if accepting {
+            process.opened = None;
+            kept.state.store_accepted = true;
+        }
         true
     }
 
@@ -791,11 +810,10 @@ impl ChildSupervisor {
     }
 
     fn drain_endpoint(&mut self, child: &Child, notices: &mut Vec<ChildNotice>) {
-        let Some(process) = self
-            .children
-            .get_mut(child)
-            .and_then(|kept| kept.process.as_mut())
-        else {
+        let Some(kept) = self.children.get_mut(child) else {
+            return;
+        };
+        let Some(process) = kept.process.as_mut() else {
             return;
         };
         let Some(conn) = process.endpoint.as_mut() else {
@@ -812,6 +830,11 @@ impl ChildSupervisor {
         for reply in replies {
             if matches!(reply, HostReply::Opened(_)) {
                 process.opened = Some(reply.clone());
+                kept.state.store_accepted = false;
+            }
+            if matches!(reply, HostReply::Deposed(..) | HostReply::StoreMismatch(..)) {
+                kept.state.store_accepted = false;
+                process.opened = None;
             }
             if let HostReply::StoreMismatch(ehi, elo, ahi, alo) = reply {
                 eprintln!(

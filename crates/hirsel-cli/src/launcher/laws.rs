@@ -531,6 +531,7 @@ fn launcher_restart_stateless() {
         child: serving(1),
         phase: Phase::Started,
         selection: Some(Selection::new(1, vec![0; 32])),
+        store_accepted: false,
         answer: None,
     };
     assert_eq!(

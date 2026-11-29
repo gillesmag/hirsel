@@ -108,6 +108,7 @@ fn cgroup_lifecycle() {
             child: serving(2),
             phase: Phase::Started,
             selection: Some(Selection::new(2, vec![0; 32])),
+            store_accepted: false,
             answer: None,
         }]
     );

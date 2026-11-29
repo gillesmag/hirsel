@@ -355,19 +355,16 @@ fn on_route(mut a: Actor, id: u64, take reply: AccessReply) waits {
 
 fn on_peek(a: Actor, id: u64) -> Result[Lease, Refused] waits {
     let name = listed(a, id)?
-    let Some(gen) = platform.serving_ready(a.h, name) else {
+    let Some(i) = serving_kid(a, name) else {
         return match platform.wake_row(a.h, name) {
             Some(_) => Error(Busy),
             None => Error(Unknown)
         }
     }
-    match kid_of(a, name, gen) {
-        Some(i) => if serves(a.kids[i]) {
-            Ok(lease_of(a.kids[i]))
-        } else {
-            Error(Busy)
-        },
-        None => Error(Busy),
+    if serves(a.kids[i]) {
+        Ok(lease_of(a.kids[i]))
+    } else {
+        Error(Busy)
     }
 }
 

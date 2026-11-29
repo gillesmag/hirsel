@@ -390,6 +390,7 @@ impl<I: Images> Launcher<I> {
                 self.emit(event);
             }
             Request::Start(launch) => self.start(launch),
+            Request::SelectServing(child, cut) => self.supervisor.select_serving(&child, cut),
             Request::Stop(child) => {
                 let sig = if matches!(child.role, Role::Install(_)) {
                     libc::SIGKILL

@@ -190,6 +190,7 @@ type Kid {
     charge: u64,
     expect: Option[(u64, u64)],
     ready: bool,
+    store_accepted: bool,
     selected: launcher.Selection,
     dialer: Option[std.wsock.Dialer],
 }
@@ -237,6 +238,7 @@ type Actor {
     random: Random,
     watch: Option[Sender[Change]],
     kids: List[Kid],
+    serving: Map[String, launcher.Child],
     routes: List[(String, AccessReply)],
     // Groups whose serving start this launcher refused while applying the host's requests,
     // with the answer each one's waiting routes get if the host does not start it again.
@@ -293,18 +295,35 @@ fn kid_index(a: Actor, c: launcher.Child) -> Option[u64] {
     None
 }
 
-fn kid_of(a: Actor, name: String, gen: u64) -> Option[u64] {
-    for i in 0u64 .. list.len(a.kids) {
-        let c = a.kids[i].child
-        if c.group.name == name {
-            if let Serving(g) = c.role {
-                if g == gen {
-                    return Some(i)
-                }
+fn serving_kid(a: Actor, name: String) -> Option[u64] {
+    let Some(child) = map.get(a.serving, name) else {
+        return None
+    }
+    kid_index(a, child)
+}
+
+fn select_serving(mut a: Actor, take child: launcher.Child, cut: u64) {
+    let Serving(gen) = child.role else {
+        return
+    }
+    if gen != cut {
+        return
+    }
+    let Some(_) = kid_index(a, child) else {
+        return
+    }
+    if let Some(prior) = map.get(a.serving, child.group.name) {
+        if !launcher.same_group(prior.group, child.group) {
+            return
+        }
+        if let Serving(held) = prior.role {
+            if cut < held {
+                return
             }
         }
     }
-    None
+    let name = string.from(child.group.name)
+    map.insert(mut a.serving, take name, take child)
 }
 
 fn group_has_kid(a: Actor, name: String) -> bool {
@@ -387,8 +406,8 @@ fn start(mut a: Actor, take l: launcher.Launch, mut events: List[launcher.Event]
     a.next_job += 1u64
     list.push(mut a.kids, Kid(child: take child, stop: None, stopping: false, status: take root,
         job: job, shard: 0u64, charge: 0u64, expect: serve.store_id, ready: false,
-        selected: launcher.Selection(activation: serve.activation, assembly: take assembly),
-        dialer: None))
+        store_accepted: false, selected: launcher.Selection(activation: serve.activation,
+        assembly: take assembly), dialer: None))
     list.push(mut a.pending, Launch(job: job, name: string.from(group.name),
         backing: take launch_backing, sizing: a.sizing, version: serve.activation, idle: serve.idle,
         sessions: a.sessions, available: 0u64))
@@ -499,6 +518,13 @@ fn retire(mut a: Actor, take g: launcher.Group, mut events: List[launcher.Event]
 
 // A removed group's listener closes: its store goes too when the host retired it Delete.
 fn closed(mut a: Actor, take g: launcher.Group) waits {
+    let remove_selection = match map.get(a.serving, g.name) {
+        Some(held) => launcher.same_group(held.group, g),
+        None => false,
+    }
+    if remove_selection {
+        let _ = map.remove(mut a.serving, g.name)
+    }
     if let Some(r) = platform.retirement(a.h, g.name) {
         if let Delete = r.disposition {
             if let DiskBacking = a.backing {
@@ -528,7 +554,8 @@ fn carry_out(mut a: Actor, take r: launcher.Request, mut events: List[launcher.E
             for k in a.kids {
                 if k.charge != 0u64 {
                     list.push(mut children, launcher.ChildState(child: clone(k.child),
-                        phase: Started, selection: Some(clone(k.selected)), answer: None))
+                        phase: Started, selection: Some(clone(k.selected)), answer: None,
+                        store_accepted: k.store_accepted))
                 }
             }
             list.push(mut events, Inventory(take children, list.new(), list.new()))
@@ -545,7 +572,9 @@ fn carry_out(mut a: Actor, take r: launcher.Request, mut events: List[launcher.E
             stop_kid(mut a.kids[i])
         },
         Acknowledge(_) => (),
-        // HostStoreAccepted: a place here is accepted when its Placed is applied (§14.9).
+        Command(take c, HostStoreAccepted) => if let Some(i) = kid_index(a, c) {
+            a.kids[i].store_accepted = a.kids[i].ready
+        },
         Command(_, _) => (),
         Retire(take g) => retire(mut a, take g, mut events),
         Release(_) => (),
@@ -559,6 +588,7 @@ fn carry_out(mut a: Actor, take r: launcher.Request, mut events: List[launcher.E
         Assemble(take attempt) => list.push(mut events, AdmissionFailed(take attempt, Unassembled(
             string.from("in-process launcher")))),
         CutoverAck(_, _) => (),
+        SelectServing(take c, cut) => select_serving(mut a, take c, cut),
     }
 }
 
@@ -604,7 +634,7 @@ fn lease_of(k: Kid) -> Lease {
 // A child a lease may name: accepted by the host, not asked to stop and not draining by
 // its own idle stop. A route that finds the child draining waits for the next one.
 fn serves(k: Kid) -> bool {
-    if !k.ready {
+    if !k.store_accepted {
         return false
     }
     if let None = k.stop {
@@ -621,15 +651,11 @@ fn serves(k: Kid) -> bool {
 fn answer_routes(mut a: Actor) waits {
     let mut kept: List[(String, AccessReply)] = list.new()
     while let Some((take name, take reply)) = list.pop(mut a.routes) {
-        let answer: Option[Result[Option[Lease], Refused]] = match platform.serving_ready(a.h,
-            name) {
-            Some(gen) => match kid_of(a, name, gen) {
-                Some(i) => if serves(a.kids[i]) {
-                    Some(Ok(Some(lease_of(a.kids[i]))))
-                } else {
-                    None
-                },
-                None => None,
+        let answer: Option[Result[Option[Lease], Refused]] = match serving_kid(a, name) {
+            Some(i) => if serves(a.kids[i]) {
+                Some(Ok(Some(lease_of(a.kids[i]))))
+            } else {
+                None
             },
             None => match platform.wake_row(a.h, name) {
                 Some(_) => None,
@@ -962,7 +988,7 @@ fn run_local[T: cross](take begin: Begin[T]) -> () waits {
         net: net, journal: take journal_service, workdirs: map.new(), options: take options, sizing,
         max_sessions: max_places, s: take listed_sessions, marks: map.new(), watching: map.new(),
         next_watch: 0u64, waiters: map.new(), sessions: sessions, tasks: tasks, clock: clock,
-        random: random, watch: take watch, kids: list.new(), routes: list.new(),
+        random: random, watch: take watch, kids: list.new(), serving: map.new(), routes: list.new(),
         refused: list.new(), unloads: list.new(), removes: list.new(), reads: list.new(),
         retiring: list.new(), halting: false, unloaded: list.new())
     // Hello is answered with an empty inventory, so the host starts every Dirty group and

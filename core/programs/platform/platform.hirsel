@@ -1113,6 +1113,7 @@ fn commit_cut(mut h: Host, name: String, take cut: Cut, now: Now, mut out: List[
     if let Error(_) = decided(mut h, take made) {
         return
     }
+    list.push(mut out, SelectServing(child_of(name, cut.incarnation, candidate), candidate))
     list.push(mut out, cutover_ack(name, cut))
     let phase = if cut.opened {
         Ready(now.mono_ns)
@@ -1423,140 +1424,6 @@ fn binds(h: Host, mut out: List[launcher.Request]) waits {
     while let Ok(Some((name, g))) = store.next(read_handle, mut rows) {
         list.push(mut out, bind_request(name, g))
     }
-}
-
-// Restart and reconnect (§14.5): adopt the authoritative children and pending-deploy
-// candidates the inventory names, stop the rest, probe each Dirty row left without a child,
-// and wake each readable listener and each passed due time.
-fn reconcile(mut h: Host, children: List[launcher.ChildState], readable: List[launcher.Group],
-    held: List[launcher.CutoverKey], now: Now, mut out: List[launcher.Request]) waits {
-    if !h.binds_sent {
-        binds(h, mut out)
-        h.binds_sent = true
-    }
-    h.collecting = Unfenced
-    let mut names: List[String] = list.new()
-    for (name, _) in h.vol {
-        list.push(mut names, string.from(name))
-    }
-    for name in names {
-        interrupted(mut h, name)
-        let mut v = vol_read(h, name)
-        v.run = None
-        v.cut = None
-        v.prep = None
-        v.reprobe = false
-        v.cause = None
-        v.deposed = None
-        vol_put(mut h, name, take v)
-    }
-    let mut answers: List[(launcher.Child, runner.HostReply)] = list.new()
-    let mut ends: List[(launcher.Child, launcher.End, bool)] = list.new()
-    for s in children {
-        let c = s.child
-        let Some(_) = current(h, c) else {
-            stop_or_ack(c, s.phase, mut out);
-            continue
-        }
-        let Serving(gen) = c.role else {
-            stop_or_ack(c, s.phase, mut out);
-            continue
-        }
-        let name = string.from(c.group.name)
-        let Some(w) = wake_row(h, name) else {
-            stop_or_ack(c, s.phase, mut out);
-            continue
-        }
-        let authoritative = match w.wake {
-            Dirty(a) => a == gen,
-            Clean(_) => false
-        }
-        let pending: Option[DeployRow] = match store.get(result.unwrap(store.reader(h.db, 0u64)),
-            store.snapshot(h.db), h.t.deploys, name) {
-            Ok(Some(d)) => Some(d),
-            _ => None
-        }
-        let candidate = match pending {
-            Some(d) => match d.outcome {
-                Pending => d.candidate == gen,
-                _ => false
-            },
-            None => false,
-        }
-        if authoritative {
-            let Some(selected) = s.selection else {
-                stop_or_ack(c, s.phase, mut out);
-                continue
-            }
-            set_run(mut h, name, Some(Run(gen: gen, phase: Started, selected: clone(selected))))
-        } else if candidate {
-            let Some(d) = pending else {
-                continue
-            }
-            let old_child = child_of(name, c.group.incarnation, d.old)
-            let mut kept = false
-            for k in held {
-                if launcher.same_child(k.old, old_child) && k.attempt.hi == d.attempt.hi &&
-                    k.attempt.lo == d.attempt.lo {
-                    kept = true
-                }
-            }
-            let cut = Cut(attempt: d.attempt, incarnation: c.group.incarnation, old: d.old,
-                candidate: gen, activation: d.activation, old_end: None, old_ended: false,
-                opened: false, candidate_end: None, held: kept, release: clone(d.release))
-            set_cut(mut h, name, Some(cut))
-        } else {
-            stop_or_ack(c, s.phase, mut out);
-            continue
-        }
-        if let Some(reply) = s.answer {
-            list.push(mut answers, (clone(c), clone(reply)))
-        }
-        if let Exited(e) = s.phase {
-            list.push(mut ends, (clone(c), e, authoritative))
-        }
-    }
-    for (c, reply) in answers {
-        placed(mut h, c, reply, now, mut out)
-    }
-    for (c, e, authoritative) in ends {
-        let unclean = authoritative && is_none(clean_report(e))
-        let name = string.from(c.group.name)
-        let gen = match c.role {
-            Serving(g) => g,
-            _ => 0u64,
-        }
-        ended(mut h, c, e, now, mut out)
-        // An authoritative child that ended without a clean report while no host watched
-        // left its row Dirty with no child: the start its end applied is the restart's
-        // probe of that row (§14.5).
-        if unclean {
-            if let Some(next) = run_gen(h, name) {
-                if next > gen {
-                    h.probes += 1u64
-                }
-            }
-        }
-    }
-    resume_cuts(mut h, held, mut out)
-    for name in dirty_names(h) {
-        let Ok(Some(g)) = group_row(h, name) else {
-            continue
-        }
-        if let Some(_) = g.retiring {
-            list.push(mut out, Retire(group_of(name, g.incarnation)));
-            continue
-        }
-        let v = vol_read(h, name)
-        let idle = is_none(v.run) && is_none(v.cut) && is_none(v.retry_at) && is_none(v.deposed)
-        if idle {
-            let _ = launch_dirty(mut h, name, true, mut out)
-        }
-    }
-    for g in readable {
-        let _ = wake_cause(mut h, g.name, Arrival, now, mut out)
-    }
-    due_wakes(mut h, now, mut out)
 }
 
 // A new session resumes each Pending deploy row (§14.5). With the candidate known, the

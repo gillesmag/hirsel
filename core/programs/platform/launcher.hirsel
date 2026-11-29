@@ -318,6 +318,8 @@ pub type Request: codec + send = Hello
 // The host could not read its roots: end the fence, remove nothing, and apply the
 // releases it deferred. Answered `Collected(0)`.
     | CollectAbort
+// Select the child for new Front sessions at this committed cut generation.
+    | SelectServing(Child, u64)
 
 pub type Status: codec + send = Code(i32) | Signal(i32)
 
@@ -341,7 +343,8 @@ pub type ChildState: codec + send {
     child: Child,
     phase: Phase,
     selection: Option[Selection],
-    answer: Option[runner.HostReply]
+    answer: Option[runner.HostReply],
+    store_accepted: bool
 }
 
 pub type Refusal: codec + send = Held | Retiring | UnknownGroup | Mismatch | Image(String) | Spawn(
@@ -439,6 +442,7 @@ type Kept {
 
 type Listener {
     group: Group,
+    selected: Option[u64],
     readable: bool,
     reported: bool,
     retiring: bool
@@ -678,8 +682,8 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
         },
         Bind(take g, _) => {
             if let None = find_listener(f, g) {
-                list.push(mut f.listeners, Listener(group: clone(g), readable: false,
-                    reported: false, retiring: false))
+                list.push(mut f.listeners, Listener(group: clone(g), selected: None,
+                    readable: false, reported: false, retiring: false))
             }
             push_event(mut out, Bound(take g))
         },
@@ -719,10 +723,23 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
                         _ => list.new(),
                     }
                     list.push(mut f.children, Kept(state: ChildState(child: clone(child),
-                        phase: Started, selection: take selected, answer: None),
-                        move_envelope: take envelope))
+                        phase: Started, selection: take selected, answer: None,
+                        store_accepted: false), move_envelope: take envelope))
                     push_event(mut out, Launched(take child, Started))
                 },
+            }
+        },
+        SelectServing(c, cut) => {
+            if let Some(i) = find_listener(f, c.group) {
+                if let Serving(gen) = c.role {
+                    let fresh = match f.listeners[i].selected {
+                        Some(previous_cut) => cut >= previous_cut,
+                        None => true,
+                    }
+                    if gen == cut && fresh && !f.listeners[i].retiring {
+                        f.listeners[i].selected = Some(cut)
+                    }
+                }
             }
         },
         Stop(_) => (),
@@ -735,6 +752,9 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
                     let _ = list.pop(mut f.children)
                 }
             }
+        },
+        Command(c, HostStoreAccepted) => if let Some(i) = find_child(f, c) {
+            f.children[i].state.store_accepted = live(f.children[i].state.phase)
         },
         Command(take c, take command) => cutover(mut f, take c, take command, mut out),
         Retire(take g) => {
@@ -771,6 +791,21 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
         },
     }
     take out
+}
+
+// Whether a new exchange would go to this child.
+pub fn routes_to(f: Fake, c: Child) -> bool {
+    let Serving(gen) = c.role else {
+        return false
+    }
+    let Some(l) = find_listener(f, c.group) else {
+        return false
+    }
+    let Some(i) = find_child(f, c) else {
+        return false
+    }
+    !f.listeners[l].retiring && f.listeners[l].selected == Some(gen) && live(
+        f.children[i].state.phase) && f.children[i].state.store_accepted
 }
 
 // The fake can keep a startup reply while the host has no session.

@@ -216,3 +216,41 @@ type Pair {
     activation: u64,
     assembly: Bytes
 }
+
+@test
+fn aborted_candidate_never_receives_a_serving_route(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let (initial, old, starts) = cut_case(c, rnd)
+    let mut host_case = take initial
+    pump(mut host_case, take starts)
+    let candidate = last(host_case, "g")
+    let opened: launcher.Event = Placed(clone(candidate), PlaceOpened(runner.PlaceReady(
+        version: 2u64, store_hi: 1u64, store_lo: 2u64, release: release_two(), ready_ns: 0u64,
+        read: cutover_read(2u64))))
+    let reply = apply(mut host_case, Got(take opened))
+    pump(mut host_case, take reply)
+    expect(launcher.routes_to(host_case.f, old) && !launcher.routes_to(host_case.f, candidate),
+        "Store acceptance routed the uncommitted candidate")
+    answer(mut host_case, old, PlaceDrift)
+    expect(launcher.routes_to(host_case.f, old) && !launcher.routes_to(host_case.f, candidate),
+        "cut abort routed the candidate")
+    let mut selected_old = false
+    let mut accepted_candidate = false
+    for req in host_case.asked {
+        match req {
+            SelectServing(child, generation) => {
+                expect(!launcher.same_child(child, candidate), "aborted candidate received a route")
+                if launcher.same_child(child, old) && generation == 1u64 {
+                    selected_old = true
+                }
+            },
+            Command(child, HostStoreAccepted) => if launcher.same_child(child, candidate) {
+                accepted_candidate = true
+            },
+            _ => (),
+        }
+    }
+    expect(accepted_candidate, "candidate did not receive Store acceptance")
+    expect(is_dirty(host_case, "g", 1u64), "abort changed the catalog's serving generation")
+    expect(selected_old, "Ready did not select OLD for ingress")
+    Ok(())
+}
