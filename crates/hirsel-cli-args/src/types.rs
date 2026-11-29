@@ -58,6 +58,7 @@ pub enum Invocation {
     Upgrade(Request<UpgradeOption>),
     ConfigExport(Request<ConfigExportOption>),
     ConfigVectorPackage(Request<NoOption>),
+    ComputeParity(Request<ComputeParityOption>),
     Compiler(Request<CompilerOption>),
     Simple(Request<NoOption>),
     Lsp(Request<NoOption>),

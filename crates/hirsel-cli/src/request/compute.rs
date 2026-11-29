@@ -2,6 +2,7 @@
 use super::*;
 use crate::definition_path;
 use hirsel_core_driver::compute::{ComputeKit, ComputeProfile};
+use hirsel_core_ids::DefPath;
 use hirsel_pkg::package_dir::{Grants, PackageDir};
 use hirsel_pkg::package_lock::{Lock, Mode};
 use hirsel_pkg::package_resolve::Resolution;
@@ -69,21 +70,70 @@ pub(super) fn build(directory: Option<String>, options: Vec<Opt>, sdk: bool) -> 
     };
     let dir = Path::new(directory.as_deref().unwrap_or("."));
     let workspace = Workspace::discover(dir)?;
-    let manifest_roots = if roots.is_empty()
+    if roots.is_empty()
         && let Some(workspace) = &workspace
     {
-        workspace.members[workspace.selected()?]
-            .package
-            .compute_exports
-            .clone()
-    } else {
-        Vec::new()
-    };
-    if roots.is_empty() && manifest_roots.is_empty() {
+        roots.extend(
+            workspace.members[workspace.selected()?]
+                .package
+                .compute_exports
+                .iter()
+                .map(ToString::to_string),
+        );
+    }
+    if roots.is_empty() {
         return Err(
             "compute requires at least one --entry or manifest compute_exports entry".into(),
         );
     }
+    let (mut request, package, pending_lock) =
+        prepare(dir, workspace, libraries, store, packages, mode, source)?;
+    request.capture_sources()?;
+    let resolved = roots
+        .iter()
+        .map(|written| definition_path::resolve(written, &request))
+        .collect::<std::io::Result<Vec<_>>>()?;
+    if let Some((lock, workspace)) = pending_lock {
+        lock.commit(&workspace)?;
+    }
+    let (_, wasm) = build_wasm(
+        &mut Driver::new(hirsel_compiler_id::IDENTITY),
+        request,
+        &package,
+        &resolved,
+        &kit(&installed()?)?,
+        &mut Meter::new(false),
+    )?;
+    if sdk {
+        write_sdk(&output, &wasm)
+    } else {
+        Ok(hirsel_pkg::fs::atomic_write(&output, &wasm)?)
+    }
+}
+
+type Installation = hirsel_core_driver::installation::Installed;
+
+fn installed() -> Result<Installation, Error> {
+    let executable = hirsel_host_tools::compiler_executable()?;
+    Installation::discover(&executable)?
+        .ok_or_else(|| "wasm32 compute requires an installed Hirsel toolchain".into())
+}
+
+fn kit(installed: &Installation) -> Result<ComputeKit, Error> {
+    Ok(ComputeKit::open(&installed.root.join("compute"))?)
+}
+
+type PendingLock = Option<(Lock, Workspace)>;
+
+fn prepare(
+    dir: &Path,
+    workspace: Option<Workspace>,
+    mut libraries: Option<PathBuf>,
+    store: Option<PathBuf>,
+    packages: Option<PathBuf>,
+    mode: Mode,
+    source: bool,
+) -> Result<(CheckRequest, hirsel_core_ids::PackageId, PendingLock), Error> {
     let (mut app, pending_lock) = if let Some(workspace) = workspace {
         let member = workspace.selected()?.clone();
         let resolution = Resolution::resolve(
@@ -124,47 +174,31 @@ pub(super) fn build(directory: Option<String>, options: Vec<Opt>, sdk: bool) -> 
             None => hirsel_core_driver::PackageProduct::bundled_std_manifest(Path::new("core/std")),
         });
     }
-    let resolved = if roots.is_empty() {
-        manifest_roots
-    } else {
-        request.capture_sources()?;
-        roots
-            .iter()
-            .map(|written| definition_path::resolve(written, &request))
-            .collect::<std::io::Result<Vec<_>>>()?
-    };
-    if let Some((lock, workspace)) = pending_lock {
-        lock.commit(&workspace)?;
-    }
     request.entry = None;
-    let kit = kit()?;
+    Ok((request, package, pending_lock))
+}
+
+fn build_wasm(
+    driver: &mut Driver,
+    request: CheckRequest,
+    package: &hirsel_core_ids::PackageId,
+    roots: &[DefPath],
+    kit: &ComputeKit,
+    meter: &mut Meter,
+) -> Result<(hirsel_core_driver::compute::ComputeDescriptor, Vec<u8>), Error> {
     let profile = ComputeProfile {
         memory_pages: 128,
         stack_bytes: 64 * 1024,
         cleanup_bytes: 16 * 1024,
     };
-    let (_, wasm) = Driver::new(hirsel_compiler_id::IDENTITY).compile_compute_abi(
-        request,
-        &package,
-        &resolved,
-        &kit,
-        profile,
-        1024 * 1024,
-        &mut Meter::new(false),
-    )?;
-    if sdk {
-        write_sdk(&output, &wasm)
-    } else {
-        Ok(hirsel_pkg::fs::atomic_write(&output, &wasm)?)
-    }
+    Ok(driver.compile_compute_abi(request, package, roots, kit, profile, WIRE_BYTES, meter)?)
 }
 
-fn kit() -> Result<ComputeKit, Error> {
-    let executable = hirsel_host_tools::compiler_executable()?;
-    let installed = hirsel_core_driver::installation::Installed::discover(&executable)?
-        .ok_or("wasm32 compute requires an installed Hirsel toolchain")?;
-    Ok(ComputeKit::open(&installed.root.join("compute"))?)
-}
+const WIRE_BYTES: u32 = 1024 * 1024;
+
+#[path = "compute_parity.rs"]
+mod parity;
+pub(super) use parity::parity;
 
 fn write_sdk(out: &Path, wasm: &[u8]) -> Result<(), Error> {
     let section = hirsel_core_contained::compile::compute_descriptor(wasm)?;

@@ -16,6 +16,7 @@
     "hirsel-cli/default": "runtime-option",
     "hirsel-cli/mimalloc": "runtime-option",
     "hirsel-core-contained/compile": "runtime-option",
+    "hirsel-core-contained/compute-run": "runtime-option",
     "hirsel-core-contained/load": "runtime-option",
     "hirsel-core-rt/testing": "test-only",
     "hirsel-core-rt/memcheck": "test-only",

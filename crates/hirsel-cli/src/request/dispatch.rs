@@ -106,6 +106,7 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
         hirsel_cli_args::Action::Invoke(invocation) => invocation,
     };
     match invocation {
+        Invocation::ComputeParity(request) => conclude(Outcome::Exit(compute::parity(request)?)),
         Invocation::Version(request) => conclude(Outcome::Exit(
             crate::operator_cli::upgrade::version(request),
         )),

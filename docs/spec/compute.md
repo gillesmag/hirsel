@@ -6,6 +6,21 @@
 A **principal** owns the grants under which compute runs. Each create names one principal.
 [COMP-2](#comp-2-worker-only-admission-and-the-capacity-ledger) defines its hard limit.
 
+## Freestanding compute parity
+
+The [compute parity command](cli.md#checking-compute-parity) exercises the
+closed, synchronous exports used by the
+[freestanding compute ABI](sdk.md#freestanding-compute-bindings). Each backend
+admits the selected exports for its own target. The native executable and the
+Wasm32 module use the same generated frame adapters for decoding arguments
+and encoding the result.
+
+The command compares returned SEM-10 bytes, codec refusal kinds and offsets,
+and language failure kinds in cause order. It compares kinds independently of
+target-specific source site IDs. A Wasm32 engine trap or instance stop
+differs from any native language outcome. A build or launch failure ends
+the command with an error.
+
 ## COMP-1: Separation from Archetypes A and B
 
 Compute admission is separate from durable `Place` and ephemeral `Directory[K]`

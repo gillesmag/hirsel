@@ -49,7 +49,7 @@ hirsel-core-ir = { path = "../hirsel-core-ir" }
 hirsel-core-materialize = { path = "../hirsel-core-materialize" }
 hirsel-core-eval = { path = "../hirsel-core-eval" }
 hirsel-core-layout = { path = "../hirsel-core-layout" }
-hirsel-core-contained = { path = "../hirsel-core-contained", features = ["compile"] }
+hirsel-core-contained = { path = "../hirsel-core-contained", features = ["compute-run"] }
 hirsel-llvm-lazy = { path = "../hirsel-llvm-lazy" }
 hirsel-intern = { path = "../hirsel-intern" }
 hirsel-guard = { path = "../hirsel-guard" }

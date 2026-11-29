@@ -108,7 +108,7 @@ impl Runner {
         }
     }
 
-    fn test_command(&self, executable: &Path) -> Command {
+    pub fn test_command(&self, executable: &Path) -> Command {
         let mut command = self.command(executable);
         // Tests are standalone runs. A place launcher owns its descriptor
         // numbers, parent PID, scratch path, socket activation and tape.

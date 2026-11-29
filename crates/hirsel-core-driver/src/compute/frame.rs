@@ -9,6 +9,7 @@ pub(super) fn install(
     request: &mut CheckRequest,
     subject: &PackageId,
     exports: &[ComputeExport],
+    native: bool,
 ) -> BTreeMap<DefPath, Identity> {
     let mut package = crate::package("hirsel.compute/frames");
     while request.inputs.packages.iter().any(|p| p.package == package) {
@@ -24,6 +25,18 @@ pub(super) fn install(
         path.0.modules = vec!["frame".into()];
         path.0.name = entry;
         entries.insert(export.definition.clone(), Identity::plain(path));
+    }
+    if native {
+        source.push_str(include_str!("native_frame.hirsel"));
+        source.push_str("\nfn dispatch(id: u32, input: Bytes, max: u64, mut output: Bytes, mut detail: u64) -> u32 {\n    match id {\n");
+        for i in 0..exports.len() {
+            writeln!(
+                source,
+                "        {i} => entry_{i}(input, max, mut output, mut detail),"
+            )
+            .unwrap();
+        }
+        source.push_str("        _ => fail(\"invalid native compute export ID\"),\n    }\n}\n");
     }
     let std = crate::package("std");
     request.inputs.packages.push(PackageManifest {

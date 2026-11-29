@@ -277,6 +277,13 @@ pub enum ServeOption {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ComputeParityOption {
+    ComputeExport(String),
+    ComputeInput(String),
+    ComputeInputs(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SdkOption {
     Setting(String),
     Backend(String),

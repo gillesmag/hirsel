@@ -50,6 +50,8 @@ def compute_kit_gate(out, call, Raw, reads):
                             data=["//tools/toolchain-dist:compute_smoke.py"],
                             files_env={"HIRSEL_COMPUTE_COMPILER": "//:hirsel-cli-bin-hirsel",
                                        "HIRSEL_COMPUTE_KIT": kit,
+                                       "HIRSEL_NATIVE_LINK_KIT": "//tools/buck2/native-toolchain:kit",
+                                       "HIRSEL_NATIVE_RUNTIME": "//:core-driver-runtime-pic",
                                        "HIRSEL_NODE": "//tools/buck2:sdk-node[bin/node]",
                                        "HIRSEL_TYPESCRIPT": "//tools/buck2:sdk-typescript"},
                             extra_env={"HIRSEL_JOBS": "1"}))

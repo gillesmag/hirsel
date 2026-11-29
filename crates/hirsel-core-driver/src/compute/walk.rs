@@ -5,6 +5,7 @@ use hirsel_core_materialize::{Published, Resolver};
 pub(super) struct Proof<'a, 'p> {
     program: &'a Program<'p>,
     product: &'a CheckProduct,
+    target: BuildTarget,
     units: Option<&'a mut raw::Units>,
     pub resolver: Resolver,
     pub calls: super::calls::Calls,
@@ -15,11 +16,13 @@ impl<'a, 'p> Proof<'a, 'p> {
     pub fn new(
         program: &'a Program<'p>,
         product: &'a CheckProduct,
+        target: BuildTarget,
         units: Option<&'a mut raw::Units>,
     ) -> Self {
         Self {
             program,
             product,
+            target,
             units,
             resolver: Resolver::default(),
             calls: Default::default(),
@@ -72,7 +75,7 @@ impl<'a, 'p> Proof<'a, 'p> {
         if self.bodies.contains_key(id) {
             return Ok(Vec::new());
         }
-        let target = BuildTarget::Wasm32;
+        let target = self.target;
         let args = self
             .resolver
             .arguments(id)

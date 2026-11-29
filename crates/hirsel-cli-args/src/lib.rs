@@ -165,6 +165,10 @@ commands! {
         Compiler(CompilerOption), One: PackageStore, Locked, Frozen, Libraries, HELP, Output;
     "prepare-closure", "prepare-closure ARCHIVE --output FILE --max-bytes N --max-packages N", "Verify an archive and prepare its libraries for guest compilation.";
         PrepareClosure(PrepareClosureOption), One: HELP, Output as Once, ClosureMaxBytes as Once, ClosureMaxPackages as Once;
+    "compute", "compute <parity>", "Check freestanding compute exports.";
+        Simple(NoOption), Namespace: HELP;
+    "compute parity", "compute parity [package-dir] [--export DEFINITION]... (--input HEX... | --inputs FILE)", "Compare encoded calls on native and Wasm32.";
+        ComputeParity(ComputeParityOption), One: HELP, ComputeExport as Repeatable, ComputeInput as Repeatable, ComputeInputs as Once;
     "build", "build [package-dir | --recipe HASH] [options]", "Build native or freestanding Wasm output, or publish a release recipe.";
         Compiler(CompilerOption), One: Setting as Repeatable,
             PackageStore, Locked, Frozen, Recipe, CodeStore, ReleaseManifest,

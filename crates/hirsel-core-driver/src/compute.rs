@@ -1,4 +1,4 @@
-//! Admission of closed compute exports. The native request parser does not name this product.
+//! Admission and compilation of closed compute exports.
 use crate::{CheckProduct, CheckRequest, ContentHash, CorpusManifest, DefPath, Driver, Meter};
 use hirsel_core_front::Program;
 use hirsel_core_ids::PackageId;
@@ -61,6 +61,7 @@ pub(super) struct Selection<'a> {
     roots: &'a [DefPath],
     package: &'a PackageId,
     descriptor: Option<ComputeDescriptor>,
+    target: BuildTarget,
     units: Option<&'a mut raw::Units>,
     adapters: Option<&'a BTreeMap<DefPath, Identity>>,
 }
@@ -84,6 +85,7 @@ impl Driver {
             grants,
             cached,
             meter,
+            BuildTarget::Wasm32,
             None,
             Some(&adapters),
         )
@@ -105,10 +107,11 @@ impl Driver {
             grants,
             None,
             meter,
+            BuildTarget::Wasm32,
             None,
             None,
         )?;
-        Ok(frame::install(request, package, &source.exports))
+        Ok(frame::install(request, package, &source.exports, false))
     }
 
     /// Internal raw-word entry for in-process qualification of a freestanding product.
@@ -182,6 +185,7 @@ impl Driver {
             &[],
             None,
             meter,
+            BuildTarget::Wasm32,
             Some(&mut units),
             Some(&adapters),
         )?;
@@ -248,6 +252,41 @@ impl Driver {
         ))
     }
 
+    /// Build the same framed exports for the native executable runner.
+    pub fn compile_compute_native(
+        &mut self,
+        mut request: CheckRequest,
+        package: &PackageId,
+        exports: &[ComputeExport],
+        options: &crate::NativeOptions,
+        meter: &mut Meter,
+    ) -> Result<crate::BuildProduct, crate::NativeStop> {
+        let adapters = frame::install(&mut request, package, exports, true);
+        let roots: Vec<_> = exports.iter().map(|e| e.definition.clone()).collect();
+        let target = hirsel_core_layout::Target::from_triple(&options.target).ok_or_else(|| {
+            crate::NativeStop::Entry(format!(
+                "unsupported native compute target {}",
+                options.target
+            ))
+        })?;
+        self.compute_selection(
+            request.clone(),
+            package,
+            &roots,
+            &[],
+            None,
+            meter,
+            BuildTarget::Native(target),
+            None,
+            Some(&adapters),
+        )?;
+        let mut entry = adapters[&roots[0]].definition.clone();
+        entry.0.name = "main".into();
+        request.entry = Some(entry.clone());
+        let checked = self.check(request, meter)?;
+        checked.build(&entry, options)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn compute_selection(
         &mut self,
@@ -257,6 +296,7 @@ impl Driver {
         grants: &[GrantBinding],
         cached: Option<&ComputeDescriptor>,
         meter: &mut Meter,
+        target: BuildTarget,
         units: Option<&mut raw::Units>,
         adapters: Option<&BTreeMap<DefPath, Identity>>,
     ) -> io::Result<ComputeDescriptor> {
@@ -272,6 +312,7 @@ impl Driver {
             roots,
             package,
             descriptor: None,
+            target,
             units,
             adapters,
         };
@@ -366,7 +407,7 @@ impl Selection<'_> {
             }
         }
         let mut exports = BTreeMap::new();
-        let mut proof = walk::Proof::new(program, product, self.units.as_deref_mut());
+        let mut proof = walk::Proof::new(program, product, self.target, self.units.as_deref_mut());
         for path in self.roots {
             if &path.0.package != self.package {
                 return Err(io::Error::other(format!(
@@ -417,12 +458,16 @@ impl Selection<'_> {
         }
         self.descriptor = Some(ComputeDescriptor {
             abi: 1,
-            target: BuildTarget::Wasm32.triple().into(),
-            layout: BuildTarget::Wasm32.layout_id().into(),
-            features: raw::FEATURES
-                .iter()
-                .map(|feature| (*feature).into())
-                .collect(),
+            target: self.target.triple().into(),
+            layout: self.target.layout_id().into(),
+            features: if self.target == BuildTarget::Wasm32 {
+                raw::FEATURES
+                    .iter()
+                    .map(|feature| (*feature).into())
+                    .collect()
+            } else {
+                Vec::new()
+            },
             compiler: product.compiler.0,
             exports,
             indirect,

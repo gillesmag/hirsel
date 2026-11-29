@@ -158,6 +158,9 @@ flags! {
     RestoreTo ["--to"] "DEST" => "Publish under a fresh identity at this destination.";
     StoreRelease ["--release"] "EXE" => "The release executable that checks or repairs the store.";
     Inputs ["--inputs"] "MANIFEST" => "Read an explicit CorpusManifest JSON file.";
+    ComputeExport ["--export"] "DEFINITION" => "Select a public export by its full definition path.";
+    ComputeInput ["--input"] "HEX" => "Call each selected export with this hex-encoded argument tuple.";
+    ComputeInputs ["--inputs"] "FILE" => "Read a JSON array of export and hex input pairs.";
     Metrics ["--metrics"] "FILE" => "Write exclusive stage instruction measurements.";
     ProfileFront ["--profile-front"] => "Include nested published-image work in --metrics (adds profiling overhead).";
     Image ["--image"] "DIRECTORY" => "Load a published library image.";

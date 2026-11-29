@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check installed compute products and their uncompressed release ceilings."""
+"""Check installed compute exports, parity and uncompressed release ceilings."""
 from pathlib import Path
 import json
 import os
@@ -19,6 +19,7 @@ FIXTURES = (
     ('numbers', 'core/programs/wasm_numbers/numbers.hirsel', 'parse_decimal', (STD,), 128),
     ('docs', 'crates/hirsel-core-driver/examples/wasm_compute/docs.hirsel', 'apply_patch', (DOC, STD), 726),
 )
+
 
 LEDGER = '''
 pub type LedgerPosting: codec = Debit(u32, u64) | Credit(u32, u64)
@@ -146,7 +147,7 @@ def check_dx(compiler, scratch, node, tsc):
     (scratch / 'consumer.mjs').write_text(CONSUMER)
     subprocess.run([node, scratch / 'consumer.mjs'], check=True)
     for entries, diagnostic in (
-        (['ledger.missing'], 'compute requires a public function'),
+        (['ledger.missing'], 'invalid definition path'),
         (['ledger.hidden'], 'compute requires a public function'),
         (['ledger.generic'], 'compute requires a closed synchronous function'),
         (['ledger.echo', 'ledger.echo'], 'duplicate compute export'),
@@ -160,23 +161,51 @@ def check_dx(compiler, scratch, node, tsc):
             assert declared.stderr == flags.stderr and diagnostic in declared.stderr.decode(), (entries, declared, flags)
 
 
-if __name__ == '__main__':
-    with tempfile.TemporaryDirectory(prefix='compute-dx-') as temporary:
-        scratch = Path(temporary)
-        root = scratch / 'toolchain'
-        compiler = Path(os.environ['HIRSEL_COMPUTE_COMPILER']).resolve()
-        subprocess.run([compiler, 'core-product', '--install', root], check=True)
-        shutil.copytree(os.environ['HIRSEL_COMPUTE_KIT'], root / 'compute')
-        with tarfile.open(os.environ['HIRSEL_TYPESCRIPT']) as archive:
-            archive.extractall(scratch, filter='data')
-        check_dx(root / 'hirsel', scratch, Path(os.environ['HIRSEL_NODE']).resolve(),
-                 scratch / 'package/lib/tsc.js')
+def parity(compiler, scratch, env):
+    package = scratch / 'parity'
+    package.mkdir()
+    (package / 'hirsel.hcfg').write_text(
+        'pkg_v1.Package(name: "app.example/parity", version: "1.0.0", charge: ChargeV1, '
+        'sources: [("parity.hirsel", "parity")], dependencies: [])\n')
+    (package / 'parity.hirsel').write_text(
+        'pub fn identity(x: u64) -> u64 { x }\n'
+        'pub fn division(x: u64) -> u64 { 42 / x }\n'
+        'pub fn different(x: u64) -> u64 {\n'
+        '    if target.arch == (Wasm32 : target.Arch) { x + 1 } else { x }\n'
+        '}\n')
+    root = 'app.example/parity@1/parity/'
+    zero = '0000000000000000'
+    command = [compiler, 'compute', 'parity', package]
+    agreement = subprocess.run(
+        [*command, '--export', root + 'identity', '--input', '2a00000000000000', '--input', '00'],
+        cwd=scratch, env=env, text=True, capture_output=True)
+    if agreement.returncode or '2 calls agree on native and Wasm32' not in agreement.stdout:
+        raise ValueError(f'compute parity expected agreement, got '
+                         f'{agreement.returncode}\n{agreement.stdout}{agreement.stderr}')
+    inputs = scratch / 'parity.json'
+    inputs.write_text(json.dumps([
+        {'export': root + 'division', 'input': zero},
+        {'export': root + 'different', 'input': zero},
+        {'export': root + 'different', 'input': '0500000000000000'},
+    ]))
+    mismatch = subprocess.run([*command, '--inputs', inputs], cwd=scratch, env=env,
+                              text=True, capture_output=True)
+    expected = [
+        f'{root}different input 2: result byte 0 differs (native 00, Wasm32 01)',
+        f'{root}different input 3: result byte 0 differs (native 05, Wasm32 06)',
+    ]
+    if mismatch.returncode != 1 or mismatch.stderr.splitlines() != expected:
+        raise ValueError(f'compute parity expected two byte divergences, got '
+                         f'{mismatch.returncode}\n{mismatch.stdout}{mismatch.stderr}')
+    print('dist: compute parity agrees on values, codec refusals and division traps and reports both seeded divergences',
+          flush=True)
 
 
 def check(compiler, work):
     with tempfile.TemporaryDirectory(prefix='compute-smoke-', dir=work) as temporary:
         scratch = Path(temporary)
         env = {'PATH': '', 'HOME': str(scratch), 'TMPDIR': str(scratch), 'HIRSEL_JOBS': '1'}
+        parity(compiler, scratch, env)
         for name, source, entry, deps, kib in FIXTURES:
             package = scratch / name
             package.mkdir()
@@ -202,3 +231,21 @@ def check(compiler, work):
                     if sum((sdk / file).stat().st_size for file in ('index.js', 'codec.js')) >= 32 * 1024:
                         raise ValueError('scalar compute loader and codec exceed 32 KiB')
                 print(f'dist: installed {name} compute module {size} bytes (ceiling {kib} KiB)', flush=True)
+
+
+if __name__ == '__main__':
+    with tempfile.TemporaryDirectory(prefix='compute-dx-') as temporary:
+        scratch = Path(temporary)
+        root = scratch / 'toolchain'
+        compiler = Path(os.environ['HIRSEL_COMPUTE_COMPILER']).resolve()
+        runtime = Path(os.environ['HIRSEL_NATIVE_RUNTIME']).resolve()
+        link_kit = Path(os.environ['HIRSEL_NATIVE_LINK_KIT']).resolve()
+        env = {**os.environ, 'HOME': str(scratch), 'TMPDIR': str(scratch)}
+        subprocess.run([compiler, 'core-product', '--install', root, '--target', 'x86_64-unknown-linux-gnu',
+                        '--runtime', runtime, '--link-kit', link_kit], env=env, check=True)
+        shutil.copytree(os.environ['HIRSEL_COMPUTE_KIT'], root / 'compute')
+        with tarfile.open(os.environ['HIRSEL_TYPESCRIPT']) as archive:
+            archive.extractall(scratch, filter='data')
+        check_dx(root / 'hirsel', scratch, Path(os.environ['HIRSEL_NODE']).resolve(),
+                 scratch / 'package/lib/tsc.js')
+        parity(root / 'hirsel', scratch, env)

@@ -641,6 +641,8 @@ every argument, rejects trailing input, calls the selected function, measures
 the result and encodes it within the output cap. Nominal conversions participate
 in decode. A successful call returns owned bytes for each byte field. The raw
 result holds one owned byte array. Reentry on a live call is refused.
+Run [`hirsel compute parity`](cli.md#checking-compute-parity) to compare
+these encoded calls on the host native target and Wasm32.
 
 The outcome tags are `Returned`, `Failed`, `Refused` and `Stopped`. Details
 preserve the primary cause and its cleanup causes in order. Ordinary release

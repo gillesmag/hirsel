@@ -9,6 +9,8 @@ hirsel_guard::install!();
 
 #[cfg(feature = "compile")]
 pub mod compile;
+#[cfg(feature = "compute-run")]
+pub mod compute_run;
 #[cfg(feature = "load")]
 pub mod load;
 pub use wasmtime;

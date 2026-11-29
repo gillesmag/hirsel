@@ -1,0 +1,64 @@
+
+// The host sends the export ID, wire cap, byte and step limits, then the
+// unchanged argument frame. Only this entry owns the transport capabilities.
+pub fn main(source: Stdin, sink: Stdout) -> Result[(), Exit] waits {
+    let input = result.unwrap(std.io.read_all(source))
+    let mut at = 0u64
+    let id = result.unwrap(std.codec.take_u32(input, mut at))
+    let max = result.unwrap(std.codec.take_u64(input, mut at))
+    let byte_limit = result.unwrap(std.codec.take_u64(input, mut at))
+    let step_limit = result.unwrap(std.codec.take_u64(input, mut at))
+    let frame = list.slice(input, at, list.len(input))
+    let ran = bound bytes byte_limit {
+        isolate(scoped fn() -> Result[(u32, u64, Bytes), OutOfTime] {
+            bound steps step_limit {
+                let mut output: Bytes = list.new()
+                let mut detail = 0u64
+                let kind = dispatch(id, frame, max, mut output, mut detail)
+                (kind, detail, take output)
+            }
+        })
+    }
+    let mut header: Bytes = list.new()
+    match take ran {
+        Ok(Ok(Ok(Ok((kind, detail, take output))))) => {
+            if kind == 0 {
+                std.codec.put_u32(0, mut header)
+                result.unwrap(stdout.write_bytes(sink, header))
+                result.unwrap(stdout.write_bytes(sink, output))
+                return Ok(())
+            }
+            std.codec.put_u32(kind, mut header)
+            if kind != 5 {
+                std.codec.put_u64(detail, mut header)
+            }
+        },
+        Ok(Ok(Ok(Error(_)))) => {
+            std.codec.put_u32(2, mut header)
+            std.codec.put_u32(8, mut header)
+        },
+        Ok(Ok(Error(causes))) => {
+            std.codec.put_u32(2, mut header)
+            for cause in causes {
+                let kind = match cause.kind {
+                    Overflow => 1u32,
+                    Bounds => 2u32,
+                    Division => 3u32,
+                    Unwrap => 4u32,
+                    Fail(_) => 5u32,
+                    Cancelled => 6u32,
+                    Capacity(_) => 7u32,
+                    OutOfTime => 8u32,
+                    Stack => 9u32,
+                }
+                std.codec.put_u32(kind, mut header)
+            }
+        },
+        _ => {
+            std.codec.put_u32(2, mut header)
+            std.codec.put_u32(7, mut header)
+        },
+    }
+    result.unwrap(stdout.write_bytes(sink, header))
+    Ok(())
+}

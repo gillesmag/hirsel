@@ -222,6 +222,29 @@ freestanding runtime bitcode and feature policy. The build invokes those tools
 by installation-relative paths. It refuses a missing kit or a kit file that
 resolves outside the kit.
 
+## Checking compute parity
+
+`hirsel compute parity DIR --export DEFINITION --input HEX` builds the selected
+compute exports from one source snapshot for the host native target and
+Wasm32. The installed toolchain must supply the native runtime, link kit and
+Wasm32 compute kit. `--export` takes the same full definition path as `--entry`.
+Repeat `--export` or `--input` to run each supplied input against each selected
+export. An empty hex string encodes an empty argument frame.
+
+`hirsel compute parity DIR --inputs FILE` reads a JSON array of objects with
+`export` and `input` string fields. Each object names a full definition path
+and a hex-encoded input for that export. If `--export` is also present, each
+selected export must have at least one input and every row must name a
+selected export. The current directory is the default for `DIR`.
+
+Each pair gets the same SEM-10 argument frame, 32 MiB of logical byte credit
+and 20 million steps. The command accepts at most 1 MiB per frame. It reports
+the first differing byte or the differing outcome for each pair on stderr.
+Input numbers start at one and byte offsets start at zero. It exits 0 when
+all pairs agree and 1 when any pair diverges. See
+[freestanding compute parity](compute.md#freestanding-compute-parity) for the
+outcome comparison.
+
 ## Checking packages
 
 `hirsel check` reports the number of definitions checked in the sources,

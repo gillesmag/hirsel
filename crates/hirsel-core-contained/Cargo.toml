@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [features]
 compile = ["dep:cranelift-codegen", "dep:sha2", "dep:wasmparser", "wasmtime/cranelift"]
+compute-run = ["compile", "wasmtime/runtime"]
 load = ["dep:rustix", "dep:wasmtime-internal-jit-icache-coherence", "wasmtime/runtime", "wasmtime/async"]
 
 [dependencies]
