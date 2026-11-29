@@ -495,30 +495,37 @@ export async function laws(codec, only, mutant, entries, http) {
       await ready(h);
       const delivered=[];
       const answers=[7,8,9].map(n=>h.client.call(want,bytes(n),x=>x).then(outcome=>{
-        delivered.push(outcome.value[0]);
+        delivered.push(outcome);
         return outcome;
       }));
       await settle();
-      assert.equal(h.server.calls.length,3);
+      const calls=h.server.calls.map(({frame})=>frame);
+      assert.equal(calls.length,3);
       const writes=[];
       let commit;
       const gate=new Promise(resolve=>{commit=resolve;});
       h.storage.beforeWrite=async state=>{
-        writes.push(Object.values(state.streams).filter(record=>record.terminal).length);
+        writes.push(calls.filter(({stream,p})=>{
+          const record=state.streams[streamKey(stream)];
+          return record.next===p+1n && record.pending===undefined;
+        }).length);
         await gate;
       };
       const socket=h.server.sockets[0];
-      for(const [i,{frame:{values:[stream,p]}}] of h.server.calls.entries())
-        h.server.emit(socket,batch(BigInt(i+1),[],[],[{stream,p,outcome:returned(i+7)}]));
-      await settle();
+      // Keep the reply Batches adjacent by suppressing automatic Credit frames.
+      h.server.pauseCredit=true;
       try {
+        for(const [i,{stream,p}] of calls.entries())
+          h.server.emit(socket,batch(BigInt(i+1),[],[],[{stream,p,outcome:returned(i+7)}]));
+        await settle();
         assert.deepEqual(delivered,[]);
         assert.deepEqual(versions,[]);
-        assert.deepEqual(writes,observe ? [1] : [3]);
+        assert.deepEqual(writes,observe ? [1] : [3],'the first write must settle the expected reply group');
       } finally {commit();}
-      assert.deepEqual(await Promise.all(answers),[7,8,9].map(returned));
+      const expected=[7,8,9].map(returned);
+      assert.deepEqual(await Promise.all(answers),expected);
       await settle();
-      assert.deepEqual(delivered,[7,8,9]);
+      assert.deepEqual(delivered,expected);
       assert.deepEqual(versions,observe ? [1n,2n,3n] : []);
       assert.deepEqual(writes,observe ? [1,2,3] : [3]);
       h.server.check();await h.client.close();
@@ -1129,7 +1136,8 @@ export async function laws(codec, only, mutant, entries, http) {
     const secret=row(0,1,41), fresh=row(0,2,17);
     await emit(first,batch(1n,[0,1],[group(0,[secret],bytes(90)),group(1,[secret],bytes(91))]));
     const expectCleared=(offset,handles=[left,right])=>{
-      assert.deepEqual(events.slice(offset),handles.map(sub=>({sub,change:invalidation,view:bothPending})));
+      assert.deepEqual(events.slice(offset),handles.map(sub=>({sub,change:invalidation,view:bothPending})),
+        'cleared handles must invalidate while their public images are Pending');
     };
     await emit(first,{tag:'Reset',values:[2n,[],[]]});
     expectCleared(2);
@@ -1142,18 +1150,21 @@ export async function laws(codec, only, mutant, entries, http) {
     // A staged group waits for a durable outcome while the old socket closes.
     const result=h.client.call(want,bytes(5),v=>v);
     await settle();
+    const stream=savedStream(h.storage.raw).id;
     let release;
     h.storage.beforeWrite=state=>{
-      if(savedStream(state).terminal?.p===0n)return new Promise(resolve=>{release=resolve;});
+      const record=state.streams[streamKey(stream)];
+      if(record.next===1n && record.pending===undefined)return new Promise(resolve=>{release=resolve;});
     };
-    await emit(first,batch(4n,[3],[group(3,[secret],bytes(91))],[{stream:savedStream(h.storage.raw).id,p:0n,outcome:returned(5)}]));
     try {
-      assert.equal(typeof release,'function');
+      await emit(first,batch(4n,[3],[group(3,[secret],bytes(91))],[{stream,p:0n,outcome:returned(5)}]));
+      assert.equal(typeof release,'function','reply settlement must be in progress when the socket closes');
       const late=first.onmessage;
       h.server.close(first,1001);
       expectCleared(5,[left]);
       late({data:codec.encode(batch(5n,[2],[group(2,[secret],bytes(90))]))});
     } finally {
+      h.storage.beforeWrite=undefined;
       release?.();
     }
     assert.deepEqual(await result,returned(5));

@@ -41,6 +41,12 @@ export const controls = {
       '    this.sendCallFrame(epoch, calls, local);\n  }',
       '    this.sendCallFrame(epoch, calls, local);\n    await this.options.storage.write(state, replaceRecords);\n  }');
   }],
+  settle_each_reply: ['adjacent_replies_share_a_durable_completion', text => replace(text,
+    '        for (const row of frame.values[3]) done.push(row);',
+    '        for (const row of frame.values[3]) done.push(row);\n        await flush();'), 'wire'],
+  delay_invalidation_until_loss_recorded: ['L_D1e_invalidate_before_replacement', text => replace(text,
+    "          ...teardown, {tag: 'RecordLoss'});",
+    "          ...teardown.filter(action => action.tag !== 'ClearSubscriptions'), {tag: 'RecordLoss'});"), 'state'],
   backoff_reset_at_welcome: ['backoff_requires_stable_session', text => replace(text,
     'const accepted = {...phase, credential:',
     'const accepted = {...phase, backoff: initialBackoff, credential:'), 'state'],
