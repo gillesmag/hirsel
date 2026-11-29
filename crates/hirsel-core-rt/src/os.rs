@@ -12,19 +12,19 @@ mod random;
 mod tables;
 pub(crate) mod temp;
 mod write;
+use crate::installed::Installed;
 use listing::Listing;
 pub(crate) use path::open_beneath;
 use path::{
     beneath, close_file, leaf_kind, open_directory, parent, remove, remove_tree, valid_path,
 };
 use std::{
-    collections::BTreeMap,
     io,
     os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd},
     path::Path,
     sync::{Mutex, atomic::AtomicU64},
 };
-use tables::Tables;
+use tables::{Tables, UnixRoots};
 #[cfg(test)]
 pub(crate) use temp::TEMP_ATTEMPTS;
 pub(crate) use write::write_all;
@@ -71,9 +71,9 @@ pub struct OsProvider {
     /// Units on every slot thread issue file operations on this one provider
     /// at once, so its handle tables sit behind a lock. No lock is held across
     /// a syscall that can wait.
-    tables: Mutex<Tables>,
+    tables: std::sync::OnceLock<Installed<Mutex<Tables>>>,
     /// Written only while the run starts, before any unit issues.
-    pub(crate) unix_roots: BTreeMap<String, OwnedFd>,
+    pub(crate) unix_roots: UnixRoots,
     next: AtomicU64,
     temporary: AtomicU64,
     pub(crate) inherited_listener: Mutex<Option<OwnedFd>>,
@@ -114,8 +114,8 @@ impl OsProvider {
             compiler_ops: None,
             stdin_secret_ops: None,
             epoch,
-            tables: Mutex::default(),
-            unix_roots: BTreeMap::new(),
+            tables: Default::default(),
+            unix_roots: Default::default(),
             next: AtomicU64::new(1),
             temporary: AtomicU64::new(0),
             inherited_listener: Mutex::new(None),
@@ -832,23 +832,53 @@ unsafe extern "C" fn abort(
 }
 unsafe extern "C" fn issue_on_stack(state: *mut u8, request: *mut Request) -> Outcome {
     // SAFETY: a provider operation exclusively owns the request during issue.
-    match unsafe { (*request).operation } {
-        // Waiting is owned by the scheduler; issue completes at once.
-        SLEEP_UNTIL | SLEEP_UNTIL_WALL => return Outcome::default(),
-        // One ioctl on a granted stream; it never blocks.
-        TERM_SIZE => return unsafe { issue_now(state, request) },
-        RANDOM => return random::issue(unsafe { &mut *request }),
-        TRY_LOCK | TRY_LOCK_SHARED | UNLOCK => {
-            // SAFETY: nonblocking flock completes in place.
-            return unsafe { issue_now(state, request) };
+    let (os, r) = unsafe { (&*state.cast::<OsProvider>(), &mut *request) };
+    match r.operation {
+        SLEEP_UNTIL | SLEEP_UNTIL_WALL => Outcome::default(),
+        STDOUT | STDERR => unsafe {
+            off_slot_issue(
+                state,
+                request,
+                crate::units::HostCall::PeerWait,
+                issue_stream,
+            )
+        },
+        TERM_SIZE => {
+            let fd = if r.mode == 2 {
+                os.stderr_fd()
+            } else {
+                os.stdout.as_ref().map_or(-1, AsRawFd::as_raw_fd)
+            };
+            Outcome {
+                value: crate::host::terminal_size(fd),
+                ..Outcome::default()
+            }
         }
-        _ => {}
+        RANDOM => random::issue(r),
+        _ => unsafe { (os.issue_file.unwrap())(state, request) },
     }
+}
+
+unsafe extern "C" fn issue_stream(state: *mut u8, request: *mut Request) -> Outcome {
+    // SAFETY: both the provider and its request stay pinned through this write.
+    let (os, r) = unsafe { (&*state.cast::<OsProvider>(), &*request) };
+    let fd = if r.operation == STDOUT {
+        os.stdout.as_ref().map_or(-1, AsRawFd::as_raw_fd)
+    } else {
+        os.stderr_fd()
+    };
+    write::write_stream(fd, r)
+}
+
+// The directory provider owns the scheduling policy for its descriptors.
+unsafe extern "C" fn issue_file(state: *mut u8, request: *mut Request) -> Outcome {
     use crate::units::HostCall;
     // SAFETY: issue owns the request and its provider for this call.
     let (os, r) = unsafe { (&*state.cast::<OsProvider>(), &*request) };
+    if matches!(r.operation, TRY_LOCK | TRY_LOCK_SHARED | UNLOCK) {
+        return unsafe { issue_file_now(state, request) };
+    }
     let class = match r.operation {
-        STDOUT | STDERR => HostCall::PeerWait,
         // Exclusive creation cannot open a pre-existing FIFO or device.
         OPEN if r.mode != 3 => HostCall::PeerWait,
         CLOSE | READ | READ_AT | WRITE | WRITE_AT | ZERO_AT | SYNC
@@ -879,8 +909,17 @@ unsafe extern "C" fn issue_on_stack(state: *mut u8, request: *mut Request) -> Ou
         )
     {
         // SAFETY: a bounded file request stays pinned until the CQE completes.
-        return unsafe { issue_now(state, request) };
+        return unsafe { issue_file_now(state, request) };
     }
+    unsafe { off_slot_issue(state, request, class, issue_file_now) }
+}
+
+unsafe fn off_slot_issue(
+    state: *mut u8,
+    request: *mut Request,
+    class: crate::units::HostCall,
+    operation: IssueFile,
+) -> Outcome {
     struct Issue(*mut u8, *mut Request);
     // SAFETY: the unit stays parked, and its operation pinned, until the
     // helper returns.
@@ -889,39 +928,11 @@ unsafe extern "C" fn issue_on_stack(state: *mut u8, request: *mut Request) -> Ou
     crate::units::off_slot(class, move || {
         let issue = issue;
         // SAFETY: forwarded caller contract.
-        unsafe { issue_now(issue.0, issue.1) }
+        unsafe { operation(issue.0, issue.1) }
     })
 }
 
-/// # Safety
-/// As `issue_on_stack`.
-unsafe fn issue_now(state: *mut u8, request: *mut Request) -> Outcome {
-    // SAFETY: a provider operation exclusively owns the adapter during issue.
-    let os = unsafe { &*state.cast::<OsProvider>() };
-    let request = unsafe { &mut *request };
-    match request.operation {
-        STDOUT => write::write_stream(os.stdout.as_ref().map_or(-1, AsRawFd::as_raw_fd), request),
-        STDERR => write::write_stream(os.stderr_fd(), request),
-        TERM_SIZE => {
-            let fd = if request.mode == 2 {
-                os.stderr_fd()
-            } else {
-                os.stdout.as_ref().map_or(-1, AsRawFd::as_raw_fd)
-            };
-            Outcome {
-                value: crate::host::terminal_size(fd),
-                ..Outcome::default()
-            }
-        }
-        _ => {
-            let issue_file = os.issue_file.unwrap();
-            // SAFETY: the directory provider was installed before the run issued this request.
-            unsafe { issue_file(state, request) }
-        }
-    }
-}
-
-unsafe extern "C" fn issue_file(state: *mut u8, request: *mut Request) -> Outcome {
+unsafe extern "C" fn issue_file_now(state: *mut u8, request: *mut Request) -> Outcome {
     // SAFETY: forwarded caller contract.
     request_outcome(unsafe { (*state.cast::<OsProvider>()).execute_file(&mut *request) })
 }

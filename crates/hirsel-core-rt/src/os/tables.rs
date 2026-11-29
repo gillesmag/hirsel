@@ -1,7 +1,7 @@
 //! The provider's handle tables. Units on every slot thread issue on one
 //! provider at once, so the tables sit behind one lock, held only for the
 //! lookup or update and never across a syscall that can wait.
-use super::{Listing, OsProvider};
+use super::{Installed, Listing, OsProvider};
 use std::{
     collections::BTreeMap,
     os::fd::{AsFd, AsRawFd, OwnedFd},
@@ -13,6 +13,22 @@ pub(super) struct Tables {
     pub(super) directories: BTreeMap<u64, OwnedFd>,
     pub(super) files: BTreeMap<u64, OpenFile>,
     pub(super) listings: BTreeMap<u64, Listing>,
+}
+
+/// Directory descriptors installed by a Unix endpoint grant.
+#[derive(Default)]
+pub(crate) struct UnixRoots(Option<Installed<BTreeMap<String, OwnedFd>>>);
+
+impl UnixRoots {
+    pub(crate) fn insert(&mut self, name: String, directory: OwnedFd) {
+        self.0
+            .get_or_insert_with(|| Installed::new(BTreeMap::new()))
+            .insert(name, directory);
+    }
+
+    pub(crate) fn get(&self, name: &str) -> Option<&OwnedFd> {
+        self.0.as_ref()?.get(name)
+    }
 }
 
 pub(super) struct OpenFile {
@@ -29,7 +45,10 @@ impl OsProvider {
         id
     }
     pub(super) fn tables(&self) -> MutexGuard<'_, Tables> {
-        self.tables.lock().unwrap_or_else(|e| e.into_inner())
+        self.tables
+            .get_or_init(|| Installed::new(std::sync::Mutex::default()))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
     }
     /// The descriptor behind a live directory handle. Directories stay open
     /// until the run ends, so the number outlives the lock.
