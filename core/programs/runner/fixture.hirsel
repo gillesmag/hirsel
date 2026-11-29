@@ -675,60 +675,57 @@ pub fn seen_at(mut c: Client, sub: u32, version: u64, within_ms: u64) -> Result[
 }
 
 type RelayPipe: send {
-    from: ReadHalf,
-    to: WriteHalf,
-    cut: RelayCut
+    reader: std.wsock.Reader,
+    writer: std.wsock.Writer,
+    outgoing: std.wsock.Outbound,
+    clock: Clock,
+    cut: Option[Receiver[()]]
 }
 
-// The request pipe arms on the caller's message and tells the reply pipe as it forwards the
-// next request bytes. The reply pipe drops what arrives after that and ends.
-type RelayCut: send = Request(Receiver[()], Sender[()]) | Reply(Receiver[()])
+fn relay_outcome(payload: Bytes) -> bool {
+    let codec: std.codec.Codec[runner.Frame] = std.codec.of()
+    match result.unwrap(std.codec.decode(codec, payload)) {
+        Batch(_, _, done, local) => list.len(done) + list.len(local) > 0u64,
+        Reset(_, done, local) => list.len(done) + list.len(local) > 0u64,
+        _ => false
+    }
+}
 
-fn relay_close(take half: WriteHalf) {}
-
-// Copies bytes one way.
 fn relay_pipe(take pipe: RelayPipe) waits {
-    let RelayPipe(from: take from, to: take to, cut: take cut) = take pipe
-    let mut input = take from
-    let mut output = take to
-    let mut packet: Bytes = list.with_capacity(65536)
-    loop {
-        list.clear(mut packet)
-        match host.recv_bounded(mut input, mut packet, 65536, Never) {
-            Ok(0) => return,
-            Ok(_) => (),
-            Error(_) => return,
-        }
-        match view cut {
-            Request(armed, lost) => {
-                if let Ok(()) = channel.try_receive(armed) {
-                    let _ = channel.try_send(lost, ())
-                }
-            },
-            Reply(lost) => {
-                if let Ok(()) = channel.try_receive(lost) {
-                    // The client's side ends. The place's side stays readable until the place
-                    // closes it, so the place still runs and answers the forwarded request.
-                    relay_close(take output)
-                    while let Ok(count) = host.recv_bounded(mut input, mut packet, 65536, Never) {
-                        if count == 0 {
-                            return
-                        }
-                        list.clear(mut packet)
+    let mut p = take pipe
+    let mut armed = false
+    while let Ok(take frame) = std.wsock.read(mut p.reader, Never) {
+        let (opcode, take payload): (u8, Bytes) = match take frame {
+            Message(take data) => {
+                if let Some(cut) = view p.cut {
+                    if let Ok(()) = channel.try_receive(cut) {
+                        armed = true
                     }
-                    return
+                    if armed && relay_outcome(data) {
+                        return
+                    }
                 }
+                (2u8, take data)
             },
-        }
-        let mut sent = 0u64
-        while sent < list.len(packet) {
-            match host.send_pair(mut output, list.slice(packet, sent, list.len(packet)), b"",
-                Never) {
-                Ok(count) => {
-                    sent += count
-                },
-                Error(_) => return,
+            Text(take data) => (1u8, take data),
+            Need => continue,
+            take event => {
+                let (op, control) = match take event {
+                    Ping(c) => (9u8, c),
+                    Pong(c) => (10u8, c),
+                    Closed(c) => (8u8, c),
+                    _ => return
+                }
+                let mut bytes_out: Bytes = list.new()
+                std.websocket.control(control, mut bytes_out)
+                (op, take bytes_out)
             }
+        }
+        if let Error(_) = wire_client.send(mut p.writer, mut p.outgoing, opcode, payload, p.clock) {
+            return
+        }
+        if opcode == 8u8 {
+            return
         }
     }
 }
@@ -738,21 +735,31 @@ type RelayJob: send {
     upstream: Addr,
     network: Net,
     tasks: Tasks,
+    clock: Clock,
+    random: Random,
     cut: Receiver[()]
 }
 
 fn relay_run(take job: RelayJob) waits {
-    let RelayJob(listener: take listening, upstream: upstream, network: network, tasks: tasks,
-        cut: take cut) = take job
-    let mut listener = take listening
-    let (take near, _) = result.unwrap(host.accept(mut listener, Never))
-    let far = result.unwrap(host.connect(network, upstream, Never))
-    let (take near_in, take near_out) = net.split(take near)
-    let (take far_in, take far_out) = net.split(take far)
-    let (lost, losing): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let replies = task.spawn(tasks, bytes 1048576u64, RelayPipe(from: take far_in,
-        to: take near_out, cut: Reply(take losing)), relay_pipe)
-    relay_pipe(RelayPipe(from: take near_in, to: take far_out, cut: Request(take cut, take lost)))
+    let mut j = take job
+    let config = std.wsock.defaults()
+    let pool = result.unwrap(std.wsock.pending(config))
+    let pending = option.unwrap(result.unwrap(std.wsock.acquire(pool)))
+    let (take near, addr) = result.unwrap(host.accept(mut j.listener, Never))
+    let std.wsock.Upgraded(reader: take near_in, writer: take near_out, pending: take lease, ..) =
+        result.unwrap(std.wsock.server(take near, take pending, addr.ip, list.new(), config,
+        j.clock, host.mono_ns(j.clock)))
+    let far = result.unwrap(host.connect(j.network, j.upstream, Never))
+    let std.wsock.Connected(reader: take far_in, writer: take far_out, outgoing: take far_frames,
+        ..) = result.unwrap(std.wsock.client(take far, b"127.0.0.1", config, j.clock, j.random))
+    std.wsock.hello_accepted(take lease)
+    let near_frames = result.unwrap(std.wsock.outbound(Server, config, None))
+    let RelayJob(cut: take cut, clock: clock, tasks: tasks, ..) = take j
+    let replies = task.spawn(tasks, bytes 1048576u64, RelayPipe(reader: take far_in,
+        writer: take near_out, outgoing: take near_frames, clock: clock, cut: Some(take cut)),
+        relay_pipe)
+    relay_pipe(RelayPipe(reader: take near_in, writer: take far_out, outgoing: take far_frames,
+        clock: clock, cut: None))
     let _ = task.join(take replies)
 }
 
@@ -763,12 +770,14 @@ pub opaque type Relay {
     running: Task[()]
 }
 
-pub fn relay(tasks: Tasks, network: Net, upstream: Addr) -> Result[Relay, NetError] waits {
+pub fn relay(tasks: Tasks, network: Net, upstream: Addr, clock: Clock, random: Random) -> Result[
+    Relay, NetError] waits {
     let (take listener, address) = host.listen(network, Addr(ip: V4(0x7f000001u32), port: 0u16),
         1u16)?
     let (cut, cutting): (Sender[()], Receiver[()]) = channel.new(1u64)
     let running = task.spawn(tasks, bytes 2097152u64, RelayJob(listener: take listener,
-        upstream: upstream, network: network, tasks: tasks, cut: take cutting), relay_run)
+        upstream: upstream, network: network, tasks: tasks, clock: clock, random: random,
+        cut: take cutting), relay_run)
     Ok(Relay(address: address, cut: take cut, running: take running))
 }
 
@@ -776,8 +785,7 @@ pub fn relay_address(r: Relay) -> Addr {
     r.address
 }
 
-// The client's next request is forwarded. The place's bytes after it are dropped and the
-// client's connection ends.
+// Forward credit and publication traffic until a reply carries a call outcome, then lose it.
 pub fn relay_cut(r: Relay) {
     let _ = channel.try_send(r.cut, ())
 }

@@ -49,7 +49,7 @@ fn unrecovered_send_once(parent: Dir, clock: Clock, random: Random, tasks: Tasks
     let bump_entry = client.unrecovered_entry(code.describe(bump))
     let write_entry = client.transact_entry(code.describe(write))
     let (take running, _stop, address) = unrecovered_start(dir, clock, random, tasks, net)
-    let relay = result.unwrap(fixture.relay(tasks, net, address))
+    let relay = result.unwrap(fixture.relay(tasks, net, address, clock, random))
     let mut c = unrecovered_client(fixture.relay_address(relay), clock, random, net)
     if let Ok(client.Replied(answer: Returned(Ok(1u64)), ..)) = client.call(mut c, bump_entry, (),
         2000u32) {} else {
@@ -71,9 +71,7 @@ fn unrecovered_send_once(parent: Dir, clock: Clock, random: Random, tasks: Tasks
     if let Error(Closed) = client.call(mut c, bump_entry, (), 2000u32) {} else {
         fail("L75: the cut connection carried another LocalItem")
     }
-    // The relay still holds the cut call's connection to the place. The head runs calls in
-    // arrival order and releases replies in commit order (H3), so this reply follows the cut
-    // call's durable commit.
+    // H3 releases the lost outcome after commit. A second caller still gets a reply before the crash.
     let mut witness = unrecovered_client(address, clock, random, net)
     if let Ok(client.Replied(answer: Returned(Ok(_)), ..)) = client.call(mut witness, write_entry,
         6u64, 2000u32) {} else {

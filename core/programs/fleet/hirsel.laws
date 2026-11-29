@@ -36,4 +36,4 @@ hirsel.ai/fleet@1/laws/sim_lost_head_write_before_claim_settles_readonly src=294
 hirsel.ai/fleet@1/laws/sim_sieve_stale_controller_and_scoped_barrier src=e7e96d7158e65648 sig=442898b4c51cd0d7 run=b8720e32dc0c26eb bug=8d6d415facd53ec1 oracle=c4d3051b3b030e54 rows=pending
 hirsel.ai/fleet@1/laws/sim_sm1_trace_export_ndjson_and_itf src=c36327713ffbaaef sig=60f0bbd50fc30cff run=9fb8ef06378478a6 bug=29e74cfa2f7a46fd oracle=9fffe4b7fe3de7d9 rows=pending
 hirsel.ai/fleet@1/laws/sim_three_stale_open_races_with_message_hold src=21985c3f7ba6ca91 sig=d6f5bc6ec64414de run=b8720e32dc0c26eb bug=a4cdfb4659042089 oracle=0538449336f9c901 rows=pending
-hirsel.ai/fleet@1/laws/writer_open_quarantine src=2170dfd080d7d22d sig=78e7b9934f7041cd run=3b49842eaf384dfb bug=802c9cbaaf242439 oracle=655d892b2ccfaa80 rows=pending
+hirsel.ai/fleet@1/laws/writer_open_quarantine src=d347b9f7047a061e sig=03fc8233988e1bcf run=3b49842eaf384dfb bug=802c9cbaaf242439 oracle=655d892b2ccfaa80 rows=pending
