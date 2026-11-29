@@ -70,10 +70,10 @@ const HUFFMAN_LENGTHS: Inline[(u32, u16, u16), 26] =[(0, 0, 10), (20, 10, 26), (
     106, 13), (4194258, 119, 26), (8388568, 145, 29), (16777194, 174, 12), (33554412, 186, 4), (
     67108832, 190, 15), (134217694, 205, 19), (268435426, 224, 29), (0, 0, 0), (1073741820, 253, 4)]
 
-/// Reads an RFC 7541 §5.1 integer whose low bits occupy the low bits of the first byte.
-/// at advances past the integer on input[at..end). Ok(None) means the input ends inside the
-/// integer. bits is the prefix width, 1 through 8. Malformed means the continuation overflows
-/// 2^62 - 1. Alloc: none. Fails: Malformed. Cost: O(bytes consumed).
+/// Reads an RFC 7541 §5.1 integer from input[at..end). The prefix occupies the low bits of
+/// the first byte. Requires at <= end <= list.len(input) and a prefix width of 1 through 8.
+/// Advances at only when it returns Ok(Some(n)). Ok(None) means the input ends before the
+/// integer is complete. Alloc: none. Fails: Malformed. Cost: O(bytes inspected).
 pub fn read_prefixed(input: Bytes, mut at: u64, end: u64, bits: u64) -> Result[Option[u64],
     CodingError] {
     if at >= end {
@@ -165,11 +165,11 @@ pub fn huffman_encode(s: Bytes, mut out: Bytes) {
     }
 }
 
-/// Decodes input[at..end) onto out, refusing to grow out past limit bytes (TooLong). EOS
-/// inside the string, padding longer than 7 bits, or padding that is not all ones is
-/// Malformed (RFC 7541 §5.2). Alloc: growth of out up to limit bytes. Fails: Capacity,
-/// Malformed or TooLong; a decode error leaves the bytes written before it in out. Cost:
-/// O(input bytes).
+/// Decodes input[at..end) onto out, appending at most limit bytes. Requires
+/// at <= end <= list.len(input). EOS inside the string, padding longer than 7 bits, or
+/// padding containing a zero bit is Malformed (RFC 7541 §5.2). Alloc: growth of out.
+/// Fails: Capacity, Malformed or TooLong. A decode error leaves the appended prefix in
+/// out. Cost: O(input bytes).
 pub fn huffman_decode(input: Bytes, at: u64, end: u64, limit: u64, mut out: Bytes) -> Result[(),
     CodingError] {
     let mut code = 0u64
