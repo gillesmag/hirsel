@@ -359,8 +359,8 @@ pub(crate) fn store_retain_layout(
         hirsel_core_layout::field_size(&module.types, &layouts, elem);
     let member_native_kind =
         match hirsel_core_layout::cleanup_class(&module.types, &layouts, &fields[1].ty)? {
-            Cleanup::Terminal => hirsel_core_rt::abi_layout::NATIVE_PLAIN,
-            Cleanup::Dynamic => hirsel_core_rt::abi_layout::NATIVE_GRAPH,
+            Cleanup::Terminal => hirsel_core_layout::abi_layout::NATIVE_PLAIN,
+            Cleanup::Dynamic => hirsel_core_layout::abi_layout::NATIVE_GRAPH,
             _ => return None,
         };
 

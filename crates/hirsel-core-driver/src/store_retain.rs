@@ -5,11 +5,10 @@ pub(crate) mod layout;
 pub(crate) mod protocol;
 use crate::code_admission::{AdmittedPublication, admit_publication};
 use crate::publication_closure::Key;
-use hirsel_core_layout::charge;
+use hirsel_core_layout::{abi_layout::NATIVE_PLAIN, charge};
 use hirsel_core_rt::{
     Context,
     abi::{hirsel_core_alloc, hirsel_core_free},
-    abi_layout::NATIVE_PLAIN,
     entry::{
         CLOCK, DIR, OsConfig, RANDOM, Requirement, TASKS, hirsel_core_entry_grant,
         hirsel_core_os_run,
