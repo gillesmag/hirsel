@@ -213,7 +213,7 @@ fn begin_phase(path: &str, resources: &mut Resources, supervisor: Option<u32>) {
     println!("{}", json!({"phase":path, "status":"begin"}));
 }
 
-pub(super) fn measure(run: &mut Run, two_saves: bool) {
+pub(super) fn measure(run: &mut Run, two_saves: bool, candidate: Option<bool>) {
     let mut resources = two_saves.then(|| Resources::new(&run.directory));
     if let Some(resources) = &mut resources {
         begin_phase("dev_initial", resources, None);
@@ -225,35 +225,51 @@ pub(super) fn measure(run: &mut Run, two_saves: bool) {
         .unwrap();
     let workspace = scratch.path().join("workspace");
     fs::create_dir(&workspace).unwrap();
-    run_command(
-        Command::new("/bin/sh")
-            .arg(fixture.join("dev_fixture.sh"))
-            .arg(run.repository.join("core"))
-            .arg(&fixture)
-            .arg(&workspace),
-    );
+    let (project, source) = if candidate.is_some() {
+        run_command(run.command(&workspace).args(["new", "app", "--place"]));
+        let project = workspace.join("app");
+        let source = project.join("main.hirsel");
+        (project, source)
+    } else {
+        run_command(
+            Command::new("/bin/sh")
+                .arg(fixture.join("dev_fixture.sh"))
+                .arg(run.repository.join("core"))
+                .arg(&fixture)
+                .arg(&workspace),
+        );
 
-    let project = workspace.join("runner");
-    let source = project.join("dev_place.hirsel");
+        let project = workspace.join("runner");
+        let source = project.join("dev_place.hirsel");
+
+        (project, source)
+    };
     let log = workspace.join("dev.log");
     let mut command = run.command(&project);
+    command.args([
+        "dev",
+        "--json",
+        "--listen",
+        "127.0.0.1:0",
+        "--backend",
+        "cranelift",
+    ]);
+    if candidate.is_none() {
+        command.args(["--set", "place.n_place=8388608"]);
+    }
+    if candidate != Some(false) {
+        let libraries = if candidate.is_some() {
+            run.repository.join("core")
+        } else {
+            workspace.join("libraries")
+        };
+        command
+            .args(["--source-core", "--source-std", "--runtime"])
+            .arg(&run.runtime)
+            .arg("--libraries")
+            .arg(libraries);
+    }
     command
-        .args([
-            "dev",
-            "--json",
-            "--listen",
-            "127.0.0.1:0",
-            "--set",
-            "place.n_place=8388608",
-            "--backend",
-            "cranelift",
-            "--source-core",
-            "--source-std",
-            "--runtime",
-        ])
-        .arg(&run.runtime)
-        .arg("--libraries")
-        .arg(workspace.join("libraries"))
         .env("XDG_CACHE_HOME", scratch.path().join("cache"))
         .env("HIRSEL_TRACE_REQUEST_PHASES", "1")
         .stdout(Stdio::piped())
@@ -278,6 +294,80 @@ pub(super) fn measure(run: &mut Run, two_saves: bool) {
         resources,
     };
     let initial = dev.attempt(run, start, "Activated");
+    if let Some(source_libraries) = candidate {
+        let mut text = fs::read_to_string(&dev.source).unwrap();
+        // Keep the query and transact bodies independently warm. Each save
+        // changes just one body's checked input, and creates a fresh local.
+        let mut query =
+            "runner.table_answer(\"notes\", tables.notes, Unbounded, Unbounded)".to_owned();
+        let mut transact = "Ok(id)".to_owned();
+        assert_eq!(text.matches(&query).count(), 1);
+        // The earlier helper returns edit.id. The registered write ends in Ok(id).
+        assert_eq!(text.matches(&transact).count(), 1);
+        for revision in 1..=run.samples + 1 {
+            for (scenario, previous, replacement) in [
+                (
+                    "query",
+                    &mut query,
+                    format!(
+                        "let floor_{revision} = {revision}u32\n    runner.table_answer(\"notes\", tables.notes, Included(floor_{revision}), Unbounded)"
+                    ),
+                ),
+                (
+                    "transact",
+                    &mut transact,
+                    format!("let reply_{revision} = id + {revision}u32\n    Ok(reply_{revision})"),
+                ),
+            ] {
+                text = text.replacen(previous.as_str(), &replacement, 1);
+                *previous = replacement;
+                let attempt = dev.save(run, &text, "Activated");
+                let trace = attempt
+                    .phases
+                    .iter()
+                    .find(|trace| {
+                        trace["events"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|e| e["phase"] == "checked candidate")
+                    })
+                    .unwrap();
+                let mark = trace["events"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|e| e["phase"] == "checked candidate")
+                    .unwrap();
+                let checked = trace["start_ns"].as_u64().unwrap() + mark["ns"].as_u64().unwrap();
+                let saved = attempt.client["start_ns"].as_u64().unwrap();
+                let path = match (source_libraries, scenario) {
+                    (true, "query") => "source_query_checked",
+                    (true, _) => "source_transact_checked",
+                    (false, "query") => "installed_query_checked",
+                    (false, _) => "installed_transact_checked",
+                };
+                let expected = if source_libraries {
+                    "source checked: explicit library source"
+                } else {
+                    "image used: installed std product"
+                };
+                assert_eq!(
+                    attempt.work["library_selection"], expected,
+                    "{}",
+                    attempt.work
+                );
+                if revision > 1 {
+                    run.sample(path, Duration::from_nanos(checked - saved), json!({"work": attempt.work, "phases": attempt.phases, "client": attempt.client}));
+                    assert_eq!(attempt.work["parse_misses"], 1, "{}", attempt.work);
+                    assert_eq!(attempt.work["body_checks"], 1, "{}", attempt.work);
+                    assert!(attempt.work["parse_retained_bytes"].as_u64().unwrap() <= 128 << 20);
+                }
+            }
+        }
+        dev.finish();
+        return;
+    }
     let original = release(0);
     if two_saves {
         assert_eq!(initial.work["native"]["linked"], true, "{}", initial.work);

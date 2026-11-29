@@ -133,7 +133,7 @@ fn generated_names_survive_lowering_again_and_specialization() {
     let input = hirsel_core_front::ModuleInput {
         id: index.module(&parsed.module).unwrap(),
         source: index.add_source(),
-        syntax: parsed.parsed.syntax,
+        syntax: parsed.parsed.syntax.into(),
     };
     for (i, item) in input.syntax.items().enumerate() {
         index.index_item(input.id, input.source, i as u32, item);

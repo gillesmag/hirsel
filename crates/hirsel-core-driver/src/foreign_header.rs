@@ -323,7 +323,7 @@ pub fn header(
         .map(|(i, (source, output))| ModuleInput {
             id: index.module(&source.module).unwrap(),
             source: SourceId(i as u32),
-            syntax: output.syntax,
+            syntax: output.syntax.into(),
         })
         .collect::<Vec<_>>();
     let program = Program::declare(&index, &modules);

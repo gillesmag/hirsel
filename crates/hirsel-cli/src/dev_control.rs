@@ -27,8 +27,12 @@ const MESSAGE_BYTES: u64 = 8192;
 const IO_WAIT: Duration = Duration::from_secs(2);
 
 pub(super) fn edit(paths: &[PathBuf]) -> String {
+    edit_state(paths, &source_state(paths))
+}
+
+pub(super) fn edit_state(paths: &[PathBuf], state: &[super::directory::SourceStamp]) -> String {
     let mut hash = Sha256::new();
-    for (path, metadata) in paths.iter().zip(source_state(paths)) {
+    for (path, metadata) in paths.iter().zip(state) {
         let bytes = path.as_os_str().as_encoded_bytes();
         hash.update((bytes.len() as u64).to_le_bytes());
         hash.update(bytes);
@@ -382,8 +386,13 @@ pub(crate) fn run(req: hirsel_cli_args::Request<hirsel_cli_args::DevControlOptio
         let directory = Path::new(req.positional.as_deref().unwrap_or("."))
             .canonicalize()
             .map_err(Failure::io)?;
-        let capture =
-            || edit(&sources(&directory).unwrap_or_else(|_| fallback_sources(&directory)));
+        let capture = || {
+            edit(
+                &sources(&directory)
+                    .map(|s| s.files)
+                    .unwrap_or_else(|_| fallback_sources(&directory)),
+            )
+        };
         let wanted = capture();
         loop {
             let reply = query(&socket, wanted.as_bytes())?.ok_or_else(|| {

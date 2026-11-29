@@ -49,7 +49,7 @@ pub(crate) fn inputs_for_package(
         .map(|(id, syntax)| ModuleInput {
             id,
             source: index.add_source(),
-            syntax,
+            syntax: syntax.into(),
         })
         .collect::<Vec<_>>();
     for d in &diagnostics {

@@ -1118,8 +1118,10 @@ Rules:
    decides.
 2. **Change detection.** The watch set is the build's input set: every file workspace discovery
    reads (manifests, `[sources]`, `tests.sources`, foreign archives) and the directories that
-   hold them. inotify watches directories, never files. Watches survive a failed discovery and
-   are rebuilt on `IN_Q_OVERFLOW`, `IN_IGNORED` or replacement of a watched directory, and [`host.dev.rescan`](../launch-settings.md#host-dev-rescan)
+   hold them. Dev watches the directories containing source paths and symlink targets.
+   Linux uses inotify directory notifications. Darwin also watches the file vnodes for writes.
+   Watches survive a failed discovery. Dev reconciles after queue overflow, invalidation
+   or replacement of a watched directory, and [`host.dev.rescan`](../launch-settings.md#host-dev-rescan)
    bounds the interval between workspace rescans. A new file reaches the build only when a manifest names it. Events
    only wake the loop; the receipt decides.
 3. **Debounce.** A cycle starts after [`host.dev.debounce_quiet`](../launch-settings.md#host-dev-debounce-quiet)
@@ -1131,7 +1133,8 @@ Rules:
 5. **Three-way gate.** Against the serving generation:
    - the same captured build inputs as the serving image: dev reports `Unchanged` before
      checking or producing an executable. If the inputs differ, dev reuses clean parses
-     whose source and symbol assignments still match. If the build produces the same
+     with matching captured bytes, parse mode and codec derivation inputs. It binds their
+     file-local names to the current symbol table and attaches source sites to this occurrence. If the build produces the same
      executable digest, dev discards the candidate and also reports `Unchanged`. In both
      cases, the place keeps running;
    - the same identity, another executable (a foreign archive, a backend option, a lowering

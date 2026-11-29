@@ -36,7 +36,7 @@ fn core_inputs(prelude: &str, list: &str) -> (hirsel_core_resolve::NameIndex, Ve
         .map(|(source_id, (s, p))| ModuleInput {
             source: hirsel_core_resolve::SourceId(source_id as u32),
             id: index.module(&s.module).unwrap(),
-            syntax: p.syntax,
+            syntax: p.syntax.into(),
         })
         .collect();
     (index, modules)

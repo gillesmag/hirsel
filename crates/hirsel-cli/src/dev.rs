@@ -37,6 +37,9 @@ mod session;
 #[path = "dev_transport.rs"]
 mod transport;
 
+#[path = "dev_watch.rs"]
+pub(crate) mod notifications;
+
 type Error = Box<dyn std::error::Error>;
 
 #[derive(Debug)]
@@ -193,25 +196,13 @@ impl Options {
 
     /// Use the package's grants when it supplies them, or grant the dev
     /// listener and store. Read the package's root setting at each build.
-    fn grants(&self, store: &Path) -> Vec<OsString> {
-        let (has_grants, has_root) = Workspace::discover(&self.server)
-            .ok()
-            .flatten()
-            .and_then(|workspace| {
-                let selected = workspace.selected().ok()?;
-                let package = &workspace.members.get(selected)?.package;
-                Some((
-                    package.program.is_some(),
-                    package.launch.root_limit.is_some(),
-                ))
-            })
-            .unwrap_or_default();
-        if has_grants {
+    fn grants(&self, store: &Path, inputs: &Sources) -> Vec<OsString> {
+        if inputs.has_grants {
             return self.build.clone();
         }
         let mut build = vec!["--dir".into(), store.into()];
         build.extend(self.build.iter().cloned());
-        if !self.limit && !has_root {
+        if !self.limit && !inputs.has_root {
             use crate::launch_settings::{BUILD_ROOT, DEV_PLACE_ROOT};
             build.extend([
                 "--set".into(),
@@ -231,6 +222,7 @@ impl Options {
         &self,
         directory: &directory::Directory,
         output: &Path,
+        inputs: &Sources,
     ) -> Result<Vec<String>, Error> {
         [
             OsString::from("build"),
@@ -239,7 +231,7 @@ impl Options {
             directory.root.join("compiler").into(),
         ]
         .into_iter()
-        .chain(self.grants(&directory.store))
+        .chain(self.grants(&directory.store, inputs))
         .chain(["--output".into(), output.into()])
         .map(|arg| {
             arg.into_string()
@@ -249,7 +241,14 @@ impl Options {
     }
 }
 
-fn sources(server: &Path) -> Result<Vec<PathBuf>, Error> {
+#[derive(Clone, PartialEq)]
+struct Sources {
+    files: Vec<PathBuf>,
+    has_grants: bool,
+    has_root: bool,
+}
+
+fn sources(server: &Path) -> Result<Sources, Error> {
     let workspace = Workspace::discover(server)?.ok_or("dev requires a Hirsel package")?;
     let mut files = vec![workspace.directory.join(hirsel_pkg::package_dir::MANIFEST)];
     for member in workspace.members.values() {
@@ -277,7 +276,15 @@ fn sources(server: &Path) -> Result<Vec<PathBuf>, Error> {
     files.extend(canonical);
     files.sort();
     files.dedup();
-    Ok(files)
+    let selected = workspace
+        .selected()
+        .ok()
+        .and_then(|id| workspace.members.get(id));
+    Ok(Sources {
+        files,
+        has_grants: selected.is_some_and(|m| m.package.program.is_some()),
+        has_root: selected.is_some_and(|m| m.package.launch.root_limit.is_some()),
+    })
 }
 
 use directory::source_state;
@@ -690,9 +697,9 @@ impl Supervisor<'_> {
     }
 
     /// Returns whether the candidate and the serving image are the same.
-    fn build(&mut self, files: &[PathBuf]) -> Result<bool, Error> {
+    fn build(&mut self, inputs: &Sources) -> Result<bool, Error> {
         use compiler::ResultKind;
-        if let Err(error) = self.directory.verify(files) {
+        if let Err(error) = self.directory.verify(&inputs.files) {
             self.broken("store refused", error);
             return Ok(false);
         }
@@ -701,7 +708,7 @@ impl Supervisor<'_> {
             return Ok(false);
         }
         let (number, path) = self.directory.allocate()?;
-        let args = self.options.build_args(self.directory, &path)?;
+        let args = self.options.build_args(self.directory, &path, inputs)?;
         if self.compiler.is_none() {
             self.compiler = Some(compiler::Compiler::start(self.options.timing)?);
         }
@@ -805,7 +812,10 @@ fn supervise(invocation: Request<Opt>) -> Result<i32, Error> {
         &options.server,
         options.store.as_deref(),
         options.fresh,
-        discovery.as_deref().ok(),
+        discovery
+            .as_ref()
+            .ok()
+            .map(|inputs| inputs.files.as_slice()),
     )?;
     let locator = directory.load()?;
     let public = TcpListener::bind(options.listen)?;
@@ -863,26 +873,38 @@ fn image_ref_json(image: ImageRef) -> serde_json::Value {
     serde_json::json!({"generation":image.number.to_string(),"release":hirsel_core_ids::hex::encode(&image.identity)})
 }
 
-fn watch(dev: &mut Supervisor<'_>, discovery: Result<Vec<PathBuf>, Error>) -> Result<(), Error> {
+fn watch(dev: &mut Supervisor<'_>, discovery: Result<Sources, Error>) -> Result<(), Error> {
     use hirsel_core_driver::meter::trace;
     let tracing = trace::enabled();
     let fallback = fallback_sources(&dev.options.server);
-    let mut files = fallback.clone();
-    let mut next = Some(discovery);
+    let mut inputs = discovery.map_err(|error| error.to_string());
+    let mut files = inputs
+        .as_ref()
+        .map_or_else(|_| fallback.clone(), |s| s.files.clone());
+    let watches = |files: &[PathBuf], missing| {
+        notifications::Watch::open(files.iter().chain(&fallback), missing)
+    };
+    let mut watcher = watches(&files, inputs.is_err())?;
     let mut seen = source_state(&files);
+    let mut build = true;
+    let mut event = notifications::Wake::Timeout;
     let timing = dev.options.timing;
     let mut rescan = std::time::Instant::now() + timing.rescan;
     let mut first_change = None;
     let mut last_change = std::time::Instant::now();
     while !stopped() {
         dev.reap()?;
-        if let Some(discovery) = next.take() {
+        if build {
+            build = false;
             if tracing {
                 trace::begin();
             }
             let edit = {
                 let _phase = trace::span("capture");
-                control::edit(discovery.as_deref().unwrap_or(&fallback))
+                match &inputs {
+                    Ok(_) => control::edit_state(&files, &seen),
+                    Err(_) => control::edit(&fallback),
+                }
             };
             let predecessor = dev.active.as_ref().map(|active| active.image.reference);
             let attempt = dev.control.begin(edit)?;
@@ -890,18 +912,10 @@ fn watch(dev: &mut Supervisor<'_>, discovery: Result<Vec<PathBuf>, Error>) -> Re
                 let kind = if attempt == 1 { "snapshot" } else { "event" };
                 control::record(kind, Some(attempt), dev.control.snapshot())?;
             }
-            let result = match discovery {
-                Ok(found) => {
-                    files = found;
-                    seen = source_state(&files);
-                    dev.build(&files)
-                }
+            let result = match &inputs {
+                Ok(found) => dev.build(found),
                 Err(error) => {
                     dev.broken("discovery failed", error);
-                    files.extend(fallback.iter().cloned());
-                    files.sort();
-                    files.dedup();
-                    seen = source_state(&files);
                     Ok(false)
                 }
             };
@@ -929,34 +943,42 @@ fn watch(dev: &mut Supervisor<'_>, discovery: Result<Vec<PathBuf>, Error>) -> Re
             result?;
         }
         let now = std::time::Instant::now();
-        let mut changed = false;
-        if now >= rescan {
-            // Include changes to the input set itself, such as a retargeted link.
-            if let Ok(found) = sources(&dev.options.server)
-                && files != found
-            {
-                files = found;
-                changed = true;
+        let periodic = now >= rescan;
+        if periodic || event != notifications::Wake::Timeout {
+            let mut changed = false;
+            if periodic || event == notifications::Wake::Reconcile || inputs.is_err() {
+                let found = sources(&dev.options.server).map_err(|e| e.to_string());
+                changed = found != inputs;
+                if changed || event == notifications::Wake::Reconcile {
+                    if let Ok(found) = &found {
+                        files.clone_from(&found.files);
+                    }
+                    // Keep existing watches through a discovery failure. Register
+                    // replacements before observing metadata for the next receipt.
+                    watcher = watches(&files, found.is_err())?;
+                }
+                inputs = found;
+                rescan = now + timing.rescan;
             }
-            rescan = now + timing.rescan;
-        }
-        let current = source_state(&files);
-        if changed || current != seen {
-            seen = current;
-            first_change.get_or_insert(now);
-            last_change = now;
+            let current = source_state(&files);
+            if changed || current != seen {
+                seen = current;
+                first_change.get_or_insert(now);
+                last_change = now;
+            }
         }
         let mut wake = rescan.min(now + timing.poll);
         if let Some(first) = first_change {
             let build_at = (first + timing.debounce_max).min(last_change + timing.debounce_quiet);
             if now >= build_at {
                 first_change = None;
-                next = Some(sources(&dev.options.server));
+                build = true;
+                event = notifications::Wake::Timeout;
                 continue;
             }
             wake = wake.min(build_at);
         }
-        thread::sleep(wake.saturating_duration_since(std::time::Instant::now()));
+        event = watcher.wait(wake.saturating_duration_since(std::time::Instant::now()))?;
     }
     Ok(())
 }

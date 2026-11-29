@@ -290,7 +290,7 @@ fn check_corpus(corpus: hirsel_core_resolve::Corpus) -> String {
         .map(|(source_id, (s, p))| ModuleInput {
             source: hirsel_core_resolve::SourceId(source_id as u32),
             id: index.module(&s.module).unwrap(),
-            syntax: p.syntax,
+            syntax: p.syntax.into(),
         })
         .collect();
     let p = Program::declare(&index, &modules);
@@ -463,7 +463,7 @@ fn float_constant_tables_are_read_only_data() {
         .map(|(source_id, (s, p))| ModuleInput {
             source: hirsel_core_resolve::SourceId(source_id as u32),
             id: index.module(&s.module).unwrap(),
-            syntax: p.syntax,
+            syntax: p.syntax.into(),
         })
         .collect();
     let p = Program::declare(&index, &modules);
@@ -553,7 +553,7 @@ fn generic_numeric_core_contracts() {
         .map(|(source_id, (s, p))| ModuleInput {
             source: hirsel_core_resolve::SourceId(source_id as u32),
             id: index.module(&s.module).unwrap(),
-            syntax: p.syntax,
+            syntax: p.syntax.into(),
         })
         .collect();
     let p = Program::declare(&index, &modules);

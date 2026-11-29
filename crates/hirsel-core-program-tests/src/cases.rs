@@ -53,7 +53,7 @@ fn inputs_in(source: &str, core_dir: &Path, module: &str) -> (NameIndex, Vec<Mod
         .map(|(i, (s, p))| ModuleInput {
             source: hirsel_core_resolve::SourceId(i as u32),
             id: index.module(&s.module).unwrap(),
-            syntax: p.syntax,
+            syntax: p.syntax.into(),
         })
         .collect();
     (index, modules)
@@ -1714,7 +1714,7 @@ pub fn release(f: Foreign[main.Law], take p: foreign.Ptr[main.Obj]) -> i32 waits
         .map(|(i, (source, output))| ModuleInput {
             source: SourceId(i as u32),
             id: index.module(&source.module).unwrap(),
-            syntax: output.syntax,
+            syntax: output.syntax.into(),
         })
         .collect();
     let mut resolver = ResolutionScratch::default();

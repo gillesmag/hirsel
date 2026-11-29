@@ -24,6 +24,20 @@ def core_gates(out, call, Raw, fixture_deps):
         manifest_dir=".", package_name="edit-latency", version="0.0.0", edition="2024",
     ))
 
+    # Each arm starts a fresh supervisor and compiler store.
+    for arm in ("installed", "source"):
+        out.append("\n" + call(
+            "genrule", name="edit-latency-checked-" + arm, out=arm + ".jsonl", remote=True,
+            srcs=Raw("""{p: p for p in glob([
+                "core/core/**", "core/std/**", "core/programs/store/**", "core/programs/runner/**",
+                "core/programs/jwtbind/**", "core/tools/edit_latency/checked_arm.sh",
+            ])}"""),
+            cmd='sh "$SRCDIR/core/tools/edit_latency/checked_arm.sh" '
+                f'{arm} "$OUT" "$SRCDIR/core" '
+                '"$(location :hirsel-toolchain-host-base)" "$(location :place-starter-packages)" '
+                '"$(location :edit-latency)" "$(location :core-driver-runtime-pic)"',
+        ))
+
     archive_data = Raw('glob(["core/core/**", "core/std/**", "core/programs/store/**", "core/programs/runner/**", "crates/hirsel-core-rt/testdata/embed_place/**", "crates/hirsel-core-rt/testdata/embed_exec/**"]) + ["crates/hirsel-core-driver/Cargo.toml", "crates/hirsel-check-tests/Cargo.toml"]')
     out.append("\n" + call("hirsel_driver_archive_test", name="core-driver-archive-laws",
         selection=["--include-ignored", "--exact", "archive::embedded_archive_laws"],

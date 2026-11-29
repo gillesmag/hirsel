@@ -419,7 +419,7 @@ fn m1_program_manifest() {
         .map(|(source_id, (source, parsed))| ModuleInput {
             source: hirsel_core_resolve::SourceId(source_id as u32),
             id: index.module(&source.module).unwrap(),
-            syntax: parsed.syntax,
+            syntax: parsed.syntax.into(),
         })
         .collect();
     let mut halted = vec![];

@@ -163,7 +163,20 @@ impl Driver {
         key: Option<&request_record::Request>,
         record: Option<&request_record::Request>,
     ) -> io::Result<Checked> {
-        self.check_reusing(request, meter, record, CheckReuse::Dev(build, key))
+        let checked = self.check_reusing(request, meter, record, CheckReuse::Dev(build, key))?;
+        if meter.trace_build
+            && matches!(&checked, Checked::Product(product, _) if product.accepted())
+        {
+            crate::meter::trace::mark("checked candidate");
+            eprintln!(
+                "hirsel-build-work {}",
+                serde_json::json!({
+                    "parse_retained_bytes": build.parse.retained_bytes(),
+                    "library_selection": meter.result.image_selection,
+                })
+            );
+        }
+        Ok(checked)
     }
 
     fn check_reusing(

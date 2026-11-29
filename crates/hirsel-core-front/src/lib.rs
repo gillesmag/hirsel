@@ -57,7 +57,7 @@ use std::hash::BuildHasher;
 pub struct ModuleInput {
     pub id: ModuleId,
     pub source: hirsel_core_resolve::SourceId,
-    pub syntax: SyntaxFile,
+    pub syntax: std::sync::Arc<SyntaxFile>,
 }
 
 /// An item of a module.

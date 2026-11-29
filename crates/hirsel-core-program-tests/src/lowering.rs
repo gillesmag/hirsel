@@ -141,7 +141,7 @@ fn sibling_main_wrapper_executes_the_sibling_body() {
         .map(|(id, syntax)| ModuleInput {
             id,
             source: index.add_source(),
-            syntax,
+            syntax: syntax.into(),
         })
         .collect::<Vec<_>>();
     for m in &modules {

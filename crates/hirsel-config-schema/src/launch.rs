@@ -337,7 +337,7 @@ pub const DEV_RESCAN: Number = Number {
 };
 pub const DEV_DEBOUNCE_QUIET: Number = Number {
     key: "host.dev.debounce_quiet",
-    default: Some(50),
+    default: Some(5),
     effect: "Starts a build after this quiet interval. It must fit host.dev.debounce_max.",
     ..PLACE_TIMEOUT
 };

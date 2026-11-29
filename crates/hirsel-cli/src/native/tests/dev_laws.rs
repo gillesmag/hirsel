@@ -868,7 +868,18 @@ fn package_dev_takes_grants_from_program() {
 #[test]
 fn package_dev_wait_reports_failed_edit_and_serving_predecessor() {
     let fixture = Fixture::new();
-    let mut dev = fixture.dev("dev-edit-receipts", &["--json"]);
+    // Editors replace the target inode in another directory. The manifest
+    // continues to name the same symlink during the save and the refusal.
+    let target_dir = fixture.law.path("runner/inputs");
+    fs::create_dir(&target_dir).unwrap();
+    let target = target_dir.join("current.hirsel");
+    let source = fixture.law.path("runner/dev_place.hirsel");
+    fs::rename(&source, &target).unwrap();
+    symlink("inputs/current.hirsel", &source).unwrap();
+    let mut dev = fixture.dev(
+        "dev-edit-receipts",
+        &["--json", "--set", "host.dev.rescan=3600000"],
+    );
     dev.wait_for("\"Activated\"");
     let cli = |args: &[&str]| {
         let answer = Command::new(&fixture.compiler)
@@ -888,11 +899,9 @@ fn package_dev_wait_reports_failed_edit_and_serving_predecessor() {
     let active = &ready["result"]["active"];
     assert!(!active.is_null(), "{ready}");
     let children = dev.children();
-    let mut saved = tempfile::NamedTempFile::new_in(fixture.law.path("runner")).unwrap();
+    let mut saved = tempfile::NamedTempFile::new_in(&target_dir).unwrap();
     saved.write_all(FIXTURE.as_bytes()).unwrap();
-    saved
-        .persist(fixture.law.path("runner/dev_place.hirsel"))
-        .unwrap();
+    saved.persist(&target).unwrap();
     let (code, unchanged) = cli(&["dev", "wait"]);
     assert_eq!(unchanged["result"]["state"], "Unchanged", "{unchanged}");
     assert_eq!(code, Some(0), "{unchanged}");

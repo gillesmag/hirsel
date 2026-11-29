@@ -113,7 +113,7 @@ pub struct FileProduct {
     /// Its path relative to the request's manifest, when it has one.
     pub name: Option<String>,
     pub source: ContentHash,
-    pub syntax: SyntaxFile,
+    pub syntax: Arc<SyntaxFile>,
     type_bindings: BTreeMap<hirsel_core_syntax::NodeId, hirsel_core_resolve::Target>,
     pub names: Vec<Definition>,
 }
@@ -374,28 +374,8 @@ impl Driver {
         for p in &request.inputs.packages {
             p.intern(&mut symbols);
         }
-        let mut symbol_prefix = crate::working_sets::serving()
-            .then(|| {
-                native::key(
-                    "hirsel.resident-symbols-base.v1",
-                    &(
-                        image.as_ref().map(|i| i.identity),
-                        crate::working_sets::symbol_suffix(&symbols, base_symbols),
-                    ),
-                )
-            })
-            .transpose()?;
-        let mut parse_prefix = (editor.is_some() || dev.is_some())
-            .then(|| {
-                native::key(
-                    "hirsel.parse-cache-symbols-base.v1",
-                    &(
-                        image.as_ref().map(|i| i.identity),
-                        crate::working_sets::symbol_suffix(&symbols, base_symbols),
-                    ),
-                )
-            })
-            .transpose()?;
+        let resident_parse = working_sets::serving() && editor.is_none() && dev.is_none();
+        let revision = dev.as_ref().map(|(build, _)| build.parse.revision());
         let parse = meter::trace::span("parse");
         let mut parse_keys = Vec::new();
         let mut parsed_files = Vec::new();
@@ -406,38 +386,20 @@ impl Driver {
         for (file, (path, mode, bytes, hash, ..)) in sources.iter().enumerate() {
             let derive = hirsel_core_resolve::codec_derive(&path.package, &path.modules, has_std);
             let (output, parsed) = if let Some((cache, check)) = &mut editor {
-                check.parse(
-                    cache,
-                    parse_prefix.as_mut().unwrap(),
-                    &mut symbols,
-                    *hash,
-                    bytes,
-                    *mode,
-                    derive.as_ref(),
-                )?
+                check.parse(cache, &mut symbols, *hash, bytes, *mode, derive.as_ref())?
             } else if let Some((build, _)) = &mut dev {
-                build.parse.parse(
-                    parse_prefix.as_mut().unwrap(),
-                    &mut symbols,
-                    *hash,
-                    bytes,
-                    *mode,
-                    derive.as_ref(),
-                )?
-            } else if let Some(prefix) = &mut symbol_prefix {
-                let (key, output, parsed) = working_sets::parse_file(
-                    prefix,
-                    &mut symbols,
-                    *hash,
-                    bytes,
-                    *mode,
-                    derive.as_ref(),
-                )?;
+                build
+                    .parse
+                    .parse(&mut symbols, *hash, bytes, *mode, derive.as_ref())?
+            } else if resident_parse {
+                let (key, output, parsed) =
+                    working_sets::parse_file(&mut symbols, *hash, bytes, *mode, derive.as_ref())?;
                 parse_keys.push(key);
                 (output, parsed)
             } else {
                 (
-                    hirsel_core_resolve::parse_module(bytes, *mode, &mut symbols, derive.as_ref()),
+                    hirsel_core_resolve::parse_module(bytes, *mode, &mut symbols, derive.as_ref())
+                        .into(),
                     true,
                 )
             };
@@ -450,9 +412,27 @@ impl Driver {
             }
             modules.push(output.syntax);
         }
+        if let (Some(start), Some((build, _))) = (revision, &mut dev) {
+            build.parse.finish_revision(start);
+        }
         meter.finish_parse::<MEASURE>(trace_work, sources.len(), &parsed_files, &modules);
         drop(parse);
         let _check = meter::trace::span("check");
+        // Resolutions contain session-wide symbol IDs. Bind their cache to the
+        // final interner, independently of the file-local parse identities.
+        let symbol_assignment = resident_parse
+            .then(|| {
+                native::key(
+                    "hirsel.resident-symbols.v2",
+                    &(
+                        image.as_ref().map(|i| i.identity),
+                        (base_symbols..symbols.len())
+                            .map(|i| symbols.text(hirsel_core_syntax::Symbol(i as u32)))
+                            .collect::<Vec<_>>(),
+                    ),
+                )
+            })
+            .transpose()?;
         let symbols = Arc::new(symbols);
         let mut index = image_directory.as_ref().map_or_else(
             || NameIndex::new(Arc::clone(&symbols)),
@@ -547,7 +527,7 @@ impl Driver {
             .iter()
             .enumerate()
             .map(|(file, m)| {
-                let key = symbol_prefix
+                let key = symbol_assignment
                     .map(|symbols| (publication.shape, parse_keys[file], symbols, m.id, m.source));
                 let resolve = || {
                     let rows: Vec<_> = m

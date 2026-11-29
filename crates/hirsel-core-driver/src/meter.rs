@@ -365,7 +365,7 @@ impl Meter {
         trace_work: bool,
         files: usize,
         parsed_files: &[(usize, usize)],
-        modules: &[hirsel_core_syntax::SyntaxFile],
+        modules: &[std::sync::Arc<hirsel_core_syntax::SyntaxFile>],
     ) {
         self.finish("parse");
         if trace_work {

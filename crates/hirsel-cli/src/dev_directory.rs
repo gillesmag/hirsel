@@ -438,18 +438,31 @@ mod tests {
     }
 }
 
-pub(super) fn source_state(paths: &[PathBuf]) -> Vec<Option<[i64; 4]>> {
+type Stamp = [i64; 7];
+pub(super) type SourceStamp = Option<(Stamp, Option<Stamp>)>;
+
+pub(super) fn source_state(paths: &[PathBuf]) -> Vec<SourceStamp> {
+    fn stamp(info: &fs::Metadata) -> Stamp {
+        [
+            info.dev() as i64,
+            info.ino() as i64,
+            info.size() as i64,
+            info.mtime(),
+            info.mtime_nsec(),
+            info.ctime(),
+            info.ctime_nsec(),
+        ]
+    }
     paths
         .iter()
         .map(|path| {
-            fs::metadata(path).ok().map(|info| {
-                [
-                    info.ino() as i64,
-                    info.size() as i64,
-                    info.mtime(),
-                    info.mtime_nsec(),
-                ]
-            })
+            let entry = fs::symlink_metadata(path).ok()?;
+            let target = if entry.is_symlink() {
+                fs::metadata(path).ok().as_ref().map(stamp)
+            } else {
+                None
+            };
+            Some((stamp(&entry), target))
         })
         .collect()
 }

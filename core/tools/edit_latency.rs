@@ -50,13 +50,23 @@ impl Run {
 
 fn main() {
     let mut args: Vec<_> = std::env::args_os().skip(1).collect();
+    let candidate = if args.first().is_some_and(|arg| arg == "--checked-candidate") {
+        args.remove(0);
+        Some(match args.remove(0).to_str() {
+            Some("installed") => false,
+            Some("source") => true,
+            _ => panic!("--checked-candidate requires installed or source"),
+        })
+    } else {
+        None
+    };
     let two_saves = args.first().is_some_and(|arg| arg == "--two-saves");
     if two_saves {
         args.remove(0);
     }
     let [driver, runtime, samples, dev_scratch] = args.as_slice() else {
         eprintln!(
-            "usage: edit-latency [--two-saves] HIRSEL RUNTIME_ARCHIVE SAMPLES_PER_PATH DISK_SCRATCH_DIR"
+            "usage: edit-latency [--two-saves | --checked-candidate installed|source] HIRSEL RUNTIME_ARCHIVE SAMPLES_PER_PATH DISK_SCRATCH_DIR"
         );
         std::process::exit(2);
     };
@@ -79,10 +89,10 @@ fn main() {
         timings: BTreeMap::new(),
     };
     fs::create_dir(run.directory.join("run")).unwrap();
-    if !two_saves {
+    if !two_saves && candidate.is_none() {
         editor::measure(&mut run);
     }
-    dev::measure(&mut run, two_saves);
+    dev::measure(&mut run, two_saves, candidate);
     if two_saves {
         return;
     }
@@ -93,7 +103,7 @@ fn main() {
         println!(
             "{}",
             json!({
-                "path": path, "n": n, "p50_ms": percentile(50), "p99_ms": percentile(99)
+                "path": path, "n": n, "p50_ms": percentile(50), "p95_ms": percentile(95), "p99_ms": percentile(99)
             })
         );
     }

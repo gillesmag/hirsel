@@ -49,7 +49,7 @@ fn with_mode<T>(mode: Mode, run: impl FnOnce() -> T) -> T {
 }
 use hirsel_core_ids::ContentHash;
 use hirsel_core_resolve::{ModuleId, Resolution, SourceId};
-use hirsel_core_syntax::{Derive, ParseMode, ParseOutput, Symbol, Symbols};
+use hirsel_core_syntax::{Derive, ParseMode, Symbols};
 use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -532,12 +532,12 @@ struct SourceHash {
     hash: ContentHash,
 }
 
-static SOURCE_HASHES: Memo<PathBuf, SourceHash> = Memo::new();
+static SOURCE_HASHES: Memo<PathBuf, SourceHash> = Memo::for_dev();
 
 /// Hash a captured file once per content change. The path selects the
 /// previous capture; an exact byte comparison confirms the hit.
 pub(crate) fn source_hash(path: &Path, bytes: &bytes::Bytes) -> ContentHash {
-    if !serving() {
+    if !retaining() {
         return ContentHash::of_bytes(bytes);
     }
     let owner = current();
@@ -562,57 +562,24 @@ pub(crate) fn source_hash(path: &Path, bytes: &bytes::Bytes) -> ContentHash {
     hash
 }
 
-#[derive(Clone)]
-struct Parsed {
-    output: Arc<ParseOutput>,
-    added: Arc<[String]>,
-    after: ContentHash,
-}
+static PARSED: Memo<ContentHash, Arc<Mutex<crate::parse_cache::LocalParse>>> = Memo::new();
 
-static PARSED: Memo<ContentHash, Parsed> = Memo::new();
-
-/// The parse stores numeric symbols. The key names all earlier assignments,
-/// and replaying the parse's additions gives later files the same numbers.
 pub(crate) fn parse_file(
-    prefix: &mut ContentHash,
     symbols: &mut Symbols,
     hash: ContentHash,
     bytes: &[u8],
     mode: ParseMode,
     derive: Option<&Derive>,
-) -> io::Result<(ContentHash, ParseOutput, bool)> {
-    let style = derive.map(|d| (&d.codec, &d.path));
-    let key = crate::native::key("hirsel.resident-parse.v1", &(*prefix, hash, mode, style))?;
-    let start = symbols.len();
-    let mut miss = false;
-    let parsed = PARSED.get_or(Some(key), || {
-        miss = true;
-        let output = hirsel_core_resolve::parse_module(bytes, mode, symbols, derive);
-        let added: Arc<[String]> = symbol_suffix(symbols, start).into();
-        let after = if added.is_empty() {
-            *prefix
-        } else {
-            crate::native::key("hirsel.resident-symbols.v1", &(*prefix, &added))?
-        };
-        Ok::<_, io::Error>(Parsed {
-            output: Arc::new(output),
-            added,
-            after,
-        })
-    })?;
-    if !miss {
-        for name in parsed.added.iter() {
-            symbols.intern(name);
-        }
+) -> io::Result<(ContentHash, crate::parse_cache::Bound, bool)> {
+    let key = crate::parse_cache::key(hash, mode, derive)?;
+    if let Some(parsed) = PARSED.get(&key) {
+        return Ok((key, parsed.lock().unwrap().attach(symbols), false));
     }
-    *prefix = parsed.after;
-    Ok((key, (*parsed.output).clone(), miss))
-}
-
-pub(crate) fn symbol_suffix(symbols: &Symbols, start: usize) -> Vec<String> {
-    (start..symbols.len())
-        .map(|i| symbols.text(Symbol(i as u32)).to_owned())
-        .collect()
+    let (bound, parsed) = crate::parse_cache::LocalParse::read(bytes, mode, derive, symbols);
+    if let Some(parsed) = parsed {
+        PARSED.insert(key, Arc::new(Mutex::new(parsed)));
+    }
+    Ok((key, bound, true))
 }
 
 /// File syntax plus its occurrence, the whole request's index shape and

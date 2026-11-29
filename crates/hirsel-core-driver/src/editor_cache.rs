@@ -7,7 +7,7 @@ pub struct Callable {
 use crate::{ContentHash, ModuleInput, Resolution, parse_cache::ParseCache};
 use hirsel_core_ids::DefPath;
 use hirsel_core_resolve::{NameIndex, SourceId};
-use hirsel_core_syntax::{Derive, Item, ParseMode, ParseOutput, Span, Symbols};
+use hirsel_core_syntax::{Derive, Item, ParseMode, Span, Symbols};
 use std::collections::BTreeMap;
 use std::io;
 use std::sync::Arc;
@@ -167,16 +167,13 @@ impl Check {
     pub(crate) fn parse(
         &mut self,
         cache: &mut Cache,
-        prefix: &mut ContentHash,
         symbols: &mut Symbols,
         hash: ContentHash,
         bytes: &[u8],
         mode: ParseMode,
         derive: Option<&Derive>,
-    ) -> io::Result<(ParseOutput, bool)> {
-        let (output, parsed) = cache
-            .parse
-            .parse(prefix, symbols, hash, bytes, mode, derive)?;
+    ) -> io::Result<(crate::parse_cache::Bound, bool)> {
+        let (output, parsed) = cache.parse.parse(symbols, hash, bytes, mode, derive)?;
         if parsed {
             self.stats.parse_misses += 1;
             self.stats.parsed_bytes += bytes.len();

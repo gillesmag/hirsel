@@ -278,7 +278,7 @@ Sets the interval between workspace rediscovery passes.
 
 ## `host.dev.debounce_quiet`
 
-Accepts a `u64` in milliseconds from 1 through 18446744073709. Defaults to 50 milliseconds.
+Accepts a `u64` in milliseconds from 1 through 18446744073709. Defaults to 5 milliseconds.
 
 Starts a build after this quiet interval. It must fit host.dev.debounce_max.
 

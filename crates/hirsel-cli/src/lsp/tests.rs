@@ -236,7 +236,14 @@ fn revision_cache_rechecks_owners_and_rebinds_sites() {
         "fn dependent() { let x = seed(); let _ = x; }\n",
         "fn independent() -> bool { false }\n",
     );
-    write(&root.join("hirsel.hcfg"), &manifest("local/app", "main"));
+    write(
+        &root.join("hirsel.hcfg"),
+        &manifest("local/app", "main").replace(
+            r#"("main.hirsel", "main")"#,
+            r#"("main.hirsel", "main"), ("tail.hirsel", "tail")"#,
+        ),
+    );
+    write(&root.join("tail.hirsel"), "fn tail() -> u64 { 7u64 }");
     write(&path, original);
     cli(&driver, &root, &root, &["lock"], 0);
     let mut session = EditorSession::default();
@@ -270,6 +277,16 @@ fn revision_cache_rechecks_owners_and_rebinds_sites() {
     let warm = check(&body);
     assert_eq!(warm.stats.parse_misses, 1, "{:?}", warm.stats);
     assert_eq!(warm.stats.body_checks, 1, "{:?}", warm.stats);
+
+    for revision in 0..100 {
+        let name = format!("fresh_{revision}");
+        let edited = body.replace("2u64", &format!("let {name} = 2u64; {name}"));
+        let warm = check(&edited);
+        assert!(warm.diagnostics.is_empty(), "fresh local must type check");
+        assert_eq!(warm.stats.parse_misses, 1, "{:?}", warm.stats);
+        assert_eq!(warm.stats.body_checks, 1, "{:?}", warm.stats);
+        assert!(warm.stats.retained_bytes <= 48 << 20, "{:?}", warm.stats);
+    }
 
     let interface = body.replace("fn seed() -> u64 { 2u64 }", "fn seed() -> bool { true }");
     let changed = check(&interface);
