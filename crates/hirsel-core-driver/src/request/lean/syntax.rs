@@ -154,7 +154,7 @@ pub(super) fn type_info<'a>(src: Src<'a>, root: NodeId, order: usize) -> R<TypeI
                 }
                 body = Some(TypeBody::Variant(cases));
             }
-            K::Public | K::Opaque | K::Bounds | K::Attribute => {}
+            K::Public | K::PackageVisibility | K::Opaque | K::Bounds | K::Attribute => {}
             other => bail!("type {name}: unsupported declaration part {other:?}"),
         }
     }
@@ -202,7 +202,7 @@ pub(super) fn fn_info<'a>(
                 }
             }
             K::ResultType => result = Some(src.kid(c, 0)?),
-            K::Public | K::Block => {}
+            K::Public | K::PackageVisibility | K::Block => {}
             other => refusals.push(format!("{name}: unsupported function part {other:?}")),
         }
     }

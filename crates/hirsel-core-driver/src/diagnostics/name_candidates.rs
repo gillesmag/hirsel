@@ -238,7 +238,10 @@ impl Search<'_> {
         for name in self.index.member_names_in(module) {
             if let Some(definition) = self.member(module, name, namespace, constructor) {
                 self.spelling(name, definition.into());
-                if self.index.get(definition).public {
+                if self
+                    .index
+                    .visible_from(self.index.get(definition), self.from)
+                {
                     self.members
                         .insert(self.index.symbols.text(name).into(), definition.into());
                 }
@@ -290,7 +293,7 @@ impl Search<'_> {
         let module = row.site.module;
         if module != self.from
             && (row.opaque
-                || !row.public
+                || !self.index.visible_from(row, self.from)
                 || !self
                     .index
                     .reachable(self.from, self.index.module_package(module)))
@@ -480,7 +483,11 @@ impl Search<'_> {
         };
         let row = self.index.get(id);
         (!ambiguous
-            && (row.site.module == self.from || row.public && !(constructor && row.opaque))
+            && (if constructor {
+                self.index.representation_visible_from(row, self.from)
+            } else {
+                self.index.visible_from(row, self.from)
+            })
             && (!constructor
                 || row.kind != DefinitionKind::Type
                 || self.index.variant_names(id).is_empty()))

@@ -407,7 +407,7 @@ hirsel build --release --set build.root_limit=1048576 -o program  # build a nati
 hirsel prof run --release --set build.root_limit=1048576 .        # sample CPU into profile.hprof
 hirsel prof top profile.hprof      # hottest functions and source lines; profile before tuning
 hirsel prof replay . --tape run.tape --mem=sampled --out replay.hprof  # sample replay memory
-hirsel inspect --core --interface  # public core declarations
+hirsel inspect --core --interface  # lists pub declarations, omitting pkg and module-private helpers
 hirsel inspect --std --interface   # public std declarations
 hirsel fmt --check .               # check canonical formatting (hirsel fmt . writes in place)
 ```

@@ -451,7 +451,7 @@ pub(crate) fn collect(
         } else if package.name_is("core") || package.name_is("std") {
             continue;
         }
-        if def.public
+        if def.visibility.is_public()
             && !def
                 .site
                 .source

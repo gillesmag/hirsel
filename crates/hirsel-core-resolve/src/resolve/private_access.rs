@@ -1,6 +1,23 @@
 use super::{DefinitionId, Resolver};
 
 impl Resolver<'_, '_> {
+    pub(super) fn private_reference(
+        &self,
+        refusal: crate::Refusal,
+        d: &crate::Definition,
+    ) -> crate::Refusal {
+        let declared = match d.visibility {
+            crate::Visibility::Package => "package-visible definition",
+            _ => "private definition",
+        };
+        let required = if self.index.module_package(d.site.module) == self.package {
+            "package-visible or public definition across module boundary"
+        } else {
+            "public definition across package boundary"
+        };
+        refusal.with_comparison(declared, required)
+    }
+
     // The installed Store may fund the append-only cursor observer before
     // entering the recorded call. Applications cannot construct its handle.
     pub(super) fn witness_access(&self, id: DefinitionId) -> bool {

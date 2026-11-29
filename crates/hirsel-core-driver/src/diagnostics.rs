@@ -326,6 +326,22 @@ impl CheckProduct {
     }
 }
 
+impl crate::reuse::Keys {
+    pub(crate) fn bind_body_refusal(&self, anchors: &BTreeMap<ItemAt, DefPath>, r: &mut Refusal) {
+        self.bind_site(anchors, &mut r.primary);
+        for cause in &mut r.causal {
+            self.bind_site(anchors, &mut cause.site);
+        }
+        // A body record can survive an edit that moves another item's declaration.
+        if let Some(RefusalDetail::DeclaredDefinition(path)) = r.detail.as_deref()
+            && let Some(header) = self.headers.get(path)
+        {
+            r.causal
+                .push(hirsel_core_resolve::Cause::declared(header.site));
+        }
+    }
+}
+
 impl CheckProduct {
     fn suggestions(&self, refusal: &Refusal) -> io::Result<(Vec<Fix>, Vec<AvailableMember>)> {
         if let Some(lookup) = refusal.unresolved.as_deref() {
@@ -514,7 +530,9 @@ pub(crate) fn resolve_method_edits(program: &hirsel_core_front::Program<'_>, row
         let Some(id) = members.next() else {
             continue;
         };
-        if members.next().is_some() || !index.get(id).public || index.get(id).site.module != module
+        if members.next().is_some()
+            || !index.visible_from(index.get(id), row.primary.module)
+            || index.get(id).site.module != module
         {
             continue;
         }

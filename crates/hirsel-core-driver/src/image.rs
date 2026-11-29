@@ -330,7 +330,8 @@ impl CoreImage {
             Ok(module
                 .zip(index.symbols.find(&path.0.name))
                 .and_then(|(m, n)| index.definition(m, n))
-                .map(|id| *index.get(id)))
+                .map(|id| *index.get(id))
+                .filter(|definition| definition.visibility.is_public()))
         })
     }
     /// Demand the named signature/summary row, without loading other declarations.
@@ -340,12 +341,10 @@ impl CoreImage {
             let library = self.declarations()?;
             Ok(match library.paths.get(path) {
                 Some(hirsel_core_front::Def::Fn(f)) => {
-                    let _ = &library.fns[*f as usize];
-                    true
+                    library.fns[*f as usize].visibility.is_public()
                 }
                 Some(hirsel_core_front::Def::Type(d)) => {
-                    let _ = &library.decls[d.index()];
-                    true
+                    library.decls[d.index()].visibility.is_public()
                 }
                 None => false,
             })

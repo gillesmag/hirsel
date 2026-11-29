@@ -5,12 +5,10 @@ impl Resolver<'_, '_> {
     pub(super) fn has_variant(&self, name: Symbol) -> bool {
         self.index.variants(name).any(|id| {
             let d = self.index.get(id);
-            d.site.module == self.module
-                || d.public
-                    && !d.opaque
-                    && self
-                        .index
-                        .reachable_from(self.package, self.index.module_package(d.site.module))
+            self.index.representation_visible_from(d, self.module)
+                && self
+                    .index
+                    .reachable_from(self.package, self.index.module_package(d.site.module))
         })
     }
     pub(super) fn constructor(&mut self, n: NodeId, name: Symbol) -> Target {

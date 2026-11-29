@@ -117,6 +117,7 @@ impl Program<'_> {
             self.types
                 .intern(TyKind::Fn(vec![], ty, false, crate::types::Callable::Plain));
         self.fns.push(FnDecl {
+            visibility: hirsel_core_resolve::Visibility::Module,
             is_test: false,
             codec_value: false,
             cold: false,

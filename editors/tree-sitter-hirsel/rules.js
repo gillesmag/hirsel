@@ -100,7 +100,7 @@ module.exports = (name, entry, data = false) => grammar({
       $.function_definition, $.function_signature, $.type_definition,
       $.constant_definition, $.clone_definition,
     ),
-    visibility: _ => seq('pub', optional('opaque')),
+    visibility: _ => choice('pub', 'pkg'),
     attribute: _ => seq('@', choice('test', 'codec_value', seq('compact', '(', choice('u16', 'u32', 'u64'), ')'))),
     function_definition: $ => seq(
       repeat($.attribute), optional($.visibility), optional('cold'), 'fn', field('name', $.identifier),
@@ -111,7 +111,7 @@ module.exports = (name, entry, data = false) => grammar({
       $._function_header,
     )),
     clone_definition: $ => seq(
-      repeat($.attribute), optional($.visibility), 'clone', $._function_header, field('body', $.block),
+      repeat($.attribute), 'clone', $._function_header, field('body', $.block),
     ),
     _function_header: $ => seq(
       optional($.generic_parameters), field('parameters', $.parameters),
@@ -128,11 +128,14 @@ module.exports = (name, entry, data = false) => grammar({
     bounds: $ => prec.right(seq($._bound, repeat(seq('+', $._bound)))),
     _bound: _ => choice(...bounds),
     constant_definition: $ => seq(
-      optional($.visibility), 'const', field('name', choice($.identifier, '_')),
+      repeat($.attribute), choice(
+        seq(optional($.visibility), 'const', field('name', $.identifier)),
+        seq('const', field('name', '_')),
+      ),
       ':', field('type', $.type), optional(seq('=', field('value', $._expression))),
     ),
     type_definition: $ => prec.right(seq(
-      repeat($.attribute), optional($.visibility), optional(choice('resource', 'scoped')),
+      repeat($.attribute), optional(seq($.visibility, optional('opaque'))), optional(choice('resource', 'scoped')),
       'type', field('name', $.identifier), optional($.generic_parameters),
       optional(seq(':', $.bounds, optional($.codec_via))), optional($.grant),
       optional(choice($.fields, seq('=', choice($.variants, field('alias', $.type))))),

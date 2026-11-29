@@ -337,11 +337,6 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
             )
         }
     }
-    fn item_start(&self) -> bool {
-        (ITEM_START.contains(&self.word(0)) || (self.at(sym::COLD) && self.word(1) == sym::FN))
-            && !(self.at(sym::FN) && self.word(1) == sym::LPAREN)
-            && !(self.at(sym::SCOPED) && self.word(1) == sym::FN)
-    }
     fn text_token(&self, i: usize) -> &str {
         let s = self.tokens[i].span;
         &self.text[s.start as usize..s.end as usize]
@@ -358,24 +353,7 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
             }
         }
         let codec_value = self.attributes(&mut c)?;
-        let public = self.eat(sym::PUB);
-        if public {
-            c.push(self.node(self.pos - 1, NodeKind::Public, None, &[])?);
-            if self.eat(sym::OPAQUE) {
-                c.push(self.node(self.pos - 1, NodeKind::Opaque, None, &[])?);
-            }
-        }
-        // `cold` is contextual: it marks the function item that follows (LANG-8).
-        if self.at(sym::COLD) {
-            if self.word(1) != sym::FN {
-                return self.fail(
-                    "LANG-5",
-                    "`cold` stands only before `fn` in a function item",
-                );
-            }
-            self.bump();
-            c.push(self.node(self.pos - 1, NodeKind::Cold, None, &[])?);
-        }
+        let visible = self.visibility_and_cold(&mut c)?;
         if self.eat(sym::FN) {
             let name = self.name()?;
             c.extend(self.header(Header::Function)?);
@@ -403,6 +381,9 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
         }
         // `clone` is contextual: an item starting `clone [` or `clone (` is a clone body.
         if self.at(sym::CLONE) && matches!(self.word(1), sym::LBRACKET | sym::LPAREN) {
+            if visible {
+                return self.fail("LANG-5", "a clone hook cannot have a visibility modifier");
+            }
             let name = self.name()?;
             c.extend(self.header(Header::Function)?);
             c.push(self.block()?);
@@ -411,8 +392,11 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
         if self.eat(sym::CONST) {
             // `const _` is an assertion (LANG-20): it names nothing, so it is not `pub`.
             let name = if self.at(sym::UNDERSCORE) {
-                if public {
-                    return self.fail("LANG-20", "an assertion (`const _`) is not `pub`");
+                if visible {
+                    return self.fail(
+                        "LANG-20",
+                        "an assertion (`const _`) cannot have a visibility modifier",
+                    );
                 }
                 self.bump()
             } else {

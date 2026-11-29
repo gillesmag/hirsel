@@ -171,11 +171,17 @@ fn installed_library_candidate_carries_its_signature() {
     let lib = tempfile::tempdir().unwrap();
     let (_, image) = Driver::default()
         .produce_image(
-            library_request("pub fn answer() -> u64 { 42 }\n", lib.path()),
+            library_request(
+                "pkg fn asnwer2() -> u64 { 42 }\npub fn answer() -> u64 { asnwer2() }\n",
+                lib.path(),
+            ),
             &mut Meter::new(false),
         )
         .unwrap();
     let image = image.unwrap();
+    let hidden = DefPath::from_full("core@1/lib/asnwer2").unwrap();
+    assert!(image.resolve_name(&hidden).unwrap().is_none());
+    assert!(!image.demand_declaration(&hidden).unwrap());
     let app = tempfile::tempdir().unwrap();
     let mut request = request("fn caller() -> u64 { lib.asnwer() }\n", app.path());
     request.library = LibraryInput::Image(image.clone());

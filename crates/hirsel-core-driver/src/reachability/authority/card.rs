@@ -155,7 +155,8 @@ pub(crate) fn carried(
         .index
         .definitions()
         .filter(|(_, def)| {
-            def.public && !def.site.source.is_some_and(|s| test_sources.contains(&s))
+            def.visibility.is_public()
+                && !def.site.source.is_some_and(|s| test_sources.contains(&s))
         })
         .map(|(key, _)| program.index.definition_path(key))
         .collect();

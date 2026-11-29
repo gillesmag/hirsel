@@ -31,6 +31,7 @@ pub mod sym {
     pub const SIMD: Symbol = Symbol(118);
     pub const INERT: Symbol = Symbol(119);
     pub const CROSS: Symbol = Symbol(120);
+    pub const PKG: Symbol = Symbol(122);
     pub const COLD: Symbol = Symbol(121);
     pub const FN: Symbol = Symbol(1);
     pub const LET: Symbol = Symbol(2);
@@ -294,7 +295,7 @@ impl Default for Symbols {
         strings.push(Arc::from("codec"));
         strings.extend(
             [
-                "via", "to", "from", "removed", "steps", "Simd", "inert", "cross", "cold",
+                "via", "to", "from", "removed", "steps", "Simd", "inert", "cross", "cold", "pkg",
             ]
             .map(Arc::from),
         );
@@ -467,6 +468,7 @@ pub(crate) fn fixed_symbol(text: &str) -> Option<Symbol> {
         "removed" => sym::REMOVED,
         "cross" => sym::CROSS,
         "cold" => sym::COLD,
+        "pkg" => sym::PKG,
         _ => return None,
     })
 }

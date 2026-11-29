@@ -38,6 +38,10 @@ fn copy_len(s: String) -> u64 {
 
 ### LANG-7: Names
 
+Qualified lookup uses PROG-2 visibility. A merged core module admits a package-visible
+extension only for readers in its defining package, before deciding ambiguity. A contextual
+variant must be visible to the reader even when the expected type selects it.
+
 There are no imports. Types and values have separate namespaces, and the grammar decides
 which one a name is read in: a name in a type position (LANG-5) is a type, and any other
 name is a value. A type name resolves, in order, to a builtin type name (LANG-10), a type
@@ -74,7 +78,8 @@ member.
 
 A package module may have the name of a core module; it then **extends** it. In a module of
 package P, the name of a core module `m` reads one merged set: the core members of `m`, and
-the `pub` members of every module named `m` in P and in P's dependencies (with the private
+the `pub` members of every module named `m` in P and in P's dependencies, and the `pkg`
+members of P's module (with the private
 members of the module itself, when it is one of them). A member that has the name of a core
 member is refused, so an extension never redeclares or shadows one; two extensions that
 declare one name are refused where that name is read through `m`. Each member keeps its
@@ -188,7 +193,7 @@ as a slow path or a failure report. It changes no result, charge or failure, and
 part of the callable type, so a cold function's value fits the same callable types as an
 ordinary one. An engine never inlines a cold function, weights each branch whose arm calls it
 directly as unlikely, and places its body with the failure paths; an engine may ignore all
-three. `cold` stands only before `fn` in a function item, after any `pub`
+three. `cold` stands only before `fn` in a function item, after any `pub` or `pkg`
 ([LANG-5](syntax.md#lang-5-grammar)): a type, constant, closure, finalizer or clone body
 cannot be cold. Core and std mark their own slow paths the same way.
 

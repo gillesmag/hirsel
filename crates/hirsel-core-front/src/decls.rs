@@ -1,11 +1,12 @@
 //! Declarations: one published summary per type declaration (OWN-2), computed once in
 //! dependency order, and one checked signature per function (LANG-8). No body is read.
 
+mod visibility;
 use crate::types::*;
 use crate::{Gap, ItemRef, Program, refusal};
 use hirsel_core_ids::{DefPath, ItemPath};
 use hirsel_core_layout::{Recipe, Scalar, Width};
-use hirsel_core_resolve::{DefinitionId, Site, Target};
+use hirsel_core_resolve::{DefinitionId, Site, Target, Visibility};
 use hirsel_core_syntax::{NodeId, NodeKind, Symbol};
 use std::hash::BuildHasher;
 /// Bound bits (OWN-4).
@@ -235,7 +236,7 @@ pub struct TypeDecl {
     pub site: Site,
     pub at: ItemRef,
     pub repr: Repr,
-    pub public: bool,
+    pub visibility: Visibility,
     pub opaque: bool,
     pub generics: Vec<Generic>,
     pub declared: u16,
@@ -257,6 +258,7 @@ pub struct TypeDecl {
 }
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct DeclExtra {
+    pub(crate) alias_exposure: visibility::Exposure,
     /// SEM-10 schema-only declarations, absent from value layout.
     pub codec: Option<Box<crate::codec_decls::CodecDecl>>,
 }
@@ -302,6 +304,7 @@ pub struct ParamDecl {
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct FnDecl {
+    pub visibility: Visibility,
     /// PROG-4: only another test function may refer to this function.
     pub is_test: bool,
     pub codec_value: bool,
@@ -457,7 +460,6 @@ impl Program<'_> {
                     item: i as u32,
                     span: name_span,
                 };
-                let mut public = false;
                 let mut is_test = false;
                 let mut codec_value = false;
                 let mut cold = false;
@@ -470,7 +472,6 @@ impl Program<'_> {
                 for &c in item.tree.children(item.root) {
                     let n = item.tree.node(c);
                     match n.kind {
-                        NodeKind::Public => public = true,
                         NodeKind::Opaque => opaque = true,
                         NodeKind::Cold => cold = true,
                         NodeKind::Generics => generics = self.generics(at, c),
@@ -558,6 +559,7 @@ impl Program<'_> {
                             .copied()
                             .find(|&c| item.tree.node(c).kind == NodeKind::Block);
                         self.fns.push(FnDecl {
+                            visibility: self.index.get(definition).visibility,
                             is_test,
                             codec_value,
                             cold,
@@ -596,6 +598,7 @@ impl Program<'_> {
                     let f = self.fns.len() as u32;
                     let body = item.tree.children(d).last().copied();
                     self.fns.push(FnDecl {
+                        visibility: Visibility::Module,
                         is_test: false,
                         codec_value: false,
                         cold: false,
@@ -632,7 +635,7 @@ impl Program<'_> {
                     site,
                     at,
                     repr,
-                    public,
+                    visibility: self.index.get(definition).visibility,
                     opaque,
                     generics,
                     declared,
@@ -643,13 +646,12 @@ impl Program<'_> {
                     clone_body: None,
                     grant,
                     compact,
-                    extra: (declared & CODEC != 0).then(|| {
-                        Box::new(DeclExtra {
-                            codec: Some(Box::default()),
-                        })
-                    }),
+                    extra: None,
                     summary: Summary::default(),
                 });
+                if declared & CODEC != 0 {
+                    self.decls[id.index()].codec_mut();
+                }
                 self.add_path(Def::Type(id));
                 self.by_definition[definition.0 as usize] = Some(Def::Type(id));
             }
@@ -751,6 +753,7 @@ impl Program<'_> {
             .find(|&c| item.tree.node(c).kind == NodeKind::Block);
         let generics = generics_node.map_or(vec![], |g| self.generics(at, g));
         self.fns.push(FnDecl {
+            visibility: Visibility::Module,
             is_test: false,
             codec_value: false,
             cold: false,
@@ -860,6 +863,8 @@ impl Program<'_> {
             }
         }
         let mut body = DeclBody::Record(vec![]);
+        let visibility = self.decls[d.index()].visibility;
+        let opaque = self.decls[d.index()].opaque;
         for &c in item.tree.children(item.root) {
             let n = item.tree.node(c);
             match n.kind {
@@ -879,6 +884,9 @@ impl Program<'_> {
                             .to_owned();
                         let tnode = item.tree.children(f)[0];
                         let ty = self.lower_ty(at, tnode, &generics);
+                        if !opaque && fnode.kind != NodeKind::RemovedField {
+                            self.check_exposed_type(at, tnode, visibility);
+                        }
                         let ty = self.outside_vector(at, tnode, ty, "a field");
                         let ty = if self.decls[d.index()].repr == Repr::Region {
                             self.default_field_root(ty, &generics)
@@ -943,6 +951,9 @@ impl Program<'_> {
                             labelled = label.is_some();
                             let tnode = item.tree.children(p)[0];
                             let ty = self.lower_ty(at, tnode, &generics);
+                            if !opaque && vnode.kind != NodeKind::RemovedVariant {
+                                self.check_exposed_type(at, tnode, visibility);
+                            }
                             let ty = self.outside_vector(at, tnode, ty, "a field");
                             let ty = if self.decls[d.index()].repr == Repr::Region {
                                 self.default_field_root(ty, &generics)
@@ -986,6 +997,13 @@ impl Program<'_> {
                 | NodeKind::ScopedCallableType
                 | NodeKind::Anchor => {
                     let ty = self.lower_ty(at, c, &generics);
+                    let exposure = self.exposed_type(at, c, visibility);
+                    if exposure.restricted() {
+                        self.decls[d.index()]
+                            .extra
+                            .get_or_insert_default()
+                            .alias_exposure = exposure;
+                    }
                     body = DeclBody::Alias(ty);
                 }
                 _ => {}
@@ -1472,28 +1490,6 @@ impl Program<'_> {
         self.types.intern(TyKind::Adt(decl, arg_tys))
     }
 
-    /// Whether a declaration is an alias, read from its syntax (LANG-9).
-    fn is_alias(&self, d: DeclId, decl: &TypeDecl) -> bool {
-        if self.alias_visit(d) == Visit::Done as u8 {
-            return matches!(decl.body, DeclBody::Alias(_));
-        }
-        let item = self.item(decl.at);
-        item.tree.children(item.root).iter().any(|&c| {
-            matches!(
-                item.tree.node(c).kind,
-                NodeKind::TypePath
-                    | NodeKind::TypeArguments
-                    | NodeKind::UnitType
-                    | NodeKind::GroupType
-                    | NodeKind::TupleType
-                    | NodeKind::CallableType
-                    | NodeKind::OwnCallableType
-                    | NodeKind::ScopedCallableType
-                    | NodeKind::Anchor
-            )
-        })
-    }
-
     fn no_args(&mut self, t: TyId, args: &[(TyId, Site)], site: &Site) -> TyId {
         if !args.is_empty() {
             self.refusals.push(
@@ -1545,6 +1541,7 @@ impl Program<'_> {
         let generics = self.fns[f].generics.clone();
         let mut params = vec![];
         let mut result = UNIT;
+        let visibility = self.fns[f].visibility;
         let mut callable_result = UNIT;
         let mut anchor_nodes = vec![];
         let mut written_roots = vec![];
@@ -1557,6 +1554,7 @@ impl Program<'_> {
                         let name = item.symbol(pn.token.unwrap());
                         let tnode = item.tree.children(p)[0];
                         let ty = self.lower_ty(at, tnode, &generics);
+                        self.check_exposed_type(at, tnode, visibility);
                         let bytes = pn.kind == NodeKind::BytesParameter;
                         let steps = pn.kind == NodeKind::StepsParameter;
                         if steps && ty != scalar(Scalar::U64) && ty != ERROR {
@@ -1599,6 +1597,7 @@ impl Program<'_> {
                     }
                     anchors(item, t, &mut anchor_nodes);
                     callable_result = self.lower_ty_result(at, t, &generics, true);
+                    self.check_exposed_type(at, t, visibility);
                     result = erase_scoped_result(&self.decls, &mut self.types, callable_result);
                     self.fns[f].result_site = self.site(at, t);
                 }

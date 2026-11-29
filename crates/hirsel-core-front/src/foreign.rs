@@ -428,7 +428,7 @@ impl Program<'_> {
         };
         let decl = &self.decls[d.index()];
         let module = decl.site.module;
-        (decl.public
+        (decl.visibility.is_public()
             && decl.opaque
             && decl.repr == Repr::Own
             && args.is_empty()
@@ -577,7 +577,7 @@ impl Program<'_> {
             if owns_raw_handles(decl) {
                 continue;
             }
-            if decl.repr == Repr::Resource && decl.public && !decl.opaque {
+            if decl.repr == Repr::Resource && decl.visibility.is_public() && !decl.opaque {
                 if decl.summary.holds & H_RAW_HANDLE != 0 {
                     bad.push(refusal(
                         "FFI-6",
@@ -610,15 +610,9 @@ impl Program<'_> {
             if fd.drop_of.is_some() || self.index.module_is_foreign(fd.site.module) {
                 continue;
             }
-            let item = self.item(fd.at);
-            let public = item
-                .tree
-                .children(item.root)
-                .iter()
-                .any(|&c| item.tree.node(c).kind == hirsel_core_syntax::NodeKind::Public);
             let in_signature = |ty| {
                 holds_raw_handle(&self.decls, &self.types, ty)
-                    && (public || !self.raw_value_type(ty))
+                    && (fd.visibility.is_public() || !self.raw_value_type(ty))
             };
             for param in &fd.params {
                 if in_signature(param.ty) {
@@ -667,7 +661,9 @@ impl Program<'_> {
 }
 
 fn owns_raw_handles(decl: &TypeDecl) -> bool {
-    decl.repr == Repr::Resource && decl.finalizer.is_some() && (!decl.public || decl.opaque)
+    decl.repr == Repr::Resource
+        && decl.finalizer.is_some()
+        && (!decl.visibility.is_public() || decl.opaque)
 }
 
 pub(crate) fn holds_raw_handle(decls: &Rows<TypeDecl>, types: &impl TyRead, ty: TyId) -> bool {

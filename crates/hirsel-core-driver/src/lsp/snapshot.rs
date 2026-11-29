@@ -520,7 +520,7 @@ impl Context<'_> {
                         .chain([path.0.name.as_str()])
                         .collect::<Vec<_>>()
                         .join("/");
-                    let unavailable = !def.public
+                    let unavailable = !def.visibility.is_public()
                         || match self.product.definitions.get(&path) {
                             Some(body) if def.kind == DefinitionKind::Function => {
                                 body.check.function.is_none() || body.check.template.is_some()

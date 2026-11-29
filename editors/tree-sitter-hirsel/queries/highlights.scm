@@ -4,6 +4,7 @@
   "let"
   "const"
   "pub"
+  "pkg"
   "opaque"
   "cold"
   "resource"

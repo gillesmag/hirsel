@@ -12,7 +12,9 @@ pub(super) fn initialiser(tree: &Tree, kids: &[NodeId]) -> (NodeId, bool) {
     let before = kids.len().checked_sub(2).map(|i| tree.node(kids[i]).kind);
     let marker = matches!(
         before,
-        None | Some(NodeKind::Attribute | NodeKind::Public | NodeKind::Opaque)
+        None | Some(
+            NodeKind::Attribute | NodeKind::Public | NodeKind::PackageVisibility | NodeKind::Opaque
+        )
     );
     (last, !marker)
 }

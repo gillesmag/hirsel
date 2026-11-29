@@ -39,7 +39,7 @@ pub opaque const where true false bytes
 A keyword cannot be declared or used as a name anywhere, after a `.` included. These names
 are contextual and ordinary elsewhere: `drop` after a resource declaration; `plain`, `shareable`, `send`, `cross`, `key`, `ordered`, `integer`, `float`, `packed`,
 `streamable`, `codec` and `inert` in a bound list; `via` after a bound list, and `to` and `from` in
-its parentheses; `removed` before a field or variant name; `own` before `fn` in a type; `waits` after a function or callable header; `steps` after `bound`, as a parameter mark and as an argument mark; `clone` at the start of an item; `cold` before `fn` at the start of a function item; `grant` after a type's bounds. Library types and functions, including `Region`,
+its parentheses; `removed` before a field or variant name; `own` before `fn` in a type; `waits` after a function or callable header; `steps` after `bound`, as a parameter mark and as an argument mark; `clone` at the start of an item; `pkg` in the visibility position of a named declaration; `cold` before `fn` at the start of a function item; `grant` after a type's bounds. Library types and functions, including `Region`,
 `View`, `Rc`, `Arc` and `Capacity`, are ordinary names. `_` is the discard pattern, and after `const` it names an assertion
 ([LANG-20](language.md#lang-20-constants)); it is not a name.
 
@@ -216,10 +216,13 @@ fn first(a: u64) -> u64 {
 ```ebnf
 (* files and items *)
 file        = { NL | item, ( END | EOF ) }, EOF ;
-item        = { attribute }, [ "pub", [ "opaque" ] ], ( [ "cold" ], function | type-def | const-def )
+item        = { attribute }, ( [ visibility ], [ "cold" ], function
+            | [ visibility, [ "opaque" ] ], type-def | [ visibility ], const-def
+            | "const", "_", ":", type, "=", expression )
             | "clone", fn-header, block ;
 attribute   = "@", ( "test" | "codec_value" | "compact", "(", ( "u16" | "u32" | "u64" ), ")" ) ;
-const-def   = "const", ( name | "_" ), ":", type, "=", expression ;
+visibility  = "pub" | "pkg" ;
+const-def   = "const", name, ":", type, "=", expression ;
 function    = "fn", name, fn-header, block ;
 fn-header   = [ generics ], "(", list(parameter), ")", [ "->", type ],
               [ "waits" ], [ outlives ] ;

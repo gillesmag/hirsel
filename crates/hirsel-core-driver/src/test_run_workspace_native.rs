@@ -17,7 +17,7 @@ pub fn token() -> Token { Token(amount: 271) }
     law.write(
         "app/main.hirsel",
         r#"
-fn main() -> Result[(), ()] {
+pub fn main() -> Result[(), ()] {
     let answer: std.source_probe.Token = std.source_probe.token()
     if answer.amount == 271 { Ok(()) } else { Error(()) }
 }
@@ -49,7 +49,7 @@ fn package_run_imports_generic_core_instances_from_checkout_libraries() {
     law.write(
         "app/main.hirsel",
         r#"
-fn main() -> Result[(), ()] {
+pub fn main() -> Result[(), ()] {
     let mut values: Map[(u64, u64), u64] = map.new()
     map.insert(mut values, (2u64, 3u64), source_probe.value())
     let value = option.unwrap(map.get(values, (2u64, 3u64)))

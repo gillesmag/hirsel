@@ -925,13 +925,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             return Some(Err(()));
         };
         let decl = &self.p.decls[row.index()];
-        if decl.opaque && decl.site.module != self.p.modules[self.at.module as usize].id {
-            let row_name = decl.path.0.name.clone();
-            self.refuse(
-                "PROG-2",
-                n,
-                format!("`{row_name}` is opaque outside its module"),
-            );
+        if !self.p.fields_visible(self.at, decl) {
+            self.refuse("PROG-2", n, decl.representation_refusal());
             return Some(Err(()));
         }
         let DeclBody::Record(fs) = &decl.body else {

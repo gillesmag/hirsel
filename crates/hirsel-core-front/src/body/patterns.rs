@@ -276,7 +276,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if matches!(target, Some(Target::ContextualConstructor { .. })) {
             self.out.constructor_types.insert(decl.path.clone());
         }
-        if !visible || decl.opaque && decl.site.module != from {
+        if !visible || !decl.representation_visible_from(p.index, from) {
             let mut refusal = refusal(
                 "LANG-17",
                 self.cause(n),
@@ -1008,19 +1008,19 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             Head::Product(case) => {
                 if subject.owned
                     && let TyKind::Adt(d, _) = self.t.kind(subject.ty)
+                    && let decl = &self.p.decls[d.index()]
+                    && decl.repr == Repr::Resource
+                    && decl.site.module != self.p.modules[self.at.module as usize].id
                 {
-                    let decl = &self.p.decls[d.index()];
-                    if decl.repr == Repr::Resource
-                        && decl.site.module != self.p.modules[self.at.module as usize].id
-                    {
-                        let cause = decl.site;
-                        self.refuse_from(
-                            "OWN-14",
-                            self.span(pat.site),
-                            vec![Cause::declared(cause)],
-                            "a resource is destructured only in its defining module",
-                        );
-                    }
+                    let mut r = refusal(
+                        "OWN-14",
+                        self.cause(pat.site),
+                        "a resource is destructured only in its defining module",
+                    );
+                    r.detail = Some(Box::new(RefusalDetail::DeclaredDefinition(
+                        decl.path.clone(),
+                    )));
+                    self.push_refusal(r);
                 }
                 if subject.owned && !subject.viewed {
                     self.destructure(pat, case, subject, mutable);

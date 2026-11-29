@@ -838,9 +838,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let p: &'c Program<'a> = self.p;
         let decl = &p.decls[d.index()];
         // PROG-2: an opaque type is built only inside its own module.
-        if decl.opaque && decl.site.module != p.modules[self.at.module as usize].id {
-            let a = &decl.path.0.name;
-            self.refuse("PROG-2", n, format!("`{a}` is opaque outside its module"));
+        if !p.representation_visible(self.at, decl) {
+            self.refuse("PROG-2", n, decl.representation_refusal());
             return (ERROR, None);
         }
         if decl.repr == Repr::Region {

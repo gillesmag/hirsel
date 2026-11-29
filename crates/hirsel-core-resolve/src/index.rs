@@ -3,6 +3,8 @@ use hirsel_core_ids::{DefPath, ItemPath, PackageId};
 use hirsel_core_syntax::{Diagnostic, Item, NodeId, NodeKind, Span, Symbol, Symbols};
 use std::sync::Arc;
 mod packages;
+mod visibility;
+pub use visibility::Visibility;
 macro_rules! ids { ($($name:ident),*) => {$(
     #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, serde::Serialize, serde::Deserialize)]
     pub struct $name(pub u32);
@@ -97,6 +99,7 @@ impl Cause {
 /// Evidence owned by the primary item's bytes. These spans share its anchor.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum RefusalDetail {
+    DeclaredDefinition(DefPath),
     MissingPattern {
         pattern: String,
         close: Span,
@@ -243,7 +246,7 @@ pub enum DefinitionKind {
 pub struct Definition {
     pub name: Symbol,
     pub kind: DefinitionKind,
-    pub public: bool,
+    pub visibility: Visibility,
     pub opaque: bool,
     pub site: Site,
     pub fields: Rows,
@@ -305,9 +308,6 @@ pub struct NameIndex {
     pub diagnostics: Vec<Refusal>,
 }
 impl NameIndex {
-    pub fn outward(&self) -> Vec<bool> {
-        self.definitions.iter().map(|d| d.public).collect()
-    }
     pub fn publish(&self, writer: &mut impl Publisher) -> std::io::Result<Self> {
         let mut result = self.clone();
         result.symbols = Arc::new(self.symbols.publish(writer)?);
@@ -627,30 +627,6 @@ impl NameIndex {
     pub fn is_prelude(&self, id: DefinitionId) -> bool {
         self.prelude.get(&self.get(id).name) == Some(&id)
     }
-    pub fn constructor_candidates(
-        &self,
-        from: ModuleId,
-        name: Symbol,
-    ) -> impl Iterator<Item = DefinitionId> + '_ {
-        let own = self.module_package(from);
-        let variants = self.variants(name).filter(move |&id| {
-            let d = self.get(id);
-            d.site.module == from
-                || d.public
-                    && !d.opaque
-                    && self.reachable_from(own, self.module_package(d.site.module))
-        });
-        let member = self.member_row(from, name, Namespace::Type, true);
-        let prelude = self
-            .prelude_row(name, Namespace::Type, true)
-            .filter(|&(id, _)| member.map(|(local, _)| local) != Some(id));
-        let records = member
-            .into_iter()
-            .chain(prelude)
-            .filter(|&(_, d)| d.variants.start == d.variants.end)
-            .map(|(id, _)| id);
-        variants.chain(records)
-    }
     pub fn members_named(
         &self,
         from: ModuleId,
@@ -703,7 +679,9 @@ impl NameIndex {
                     return None;
                 }
                 let (id, d) = self.member_row(m, name, ns, constructor)?;
-                (d.site.module == from || d.public || Some(package) == self.core).then_some((id, d))
+                (self.visible_from(d, from)
+                    || Some(package) == self.core && d.visibility == Visibility::Module)
+                    .then_some((id, d))
             }))
     }
     pub fn configure_core(&mut self, package: PackageKey) {
@@ -716,7 +694,7 @@ impl NameIndex {
                 .enumerate()
                 .map(|(i, d)| (self.definitions.base_len() + i, d))
             {
-                if d.site.module == module && d.public {
+                if d.site.module == module && d.visibility.is_public() {
                     self.prelude.insert(d.name, DefinitionId(i as u32));
                 }
             }
@@ -865,7 +843,7 @@ impl NameIndex {
         let mut d = Definition {
             name,
             kind,
-            public: false,
+            visibility: Visibility::Module,
             opaque: false,
             site,
             fields: Rows::default(),
@@ -875,7 +853,8 @@ impl NameIndex {
         for &child in item.tree.children(item.root) {
             let n = item.tree.node(child);
             match n.kind {
-                NodeKind::Public => d.public = true,
+                NodeKind::Public => d.visibility = Visibility::Public,
+                NodeKind::PackageVisibility => d.visibility = Visibility::Package,
                 NodeKind::Opaque => d.opaque = true,
                 NodeKind::Fields | NodeKind::Variants => {
                     let start = self.member_names.len() as u32;

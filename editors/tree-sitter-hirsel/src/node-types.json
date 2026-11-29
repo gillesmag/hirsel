@@ -2027,10 +2027,6 @@
           "named": true
         },
         {
-          "type": "visibility",
-          "named": true
-        },
-        {
           "type": "where_clause",
           "named": true
         }
@@ -2330,9 +2326,13 @@
       }
     },
     "children": {
-      "multiple": false,
+      "multiple": true,
       "required": false,
       "types": [
+        {
+          "type": "attribute",
+          "named": true
+        },
         {
           "type": "visibility",
           "named": true
@@ -7274,6 +7274,10 @@
   },
   {
     "type": "packed",
+    "named": false
+  },
+  {
+    "type": "pkg",
     "named": false
   },
   {

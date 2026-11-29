@@ -124,6 +124,7 @@ impl<'a> Lower<'a, '_> {
                 !matches!(
                     x.kind(),
                     NodeKind::Public
+                        | NodeKind::PackageVisibility
                         | NodeKind::Generics
                         | NodeKind::Bounds
                         | NodeKind::Fields

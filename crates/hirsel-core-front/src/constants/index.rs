@@ -20,7 +20,7 @@ impl Program<'_> {
             TyKind::Tuple(_) => name.parse::<usize>().map_err(|_| "LANG-11")?,
             TyKind::Adt(d, _) => {
                 let decl = &self.decls[d.index()];
-                if decl.opaque && decl.site.module != from {
+                if !decl.representation_visible_from(self.index, from) {
                     return Err("PROG-2");
                 }
                 match &decl.body {

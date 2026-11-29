@@ -47,15 +47,29 @@ pub(crate) fn check(
     product: &mut CheckProduct,
     test_sources: impl Iterator<Item = SourceId>,
 ) -> io::Result<()> {
-    let Some(exports) = exports.filter(|rows| !rows.is_empty()) else {
+    let Some(exports) = exports else {
         return Ok(());
     };
+    if let Some(fd) = program
+        .entry
+        .as_ref()
+        .and_then(|path| program.function(path))
+        && !fd.visibility.is_public()
+    {
+        return Err(io::Error::other(
+            "program entry requires a pub fn in the program sources",
+        ));
+    }
+    if exports.is_empty() {
+        return Ok(());
+    }
     let test_sources: BTreeSet<_> = test_sources.collect();
     let public: BTreeSet<_> = program
         .index
         .definitions()
         .filter(|(_, def)| {
-            def.public && !def.site.source.is_some_and(|s| test_sources.contains(&s))
+            def.visibility.is_public()
+                && !def.site.source.is_some_and(|s| test_sources.contains(&s))
         })
         .map(|(id, _)| program.index.definition_path(id))
         .collect();

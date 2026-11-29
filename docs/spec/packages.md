@@ -247,6 +247,12 @@ Path and published bindings carry the consumer's `authority` ceiling (§11).
 Toolchain bindings require an empty list. `Inherit` takes the complete workspace
 row (§4). Published content records no consumer ceiling.
 
+Source visibility controls lookup. Canonical content includes internal library sources, so
+a body-only edit changes the root even when the public interface stays equal. Only `pub`
+declarations appear in the external interface and signature diff. Changing `pub` to `pkg`
+removes that export. Authority cards follow calls and function references through internal
+helpers and attribute their reached operations to each public export that reaches them.
+
 **`program`.** The entry is the `pub fn` named `function` in module `module` (PROG-3). With
 no `program` the entry is `main` in module `main`, by default. A command that needs an entry
 refuses a package without that function. A dependency's `program` is never read.

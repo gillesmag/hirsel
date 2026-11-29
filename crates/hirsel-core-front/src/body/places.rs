@@ -588,13 +588,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     /// PROG-2: only the defining module can access an opaque type's fields.
     pub(super) fn require_visible_fields(&mut self, d: DeclId, n: NodeId) -> Result<(), ()> {
         let decl = &self.p.decls[d.index()];
-        if decl.opaque && decl.site.module != self.p.modules[self.at.module as usize].id {
-            let name = &decl.path.0.name;
-            self.refuse(
-                "PROG-2",
-                n,
-                format!("`{name}` is opaque outside its module"),
-            );
+        if !self.p.fields_visible(self.at, decl) {
+            self.refuse("PROG-2", n, decl.representation_refusal());
             return Err(());
         }
         Ok(())
@@ -643,17 +638,13 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let found = match self.t.kind(inner).clone() {
             TyKind::Adt(d, args) => {
                 let decl = &self.p.decls[d.index()];
-                if decl.opaque && decl.site.module != self.p.modules[self.at.module as usize].id {
-                    let name = &decl.path.0.name;
-                    let mut r = refusal(
-                        "PROG-2",
-                        self.cause(n),
-                        format!("`{name}` is opaque outside its module"),
-                    );
+                if !self.p.fields_visible(self.at, decl) {
+                    let mut r = refusal("PROG-2", self.cause(n), decl.representation_refusal());
                     let member = self.item.token_span(token);
                     let before = &self.item.tree.tokens[..token.0 as usize];
                     let mut significant = before.iter().rev().filter(|t| !t.kind.is_trivia());
                     if let (Some(dot), Some(receiver)) = (significant.next(), significant.next())
+                        && decl.opaque
                         && dot.kind == TokenKind::Dot
                     {
                         r.detail = Some(Box::new(RefusalDetail::OpaqueField {

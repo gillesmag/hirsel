@@ -321,7 +321,7 @@ fn interface<'a>(
                 continue;
             };
             let definition = product.index.get(id);
-            if !definition.public {
+            if !definition.visibility.is_public() {
                 continue;
             }
             let kind = match definition.kind {
@@ -410,7 +410,8 @@ pub(crate) fn signature(item: Item<'_>, kind: DefinitionKind, opaque: bool) -> &
     let (start, end) = if opaque {
         // The name, generics and public bounds describe the nominal type.
         // Fields, variants, aliases and owner codec functions are private.
-        let public = children.find(|n| n.kind == NodeKind::Public);
+        let visibility =
+            children.find(|n| matches!(n.kind, NodeKind::Public | NodeKind::PackageVisibility));
         let end = children
             .filter(|n| matches!(n.kind, NodeKind::Generics | NodeKind::Bounds))
             .last()
@@ -418,14 +419,19 @@ pub(crate) fn signature(item: Item<'_>, kind: DefinitionKind, opaque: bool) -> &
                 || item.token_span(root.token.unwrap()).end,
                 |n| n.origin.span.end,
             );
-        (public.map_or(span.start, |n| n.origin.span.start), end)
+        (visibility.map_or(span.start, |n| n.origin.span.start), end)
     } else {
         let end = match kind {
             DefinitionKind::Constant => {
                 // The constant's declared type is its interface. The expression
                 // can refer to private definitions.
                 children
-                    .find(|n| !matches!(n.kind, NodeKind::Attribute | NodeKind::Public))
+                    .find(|n| {
+                        !matches!(
+                            n.kind,
+                            NodeKind::Attribute | NodeKind::Public | NodeKind::PackageVisibility
+                        )
+                    })
                     .map_or(span.end, |n| n.origin.span.end)
             }
             _ => children
@@ -530,7 +536,9 @@ impl<'a> Definitions<'a> {
         let mut roots = Vec::new();
         if library || main.is_none() {
             roots.extend(self.names.iter().filter_map(|(path, &id)| {
-                (path.0.package == self.package && self.product.index.get(id).public).then_some(id)
+                (path.0.package == self.package
+                    && self.product.index.get(id).visibility.is_public())
+                .then_some(id)
             }));
         } else {
             roots.extend(main);

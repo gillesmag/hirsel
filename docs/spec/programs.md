@@ -19,15 +19,28 @@ written for ([MEM-24](budgets.md#mem-24-logical-charges)); in v1 that is `charge
 
 ### PROG-2: Visibility
 
-A definition is private to its module unless marked `pub`. A `pub` type exposes its
+An unmarked definition is private to its module, including all source and test files mapped
+to that module. A named function, constant or type marked `pkg` is visible throughout
+its defining package (name and major). A `pub` definition is also visible to consumers.
+Aliases and workspace membership give readers the same access as any other spelling of
+their package identity. A visible transparent type exposes its
 fields, variants and constructors, and may be wholly destructured anywhere it is visible,
 except that a resource is destructured only in its defining module
-([OWN-14](ownership.md#own-14-no-partial-moves)). A `pub opaque` type exposes its name and its published summary
+([OWN-14](ownership.md#own-14-no-partial-moves)). A `pub opaque` or `pkg opaque` type exposes its name and its published summary
 ([OWN-2](ownership.md#own-2-type-summaries)) only: outside its module its values cannot be
 constructed, destructured, matched on their fields or read field by field. Opaque types
+may use internal types in their representation and codec conversions. A public signature
+cannot expose a package-visible type. A package-visible signature can expose only names
+visible throughout its package. This covers parameter and result types, constant types,
+transparent fields and variant payloads, and aliases, including nested type arguments and
+expanded aliases. PROG-2 reports the offending reference and the narrower declaration.
+An inferred value of a transparent module-private record returned by a public function
+still permits field access. Function bodies and constant initializers may use internal names. Opaque types
 are how a library keeps an invariant ([MEM-18](memory.md#mem-18-pools-are-library-code)).
 
 ```hirsel
+pkg type DayCount = u32
+pkg cold fn days_in_week() -> DayCount { 7 }
 pub opaque type Month { n: u8 }
 pub fn month(n: u8) -> Option[Month] { if n >= 1 && n <= 12 { Some(Month(n: n)) } else { None } }
 ```

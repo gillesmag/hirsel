@@ -100,6 +100,7 @@ pub enum NodeKind {
     ScopedType,
     Constant,
     Public,
+    PackageVisibility,
     Opaque,
     Attribute,
     Generics,

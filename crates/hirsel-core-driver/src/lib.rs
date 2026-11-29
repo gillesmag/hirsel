@@ -894,10 +894,7 @@ impl Driver {
                 };
                 for r in &product.check.refusals {
                     let mut r = r.clone();
-                    keys.bind_site(&product.anchors, &mut r.primary);
-                    for cause in &mut r.causal {
-                        keys.bind_site(&product.anchors, &mut cause.site);
-                    }
+                    keys.bind_body_refusal(&product.anchors, &mut r);
                     result.diagnostics.push(r);
                 }
                 if let Some(r) = &product.check.resource_refusal {

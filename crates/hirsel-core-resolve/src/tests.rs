@@ -129,32 +129,6 @@ fn prog_8_lookup_failures_and_shadowed_reads_are_preserved() {
     assert_eq!(r.binders.len(), 1);
 }
 #[test]
-fn visibility_opaque_construction_and_no_call_labels() {
-    let (i, f) = fixture(&[
-        (
-            "lib",
-            "fn hidden() -> u64 { 0 }\npub opaque type Secret { n: u64 }\npub fn visible(x: u64) -> u64 { x }",
-        ),
-        (
-            "main",
-            "fn f() { lib.hidden(); lib.Secret(n: 1); lib.visible(x: 1) }",
-        ),
-    ]);
-    let r = run(&i, &f, 1, 0);
-    assert_eq!(
-        r.diagnostics
-            .iter()
-            .map(|d| d.rule.as_str())
-            .collect::<Vec<_>>(),
-        ["PROG-2", "PROG-2", "LANG-9"]
-    );
-    assert!(
-        r.names
-            .iter()
-            .any(|r| r.target == Target::Definition(def(&i, f[0].0, "visible")))
-    );
-}
-#[test]
 fn declaration_binders_and_contextual_variants_do_not_need_other_bodies() {
     let (i, f) = fixture(&[(
         "m",
@@ -1221,7 +1195,7 @@ fn prog_7_visibility_and_path_heads_report_actual_and_required_kinds() {
     );
     assert_eq!(
         r.diagnostics[0].required.as_deref(),
-        Some("public definition across module boundary")
+        Some("package-visible or public definition across module boundary")
     );
     assert_eq!(r.diagnostics[0].causal.len(), 1);
 }
@@ -1290,3 +1264,5 @@ fn clone_hook_occurrences_in_one_module_have_distinct_definitions() {
     let mut extended = index.clone();
     assert_eq!(extended.add_source(), SourceId(3));
 }
+
+include!("tests/visibility.rs");

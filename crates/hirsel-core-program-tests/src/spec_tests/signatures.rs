@@ -103,7 +103,7 @@ pub(super) fn check(fences: &[&Fence]) -> Vec<String> {
                 product
                     .index
                     .item_definition(file.module, file.file, ordinal as u32, item)
-                && product.index.get(id).public
+                && product.index.get(id).visibility.is_public()
                 && let Some(name) = item_name(item)
             {
                 items.insert(name, item);

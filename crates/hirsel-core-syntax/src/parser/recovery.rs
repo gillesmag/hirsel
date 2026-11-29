@@ -137,3 +137,23 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
         self.truncate_delimiters(outer);
     }
 }
+
+impl<const BORROWED: bool> Parser<'_, BORROWED> {
+    pub(super) fn item_start(&self) -> bool {
+        (ITEM_START.contains(&self.word(0))
+            || self.at(sym::PKG)
+                && matches!(
+                    self.word(1),
+                    sym::FN
+                        | sym::TYPE
+                        | sym::CONST
+                        | sym::RESOURCE
+                        | sym::SCOPED
+                        | sym::OPAQUE
+                        | sym::COLD
+                )
+            || (self.at(sym::COLD) && self.word(1) == sym::FN))
+            && !(self.at(sym::FN) && self.word(1) == sym::LPAREN)
+            && !(self.at(sym::SCOPED) && self.word(1) == sym::FN)
+    }
+}

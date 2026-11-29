@@ -39,3 +39,37 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
         Ok(codec_value)
     }
 }
+
+impl<const BORROWED: bool> Parser<'_, BORROWED> {
+    pub(super) fn visibility_and_cold(&mut self, c: &mut Nodes) -> Parsed<bool> {
+        let visibility = if self.eat(sym::PUB) {
+            Some(NodeKind::Public)
+        } else if self.eat(sym::PKG) {
+            Some(NodeKind::PackageVisibility)
+        } else {
+            None
+        };
+        if let Some(kind) = visibility {
+            c.push(self.node(self.pos - 1, kind, None, &[])?);
+            if self.at(sym::OPAQUE) {
+                if !matches!(self.word(1), sym::TYPE | sym::RESOURCE | sym::SCOPED) {
+                    return self.fail("LANG-5", "`opaque` requires a type declaration");
+                }
+                self.bump();
+                c.push(self.node(self.pos - 1, NodeKind::Opaque, None, &[])?);
+            }
+        }
+        // `cold` is contextual: it marks the function item that follows (LANG-8).
+        if self.at(sym::COLD) {
+            if self.word(1) != sym::FN {
+                return self.fail(
+                    "LANG-5",
+                    "`cold` stands only before `fn` in a function item",
+                );
+            }
+            self.bump();
+            c.push(self.node(self.pos - 1, NodeKind::Cold, None, &[])?);
+        }
+        Ok(visibility.is_some())
+    }
+}

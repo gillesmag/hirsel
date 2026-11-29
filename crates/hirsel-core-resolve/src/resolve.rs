@@ -478,8 +478,7 @@ impl<'a> Resolver<'a, '_> {
             self.record(n, ns, scope, name, construct, LookupResult::Missing);
             return None;
         };
-        let result = if d.site.module != self.module
-            && !d.public
+        let result = if !self.index.visible_from(d, self.module)
             && !self.derive_access(id)
             && !self.witness_access(id)
         {
@@ -497,10 +496,7 @@ impl<'a> Resolver<'a, '_> {
             );
             refusal.causal.push(Cause::declared(d.site));
             if matches!(result, LookupResult::Private(_)) {
-                refusal = refusal.with_comparison(
-                    "private definition",
-                    "public definition across module boundary",
-                );
+                refusal = self.private_reference(refusal, d);
             } else {
                 refusal = refusal.with_comparison(
                     "opaque type",

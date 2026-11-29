@@ -503,7 +503,17 @@ impl Query<'_> {
             return;
         };
         let definition = index.get(id);
-        if definition.opaque && definition.site.module != self.module {
+        let accessible = if variants {
+            index.representation_visible_from(definition, self.module)
+        } else {
+            definition.visibility.fields_visible_from(
+                index,
+                definition.site.module,
+                self.module,
+                definition.opaque,
+            )
+        };
+        if !accessible {
             return;
         }
         let names = if variants {
@@ -524,5 +534,5 @@ impl Query<'_> {
 
 fn visible(index: &NameIndex, from: ModuleId, id: DefinitionId) -> bool {
     let def = index.get(id);
-    def.public || def.site.module == from
+    index.visible_from(def, from)
 }
