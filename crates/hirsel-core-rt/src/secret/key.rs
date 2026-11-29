@@ -211,7 +211,7 @@ pub unsafe extern "C" fn hirsel_core_secret_wrap(
         }
         let len = secret.bytes.as_deref().map_or(0, |bytes| bytes.len()) as u64;
         if !crate::steps::take_work(context, table::AEAD, &[len], site) {
-            return crate::provider::CANCELLED;
+            return hirsel_rt_kernel::provider::Outcome::CANCELLED;
         }
         let args = KeyRequest {
             key: &kek,
@@ -244,7 +244,7 @@ pub unsafe extern "C" fn hirsel_core_secret_unwrap(
         };
         let blob = crate::tls::bytes(&*blob);
         if !crate::steps::take_work(context, table::AEAD, &[blob.len() as u64], site) {
-            return crate::provider::CANCELLED;
+            return hirsel_rt_kernel::provider::Outcome::CANCELLED;
         }
         let len = hirsel_core_net::key_wrap::unwrapped_len(blob).unwrap_or(0);
         let charge = match admit((*context).current.payer(), requested.send(), len as u64) {
@@ -335,7 +335,7 @@ pub unsafe extern "C" fn hirsel_core_secret_sign(
         }
         let msg_len = (*msg).len as u64;
         if !crate::steps::take_work(context, alg.work(), &[msg_len], site) {
-            return crate::provider::CANCELLED;
+            return hirsel_rt_kernel::provider::Outcome::CANCELLED;
         }
         #[cfg(feature = "record")]
         let random_id = if crate::tape::owns(&*provider) {
@@ -394,7 +394,7 @@ unsafe fn secret_aead(
         };
         let units = [(*aad).len as u64, (*bytes).len as u64];
         if !crate::steps::take_work(context, table::AEAD, &units, site) {
-            return crate::provider::CANCELLED;
+            return hirsel_rt_kernel::provider::Outcome::CANCELLED;
         }
         let input = AeadInput {
             alg,

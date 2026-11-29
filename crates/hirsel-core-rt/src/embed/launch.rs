@@ -10,7 +10,7 @@ use crate::{
         STDOUT, TASKS,
     },
     os::{OsProvider, hirsel_core_os_directory_ops},
-    provider::{CANCELLED, deliver},
+    provider::deliver,
     run_stop::{Execution, ExecutionScope},
 };
 use hirsel_core_ids::launch::Metadata;
@@ -117,7 +117,7 @@ unsafe extern "C" fn embed_stop_abort(
         .unwrap()
         .tokens
         .remove(&token);
-    CANCELLED
+    Outcome::CANCELLED
 }
 
 // ---------------------------------------------------------------------------

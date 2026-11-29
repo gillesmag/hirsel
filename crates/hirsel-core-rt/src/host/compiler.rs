@@ -345,7 +345,7 @@ pub(crate) unsafe fn abort(row: &mut Request) -> Outcome {
             drop(removed);
         }
     }
-    crate::provider::CANCELLED
+    hirsel_rt_kernel::provider::Outcome::CANCELLED
 }
 
 #[cfg(test)]

@@ -1,5 +1,5 @@
 //! Capture one synchronous opaque media operation at the unit's replay point.
-use crate::provider::MEDIA_CAPTURE;
+use hirsel_core_ids::host_op::MEDIA_CAPTURE;
 use hirsel_rt_kernel::{
     Context,
     provider::{Buffer, Outcome, Provider, Request, STEP_DONE, Step},

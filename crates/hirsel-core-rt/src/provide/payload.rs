@@ -47,7 +47,7 @@ pub unsafe extern "C" fn hirsel_core_call_payload_prefix(
         let out = &mut *out;
         if out.capacity.saturating_sub(out.len) < count {
             causes::record(&mut *context, cause::Cause::new(cause::BOUNDS, site));
-            return CANCELLED;
+            return Outcome::CANCELLED;
         }
         if count != 0 {
             ptr::copy_nonoverlapping(from.as_ptr(), out.data.add(out.len), count);

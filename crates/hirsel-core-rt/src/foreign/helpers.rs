@@ -184,7 +184,9 @@ impl Helpers {
         let outcome = unsafe {
             tasks::provider_operation(context, &provider, &mut request, Some(&mut issued))
         };
-        if outcome.status == provider::CANCELLED.status && issued.is_some() {
+        if outcome.status == hirsel_rt_kernel::provider::Outcome::CANCELLED.status
+            && issued.is_some()
+        {
             // SAFETY: the task owns its cause cell again after delivery.
             unsafe { tasks::check_cancel(context, site) };
         }
@@ -293,7 +295,7 @@ impl Shared {
             let outcome = unsafe {
                 if cancelled {
                     invocation.rollback();
-                    provider::CANCELLED
+                    hirsel_rt_kernel::provider::Outcome::CANCELLED
                 } else {
                     #[cfg(feature = "prof")]
                     let _interval = {
@@ -394,7 +396,7 @@ unsafe extern "C" fn abort(raw: *mut u8, _: *mut Request, _: u64, _: u8) -> Outc
         (*link.0).outside.take();
         state.wake_first();
     }
-    provider::CANCELLED
+    hirsel_rt_kernel::provider::Outcome::CANCELLED
 }
 
 pub(super) fn request(operation: u8, site: u64) -> Request {

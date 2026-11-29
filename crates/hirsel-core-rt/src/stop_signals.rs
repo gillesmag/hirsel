@@ -1,9 +1,6 @@
 //! The live Process provider. A self-pipe relay takes Unix signal delivery into
 //! the scheduler's ordinary provider readiness path.
-use crate::{
-    entry::ProcessOperations,
-    provider::{CANCELLED, deliver},
-};
+use crate::{entry::ProcessOperations, provider::deliver};
 use hirsel_rt_kernel::host::sys::{self, Notice};
 use hirsel_rt_kernel::provider::{Outcome, Provider, Request, STEP_PENDING, Step, Wait};
 
@@ -255,5 +252,5 @@ unsafe extern "C" fn abort(state: *mut u8, _: *mut Request, token: u64, _: u8) -
         .unwrap()
         .tokens
         .remove(&token);
-    CANCELLED
+    Outcome::CANCELLED
 }

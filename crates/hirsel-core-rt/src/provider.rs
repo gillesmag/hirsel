@@ -97,14 +97,6 @@ pub(crate) unsafe fn clock(
     }
 }
 
-/// The failure of an operation that ended before issue.
-pub(crate) const CANCELLED: Outcome = Outcome {
-    value: 0,
-    error: IoError::OK,
-    written: 0,
-    status: 1,
-    kind: 0,
-};
 /// Run one operation through C, W, I and D. Returns the outcome `deliver`
 /// returned and records in `issued` the one the provider produced (issue,
 /// resume or abort); or returns Cancelled, recording nothing, when the
@@ -171,7 +163,7 @@ unsafe fn admit<const RETURNABLE: bool>(
         let operation = (*request).operation;
         if cancellation_point(operation) {
             if crate::tasks::check_cancel(context, site) != 0 {
-                return Some(CANCELLED);
+                return Some(Outcome::CANCELLED);
             }
             let request = &*request;
             if (operation == RANDOM && request.buffer.capacity == 0)
@@ -186,7 +178,7 @@ unsafe fn admit<const RETURNABLE: bool>(
                         .is_none())
             {
                 causes::record(&mut *context, cause::Cause::new(cause::BOUNDS, site));
-                return Some(CANCELLED);
+                return Some(Outcome::CANCELLED);
             }
         }
         if operation == ZERO_AT {
@@ -276,7 +268,7 @@ unsafe fn admit<const RETURNABLE: bool>(
         outcome.map(|o| {
             if o.error.tag == crate::provide::random::TAPE_BOUNDS {
                 causes::record(&mut *context, cause::Cause::new(cause::BOUNDS, site));
-                CANCELLED
+                Outcome::CANCELLED
             } else {
                 o
             }

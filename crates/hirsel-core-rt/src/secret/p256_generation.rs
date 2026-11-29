@@ -1,7 +1,7 @@
 //! The host provider publishes a designation and point. Only the Secret table
 //! retains the private document, and the replay provider never creates one.
 use super::{key::*, *};
-use crate::provider::{CANCELLED, MEDIA_P256_KEY};
+use crate::provider::MEDIA_P256_KEY;
 use hirsel_core_net::p256_key::{self, DOCUMENT_LEN, PUBLIC_LEN};
 use hirsel_rt_kernel::cause;
 
@@ -92,7 +92,7 @@ pub unsafe extern "C" fn hirsel_core_secret_p256_key(
                 use hirsel_rt_kernel::cause::Cause;
                 use hirsel_rt_kernel::causes;
                 causes::record(&mut *context, Cause::new(cause::BOUNDS, site));
-                return CANCELLED;
+                return Outcome::CANCELLED;
             };
             let result = store_sealed(context, policy, Some(secret_bytes(document)), charge, None);
             append_point(&mut *public, &point);

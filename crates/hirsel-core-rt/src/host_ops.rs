@@ -30,7 +30,7 @@ pub(crate) unsafe fn refused(context: *mut Context, site: u64, errno: i32) -> Ou
         crate::process::deny_describe_capability(context);
         crate::tasks::before_provider_entry();
         if crate::tasks::check_cancel(context, site) != 0 {
-            return CANCELLED;
+            return Outcome::CANCELLED;
         }
     }
     Outcome {

@@ -84,6 +84,17 @@ pub struct Outcome {
     pub kind: u8,
 }
 
+impl Outcome {
+    /// The failure of an operation that ended before issue.
+    pub const CANCELLED: Self = Self {
+        value: 0,
+        error: IoError::OK,
+        written: 0,
+        status: 1,
+        kind: 0,
+    };
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Wait {

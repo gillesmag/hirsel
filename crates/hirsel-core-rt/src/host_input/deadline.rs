@@ -113,7 +113,7 @@ unsafe fn sample(
         }
         let mut bytes = at.to_ne_bytes();
         let mut r = Request {
-            operation: crate::provider::SLEEP_UNTIL,
+            operation: hirsel_core_ids::host_op::SLEEP_UNTIL,
             mode: 0,
             handle: clock,
             path: ptr::null(),

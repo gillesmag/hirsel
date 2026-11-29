@@ -383,7 +383,7 @@ pub extern "C" fn hirsel_core_test_ready_wait_backing() -> ReadyWaitBacking {
         let mut task = run.all;
         while let Some(reader) = task.as_ref() {
             if reader.state == State::Provider
-                && (*(*reader.operation).request).operation == crate::provider::RECV_READY
+                && (*(*reader.operation).request).operation == hirsel_core_ids::host_op::RECV_READY
             {
                 backing.readers += 1;
                 backing.stacks += usize::from(reader.stack.is_some());
@@ -1470,7 +1470,7 @@ unsafe fn delivered(
             // pending and unshielded; observing it records the cause.
             let observed = check_cancel(context, (*request).site);
             debug_assert_eq!(observed, 1);
-            return crate::provider::CANCELLED;
+            return hirsel_rt_kernel::provider::Outcome::CANCELLED;
         };
         if let Some(issued) = issued {
             *issued = Some(outcome);
@@ -1647,7 +1647,7 @@ unsafe fn mark_parked(task: *mut Task) {
             };
             let reason = if matches!(
                 (*(*op).request).operation,
-                crate::provider::SLEEP_UNTIL | crate::provider::SLEEP_UNTIL_WALL
+                hirsel_core_ids::host_op::SLEEP_UNTIL | hirsel_core_ids::host_op::SLEEP_UNTIL_WALL
             ) {
                 Reason::Timer
             } else {

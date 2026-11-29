@@ -1,5 +1,5 @@
 //! Synchronous packet operations over already expanded keys.
-use crate::{media, provider::CANCELLED};
+use crate::media;
 use hirsel_core_net::{
     packet_aead::{self, PacketError, PacketLengths},
     packet_protection::{Aad, Algorithm},
@@ -15,7 +15,7 @@ unsafe fn fault(context: &mut Context, site: u64) -> Outcome {
     use hirsel_rt_kernel::causes;
     // SAFETY: the adapter supplies the running context and its call site.
     unsafe { causes::record(context, Cause::new(cause::BOUNDS, site)) };
-    CANCELLED
+    Outcome::CANCELLED
 }
 
 fn result(answer: Result<usize, PacketError>) -> Outcome {

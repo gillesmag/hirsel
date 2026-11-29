@@ -1,9 +1,6 @@
 //! A KeyShare carries its registry ticket until drop or the constructor's verdict.
 use super::*;
-use crate::{
-    host_file,
-    provider::{CANCELLED, MEDIA_KEY_SHARE},
-};
+use crate::{host_file, provider::MEDIA_KEY_SHARE};
 use hirsel_core_net::{
     agreement_registry::ShareTicket,
     key_agreement::{Group, KeyShare},
@@ -122,7 +119,7 @@ pub unsafe extern "C" fn hirsel_core_secret_key_share(
                     use hirsel_rt_kernel::cause::Cause;
                     use hirsel_rt_kernel::causes;
                     causes::record(&mut *context, Cause::new(cause::BOUNDS, site));
-                    return CANCELLED;
+                    return Outcome::CANCELLED;
                 }
             };
             let mut buffer = *public;

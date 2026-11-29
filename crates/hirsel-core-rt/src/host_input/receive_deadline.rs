@@ -41,7 +41,7 @@ impl ReceiveDeadline {
             if recorded {
                 let observed = crate::host_ops::hirsel_core_host_clock(
                     context,
-                    crate::provider::MONO_NS,
+                    hirsel_core_ids::host_op::MONO_NS,
                     self.clock,
                     ptr::null_mut(),
                     0,
@@ -96,7 +96,7 @@ unsafe fn channel_deadline(
 
         let mut bytes = at.to_ne_bytes();
         let mut request = hirsel_rt_kernel::provider::Request {
-            operation: crate::provider::SLEEP_UNTIL,
+            operation: hirsel_core_ids::host_op::SLEEP_UNTIL,
             mode: 0,
             handle,
             path: ptr::null(),

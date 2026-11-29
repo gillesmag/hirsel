@@ -983,7 +983,7 @@ pub unsafe extern "C" fn hirsel_core_host_send_secret(
         if !hirsel_core_net::marks::well_formed(mark_words, (*wire).len, handles.len()) {
             // A fault of the program, as an out-of-bounds index (TLS-5).
             hirsel_rt_kernel::causes::record(&mut *context, cause::Cause::new(cause::BOUNDS, site));
-            return CANCELLED;
+            return Outcome::CANCELLED;
         }
         // A served Net's stream was verified by its server, so it never
         // satisfies a granted Secret (TLS-5, NOTES 6).

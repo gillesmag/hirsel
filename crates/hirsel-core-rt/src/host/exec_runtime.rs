@@ -477,7 +477,7 @@ pub unsafe extern "C" fn hirsel_core_exec_wait(
             crate::process::deny_describe_capability(context);
             crate::tasks::before_provider_entry();
             if crate::tasks::check_cancel(context, site) != 0 {
-                return CANCELLED;
+                return Outcome::CANCELLED;
             }
             if !crate::provide::socket_live(&proc.provider, proc.handle) {
                 return crate::provide::withdrawn(context, site);
@@ -518,7 +518,7 @@ pub unsafe extern "C" fn hirsel_core_exec_signal(
             crate::process::deny_describe_capability(context);
             crate::tasks::before_provider_entry();
             if crate::tasks::check_cancel(context, site) != 0 {
-                return CANCELLED;
+                return Outcome::CANCELLED;
             }
             if !crate::provide::socket_live(&proc.provider, proc.handle) {
                 return crate::provide::withdrawn(context, site);

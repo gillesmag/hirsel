@@ -1114,7 +1114,7 @@ unsafe fn held<'a>(context: *mut Context, key: u64) -> Option<(&'a Cell, *mut u8
 pub(crate) unsafe fn withdrawn(context: *mut Context, site: u64) -> Outcome {
     // SAFETY: a running context records the cause.
     unsafe { causes::record(&mut *context, cause::Cause::new(cause::BOUNDS, site)) };
-    CANCELLED
+    Outcome::CANCELLED
 }
 
 /// `provide.clock(start_mono_ns, start_wall_ms) -> (Clock, ClockHand)`.
@@ -1424,7 +1424,7 @@ pub unsafe extern "C" fn hirsel_core_call_secret(
             .and_then(|secrets| secrets.get(i as usize).cloned());
         let Some(secret) = secret else {
             causes::record(&mut *context, cause::Cause::fail(Default::default(), site));
-            return CANCELLED;
+            return Outcome::CANCELLED;
         };
         crate::secret::designate(context, secret)
     }
@@ -1554,7 +1554,7 @@ pub unsafe extern "C" fn hirsel_core_port_reply(
         drop(p);
         // SAFETY: the server's running context records its failure.
         unsafe { causes::record(&mut *context, cause::Cause::fail(Default::default(), site)) };
-        return CANCELLED;
+        return Outcome::CANCELLED;
     }
     let live = p
         .calls
@@ -1581,7 +1581,7 @@ pub unsafe extern "C" fn hirsel_core_port_reply(
         ready_all(token.into_iter().collect());
         // SAFETY: the server's running context records its failure.
         unsafe { causes::record(&mut *context, cause::Cause::fail(Default::default(), site)) };
-        return CANCELLED;
+        return Outcome::CANCELLED;
     };
     let mut outcome = outcome;
     let kind = match (p.vocab, tag) {

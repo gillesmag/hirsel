@@ -214,7 +214,7 @@ unsafe fn connect(
         {
             if crate::tasks::check_cancel(context, site) != 0 {
                 net::hirsel_core_socket_drop(context, key);
-                return CANCELLED;
+                return Outcome::CANCELLED;
             }
             let cache = crate::os_tls::Cache::run(&*state.run);
             // The first System call can read files. Load them on the caller's
