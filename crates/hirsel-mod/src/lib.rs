@@ -14,7 +14,7 @@ mod write;
 pub use read::{
     ACTIVATOR, BindingCandidate, BindingTable, Descriptor, Malformed, Module, RegistrationKind,
 };
-pub use rows::ROWS;
+pub use rows::{ROWS, private_runner_row};
 
 #[cfg(test)]
 hirsel_guard::install!();

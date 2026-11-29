@@ -117,3 +117,50 @@ fn resolved_entry_stays_with_its_installation_through_replacement() {
     drop(slot);
     assert_eq!((loader.installed(), loader.retired()), (0, 0));
 }
+
+#[test]
+fn guest_loaders_refuse_private_runner_rows() {
+    let installer = ServingInstaller::new(Config {
+        mask: Mask::of(&[Class::Pure, Class::Metered, Class::Task, Class::Provider]),
+        ..config()
+    })
+    .unwrap();
+    let loader = installer.loader();
+    let rows = hirsel_mod::ROWS
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| hirsel_mod::private_runner_row(*i as u32));
+    let mut checked = Vec::new();
+    for (index, &(symbol, _)) in rows {
+        checked.push(symbol);
+        let row = index as u32;
+        let mut program = image(u64::from(row));
+        program.imports[0] = Import::Row(row);
+        let key = program.header.key();
+        let bytes = program.encode();
+        let before = loader.installed();
+        let direct = loader.load_entry_raw(&bytes, &IDENTITY, &Leaf::DIGEST, Leaf::WAITS, true);
+        let workshop = loader.admit_module(&bytes);
+        assert_eq!(
+            (direct.err(), workshop.err()),
+            (Some(Refusal::Import(row)), Some(Refusal::Import(row))),
+            "{symbol}"
+        );
+        assert_eq!(loader.installed(), before);
+        let digest = hirsel_mod::digest(&bytes);
+        assert_eq!(
+            installer.install(&bytes, ContentHash([0; 32])).err(),
+            Some(Refusal::NotAdmitted)
+        );
+        assert_eq!(loader.installed(), before);
+        let _installed = installer.install(&bytes, digest).unwrap();
+        loader.admit(key, digest);
+        assert_eq!(
+            loader
+                .load_by_key(&key, &IDENTITY, &Leaf::DIGEST, Leaf::WAITS, true)
+                .err(),
+            Some(Refusal::Import(row))
+        );
+    }
+    assert_eq!(checked, ["hirsel_core_front_session"]);
+}

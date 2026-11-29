@@ -19,8 +19,12 @@ pub struct PackedImage {
 }
 
 impl PackedImage {
-    pub fn open(loader: &Loader, bytes: &[u8]) -> Result<Self, Refusal> {
-        let installed = loader.image(bytes, true)?;
+    pub fn open(
+        installer: &hirsel_code::ServingInstaller,
+        bytes: &[u8],
+        assembly_digest: hirsel_core_ids::ContentHash,
+    ) -> Result<Self, Refusal> {
+        let installed = installer.install(bytes, assembly_digest)?;
         let bindings = installed.bindings(bytes)?.ok_or(Refusal::NoEntry)?;
         if bindings.schema.is_none() {
             return Err(Refusal::Mismatch("Store schema"));

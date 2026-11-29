@@ -51,6 +51,15 @@ pub fn config(
     )
 }
 
+/// Start a launcher-owned pool with authority to install admitted serving images.
+pub fn start_serving(config: Config) -> Result<&'static hirsel_code::ServingInstaller, Refused> {
+    let installer = Box::leak(Box::new(
+        hirsel_code::ServingInstaller::new(config).map_err(Refused::Loader)?,
+    ));
+    pools::register(installer.loader())?;
+    Ok(installer)
+}
+
 /// A fault in loaded code, as the host reports it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Report {

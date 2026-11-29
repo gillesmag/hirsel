@@ -102,6 +102,11 @@ pub fn loader_handle(loader: &Loader) -> Option<u64> {
 pub fn start(config: Config) -> Result<&'static Loader, Refused> {
     let loader: &'static Loader =
         Box::leak(Box::new(Loader::new(config).map_err(Refused::Loader)?));
+    register(loader)?;
+    Ok(loader)
+}
+
+pub(super) fn register(loader: &'static Loader) -> Result<(), Refused> {
     let (low, high) = loader.text_band();
     let (data_low, data_high) = loader.data_band();
     runtime::install_ops();
@@ -121,7 +126,7 @@ pub fn start(config: Config) -> Result<&'static Loader, Refused> {
         hirsel_rt_kernel::fiber::arm_code,
     )
     .map_err(Refused::Signals)?;
-    Ok(loader)
+    Ok(())
 }
 
 /// The loader's PC lookup in the shape the runtime calls.

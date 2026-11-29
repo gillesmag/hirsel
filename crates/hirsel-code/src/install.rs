@@ -129,6 +129,7 @@ impl Loader {
         slab: &mut Slab,
         module: &Module<'_>,
         digest: ContentHash,
+        private_runner_row: Option<u32>,
     ) -> Result<Arc<Image>, Refusal> {
         let shared = &*self.0;
         let config = &shared.config;
@@ -234,6 +235,7 @@ impl Loader {
         };
         let serial = room.slab.installs;
         let image = Arc::new(Image {
+            private_runner_row,
             shared: self.0.clone(),
             digest,
             cohort: Some(cohort),

@@ -30,8 +30,8 @@ fn dormant_dispatch_places() {
         None,
     )
     .unwrap();
-    let loader = place_loader();
-    loader.admit_module(&bytes).unwrap();
+    let loader = place_installer().loader();
+
     loader.admit_module(&caller).unwrap();
     let (identity, revision) = checked_schema(&caller_entry(loader, &caller, "schema_word"));
     let compute = caller_entry(loader, &caller, "exercise_compute");
@@ -39,7 +39,7 @@ fn dormant_dispatch_places() {
         identity: &identity,
         revision: Some(&revision),
     };
-    let image = PackedImage::open(loader, &bytes).unwrap();
+    let image = PackedImage::open(place_installer(), &bytes, hirsel_mod::digest(&bytes)).unwrap();
     ContainedWorker::scope(|worker| {
         let install = |worker: &mut ContainedWorker| {
             let slot = PackedSlot::new(loader).unwrap();

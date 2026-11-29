@@ -44,6 +44,14 @@ fn hash_at(bytes: &[u8], at: usize) -> ContentHash {
 }
 
 impl<'a> Module<'a> {
+    /// First import reserved to the launcher's serving installer.
+    pub fn private_runner_import(&self) -> Option<u32> {
+        self.imports().find_map(|import| match import {
+            crate::Import::Row(row) if crate::private_runner_row(row) => Some(row),
+            _ => None,
+        })
+    }
+
     pub fn parse(bytes: &'a [u8]) -> Result<Self, Malformed> {
         if bytes.len() < HEADER {
             return Err(Malformed::Header);

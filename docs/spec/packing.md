@@ -456,6 +456,15 @@ host, so a module cannot call a row its mask excludes. Admitting a root on the
 running Unit pool and receiving its retirement are host operations excluded from
 every Place import mask.
 
+Ordinary Loader grants exclude Runner-only rows, including `front_session`, even
+when their pool admits Provider. The same exclusion applies to workshop loads,
+prelinked code and lookups of an image already installed. The signed prelinked
+directory names each image's runtime imports. Only the launcher holds the
+serving installation authority for its pool. It installs the image assembled
+from the admitted recipe, by digest. Release admission checks each private call
+in its defining toolchain Runner module before assembly. Native installation
+needs no module provenance. A Loader grant cannot issue this authority.
+
 A kind 1 import binds only when the host image holds that instance digest under the
 module's `abi` and policy; otherwise the load is refused `Unbound(instance)`.
 

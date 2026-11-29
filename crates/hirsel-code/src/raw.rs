@@ -77,6 +77,9 @@ impl Loader {
     /// Returns `(key, digest)`.
     pub fn admit_module(&self, bytes: &[u8]) -> Result<(ContentHash, ContentHash), Refusal> {
         let module = Module::parse(bytes).map_err(Refusal::Malformed)?;
+        if let Some(row) = module.private_runner_import() {
+            return Err(Refusal::Import(row));
+        }
         let key = module.header.key();
         let digest = hirsel_mod::digest(bytes);
         let owned: Arc<[u8]> = Arc::from(bytes);
@@ -128,6 +131,9 @@ impl Loader {
         }
         let live = slab.images.get(&digest).and_then(|held| held.1.upgrade());
         if let Some(image) = live {
+            if let Some(row) = image.private_runner_row {
+                return Err(Refusal::Import(row));
+            }
             let code = want.code(image.clone())?;
             shared.settled(slab, image, flush)?;
             return Ok(code);
@@ -135,7 +141,7 @@ impl Loader {
         let bytes = slab.admitted_bytes.get(&digest).cloned();
         drop(slab);
         let bytes = bytes.ok_or(Refusal::NotAdmitted)?;
-        want.code(self.load_image(&bytes, digest, Some(&want), flush)?)
+        want.code(self.load_image(&bytes, digest, Some(&want), flush, None)?)
     }
 
     /// The entry `(identity, signature, waits)` of the module `bytes` (PACK-14). Every
@@ -154,7 +160,7 @@ impl Loader {
             waits,
         };
         let digest = hirsel_mod::digest(bytes);
-        want.code(self.load_image(bytes, digest, Some(&want), flush)?)
+        want.code(self.load_image(bytes, digest, Some(&want), flush, None)?)
     }
 
     /// The live image whose text holds `pc`, counted. The PC table row names it, so
@@ -189,11 +195,12 @@ impl Loader {
             (contains(image.text, image.text_bytes, entry)
                 || contains(image.data, image.data_bytes, descriptor))
             .then(|| {
-                image.entries.iter().any(|row| {
-                    row.role.bindable()
-                        && row.descriptor != 0
-                        && (row.address, row.descriptor) == (entry, descriptor)
-                })
+                image.check_imports(self.0.config.mask).is_ok()
+                    && image.entries.iter().any(|row| {
+                        row.role.bindable()
+                            && row.descriptor != 0
+                            && (row.address, row.descriptor) == (entry, descriptor)
+                    })
             })
         })
     }

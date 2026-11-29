@@ -21,6 +21,8 @@ mod fixup;
 mod host;
 mod install;
 mod raw;
+mod serving;
+pub use serving::ServingInstaller;
 mod retire;
 mod runs;
 mod slot;
@@ -137,6 +139,8 @@ pub struct Prelinked {
     /// The module key and the module digest of the release it was built from.
     pub key: ContentHash,
     pub digest: ContentHash,
+    /// Runtime import rows certified by the signed image directory.
+    pub imports: &'static [u32],
     /// The address of its text.
     pub text: usize,
     /// Linked code and data ranges, including private functions and descriptors.
@@ -145,6 +149,21 @@ pub struct Prelinked {
     pub data_bytes: usize,
     /// The compiler's signed entry directory with final addresses.
     pub entries: &'static [PrelinkedEntry],
+}
+
+impl Prelinked {
+    fn check_imports(&self, mask: Mask) -> Result<(), Refusal> {
+        for row in self.imports {
+            if hirsel_mod::private_runner_row(*row)
+                || !hirsel_mod::ROWS
+                    .get(*row as usize)
+                    .is_some_and(|&(_, class)| mask.admits(class))
+            {
+                return Err(Refusal::Import(*row));
+            }
+        }
+        Ok(())
+    }
 }
 
 pub struct PrelinkedEntry {
@@ -299,6 +318,7 @@ impl Image {
 
 /// One installed module.
 struct Image {
+    private_runner_row: Option<u32>,
     shared: Arc<Shared>,
     digest: ContentHash,
     /// Its cohort; a prelinked image has none.
@@ -593,7 +613,8 @@ impl Loader {
     /// The image of the module `bytes`, installed and published.
     pub fn image(&self, bytes: &[u8], flush: bool) -> Result<Installed, Refusal> {
         let digest = hirsel_mod::digest(bytes);
-        self.load_image(bytes, digest, None, flush).map(Installed)
+        self.load_image(bytes, digest, None, flush, None)
+            .map(Installed)
     }
 
     /// The image of the module `bytes`, whose digest is `digest`, installed and
@@ -605,6 +626,7 @@ impl Loader {
         digest: ContentHash,
         want: Option<&Want<'_>>,
         flush: bool,
+        serving: Option<&ServingInstaller>,
     ) -> Result<Arc<Image>, Refusal> {
         let shared = &*self.0;
         let config = &shared.config;
@@ -619,12 +641,18 @@ impl Loader {
         if header.policy != config.policy {
             return Err(Refusal::Mismatch("policy"));
         }
+        let private_runner_row = module.private_runner_import();
+        if serving.is_none()
+            && let Some(row) = private_runner_row
+        {
+            return Err(Refusal::Import(row));
+        }
         if config.band_bytes == 0 {
             return self.prelinked_image(&header.key(), want);
         }
         let mut slab = shared.slab.lock().unwrap();
         let _ = shared.reclaim(&mut slab);
-        if slab.admitted.get(&header.key()) != Some(&digest) {
+        if serving.is_none() && slab.admitted.get(&header.key()) != Some(&digest) {
             return Err(Refusal::NotAdmitted);
         }
         if slab.quarantined.contains(&digest) {
@@ -641,7 +669,7 @@ impl Loader {
         let held = slab.images.get(&digest).and_then(|held| held.1.upgrade());
         let image = match held {
             Some(held) => held,
-            None => self.install(&mut slab, &module, digest)?,
+            None => self.install(&mut slab, &module, digest, private_runner_row)?,
         };
         shared.settled(slab, image, flush)
     }
@@ -660,6 +688,7 @@ impl Loader {
         let config = &self.0.config;
         let held = config.prelinked.iter().find(|held| held.key == *key);
         let held = held.ok_or(Refusal::NotPrelinked)?;
+        held.check_imports(config.mask)?;
         let has = |want: &Want<'_>| held.entries.iter().any(|row| row.matches(want));
         if want.is_some_and(|want| !has(want)) {
             return Err(Refusal::NoEntry);
@@ -678,6 +707,7 @@ impl Loader {
         }
         let serial = slab.installs;
         let image = Arc::new(Image {
+            private_runner_row: None,
             shared: self.0.clone(),
             digest: held.digest,
             cohort: None,

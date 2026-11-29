@@ -95,7 +95,7 @@ macro_rules! rows {
             hirsel_core_frame_refund Metered,
             hirsel_core_free_box Metered,
             hirsel_core_free_value Metered,
-            hirsel_core_front_session Provider,
+            hirsel_core_front_session Provider Runner,
             hirsel_core_glue_cut Metered,
             hirsel_core_glue_mark Metered,
             hirsel_core_glue_pop Metered,
@@ -338,10 +338,18 @@ macro_rules! rows {
 }
 
 macro_rules! table {
-    ($($symbol:ident $class:ident,)*) => {
+    (@private Runner) => { true };
+    (@private) => { false };
+    ($($symbol:ident $class:ident $($authority:ident)?,)*) => {
         /// Every runtime symbol loaded code may import, sorted by symbol.
         pub const ROWS: &[(&str, $crate::Class)] =
             &[$((stringify!($symbol), $crate::Class::$class)),*];
+        const RUNNER_ONLY: &[bool] = &[$(table!(@private $($authority)?)),*];
     };
 }
 rows!(table);
+
+/// Whether this import requires launcher authority to install a serving image.
+pub fn private_runner_row(row: u32) -> bool {
+    RUNNER_ONLY.get(row as usize).copied().unwrap_or(false)
+}

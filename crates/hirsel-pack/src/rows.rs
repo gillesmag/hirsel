@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 use crate::row_address::address;
 
 macro_rules! addresses {
-    ($($symbol:ident $class:ident,)*) => {
+    ($($symbol:ident $class:ident $($authority:ident)?,)*) => {
         vec![$(address!($symbol)),*]
     };
 }

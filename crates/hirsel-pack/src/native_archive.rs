@@ -25,7 +25,7 @@ macro_rules! allowed {
     };
 }
 macro_rules! addresses {
-    ($($symbol:ident $class:ident,)*) => { vec![$(allowed!($symbol $class)),*] };
+    ($($symbol:ident $class:ident $($authority:ident)?,)*) => { vec![$(allowed!($symbol $class)),*] };
 }
 fn address(index: u32) -> Option<usize> {
     static ROWS: OnceLock<Vec<Option<usize>>> = OnceLock::new();

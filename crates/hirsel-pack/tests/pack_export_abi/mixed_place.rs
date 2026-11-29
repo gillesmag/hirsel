@@ -100,12 +100,12 @@ fn compile(
     }
 }
 
-fn place_loader() -> &'static Loader {
-    static LOADER: OnceLock<&'static Loader> = OnceLock::new();
+fn place_installer() -> &'static hirsel_code::ServingInstaller {
+    static LOADER: OnceLock<&'static hirsel_code::ServingInstaller> = OnceLock::new();
     LOADER.get_or_init(|| {
         let mask =
             hirsel_mod::Mask::of(&[Class::Pure, Class::Metered, Class::Task, Class::Provider]);
-        hirsel_pack::start(hirsel_pack::config(
+        hirsel_pack::start_serving(hirsel_pack::config(
             0,
             mask,
             256 << 20,
@@ -143,7 +143,7 @@ fn closed_generic_registration_keys() {
             let module = Module::parse(&bytes).unwrap();
             let entry = module.entries().next().unwrap();
             assert_eq!(entry.role, hirsel_mod::EntryRole::Activation);
-            let loader = place_loader();
+            let loader = place_installer().loader();
             loader.admit_module(&bytes).unwrap();
             let installed = loader.image(&bytes, true).unwrap();
             let ptr = installed.descriptor(&entry.identity).unwrap();
@@ -263,9 +263,14 @@ fn exercise_mixed_place(pool: &hirsel_core_rt::HostPool) {
         );
 
         use RegistrationKind::{Compute, FencedAttempt, Granted, Query, Transact};
-        let loader = place_loader();
-        loader.admit_module(&bytes).unwrap();
-        let image = hirsel_pack::packed_place::PackedImage::open(loader, &bytes).unwrap();
+        let loader = place_installer().loader();
+
+        let image = hirsel_pack::packed_place::PackedImage::open(
+            place_installer(),
+            &bytes,
+            hirsel_mod::digest(&bytes),
+        )
+        .unwrap();
         assert_eq!(image.registration(), &root);
         let slot = hirsel_pack::packed_place::PackedSlot::new(loader).unwrap();
         // The registration has a checked descriptor too, but it is not the

@@ -755,6 +755,7 @@ fn a_loader_without_a_slab_gives_prelinked_code_and_refuses_every_other_key() {
     let prelinked = vec![Prelinked {
         key: key(&held),
         digest: hirsel_mod::digest(&held),
+        imports: Box::leak(Box::new([hirsel_mod::row("hirsel_core_alloc").unwrap()])),
         text: double as *const () as usize,
         text_bytes: 1,
         data: 0,
