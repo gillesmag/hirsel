@@ -3,12 +3,16 @@ fn span(input: Bytes, r: codec.Span) -> Bytes {
 }
 
 fn route(e: Endpoint, h: codec.Header, from: Addr, wire: Bytes) -> Option[u64] {
-    let dcid = list.slice(wire, h.destination.at, h.destination.at + h.destination.len)
+    // RFC 8999 allows longer CIDs in Version Negotiation. No local route can match.
+    if h.destination.len > 20 {
+        return None
+    }
+    let dcid = cid_key(list.slice(wire, h.destination.at, h.destination.at + h.destination.len))
     if let Some(i) = map.get(e.cids, dcid) {
         return Some(i)
     }
     if h.kind == Initial {
-        if let Some(i) = map.get(e.initial_cids, (from, clone(dcid))) {
+        if let Some(i) = map.get(e.initial_cids, (from, dcid)) {
             return Some(i)
         }
     }
@@ -115,7 +119,7 @@ fn receive_existing(mut e: Endpoint, i: u64, now: u64, from: Addr, ecn: u8, data
     let mut newly_established = false
     let mut wake_slot = false
     let mut is_draining = false
-    let mut released: List[Bytes] = list.new()
+    let mut released: List[CidKey] = list.new()
     if let Some(mut c) = e.connections[i] {
         let before = established(c)
         let awaiting = match c.side {
@@ -131,7 +135,7 @@ fn receive_existing(mut e: Endpoint, i: u64, now: u64, from: Addr, ecn: u8, data
         let finished = awaiting && established(c)
         if finished {
             e.unconfirmed -= 1
-            let _ = map.remove(mut e.initial_cids, (c.peer, clone(c.initial_id)))
+            let _ = map.remove(mut e.initial_cids, (c.peer, cid_key(c.initial_id)))
         }
         if !before && established(c) {
             newly_established = true
@@ -198,14 +202,18 @@ fn refuse_initial(mut e: Endpoint, mut c: Connection, code: u64) {
     if let Some(_) = tx_space(mut c.initial, mut c.streams, false, false, true, Initial, c.peer_id,
         c.local_id, false, Some(transport_close(code, 0)), 1200, 0, false, false, mut c.tx_payload,
         mut no_frames, mut wire) {
+        consume_cid(mut e.issuer)
         list.push(mut e.stateless, Stateless(peer: c.peer, wire: take wire))
     }
 }
 
 fn admit(mut e: Endpoint, now: u64, from: Addr, ecn: u8, mut credit: u64, h: codec.Header,
     mut wire: Bytes, mut events: List[Event]) {
-    let (id, t): (handshake.Identity, TransportConfig) = match e.server {
-        Some((id, t)) => (share_identity(id), clone(t)),
+    if let Error(_) = check_cid_space(mut e) {
+        return
+    }
+    let (id, t, pages): (handshake.Identity, TransportConfig, u64) = match e.server {
+        Some(s) => (share_identity(s.id), clone(s.transport), s.receive_pages),
         None => {
             dropped(mut e.drops, UnknownConnection)
             return
@@ -241,9 +249,9 @@ fn admit(mut e: Endpoint, now: u64, from: Addr, ecn: u8, mut credit: u64, h: cod
             return
         }
     }
-    let mut c = match new_connection(ConnectionHandle(0), Server, from, draw_local_id(e), clone(
-        dcid), take original, span(wire, h.source), take t, Some(take id), e.config.max_mtu,
-        e.config.ack, e.config.path, now) {
+    let mut c = match new_connection(ConnectionHandle(0), Server, from, b"", clone(dcid),
+        take original, span(wire, h.source), take t, Some(take id), e.config.max_mtu, e.config.ack,
+        e.config.path, now) {
         Ok(take c) => take c,
         Error(Capacity(_)) => {
             dropped(mut e.drops, ReceiveBuffer)
@@ -251,10 +259,10 @@ fn admit(mut e: Endpoint, now: u64, from: Addr, ecn: u8, mut credit: u64, h: cod
         },
         Error(_) => return,
     }
-    c.reset = reset_token(e.config.reset_key, c.local_id)
     match open_for_connection(c, h, mut wire, mut e.plain) {
         Error(reason) => dropped(mut e.drops, reason),
         Ok(opened) => {
+            c.local_id = next_local_id(e.issuer, e.config.member)
             if invalid {
                 refuse_initial(mut e, mut c, 0x0b)
                 return
@@ -263,6 +271,11 @@ fn admit(mut e: Endpoint, now: u64, from: Addr, ecn: u8, mut credit: u64, h: cod
                 refuse_initial(mut e, mut c, 0x02)
                 return
             }
+            if let Error(_) = reserve_receive(mut c.streams, pages, e.config.cid.active_cids) {
+                dropped(mut e.drops, ReceiveBuffer)
+                return
+            }
+            c.reset = reset_token(e.config.reset_key, c.local_id)
             c.handle = handle
             if retried {
                 c.retry_source = Some(clone(dcid))
@@ -342,7 +355,7 @@ fn receive_in(mut e: Endpoint, now: u64, from: Addr, ecn: u8, mut buf: Bytes, at
         Some(_) => true,
         None => false
     }
-    let first = match codec.read_first_header(buf, mut next, end, e.config.cid_len, server) {
+    let first = match codec.read_first_header(buf, mut next, end, e.config.cid.cid_len, server) {
         Ok(take h) => take h,
         Error(err) => {
             dropped(mut e.drops, header_drop(err))
@@ -361,7 +374,8 @@ fn receive_in(mut e: Endpoint, now: u64, from: Addr, ecn: u8, mut buf: Bytes, at
             break
         }
         let start = next
-        match codec.read_coalesced_header(buf, mut next, end, e.config.cid_len, first.destination) {
+        match codec.read_coalesced_header(buf, mut next, end, e.config.cid.cid_len,
+            first.destination) {
             Ok(h) => {
                 if server && h.kind == Initial && len < 1200 {
                     dropped(mut e.drops, SmallInitial)

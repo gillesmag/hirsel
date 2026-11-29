@@ -120,7 +120,7 @@ fn short_unroutable(mut e: Endpoint, now: u64, from: Addr, h: codec.Header, wire
         return
     }
     let n = h.packet.len
-    if n <= 21u64 + int.widen(e.config.cid_len) || !can_queue_reply(e) {
+    if n <= 21u64 + int.widen(e.config.cid.cid_len) || !can_queue_reply(e) {
         dropped(mut e.drops, UnknownConnection)
         return
     }

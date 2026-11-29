@@ -420,6 +420,10 @@ fn ack_frame(mut st: Streams, handle: ConnectionHandle, f: SentFrame, mut events
     u64 {
     let id = match f {
         Data(stream: id, ..) => id,
+        RetireSent(seq) => {
+            settle_retire(mut st.cids, seq, true)
+            return 0
+        },
         ResetSent(id) => id,
         _ => return 0,
     }
@@ -552,8 +556,13 @@ fn has_pending_streams(st: Streams) -> bool {
     }
     if st.max_data_pending || st.bidi_limit_pending || st.uni_limit_pending ||
         st.local_bidi_notice == NoticePending || st.local_uni_notice == NoticePending || list.len(
-        st.cids.retire_out) > 0 || list.len(st.seam) > 0 {
+        st.seam) > 0 {
         return true
+    }
+    for entry in st.cids.retire_out {
+        if entry.pending {
+            return true
+        }
     }
     for c in st.cids.issued {
         if c.pending {
@@ -648,11 +657,7 @@ fn requeue_frame(mut st: Streams, f: SentFrame, abandoned: bool) {
             }
         },
         NewCidSent(seq) => resend_new_cid(mut st.cids, seq),
-        RetireSent(seq) => {
-            if !contains(st.cids.retire_out, seq) {
-                list.push(mut st.cids.retire_out, seq)
-            }
-        },
+        RetireSent(seq) => settle_retire(mut st.cids, seq, false),
         DataBlockedSent => (),
         StreamsBlockedSent(bidi: bidi, limit: limit) => {
             if bidi {

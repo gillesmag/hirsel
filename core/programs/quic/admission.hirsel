@@ -1,0 +1,179 @@
+pub type CidPolicy: cross {
+    active_cids: u64,
+    cid_len: u8,
+}
+
+pub type CidSettings {
+    /// Default 8. Outside 2 through 2^62 minus one gives ActiveCids (RFC 9000 §§16 and 18.2).
+    /// Issuance also obeys the peer's advertised limit. The endpoint must fund the route table.
+    active_cids: Option[u64],
+    /// Default 8 bytes. Outside 3 through 20 gives CidLength. Two bytes name the routing member.
+    /// CidPopulation refuses when the configured routes exceed the CID space or the u64 table length.
+    cid_len: Option[u8],
+}
+
+pub type CidError = CidLength | ActiveCids | CidPopulation
+
+pub fn cid_defaults() -> CidPolicy {
+    CidPolicy(active_cids: 8, cid_len: 8)
+}
+
+pub fn read_cid_settings(input: Bytes, limits: std.data.Limits) -> Result[CidSettings,
+    std.data.DataError] {
+    let witness: std.data.Witness[CidSettings] = std.data.witness("quic")
+    std.data.decode(witness, input, limits)
+}
+
+pub fn bind_cids(settings: CidSettings, connections: u32) -> Result[CidPolicy, CidError] {
+    let defaults = cid_defaults()
+    let cid = CidPolicy(active_cids: setting_default(settings.active_cids, defaults.active_cids),
+        cid_len: setting_default(settings.cid_len, defaults.cid_len))
+    let _ = cid_routes(cid, connections)?
+    Ok(cid)
+}
+
+fn cid_routes(cid: CidPolicy, connections: u32) -> Result[u64, CidError] {
+    if cid.cid_len < 3 || cid.cid_len > 20 {
+        return Error(CidLength)
+    }
+    if cid.active_cids < 2 || cid.active_cids > MAX_NUMBER {
+        return Error(ActiveCids)
+    }
+    let count: u64 = int.widen(connections)
+    let Some(routes) = int.checked_mul(count, cid.active_cids) else {
+        return Error(CidPopulation)
+    }
+    let octets: u64 = int.widen(cid.cid_len - 2)
+    let bits = octets * 8
+    if bits < 64 && routes > (1u64 << bits) {
+        return Error(CidPopulation)
+    }
+    Ok(routes)
+}
+
+pub type FlowPolicy: cross {
+    max_gaps: u16,
+    congestion_controller: Controller,
+}
+
+pub type FlowSettings {
+    /// Default 32 disjoint out-of-order ranges per stream. Zero accepts only in-order data.
+    /// Values above 65,535 refuse at decode. Connection admission must fund the receive pool.
+    max_gaps: Option[u16],
+    /// Default Cubic with HyStart++. NewReno selects RFC 9002 congestion avoidance.
+    /// Any other controller refuses at decode. Both start at the validated 1,200-byte base MTU.
+    congestion_controller: Option[Controller],
+}
+
+pub fn flow_defaults() -> FlowPolicy {
+    FlowPolicy(max_gaps: 32, congestion_controller: Cubic)
+}
+
+pub fn read_flow_settings(input: Bytes, limits: std.data.Limits) -> Result[FlowSettings,
+    std.data.DataError] {
+    let witness: std.data.Witness[FlowSettings] = std.data.witness("quic")
+    std.data.decode(witness, input, limits)
+}
+
+pub fn bind_flow(settings: FlowSettings) -> FlowPolicy {
+    let defaults = flow_defaults()
+    FlowPolicy(max_gaps: setting_default(settings.max_gaps, defaults.max_gaps),
+        congestion_controller: setting_default(settings.congestion_controller,
+        defaults.congestion_controller))
+}
+
+/// The free octets form two equal strings of nibbles, even at the 3-byte routing floor.
+/// Each Feistel round (L, R) -> (R, L xor F(round, R)) is invertible on this exact domain.
+type CidIssuer {
+    key: Secret,
+    counter: Bytes,
+    spent: bool,
+}
+
+fn cid_issuer(random: Random, len: u8) -> Result[CidIssuer, QuicError] {
+    let key = secret.seal(random_id(random, 32), "mac") ?=> |_| Config
+    let mut counter: Bytes = list.new()
+    list.fill(mut counter, int.widen(len - 2), 0)
+    Ok(CidIssuer(key: take key, counter: take counter, spent: false))
+}
+
+fn next_local_id(issuer: CidIssuer, member: u16) -> Bytes {
+    let n = list.len(issuer.counter)
+    let mut left: Bytes = list.with_capacity(n)
+    let mut right: Bytes = list.with_capacity(n)
+    for byte in issuer.counter {
+        list.push(mut left, byte >> 4)
+        list.push(mut right, byte & 15)
+    }
+    let mut input: Bytes = list.with_capacity(1 + n)
+    for round in 0u64 .. 10 {
+        list.clear(mut input)
+        list.push(mut input, int.narrow(round))
+        list.append(mut input, right)
+        let mac = result.unwrap(secret.hmac_sha256(issuer.key, input))
+        for i in 0u64 .. n {
+            let old = right[i]
+            right[i] = left[i] ^ (mac[i] & 15)
+            left[i] = old
+        }
+    }
+    let mut id: Bytes = list.with_capacity(n + 2)
+    for i in 0u64 .. n {
+        list.push(mut id, (left[i] << 4) | right[i])
+        if i == 0 {
+            list.push(mut id, int.narrow(member >> 8))
+            list.push(mut id, int.narrow(member & 255))
+        }
+    }
+    take id
+}
+
+fn check_cid_space(mut e: Endpoint) -> Result[(), QuicError] {
+    if e.issuer.spent {
+        dropped(mut e.drops, CidExhausted)
+        return Error(CidExhausted)
+    }
+    Ok(())
+}
+
+/// Advance at publication. A failed admission cannot consume a value.
+fn consume_cid(mut issuer: CidIssuer) {
+    for i in 0u64 .. list.len(issuer.counter) {
+        issuer.counter[i] = int.wrapping_add(issuer.counter[i], 1u8)
+        if issuer.counter[i] != 0 {
+            return
+        }
+    }
+    issuer.spent = true
+}
+
+fn receive_pages(t: TransportConfig) -> Result[u64, QuicError] {
+    if t.initial_max_data > MAX_NUMBER || t.initial_max_stream_data > MAX_NUMBER {
+        return Error(ReceiveWindow)
+    }
+    let window = page_count(t.initial_max_data)
+    let gaps: u64 = int.widen(t.flow.max_gaps)
+    let pages = window + order.min(2 * (gaps + 2), window)
+    if pages > int.widen(NO_PAGE) {
+        return Error(ReceiveWindow)
+    }
+    Ok(pages)
+}
+
+/// Both backing allocations are fallible and belong to this admission until publication.
+fn reserve_receive(mut st: Streams, pages: u64, active: u64) -> Result[(), Capacity] {
+    list.try_reserve(mut st.pool.data, pages * PAGE)?
+    list.try_reserve(mut st.pool.free, pages)?
+    list.fill(mut st.pool.data, pages * PAGE, 0)
+    let mut i = pages
+    while i > 0 {
+        i -= 1
+        list.push(mut st.pool.free, int.narrow(i))
+    }
+    st.cids.limit = active
+    list.try_reserve(mut st.cids.issued, st.cids.limit)?
+    list.try_reserve(mut st.cids.released, st.cids.limit)?
+    list.try_reserve(mut st.cids.peer, st.cids.limit)?
+    list.try_reserve(mut st.cids.retire_out, 2 * st.cids.limit)?
+    Ok(())
+}

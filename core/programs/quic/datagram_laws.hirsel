@@ -34,7 +34,7 @@ fn datagram_transport() -> quic.TransportConfig {
     t.max_idle_ms = 30000
     t.max_datagram_frame = 1200
     t.send_bytes = 1048576
-    t.cc = NewReno
+    t.flow.congestion_controller = NewReno
     take t
 }
 

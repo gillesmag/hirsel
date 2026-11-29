@@ -7,7 +7,7 @@ fn stream_transport(window: u64, stream_window: u64, send_bytes: u64) -> quic.Tr
     list.push(mut alpn, "h3")
     quic.TransportConfig(max_idle_ms: 5000, initial_max_data: window,
         initial_max_stream_data: stream_window, max_streams_bidi: 4, max_streams_uni: 4,
-        max_datagram_frame: 0, send_bytes: send_bytes, max_gaps: 32, cc: Cubic, alpn: take alpn,
+        max_datagram_frame: 0, send_bytes: send_bytes, flow: quic.flow_defaults(), alpn: take alpn,
         client_pins: None)
 }
 
@@ -703,5 +703,152 @@ fn shared_slices_charge_their_backing() -> Result[(), ()] {
     slice_charges_each_range()
     slice_rounds_owned_storage()
     slice_refunds_what_reset_drops()
+    Ok(())
+}
+
+fn unfunded_connection(take window: u64) -> bool {
+    let mut client = qs3_client()
+    let result = quic.connect(mut client, 0, SERVER_ADDR, "server", cert_pin(old_digest()), None,
+        stream_transport(window, 4096, 65536))
+    if let Error(Capacity(short)) = result {
+        return short.requested >= window && quic.live_connections(client) == 0 && list.len(drain(
+            mut client, 1)) == 0
+    }
+    false
+}
+
+fn unfunded_listener(take window: u64) -> bool {
+    let mut server = stream_server(stream_transport(window, 4096, 65536))
+    let mut wire = fixture_initial(b"12345678", b"abcdefgh", 0, b"\x01", 1200, Client)
+    let mut events: List[quic.Event] = list.new()
+    quic.receive_datagram(mut server, 1, CLIENT_ADDR, 0, mut wire, 0, 1200, mut events)
+    return quic.live_connections(server) == 0 && quic.drop_count(server, ReceiveBuffer) == 1 &&
+        list.len(events) == 0 && list.len(drain(mut server, 2)) == 0
+}
+
+/// bug: receive pages first charge the task after the peer completes TLS.
+/// oracle: a 2 MiB connection receive window alone exceeds a 1 MiB task grant.
+@test
+fn receive_reservation_precedes_tls(tasks: Tasks) -> Result[(), ()] waits {
+    let client = task.spawn(tasks, bytes 1048576, 2097152u64, unfunded_connection)
+    if !result.unwrap(task.join(take client)) {
+        fail("an unfunded receive window started a client handshake")
+    }
+    let server = task.spawn(tasks, bytes 1048576, 2097152u64, unfunded_listener)
+    if !result.unwrap(task.join(take server)) {
+        fail("an unfunded incoming Initial published a connection or a reply")
+    }
+    Ok(())
+}
+
+fn route_reservation_refuses(take count: u32) -> bool {
+    let mut config = endpoint_config()
+    config.limits.connections = count
+    if let Error(Capacity(short)) = quic.endpoint(provide.random(17), take config, None) {
+        return short.requested > short.available
+    }
+    false
+}
+
+/// bug: an unfunded CID target is advertised, a short member space cannot cover its live routes,
+/// or a connection accepts out-of-order data after binding a zero gap limit.
+/// oracle: RFC 9000 §§5.1, 18.2 bound the CID length and the advertised active limit.
+/// NET-16 takes two octets for routing. The remainder must address every configured live route.
+@test
+fn receive_and_cid_settings(tasks: Tasks) -> Result[(), ()] waits {
+    for mtu in[1199u16, 65528u16] {
+        let mut cfg = endpoint_config()
+        cfg.max_mtu = mtu
+        if let Error(Config) = quic.endpoint(provide.random(17), take cfg, None) {} else {
+            fail("the controller requires a valid QUIC UDP payload ceiling")
+        }
+    }
+    for len in[2u8, 21u8] {
+        let mut cfg = endpoint_config()
+        cfg.cid.cid_len = len
+        if let Error(CidSetting(CidLength)) = quic.endpoint(provide.random(17), take cfg,
+            None) {} else {
+            fail("unsupported member CID length")
+        }
+    }
+    for active in[1u64, 1u64 << 62] {
+        let mut cfg = endpoint_config()
+        cfg.cid.active_cids = active
+        if let Error(CidSetting(ActiveCids)) = quic.endpoint(provide.random(17), take cfg,
+            None) {} else {
+            fail("the advertised limit must fit a QUIC varint and allow at least two CIDs")
+        }
+    }
+    let mut overflow = endpoint_config()
+    overflow.cid.cid_len = 20
+    overflow.cid.active_cids = (1u64 << 62) - 1
+    overflow.limits.connections = 5
+    if let Error(CidSetting(CidPopulation)) = quic.endpoint(provide.random(17), take overflow,
+        None) {} else {
+        fail("the live route reservation exceeded u64")
+    }
+    let mut crowded = endpoint_config()
+    crowded.cid.cid_len = 3
+    crowded.limits.connections = 33
+    if let Error(CidSetting(CidPopulation)) = quic.endpoint(provide.random(17), take crowded,
+        None) {} else {
+        fail("264 routes cannot fit in 256 CID values")
+    }
+    let routes = task.spawn(tasks, bytes 262144, 65536u32, route_reservation_refuses)
+    if !result.unwrap(task.join(take routes)) {
+        fail("524288 route entries cannot fit in 256 KiB")
+    }
+    let limits = std.data.Limits(input_bytes: 1024, depth: 16, nodes: 128, collection: 16,
+        decoded_bytes: 1024, comparison_bytes: 1024, diagnostics: 1)
+    if let Ok(_) = quic.read_flow_settings(
+        b"quic.FlowSettings(max_gaps: Some(65536), congestion_controller: None)", limits) {
+        fail("gap count exceeded its u16 representation")
+    }
+    if let Ok(_) = quic.read_flow_settings(
+        b"quic.FlowSettings(max_gaps: None, congestion_controller: Some(Vegas))", limits) {
+        fail("unknown congestion controller")
+    }
+    let oversized = stream_transport(1u64 << 42, 4096, 4096)
+    if let Error(ReceiveWindow) = quic.endpoint(provide.random(17), endpoint_config(), Some((
+        p256_identity(false), take oversized))) {} else {
+        fail("receive pages must fit the pool's u32 page numbers")
+    }
+    let mut client = qs3_client()
+    for which in 0u64 .. 2 {
+        let mut wide = stream_transport(4096, 4096, 4096)
+        if which == 0 {
+            wide.initial_max_data = 1u64 << 62
+        } else {
+            wide.initial_max_stream_data = 1u64 << 62
+        }
+        if let Error(ReceiveWindow) = quic.connect(mut client, 0, SERVER_ADDR, "server", list.new(),
+            None, take wide) {} else {
+            fail("a receive window exceeded the QUIC varint field")
+        }
+    }
+    let mut server_config = endpoint_config()
+    server_config.cid = result.unwrap(quic.bind_cids(result.unwrap(quic.read_cid_settings(
+        b"quic.CidSettings(active_cids: Some(2), cid_len: Some(4))", limits)),
+        server_config.limits.connections))
+    let mut transport = stream_transport(65536, 4096, 65536)
+    transport.flow = quic.bind_flow(result.unwrap(quic.read_flow_settings(
+        b"quic.FlowSettings(max_gaps: Some(0), congestion_controller: Some(NewReno))", limits)))
+    let mut server = result.unwrap(quic.endpoint(provide.random(17), take server_config, Some((
+        p256_identity(false), take transport))))
+    let (c, _) = handshake_pair(mut client, mut server, stream_transport(65536, 4096, 65536))
+    if option.unwrap(quic.peer_params(client, c)).active_cid_limit != 2 || list.len(quic.peer_cid(
+        client, c)) != 4 {
+        fail("the handshake did not use the configured CID limit and length")
+    }
+    if !quic.rotate_peer_cid(mut client, c) || quic.rotate_peer_cid(mut client, c) {
+        fail("the server must issue one spare under a two-CID target")
+    }
+    let mut at_client: List[quic.Event] = list.new()
+    let mut at_server: List[quic.Event] = list.new()
+    result.unwrap(quic.send_frames(mut client, c, b"\x0e\x00\x02\x01x"))
+    settle(mut client, mut server, 2, mut at_server, mut at_client)
+    if quic.drop_count(server, Gaps) != 1 {
+        fail("a receiver configured for in-order data accepted an out-of-order byte")
+    }
     Ok(())
 }

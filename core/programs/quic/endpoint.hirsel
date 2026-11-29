@@ -138,10 +138,17 @@ fn heap_pop_due(mut h: DeadlineHeap, now: u64, mut out: List[u64]) {
     }
 }
 
+type Listener {
+    id: handshake.Identity,
+    transport: TransportConfig,
+    receive_pages: u64,
+}
+
 pub opaque type Endpoint {
     random: Random,
+    issuer: CidIssuer,
     config: EndpointConfig,
-    server: Option[(handshake.Identity, TransportConfig)],
+    server: Option[Listener],
     connections: List[Option[Connection]],
     handle_slots: Map[ConnectionHandle, u64],
     free_slots: List[u64],
@@ -156,8 +163,8 @@ pub opaque type Endpoint {
     due_slots: List[u64],
     limit_hit_slots: List[u64],
     in_limit_hit: List[bool],
-    cids: Map[Bytes, u64],
-    initial_cids: Map[(Addr, Bytes), u64],
+    cids: Map[CidKey, u64],
+    initial_cids: Map[(Addr, CidKey), u64],
     next_handle: u64,
     unconfirmed: u64,
     live: u64,
@@ -179,8 +186,7 @@ pub opaque type Endpoint {
 
 pub fn endpoint(r: Random, take c: EndpointConfig, take server: Option[(handshake.Identity,
     TransportConfig)]) -> Result[Endpoint, QuicError] {
-    if c.members == 0 || c.member >= c.members || c.cid_len < 3 || c.cid_len > 20 || c.max_mtu <
-        1200 || c.max_mtu > 65527 {
+    if c.members == 0 || c.member >= c.members || c.max_mtu < 1200 || c.max_mtu > 65527 {
         return Error(Config)
     }
     if c.limits.unvalidated > c.limits.connections {
@@ -189,16 +195,33 @@ pub fn endpoint(r: Random, take c: EndpointConfig, take server: Option[(handshak
     check_retry(c.retry, c.limits.unvalidated) ?=> RetrySetting
     check_ack_settings(c.ack) ?=> AckSetting
     check_path_settings(c.path) ?=> PathSetting
-    Ok(Endpoint(random: r, config: take c, server: take server, connections: list.new(),
-        handle_slots: map.new(), free_slots: list.new(), ready_head: NO_SLOT, ready_tail: NO_SLOT,
-        ready_len: 0, ready_prev: list.new(), ready_next: list.new(), in_ready: list.new(),
-        timeout_heap: new_heap(), wake_heap: new_heap(), due_slots: list.with_capacity(DRIVE_BATCH),
-        limit_hit_slots: list.new(), in_limit_hit: list.new(), cids: map.new(),
-        initial_cids: map.new(), next_handle: 0, unconfirmed: 0, live: 0, stateless: list.new(),
-        staged: list.with_capacity(DRIVE_BATCH), staged_frames: list.with_capacity(DRIVE_BATCH * 4),
-        drops: map.new(), plain: list.with_capacity(65527), tail: list.with_capacity(16),
-        reset_peers: map.new(), datagram_room: 0, drive_out: b"", drive_tx: list.new(),
-        drive_udp: list.new(), drive_in: b"", drive_packets: list.new(), slot_visits: 0))
+    let routes = cid_routes(c.cid, c.limits.connections) ?=> CidSetting
+    let listener = match take server {
+        Some((take id, take t)) => {
+            let pages = receive_pages(t)?
+            Some(Listener(id: take id, transport: take t, receive_pages: pages))
+        },
+        None => None,
+    }
+    let mut cids: Map[CidKey, u64] = map.new()
+    map.try_reserve(mut cids, routes) ?=> Capacity
+    let mut initial_cids: Map[(Addr, CidKey), u64] = map.new()
+    if let Some(_) = listener {
+        map.try_reserve(mut initial_cids, int.widen(c.limits.unvalidated)) ?=> Capacity
+    }
+    let issuer = cid_issuer(r, c.cid.cid_len)?
+    Ok(Endpoint(random: r, issuer: take issuer, config: take c, server: take listener,
+        connections: list.new(), handle_slots: map.new(), free_slots: list.new(),
+        ready_head: NO_SLOT, ready_tail: NO_SLOT, ready_len: 0, ready_prev: list.new(),
+        ready_next: list.new(), in_ready: list.new(), timeout_heap: new_heap(),
+        wake_heap: new_heap(), due_slots: list.with_capacity(DRIVE_BATCH),
+        limit_hit_slots: list.new(), in_limit_hit: list.new(), cids: take cids,
+        initial_cids: take initial_cids, next_handle: 0, unconfirmed: 0, live: 0,
+        stateless: list.new(), staged: list.with_capacity(DRIVE_BATCH),
+        staged_frames: list.with_capacity(DRIVE_BATCH * 4), drops: map.new(),
+        plain: list.with_capacity(65527), tail: list.with_capacity(16), reset_peers: map.new(),
+        datagram_room: 0, drive_out: b"", drive_tx: list.new(), drive_udp: list.new(),
+        drive_in: b"", drive_packets: list.new(), slot_visits: 0))
 }
 
 /// Total connection-slot visits performed by endpoint scheduling, lookup and timer scans.
@@ -365,18 +388,6 @@ fn random_id(r: Random, len: u64) -> Bytes {
     take id
 }
 
-fn draw_local_id(e: Endpoint) -> Bytes {
-    while true {
-        let mut id = random_id(e.random, int.widen(e.config.cid_len))
-        id[1] = int.narrow(e.config.member >> 8)
-        id[2] = int.narrow(e.config.member & 255)
-        if let None = map.get(e.cids, id) {
-            return take id
-        }
-    }
-    b""
-}
-
 fn reserve_handle(e: Endpoint) -> Result[ConnectionHandle, QuicError] {
     if e.live >= int.widen(e.config.limits.connections) {
         return Error(Limit)
@@ -396,14 +407,17 @@ fn add_connection(mut e: Endpoint, take c: Connection) {
     e.slot_visits += 1
     let handle = c.handle
     if let Server = c.side {
-        map.insert(mut e.initial_cids, (c.peer, clone(c.initial_id)), slot)
+        map.reserve(mut e.initial_cids, 1)
+        map.insert(mut e.initial_cids, (c.peer, cid_key(c.initial_id)), slot)
         if let None = c.params {
             e.unconfirmed += 1
         }
     }
-    map.insert(mut e.cids, clone(c.local_id), slot)
-    let token = reset_token(e.config.reset_key, c.local_id)
-    first_cid(mut c.streams.cids, clone(c.local_id), take token)
+    consume_cid(mut e.issuer)
+    map.reserve(mut e.cids, 1)
+    let key = cid_key(c.local_id)
+    map.insert(mut e.cids, key, slot)
+    first_cid(mut c.streams.cids, key)
     if slot == list.len(e.connections) {
         list.push(mut e.connections, Some(take c))
         list.push(mut e.ready_prev, NO_SLOT)
@@ -426,10 +440,14 @@ fn add_connection(mut e: Endpoint, take c: Connection) {
 pub fn connect(mut e: Endpoint, now: u64, to: Addr, take name: String, take pins: List[
     handshake.Pin], take identity: Option[handshake.Identity], take t: TransportConfig) -> Result[
     ConnectionHandle, QuicError] {
+    check_cid_space(mut e)?
     let handle = reserve_handle(e)?
+    let pages = receive_pages(t)?
     let original = random_id(e.random, 8)
-    let mut c = new_connection(handle, Client, to, draw_local_id(e), clone(original), clone(
-        original), take original, take t, None, e.config.max_mtu, e.config.ack, e.config.path, now)?
+    let mut c = new_connection(handle, Client, to, next_local_id(e.issuer, e.config.member), clone(
+        original), clone(original), take original, take t, None, e.config.max_mtu, e.config.ack,
+        e.config.path, now)?
+    reserve_receive(mut c.streams, pages, e.config.cid.active_cids) ?=> Capacity
     start_client(mut c, e.random, e.config.max_mtu, take name, take pins, take identity)?
     add_connection(mut e, take c)
     Ok(handle)
@@ -451,14 +469,14 @@ fn slot_at(e: Endpoint, id: ConnectionHandle) -> Option[u64] {
 }
 
 pub fn set_identity(mut e: Endpoint, take id: handshake.Identity) {
-    if let Some((mut identity, _)) = e.server {
-        identity = take id
+    if let Some(mut listener) = e.server {
+        listener.id = take id
     }
 }
 
 pub fn set_client_pins(mut e: Endpoint, take pins: Option[List[handshake.Pin]]) {
-    if let Some((_, mut transport)) = e.server {
-        transport.client_pins = take pins
+    if let Some(mut listener) = e.server {
+        listener.transport.client_pins = take pins
     }
 }
 
@@ -531,7 +549,7 @@ fn release_connection(mut e: Endpoint, slot: u64, take c: Connection) {
         let _ = map.remove(mut e.cids, id)
     }
     if let Server = c.side {
-        let _ = map.remove(mut e.initial_cids, (c.peer, clone(c.initial_id)))
+        let _ = map.remove(mut e.initial_cids, (c.peer, cid_key(c.initial_id)))
         if let None = c.params {
             e.unconfirmed -= 1
         }

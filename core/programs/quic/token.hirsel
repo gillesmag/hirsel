@@ -190,7 +190,7 @@ fn send_retry(mut e: Endpoint, now: u64, from: Addr, h: codec.Header, wire: Byte
         return
     }
     let odcid = span(wire, h.destination)
-    let scid = draw_local_id(e)
+    let scid = next_local_id(e.issuer, e.config.member)
     let token = seal_retry(e.random, e.config.token_key, from, scid, odcid, now)
     let Some(key) = retry_key() else {
         return
@@ -204,6 +204,7 @@ fn send_retry(mut e: Endpoint, now: u64, from: Addr, h: codec.Header, wire: Byte
         out), b"", mut tag) else {
         return
     }
+    consume_cid(mut e.issuer)
     list.append(mut out, tag)
     list.push(mut e.stateless, Stateless(peer: from, wire: take out))
 }

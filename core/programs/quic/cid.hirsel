@@ -1,20 +1,29 @@
 // QUIC-4 connection IDs (RFC 9000 §5.1): the CIDs this end issues, each in NET-16's
 // Steer.Quic format so a steered group hands every packet to the member that owns the
 // connection, and the CIDs the peer issued, one of them in use.
-/// This end's active_connection_id_limit: the most peer CIDs it keeps, and the most it
-/// issues.
-const CID_LIMIT: u64 = 8
+/// The header parser and local issuer both bound a CID to twenty octets. Keeping its
+/// length distinguishes a short CID from the same octets followed by zeroes.
+type CidKey: key {
+    len: u8,
+    octets: Inline[u8, 20],
+}
 
-/// RETIRE_CONNECTION_ID frames owed at once, past which the peer is retiring faster than
-/// it lets them be sent (CONNECTION_ID_LIMIT_ERROR, §5.1.2).
-const RETIRE_LIMIT: u64 = 16
+fn cid_key(id: Bytes) -> CidKey {
+    let mut octets: Inline[u8, 20] =[0; 20]
+    for i in 0u64 .. list.len(id) {
+        octets[i] = id[i]
+    }
+    CidKey(len: int.narrow(list.len(id)), octets: octets)
+}
 
 /// A CID this end issued and the peer has not retired. `pending` while its
 /// NEW_CONNECTION_ID still has to be sent (or sent again after a loss).
 type IssuedCid {
     seq: u64,
-    id: Bytes,
-    token: Bytes,
+    id: CidKey,
+    // Type, sequence (up to 8 bytes), zero retire-prior-to, length, CID and token.
+    frame: Inline[u8, 47],
+    frame_len: u8,
     pending: bool
 }
 
@@ -27,68 +36,88 @@ type PeerCid {
     token: Inline[u8, 16]
 }
 
+type OwedRetire {
+    seq: u64,
+    pending: bool,
+}
+
 type Cids {
+    limit: u64,
+    exhausted: bool,
     issued: List[IssuedCid],
     next_seq: u64,
-    released: List[Bytes],
+    released: List[CidKey],
     peer: List[PeerCid],
     peer_seq: u64,
     retire_prior: u64,
-    retire_out: List[u64]
+    retire_out: List[OwedRetire]
 }
 
 fn no_cids() -> Cids {
-    Cids(issued: list.new(), next_seq: 0, released: list.new(), peer: list.new(), peer_seq: 0,
-        retire_prior: 0, retire_out: list.new())
-}
-
-fn reserve_cids(mut cids: Cids) {
-    list.reserve(mut cids.issued, CID_LIMIT)
-    list.reserve(mut cids.released, CID_LIMIT)
-    list.reserve(mut cids.peer, CID_LIMIT)
-    list.reserve(mut cids.retire_out, RETIRE_LIMIT)
+    Cids(limit: 0, exhausted: false, issued: list.new(), next_seq: 0, released: list.new(),
+        peer: list.new(), peer_seq: 0, retire_prior: 0, retire_out: list.new())
 }
 
 /// Seq 0, the CID the handshake used, issued with the connection.
-fn first_cid(mut cids: Cids, take id: Bytes, take token: Bytes) {
-    reserve_cids(mut cids)
-    list.push(mut cids.issued, IssuedCid(seq: 0, id: take id, token: take token, pending: false))
+fn first_cid(mut cids: Cids, id: CidKey) {
+    list.push(mut cids.issued, IssuedCid(seq: 0, id: id, frame: [0; 47], frame_len: 0,
+        pending: false))
     cids.next_seq = 1
 }
 
-/// Issue local CIDs up to the peer's active_connection_id_limit (capped at CID_LIMIT).
+/// Issue local CIDs up to the peer's active_connection_id_limit (capped at the local target).
 /// When `require_confirmed` is false, prepares them once the handshake establishes (before
 /// confirmation) so no allocation occurs when confirmation arrives; `cid_frames` still
 /// withholds NEW_CONNECTION_ID frames until the handshake is confirmed (RFC 9001 §5.1.1).
 fn top_up_cids(mut e: Endpoint, slot: u64, require_confirmed: bool) {
     let mut want = 0u64
+    let mut seq = 0u64
     if let Some(c) = e.connections[slot] {
         if let Some(p) = c.params {
             if let Some(_) = c.application.send {
                 if open_life(c) && c.streams.ready && (!require_confirmed || recovery.confirmed(
-                    c.recovery)) && e.config.cid_len > 0 {
-                    let limit = order.min(p.active_cid_limit, CID_LIMIT)
+                    c.recovery)) && !c.streams.cids.exhausted {
+                    let limit = order.min(p.active_cid_limit, c.streams.cids.limit)
+                    seq = c.streams.cids.next_seq
                     want = limit - order.min(limit, list.len(c.streams.cids.issued))
                 }
             }
         }
     }
     for _ in 0u64 .. want {
-        let id = draw_local_id(e)
+        if e.issuer.spent || seq > MAX_NUMBER {
+            dropped(mut e.drops, CidExhausted)
+            if let Some(mut c) = e.connections[slot] {
+                c.streams.cids.exhausted = true
+            }
+            return
+        }
+        let id = next_local_id(e.issuer, e.config.member)
         let token = reset_token(e.config.reset_key, id)
-        map.insert(mut e.cids, clone(id), slot)
+        let mut encoded: Bytes = list.with_capacity(47)
+        if let Error(_) = codec.write_new_cid(seq, 0, id, token, mut encoded) {
+            return
+        }
+        let mut frame: Inline[u8, 47] =[0; 47]
+        for i in 0u64 .. list.len(encoded) {
+            frame[i] = encoded[i]
+        }
+        let key = cid_key(id)
+        map.reserve(mut e.cids, 1)
+        map.insert(mut e.cids, key, slot)
+        consume_cid(mut e.issuer)
         if let Some(mut c) = e.connections[slot] {
-            let seq = c.streams.cids.next_seq
-            c.streams.cids.next_seq += 1
-            list.push(mut c.streams.cids.issued, IssuedCid(seq: seq, id: take id, token: take token,
-                pending: true))
+            c.streams.cids.next_seq = seq + 1
+            list.push(mut c.streams.cids.issued, IssuedCid(seq: seq, id: key, frame: frame,
+                frame_len: int.narrow(list.len(encoded)), pending: true))
+            seq += 1
         }
     }
 }
 
 /// Top up the CIDs `slot`'s peer holds to the smaller of its active_connection_id_limit
 /// and ours, each mapped to the slot, once the handshake is confirmed (RFC 9001 §4.1.2),
-/// so none rides in 0.5-RTT data (§5.1.1). An endpoint with zero-length CIDs issues none.
+/// so none rides in 0.5-RTT data (§5.1.1).
 fn issue_cids(mut e: Endpoint, slot: u64) {
     top_up_cids(mut e, slot, true)
 }
@@ -98,7 +127,7 @@ fn prepare_cids(mut e: Endpoint, slot: u64) {
 }
 
 /// Unmap the CIDs the peer retired since the last call, if they still route to `slot`.
-fn unmap_released(mut e: Endpoint, slot: u64, released: List[Bytes]) {
+fn unmap_released(mut e: Endpoint, slot: u64, released: List[CidKey]) {
     for id in released {
         let owned = match map.get(e.cids, id) {
             Some(at) => at == slot,
@@ -120,24 +149,25 @@ fn cid_frames(mut st: Streams, is_confirmed: bool, cap: u64, mut payload: Bytes,
                 continue
             }
             let seq = st.cids.issued[i].seq
-            let len = list.len(st.cids.issued[i].id)
-            // Type, two varints of at most 8 bytes, length octet, id and 16-byte token.
-            if cap - list.len(payload) < len + 16 + 18 {
+            let len: u64 = int.widen(st.cids.issued[i].frame_len)
+            if cap - list.len(payload) < len {
                 return
             }
-            if let Ok(()) = codec.write_new_cid(seq, 0, st.cids.issued[i].id,
-                st.cids.issued[i].token, mut payload) {
+            if bytebuf.append_inline(mut payload, st.cids.issued[i].frame, 0, len) {
                 list.push(mut frames, NewCidSent(seq))
                 st.cids.issued[i].pending = false
             }
         }
     }
-    while list.len(st.cids.retire_out) > 0 {
-        let seq = st.cids.retire_out[list.len(st.cids.retire_out) - 1]
+    for i in 0u64 .. list.len(st.cids.retire_out) {
+        if !st.cids.retire_out[i].pending {
+            continue
+        }
+        let seq = st.cids.retire_out[i].seq
         if !control(RetireConnectionId(seq), RetireSent(seq), cap, mut payload, mut frames) {
             return
         }
-        let _ = list.pop(mut st.cids.retire_out)
+        st.cids.retire_out[i].pending = false
     }
 }
 
@@ -152,11 +182,32 @@ fn resend_new_cid(mut cids: Cids, seq: u64) {
 
 /// Owe a RETIRE_CONNECTION_ID for peer CID `seq`.
 fn owe_retire(mut cids: Cids, seq: u64) -> Result[(), ConnectionFailure] {
-    if list.len(cids.retire_out) >= RETIRE_LIMIT {
+    for entry in cids.retire_out {
+        if entry.seq == seq {
+            return Ok(())
+        }
+    }
+    if list.len(cids.retire_out) >= 2 * cids.limit {
         return Error(Wire(0x09, 0x18))
     }
-    list.push(mut cids.retire_out, seq)
+    list.push(mut cids.retire_out, OwedRetire(seq: seq, pending: true))
     Ok(())
+}
+
+/// A staged or in-flight retirement keeps its funded slot through abandon and loss.
+fn settle_retire(mut cids: Cids, seq: u64, acked: bool) {
+    for i in 0u64 .. list.len(cids.retire_out) {
+        if cids.retire_out[i].seq == seq {
+            if acked {
+                let last = list.len(cids.retire_out) - 1
+                list.swap(mut cids.retire_out, i, last)
+                let _ = list.pop(mut cids.retire_out)
+            } else {
+                cids.retire_out[i].pending = true
+            }
+            return
+        }
+    }
 }
 
 fn inline_cid_eq(id: Inline[u8, 20], len: u8, other: Bytes) -> bool {
@@ -185,16 +236,12 @@ fn inline_token_eq(tok: Inline[u8, 16], other: Bytes) -> bool {
 }
 
 fn pack_peer_cid(seq: u64, id: Bytes, token: Bytes) -> PeerCid {
-    let mut id_buf: Inline[u8, 20] =[0; 20]
-    let n = list.len(id)
-    for i in 0u64 .. n {
-        id_buf[i] = id[i]
-    }
+    let key = cid_key(id)
     let mut tok_buf: Inline[u8, 16] =[0; 16]
     for i in 0u64 .. 16 {
         tok_buf[i] = token[i]
     }
-    PeerCid(seq: seq, id: id_buf, id_len: int.narrow(n), token: tok_buf)
+    PeerCid(seq: seq, id: key.octets, id_len: key.len, token: tok_buf)
 }
 
 /// Move to the peer's lowest-numbered unused CID and retire the one in use; false when
@@ -280,7 +327,7 @@ fn new_connection_id(mut c: Connection, seq: u64, prior: u64, id: Bytes, token: 
             let _ = switch_peer_cid(mut c)?
         }
     }
-    if 1 + list.len(c.streams.cids.peer) > CID_LIMIT {
+    if 1 + list.len(c.streams.cids.peer) > c.streams.cids.limit {
         return Error(Wire(0x09, 0x18))
     }
     Ok(())

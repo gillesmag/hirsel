@@ -615,7 +615,7 @@ pub type Q9Trace: send {
 fn q9_transport() -> quic.TransportConfig {
     let mut t = stream_transport(1024 * KIB, 1024 * KIB, 1024 * KIB)
     t.max_idle_ms = 30000
-    t.cc = NewReno
+    t.flow.congestion_controller = NewReno
     take t
 }
 

@@ -40,7 +40,7 @@ fn hex_text(s: String) -> Bytes {
 fn endpoint_config() -> quic.EndpointConfig {
     let reset = result.unwrap(secret.seal(b"WT reset key", "mac"))
     let token = result.unwrap(secret.seal(b"WT token key", "kdf"))
-    quic.EndpointConfig(member: 0, members: 1, cid_len: 8, max_mtu: 1200,
+    quic.EndpointConfig(member: 0, members: 1, cid: quic.cid_defaults(), max_mtu: 1200,
         retry: quic.retry_defaults(Never), ack: quic.ack_defaults(), path: quic.path_defaults(),
         reset_key: take reset, token_key: take token, limits: quic.EndpointLimits(connections: 4,
         unvalidated: 4, datagram_bytes: 65536))

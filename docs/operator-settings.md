@@ -778,6 +778,30 @@ QUIC binds this `u64` at endpoint creation. Default 10,000,000,000 nanoseconds. 
 
 QUIC binds this `RetryPolicy` at endpoint creation. Default Above half the unvalidated limit, or Never when that limit is zero. Never and Always are also supported. Above at or above the unvalidated limit refuses with RetryThreshold. Retry never changes the amplification bound.
 
+<a id="place-quic-active-cids"></a>
+
+## `place.quic.active_cids`
+
+QUIC binds this `u64` at endpoint creation. Default 8. Outside 2 through 2^62 minus one gives ActiveCids (RFC 9000 §§16 and 18.2). Issuance also obeys the peer's advertised limit. The endpoint must fund the route table.
+
+<a id="place-quic-cid-len"></a>
+
+## `place.quic.cid_len`
+
+QUIC binds this `u8` at endpoint creation. Default 8 bytes. Outside 3 through 20 gives CidLength. Two bytes name the routing member. CidPopulation refuses when the configured routes exceed the CID space or the u64 table length.
+
+<a id="place-quic-max-gaps"></a>
+
+## `place.quic.max_gaps`
+
+QUIC binds this `u16` when opening the listener or client connection. Default 32 disjoint out-of-order ranges per stream. Zero accepts only in-order data. Values above 65,535 refuse at decode. Connection admission must fund the receive pool.
+
+<a id="place-quic-congestion-controller"></a>
+
+## `place.quic.congestion_controller`
+
+QUIC binds this `Controller` when opening the listener or client connection. Default Cubic with HyStart++. NewReno selects RFC 9002 congestion avoidance. Any other controller refuses at decode. Both start at the validated 1,200-byte base MTU.
+
 <a id="place-quic-ack-every"></a>
 
 ## `place.quic.ack_every`

@@ -139,8 +139,8 @@ pub fn cascade_transport(limits: LinkLimits, take client_pins: Option[List[quic.
     let bidi: u64 = rooms_u64 + 4u64
     quic.TransportConfig(max_idle_ms: 30000, initial_max_data: limits.link_bytes,
         initial_max_stream_data: 65536, max_streams_bidi: bidi, max_streams_uni: 4,
-        max_datagram_frame: 1500, send_bytes: limits.link_bytes, max_gaps: 64, cc: Cubic,
-        alpn: take alpn, client_pins: take client_pins)
+        max_datagram_frame: 1500, send_bytes: limits.link_bytes, flow: quic.FlowPolicy(max_gaps: 64,
+        congestion_controller: Cubic), alpn: take alpn, client_pins: take client_pins)
 }
 
 /// Build the standalone endpoint whose MTU bounds the cascade path setting.
@@ -151,7 +151,9 @@ pub fn cascade_endpoint_config(r: Random, max_connections: u32) -> quic.Endpoint
     host.random(r, mut k2)
     let reset_key = result.unwrap(secret.seal(take k1, "mac"))
     let token_key = result.unwrap(secret.seal(take k2, "kdf"))
-    quic.EndpointConfig(member: 0, members: 1, cid_len: LINK_CID_BYTES, max_mtu: LINK_UDP_MTU,
+    let mut cid = quic.cid_defaults()
+    cid.cid_len = LINK_CID_BYTES
+    quic.EndpointConfig(member: 0, members: 1, cid: cid, max_mtu: LINK_UDP_MTU,
         retry: quic.retry_defaults(Never), ack: quic.ack_defaults(), path: quic.path_defaults(),
         reset_key: take reset_key, token_key: take token_key, limits: quic.EndpointLimits(
         connections: max_connections, unvalidated: max_connections, datagram_bytes: 1048576))

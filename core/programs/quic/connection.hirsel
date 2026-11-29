@@ -1,6 +1,6 @@
 pub type ConnectionHandle: key = ConnectionHandle(u32)
 
-pub type Controller = NewReno | Cubic
+pub type Controller: key + cross = NewReno | Cubic
 
 pub type RetryPolicy: cross = Never | Always | Above(u32)
 
@@ -44,7 +44,7 @@ pub type AckError = AckEvery | AckDelay | AckRanges
 pub type EndpointConfig: cross {
     member: u16,
     members: u16,
-    cid_len: u8,
+    cid: CidPolicy,
     max_mtu: u16,
     retry: Retry,
     ack: AckPolicy,
@@ -68,8 +68,7 @@ pub type TransportConfig {
     max_streams_uni: u64,
     max_datagram_frame: u16,
     send_bytes: u64,
-    max_gaps: u16,
-    cc: Controller,
+    flow: FlowPolicy,
     alpn: List[String],
     client_pins: Option[List[handshake.Pin]]
 }
@@ -97,13 +96,14 @@ pub type CloseReason = Transport(code: u64, frame: u64) | Application(code: u64)
 pub type Refusal = Version | Alpn | Pin | Limit(u32) | Token | Certificate
 
 pub type QuicError = Config | RetrySetting(RetryError) | AckSetting(AckError) | PathSetting(
-    PathError) | Capacity(Capacity) | Limit | Handshake(handshake.Error) | UnknownConnection
-    | UnknownStream | StreamState | StreamReset(u64) | TooLarge(u64) | Unsupported
+    PathError) | Capacity(Capacity) | CidSetting(CidError) | CidExhausted | ReceiveWindow | Limit
+    | Handshake(handshake.Error) | UnknownConnection | UnknownStream | StreamState | StreamReset(
+    u64) | TooLarge(u64) | Unsupported
 
 pub type DropReason: key = DatagramTooShort | SmallInitial | SmallUnsupportedVersion
     | VersionNegotiation | UnsupportedVersion | MalformedHeader | UnknownConnection | WrongPath
     | SampleTooShort | KeysUnavailable | PacketProtection | Duplicate | Draining | Gaps
-    | ReceiveBuffer | DatagramBuffer | DatagramLate | Truncated
+    | CidExhausted | ReceiveBuffer | DatagramBuffer | DatagramLate | Truncated
 
 const MAX_NUMBER: u64 = (1u64 << 62) - 1
 
@@ -230,8 +230,8 @@ fn inflight_capacity(send_bytes: u64) -> u64 {
     order.min(order.max((send_bytes + 1023) / 1024, 64), 256)
 }
 
-fn parameters(t: TransportConfig, take local_id: Bytes, mtu: u16, max_ack_delay_ms: u64) ->
-    handshake.TransportParameters {
+fn parameters(t: TransportConfig, take local_id: Bytes, mtu: u16, max_ack_delay_ms: u64,
+    active_cids: u64) -> handshake.TransportParameters {
     let mut p = handshake.default_parameters(take local_id)
     p.max_idle_ms = int.widen(t.max_idle_ms)
     p.max_udp_payload = int.widen(mtu)
@@ -242,7 +242,7 @@ fn parameters(t: TransportConfig, take local_id: Bytes, mtu: u16, max_ack_delay_
     p.initial_max_streams_bidi = t.max_streams_bidi
     p.initial_max_streams_uni = t.max_streams_uni
     p.max_datagram_frame = int.widen(t.max_datagram_frame)
-    p.active_cid_limit = 8
+    p.active_cid_limit = active_cids
     p.max_ack_delay_ms = max_ack_delay_ms
     p.reset_stream_at = true
     take p
@@ -277,7 +277,7 @@ fn new_connection(handle: ConnectionHandle, side: schedule.Side, peer: Addr, tak
     if !install_keys(mut initial, mut keys, Initial) {
         return Error(Config)
     }
-    let algorithm: recovery.Algorithm = match transport.cc {
+    let algorithm: recovery.Algorithm = match transport.flow.congestion_controller {
         NewReno => Reno,
         Cubic => CubicHystart,
     }

@@ -285,3 +285,44 @@ fn steer_reaches_owner(tasks: Tasks) -> Result[(), ()] waits {
     }
     Ok(())
 }
+
+/// bug: removing a route makes a retired CID available to the next issuance.
+/// oracle: RFC 9000 §5.1 and NET-16 leave exactly 256 values for one member at three bytes.
+@test
+fn retired_cids_exhaust_member_space() -> Result[(), ()] {
+    let mut config = endpoint_config()
+    config.cid.cid_len = 3
+    let mut server = result.unwrap(quic.endpoint(provide.random(17), take config, Some((
+        p256_identity(false), transport_config(None)))))
+    let mut client = qs3_client()
+    let (c, _) = handshake_pair(mut client, mut server, transport_config(None))
+    let mut seen: Map[Bytes, bool] = map.new()
+    let mut at_client: List[quic.Event] = list.new()
+    let mut at_server: List[quic.Event] = list.new()
+    for i in 0u64 .. 256 {
+        let id = quic.peer_cid(client, c)
+        if list.len(id) != 3 || cid_member(id) != 0 || map.contains(seen, id) {
+            fail("a retired CID was reissued or its member changed")
+        }
+        map.insert(mut seen, take id, true)
+        if i < 255 && !quic.rotate_peer_cid(mut client, c) {
+            fail("rotation refused before consuming the member's 256 values")
+        }
+        settle(mut client, mut server, i + 2, mut at_server, mut at_client)
+    }
+    if quic.rotate_peer_cid(mut client, c) {
+        fail("rotation produced a 257th three-byte CID for one member")
+    }
+    if quic.drop_count(server, CidExhausted) != 1 {
+        fail("the first refused replacement must count once")
+    }
+    if let Error(CidExhausted) = quic.connect(mut server, 300, CLIENT_ADDR, "client", list.new(),
+        None, transport_config(None)) {} else {
+        fail("a new handshake must refuse the exhausted member space")
+    }
+    if quic.drop_count(server, CidExhausted) != 2 || quic.live_connections(server) != 1 || list.len(
+        drain(mut server, 301)) != 0 {
+        fail("the refused handshake published work or lost its refusal")
+    }
+    Ok(())
+}

@@ -107,12 +107,12 @@ fn transport(take client_pins: Option[List[quic.handshake.Pin]], transfer: bool)
     if transfer {
         return quic.TransportConfig(max_idle_ms: IDLE_MS, initial_max_data: WINDOW,
             initial_max_stream_data: STREAM_WINDOW, max_streams_bidi: 1, max_streams_uni: 0,
-            max_datagram_frame: 0, send_bytes: SEND_BYTES, max_gaps: 32, cc: Cubic, alpn: take alpn,
-            client_pins: take client_pins)
+            max_datagram_frame: 0, send_bytes: SEND_BYTES, flow: quic.flow_defaults(),
+            alpn: take alpn, client_pins: take client_pins)
     }
     quic.TransportConfig(max_idle_ms: IDLE_MS, initial_max_data: 0, initial_max_stream_data: 0,
         max_streams_bidi: 0, max_streams_uni: 0, max_datagram_frame: 0, send_bytes: 16384,
-        max_gaps: 32, cc: Cubic, alpn: take alpn, client_pins: take client_pins)
+        flow: quic.flow_defaults(), alpn: take alpn, client_pins: take client_pins)
 }
 
 /// Byte i of a transfer: (31 i + 7) mod 256. interop.py and the quinn peer compute it too.
@@ -190,8 +190,8 @@ fn endpoint_config(r: Random, retry: bool) -> quic.EndpointConfig {
     host.random(r, mut reset)
     let mut token: Bytes = list.with_capacity(32)
     host.random(r, mut token)
-    quic.EndpointConfig(member: 0, members: 1, cid_len: 8, max_mtu: MTU, retry: quic.retry_defaults(
-        if retry {
+    quic.EndpointConfig(member: 0, members: 1, cid: quic.cid_defaults(), max_mtu: MTU,
+        retry: quic.retry_defaults(if retry {
         Always
     } else {
         Never

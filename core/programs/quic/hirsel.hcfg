@@ -34,6 +34,7 @@ pkg_v1.Package(
         ("mtu.hirsel", "quic"),
         ("slice.hirsel", "quic"),
         ("datagram.hirsel", "quic"),
+        ("admission.hirsel", "quic"),
         ("cid.hirsel", "quic"),
         ("drive.hirsel", "quic"),
     ],

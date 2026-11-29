@@ -226,7 +226,7 @@ pub fn transport(limits: Limits) -> quic.TransportConfig {
         initial_max_stream_data: order.max(limits.data, 65536),
         max_streams_bidi: (limits.streams_bidi + 1) * sessions + held + buffered,
         max_streams_uni: limits.streams_uni * sessions + 3 + buffered, max_datagram_frame: 65535,
-        send_bytes: window, max_gaps: 32, cc: Cubic, alpn: take alpn, client_pins: None)
+        send_bytes: window, flow: quic.flow_defaults(), alpn: take alpn, client_pins: None)
 }
 
 fn conn_index(w: Endpoint, c: quic.ConnectionHandle) -> Option[u64] {

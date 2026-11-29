@@ -2,12 +2,12 @@ hirsel.laws 1
 webrtc_sfu@1/laws/active_speaker_scores src=00184f1dd5d18a4d sig=e92c0722fa076238 run=c2c0c6612d4cbb79 bug=3fb5dbb4d4e5d16d oracle=c94df2145669f389 rows=pending
 webrtc_sfu@1/laws/allocation_drops_a_stream src=9603e9f3189d0c06 sig=ca80791e5cb7511e run=c2c0c6612d4cbb79 bug=373700d35286c2f3 oracle=7162f7a472bb63dc rows=pending
 webrtc_sfu@1/laws/attach_cost_is_exact src=b392128f554252a2 sig=b1d1c39d75d90314 run=c2c0c6612d4cbb79 bug=b9e9a607528f353e oracle=a9299f6c5b2f6764 rows=pending
-webrtc_sfu@1/laws/audio_claims_a_full_video_slab src=7d01afb2f7e2cc2c sig=1a207c4838cab6c0 run=c2c0c6612d4cbb79 bug=7d37a9758f2b0f71 oracle=69feeeb3c8da88ce rows=pending
+webrtc_sfu@1/laws/audio_claims_a_full_video_slab src=7d01afb2f7e2cc2c sig=3028b3d6d999b88d run=c2c0c6612d4cbb79 bug=7d37a9758f2b0f71 oracle=69feeeb3c8da88ce rows=pending
 webrtc_sfu@1/laws/audio_forward_gate src=74e4249ef81e2a63 sig=1e020c9eb626e547 run=c2c0c6612d4cbb79 bug=868ec304fb3f43c2 oracle=bca71a86f27b3815 rows=pending
 webrtc_sfu@1/laws/audio_forward_without_level src=aba34485332095c0 sig=be2424077fbaa339 run=c2c0c6612d4cbb79 bug=450e10dd5e66f3f0 oracle=cd6f94bee1290d01 rows=pending
 webrtc_sfu@1/laws/av1_across_units src=fd4746721db1a86b sig=6aef6ffc68ee0443 run=c7b2a52baff70a63 bug=cce8d5f2c7f0c976 oracle=3e2b42bf26a8c63f rows=pending
 webrtc_sfu@1/laws/below_window_arrival_requests_no_keyframe src=64ec13b111b4c808 sig=6c6dda35bdc0d31f run=c2c0c6612d4cbb79 bug=6f6720324fe99be7 oracle=017a0ad69ea21876 rows=pending
-webrtc_sfu@1/laws/bridge_ends_on_revoke src=167bdd86ad71d49f sig=f800dea1e5dd11c1 run=c7b2a52baff70a63 bug=2f1aa3741cf767b4 oracle=8aedbbfebe2f48cc rows=pending
+webrtc_sfu@1/laws/bridge_ends_on_revoke src=9959e0875638b42d sig=4c7140cd7ca4d58e run=c7b2a52baff70a63 bug=2f1aa3741cf767b4 oracle=8aedbbfebe2f48cc rows=pending
 webrtc_sfu@1/laws/browser_feedback_reaches_bwe src=6264977326b2af2d sig=41bf36d9491cac2b run=c2c0c6612d4cbb79 bug=1f3cc0edfb8f41ce oracle=c749db7ddbeb5971 rows=pending
 webrtc_sfu@1/laws/cascade_directory_refuses_expired_fence src=0046ac99bc218669 sig=ea7c23b289c39b2a run=c2c0c6612d4cbb79 bug=c1d0061395e5cd20 oracle=95ffe29c9590f68d rows=pending
 webrtc_sfu@1/laws/cascade_path_floor src=97e7163cc9cc4e7a sig=628b9f99be298151 run=c7b2a52baff70a63 bug=800d5cb3ace25534 oracle=c5944f983d188f6a rows=pending
@@ -85,7 +85,7 @@ webrtc_sfu@1/laws/sdp_rfc_examples src=0ea2d844771dbeb2 sig=b2bbe468b11154ca run
 webrtc_sfu@1/laws/sdp_totality_property src=663202c21826e3ae sig=34de31124321a58f run=c2c0c6612d4cbb79 bug=6bc05837b8c94a60 oracle=96fd3db1c0ac4d07 rows=pending
 webrtc_sfu@1/laws/sdp_write_no_ice_credentials src=b7bbe1d40f5d2e1c sig=eaf02a56bdb49b61 run=c2c0c6612d4cbb79 bug=9691099e65aa7c77 oracle=23847bbbd557caa6 rows=pending
 webrtc_sfu@1/laws/sdp_write_parse_property src=5ffcf6067449ab67 sig=45e793508e1bf984 run=c2c0c6612d4cbb79 bug=057461000f91ca41 oracle=4fbeb753100b1165 rows=pending
-webrtc_sfu@1/laws/service_answers_over_the_room src=0efc82358d0978c0 sig=8281a4d07757f465 run=1fae34646ea48cfc bug=5cd9251c1d61fe0c oracle=42b0def1a9812cc5 rows=pending
+webrtc_sfu@1/laws/service_answers_over_the_room src=8e040f0a03393bea sig=3f5cbc383d552c7e run=1fae34646ea48cfc bug=5cd9251c1d61fe0c oracle=42b0def1a9812cc5 rows=pending
 webrtc_sfu@1/laws/sfu_dtls_fragments_to_the_session_mtu src=48629866194c5b2d sig=90fc05aa7fb67703 run=c2c0c6612d4cbb79 bug=caeb121d21feeb91 oracle=b18b66e71ec207d8 rows=pending
 webrtc_sfu@1/laws/sfu_srtp_startup_refusal_is_terminal src=d916b86acecadd11 sig=fa982a6a2cdb1eef run=c2c0c6612d4cbb79 bug=691fe8acd00f24bf oracle=215be4d531e3ee5a rows=pending
 webrtc_sfu@1/laws/signaling_loss_fails_closed src=c9c98bf173788f58 sig=730af7aecd2040eb run=c7b2a52baff70a63 bug=1d8c89257f64b087 oracle=1bc13dab3fdd6e00 rows=pending

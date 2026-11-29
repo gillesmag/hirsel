@@ -5,7 +5,7 @@ const SERVER_ADDR: Addr = Addr(ip: V4(0x7f000001u32), port: 24102)
 fn endpoint_config() -> quic.EndpointConfig {
     let reset = result.unwrap(secret.seal(b"QS3 reset key", "mac"))
     let token = result.unwrap(secret.seal(b"QS3 token key", "kdf"))
-    quic.EndpointConfig(member: 0, members: 1, cid_len: 8, max_mtu: 1200,
+    quic.EndpointConfig(member: 0, members: 1, cid: quic.cid_defaults(), max_mtu: 1200,
         retry: quic.retry_defaults(Never), ack: quic.ack_defaults(), path: quic.path_defaults(),
         reset_key: take reset, token_key: take token, limits: quic.EndpointLimits(connections: 4,
         unvalidated: 4, datagram_bytes: 0))
@@ -16,7 +16,7 @@ fn transport_config(take pins: Option[List[handshake.Pin]]) -> quic.TransportCon
     list.push(mut alpn, "h3")
     quic.TransportConfig(max_idle_ms: 5000, initial_max_data: 0, initial_max_stream_data: 0,
         max_streams_bidi: 0, max_streams_uni: 0, max_datagram_frame: 0, send_bytes: 16384,
-        max_gaps: 32, cc: Cubic, alpn: take alpn, client_pins: take pins)
+        flow: quic.flow_defaults(), alpn: take alpn, client_pins: take pins)
 }
 
 fn qs3_server(take pins: Option[List[handshake.Pin]]) -> quic.Endpoint {

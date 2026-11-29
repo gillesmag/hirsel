@@ -19,7 +19,7 @@ fn endpoint_config(r: Random) -> quic.EndpointConfig {
     let mut token_key: Bytes = list.with_capacity(32)
     host.random(r, mut reset_key)
     host.random(r, mut token_key)
-    quic.EndpointConfig(member: 0, members: 1, cid_len: 8, max_mtu: 1350,
+    quic.EndpointConfig(member: 0, members: 1, cid: quic.cid_defaults(), max_mtu: 1350,
         retry: quic.retry_defaults(Never), ack: quic.ack_defaults(), path: quic.path_defaults(),
         reset_key: result.unwrap(secret.seal(take reset_key, "mac")), token_key: result.unwrap(
         secret.seal(take token_key, "kdf")), limits: quic.EndpointLimits(connections: 4,

@@ -217,25 +217,11 @@ fn stream_pages(window: u64) -> u64 {
     page_count(window) + 2
 }
 
-/// Charged once when application keys install (QUIC-9): the pool covers the connection
-/// window plus two partial pages per out-of-order range allowed on one stream.
 fn start_streams(mut st: Streams, t: TransportConfig, p: handshake.TransportParameters,
     server: bool) {
-    let gaps: u64 = int.widen(t.max_gaps)
-    let window_pages = page_count(t.initial_max_data)
-    let pages = window_pages + order.min(2 * (gaps + 2), window_pages)
     st.ready = true
     st.side_server = server
-    let mut data: Bytes = list.with_capacity(pages * PAGE)
-    list.fill(mut data, pages * PAGE, 0)
-    let mut free: List[u32] = list.with_capacity(pages)
-    let mut i = pages
-    while i > 0 {
-        i -= 1
-        list.push(mut free, int.narrow(i))
-    }
-    st.pool = Pool(data: take data, free: take free)
-    st.max_gaps = gaps
+    st.max_gaps = int.widen(t.flow.max_gaps)
     st.window = t.initial_max_data
     st.stream_window = t.initial_max_stream_data
     st.max_data = t.initial_max_data
@@ -253,7 +239,6 @@ fn start_streams(mut st: Streams, t: TransportConfig, p: handshake.TransportPara
     let cap = inflight_capacity(t.send_bytes)
     st.inflight = list.with_capacity(cap)
     st.inflight_frames = list.with_capacity(cap)
-    reserve_cids(mut st.cids)
 }
 
 fn uni(id: u64) -> bool {

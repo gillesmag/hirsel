@@ -228,8 +228,8 @@ pub fn transport_config(limits: Limits) -> quic.TransportConfig {
     let window: u64 = order.max(ctrl * 4, 262144)
     quic.TransportConfig(max_idle_ms: 30000, initial_max_data: window,
         initial_max_stream_data: order.max(ctrl * 2, 65536), max_streams_bidi: reqs,
-        max_streams_uni: uni, max_datagram_frame: 65535, send_bytes: window, max_gaps: 32,
-        cc: Cubic, alpn: take alpn, client_pins: None)
+        max_streams_uni: uni, max_datagram_frame: 65535, send_bytes: window,
+        flow: quic.flow_defaults(), alpn: take alpn, client_pins: None)
 }
 
 type SessionPhase: key = Connecting | AwaitingSetup | AwaitingAccept | Established | Ended

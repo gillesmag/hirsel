@@ -235,6 +235,10 @@ def transport_references():
     quic = "core/programs/quic/connection.hirsel"
     return b"".join(optional_reference(*declaration) for declaration in (
         (quic, "RetrySettings", "place.quic", "QUIC", "at endpoint creation"),
+        ("core/programs/quic/admission.hirsel", "CidSettings", "place.quic", "QUIC",
+         "at endpoint creation"),
+        ("core/programs/quic/admission.hirsel", "FlowSettings", "place.quic", "QUIC",
+         "when opening the listener or client connection"),
         (quic, "AckSettings", "place.quic", "QUIC", "at endpoint creation"),
         ("core/programs/quic/mtu.hirsel", "PathSettings", "place.quic", "QUIC",
          "at endpoint creation"),

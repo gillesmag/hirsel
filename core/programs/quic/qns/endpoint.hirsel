@@ -61,7 +61,7 @@ fn transport(server: bool) -> quic.TransportConfig {
     }
     quic.TransportConfig(max_idle_ms: 30000, initial_max_data: WINDOW,
         initial_max_stream_data: STREAM_WINDOW, max_streams_bidi: streams, max_streams_uni: 0,
-        max_datagram_frame: 0, send_bytes: SEND_BYTES, max_gaps: 32, cc: Cubic, alpn: take alpn,
+        max_datagram_frame: 0, send_bytes: SEND_BYTES, flow: quic.flow_defaults(), alpn: take alpn,
         client_pins: None)
 }
 
@@ -70,8 +70,8 @@ fn endpoint_config(r: Random, retry: bool) -> quic.EndpointConfig {
     host.random(r, mut reset)
     let mut token: Bytes = list.with_capacity(32)
     host.random(r, mut token)
-    quic.EndpointConfig(member: 0, members: 1, cid_len: 8, max_mtu: MTU, retry: quic.retry_defaults(
-        if retry {
+    quic.EndpointConfig(member: 0, members: 1, cid: quic.cid_defaults(), max_mtu: MTU,
+        retry: quic.retry_defaults(if retry {
         Always
     } else {
         Never

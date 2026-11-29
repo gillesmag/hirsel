@@ -21,10 +21,6 @@ and other protocol parameters and local bounds selected by the profile.
 
 | Setting | Recommended value or profile selection |
 | --- | --- |
-| `EndpointConfig.cid_len` | 8 bytes |
-| `TransportConfig.cc` | `Cubic` |
-| `TransportConfig.max_gaps` | 32 disjoint ranges per stream |
-| `active_connection_id_limit` advertised locally | 8 CIDs |
 | Credit update threshold | Half the receive window |
 | Packet threshold, time threshold, timer granularity and initial RTT | RFC 9002 §6 and Appendix A.2 defaults (3 packets, 9/8, 1 ms and 333 ms) |
 | Pacer burst | 10 packets |
@@ -48,7 +44,7 @@ pub type StreamId: key = StreamId(u64)
 pub type EndpointConfig: cross {
     member: u16,
     members: u16,
-    cid_len: u8,
+    cid: CidPolicy,
     max_mtu: u16,
     retry: Retry,
     ack: AckPolicy,
@@ -70,12 +66,28 @@ pub type TransportConfig {
     max_streams_uni: u64,
     max_datagram_frame: u16,
     send_bytes: u64,
-    max_gaps: u16,
-    cc: Controller,
+    flow: FlowPolicy,
     alpn: List[String],
     client_pins: Option[List[handshake.Pin]]
 }
-pub type Controller = NewReno | Cubic
+pub type Controller: key + cross = NewReno | Cubic
+pub type CidPolicy: cross {
+    active_cids: u64,
+    cid_len: u8,
+}
+pub type CidSettings {
+    active_cids: Option[u64],
+    cid_len: Option[u8],
+}
+pub type CidError = CidLength | ActiveCids | CidPopulation
+pub type FlowPolicy: cross {
+    max_gaps: u16,
+    congestion_controller: Controller,
+}
+pub type FlowSettings {
+    max_gaps: Option[u16],
+    congestion_controller: Option[Controller],
+}
 pub type RetryPolicy: cross = Never | Always | Above(u32)
 pub type Retry: cross {
     life_ns: u64,
@@ -138,7 +150,7 @@ pub type Output = Transmit(to: Addr, at: u64, len: u64, ecn: u8, send_at: u64) |
 pub type Event = Connected(c: ConnectionHandle, alpn: String) | Opened(ConnectionHandle, StreamId) | Readable(ConnectionHandle, StreamId) | Writable(ConnectionHandle, StreamId) | Acked(ConnectionHandle, StreamId) | Reset(c: ConnectionHandle, s: StreamId, code: u64, final_size: u64) | Stopped(ConnectionHandle, StreamId, u64) | Datagram(ConnectionHandle, PayloadSlice) | Closed(ConnectionHandle, CloseReason)
 pub type CloseReason = Transport(code: u64, frame: u64) | Application(code: u64) | Idle | Reset | Refused(Refusal)
 pub type Refusal = Version | Alpn | Pin | Limit(u32) | Token | Certificate
-pub type QuicError = Config | RetrySetting(RetryError) | AckSetting(AckError) | PathSetting(PathError) | Capacity(Capacity) | Limit | Handshake(handshake.Error) | UnknownConnection | UnknownStream | StreamState | StreamReset(u64) | TooLarge(u64) | Unsupported
+pub type QuicError = Config | RetrySetting(RetryError) | AckSetting(AckError) | PathSetting(PathError) | Capacity(Capacity) | CidSetting(CidError) | CidExhausted | ReceiveWindow | Limit | Handshake(handshake.Error) | UnknownConnection | UnknownStream | StreamState | StreamReset(u64) | TooLarge(u64) | Unsupported
 
 pub fn endpoint(r: Random, take c: EndpointConfig, take server: Option[(handshake.Identity, TransportConfig)]) -> Result[Endpoint, QuicError]
 pub fn connect(mut e: Endpoint, now: u64, to: Addr, take name: String, take pins: List[handshake.Pin], take identity: Option[handshake.Identity], take t: TransportConfig) -> Result[ConnectionHandle, QuicError]
@@ -339,12 +351,35 @@ the empty reliable-reset parameter (QUIC-5). A nonempty value gives `TRANSPORT_P
 
 ## QUIC-4: Connections, CIDs and address validation
 
-Each issued server CID uses local NET-16 `Steer.Quic` routing. After the first octet
-come the owning member's big-endian `u16` index and random bytes up to `cid_len`.
-Each member owns its connections in its own unit. The endpoint uses neither encrypted
-load-balancer CIDs nor multipath. After handshake confirmation each end issues CIDs up
-to the smaller active CID limit. A retired CID stops routing immediately. Releasing a
-connection unmaps all its CIDs (RFC 9000 §5.1.2).
+Use `read_cid_settings` and `bind_cids` to configure the endpoint at open.
+[`place.quic.cid_len`](../operator-settings.md#place-quic-cid-len) selects the length of
+its local CIDs. Octets 1 and 2 hold the big-endian NET-16 routing member. Each member
+owns its connections in its own unit. The endpoint uses neither encrypted load-balancer
+CIDs nor multipath. The client's
+first Initial uses a separately drawn eight-byte destination CID (RFC 9000 §7.2).
+[`place.quic.active_cids`](../operator-settings.md#place-quic-active-cids) sets both the
+advertised limit and the local issuance target. Each end issues up to the smaller of
+its target and the peer's limit after handshake confirmation. Retirements owed to the
+peer occupy at most twice the local limit, including frames awaiting acknowledgement.
+
+Endpoint open reserves `connections × active_cids` routes and the listener reserves
+one Initial route per unvalidated slot. Route keys and retained NEW_CONNECTION_ID
+frames occupy fixed-size records. Live connections
+include unvalidated handshakes. If their routes exceed the u64 table length or the
+member's `256^(cid_len − 2)` values, open refuses with `CidSetting(CidPopulation)`.
+Each endpoint draws a fresh secret and permutes a counter over all the non-routing
+octets. Ten balanced Feistel rounds use HMAC-SHA256 keyed by that secret over the round
+number and the right half, with one nibble per octet in each half. Every round is
+invertible. A counter value can therefore identify only one issuance, including Retry
+and stateless refusal CIDs. The endpoint advances the counter when publishing a CID.
+Retirement removes the route immediately and closing a connection releases all its
+routes. Neither operation rewinds the counter (RFC 9000 §5.1).
+
+After the last value, `connect` refuses with `CidExhausted` before starting a handshake.
+An incoming Initial that needs admission receives no reply. Each refused admission
+increments the `CidExhausted` drop count. A connection that needs another CID counts
+one refusal and stops issuing. Its outstanding CIDs still route. The same rule applies
+when a connection exhausts the RFC 9000 sequence-number field.
 
 Socket-group members share `reset_key` and `token_key`. Any member can validate a group
 token. A restarted member recognizes its predecessor's resets. The reset token is
@@ -378,8 +413,9 @@ the packet carrying it and discards the token (RFC 9000 §§8.1.3 and 19.7).
 
 For a tokenless Initial eligible for Retry under QUIC-2, `Always` sends Retry,
 `Never` skips it and `Above(n)` sends it while at least `n` handshakes are in progress.
-`endpoint` returns `Config` for `Above(n)` with `n ≥ unvalidated`, `unvalidated > connections`,
-`members = 0`, `member ≥ members` or a `cid_len` outside 3 to 20. Retry uses the v1
+`endpoint` returns `RetrySetting(RetryThreshold)` for `Above(n)` with `n ≥ unvalidated`.
+It returns `Config` for `unvalidated > connections`, `members = 0` or `member ≥ members`.
+A CID length outside 3 to 20 gives `CidSetting(CidLength)`. Retry uses the v1
 integrity tag in RFC 9001 §5.8. `connections` bounds live connections per endpoint and
 `unvalidated` bounds handshakes in progress.
 
@@ -388,10 +424,12 @@ integrity tag in RFC 9001 §5.8. `connections` bounds live connections per endpo
 RFC 9000 §§2–4 govern bidirectional and unidirectional streams, MAX_STREAMS, connection
 and stream credit, `FLOW_CONTROL_ERROR` and `STREAM_LIMIT_ERROR`. The endpoint sends
 the applicable `*_BLOCKED` frame when blocked and treats received ones as advisory.
+Use `read_flow_settings` and `bind_flow` when opening the listener or client connection.
 Receive credit bounds buffered bytes by `initial_max_stream_data` per stream and
 `initial_max_data` per connection. Application reads advance credit, at the credit
 update threshold. Unread data that a peer reset discards also returns its connection
-credit. A frame that would exceed `max_gaps` disjoint out-of-order ranges is
+credit. A frame that would exceed
+[`place.quic.max_gaps`](../operator-settings.md#place-quic-max-gaps) disjoint out-of-order ranges is
 dropped without an ACK, so the sender can retransmit.
 
 `send_bytes` bounds queued and unacknowledged data across the connection's streams.
@@ -411,7 +449,8 @@ reliable reset applies the same prefix. `Event.Reset` gives its code and final s
 ## QUIC-6: Loss detection and congestion control
 
 RFC 9002 §§5–7 and Appendices A–B govern RTT, packet- and time-threshold loss, PTO
-backoff and persistent congestion. Recovery uses the peer's `max_ack_delay`. `cc`
+backoff and persistent congestion. Recovery uses the peer's `max_ack_delay`.
+[`place.quic.congestion_controller`](../operator-settings.md#place-quic-congestion-controller)
 selects NewReno or CUBIC with HyStart++. Pacing spreads a window over a smoothed RTT,
 subject to the pacer burst. `poll` reports `Wake` at the next paced send time.
 
@@ -486,11 +525,18 @@ per encryption level. Exceeding it gives `CRYPTO_BUFFER_EXCEEDED`.
 Table allocation can raise the local `Capacity` failure defined by [MEM-21](budgets.md)
 at each of these points. QUIC sends no CONNECTION_CLOSE for that failure.
 
-- At connection start, the endpoint reserves recovery tables. On refusal a client
-  sends no Initial and a server sends no reply to the incoming Initial.
-- At application-key installation, the endpoint reserves receive pages, tables for
-  in-flight application data and CID tables. On refusal the handshake stops before
-  `Connected`. The peer receives no 1-RTT packets from this endpoint.
+- At admission the connection reserves its recovery and CID tables, receive page bytes
+  and free-page index. The pool has `w + min(w, 2 × (max_gaps + 2))` pages of 1,024
+  bytes, where `w` is the connection receive window rounded up to pages. Receive
+  windows must fit QUIC varints and pool page numbers must fit the usable u32 range.
+  An unrepresentable window gives `ReceiveWindow`. The client reserves before starting
+  TLS. The server checks the Initial's protection, token and admission limits before
+  reserving, then starts TLS. On insufficient backing the client returns `Capacity`
+  without sending an Initial. The server counts `ReceiveBuffer` and publishes no
+  connection or reply.
+- Application-key installation enables the reserved receive pool and initializes the
+  tables for in-flight application data. If those tables cannot be funded, the handshake
+  stops before `Connected` and the endpoint sends no 1-RTT packets.
 - At stream creation, the endpoint reserves a page index for a receive direction and
   send-piece tables for a send direction. On refusal the peer sees no frame opening
   a local stream and receives no ACK for a packet whose processing needed the new stream.
