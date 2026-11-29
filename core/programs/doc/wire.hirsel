@@ -279,10 +279,13 @@ fn check_scalar(raw: Bytes, pos: u64, limit: u64) -> Result[(), Invalid] {
 }
 
 type Frame {
-    node: Container,
-    next: u64,
+    id_slot: u64,
+    end_slot: u64,
+    children: u64,
+    span: u64,
+    width: u64,
     prev_end: u64,
-    prev_id: u64
+    min_id: u64
 }
 
 fn check_tree(raw: Bytes, d: Dictionary) -> Result[(), Invalid] {
@@ -295,8 +298,9 @@ fn check_tree(raw: Bytes, d: Dictionary) -> Result[(), Invalid] {
         rest = list.with_capacity(size)
         list.fill(mut rest, size, 0u8)
     }
-    let empty = Container(count: 0, width: 0, ids: 0, ends: 0, children: 0)
-    let mut frames: Inline[Frame, 128] =[Frame(node: empty, next: 0, prev_end: 0, prev_id: 0); 128]
+    let empty = Frame(id_slot: 0, end_slot: 0, children: 0, span: 0, width: 0, prev_end: 0,
+        min_id: 0)
+    let mut frames: Inline[Frame, 128] =[empty; 128]
     let mut depth = 0u64
     let mut pos = d.root
     let mut limit = list.len(raw)
@@ -307,43 +311,53 @@ fn check_tree(raw: Bytes, d: Dictionary) -> Result[(), Invalid] {
                 return Error(Depth(pos))
             }
             let node = container(raw, pos, limit, d.id_width)?
-            frames[depth] = Frame(node: node, next: 0, prev_end: 0, prev_id: 0)
+            let id_slot: u64 = if node.ids == node.ends {
+                0
+            } else {
+                node.ids
+            }
+            // The table ends at children, and container checked that its last
+            // offset is exactly the span of the child bytes.
+            frames[depth] = Frame(id_slot: id_slot, end_slot: node.ends, children: node.children,
+                span: limit - node.children, width: node.width, prev_end: 0, min_id: 0)
             depth += 1
         } else {
             check_scalar(raw, pos, limit)?
         }
-        while depth > 0 && frames[depth - 1].next == frames[depth - 1].node.count {
-            depth -= 1
+        while depth > 0 {
+            let frame_idx = depth - 1
+            let f = frames[frame_idx]
+            if f.end_slot == f.children {
+                depth = frame_idx
+                continue
+            }
+            if f.id_slot != 0 {
+                let id = word(raw, f.id_slot, d.id_width)
+                if id >= d.count || id < f.min_id {
+                    return Error(KeyId(f.id_slot))
+                }
+                let bit = 1u8 << int.truncate(id % 8)
+                if id < 512 {
+                    local[id / 8] = local[id / 8] | bit
+                } else {
+                    rest[id / 8 - 64] = rest[id / 8 - 64] | bit
+                }
+                frames[frame_idx].min_id = id + 1
+                frames[frame_idx].id_slot = f.id_slot + d.id_width
+            }
+            let stop = word(raw, f.end_slot, f.width)
+            if stop <= f.prev_end || stop > f.span {
+                return Error(Offset(f.end_slot))
+            }
+            pos = f.children + f.prev_end
+            limit = f.children + stop
+            frames[frame_idx].end_slot = f.end_slot + f.width
+            frames[frame_idx].prev_end = stop
+            break
         }
         if depth == 0 {
             break
         }
-        let f = frames[depth - 1]
-        let n = f.node
-        let i = f.next
-        if n.ids != n.ends {
-            let id_pos = n.ids + i * d.id_width
-            let id = word(raw, id_pos, d.id_width)
-            if id >= d.count || (i > 0 && id <= f.prev_id) {
-                return Error(KeyId(id_pos))
-            }
-            let bit = 1u8 << int.truncate(id % 8)
-            if id < 512 {
-                local[id / 8] = local[id / 8] | bit
-            } else {
-                rest[id / 8 - 64] = rest[id / 8 - 64] | bit
-            }
-            frames[depth - 1].prev_id = id
-        }
-        let slot = n.ends + i * n.width
-        let stop = word(raw, slot, n.width)
-        if stop <= f.prev_end || stop > previous_end(raw, n.ends, n.width, n.count) {
-            return Error(Offset(slot))
-        }
-        pos = n.children + f.prev_end
-        limit = n.children + stop
-        frames[depth - 1].next = i + 1
-        frames[depth - 1].prev_end = stop
     }
     for i in 0u64 .. d.count {
         let b = if i < 512 {
