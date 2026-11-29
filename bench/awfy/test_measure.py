@@ -110,14 +110,14 @@ class BoardCompletion(unittest.TestCase):
     def test_receipt_requires_every_row_and_side(self):
         with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()):
             out = Path(temp)
-            for omit_edit, sample_status, omit_s4, exit_code in (
-                (True, "ok", False, 1),
-                (False, "missing-counter", False, 1),
-                (False, "ok", True, 1),
-                (False, "ok", False, 0),
+            for omit_edit, sample_status, missing_s4, exit_code in (
+                (True, "ok", None, 1),
+                (False, "missing-counter", None, 1),
+                (False, "ok", "durable/retry", 1),
+                (False, "ok", None, 0),
             ):
-                with self.subTest(omit_edit=omit_edit, sample_status=sample_status, omit_s4=omit_s4):
-                    board = self.board_fixture(out, omit_edit, sample_status, omit_s4)
+                with self.subTest(omit_edit=omit_edit, sample_status=sample_status, missing_s4=missing_s4):
+                    board = self.board_fixture(out, omit_edit, sample_status, missing_s4)
                     self.assertEqual(board.finish(), exit_code)
                     report = json.loads((out / "board.json").read_text())
                     self.assertEqual(report["complete"], exit_code == 0)
@@ -192,12 +192,11 @@ class BoardCompletion(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "baseline changed"):
                     rebaseline(run, base, snapshot, f"{stat.st_dev}:{stat.st_ino}")
 
-    def board_fixture(self, out, omit_edit=False, sample_status="ok", omit_s4=False):
+    def board_fixture(self, out, omit_edit=False, sample_status="ok", missing_s4=None):
         board = Board(out, "abcd1234" * 5)
         evidence = out / "s4.json"
-        evidence.write_text(json.dumps({name: {"status": "ok", "counts": counts}
-                                        for name, counts in board_rows.S4_COUNTS.items()
-                                        if not (omit_s4 and name == "transfer/body")}))
+        evidence.write_text(json.dumps({name: {"status": "ok", "counts": board_rows.S4_COUNTS[name]}
+                                        for name in ("sdk/steady/one", "durable/retry") if name != missing_s4}))
         board.ingest_s4(evidence)
         board.report["counter_identity"] = {"cpu_model": "fixture"}
         board.report["size_measurement"] = {

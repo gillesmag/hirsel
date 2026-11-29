@@ -562,7 +562,7 @@ esac
             markdown = (out / "board.md").read_text()
             self.assertIn("S4/sdk/steady/one", markdown)
             self.assertIn("logicalWrites=4, expected 3", markdown)
-            self.assertIn("S4/transfer/body", markdown)
+            self.assertIn("| S4/durable/retry | missing |", markdown)
             with self.assertRaisesRegex(ValueError, "requires a complete run"):
                 board.rebaseline(run, base)
             self.assertEqual(baseline.resolve(), snapshot)
@@ -574,7 +574,7 @@ esac
             write_systemd_state(states, "hirsel-board.service", "exit-code", "1", invocation)
             alert = subprocess.check_output([*tool, "--service-failure-producer", "board"], env=env, text=True)
             self.assertIn("S4/sdk/steady/one failed", alert)
-            self.assertIn("S4/transfer/body missing", alert)
+            self.assertIn("S4/durable/retry missing", alert)
             self.assertEqual((base / "alerts" / f"{alert[:10]}.txt").read_text(), alert)
 
     def test_failure_hook_publishes_startup_failure_ahead_of_staleness(self):

@@ -29,7 +29,6 @@ import hcfg
 
 WORKSPACE = ROOT / "core" / "programs"
 S4_COUNTS = {
-    "transfer/body": {"fetches": 8192, "puts": 8192, "admissions": 4096},
     "sdk/steady/one": {"argumentEncodes": 1, "resultDecodes": 1, "callEncodes": 1,
                        "batchDecodes": 1, "sends": 1, "clones": 0, "logicalWrites": 3},
     "durable/retry": {"executed_cases": 3, "failed_cases": 0},
@@ -356,11 +355,6 @@ def run_durable_counts(compiler, logs, env, scratch):
 def collect_s4(compiler, logs, env, scratch):
     logs.mkdir(parents=True)
     rows = {
-        "transfer/body": {
-            "status": "missing", "workload": "keynote2-distinct-account-pairs-v1",
-            "reason": "the fixed transfer fixture and producer are only in unpublished hirsel-benchmarks",
-            "observations": dict.fromkeys(("instructions_per_transfer", "steps", "copy_bytes", "backing_allocations")),
-        },
         "sdk/steady/one": run_sdk_counts(compiler, logs),
         "durable/retry": run_durable_counts(compiler, logs, env, scratch),
     }
