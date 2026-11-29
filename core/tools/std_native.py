@@ -837,7 +837,8 @@ def run(root, compiler, runtime, contracts, engines, output, owners, cc=None, ti
                             row['cause'] = f'with {name}={value}: {cause}'
                             break
                 if row['cause'] is None:
-                    row['cause'] = native_compiler_contract(case.name, compiler, runtime, root, scratch, progress.run, cc)
+                    row['cause'] = native_compiler_contract(case.name, compiler, runtime, root, scratch,
+                                                           progress.run, cc, engine, profile)
                 row['passed'] = row['cause'] is None
                 if coverage_out and row['passed'] and coverage_out.exists():
                     profiles.setdefault((row['test'], row['file']), {})[(engine, profile)] = reached_sites(coverage_out)

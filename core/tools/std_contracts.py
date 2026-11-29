@@ -363,9 +363,9 @@ def contract_dir_fixture(case_name, host, scratch):
     (host / 'abslink').symlink_to('/etc/passwd')
 
 
-def native_compiler_contract(name, compiler, runtime, root, scratch, run, cc):
+def native_compiler_contract(name, compiler, runtime, root, scratch, run, cc, engine, profile):
     if name == 'core.compiler:admission':
-        return authority_contract(compiler, runtime, root / 'core', scratch, run, cc)
+        return authority_contract(compiler, runtime, root / 'core', scratch, run, cc, engine, profile)
     if name != 'codec_refusals:value_determined':
         return None
 
@@ -391,7 +391,7 @@ def native_compiler_contract(name, compiler, runtime, root, scratch, run, cc):
     return None
 
 
-def authority_contract(compiler, runtime, libraries, scratch, run, cc=None):
+def authority_contract(compiler, runtime, libraries, scratch, run, cc, engine, profile):
     """Exercise launch-grant and dependency-ceiling refusal for core.compiler."""
     project = scratch / 'authority'
     app, dep = project / 'app', project / 'dep'
@@ -421,7 +421,9 @@ def authority_contract(compiler, runtime, libraries, scratch, run, cc=None):
             f'path: "../dep", authority: [{ceiling}]))]'))
 
     policy('Compiler', 'Compiler')
-    launch = [str(compiler), 'run', *common, '--runtime', str(runtime)]
+    launch = [str(compiler), 'run', *common, '--runtime', str(runtime), '--backend', engine]
+    if profile == 'release':
+        launch.append('--release')
     if cc:
         launch.extend(['--cc', str(cc)])
     allowed = run(launch, capture_output=True)
@@ -429,7 +431,8 @@ def authority_contract(compiler, runtime, libraries, scratch, run, cc=None):
         return f'Compiler ceiling refused granted launch: {allowed.stderr!r}'
     policy('', 'Compiler')
     missing = run(launch, capture_output=True)
-    if missing.returncode != 103 or b"not started: grant `admission`" not in missing.stderr:
+    if (missing.returncode != 1 or b"not started: grant `admission`" not in missing.stderr
+            or b'hirsel: main did not start, exit status 103' not in missing.stderr.splitlines()):
         return f'missing Compiler launch grant: {missing.returncode}, {missing.stderr!r}'
     policy('Compiler', 'Exec')
     denied = run([str(compiler), 'check', *common], capture_output=True)

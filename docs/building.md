@@ -171,7 +171,7 @@ hirsel run app --dir . --grant Stdout -- input.txt normal
 `Tasks`, as well as parameterized rules for `Net` (TCP/UDP/TLS/Resolve and Unix-domain
 sockets, [Net sockets](spec/net.md)), `Env` ([Env](../core/std/api/env.md)), `Secret`,
 `Cred`, `Foreign`, and `Exec` (run `hirsel help run` for exact syntax). A run missing grants
-does not start (status 103) and names every ungranted parameter at once, one
+does not start (guest status 103) and names every ungranted parameter at once, one
 ``not started: grant `NAME` ...`` line each in parameter order; an ungranted `Foreign`
 interface is refused before native code is emitted, one `not granted: Foreign[D]` line per
 interface. Everything after `--` is passed to the program as `Args`.
@@ -183,13 +183,13 @@ and run. The CLI refuses competing `--dir` and `--grant` arguments. `Foreign` an
 A dependency's `[program]` is never applied. `hirsel build` warns once for each `main`
 parameter the build leaves ungranted, in parameter order:
 ``hirsel: warning: grant `NAME` is not in the build's configuration; the executable will not start``.
-`run` exits with the program's status. A `main` that returns `Error(e)` writes
-`e` as Hirsel source after `error: `, with every `Secret` shown as `[secret]`; an
+`hirsel run` exits 0 on guest success and 1 on guest failure. A `main` that
+returns `Error(e)` writes `e` as Hirsel source after `error: `, with every `Secret` shown as `[secret]`; an
 `Exit` writes nothing ([program entry](spec/programs.md#prog-3-entry)). For every nonzero
 status `run` then adds one stderr line naming the outcome, so
 `Error(Serve(Configuration))` ends the run with `error: Serve(Configuration)` and
 `hirsel: main returned an error, exit status 1`. A directory grant that cannot be
-opened stops the program before `main` with status 103 and
+opened stops the program before `main` with guest status 103 and
 ``not started: directory grant `PATH` (RESOLVED): ERROR``, where the resolved path
 appears for a relative grant.
 

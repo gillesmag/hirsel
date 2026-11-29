@@ -92,6 +92,9 @@ never run.
 
 ### Structured execution
 
+`hirsel run` exits 0 when the guest succeeds and 1 for a nonzero guest exit or
+a signal. The plain command reports the nonzero guest outcome on stderr.
+
 With `hirsel run --json`, redirect guest stdout to file descriptor 3 and guest
 stderr to file descriptor 4. Standard output carries one JSON document with
 the guest exit code or signal.
