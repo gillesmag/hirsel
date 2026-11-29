@@ -42,7 +42,8 @@ pub(super) unsafe fn end_take(u: &mut LangUnit, h: &mut HelperH) {
     // The charges taken over are the survivors the take lists: one still held
     // at the hand-over may have been released since. A refund or `RETIRED`
     // of one folds after this take.
-    let taken = crate::secret::take_over(&ended.charges, |bytes| held.partition(bytes));
+    let taken =
+        hirsel_rt_kernel::funding::charge::take_over(&ended.charges, |bytes| held.partition(bytes));
     #[cfg(feature = "record")]
     // SAFETY: by this function's contract.
     unsafe {

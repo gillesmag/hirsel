@@ -289,7 +289,7 @@ impl RunGrants {
     pub(crate) fn hand_over(
         &self,
         payer: hirsel_rt_kernel::funding::Payer,
-    ) -> crate::secret::HandedOver {
+    ) -> hirsel_rt_kernel::funding::charge::HandedOver {
         let mut charges = self
             .secrets
             .get()
@@ -307,7 +307,10 @@ impl RunGrants {
 /// vtable, which only the code that builds it names.
 pub(crate) trait RunPart: std::any::Any + Send + Sync {
     /// Hand the payer's outstanding charges over (TLS-5) and refund them.
-    fn hand_over(&self, payer: hirsel_rt_kernel::funding::Payer) -> crate::secret::HandedOver;
+    fn hand_over(
+        &self,
+        payer: hirsel_rt_kernel::funding::Payer,
+    ) -> hirsel_rt_kernel::funding::charge::HandedOver;
 }
 
 /// The run part in `slot`, built on first use.

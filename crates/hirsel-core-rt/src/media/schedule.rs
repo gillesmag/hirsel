@@ -1,5 +1,5 @@
 use super::{Origin, PairMember, Resource};
-use crate::{host_file, media, secret::Charge};
+use crate::{host_file, media};
 use hirsel_core_net::{
     packet_cipher::HeaderMask,
     packet_epoch::{self, CIPHER_CHARGE, DOMAIN_CHARGE, Epoch, IssueError, SCHEDULE_CHARGE},
@@ -8,6 +8,7 @@ use hirsel_core_net::{
     packet_schedule::{self, Space},
     tls_kdf::Side,
 };
+use hirsel_rt_kernel::funding::charge::Charge;
 use hirsel_rt_kernel::{
     Context,
     provider::{Buffer, IoError, Outcome},

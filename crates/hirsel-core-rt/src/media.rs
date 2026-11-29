@@ -17,7 +17,7 @@ mod snapshot;
 pub(crate) use snapshot::{restore, snapshot};
 mod transitions;
 // The tape laws drive SFrame imports and seals through the host ops (TLS-8 PC9).
-use crate::secret::{Charge, ChargeCell, HandedOver};
+use hirsel_rt_kernel::funding::charge::{Charge, ChargeCell, HandedCharge, HandedOver};
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex, Weak},
@@ -77,7 +77,25 @@ pub(crate) const REGISTRY_ENTRY: Tracked = Tracked::RegistryEntry;
 impl Charges {
     /// Track `charge`, naming it as a survivor of `kind`.
     pub(crate) fn track(self: &Arc<Self>, charge: Charge, kind: Tracked) -> Payment {
-        let cell = ChargeCell::made(charge, kind);
+        #[cfg(not(feature = "record"))]
+        let cell = {
+            let _ = kind;
+            ChargeCell::new(charge)
+        };
+        #[cfg(feature = "record")]
+        let cell = ChargeCell::named(
+            charge,
+            crate::tape::units::next_made().map(|(stream, ordinal)| {
+                hirsel_tape_format::SurvivorName {
+                    kind: match kind {
+                        Tracked::KeyObject => hirsel_tape_format::SurvivorKind::KeyObject,
+                        Tracked::RegistryEntry => hirsel_tape_format::SurvivorKind::Agreement,
+                    },
+                    stream,
+                    ordinal,
+                }
+            }),
+        );
         self.0
             .lock()
             .unwrap()
@@ -94,7 +112,7 @@ impl Charges {
             if let Some(cell) = weak.upgrade()
                 && let Some(charge) = cell.take_charge(payer)
             {
-                handed.push(crate::secret::HandedCharge::new(&cell, charge.bytes()));
+                handed.push(HandedCharge::new(&cell, charge.bytes()));
                 refunds.push(charge);
             }
         }

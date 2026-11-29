@@ -196,7 +196,7 @@ unsafe fn derive(
         let outcome = crate::host_input::drive_secret_sink(context, KDF_PROVIDER, &mut request);
         if working != 0 {
             payer.refund(working);
-            charge.1 = child_size;
+            charge.set_bytes(child_size);
         }
         if outcome.error.tag != 0 {
             return outcome;

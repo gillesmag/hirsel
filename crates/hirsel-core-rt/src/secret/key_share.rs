@@ -90,7 +90,7 @@ pub unsafe extern "C" fn hirsel_core_secret_key_share(
         let grants = (*host_file::files(context)).registry.run_grants();
         let charge = crate::media::run_state(grants)
             .charges
-            .track(Charge(payer, BYTES), crate::media::KEY_OBJECT);
+            .track(Charge::new(payer, BYTES), crate::media::KEY_OBJECT);
         let provider = &*crate::entry::hirsel_core_capability_provider(context, random);
         #[cfg(feature = "record")]
         let random_id = if crate::tape::owns(provider) {

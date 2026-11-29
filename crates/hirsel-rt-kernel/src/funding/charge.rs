@@ -1,0 +1,218 @@
+//! A byte charge held outside a task: refunded when its holder drops it, and
+//! taken over by the owner when the Unit whose limit paid it ends first (CONC-15).
+use super::Payer;
+use std::sync::{Arc, Mutex, Weak};
+
+pub struct Charge(Payer, u64);
+
+impl Drop for Charge {
+    fn drop(&mut self) {
+        self.0.refund(self.1);
+    }
+}
+
+/// A charge that the release of its designation, or of the last designation of
+/// sealed bytes, refunds. When the unit whose limit paid it ends first, its owner
+/// takes the charge over (CONC-15).
+pub struct ChargeCell {
+    charge: Mutex<Option<Charge>>,
+    /// A UDP pool's `RETIRED`, reached under `charge`'s lock: the end take
+    /// that adopts the charge makes it the owner's.
+    #[cfg(feature = "record")]
+    retirement: Mutex<Option<crate::recording::Retirement>>,
+    #[cfg(feature = "record")]
+    retired: std::sync::atomic::AtomicBool,
+    /// A key object's or registry entry's survivor name: its stream and its
+    /// number among the charges that unit tracked.
+    #[cfg(feature = "record")]
+    pub made: Option<hirsel_tape_format::SurvivorName>,
+}
+
+// SAFETY: an outstanding charge pins its payer slot, and a refund settles from
+// any unit (MEM-20).
+unsafe impl Send for ChargeCell {}
+// SAFETY: the charge is reached only under its mutex.
+unsafe impl Sync for ChargeCell {}
+
+impl ChargeCell {
+    pub fn new(charge: Charge) -> Arc<Self> {
+        Arc::new(Self {
+            charge: Mutex::new(Some(charge)),
+            #[cfg(feature = "record")]
+            retirement: Mutex::new(None),
+            #[cfg(feature = "record")]
+            retired: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(feature = "record")]
+            made: None,
+        })
+    }
+
+    /// A tracked charge's cell, named as its helper-end survivor.
+    #[cfg(feature = "record")]
+    pub fn named(charge: Charge, made: Option<hirsel_tape_format::SurvivorName>) -> Arc<Self> {
+        let mut cell = Self::new(charge);
+        Arc::get_mut(&mut cell).unwrap().made = made;
+        cell
+    }
+
+    pub fn take_charge(&self, payer: Payer) -> Option<Charge> {
+        let mut charge = self.charge.lock().unwrap();
+        if charge.as_ref().is_some_and(|c| c.0.same_domain(payer)) {
+            charge.take()
+        } else {
+            None
+        }
+    }
+
+    #[cfg(feature = "record")]
+    pub fn record_retirement(&self, retirement: crate::recording::Retirement) {
+        let _charge = self.charge.lock().unwrap();
+        assert!(
+            self.retirement
+                .lock()
+                .unwrap()
+                .replace(retirement)
+                .is_none()
+        );
+    }
+
+    #[cfg(feature = "record")]
+    pub fn retire(&self) {
+        let mut charge = self.charge.lock().unwrap();
+        let Some(retirement) = *self.retirement.lock().unwrap() else {
+            return;
+        };
+        self.retired
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        let previous = charge.take();
+        drop(charge);
+        if let Some(previous) = previous {
+            previous.retire(retirement);
+        }
+    }
+
+    #[cfg(feature = "record")]
+    pub fn refund_replayed(&self, payer: Payer) -> bool {
+        let mut charge = self.charge.lock().unwrap();
+        if !charge.as_ref().is_some_and(|c| c.0.is_current_owner(payer)) {
+            return false;
+        }
+        let previous = charge.take();
+        drop(charge);
+        drop(previous);
+        true
+    }
+}
+
+impl Charge {
+    pub fn new(payer: Payer, bytes: u64) -> Self {
+        Self(payer, bytes)
+    }
+
+    pub fn bytes(&self) -> u64 {
+        self.1
+    }
+
+    /// Hold `bytes` from now on; the caller has refunded the difference.
+    pub fn set_bytes(&mut self, bytes: u64) {
+        self.1 = bytes;
+    }
+
+    pub fn partition(&mut self, bytes: u64) -> Self {
+        self.1 -= bytes;
+        Self(self.0, bytes)
+    }
+
+    #[cfg(feature = "record")]
+    fn retire(self, retirement: crate::recording::Retirement) {
+        let charge = std::mem::ManuallyDrop::new(self);
+        charge.0.post_retirement(charge.1, retirement);
+    }
+}
+
+/// A designation still held when the unit that paid for it ended, and its bytes.
+pub type HandedOver = Vec<HandedCharge>;
+
+pub struct HandedCharge {
+    weak: Weak<ChargeCell>,
+    bytes: u64,
+    /// Its survivor name, if the recording gave it one.
+    #[cfg(feature = "record")]
+    pub name: Option<hirsel_tape_format::SurvivorName>,
+    // A pool can physically retire between the hand-over and the end take.
+    // Keep its pending tape identity until the new payer can receive the input.
+    #[cfg(feature = "record")]
+    retiring: Option<Arc<ChargeCell>>,
+}
+
+impl HandedCharge {
+    /// A pool's or tracked charge's hand-over, named as its cell names it:
+    /// by its `RETIRED` if it has one, else as the charge it was made.
+    pub fn new(cell: &Arc<ChargeCell>, bytes: u64) -> Self {
+        #[cfg(feature = "record")]
+        let retirement = *cell.retirement.lock().unwrap();
+        #[cfg(feature = "record")]
+        let name = retirement.map(|r| r.survivor()).or(cell.made);
+        Self {
+            weak: Arc::downgrade(cell),
+            bytes,
+            #[cfg(feature = "record")]
+            name,
+            #[cfg(feature = "record")]
+            retiring: retirement.is_some().then(|| cell.clone()),
+        }
+    }
+
+    /// A designation's or sealed bytes' hand-over, which no pool retires.
+    #[cfg(feature = "record")]
+    pub fn named(
+        cell: &Arc<ChargeCell>,
+        bytes: u64,
+        name: hirsel_tape_format::SurvivorName,
+    ) -> Self {
+        Self {
+            weak: Arc::downgrade(cell),
+            bytes,
+            name: Some(name),
+            retiring: None,
+        }
+    }
+}
+
+impl HandedCharge {
+    pub fn bytes(&self) -> u64 {
+        self.bytes
+    }
+}
+
+/// The owner's end take moves each still-held charge to its part of the
+/// helper's reservation, and gives back the indices of the charges it took:
+/// the survivors its `TAKE` lists. A pool's `RETIRED` becomes the owner's.
+pub fn take_over(handed: &HandedOver, mut payer: impl FnMut(u64) -> Payer) -> Vec<usize> {
+    let mut taken = Vec::new();
+    for (index, handed) in handed.iter().enumerate() {
+        if let Some(cell) = handed.weak.upgrade() {
+            let mut charge = cell.charge.lock().unwrap();
+            if charge.is_none() {
+                taken.push(index);
+                let adopted = Charge(payer(handed.bytes), handed.bytes);
+                #[cfg(feature = "record")]
+                if handed.retiring.is_some() {
+                    let mut retirement = cell.retirement.lock().unwrap();
+                    let retirement = retirement.as_mut().unwrap();
+                    if let Some(owner) = crate::tasks::running::current_group() {
+                        retirement.owner = owner.recording();
+                    }
+                    if cell.retired.load(std::sync::atomic::Ordering::Relaxed) {
+                        let retirement = *retirement;
+                        drop(charge);
+                        adopted.retire(retirement);
+                        continue;
+                    }
+                }
+                *charge = Some(adopted);
+            }
+        }
+    }
+    taken
+}

@@ -64,7 +64,10 @@ pub(crate) struct Cache {
 }
 
 impl RunPart for Cache {
-    fn hand_over(&self, _: hirsel_rt_kernel::funding::Payer) -> crate::secret::HandedOver {
+    fn hand_over(
+        &self,
+        _: hirsel_rt_kernel::funding::Payer,
+    ) -> hirsel_rt_kernel::funding::charge::HandedOver {
         Vec::new()
     }
 }

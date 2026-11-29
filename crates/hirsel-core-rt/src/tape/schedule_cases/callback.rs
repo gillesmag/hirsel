@@ -1,5 +1,6 @@
 use super::*;
-use crate::secret::{self, Charge, Made, Origin};
+use crate::secret::{self, Made, Origin};
+use hirsel_rt_kernel::funding::charge::Charge;
 
 const IMMEDIATE: Provider = Provider {
     state: ptr::null_mut(),

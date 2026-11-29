@@ -6,6 +6,7 @@
 use crate::limit::{Capacity, LimitRecord};
 use hirsel_core_layout::abi_layout;
 mod admit;
+pub mod charge;
 #[cfg(any(feature = "unit-check", feature = "testing"))]
 mod inject;
 #[cfg(any(feature = "unit-check", feature = "testing"))]

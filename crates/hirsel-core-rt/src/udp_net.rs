@@ -14,12 +14,12 @@ use crate::{
     net::{Address, AddressOutcome, DENIED, Rules},
     os_net::{error, signal},
     provider::*,
-    secret::{Charge, ChargeCell, HandedCharge, HandedOver},
 };
 use hirsel_core_net::{
     UdpMember,
     udp::{self, Options, ReceivePool, Socket, Steer, TxPacket, UdpRules, Window},
 };
+use hirsel_rt_kernel::funding::charge::{Charge, ChargeCell, HandedCharge, HandedOver};
 use hirsel_rt_kernel::{Context, funding::Payer, provider::*};
 use native::{KernelCharge, Received};
 use std::{

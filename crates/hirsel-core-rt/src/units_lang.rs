@@ -680,7 +680,7 @@ struct Ended {
     run_grants: u64,
     /// Live charges for Secret designations and UDP pools paid by this helper.
     /// Its owner pays them from the end take on.
-    charges: crate::secret::HandedOver,
+    charges: hirsel_rt_kernel::funding::charge::HandedOver,
     /// MEM-30: the unused part of its step grant, returned to the donor.
     residual: u64,
     /// Its outcome as the owner's end `TAKE` holds it, when it is recorded:
