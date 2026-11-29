@@ -7,12 +7,19 @@ use std::ptr::NonNull;
 #[cfg(any(feature = "unit-check", feature = "memcheck"))]
 use crate::checked_heap as checked;
 
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+const USER_ADDRESS_ALLOCATION_LIMIT: usize = 1 << 56;
+
 /// Fallible raw allocation that checks writable fiber stack room before
 /// entering the C allocator and returns `Err(Stop)` instead of diverging
 /// (so callers holding locks drop their guards before raising).
 #[inline]
 pub fn try_allocate_raw(layout: Layout) -> Result<NonNull<u8>, Stop> {
     crate::worker_fault::room(crate::worker_fault::RUNTIME_ROOM)?;
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    if layout.size() >= USER_ADDRESS_ALLOCATION_LIMIT {
+        return Err(Stop::from_static(b"HostMemory"));
+    }
     // SAFETY: positive Layout, with the corresponding backend retained until free.
     let pointer = unsafe {
         #[cfg(feature = "mimalloc")]
