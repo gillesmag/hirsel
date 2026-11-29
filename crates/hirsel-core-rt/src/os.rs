@@ -37,15 +37,15 @@ pub(crate) type IssueFile = unsafe extern "C" fn(*mut u8, *mut Request) -> Outco
 /// Operations required by an OS directory grant. The generated launcher
 /// names this table only when it supplies directory paths.
 pub struct DirectoryOperations {
-    pub(crate) open_slot:
-        fn(
+    pub(crate) open_slots:
+        unsafe fn(
             &mut OsProvider,
-            &[u8],
-            usize,
-        ) -> Result<crate::entry::startup::DirectoryGrant, crate::entry::StartupError>,
-    pub(crate) create_resolved:
-        fn(&mut OsProvider, &Path) -> Result<u64, crate::entry::StartupError>,
-    pub(crate) grant: fn(&mut OsProvider, &Path) -> io::Result<u64>,
+            &crate::entry::OsConfig,
+            bool,
+            Option<&Path>,
+        )
+            -> Result<crate::entry::startup::DirectorySlots, crate::entry::StartupError>,
+    pub(crate) host_scratch: fn(&mut OsProvider) -> io::Result<u64>,
     /// A directory the launch passed as an inherited descriptor.
     pub(crate) adopt: fn(&mut OsProvider, OwnedFd) -> io::Result<u64>,
     pub(crate) probe: fn(&OsProvider, u64) -> io::Result<()>,
@@ -54,9 +54,8 @@ pub struct DirectoryOperations {
 
 #[unsafe(no_mangle)]
 pub static hirsel_core_os_directory_ops: DirectoryOperations = DirectoryOperations {
-    open_slot: crate::entry::startup::grant_directory,
-    create_resolved: crate::entry::startup::create_resolved,
-    grant: OsProvider::grant,
+    open_slots: crate::entry::startup::open_slots,
+    host_scratch: crate::entry::startup::host_scratch,
     adopt: OsProvider::adopt,
     probe: OsProvider::probe_directory,
     issue: issue_file,

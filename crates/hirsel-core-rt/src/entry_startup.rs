@@ -23,7 +23,7 @@ pub(crate) enum StartupError {
     Io(io::Error),
     /// A directory grant that could not be opened: its path as configured,
     /// and the path it resolves to when that is relative.
-    Directory(std::path::PathBuf, io::Error),
+    Directory(Vec<u8>, io::Error),
     /// Every grant main's parameters need and the run cannot give, in
     /// parameter order: the run names them all at once.
     Missing(Vec<Missing>),
@@ -121,19 +121,7 @@ pub(crate) unsafe fn report_startup(error: StartupError, stderr: i32, names: *co
                 format!("host grants could not be configured: {error}\n").as_bytes(),
             );
         }
-        StartupError::Directory(path, error) => {
-            line.extend_from_slice(b"directory grant `");
-            line.extend_from_slice(path.as_os_str().as_bytes());
-            line.push(b'`');
-            if path.is_relative()
-                && let Ok(cwd) = std::env::current_dir()
-            {
-                line.extend_from_slice(b" (");
-                line.extend_from_slice(cwd.join(path).as_os_str().as_bytes());
-                line.push(b')');
-            }
-            line.extend_from_slice(format!(": {error}\n").as_bytes());
-        }
+        StartupError::Directory(detail, _) => line.extend_from_slice(&detail),
     }
     // SAFETY: the configured diagnostic fd and line live through this write.
     unsafe { crate::os::diagnostic(stderr, line.as_ptr(), line.len()) };
@@ -148,18 +136,101 @@ pub(crate) fn take_inherited(fd: i32) -> io::Result<OwnedFd> {
     // SAFETY: the launch transferred this slot's descriptor to the run.
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
+#[derive(Default)]
+pub(crate) struct DirectorySlots {
+    pub(super) handles: Vec<u64>,
+    pub(super) finish: Option<Box<dyn FnOnce(&mut super::OsProcess) -> Result<(), StartupError>>>,
+}
+
+/// Open the launcher's directory slots, preserving deferred creation until
+/// all grant requirements and the first open directory probe have succeeded.
+/// # Safety
+/// The launcher pins the configuration and all regular slot views through startup.
+pub(crate) unsafe fn open_slots(
+    os: &mut OsProvider,
+    input: &super::OsConfig,
+    inherited: bool,
+    isolated: Option<&std::path::Path>,
+) -> Result<DirectorySlots, StartupError> {
+    if let Some(path) = isolated {
+        return Ok(DirectorySlots {
+            handles: vec![os.grant(path)?; input.directories_len],
+            finish: None,
+        });
+    }
+    let mut slots = DirectorySlots::default();
+    let mut resolved = Vec::new();
+    for index in 0..input.directories_len {
+        let slot = if index == 0 && inherited {
+            crate::host::sys::INHERITED_STORE
+        } else {
+            // SAFETY: this index names one pinned directory view.
+            unsafe { bytes(*input.directories.add(index)) }
+        };
+        slots.handles.push(match grant_directory(os, slot, index)? {
+            DirectoryGrant::Open(handle) => handle,
+            DirectoryGrant::Resolved(path) => {
+                resolved.push((index, path));
+                0
+            }
+        });
+    }
+    if !resolved.is_empty() {
+        slots.finish = Some(Box::new(move |process| {
+            for (index, path) in resolved {
+                let handle = create_resolved(process.os.as_mut().unwrap(), &path)?;
+                let grant = process
+                    ._metadata
+                    .iter_mut()
+                    .filter(|g| g.kind == super::DIR)
+                    .nth(index)
+                    .unwrap();
+                grant.handle = handle;
+            }
+            Ok(())
+        }));
+    }
+    Ok(slots)
+}
+
+pub(crate) fn host_scratch(os: &mut OsProvider) -> io::Result<u64> {
+    let path = std::env::var_os("HIRSEL_SCRATCH")
+        .ok_or_else(|| io::Error::from_raw_os_error(libc::EINVAL))?;
+    let path = std::path::Path::new(&path);
+    if !path.is_absolute() {
+        return Err(io::Error::from_raw_os_error(libc::EINVAL));
+    }
+    os.grant(path)
+}
+
 /// A directory grant at startup: open, or a launcher-resolved directory
 /// whose path is checked and which is created and opened only after every
 /// other grant is (launch.md, Launcher-resolved directories).
-pub(crate) enum DirectoryGrant {
+enum DirectoryGrant {
     Open(u64),
     Resolved(std::path::PathBuf),
+}
+
+fn directory_error(path: &std::path::Path, error: io::Error) -> StartupError {
+    let mut line = Vec::new();
+    line.extend_from_slice(b"directory grant `");
+    line.extend_from_slice(path.as_os_str().as_bytes());
+    line.push(b'`');
+    if path.is_relative()
+        && let Ok(cwd) = std::env::current_dir()
+    {
+        line.extend_from_slice(b" (");
+        line.extend_from_slice(cwd.join(path).as_os_str().as_bytes());
+        line.push(b')');
+    }
+    line.extend_from_slice(format!(": {error}\n").as_bytes());
+    StartupError::Directory(line, error)
 }
 
 /// Open the directory grant `index`, configured as `slot`: a path,
 /// [`INHERITED_SLOT`] for the directory the launch passed at its descriptor,
 /// or a launcher-resolved directory, which is only resolved and checked here.
-pub(crate) fn grant_directory(
+fn grant_directory(
     os: &mut OsProvider,
     slot: &[u8],
     index: usize,
@@ -169,7 +240,9 @@ pub(crate) fn grant_directory(
         return take_inherited(fd)
             .and_then(|dir| os.adopt(dir))
             .map(DirectoryGrant::Open)
-            .map_err(|error| StartupError::Directory(format!("/dev/fd/{fd}").into(), error));
+            .map_err(|error| {
+                directory_error(std::path::Path::new(&format!("/dev/fd/{fd}")), error)
+            });
     }
     if let Some(xdg) = xdg_slot(slot) {
         let xdg = xdg.map_err(|()| {
@@ -189,13 +262,13 @@ pub(crate) fn grant_directory(
                 ))
             })?;
         let path = base.join(xdg.app);
-        check_resolved(&path).map_err(|error| StartupError::Directory(path.clone(), error))?;
+        check_resolved(&path).map_err(|error| directory_error(&path, error))?;
         return Ok(DirectoryGrant::Resolved(path));
     }
     let path = std::path::Path::new(std::ffi::OsStr::from_bytes(slot));
     os.grant(path)
         .map(DirectoryGrant::Open)
-        .map_err(|error| StartupError::Directory(path.to_owned(), error))
+        .map_err(|error| directory_error(path, error))
 }
 
 /// Each existing component of a resolved directory, symlinks followed, is a
@@ -216,11 +289,8 @@ fn check_resolved(path: &std::path::Path) -> io::Result<()> {
 
 /// Create a resolved directory's missing components, mode 0700 (an existing
 /// one is success), and open it. The last step before main.
-pub(crate) fn create_resolved(
-    os: &mut OsProvider,
-    path: &std::path::Path,
-) -> Result<u64, StartupError> {
-    let refused = |error| StartupError::Directory(path.to_owned(), error);
+fn create_resolved(os: &mut OsProvider, path: &std::path::Path) -> Result<u64, StartupError> {
+    let refused = |error| directory_error(path, error);
     for prefix in path.ancestors().collect::<Vec<_>>().into_iter().rev() {
         let name = std::ffi::CString::new(prefix.as_os_str().as_bytes())
             .map_err(|_| refused(io::Error::from_raw_os_error(libc::EINVAL)))?;

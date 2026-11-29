@@ -442,40 +442,17 @@ impl OsProcess {
                 wake_report
             };
             let directory_ops = input.directory_ops.as_ref();
-            let mut dirs = Vec::new();
-            let mut resolved = Vec::new();
-            if let Some(scratch) = isolated_store {
-                let operations =
-                    directory_ops.ok_or_else(|| io::Error::from_raw_os_error(libc::EACCES))?;
-                let handle = (operations.grant)(&mut os, scratch)?;
-                dirs.resize(input.directories_len, handle);
-            } else if !describe_mode && let Some(operations) = directory_ops {
-                for index in 0..input.directories_len {
-                    let slot = if index == 0 && inherited_store.is_some() {
-                        crate::host::sys::INHERITED_STORE
-                    } else {
-                        bytes(*input.directories.add(index))
-                    };
-                    dirs.push(match (operations.open_slot)(&mut os, slot, index)? {
-                        startup::DirectoryGrant::Open(handle) => handle,
-                        startup::DirectoryGrant::Resolved(path) => {
-                            resolved.push((index, path));
-                            0
-                        }
-                    });
+            let denied = || io::Error::from_raw_os_error(libc::EACCES);
+            let dirs = match directory_ops {
+                Some(ops) if isolated_store.is_some() || !describe_mode => {
+                    (ops.open_slots)(&mut os, input, inherited_store.is_some(), isolated_store)?
                 }
-            }
+                _ if isolated_store.is_some() => return Err(denied().into()),
+                _ => startup::DirectorySlots::default(),
+            };
             drop(inherited_store);
             let host_scratch = if host_control.is_some() {
-                let operations =
-                    directory_ops.ok_or_else(|| io::Error::from_raw_os_error(libc::EACCES))?;
-                let path = std::env::var_os("HIRSEL_SCRATCH")
-                    .ok_or_else(|| io::Error::from_raw_os_error(libc::EINVAL))?;
-                let path = Path::new(&path);
-                if !path.is_absolute() {
-                    return Err(io::Error::from_raw_os_error(libc::EINVAL).into());
-                }
-                Some((operations.grant)(&mut os, path)?)
+                Some((directory_ops.ok_or_else(denied)?.host_scratch)(&mut os)?)
             } else {
                 None
             };
@@ -574,7 +551,7 @@ impl OsProcess {
                     }
                 }
             } else {
-                for handle in dirs {
+                for handle in dirs.handles {
                     metadata.push(Grant {
                         kind: DIR,
                         provider: provider_pointer,
@@ -702,20 +679,8 @@ impl OsProcess {
             }
             // Every other grant is given: create and open the launcher-resolved
             // directories, so a run that does not start leaves none behind.
-            for (index, path) in resolved {
-                let operations =
-                    directory_ops.ok_or_else(|| io::Error::from_raw_os_error(libc::EACCES))?;
-                let os = process.os.as_mut().unwrap();
-                let handle = (operations.create_resolved)(os, &path)?;
-                let at = process
-                    ._metadata
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, grant)| grant.kind == DIR)
-                    .nth(index)
-                    .unwrap()
-                    .0;
-                process._metadata[at].handle = handle;
+            if let Some(finish) = dirs.finish {
+                finish(&mut process)?;
             }
             if let (Some(at), Some(probe)) = (probe_dir, probe) {
                 probe(process.os.as_ref().unwrap(), process._metadata[at].handle)
