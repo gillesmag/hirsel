@@ -7,7 +7,7 @@
 // expect: run nested(true,false) = 2
 // expect: run pair(true,false) = 2
 // expect: run pair(false,true) = 3
-// expect: run generic_payload() = (7, 11)
+// expect: run generic_payload() = true
 fn pick(empty: bool, x: u64) -> Option[u64] {
     if empty {
         None
@@ -62,7 +62,9 @@ fn payload[T](body: Body[T], on_exact: u64) -> u64 {
     }
 }
 
-fn generic_payload() -> (u64, u64) {
+fn generic_payload() -> bool {
     let plain: Body[Never] = Plain(7u64)
-    (payload(plain, 99u64), payload(Exact(Wrapped(payload: (0u8, true))), 11u64))
+    let plain_payload = payload(plain, 99u64)
+    let exact_payload = payload(Exact(Wrapped(payload: (0u8, true))), 11u64)
+    plain_payload == 7u64 && exact_payload == 11u64
 }
