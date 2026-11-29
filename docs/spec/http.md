@@ -1249,10 +1249,18 @@ effects for room leaves an ownerless claim for K-8.
 Each open claim also holds `frame_max(claim)` of journal credit. Every append must fit
 uncovered bytes plus its frame within the hard journal limit less all credit remaining after
 publication. A checkpoint refusal leaves credits intact. Total journal credit is at most
-`reserved`. At reopen derive both credits from `claim_open` and stored op bounds, before
-admission or recovery. Refuse if recovered uncovered bytes plus credit exceed the journal
-limit, or if resident bytes and reserves exceed `resident_limit` (`Capacity(reserved)` with
-the resident shortfall).
+`reserved`.
+
+At writable reopen, rebuild the credits of main's outstanding claims from `claim_open` and
+stored op bounds before admitting work or recovery. Recovered uncovered journal bytes plus
+their terminal frame bounds must fit the journal limit, or open refuses with
+`Full(Journal(c))`. The exact recovered Memory charge plus claim-row padding and terminal
+reserves must fit the Memory-row allowance left by the recovered writer plan, or open refuses
+with `Full(Resident(c))`. Price each reserve at the full resident limit. The allowance
+subtracts the cache, dirty allowance, pager task grant and cut-pin grant whenever the pager
+runs, including for an all-Memory catalog with deferred frees. A refusal's capacity `c` gives
+the required total and the available bytes. Subsequent admissions use the same allowance
+(core/programs/store/STORE-SPEC.md, "Outstanding keyed claims at writable open").
 
 ### K-8: Crash recovery and the recovery queue
 
