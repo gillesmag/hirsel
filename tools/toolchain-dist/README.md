@@ -185,7 +185,10 @@ installs the six standalone runtime archives and the embedded archive from
 `--runtime-archives`. The bundle ships `hirsel`, the linker and archive tools, and `lib/libLLVM.23.1.dylib` from the pinned
 tree, the runtimes, Exec helper and link kit for `aarch64-apple-darwin` only, the core and std
 images, the toolchain packages and the helpers in `libexec/hirsel/`. The last two
-come from `toolchain_programs.py`, which Buck2's bundle runs too. Every Mach-O is
+come from `toolchain_programs.py`, which Buck2's bundle runs too. The Mac's system
+linker links every host tool (`hirsel` and `libexec/hirsel/store_retain`) against the SDK.
+The link kit's stubs hold only the names a Hirsel program may import, so they link the
+programs the compiler builds and never a host tool. Every Mach-O is
 built with `MACOSX_DEPLOYMENT_TARGET` from `link_kit.DARWIN_FLOOR` and carries an
 ad-hoc signature. The bundle includes `notices/` and `hirsel-build.json` with the
 compiler, core package and notice digests. Its crate notices cover the compiler,
@@ -203,10 +206,11 @@ for any unpacked bundle. Each Mach-O's load commands must match its file class:
 | File | Linked libraries | LC_RPATH | Other |
 |---|---|---|---|
 | `hirsel` | libSystem, CoreFoundation, Security, libiconv | none | |
+| `libexec/hirsel/store_retain` | a subset of the compiler's libraries | none | a host tool, linked like the compiler |
 | `bin/ld.lld` | libSystem, libc++, libz, `@rpath/libLLVM.23.1.dylib` | `@loader_path/../lib` | same bytes as the pinned tree |
 | `bin/llvm-ar`, `bin/llvm-objcopy` | libSystem, libc++, `@rpath/libLLVM.23.1.dylib` | `@loader_path/../lib` | same bytes as the pinned tree |
 | `lib/libLLVM.23.1.dylib` | libSystem, libc++, libz | none | id `@rpath/libLLVM.23.1.dylib`, same bytes as the pinned tree |
-| `libexec/hirsel/*` and the programs the check builds | a subset of the link kit's libraries | none | no initializer entries |
+| the other `libexec/hirsel/*` and the programs the check builds | a subset of the link kit's libraries | none | no initializer entries |
 | `<program>.dSYM/.../DWARF/<program>` beside those | nothing | none | MH_DSYM with its program's UUID, unsigned |
 | `core-packages/<std>/native/o/**` | nothing | none | MH_OBJECT, unsigned; the final link sets its platform version |
 

@@ -152,6 +152,12 @@ def file_class(relative):
         # Rust's std links libiconv on Apple targets; the compiler uses no name from it.
         return dict(filetype=MH_EXECUTE, dylibs={LIBSYSTEM, SYSTEM['CoreFoundation'], SYSTEM['Security'], LIBICONV},
                     rpaths=[], init=None)
+    if relative == 'libexec/hirsel/store_retain':
+        # A host tool like the compiler: the system linker links its Rust main
+        # against the SDK (toolchain_programs.link_darwin_host), and its
+        # allocator may register initializers.
+        return dict(filetype=MH_EXECUTE, dylibs={LIBSYSTEM, SYSTEM['CoreFoundation'], SYSTEM['Security'], LIBICONV},
+                    subset=True, rpaths=[], init=None)
     if re.fullmatch(rf'runtime/{re.escape(TARGET)}/[0-9a-f]{{64}}/hirsel-exec-helper', relative):
         # Signed nested code. A sandboxed app signs its own copy with the App
         # Sandbox inherit entitlement (EMB-3).

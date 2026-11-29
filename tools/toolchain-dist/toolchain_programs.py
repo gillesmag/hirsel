@@ -85,9 +85,27 @@ def store_tool_root(product):
     return root
 
 
-def store_retain(compiler, product, libraries, archive, kit, llvm_ar, work, output):
-    from link_exec_helper import main as link_host
+def link_darwin_host(archive, objects, output):
+    """Link a Darwin host tool with the Mac's system linker against the SDK.
 
+    Host tools (the compiler, this helper) are ordinary Mac executables: they
+    install hirsel_guard, whose allocator registers a malloc zone, and may use
+    any libSystem name. The link kit's stubs hold only the names a Hirsel
+    program may import, so they link programs and never a host tool.
+    """
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'buck2'))
+    from apple_records import AppleRecords, SOURCE
+
+    root = Path(__file__).resolve().parents[2]
+    floor = AppleRecords((root / SOURCE).read_text()).rows['macos']['floor']
+    subprocess.run(['cc', '-arch', 'arm64', f'-mmacosx-version-min={floor}',
+                    '-Wl,-dead_strip', '-Wl,-dead_strip_dylibs', '-Wl,-S', '-Wl,-adhoc_codesign',
+                    archive, *objects, '-lSystem', '-liconv',
+                    '-framework', 'CoreFoundation', '-framework', 'Security',
+                    '-o', output], check=True)
+
+
+def store_retain(compiler, product, libraries, archive, kit, llvm_ar, work, output):
     product = hcfg.product(product, compiler)
     store_root = store_tool_root(product)
     helpers = product['helpers']
@@ -116,7 +134,11 @@ def store_retain(compiler, product, libraries, archive, kit, llvm_ar, work, outp
         archive_format = 'darwin' if target.endswith('-darwin') else 'gnu'
         subprocess.run([llvm_ar.resolve(), 'rcsD', f'--format={archive_format}', native.resolve(),
                         '@members.rsp'], cwd=objects, check=True)
-        link_host(kit, target, archive, output, [native])
+        if target.endswith('-darwin'):
+            link_darwin_host(archive, [native], output)
+        else:
+            from link_exec_helper import main as link_kit_host
+            link_kit_host(kit, target, archive, output, [native])
 
 
 def helpers(product, root, source, work, host_image, retain_image):
