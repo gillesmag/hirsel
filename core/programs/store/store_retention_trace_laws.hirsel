@@ -278,10 +278,12 @@ fn rt_plan() -> CsimPlan {
     overrides.group_commits = Some(1)
     overrides.pack_bytes = Some(1048576)
     overrides.checkpoint_bytes = Some(1048576)
-    overrides.resident_limit = Some(182375272)
-    overrides.writer_pin_bytes = Some(34471936)
-    overrides.cache_bytes = Some(52232192)
-    let mut options = result.unwrap(bind_settings(Directory, 2147483648, overrides))
+    overrides.writer_pin_bytes = Some(MIN_WRITER_PINS)
+    overrides.cache_bytes = Some(MIN_WRITER_PINS + READER_PIN_MIN)
+    overrides.resident_limit = tiered_minimum(overrides)
+    let floor = result.unwrap(bind_settings(Directory, 2147483648, overrides))
+    // AP15 charges the one collection and bounds each scripted put below 2 KiB.
+    let mut options = l70_source_plan(floor, 260 + RT_ROWS * 2048)
     options.probe_budget = 65536
     options.compact_permille = 0
     options.free_budget = 1

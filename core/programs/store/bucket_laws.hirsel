@@ -1231,7 +1231,7 @@ fn cache_fill_run(d: Dir, sim: BucketSim, r: Random, tasks: Tasks, cache_dir: Di
     }
     let client = bucket_law_client_with(sim, tasks, "s3.test", 3683, true)?
     let mut overrides = default_settings()
-    overrides.resident_limit = Some(182375272)
+    overrides.resident_limit = tiered_minimum(overrides)
     overrides.pack_bytes = Some(65536)
     let kind: Kind = Bucket(bucket_law_lanes(0))
     let mut options = result.unwrap(bind_settings(kind, 2147483648, overrides))
@@ -1243,7 +1243,7 @@ fn cache_fill_run(d: Dir, sim: BucketSim, r: Random, tasks: Tasks, cache_dir: Di
     let mut db = open_authority_funded(tasks, take cached, sim.time, r, options) ?=> |Refusal(
         error: take problem, ..)| take problem
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
-    let plan = follower_law_plan(kind, options)
+    let plan = result.unwrap(follower_plan_funded(kind, options))
     let service = follower_law_service(tasks, plan, 1)?
     result.unwrap(host.remove(local.dir, blocked))
     result.unwrap(host.remove(local.dir, history.history_key("p-", cold)))

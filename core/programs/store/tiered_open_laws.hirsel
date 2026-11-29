@@ -10,6 +10,10 @@ fn l70_open_options(resident: u64) -> Result[OpenPlan, Error] {
     Ok(bind_settings(Directory, 2147483648, overrides) ?=> |_| Missing("tiered test sizing"))
 }
 
+fn l70_default_floor() -> u64 {
+    option.unwrap(tiered_minimum(default_settings()))
+}
+
 // A positive live-install fixture funds its input rows in addition to the
 // sizing floor. Keep the original partitions for Reader, writer and dirty
 // admission, and use the original plan for recovery and follower checks.

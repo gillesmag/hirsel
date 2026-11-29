@@ -641,10 +641,11 @@ pub fn delete_refund[Event: inert + shareable + send](tx: TxState[Event], key: B
                 return Ok(None)
             }
             let prior = std.page.slot_prior(std.page.image_of(leaf), slot)
+            let previous = capture.stored_row_charge(list.len(key), int.widen(prior - 1))
             let charge = if tx.retain_old {
                 0u64
             } else {
-                capture.stored_row_charge(list.len(key), int.widen(prior - 1))
+                previous
             }
             return Ok(Some(indexes.DataRefund(charge, prior: Some(prior))))
         }

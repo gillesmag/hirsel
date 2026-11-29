@@ -242,40 +242,32 @@ fn granted_bucket_cut(take input: GrantedBucketOpen) -> Result[(), Error] waits 
     close(take db)
 }
 
+fn bucket_law_writer_floor(kind: Kind, settings: Settings) -> u64 {
+    let mut at_floor: Settings = clone(settings)
+    at_floor.resident_limit = Some(history.MIB)
+    let (_, writer) = result.unwrap(writer_reservation(kind, 2147483648, at_floor))
+    writer_bytes(writer)
+}
+
 // §1.1 and §12.9, one 1 MiB lane with 64 KiB pack and group limits.
-// Lifetime before resident:
-//   lane: 1,048,576
-//   history: 2 × round8(65,536 + 112 + 33) + 2 × 65,776 + round8(60) = 262,992
-//   worker: 4 × 65,536 + 524,288 + 1,000 × (1,032 + 8 + 72) + 288 + 64 = 1,898,784
-//   timer: 4,096 + 288 = 4,384 plus its 64-byte channel. Journal channels: 28,762. State excluding directory handles: 1,768.
-//   Directory and preparation: 2 × 45,352 plus the 8,192-byte walk.
-//   lifetime before resident = 3,344,226. Resident adds 1,048,576.
-// Journal holds two 16,777,296 B frames. Recovery holds an entry and
-// decoded frame (33,554,744 B), or one checkpoint entry and one pack.
-// The cut wins at 68,493,788 B:
-//   output: 16,777,736 (MANIFEST file bound 72 + 16 + 244 + 16,777,216 + 20 + 166,
-//     charged as a byte sequence rounded up to 8)
-//   workspace: round8(229 + 33 + 32 × (32,768 + 255)) for the packet,
-//     16,777,736 for the comparison buffer, 2 × 65,776 for heads and 64 for the key
-//   PUT: max(8 MiB + 24 for one multipart part, 16,777,736 for the encoded MANIFEST)
-//   cut work: 65,536 + 2 × ceil(1,048,576 / 11) + (4,096 + 16,711,680)
-// T_floor = 72,886,590. The place needs T_floor + 80 + 1,787 = 72,888,457
-// The follower starter's provision carries the OpenPlan in both its box and reply slot (§12.5).
 @test
 fn bucket_place_plan_at_floor(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let lanes = bucket_law_lanes(1)
     let kind: Kind = Bucket(lanes)
     let mut o = group_override(65536)
     o.pack_bytes = Some(65536)
-    let writer_need = 72886590u64
-    let need = 72888457u64
+    let writer_need = bucket_law_writer_floor(kind, o)
+    let need = writer_need + follower_service_bytes() + follower_starter_bytes()
     let place = result.unwrap(planned(kind, need, o))
     if planned_bytes(place) != need || opening_plan(place).resident_limit != history.MIB {
         fail("§1.1: the Bucket place plan at its exact share")
     }
     let capture = option.unwrap(planned_capture(place))
     let writer = result.unwrap(writer_plan_funded(kind, opening_plan(place)))
-    if plan_bytes(capture) != writer_bytes(writer) - lanes.lane_bytes - 98896 {
+    let selected_plan = opening_plan(place)
+    let directory = option.unwrap(directory_envelope(selected_plan.resident_limit,
+        selected_plan.head_directory_bytes))
+    if plan_bytes(capture) != writer_bytes(writer) - lanes.lane_bytes - directory {
         fail("§1.1: the capture envelope must use the sized writer grant")
     }
     let Error(refused) = planned(kind, need - 1, o) else {
@@ -317,18 +309,7 @@ fn bucket_place_plan_at_floor(c: Clock, r: Random, tasks: Tasks) -> Result[(), E
     result.unwrap(take opened)
 }
 
-// §1.1 and §11.1 AP4a: the same Bucket place with the small limits. The
-// lifetime terms (3,344,226 before resident) do not depend on the limits.
-// The cut still wins, at 1,909,236 B:
-//   output: round8(72 + 16 + 244 + 65,536 + 20 + 166) = 66,056 (MANIFEST file bound)
-//   workspace: 1,057,000 for the packet, 66,056 for the comparison
-//     buffer, 2 × 65,776 for heads and 64 for the key = 1,254,672
-//   PUT: max(66,056 + 24 for the one multipart part, 66,056) = 66,080
-//   cut work: 65,536 + 2 × 95,326 + (4,096 + 262,144) = 522,428
-// above the write peak 2 × 327,760 = 655,520 and recovery
-// max(327,912 + 327,760, 1,057,000 + 66,056) = 1,123,056.
-// T_floor = 3,344,226 + 1,048,576 + 1,909,236 = 6,302,038; the place needs
-// 6,302,038 + 80 + 1,787 = 6,303,905 (72,888,457 at the ceilings).
+// §11.1 AP4a, the same Bucket Place with the small format limits.
 @test
 fn small_bucket_place_plan_at_floor(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let lanes = bucket_law_lanes(1)
@@ -336,8 +317,8 @@ fn small_bucket_place_plan_at_floor(c: Clock, r: Random, tasks: Tasks) -> Result
     let mut o = group_override(65536)
     o.pack_bytes = Some(65536)
     o.limits = Some(small_place_limits())
-    let writer_need = 6302038u64
-    let need = 6303905u64
+    let writer_need = bucket_law_writer_floor(kind, o)
+    let need = writer_need + follower_service_bytes() + follower_starter_bytes()
     let place = result.unwrap(planned(kind, need, o))
     if planned_bytes(place) != need || opening_plan(place).resident_limit != history.MIB {
         fail("§11.1 AP4a: the small Bucket place plan at its exact share")

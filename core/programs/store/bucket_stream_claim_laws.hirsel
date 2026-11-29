@@ -187,6 +187,7 @@ fn stream_q4_run(s: BucketSim, tasks: Tasks, r: Random, reg: String, attempt: Q4
     let client_x = stream_service_client(s, tasks, 84, "p1/", "us-east-1")?
     let mut genesis_options = bucket_order_options(true)
     genesis_options.limits = Some(small_place_limits())
+    genesis_options.streams_max = Some(1)
     let mut made = open_authority_funded(tasks, object_authority(take client_x, "bucket",
         BUCKET_LAW_OP_MS), s.time, r, genesis_options) ?=> |Refusal(error: take problem,
         ..)| take problem

@@ -145,7 +145,7 @@ fn collection_catalog_cases() -> bool {
         result.unwrap(encode_catalog(log_meta)) != log {
         return false
     }
-    match (decode_catalog(collection_catalog_fixture(3, key_u64)), decode_catalog(
+    match (decode_catalog(collection_catalog_fixture(3, b"invalid key schema")), decode_catalog(
         collection_catalog_fixture(4, list.new()))) {
         (Error(Corrupt(_)), Error(Corrupt(_))) => true,
         _ => false,

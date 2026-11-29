@@ -188,7 +188,15 @@ fn journal_test_cap_calls(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
     if accounts(db).journal != 16781392 || queue_accounting(disk_state(db)).since_cut != 0 {
         return Error(())
     }
-    // The proposed frame carries the data put and the first reply with its two metadata rows.
+    // AP1a: envelope and commit head, stream reply and Caller puts, then
+    // the control section and put. Each put has a tag and two length words.
+    let stream_put: u64 = 1 + 4 + 4 + (2 + 8 + 16) + (40 + 8)
+    let caller_put: u64 = 1 + 4 + 4 + (2 + 8) + 9
+    let control: u64 = 5 + 1 + 4 + 4 + 17
+    let terminal_frame: u64 = 16 + 21 + 5 + stream_put + caller_put + control
+    // The serving frame also carries the section and the data put, including
+    // a prior word and the six-byte encoding of the empty Bytes value.
+    let data_section: u64 = 5 + 1 + 4 + 12 + 4 + 4 + 6
     let refused = serve(mut db, take first, plan, rows, fn(mut tx, call_env) -> Result[Bytes,
         Bytes] {
         let empty: Bytes = list.new()
@@ -198,8 +206,8 @@ fn journal_test_cap_calls(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
         Ok(types.key_word(7))
     })
     match take refused {
-        Error(Before(Full(Journal(problem)), None)) if problem.requested == 16781608 &&
-            problem.available == 16781392 => (),
+        Error(Before(Full(Journal(problem)), None)) if problem.requested == options.journal_limit +
+            terminal_frame + data_section && problem.available == options.journal_limit => (),
         _ => return Error(()),
     }
     let first_name = option.unwrap(optional_stream_key_from_rep(format.parse_stream_key(
@@ -215,8 +223,8 @@ fn journal_test_cap_calls(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
     let Error(Before(Full(Journal(problem)), Some(take retry))) = take settle_refusal else {
         return Error(())
     }
-    if problem.requested != 16781741 || problem.available != 16781392 || db.frame_seq != frames ||
-        version(snapshot(db)) != before {
+    if problem.requested != options.journal_limit + terminal_frame || problem.available !=
+        options.journal_limit || db.frame_seq != frames || version(snapshot(db)) != before {
         return Error(())
     }
     result.unwrap(checkpoint(mut db))

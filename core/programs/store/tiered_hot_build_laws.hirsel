@@ -6,7 +6,9 @@ const L102_G_ROWS: u64 = 20000
 
 const L102_G_VALUE: u64 = 4000
 
-const L102_G_ROOM: u64 = 67108864
+const L102_G_ROOM: u64 = 64 * history.MIB
+
+const L102_G_SEED_ROWS: u64 = 64
 
 fn l102_g_options() -> Result[OpenPlan, Error] {
     let mut overrides = default_settings()
@@ -17,7 +19,12 @@ fn l102_g_options() -> Result[OpenPlan, Error] {
     let first = bind_settings(Directory, 2147483648u64, overrides) ?=> |_| Missing(
         "L102 (g) sizing")
     overrides.pager_task_bytes = Some(first.pager_task_bytes)
-    overrides.resident_limit = Some(tiered_plan_reserve(first) + L102_G_ROOM)
+    // First promotion needs the live seed in addition to the pager and 64 MiB.
+    // Fund AP15's 12-byte keys and stored bytes, plus a page for the small
+    // schema and its sparse index entry.
+    let seed_bytes = L102_G_SEED_ROWS * capture.stored_row_charge(12, L102_G_VALUE + 6) +
+        manifest.PAGE_LIMIT
+    overrides.resident_limit = Some(tiered_plan_reserve(first) + L102_G_ROOM + seed_bytes)
     Ok(bind_settings(Directory, 2147483648u64, overrides) ?=> |_| Missing("L102 (g) sizing"))
 }
 
@@ -100,10 +107,10 @@ fn l102_g_seed(mut db: Db) -> Result[Index[u64, u64, Bytes, ()], Error] waits {
     }
     let (sparse, _) = l102_g_declare(mut db, Migrate, false)?
     let t = table(mut db, "wide", std.codec.key_u64(), std.codec.of_bytes())?
-    l102_g_put(mut db, t, 0u64, 64u64)?
+    l102_g_put(mut db, t, 0u64, L102_G_SEED_ROWS)?
     rebuild_index(mut db, sparse)?
     set_residency(mut db, t.id, Tiered)?
-    let mut k = 64u64
+    let mut k = L102_G_SEED_ROWS
     while k < L102_G_ROWS {
         let to = order.min(k + 256u64, L102_G_ROWS)
         l102_g_put(mut db, t, k, to)?

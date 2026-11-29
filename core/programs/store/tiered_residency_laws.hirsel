@@ -1363,6 +1363,8 @@ fn l70_bucket_funding(sim: BucketSim, tasks: Tasks, r: Random, mode: u64) -> Res
     opts.writer_pin_bytes = 34471936
     opts.dirty_bytes = dirty
     opts.pager_task_bytes = 8617984
+    // The running writer also owns the MEM-24 request channel.
+    let installed = b + option.unwrap(pager.queue_charge(opts.pager_queue))
     opts.resident_limit = if short {
         required - 1
     } else {
@@ -1462,7 +1464,7 @@ fn l70_bucket_funding(sim: BucketSim, tasks: Tasks, r: Random, mode: u64) -> Res
         }
     } else {
         changed?
-        if version(snapshot(db)) != head + 1 || db.accounting.tiered_reserve != b ||
+        if version(snapshot(db)) != head + 1 || db.accounting.tiered_reserve != installed ||
             db.accounting.tiered != 94 || db.accounting.resident != m - 94 || get(reader(db,
             READER_PIN_MIN)?, snapshot(db), rows, 1)? != Some(10u64) {
             fail("exactly funded promotion lost a charge or row")
@@ -1492,11 +1494,12 @@ fn l70_bucket_funding(sim: BucketSim, tasks: Tasks, r: Random, mode: u64) -> Res
         let paid = reader(db, 52232192u64 - 34471936)?
         set_residency(mut db, rows.id, Memory)?
         set_residency(mut db, rows.id, Tiered)?
-        if get(paid, snapshot(db), rows, 1)? != Some(10u64) || db.accounting.tiered_reserve != b {
+        if get(paid, snapshot(db), rows, 1)? != Some(10u64) || db.accounting.tiered_reserve !=
+            installed {
             fail("repeat promotion replaced the installed slot or charged the pager twice")
         }
         set_residency(mut db, rows.id, Memory)?
-        if db.accounting.tiered_reserve != b || db.accounting.resident != m ||
+        if db.accounting.tiered_reserve != installed || db.accounting.resident != m ||
             db.accounting.tiered != 0 {
             fail("last demotion must retain this open's pager grant")
         }

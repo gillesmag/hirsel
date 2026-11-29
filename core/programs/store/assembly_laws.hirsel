@@ -321,16 +321,14 @@ fn settled_callinfo_case(d: Dir, c: Clock, r: Random, tasks: Tasks, room_refusal
         Bytes] {
         settle_fault_at(mut tx, call_env)
     })
+    // AP1a's reply carries a position and digest (40 B) plus 8 reply bytes.
+    // AP15 also charges the Caller row and the Place control row.
+    let reply_charge = capture.stored_row_charge(26, 40 + 8) + capture.stored_row_charge(10, 9) +
+        capture.stored_row_charge(0, 17)
     let stopped = match take tried {
         Ok(Failed(take pending_run, Raised(2u32))) if !room_refusal => take pending_run,
-        // entry(k, v) = 62 + r8(k) + r8(v) (§1.11). The 26-byte stream row
-        // costs 142 admitted (value 41) and 150 replied (value 41 + 8). The
-        // admit also wrote the 10-byte caller row (value 9), 94, and the
-        // Place control row (empty key, value 17), 86 (§1.8). The streams
-        // hold 142 + 94 + 86 = 322 and the reply needs 150 + 94 + 86 = 330.
-        // Its frame uses journal credit, so the resident refusal requests 330.
-        Ok(NoRoom(take pending_run, Resident(reason))) if room_refusal && reason.requested == 330 &&
-            reason.available == 0 => take pending_run,
+        Ok(NoRoom(take pending_run, Resident(reason))) if room_refusal && reason.requested ==
+            reply_charge && reason.available == 0 => take pending_run,
         _ => return false,
     }
     if version(snapshot(db)) != 0 || stream_reply_is(db, stream, b"") {

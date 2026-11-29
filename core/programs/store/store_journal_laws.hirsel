@@ -186,8 +186,8 @@ fn journal_test_recovery(d: Dir, c: Clock) -> Result[(), ()] waits {
     }
 }
 
-// Recovery precedes admission and rotation. The pack account alone is too
-// small after replay; a refused open releases LOCK without publishing a cut.
+// Recovery precedes admission. AP15 preserves the acknowledged row when
+// reopening below its charge. The lower ceiling applies to the next write.
 pub fn journal_law_bootstrap(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
     let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     options.resident_limit = 1048576
@@ -234,20 +234,25 @@ pub fn journal_law_bootstrap(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool 
     }
     result.unwrap(close(take reopened))
     options.resident_limit = baseline + 93
-    match open_funded(tasks, d, c, r, options) {
-        Error(Full(Resident(cap))) => if cap.requested != baseline + 94 || cap.available !=
-            baseline + 93 {
-            return false
-        },
-        _ => return false
-    }
-    options.resident_limit = baseline + 94
-    let exact = result.unwrap(open_funded(tasks, d, c, r, options))
-    if result.unwrap(get(result.unwrap(reader(exact, 0u64)), snapshot(exact), sh, 7)) != Some(
-        70u64) {
+    let mut low = result.unwrap(open_funded(tasks, d, c, r, options))
+    if low.accounting.resident != baseline + 94 || result.unwrap(get(result.unwrap(reader(low,
+        0u64)), snapshot(low), sh, 7)) != Some(70u64) {
         return false
     }
-    result.unwrap(close(take exact))
+    let added = result.unwrap(run(mut low, None, copy_env(table_handle), fn(mut tx, rows) -> Result[
+        (), Error] {
+        put(mut tx, rows, 8, 80)
+    }))
+    match added {
+        Refused(Resident(cap)) if cap.requested == baseline + 2 * 94 && cap.available == baseline +
+            93 => (),
+        _ => return false,
+    }
+    if version(snapshot(low)) != 2 || result.unwrap(get(result.unwrap(reader(low, 0u64)), snapshot(
+        low), sh, 8)) != None {
+        return false
+    }
+    result.unwrap(close(take low))
     true
 }
 

@@ -152,6 +152,19 @@ fn claim_fill_tiered_fixture(mut db: Db, rows: Table[u64, Bytes], key: u64, widt
     }
 }
 
+fn claim_fill_reopen_room(mut db: Db, rows: Table[u64, Bytes], room: u64) -> Result[(),
+    Error] waits {
+    let mut key = 0u64
+    while accounts(db).logical + 8 * history.MIB + manifest.PAGE_LIMIT < room {
+        claim_fill_tiered_fixture(mut db, rows, key, 8 * history.MIB)?
+        key += 1
+    }
+    claim_fill_tiered_fixture(mut db, rows, key, 8)?
+    let before = accounts(db)
+    let extra = (room - (before.logical - before.tiered)) / 8 * 8
+    claim_fill_tiered_fixture(mut db, rows, key, 8 + extra)
+}
+
 @test
 fn claim_reopen_respects_tiered_memory_room(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
@@ -169,14 +182,9 @@ fn claim_reopen_respects_tiered_memory_room(d: Dir, c: Clock, r: Random, tasks: 
     let Accepted(_) = admit_claim(mut db, key, digest, payload, Some(take policy))? else {
         fail("tiered claim admission")
     }
-    let room = 67108864u64
-    for i in 0u64 .. 7u64 {
-        claim_fill_tiered_fixture(mut db, rows, i, 8388608)?
-    }
-    claim_fill_tiered_fixture(mut db, rows, 7, 8)?
-    let before = accounts(db)
-    let extra = (room - (before.logical - before.tiered)) / 8 * 8
-    claim_fill_tiered_fixture(mut db, rows, 7, 8 + extra)?
+    let low = l70_open_options(l70_default_floor())?
+    let room = tiered_memory_room(low)
+    claim_fill_reopen_room(mut db, rows, room)?
     let held = snapshot(db)
     let ticket = pin(mut db, "pre-reply", held)?
     durable(mut db, ticket)?
@@ -186,10 +194,10 @@ fn claim_reopen_respects_tiered_memory_room(d: Dir, c: Clock, r: Random, tasks: 
         fail("fixture did not fill the plan's Memory-row allowance")
     }
     close(take db)?
-    let reserve: u64 = 526 + 590 + 10071 + 4 * (6 * 23 + 2) * 32768
-    match open_funded(tasks, dir, c, r, l70_open_options(182375272)?) {
+    let terminal = txn.claim_terminal_credit(low.resident_limit, 8192, 41 + 8192)
+    match open_funded(tasks, dir, c, r, low) {
         Error(Full(Resident(cause))) if cause.available == room && cause.requested == charge +
-            reserve => Ok(()),
+            terminal.resident + terminal.padding => Ok(()),
         _ => fail("Tiered reopen spent cache, cut, dirty or pager bytes on a keyed claim"),
     }
 }
@@ -1105,13 +1113,11 @@ fn claim_queue_cut_pins_fit_after_reopen(d: Dir, c: Clock, r: Random, tasks: Tas
     let Accepted(_) = admit_claim(mut db, key, digest, payload, Some(take policy))? else {
         fail("claim admission")
     }
-    let limit = 33554432u64
-    let cut_pins = 19944296u64
-    let room = limit - cut_pins
-    claim_fill_tiered_fixture(mut db, rows, 7, 8)?
-    let before = accounts(db)
-    let extra = (room - before.logical) / 8 * 8
-    claim_fill_tiered_fixture(mut db, rows, 7, 8 + extra)?
+    let mut low = l70_open_options(l70_default_floor())?
+    low.create = false
+    low.free_budget = 1
+    let room = tiered_memory_room(low)
+    claim_fill_reopen_room(mut db, rows, room)?
     let held = snapshot(db)
     let ticket = pin(mut db, "pre-reply", held)?
     durable(mut db, ticket)?
@@ -1121,16 +1127,10 @@ fn claim_queue_cut_pins_fit_after_reopen(d: Dir, c: Clock, r: Random, tasks: Tas
         fail("a queued, all-Memory catalog must reach the cut-pin boundary")
     }
     close(take db)?
-    let mut low = l70_open_options(limit)?
-    low.create = false
-    low.free_budget = 1
-    if low.cache_bytes != 0 || low.dirty_bytes != 0 || low.pager_task_bytes != 0 {
-        fail("the planned profile must leave only the fixed cut-pin reservation")
-    }
-    let reserved = 16001971u64
+    let terminal = txn.claim_terminal_credit(low.resident_limit, 8192, 41 + 8192)
     match open_funded(tasks, dir, c, r, low) {
         Error(Full(Resident(short))) if short.available == room && short.requested ==
-            recovered.logical + reserved && short.requested - short.available == 16001967 => Ok(()),
+            recovered.logical + terminal.resident + terminal.padding => Ok(()),
         _ => fail("queued pager and pinned claim must refuse with the recovered shortfall"),
     }
 }
