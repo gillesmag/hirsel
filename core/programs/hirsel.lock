@@ -242,6 +242,12 @@ source = "member:quic"
 edges = ["std@1"]
 
 [[package]]
+id = "reservation@1"
+version = "1.0.0"
+source = "member:reservation"
+edges = ["std@1"]
+
+[[package]]
 id = "rtp@1"
 version = "1.0.0"
 source = "member:rtp"

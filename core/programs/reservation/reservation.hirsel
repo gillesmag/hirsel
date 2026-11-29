@@ -1,0 +1,190 @@
+pub type ReservationId: codec + key + send {
+    coordinator: Bytes,
+    order_id: u64,
+    leg: u32
+}
+
+pub type Side: codec + key + send = Debit | Credit
+
+pub type Terms: codec + key + send {
+    id: ReservationId,
+    participant: Bytes,
+    resource_key: Bytes,
+    unit: Bytes,
+    side: Side,
+    amount: u64,
+    expires_at: u64
+}
+
+pub type AbortReason: codec + key + send = Refused | Deadline | Cancelled
+
+pub type Decision: codec + key + send = Collecting | CommitDecided | AbortDecided(AbortReason)
+
+pub type Phase: codec + key + send = Reserve | Commit | Void(AbortReason)
+
+pub type State: codec + key + send = Prepared | Rejected | Committed | Voided | Expired
+
+pub type Decline: codec + key + send = Insufficient | Capacity | TooLate | Aborted(AbortReason)
+
+pub type Outcome: codec + key + send = Held | Declined(Decline) | Posted | Released(AbortReason)
+
+pub type Receipt: codec + key + send {
+    terms: Terms,
+    phase: Phase,
+    outcome: Outcome
+}
+
+pub type Row: codec + key + send {
+    terms: Terms,
+    state: State,
+    reserve_receipt: Option[Receipt],
+    terminal_receipt: Option[Receipt]
+}
+
+pub type Account: codec + key + send {
+    available: u64,
+    pending_debits: u64,
+    pending_credits: u64,
+    limit: u64
+}
+
+pub type Error: codec + key + send = InvalidTerms | Conflict | NotPrepared | InvalidAccount
+
+pub type Change: codec + key + send = Apply(Account, Row, Receipt) | Replay(Receipt)
+
+pub fn valid(terms: Terms) -> bool {
+    list.len(terms.id.coordinator) > 0 && terms.id.order_id > 0 && list.len(terms.participant) >
+        0 && list.len(terms.resource_key) > 0 && list.len(terms.unit) > 0 && terms.amount > 0
+}
+
+pub fn headroom(account: Account) -> Result[u64, Error] {
+    let Some(after_cash) = int.checked_sub(account.limit, account.available) else {
+        return Error(InvalidAccount)
+    }
+    let Some(after_debits) = int.checked_sub(after_cash, account.pending_debits) else {
+        return Error(InvalidAccount)
+    }
+    let Some(room) = int.checked_sub(after_debits, account.pending_credits) else {
+        return Error(InvalidAccount)
+    }
+    Ok(room)
+}
+
+fn hold(mut account: Account, terms: Terms, now_ms: u64) -> Result[Outcome, Error] {
+    let room = headroom(account)?
+    if now_ms >= terms.expires_at {
+        return Ok(Declined(TooLate))
+    }
+    match terms.side {
+        Debit => {
+            if terms.amount > account.available {
+                return Ok(Declined(Insufficient))
+            }
+            account.available -= terms.amount
+            account.pending_debits += terms.amount
+        },
+        Credit => {
+            if terms.amount > room {
+                return Ok(Declined(Capacity))
+            }
+            account.pending_credits += terms.amount
+        },
+    }
+    Ok(Held)
+}
+
+fn settle(mut account: Account, terms: Terms, commit: bool) -> Result[(), Error] {
+    headroom(account)?
+    match terms.side {
+        Debit => {
+            if account.pending_debits < terms.amount {
+                return Error(InvalidAccount)
+            }
+            account.pending_debits -= terms.amount
+            if !commit {
+                account.available += terms.amount
+            }
+        },
+        Credit => {
+            if account.pending_credits < terms.amount {
+                return Error(InvalidAccount)
+            }
+            account.pending_credits -= terms.amount
+            if commit {
+                account.available += terms.amount
+            }
+        },
+    }
+    Ok(())
+}
+
+pub fn transition(account: Account, previous: Option[Row], terms: Terms, phase: Phase,
+    now_ms: u64) -> Result[Change, Error] {
+    if !valid(terms) {
+        return Error(InvalidTerms)
+    }
+    let mut next: Account = clone(account)
+    let mut row: Row = match previous {
+        Some(prior) => {
+            if prior.terms != terms {
+                return Error(Conflict)
+            }
+            let saved: Option[Receipt] = if phase == Reserve {
+                clone(prior.reserve_receipt)
+            } else {
+                clone(prior.terminal_receipt)
+            }
+            if let Some(receipt) = saved {
+                if receipt.phase != phase {
+                    return Error(Conflict)
+                }
+                return Ok(Replay(clone(receipt)))
+            }
+            clone(prior)
+        },
+        None => Row(terms: clone(terms), state: Rejected, reserve_receipt: None,
+            terminal_receipt: None),
+    }
+    let outcome: Outcome = match phase {
+        Reserve => {
+            if let Some(terminal) = row.terminal_receipt {
+                let Released(reason) = terminal.outcome else {
+                    return Error(Conflict)
+                }
+                Declined(Aborted(reason))
+            } else {
+                let result = hold(mut next, terms, now_ms)?
+                if result == Held {
+                    row.state = Prepared
+                }
+                result
+            }
+        },
+        Commit => {
+            if row.state != Prepared {
+                return Error(NotPrepared)
+            }
+            settle(mut next, terms, true)?
+            row.state = Committed
+            Posted
+        },
+        Void(reason) => {
+            if row.state == Prepared {
+                settle(mut next, terms, false)?
+            }
+            row.state = if reason == Deadline {
+                Expired
+            } else {
+                Voided
+            }
+            Released(reason)
+        },
+    }
+    let receipt = Receipt(terms: clone(terms), phase: phase, outcome: outcome)
+    if phase == Reserve {
+        row.reserve_receipt = Some(clone(receipt))
+    } else {
+        row.terminal_receipt = Some(clone(receipt))
+    }
+    Ok(Apply(take next, take row, take receipt))
+}

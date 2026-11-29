@@ -1,0 +1,81 @@
+pub type Pool: codec + key + send {
+    free: u64,
+    held: u64,
+    active: u64,
+    capacity: u64
+}
+
+pub type Command: codec + key + send = Phase(reservation.Phase) | Completed
+
+pub type ReleaseReceipt: codec + key + send {
+    terms: reservation.Terms
+}
+
+pub type Row: codec + key + send {
+    participant: reservation.Row,
+    released: Option[ReleaseReceipt]
+}
+
+pub type Reply: codec + key + send = Participant(reservation.Receipt) | Completion(ReleaseReceipt)
+
+pub type Change: codec + key + send = Apply(Pool, Row, Reply) | Replay(Reply)
+
+pub fn resize(pool: Pool, capacity: u64) -> Result[Pool, reservation.Error] {
+    let Some(charged) = int.checked_add(pool.held, pool.active) else {
+        return Error(InvalidAccount)
+    }
+    if charged > pool.capacity || pool.free != pool.capacity - charged || charged > capacity {
+        return Error(InvalidAccount)
+    }
+    Ok(Pool(free: capacity - charged, held: pool.held, active: pool.active, capacity: capacity))
+}
+
+/// Completed requires the owner's evidence that the confirmed work has ended.
+pub fn transition(pool: Pool, previous: Option[Row], terms: reservation.Terms, command: Command,
+    now_ms: u64) -> Result[Change, reservation.Error] {
+    if terms.side != (Debit : reservation.Side) {
+        return Error(InvalidTerms)
+    }
+    resize(pool, pool.capacity)?
+    match command {
+        Completed => {
+            let Some(prior) = view previous else {
+                return Error(NotPrepared)
+            }
+            if prior.participant.terms != terms {
+                return Error(Conflict)
+            }
+            if let Some(receipt) = prior.released {
+                return Ok(Replay(Completion(clone(receipt))))
+            }
+            if prior.participant.state != (Committed : reservation.State) {
+                return Error(NotPrepared)
+            }
+            if pool.active < terms.amount {
+                return Error(InvalidAccount)
+            }
+            let receipt = ReleaseReceipt(terms: clone(terms))
+            let next = Pool(free: pool.free + terms.amount, held: pool.held, active: pool.active -
+                terms.amount, capacity: pool.capacity)
+            Ok(Apply(next, Row(participant: clone(prior.participant), released: Some(clone(
+                receipt))), Completion(receipt)))
+        },
+        Phase(phase) => {
+            let account = reservation.Account(available: pool.free, pending_debits: pool.held,
+                pending_credits: 0, limit: pool.capacity)
+            let prior: Option[reservation.Row] = match previous {
+                Some(row) => Some(clone(row.participant)),
+                None => None
+            }
+            match reservation.transition(account, prior, terms, phase, now_ms)? {
+                Replay(receipt) => Ok(Replay(Participant(clone(receipt)))),
+                Apply(next, row, receipt) => {
+                    let active = pool.capacity - next.available - next.pending_debits
+                    Ok(Apply(Pool(free: next.available, held: next.pending_debits, active: active,
+                        capacity: pool.capacity), Row(participant: clone(row), released: None),
+                        Participant(clone(receipt))))
+                },
+            }
+        },
+    }
+}

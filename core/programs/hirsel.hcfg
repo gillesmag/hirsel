@@ -25,6 +25,7 @@ pkg_v1.Workspace(
         "registry",
         "registry_auth",
         "replay_receive_laws",
+        "reservation",
         "rtp",
         "rtp_jitter",
         "runner",

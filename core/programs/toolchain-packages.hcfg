@@ -1,6 +1,7 @@
 // Packages shipped as archives alongside the built-in std image.
 toolchain_v1.Packages(
     packages: [
+        "reservation",
         "store",
         "doc",
         "runner",
