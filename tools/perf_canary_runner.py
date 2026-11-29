@@ -200,9 +200,12 @@ def check_execution_capability(client, deadline):
 
 def load_plan(path):
     """A version 1 manifest, rows verbatim. The probe driver checks requests against the same rows."""
-    manifest = read_json(path)
+    return validate_plan(read_json(path))
+
+
+def validate_plan(manifest):
     if not isinstance(manifest, dict) or manifest.get('version') != 1:
-        raise ValueError(f'{path} is not a version 1 canary manifest')
+        raise ValueError('expected a version 1 canary manifest')
     rows = manifest.get('rows')
     if not isinstance(rows, list) or not rows:
         raise ValueError('empty canary manifest')
@@ -237,10 +240,6 @@ def row_contract(reviewed_rows, candidate_rows):
         return all(key in candidate_row and candidate_row[key] == value for key, value in row.items())
 
     return {row['id'] for row in reviewed_rows if not kept(row)}
-
-
-def unqualified(row_id):
-    return {'id': row_id, 'selector': row_id, 'group': 'unqualified', 'oracle': None, 'metrics': []}
 
 
 def install_contract(root, checkout, sha, deadline):

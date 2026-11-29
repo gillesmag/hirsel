@@ -17,9 +17,9 @@ import time
 
 from perf_canary_runner import (Deadline, Git, Host, PMU, Refused, STAGES, TARGET, WORK_LIMIT, build_bundle,
                                command, fingerprint, install_contract, load_plan, measure, probe_home,
-                               row_contract, stop_owned, submit_inputs, unqualified)
-from perf_canary_state import (COMMIT_CAP, COVERAGE_AGE, EVENT_ID, PREBUILD_SLOTS, RECIPIENTS, RUN_ID, SCHEMA, SHA,
-                              Store, atomic_file, build_key, compare, metric_keys, ordinary_candidate,
+                               row_contract, stop_owned, submit_inputs, validate_plan)
+from perf_canary_state import (COVERAGE_AGE, EVENT_ID, PREBUILD_SLOTS, RECIPIENTS, RUN_ID, SCHEMA, SHA,
+                              Store, atomic_file, build_key, compare, metric_keys,
                               qualification, read_json, readiness, render, select_candidate, utc, write_json)
 
 BRIEFS = Path('/workspace/code/hirsel-briefs')
@@ -125,6 +125,16 @@ class Controller:
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             return None
 
+    def report_plan(self, sha, deadline):
+        if sha:
+            try:
+                manifest = self.git.run(deadline, 'show', f'{sha}:bench/perf-canary/rows.json')
+                return validate_plan(json.loads(manifest))['rows']
+            except (OSError, RuntimeError, TimeoutError, subprocess.TimeoutExpired,
+                    ValueError, KeyError, TypeError, AttributeError):
+                pass
+        return (self.installed() or {'rows': []})['rows']
+
     def pending(self):
         deadline = clock_budget(self.clock, self.clock(), STAGES['fetch-select-admit'])
         with lock(self.root / 'run.lock') as owned:
@@ -141,7 +151,7 @@ class Controller:
                 if state.get('pinned') != upcoming['sha']:
                     self.store.pin(upcoming['sha'])
                 state = self.store.state()
-            self.submit(state, self.needed(state, tip, history, upcoming), deadline)
+            self.submit(state, self.needed(state, tip, upcoming), deadline)
             state = self.store.state()
             selection = select_candidate(tip, history, state, 'pending')
             if not selection and not state.get('bisect') and not state.get('confirmation') and not warning_work(state):
@@ -180,15 +190,13 @@ class Controller:
             return build_key(job['arms'][0], self.target(job['row']))
         return None
 
-    def needed(self, state, tip, history, upcoming):
+    def needed(self, state, tip, upcoming):
         """Prebuilds in the order the measured runs will need them, the next main candidate first."""
         work = []
         if upcoming and not upcoming.get('refuse'):
             work.append((upcoming['sha'], TARGET))
             if not upcoming.get('kind') and upcoming['sha'] != tip:
-                rest = history[history.index(upcoming['sha']) + 1:]
-                next_candidate = ordinary_candidate(tip, rest, {'builds': state.get('builds')}, 'hourly')
-                work.append((next_candidate['sha'], TARGET))
+                work.append((tip, TARGET))
         if bisect := state.get('bisect'):
             work.append((bisect['sha'], self.target(bisect['row'])))
         if pending_warning := warning_work(state):
@@ -323,7 +331,6 @@ class Controller:
             tip = checked_sha(self.git.fetch(deadline))
             green = (state.get('green') or {}).get('sha')
             successors = self.git.first_parent(green, tip, deadline)
-            original = (state.get('current') or {}).get('candidate_sha')
             selection = select_candidate(tip, successors, state, receipt['trigger'], receipt['sha'])
             bisect = state.get('bisect')
             if receipt['kind'] == 'main' and not selection:
@@ -348,8 +355,7 @@ class Controller:
                            distance=len(interval) if interval is not None else None,
                            range_shas=interval or [], lag=(len(successors) - len(interval)
                                                          if successors and interval is not None else 0),
-                           pending_sha=tip if sha != tip or selection.get('refuse') else None,
-                           skipped_prebuilds=selection.get('skipped_prebuilds', []))
+                           pending_sha=tip if sha != tip or selection.get('refuse') else None)
             if green and interval:
                 receipt['commits'] = self.git.run(deadline, 'log', '--first-parent', '--oneline', f'{green}..{sha}').splitlines()
             write_json(self.active, receipt)
@@ -411,7 +417,8 @@ class Controller:
             gated = [row for row in kept if not anchor or (contract == anchor['contract'] and anchored(row))]
             gated_ids = {row['id'] for row in gated}
             rows = list(gated)
-            for row in [*reviewed, *candidate['rows']]:
+            catalog = {row['id']: row for row in [*reviewed, *candidate['rows']]}
+            for row in catalog.values():
                 if row['id'] in gated_ids or row['id'] in observations:
                     continue
                 if row['id'] in changed:
@@ -423,7 +430,7 @@ class Controller:
                                                           'the candidate contract requalifies this row')
                 else:
                     observations[row['id']] = dict(state='unbaselined', reason='row contract awaits qualification')
-                rows.append(unqualified(row['id']))
+                rows.append(row)
             if anchor and not gated and not receipt['row']:
                 reason = 'no installed row is gated: the candidate contract requalifies the anchored rows'
             sampling = receipt['kind'] == 'main' and not receipt['row'] and warning is None
@@ -445,10 +452,6 @@ class Controller:
                     receipt['qualification_error'] = str(error)
                 evidence = qualification(candidate_contract, sha, qualify, sampled)
             observations.update(measured)
-            pending = state.get('pending') or {}
-            receipt['coverage_alert'] = (bool(successors and len(successors) > COMMIT_CAP) or
-                                         (tip != original and pending and
-                                          self.wall() - pending['since'] >= COVERAGE_AGE))
         except Refused as error:
             failure, reason = error.status, str(error)
         except (TimeoutError, subprocess.TimeoutExpired):
@@ -456,10 +459,10 @@ class Controller:
         except (OSError, RuntimeError, ValueError, KeyError, IndexError, TypeError) as error:
             failure = 'build-failure' if stage == 'build' else 'probe-failure'
             reason = str(error)
-        if not rows:
-            rows = (self.installed() or {'rows': []})['rows']
         failed_stage = stage if failure else None
         stage, enter, deadline = self.stage(receipt, stage, enter, 'publish', outer)
+        if not rows:
+            rows = self.report_plan(receipt['sha'], deadline)
         against = state if warning is None else state | {'green': None, 'anchor': None, 'best': {}}
         result = compare(rows, observations, against, contract, failure)
         if receipt['kind'] == 'bisect' and bisect:
@@ -508,7 +511,6 @@ class Controller:
                     probes=receipt.get('probes', {}), oldest_undelivered=self.store.oldest(),
                     warning_check=receipt.get('warning_check'),
                     range_shas=receipt.get('range_shas', []), commits=receipt.get('commits', []),
-                    skipped_prebuilds=receipt.get('skipped_prebuilds', []),
                     coverage_alert=bool(receipt.get('coverage_alert')))
 
     def recover(self, deadline):
@@ -524,7 +526,7 @@ class Controller:
             report = read_json(final)
         else:
             state = self.store.state()
-            rows = (self.installed() or {'rows': []})['rows']
+            rows = self.report_plan(receipt['sha'], deadline)
             stage = receipt['stage']
             result = compare(rows, {}, state, None, 'timeout')
             receipt['pending_sha'] = receipt.get('tip')

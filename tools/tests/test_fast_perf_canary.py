@@ -213,18 +213,14 @@ class CanaryLaw(CanaryFixture):
         deferred = self.report(SHA3, {}, contract=None, failure='host-deferred')
         self.assertEqual(deferred['status'], 'host-deferred')
 
-    def test_first_parent_burst_drains_at_25_50_60(self):
+    def test_far_behind_green_selects_tip(self):
         shas = [f'{index:040x}' for index in range(61)]
-        baseline = shas[0]
-        selected = []
-        while baseline != shas[-1]:
-            successors = shas[shas.index(baseline) + 1:]
-            candidate = select_candidate(shas[-1], successors, {}, 'hourly')['sha']
-            selected.append(candidate)
-            baseline = candidate
-        self.assertEqual(selected, [shas[25], shas[50], shas[60]])
-        self.assertIsNone(select_candidate(shas[4], shas[1:5], {'green': {} | {'sha': baseline}}, 'pending'))
-        self.assertEqual(select_candidate(shas[4], shas[1:5], {}, 'hourly')['sha'], shas[4])
+        successors = shas[1:]
+        state = {'green': {'sha': shas[0]}}
+        for trigger in ('hourly', 'pending'):
+            with self.subTest(trigger=trigger):
+                self.assertEqual(select_candidate(shas[-1], successors, state, trigger),
+                                 {'sha': shas[-1], 'distance': len(successors)})
 
     def test_validated_store_rungs(self):
         rungs = [256, 2048, 8192]
@@ -365,7 +361,7 @@ class CanaryLaw(CanaryFixture):
         git.history = shas
         self.assertFalse(c.pending())
         self.assertEqual(self.store.state()['pinned'], shas[0])
-        self.assertEqual(launched, [(0, shas[0]), (1, shas[25])])
+        self.assertEqual(launched, [(0, shas[0]), (1, shas[-1])])
         for handle in held:
             handle.close()
         c.prebuilder = lambda *args: {'executors': {'Re': 52, 'Cache': 1276}}
@@ -392,70 +388,21 @@ class CanaryLaw(CanaryFixture):
         self.assertEqual(self.store.state()['pinned'], SHA2)
         self.assertEqual(self.store.state()['green']['sha'], SHA1)
 
-    def test_unbuildable_cap_candidate_steps_back_and_is_reported(self):
+    def test_unbuildable_tip_waits_for_a_new_tip(self):
         shas = [f'{0xa0 + index:040x}' for index in range(26)]
         git = FakeGit(self.root / 'main', history=shas)
         c, measured = self.measuring(git)
-        self.store.pin(shas[24])
-
-        head, tail = 'error[E0308]: mismatched types', 'bootstrap compilation failed'
-        stderr = f'{head}\n' + 'a' * 5000 + f'\n{tail}'
-
-        def compile_error(slot, sha, target, work, deadline):
-            fetch = subprocess.CompletedProcess('cargo fetch', 0, '', '')
-            prepare = subprocess.CompletedProcess('prepare.py', 1, '', stderr)
-            with patch('perf_canary_runner.subprocess.run', side_effect=[fetch, prepare]):
-                return submit_inputs(git.checkout, work, deadline, target, materialize=False)
-
-        c.prebuilder = compile_error
-        c.prebuild(0, shas[24], TARGET)
-        self.ready(shas[23])
+        self.ready(shas[-2])
+        c.prebuilder = lambda *args: self.fail('a known unbuildable tip cannot be retried')
+        self.store.prebuild(build_key(shas[-1], TARGET), sha=shas[-1], target=TARGET, status='unbuildable',
+                            submitted=self.now, reason='deterministic link failure')
         write_json(c.active, c.new('hourly', 'main'))
         c.work()
-        self.assertEqual(measured, [shas[23]])
         final = read_json(self.root / 'current/canary.json')
-        skipped, = final['skipped_prebuilds']
-        self.assertEqual(skipped['sha'], shas[24])
-        self.assertIn(head, skipped['reason'])
-        self.assertTrue(skipped['reason'].endswith(tail))
-        self.assertIn(shas[24], (self.root / 'current/CURRENT-CANARY.md').read_text())
-
-    def test_cap_prebuild_timeout_is_retried_at_the_same_sha(self):
-        shas = [f'{0xa0 + index:040x}' for index in range(26)]
-        git = FakeGit(self.root / 'main', history=shas)
-        c, measured = self.measuring(git)
-        self.store.pin(shas[24])
-        (git.checkout / '.buckconfig.local').write_text(
-            '[buck2_re_client]\n[hirsel]\nremote_properties = kiln_executor_runtime=fixture\n')
-
-        def failed_build(slot, sha, target, work, deadline):
-            ok = subprocess.CompletedProcess('bootstrap', 0, '', '')
-            audit = subprocess.CompletedProcess('cquery', 0, json.dumps({
-                target: {'buck.execution_platform': 'root//tools/buck2:pool_fixture'}}), '')
-            with patch('perf_canary_runner.check_execution_capability'), patch(
-                    'perf_canary_runner.subprocess.run', side_effect=[ok, ok, audit, failure]):
-                return submit_inputs(git.checkout, work, deadline, target, materialize=False)
-
-        c.prebuilder = failed_build
-        for failure in (subprocess.CompletedProcess('buck2', 2, '', 'Kiln RE unavailable'),
-                        subprocess.TimeoutExpired('buck2', entry.PREBUILD_LIMIT)):
-            with self.subTest(failure=failure):
-                self.assertEqual(c.prebuild(0, shas[24], TARGET)['status'], 'deferred')
-                launched = []
-                c.launch = lambda root, slot, sha, target, deadline: launched.append(sha)
-                with patch.object(entry, 'command', side_effect=AssertionError('started the measurement unit')):
-                    self.assertFalse(c.pending())
-                self.assertEqual(launched[0], shas[24])
-                self.assertEqual(select_candidate(shas[-1], shas, self.store.state(), 'pending')['sha'], shas[24])
+        self.assertEqual((final['candidate_sha'], final['status']), (shas[-1], 'build-failure'))
         self.assertEqual(measured, [])
-
-    def test_exhausted_cap_window_selects_tip(self):
-        shas = [f'{0xa0 + index:040x}' for index in range(27)]
-        self.store.pin(shas[24])
-        for sha in shas[:25]:
-            self.store.prebuild(build_key(sha, TARGET), sha=sha, target=TARGET, status='unbuildable',
-                                submitted=self.now, reason='deterministic link failure')
-        self.assertEqual(select_candidate(shas[-1], shas, self.store.state(), 'hourly')['sha'], shas[-1])
+        self.assertIsNone(select_candidate(shas[-1], shas, self.store.state(), 'hourly'))
+        self.assertEqual(select_candidate(SHA3, [*shas, SHA3], self.store.state(), 'hourly')['sha'], SHA3)
 
     def test_stale_readiness_age_alerts_coverage_on_scheduled_runs(self):
         for age, trigger, alerts in ((900, 'hourly', 0), (901, 'hourly', 1), (901, 'manual', 0)):
@@ -495,6 +442,27 @@ class CanaryLaw(CanaryFixture):
                              {'richards/instructions': [2_000_000, 1]})
         self.assertEqual(self.rows_measured, [[row['id'] for row in PLAN], ['richards']] * 2)
         self.assertEqual(self.store.state()['green']['sha'], SHA2)
+
+    def test_qualifying_row_reports_the_measured_value(self):
+        git = FakeGit(self.root / 'main')
+        c, _ = self.measuring(git)
+        self.candidate(git, [*PLAN, RICHARDS])
+        observed = richards(2_134_567)
+        self.observed['richards'] = observed
+        self.ready(SHA2)
+        write_json(c.active, c.new('hourly', 'main'))
+        c.work()
+
+        current = self.root / 'current'
+        final = read_json(current / 'canary.json')
+        row = next(row for row in final['rows'] if row['row'] == RICHARDS['id'])
+        count = observed['metrics']['instructions']['value']
+        units = RICHARDS['metrics'][0]['units']
+        expected = f'| {RICHARDS["id"]} | {count:,} {units} | — | — | qualifying 1/3 |'
+        with self.subTest(format='Markdown'):
+            self.assertIn(expected, (current / 'CURRENT-CANARY.md').read_text().splitlines())
+        with self.subTest(format='JSON'):
+            self.assertEqual(row['metrics'], {'instructions': [count, observed['work']]})
 
     def test_anchored_controller_measures_candidate_rows_when_installed_contract_changed(self):
         git = FakeGit(self.root / 'main')

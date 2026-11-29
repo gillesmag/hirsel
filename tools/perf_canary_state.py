@@ -35,7 +35,16 @@ READY_AFTER_LANDING = 900
 BUILDS_KEPT = 16
 PREBUILD_SLOTS = 2
 TARGET = '//:fast-perf-canary-inputs'
-COMMIT_CAP = 25
+AREAS = {
+    'AWFY': ('awfy',),
+    'LangArena': ('langarena-runtime',),
+    'Structures': ('structures', 'omap', 'vector'),
+    'Compile/Dev': ('langarena-cold', 'langarena-edit', 'dev', 'sdk'),
+    'Store/Journal': ('store-insert', 'store-scan-delete', 'r4', 'r5', 'doc'),
+    'Runner/Places': ('runner', 'place-density', 'place-churn'),
+    'Size': (),
+}
+MISSING = '—'
 
 
 def digest(value):
@@ -88,17 +97,14 @@ def select_candidate(tip, successors, state, trigger, forced=None):
 
 def ordinary_candidate(tip, successors, state, trigger):
     distance = len(successors)
-    incident = state.get('incident')
     current = state.get('current') or {}
     confirmation = state.get('confirmation')
-    capped = not incident and distance > COMMIT_CAP
-    if not capped:
-        if current.get('candidate_sha') == tip and (current.get('settled') or current.get('status') == 'warning'):
-            if confirmation:
-                return {'sha': confirmation['sha'], 'distance': 0, 'kind': 'confirmation'}
-            return None
-        if trigger == 'pending' and not (distance >= 5 or state.get('pending') or not state.get('green')):
-            return None
+    if current.get('candidate_sha') == tip and (current.get('settled') or current.get('status') == 'warning'):
+        if confirmation:
+            return {'sha': confirmation['sha'], 'distance': 0, 'kind': 'confirmation'}
+        return None
+    if trigger == 'pending' and not (distance >= 5 or state.get('pending') or not state.get('green')):
+        return None
 
     builds = state.get('builds') or {}
 
@@ -106,19 +112,11 @@ def ordinary_candidate(tip, successors, state, trigger):
         return builds.get(build_key(sha, TARGET), {}).get('status') == 'unbuildable'
 
     pinned = state.get('pinned')
-    window = [] if incident else successors[:COMMIT_CAP]
     if pinned in successors and not unbuildable(pinned):
-        sha = pinned
-    else:
-        sha = next((sha for sha in reversed(window) if not unbuildable(sha)), tip)
-    if sha == current.get('candidate_sha') and current.get('unbuildable') and unbuildable(sha):
+        return {'sha': pinned, 'distance': successors.index(pinned) + 1}
+    if tip == current.get('candidate_sha') and current.get('unbuildable') and unbuildable(tip):
         return None
-    skipped = [{'sha': skipped_sha, 'reason': builds[build_key(skipped_sha, TARGET)]['reason']}
-               for skipped_sha in window if skipped_sha != sha and unbuildable(skipped_sha)]
-    selection = {'sha': sha, 'distance': distance if sha == tip else successors.index(sha) + 1}
-    if skipped:
-        selection['skipped_prebuilds'] = skipped
-    return selection
+    return {'sha': tip, 'distance': distance}
 
 
 def build_key(sha, target):
@@ -157,12 +155,15 @@ DecimalPercent = re.compile(r'100(?:\.0+)?')
 
 
 def evidence_for(spec, observed):
-    row = {'row': spec['id'], 'selector': spec['selector'], 'phase_scope': spec.get('scope', spec['group']),
+    group = spec['group']
+    area = ('Size' if any(metric['rule'] == 'elf' for metric in spec['metrics']) else
+            next(area for area, groups in AREAS.items() if group in groups))
+    row = {'row': spec['id'], 'area': area, 'selector': spec['selector'], 'phase_scope': spec.get('scope', group),
            'expected': spec['oracle'], 'units': {metric['name']: metric['units'] for metric in spec['metrics']},
            'argv': [], 'observed': None, 'work': None, 'events': None, 'checksums': None,
            'raw_path': None, 'last_milestone': None, 'elapsed_s': None,
            'metrics': {}, 'comparisons': [], 'findings': [],
-           'state': 'unavailable', 'reason': 'no result received'}
+           'reported': bool(observed), 'state': 'unavailable', 'reason': 'no result received'}
     if observed:
         for name in ('argv', 'observed', 'work', 'events', 'checksums', 'raw_path', 'state', 'reason',
                      'last_milestone', 'elapsed_s'):
@@ -263,6 +264,11 @@ def compare(plan, observations, state, contract, failure=None, *, repeat=None):
     best = state.get('best', {})
     if anchor and contract is not None and anchor['contract'] != contract:
         failure = 'contract-mismatch'
+    if anchor and failure != 'contract-mismatch':
+        for row, spec in zip(rows, plan, strict=True):
+            if row['state'] not in (UNGATED, 'contract-mismatch'):
+                row['baseline'] = {key.removeprefix(f'{row["row"]}/'): anchor['values'][key]
+                                   for key in metric_keys(spec) if key in anchor['values']}
     values = {}
     rules = {}
     for row, key, rule, value in metrics_for(rows, plan):
@@ -318,9 +324,36 @@ def qualification(contract, source, specs, observations):
         row = accept_row(spec, observations.get(spec['id']))
         measured = list(metrics_for([row], [spec]))
         rows[spec['id']] = {'spec': digest(spec), 'state': row['state'], 'reason': row['reason'],
+                            'reported': row['reported'],
                             'values': {key: value for _, key, _, value in measured},
                             'rules': {key: rule for _, key, rule, _ in measured}}
     return {'contract': contract, 'source': source, 'rows': rows}
+
+
+def qualifying_samples(pool, evidence, row_id, sample, report):
+    kept = pool['rows'].get(row_id) if pool.get('contract') == evidence['contract'] else None
+    samples = (kept['samples'] if kept and kept['spec'] == sample['spec']
+               and kept['rules'] == sample['rules'] else [])
+    if report['status'] == 'red':
+        return samples
+    if sample['state'] != 'ok' or not sample['values']:
+        return []
+    entry = {'id': report['id'], 'sha': report['candidate_sha'], 'values': sample['values']}
+    return [*samples, entry][-QUALIFYING_SAMPLES:]
+
+
+def record_qualification(report, pool):
+    evidence = report.get('qualification')
+    if not evidence:
+        return
+    for row in report['rows']:
+        row_id = row['row']
+        sample = evidence['rows'].get(row_id)
+        if sample is None:
+            continue
+        sample['samples'] = len(qualifying_samples(pool, evidence, row_id, sample, report))
+        if row['state'] in (UNGATED, 'contract-mismatch'):
+            row['metrics'] = {key.removeprefix(f'{row_id}/'): value for key, value in sample['values'].items()}
 
 
 def steady(rule, samples):
@@ -343,42 +376,72 @@ def reference(report):
             'ids': [report['id']], 'finished': report['finished']}
 
 
+def show_number(value):
+    return f'{value.numerator:,}' if value.denominator == 1 else f'{float(value):,.2f}'
+
+
+def render_row(row, report, sample):
+    current = {key: Fraction(*value) for key, value in row['metrics'].items()}
+    baseline = {key: Fraction(*value) for key, value in row.get('baseline', {}).items()}
+    keys = current.keys() | baseline.keys()
+    ordered = [key for name in row['units'] for key in (name, *(f'{name}/{n}' for n in RUNGS))
+               if key in keys]
+
+    def cell(values, *, unit=True):
+        def format_value(key):
+            value = values.get(key)
+            if value is None:
+                return MISSING
+            if not unit:
+                return f'{float(value):+.2f}%'
+            name, _, rung = key.partition('/')
+            label = f'N={rung}: ' if rung else f'{name}: ' if len(ordered) > 1 else ''
+            return f'{label}{show_number(value)} {row["units"][name]}'
+
+        return '<br>'.join(map(format_value, ordered)) if values else MISSING
+
+    deltas = {key: 100 * (current[key] - before) / abs(before) for key, before in baseline.items()
+              if before and key in current}
+    if row['findings']:
+        status = ('failed correctness-red' if row['state'] == 'correctness-red' else 'regressed')
+    elif sample and row['state'] in (UNGATED, 'contract-mismatch'):
+        if sample['state'] == 'ok':
+            status = f'qualifying {sample["samples"]}/{QUALIFYING_SAMPLES}'
+        else:
+            status = f'failed {sample["state"]}' if sample['reported'] else 'not run'
+    elif row['state'] == 'ok':
+        changed = [(current[key] - before)
+                   * (-1 if report['rules'].get(f'{row["row"]}/{key}') == 'throughput' else 1)
+                   for key, before in baseline.items() if key in current]
+        if not baseline:
+            status = f'qualifying 0/{QUALIFYING_SAMPLES}'
+        else:
+            improved = any(value < 0 for value in changed) and all(value <= 0 for value in changed)
+            status = 'improved' if improved else 'ok'
+    elif not row.get('reported') or row['state'] == UNGATED:
+        status = 'not run'
+    else:
+        status = f'failed {row["state"]}'
+    return f'| {row["row"]} | {cell(current)} | {cell(baseline)} | {cell(deltas, unit=False)} | {status} |'
+
+
 def render(report):
-    rows = report.get('rows', [])
-    first = next((r for r in rows if r['findings'] or r['state'] not in ('ok', UNGATED)), None)
-    waiting = [r['row'] for r in rows if r['state'] == UNGATED]
-    lines = [f'# Canary {report["status"]}', '',
-             f'Measured SHA: {report.get("candidate_sha") or "unavailable"}',
-             f'Previous green: {report.get("previous_green_sha") or "unavailable"}',
-             f'Tip lag: {report.get("tip_lag", "unknown")}',
-             f'Duration: {report["duration_s"]:.3f} s',
-             f'First failing row: {first["row"] if first else "none"}',
-             f'Last attempt: {report["finished"]}',
-             f'Last complete green: {report.get("last_green_at") or "none"}',
-             f'First-parent distance: {report.get("distance")}',
-             f'Queued tip: {report.get("pending_sha") or "none"}',
-             f'Prebuild: {seconds(report.get("prebuild_duration_s"))}, '
-             f'readiness age {seconds(report.get("readiness_age_s"))}',
-             f'Oldest undelivered event: {report.get("oldest_undelivered") or "none"}',
-             f'[Immutable run JSON](fast-perf-canary/runs/{report["id"]}/canary.json)', '']
+    samples = (report.get('qualification') or {}).get('rows', {})
+    lines = ['| Row | Current | Baseline | Δ% | Status |', '| --- | --- | --- | --- | --- |']
+    for area in AREAS:
+        rows = [row for row in report.get('rows', []) if row.get('area') == area]
+        if rows:
+            lines.append(f'| **{area}** | | | | |')
+            lines.extend(render_row(row, report, samples.get(row['row'])) for row in rows)
+    measured = report.get('candidate_sha') or 'unavailable'
+    lag = report.get('tip_lag')
+    lines.extend(['', f'Canary **{report["status"]}**. Measured SHA `{measured}`. '
+                  f'Tip lag {lag if lag is not None else "unknown"}.',
+                  f'Prebuild {seconds(report.get("prebuild_duration_s"))}, '
+                  f'readiness age {seconds(report.get("readiness_age_s"))}.',
+                  f'[Run JSON](fast-perf-canary/runs/{report["id"]}/canary.json)', ''])
     if report.get('reason'):
         lines.extend([report['reason'], ''])
-    if report.get('skipped_prebuilds'):
-        lines.append('Skipped unbuildable prebuilds')
-        for skipped in report['skipped_prebuilds']:
-            lines.extend(['', f'- {skipped["sha"]}', '',
-                          *(f'      {line}' for line in skipped['reason'].splitlines())])
-        lines.append('')
-    if waiting:
-        lines.extend([f'Gated rows: {len(rows) - len(waiting)}; unbaselined rows awaiting qualification: '
-                      f'{len(waiting)} ({", ".join(waiting)})', ''])
-    for row in rows:
-        for finding in row['findings']:
-            lines.append(f'- {row["row"]}: {finding["rule"]} {json.dumps(finding, sort_keys=True)}')
-        if row['state'] not in ('ok', UNGATED):
-            lines.append(f'- {row["row"]}: {row["state"]} ({row["reason"]})')
-    if report.get('commits'):
-        lines.extend(['', '```text', *report['commits'], '```'])
     return '\n'.join(lines) + '\n'
 
 
@@ -618,6 +681,7 @@ class Store:
         if (run / 'canary.json').exists():
             report = read_json(run / 'canary.json')
         else:
+            record_qualification(report, self.state().get('qualifying') or {})
             write_json(run / 'canary.json', report)
         if after_json:
             after_json()
@@ -670,15 +734,8 @@ class Store:
             pool = {'contract': evidence['contract'], 'rows': {}}
         rows = {}
         for row_id, sample in evidence['rows'].items():
-            kept = pool['rows'].get(row_id)
-            if not kept or kept['spec'] != sample['spec'] or kept['rules'] != sample['rules']:
-                kept = {'spec': sample['spec'], 'rules': sample['rules'], 'samples': []}
-            if sample['state'] == 'ok' and sample['values']:
-                entry = {'id': report['id'], 'sha': report['candidate_sha'], 'values': sample['values']}
-                kept['samples'] = [*kept['samples'], entry][-QUALIFYING_SAMPLES:]
-            else:
-                kept['samples'] = []
-            rows[row_id] = kept
+            rows[row_id] = {'spec': sample['spec'], 'rules': sample['rules'],
+                            'samples': qualifying_samples(pool, evidence, row_id, sample, report)}
         state['qualifying'] = pool | {'rows': rows, 'source': evidence['source']}
         anchor = state.get('anchor')
         if anchor:
