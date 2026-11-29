@@ -23,43 +23,87 @@ pub fn frame_slot_bytes(body: &Body, types: &[Row], recipes: &[RecipeRow]) -> u6
     })
 }
 
+/// The most activations an unchecked chain may stack: a body that leaves out
+/// its `stack_check` calls only bodies that leave out theirs, this many deep.
+const STACK_LEAF_FRAMES: u8 = 4;
+
 /// Apply FAIL-17's small-leaf reserve before native failure analysis. Cleanup
 /// that may call a user finalizer keeps its own checked activation.
+///
+/// A body qualifies when everything it can put on the stack is bounded and
+/// small: its own slots plus those of the deepest chain of direct callees
+/// that qualified before it stay within [`STACK_LEAF_SLOT_BYTES`], at most
+/// [`STACK_LEAF_FRAMES`] activations deep. A function on a call cycle never
+/// qualifies, because none of the cycle's members qualifies first, so every
+/// recursion still meets a check.
 pub fn specialize_stack_leaves<'a>(
     mut module: Cow<'a, Module>,
     recipes: &[RecipeRow],
 ) -> Cow<'a, Module> {
-    for i in 0..module.functions.len() {
-        let Some(body) = &module.functions[i].body else {
-            continue;
-        };
-        if body
-            .insts
-            .iter()
-            .any(|i| matches!(i, Inst::StackCheck { .. }))
+    // Slot bytes and activations of the deepest unchecked chain from each
+    // function this pass discharged.
+    let mut chains: Vec<Option<(u64, u8)>> = vec![None; module.functions.len()];
+    loop {
+        let mut grew = false;
+        for i in 0..module.functions.len() {
+            let Some(body) = &module.functions[i].body else {
+                continue;
+            };
+            if chains[i].is_some()
+                || !body
+                    .insts
+                    .iter()
+                    .any(|i| matches!(i, Inst::StackCheck { .. }))
+                || body.insts.iter().any(
+                    |inst| matches!(inst, Inst::Drop { ty, .. } if recipes[ty.index()].drop.is_some()),
+                )
+            {
+                continue;
+            }
             // Flow, host operations and other runtime dispatch may reenter
             // user code. Only count runtime calls with known bounded work on
             // the current stack as leaf calls.
-            && body.calls.iter().all(|c| matches!(c.callee, Callee::Runtime(
-                RtOp::WorkSteps | RtOp::RootLimit | RtOp::DestId | RtOp::CompareBytes
-                | RtOp::ZeroBytes | RtOp::ByteCapacity { .. } | RtOp::MapHashWord
-                | RtOp::MapHashBytes | RtOp::MapHashStart | RtOp::MapHashAddWord
-                | RtOp::MapHashAddBytes | RtOp::MapHashFinish
-            )))
-            && !body.insts.iter().any(
-                |inst| matches!(inst, Inst::Drop { ty, .. } if recipes[ty.index()].drop.is_some()),
-            )
-            && frame_slot_bytes(body, &module.types, recipes) <= STACK_LEAF_SLOT_BYTES
-        {
+            let below = body.calls.iter().try_fold((0u64, 0u8), |deepest, c| {
+                let chain = match c.callee {
+                    Callee::Runtime(
+                        RtOp::WorkSteps
+                        | RtOp::RootLimit
+                        | RtOp::DestId
+                        | RtOp::CompareBytes
+                        | RtOp::ZeroBytes
+                        | RtOp::ByteCapacity { .. }
+                        | RtOp::MapHashWord
+                        | RtOp::MapHashBytes
+                        | RtOp::MapHashStart
+                        | RtOp::MapHashAddWord
+                        | RtOp::MapHashAddBytes
+                        | RtOp::MapHashFinish,
+                    ) => (0, 0),
+                    Callee::Direct(f) => chains[f.index()]?,
+                    _ => return None,
+                };
+                Some((deepest.0.max(chain.0), deepest.1.max(chain.1)))
+            });
+            let Some((bytes, frames)) = below else {
+                continue;
+            };
+            let bytes = bytes.saturating_add(frame_slot_bytes(body, &module.types, recipes));
+            if bytes > STACK_LEAF_SLOT_BYTES || frames >= STACK_LEAF_FRAMES {
+                continue;
+            }
             let covered = crate::coverage::in_scope(&module, FuncId(i as u32));
             module.to_mut().functions[i]
                 .body
                 .as_mut()
                 .unwrap()
                 .remove_stack_checks(|_| true, covered);
+            chains[i] = Some((bytes, frames + 1));
+            grew = true;
+        }
+        if !grew {
+            return module;
         }
     }
-    module
 }
 
 impl Body {

@@ -20,12 +20,14 @@
 #include <llvm/ADT/ScopeExit.h>
 #include <llvm/Analysis/CFG.h>
 #include <llvm/Analysis/CGSCCPassManager.h>
+#include <llvm/Analysis/InlineCost.h>
 #include <llvm/Analysis/LoopInfo.h>
 #include <llvm/Analysis/ValueTracking.h>
 #include <llvm/IR/DiagnosticHandler.h>
 #include <llvm/IR/DiagnosticInfo.h>
 #include <llvm/IR/Dominators.h>
 #include <llvm/IR/InstIterator.h>
+#include <llvm/IR/IntrinsicInst.h>
 #include <llvm/IR/Instructions.h>
 #include <llvm/IR/Module.h>
 #include <llvm/IR/ValueHandle.h>
@@ -55,6 +57,8 @@
 #include <llvm/Transforms/Scalar/SROA.h>
 #include <llvm/Transforms/Scalar/SimpleLoopUnswitch.h>
 #include <llvm/Transforms/Utils/Cloning.h>
+#include <llvm/Transforms/Utils/Local.h>
+#include <llvm/Transforms/Utils/SSAUpdater.h>
 #include <llvm/Transforms/Utils/ExtraPassManager.h>
 #include <llvm/Transforms/Vectorize/VectorCombine.h>
 
@@ -86,6 +90,206 @@ void limit_recursive_entry_inlining(Module &module) {
         }
     }
 }
+
+// FAIL-17: an inlined callee's entry check tests the caller's frame again.
+// The caller made that frame, the callee's slots included, in its own
+// prologue, and its entry check passed before any of its code ran. The stack
+// limit never rises during an activation: a refusal lowers it, and an
+// `isolate` restores the limit it saved at its own entry, which the same
+// activation or a callee made later. So a check the entry check's passing
+// edge dominates cannot fail, and its refusal block is unreachable. Without
+// this, each inlined callee keeps a branch and a refusal block, and the
+// inliner prices them in every later decision (awfy/Richards ran 11% more
+// instructions, langarena Json::ParseMapping 19% more).
+//
+// The entry check is the one in the entry block with no call before it, so
+// no `isolate` of this activation is open and no callee has run. A check
+// reached from its failing edge (a finalizer in the refused entry's cleanup)
+// keeps its own branch. A frame with a dynamic alloca is left alone.
+class SharedFrameCheckPass : public PassInfoMixin<SharedFrameCheckPass> {
+    static bool refuses(const CallBase &call) {
+        const Function *callee = call.getCalledFunction();
+        return callee && callee->getName() == "hirsel_core_stack_out";
+    }
+
+public:
+    // The branch that enters `refusal` only when a stack check failed: the
+    // block's first call records the refusal, directly or in the arm
+    // HotColdSplit outlined from it.
+    static BranchInst *check_of(BasicBlock &refusal) {
+        const CallBase *first = nullptr;
+        for (Instruction &i : refusal) {
+            if (isa<IntrinsicInst>(i)) continue;
+            if ((first = dyn_cast<CallBase>(&i))) break;
+        }
+        if (!first) return nullptr;
+        if (!refuses(*first)) {
+            const Function *arm = first->getCalledFunction();
+            if (!arm || arm->isDeclaration() || !arm->hasLocalLinkage()) return nullptr;
+            const CallBase *inner = nullptr;
+            for (const Instruction &i : arm->getEntryBlock()) {
+                if (isa<IntrinsicInst>(i)) continue;
+                if ((inner = dyn_cast<CallBase>(&i))) break;
+            }
+            if (!inner || !refuses(*inner)) return nullptr;
+        }
+        BasicBlock *from = refusal.getSinglePredecessor();
+        auto *branch = from ? dyn_cast<BranchInst>(from->getTerminator()) : nullptr;
+        if (!branch || !branch->isConditional() ||
+            branch->getSuccessor(0) == branch->getSuccessor(1))
+            return nullptr;
+        return branch;
+    }
+
+private:
+    // Inlining this function into a checked caller removes its entry check,
+    // so the inliner's threshold for it rises by what the check costs there:
+    // the limit load, the stack pointer read, the compare and the branch,
+    // then the refusal block and its call penalty of 25.
+    static void price(BasicBlock &refusal) {
+        for (Instruction &i : refusal) {
+            auto *call = dyn_cast<CallBase>(&i);
+            if (!call || isa<IntrinsicInst>(i)) continue;
+            if (!call->hasFnAttr("call-threshold-bonus")) {
+                const unsigned cost = InlineConstants::getInstrCost() * (4 + refusal.size()) + 25;
+                call->addFnAttr(Attribute::get(call->getContext(), "call-threshold-bonus",
+                                               std::to_string(cost)));
+            }
+            return;
+        }
+    }
+
+public:
+    PreservedAnalyses run(Function &f, FunctionAnalysisManager &analyses) {
+        BasicBlock &entry = f.getEntryBlock();
+        BranchInst *own = nullptr;
+        SmallVector<std::pair<BranchInst *, BasicBlock *>, 4> inner;
+        for (BasicBlock &block : f) {
+            BranchInst *check = check_of(block);
+            if (!check) continue;
+            if (check->getParent() == &entry)
+                own = check;
+            else
+                inner.emplace_back(check, &block);
+        }
+        if (!own) return PreservedAnalyses::all();
+        BasicBlock *own_refusal =
+            check_of(*own->getSuccessor(0)) == own ? own->getSuccessor(0) : own->getSuccessor(1);
+        price(*own_refusal);
+        if (inner.empty()) return PreservedAnalyses::all();
+        for (Instruction &i : entry) {
+            if (auto *slot = dyn_cast<AllocaInst>(&i)) {
+                if (!slot->isStaticAlloca()) return PreservedAnalyses::all();
+            } else if (isa<CallBase>(i) && !isa<IntrinsicInst>(i)) {
+                return PreservedAnalyses::all();
+            }
+        }
+        for (Instruction &i : instructions(f))
+            if (auto *slot = dyn_cast<AllocaInst>(&i))
+                if (!slot->isStaticAlloca()) return PreservedAnalyses::all();
+        BasicBlock *passed = own->getSuccessor(own->getSuccessor(0) == own_refusal ? 1 : 0);
+        const BasicBlockEdge edge(&entry, passed);
+        auto &dominators = analyses.getResult<DominatorTreeAnalysis>(f);
+        SmallVector<std::pair<BranchInst *, BasicBlock *>, 4> shared;
+        for (auto &[check, refusal] : inner)
+            if (dominators.dominates(edge, check->getParent())) shared.emplace_back(check, refusal);
+        if (shared.empty()) return PreservedAnalyses::all();
+        for (auto &[check, refusal] : shared) {
+            BasicBlock *ready = check->getSuccessor(check->getSuccessor(0) == refusal ? 1 : 0);
+            Value *condition = check->getCondition();
+            refusal->removePredecessor(check->getParent());
+            BranchInst::Create(ready, check->getIterator());
+            check->eraseFromParent();
+            RecursivelyDeleteTriviallyDeadInstructions(condition);
+        }
+        return PreservedAnalyses::none();
+    }
+};
+
+// FAIL-17: tail-recursion elimination turns a self tail call into a branch
+// back to the body's first block, entry check included. The reused frame is
+// the one the entry check already passed and the limit has not risen since,
+// so the check cannot fail on that edge. Send those edges past the check and
+// leave it on the function's entry alone. The loop header then starts with
+// the body's own first test, which loop rotation gives back to the entry as
+// a test of the argument: the recursive-leaf inliner looks for exactly that
+// (awfy/Towers lost its inlined one-disk case to the check in the header).
+//
+// Only a header that holds nothing but its phis and the check is handled, so
+// nothing else is skipped on the back edges.
+class FrameCheckHoistPass : public PassInfoMixin<FrameCheckHoistPass> {
+public:
+    PreservedAnalyses run(Function &f, FunctionAnalysisManager &analyses) {
+        BasicBlock &entry = f.getEntryBlock();
+        auto *enter = dyn_cast<BranchInst>(entry.getTerminator());
+        if (!enter || enter->isConditional()) return PreservedAnalyses::all();
+        for (Instruction &i : instructions(f))
+            if (auto *slot = dyn_cast<AllocaInst>(&i))
+                if (!slot->isStaticAlloca()) return PreservedAnalyses::all();
+        for (Instruction &i : entry)
+            if (&i != enter && !isa<AllocaInst>(i)) return PreservedAnalyses::all();
+        BasicBlock *header = enter->getSuccessor(0);
+        auto *check = dyn_cast<BranchInst>(header->getTerminator());
+        if (!check || !check->isConditional()) return PreservedAnalyses::all();
+        BasicBlock *refusal = nullptr;
+        for (BasicBlock *next : successors(header))
+            if (SharedFrameCheckPass::check_of(*next) == check) refusal = next;
+        if (!refusal) return PreservedAnalyses::all();
+        BasicBlock *ready = check->getSuccessor(check->getSuccessor(0) == refusal ? 1 : 0);
+        if (ready == header || ready->getSinglePredecessor() != header)
+            return PreservedAnalyses::all();
+        for (Instruction &i : *header) {
+            if (isa<PHINode>(i) || &i == check) continue;
+            auto *read = dyn_cast<IntrinsicInst>(&i);
+            if (i.mayHaveSideEffects() && !(read && read->getIntrinsicID() == Intrinsic::stacksave))
+                return PreservedAnalyses::all();
+            for (User *user : i.users())
+                if (cast<Instruction>(user)->getParent() != header) return PreservedAnalyses::all();
+        }
+        auto &dominators = analyses.getResult<DominatorTreeAnalysis>(f);
+        const BasicBlockEdge passed(header, ready);
+        SmallVector<BasicBlock *, 4> again;
+        for (BasicBlock *from : predecessors(header)) {
+            if (from == &entry) continue;
+            if (!dominators.dominates(passed, from) || !isa<BranchInst>(from->getTerminator()))
+                return PreservedAnalyses::all();
+            if (is_contained(again, from)) return PreservedAnalyses::all();
+            again.push_back(from);
+        }
+        if (again.empty()) return PreservedAnalyses::all();
+
+        BasicBlock *body = BasicBlock::Create(f.getContext(), "frame.ready", &f, ready);
+        BranchInst::Create(ready, body);
+        check->replaceSuccessorWith(ready, body);
+        SmallVector<std::pair<PHINode *, PHINode *>, 8> moved;
+        for (PHINode &first : header->phis()) {
+            auto *next = PHINode::Create(first.getType(), again.size() + 1, first.getName(),
+                                         body->begin());
+            next->addIncoming(&first, header);
+            for (BasicBlock *from : again) next->addIncoming(first.getIncomingValueForBlock(from), from);
+            moved.emplace_back(&first, next);
+        }
+        for (BasicBlock *from : again) {
+            header->removePredecessor(from, true);
+            from->getTerminator()->replaceSuccessorWith(header, body);
+        }
+        for (auto &[first, next] : moved) {
+            SSAUpdater values;
+            values.Initialize(first->getType(), first->getName());
+            values.AddAvailableValue(header, first);
+            values.AddAvailableValue(body, next);
+            SmallVector<Use *, 16> uses;
+            for (Use &use : first->uses()) {
+                auto *user = cast<Instruction>(use.getUser());
+                if (user->getParent() == header) continue;
+                if (user == next && next->getIncomingBlock(use) == header) continue;
+                uses.push_back(&use);
+            }
+            for (Use *use : uses) values.RewriteUse(*use);
+        }
+        return PreservedAnalyses::none();
+    }
+};
 
 // Specialize the home group before inlining. Its group number and candidate
 // mask can then simplify independently of the loop's packed bucket recurrence.
@@ -645,6 +849,14 @@ void registerReleasePasses(PassBuilder &builder, CounterRangeReport report, hirs
                 passes.addPass(MaskedCellUnrollPass());
                 return true;
             }
+            if (name == "shared-frame-check") {
+                passes.addPass(SharedFrameCheckPass());
+                return true;
+            }
+            if (name == "frame-check-hoist") {
+                passes.addPass(FrameCheckHoistPass());
+                return true;
+            }
             if (name == "invariant-arm-sink") {
                 passes.addPass(InvariantArmSinkPass());
                 return true;
@@ -862,7 +1074,7 @@ extern "C" LLVMErrorRef hirsel_llvm_optimize_release(
         "function<eager-inv>(mem2reg,instcombine<no-verify-fixpoint>,simplifycfg<switch-range-to-icmp>)"))
         return wrap(std::move(error));
     pipeline.addPass(createModuleToFunctionPassAdaptor(MapHomeGroupPass()));
-    if (auto error = builder.parsePassPipeline(pipeline, "always-inline"))
+    if (auto error = builder.parsePassPipeline(pipeline, "always-inline,function(shared-frame-check)"))
         return wrap(std::move(error));
 
     // Keep LLVM's O3 inline advisor and devirtualization iterations. A parsed
@@ -878,9 +1090,9 @@ extern "C" LLVMErrorRef hirsel_llvm_optimize_release(
     if (auto error = builder.parsePassPipeline(inliner.getPM(),
         "function-attrs<skip-non-recursive-function-attrs>,argpromotion,"
         "function<eager-inv;no-rerun>("
-            "sroa<modify-cfg>,early-cse<memssa>,jump-threading,correlated-propagation,"
+            "shared-frame-check,sroa<modify-cfg>,early-cse<memssa>,jump-threading,correlated-propagation,"
             "jump-table-to-switch,simplifycfg<switch-range-to-icmp>,instcombine<no-verify-fixpoint>,"
-            "aggressive-instcombine,libcalls-shrinkwrap,tailcallelim,implied-check-hoist,"
+            "aggressive-instcombine,libcalls-shrinkwrap,tailcallelim,frame-check-hoist,implied-check-hoist,"
             "simplifycfg<switch-range-to-icmp>,reassociate,constraint-elimination,invariant-arm-sink,"
             "loop-mssa(loop-instsimplify,loop-simplifycfg,licm<no-allowspeculation>,"
                       "loop-rotate,licm<allowspeculation>,priced-unswitch),"
@@ -910,7 +1122,7 @@ extern "C" LLVMErrorRef hirsel_llvm_optimize_release(
             "slp-vectorizer,vector-combine,instcombine<no-verify-fixpoint>,loop-unroll<O3>,"
             "sroa<preserve-cfg;aggregate-to-vector>,instcombine<no-verify-fixpoint>,"
             "loop-mssa(licm<allowspeculation>),alignment-from-assumptions,"
-            "loop-sink,instsimplify,div-rem-pairs,mergeicmps,expand-memcmp,tailcallelim,"
+            "loop-sink,instsimplify,div-rem-pairs,mergeicmps,expand-memcmp,tailcallelim,frame-check-hoist,"
             "simplifycfg<switch-range-to-icmp;switch-to-arithmetic;"
                         "hoist-loads-stores-with-cond-faulting;speculate-unpredictables>),"
         "globaldce,constmerge,mergefunc,rel-lookup-table-converter"))
@@ -949,6 +1161,7 @@ extern "C" LLVMErrorRef hirsel_llvm_specialize_release(LLVMModuleRef module,
     if (auto error = release.builder.parsePassPipeline(pipeline,
         "cgscc(argpromotion),ipsccp,cgscc(inline)"))
         return wrap(std::move(error));
+    pipeline.addPass(createModuleToFunctionPassAdaptor(SharedFrameCheckPass()));
     release.run(pipeline, "specialize");
     return LLVMErrorSuccess;
 }
@@ -962,7 +1175,15 @@ extern "C" LLVMErrorRef hirsel_llvm_cleanup_release(LLVMModuleRef module,
     // Specialize inlining leaves internal functions with no callers; dropping
     // them here spares each its release tail and its own part's code
     // generation. The tail (`hirsel_llvm_release_tail`) then runs per function.
-    return runPasses(module, machine, "cleanup", "cgscc(argpromotion),globaldce");
+    // The recursive-leaf inliner ran since: each inlined leaf brought its
+    // entry check into the frame its recursive caller already checked.
+    ReleasePipeline release(module, machine);
+    ModulePassManager pipeline;
+    pipeline.addPass(createModuleToFunctionPassAdaptor(SharedFrameCheckPass()));
+    if (auto error = release.builder.parsePassPipeline(pipeline, "cgscc(argpromotion),globaldce"))
+        return wrap(std::move(error));
+    release.run(pipeline, "cleanup");
+    return LLVMErrorSuccess;
 }
 
 extern "C" LLVMErrorRef hirsel_llvm_sweep_release(LLVMModuleRef module,
