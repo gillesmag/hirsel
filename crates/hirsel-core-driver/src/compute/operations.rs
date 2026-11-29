@@ -43,7 +43,12 @@ fn runtime(op: RtOp) -> Result<(), String> {
                 .get(usize::from(index))
                 .copied()
                 .unwrap_or("unknown closed operation");
-            Err(format!("unavailable runtime operation {name}"))
+            if name == "code.revision" {
+                // StaticFn revisions come from the closed link's PROG-10 rows.
+                Ok(())
+            } else {
+                Err(format!("unavailable runtime operation {name}"))
+            }
         }
         RtOp::Spawn { .. }
         | RtOp::Join { .. }
@@ -130,7 +135,16 @@ pub(super) fn instruction(inst: &Inst, body: &Body) -> Result<(), String> {
             // calls::Calls resolves each such operand over the complete retained graph.
             Callee::Indirect(_) => Ok(()),
         },
-        Inst::DescriptorRef { spawn: Some(_), .. } => Err("task entry descriptor".into()),
+        Inst::Simd {
+            op, first, result, ..
+        } if super::raw::byte_vector(
+            *op,
+            body.values[first.index()],
+            body.values[result.index()],
+        ) =>
+        {
+            Ok(())
+        }
         Inst::Simd { .. }
         | Inst::SimdTernary { .. }
         | Inst::SimdShuffle { .. }
@@ -147,7 +161,9 @@ pub(super) fn instruction(inst: &Inst, body: &Body) -> Result<(), String> {
             | AllocPlace::ByteHead
             | AllocPlace::ByteTail(_) => Ok(()),
         },
-        Inst::DescriptorRef { spawn: None, .. }
+        // A plain fn(take X) item carries spawn signature metadata even when
+        // called synchronously. Task operations themselves are refused above.
+        Inst::DescriptorRef { .. }
         | Inst::Const { .. }
         | Inst::ReadStatic { .. }
         | Inst::FunctionRef { .. }

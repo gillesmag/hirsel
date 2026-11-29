@@ -90,9 +90,11 @@ impl Code<'_> {
                 format!("(addr)(uintptr_t)f->slot{}", slot.0),
                 self.declared(self.body.slots[slot.index()]),
             ),
-            AddressBase::Address(parent) => (a(parent), self.projected_type(parent)?),
+            AddressBase::Address(parent) => {
+                (self.registers.address(parent), self.projected_type(parent)?)
+            }
             AddressBase::Value(ptr) => (
-                v(ptr),
+                self.registers.value(ptr),
                 if steps.is_empty() {
                     self.declared(info.ty)
                 } else {
@@ -129,7 +131,7 @@ impl Code<'_> {
                             writeln!(
                                 self.out,
                                 "if ({} >= {n}ull) {{ cause(1,{site}); {} }}",
-                                v(index),
+                                self.registers.value(index),
                                 failure(fail)
                             )
                             .unwrap();
@@ -142,7 +144,7 @@ impl Code<'_> {
                     };
 
                     if stride != 0 {
-                        writeln!(self.out,"if (p > UINT32_MAX || {} > (UINT32_MAX - p) / {stride}ull) {{ invocation.status = 2; return; }} p += {} * {stride}ull;",v(index),v(index)).unwrap();
+                        writeln!(self.out,"if (p > UINT32_MAX || {} > (UINT32_MAX - p) / {stride}ull) {{ invocation.status = 2; return; }} p += {} * {stride}ull;",self.registers.value(index),self.registers.value(index)).unwrap();
                     }
                 }
                 Step::Field(field) | Step::CaseField { field, .. } => {
@@ -167,7 +169,7 @@ impl Code<'_> {
             }
             ty = self.project(ty, *step, info.ty)?;
         }
-        writeln!(self.out, "if (p > UINT32_MAX || p > MEMORY_BYTES) {{ invocation.status=2; return; }} {} = (addr)p; }}", a(id)).unwrap();
+        writeln!(self.out, "if (p > UINT32_MAX || p > MEMORY_BYTES) {{ invocation.status=2; return; }} {} = (addr)p; }}", self.registers.address(id)).unwrap();
         Ok(())
     }
 }

@@ -558,7 +558,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             (value, self.konst(Ty::Ptr, 0, n))
         } else {
             (
-                self.callable_word(value, WordOffset::Fixed(0), n),
+                self.callable_word(value, WordOffset::Code, n),
                 self.callable_word(value, WordOffset::Environment, n),
             )
         };
@@ -630,7 +630,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             (Some(value), self.konst(Ty::Ptr, 0, n))
         } else {
             (
-                self.callable_word(Some(value), WordOffset::Fixed(0), n),
+                self.callable_word(Some(value), WordOffset::Code, n),
                 self.callable_word(Some(value), WordOffset::Environment, n),
             )
         };

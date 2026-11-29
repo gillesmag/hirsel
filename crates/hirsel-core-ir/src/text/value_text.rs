@@ -30,3 +30,25 @@ pub(super) fn constant(t: Ty, bits: u64) -> String {
         },
     }
 }
+
+impl ReadMode {
+    pub(super) fn keyword(self) -> &'static str {
+        match self {
+            Self::Bits => "read",
+            Self::Take => "take",
+            Self::DescriptorCode => "descriptor_code",
+            Self::ClosureCode => "closure_code",
+        }
+    }
+
+    pub(super) fn parse_keyword(word: &str) -> Option<Self> {
+        [
+            Self::Bits,
+            Self::Take,
+            Self::DescriptorCode,
+            Self::ClosureCode,
+        ]
+        .into_iter()
+        .find(|mode| mode.keyword() == word)
+    }
+}

@@ -18,7 +18,7 @@ impl Code<'_> {
         writeln!(self.out, "f->drop_failed = 0;").unwrap();
         self.drop_field(
             &FieldTy::Inline(TypeRef(ty.0)),
-            &a(address),
+            &self.registers.address(address),
             &mut Vec::new(),
             0,
         )?;
@@ -31,7 +31,7 @@ impl Code<'_> {
         field: &FieldTy,
         p: &str,
         active: &mut Vec<TypeRef>,
-        array_depth: usize,
+        loop_depth: usize,
     ) -> Result<()> {
         match field {
             FieldTy::Handle(Handle::Causes) => {
@@ -42,29 +42,31 @@ impl Code<'_> {
             {
                 writeln!(self.out, "drop_sequence({p});").unwrap()
             }
-            FieldTy::Array(element, count) => {
+            FieldTy::Array(element, _) | FieldTy::Seq(element) => {
                 let stride = PHYSICAL
                     .held_size(&self.module.types, self.recipes, Repr::Own, element)
                     .0;
-                let index = format!("drop_index{array_depth}");
-                writeln!(
-                    self.out,
-                    "for (word {index} = 0; {index} < {count}ull; ++{index}) {{"
-                )
-                .unwrap();
-                let resumes = self.drop_resumes.len();
+                let (base, count) = if let FieldTy::Array(_, count) = field {
+                    (p.to_owned(), format!("{count}ull"))
+                } else {
+                    // A zero-capacity sequence borrows static storage.
+                    writeln!(self.out, "if (load(({p}) + 16, 8)) {{").unwrap();
+                    (format!("load({p},4)"), format!("load(({p}) + 8,8)"))
+                };
+                // The dispatcher may suspend inside a user finalizer.
+                self.drop_loop_depth = self.drop_loop_depth.max(loop_depth + 1);
+                let index = format!("f->drop_index[{loop_depth}]");
+                writeln!(self.out, "for ({index}=0; {index} < {count}; ++{index}) {{").unwrap();
                 self.drop_field(
                     element,
-                    &format!("(({p}) + {index} * {stride}ull)"),
+                    &format!("(({base}) + {index} * {stride}ull)"),
                     active,
-                    array_depth + 1,
+                    loop_depth + 1,
                 )?;
-                if self.drop_resumes.len() != resumes {
-                    return Err(io::Error::other(
-                        "unavailable suspending compute array drop",
-                    ));
-                }
                 writeln!(self.out, "}}").unwrap();
+                if matches!(field, FieldTy::Seq(_)) {
+                    writeln!(self.out, "drop_sequence({p}); }}").unwrap();
+                }
             }
             FieldTy::Inline(t) => {
                 let row = &self.module.types[t.index()];
@@ -126,7 +128,7 @@ impl Code<'_> {
                                 &field.ty,
                                 &format!("(({base}) + {})", field.offset),
                                 active,
-                                array_depth,
+                                loop_depth,
                             )?;
                         }
                         if drop.fields.len() > 1 {

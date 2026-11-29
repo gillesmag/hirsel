@@ -1,13 +1,20 @@
 //! Internal raw invocation of a selected, checked compute product.
-use hirsel_core_ir::{Identity, Module};
+use hirsel_core_ir::{CodeRow, Identity, Module, code_addresses, code_revision};
+use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 mod emit;
+pub(super) use emit::{byte_vector, sites};
 
 #[derive(Default)]
-pub(super) struct Units(std::collections::BTreeMap<Identity, Unit>);
+pub(super) struct Units {
+    units: BTreeMap<Identity, Unit>,
+    rows: BTreeMap<Identity, CodeRow>,
+}
+
+type Revisions = BTreeMap<Identity, hirsel_core_ids::ContentHash>;
 
 struct Unit {
     module: Module,
@@ -22,8 +29,10 @@ impl Units {
         module: Module,
         root: hirsel_core_ir::FuncId,
         children: &[Identity],
+        row: CodeRow,
     ) {
-        self.0.insert(
+        self.rows.insert(id.clone(), row);
+        self.units.insert(
             id.clone(),
             Unit {
                 module,
@@ -35,28 +44,54 @@ impl Units {
 
     /// The admission proof also checks boundary codecs. Only a caller that
     /// encodes or decodes frames needs to include those codecs as link roots.
-    pub(super) fn join(mut self, exports: &[Identity]) -> io::Result<Module> {
+    pub(super) fn join(&self, exports: &[Identity]) -> io::Result<Module> {
         let mut pending = exports.to_vec();
         let mut reached = std::collections::BTreeMap::new();
         while let Some(id) = pending.pop() {
             if reached.contains_key(&id) {
                 continue;
             }
-            let unit = self.0.remove(&id).ok_or_else(|| {
+            let unit = self.units.get(&id).ok_or_else(|| {
                 io::Error::other(format!("missing compute body {}", id.definition))
             })?;
-            pending.extend(unit.children);
-            reached.insert(id, (unit.module, unit.root));
+            pending.extend(unit.children.iter().cloned());
+            reached.insert(id, (&unit.module, unit.root));
         }
         let inputs = reached
-            .iter_mut()
-            .map(|(id, (module, root))| {
-                (id, std::borrow::Cow::Owned(std::mem::take(module)), *root)
-            })
+            .iter()
+            .map(|(id, (module, root))| (id, std::borrow::Cow::Borrowed(*module), *root))
             .collect();
-        hirsel_core_materialize::join_units(inputs, &exports[0])
-            .map(|(module, _)| module)
-            .map_err(io::Error::other)
+        let (module, _) =
+            hirsel_core_materialize::join_units(inputs, &exports[0]).map_err(io::Error::other)?;
+        Ok(module)
+    }
+
+    pub(super) fn revisions(&mut self, public: &[Identity]) -> io::Result<Revisions> {
+        let roots = self.units.values().flat_map(|unit| {
+            let module = &unit.module;
+            module
+                .functions
+                .iter()
+                .filter_map(|f| f.body.as_ref())
+                .flat_map(|b| &b.insts)
+                .filter_map(move |inst| match inst {
+                    hirsel_core_ir::Inst::DescriptorRef { function, .. } => {
+                        match module.revision_root(*function) {
+                            hirsel_core_ir::RevisionRoot::Item(root) => Some(root),
+                            hirsel_core_ir::RevisionRoot::Intrinsic(_) => None,
+                        }
+                    }
+                    _ => None,
+                })
+        });
+        let revisions = code_addresses(roots.chain(public.iter().cloned()), |id| {
+            self.rows.remove(id)
+        })
+        .ok_or_else(|| io::Error::other("incomplete compute code revision"))?
+        .into_iter()
+        .map(|(id, address)| (id, code_revision(address)))
+        .collect();
+        Ok(revisions)
     }
 }
 
@@ -108,7 +143,14 @@ pub fn link_module(
     kit: &ComputeKit,
     profile: ComputeProfile,
 ) -> io::Result<Vec<u8>> {
-    link(module, exports, kit, profile, Boundary::Words)
+    link(
+        module,
+        exports,
+        kit,
+        profile,
+        Boundary::Words,
+        &Revisions::new(),
+    )
 }
 
 pub(super) fn link(
@@ -117,6 +159,7 @@ pub(super) fn link(
     kit: &ComputeKit,
     profile: ComputeProfile,
     boundary: Boundary,
+    revisions: &Revisions,
 ) -> io::Result<Vec<u8>> {
     let bytes = u64::from(profile.memory_pages) * 65536;
     if !(1..=65536).contains(&profile.memory_pages)
@@ -130,7 +173,7 @@ pub(super) fn link(
     let source = dir.path().join("compute.c");
     let bitcode = dir.path().join("compute.bc");
     let binary = dir.path().join("compute.wasm");
-    let text = emit::program(module, exports, profile, boundary)?;
+    let text = emit::program(module, exports, profile, boundary, revisions)?;
     std::fs::write(&source, text)?;
     execute(
         &kit.clang,

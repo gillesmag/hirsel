@@ -247,7 +247,63 @@ pub fn abi3_cleanup() {
 }
 
 pub fn abi4_memory() {
-    let _ = allocate_twice(1048576)
+    let _ = allocate_twice(4194304)
+}
+
+pub fn abi5_codec() {
+    let c = std.codec.of_u64()
+    let mut data: Bytes = list.new()
+    let x = 0xfedcba9876543210u64
+    result.unwrap(std.codec.encode(c, x, mut data))
+    let wire: Bytes = b"\x10\x32\x54\x76\x98\xba\xdc\xfe"
+    if data != wire || result.unwrap(std.codec.decode(c, wire)) != x {
+        fail("SEM-10 scalar")
+    }
+}
+
+pub fn abi6_echo(n: u64) -> u64 {
+    n
+}
+
+pub type AbiToken: codec via Bytes(to: token_bytes, from: token_from) {
+    value: Bytes
+}
+
+fn token_bytes(x: AbiToken) -> View[Bytes] in x {
+    view x.value
+}
+
+fn token_from(take x: Bytes) -> Result[AbiToken, ()] {
+    if list.len(x) == 0 {
+        return Error(())
+    }
+    Ok(AbiToken(value: take x))
+}
+
+pub type AbiCase: codec = Blank | Present(AbiToken)
+
+pub type AbiRow: codec {
+    label: String,
+    value: AbiCase,
+    number: f64
+}
+
+pub fn abi7_nested(take row: AbiRow) -> AbiRow {
+    take row
+}
+
+pub fn abi8_bytes(take data: Bytes) -> Bytes {
+    take data
+}
+
+pub fn abi9_fingerprint() -> Bytes {
+    let c: std.codec.Codec[AbiRow] = std.codec.of()
+    option.unwrap(std.codec.fingerprint(c))
+}
+
+pub fn native_fingerprint(out: Stdout) -> Result[(), Exit] waits {
+    result.unwrap(stdout.write_bytes(out, abi9_fingerprint()))
+    Ok(())
 }
 
 // Keep the message and states in static or inline storage so the byte bound

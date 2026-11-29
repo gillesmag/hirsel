@@ -1,6 +1,24 @@
 use super::*;
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
+    pub(super) fn callable_pointer(
+        &mut self,
+        address: AddressId,
+        mode: ReadMode,
+        n: NodeId,
+    ) -> ValueId {
+        let result = self.value(Ty::Ptr);
+        self.inst(
+            Inst::Read {
+                result,
+                address,
+                mode,
+            },
+            n,
+        );
+        result
+    }
+
     /// PROG-9 is a form: the argument names a definition and is never evaluated.
     pub(super) fn code_describe(
         &mut self,

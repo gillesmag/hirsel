@@ -1,0 +1,46 @@
+fn decode_error(e: std.codec.DecodeError, mut detail: u64) -> u32 {
+    let (kind, offset) = match e {
+        Truncated(n) => (16u32, n),
+        Invalid(n) => (17u32, n),
+        Utf8(n) => (18u32, n),
+        Duplicate(n) => (19u32, n),
+        Trailing(n) => (20u32, n),
+        Schema(n) => (21u32, n),
+        Value(n) => (22u32, n),
+    }
+    detail = offset
+    kind
+}
+
+fn write_result[T: codec](value: T, max: u64, mut output: Bytes, mut detail: u64) -> u32 {
+    let c: std.codec.Codec[T] = std.codec.of()
+    let length = match std.codec.encoded_len(c, value) {
+        Ok(n) => n,
+        Error(CountOverflow(n)) => {
+            detail = n
+            return 23
+        }
+    }
+    if length > max {
+        return 5
+    }
+    output = list.with_capacity(length)
+    match std.codec.encode(c, value, mut output) {
+        Ok(()) => 0,
+        Error(CountOverflow(n)) => {
+            detail = n
+            23
+        }
+    }
+}
+
+fn codec_identity[T](c: std.codec.Codec[T], mut pair: Inline[u8, 80], at: u64) {
+    let storage = option.unwrap(std.codec.fingerprint(c))
+    for i in 0u64 .. 32u64 {
+        pair[at + i] = storage[i]
+    }
+    let schema = result.unwrap(std.codec.schema_fingerprint(c))
+    for i in 0u64 .. 8u64 {
+        pair[at + 32 + i] = int.truncate(schema >> (8 * i))
+    }
+}

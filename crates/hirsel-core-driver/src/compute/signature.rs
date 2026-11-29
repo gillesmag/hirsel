@@ -56,6 +56,7 @@ pub(super) fn export(
             .chain([&path.0.name])
             .cloned()
             .collect(),
+        modes: function.params.iter().map(|p| p.mode).collect(),
         parameters,
         result,
         codecs,

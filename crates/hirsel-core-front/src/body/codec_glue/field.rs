@@ -90,6 +90,12 @@ impl Derive<'_> {
             &[],
             PlaceTy::Value(Ty::Ptr),
         );
-        c.read_at(code, Ty::Ptr)
+        let result = c.value(Ty::Ptr);
+        c.inst(Inst::Read {
+            result,
+            address: code,
+            mode: ReadMode::DescriptorCode,
+        });
+        result
     }
 }

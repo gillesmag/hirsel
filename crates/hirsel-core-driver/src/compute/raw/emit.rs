@@ -1,6 +1,6 @@
 //! Each function resumes at entry or just after a call. The dispatcher alone
 //! enters a callee, so indirect and mutually recursive calls use guest storage.
-use super::{Boundary, ComputeProfile};
+use super::{Boundary, ComputeProfile, Revisions};
 use hirsel_core_ir::*;
 use hirsel_core_layout::{Layout, PhysicalLayout, RecipeRow, Repr};
 use std::collections::BTreeMap;
@@ -12,8 +12,13 @@ mod boundary;
 pub(super) use boundary::FUNCTIONS as ABI_FUNCTIONS;
 mod cleanup;
 mod instruction;
+mod registers;
+use registers::Registers;
 mod runtime;
 mod scalar;
+mod vector;
+pub(in super::super) use vector::byte_vector;
+mod static_code;
 use hirsel_core_layout::FieldTy;
 
 type Result<T> = io::Result<T>;
@@ -23,7 +28,7 @@ fn size(ty: Ty) -> Result<u64> {
     match ty {
         Ty::Ptr => Ok(PHYSICAL.pointer_bytes()),
         Ty::Scalar(s) => Ok(s.size()),
-        Ty::Vector(_) => Err(io::Error::other("unavailable compute vector lowering")),
+        Ty::Vector(shape) => Ok(shape.size()),
     }
 }
 
@@ -32,8 +37,10 @@ struct Code<'a> {
     recipes: &'a [RecipeRow],
     function: FuncId,
     body: &'a Body,
+    registers: &'a Registers,
     out: &'a mut String,
     drop_resumes: Vec<usize>,
+    drop_loop_depth: usize,
     sites: Option<&'a BTreeMap<(u32, u32), usize>>,
 }
 
@@ -46,12 +53,6 @@ fn canonical_word(ty: Ty, bits: &str) -> Result<String> {
     })
 }
 
-fn v(id: ValueId) -> String {
-    format!("f->v[{}]", id.0)
-}
-fn a(id: AddressId) -> String {
-    format!("f->a[{}]", id.0)
-}
 fn failure(block: Option<BlockId>) -> String {
     block.map_or_else(|| "goto propagate;".into(), |b| format!("goto b{};", b.0))
 }
@@ -91,6 +92,16 @@ impl Code<'_> {
             },
         })
     }
+    fn register(&self, id: ValueId) -> String {
+        self.registers.value(id)
+    }
+    fn exchange(&self, id: ValueId, k: usize) -> String {
+        if matches!(self.body.values[id.index()], Ty::Vector(_)) {
+            format!("vector_exchange[{k}]")
+        } else {
+            format!("exchange[{k}]")
+        }
+    }
     fn edge(&mut self, e: EdgeId) {
         let edge = &self.body.edges[e.index()];
         let args = edge.args.get(&self.body.pools.values).unwrap();
@@ -100,10 +111,15 @@ impl Code<'_> {
             .unwrap();
         writeln!(self.out, "{{").unwrap();
         for (i, arg) in args.iter().enumerate() {
-            writeln!(self.out, "word e{i} = {};", v(*arg)).unwrap();
+            let ty = if matches!(self.body.values[arg.index()], Ty::Vector(_)) {
+                "VectorBytes"
+            } else {
+                "word"
+            };
+            writeln!(self.out, "{ty} e{i} = {};", self.register(*arg)).unwrap();
         }
         for (i, param) in params.iter().enumerate() {
-            writeln!(self.out, "{} = e{i};", v(*param)).unwrap();
+            writeln!(self.out, "{} = e{i};", self.register(*param)).unwrap();
         }
         writeln!(self.out, "goto b{}; }}", edge.target.0).unwrap();
     }
@@ -114,12 +130,8 @@ impl Code<'_> {
             "typedef struct {{ Frame header; unsigned drop_failed;"
         )
         .unwrap();
-        if !self.body.values.is_empty() {
-            writeln!(self.out, "word v[{}];", self.body.values.len()).unwrap();
-        }
-        if !self.body.addresses.is_empty() {
-            writeln!(self.out, "addr a[{}];", self.body.addresses.len()).unwrap();
-        }
+        let drop_fields = self.out.len();
+        self.registers.declare(self.out, self.body, true);
         for obligation in self.body.frame_obligations() {
             writeln!(self.out, "FrameCharge charge{};", obligation.0).unwrap();
         }
@@ -143,10 +155,22 @@ impl Code<'_> {
             .iter()
             .enumerate()
         {
-            let word = canonical_word(self.body.values[param.index()], &format!("exchange[{i}]"))?;
-            writeln!(self.out, "{} = {word};", v(*param)).unwrap();
+            let ty = self.body.values[param.index()];
+            let word = self.exchange(*param, i);
+            let word = if matches!(ty, Ty::Vector(_)) {
+                word
+            } else {
+                canonical_word(ty, &word)?
+            };
+            writeln!(self.out, "{} = {word};", self.register(*param)).unwrap();
         }
-        writeln!(self.out, "}}\nstatic void step{n}(Frame *frame) {{\nFrame{n} *f = (Frame{n}*)frame;\nswitch (frame->pc) {{ case 0: goto b0;").unwrap();
+        writeln!(
+            self.out,
+            "}}\nstatic void step{n}(Frame *frame) {{\nFrame{n} *f = (Frame{n}*)frame;"
+        )
+        .unwrap();
+        self.registers.declare(self.out, self.body, false);
+        writeln!(self.out, "switch (frame->pc) {{ case 0: goto b0;").unwrap();
         for (i, inst) in self.body.insts.iter().enumerate() {
             if let Inst::Call { call } = inst
                 && !matches!(self.body.calls[call.index()].callee, Callee::Runtime(_))
@@ -177,7 +201,7 @@ impl Code<'_> {
             match self.body.terminators[bi] {
                 Terminator::Jump(e) => self.edge(e),
                 Terminator::Branch { condition, yes, no } => {
-                    writeln!(self.out, "if ({})", v(condition)).unwrap();
+                    writeln!(self.out, "if ({})", self.registers.value(condition)).unwrap();
                     self.edge(yes);
                     self.edge(no);
                 }
@@ -186,7 +210,7 @@ impl Code<'_> {
                     arms,
                     otherwise,
                 } => {
-                    writeln!(self.out, "switch ({}) {{", v(value)).unwrap();
+                    writeln!(self.out, "switch ({}) {{", self.registers.value(value)).unwrap();
                     for arm in arms.get(&self.body.pools.arms).unwrap() {
                         writeln!(self.out, "case {}ull:", arm.value).unwrap();
                         self.edge(arm.edge);
@@ -202,7 +226,13 @@ impl Code<'_> {
                         .iter()
                         .enumerate()
                     {
-                        writeln!(self.out, "exchange[{i}] = {};", v(*val)).unwrap();
+                        writeln!(
+                            self.out,
+                            "{} = {};",
+                            self.exchange(*val, i),
+                            self.register(*val)
+                        )
+                        .unwrap();
                     }
                     writeln!(self.out, "invocation.failed = 0; pop(frame); return;").unwrap();
                 }
@@ -217,12 +247,12 @@ impl Code<'_> {
                         } => writeln!(
                             self.out,
                             "record({at}, {}, {}, CAUSE_KIND_START + 6, 0);",
-                            v(requested),
-                            v(available)
+                            self.registers.value(requested),
+                            self.registers.value(available)
                         )
                         .unwrap(),
                         RaiseCause::Fail(address) => {
-                            let msg = a(address);
+                            let msg = self.registers.address(address);
                             writeln!(
                                 self.out,
                                 "record({at}, load({msg},4), load({msg}+8,8), load({msg}+16,8), 0);"
@@ -235,6 +265,12 @@ impl Code<'_> {
                 Terminator::Propagate => writeln!(self.out, "goto propagate;").unwrap(),
                 Terminator::Unreachable => writeln!(self.out, "__builtin_unreachable();").unwrap(),
             }
+        }
+        if self.drop_loop_depth > 0 {
+            self.out.insert_str(
+                drop_fields,
+                &format!("word drop_index[{}];\n", self.drop_loop_depth),
+            );
         }
         writeln!(self.out, "dispatch_drop: switch (frame->pc) {{").unwrap();
         for label in &self.drop_resumes {
@@ -250,11 +286,33 @@ impl Code<'_> {
     }
 }
 
+pub(in super::super) fn sites(module: &Module) -> BTreeMap<(u32, u32), usize> {
+    module
+        .functions
+        .iter()
+        .filter_map(|f| f.body.as_ref())
+        .flat_map(|b| {
+            b.inst_anchors
+                .iter()
+                .copied()
+                .chain(b.blocks.iter().map(|b| b.anchor))
+        })
+        .flatten()
+        .filter(|anchor| !module.items[anchor.item.index()].package_is("core", "1"))
+        .map(|a| (a.item.0, a.start))
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .enumerate()
+        .map(|(i, key)| (key, i + 1))
+        .collect()
+}
+
 pub(super) fn program(
     module: &Module,
     exports: &[Identity],
     profile: ComputeProfile,
     boundary: Boundary,
+    revisions: &Revisions,
 ) -> Result<String> {
     let recipes = PHYSICAL
         .recipes(&module.types)
@@ -287,26 +345,7 @@ pub(super) fn program(
     out.push_str(include_str!("resource.h"));
     let sites = match boundary {
         Boundary::Words => None,
-        Boundary::Frame { .. } => Some(
-            module
-                .functions
-                .iter()
-                .filter_map(|f| f.body.as_ref())
-                .flat_map(|b| {
-                    b.inst_anchors
-                        .iter()
-                        .copied()
-                        .chain(b.blocks.iter().map(|b| b.anchor))
-                })
-                .flatten()
-                .filter(|anchor| !module.items[anchor.item.index()].package_is("core", "1"))
-                .map(|a| (a.item.0, a.start))
-                .collect::<std::collections::BTreeSet<_>>()
-                .into_iter()
-                .enumerate()
-                .map(|(i, key)| (key, i + 1))
-                .collect(),
-        ),
+        Boundary::Frame { .. } => Some(sites(module)),
     };
     // A live cause refers directly to its item's NUL-terminated path. LTO
     // and section GC discard strings whose source sites cannot be observed.
@@ -343,10 +382,10 @@ pub(super) fn program(
         .map(|s| (s.params.len() + usize::from(s.dest.is_some())).max(s.results.len()))
         .max()
         .unwrap_or(0)
-        .max(1);
+        .max(4);
     writeln!(
         out,
-        "static word exchange[{max}];\nword raw_words[{}];",
+        "typedef struct {{ unsigned char b[32]; }} VectorBytes;\nstatic VectorBytes vector_exchange[{max}];\nstatic word exchange[{max}];\nword raw_words[{}];",
         max.max(5)
     )
     .unwrap();
@@ -355,6 +394,8 @@ pub(super) fn program(
             writeln!(out, "static void enter{i}(word);").unwrap();
         }
     }
+
+    static_code::emit(module, revisions, &mut out)?;
     for (i, fun) in module.functions.iter().enumerate() {
         if let Some(body) = fun.body.as_ref() {
             Code {
@@ -363,6 +404,8 @@ pub(super) fn program(
                 function: FuncId(i as u32),
                 body,
                 drop_resumes: Vec::new(),
+                drop_loop_depth: 0,
+                registers: &Registers::new(body),
                 sites: sites.as_ref(),
                 out: &mut out,
             }

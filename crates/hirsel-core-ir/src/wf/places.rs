@@ -118,3 +118,13 @@ pub(super) fn check_byte_backing(place: AllocPlace, align: u64, edge: Option<&Fi
     }
     Ok(())
 }
+
+pub(super) fn read(c: &mut Ctx, result: ValueId, address: AddressId, mode: ReadMode) -> R {
+    c.def(result)?;
+    if matches!(mode, ReadMode::DescriptorCode | ReadMode::ClosureCode) {
+        c.is(result, Ty::Ptr)?;
+    }
+    need(c.place(address)? == PlaceTy::Value(c.ty(result)?), || {
+        "read type".into()
+    })
+}

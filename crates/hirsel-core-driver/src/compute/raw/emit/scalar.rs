@@ -20,7 +20,7 @@ impl Code<'_> {
             Ty::Scalar(Scalar::F64) => "bits64".into(),
             _ => format!("(uint{}_t)", size(ty)? * 8),
         };
-        writeln!(self.out, "{} = {wrap}({expr});", v(id)).unwrap();
+        writeln!(self.out, "{} = {wrap}({expr});", self.registers.value(id)).unwrap();
         Ok(())
     }
     pub(super) fn value(&self, id: ValueId) -> Result<String> {
@@ -30,7 +30,7 @@ impl Code<'_> {
             Ty::Scalar(Scalar::F64) => "f64".into(),
             _ => format!("({})", int_type(ty)?),
         };
-        Ok(format!("{read}({})", v(id)))
+        Ok(format!("{read}({})", self.registers.value(id)))
     }
     fn numeric_failure(&mut self, cond: &str, kind: u8, fail: Option<BlockId>, site: &str) {
         writeln!(
@@ -106,8 +106,11 @@ impl Code<'_> {
                         }
                         BinaryOp::Div | BinaryOp::Rem => {
                             self.numeric_failure(&format!("{y} == 0"), 2, fail, site);
-                            let overflow =
-                                format!("{} == (1ull << {}) && {y} == -1", v(left), bits - 1);
+                            let overflow = format!(
+                                "{} == (1ull << {}) && {y} == -1",
+                                self.registers.value(left),
+                                bits - 1
+                            );
                             if op == BinaryOp::Div && signed {
                                 self.numeric_failure(&overflow, 0, fail, site);
                             }
@@ -121,9 +124,14 @@ impl Code<'_> {
                             self.set(result, &expr)?;
                         }
                         BinaryOp::Shl | BinaryOp::Shr => {
-                            self.numeric_failure(&format!("{} >= {bits}", v(right)), 0, fail, site);
+                            self.numeric_failure(
+                                &format!("{} >= {bits}", self.registers.value(right)),
+                                0,
+                                fail,
+                                site,
+                            );
                             let expr = if op == BinaryOp::Shl {
-                                format!("{} << {y}", v(left))
+                                format!("{} << {y}", self.registers.value(left))
                             } else {
                                 format!("{x} >> {y}")
                             };
@@ -201,13 +209,14 @@ impl Code<'_> {
                 let dst = self.body.values[result.index()];
                 let x = self.value(operand)?;
                 match mode {
-                    ConvertMode::Reinterpret if dst.is_float() => {
-                        self.set(result, &format!("f{}({})", size(dst)? * 8, v(operand)))?
-                    }
+                    ConvertMode::Reinterpret if dst.is_float() => self.set(
+                        result,
+                        &format!("f{}({})", size(dst)? * 8, self.registers.value(operand)),
+                    )?,
                     ConvertMode::Reinterpret if src.is_float() => {
                         self.set(result, &format!("bits{}({x})", size(src)? * 8))?;
                     }
-                    ConvertMode::Reinterpret => self.set(result, &v(operand))?,
+                    ConvertMode::Reinterpret => self.set(result, &self.registers.value(operand))?,
                     ConvertMode::FloatToInt => {
                         let (signed, width) = dst.int().unwrap();
                         let high = 2f64.powi((width - u32::from(signed)) as i32);
@@ -275,9 +284,9 @@ impl Code<'_> {
                     .checked_shl(field)
                     .ok_or_else(|| io::Error::other("mask field exceeds its width"))?;
                 let expr = if initialized {
-                    format!("{} | {bit}ull", v(mask))
+                    format!("{} | {bit}ull", self.registers.value(mask))
                 } else {
-                    format!("{} & ~{bit}ull", v(mask))
+                    format!("{} & ~{bit}ull", self.registers.value(mask))
                 };
                 self.set(result, &expr)?;
             }
@@ -291,7 +300,11 @@ impl Code<'_> {
                 let x = self.value(operand)?;
                 if matches!(op, UnaryOp::Neg) && !ty.is_float() {
                     self.numeric_failure(
-                        &format!("{} == (1ull << {})", v(operand), size(ty)? * 8 - 1),
+                        &format!(
+                            "{} == (1ull << {})",
+                            self.registers.value(operand),
+                            size(ty)? * 8 - 1
+                        ),
                         0,
                         fail,
                         site,

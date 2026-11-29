@@ -3,6 +3,7 @@ use super::*;
 /// The environment field follows the code pointer in a closure carrier.
 /// Capture frames have their own explicitly spaced slots.
 pub(super) enum WordOffset {
+    Code,
     Fixed(u64),
     Environment,
 }
@@ -10,6 +11,7 @@ pub(super) enum WordOffset {
 impl Cx<'_, '_, '_> {
     fn word_offset(&mut self, offset: WordOffset, n: NodeId) -> Option<ValueId> {
         match offset {
+            WordOffset::Code => self.konst(Ty::Scalar(Scalar::U64), 0, n),
             WordOffset::Fixed(at) => self.konst(Ty::Scalar(Scalar::U64), at, n),
             WordOffset::Environment => {
                 Some(self.layout_word(LayoutQuery::FieldSize(FieldTy::Fn), n))
@@ -26,6 +28,11 @@ impl Cx<'_, '_, '_> {
         if !self.live() {
             return None;
         }
+        let mode = if matches!(offset, WordOffset::Code) {
+            ReadMode::ClosureCode
+        } else {
+            ReadMode::Bits
+        };
         let offset = self.word_offset(offset, n)?;
         let address = self.address(
             AddressBase::Value(base),
@@ -33,16 +40,7 @@ impl Cx<'_, '_, '_> {
             PlaceTy::Value(Ty::Ptr),
             n,
         );
-        let result = self.value(Ty::Ptr);
-        self.inst(
-            Inst::Read {
-                result,
-                address,
-                mode: ReadMode::Bits,
-            },
-            n,
-        );
-        Some(result)
+        Some(self.callable_pointer(address, mode, n))
     }
 
     pub(super) fn store_word(

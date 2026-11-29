@@ -227,6 +227,8 @@ tags!(ScalarUnaryOp {
 tags!(ReadMode {
     0 => Bits,
     1 => Take,
+    2 => DescriptorCode,
+    3 => ClosureCode,
 });
 
 tags!(SimdOp {

@@ -1,0 +1,13 @@
+import {load, type Outcome} from './sdk/index.js';
+
+export async function echo(source: ArrayBuffer, payload: Uint8Array) {
+    const binding = await load(source);
+    const limits = {bytes: 1_000_000n, steps: 1_000_000n};
+    const number: Outcome<bigint> = binding.call.compute.abi6_echo(0xffffffffffffffffn, limits);
+    const bytes: Outcome<Uint8Array> = binding.call.compute.abi8_bytes(payload, limits);
+    const nested = binding.call.compute.abi7_nested({
+        label: 'é', value: {tag: 'Present', value: payload}, number: -0
+    }, limits);
+    const wire: Outcome<Uint8Array> = binding.raw.compute.abi7_nested(payload, limits);
+    return {number, bytes, nested, wire};
+}

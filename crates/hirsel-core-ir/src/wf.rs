@@ -1060,13 +1060,8 @@ fn inst_wf(c: &mut Ctx, inst: &Inst) -> R {
         Inst::Read {
             result,
             address,
-            mode: _,
-        } => {
-            c.def(result)?;
-            need(c.place(address)? == PlaceTy::Value(c.ty(result)?), || {
-                "read type".into()
-            })
-        }
+            mode,
+        } => places::read(c, result, address, mode),
         Inst::Store { address, value } => {
             c.writes(address)?;
             need(c.place(address)? == PlaceTy::Value(c.ty(value)?), || {

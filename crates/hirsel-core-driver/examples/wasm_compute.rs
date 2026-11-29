@@ -33,8 +33,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         directory: PathBuf::from(kit).canonicalize()?,
         clang: checkout.join("tools/buck2/toolchains/llvm-files/bin/clang"),
     };
-    if selector == ["abi"] {
-        return abi(&checkout, &kit);
+    if let [mode, native] = selector
+        && mode == "abi"
+    {
+        return abi(&checkout, &kit, Path::new(native));
+    }
+    if !selector.is_empty() {
+        return Err("expected abi NATIVE_FINGERPRINT_EXECUTABLE".into());
     }
     if selector == ["digests"] {
         return digests::check(&checkout, &kit);
@@ -80,25 +85,39 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn abi(checkout: &Path, kit: &ComputeKit) -> Result<(), Box<dyn Error>> {
+fn abi(checkout: &Path, kit: &ComputeKit, native: &Path) -> Result<(), Box<dyn Error>> {
     let temp = tempfile::tempdir()?;
     let libraries = checkout.join("core");
     let corpus = libraries.join("programs/wasm_laws");
     let mut request = CheckRequest::program(&corpus, &libraries, &temp.path().join("app"))?;
     request.entry = None;
-    let roots = ["empty", "steps", "capacity", "cleanup", "memory"]
-        .iter()
-        .enumerate()
-        .map(|(id, name)| {
-            DefPath::from_full(&format!("hirsel.ai/wasm_laws@1/compute/abi{id}_{name}")).unwrap()
-        })
-        .collect::<Vec<_>>();
+    let roots = [
+        "empty",
+        "steps",
+        "capacity",
+        "cleanup",
+        "memory",
+        "codec",
+        "echo",
+        "nested",
+        "bytes",
+        "fingerprint",
+    ]
+    .iter()
+    .enumerate()
+    .map(|(id, name)| {
+        DefPath::from_full(&format!("hirsel.ai/wasm_laws@1/compute/abi{id}_{name}")).unwrap()
+    })
+    .collect::<Vec<_>>();
     let (_, bytes) = Driver::default().compile_compute_abi(
         request,
         &roots[0].0.package,
         &roots,
         kit,
-        PROFILE,
+        ComputeProfile {
+            memory_pages: 32,
+            ..PROFILE
+        },
         128 * 1024,
         &mut Meter::new(false),
     )?;
@@ -109,6 +128,7 @@ fn abi(checkout: &Path, kit: &ComputeKit) -> Result<(), Box<dyn Error>> {
     if !std::process::Command::new("node")
         .arg(script)
         .arg(artifact)
+        .arg(native.canonicalize()?)
         .status()?
         .success()
     {

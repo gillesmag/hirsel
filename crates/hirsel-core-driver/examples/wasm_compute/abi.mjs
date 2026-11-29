@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 
 const module = await WebAssembly.compile(await readFile(process.argv[2]));
@@ -109,4 +110,160 @@ const fresh = instantiate();
 assert.equal(fresh.begin(0), 0);
 assert.equal(fresh.hc_run(), 0);
 assert.equal(fresh.hc_release(), 0);
-console.log(`compute ABI v1 passed on Node ${process.version} in 8 invocations`);
+assert.equal(fresh.begin(5, 0, 65536n), 0);
+assert.equal(fresh.hc_run(), 0);
+assert.equal(fresh.hc_release(), 0);
+assert.equal(fresh.begin(6, 8, 65536n), 0);
+const max64 = Uint8Array.of(255,255,255,255,255,255,255,255);
+new Uint8Array(fresh.data.buffer, fresh.control()[2], 8).set(max64);
+assert.equal(fresh.hc_run(), 0);
+assert.equal(fresh.control()[5], 8);
+assert.deepEqual(new Uint8Array(fresh.data.buffer, fresh.control()[4], 8), max64);
+assert.equal(fresh.hc_release(), 0);
+const section = WebAssembly.Module.customSections(module, 'hirsel.compute.v1');
+assert.equal(section.length, 1);
+const {descriptor} = JSON.parse(new TextDecoder().decode(section[0]));
+assert.deepEqual(descriptor.entries.map(e => e.id), [0,1,2,3,4,5,6,7,8,9]);
+const row = descriptor.entries[7];
+assert.deepEqual(row.path, ['compute','abi7_nested']);
+const nativeDigest = execFileSync(process.argv[3]);
+assert.equal(nativeDigest.length, 32);
+assert.equal(row.argumentsFingerprint.storage, nativeDigest.toString('hex'));
+assert.equal(row.resultFingerprint.storage, nativeDigest.toString('hex'));
+
+function frame(entry, input, status, checkFrame) {
+    assert.equal(fresh.begin(entry,input.length,1400000n,10000000n),0);
+    new Uint8Array(fresh.data.buffer, fresh.control()[2], input.length).set(input);
+    assert.equal(fresh.hc_run(),status);
+    if (status === 0) {
+        const [, , , , ptr, n] = fresh.control();
+        checkFrame(new Uint8Array(fresh.data.buffer,ptr,n));
+    } else {
+        assert.deepEqual(fresh.control().slice(4,6),[0,0]);
+        checkFrame();
+    }
+    assert.equal(fresh.hc_release(),0);
+}
+const nested = Uint8Array.from(Buffer.from('02000000c3a90100000001000000ff0000000000000080','hex'));
+frame(7,nested,0, data => assert.deepEqual(data,nested));
+frame(7,Uint8Array.of(1,0,0,0,255),1, () => fresh.cause(0,18,4n));
+frame(7,Uint8Array.of(0,0,0,0,1,0,0,0,0,0,0,0),1, () => fresh.cause(0,22,8n));
+frame(7,Uint8Array.of(0,0,0,0,2,0,0,0),1, () => fresh.cause(0,17,4n));
+frame(6,new Uint8Array(9),1, () => fresh.cause(0,20,8n));
+frame(9,new Uint8Array(),0, data => {
+    assert.equal(data.length,36);
+    assert.deepEqual(Array.from(data.subarray(0,4)),[32,0,0,0]);
+    assert.deepEqual(Buffer.from(data.subarray(4)),nativeDigest);
+});
+console.log(`compute ABI v1 passed on Node ${process.version} in 16 invocations`);
+
+if (process.argv[4]) {
+    const {resolve, join} = await import('node:path');
+    const {pathToFileURL} = await import('node:url');
+    const sdk = resolve(process.argv[4]);
+    const {mkdtemp, copyFile, symlink, rm} = await import('node:fs/promises');
+    const {tmpdir} = await import('node:os');
+    const work = await mkdtemp(join(tmpdir(),'compute-ts-'));
+    try {
+        await symlink(sdk, join(work,'sdk'));
+        await copyFile(new URL('./consumer.mts', import.meta.url),join(work,'consumer.mts'));
+        execFileSync(process.env.TSC ?? 'tsc',['--strict','--noEmit','--target','es2022','--module','nodenext','consumer.mts'],{cwd:work,stdio:'inherit'});
+    } finally { await rm(work,{recursive:true,force:true}); }
+    const {load} = await import(pathToFileURL(join(sdk,'index.js')));
+    const binary = new Uint8Array(await readFile(process.argv[2]));
+    const mismatch = binary.slice();
+    mismatch[mismatch.length-1] ^= 1;
+    await assert.rejects(load(mismatch), /digest mismatch/);
+    const limits = {bytes:1400000n,steps:10000000n};
+    const original = WebAssembly.Instance;
+    let memory, inject, instances = 0;
+    WebAssembly.Instance = new Proxy(original,{construct(ctor,args) {
+        const instance = Reflect.construct(ctor,args);
+        instances++;
+        const exports = instance.exports;
+        memory = exports.memory;
+        return {exports:{...exports,hc_run() {
+            if (inject === 'trap') throw new WebAssembly.RuntimeError('injected');
+            const status = exports.hc_run();
+            if (inject === 'bad status') return 99;
+            if (inject === 'bad span') new DataView(memory.buffer).setUint32(exports.hc_control()+16,0xffffffff,true);
+            return status;
+        }}};
+    }});
+    try {
+        const binding = await load(binary);
+        const {call:{compute:call},raw:{compute:raw}} = binding;
+        const ok = {tag:'Returned',value:undefined};
+        const empty = () => assert.deepEqual(call.abi0_empty(limits),ok);
+        empty();
+        for (const [fail,kind] of [
+            [() => call.abi1_steps({...limits,steps:13n}),'OutOfTime'],
+            [() => call.abi2_capacity({...limits,bytes:31n}),'Capacity'],
+            [() => call.abi3_cleanup(limits),'Bounds'],
+        ]) {
+            const result = fail();
+            assert.equal(result.tag,'Failed');
+            assert.equal(result.causes[0].kind,kind);
+            empty();
+        }
+        assert.deepEqual(raw.abi6_echo(new Uint8Array(9),limits),{tag:'Refused',error:{kind:'Trailing',offset:8n}});
+        assert.equal(instances,1);
+        empty();
+        const nestedValue = {label:'é',value:{tag:'Present',value:Uint8Array.of(255)},number:-0};
+        assert.deepEqual(call.abi7_nested(nestedValue,limits),{tag:'Returned',value:nestedValue});
+        const refusal = call.abi7_nested({...nestedValue,value:{tag:'Present',value:new Uint8Array()}},limits);
+        assert.deepEqual(refusal,{tag:'Refused',error:{kind:'Value',offset:10n}});
+        const reentrant = {...nestedValue,get label() {
+            assert.throws(() => call.abi0_empty(limits),/reentrant/);
+            return 'é';
+        }};
+        assert.deepEqual(call.abi7_nested(reentrant,limits),{tag:'Returned',value:nestedValue});
+        const ar = Uint8Array, set = ar.prototype.set;
+        let inputs = 0, outputs = 0;
+        const sub = new ar(65540).subarray(3,65539);
+        for (let i=0;i<sub.length;i++) sub[i] = i & 255;
+        ar.prototype.set = function(src,at) {
+            if (this.buffer === memory.buffer && src.length >= 65536) inputs++;
+            return set.call(this,src,at);
+        };
+        globalThis.Uint8Array = new Proxy(ar,{construct(ctor,args) {
+            if (args[0]?.buffer === memory.buffer && args[0].byteLength >= 65536) outputs++;
+            return Reflect.construct(ctor,args);
+        }});
+        let echo;
+        try {
+            echo = call.abi8_bytes(sub,limits);
+            assert.deepEqual(echo,{tag:'Returned',value:sub});
+            assert.deepEqual([inputs,outputs],[1,1]);
+            assert.notEqual(echo.value.buffer,memory.buffer);
+        } finally {
+            globalThis.Uint8Array = ar;
+            ar.prototype.set = set;
+        }
+        const held = echo.value;
+        sub.fill(42);
+        assert.deepEqual(call.abi8_bytes(sub,limits),{tag:'Returned',value:sub});
+        assert.equal(held[0],0);
+        assert.equal(held.at(-1),255);
+        ar.prototype.set = function(src,at) {
+            if (this.buffer === memory.buffer) throw new Error('caller staging error');
+            return set.call(this,src,at);
+        };
+        try { assert.throws(() => raw.abi6_echo(max64,limits),/caller staging error/); }
+        finally { ar.prototype.set = set; }
+        empty();
+        assert.equal(instances,1);
+        assert.deepEqual(call.abi4_memory({...limits,bytes:0xffffffffffffffffn}),{tag:'Stopped',reason:'HostMemory'});
+        empty();
+        assert.equal(instances,2);
+        for (const injection of ['trap','bad status','bad span']) {
+            inject = injection;
+            const before = instances;
+            assert.throws(() => call.abi6_echo(1n,limits),e => e.code === 'EngineFault');
+            inject = undefined;
+            empty();
+            assert.equal(instances,before+1);
+        }
+        console.log('SDK recovery and 64 KiB byte echo passed, one payload crossing each way');
+    } finally { WebAssembly.Instance = original; }
+}

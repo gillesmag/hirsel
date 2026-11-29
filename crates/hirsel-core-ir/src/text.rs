@@ -501,10 +501,7 @@ impl Printer {
                         address,
                         mode,
                     } => {
-                        let op = match mode {
-                            ReadMode::Bits => "read",
-                            ReadMode::Take => "take",
-                        };
+                        let op = mode.keyword();
                         format!("{} = {op} a{}", def(*result), address.0)
                     }
                     Inst::Store { address, value } => format!("store a{}, {}", address.0, v(value)),
@@ -1627,13 +1624,8 @@ impl BodyParser {
                 result,
                 address: AddressId(l.id('a')?),
             }
-        } else if op == "read" || op == "take" {
+        } else if let Some(mode) = ReadMode::parse_keyword(op) {
             one(&defs)?;
-            let mode = if op == "read" {
-                ReadMode::Bits
-            } else {
-                ReadMode::Take
-            };
             Inst::Read {
                 result,
                 address: AddressId(l.id('a')?),

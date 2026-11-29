@@ -9,24 +9,28 @@ impl Code<'_> {
         fail: Option<BlockId>,
         site: &str,
     ) -> Result<()> {
+        let registers = self.registers;
         let arg = |i: usize| match args[i] {
-            Arg::Address(ptr) => a(ptr),
-            Arg::Value(id) => v(id),
+            Arg::Address(ptr) => registers.address(ptr),
+            Arg::Value(id) => registers.value(id),
         };
         let ptr = |i, ty| format!("({ty} *)(uintptr_t){}", arg(i));
         let bytes = |i| ptr(i, "const uint8_t");
-        let mut result =
-            |i, expr: String| writeln!(self.out, "{} = {expr};", v(results[i])).unwrap();
+        let mut result = |i, expr: String| {
+            writeln!(self.out, "{} = {expr};", registers.value(results[i])).unwrap()
+        };
         match op {
             RtOp::IsolateEnter => {
-                result(0, format!("isolate_enter(&{})", v(results[1])));
+                result(0, format!("isolate_enter(&{})", registers.value(results[1])));
                 writeln!(self.out, "if (stopped()) return;").unwrap();
             }
             RtOp::IsolateLeave => writeln!(self.out, "close_isolation(0);").unwrap(),
             RtOp::IsolateCatch => {
                 result(0, "isolate_catch()".into());
-                writeln!(self.out, "if (!{}) {{ {} }}", v(results[0]), failure(fail)).unwrap();
+                writeln!(self.out, "if (!{}) {{ {} }}", registers.value(results[0]), failure(fail)).unwrap();
             }
+            RtOp::Closed(index)
+                if hirsel_core_ir::CLOSED.get(usize::from(index)) == Some(&"code.revision") => {}
             RtOp::CauseValue => result(0, arg(0)),
             RtOp::CauseNext => result(
                 0,
@@ -47,6 +51,10 @@ impl Code<'_> {
                 failure(fail)
             )
             .unwrap(),
+            RtOp::CompareBytes => {
+                result(0, format!("compare_bytes({}, {}, {}, {})", arg(0), arg(1), arg(2), arg(3)));
+                writeln!(self.out, "if (stopped()) return;").unwrap();
+            }
             RtOp::ZeroBytes => writeln!(self.out,"if (!fits({},{})) {{ invocation.status=2; return; }} if ({}) __builtin_memset((void *)(uintptr_t){},0,{});",arg(1),arg(2),arg(2),arg(1),arg(2)).unwrap(),
             RtOp::StaticString => {
                 result(0, arg(0));

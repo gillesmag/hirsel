@@ -11,7 +11,7 @@ impl Code<'_> {
         let t = self.body.values[operand.index()];
         let width = size(t)? * 8;
         let x = self.value(operand)?;
-        let unsigned = format!("(uint{width}_t){}", v(operand));
+        let unsigned = format!("(uint{width}_t){}", self.registers.value(operand));
         let expr = match op {
             ScalarUnaryOp::LeadingZeros => format!("__builtin_clzg({unsigned}, {width})"),
             ScalarUnaryOp::TrailingZeros => format!("__builtin_ctzg({unsigned}, {width})"),
@@ -68,7 +68,10 @@ impl Code<'_> {
             };
             let flag = flag.unwrap();
             self.set(flag, &invalid)?;
-            return self.set(result, &format!("{} ? 0 : {x} / {y}", v(flag)));
+            return self.set(
+                result,
+                &format!("{} ? 0 : {x} / {y}", self.registers.value(flag)),
+            );
         }
         let name = match op {
             ArithOp::Add => "add",

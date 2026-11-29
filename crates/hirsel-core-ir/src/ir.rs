@@ -206,15 +206,6 @@ pub struct AddressInfo {
 mod scalar;
 pub use scalar::*;
 
-/// How a read uses its place.
-#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq, Hash)]
-pub enum ReadMode {
-    /// Plain bits; the place is unchanged.
-    Bits,
-    /// Move out: the place is uninitialized afterwards (its owner moved).
-    Take,
-}
-
 /// An instruction. A `fail` block is the failure successor of an operation that
 /// can fail; the block takes no parameters in FORM v0 and what it does (cause
 /// storage, cleanup, propagation) is FORM v1.

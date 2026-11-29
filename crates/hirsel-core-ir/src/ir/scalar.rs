@@ -1,5 +1,18 @@
 use super::*;
 
+/// How a read uses its place.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum ReadMode {
+    /// Plain bits; the place is unchanged.
+    Bits,
+    /// Read the entry pointer of a checked StaticFn descriptor.
+    DescriptorCode,
+    /// Read the entry pointer of a checked closure (the environment is a separate word).
+    ClosureCode,
+    /// Move out: the place is uninitialized afterwards (its owner moved).
+    Take,
+}
+
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum UnaryOp {
     /// Integer negation fails on signed MIN and is refused on unsigned kinds;

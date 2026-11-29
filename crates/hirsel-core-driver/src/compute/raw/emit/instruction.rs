@@ -23,41 +23,89 @@ impl Code<'_> {
                 )
                 .unwrap();
             }
-            Inst::Pointer { result, address } => {
-                writeln!(self.out, "{} = {};", v(result), a(address)).unwrap()
+            Inst::Pointer { result, address } => writeln!(
+                self.out,
+                "{} = {};",
+                self.registers.value(result),
+                self.registers.address(address)
+            )
+            .unwrap(),
+            Inst::DescriptorRef {
+                result, function, ..
+            } => {
+                writeln!(
+                    self.out,
+                    "{} = (addr)(uintptr_t)&descriptor{};",
+                    self.registers.value(result),
+                    function.0
+                )
+                .unwrap();
             }
             Inst::ReadStatic { result, data } => {
-                writeln!(self.out, "{} = (addr)(uintptr_t)data{};", v(result), data.0).unwrap();
+                writeln!(
+                    self.out,
+                    "{} = (addr)(uintptr_t)data{};",
+                    self.registers.value(result),
+                    data.0
+                )
+                .unwrap();
             }
             Inst::FunctionRef { result, function } => writeln!(
                 self.out,
                 "{} = (addr)(uintptr_t)enter{};",
-                v(result),
+                self.registers.value(result),
                 function.0
             )
             .unwrap(),
             Inst::Address { address, fail } => self.address(address, fail, &at)?,
+            Inst::Simd {
+                result,
+                op,
+                first,
+                second,
+                fail,
+            } => self.simd(result, op, first, second, fail, &at)?,
+            Inst::Read {
+                result, address, ..
+            } if let Ty::Vector(shape) = self.body.values[result.index()] => {
+                self.vector_load(result, &self.registers.address(address), shape.size());
+            }
+            Inst::Store { address, value }
+                if let Ty::Vector(shape) = self.body.values[value.index()] =>
+            {
+                let bytes = shape.size();
+                let ptr = self.registers.address(address);
+                writeln!(self.out, "if (!fits({ptr},{bytes})) {{ invocation.status=2; return; }} __builtin_memcpy((void*)(uintptr_t){ptr}, {}.b, {bytes});", self.register(value)).unwrap();
+            }
             Inst::Read {
                 result, address, ..
             } => {
                 let t = self.body.values[result.index()];
-                let bits = canonical_word(t, &format!("load({},{})", a(address), size(t)?))?;
-                writeln!(self.out, "{} = {bits}; if (stopped()) return;", v(result)).unwrap();
+                let bits = canonical_word(
+                    t,
+                    &format!("load({},{})", self.registers.address(address), size(t)?),
+                )?;
+                writeln!(
+                    self.out,
+                    "{} = {bits}; if (stopped()) return;",
+                    self.registers.value(result)
+                )
+                .unwrap();
             }
             Inst::Store { address, value } => writeln!(
                 self.out,
                 "store({}, {}, {}); if (stopped()) return;",
-                a(address),
-                v(value),
+                self.registers.address(address),
+                self.registers.value(value),
                 size(self.body.values[value.index()])?
             )
             .unwrap(),
             Inst::Copy { to, from, bytes } | Inst::Move { to, from, bytes } => {
-                writeln!(self.out,"if (!fits({},{}) || !fits({},{})) {{ invocation.status=2; return; }} __builtin_memmove((void*)(uintptr_t){},(const void*)(uintptr_t){},{});",a(to),v(bytes),a(from),v(bytes),a(to),a(from),v(bytes)).unwrap();
+                writeln!(self.out,"if (!fits({},{}) || !fits({},{})) {{ invocation.status=2; return; }} __builtin_memmove((void*)(uintptr_t){},(const void*)(uintptr_t){},{});",self.registers.address(to),self.registers.value(bytes),self.registers.address(from),self.registers.value(bytes),self.registers.address(to),self.registers.address(from),self.registers.value(bytes)).unwrap();
             }
             Inst::LayoutConst { result, ref query } => {
                 let n = query.physical(PHYSICAL, &self.module.types, self.recipes);
-                writeln!(self.out, "{} = {n}ull;", v(result)).unwrap();
+                writeln!(self.out, "{} = {n}ull;", self.registers.value(result)).unwrap();
             }
             Inst::Case { address, .. } | Inst::SetCase { address, .. } => {
                 let PlaceTy::Declared(t) = self.body.addresses[address.index()].ty else {
@@ -67,7 +115,7 @@ impl Code<'_> {
                     return Err(io::Error::other("compact case lowering unavailable"));
                 };
                 let tag = fixed.tag.ok_or_else(|| io::Error::other("missing tag"))?;
-                let p = format!("({}+{})", a(address), tag.offset);
+                let p = format!("({}+{})", self.registers.address(address), tag.offset);
                 match *inst {
                     Inst::Case { result, .. } => {
                         writeln!(self.out, "{{ word tag = load({p}, {});", tag.width).unwrap();
@@ -88,7 +136,8 @@ impl Code<'_> {
                                 format!("rel <= {}u ? rel + {first}u : {dataful}u", last - first)
                             }
                         };
-                        writeln!(self.out, "{} = {expr}; }}", v(result)).unwrap();
+                        writeln!(self.out, "{} = {expr}; }}", self.registers.value(result))
+                            .unwrap();
                     }
                     Inst::SetCase { case, .. } => {
                         if let Some(w) = hirsel_core_layout::case_word(&tag, case) {
@@ -112,12 +161,12 @@ impl Code<'_> {
                 writeln!(
                     self.out,
                     "{} = lend({}, {}, {}, {}, &{});",
-                    v(result),
-                    v(frame),
-                    v(size),
-                    v(charge),
-                    overflow.map_or("0".into(), v),
-                    v(available)
+                    self.registers.value(result),
+                    self.registers.value(frame),
+                    self.registers.value(size),
+                    self.registers.value(charge),
+                    overflow.map_or_else(|| "0".into(), |id| self.registers.value(id)),
+                    self.registers.value(available)
                 )
                 .unwrap();
             }
@@ -132,7 +181,7 @@ impl Code<'_> {
                     writeln!(
                         self.out,
                         "promote_frame({}, {stride}ull); if (stopped()) return;",
-                        a(carrier)
+                        self.registers.address(carrier)
                     )
                     .unwrap();
                 }
@@ -159,15 +208,21 @@ impl Code<'_> {
                 writeln!(
                     self.out,
                     "{} = allocate({}, {}, {align}u, {}, &{}); if (invocation.status==2) return;",
-                    v(result),
-                    v(charge),
-                    v(size),
-                    overflow.map_or("0".into(), v),
-                    v(available)
+                    self.registers.value(result),
+                    self.registers.value(charge),
+                    self.registers.value(size),
+                    overflow.map_or_else(|| "0".into(), |id| self.registers.value(id)),
+                    self.registers.value(available)
                 )
                 .unwrap();
                 if kind.counted().is_some() {
-                    writeln!(self.out, "if ({}) store({},1,8);", v(result), v(result)).unwrap();
+                    writeln!(
+                        self.out,
+                        "if ({}) store({},1,8);",
+                        self.registers.value(result),
+                        self.registers.value(result)
+                    )
+                    .unwrap();
                 }
             }
             Inst::Alloc {
@@ -180,11 +235,15 @@ impl Code<'_> {
                 align,
                 ..
             } => {
-                writeln!(self.out,"{} = allocate_resource({}, {}, {align}u, {grant}ull, &{}); if (stopped()) return;",v(result),v(charge),v(size),v(available)).unwrap();
+                writeln!(self.out,"{} = allocate_resource({}, {}, {align}u, {grant}ull, &{}); if (stopped()) return;",self.registers.value(result),self.registers.value(charge),self.registers.value(size),self.registers.value(available)).unwrap();
             }
-            Inst::Free { block, charge } => {
-                writeln!(self.out, "free_value({},{});", v(block), v(charge)).unwrap()
-            }
+            Inst::Free { block, charge } => writeln!(
+                self.out,
+                "free_value({},{});",
+                self.registers.value(block),
+                self.registers.value(charge)
+            )
+            .unwrap(),
             Inst::FrameAdmit {
                 storage,
                 admitted,
@@ -196,18 +255,22 @@ impl Code<'_> {
                 writeln!(
                     self.out,
                     "{} = frame_admit(&f->charge{}, {}, {}, {}, &{});",
-                    v(admitted),
+                    self.registers.value(admitted),
                     storage.0,
-                    v(charge),
-                    overflow.map_or("0".into(), v),
+                    self.registers.value(charge),
+                    overflow.map_or_else(|| "0".into(), |id| self.registers.value(id)),
                     u8::from(replace),
-                    v(available)
+                    self.registers.value(available)
                 )
                 .unwrap();
             }
-            Inst::FrameActive { storage, result } => {
-                writeln!(self.out, "{} = f->charge{}.active;", v(result), storage.0).unwrap()
-            }
+            Inst::FrameActive { storage, result } => writeln!(
+                self.out,
+                "{} = f->charge{}.active;",
+                self.registers.value(result),
+                storage.0
+            )
+            .unwrap(),
             Inst::FrameRefund { storage } => {
                 writeln!(self.out, "frame_refund(&f->charge{});", storage.0).unwrap()
             }
@@ -226,15 +289,15 @@ impl Code<'_> {
                 writeln!(
                     self.out,
                     "{} = grow({}, {}, {}, {}, {align}u, {}, {}, {}, &{});",
-                    v(result),
-                    a(carrier),
-                    v(charge),
-                    overflow.map_or("0".into(), v),
-                    v(size),
-                    v(capacity),
-                    v(moved),
-                    v(refund),
-                    v(available)
+                    self.registers.value(result),
+                    self.registers.address(carrier),
+                    self.registers.value(charge),
+                    overflow.map_or_else(|| "0".into(), |id| self.registers.value(id)),
+                    self.registers.value(size),
+                    self.registers.value(capacity),
+                    self.registers.value(moved),
+                    self.registers.value(refund),
+                    self.registers.value(available)
                 )
                 .unwrap();
                 writeln!(self.out, "if (invocation.status == 2) return;").unwrap();
@@ -246,9 +309,9 @@ impl Code<'_> {
             } => writeln!(
                 self.out,
                 "{} = enter_bytes({}, &{}); if (invocation.status==2) return;",
-                v(admitted),
-                v(bytes),
-                v(available)
+                self.registers.value(admitted),
+                self.registers.value(bytes),
+                self.registers.value(available)
             )
             .unwrap(),
             Inst::LimitExit => writeln!(self.out, "leave_bytes();").unwrap(),
@@ -261,20 +324,28 @@ impl Code<'_> {
                     return self.runtime(op, args, results, call.fail, &at);
                 }
                 for (k, arg) in args.iter().enumerate() {
-                    let val = match *arg {
-                        Arg::Address(id) => a(id),
-                        Arg::Value(id) => v(id),
+                    let (dst, val) = match *arg {
+                        Arg::Address(id) => (format!("exchange[{k}]"), self.registers.address(id)),
+                        Arg::Value(id) => (self.exchange(id, k), self.register(id)),
                     };
-                    writeln!(self.out, "exchange[{k}] = {val};").unwrap();
+                    writeln!(self.out, "{dst} = {val};").unwrap();
                 }
                 let enter = match call.callee {
                     Callee::Direct(f) => format!("enter{}", f.0),
-                    Callee::Indirect(ptr) => format!("((void (*)(word))(uintptr_t){})", v(ptr)),
+                    Callee::Indirect(ptr) => {
+                        format!("((void (*)(word))(uintptr_t){})", self.registers.value(ptr))
+                    }
                     _ => return Err(io::Error::other("unavailable compute call")),
                 };
                 writeln!(self.out,"frame->pc = {}; {enter}({at}); return;\nresume{i}: if (invocation.failed) {{ {} }}",i+1,failure(call.fail)).unwrap();
                 for (k, id) in results.iter().enumerate() {
-                    writeln!(self.out, "{} = exchange[{k}];", v(*id)).unwrap();
+                    writeln!(
+                        self.out,
+                        "{} = {};",
+                        self.register(*id),
+                        self.exchange(*id, k)
+                    )
+                    .unwrap();
                 }
             }
             _ => self.scalar(inst, &at)?,

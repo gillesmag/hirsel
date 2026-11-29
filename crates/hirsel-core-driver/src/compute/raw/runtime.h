@@ -78,3 +78,12 @@ static void store(word p, word w, unsigned size) {
     if (!fits(p,size)) { invocation.status = 2; return; }
     __builtin_memcpy((void *)(uintptr_t)p, &w, size);
 }
+static unsigned compare_bytes(addr left, word ln, addr right, word rn) {
+    if (!fits(left, ln) || !fits(right, rn)) { invocation.status = 2; return 0; }
+    const uint8_t *a = (const uint8_t *)(uintptr_t)left;
+    const uint8_t *b = (const uint8_t *)(uintptr_t)right;
+    for (word i = 0, n = ln < rn ? ln : rn; i < n; ++i) {
+        if (a[i] != b[i]) return a[i] < b[i] ? 255u : 1u;
+    }
+    return ln == rn ? 0 : ln < rn ? 255u : 1u;
+}

@@ -1450,7 +1450,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 PlaceTy::Value(Ty::Ptr),
                 n,
             );
-            self.read_bits(at, Ty::Ptr, n)
+            self.callable_pointer(at, ReadMode::DescriptorCode, n)
         };
         self.temp(result, Some(code));
         Some(code)

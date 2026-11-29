@@ -27,16 +27,16 @@ impl<'a, 'p> Proof<'a, 'p> {
         }
     }
 
-    pub fn export(&mut self, export: &ComputeExport) -> io::Result<()> {
+    pub fn export(&mut self, export: &ComputeExport, adapter: Option<&Identity>) -> io::Result<()> {
         let root = Identity::plain(export.definition.clone());
         let mut parents = BTreeMap::new();
-        let codecs = &export.codecs;
-        for codec in codecs {
+        let codecs = export.codecs.iter().chain(adapter);
+        for codec in codecs.clone() {
             if codec != &root {
                 parents.insert(codec.clone(), root.clone());
             }
         }
-        let roots = std::iter::once(root.clone()).chain(codecs.iter().cloned());
+        let roots = std::iter::once(root.clone()).chain(codecs.cloned());
         self.calls.entries(roots.clone());
         crate::instance_walk::collect_instances(
             roots,
@@ -144,18 +144,14 @@ impl<'a, 'p> Proof<'a, 'p> {
                 Ok((path, value.hash))
             })
             .collect::<Result<Vec<_>, String>>()?;
+        let row = hirsel_core_ir::CodeRow {
+            body: made.code.hash(),
+            slots: made.code.slots.iter().map(|s| s.identity(module)).collect(),
+            values: constants.iter().map(|(_, hash)| *hash).collect(),
+        };
         let hash = crate::native::key(
             "hirsel.compute.body.v1",
-            &(
-                made.code.hash(),
-                &children,
-                constants,
-                made.code
-                    .slots
-                    .iter()
-                    .map(|s| s.identity(module))
-                    .collect::<Vec<_>>(),
-            ),
+            &(row.body, &children, constants, &row.slots),
         )
         .map_err(|e| e.to_string())?;
         if let Some(units) = &mut self.units {
@@ -169,7 +165,7 @@ impl<'a, 'p> Proof<'a, 'p> {
                         .map(|v| v.value.clone())
                 })
                 .map_err(|path| format!("unbound compute constant {path}"))?;
-            units.retain(id, module, made.function, &children);
+            units.retain(id, module, made.function, &children, row);
         }
         self.bodies.insert(id.clone(), hash);
         Ok(children)
