@@ -469,9 +469,33 @@ fn packing_operations_check_source_arguments_and_authority() {
             Some("PACK-16"),
         ),
     ];
+    // Supply the nominal Runner types even when this Registry has no callback fields.
+    // A registration root can only enter the loader through Place activation.
+    let activation = concat!(
+        "pub opaque type Registry[G, H] { value: u64 }\n",
+        "pub type RegisterError = Duplicate | Full\n",
+        "fn place(mut r: Registry[(), ()]) -> Result[(), RegisterError] { Ok(()) }\n",
+        "fn bind_place() -> Code[fn(mut Registry[(), ()]) -> Result[(), RegisterError]] { code.bind(place) }",
+    );
     let mut failures = Vec::new();
-    for (case, expected) in cases {
-        let (index, modules) = crate::tests::program_inputs(&format!("{headers}{case}"));
+    let app_cases = cases.into_iter().map(|(source, expected)| {
+        (
+            source,
+            expected,
+            "app",
+            crate::tests::program_inputs(&format!("{headers}{source}")),
+        )
+    });
+    let runner = crate::tests::inputs_for_package(
+        activation,
+        &crate::tests::core_dir(),
+        "runner",
+        "runner",
+        true,
+    );
+    for (case, expected, package, (index, modules)) in
+        app_cases.chain([(activation, Some("PACK-14"), "runner", runner)])
+    {
         let p = Program::declare(&index, &modules);
         let mut refusals = p.refusals.clone();
         let mut gaps = p.gaps.clone();
@@ -479,7 +503,7 @@ fn packing_operations_check_source_arguments_and_authority() {
             .fns
             .iter()
             .enumerate()
-            .filter(|(_, fd)| fd.path.package_is("app", "1"))
+            .filter(|(_, fd)| fd.path.package_is(package, "1"))
         {
             let mut e = Emitter::new();
             let c = p.check_lower(i, &mut e);

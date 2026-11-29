@@ -341,6 +341,14 @@ impl Cx<'_, '_, '_> {
         }
         let args: Vec<_> = found.into_iter().map(Option::unwrap).collect();
         let ty = subst(&mut self.t, callable, &args);
+        if super::pack_export::registration_types(self.p, &self.t, ty).is_some() {
+            self.refuse(
+                "PACK-14",
+                argument,
+                "a Place registration is activation-only",
+            );
+            return (ERROR, None);
+        }
         let result = subst(&mut self.t, self.p.fns[f].result, &[ty]);
         if !self.check_pack_outputs(ty, false, n) {
             return (ERROR, None);

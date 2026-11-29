@@ -9,6 +9,48 @@ pub struct PackActivation {
     pub output: TypeId,
 }
 
+/// Grant and handle types of the toolchain Runner's registration callable.
+pub(in crate::body) fn registration_types(
+    p: &Program,
+    t: &impl TyRead,
+    callable: TyId,
+) -> Option<[TyId; 2]> {
+    let TyKind::Fn(parameters, result, false, Callable::Plain) = t.kind(callable) else {
+        return None;
+    };
+    let [(Mode::Mut, registry)] = parameters.as_slice() else {
+        return None;
+    };
+    let TyKind::Adt(registry, args) = t.kind(*registry) else {
+        return None;
+    };
+    let registry = &p.decls[registry.index()].path.0;
+    if !registry
+        .package
+        .is_toolchain_runner(p.index.supplied_by_toolchain(&registry.package))
+        || registry.modules != ["runner"]
+        || registry.name != "Registry"
+    {
+        return None;
+    }
+    let TyKind::Adt(result, parts) = t.kind(*result) else {
+        return None;
+    };
+    let [ok, error] = parts.as_slice() else {
+        return None;
+    };
+    let TyKind::Adt(error, _) = t.kind(*error) else {
+        return None;
+    };
+    if *ok != UNIT
+        || !p.decls[result.index()].path.is_core("core.Result")
+        || p.decls[error.index()].path != DefPath::from_full("runner@1/runner/RegisterError")?
+    {
+        return None;
+    }
+    args.as_slice().try_into().ok()
+}
+
 impl Emitter {
     /// Derive the activation from the selected declaration while its source types
     /// and the provenance of its Registry are still available.
@@ -19,43 +61,9 @@ impl Emitter {
         types: &[TyId],
     ) -> Option<PackActivation> {
         let fd = &p.fns[item];
-        let [parameter] = fd.params.as_slice() else {
-            return None;
-        };
-        if fd.waits || parameter.mode != Mode::Mut {
-            return None;
-        }
         let mut c = Cx::new(p, item, self);
-        let param = subst(&mut c.t, parameter.ty, types);
-        let TyKind::Adt(registry, args) = c.t.kind(param).clone() else {
-            return None;
-        };
-        let registry = &p.decls[registry.index()].path;
-        let package = &registry.0.package;
-        if !package.is_toolchain_runner(p.index.supplied_by_toolchain(package))
-            || registry.0.modules != ["runner"]
-            || registry.0.name != "Registry"
-            || args.len() != 2
-        {
-            return None;
-        }
-        let ret = subst(&mut c.t, fd.result, types);
-        let TyKind::Adt(result, parts) = c.t.kind(ret) else {
-            return None;
-        };
-        let [ok, error] = parts.as_slice() else {
-            return None;
-        };
-        let TyKind::Adt(error, _) = c.t.kind(*error) else {
-            return None;
-        };
-        if *ok != UNIT
-            || !p.decls[result.index()].path.is_core("core.Result")
-            || p.decls[error.index()].path != DefPath::from_full("runner@1/runner/RegisterError")?
-        {
-            return None;
-        }
-
+        let callable_ty = subst(&mut c.t, fd.callable, types);
+        let args = registration_types(p, &c.t, callable_ty)?;
         let helper = p.function_id(&DefPath::from_full("runner@1/runner/placed")?)?;
         c.generated = true;
         c.entry = false;
@@ -83,7 +91,6 @@ impl Emitter {
         c.start(first);
         let incoming = c.block_params(first);
         let (raw, _) = c.instance_row(item, types).ok()?;
-        let callable_ty = subst(&mut c.t, fd.callable, types);
         let callable = c.item_descriptor_adapter(raw, item, types, callable_ty, n, false)?;
         let identity = c.code_identity_recipe(item, raw, types)?.render(&[])?;
         let data = c.e.static_bytes(&identity);

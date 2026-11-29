@@ -3,6 +3,7 @@ use super::*;
 #[path = "pack_activation.rs"]
 mod activation;
 pub use activation::PackActivation;
+pub(super) use activation::registration_types;
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::RtOp;
 
