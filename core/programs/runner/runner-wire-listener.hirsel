@@ -299,17 +299,16 @@ fn supervise_serve[G: send, H: shareable + inert + send](take seed: ServePlace[G
         clock: clock, limit: limit, room_owner_bytes: rooms.owner_bytes,
         bind_owner_bytes: owner_term, proxies: take proxies, publisher: take pub_to,
         inbox: take inbox, to: take to)
-    let (take sessions, take limiter, accept): (Option[SessionOwners], Option[Task[()]], fn(
-        take WireAccept[WireSession[G]]) -> Result[(), std.wsock.Error] waits) = if none(
+    let (take sessions, take limiter): (Option[SessionOwners], Option[Task[()]]) = if none(
         registered.lifecycle) {
-        (None, None, wire_accepted)
+        (None, None)
     } else {
         let (limits, take owner) = start_admission_owner(tasks, clock, limit)
-        (Some(new_session_owners(head_to, limits, tasks)), Some(take owner), wire_hooked)
+        (Some(new_session_owners(head_to, limits, tasks)), Some(take owner))
     }
     let served = serve_sockets(take transport, Some(ServeDrain(events: take events,
         window: take drain, status: take status, idle: idle, first_write: take first_write,
-        report: report)), make, wire_allocator(take registered, n_place), take sessions, accept)
+        report: report)), make, wire_allocator(take registered, n_place), take sessions)
     if let Some(take driver) = take limiter {
         let _ = task.join(take driver)
     }
@@ -326,9 +325,9 @@ fn supervise_serve[G: send, H: shareable + inert + send](take seed: ServePlace[G
 
 fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[ServeDrain],
     make: scoped[view] fn() -> Service[C], take allocate: own[send] fn(mut C,
-    take ServiceAllocation) -> Result[ServicePlan, u16], take sessions: Option[SessionOwners],
-    run: fn(take WireAccept[C]) -> Result[(), std.wsock.Error] waits) -> Result[u64,
-    std.wsock.Error] waits {
+    take ServiceAllocation) -> Result[ServicePlan, u16], take sessions: Option[SessionOwners]) ->
+    Result[u64, std.wsock.Error] waits {
+    let hooked = !none(sessions)
     let mut session_owners = take sessions
     let ServeTransport(listener: take listener, config: config, window, tasks: tasks, clock: time,
         limit: limit, room_owner_bytes, bind_owner_bytes: bind_term, proxies: take proxies,
@@ -612,8 +611,13 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
                     map.insert(mut tracked.admissions, id, AwaitBind)
                     map.insert(mut tracked.capacity, id, option.unwrap(take reservation))
                 }
-                let handle = task.spawn(tasks, bytes (WIRE_OWNER_FLOOR - wire_owner_task_bytes() +
-                    config.n_granted + bind_term + room_owner_bytes), take job, run)
+                let owner_bytes = WIRE_OWNER_FLOOR - wire_owner_task_bytes() + config.n_granted +
+                    bind_term + room_owner_bytes
+                let handle = if hooked {
+                    task.spawn(tasks, bytes owner_bytes, take job, wire_hooked)
+                } else {
+                    task.spawn(tasks, bytes owner_bytes, take job, wire_accepted)
+                }
                 map.insert(mut owners, id, SessionTask(handle: take handle, wake: None,
                     retirement: take retirement))
             },
@@ -668,7 +672,7 @@ pub fn serve_wire[C: send](take listener: Listener, tasks: Tasks, clock: Clock,
             tasks: tasks, clock: clock, limit: max_sessions, room_owner_bytes: 0u64,
             bind_owner_bytes: bind_term, proxies: take proxies, publisher: share_post(to_publisher),
             inbox: take inbox, to: take to)
-        match serve_sockets(take transport, None, make, take allocate, None, wire_accepted) {
+        match serve_sockets(take transport, None, make, take allocate, None) {
             Ok(_) => Ok(()),
             Error(problem) => Error(problem)
         }

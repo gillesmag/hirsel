@@ -626,17 +626,17 @@ fn wire_owner_next[C: send](mut st: WireLoop[C], mut service: Box[Service[C]]) -
             Ok(take e) => take e,
             Error(Empty) => {
                 st.run = 0u64;
-                let until: Until = match timer {
-                    Some((at, _)) => At(st.clock, at),
-                    None => Never,
-                }
-                match channel.receive_until(st.inbox, until) {
-                    Ok(take e) => take e,
-                    Error(Empty) => {
-                        let (_, generation) = option.unwrap(timer)
-                        return wire_owner_deadline(mut st, mut service, generation)
-                    },
-                    Error(_) => return None
+                if let Some((at, generation)) = timer {
+                    match channel.receive_until(st.inbox, At(st.clock, at)) {
+                        Ok(take e) => take e,
+                        Error(Empty) => return wire_owner_deadline(mut st, mut service, generation),
+                        Error(_) => return None,
+                    }
+                } else {
+                    match channel.receive(st.inbox) {
+                        Ok(take e) => take e,
+                        Error(_) => return None,
+                    }
                 }
             },
             _ => return None,
