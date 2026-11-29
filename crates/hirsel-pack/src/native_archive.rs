@@ -35,7 +35,7 @@ fn address(index: u32) -> Option<usize> {
         .flatten()
 }
 
-/// Resolve a named zero-capability pool in this workshop process.
+/// Resolve a named zero-capability pool for a native entry.
 ///
 /// # Safety
 /// The linker supplies a view into the executable's immutable pool name table.
@@ -60,7 +60,7 @@ pub unsafe extern "C" fn hirsel_pack_open_pool(name: View) -> u64 {
     let Ok(loader) = pools::start(config) else {
         return 0;
     };
-    let handle = pools::loader_handle(loader).expect("registered workshop pool");
+    let handle = pools::loader_handle(loader).expect("registered pool must have a Loader handle");
     pools.insert(name.to_vec(), handle);
     handle
 }

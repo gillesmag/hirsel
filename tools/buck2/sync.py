@@ -417,7 +417,7 @@ def static_archive_rule(package: dict, packages: dict, attrs: dict, fixture_deps
                           **{**attrs, 'features': slot['features']}))
         if standalone:
             rules.append(native_host(call, Raw, library, slot['features'], fixture_deps))
-            library += '-workshop'
+            library += '-native-host'
         rules.append(call('hirsel_core_runtime_archives', name=f'{name}{suffix}-archives',
                           library=f'//:{library}', archive_name=archive, host_bundle=suffix != '-allocation-count'))
     return '\n'.join(rules)

@@ -140,9 +140,9 @@ fn guest_loaders_refuse_private_runner_rows() {
         let bytes = program.encode();
         let before = loader.installed();
         let direct = loader.load_entry_raw(&bytes, &IDENTITY, &Leaf::DIGEST, Leaf::WAITS, true);
-        let workshop = loader.admit_module(&bytes);
+        let admission = loader.admit_module(&bytes);
         assert_eq!(
-            (direct.err(), workshop.err()),
+            (direct.err(), admission.err()),
             (Some(Refusal::Import(row)), Some(Refusal::Import(row))),
             "{symbol}"
         );

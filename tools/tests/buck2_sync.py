@@ -327,9 +327,9 @@ class CargoUnits(unittest.TestCase):
         self.assertEqual(kind, 'hirsel_library')
         self.assertEqual(ast.literal_eval(standalone['features']), ['standalone'])
         _, archive = targets['hirsel-core-rt-archives']
-        self.assertEqual(ast.literal_eval(archive['library']), '//:hirsel-core-rt-standalone-workshop')
-        _, workshop = targets['hirsel-core-rt-standalone-workshop']
-        self.assertIn('//:hirsel-core-rt-standalone', ast.literal_eval(workshop['deps']))
+        self.assertEqual(ast.literal_eval(archive['library']), '//:hirsel-core-rt-standalone-native-host')
+        _, native_host = targets['hirsel-core-rt-standalone-native-host']
+        self.assertIn('//:hirsel-core-rt-standalone', ast.literal_eval(native_host['deps']))
         kind, embed = targets['hirsel-core-rt-embed']
         self.assertEqual(kind, 'hirsel_library')
         self.assertEqual(ast.literal_eval(embed['features']), [])

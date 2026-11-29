@@ -1,4 +1,4 @@
-//! Registration shared by the pack host and native workshop entries.
+//! Registration shared by the pack host and native entries.
 use crate::runtime;
 use hirsel_code::{CauseDataHandle, CauseDataOps, Config, Loader, Refusal};
 use hirsel_mod::Mask;

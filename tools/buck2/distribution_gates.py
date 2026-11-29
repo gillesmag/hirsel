@@ -157,8 +157,8 @@ def distribution_gates(out, call, Raw, reads, slots):
                             extra_env={"HIRSEL_JOBS": "1"}))
     runtimes = {flag: "//:hirsel-core-rt" + slot["buck_suffix"] + "-archives"
                 for flag, slot in slots.items()}
-    # A workshop can compile in one runtime profile and crash rustc in another.
-    out.append("\n" + call("filegroup", name="workshop-release-archives", copy=False,
+    # Check native host compilation in every shipped standalone runtime profile.
+    out.append("\n" + call("filegroup", name="native-host-release-archives", copy=False,
                            srcs={flag: target for flag, target in runtimes.items()
                                  if "standalone" in slots[flag]["features"]}))
     helper_packages = {helper.get('package', 'platform') for helper in release_product(reads)['helpers'].values()}

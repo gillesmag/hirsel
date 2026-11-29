@@ -1,4 +1,4 @@
-#[path = "compiled_workshop.rs"]
+#[path = "compiled_edit.rs"]
 mod compiled;
 use super::*;
 use hirsel_core_driver::{
@@ -43,7 +43,7 @@ fn publish_source(
     grants: &str,
     backend: &str,
 ) -> Result<VerifiedRelease, String> {
-    write_package(dir, "local/workshop", source, grants);
+    write_package(dir, "local/loader_client", source, grants);
     let code = dir.join("code");
     let result = driver(dir)
         .arg("build")
@@ -92,7 +92,7 @@ fn loader_resolution_requires_the_package_grant() {
         std::io::ErrorKind::PermissionDenied
     );
     let Err(error) = publish(dir.path(), "pool: Loader", "") else {
-        panic!("ungranted workshop built")
+        panic!("built a program with an ungranted Loader")
     };
     assert!(
         error.contains("not granted: Loader parameter pool"),
@@ -109,7 +109,7 @@ fn loader_resolution_requires_the_package_grant() {
     // An out-of-band grant cannot designate a pool for an old package.
     fs::write(
         dir.path().join("hirsel.hcfg"),
-        r#"pkg_v1.Package(name: "local/workshop",
+        r#"pkg_v1.Package(name: "local/loader_client",
         version: "1.0.0", charge: ChargeV1, sources: [("main.hirsel", "main")], dependencies: [])"#,
     )
     .unwrap();
@@ -135,7 +135,7 @@ fn loader_resolution_requires_the_package_grant() {
     );
 }
 
-const WORKSHOP: &str = include_str!("workshop.hirsel");
+const LOADER_CLIENT: &str = include_str!("loader_client.hirsel");
 const STEP: &str = include_str!("step.hirsel");
 
 fn module_image(dir: &Path, package: &str, export: &str, engine: &str) -> Vec<u8> {
@@ -188,11 +188,11 @@ fn admit_brain(
     (module.header.key().0, entry.identity.0)
 }
 
-fn workshop_case(export: &str, expected: u64) {
+fn loader_case(export: &str, expected: u64) {
     let _alone = alone();
     let dir = tempfile::tempdir().unwrap();
-    let workshop = dir.path().join("workshop");
-    fs::create_dir(&workshop).unwrap();
+    let client = dir.path().join("loader_client");
+    fs::create_dir(&client).unwrap();
     primary_loader();
     let (pool, issued) = secondary_loader();
     for engine in ["cranelift", "llvm"] {
@@ -228,7 +228,7 @@ fn workshop_case(export: &str, expected: u64) {
             .collect::<Vec<_>>()
             .join(", ");
         let source = format!(
-            r#"{WORKSHOP}
+            r#"{LOADER_CLIENT}
 pub fn exercise(pool: Loader) -> u64 {{
     let mut peer: CodeSlot[fn(u64, u64) -> (u64, u64)] = code.slot(pool)
     if !install(pool, mut peer, 0, {peer_key:?}, {peer_id:?}, 100) {{ fail("sibling install") }}
@@ -239,16 +239,16 @@ pub fn exercise(pool: Loader) -> u64 {{
     answer
 }}
 pub fn main(pool: Loader) -> Result[(), Exit] {{
-    if exercise(pool) != {expected}u64 {{ fail("workshop reply") }}
+    if exercise(pool) != {expected}u64 {{ fail("unexpected Loader client result") }}
     Ok(())
 }}
 "#
         );
-        let release = publish_source(&workshop, &source, r#"Loader("bots")"#, engine).unwrap();
+        let release = publish_source(&client, &source, r#"Loader("bots")"#, engine).unwrap();
         let handle = release
             .resolve_loader(0, |name| (name == "bots").then_some(issued))
             .unwrap();
-        let bytes = module_image(&workshop, "local/workshop", "exercise", engine);
+        let bytes = module_image(&client, "local/loader_client", "exercise", engine);
         pool.admit_module(&bytes).unwrap();
         let module = Module::parse(&bytes).unwrap();
         let entry = module.entries().next().unwrap();
@@ -283,12 +283,12 @@ pub fn main(pool: Loader) -> Result[(), Exit] {{
 }
 
 #[test]
-fn rejected_workshop_edit_keeps_the_live_generation() {
-    workshop_case("edits", 32);
+fn rejected_edit_keeps_the_live_generation() {
+    loader_case("edits", 32);
     compiled::exercise();
 }
 
 #[test]
-fn bounded_workshop_faults_preserve_committed_memory() {
-    workshop_case("bounds", 12);
+fn bounded_call_faults_preserve_committed_memory() {
+    loader_case("bounds", 12);
 }

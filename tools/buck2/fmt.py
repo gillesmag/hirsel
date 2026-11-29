@@ -27,7 +27,7 @@ must be exhaustive on the target with host `cfg`s only in host seams. A Rust cha
 must pass the Apple target checks (tools/apple_check.py). The Darwin runtime
 must link against the shipped link kit when archive or link-kit inputs change.
 Use `--darwin-import-law` to run that check by itself during a lint fallback.
-Workshop source, ABI row and build-rule changes must compile every shipped
+Native host source, ABI row and build-rule changes must compile every shipped
 standalone runtime slot on its release targets.
 The editor parser checks the core and
 spec corpus. Explicit
@@ -572,7 +572,7 @@ def run(argv, deadline):
                      'tools/buck2/core_gates.py', 'tools/buck2/defs.bzl', 'tools/buck2/profile.bzl',
                      'tools/buck2/sync.py', 'tools/buck2/distribution_gates.py', 'tools/toolchain-dist/product.hcfg'):
         status = subprocess.run([str(BUCK2), 'build', '--target-platforms', '//tools/buck2:release',
-                                 '--materializations', 'none', '//:workshop-release-archives'], cwd=ROOT).returncode
+                                 '--materializations', 'none', '//:native-host-release-archives'], cwd=ROOT).returncode
         if status:
             return status, 'no laws', None
     corpus = subprocess.run(

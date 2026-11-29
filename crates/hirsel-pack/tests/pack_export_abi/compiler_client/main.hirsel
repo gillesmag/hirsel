@@ -15,7 +15,7 @@ fn build(c: Compiler, source: String) -> compiler.ExportRef[fn(u64) -> u64] wait
         Error(Refused(Unavailable(reason))) => fail(take reason),
         Error(Refused(Unsupported(reason))) => fail(take reason),
         Error(Refused(Internal(reason))) => fail(take reason),
-        Error(_) => fail("compiler refused the workshop edit")
+        Error(_) => fail("compiler refused the edit")
     }
 }
 

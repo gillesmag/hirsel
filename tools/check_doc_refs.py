@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check repository paths and Hirsel CLI names in the user-facing docs.
+"""Check repository paths, Hirsel CLI names and Packing terminology.
 
 An adjacent <!-- doc-ref: historical --> preserves a path quoted from an old
 revision. Use <!-- doc-ref: planned --> for planned CLI and
@@ -9,6 +9,7 @@ only to the preceding code span.
 
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -85,6 +86,15 @@ def references(document):
 
 
 def check(root):
+    packing_terms = subprocess.run(
+        ['git', 'grep', '--untracked', '-nIiE', '(^|[^[:alnum:]])workshops?([^[:alnum:]]|$)',
+         '--', 'docs/spec', 'crates', 'tools/buck2'],
+        cwd=root, capture_output=True, text=True)
+    if packing_terms.returncode > 1:
+        raise ValueError(packing_terms.stderr.strip())
+    for hit in packing_terms.stdout.splitlines():
+        yield f'{hit} (use the actual Packing grant or native entry name)'
+
     commands, flags = cli_names(root)
     docs = sorted([*(root / name for name in DOCS), *(root / 'docs/spec').glob('*.md')])
     for doc in docs:

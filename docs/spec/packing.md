@@ -261,11 +261,11 @@ lifetime. Distinct admitted modules consume their size against its
 same binding consumes no additional storage. Exhaustion returns
 `Refused(Limit(Output))`. The host resolves the key and digest through
 the issuing designation, admits those bytes to the designated pool, and
-loads the entry under PACK-14 with the caller's `F`. A workshop calls
-`compiler.admit_module(c, pool, reference)` with both grants, then calls
-`code.load(pool, reference.key, reference.entry)` with the expected `Code[F]`.
-An unknown key or digest on
-the issuing Compiler returns `NotAdmitted` before the pool receives any bytes.
+loads the entry under PACK-14 with the caller's `F`. The caller holding the
+Compiler and Loader grants calls `compiler.admit_module(c, pool, reference)`, then
+calls `code.load(pool, reference.key, reference.entry)` with the expected `Code[F]`.
+An unknown key or digest on the issuing Compiler returns `NotAdmitted` before the
+pool receives any bytes.
 
 At open a pack host binds [`host.compiler.workers`](../operator-settings.md#host-compiler-workers) worker seats and
 [`host.compiler.queue`](../operator-settings.md#host-compiler-queue) waiting seats. It funds worker memory, replies, diagnostics,
@@ -457,7 +457,7 @@ running Unit pool and receiving its retirement are host operations excluded from
 every Place import mask.
 
 Ordinary Loader grants exclude Runner-only rows, including `front_session`, even
-when their pool admits Provider. The same exclusion applies to workshop loads,
+when their pool admits Provider. The same exclusion applies to new loads,
 prelinked code and lookups of an image already installed. The signed prelinked
 directory names each image's runtime imports. Only the launcher holds the
 serving installation authority for its pool. It installs the image assembled
@@ -769,15 +769,17 @@ through private activation. Native descriptor binding in a loaded image requires
 descriptor address and its code word to match the same callable or local callable row.
 A missing match or an activation descriptor yields no handle.
 
-A workshop receives its Loader through the [launch grant binding](launch.md#release-recipe-and-host-assembly).
-In a native program or test, startup resolves each declared pool name in Loader parameter order. Repeated designations of the same pool share its host-issued handle. The workshop loads a candidate by key and typed entry identity under that handle.
+A native entry receives its Loader through the [launch grant binding](launch.md#release-recipe-and-host-assembly).
+In a native program or test, startup resolves each declared pool name in Loader parameter
+order. Repeated designations of the same pool share its host-issued handle. The caller
+holding the Loader grant loads a candidate by key and typed entry identity under that handle.
 `code.checked` runs the candidate check in an isolate and returns the checked code for
 `code.activate` only on success. A compile error, load refusal or failed check
 leaves the current generation serving. For a bounded call that updates guest Memory,
 `code.run_step` dispatches a typed step under the caller's byte and step bounds. It
 commits the step's returned Memory and releases its output only when the step succeeds.
 Exhausting either allowance ends the call and leaves the committed Memory available to
-the next call. Modules from different owners can share a pool. The workshop keeps a slot
+the next call. Modules from different owners can share a pool. The caller keeps a slot
 and committed Memory for each live module. Checking, replacing or calling one module
 leaves the other modules' generations and Memory intact.
 
