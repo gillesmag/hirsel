@@ -1,6 +1,6 @@
 // This entry is compiled in a scratch copy of the Store module for the R4 drill.
 pub fn damage_recovery_index(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    let mut options = writer_opening(Directory, 2147483648u64, default_settings())
     options.settings.create = Some(false)
     let mut db = open(tasks, d, c, r, options)?
     for entry in catalog_entries(snapshot(db))? {
