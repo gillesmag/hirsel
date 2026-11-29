@@ -73,6 +73,43 @@ fn release_events[G: send, H: shareable + inert + send](mut hd: Head[G, H], take
     after_release(mut hd)
 }
 
+fn execute_event[G: send, H: shareable + inert + send](mut hd: Head[G, H], take incoming: Request,
+    take complete: store.Completion) -> Result[(), store.Error] waits {
+    let mut q = take incoming
+    let tried: Effect = match registered_adapter(hd.r, q.key) {
+        Some(Emitting(n, s, go)) if go.recovery == Recovered => {
+            let before = store.snapshot(hd.db)
+            let plan = store.Plan(n_e: n, s_e: s, reply_max: MAX_RETURNED_BYTES + 8u64)
+            let ran = (go.serve)(mut hd.db, take complete, plan, writer_directory(go), hd.h,
+                q.caller, mut q.arg)
+            EventDecision(take before, take ran)
+        },
+        _ => Unregistered(store.untried(take complete)),
+    }
+    match take tried {
+        EventDecision(take before, take ran) => settle_event_call(mut hd, take q, take before,
+            take ran),
+        OrdinaryDecision(take ran) => settle_served(mut hd, take q, take ran),
+        Unregistered(take pending_run) => reply_only(mut hd, take q, take pending_run, Failed(
+            Gone)),
+    }
+}
+
+fn resume_event[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request,
+    take parked_call: store.Parked) -> Result[(), store.Error] waits {
+    let (take before, take ran): (store.Snapshot, EventServe) = match registered_adapter(hd.r,
+        q.key) {
+        Some(Emitting(_, _, go)) => {
+            let before = store.snapshot(hd.db)
+            let ran = (go.resume)(mut hd.db, take parked_call, writer_directory(go), hd.h, q.caller,
+                q.arg)
+            (take before, take ran)
+        },
+        _ => fail("runner: a parked call's entry is registered"),
+    }
+    settle_event_call(mut hd, take q, take before, take ran)
+}
+
 fn settle_event_call[G: send, H: shareable + inert + send](mut hd: Head[G, H], take req: Request,
     take before: store.Snapshot, take decision: EventServe) -> Result[(), store.Error] waits {
     match take decision {

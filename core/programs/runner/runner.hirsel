@@ -2730,12 +2730,8 @@ fn joiner(joined: List[Joiner], who: u64) -> Option[u64] {
 // v2.14: after every message but Halt, in join order, a marked session whose mark answers
 // Closed has ended, and is retired: its subscriptions, its ledger and mark (in its Joiner)
 // go. The retry pass that follows drops its waiting replies, whose inbox is closed (Shut).
-fn sweep(mut subs: Subscriptions, mut joined: List[Joiner]) {
-    sweep_retiring(mut subs, mut joined, scoped fn(_all: Subscriptions, _who: u64) {})
-}
-
-fn sweep_retiring(mut subs: Subscriptions, mut joined: List[Joiner], leaving: scoped fn(
-    Subscriptions, u64)) {
+fn sweep_retiring[T](mut subs: Subscriptions, mut joined: List[Joiner], mut mode: T, leaving: fn(
+    mut T, Subscriptions, u64)) {
     let mut i = 0u64
     while i < list.len(joined) {
         let ended = match joined[i].mark {
@@ -2747,7 +2743,7 @@ fn sweep_retiring(mut subs: Subscriptions, mut joined: List[Joiner], leaving: sc
         }
         if ended {
             let who = joined[i].who
-            leaving(subs, who)
+            leaving(mut mode, subs, who)
             forget(mut subs, mut joined, who)
         } else {
             i += 1u64

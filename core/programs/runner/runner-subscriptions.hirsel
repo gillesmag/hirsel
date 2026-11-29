@@ -911,8 +911,10 @@ fn round[G: send, H: shareable + inert + send](mut b: Board[G, H], mut fenced: F
             let mut i = 0u64
             while i < list.len(owes) {
                 map.insert(mut fenced.sessions, owes[i].session, ())
-                if let Reset(mut reset) = owes[i].body {
-                    reset = reset_reasons(reset_gap(reset), failed)
+                if failed {
+                    if let Reset(mut reset) = owes[i].body {
+                        reset.reasons = reset.reasons | READ_RESET
+                    }
                 }
                 i += 1u64
             }

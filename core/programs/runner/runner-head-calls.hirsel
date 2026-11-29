@@ -48,18 +48,17 @@ fn rerun_parked[G: send, H: shareable + inert + send](mut hd: Head[G, H], drain:
             continue
         }
         let ParkedCall(req: take q, served: take parked_call) = list.remove(mut hd.parked, i)
-        let decision: Effect = match registered_adapter(hd.r, q.key) {
-            Some(Emitting(_, _, go)) => {
-                let before = store.snapshot(hd.db)
-                let result = (go.resume)(mut hd.db, take parked_call, writer_directory(go), hd.h,
-                    q.caller, q.arg)
-                EventDecision(take before, take result)
-            },
-            Some(Transact(_, _, _, go)) => OrdinaryDecision((go.resume)(mut hd.db, take parked_call,
-                hd.h, q.caller, q.arg)),
+        let run: HeadRun[store.Parked] = match registered_adapter(hd.r, q.key) {
+            Some(Transact(_, _, _, go)) => Ran((go.resume)(mut hd.db, take parked_call, hd.h,
+                q.caller, q.arg)),
+            Some(Emitting(..)) => Emits(take parked_call),
             _ => fail("runner: a parked call's entry is registered"),
         }
-        finish_effect(mut hd, take q, take decision)?
+        match take run {
+            Ran(take ran) => settle_served(mut hd, take q, take ran)?,
+            Emits(take parked) => resume_event(mut hd, take q, take parked)?,
+            Unlisted(_) => fail("runner: a parked call's entry is registered"),
+        }
         resumed = true
     }
     Ok(resumed)
@@ -67,35 +66,27 @@ fn rerun_parked[G: send, H: shareable + inert + send](mut hd: Head[G, H], drain:
 
 fn execute[G: send, H: shareable + inert + send](mut hd: Head[G, H], take incoming: Request,
     take complete: store.Completion) -> Result[(), store.Error] waits {
+    // An emitting entry runs out of line, so an ordinary call's frame never holds the
+    // snapshot and event result.
     let mut q = take incoming
-    let tried: Effect = match registered_adapter(hd.r, q.key) {
+    let run: HeadRun[store.Completion] = match registered_adapter(hd.r, q.key) {
         Some(Transact(n, s, _, go)) => {
             let plan = store.Plan(n_e: n, s_e: s, reply_max: MAX_RETURNED_BYTES + 8u64)
-            OrdinaryDecision((go.serve)(mut hd.db, take complete, plan, hd.h, q.caller, mut q.arg))
+            Ran((go.serve)(mut hd.db, take complete, plan, hd.h, q.caller, mut q.arg))
         },
-        Some(Emitting(n, s, go)) if go.recovery == Recovered => {
-            let before = store.snapshot(hd.db)
-            let plan = store.Plan(n_e: n, s_e: s, reply_max: MAX_RETURNED_BYTES + 8u64)
-            let ran = (go.serve)(mut hd.db, take complete, plan, writer_directory(go), hd.h,
-                q.caller, mut q.arg)
-            EventDecision(take before, take ran)
-        },
-        _ => Unregistered(store.untried(take complete)),
+        Some(Emitting(..)) => Emits(take complete),
+        _ => Unlisted(store.untried(take complete)),
     }
-    finish_effect(mut hd, take q, take tried)
+    match take run {
+        Ran(take ran) => settle_served(mut hd, take q, take ran),
+        Emits(take pending) => execute_event(mut hd, take q, take pending),
+        Unlisted(take pending_run) => reply_only(mut hd, take q, take pending_run, Failed(Gone)),
+    }
 }
 
-fn finish_effect[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request,
-    take tried: Effect) -> Result[(), store.Error] waits {
-    let ran = match take tried {
-        EventDecision(take before, take result) => return settle_event_call(mut hd, take q,
-            take before, take result),
-        OrdinaryDecision(take result) => take result,
-        Unregistered(take pending_run) => return reply_only(mut hd, take q, take pending_run,
-            Failed(Gone)),
-    }
-    settle_served(mut hd, take q, take ran)
-}
+// What a Head call's entry selected: an ordinary result, an emitting entry still to run with
+// its completion or parked call, or no entry.
+type HeadRun[P] = Ran(Result[store.Served, store.ServeError]) | Emits(P) | Unlisted(store.Pending)
 
 fn settle_served[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request,
     take ran: Result[store.Served, store.ServeError]) -> Result[(), store.Error] waits {
