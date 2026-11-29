@@ -27,7 +27,8 @@ fn recovery_open(take job: RecoveryAttempt) -> Result[(u64, bool), Error] waits 
     let hooks = job.hooks
     let handles = recovery_admission.handles(hooks)
     let room = recovery_admission.begin(hooks, job.ordinal, job.persistent)
-    let attempted = open_authority(job.tasks, take authority, job.clock, job.rng, job.options)
+    let attempted = open_authority_funded(job.tasks, take authority, job.clock, job.rng,
+        job.options)
     let hits = recovery_admission.end(hooks)
     let (take opened, refused) = match take attempted {
         Ok(take db) => (take db, false),
@@ -43,7 +44,8 @@ fn recovery_open(take job: RecoveryAttempt) -> Result[(u64, bool), Error] waits 
             if recovery_admission.handles(hooks) != handles {
                 return Error(Missing("refused recovery stranded a file handle"))
             }
-            let retry = open_authority(job.tasks, take returned, job.clock, job.rng, job.options)
+            let retry = open_authority_funded(job.tasks, take returned, job.clock, job.rng,
+                job.options)
             (retry ?=> |Refusal(error: take problem, ..)| take problem, true)
         },
         Error(Refusal(error: take problem, ..)) => return Error(take problem),
