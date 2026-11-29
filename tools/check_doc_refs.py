@@ -20,7 +20,7 @@ DOCS = (
     'core/programs/store/STORE-SPEC.md',
     'core/programs/runner/RUNNER-SPEC.md',
 )
-DRIVER = 'crates/hirsel-core-driver/src/cli.rs'
+DRIVER = 'crates/hirsel-cli-args/src/lib.rs'
 EXEMPT = r'<!-- doc-ref: (historical|planned|external) -->'
 CODE_SPAN = re.compile(r'(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)(?:[ \t]*' + EXEMPT + r')?')
 FENCE = re.compile(r'^\s*(`{3,}|~{3,})([^`~]*)$')
@@ -43,7 +43,7 @@ def cli_names(root):
         elif match := re.match(r'[\w-]+ ([a-z][\w-]*)\b', usage):
             children.add(match[1])
 
-    flag_source = driver.with_name('cli_flags.rs').read_text(encoding='utf-8')
+    flag_source = driver.with_name('flags.rs').read_text(encoding='utf-8')
     options = flag_source.split('\nflags! {', 1)[1].split('\n}', 1)[0]
     flags = {
         flag
@@ -55,7 +55,7 @@ def cli_names(root):
     help_flag = source.split('\nconst HELP: Flag = Flag {', 1)[1].split('\n};', 1)[0]
     flags.update(FLAG.findall(help_flag))
     # Top-level switches such as --version are handled directly by parse().
-    parser = driver.with_name('cli_parse.rs').read_text(encoding='utf-8')
+    parser = driver.with_name('parsing.rs').read_text(encoding='utf-8')
     flags.update(re.findall(r'\bif name == "(--[\w-]+)"', parser))
     if not commands or not flags:
         raise ValueError('empty command or option catalogue')

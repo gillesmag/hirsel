@@ -936,6 +936,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "hirsel-cli-args"
+version = "0.1.0"
+dependencies = [
+ "hirsel-core-ids",
+ "hirsel-guard",
+ "hirsel-prof",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "hirsel-code"
 version = "0.1.0"
 dependencies = [
@@ -1036,6 +1047,7 @@ dependencies = [
  "gimli",
  "hirsel-build-inputs",
  "hirsel-bundled",
+ "hirsel-cli-args",
  "hirsel-code",
  "hirsel-compiler",
  "hirsel-config-schema",

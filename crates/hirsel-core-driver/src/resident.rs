@@ -224,9 +224,9 @@ struct Route {
 
 /// Route a request to the resident compiler of its toolchain.
 fn route(args: &[String]) -> Option<Route> {
-    use crate::cli::CompilerOption as Opt;
-    let crate::cli::Action::Invoke(crate::cli::Invocation::Compiler(invocation)) =
-        crate::cli::parse(args.iter().cloned()).ok()?
+    use hirsel_cli_args::CompilerOption as Opt;
+    let hirsel_cli_args::Action::Invoke(hirsel_cli_args::Invocation::Compiler(invocation)) =
+        hirsel_cli_args::parse(args.iter().cloned()).ok()?
     else {
         return None;
     };

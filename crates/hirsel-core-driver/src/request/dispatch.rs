@@ -1,4 +1,5 @@
 use super::*;
+use hirsel_cli_args::{ExplainOption, FmtOption, Invocation, NewOption};
 #[path = "compute.rs"]
 mod compute;
 use launch::dev::compiler;
@@ -42,12 +43,12 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
             .unwrap_or(args.len());
         args[..end].rotate_left(1);
     }
-    let parsed = crate::cli::parse_detailed(args.iter().cloned());
+    let parsed = hirsel_cli_args::parse_detailed(args.iter().cloned());
     let action = match parsed {
         Ok(action) => action,
         Err(error) => {
-            use crate::cli::ParseError;
-            let name = crate::cli::command_path(&args);
+            use hirsel_cli_args::ParseError;
+            let name = hirsel_cli_args::command_path(&args);
             if matches!(name, "version" | "upgrade") {
                 return conclude(Outcome::Exit(crate::operator_cli::upgrade::invalid_parse(
                     name, &args, error, json,
@@ -102,14 +103,14 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
         }
     };
     let invocation = match action {
-        crate::cli::Action::Help(help) => {
+        hirsel_cli_args::Action::Help(help) => {
             return conclude(Outcome::Exit(operator_cli::finite::schema_help(help, json)));
         }
-        crate::cli::Action::Version => {
+        hirsel_cli_args::Action::Version => {
             crate::installation::print_version()?;
             return conclude(Outcome::Exit(0));
         }
-        crate::cli::Action::Invoke(invocation) => invocation,
+        hirsel_cli_args::Action::Invoke(invocation) => invocation,
     };
     match invocation {
         Invocation::Version(request) => conclude(Outcome::Exit(
@@ -122,9 +123,9 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
             match request.positional.as_deref() {
                 None => {
                     print!("{}", include_str!("../../../../docs/operator-settings.md"));
-                    print!("\n{}", crate::cli::launch_settings::reference());
+                    print!("\n{}", crate::launch_settings::reference());
                 }
-                Some("launch") => print!("{}", crate::cli::launch_settings::reference()),
+                Some("launch") => print!("{}", crate::launch_settings::reference()),
                 Some(other) => return Err(format!("unknown settings owner: {other}").into()),
             }
             conclude(Outcome::Exit(0))
@@ -181,7 +182,7 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
         }
         Invocation::Store(request) => launch::store_tool(request),
         Invocation::Sdk(mut request) => {
-            use crate::cli::SdkOption;
+            use hirsel_cli_args::SdkOption;
             if request.command.name == "sdk ts"
                 && request
                     .options
@@ -234,13 +235,13 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
                 .as_deref()
                 .ok_or("new requires a package directory")?;
             let template = match request.options.as_slice() {
-                [] => crate::cli::Scaffold::Application,
-                [NewOption::Lib] => crate::cli::Scaffold::Library,
-                [NewOption::Place] => crate::cli::Scaffold::Place,
+                [] => crate::cli_tools::Scaffold::Application,
+                [NewOption::Lib] => crate::cli_tools::Scaffold::Library,
+                [NewOption::Place] => crate::cli_tools::Scaffold::Place,
                 _ => return Err("--lib and --place are mutually exclusive".into()),
             };
-            crate::cli::scaffold(Path::new(directory), template)?;
-            let dependencies: &[_] = if template == crate::cli::Scaffold::Place {
+            crate::cli_tools::scaffold(Path::new(directory), template)?;
+            let dependencies: &[_] = if template == crate::cli_tools::Scaffold::Place {
                 &["jwtbind", "runner", "std", "store"]
             } else {
                 &["std"]
@@ -419,7 +420,7 @@ fn check_registry_member(
     libraries: Option<&str>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let manifest = &resolution.workspace.members[id].manifest_path;
-    let check = crate::cli::COMMANDS
+    let check = hirsel_cli_args::COMMANDS
         .iter()
         .find(|spec| spec.name == "check")
         .unwrap();
@@ -459,8 +460,8 @@ pub(crate) fn build_for_dev(
     args: Vec<String>,
     build: &mut compiler::Build<'_>,
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
-    match crate::cli::parse(args)? {
-        crate::cli::Action::Invoke(Invocation::Compiler(request))
+    match hirsel_cli_args::parse(args)? {
+        hirsel_cli_args::Action::Invoke(Invocation::Compiler(request))
             if request.command.name == "build" =>
         {
             run_compiler(request, Some(build))
@@ -556,7 +557,7 @@ fn run_compiler(
     }
     let (package_mode, package_store, pack_out) = packages::options(&mut invocation, command);
     let transport = package_mode.transport();
-    let mut remote_settings = crate::cli::launch_settings::Assignments::default();
+    let mut remote_settings = crate::launch_settings::Assignments::default();
     for setting in invocation.options.extract_if(
         ..,
         |opt| matches!(opt, Opt::Setting(value) if value.starts_with("host.remote.")),
@@ -577,7 +578,7 @@ fn run_compiler(
             .and_then(|c| c.host.as_ref())
             .and_then(|h| h.data.as_ref())
     {
-        use crate::cli::launch_settings::{SCHEMA_DEPTH, SCHEMA_NODES};
+        use crate::launch_settings::{SCHEMA_DEPTH, SCHEMA_NODES};
         for (field, value) in [
             (SCHEMA_NODES, data.schema_nodes),
             (SCHEMA_DEPTH, data.schema_depth),

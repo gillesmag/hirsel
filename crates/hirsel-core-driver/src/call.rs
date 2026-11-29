@@ -5,7 +5,7 @@
 //! generated codec the TypeScript SDK uses. Arguments are typed before any
 //! connection is made. The specification is docs/spec/sdk.md, "Calling an
 //! entry from the terminal".
-use crate::cli::{CallOption as Opt, Request};
+use hirsel_cli_args::{CallOption as Opt, Request};
 use hirsel_core_ids::hex;
 use hirsel_sdk::{Describe, Schema};
 use serde_json::{Map, Number, Value, json};
@@ -38,7 +38,7 @@ pub struct Options {
     pub call: Vec<String>,
 }
 
-use crate::cli::launch_settings as settings;
+use crate::launch_settings as settings;
 
 impl Options {
     pub fn read(invocation: Request<Opt>) -> Result<Self, Error> {

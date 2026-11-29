@@ -2,8 +2,8 @@
 use super::finite::Failure;
 use crate::launcher::session::Wire;
 use crate::operator::{self, Answer, Ask};
+use hirsel_cli_args::catalog_id;
 use hirsel_config_schema::user_v1::{Context, Principal};
-use hirsel_core_ids::hex;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
@@ -32,28 +32,6 @@ pub(super) struct Target {
     pin: Pin,
     source: PathBuf,
     context: Option<String>,
-}
-
-pub(crate) fn operation_id(value: Option<&str>) -> Result<(u128, [u8; 16]), String> {
-    let invalid = || "expected host/CATALOG/REQUEST with two 32-digit hexadecimal IDs".to_owned();
-    let mut fields = value.ok_or_else(invalid)?.split('/');
-    if fields.next() != Some("host") {
-        return Err(invalid());
-    }
-    let catalog = catalog_id(fields.next().unwrap_or_default()).ok_or_else(invalid)?;
-    let request = fields
-        .next()
-        .and_then(hex::decode)
-        .and_then(|d| d.try_into().ok())
-        .ok_or_else(invalid)?;
-    if fields.next().is_some() {
-        return Err(invalid());
-    }
-    Ok((catalog, request))
-}
-
-fn catalog_id(text: &str) -> Option<u128> {
-    Some(u128::from_be_bytes(hex::decode(text)?.try_into().ok()?))
 }
 
 // A pin may live in a directory owned by root or the operator. A sticky system

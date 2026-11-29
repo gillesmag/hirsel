@@ -1,5 +1,5 @@
 //! CLI rewrite for `hirsel fleet sim` onto the standard native `run` pipeline.
-use crate::cli::{CompilerOption as Opt, Request};
+use hirsel_cli_args::{CompilerOption as Opt, Request};
 use std::path::PathBuf;
 
 pub(crate) fn prepare(

@@ -298,7 +298,7 @@ pub(crate) fn status(
     Ok(())
 }
 
-pub(crate) fn run(req: crate::cli::Request<crate::cli::DevControlOption>) -> i32 {
+pub(crate) fn run(req: hirsel_cli_args::Request<hirsel_cli_args::DevControlOption>) -> i32 {
     let mut env = Envelope::read(req.command.name);
     env.contract = "wait";
     let action = || -> Result<(), Failure> {

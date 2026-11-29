@@ -129,7 +129,7 @@ impl Admission {
         records: Arc<Records>,
         limits: AdmissionLimits,
         staging: u64,
-        policy: crate::cli::launch_settings::HostPolicy,
+        policy: crate::launch_settings::HostPolicy,
     ) -> io::Result<Self> {
         // Scratch of attempts a lost launcher left behind.
         for scratch in ["assemble", "source"] {
@@ -598,7 +598,7 @@ fn publish(
             Ok(recipe) => recipe,
             Err(why) => return Some(Err(why)),
         };
-        if let Err(e) = crate::cli::launch_settings::forward_approved(
+        if let Err(e) = crate::launch_settings::forward_approved(
             &source.join(&tree.package),
             &old.launch,
             &mut args,

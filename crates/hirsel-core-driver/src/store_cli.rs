@@ -7,9 +7,9 @@
 //! image into `TARGET` with `EXPORT` last.
 
 use super::dry_run::copy_store;
-use crate::cli::{Request, StoreOption as Opt};
 use crate::launcher::session::Group;
 use crate::operator::{self, Answer, Ask, Class};
+use hirsel_cli_args::{Request, StoreOption as Opt};
 use hirsel_core_ids::hex;
 use std::{
     fs::{self, File, OpenOptions},
@@ -244,11 +244,11 @@ fn store_tool(verb: &str, source: File, target: File) -> Result<i32, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cli::{Action, parse};
+    use hirsel_cli_args::{Action, parse};
 
     #[test]
     fn store_backup_parses_online_and_offline_forms() {
-        let Action::Invoke(crate::cli::Invocation::Store(online)) = parse([
+        let Action::Invoke(hirsel_cli_args::Invocation::Store(online)) = parse([
             "store".into(),
             "backup".into(),
             "--state".into(),
@@ -265,7 +265,7 @@ mod tests {
         assert!(online.arguments.is_empty());
         assert_eq!(online.options.len(), 2);
 
-        let Action::Invoke(crate::cli::Invocation::Store(offline)) = parse([
+        let Action::Invoke(hirsel_cli_args::Invocation::Store(offline)) = parse([
             "store".into(),
             "backup".into(),
             "/var/store".into(),

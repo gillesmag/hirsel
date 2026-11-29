@@ -7,10 +7,8 @@ use super::{
     receipt::{Location, digest},
     wait::Wait,
 };
-use crate::{
-    cli::{DecideOption as O, Request},
-    operator::{Answer, Ask, DecisionStage, DeployPlan, Fates, HeldFate, Input, Verdict},
-};
+use crate::operator::{Answer, Ask, DecisionStage, DeployPlan, Fates, HeldFate, Input, Verdict};
+use hirsel_cli_args::{DecideOption as O, Request};
 use hirsel_config_schema::host_v1 as h;
 use hirsel_core_ids::hex;
 use std::{
@@ -182,7 +180,7 @@ fn apply(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
     {
         return super::pitr_decision::decide(req, env);
     }
-    let (authority, id) = super::operation_id(req.positional.as_deref())
+    let (authority, id) = hirsel_cli_args::operation_id(req.positional.as_deref())
         .map_err(|e| Failure::input("operation", e))?;
     let (mut context, mut file, mut wait) = (None, None, None);
     for o in req.options {

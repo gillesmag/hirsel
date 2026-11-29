@@ -4,7 +4,7 @@ use session::{PlaceReady, write_frame};
 use std::io::Seek;
 use std::time::Instant;
 
-use crate::cli::launch_settings::DevTiming;
+use crate::launch_settings::DevTiming;
 
 pub(crate) type StoreId = (u64, u64);
 

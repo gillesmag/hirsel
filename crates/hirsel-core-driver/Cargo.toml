@@ -26,6 +26,7 @@ mimalloc = ["dep:mimalloc"]
 comptime-g1 = ["hirsel-core-eval/host-instructions"]
 
 [dependencies]
+hirsel-cli-args = { path = "../hirsel-cli-args" }
 hirsel-distribution = { path = "../hirsel-distribution" }
 hirsel-native-link = { path = "../hirsel-native-link" }
 hirsel-pkg = { path = "../hirsel-pkg" }

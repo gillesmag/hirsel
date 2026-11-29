@@ -93,13 +93,13 @@ pub(crate) fn report_request_error(error: &(dyn std::error::Error + 'static)) ->
 /// `hirsel store rehearse` and `hirsel store backup|restore`: the commands that run a tool on a
 /// store directory and exit with its status.
 pub(super) fn store_tool(
-    invocation: crate::cli::Request<crate::cli::StoreOption>,
+    invocation: hirsel_cli_args::Request<hirsel_cli_args::StoreOption>,
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
     let releases = matches!(invocation.command.name, "store verify" | "store repair")
         && invocation
             .options
             .iter()
-            .any(|option| matches!(option, crate::cli::StoreOption::StoreRelease(_)));
+            .any(|option| matches!(option, hirsel_cli_args::StoreOption::StoreRelease(_)));
     conclude(Outcome::Exit(
         if invocation.command.name == "store rehearse" || releases {
             dry_run::run(invocation)?

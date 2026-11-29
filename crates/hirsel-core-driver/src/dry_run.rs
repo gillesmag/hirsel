@@ -2,8 +2,8 @@
 //! `hirsel store verify --release` on an isolated image of the store,
 //! `hirsel store repair --release` on the store itself (STORE-SPEC §15.6).
 
-use crate::cli::{Request, StoreOption as Opt};
 use crate::native_entry::launch_config;
+use hirsel_cli_args::{Request, StoreOption as Opt};
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Seek},

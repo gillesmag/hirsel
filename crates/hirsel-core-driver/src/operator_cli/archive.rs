@@ -4,7 +4,7 @@ use super::{
     finite::{Envelope, Failure},
     store_process,
 };
-use crate::cli::{Request, StoreOption as O};
+use hirsel_cli_args::{Request, StoreOption as O};
 use hirsel_core_ids::hex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};

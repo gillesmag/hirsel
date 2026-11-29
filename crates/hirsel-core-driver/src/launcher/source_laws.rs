@@ -45,7 +45,7 @@ fn source_tree_byte_and_content_limits_are_exact() {
         }
         .encode()
     };
-    let mut policy = crate::cli::launch_settings::HostPolicy::default();
+    let mut policy = crate::launch_settings::HostPolicy::default();
     policy.source_bytes = 17;
     assert!(super::admit::source(&content_tree(17), false, policy.into()).is_ok());
     assert!(
@@ -69,7 +69,7 @@ fn source_tree_byte_and_content_limits_are_exact() {
             .unwrap();
         assert_eq!(stderr, expected.as_bytes());
     }
-    let bounds = crate::cli::launch_settings::HostPolicy::default().into();
+    let bounds = crate::launch_settings::HostPolicy::default().into();
     let exact_tree = padded_tree(5 << 20);
     let over_tree = padded_tree((5 << 20) + 1);
     assert_eq!(exact_tree.len(), 5 << 20);
@@ -88,7 +88,7 @@ fn source_tree_byte_and_content_limits_are_exact() {
 
 #[test]
 fn law_tree_limits_agree_with_launcher_hirsel() {
-    let policy = crate::cli::launch_settings::HostPolicy::default();
+    let policy = crate::launch_settings::HostPolicy::default();
     assert_eq!(policy.source_bytes, 4 << 20);
     assert_eq!(policy.manifest_bytes, 1 << 20);
     let source = include_str!("../../../../core/programs/platform/launcher.hirsel");
@@ -456,10 +456,7 @@ fn source_vectors() {
     ));
     assert_eq!(tree.encode(), bytes);
     assert_eq!(
-        super::admit::tree(
-            &bytes,
-            crate::cli::launch_settings::HostPolicy::default().into()
-        ),
+        super::admit::tree(&bytes, crate::launch_settings::HostPolicy::default().into()),
         Ok(tree)
     );
     for (failure, expected) in [
@@ -511,7 +508,7 @@ fn source_trees_stay_inside_their_scratch() {
             matches!(
                 super::admit::tree(
                     &refused.encode(),
-                    crate::cli::launch_settings::HostPolicy::default().into()
+                    crate::launch_settings::HostPolicy::default().into()
                 ),
                 Err(Failure::Invalid(_))
             ),
@@ -525,7 +522,7 @@ fn source_trees_stay_inside_their_scratch() {
     assert_eq!(
         super::admit::tree(
             &kept.encode(),
-            crate::cli::launch_settings::HostPolicy::default().into()
+            crate::launch_settings::HostPolicy::default().into()
         ),
         Ok(kept)
     );

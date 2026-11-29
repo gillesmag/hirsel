@@ -75,6 +75,7 @@ const CRATES: &[(&str, Class)] = &[
     ("hirsel-core-eval", Class::Implementation),
     // Native profiles: samples, symbolization and the profile store.
     ("hirsel-prof", Class::Implementation),
+    ("hirsel-cli-args", Class::Implementation),
     ("hirsel-core-driver", Class::Wiring),
     // The shipped Exec helper is a composition root for the runtime.
     ("hirsel-exec-helper", Class::Wiring),
@@ -120,6 +121,10 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
         return Ok(());
     }
     let allowed = match (source, target) {
+        _ if from == "hirsel-cli-args" => {
+            matches!(to, "hirsel-core-ids" | "hirsel-prof") && kind == Kind::Production
+        }
+        _ if to == "hirsel-cli-args" => from == "hirsel-core-driver" && kind == Kind::Production,
         _ if from == "hirsel-host-tools" => to == "hirsel-bundled" && kind == Kind::Production,
         _ if from == "hirsel-native-link" => {
             matches!(

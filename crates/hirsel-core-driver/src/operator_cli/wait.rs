@@ -9,22 +9,6 @@ extern "C" fn interrupted(_: libc::c_int) {
     INTERRUPTED.store(true, Ordering::Relaxed);
 }
 
-pub(crate) fn duration(text: &str) -> Result<Duration, String> {
-    let (digits, scale) = [("ms", 1u64), ("s", 1000), ("m", 60_000), ("h", 3_600_000)]
-        .into_iter()
-        .find_map(|(suffix, scale)| text.strip_suffix(suffix).map(|v| (v, scale)))
-        .ok_or("--wait requires a duration in ms, s, m or h")?;
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return Err("invalid --wait duration".into());
-    }
-    let ms = digits
-        .parse::<u64>()
-        .ok()
-        .and_then(|n| n.checked_mul(scale))
-        .ok_or("wait duration too large")?;
-    Ok(Duration::from_millis(ms))
-}
-
 #[derive(Clone, Copy)]
 pub(crate) struct Observer(Option<Instant>);
 

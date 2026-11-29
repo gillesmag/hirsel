@@ -1,6 +1,6 @@
 //! EMB-5 builds the Apple archives first, then publishes one Swift package.
-use crate::cli::{Request, SdkOption};
 use crate::sdk_command::Options;
+use hirsel_cli_args::{Request, SdkOption};
 use hirsel_core_ids::embed::binding_projection;
 use hirsel_core_layout::{AppleRecord, Target};
 use hirsel_sdk::swift::{self, Slice};

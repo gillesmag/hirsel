@@ -1,11 +1,9 @@
-use crate::cli::launch_settings::DevTiming;
-use crate::{
-    cli::{DevOption as Opt, Request},
-    launcher::{
-        dev::{self as launcher, DevChild, Open, StoreId},
-        session::{HostReply, InstallRefusal, PlaceReady},
-    },
+use crate::launch_settings::DevTiming;
+use crate::launcher::{
+    dev::{self as launcher, DevChild, Open, StoreId},
+    session::{HostReply, InstallRefusal, PlaceReady},
 };
+use hirsel_cli_args::{DevOption as Opt, Request};
 use hirsel_core_ids::ContentHash;
 use hirsel_pkg::package_workspace::Workspace;
 use hirsel_sdk::{Describe, Reader, Schema};
@@ -71,7 +69,7 @@ struct Options {
 
 impl Options {
     fn read(invocation: Request<Opt>) -> Result<Self, Error> {
-        use crate::cli::launch_settings as settings;
+        use crate::launch_settings as settings;
         let mut settings = settings::Assignments::default();
         let mut timing_file = None;
         for option in &invocation.options {
@@ -201,7 +199,7 @@ impl Options {
         let mut build = vec!["--dir".into(), store.into()];
         build.extend(self.build.iter().cloned());
         if !self.limit && !has_root {
-            use crate::cli::launch_settings::{BUILD_ROOT, DEV_PLACE_ROOT};
+            use crate::launch_settings::{BUILD_ROOT, DEV_PLACE_ROOT};
             build.extend([
                 "--set".into(),
                 format!("{}={DEV_PLACE_ROOT}", BUILD_ROOT.key).into(),

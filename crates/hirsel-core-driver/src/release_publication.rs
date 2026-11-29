@@ -241,10 +241,10 @@ impl CheckProduct {
             addresses.keys().map(|identity| &identity.definition),
             |package| self.index.supplied_by_toolchain(package),
         ) {
-            crate::cli::launch_settings::PLACE_BYTES
+            crate::launch_settings::PLACE_BYTES
                 .check(n_place)
                 .map_err(NativeStop::Entry)?;
-            crate::cli::launch_settings::check_place_budget(n_place, options.root_limit)
+            crate::launch_settings::check_place_budget(n_place, options.root_limit)
                 .map_err(NativeStop::Entry)?;
         }
         let mut bodies: BTreeMap<_, _> = units

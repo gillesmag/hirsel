@@ -5,9 +5,9 @@ use super::{
     bucket::Destination,
     finite::{Envelope, Failure},
     pitr::{Point, attempt, selector},
-    pitr_decision, receipt, wait,
+    pitr_decision, receipt,
 };
-use crate::cli::{Request, StoreOption};
+use hirsel_cli_args::{Request, StoreOption};
 use hirsel_core_ids::hex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -54,7 +54,7 @@ fn paths(child: &str) -> Result<(PathBuf, PathBuf), Failure> {
 }
 
 fn expiry(ttl: &str) -> Result<u64, Failure> {
-    let duration = wait::duration(ttl)
+    let duration = hirsel_cli_args::wait_duration(ttl)
         .map_err(|_| Failure::input("ttl", "expected a duration in ms, s, m or h"))?;
     if duration.is_zero() {
         return Err(Failure::input("ttl", "expected a positive duration"));

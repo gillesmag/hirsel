@@ -134,7 +134,7 @@ impl NativeOptions {
             output,
             output_kind: OutputKind::Executable,
             module_exports: vec![],
-            root_limit: crate::cli::launch_settings::DEVELOPMENT_ROOT,
+            root_limit: crate::launch_settings::DEVELOPMENT_ROOT,
             stack_reserve: hirsel_core_layout::stack::RESERVATION,
             place_allowance: None,
             instance_limit: DEFAULT_INSTANCE_LIMIT,

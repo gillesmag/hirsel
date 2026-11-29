@@ -1,5 +1,6 @@
 use super::memo::Budget;
-use crate::cli::{Request, ServeOption, launch_settings::*};
+use crate::launch_settings::*;
+use hirsel_cli_args::{Request, ServeOption};
 use hirsel_config_schema::host_v1::ResidentSession;
 use std::path::Path;
 use std::time::Duration;

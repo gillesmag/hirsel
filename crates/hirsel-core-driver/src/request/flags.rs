@@ -1,7 +1,7 @@
 //! Decode native and checking arguments before opening inputs or running a tool.
 use crate::Backend;
-use crate::cli::CompilerOption as Opt;
 use crate::installation::Flavour;
+use hirsel_cli_args::CompilerOption as Opt;
 use hirsel_core_ids::{ContentHash, DefPath};
 use hirsel_core_layout::OutputKind;
 use std::collections::BTreeMap;
@@ -81,7 +81,7 @@ impl CompilerFlags {
         test_cache: PathBuf,
         command: &str,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        use crate::cli::launch_settings as settings;
+        use crate::launch_settings as settings;
         let mut settings = settings::Assignments::default();
         let mut flags = Self {
             source_core,
@@ -353,7 +353,7 @@ fn stack_reserve(bytes: u64, target: &str, recipe: bool) -> Result<u64, String> 
     let page = hirsel_core_layout::Target::from_triple(target)
         .ok_or_else(|| format!("unsupported target {target}"))?
         .page_log2();
-    crate::cli::launch_settings::stack_reserve(Some(bytes), 1 << page)
+    crate::launch_settings::stack_reserve(Some(bytes), 1 << page)
 }
 
 /// Settings a recipe or static library cannot carry.
@@ -373,10 +373,10 @@ pub(super) fn refuse_for_recipes(
 }
 
 pub(super) fn foreign_arguments(
-    request: &mut crate::cli::Request<Opt>,
+    request: &mut hirsel_cli_args::Request<Opt>,
     file: Option<&hirsel_config_schema::user_v1::ForeignSettings>,
 ) -> Result<(), String> {
-    use crate::cli::launch_settings::{Assignments, merge};
+    use crate::launch_settings::{Assignments, merge};
     use hirsel_core_ids::foreign_settings::{HELPER_STACK, WASM_STACK, WIDTH};
     let mut assignments = Assignments::default();
     for option in request.options.extract_if(

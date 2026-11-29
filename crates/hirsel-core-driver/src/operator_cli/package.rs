@@ -1,6 +1,6 @@
 use super::finite::{Envelope, Failure};
-use crate::cli::{Action, AddOption, DecideOption, Invocation, Request, UpdateOption};
 use crate::package_update::plan::{Plan, digest};
+use hirsel_cli_args::{Action, AddOption, DecideOption, Invocation, Request, UpdateOption};
 use hirsel_config_schema::host_v1 as h;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -275,7 +275,8 @@ fn resume(
     {
         return Err(Failure::input("operation", "invalid package edit receipt").into());
     }
-    let action = crate::cli::parse(intent.arguments).map_err(|e| Failure::input("operation", e))?;
+    let action =
+        hirsel_cli_args::parse(intent.arguments).map_err(|e| Failure::input("operation", e))?;
     if !matches!(
         &action,
         Action::Invoke(Invocation::Add(_) | Invocation::Update(_))

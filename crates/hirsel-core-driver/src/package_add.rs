@@ -1,6 +1,6 @@
-use crate::cli::{AddOption, Request};
 use crate::operator_cli::{finite::Failure as EditFailure, package::EditReceipt};
 use crate::package_update::plan::Plan;
+use hirsel_cli_args::{AddOption, Request};
 use hirsel_host_tools::fd_path;
 use hirsel_pkg::package_content::{ARCHIVE_LIMIT, Library, PackageArchive, Root, toolchain_major};
 use hirsel_pkg::package_dir::MANIFEST;

@@ -227,7 +227,7 @@ impl Fixture {
             &scratch,
             store.as_raw_fd(),
             Some(version),
-            crate::cli::launch_settings::DevTiming::resolve(&mut Default::default(), None).unwrap(),
+            crate::launch_settings::DevTiming::resolve(&mut Default::default(), None).unwrap(),
             || false,
         )
         .unwrap() else {
@@ -275,7 +275,7 @@ impl Fixture {
             self.law.dir.path(),
             &scratch,
             store.as_raw_fd(),
-            crate::cli::launch_settings::DevTiming::resolve(&mut Default::default(), None).unwrap(),
+            crate::launch_settings::DevTiming::resolve(&mut Default::default(), None).unwrap(),
             || false,
         )
         .unwrap()

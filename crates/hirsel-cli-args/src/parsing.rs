@@ -69,7 +69,7 @@ impl<T: Clone + std::fmt::Debug + Sync> CommandSchema for Schema<T> {
                     Kind::OptionalWait(parse) => {
                         let limit = argument
                             .split_once('=')
-                            .map(|(_, value)| crate::operator_cli::wait_duration(value))
+                            .map(|(_, value)| crate::wait_duration(value))
                             .transpose()?;
                         parse(limit)
                     }
@@ -133,14 +133,14 @@ impl<T: Clone + std::fmt::Debug + Sync> CommandSchema for Schema<T> {
             let positional = request.positional.as_deref();
             match positional {
                 Some(op) if op.starts_with("store/") => {
-                    crate::operator_cli::pitr_decision::request_id(op)?;
+                    crate::store_request_id(op)?;
                 }
                 Some(op)
                     if matches!(self.positionals, Positionals::DecisionOperation)
                         && op.starts_with('@')
                         && op.len() > 1 => {}
                 _ => {
-                    crate::operator_cli::operation_id(positional)?;
+                    crate::operation_id(positional)?;
                 }
             }
         }
@@ -197,9 +197,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Action, Stri
     parse_detailed(arguments).map_err(ParseError::into_detail)
 }
 
-pub(crate) fn parse_detailed(
-    arguments: impl IntoIterator<Item = String>,
-) -> Result<Action, ParseError> {
+pub fn parse_detailed(arguments: impl IntoIterator<Item = String>) -> Result<Action, ParseError> {
     let mut arguments = arguments.into_iter().peekable();
     let Some(name) = arguments.next() else {
         return Ok(Action::Help(None));
@@ -239,7 +237,7 @@ fn select(
     command
 }
 
-pub(crate) fn command_path(args: &[String]) -> &str {
+pub fn command_path(args: &[String]) -> &str {
     match args.split_first() {
         Some((name, rest)) => named(name)
             .map(|command| select(command, &mut rest.iter().cloned().peekable()).name)

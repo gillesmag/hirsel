@@ -53,7 +53,7 @@ pub(super) fn run(
         let selected = workspace.selected()?.clone();
         let mut resolution = Resolution::resolve_pack(workspace, store, frozen, &selected)?;
         let lock = Lock::compare(&resolution, mode)?;
-        let check = crate::cli::COMMANDS
+        let check = hirsel_cli_args::COMMANDS
             .iter()
             .find(|spec| spec.name == "check")
             .unwrap();

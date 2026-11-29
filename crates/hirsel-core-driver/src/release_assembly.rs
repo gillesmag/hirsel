@@ -689,10 +689,10 @@ impl Publication {
             |package| self.recipe.toolchain.contains(package),
         );
         if is_place {
-            crate::cli::launch_settings::PLACE_BYTES
+            crate::launch_settings::PLACE_BYTES
                 .check(self.recipe.launch.n_place)
                 .map_err(NativeStop::Entry)?;
-            crate::cli::launch_settings::check_place_budget(
+            crate::launch_settings::check_place_budget(
                 self.recipe.launch.n_place,
                 options.root_limit,
             )

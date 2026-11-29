@@ -9,10 +9,10 @@ use super::{
     wait::Wait,
 };
 use crate::{
-    cli::{DeployOption as O, Request},
     launcher::session::{Group, Wire},
     operator::{Answer, Ask, Input, Registration},
 };
+use hirsel_cli_args::{DeployOption as O, Request};
 use hirsel_core_ids::hex;
 use std::path::{Path, PathBuf};
 

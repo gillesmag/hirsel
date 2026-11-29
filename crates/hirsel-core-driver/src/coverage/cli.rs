@@ -5,8 +5,8 @@ use super::{
     Profile, Refusal, SiteMap, Targets,
     report::{Diff, Others},
 };
-use crate::cli::{CoverageOption as Opt, Request};
 use crate::request::Outcome;
+use hirsel_cli_args::{CoverageOption as Opt, Request};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

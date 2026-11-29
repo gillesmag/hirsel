@@ -24,7 +24,7 @@ pub(super) const OPERATOR_FD: i32 = 3;
 /// PID (the runtime checks it is the parent), the descriptor and the operator UID.
 pub(crate) const OPERATOR_ENV: &str = "HIRSEL_OPERATOR_LISTEN";
 
-use crate::cli::launch_settings::HostPolicy;
+use crate::launch_settings::HostPolicy;
 
 /// What the launcher does once the host has ended.
 #[derive(Debug, PartialEq, Eq)]
@@ -213,7 +213,7 @@ mod tests {
     /// again after 64 or 74.
     #[test]
     fn host_restart_backoff() {
-        use crate::cli::launch_settings::{self as settings, Assignments};
+        use crate::launch_settings::{self as settings, Assignments};
         let resolve = |rows: &[&str]| {
             let mut cli = Assignments::default();
             for row in rows {

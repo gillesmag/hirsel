@@ -35,9 +35,9 @@ mod snapshot;
 mod stmt;
 mod syntax;
 
-use crate::cli::{LeanOption as Opt, Request};
 use bindings::{BUILTINS, PRELUDE_CTORS, PRELUDE_FNS, PreludeFn};
 use checks::{audit, check_body, type_audit};
+use hirsel_cli_args::{LeanOption as Opt, Request};
 use syntax::*;
 
 fn check(inputs: &Path, store: &Path) -> R<Arc<CheckProduct>> {

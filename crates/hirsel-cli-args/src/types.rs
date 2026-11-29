@@ -1,4 +1,5 @@
-use super::*;
+use crate::Action;
+use crate::requests::*;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum ReadContract {
@@ -126,7 +127,7 @@ pub(super) enum Multiplicity {
 }
 
 #[derive(Debug)]
-pub(crate) enum ParseError {
+pub enum ParseError {
     Arguments(String),
     Duplicate {
         option: &'static str,
@@ -136,7 +137,7 @@ pub(crate) enum ParseError {
 }
 
 impl ParseError {
-    pub(crate) fn into_detail(self) -> String {
+    pub fn into_detail(self) -> String {
         match self {
             Self::Arguments(detail) => detail,
             Self::Duplicate { option, .. } => format!("{option} given twice"),

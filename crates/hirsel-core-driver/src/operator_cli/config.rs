@@ -116,7 +116,7 @@ pub(super) fn group(path: &Path) -> Result<(Registration, Vec<String>), Failure>
             (None, None) => None,
             (Some(tape), Some(policy)) => Some(Record {
                 dir: absolute(tape.dir)?,
-                retention_s: crate::cli::launch_settings::RETENTION.check(policy.retention_days)?
+                retention_s: crate::launch_settings::RETENTION.check(policy.retention_days)?
                     * 86_400,
             }),
             _ => return Err(

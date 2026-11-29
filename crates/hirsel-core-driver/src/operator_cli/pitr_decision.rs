@@ -7,7 +7,7 @@ use super::{
     receipt,
     wait::Wait,
 };
-use crate::cli::{DecideOption, OpGetOption, Request};
+use hirsel_cli_args::{DecideOption, OpGetOption, Request};
 use hirsel_config_schema::host_v1::{Decision, Verdict};
 use hirsel_core_ids::hex;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -57,15 +57,6 @@ impl StorePlan {
         }
     }
 }
-pub(crate) fn request_id(op: &str) -> Result<&str, String> {
-    op.strip_prefix("store/")
-        .filter(|s| {
-            s.len() == 32
-                && s.bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        })
-        .ok_or_else(|| "expected store/ATTEMPT with a 32-digit hexadecimal attempt".into())
-}
 fn path(id: &str) -> Result<PathBuf, Failure> {
     Ok(operations_dir()?.join(format!("store-{id}.json")))
 }
@@ -91,7 +82,7 @@ pub(super) fn read<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, Failur
         .map_err(Failure::damaged)
 }
 fn load(op: &str) -> Result<(PathBuf, StorePlan), Failure> {
-    let id = request_id(op).map_err(|e| Failure::input("operation", e))?;
+    let id = hirsel_cli_args::store_request_id(op).map_err(|e| Failure::input("operation", e))?;
     let path = path(id)?;
     let p: StorePlan =
         read(&path)?.ok_or_else(|| Failure::input("operation", "unknown store operation"))?;

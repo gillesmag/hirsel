@@ -16,7 +16,7 @@ fn bare_net_grant_is_refused_before_discovery_with_the_rule_syntax() {
 /// and two scopes with one `NAME` stay two packages.
 #[test]
 fn scoped_selectors_and_foreign_grants_split_at_the_first_at() {
-    use crate::cli::CompilerOption as Opt;
+    use hirsel_cli_args::CompilerOption as Opt;
     let flags = super::flags::CompilerFlags::read(
         vec![
             Opt::TestExact("local/app@1/main/uses_json".into()),

@@ -18,8 +18,8 @@
 //! background thread and are drained when the request concludes ([`Remote::finish_uploads`]).
 use super::signed::{self, Builder, Kind, Signed};
 use super::{Bare, Store};
-use crate::cli::launch_settings::{self as settings, Assignments, Number};
 use crate::instances::{Location, Records};
+use crate::launch_settings::{self as settings, Assignments, Number};
 use crate::native_object::{self, Instance};
 use hirsel_config_schema::user_v1::Remote as Config;
 use hirsel_core_ids::ContentHash;

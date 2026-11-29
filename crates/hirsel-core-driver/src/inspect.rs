@@ -1,6 +1,6 @@
 //! Package inspection over the check product and the native reach walk.
 use crate::CheckProduct;
-use crate::cli::{CompilerOption as Opt, Request};
+use hirsel_cli_args::{CompilerOption as Opt, Request};
 use hirsel_core_ids::{DefPath, PackageId};
 use hirsel_core_resolve::{DefinitionId, DefinitionKind};
 use hirsel_core_syntax::{Item, NodeKind, TokenKind};

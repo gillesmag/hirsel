@@ -5,10 +5,10 @@ use super::{
     wait::Wait,
 };
 use crate::{
-    cli::{ObserveOption as O, Request},
     launcher::session::Group,
     operator::{Answer, Ask, EventPosition, Health, Lifecycle, OperationPhase, Workload},
 };
+use hirsel_cli_args::{ObserveOption as O, Request};
 use hirsel_core_ids::{ContentHash, hex};
 use serde_json::{Value, json};
 use std::io::{self, Write};

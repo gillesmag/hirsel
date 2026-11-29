@@ -10,7 +10,7 @@ use super::catalog::Kind;
 use super::exchange::{Cancel, EntryRequest, exchange};
 use super::query::Query;
 use super::*;
-use crate::cli::{McpOption, Request};
+use hirsel_cli_args::{McpOption, Request};
 use std::collections::{BTreeSet, HashMap};
 use std::io::BufRead;
 use std::sync::{Arc, Mutex};

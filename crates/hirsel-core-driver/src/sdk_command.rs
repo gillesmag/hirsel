@@ -1,7 +1,7 @@
 //! Build a server, then generate bindings from its bounded describe launch.
-use crate::cli::launch_settings as settings;
-use crate::cli::{Request, SdkOption as Opt};
+use crate::launch_settings as settings;
 use hirsel_bundled::FRAME_SCHEMA;
+use hirsel_cli_args::{Request, SdkOption as Opt};
 use hirsel_sdk::{Describe, manifest_json, write_with_frame};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -171,8 +171,8 @@ fn run_with(
 mod tests {
     use super::*;
     fn parse(args: &[&str]) -> Result<Options, Error> {
-        match crate::cli::parse(args.iter().map(|s| (*s).to_owned()))? {
-            crate::cli::Action::Invoke(crate::cli::Invocation::Sdk(invocation)) => {
+        match hirsel_cli_args::parse(args.iter().map(|s| (*s).to_owned()))? {
+            hirsel_cli_args::Action::Invoke(hirsel_cli_args::Invocation::Sdk(invocation)) => {
                 Options::read(invocation)
             }
             _ => Err("expected invocation".into()),

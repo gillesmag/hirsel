@@ -1,7 +1,7 @@
 //! Finite operator reads share one envelope and one exit fold in both renderers.
-use super::{class_name, context::Target, operation_id, state_json};
-use crate::cli::{self, HelpOption, OpGetOption, ParseError, Request};
+use super::{class_name, context::Target, state_json};
 use crate::operator::{Answer, Ask, Class, Phase};
+use hirsel_cli_args::{self as cli, HelpOption, OpGetOption, ParseError, Request};
 use hirsel_core_ids::hex;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -333,8 +333,8 @@ fn observe(request: Request<OpGetOption>, envelope: &mut Envelope<'_>) -> Result
     {
         return super::pitr_decision::get(request, envelope);
     }
-    let (authority, id) =
-        operation_id(request.positional.as_deref()).map_err(|e| Failure::input("operation", e))?;
+    let (authority, id) = hirsel_cli_args::operation_id(request.positional.as_deref())
+        .map_err(|e| Failure::input("operation", e))?;
     let mut context = None;
     let mut wait = None;
     for option in request.options {

@@ -13,8 +13,8 @@ use std::fs;
 pub(super) const TARGET: &str = "wasm32-unknown-unknown";
 type Error = Box<dyn std::error::Error>;
 
-pub(super) fn sdk(request: Request<crate::cli::SdkOption>) -> Result<(), Error> {
-    use crate::cli::SdkOption as S;
+pub(super) fn sdk(request: Request<hirsel_cli_args::SdkOption>) -> Result<(), Error> {
+    use hirsel_cli_args::SdkOption as S;
     let mut options = Vec::new();
     for opt in request.options {
         options.push(match opt {

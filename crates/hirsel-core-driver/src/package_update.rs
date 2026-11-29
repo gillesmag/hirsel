@@ -1,8 +1,8 @@
-use crate::cli::{Request, UpdateOption};
 use crate::operator_cli::{finite::Failure as EditFailure, package::EditReceipt};
 use crate::package_add::{
     acquire_any, current_scope, edit, git, options::Source, paths::lock_scope,
 };
+use hirsel_cli_args::{Request, UpdateOption};
 use hirsel_pkg::package_content::{Id, Root};
 use hirsel_pkg::package_dir::MANIFEST;
 use hirsel_pkg::package_files::{Captured, open_directory, walk};
@@ -281,7 +281,7 @@ pub(crate) fn execute(
 ) -> Result<(), Failure> {
     receipt.update_intent(cwd, &request);
     let plan_only = request.options.contains(&UpdateOption::PackagePlan);
-    let mut settings = crate::cli::launch_settings::Assignments::default();
+    let mut settings = crate::launch_settings::Assignments::default();
     let mut path = None;
     for option in request.options {
         match option {

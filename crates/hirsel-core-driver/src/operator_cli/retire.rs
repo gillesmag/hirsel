@@ -5,10 +5,10 @@ use super::{
     receipt::{Inputs, Location, Receipt, digest},
 };
 use crate::{
-    cli::{Request, RetireOption as O},
     launcher::session::Wire,
     operator::{Answer, Ask, Input},
 };
+use hirsel_cli_args::{Request, RetireOption as O};
 
 pub(crate) fn run(req: Request<O>) -> i32 {
     let json = req.options.contains(&O::Json);

@@ -47,7 +47,7 @@ fn invoke(law: &PackageLaw, dir: &str, args: &[&str]) -> (Option<i32>, String, S
     result(add(law, dir, args).output().unwrap())
 }
 
-fn direct(law: &PackageLaw, source: &str) -> crate::cli::Request<crate::cli::AddOption> {
+fn direct(law: &PackageLaw, source: &str) -> hirsel_cli_args::Request<hirsel_cli_args::AddOption> {
     let args = [
         "add",
         source,
@@ -55,8 +55,8 @@ fn direct(law: &PackageLaw, source: &str) -> crate::cli::Request<crate::cli::Add
         law.path("packages").to_str().unwrap(),
     ]
     .map(str::to_owned);
-    let crate::cli::Action::Invoke(crate::cli::Invocation::Add(invocation)) =
-        crate::cli::parse(args.into_iter()).unwrap()
+    let hirsel_cli_args::Action::Invoke(hirsel_cli_args::Invocation::Add(invocation)) =
+        hirsel_cli_args::parse(args.into_iter()).unwrap()
     else {
         panic!("expected an add invocation")
     };
@@ -447,8 +447,8 @@ fn s6_add_interrupted_child() {
     };
     let cwd = std::env::current_dir().unwrap();
     let args = ["add", &source, "--package-store", "../packages"].map(str::to_owned);
-    let crate::cli::Action::Invoke(crate::cli::Invocation::Add(invocation)) =
-        crate::cli::parse(args.into_iter()).unwrap()
+    let hirsel_cli_args::Action::Invoke(hirsel_cli_args::Invocation::Add(invocation)) =
+        hirsel_cli_args::parse(args.into_iter()).unwrap()
     else {
         panic!("expected an add invocation")
     };
@@ -476,8 +476,8 @@ fn s6_add_memory_child() {
     };
     let cwd = std::env::current_dir().unwrap();
     let args = ["add", &source, "--package-store", "../packages", "--plan"].map(str::to_owned);
-    let crate::cli::Action::Invoke(crate::cli::Invocation::Add(invocation)) =
-        crate::cli::parse(args.into_iter()).unwrap()
+    let hirsel_cli_args::Action::Invoke(hirsel_cli_args::Invocation::Add(invocation)) =
+        hirsel_cli_args::parse(args.into_iter()).unwrap()
     else {
         panic!("expected an add invocation")
     };

@@ -1,7 +1,7 @@
 // `hirsel add`'s command line: the SOURCE forms and the options (packages.md section 11).
 
 use super::{Failure, git};
-use crate::cli::{AddOption as Opt, Request};
+use hirsel_cli_args::{AddOption as Opt, Request};
 use hirsel_pkg::package_content::{Id, Root};
 use hirsel_pkg::package_store::PackageStore;
 use std::path::PathBuf;
@@ -66,7 +66,7 @@ pub(super) struct Options {
 
 impl Options {
     pub(super) fn read(invocation: Request<Opt>) -> Result<Self, Failure> {
-        let mut settings = crate::cli::launch_settings::Assignments::default();
+        let mut settings = crate::launch_settings::Assignments::default();
         let mut expected = None;
         let mut store = None;
         let mut alias = None;

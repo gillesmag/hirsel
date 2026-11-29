@@ -1,4 +1,4 @@
-use super::{pitr, wait};
+use super::pitr;
 
 const WAIT_EXAMPLES: &[(&str, Option<u64>)] = &[
     ("000ms", Some(0)),
@@ -158,7 +158,11 @@ fn check_generated(seed: u64, examples: impl Iterator<Item = &'static str>, chec
 
 #[test]
 fn wait_durations_match_example_seeded_model() {
-    let parsed = |text: &str| wait::duration(text).ok().map(|d| d.as_millis());
+    let parsed = |text: &str| {
+        hirsel_cli_args::wait_duration(text)
+            .ok()
+            .map(|d| d.as_millis())
+    };
     for &(text, expected) in WAIT_EXAMPLES {
         assert_eq!(wait_model(text), expected, "{text:?}");
         assert_eq!(parsed(text), expected.map(u128::from), "{text:?}");

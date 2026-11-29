@@ -1,8 +1,8 @@
 use crate::{
-    cli::{ParseError, Request, UpgradeOption, VersionOption},
     installation::{self, Installed},
     operator_cli::finite::{Envelope, Failure as CliFailure},
 };
+use hirsel_cli_args::{ParseError, Request, UpgradeOption, VersionOption};
 use hirsel_distribution::{
     Change, Channel, Code, Effect, Failure, Identity, Install, ReleaseSource, Status, UpgradeFacts,
     VersionFacts, display_path, worker,

@@ -11,7 +11,7 @@ use super::cgroup::Lifecycle;
 use super::stores::Stores;
 use super::{Launcher, STAGING_BYTES, private_dir};
 
-use crate::cli::launch_settings as settings;
+use crate::launch_settings as settings;
 
 fn resolve_lifecycle(value: Option<String>) -> Result<Lifecycle, Box<dyn std::error::Error>> {
     match value.as_deref() {
@@ -26,9 +26,9 @@ fn resolve_lifecycle(value: Option<String>) -> Result<Lifecycle, Box<dyn std::er
 /// Lock `state`, recover any child cgroups in managed mode, then serve the control
 /// session on `SOCKET`.
 pub(crate) fn run(
-    invocation: crate::cli::Request<crate::cli::LauncherOption>,
+    invocation: hirsel_cli_args::Request<hirsel_cli_args::LauncherOption>,
 ) -> Result<std::convert::Infallible, Box<dyn std::error::Error>> {
-    use crate::cli::LauncherOption as Opt;
+    use hirsel_cli_args::LauncherOption as Opt;
     let (mut control, mut state, mut admission_file) = (None, None, None);
     let (mut operator, mut platform_host) = (None, None);
     let mut settings = settings::Assignments::default();

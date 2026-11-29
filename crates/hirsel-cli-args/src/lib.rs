@@ -1,12 +1,6 @@
 //! Each command selects its argument schema and the request it constructs.
-pub use crate::cli_tools::{Scaffold, scaffold};
-#[path = "launch_settings.rs"]
-pub(crate) mod launch_settings;
-
-#[path = "cli_requests.rs"]
 mod requests;
 pub use requests::*;
-#[path = "cli_types.rs"]
 mod types;
 use types::{
     Argument, CommandSchema, Flag, Kind, Multiplicity, NoOption, Positionals, Schema, Switch, Value,
@@ -30,7 +24,6 @@ macro_rules! flags {
         }, $value);
     };
 }
-#[path = "cli_flags.rs"]
 mod flags;
 
 macro_rules! argument {
@@ -358,12 +351,17 @@ commands! {
     "mcp", "mcp --url ws://HOST:PORT/PATH --credential-env VAR [--allow ENTRY...]", "Serve a Place's entries to an agent as MCP tools and resources on stdio.";
         Mcp(McpOption), None: DriveAllow as Repeatable, Url, CredentialEnv, HELP;
 }
-#[path = "cli_help.rs"]
 mod help_text;
-pub use help_text::help;
-pub(crate) use help_text::{describe, named};
-pub(crate) use parsing::{command_path, parse_detailed};
-pub(crate) use types::ParseError;
-#[path = "cli_parse.rs"]
+pub use help_text::{describe, help, named};
+pub use parsing::{command_path, parse_detailed};
+pub use types::ParseError;
 mod parsing;
 pub use parsing::{Action, parse};
+
+mod values;
+pub use values::{catalog_id, operation_id, store_request_id, wait_duration};
+
+#[cfg(test)]
+hirsel_guard::install!();
+#[cfg(test)]
+mod tests;

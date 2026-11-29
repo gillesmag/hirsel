@@ -1,5 +1,5 @@
 use super::{Failure, auth, decimal, now, wire};
-use crate::cli::{RegistryRebindOption, Request};
+use hirsel_cli_args::{RegistryRebindOption, Request};
 use hirsel_pkg::package_store::PackageStore;
 use serde_json::json;
 

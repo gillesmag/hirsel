@@ -1,6 +1,6 @@
 use super::{COMMANDS, CommandSpec, HELP, Positionals};
 
-pub(crate) fn named(name: &str) -> Result<&'static CommandSpec, String> {
+pub fn named(name: &str) -> Result<&'static CommandSpec, String> {
     COMMANDS
         .iter()
         .find(|c| c.name == name)
@@ -69,7 +69,7 @@ pub(super) fn describe_options<T>(options: &[super::Argument<T>]) -> Vec<serde_j
         .collect()
 }
 
-pub(crate) fn describe(command: &CommandSpec) -> serde_json::Value {
+pub fn describe(command: &CommandSpec) -> serde_json::Value {
     use super::types::ReadContract;
     use serde_json::json;
     let mut spec = command.schema.describe();

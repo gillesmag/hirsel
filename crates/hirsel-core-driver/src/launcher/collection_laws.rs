@@ -13,11 +13,11 @@ fn collect_reservation_handoff() {
     // 1 is a root, 2 is reserved by the deploy attempt, 3 is garbage.
     rig.launcher.reserve(attempt(5), BTreeSet::from([name(2)]));
     let roots = Request::Collect(vec![name(1).to_vec()]);
-    let mut settings = crate::cli::launch_settings::Assignments::default();
+    let mut settings = crate::launch_settings::Assignments::default();
     settings.insert("host.gc.interval=1").unwrap();
-    let faster = crate::cli::launch_settings::HostPolicy::resolve(&mut settings, None).unwrap();
+    let faster = crate::launch_settings::HostPolicy::resolve(&mut settings, None).unwrap();
     assert_eq!(faster.interval, 1);
-    assert!(faster.interval < crate::cli::launch_settings::HostPolicy::default().interval);
+    assert!(faster.interval < crate::launch_settings::HostPolicy::default().interval);
     // Each tick at the shorter interval takes a fresh fence. Only garbage is collected.
     for seconds in [faster.interval, 2 * faster.interval] {
         assert_eq!(rig.ask(Request::CollectBegin), [Event::Fenced]);

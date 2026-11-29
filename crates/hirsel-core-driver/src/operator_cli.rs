@@ -3,11 +3,11 @@
 //! `hirsel deploy` drive one exchange each on `STATE/operator.sock`, and `hirsel tape replay
 //! --state` resolves a recording's pin through the host or, with no host, the offline pin
 //! reader.
-use crate::cli::{CompilerOption, HostOption, LauncherOption, Request};
 use crate::code_store::CodeStore;
 use crate::launcher::session::{Attempt, Group};
 use crate::native::recipe_build::{foreign_grant_refusal, parse_root};
 use crate::operator::{self, Answer, Ask, Class, Pause, Phase, Report};
+use hirsel_cli_args::{CompilerOption, HostOption, LauncherOption, Request};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ids::hex;
 use hirsel_core_ir::release_recipe::Recipe;
@@ -37,15 +37,13 @@ pub(crate) use decision::decide;
 pub(crate) use submit::deploy;
 mod conversation;
 pub(crate) mod finite;
-#[path = "operator_cli/observe.rs"]
-pub(crate) mod observe;
-pub(crate) mod package;
-pub(crate) mod upgrade;
-pub(crate) use context::operation_id;
 #[cfg(test)]
 mod grants_law;
 #[cfg(test)]
 mod laws;
+#[path = "operator_cli/observe.rs"]
+pub(crate) mod observe;
+pub(crate) mod package;
 mod preview;
 mod pump;
 #[cfg(test)]
@@ -53,8 +51,9 @@ mod scalar_law;
 #[cfg(test)]
 mod slice2_law;
 mod source;
+pub(crate) mod upgrade;
 pub(crate) mod wait;
-pub(crate) use wait::{Observer, duration as wait_duration};
+pub(crate) use wait::Observer;
 
 use preview::{decision_json, preview_json};
 use pump::Pump;

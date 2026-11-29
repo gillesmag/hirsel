@@ -2,9 +2,9 @@
 //! package. The operator tape supplies every guest input on either route.
 use super::finite::{Envelope, Failure};
 use super::{Pin, check_pin_digest, pinned_image, resolve_pin};
-use crate::cli::{CompilerOption as O, Request};
 use crate::launcher::objects::Records;
 use crate::tape_cli;
+use hirsel_cli_args::{CompilerOption as O, Request};
 use hirsel_core_ids::ContentHash;
 use hirsel_tape_format::{Header, ReadError, Stop};
 use serde_json::{Value, json};

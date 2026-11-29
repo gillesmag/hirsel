@@ -10,8 +10,8 @@ pub(in crate::launcher) struct TreeLimits {
     encoded: u64,
 }
 
-impl From<crate::cli::launch_settings::HostPolicy> for TreeLimits {
-    fn from(policy: crate::cli::launch_settings::HostPolicy) -> Self {
+impl From<crate::launch_settings::HostPolicy> for TreeLimits {
+    fn from(policy: crate::launch_settings::HostPolicy) -> Self {
         Self {
             content: policy.source_bytes,
             encoded: policy.source_bytes + policy.manifest_bytes,

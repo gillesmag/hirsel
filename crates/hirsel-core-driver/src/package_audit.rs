@@ -1,4 +1,4 @@
-use crate::cli::{AuditOption, Request};
+use hirsel_cli_args::{AuditOption, Request};
 use hirsel_pkg::package_content::{Id, Root};
 
 use crate::reachability::authority::{Card, Cards, carried_names, names};
@@ -309,7 +309,7 @@ pub(crate) fn run(request: Request<AuditOption>) -> Result<i32, Failure> {
     } else {
         hirsel_pkg::package_lock::Mode::Update
     };
-    let mut settings = crate::cli::launch_settings::Assignments::default();
+    let mut settings = crate::launch_settings::Assignments::default();
     for option in &request.options {
         if let AuditOption::Setting(value) = option {
             settings.insert(value)?;

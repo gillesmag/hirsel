@@ -9,10 +9,10 @@ use super::{
     wait::Wait,
 };
 use crate::{
-    cli::{AdoptOption as O, Request},
     launcher::session::Wire,
     operator::{Answer, Ask, CatalogStore, Input, Recovery},
 };
+use hirsel_cli_args::{AdoptOption as O, Request};
 use hirsel_core_ids::hex;
 use serde_json::{Value, json};
 use std::{fs::File, path::Path};

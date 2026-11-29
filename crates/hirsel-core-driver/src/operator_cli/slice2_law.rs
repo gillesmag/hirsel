@@ -4,7 +4,7 @@ fn submit_and_decide_commands() {
     let operation = format!("host/{:032x}/{:032x}", 1, 2);
     let recipe = "ab".repeat(32);
     let accepts =
-        |args: &[&str]| crate::cli::parse(args.iter().map(|word| word.to_string())).is_ok();
+        |args: &[&str]| hirsel_cli_args::parse(args.iter().map(|word| word.to_string())).is_ok();
     for args in [
         vec![
             "deploy",

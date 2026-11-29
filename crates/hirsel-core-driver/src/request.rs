@@ -2,7 +2,6 @@
 //! the `hirsel` executable's whole behaviour after process setup. It lives in
 //! the library so that a test process can run a request exactly as the
 //! executable does (request_sequences.rs compares their outputs).
-use crate::cli::{CompilerOption as Opt, ExplainOption, FmtOption, Invocation, NewOption, Request};
 use crate::code_store::CodeStore;
 use crate::installation::installed_packages;
 use crate::native::recipe_build::Publication;
@@ -12,6 +11,7 @@ use crate::{
     Backend, CheckRequest, CoreImage, Driver, LibraryInput, Link, Meter, NativeOptions,
     operator_cli,
 };
+use hirsel_cli_args::{CompilerOption as Opt, Request};
 use hirsel_core_layout::OutputKind;
 use hirsel_core_resolve::CorpusManifest;
 use hirsel_pkg::package_lock::{Lock, Mode};
@@ -305,7 +305,7 @@ fn run_compiler_request(
             package_mode.require_workspace("the request")?;
         }
     }
-    use crate::cli::launch_settings as settings;
+    use crate::launch_settings as settings;
     if let Some(app) = &workspace_app
         && matches!(command, "build" | "run")
     {

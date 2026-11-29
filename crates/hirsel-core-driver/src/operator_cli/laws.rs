@@ -153,7 +153,7 @@ fn source_walk_manifest_approvals_and_refusals() {
         invoke_source(&large, &[]).unwrap_err().to_string(),
         "--source exceeds host.operator.source_bytes"
     );
-    let smaller = crate::cli::launch_settings::HostPolicy {
+    let smaller = crate::launch_settings::HostPolicy {
         source_bytes: 1,
         ..Default::default()
     };

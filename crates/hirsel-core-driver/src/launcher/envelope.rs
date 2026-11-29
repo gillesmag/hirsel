@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 /// attested publishers.
 pub(super) const ENVELOPE_FILE: &str = "admission";
 
-use crate::cli::launch_settings::HostPolicy;
+use crate::launch_settings::HostPolicy;
 use hirsel_config_schema::host_v1::Host;
 
 fn parse_envelope(text: &str) -> Result<(AdmissionLimits, Option<Host>), String> {

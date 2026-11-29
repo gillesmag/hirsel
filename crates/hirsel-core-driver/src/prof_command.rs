@@ -7,11 +7,13 @@ use std::time::Duration;
 
 use hirsel_prof::{CaptureOptions, Launch, MemMode, ObservationOptions, SymbolSource};
 
-use crate::cli::{AttachOption, CompilerOption, ProfileExportOption, ProfileQueryOption, Request};
+use hirsel_cli_args::{
+    AttachOption, CompilerOption, ProfileExportOption, ProfileQueryOption, Request,
+};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-use crate::cli::launch_settings::{Assignments, merge};
+use crate::launch_settings::{Assignments, merge};
 use hirsel_core_ids::prof_settings as prof;
 
 struct Sampling {
@@ -164,9 +166,9 @@ impl Run {
                 invocation.options.push(Output(executable.to_owned()));
                 run.replay_executable.set(Some(scratch));
             }
-            invocation.command = crate::cli::named("tape replay")?;
+            invocation.command = hirsel_cli_args::named("tape replay")?;
         } else {
-            invocation.command = crate::cli::named("run")?;
+            invocation.command = hirsel_cli_args::named("run")?;
         }
         Ok(run)
     }

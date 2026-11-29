@@ -3,9 +3,9 @@ fn text(law: &PackageLaw, path: &str) -> String {
     fs::read_to_string(law.path(path)).unwrap()
 }
 
-fn invocation(args: &[&str]) -> crate::cli::Request<crate::cli::AddOption> {
-    let crate::cli::Action::Invoke(crate::cli::Invocation::Add(invocation)) =
-        crate::cli::parse(args.iter().map(|arg| (*arg).to_owned())).unwrap()
+fn invocation(args: &[&str]) -> hirsel_cli_args::Request<hirsel_cli_args::AddOption> {
+    let hirsel_cli_args::Action::Invoke(hirsel_cli_args::Invocation::Add(invocation)) =
+        hirsel_cli_args::parse(args.iter().map(|arg| (*arg).to_owned())).unwrap()
     else {
         panic!("expected an add invocation")
     };
